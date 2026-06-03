@@ -1,5 +1,5 @@
 use algo_mm_core::{InstrumentId, Side, Timestamp};
-use algo_mm_feed::{BookOrder, FeedBookLevel, TradeUpdate};
+use algo_mm_feed::{BookOrder, BookUpdate, FeedBookLevel, TradeUpdate};
 use algo_mm_strategy::{BookSnapshot, MarketDataPacket, MarketDataUpdate};
 use anyhow::{Context, Result, anyhow, bail};
 use apache_avro::{Reader, types::Value as AvroValue};
@@ -11,8 +11,8 @@ use std::{
 };
 
 use super::{
-    THREE_HOURS_NS, array_field, collect_packets, double_field, env_var_any,
-    floor_to_window_start, long_field, record_fields, side_field, union_record_field,
+    THREE_HOURS_NS, array_field, collect_packets, double_field, env_var_any, floor_to_window_start,
+    long_field, record_fields, side_field, union_record_field,
 };
 
 pub(crate) struct CoinbaseHistoricalSource {
@@ -221,8 +221,10 @@ impl CoinbaseBookState {
                 ))])
             }
             CoinbaseRawEventKind::L2Update { changes } => {
-                let has_update = !changes.is_empty();
+                let mut updates = Vec::with_capacity(changes.len());
                 for change in changes {
+                    let qty_before = self.size_at(change.side, change.price);
+                    let level_before = self.level_index_at(change.side, change.price);
                     self.set_level(
                         change.side,
                         CoinbaseLevel {
@@ -230,17 +232,28 @@ impl CoinbaseBookState {
                             size: change.size,
                         },
                     );
-                }
-                if has_update {
-                    Ok(vec![MarketDataUpdate::book_snapshot(BookSnapshot::new(
+                    let qty_after = self.size_at(change.side, change.price);
+                    let level = if qty_after > 0.0 {
+                        self.level_index_at(change.side, change.price)
+                    } else {
+                        level_before
+                    };
+                    let mut book_update = BookUpdate::new(
                         timestamp,
-                        instrument,
-                        self.feed_levels(Side::Buy),
-                        self.feed_levels(Side::Sell),
-                    ))])
-                } else {
-                    Ok(Vec::new())
+                        change.side,
+                        change.price,
+                        qty_before,
+                        qty_after,
+                    );
+                    if let Some(level) = level {
+                        book_update = book_update.with_level(level);
+                    }
+                    updates.push(MarketDataUpdate::book_update(
+                        instrument.clone(),
+                        book_update,
+                    ));
                 }
+                Ok(updates)
             }
             CoinbaseRawEventKind::Trade { side, price, size } => {
                 Ok(vec![MarketDataUpdate::trade_update(
@@ -249,6 +262,26 @@ impl CoinbaseBookState {
                 )])
             }
         }
+    }
+
+    fn size_at(&self, side: Side, price: f64) -> f64 {
+        let levels = match side {
+            Side::Buy => &self.bids,
+            Side::Sell => &self.asks,
+        };
+        levels
+            .iter()
+            .find(|existing| existing.price == price)
+            .map(|level| level.size)
+            .unwrap_or(0.0)
+    }
+
+    fn level_index_at(&self, side: Side, price: f64) -> Option<usize> {
+        let levels = match side {
+            Side::Buy => &self.bids,
+            Side::Sell => &self.asks,
+        };
+        levels.iter().position(|existing| existing.price == price)
     }
 
     fn set_level(&mut self, side: Side, level: CoinbaseLevel) {
@@ -412,4 +445,113 @@ fn coinbase_product_id_from_symbol(value: &str) -> String {
         }
     }
     normalized
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn change(side: Side, price: f64, size: f64) -> CoinbaseLevelChange {
+        CoinbaseLevelChange { side, price, size }
+    }
+
+    fn book_update_updates(updates: Vec<MarketDataUpdate>) -> Vec<BookUpdate> {
+        updates
+            .into_iter()
+            .map(|update| match update {
+                MarketDataUpdate::BookUpdate { update, .. } => update,
+                other => panic!("expected BookUpdate, got {other:?}"),
+            })
+            .collect()
+    }
+
+    #[test]
+    fn l2_update_emits_one_book_update_per_level_with_level_indexes() {
+        let mut book = CoinbaseBookState::default();
+        let instrument = InstrumentId::from("COINBASE.MONUSD");
+
+        // Seed with a snapshot so we have known levels (best bid 100, next 99;
+        // best ask 101, next 102).
+        let seed = CoinbaseRawEvent {
+            timestamp_ns: 1,
+            kind: CoinbaseRawEventKind::Snapshot {
+                bids: vec![
+                    CoinbaseLevel {
+                        price: 100.0,
+                        size: 1.0,
+                    },
+                    CoinbaseLevel {
+                        price: 99.0,
+                        size: 2.0,
+                    },
+                ],
+                asks: vec![
+                    CoinbaseLevel {
+                        price: 101.0,
+                        size: 3.0,
+                    },
+                    CoinbaseLevel {
+                        price: 102.0,
+                        size: 4.0,
+                    },
+                ],
+            },
+        };
+        book.apply_to_updates(seed, instrument.clone()).unwrap();
+
+        // Update three levels in one packet: resize an existing bid level,
+        // insert a new bid level at the top, and remove the second ask level.
+        let l2 = CoinbaseRawEvent {
+            timestamp_ns: 2,
+            kind: CoinbaseRawEventKind::L2Update {
+                changes: vec![
+                    change(Side::Buy, 99.0, 5.0),
+                    change(Side::Buy, 100.5, 7.0),
+                    change(Side::Sell, 102.0, 0.0),
+                ],
+            },
+        };
+        let updates = book_update_updates(book.apply_to_updates(l2, instrument).unwrap());
+
+        assert_eq!(updates.len(), 3);
+
+        let resize = &updates[0];
+        assert_eq!(resize.side, Side::Buy);
+        assert_eq!(resize.price, 99.0);
+        assert_eq!(resize.qty_before, 2.0);
+        assert_eq!(resize.qty_after, 5.0);
+        assert_eq!(resize.level, Some(1));
+
+        // After the new top bid lands, 99.0 becomes level 2 and the new
+        // 100.5 level is level 0 — verified by the subsequent updates.
+        let new_top = &updates[1];
+        assert_eq!(new_top.side, Side::Buy);
+        assert_eq!(new_top.price, 100.5);
+        assert_eq!(new_top.qty_before, 0.0);
+        assert_eq!(new_top.qty_after, 7.0);
+        assert_eq!(new_top.level, Some(0));
+
+        let remove = &updates[2];
+        assert_eq!(remove.side, Side::Sell);
+        assert_eq!(remove.price, 102.0);
+        assert_eq!(remove.qty_before, 4.0);
+        assert_eq!(remove.qty_after, 0.0);
+        // Level reported is the position the price occupied before removal.
+        assert_eq!(remove.level, Some(1));
+    }
+
+    #[test]
+    fn l2_update_with_no_changes_emits_no_updates() {
+        let mut book = CoinbaseBookState::default();
+        let event = CoinbaseRawEvent {
+            timestamp_ns: 1,
+            kind: CoinbaseRawEventKind::L2Update {
+                changes: Vec::new(),
+            },
+        };
+        let updates = book
+            .apply_to_updates(event, InstrumentId::from("COINBASE.MONUSD"))
+            .unwrap();
+        assert!(updates.is_empty());
+    }
 }

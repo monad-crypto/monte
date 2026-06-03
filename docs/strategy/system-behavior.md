@@ -316,9 +316,14 @@ BookUpdate = {
     side,
     price,
     qty_before,
-    qty_after
+    qty_after,
+    level   # optional: zero-indexed rank of price on `side` at the
+            # time of the update; populated by parsers that publish
+            # per-level deltas (e.g. Coinbase l2update).
 }
 ```
+
+When a venue publishes an incremental snapshot that touches multiple levels (for example a Coinbase `l2update` row), the parser emits one `BookUpdate` per level change, with `level` set to the affected level's rank on its side. All updates from the same source row share a single packet timestamp.
 
 If the update includes trade changes, subscribed Signals receive `on_trade_update` with a `TradeUpdate` message:
 

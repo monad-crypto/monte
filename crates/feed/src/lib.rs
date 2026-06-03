@@ -325,6 +325,7 @@ impl Feed {
             price,
             qty_before,
             qty_after,
+            level: None,
             order_id: None,
             order_qty_after: None,
             previous_order_side: None,
@@ -444,6 +445,11 @@ pub struct BookUpdate {
     pub price: f64,
     pub qty_before: f64,
     pub qty_after: f64,
+    /// Rank of `price` among same-side levels at the time of the update
+    /// (0 = best). Populated for parsers that publish per-level deltas; `None`
+    /// when the source does not identify a specific rank (e.g. the synthetic
+    /// update paired with a full snapshot).
+    pub level: Option<usize>,
     pub order_id: Option<OrderId>,
     pub order_qty_after: Option<f64>,
     pub previous_order_side: Option<Side>,
@@ -465,12 +471,18 @@ impl BookUpdate {
             price,
             qty_before,
             qty_after,
+            level: None,
             order_id: None,
             order_qty_after: None,
             previous_order_side: None,
             previous_order_price: None,
             blockchain_attrs: None,
         }
+    }
+
+    pub fn with_level(mut self, level: usize) -> Self {
+        self.level = Some(level);
+        self
     }
 
     pub fn with_order_quantity(
