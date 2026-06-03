@@ -1,6 +1,6 @@
 use algo_mm_core::{InstrumentId, Side, Timestamp};
 use algo_mm_feed::{BlockchainAttrs, BookOrder, BookUpdate, FeedBookLevel, TradeUpdate};
-use algo_mm_strategy::{BookSnapshot, MarketDataPacket};
+use algo_mm_strategy::{BookSnapshot, MarketDataPacket, MarketDataUpdate};
 use anyhow::{Context, Result, anyhow, bail};
 use apache_avro::{Reader, types::Value as AvroValue};
 use chrono::{Datelike, TimeZone, Utc};
@@ -12,7 +12,7 @@ use std::{
 };
 
 use super::{
-    THREE_HOURS_NS, array_field, blockchain_attrs, decimal_to_f64, env_var_any,
+    THREE_HOURS_NS, array_field, blockchain_attrs, collect_packets, decimal_to_f64, env_var_any,
     floor_to_window_start, long_field, record_fields, side_field, union_record_field,
 };
 
@@ -67,12 +67,15 @@ impl KuruHistoricalSource {
         let mut book = KuruBookState::default();
         let mut packets = Vec::new();
         if let Some(raw_event) = seed_snapshot {
-            packets.extend(book.apply_to_packets(
+            let updates = book.apply_to_updates(
                 raw_event.kind,
                 raw_event.timestamp_ns,
                 raw_event.blockchain_attrs,
                 instrument.clone(),
-            )?);
+            )?;
+            if !updates.is_empty() {
+                packets.push(MarketDataPacket::new(updates));
+            }
         }
 
         let mut raw_events = Vec::new();
@@ -83,15 +86,19 @@ impl KuruHistoricalSource {
             end_ns_i64,
             &mut raw_events,
         )?;
-        for raw_event in raw_events {
-            let timestamp_ns = raw_event.timestamp_ns;
-            packets.extend(book.apply_to_packets(
-                raw_event.kind,
-                timestamp_ns,
-                raw_event.blockchain_attrs,
-                instrument.clone(),
-            )?);
-        }
+        packets.extend(collect_packets(
+            raw_events,
+            |event| event.timestamp_ns,
+            i64::MAX,
+            |event| {
+                book.apply_to_updates(
+                    event.kind,
+                    event.timestamp_ns,
+                    event.blockchain_attrs,
+                    instrument.clone(),
+                )
+            },
+        )?);
         Ok(packets)
     }
 
@@ -230,13 +237,13 @@ struct KuruBookState {
 }
 
 impl KuruBookState {
-    fn apply_to_packets(
+    fn apply_to_updates(
         &mut self,
         event: KuruBookEventKind,
         timestamp_ns: i64,
         blockchain_attrs: Option<BlockchainAttrs>,
         instrument: InstrumentId,
-    ) -> Result<Vec<MarketDataPacket>> {
+    ) -> Result<Vec<MarketDataUpdate>> {
         let timestamp =
             Timestamp::try_from(timestamp_ns).context("market-data timestamp is negative")?;
         match event {
@@ -245,7 +252,7 @@ impl KuruBookState {
                     .into_iter()
                     .map(|order| (order.order_id, order))
                     .collect();
-                Ok(vec![MarketDataPacket::book_snapshot(BookSnapshot::new(
+                Ok(vec![MarketDataUpdate::book_snapshot(BookSnapshot::new(
                     timestamp,
                     instrument,
                     self.feed_levels(Side::Buy),
@@ -264,7 +271,7 @@ impl KuruBookState {
         timestamp: Timestamp,
         blockchain_attrs: Option<BlockchainAttrs>,
         instrument: InstrumentId,
-    ) -> Result<Vec<MarketDataPacket>> {
+    ) -> Result<Vec<MarketDataUpdate>> {
         match action {
             KuruIncrementalAction::OrderCreated(order) => {
                 let side = order.side;
@@ -275,7 +282,7 @@ impl KuruBookState {
                 let replaced = self.orders.insert(order_id, order);
                 let qty_after = self.quantity_at(side, price);
                 let previous_location = previous_order_location(replaced.as_ref(), side, price);
-                Ok(vec![MarketDataPacket::book_update(
+                Ok(vec![MarketDataUpdate::book_update(
                     instrument,
                     book_update_with_attrs(
                         timestamp,
@@ -295,7 +302,7 @@ impl KuruBookState {
                     return Ok(Vec::new());
                 };
                 let qty_after = self.quantity_at(order.side, order.price);
-                Ok(vec![MarketDataPacket::book_update(
+                Ok(vec![MarketDataUpdate::book_update(
                     instrument,
                     book_update_with_attrs(
                         timestamp,
@@ -326,26 +333,26 @@ impl KuruBookState {
                 };
                 let qty_after = self.quantity_at(side, price);
                 let previous_location = previous_order_location(replaced.as_ref(), side, price);
-                let mut packets = Vec::new();
-                packets.push(MarketDataPacket::book_update(
-                    instrument.clone(),
-                    book_update_with_attrs(
-                        timestamp,
-                        side,
-                        price,
-                        qty_before,
-                        qty_after,
-                        Some(order_id),
-                        Some(order_size),
-                        previous_location,
-                        blockchain_attrs,
+                Ok(vec![
+                    MarketDataUpdate::book_update(
+                        instrument.clone(),
+                        book_update_with_attrs(
+                            timestamp,
+                            side,
+                            price,
+                            qty_before,
+                            qty_after,
+                            Some(order_id),
+                            Some(order_size),
+                            previous_location,
+                            blockchain_attrs,
+                        ),
                     ),
-                ));
-                packets.push(MarketDataPacket::trade_update(
-                    instrument,
-                    TradeUpdate::new(timestamp, side, price, filled_size),
-                ));
-                Ok(packets)
+                    MarketDataUpdate::trade_update(
+                        instrument,
+                        TradeUpdate::new(timestamp, side, price, filled_size),
+                    ),
+                ])
             }
         }
     }

@@ -161,9 +161,10 @@ impl HistoricalSignalDumpRun {
 
     fn run_csv(&mut self) -> Result<String> {
         for packet in self.replay.load_packets()? {
-            let cycle = self.market_data.on_packet(packet);
-            self.data_capture
-                .on_market_data_cycle(&cycle, &self.market_data);
+            for cycle in self.market_data.on_packet(packet) {
+                self.data_capture
+                    .on_market_data_cycle(&cycle, &self.market_data);
+            }
             self.market_data.on_end_of_packet();
         }
 

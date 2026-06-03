@@ -320,8 +320,12 @@ impl BookSnapshot {
     }
 }
 
+/// A single normalized market-data update.
+///
+/// Multiple updates that share a timestamp are grouped into a [`MarketDataPacket`] by the parsing
+/// layer; downstream code applies them in order before flushing end-of-packet signal updates.
 #[derive(Clone, Debug, PartialEq)]
-pub enum MarketDataPacket {
+pub enum MarketDataUpdate {
     BookSnapshot(BookSnapshot),
     BookUpdate {
         instrument: InstrumentId,
@@ -333,7 +337,7 @@ pub enum MarketDataPacket {
     },
 }
 
-impl MarketDataPacket {
+impl MarketDataUpdate {
     pub fn book_snapshot(snapshot: BookSnapshot) -> Self {
         Self::BookSnapshot(snapshot)
     }
@@ -367,6 +371,73 @@ impl MarketDataPacket {
                 instrument
             }
         }
+    }
+}
+
+/// A collection of [`MarketDataUpdate`]s that share a single timestamp.
+///
+/// Historical parsers look ahead in the Avro stream and bundle all rows with the same timestamp
+/// into one packet. Consumers apply every update in order, then trigger end-of-packet signal
+/// processing exactly once per packet.
+#[derive(Clone, Debug, PartialEq)]
+pub struct MarketDataPacket {
+    updates: Vec<MarketDataUpdate>,
+}
+
+impl MarketDataPacket {
+    /// Build a packet from a non-empty list of updates that share a timestamp.
+    pub fn new(updates: Vec<MarketDataUpdate>) -> Self {
+        assert!(!updates.is_empty(), "MarketDataPacket requires at least one update");
+        let timestamp = updates[0].timestamp();
+        assert!(
+            updates
+                .iter()
+                .all(|update| update.timestamp() == timestamp),
+            "MarketDataPacket updates must share a timestamp"
+        );
+        Self { updates }
+    }
+
+    pub fn single(update: MarketDataUpdate) -> Self {
+        Self {
+            updates: vec![update],
+        }
+    }
+
+    pub fn book_snapshot(snapshot: BookSnapshot) -> Self {
+        Self::single(MarketDataUpdate::book_snapshot(snapshot))
+    }
+
+    pub fn book_update(instrument: impl Into<InstrumentId>, update: BookUpdate) -> Self {
+        Self::single(MarketDataUpdate::book_update(instrument, update))
+    }
+
+    pub fn trade_update(instrument: impl Into<InstrumentId>, update: TradeUpdate) -> Self {
+        Self::single(MarketDataUpdate::trade_update(instrument, update))
+    }
+
+    pub fn timestamp(&self) -> Timestamp {
+        self.updates[0].timestamp()
+    }
+
+    pub fn instrument(&self) -> &InstrumentId {
+        self.updates[0].instrument()
+    }
+
+    pub fn updates(&self) -> &[MarketDataUpdate] {
+        &self.updates
+    }
+
+    pub fn into_updates(self) -> Vec<MarketDataUpdate> {
+        self.updates
+    }
+
+    pub fn len(&self) -> usize {
+        self.updates.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        false
     }
 }
 
@@ -414,9 +485,9 @@ impl MarketDataEngineCycle {
 /// Owns feed state and valuation signal state for normalized market-data packets.
 ///
 /// Historical and live readers sit outside this type. They parse exchange-specific input and emit
-/// `MarketDataPacket`s; `MarketDataEngine` applies those packets to the relevant `Feed`, dispatches
-/// feed callbacks to subscribed signals, and exposes the resulting signal notifications to the
-/// mode-specific consumer such as a strategy runner or signal dump.
+/// `MarketDataPacket`s; `MarketDataEngine` applies every `MarketDataUpdate` in a packet to the
+/// relevant `Feed`, dispatches feed callbacks to subscribed signals, and exposes the resulting
+/// signal notifications to the mode-specific consumer such as a strategy runner or signal dump.
 pub struct MarketDataEngine {
     pub valuation: ValuationRuntime,
     pub feeds: BTreeMap<InstrumentId, Feed>,
@@ -466,13 +537,25 @@ impl MarketDataEngine {
         )
     }
 
-    pub fn on_packet(&mut self, packet: MarketDataPacket) -> MarketDataEngineCycle {
-        match packet {
-            MarketDataPacket::BookSnapshot(snapshot) => self.on_book_snapshot(snapshot),
-            MarketDataPacket::BookUpdate { instrument, update } => {
+    /// Apply every update in `packet` in order and return one cycle per update.
+    ///
+    /// The caller is responsible for invoking [`Self::on_end_of_packet`] after the returned
+    /// cycles have been consumed.
+    pub fn on_packet(&mut self, packet: MarketDataPacket) -> Vec<MarketDataEngineCycle> {
+        packet
+            .into_updates()
+            .into_iter()
+            .map(|update| self.on_update(update))
+            .collect()
+    }
+
+    pub fn on_update(&mut self, update: MarketDataUpdate) -> MarketDataEngineCycle {
+        match update {
+            MarketDataUpdate::BookSnapshot(snapshot) => self.on_book_snapshot(snapshot),
+            MarketDataUpdate::BookUpdate { instrument, update } => {
                 self.on_book_update(instrument, update)
             }
-            MarketDataPacket::TradeUpdate { instrument, update } => {
+            MarketDataUpdate::TradeUpdate { instrument, update } => {
                 self.on_trade_update(instrument, update)
             }
         }
@@ -819,21 +902,18 @@ impl StrategyEngine {
         &mut self,
         packet: MarketDataPacket,
     ) -> Result<StrategyEngineCycle, OrderManagerError> {
-        let cycle = self.market_data.on_packet(packet);
-        let mut strategy_cycle = self.collect_cycle(
-            cycle.signal_notifications().to_vec(),
-            cycle.timestamp(),
-            false,
-        )?;
-        self.collect_end_of_packet_cycle(cycle.timestamp(), &mut strategy_cycle)?;
+        let timestamp = packet.timestamp();
+        let signal_notifications = flatten_signal_notifications(self.market_data.on_packet(packet));
+        let mut strategy_cycle = self.collect_cycle(signal_notifications, timestamp, false)?;
+        self.collect_end_of_packet_cycle(timestamp, &mut strategy_cycle)?;
         Ok(strategy_cycle)
     }
 
     pub fn warm_up_market_data_packet(&mut self, packet: MarketDataPacket) -> StrategyEngineCycle {
-        let cycle = self.market_data.on_packet(packet);
+        let signal_notifications = flatten_signal_notifications(self.market_data.on_packet(packet));
         let end_of_packet_signal_notifications = self.market_data.on_end_of_packet();
         StrategyEngineCycle {
-            signal_notifications: cycle.signal_notifications().to_vec(),
+            signal_notifications,
             end_of_packet_signal_notifications,
             metrics: None,
             order_intents: Vec::new(),
@@ -850,14 +930,13 @@ impl StrategyEngine {
         if packet.timestamp() < start_ns {
             Ok(self.warm_up_market_data_packet(packet))
         } else {
+            let timestamp = packet.timestamp();
             let force_actor_evaluation = !self.strategy.state.launch_fair_value_initialized;
-            let cycle = self.market_data.on_packet(packet);
-            let mut strategy_cycle = self.collect_cycle(
-                cycle.signal_notifications().to_vec(),
-                cycle.timestamp(),
-                force_actor_evaluation,
-            )?;
-            self.collect_end_of_packet_cycle(cycle.timestamp(), &mut strategy_cycle)?;
+            let signal_notifications =
+                flatten_signal_notifications(self.market_data.on_packet(packet));
+            let mut strategy_cycle =
+                self.collect_cycle(signal_notifications, timestamp, force_actor_evaluation)?;
+            self.collect_end_of_packet_cycle(timestamp, &mut strategy_cycle)?;
             Ok(strategy_cycle)
         }
     }
@@ -1669,6 +1748,23 @@ fn threshold_enabled(value: f64) -> bool {
     value > 0.0
 }
 
+fn flatten_signal_notifications(cycles: Vec<MarketDataEngineCycle>) -> Vec<SignalNotification> {
+    let mut notifications = Vec::new();
+    for cycle in cycles {
+        match cycle {
+            MarketDataEngineCycle::Book {
+                signal_notifications,
+                ..
+            }
+            | MarketDataEngineCycle::Trade {
+                signal_notifications,
+                ..
+            } => notifications.extend(signal_notifications),
+        }
+    }
+    notifications
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -2031,7 +2127,7 @@ mod tests {
         )
         .unwrap();
 
-        let cycle = engine.on_packet(MarketDataPacket::book_snapshot(BookSnapshot::new(
+        let cycles = engine.on_packet(MarketDataPacket::book_snapshot(BookSnapshot::new(
             123,
             "KURU.MONUSDC",
             vec![FeedBookLevel::new(
@@ -2041,7 +2137,8 @@ mod tests {
             vec![BookLevel::new(101.0, 11.0)],
         )));
 
-        assert_eq!(cycle.timestamp(), 123);
+        assert_eq!(cycles.len(), 1);
+        assert_eq!(cycles[0].timestamp(), 123);
         assert_eq!(
             engine.signal_snapshot(&SignalId::from("Midpoint:spot")),
             Some(SignalSnapshot {
@@ -2067,6 +2164,68 @@ mod tests {
                 .orders,
             vec![BookOrder::new("bid-1", 4.0), BookOrder::new("bid-2", 6.0)]
         );
+    }
+
+    #[test]
+    fn market_data_engine_processes_each_update_in_a_packet() {
+        let configs = [SignalConfig {
+            id: Some(SignalId::from("Midpoint:spot")),
+            signal_type: Some("Midpoint".to_owned()),
+            params: Map::from_iter([(
+                "instrument".to_owned(),
+                Value::String("KURU.MONUSDC".to_owned()),
+            )]),
+        }];
+        let mut engine = MarketDataEngine::from_signal_configs(
+            &configs,
+            vec![InstrumentId::from("KURU.MONUSDC")],
+            &SignalRegistry::with_builtins(),
+        )
+        .unwrap();
+
+        let packet = MarketDataPacket::new(vec![
+            MarketDataUpdate::book_update(
+                "KURU.MONUSDC",
+                BookUpdate::new(7, Side::Buy, 99.0, 0.0, 10.0),
+            ),
+            MarketDataUpdate::book_update(
+                "KURU.MONUSDC",
+                BookUpdate::new(7, Side::Sell, 101.0, 0.0, 10.0),
+            ),
+            MarketDataUpdate::trade_update(
+                "KURU.MONUSDC",
+                TradeUpdate::new(7, Side::Buy, 100.0, 1.0),
+            ),
+        ]);
+
+        let cycles = engine.on_packet(packet);
+        assert_eq!(cycles.len(), 3);
+        assert!(cycles.iter().all(|cycle| cycle.timestamp() == 7));
+        assert!(matches!(cycles[0], MarketDataEngineCycle::Book { .. }));
+        assert!(matches!(cycles[1], MarketDataEngineCycle::Book { .. }));
+        assert!(matches!(cycles[2], MarketDataEngineCycle::Trade { .. }));
+        assert_eq!(
+            engine.signal_snapshot(&SignalId::from("Midpoint:spot")),
+            Some(SignalSnapshot {
+                value: SignalValue::Number(100.0),
+                is_valid: true,
+            })
+        );
+    }
+
+    #[test]
+    #[should_panic(expected = "MarketDataPacket updates must share a timestamp")]
+    fn market_data_packet_rejects_mixed_timestamps() {
+        MarketDataPacket::new(vec![
+            MarketDataUpdate::book_update(
+                "KURU.MONUSDC",
+                BookUpdate::new(1, Side::Buy, 99.0, 0.0, 1.0),
+            ),
+            MarketDataUpdate::book_update(
+                "KURU.MONUSDC",
+                BookUpdate::new(2, Side::Buy, 99.0, 1.0, 2.0),
+            ),
+        ]);
     }
 
     #[test]

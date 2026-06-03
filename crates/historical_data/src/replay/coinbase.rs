@@ -1,6 +1,6 @@
 use algo_mm_core::{InstrumentId, Side, Timestamp};
 use algo_mm_feed::{BookOrder, FeedBookLevel, TradeUpdate};
-use algo_mm_strategy::{BookSnapshot, MarketDataPacket};
+use algo_mm_strategy::{BookSnapshot, MarketDataPacket, MarketDataUpdate};
 use anyhow::{Context, Result, anyhow, bail};
 use apache_avro::{Reader, types::Value as AvroValue};
 use chrono::{Datelike, TimeZone, Utc};
@@ -11,8 +11,8 @@ use std::{
 };
 
 use super::{
-    THREE_HOURS_NS, array_field, double_field, env_var_any, floor_to_window_start, long_field,
-    record_fields, side_field, union_record_field,
+    THREE_HOURS_NS, array_field, collect_packets, double_field, env_var_any,
+    floor_to_window_start, long_field, record_fields, side_field, union_record_field,
 };
 
 pub(crate) struct CoinbaseHistoricalSource {
@@ -66,15 +66,12 @@ impl CoinbaseHistoricalSource {
         )?;
 
         let mut book = CoinbaseBookState::default();
-        let mut packets = Vec::new();
-        for raw_event in raw_events {
-            let timestamp_ns = raw_event.timestamp_ns;
-            packets.extend(book.apply_to_packets(raw_event, instrument.clone())?);
-            if timestamp_ns >= end_ns_i64 {
-                break;
-            }
-        }
-        Ok(packets)
+        collect_packets(
+            raw_events,
+            |event| event.timestamp_ns,
+            end_ns_i64,
+            |event| book.apply_to_updates(event, instrument.clone()),
+        )
     }
 
     fn read_events(
@@ -204,11 +201,11 @@ struct CoinbaseBookState {
 }
 
 impl CoinbaseBookState {
-    fn apply_to_packets(
+    fn apply_to_updates(
         &mut self,
         event: CoinbaseRawEvent,
         instrument: InstrumentId,
-    ) -> Result<Vec<MarketDataPacket>> {
+    ) -> Result<Vec<MarketDataUpdate>> {
         let timestamp =
             Timestamp::try_from(event.timestamp_ns).context("market-data timestamp is negative")?;
         match event.kind {
@@ -216,7 +213,7 @@ impl CoinbaseBookState {
                 self.bids = bids;
                 self.asks = asks;
                 self.sort();
-                Ok(vec![MarketDataPacket::book_snapshot(BookSnapshot::new(
+                Ok(vec![MarketDataUpdate::book_snapshot(BookSnapshot::new(
                     timestamp,
                     instrument,
                     self.feed_levels(Side::Buy),
@@ -235,7 +232,7 @@ impl CoinbaseBookState {
                     );
                 }
                 if has_update {
-                    Ok(vec![MarketDataPacket::book_snapshot(BookSnapshot::new(
+                    Ok(vec![MarketDataUpdate::book_snapshot(BookSnapshot::new(
                         timestamp,
                         instrument,
                         self.feed_levels(Side::Buy),
@@ -246,7 +243,7 @@ impl CoinbaseBookState {
                 }
             }
             CoinbaseRawEventKind::Trade { side, price, size } => {
-                Ok(vec![MarketDataPacket::trade_update(
+                Ok(vec![MarketDataUpdate::trade_update(
                     instrument,
                     TradeUpdate::new(timestamp, side, price, size),
                 )])

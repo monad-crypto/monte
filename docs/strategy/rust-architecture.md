@@ -424,11 +424,11 @@ The current Rust code shares market-data processing through `MarketDataEngine`.
 
 `MarketDataEngine` is the boundary between normalized packet sources and downstream Strategy or DataCapture logic:
 
-- It receives normalized `MarketDataPacket` values.
+- It receives normalized `MarketDataPacket` values. A `MarketDataPacket` is a collection of `MarketDataUpdate`s that share a single timestamp; `on_packet` walks every update in order and returns one `MarketDataEngineCycle` per update.
 - It owns persistent `Feed` objects keyed by `InstrumentId`; those feeds are constructed at startup from the explicit feed list.
 - It owns `ValuationRuntime`.
 - It applies book snapshots, book level updates, and trade updates to the relevant Feed.
-- It emits a `MarketDataEngineCycle` containing the changed Feed view and ordered Signal notifications.
+- It emits a `MarketDataEngineCycle` per update containing the changed Feed view and ordered Signal notifications. After all updates in the packet have been applied, the consumer calls `on_end_of_packet` exactly once to flush any deferred Signal notifications.
 
 Historical packet production sits outside `MarketDataEngine`:
 
@@ -480,8 +480,8 @@ The target `Actor` trait includes future order-event callbacks. The currently im
 
 For a book update, the current code runs the following sequence:
 
-1. A live reader/adapter or `HistoricalReplayRun` emits a normalized `MarketDataPacket::BookUpdate`.
-2. `MarketDataEngine::on_packet` receives the packet.
+1. A live reader/adapter or `HistoricalReplayRun` emits a normalized `MarketDataPacket` whose updates include `MarketDataUpdate::BookUpdate`s for one timestamp.
+2. `MarketDataEngine::on_packet` walks every update in the packet, dispatching each book update through the per-update path below.
 3. `MarketDataEngine` looks up the startup-constructed persistent `Feed` for that instrument. A packet for an undeclared feed is an error.
 4. The `Feed` applies the update to its `BuyBook` or `SellBook`.
 5. The `Feed` remains queryable after the update; its books are not just event payloads.

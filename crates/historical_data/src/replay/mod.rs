@@ -10,7 +10,7 @@ mod kuru;
 
 use algo_mm_core::{InstrumentId, Side, Timestamp};
 use algo_mm_feed::BlockchainAttrs;
-use algo_mm_strategy::MarketDataPacket;
+use algo_mm_strategy::{MarketDataPacket, MarketDataUpdate};
 use anyhow::{Context, Result, anyhow, bail};
 use apache_avro::types::Value as AvroValue;
 use coinbase::CoinbaseHistoricalSource;
@@ -141,6 +141,48 @@ impl HistoricalReplayRun {
         }
         Ok(())
     }
+}
+
+/// Group raw exchange events into [`MarketDataPacket`]s by shared timestamp.
+///
+/// Walks `events` with one-step lookahead so all events that report the same `timestamp_of` value
+/// are bundled into a single packet. `apply` mutates per-feed book state for one raw event and
+/// returns the resulting normalized updates; emitted updates from same-timestamp events are merged
+/// into one packet. Events whose application yields no updates do not produce a packet, but they
+/// still anchor the timestamp window for any subsequent same-timestamp events.
+///
+/// Iteration stops after processing the first packet whose timestamp reaches or exceeds `end_ns`,
+/// matching the way each exchange reader trims its tail.
+pub(crate) fn collect_packets<E, T, F>(
+    events: Vec<E>,
+    timestamp_of: T,
+    end_ns: i64,
+    mut apply: F,
+) -> Result<Vec<MarketDataPacket>>
+where
+    T: Fn(&E) -> i64,
+    F: FnMut(E) -> Result<Vec<MarketDataUpdate>>,
+{
+    let mut packets = Vec::new();
+    let mut iter = events.into_iter().peekable();
+    while let Some(event) = iter.next() {
+        let timestamp_ns = timestamp_of(&event);
+        let mut updates = apply(event)?;
+        while iter
+            .peek()
+            .is_some_and(|next| timestamp_of(next) == timestamp_ns)
+        {
+            let next = iter.next().expect("peeked event is present");
+            updates.extend(apply(next)?);
+        }
+        if !updates.is_empty() {
+            packets.push(MarketDataPacket::new(updates));
+        }
+        if timestamp_ns >= end_ns {
+            break;
+        }
+    }
+    Ok(packets)
 }
 
 fn merge_packet_streams(streams: Vec<Vec<MarketDataPacket>>) -> Vec<MarketDataPacket> {
@@ -282,6 +324,120 @@ fn env_var_any(keys: &[&str]) -> Option<String> {
 mod tests {
     use super::*;
     use algo_mm_feed::TradeUpdate;
+
+    #[test]
+    fn collect_packets_groups_same_timestamp_events() {
+        struct RawEvent {
+            ts: i64,
+            price: f64,
+        }
+        let events = vec![
+            RawEvent { ts: 10, price: 1.0 },
+            RawEvent { ts: 10, price: 2.0 },
+            RawEvent { ts: 20, price: 3.0 },
+            RawEvent { ts: 30, price: 4.0 },
+            RawEvent { ts: 30, price: 5.0 },
+            RawEvent { ts: 30, price: 6.0 },
+        ];
+
+        let packets = collect_packets(
+            events,
+            |event| event.ts,
+            i64::MAX,
+            |event| {
+                Ok(vec![MarketDataUpdate::trade_update(
+                    "EX.A",
+                    TradeUpdate::new(event.ts as u64, Side::Buy, event.price, 1.0),
+                )])
+            },
+        )
+        .unwrap();
+
+        assert_eq!(packets.len(), 3);
+        assert_eq!(packets[0].len(), 2);
+        assert_eq!(packets[1].len(), 1);
+        assert_eq!(packets[2].len(), 3);
+        assert_eq!(
+            packets
+                .iter()
+                .map(MarketDataPacket::timestamp)
+                .collect::<Vec<_>>(),
+            vec![10, 20, 30]
+        );
+    }
+
+    #[test]
+    fn collect_packets_skips_events_that_produce_no_updates() {
+        struct RawEvent {
+            ts: i64,
+            emit: bool,
+        }
+        let events = vec![
+            RawEvent { ts: 5, emit: false },
+            RawEvent { ts: 5, emit: true },
+            RawEvent { ts: 7, emit: false },
+            RawEvent { ts: 9, emit: true },
+        ];
+
+        let packets = collect_packets(
+            events,
+            |event| event.ts,
+            i64::MAX,
+            |event| {
+                Ok(if event.emit {
+                    vec![MarketDataUpdate::trade_update(
+                        "EX.A",
+                        TradeUpdate::new(event.ts as u64, Side::Buy, 1.0, 1.0),
+                    )]
+                } else {
+                    Vec::new()
+                })
+            },
+        )
+        .unwrap();
+
+        assert_eq!(
+            packets
+                .iter()
+                .map(MarketDataPacket::timestamp)
+                .collect::<Vec<_>>(),
+            vec![5, 9]
+        );
+    }
+
+    #[test]
+    fn collect_packets_stops_after_first_packet_at_or_past_end_ns() {
+        struct RawEvent {
+            ts: i64,
+        }
+        let events = vec![
+            RawEvent { ts: 1 },
+            RawEvent { ts: 5 },
+            RawEvent { ts: 12 },
+            RawEvent { ts: 18 },
+        ];
+
+        let packets = collect_packets(
+            events,
+            |event| event.ts,
+            10,
+            |event| {
+                Ok(vec![MarketDataUpdate::trade_update(
+                    "EX.A",
+                    TradeUpdate::new(event.ts as u64, Side::Buy, 1.0, 1.0),
+                )])
+            },
+        )
+        .unwrap();
+
+        assert_eq!(
+            packets
+                .iter()
+                .map(MarketDataPacket::timestamp)
+                .collect::<Vec<_>>(),
+            vec![1, 5, 12]
+        );
+    }
 
     #[test]
     fn merge_packet_streams_orders_heads_without_reordering_a_stream() {

@@ -82,7 +82,11 @@ Historical replay is split into two layers:
 
 - `HistoricalMarketDataReader` reads the normalized Avro files for one
   instrument and converts exchange-specific rows into normalized
-  `MarketDataPacket` values.
+  `MarketDataPacket` values. A `MarketDataPacket` is a collection of
+  `MarketDataUpdate`s that share a single timestamp. Each parser uses one-step
+  lookahead in the Avro stream to bundle consecutive same-timestamp rows into
+  one packet, so downstream consumers see all updates for a given timestamp as
+  an atomic unit and run end-of-packet signal logic once per packet.
 - `HistoricalReplayRun` owns a run's feed list and time window, then merges the
   per-feed packet streams before handing packets to `MarketDataEngine`.
 
