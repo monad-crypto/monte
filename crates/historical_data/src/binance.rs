@@ -402,10 +402,28 @@ fn parse_markets(config: BinanceMarketDataConfigFile) -> Result<Vec<MarketConfig
 }
 
 fn default_markets() -> Vec<BinanceMarketDataConfigMarket> {
-    vec![BinanceMarketDataConfigMarket {
-        category: Some("perp".to_string()),
-        symbol: Some("MONUSDT".to_string()),
-    }]
+    vec![
+        BinanceMarketDataConfigMarket {
+            category: Some("spot".to_string()),
+            symbol: Some("BTCUSDT".to_string()),
+        },
+        BinanceMarketDataConfigMarket {
+            category: Some("spot".to_string()),
+            symbol: Some("ETHUSDT".to_string()),
+        },
+        BinanceMarketDataConfigMarket {
+            category: Some("perp".to_string()),
+            symbol: Some("BTCUSDT".to_string()),
+        },
+        BinanceMarketDataConfigMarket {
+            category: Some("perp".to_string()),
+            symbol: Some("ETHUSDT".to_string()),
+        },
+        BinanceMarketDataConfigMarket {
+            category: Some("perp".to_string()),
+            symbol: Some("MONUSDT".to_string()),
+        },
+    ]
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]

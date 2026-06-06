@@ -451,6 +451,25 @@ mod tests {
     use super::*;
 
     #[test]
+    fn canonical_config_includes_requested_spot_and_perp_markets() {
+        let source = BinanceHistoricalSource::new(None).unwrap();
+        for instrument in [
+            "BINANCE.BTCUSDT",
+            "BINANCE.ETHUSDT",
+            "BINANCE.BTCUSDTP",
+            "BINANCE.ETHUSDTP",
+            "BINANCE.MONUSDTP",
+        ] {
+            assert!(
+                source
+                    .market_for_instrument(&InstrumentId::from(instrument))
+                    .is_ok(),
+                "{instrument} should be configured"
+            );
+        }
+    }
+
+    #[test]
     fn binance_uses_canonical_perp_symbol_suffix() {
         let source = BinanceHistoricalSource {
             markets: vec![BinanceMarketConfig {

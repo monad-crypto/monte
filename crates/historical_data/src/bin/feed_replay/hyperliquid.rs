@@ -106,10 +106,20 @@ impl HyperliquidMarketDataConfigFile {
         });
         let Some(path) = path else {
             return Ok(Self {
-                markets: vec![HyperliquidMarketDataConfigMarket {
-                    coin: Some("MON".to_owned()),
-                    symbol: Some("MONUSDCP".to_owned()),
-                }],
+                markets: vec![
+                    HyperliquidMarketDataConfigMarket {
+                        coin: Some("MON".to_owned()),
+                        symbol: Some("MONUSDCP".to_owned()),
+                    },
+                    HyperliquidMarketDataConfigMarket {
+                        coin: Some("BTC".to_owned()),
+                        symbol: Some("BTCUSDCP".to_owned()),
+                    },
+                    HyperliquidMarketDataConfigMarket {
+                        coin: Some("ETH".to_owned()),
+                        symbol: Some("ETHUSDCP".to_owned()),
+                    },
+                ],
             });
         };
         let raw = std::fs::read_to_string(&path)

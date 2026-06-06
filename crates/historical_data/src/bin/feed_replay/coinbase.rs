@@ -105,10 +105,20 @@ impl CoinbaseMarketDataConfigFile {
         });
         let Some(path) = path else {
             return Ok(Self {
-                markets: vec![CoinbaseMarketDataConfigMarket {
-                    product_id: Some("MON-USD".to_owned()),
-                    symbol: Some("MONUSD".to_owned()),
-                }],
+                markets: vec![
+                    CoinbaseMarketDataConfigMarket {
+                        product_id: Some("MON-USD".to_owned()),
+                        symbol: Some("MONUSD".to_owned()),
+                    },
+                    CoinbaseMarketDataConfigMarket {
+                        product_id: Some("BTC-USD".to_owned()),
+                        symbol: Some("BTCUSD".to_owned()),
+                    },
+                    CoinbaseMarketDataConfigMarket {
+                        product_id: Some("ETH-USD".to_owned()),
+                        symbol: Some("ETHUSD".to_owned()),
+                    },
+                ],
             });
         };
         let raw = std::fs::read_to_string(&path)

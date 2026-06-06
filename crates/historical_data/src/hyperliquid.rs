@@ -326,10 +326,20 @@ impl HyperliquidMarketDataConfigFile {
         else {
             return Ok(Self {
                 websocket_url: None,
-                markets: vec![HyperliquidMarketDataConfigMarket {
-                    coin: Some("MON".to_string()),
-                    symbol: Some("MONUSDCP".to_string()),
-                }],
+                markets: vec![
+                    HyperliquidMarketDataConfigMarket {
+                        coin: Some("MON".to_string()),
+                        symbol: Some("MONUSDCP".to_string()),
+                    },
+                    HyperliquidMarketDataConfigMarket {
+                        coin: Some("BTC".to_string()),
+                        symbol: Some("BTCUSDCP".to_string()),
+                    },
+                    HyperliquidMarketDataConfigMarket {
+                        coin: Some("ETH".to_string()),
+                        symbol: Some("ETHUSDCP".to_string()),
+                    },
+                ],
             });
         };
         let raw = fs::read_to_string(&path)

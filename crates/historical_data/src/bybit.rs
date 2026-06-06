@@ -429,8 +429,24 @@ fn default_markets() -> Vec<BybitMarketDataConfigMarket> {
             symbol: Some("MONUSDT".to_string()),
         },
         BybitMarketDataConfigMarket {
+            category: Some("spot".to_string()),
+            symbol: Some("BTCUSDT".to_string()),
+        },
+        BybitMarketDataConfigMarket {
+            category: Some("spot".to_string()),
+            symbol: Some("ETHUSDT".to_string()),
+        },
+        BybitMarketDataConfigMarket {
             category: Some("linear".to_string()),
             symbol: Some("MONUSDT".to_string()),
+        },
+        BybitMarketDataConfigMarket {
+            category: Some("linear".to_string()),
+            symbol: Some("BTCUSDT".to_string()),
+        },
+        BybitMarketDataConfigMarket {
+            category: Some("linear".to_string()),
+            symbol: Some("ETHUSDT".to_string()),
         },
     ]
 }

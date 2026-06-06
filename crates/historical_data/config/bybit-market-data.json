@@ -1,6 +1,10 @@
 {
   "markets": [
     { "category": "spot", "symbol": "MONUSDT" },
-    { "category": "linear", "symbol": "MONUSDT" }
+    { "category": "spot", "symbol": "BTCUSDT" },
+    { "category": "spot", "symbol": "ETHUSDT" },
+    { "category": "linear", "symbol": "MONUSDT" },
+    { "category": "linear", "symbol": "BTCUSDT" },
+    { "category": "linear", "symbol": "ETHUSDT" }
   ]
 }

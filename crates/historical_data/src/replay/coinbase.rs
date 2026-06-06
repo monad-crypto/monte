@@ -432,6 +432,19 @@ fn coinbase_product_id_from_symbol(value: &str) -> String {
 mod tests {
     use super::*;
 
+    #[test]
+    fn canonical_config_includes_requested_spot_markets() {
+        let source = CoinbaseHistoricalSource::new(None).unwrap();
+        for instrument in ["COINBASE.MONUSD", "COINBASE.BTCUSD", "COINBASE.ETHUSD"] {
+            assert!(
+                source
+                    .market_for_instrument(&InstrumentId::from(instrument))
+                    .is_ok(),
+                "{instrument} should be configured"
+            );
+        }
+    }
+
     fn change(side: Side, price: f64, size: f64) -> CoinbaseLevelChange {
         CoinbaseLevelChange { side, price, size }
     }

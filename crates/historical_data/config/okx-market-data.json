@@ -1,6 +1,10 @@
 {
   "markets": [
     { "category": "spot", "inst_id": "MON-USDT" },
-    { "category": "swap", "inst_id": "MON-USDT-SWAP" }
+    { "category": "spot", "inst_id": "BTC-USDT" },
+    { "category": "spot", "inst_id": "ETH-USDT" },
+    { "category": "swap", "inst_id": "MON-USDT-SWAP" },
+    { "category": "swap", "inst_id": "BTC-USDT-SWAP" },
+    { "category": "swap", "inst_id": "ETH-USDT-SWAP" }
   ]
 }

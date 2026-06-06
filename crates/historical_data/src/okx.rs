@@ -365,10 +365,12 @@ fn parse_markets(config: OkxMarketDataConfigFile) -> Result<Vec<MarketConfig>> {
                 .map(OkxCategory::parse)
                 .transpose()?
                 .unwrap_or(OkxCategory::Swap);
-            let symbol = market.symbol.unwrap_or_else(|| "MONUSDT".to_string());
-            let inst_id = market
-                .inst_id
-                .unwrap_or_else(|| category.inst_id_from_symbol(&symbol));
+            let inst_id = market.inst_id;
+            let symbol = market
+                .symbol
+                .or_else(|| inst_id.as_deref().map(normalize_symbol))
+                .unwrap_or_else(|| "MONUSDT".to_string());
+            let inst_id = inst_id.unwrap_or_else(|| category.inst_id_from_symbol(&symbol));
             Ok(MarketConfig {
                 category,
                 inst_id: normalize_inst_id(&inst_id),
@@ -386,8 +388,28 @@ fn default_markets() -> Vec<OkxMarketDataConfigMarket> {
             symbol: None,
         },
         OkxMarketDataConfigMarket {
+            category: Some("spot".to_string()),
+            inst_id: Some("BTC-USDT".to_string()),
+            symbol: None,
+        },
+        OkxMarketDataConfigMarket {
+            category: Some("spot".to_string()),
+            inst_id: Some("ETH-USDT".to_string()),
+            symbol: None,
+        },
+        OkxMarketDataConfigMarket {
             category: Some("swap".to_string()),
             inst_id: Some("MON-USDT-SWAP".to_string()),
+            symbol: None,
+        },
+        OkxMarketDataConfigMarket {
+            category: Some("swap".to_string()),
+            inst_id: Some("BTC-USDT-SWAP".to_string()),
+            symbol: None,
+        },
+        OkxMarketDataConfigMarket {
+            category: Some("swap".to_string()),
+            inst_id: Some("ETH-USDT-SWAP".to_string()),
             symbol: None,
         },
     ]

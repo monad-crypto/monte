@@ -3,6 +3,14 @@
     {
       "coin": "MON",
       "symbol": "MONUSDCP"
+    },
+    {
+      "coin": "BTC",
+      "symbol": "BTCUSDCP"
+    },
+    {
+      "coin": "ETH",
+      "symbol": "ETHUSDCP"
     }
   ]
 }

@@ -389,6 +389,23 @@ mod tests {
     use super::*;
 
     #[test]
+    fn canonical_config_includes_requested_perp_markets() {
+        let source = HyperliquidHistoricalSource::new(None).unwrap();
+        for instrument in [
+            "HYPERLIQUID.MONUSDCP",
+            "HYPERLIQUID.BTCUSDCP",
+            "HYPERLIQUID.ETHUSDCP",
+        ] {
+            assert!(
+                source
+                    .market_for_instrument(&InstrumentId::from(instrument))
+                    .is_ok(),
+                "{instrument} should be configured"
+            );
+        }
+    }
+
+    #[test]
     fn hyperliquid_uses_configured_canonical_symbol() {
         let source = HyperliquidHistoricalSource {
             markets: vec![HyperliquidMarketConfig {

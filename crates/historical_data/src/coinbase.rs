@@ -335,10 +335,20 @@ impl CoinbaseMarketDataConfigFile {
         else {
             return Ok(Self {
                 websocket_url: None,
-                markets: vec![CoinbaseMarketDataConfigMarket {
-                    product_id: Some("MON-USD".to_string()),
-                    symbol: Some("MONUSD".to_string()),
-                }],
+                markets: vec![
+                    CoinbaseMarketDataConfigMarket {
+                        product_id: Some("MON-USD".to_string()),
+                        symbol: Some("MONUSD".to_string()),
+                    },
+                    CoinbaseMarketDataConfigMarket {
+                        product_id: Some("BTC-USD".to_string()),
+                        symbol: Some("BTCUSD".to_string()),
+                    },
+                    CoinbaseMarketDataConfigMarket {
+                        product_id: Some("ETH-USD".to_string()),
+                        symbol: Some("ETHUSD".to_string()),
+                    },
+                ],
             });
         };
         let raw = fs::read_to_string(&path)

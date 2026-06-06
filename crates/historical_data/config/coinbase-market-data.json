@@ -3,6 +3,14 @@
     {
       "product_id": "MON-USD",
       "symbol": "MONUSD"
+    },
+    {
+      "product_id": "BTC-USD",
+      "symbol": "BTCUSD"
+    },
+    {
+      "product_id": "ETH-USD",
+      "symbol": "ETHUSD"
     }
   ]
 }

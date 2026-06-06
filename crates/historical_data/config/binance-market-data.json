@@ -1,6 +1,9 @@
 {
   "markets": [
     { "category": "spot", "symbol": "BTCUSDT" },
+    { "category": "spot", "symbol": "ETHUSDT" },
+    { "category": "perp", "symbol": "BTCUSDT" },
+    { "category": "perp", "symbol": "ETHUSDT" },
     { "category": "perp", "symbol": "MONUSDT" }
   ]
 }

@@ -33,9 +33,12 @@ impl OkxHistoricalSource {
                         .map(OkxCategory::parse)
                         .transpose()?
                         .unwrap_or(OkxCategory::Swap);
-                    let symbol = market.symbol.unwrap_or_else(|| "MONUSDT".to_owned());
-                    let inst_id = market
-                        .inst_id
+                    let inst_id = market.inst_id;
+                    let symbol = market
+                        .symbol
+                        .or_else(|| inst_id.as_deref().map(normalize_okx_symbol))
+                        .unwrap_or_else(|| "MONUSDT".to_owned());
+                    let inst_id = inst_id
                         .unwrap_or_else(|| category.inst_id_from_symbol(&symbol));
                     Ok(OkxMarketConfig {
                         category,
@@ -477,6 +480,26 @@ fn normalize_okx_symbol(value: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn canonical_config_includes_requested_spot_and_perp_markets() {
+        let source = OkxHistoricalSource::new(None).unwrap();
+        for instrument in [
+            "OKX.MONUSDT",
+            "OKX.BTCUSDT",
+            "OKX.ETHUSDT",
+            "OKX.MONUSDTP",
+            "OKX.BTCUSDTP",
+            "OKX.ETHUSDTP",
+        ] {
+            assert!(
+                source
+                    .market_for_instrument(&InstrumentId::from(instrument))
+                    .is_ok(),
+                "{instrument} should be configured"
+            );
+        }
+    }
 
     #[test]
     fn okx_uses_canonical_perp_symbol_suffix() {

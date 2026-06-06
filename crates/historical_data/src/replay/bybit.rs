@@ -448,6 +448,26 @@ fn normalize_bybit_symbol(value: &str) -> String {
 mod tests {
     use super::*;
 
+    #[test]
+    fn canonical_config_includes_requested_spot_and_perp_markets() {
+        let source = BybitHistoricalSource::new(None).unwrap();
+        for instrument in [
+            "BYBIT.MONUSDT",
+            "BYBIT.BTCUSDT",
+            "BYBIT.ETHUSDT",
+            "BYBIT.MONUSDTP",
+            "BYBIT.BTCUSDTP",
+            "BYBIT.ETHUSDTP",
+        ] {
+            assert!(
+                source
+                    .market_for_instrument(&InstrumentId::from(instrument))
+                    .is_ok(),
+                "{instrument} should be configured"
+            );
+        }
+    }
+
     fn change(side: Side, price: f64, size: f64) -> BybitLevelChange {
         BybitLevelChange { side, price, size }
     }
