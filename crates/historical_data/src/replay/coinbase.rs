@@ -1,9 +1,9 @@
+use crate::avro_files::discover_avro_files;
 use algo_mm_core::{InstrumentId, Side, Timestamp};
 use algo_mm_feed::{BookOrder, BookUpdate, FeedBookLevel, TradeUpdate};
 use algo_mm_strategy::{BookSnapshot, MarketDataPacket, MarketDataUpdate};
 use anyhow::{Context, Result, anyhow, bail};
 use apache_avro::{Reader, types::Value as AvroValue};
-use chrono::{Datelike, TimeZone, Utc};
 use serde::Deserialize;
 use std::{
     fs::{self, File},
@@ -12,7 +12,7 @@ use std::{
 
 use super::{
     THREE_HOURS_NS, array_field, canonical_market_data_config_path, collect_packets, double_field,
-    floor_to_window_start, long_field, record_fields, side_field, union_record_field,
+    long_field, record_fields, side_field, union_record_field,
 };
 
 pub(crate) struct CoinbaseHistoricalSource {
@@ -82,20 +82,15 @@ impl CoinbaseHistoricalSource {
         end_ns: i64,
         events: &mut Vec<CoinbaseRawEvent>,
     ) -> Result<()> {
-        let mut window_start_ns = floor_to_window_start(start_ns);
-        while window_start_ns < end_ns {
-            let path = market_data_file_path(market_data_root, product_id, window_start_ns);
-            if path.exists() {
-                read_event_file(&path, start_ns, end_ns, events)?;
-            }
-            window_start_ns += THREE_HOURS_NS;
+        let partition_root = market_data_partition_root(market_data_root, product_id);
+        for path in discover_avro_files(&partition_root, start_ns, end_ns)? {
+            read_event_file(&path, start_ns, end_ns, events)?;
         }
         Ok(())
     }
 
     fn market_for_instrument(&self, instrument: &InstrumentId) -> Result<CoinbaseMarketConfig> {
-        self
-            .markets
+        self.markets
             .iter()
             .find(|market| market.instrument() == instrument.as_str())
             .cloned()
@@ -388,20 +383,11 @@ fn level_change(fields: &[(String, AvroValue)]) -> Result<CoinbaseLevelChange> {
     })
 }
 
-fn market_data_file_path(
-    market_data_root: &Path,
-    product_id: &str,
-    window_start_ns: i64,
-) -> PathBuf {
-    let dt = Utc.timestamp_nanos(window_start_ns);
+fn market_data_partition_root(market_data_root: &Path, product_id: &str) -> PathBuf {
     market_data_root
         .join("coinbase")
         .join("events")
         .join(product_id)
-        .join(format!("{:04}", dt.year()))
-        .join(format!("{:02}", dt.month()))
-        .join(format!("{:02}", dt.day()))
-        .join(format!("{window_start_ns}.avro"))
 }
 
 fn normalize_coinbase_product_id(value: &str) -> String {

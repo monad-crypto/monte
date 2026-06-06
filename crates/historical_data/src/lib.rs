@@ -5,6 +5,7 @@
 //! exchanges can be added without changing Strategy Runner or Signal Dump
 //! consumers.
 
+pub mod avro_files;
 pub mod binance;
 pub mod bybit;
 pub mod coinbase;

@@ -265,7 +265,9 @@ def find_missing_partitions(
             snapshot_path = partition_path(
                 market_data_root, "snapshot", market.address, window_start_ns
             )
-            if not snapshot_path.exists():
+            if not partition_exists(
+                market_data_root, "snapshot", market.address, window_start_ns
+            ):
                 window_has_missing_snapshot = True
                 missing.append(
                     MissingPartition(
@@ -277,7 +279,9 @@ def find_missing_partitions(
             incremental_path = partition_path(
                 market_data_root, "incremental", market.address, window_start_ns
             )
-            if incremental_path.exists():
+            if partition_exists(
+                market_data_root, "incremental", market.address, window_start_ns
+            ):
                 continue
             candidate = MissingPartition(
                 "incremental", market, window_start_ns, incremental_path
@@ -349,21 +353,32 @@ def copy_generated_partitions(
     not_generated: list[MissingPartition] = []
 
     for partition in missing:
-        generated = partition_path(
+        generated_files = partition_files(
             tmp_root,
             partition.dataset,
             partition.market.address,
             partition.window_start_ns,
         )
+        existing_files = []
         if partition.path.exists():
+            existing_files.append(partition.path)
+        existing_files.extend(
+            sorted(partition.path.parent.glob(f"{partition.window_start_ns}_*.avro"))
+        )
+        if existing_files:
             skipped_existing += 1
             continue
-        if not generated.exists():
+        if not generated_files:
             not_generated.append(partition)
             continue
         partition.path.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copy2(generated, partition.path)
-        copied += 1
+        for generated in generated_files:
+            destination = partition.path.with_name(generated.name)
+            if destination.exists():
+                skipped_existing += 1
+                continue
+            shutil.copy2(generated, destination)
+            copied += 1
 
     print(f"Copied {copied} generated partition file(s).")
     if skipped_existing:
@@ -423,6 +438,14 @@ def market_data_config_path() -> Path | None:
 def partition_path(
     market_data_root: Path, dataset: str, address: str, window_start_ns: int
 ) -> Path:
+    return partition_dir(market_data_root, dataset, address, window_start_ns) / (
+        f"{window_start_ns}.avro"
+    )
+
+
+def partition_dir(
+    market_data_root: Path, dataset: str, address: str, window_start_ns: int
+) -> Path:
     dt = datetime.fromtimestamp(window_start_ns // SECOND_NS, tz=timezone.utc)
     return (
         market_data_root
@@ -432,8 +455,25 @@ def partition_path(
         / f"{dt.year:04}"
         / f"{dt.month:02}"
         / f"{dt.day:02}"
-        / f"{window_start_ns}.avro"
     )
+
+
+def partition_files(
+    market_data_root: Path, dataset: str, address: str, window_start_ns: int
+) -> list[Path]:
+    directory = partition_dir(market_data_root, dataset, address, window_start_ns)
+    active = directory / f"{window_start_ns}.avro"
+    files = []
+    if active.exists():
+        files.append(active)
+    files.extend(sorted(directory.glob(f"{window_start_ns}_*.avro")))
+    return files
+
+
+def partition_exists(
+    market_data_root: Path, dataset: str, address: str, window_start_ns: int
+) -> bool:
+    return bool(partition_files(market_data_root, dataset, address, window_start_ns))
 
 
 def writer_end_block(rpc: RpcClient, write_end_ns: int, confirmed_head: int) -> int:

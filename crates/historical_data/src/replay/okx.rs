@@ -1,9 +1,9 @@
+use crate::avro_files::discover_avro_files;
 use algo_mm_core::{InstrumentId, Side, Timestamp};
 use algo_mm_feed::{BookOrder, BookUpdate, FeedBookLevel, TradeUpdate};
 use algo_mm_strategy::{BookSnapshot, MarketDataPacket, MarketDataUpdate};
 use anyhow::{Context, Result, anyhow, bail};
 use apache_avro::{Reader, types::Value as AvroValue};
-use chrono::{Datelike, TimeZone, Utc};
 use serde::Deserialize;
 use std::{
     fs::{self, File},
@@ -12,7 +12,7 @@ use std::{
 
 use super::{
     THREE_HOURS_NS, array_field, canonical_market_data_config_path, collect_packets, double_field,
-    floor_to_window_start, long_field, record_fields, side_field, union_record_field,
+    long_field, record_fields, side_field, union_record_field,
 };
 
 pub(crate) struct OkxHistoricalSource {
@@ -38,8 +38,7 @@ impl OkxHistoricalSource {
                         .symbol
                         .or_else(|| inst_id.as_deref().map(normalize_okx_symbol))
                         .unwrap_or_else(|| "MONUSDT".to_owned());
-                    let inst_id = inst_id
-                        .unwrap_or_else(|| category.inst_id_from_symbol(&symbol));
+                    let inst_id = inst_id.unwrap_or_else(|| category.inst_id_from_symbol(&symbol));
                     Ok(OkxMarketConfig {
                         category,
                         inst_id: normalize_okx_inst_id(&inst_id),
@@ -89,20 +88,15 @@ impl OkxHistoricalSource {
         end_ns: i64,
         events: &mut Vec<OkxRawEvent>,
     ) -> Result<()> {
-        let mut window_start_ns = floor_to_window_start(start_ns);
-        while window_start_ns < end_ns {
-            let path = market_data_file_path(market_data_root, category, inst_id, window_start_ns);
-            if path.exists() {
-                read_event_file(&path, start_ns, end_ns, events)?;
-            }
-            window_start_ns += THREE_HOURS_NS;
+        let partition_root = market_data_partition_root(market_data_root, category, inst_id);
+        for path in discover_avro_files(&partition_root, start_ns, end_ns)? {
+            read_event_file(&path, start_ns, end_ns, events)?;
         }
         Ok(())
     }
 
     fn market_for_instrument(&self, instrument: &InstrumentId) -> Result<OkxMarketConfig> {
-        self
-            .markets
+        self.markets
             .iter()
             .find(|market| market.matches_instrument(instrument.as_str()))
             .cloned()
@@ -447,22 +441,16 @@ fn level_change(fields: &[(String, AvroValue)]) -> Result<OkxLevelChange> {
     })
 }
 
-fn market_data_file_path(
+fn market_data_partition_root(
     market_data_root: &Path,
     category: OkxCategory,
     inst_id: &str,
-    window_start_ns: i64,
 ) -> PathBuf {
-    let dt = Utc.timestamp_nanos(window_start_ns);
     market_data_root
         .join("okx")
         .join(category.as_str())
         .join("events")
         .join(inst_id)
-        .join(format!("{:04}", dt.year()))
-        .join(format!("{:02}", dt.month()))
-        .join(format!("{:02}", dt.day()))
-        .join(format!("{window_start_ns}.avro"))
 }
 
 fn normalize_okx_inst_id(value: &str) -> String {
@@ -515,11 +503,7 @@ mod tests {
             .unwrap();
         assert_eq!(market.category, OkxCategory::Swap);
         assert_eq!(market.inst_id, "MON-USDT-SWAP");
-        for alias in [
-            "OKX_SPOT.MONUSDT",
-            "OKX_PERP.MONUSDT",
-            "OKX_SWAP.MONUSDT",
-        ] {
+        for alias in ["OKX_SPOT.MONUSDT", "OKX_PERP.MONUSDT", "OKX_SWAP.MONUSDT"] {
             assert!(
                 source
                     .market_for_instrument(&InstrumentId::from(alias))

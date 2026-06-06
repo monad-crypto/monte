@@ -78,12 +78,20 @@ impl HistoricalMarketDataReader {
                 .load_packets(&self.market_data_root, instrument, start_ns, end_ns),
             "COINBASE" => CoinbaseHistoricalSource::new(self.market_data_config.clone())?
                 .load_packets(&self.market_data_root, instrument, start_ns, end_ns),
-            "BYBIT" => BybitHistoricalSource::new(self.market_data_config.clone())?
-                .load_packets(&self.market_data_root, instrument, start_ns, end_ns),
+            "BYBIT" => BybitHistoricalSource::new(self.market_data_config.clone())?.load_packets(
+                &self.market_data_root,
+                instrument,
+                start_ns,
+                end_ns,
+            ),
             "BINANCE" => BinanceHistoricalSource::new(self.market_data_config.clone())?
                 .load_packets(&self.market_data_root, instrument, start_ns, end_ns),
-            "OKX" => OkxHistoricalSource::new(self.market_data_config.clone())?
-                .load_packets(&self.market_data_root, instrument, start_ns, end_ns),
+            "OKX" => OkxHistoricalSource::new(self.market_data_config.clone())?.load_packets(
+                &self.market_data_root,
+                instrument,
+                start_ns,
+                end_ns,
+            ),
             other => bail!("unsupported historical market data exchange {other}"),
         }
     }
@@ -328,10 +336,6 @@ fn scaled_decimal_to_f64(value: &BigInt, scale: i32) -> Result<f64> {
         .to_f64()
         .ok_or_else(|| anyhow!("decimal value does not fit in f64"))?;
     Ok(value / 10_f64.powi(scale))
-}
-
-fn floor_to_window_start(timestamp_ns: i64) -> i64 {
-    timestamp_ns.div_euclid(THREE_HOURS_NS) * THREE_HOURS_NS
 }
 
 fn env_var_any(keys: &[&str]) -> Option<String> {

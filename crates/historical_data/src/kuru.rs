@@ -1,3 +1,4 @@
+use crate::avro_files::{finalize_avro_file, find_avro_file_by_start};
 use anyhow::{Context, Result, anyhow, bail};
 use apache_avro::{Codec, Decimal, Schema, Writer, types::Value};
 use chrono::{Datelike, TimeZone, Utc};
@@ -158,12 +159,16 @@ impl App {
         self.flush_and_checkpoint().await?;
 
         if !self.config.follow {
+            self.finalize_and_checkpoint().await?;
             return Ok(());
         }
 
         loop {
             match self.live_loop().await {
-                Ok(()) => return Ok(()),
+                Ok(()) => {
+                    self.finalize_and_checkpoint().await?;
+                    return Ok(());
+                }
                 Err(error) => {
                     eprintln!("websocket loop failed: {error:#}");
                     time::sleep(Duration::from_secs(3)).await;
@@ -466,6 +471,14 @@ impl App {
             .collect::<Result<Vec<_>>>()?;
 
         self.checkpoint.save(&self.config.checkpoint_path)
+    }
+
+    async fn finalize_and_checkpoint(&mut self) -> Result<()> {
+        for market in self.markets.values_mut() {
+            market.incremental_writer.close()?;
+            market.snapshot_writer.close()?;
+        }
+        self.flush_and_checkpoint().await
     }
 
     async fn block_info(&mut self, block_number: u64) -> Result<BlockInfo> {
@@ -1015,6 +1028,13 @@ impl DatasetKind {
             DatasetKind::Snapshot => "snapshot",
         }
     }
+
+    fn timestamp_fields(self) -> &'static [&'static str] {
+        match self {
+            DatasetKind::Incremental => &["timestampNs"],
+            DatasetKind::Snapshot => &["snapshotTimestampNs"],
+        }
+    }
 }
 
 struct RotatingAvroWriter {
@@ -1025,12 +1045,14 @@ struct RotatingAvroWriter {
     market_symbol: String,
     market_address: Address20,
     current: Option<OpenAvroFile>,
+    last_appendable_file: Option<PersistedOpenFile>,
     known_markers: HashMap<i64, [u8; 16]>,
 }
 
 struct OpenAvroFile {
     window_start_ns: i64,
     marker: [u8; 16],
+    path: PathBuf,
     writer: Writer<'static, BufWriter<File>>,
 }
 
@@ -1058,6 +1080,7 @@ impl RotatingAvroWriter {
             market_symbol: market.symbol.clone(),
             market_address: market.address,
             current: None,
+            last_appendable_file: resume_state,
             known_markers,
         }
     }
@@ -1084,11 +1107,18 @@ impl RotatingAvroWriter {
         Ok(())
     }
 
+    fn close(&mut self) -> Result<()> {
+        self.close_current()
+    }
+
     fn current_file_state(&self) -> Option<PersistedOpenFile> {
-        self.current.as_ref().map(|current| PersistedOpenFile {
-            window_start_ns: current.window_start_ns,
-            marker_hex: hex::encode(current.marker),
-        })
+        self.current
+            .as_ref()
+            .map(|current| PersistedOpenFile {
+                window_start_ns: current.window_start_ns,
+                marker_hex: hex::encode(current.marker),
+            })
+            .or_else(|| self.last_appendable_file.clone())
     }
 
     fn ensure_open(&mut self, window_start_ns: i64) -> Result<()> {
@@ -1101,8 +1131,29 @@ impl RotatingAvroWriter {
             return Ok(());
         }
 
-        self.flush()?;
+        self.close_current()?;
         self.current = Some(self.open_file(window_start_ns)?);
+        Ok(())
+    }
+
+    fn close_current(&mut self) -> Result<()> {
+        let Some(mut current) = self.current.take() else {
+            return Ok(());
+        };
+        current
+            .writer
+            .flush()
+            .context("failed to flush Avro writer")?;
+        drop(current.writer);
+        finalize_avro_file(
+            &current.path,
+            current.window_start_ns,
+            self.dataset_kind.timestamp_fields(),
+        )?;
+        self.last_appendable_file = Some(PersistedOpenFile {
+            window_start_ns: current.window_start_ns,
+            marker_hex: hex::encode(current.marker),
+        });
         Ok(())
     }
 
@@ -1113,7 +1164,7 @@ impl RotatingAvroWriter {
                 .with_context(|| format!("failed to create {}", parent.display()))?;
         }
 
-        if path.exists() {
+        if let Some(existing_path) = find_avro_file_by_start(&path, window_start_ns)? {
             let marker = self
                 .known_markers
                 .get(&window_start_ns)
@@ -1124,6 +1175,15 @@ impl RotatingAvroWriter {
                         path.display()
                     )
                 })?;
+            if existing_path != path {
+                fs::rename(&existing_path, &path).with_context(|| {
+                    format!(
+                        "failed to rename {} -> {} for Avro append",
+                        existing_path.display(),
+                        path.display()
+                    )
+                })?;
+            }
             let file = OpenOptions::new()
                 .create(true)
                 .append(true)
@@ -1134,6 +1194,7 @@ impl RotatingAvroWriter {
             return Ok(OpenAvroFile {
                 window_start_ns,
                 marker,
+                path,
                 writer,
             });
         }
@@ -1180,6 +1241,7 @@ impl RotatingAvroWriter {
         Ok(OpenAvroFile {
             window_start_ns,
             marker,
+            path,
             writer,
         })
     }

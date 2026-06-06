@@ -1,8 +1,8 @@
 use algo_mm_core::Side;
 use algo_mm_feed::{Feed, FeedBookLevel};
+use algo_mm_historical_data::avro_files::discover_avro_files;
 use anyhow::{Context, Result, anyhow, bail};
 use apache_avro::{Reader, types::Value as AvroValue};
-use chrono::{Datelike, TimeZone, Utc};
 use serde::Deserialize;
 use std::{
     fs::File,
@@ -11,10 +11,10 @@ use std::{
 
 use super::{
     Args, BOOK_DEPTH, EventTypeMatch, LEVEL_INDEX_WIDTH, THREE_HOURS_NS, array_field, better_price,
-    double_field, enum_string_field, env_var_any, feed_levels, field, floor_to_window_start,
-    format_timestamp, format_total, level_index, long_field, print_feed_book, print_field,
-    record_fields, replace_feed, replace_feed_side, set_aggregate_feed_level, side_field,
-    side_label, string_array_field, string_field, union_record_field,
+    double_field, enum_string_field, env_var_any, feed_levels, field, format_timestamp,
+    format_total, level_index, long_field, print_feed_book, print_field, record_fields,
+    replace_feed, replace_feed_side, set_aggregate_feed_level, side_field, side_label,
+    string_array_field, string_field, union_record_field,
 };
 
 pub(super) struct HyperliquidFeedReplay {
@@ -76,17 +76,10 @@ impl HyperliquidFeedReplay {
     where
         F: FnMut(&HyperliquidMarketEvent) -> Result<()>,
     {
-        let mut window_start_ns = floor_to_window_start(start_ns);
-        while window_start_ns < end_ns {
-            let path = hyperliquid_event_file_path(
-                &self.args.market_data_root,
-                &self.market.coin,
-                window_start_ns,
-            );
-            if path.exists() {
-                read_hyperliquid_event_file(&path, start_ns, end_ns, &mut on_event)?;
-            }
-            window_start_ns += THREE_HOURS_NS;
+        let partition_root =
+            hyperliquid_event_partition_root(&self.args.market_data_root, &self.market.coin);
+        for path in discover_avro_files(&partition_root, start_ns, end_ns)? {
+            read_hyperliquid_event_file(&path, start_ns, end_ns, &mut on_event)?;
         }
         Ok(())
     }
@@ -535,20 +528,11 @@ fn hyperliquid_level(fields: &[(String, AvroValue)]) -> Result<HyperliquidLevel>
     })
 }
 
-fn hyperliquid_event_file_path(
-    market_data_root: &Path,
-    coin: &str,
-    window_start_ns: i64,
-) -> PathBuf {
-    let dt = Utc.timestamp_nanos(window_start_ns);
+fn hyperliquid_event_partition_root(market_data_root: &Path, coin: &str) -> PathBuf {
     market_data_root
         .join("hyperliquid")
         .join("events")
         .join(coin)
-        .join(format!("{:04}", dt.year()))
-        .join(format!("{:02}", dt.month()))
-        .join(format!("{:02}", dt.day()))
-        .join(format!("{window_start_ns}.avro"))
 }
 
 fn normalize_hyperliquid_coin(value: &str) -> String {

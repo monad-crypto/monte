@@ -1,8 +1,8 @@
 use algo_mm_core::Side;
 use algo_mm_feed::{BookUpdate, Feed, FeedBookLevel};
+use algo_mm_historical_data::avro_files::discover_avro_files;
 use anyhow::{Context, Result, anyhow, bail};
 use apache_avro::{Reader, types::Value as AvroValue};
-use chrono::{Datelike, TimeZone, Utc};
 use serde::Deserialize;
 use std::{
     fs::File,
@@ -11,10 +11,9 @@ use std::{
 
 use super::{
     Args, BOOK_DEPTH, EventTypeMatch, LEVEL_INDEX_WIDTH, THREE_HOURS_NS, array_field, double_field,
-    enum_string_field, env_var_any, feed_quantity_at, floor_to_window_start, format_timestamp,
-    format_total, level_index, long_field, optional_long_union_field, print_feed_book, print_field,
-    record_fields, replace_feed, side_field, side_label, string_field, timestamp_u64,
-    union_record_field,
+    enum_string_field, env_var_any, feed_quantity_at, format_timestamp, format_total, level_index,
+    long_field, optional_long_union_field, print_feed_book, print_field, record_fields,
+    replace_feed, side_field, side_label, string_field, timestamp_u64, union_record_field,
 };
 
 pub(super) struct CoinbaseFeedReplay {
@@ -76,17 +75,10 @@ impl CoinbaseFeedReplay {
     where
         F: FnMut(&CoinbaseMarketEvent) -> Result<()>,
     {
-        let mut window_start_ns = floor_to_window_start(start_ns);
-        while window_start_ns < end_ns {
-            let path = coinbase_event_file_path(
-                &self.args.market_data_root,
-                &self.market.product_id,
-                window_start_ns,
-            );
-            if path.exists() {
-                read_coinbase_event_file(&path, start_ns, end_ns, &mut on_event)?;
-            }
-            window_start_ns += THREE_HOURS_NS;
+        let partition_root =
+            coinbase_event_partition_root(&self.args.market_data_root, &self.market.product_id);
+        for path in discover_avro_files(&partition_root, start_ns, end_ns)? {
+            read_coinbase_event_file(&path, start_ns, end_ns, &mut on_event)?;
         }
         Ok(())
     }
@@ -514,20 +506,11 @@ fn coinbase_level_change(fields: &[(String, AvroValue)]) -> Result<CoinbaseLevel
     })
 }
 
-fn coinbase_event_file_path(
-    market_data_root: &Path,
-    product_id: &str,
-    window_start_ns: i64,
-) -> PathBuf {
-    let dt = Utc.timestamp_nanos(window_start_ns);
+fn coinbase_event_partition_root(market_data_root: &Path, product_id: &str) -> PathBuf {
     market_data_root
         .join("coinbase")
         .join("events")
         .join(product_id)
-        .join(format!("{:04}", dt.year()))
-        .join(format!("{:02}", dt.month()))
-        .join(format!("{:02}", dt.day()))
-        .join(format!("{window_start_ns}.avro"))
 }
 
 fn normalize_coinbase_product_id(value: &str) -> String {

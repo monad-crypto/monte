@@ -1,9 +1,9 @@
+use crate::avro_files::discover_avro_files;
 use algo_mm_core::{InstrumentId, Side, Timestamp};
 use algo_mm_feed::{BlockchainAttrs, BookOrder, BookUpdate, FeedBookLevel, TradeUpdate};
 use algo_mm_strategy::{BookSnapshot, MarketDataPacket, MarketDataUpdate};
 use anyhow::{Context, Result, anyhow, bail};
 use apache_avro::{Reader, types::Value as AvroValue};
-use chrono::{Datelike, TimeZone, Utc};
 use serde::Deserialize;
 use std::{
     collections::BTreeMap,
@@ -13,8 +13,7 @@ use std::{
 
 use super::{
     THREE_HOURS_NS, array_field, blockchain_attrs, canonical_market_data_config_path,
-    collect_packets, decimal_to_f64, floor_to_window_start, long_field, record_fields, side_field,
-    union_record_field,
+    collect_packets, decimal_to_f64, long_field, record_fields, side_field, union_record_field,
 };
 
 pub(crate) struct KuruHistoricalSource {
@@ -110,20 +109,11 @@ impl KuruHistoricalSource {
         start_ns: i64,
         target_ns: i64,
     ) -> Result<Option<KuruRawBookEvent>> {
-        let mut window_start_ns = floor_to_window_start(start_ns);
-        let target_window_start_ns = floor_to_window_start(target_ns);
         let mut latest = None;
-        while window_start_ns <= target_window_start_ns {
-            let path = market_data_file_path(
-                market_data_root,
-                "snapshot",
-                market_address,
-                window_start_ns,
-            );
-            if path.exists() {
-                read_latest_snapshot_file(&path, start_ns, target_ns, &mut latest)?;
-            }
-            window_start_ns += THREE_HOURS_NS;
+        let partition_root =
+            market_data_partition_root(market_data_root, "snapshot", market_address);
+        for path in discover_avro_files(&partition_root, start_ns, target_ns.saturating_add(1))? {
+            read_latest_snapshot_file(&path, start_ns, target_ns, &mut latest)?;
         }
         Ok(latest)
     }
@@ -136,18 +126,10 @@ impl KuruHistoricalSource {
         end_ns: i64,
         events: &mut Vec<KuruRawBookEvent>,
     ) -> Result<()> {
-        let mut window_start_ns = floor_to_window_start(start_ns);
-        while window_start_ns < end_ns {
-            let path = market_data_file_path(
-                market_data_root,
-                "incremental",
-                market_address,
-                window_start_ns,
-            );
-            if path.exists() {
-                read_incremental_file(&path, start_ns, end_ns, events)?;
-            }
-            window_start_ns += THREE_HOURS_NS;
+        let partition_root =
+            market_data_partition_root(market_data_root, "incremental", market_address);
+        for path in discover_avro_files(&partition_root, start_ns, end_ns)? {
+            read_incremental_file(&path, start_ns, end_ns, events)?;
         }
         Ok(())
     }
@@ -523,21 +505,15 @@ fn incremental_action(fields: &[(String, AvroValue)]) -> Result<KuruIncrementalA
     }
 }
 
-fn market_data_file_path(
+fn market_data_partition_root(
     market_data_root: &Path,
     dataset: &str,
     market_address: &str,
-    window_start_ns: i64,
 ) -> PathBuf {
-    let dt = Utc.timestamp_nanos(window_start_ns);
     market_data_root
         .join("kuru")
         .join(dataset)
         .join(market_address)
-        .join(format!("{:04}", dt.year()))
-        .join(format!("{:02}", dt.month()))
-        .join(format!("{:02}", dt.day()))
-        .join(format!("{window_start_ns}.avro"))
 }
 
 fn normalize_address(value: &str) -> Result<String> {

@@ -473,10 +473,6 @@ fn fixed_hex_field(fields: &[(String, AvroValue)], name: &str) -> Result<String>
     }
 }
 
-fn floor_to_window_start(timestamp_ns: i64) -> i64 {
-    timestamp_ns.div_euclid(THREE_HOURS_NS) * THREE_HOURS_NS
-}
-
 fn format_timestamp(timestamp_ns: i64) -> String {
     DateTime::<Utc>::from_timestamp_nanos(timestamp_ns).to_rfc3339_opts(SecondsFormat::Nanos, true)
 }

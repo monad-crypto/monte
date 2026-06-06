@@ -1,3 +1,4 @@
+use crate::avro_files::{finalize_avro_file, floor_to_utc_day_start, next_utc_day_start};
 use algo_mm_core::Side;
 use anyhow::{Context, Result, anyhow, bail};
 use apache_avro::{Codec, Schema, Writer, types::Value};
@@ -18,7 +19,6 @@ use tokio_tungstenite::{connect_async, tungstenite::Message};
 
 const OKX_DATA_DIR_NAME: &str = "okx";
 const DEFAULT_WS_URL: &str = "wss://ws.okx.com:8443/ws/v5/public";
-const THREE_HOURS_NS: i64 = 3 * 60 * 60 * 1_000_000_000;
 
 pub async fn run_from_env() -> Result<()> {
     dotenv().ok();
@@ -44,7 +44,8 @@ struct CategoryApp {
 impl CategoryApp {
     fn from_config(config: Config, schema: &'static Schema) -> Result<Vec<Self>> {
         let lookback_ns = config.initial_lookback.as_nanos().min(i64::MAX as u128) as i64;
-        let min_event_timestamp_ns = now_timestamp_ns()?.saturating_sub(lookback_ns);
+        let capture_start_ns = now_timestamp_ns()?;
+        let min_event_timestamp_ns = capture_start_ns.saturating_sub(lookback_ns);
         let mut apps = Vec::new();
         for category in [OkxCategory::Spot, OkxCategory::Swap] {
             let markets = config
@@ -61,6 +62,7 @@ impl CategoryApp {
                                 config.avro_codec.codec(),
                                 config.data_dir.clone(),
                                 market,
+                                capture_start_ns,
                             ),
                             sequence_number: 0,
                         },
@@ -85,6 +87,12 @@ impl CategoryApp {
     }
 
     async fn run(mut self) -> Result<()> {
+        let result = self.run_loop().await;
+        let close_result = self.close_writers();
+        result.and(close_result)
+    }
+
+    async fn run_loop(&mut self) -> Result<()> {
         let (mut ws, _) = connect_async(&self.ws_url)
             .await
             .with_context(|| format!("failed to connect {}", self.ws_url))?;
@@ -147,8 +155,12 @@ impl CategoryApp {
             }
         }
 
+        Ok(())
+    }
+
+    fn close_writers(&mut self) -> Result<()> {
         for market in self.markets.values_mut() {
-            market.writer.flush()?;
+            market.writer.close()?;
         }
         Ok(())
     }
@@ -601,11 +613,14 @@ struct RotatingAvroWriter {
     codec: Codec,
     data_dir: PathBuf,
     market: MarketConfig,
+    capture_start_ns: i64,
     current: Option<OpenAvroFile>,
 }
 
 struct OpenAvroFile {
-    window_start_ns: i64,
+    segment_start_ns: i64,
+    segment_end_ns: i64,
+    path: PathBuf,
     writer: Writer<'static, BufWriter<File>>,
 }
 
@@ -615,19 +630,21 @@ impl RotatingAvroWriter {
         codec: Codec,
         data_dir: PathBuf,
         market: &MarketConfig,
+        capture_start_ns: i64,
     ) -> Self {
         Self {
             schema,
             codec,
             data_dir,
             market: market.clone(),
+            capture_start_ns,
             current: None,
         }
     }
 
     fn append(&mut self, timestamp_ns: i64, value: Value) -> Result<()> {
-        let window_start_ns = floor_to_window_start(timestamp_ns);
-        self.ensure_open(window_start_ns)?;
+        let segment_start_ns = self.segment_start_for(timestamp_ns);
+        self.ensure_open(segment_start_ns)?;
         self.current
             .as_mut()
             .expect("writer opened")
@@ -637,32 +654,40 @@ impl RotatingAvroWriter {
         Ok(())
     }
 
-    fn flush(&mut self) -> Result<()> {
-        if let Some(current) = self.current.as_mut() {
-            current
-                .writer
-                .flush()
-                .context("failed to flush OKX Avro writer")?;
-        }
-        Ok(())
+    fn close(&mut self) -> Result<()> {
+        self.close_current()
     }
 
-    fn ensure_open(&mut self, window_start_ns: i64) -> Result<()> {
+    fn ensure_open(&mut self, segment_start_ns: i64) -> Result<()> {
         if self
             .current
             .as_ref()
-            .map(|current| current.window_start_ns == window_start_ns)
+            .map(|current| current.segment_start_ns == segment_start_ns)
             .unwrap_or(false)
         {
             return Ok(());
         }
-        self.flush()?;
-        self.current = Some(self.open_file(window_start_ns)?);
+        self.close_current()?;
+        self.current = Some(self.open_file(segment_start_ns)?);
         Ok(())
     }
 
-    fn open_file(&self, window_start_ns: i64) -> Result<OpenAvroFile> {
-        let path = self.file_path(window_start_ns);
+    fn close_current(&mut self) -> Result<()> {
+        let Some(mut current) = self.current.take() else {
+            return Ok(());
+        };
+        current
+            .writer
+            .flush()
+            .context("failed to flush OKX Avro writer")?;
+        drop(current.writer);
+        finalize_avro_file(&current.path, current.segment_start_ns, &["timestampNs"])?;
+        Ok(())
+    }
+
+    fn open_file(&self, segment_start_ns: i64) -> Result<OpenAvroFile> {
+        let segment_end_ns = next_utc_day_start(segment_start_ns);
+        let path = self.file_path(segment_start_ns);
         if let Some(parent) = path.parent() {
             fs::create_dir_all(parent)
                 .with_context(|| format!("failed to create {}", parent.display()))?;
@@ -706,30 +731,43 @@ impl RotatingAvroWriter {
             .add_user_metadata("schema_version".to_string(), "v1")
             .context("failed to add OKX Avro metadata schema_version")?;
         writer
-            .add_user_metadata("window_start_ns".to_string(), window_start_ns.to_string())
+            .add_user_metadata("window_start_ns".to_string(), segment_start_ns.to_string())
             .context("failed to add OKX Avro metadata window_start_ns")?;
         writer
-            .add_user_metadata(
-                "window_end_ns".to_string(),
-                (window_start_ns + THREE_HOURS_NS).to_string(),
-            )
+            .add_user_metadata("window_end_ns".to_string(), segment_end_ns.to_string())
             .context("failed to add OKX Avro metadata window_end_ns")?;
         Ok(OpenAvroFile {
-            window_start_ns,
+            segment_start_ns,
+            segment_end_ns,
+            path,
             writer,
         })
     }
 
-    fn file_path(&self, window_start_ns: i64) -> PathBuf {
+    fn file_path(&self, segment_start_ns: i64) -> PathBuf {
         market_window_dir(
             &self
                 .data_dir
                 .join(self.market.category.as_str())
                 .join("events"),
             &self.market.inst_id,
-            window_start_ns,
+            segment_start_ns,
         )
-        .join(format!("{window_start_ns}.avro"))
+        .join(format!("{segment_start_ns}.avro"))
+    }
+
+    fn segment_start_for(&self, timestamp_ns: i64) -> i64 {
+        if let Some(current) = &self.current {
+            if timestamp_ns < current.segment_end_ns {
+                return current.segment_start_ns;
+            }
+        }
+        let first_segment_end_ns = next_utc_day_start(self.capture_start_ns);
+        if timestamp_ns < first_segment_end_ns {
+            self.capture_start_ns
+        } else {
+            floor_to_utc_day_start(timestamp_ns)
+        }
     }
 }
 
@@ -846,10 +884,6 @@ fn now_timestamp_ns() -> Result<i64> {
     Utc::now()
         .timestamp_nanos_opt()
         .ok_or_else(|| anyhow!("current timestamp out of range"))
-}
-
-fn floor_to_window_start(timestamp_ns: i64) -> i64 {
-    timestamp_ns.div_euclid(THREE_HOURS_NS) * THREE_HOURS_NS
 }
 
 fn market_window_dir(base_dir: &Path, inst_id: &str, timestamp_ns: i64) -> PathBuf {
