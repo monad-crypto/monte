@@ -861,10 +861,11 @@ impl InstrumentLabels {
             return;
         };
         for market in config.markets {
-            let category = market
+            let raw_category = market
                 .category
-                .unwrap_or_else(|| "linear".to_string())
+                .unwrap_or_else(|| default_category(exchange).to_string())
                 .to_ascii_lowercase();
+            let category = normalize_category(exchange, &raw_category);
             let symbol = market
                 .symbol
                 .unwrap_or_else(|| "MONUSDT".to_string())
@@ -874,8 +875,12 @@ impl InstrumentLabels {
                 exchange.to_ascii_uppercase(),
                 symbol_for_category(&category, &symbol)
             );
-            self.category
-                .insert((exchange.to_string(), category, symbol), canonical);
+            for category in category_aliases(exchange, &category, &raw_category) {
+                self.category.insert(
+                    (exchange.to_string(), category, symbol.clone()),
+                    canonical.clone(),
+                );
+            }
         }
     }
 
@@ -887,10 +892,11 @@ impl InstrumentLabels {
             return;
         };
         for market in config.markets {
-            let category = market
+            let raw_category = market
                 .category
                 .unwrap_or_else(|| "swap".to_string())
                 .to_ascii_lowercase();
+            let category = normalize_category("okx", &raw_category);
             let inst_id = market
                 .inst_id
                 .or_else(|| {
@@ -913,8 +919,12 @@ impl InstrumentLabels {
                     symbol
                 }
             );
-            self.category
-                .insert(("okx".to_string(), category, inst_id), canonical);
+            for category in category_aliases("okx", &category, &raw_category) {
+                self.category.insert(
+                    ("okx".to_string(), category, inst_id.clone()),
+                    canonical.clone(),
+                );
+            }
         }
     }
 
@@ -1103,6 +1113,54 @@ fn binance_or_bybit_symbol(category: &str, symbol: &str) -> String {
         "spot" => symbol.to_string(),
         _ => format!("{symbol}P"),
     }
+}
+
+fn default_category(exchange: &str) -> &'static str {
+    match exchange {
+        "binance" => "usdm",
+        "bybit" => "linear",
+        _ => "linear",
+    }
+}
+
+fn normalize_category(exchange: &str, category: &str) -> String {
+    match (exchange, category.trim().to_ascii_lowercase().as_str()) {
+        (_, "spot") => "spot".to_string(),
+        (
+            "binance",
+            "usdm" | "usd-m" | "linear" | "perp" | "perps" | "perpetual" | "perpetuals",
+        ) => "usdm".to_string(),
+        ("bybit", "linear" | "perp" | "perps" | "perpetual" | "perpetuals") => "linear".to_string(),
+        ("okx", "swap" | "perp" | "perps" | "perpetual" | "perpetuals") => "swap".to_string(),
+        (_, other) => other.to_string(),
+    }
+}
+
+fn category_aliases(exchange: &str, category: &str, raw_category: &str) -> Vec<String> {
+    let mut aliases = match (exchange, category) {
+        ("binance", "usdm") => vec![
+            "usdm",
+            "usd-m",
+            "linear",
+            "perp",
+            "perps",
+            "perpetual",
+            "perpetuals",
+        ],
+        ("bybit", "linear") => vec!["linear", "perp", "perps", "perpetual", "perpetuals"],
+        ("okx", "swap") => vec!["swap", "perp", "perps", "perpetual", "perpetuals"],
+        (_, "spot") => vec!["spot"],
+        _ => vec![category],
+    }
+    .into_iter()
+    .map(str::to_string)
+    .collect::<Vec<_>>();
+
+    let raw_category = raw_category.to_ascii_lowercase();
+    if !aliases.iter().any(|alias| alias == &raw_category) {
+        aliases.push(raw_category);
+    }
+    aliases
 }
 
 fn okx_inst_id_from_symbol(category: &str, symbol: &str) -> String {
@@ -1914,6 +1972,59 @@ mod tests {
         assert_eq!(info.stream, "usdm events");
         assert_eq!(info.file_start_ns, 1780596000000000000);
         assert_eq!(info.file_stop_ns, Some(1780603199000000000));
+    }
+
+    #[test]
+    fn parses_bybit_spot_and_linear_paths_with_canonical_symbols() {
+        let labels = InstrumentLabels::load();
+        let spot = Path::new("bybit/spot/events/MONUSDT/2026/06/04/1780574400000000000.avro");
+        let spot_info = parse_market_data_path(spot, &labels).expect("spot path parses");
+        assert_eq!(spot_info.instrument_id, "BYBIT.MONUSDT");
+        assert_eq!(spot_info.raw_instrument_id, "spot/MONUSDT");
+        assert_eq!(spot_info.stream, "spot events");
+
+        let linear = Path::new("bybit/linear/events/MONUSDT/2026/06/04/1780574400000000000.avro");
+        let linear_info = parse_market_data_path(linear, &labels).expect("linear path parses");
+        assert_eq!(linear_info.instrument_id, "BYBIT.MONUSDTP");
+        assert_eq!(linear_info.raw_instrument_id, "linear/MONUSDT");
+        assert_eq!(linear_info.stream, "linear events");
+    }
+
+    #[test]
+    fn parses_okx_spot_and_swap_paths_with_canonical_symbols() {
+        let labels = InstrumentLabels::load();
+        let spot = Path::new("okx/spot/events/MON-USDT/2026/06/04/1780596000000000000.avro");
+        let spot_info = parse_market_data_path(spot, &labels).expect("spot path parses");
+        assert_eq!(spot_info.instrument_id, "OKX.MONUSDT");
+        assert_eq!(spot_info.raw_instrument_id, "spot/MON-USDT");
+        assert_eq!(spot_info.stream, "spot events");
+
+        let swap = Path::new("okx/swap/events/MON-USDT-SWAP/2026/06/04/1780596000000000000.avro");
+        let swap_info = parse_market_data_path(swap, &labels).expect("swap path parses");
+        assert_eq!(swap_info.instrument_id, "OKX.MONUSDTP");
+        assert_eq!(swap_info.raw_instrument_id, "swap/MON-USDT-SWAP");
+        assert_eq!(swap_info.stream, "swap events");
+    }
+
+    #[test]
+    fn maps_cex_config_category_aliases() {
+        let labels = InstrumentLabels::load();
+        assert_eq!(
+            labels.lookup_category("binance", "perp", "MONUSDT"),
+            Some("BINANCE.MONUSDTP".to_string())
+        );
+        assert_eq!(
+            labels.lookup_category("binance", "usdm", "MONUSDT"),
+            Some("BINANCE.MONUSDTP".to_string())
+        );
+        assert_eq!(
+            labels.lookup_category("bybit", "perp", "MONUSDT"),
+            Some("BYBIT.MONUSDTP".to_string())
+        );
+        assert_eq!(
+            labels.lookup_category("okx", "perp", "MON-USDT-SWAP"),
+            Some("OKX.MONUSDTP".to_string())
+        );
     }
 
     #[test]
