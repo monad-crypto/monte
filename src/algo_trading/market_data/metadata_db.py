@@ -409,7 +409,7 @@ def iter_manifest_segment_rows(
             relative_path = str(segment.get("path") or "")
             if not relative_path:
                 continue
-            if exchange in {"KURU", "PERPL", "DRAKE", "HYPERLIQUID", "COINBASE", "OKX", "LIGHTER", "DATABENTO"}:
+            if exchange in {"KURU", "PERPL", "DRAKE", "HYPERLIQUID", "COINBASE", "OKX", "LIGHTER", "DATABENTO", "HELLOTRADE"}:
                 partition = classify_partition(tuple(Path(relative_path).parts[:-4]), config_index)
                 if partition is None or partition[0].exchange != exchange:
                     raise ValueError(f"invalid {exchange} segment path in {manifest_path}: {relative_path}")

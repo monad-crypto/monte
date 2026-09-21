@@ -10,6 +10,7 @@ mod coinbase;
 mod databento;
 mod drake;
 mod hyperliquid;
+pub(crate) mod hellotrade;
 mod kuru;
 mod lighter;
 mod okx;
@@ -29,6 +30,7 @@ use crate::crystal::replay::CrystalHistoricalSource;
 use databento::DatabentoHistoricalSource;
 use drake::DrakeHistoricalSource;
 use hyperliquid::HyperliquidHistoricalSource;
+use hellotrade::HelloTradeHistoricalSource;
 use kuru::KuruHistoricalSource;
 use lighter::LighterHistoricalSource;
 use num_bigint::BigInt;
@@ -504,6 +506,16 @@ impl HistoricalMarketDataReader {
                 profile.as_deref_mut(),
             ),
             "LIGHTER" => LighterHistoricalSource::new(self.market_data_config.clone())?
+                .load_packets(
+                    &self.market_data_root,
+                    instrument,
+                    start_ns,
+                    end_ns,
+                    require_end_coverage,
+                    #[cfg(feature = "profiling")]
+                    profile.as_deref_mut(),
+                ),
+            "HELLOTRADE" => HelloTradeHistoricalSource::new(self.market_data_config.clone())?
                 .load_packets(
                     &self.market_data_root,
                     instrument,

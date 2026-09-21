@@ -88,6 +88,7 @@ class MarketConfigIndex:
         self.drake_by_id: dict[str, str] = {}
         self.lighter_by_category_symbol: dict[tuple[str, str], str] = {}
         self.databento_by_raw_symbol: dict[str, str] = {}
+        self.hellotrade_by_raw_symbol: dict[str, str] = {}
 
     def resolve(self, exchange: str, identifier: object, symbol: str | None) -> str:
         if symbol:
@@ -114,6 +115,11 @@ class MarketConfigIndex:
         name = path.name.lower()
         if "kuru" in name:
             self._load_kuru(data)
+        elif "hellotrade" in name:
+            for market in _markets(data):
+                raw, symbol = market.get("raw_symbol"), market.get("symbol")
+                if isinstance(raw, str) and isinstance(symbol, str):
+                    self.hellotrade_by_raw_symbol[raw.strip().upper()] = normalize_symbol(symbol)
         elif "hyperliquid" in name:
             self._load_hyperliquid(data)
         elif "coinbase" in name:
@@ -313,6 +319,11 @@ def classify_partition(
         raw_symbol = prefix[2].strip().upper()
         instrument = config_index.resolve("databento", raw_symbol, config_index.databento_by_raw_symbol.get(raw_symbol))
         return _key("DATABENTO", instrument), "events"
+
+    if exchange == "hellotrade" and len(prefix) >= 3 and prefix[1] == "events":
+        raw_symbol = prefix[2].strip().upper()
+        instrument = config_index.resolve("hellotrade", raw_symbol, config_index.hellotrade_by_raw_symbol.get(raw_symbol))
+        return _key("HELLOTRADE", instrument), "events"
 
     if exchange == "hyperliquid" and len(prefix) >= 3 and prefix[1] == "events":
         coin = prefix[2].strip().upper()

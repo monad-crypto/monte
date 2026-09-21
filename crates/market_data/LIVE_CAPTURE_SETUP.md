@@ -110,6 +110,7 @@ Checked-in canonical configs live under
 | Coinbase | `coinbase_market_data_writer` | `COINBASE_MARKET_DATA_CONFIG` | [config/coinbase-market-data.json](config/coinbase-market-data.json) |
 | Databento | `databento_market_data_writer` | `DATABENTO_MARKET_DATA_CONFIG` | [config/databento-market-data.json](config/databento-market-data.json) |
 | Drake | `drake_backfill` | `DRAKE_MARKET_DATA_CONFIG` | [config/drake-market-data.json](config/drake-market-data.json) |
+| HelloTrade | `hellotrade_market_data_writer` | `HELLOTRADE_MARKET_DATA_CONFIG` | [config/hellotrade-market-data.json](config/hellotrade-market-data.json) |
 | Hyperliquid | `hyperliquid_market_data_writer` | `HYPERLIQUID_MARKET_DATA_CONFIG` | [config/hyperliquid-market-data.json](config/hyperliquid-market-data.json) |
 | Lighter | `lighter_market_data_writer` | `LIGHTER_MARKET_DATA_CONFIG` | [config/lighter-market-data.json](config/lighter-market-data.json) |
 | OKX | `okx_market_data_writer` | `OKX_MARKET_DATA_CONFIG` | [config/okx-market-data.json](config/okx-market-data.json) |
@@ -323,6 +324,52 @@ Output:
 ```text
 MARKET_DATA_ROOT/coinbase/events/<product_id>/YYYY/MM/DD/START_STOP.avro
 ```
+
+### HelloTrade
+
+HelloTrade capture uses the unauthenticated public WebSocket at
+`wss://marketdata.app.hello.trade/ws`. Configure explicit raw/canonical symbol
+pairs in [config/hellotrade-market-data.json](config/hellotrade-market-data.json).
+The default 11 perpetual markets use USDC-quoted instrument IDs such as
+`HELLOTRADE.BTCUSDCP` and `HELLOTRADE.NVDAUSDCP`.
+
+Run `hellotrade_market_data_writer` with `HELLOTRADE_MARKET_DATA_CONFIG`,
+`MARKET_DATA_ROOT`, and `SEGMENT_SECONDS=900`. No API key is required.
+`RUN_SECONDS` bounds a diagnostic run. `AVRO_CODEC` supports `zstandard` and
+`null`. The production service restarts on disconnect or stale feed, and SIGINT
+flushes and finalizes files. Reconnection skips the initial recent-trade snapshot
+until each symbol's zero-quantity boundary arrives, avoiding duplicate prints.
+
+The writer captures 20-level order-book snapshots at the documented 100 ms
+interval, live trades, snapshot boundaries, corrections, and instrument metadata.
+Depth can be 1/5/10/20/100 and interval 100/1000/2000 ms in the JSON config.
+Avro files are stored under `hellotrade/events/<raw_symbol>/YYYY/MM/DD/` and use
+[schemas/hellotrade_market_event.avsc](schemas/hellotrade_market_event.avsc).
+Each record has typed receive/source timestamps, session ID, sequence, symbol,
+and checkpoint flag. A typed Avro union holds book levels (including order
+counts), trades with inferred side and snapshot flag, snapshot-end markers,
+trade corrections, or instrument metadata. No JSON event body is stored or
+parsed during replay. Replay uses
+**receive time**, preserving cross-channel causality. A book checkpoint seeds
+new segments; checkpoint rows are explicitly marked. The usual finalized-file
+spool registers canonical symbols in Postgres for upload and dashboard coverage.
+
+The public trade feed provides neither aggressor side nor a unique trade ID.
+Direction is inferred using the available BBO and tick rule, and stored in the
+archive; a trade with no inferable direction is archived but omitted from signals.
+Identical live prints are preserved rather than deduplicated by price/time.
+Negative quantities are trade cancellations, never sell prints. They are retained
+as typed correction records and reported as live status events; historical replay stops with an explicit
+error if it encounters one because the engine cannot retract earlier trades.
+This feed is suitable for snapshot-based research, not exact order-level queue
+reconstruction. There is no historical order-book backfill adapter.
+
+For deterministic fixture generation, set `HELLOTRADE_INPUT_JSONL` to a recording
+with `received_ns` and `message` per line. Offline mode disables live publication.
+Use an isolated data root and no segment spool when generating test archives.
+
+Sources: [books](https://docs.hello.trade/developer-tools/websocket-api/market-data/partial-order-book),
+[trades](https://docs.hello.trade/developer-tools/websocket-api/market-data/live-trades).
 
 ### Hyperliquid
 

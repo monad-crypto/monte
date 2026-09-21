@@ -1,0 +1,261 @@
+//! HelloTrade public snapshots/trades. Receive time preserves cross-channel causality.
+mod archive;
+pub(crate) mod avro;
+pub(crate) mod config;
+pub(crate) mod event;
+mod metadata;
+#[cfg(test)]
+mod tests;
+
+use crate::live_publish::{
+    BestEffortNatsPublisher, LiveEnvelopeMeta, LiveMarketDataUpdate,
+    live_updates_from_market_data_updates, new_publisher_session_id,
+};
+use anyhow::{Context, Result, bail, ensure};
+use apache_avro::{Codec, Schema};
+use archive::Archive;
+use config::Config;
+use event::{MarketState, Payload};
+use futures_util::{SinkExt, StreamExt};
+use serde_json::{Value, json};
+use std::{
+    collections::HashMap,
+    env,
+    fs::File,
+    io::{BufRead, BufReader},
+    path::PathBuf,
+};
+use tokio::time::{Duration, Instant};
+use tokio_tungstenite::{connect_async, tungstenite::Message};
+
+struct MarketRuntime {
+    symbol: String,
+    state: MarketState,
+    archive: Archive,
+    sequence: i64,
+}
+struct Capture {
+    markets: HashMap<String, MarketRuntime>,
+    publisher: BestEffortNatsPublisher,
+    session: String,
+    last_receive_ns: i64,
+    messages: u64,
+}
+impl Capture {
+    fn new(config: &Config, root: PathBuf, segment_seconds: i64, offline: bool) -> Result<Self> {
+        let schema = Box::leak(Box::new(Schema::parse_str(include_str!(
+            "../../schemas/hellotrade_market_event.avsc"
+        ))?));
+        let codec = match env::var("AVRO_CODEC").as_deref().unwrap_or("zstandard") {
+            "null" => Codec::Null,
+            "zstandard" => Codec::Zstandard(Default::default()),
+            other => bail!("unsupported HelloTrade AVRO_CODEC {other}"),
+        };
+        let mut markets = HashMap::new();
+        for market in &config.markets {
+            markets.insert(
+                market.raw_symbol.clone(),
+                MarketRuntime {
+                    symbol: format!("HELLOTRADE.{}", market.symbol),
+                    state: MarketState::default(),
+                    archive: Archive::new(
+                        root.join("hellotrade/events"),
+                        schema,
+                        codec,
+                        segment_seconds
+                            .checked_mul(1_000_000_000)
+                            .context("segment duration overflow")?,
+                    )?,
+                    sequence: 0,
+                },
+            );
+        }
+        Ok(Self {
+            markets,
+            publisher: if offline {
+                BestEffortNatsPublisher::disabled()
+            } else {
+                BestEffortNatsPublisher::from_env("hellotrade-market-data-writer")
+            },
+            session: new_publisher_session_id("hellotrade"),
+            last_receive_ns: 0,
+            messages: 0,
+        })
+    }
+    fn on_message(&mut self, message: Value, received_ns: i64) -> Result<()> {
+        match message["type"].as_str() {
+            Some("error") => bail!("HelloTrade subscription error: {message}"),
+            Some("marketData") => {}
+            _ => return Ok(()),
+        }
+        let Some(symbol) = message["data"]["symbol"].as_str() else {
+            // The instruments subscription ends with a channel-wide boundary.
+            ensure!(
+                message["channel"] == "instruments",
+                "market data missing symbol: {message}"
+            );
+            return Ok(());
+        };
+        let Some(market) = self.markets.get_mut(symbol) else {
+            return Ok(());
+        };
+        let receive_ns = received_ns.max(self.last_receive_ns);
+        self.last_receive_ns = receive_ns;
+        let event = market
+            .state
+            .parse(&message, receive_ns, market.sequence, &self.session)?;
+        // Archive first, including snapshot boundaries and cancellation messages.
+        market.archive.append(&event)?;
+        let updates = match event.updates(&market.symbol) {
+            Ok(updates) => live_updates_from_market_data_updates(updates),
+            Err(error) => {
+                eprintln!("{error:#}");
+                vec![LiveMarketDataUpdate::Status {
+                    message: format!("{error:#}"),
+                }]
+            }
+        };
+        if matches!(
+            event.payload,
+            Payload::Trade {
+                snapshot: false,
+                side: None,
+                ..
+            }
+        ) {
+            eprintln!(
+                "HelloTrade {symbol}: trade archived without inferred side; omitted from normalized feed"
+            );
+        }
+        if !updates.is_empty() {
+            self.publisher.publish_envelope(
+                LiveEnvelopeMeta::new(
+                    "HELLOTRADE",
+                    &market.symbol,
+                    market.sequence,
+                    &self.session,
+                    event.timestamp_ns,
+                    event.timestamp_ns,
+                )
+                .with_market_type("perp"),
+                updates,
+            );
+        }
+        market.sequence += 1;
+        self.messages += 1;
+        Ok(())
+    }
+    fn flush(&mut self, now: i64) -> Result<()> {
+        for market in self.markets.values_mut() {
+            market.archive.flush()?;
+            market.archive.close_expired(now)?;
+        }
+        Ok(())
+    }
+    fn close(&mut self) -> Result<()> {
+        let mut first_error = None;
+        for market in self.markets.values_mut() {
+            if let Err(e) = market.archive.close() {
+                first_error.get_or_insert(e);
+            }
+        }
+        if let Some(e) = first_error {
+            return Err(e);
+        }
+        Ok(())
+    }
+}
+fn now_ns() -> i64 {
+    chrono::Utc::now()
+        .timestamp_nanos_opt()
+        .expect("current time fits i64")
+}
+
+pub async fn run_from_env() -> Result<()> {
+    dotenvy::dotenv().ok();
+    let config = Config::load(None)?;
+    let input = env::var_os("HELLOTRADE_INPUT_JSONL");
+    let root = PathBuf::from(env::var("MARKET_DATA_ROOT").unwrap_or_else(|_| "market_data".into()));
+    let segment_seconds = env::var("SEGMENT_SECONDS")
+        .unwrap_or_else(|_| "900".into())
+        .parse::<i64>()?;
+    let mut capture = Capture::new(&config, root, segment_seconds, input.is_some())?;
+    let result = if let Some(input) = input {
+        (|| -> Result<()> {
+            for line in BufReader::new(File::open(input)?).lines() {
+                let row: Value = serde_json::from_str(&line?)?;
+                let received = row["received_ns"]
+                    .as_str()
+                    .context("fixture received_ns missing")?
+                    .parse()?;
+                capture.on_message(row["message"].clone(), received)?;
+            }
+            Ok(())
+        })()
+    } else {
+        run_live(&config, &mut capture).await
+    };
+    let close_result = capture.close();
+    eprintln!("HelloTrade archived {} messages", capture.messages);
+    result.and(close_result)
+}
+async fn run_live(config: &Config, capture: &mut Capture) -> Result<()> {
+    let (mut ws, _) =
+        tokio::time::timeout(Duration::from_secs(15), connect_async(&config.ws_url)).await??;
+    let symbols = config
+        .markets
+        .iter()
+        .map(|m| m.raw_symbol.as_str())
+        .collect::<Vec<_>>();
+    for subscription in [
+        json!({"type":"subscribe","channel":"instruments"}),
+        json!({"type":"subscribe","channel":"orderbook","symbols":symbols,"levels":config.levels,"orderbookInterval":config.orderbook_interval_ms}),
+        json!({"type":"subscribe","channel":"trades","symbols":symbols,"limit":1}),
+    ] {
+        ws.send(Message::Text(subscription.to_string().into()))
+            .await?;
+    }
+    eprintln!(
+        "HelloTrade connected: {} markets, {} levels, {} ms snapshots",
+        symbols.len(),
+        config.levels,
+        config.orderbook_interval_ms
+    );
+    let run_seconds = env::var("RUN_SECONDS")
+        .ok()
+        .map(|s| s.parse::<u64>())
+        .transpose()?;
+    let stop = Instant::now() + Duration::from_secs(run_seconds.unwrap_or(86400));
+    let mut tick = tokio::time::interval(Duration::from_secs(5));
+    let mut last_message = Instant::now();
+    let mut last_report = Instant::now();
+    let mut last_count = 0;
+    loop {
+        tokio::select! {
+            _=tokio::signal::ctrl_c()=>break,
+            _=tokio::time::sleep_until(stop)=>break,
+            _=tick.tick()=>{
+                ensure!(last_message.elapsed()<Duration::from_secs(45),"HelloTrade connection idle for 45 seconds; reconnect required");
+                ws.send(Message::Ping(Vec::new().into())).await?;
+                capture.flush(now_ns())?;
+                if last_report.elapsed()>=Duration::from_secs(60) {
+                    // A socket can pong while the market-data subscription is stuck.
+                    ensure!(capture.messages>last_count,"HelloTrade feed has produced no data in 60 seconds");
+                    eprintln!("HelloTrade healthy: {} archived messages",capture.messages);
+                    last_count=capture.messages;last_report=Instant::now();
+                }
+            },
+            frame=ws.next()=>{
+                let frame=frame.context("HelloTrade websocket closed")??;
+                last_message=Instant::now();
+                match frame {
+                    Message::Text(text)=>capture.on_message(serde_json::from_str(&text)?,now_ns())?,
+                    Message::Ping(payload)=>ws.send(Message::Pong(payload)).await?,
+                    Message::Close(_)=>bail!("HelloTrade websocket closed; reconnect required"),
+                    _=>{},
+                }
+            }
+        }
+    }
+    Ok(())
+}

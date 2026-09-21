@@ -41,6 +41,13 @@
       "extra_env": { "SEGMENT_SECONDS": "900" }
     },
     {
+      "name": "hellotrade",
+      "binary": "hellotrade_market_data_writer",
+      "config_env": "HELLOTRADE_MARKET_DATA_CONFIG",
+      "config_path": "/srv/algo-mm/crates/market_data/config/hellotrade-market-data.json",
+      "extra_env": { "SEGMENT_SECONDS": "900" }
+    },
+    {
       "name": "hyperliquid",
       "binary": "hyperliquid_market_data_writer",
       "config_env": "HYPERLIQUID_MARKET_DATA_CONFIG",

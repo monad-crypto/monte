@@ -1,0 +1,96 @@
+use super::collect_packets;
+#[cfg(feature = "profiling")]
+use super::{HistoricalReplayProfile, record_replay_avro_read, replay_profile_start};
+use crate::avro_files::{discover_avro_files, ensure_avro_files_cover_end};
+use crate::hellotrade::{
+    config::Config,
+    event::{Event, Payload},
+};
+use algo_mm_core::{InstrumentId, Timestamp};
+use algo_mm_engine::MarketDataPacket;
+use anyhow::{Context, Result, ensure};
+use apache_avro::Reader;
+use std::{
+    fs::File,
+    path::{Path, PathBuf},
+};
+
+pub(crate) struct HelloTradeHistoricalSource {
+    config: Config,
+}
+impl HelloTradeHistoricalSource {
+    pub fn new(path: Option<PathBuf>) -> Result<Self> {
+        Ok(Self {
+            config: Config::load(path.as_deref())?,
+        })
+    }
+    pub fn load_packets(
+        &self,
+        root: &Path,
+        instrument: &InstrumentId,
+        start: Timestamp,
+        end: Timestamp,
+        require_end_coverage: bool,
+        #[cfg(feature = "profiling")] mut profile: Option<&mut HistoricalReplayProfile>,
+    ) -> Result<Vec<MarketDataPacket>> {
+        let market = self
+            .config
+            .markets
+            .iter()
+            .find(|m| format!("HELLOTRADE.{}", m.symbol) == instrument.as_str())
+            .with_context(|| format!("no HelloTrade market configured for {instrument}"))?;
+        let start = i64::try_from(start)?;
+        let end = i64::try_from(end)?;
+        #[cfg(feature = "profiling")]
+        let timer = replay_profile_start(profile.as_deref());
+        let paths = discover_avro_files(
+            &root.join("hellotrade/events").join(&market.raw_symbol),
+            start,
+            end,
+        )?;
+        if require_end_coverage {
+            ensure_avro_files_cover_end(&paths, end, instrument.as_str())?;
+        }
+        let mut events = Vec::new();
+        let mut seed = None;
+        let mut last = -1;
+        for path in paths {
+            for row in Reader::new(File::open(&path)?)? {
+                let event = Event::from_avro(&row?)?;
+                ensure!(
+                    event.timestamp_ns >= last,
+                    "HelloTrade timestamp mismatch or regression in {}",
+                    path.display()
+                );
+                ensure!(
+                    event.raw_symbol == market.raw_symbol,
+                    "HelloTrade partition symbol mismatch"
+                );
+                last = event.timestamp_ns;
+                if event.timestamp_ns < start {
+                    if matches!(event.payload, Payload::Book { .. }) {
+                        seed = Some(event);
+                    }
+                } else if event.timestamp_ns < end {
+                    events.push(event);
+                }
+            }
+        }
+        // Restore the latest preceding snapshot without replaying earlier trades.
+        if let Some(mut seed) = seed {
+            seed.timestamp_ns = start;
+            seed.checkpoint = true;
+            events.insert(0, seed);
+        }
+        #[cfg(feature = "profiling")]
+        record_replay_avro_read(profile.as_deref_mut(), timer, events.len());
+        collect_packets(
+            events,
+            |e| e.timestamp_ns,
+            end,
+            |e| e.updates(instrument.as_str()),
+            #[cfg(feature = "profiling")]
+            profile.as_deref_mut(),
+        )
+    }
+}

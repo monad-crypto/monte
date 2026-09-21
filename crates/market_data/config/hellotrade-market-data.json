@@ -1,0 +1,50 @@
+{
+  "levels": 20,
+  "orderbook_interval_ms": 100,
+  "markets": [
+    {
+      "raw_symbol": "BTC",
+      "symbol": "BTCUSDCP"
+    },
+    {
+      "raw_symbol": "ETH",
+      "symbol": "ETHUSDCP"
+    },
+    {
+      "raw_symbol": "SOL",
+      "symbol": "SOLUSDCP"
+    },
+    {
+      "raw_symbol": "QQQ",
+      "symbol": "QQQUSDCP"
+    },
+    {
+      "raw_symbol": "SPY",
+      "symbol": "SPYUSDCP"
+    },
+    {
+      "raw_symbol": "NVDA",
+      "symbol": "NVDAUSDCP"
+    },
+    {
+      "raw_symbol": "TSLA",
+      "symbol": "TSLAUSDCP"
+    },
+    {
+      "raw_symbol": "EWY",
+      "symbol": "EWYUSDCP"
+    },
+    {
+      "raw_symbol": "AMZN",
+      "symbol": "AMZNUSDCP"
+    },
+    {
+      "raw_symbol": "XAU",
+      "symbol": "XAUUSDCP"
+    },
+    {
+      "raw_symbol": "XAG",
+      "symbol": "XAGUSDCP"
+    }
+  ]
+}

@@ -1,0 +1,245 @@
+{
+  "type": "record",
+  "name": "HelloTradeEvent",
+  "fields": [
+    {
+      "name": "timestampNs",
+      "type": "long",
+      "doc": "Monotonic receive timestamp used by replay."
+    },
+    {
+      "name": "sourceTimestampNs",
+      "type": "long",
+      "doc": "Exchange timestamp, zero when absent."
+    },
+    {
+      "name": "rawSymbol",
+      "type": "string"
+    },
+    {
+      "name": "sequenceNumber",
+      "type": "long"
+    },
+    {
+      "name": "sessionId",
+      "type": "string"
+    },
+    {
+      "name": "checkpoint",
+      "type": "boolean"
+    },
+    {
+      "name": "payload",
+      "type": [
+        {
+          "type": "record",
+          "name": "BookPayload",
+          "fields": [
+            {
+              "name": "bids",
+              "type": {
+                "type": "array",
+                "items": {
+                  "type": "record",
+                  "name": "BookLevel",
+                  "fields": [
+                    {
+                      "name": "price",
+                      "type": "double"
+                    },
+                    {
+                      "name": "quantity",
+                      "type": "double"
+                    },
+                    {
+                      "name": "numberOfOrders",
+                      "type": [
+                        "null",
+                        "long"
+                      ],
+                      "default": null
+                    }
+                  ]
+                }
+              }
+            },
+            {
+              "name": "asks",
+              "type": {
+                "type": "array",
+                "items": "BookLevel"
+              }
+            }
+          ]
+        },
+        {
+          "type": "record",
+          "name": "TradePayload",
+          "fields": [
+            {
+              "name": "price",
+              "type": "double"
+            },
+            {
+              "name": "quantity",
+              "type": "double"
+            },
+            {
+              "name": "inferredSide",
+              "type": [
+                "null",
+                {
+                  "type": "enum",
+                  "name": "InferredSide",
+                  "symbols": [
+                    "Buy",
+                    "Sell"
+                  ]
+                }
+              ],
+              "default": null
+            },
+            {
+              "name": "isSnapshot",
+              "type": "boolean"
+            }
+          ]
+        },
+        {
+          "type": "record",
+          "name": "TradeSnapshotEnd",
+          "fields": []
+        },
+        {
+          "type": "record",
+          "name": "TradeCorrection",
+          "fields": [
+            {
+              "name": "price",
+              "type": "double"
+            },
+            {
+              "name": "quantity",
+              "type": "double"
+            }
+          ]
+        },
+        {
+          "type": "record",
+          "name": "InstrumentPayload",
+          "fields": [
+            {
+              "name": "id",
+              "type": "long"
+            },
+            {
+              "name": "activityStatus",
+              "type": "string"
+            },
+            {
+              "name": "quoteCurrency",
+              "type": "string"
+            },
+            {
+              "name": "pricePrecision",
+              "type": "int"
+            },
+            {
+              "name": "quantityPrecision",
+              "type": "int"
+            },
+            {
+              "name": "minQuantity",
+              "type": [
+                "null",
+                "double"
+              ],
+              "default": null
+            },
+            {
+              "name": "maxQuantity",
+              "type": [
+                "null",
+                "double"
+              ],
+              "default": null
+            },
+            {
+              "name": "quantityIncrement",
+              "type": [
+                "null",
+                "double"
+              ],
+              "default": null
+            },
+            {
+              "name": "maxOrderValue",
+              "type": [
+                "null",
+                "double"
+              ],
+              "default": null
+            },
+            {
+              "name": "maxDepth",
+              "type": [
+                "null",
+                "double"
+              ],
+              "default": null
+            },
+            {
+              "name": "fundingMax",
+              "type": [
+                "null",
+                "double"
+              ],
+              "default": null
+            },
+            {
+              "name": "fundingMin",
+              "type": [
+                "null",
+                "double"
+              ],
+              "default": null
+            },
+            {
+              "name": "interestRate",
+              "type": [
+                "null",
+                "double"
+              ],
+              "default": null
+            },
+            {
+              "name": "maxLeverage",
+              "type": [
+                "null",
+                "double"
+              ],
+              "default": null
+            },
+            {
+              "name": "storkMark",
+              "type": [
+                "null",
+                "string"
+              ],
+              "default": null
+            },
+            {
+              "name": "storkIndex",
+              "type": [
+                "null",
+                "string"
+              ],
+              "default": null
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  "namespace": "algo.marketdata.hellotrade.v1"
+}

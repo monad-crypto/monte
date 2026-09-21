@@ -18,6 +18,7 @@ pub mod diagnostics;
 pub mod drake;
 pub mod evm_rpc;
 pub mod hyperliquid;
+pub mod hellotrade;
 pub mod kuru;
 pub mod lighter;
 pub mod live_consume;
