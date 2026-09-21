@@ -1,4 +1,4 @@
-pub(crate) const INDEX_HTML: &str = r#"<!doctype html>
+pub(crate) const INDEX_HTML: &str = concat!(r#"<!doctype html>
 <html lang="en">
 <head>
 <meta charset="utf-8">
@@ -392,10 +392,11 @@ main {
   min-width: 28px;
   padding: 0;
 }
+.book-scroll { overflow-x: auto; }
 .book-table {
   border-collapse: separate;
   border-spacing: 0;
-  table-layout: fixed;
+  table-layout: auto;
   width: 100%;
 }
 .book-table th {
@@ -461,15 +462,14 @@ main {
 }
 .number {
   display: inline-grid;
-  grid-template-columns: minmax(0, auto);
+  grid-template-columns: max-content;
   justify-content: end;
-  max-width: 100%;
+  width: max-content;
 }
 .number-decimal {
-  grid-template-columns: minmax(0, auto) 1.25ch var(--fraction-ch);
+  grid-template-columns: max-content 1.25ch var(--fraction-ch);
 }
 .number-int {
-  overflow: hidden;
   text-align: right;
 }
 .number-dot,
@@ -518,6 +518,7 @@ main {
     width: 100%;
   }
 }
+"#, include_str!("../../../apps/market-data-viewer/market-filters.css"), r#"
 </style>
 </head>
 <body>
@@ -544,6 +545,8 @@ main {
   <div class="ladders" id="ladders"></div>
 </main>
 <script>
+"#, include_str!("../../../apps/market-data-viewer/market-filters.js"), r#"
+
 const URL_PARAM_LEVELS = "levels";
 const URL_PARAM_MARKETS = "markets";
 const books = new Map();
@@ -563,22 +566,11 @@ let serverBookDepth = 50;
 let maxLevels = initialMaxLevels();
 let maxLevelsIsUserSet = urlHasParam(URL_PARAM_LEVELS);
 let viewerClockOffsetMs = 0;
-let selectedAsset = "";
-let renderedAvailableKey = "";
 let renderedDatalistKey = "";
 let pendingAvailableRender = false;
 let emptyLaddersRendered = false;
 let strategyPanelRenderDeferred = false;
 let strategyPanelInteractionUntil = 0;
-
-const ASSET_GROUPS = [
-  { key: "BTC", aliases: ["BTC"] },
-  { key: "ETH", aliases: ["ETH", "WETH"] },
-  { key: "MON", aliases: ["MON"] },
-  { key: "SOL", aliases: ["SOL"] },
-  { key: "HYPE", aliases: ["HYPE"] },
-  { key: "GOLD", aliases: ["GOLD", "XAU", "XAUT", "XAUT0"] },
-];
 
 const els = {
   form: document.getElementById("add-form"),
@@ -592,6 +584,8 @@ const els = {
   statusDot: document.getElementById("status-dot"),
   themeToggle: document.getElementById("theme-toggle"),
 };
+
+const marketFilters = new window.MarketFilters(els.available);
 
 function applyTheme(theme) {
   document.documentElement.dataset.theme = theme;
@@ -636,12 +630,6 @@ els.input.addEventListener("blur", () => {
 });
 
 els.available.addEventListener("click", event => {
-  const assetButton = event.target.closest("button[data-asset]");
-  if (assetButton) {
-    selectedAsset = assetButton.dataset.asset;
-    renderAvailable();
-    return;
-  }
   const button = event.target.closest("button[data-feed]");
   if (!button) return;
   ladders.add(button.dataset.feed);
@@ -1016,33 +1004,7 @@ function renderAvailable() {
     pendingAvailableRender = false;
   }
 
-  const availableKey = `${selectedAsset}\n${feedListKey}`;
-  if (availableKey === renderedAvailableKey) return;
-  const group = ASSET_GROUPS.find(item => item.key === selectedAsset);
-  const feedButtons = group
-    ? instruments
-        .filter(instrument => instrumentMatchesAsset(instrument, group))
-        .map(instrument => `<button class="feed-chip" type="button" data-feed="${escapeHtml(instrument)}">${escapeHtml(instrument)}</button>`)
-        .join("")
-    : "";
-  els.available.innerHTML = `<div class="asset-selector" aria-label="Asset">
-    ${ASSET_GROUPS.map(item => {
-      const selected = item.key === selectedAsset;
-      return `<button class="asset-chip${selected ? " selected" : ""}" type="button" data-asset="${item.key}" aria-pressed="${selected}">${item.key}</button>`;
-    }).join("")}
-  </div><div class="feed-selector">${feedButtons}</div>`;
-  renderedAvailableKey = availableKey;
-}
-
-function instrumentMatchesAsset(instrument, group) {
-  const symbol = instrumentSymbol(instrument);
-  return group.aliases.some(alias => symbol.startsWith(alias));
-}
-
-function instrumentSymbol(instrument) {
-  const normalized = canonicalInstrument(instrument);
-  const dot = normalized.indexOf(".");
-  return dot >= 0 ? normalized.slice(dot + 1) : normalized;
+  marketFilters.update(instruments);
 }
 
 function renderLadders() {
@@ -1100,14 +1062,14 @@ function renderBookRows(book) {
   const priceFractionDigits = maxFractionDigits(levels, level => formatPrice(level.price));
   const orderFractionDigits = maxFractionDigits(orderLevelQuantities(orderLevels), value => formatQuantity(value));
   const maxQty = Math.max(1, ...asks.map(l => l.quantity || 0), ...bids.map(l => l.quantity || 0));
-  return `<table class="book-table${hasOrders ? " has-orders" : ""}">
+  return `<div class="book-scroll"><table class="book-table${hasOrders ? " has-orders" : ""}">
     <thead><tr><th class="qty">Qty</th><th class="price">Price</th>${hasOrders ? `<th class="orders">Orders</th>` : ""}<th class="depth">Depth</th></tr></thead>
     <tbody>
       ${asks.map(level => renderLevel(level, maxQty, "ask-row", "sell", qtyFractionDigits, priceFractionDigits, orderFractionDigits, orderLevels, hasOrders)).join("")}
       <tr class="mid-row"><td colspan="${hasOrders ? 4 : 3}">${midLabel(book)}</td></tr>
       ${bids.map(level => renderLevel(level, maxQty, "bid-row", "buy", qtyFractionDigits, priceFractionDigits, orderFractionDigits, orderLevels, hasOrders)).join("")}
     </tbody>
-  </table>`;
+  </table></div>`;
 }
 
 function renderLevel(level, maxQty, cls, side, qtyFractionDigits, priceFractionDigits, orderFractionDigits, orderLevels, hasOrders) {
@@ -1340,4 +1302,4 @@ events.onerror = () => {
 </script>
 </body>
 </html>
-"#;
+"#);

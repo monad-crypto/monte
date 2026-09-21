@@ -25,6 +25,19 @@ also kept in the URL as a comma-separated `markets` parameter, so a URL like
 the requested books after a refresh. The frontend cannot show more levels than
 the backend sends.
 
+The market picker has searchable multi-select **Exchange** and **Product family**
+menus. Exchanges are sorted alphabetically. An empty selection means all values
+for that menu; with both menus empty, no market buttons are shown. Select an
+exchange or a product family to show matching buttons.
+Families are BTC (including CBBTC), ETH (including WETH), MON, SOL, HYPE, GOLD
+(including XAU/XAUT), and **Other** for remaining products. Counts reflect the
+other menu's selections. Filters affect the picker; already open ladders stay open.
+
+Each menu supports Select All, Deselect All, Only, and a clear button. Reset clears
+both picker filters. Selections are saved as repeated `exchange` and `family` URL
+parameters, for example `?exchange=HELLOTRADE&family=BTC&family=Other`. An empty
+selection is represented by an empty parameter; absent parameters also start empty. Both forms mean all values for that filter.
+
 Useful options:
 
 - `--subject SUBJECT` subscribes to a Core NATS subject. Pass it more than once

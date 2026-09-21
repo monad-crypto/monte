@@ -245,10 +245,11 @@ main { padding: 12px; }
   padding: 0;
 }
 
+.book-scroll { overflow-x: auto; }
 .book-table {
   border-collapse: separate;
   border-spacing: 0;
-  table-layout: fixed;
+  table-layout: auto;
   width: 100%;
 }
 
@@ -280,17 +281,16 @@ main { padding: 12px; }
 
 .number {
   display: inline-grid;
-  grid-template-columns: minmax(0, auto);
+  grid-template-columns: max-content;
   justify-content: end;
-  max-width: 100%;
+  width: max-content;
 }
 
 .number-decimal {
-  grid-template-columns: minmax(0, auto) 1.25ch var(--fraction-ch);
+  grid-template-columns: max-content 1.25ch var(--fraction-ch);
 }
 
 .number-int {
-  overflow: hidden;
   text-align: right;
 }
 

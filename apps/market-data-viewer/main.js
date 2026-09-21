@@ -15,20 +15,9 @@ let latestStatus = { connection: "starting", message: "starting" };
 let serverBookDepth = 50;
 let maxLevels = initialMaxLevels();
 let maxLevelsIsUserSet = urlHasParam(URL_PARAM_LEVELS);
-let selectedAsset = "";
-let renderedAvailableKey = "";
 let renderedDatalistKey = "";
 let pendingAvailableRender = false;
 let emptyLaddersRendered = false;
-
-const ASSET_GROUPS = [
-  { key: "BTC", aliases: ["BTC"] },
-  { key: "ETH", aliases: ["ETH", "WETH"] },
-  { key: "MON", aliases: ["MON"] },
-  { key: "SOL", aliases: ["SOL"] },
-  { key: "HYPE", aliases: ["HYPE"] },
-  { key: "GOLD", aliases: ["GOLD", "XAU", "XAUT", "XAUT0"] },
-];
 
 const els = {
   form: document.getElementById("add-form"),
@@ -41,6 +30,8 @@ const els = {
   statusDot: document.getElementById("status-dot"),
   themeToggle: document.getElementById("theme-toggle"),
 };
+
+const marketFilters = new window.MarketFilters(els.available);
 
 function applyTheme(theme) {
   document.documentElement.dataset.theme = theme;
@@ -79,12 +70,6 @@ els.input.addEventListener("blur", () => {
 });
 
 els.available.addEventListener("click", event => {
-  const assetButton = event.target.closest("button[data-asset]");
-  if (assetButton) {
-    selectedAsset = assetButton.dataset.asset;
-    renderAvailable();
-    return;
-  }
   const button = event.target.closest("button[data-feed]");
   if (!button) return;
   ladders.add(button.dataset.feed);
@@ -156,33 +141,7 @@ function renderAvailable() {
     pendingAvailableRender = false;
   }
 
-  const availableKey = `${selectedAsset}\n${feedListKey}`;
-  if (availableKey === renderedAvailableKey) return;
-  const group = ASSET_GROUPS.find(item => item.key === selectedAsset);
-  const feedButtons = group
-    ? instruments
-        .filter(instrument => instrumentMatchesAsset(instrument, group))
-        .map(instrument => `<button class="feed-chip" type="button" data-feed="${escapeHtml(instrument)}">${escapeHtml(instrument)}</button>`)
-        .join("")
-    : "";
-  els.available.innerHTML = `<div class="asset-selector" aria-label="Asset">
-    ${ASSET_GROUPS.map(item => {
-      const selected = item.key === selectedAsset;
-      return `<button class="asset-chip${selected ? " selected" : ""}" type="button" data-asset="${item.key}" aria-pressed="${selected}">${item.key}</button>`;
-    }).join("")}
-  </div><div class="feed-selector">${feedButtons}</div>`;
-  renderedAvailableKey = availableKey;
-}
-
-function instrumentMatchesAsset(instrument, group) {
-  const symbol = instrumentSymbol(instrument);
-  return group.aliases.some(alias => symbol.startsWith(alias));
-}
-
-function instrumentSymbol(instrument) {
-  const normalized = canonicalInstrument(instrument);
-  const dot = normalized.indexOf(".");
-  return dot >= 0 ? normalized.slice(dot + 1) : normalized;
+  marketFilters.update(instruments);
 }
 
 function renderLadders() {
@@ -237,14 +196,14 @@ function renderBookRows(book) {
   const qtyFractionDigits = maxFractionDigits(levels, level => formatQuantity(level.quantity));
   const priceFractionDigits = maxFractionDigits(levels, level => formatPrice(level.price));
   const maxQty = Math.max(1, ...asks.map(l => l.quantity || 0), ...bids.map(l => l.quantity || 0));
-  return `<table class="book-table">
+  return `<div class="book-scroll"><table class="book-table">
     <thead><tr><th class="qty">Qty</th><th class="price">Price</th><th class="depth">Depth</th></tr></thead>
     <tbody>
       ${asks.map(level => renderLevel(level, maxQty, "ask-row", qtyFractionDigits, priceFractionDigits)).join("")}
       <tr class="mid-row"><td colspan="3">${midLabel(book)}</td></tr>
       ${bids.map(level => renderLevel(level, maxQty, "bid-row", qtyFractionDigits, priceFractionDigits)).join("")}
     </tbody>
-  </table>`;
+  </table></div>`;
 }
 
 function renderLevel(level, maxQty, cls, qtyFractionDigits, priceFractionDigits) {
