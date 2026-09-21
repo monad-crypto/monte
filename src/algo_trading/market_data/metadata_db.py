@@ -117,6 +117,168 @@ CREATE INDEX IF NOT EXISTS {index_name(table_name, "status_updated")}
 """
 
 
+DIAGNOSTICS_TABLE_NAME = "market_data_diagnostics"
+DIAGNOSTIC_COLUMNS = [
+    "exchange",
+    "kind",
+    "detail_key",
+    "event_count",
+    "first_block",
+    "first_log_index",
+    "last_block",
+    "last_log_index",
+    "elapsed_seconds",
+    "observed_at",
+]
+
+
+def build_diagnostics_schema_sql(*, table_name: str = DIAGNOSTICS_TABLE_NAME) -> str:
+    table = quote_table_name(table_name)
+    return f"""CREATE TABLE IF NOT EXISTS {table} (
+    exchange TEXT NOT NULL,
+    kind TEXT NOT NULL,
+    detail_key TEXT NOT NULL,
+    event_count BIGINT NOT NULL,
+    first_block BIGINT NOT NULL,
+    first_log_index BIGINT NOT NULL,
+    last_block BIGINT NOT NULL,
+    last_log_index BIGINT NOT NULL,
+    elapsed_seconds BIGINT NOT NULL,
+    observed_at TIMESTAMPTZ NOT NULL,
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    PRIMARY KEY (exchange, kind, detail_key, first_block, first_log_index)
+);
+
+CREATE INDEX IF NOT EXISTS {index_name(table_name, "observed")}
+    ON {table} (exchange, kind, observed_at);
+"""
+
+
+def build_diagnostics_upsert_script(
+    *,
+    csv_path: str | Path,
+    table_name: str = DIAGNOSTICS_TABLE_NAME,
+) -> str:
+    table = quote_table_name(table_name)
+    columns = ", ".join(DIAGNOSTIC_COLUMNS)
+    return f"""BEGIN;
+
+{build_diagnostics_schema_sql(table_name=table_name)}
+
+CREATE TEMP TABLE market_data_diagnostics_stage (
+    exchange TEXT NOT NULL,
+    kind TEXT NOT NULL,
+    detail_key TEXT NOT NULL,
+    event_count BIGINT NOT NULL,
+    first_block BIGINT NOT NULL,
+    first_log_index BIGINT NOT NULL,
+    last_block BIGINT NOT NULL,
+    last_log_index BIGINT NOT NULL,
+    elapsed_seconds BIGINT NOT NULL,
+    observed_at TIMESTAMPTZ NOT NULL
+) ON COMMIT DROP;
+
+\\copy market_data_diagnostics_stage ({columns}) FROM '{psql_copy_path(csv_path)}' WITH (FORMAT csv, HEADER true, NULL '')
+
+INSERT INTO {table} ({columns})
+SELECT DISTINCT ON (exchange, kind, detail_key, first_block, first_log_index) {columns}
+FROM market_data_diagnostics_stage
+ORDER BY exchange, kind, detail_key, first_block, first_log_index, observed_at DESC
+ON CONFLICT (exchange, kind, detail_key, first_block, first_log_index) DO UPDATE SET
+    event_count = EXCLUDED.event_count,
+    last_block = EXCLUDED.last_block,
+    last_log_index = EXCLUDED.last_log_index,
+    elapsed_seconds = EXCLUDED.elapsed_seconds,
+    observed_at = EXCLUDED.observed_at,
+    updated_at = now();
+
+COMMIT;
+"""
+
+
+def write_spool_diagnostics_csv(
+    *,
+    spool_root: str | Path,
+    output_path: str | Path,
+) -> SpoolIngestBatch:
+    """Flatten spooled diagnostic events into one row per reported key."""
+    spool_root = Path(spool_root)
+    output_path = Path(output_path)
+    output_path.parent.mkdir(parents=True, exist_ok=True)
+    event_paths = spool_event_paths(spool_root) if spool_root.exists() else ()
+    imported_paths = []
+    count = 0
+    with output_path.open("w", newline="", encoding="utf-8") as handle:
+        writer = csv.DictWriter(handle, fieldnames=DIAGNOSTIC_COLUMNS)
+        writer.writeheader()
+        for event_path in event_paths:
+            try:
+                payload = json.loads(event_path.read_text(encoding="utf-8"))
+            except (OSError, json.JSONDecodeError) as error:
+                logging.getLogger(__name__).error(
+                    "Leaving diagnostic spool event %s pending: %s", event_path, error
+                )
+                continue
+            keys = payload.get("keys")
+            if not isinstance(keys, list):
+                logging.getLogger(__name__).error(
+                    "Diagnostic spool event %s has no keys array", event_path
+                )
+                continue
+            for key in keys:
+                writer.writerow(
+                    {
+                        "exchange": payload["exchange"],
+                        "kind": payload["kind"],
+                        "detail_key": key["detail_key"],
+                        "event_count": key["count"],
+                        "first_block": key["first_block"],
+                        "first_log_index": key["first_log_index"],
+                        "last_block": key["last_block"],
+                        "last_log_index": key["last_log_index"],
+                        "elapsed_seconds": payload["elapsed_seconds"],
+                        "observed_at": payload["observed_at"],
+                    }
+                )
+                count += 1
+            imported_paths.append(event_path)
+    return SpoolIngestBatch(row_count=count, event_paths=tuple(imported_paths))
+
+
+def ingest_diagnostic_spool(
+    *,
+    spool_root: str | Path,
+    database_url: str,
+    table_name: str = DIAGNOSTICS_TABLE_NAME,
+    psql_bin: str = "psql",
+    runner: Runner | None = None,
+) -> subprocess.CompletedProcess[str]:
+    runner = runner or _run_checked
+    env = os.environ.copy()
+    env.update(libpq_env_from_database_url(database_url))
+    with tempfile.TemporaryDirectory(prefix="algo-mm-diagnostic-spool-") as tmp:
+        csv_path = Path(tmp) / "diagnostics.csv"
+        batch = write_spool_diagnostics_csv(spool_root=spool_root, output_path=csv_path)
+        if batch.row_count == 0:
+            result = subprocess.CompletedProcess([psql_bin], 0, "", "")
+            result.diagnostic_rows = 0  # type: ignore[attr-defined]
+            result.event_rows = 0  # type: ignore[attr-defined]
+            return result
+        script_path = csv_path.parent / "diagnostics.sql"
+        script_path.write_text(
+            build_diagnostics_upsert_script(csv_path=csv_path, table_name=table_name),
+            encoding="utf-8",
+        )
+        result = runner(
+            [psql_bin, "-v", "ON_ERROR_STOP=1", "-f", str(script_path)], env=env
+        )
+        for event_path in batch.event_paths:
+            acknowledge_event(Path(spool_root), event_path)
+        result.diagnostic_rows = batch.row_count  # type: ignore[attr-defined]
+        result.event_rows = len(batch.event_paths)  # type: ignore[attr-defined]
+        return result
+
+
 def build_upsert_script(
     *,
     csv_path: str | Path,
@@ -817,6 +979,26 @@ def main(argv: list[str] | None = None) -> int:
             )
         )
         return 0
+    if args.command == "ingest-diagnostics":
+        database_url = os.environ.get(args.database_url_env)
+        if not database_url:
+            parser.error(f"{args.database_url_env} is not set")
+        result = ingest_diagnostic_spool(
+            spool_root=args.spool_root,
+            database_url=database_url,
+            table_name=args.table_name,
+            psql_bin=args.psql_bin,
+        )
+        print(
+            json.dumps(
+                {
+                    "diagnostic_rows": getattr(result, "diagnostic_rows", 0),
+                    "event_rows": getattr(result, "event_rows", 0),
+                }
+            )
+        )
+        return 0
+
     if args.command == "ingest-spool":
         database_url = os.environ.get(args.database_url_env)
         if not database_url:
@@ -914,6 +1096,14 @@ def arg_parser() -> argparse.ArgumentParser:
         "ingest-spool",
         help="upsert finalized segment events from a durable local spool",
     )
+    diagnostics = subparsers.add_parser(
+        "ingest-diagnostics",
+        help="upsert capture diagnostics (e.g. unconfigured markets) from a local spool",
+    )
+    diagnostics.add_argument("--spool-root", required=True)
+    diagnostics.add_argument("--database-url-env", default=DEFAULT_DATABASE_URL_ENV)
+    diagnostics.add_argument("--table-name", default=DIAGNOSTICS_TABLE_NAME)
+    diagnostics.add_argument("--psql-bin", default="psql")
     spool.add_argument("--market-data-root", required=True)
     spool.add_argument("--spool-root", required=True)
     spool.add_argument("--database-url-env", default=DEFAULT_DATABASE_URL_ENV)

@@ -80,6 +80,31 @@ batch does not include newly ingested rows; subsequent upload runs pick them up.
 The daily object-store manifest export remains separate and normally exports only
 yesterday. New PostgreSQL records do not immediately update those manifests.
 
+### Capture diagnostics
+
+Writers do not stop when they meet something they cannot handle, such as an
+event for a market that is not configured. They log it, keep capturing, and
+spool a summary to `MARKET_DATA_DIAGNOSTIC_SPOOL` for
+`market_data_diagnostics` in PostgreSQL. One row per reported key:
+
+```sql
+SELECT exchange, kind, detail_key, event_count, first_block, last_block, observed_at
+FROM market_data_diagnostics
+WHERE kind = 'unconfigured_market'
+ORDER BY observed_at DESC;
+```
+
+The spool exists so a database outage can never stall capture: events accumulate
+as files and the ingest job drains them on its next run. Diagnostic ingestion
+runs after segment ingestion in `algo-mm-spool-ingest.service` and cannot fail
+it, since segments are already committed by then. An event that cannot be parsed
+is left in the spool rather than dropped.
+
+Rows are keyed by `(exchange, kind, detail_key, first_block, first_log_index)`,
+so re-ingesting the same summary updates it instead of duplicating. A market
+appearing here means its events were skipped and no data exists for it: add it
+to the exchange's `*-market-data.json` and backfill the range it covers.
+
 ### Missing segment files
 
 Spool ingestion moves entries whose segment file is missing into

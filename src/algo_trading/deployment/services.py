@@ -17,6 +17,7 @@ DEFAULT_ENV_FILE = "/etc/algo-mm/algo-mm.env"
 DEFAULT_MARKET_DATA_ROOT = "/data/market_data"
 DEFAULT_CATALOG_ROOT = "/data/algo-mm-catalog"
 DEFAULT_SEGMENT_SPOOL_ROOT = "/data/algo-mm-segment-spool"
+DEFAULT_DIAGNOSTIC_SPOOL_ROOT = "/data/algo-mm-diagnostic-spool"
 DEFAULT_SYNC_INTERVAL = "5min"
 DEFAULT_MANIFEST_EXPORT_ON_CALENDAR = "*-*-* 00:45:00 UTC"
 DEFAULT_AVRO_CODEC = "zstandard"
@@ -69,6 +70,7 @@ class DeploymentConfig:
     market_data_root: str = DEFAULT_MARKET_DATA_ROOT
     catalog_root: str = DEFAULT_CATALOG_ROOT
     segment_spool_root: str = DEFAULT_SEGMENT_SPOOL_ROOT
+    diagnostic_spool_root: str = DEFAULT_DIAGNOSTIC_SPOOL_ROOT
     avro_codec: str = DEFAULT_AVRO_CODEC
     rclone_remote: str | None = None
     rclone_config_path: str | None = None
@@ -100,6 +102,9 @@ class DeploymentConfig:
             env_file=str(data.get("env_file", DEFAULT_ENV_FILE)),
             market_data_root=str(data.get("market_data_root", DEFAULT_MARKET_DATA_ROOT)),
             catalog_root=str(data.get("catalog_root", DEFAULT_CATALOG_ROOT)),
+            diagnostic_spool_root=str(
+                data.get("diagnostic_spool_root", DEFAULT_DIAGNOSTIC_SPOOL_ROOT)
+            ),
             segment_spool_root=str(
                 data.get("segment_spool_root", DEFAULT_SEGMENT_SPOOL_ROOT)
             ),
@@ -272,6 +277,7 @@ def capture_unit(config: DeploymentConfig, service: CaptureService) -> str:
         f"EnvironmentFile={config.env_file}",
         f"Environment=MARKET_DATA_ROOT={config.market_data_root}",
         f"Environment=MARKET_DATA_SEGMENT_SPOOL={config.segment_spool_root}",
+        f"Environment=MARKET_DATA_DIAGNOSTIC_SPOOL={config.diagnostic_spool_root}",
         f"Environment=AVRO_CODEC={config.avro_codec}",
     ]
     if service.config_env and service.config_path:
@@ -569,6 +575,7 @@ def env_example(config: DeploymentConfig) -> str:
         f"ALGO_MM_CATALOG_ROOT={config.catalog_root}",
         f"ALGO_MM_RCLONE_REMOTE={config.rclone_remote or 'hetzner:your-bucket-name'}",
         f"MARKET_DATA_SEGMENT_SPOOL={config.segment_spool_root}",
+        f"MARKET_DATA_DIAGNOSTIC_SPOOL={config.diagnostic_spool_root}",
         "# Postgres/Neon URL used to publish market-data segment metadata.",
         f"# {DEFAULT_MARKET_DATA_SEGMENTS_DATABASE_URL_ENV}=postgresql://user:password@host/db?sslmode=require",
         "# Postgres/Neon URL used when market_stats_job.database_upload is true.",

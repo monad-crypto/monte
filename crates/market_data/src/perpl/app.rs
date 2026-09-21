@@ -707,14 +707,19 @@ impl App {
 
     pub(super) fn flush_diagnostics_due(&mut self) {
         if let Some(summary) = self.unconfigured_market_diagnostics.flush_due() {
-            Self::log_unconfigured_market_summary(&summary);
+            Self::report_unconfigured_market_summary(&summary);
         }
     }
 
     pub(super) fn flush_diagnostics(&mut self) {
         if let Some(summary) = self.unconfigured_market_diagnostics.flush() {
-            Self::log_unconfigured_market_summary(&summary);
+            Self::report_unconfigured_market_summary(&summary);
         }
+    }
+
+    fn report_unconfigured_market_summary(summary: &DiagnosticSummary<u64>) {
+        Self::log_unconfigured_market_summary(summary);
+        spool_diagnostic_summary("PERPL", "unconfigured_market", summary);
     }
 
     pub(super) fn log_unconfigured_market_summary(summary: &DiagnosticSummary<u64>) {
