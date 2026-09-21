@@ -409,9 +409,11 @@ async fn fill_in_expiry_block_precedes_expiration() {
         .await
         .unwrap();
     assert!(app.markets[&30].orders.is_empty());
-    assert_eq!(
-        app.markets[&30].expired_orders[&OrderKey::new(25, 1)].lot_raw,
-        BigUint::from(6u64)
+    // Expired rather than fully filled, so the renewal memo is retained.
+    assert!(
+        app.markets[&30]
+            .expired_orders
+            .contains_key(&OrderKey::new(25, 1))
     );
     app.next_block = 101;
     app.finalize_and_checkpoint().await.unwrap();
@@ -437,5 +439,69 @@ async fn fill_in_expiry_block_precedes_expiration() {
         })
         .collect();
     assert_eq!(types, vec!["MakerOrderFilled", "OrderExpired"]);
+    // remainingLotRaw is derived from the resting order, so a non-null 6 proves
+    // the fill was normalized while the order was still on the book.
+    assert_eq!(maker_fill_remaining_lot_raw(&rows[0]), Some(6u64.into()));
     fs::remove_dir_all(root).unwrap();
+}
+
+fn maker_fill_remaining_lot_raw(row: &Value) -> Option<BigUint> {
+    let Value::Record(fields) = row else { panic!() };
+    let Value::Union(_, payload) = &fields.iter().find(|(n, _)| n == "payload").unwrap().1 else {
+        panic!()
+    };
+    let Value::Record(payload) = payload.as_ref() else {
+        panic!()
+    };
+    match &payload
+        .iter()
+        .find(|(n, _)| n == "remainingLotRaw")
+        .unwrap()
+        .1
+    {
+        Value::Union(_, value) => match value.as_ref() {
+            Value::Null => None,
+            Value::Decimal(decimal) => Some(BigUint::from_bytes_be(
+                &Vec::<u8>::try_from(decimal).unwrap(),
+            )),
+            other => panic!("unexpected remainingLotRaw {other:?}"),
+        },
+        other => panic!("unexpected remainingLotRaw {other:?}"),
+    }
+}
+
+#[test]
+fn checkpoint_written_before_narrowing_still_restores_renewal_metadata() {
+    // Expired entries used to persist the whole order. Nothing read anything but
+    // the order type and side, so the extra fields are ignored rather than
+    // forcing a checkpoint reset on upgrade.
+    let wide = r#"{
+        "market_id": 30,
+        "symbol": "MONAUSDP",
+        "last_snapshot_minute_ns": null,
+        "next_queue_sequence": 5,
+        "last_position": null,
+        "orders": [],
+        "expired_orders": [{
+            "order_id": 1,
+            "account_id": 25,
+            "order_type": "OpenLong",
+            "side": "Buy",
+            "price_raw_decimal": "100",
+            "lot_raw_decimal": "6",
+            "expiry_block": 100,
+            "queue_sequence": 4,
+            "last_block_number": 100,
+            "last_transaction_hash_hex": "0x0000000000000000000000000000000000000000000000000000000000000000",
+            "last_log_index": 2,
+            "last_timestamp_ns": 100000000000
+        }],
+        "event_file": null,
+        "snapshot_file": null
+    }"#;
+    let market: PersistedMarketState = serde_json::from_str(wide).unwrap();
+    let restored = restore_expired_orders(Some(&market)).unwrap();
+    let attrs = restored[&OrderKey::new(25, 1)];
+    assert_eq!(attrs.order_type, OrderType::OpenLong);
+    assert_eq!(attrs.side, BookSide::Buy);
 }

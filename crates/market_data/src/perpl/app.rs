@@ -790,12 +790,16 @@ impl App {
                         .cloned()
                         .map(PersistedOrder::from_active_order)
                         .collect(),
-                    expired_orders: market
-                        .expired_orders
-                        .values()
-                        .cloned()
-                        .map(PersistedOrder::from_active_order)
-                        .collect(),
+                    expired_orders: {
+                        // Sorted so an unchanged map produces an unchanged file.
+                        let mut expired: Vec<_> = market
+                            .expired_orders
+                            .iter()
+                            .map(|(key, attrs)| PersistedExpiredOrder::new(*key, *attrs))
+                            .collect();
+                        expired.sort_by_key(PersistedExpiredOrder::key);
+                        expired
+                    },
                     event_file: market.event_writer.current_file_state()?,
                     snapshot_file: market.snapshot_writer.current_file_state()?,
                 })

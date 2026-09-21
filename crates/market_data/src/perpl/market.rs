@@ -15,17 +15,15 @@ pub(super) fn order_change_book_attrs(
     if request.order_type != OrderType::Change {
         return None;
     }
-    markets
-        .get(&request.perp_id)?
-        .orders
-        .get(&OrderKey::new(request.account_id, order_id))
-        .or_else(|| {
-            markets
-                .get(&request.perp_id)?
-                .expired_orders
-                .get(&OrderKey::new(request.account_id, order_id))
-        })
-        .map(|order| (order.order_type, order.side))
+    let market = markets.get(&request.perp_id)?;
+    let key = OrderKey::new(request.account_id, order_id);
+    if let Some(order) = market.orders.get(&key) {
+        return Some((order.order_type, order.side));
+    }
+    market
+        .expired_orders
+        .get(&key)
+        .map(|attrs| (attrs.order_type, attrs.side))
 }
 
 pub(super) struct MarketRuntime {
@@ -34,7 +32,7 @@ pub(super) struct MarketRuntime {
     pub(super) publisher_session_id: String,
     pub(super) live_sequence_number: i64,
     pub(super) orders: HashMap<OrderKey, ActiveOrder>,
-    pub(super) expired_orders: HashMap<OrderKey, ActiveOrder>,
+    pub(super) expired_orders: HashMap<OrderKey, ExpiredOrderAttrs>,
     pub(super) next_queue_sequence: u64,
     pub(super) last_snapshot_minute_ns: Option<i64>,
     pub(super) last_position: Option<PersistedPosition>,
@@ -446,7 +444,13 @@ impl MarketRuntime {
                 )?);
             }
             let order = self.orders.remove(&key).expect("collected order");
-            self.expired_orders.insert(key, order);
+            self.expired_orders.insert(
+                key,
+                ExpiredOrderAttrs {
+                    order_type: order.order_type,
+                    side: order.side,
+                },
+            );
         }
         Ok(updates)
     }
