@@ -1,9 +1,18 @@
 """Recorded public-feed contract; no network required."""
 import json
 from pathlib import Path
+import subprocess
 import unittest
 
+REPO = Path(__file__).resolve().parents[1]
 FIXTURE = Path(__file__).parent / 'fixtures' / 'hellotrade' / 'messages.jsonl'
+
+
+def build_binaries():
+    subprocess.run(['cargo', 'build', '-q', '-p', 'algo-mm-market-data-archive',
+                    '--bin', 'hellotrade_market_data_writer', '-p', 'algo-mm-signal-dump',
+                    '--bin', 'signal_dump'],
+                   cwd=REPO, check=True)
 
 
 class HelloTradeWireCaptureTests(unittest.TestCase):
@@ -42,7 +51,7 @@ def replay_capture(data_root, output_dir):
     import csv
     from algo_trading.capture import BookSampler, TradeSampler, Capturer, DataCaptureSpec
     from algo_trading.signals import BookField, TradeAttrImpulse
-    repo = Path(__file__).resolve().parents[1]
+    repo = REPO
     rows = []
     columns = ['timestamp', 'BP', 'BQ', 'AQ', 'AP', 'trade_signed_quantity', 'trade_price', 'book', 'trade']
     for market in json.loads((repo/'crates/market_data/config/hellotrade-market-data.json').read_text())['markets']:
@@ -58,7 +67,7 @@ def replay_capture(data_root, output_dir):
         output = output_dir / f'{raw}.csv'
         spec = DataCaptureSpec(signals=signals,capture_signals=signals,samplers=[book,trade],
                                start_ts=start,end_ts=end,output_path=str(output),output_format='csv')
-        Capturer.capture_data(spec,binary_path=repo/'target/release/signal_dump',
+        Capturer.capture_data(spec,binary_path=repo/'target/debug/signal_dump',
                               env={'MARKET_DATA_ROOT':str(data_root),
                                    'MARKET_DATA_CONFIG':str(repo/'crates/market_data/config/hellotrade-market-data.json')})
         for row in csv.DictReader(output.read_text().splitlines()):
@@ -70,13 +79,16 @@ def replay_capture(data_root, output_dir):
 
 
 class HelloTradeReplayCaptureTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        build_binaries()
+
     def test_wire_to_avro_to_signal_capture(self):
         import csv
         import io
         import os
-        import subprocess
         from tempfile import TemporaryDirectory
-        repo = Path(__file__).resolve().parents[1]
+        repo = REPO
         with TemporaryDirectory() as tmp:
             root=Path(tmp)
             (root/'.env').write_text('')
@@ -84,7 +96,7 @@ class HelloTradeReplayCaptureTests(unittest.TestCase):
             env.update(HELLOTRADE_INPUT_JSONL=str(FIXTURE.resolve()),MARKET_DATA_ROOT=str(root/'data'),
                        HELLOTRADE_MARKET_DATA_CONFIG=str(repo/'crates/market_data/config/hellotrade-market-data.json'),
                        AVRO_CODEC='null',SEGMENT_SECONDS='900')
-            subprocess.run([str(repo/'target/release/hellotrade_market_data_writer')],cwd=root,env=env,check=True,capture_output=True,text=True)
+            subprocess.run([str(repo/'target/debug/hellotrade_market_data_writer')],cwd=root,env=env,check=True,capture_output=True,text=True)
             rows=replay_capture(root/'data',root)
         self.assertGreaterEqual(len(rows),200)
         self.assertTrue(any(float(r['trade_signed_quantity'])>0 for r in rows))
@@ -96,7 +108,7 @@ class HelloTradeReplayCaptureTests(unittest.TestCase):
 
     def test_canonical_catalog_mapping(self):
         from algo_trading.market_data.catalog import MarketConfigIndex,classify_partition,UnresolvedMarketError
-        repo=Path(__file__).resolve().parents[1]
+        repo=REPO
         index=MarketConfigIndex.from_paths([repo/'crates/market_data/config/hellotrade-market-data.json'])
         for symbol in ['BTC','ETH','SOL','QQQ','SPY','NVDA','TSLA','EWY','AMZN','XAU','XAG']:
             key,stream=classify_partition(('hellotrade','events',symbol),index)
