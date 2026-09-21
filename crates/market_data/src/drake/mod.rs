@@ -3,7 +3,7 @@ use crate::avro_files::{
 };
 use crate::clickhouse::ClickHouseClient;
 use crate::config_refresh::{recv_refresh, spawn_config_watcher};
-use crate::diagnostics::{DiagnosticSummary, SummarizedDiagnostics};
+use crate::diagnostics::{DiagnosticSummary, SummarizedDiagnostics, spool_diagnostic_summary};
 use crate::evm_rpc::{
     EvmRpcClient, RpcBlockInfo as BlockInfo, RpcLog, hex_seconds_to_ns, parse_hex_u64,
     parse_new_head_message, to_hex_quantity,

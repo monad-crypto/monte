@@ -8,7 +8,7 @@ impl App {
             event.log_index,
         );
         if let Some(summary) = result.summary {
-            Self::log_unconfigured_market_summary(&summary);
+            Self::report_unconfigured_market_summary(&summary);
         }
         if result.first_seen_key {
             eprintln!(
@@ -23,7 +23,7 @@ impl App {
             self.unknown_order_diagnostics
                 .record(order_id, event.block_number, event.log_index);
         if let Some(summary) = result.summary {
-            Self::log_unknown_order_summary(&summary);
+            Self::report_unknown_order_summary(&summary);
         }
         if result.first_seen_key {
             eprintln!(
@@ -35,28 +35,34 @@ impl App {
 
     pub(super) fn flush_diagnostics_due(&mut self) {
         if let Some(summary) = self.unconfigured_market_diagnostics.flush_due() {
-            Self::log_unconfigured_market_summary(&summary);
+            Self::report_unconfigured_market_summary(&summary);
         }
         if let Some(summary) = self.unknown_order_diagnostics.flush_due() {
-            Self::log_unknown_order_summary(&summary);
+            Self::report_unknown_order_summary(&summary);
         }
     }
 
     pub(super) fn flush_diagnostics(&mut self) {
         if let Some(summary) = self.unconfigured_market_diagnostics.flush() {
-            Self::log_unconfigured_market_summary(&summary);
+            Self::report_unconfigured_market_summary(&summary);
         }
         if let Some(summary) = self.unknown_order_diagnostics.flush() {
-            Self::log_unknown_order_summary(&summary);
+            Self::report_unknown_order_summary(&summary);
         }
     }
 
-    fn log_unconfigured_market_summary(summary: &DiagnosticSummary<u64>) {
+    /// Summaries reach here from three places: the interval flush inside
+    /// `record`, the checkpoint-time `flush_due`, and the final `flush`. All of
+    /// them must spool, so there is one reporting function per kind and no
+    /// caller logs directly.
+    fn report_unconfigured_market_summary(summary: &DiagnosticSummary<u64>) {
         log_diagnostic_summary("unconfigured markets", "market", summary);
+        spool_diagnostic_summary("DRAKE", "unconfigured_market", summary);
     }
 
-    fn log_unknown_order_summary(summary: &DiagnosticSummary<u64>) {
+    fn report_unknown_order_summary(summary: &DiagnosticSummary<u64>) {
         log_diagnostic_summary("unknown orders", "order", summary);
+        spool_diagnostic_summary("DRAKE", "unknown_order", summary);
     }
 }
 
