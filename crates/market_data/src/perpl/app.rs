@@ -695,7 +695,7 @@ impl App {
             event.log_index,
         );
         if let Some(summary) = result.summary {
-            Self::log_unconfigured_market_summary(&summary);
+            Self::report_unconfigured_market_summary(&summary);
         }
         if result.first_seen_key {
             eprintln!(

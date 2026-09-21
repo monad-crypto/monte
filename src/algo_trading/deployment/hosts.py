@@ -431,6 +431,7 @@ def _bootstrap_dirs(
         services_config.market_data_root,
         services_config.catalog_root,
         services_config.segment_spool_root,
+        services_config.diagnostic_spool_root,
         repo_path,
     }
     if services_config.market_stats_job.enabled:
@@ -443,6 +444,7 @@ def _service_writable_dirs(services_config: DeploymentConfig) -> set[str]:
         services_config.market_data_root,
         services_config.catalog_root,
         services_config.segment_spool_root,
+        services_config.diagnostic_spool_root,
     }
     if services_config.market_stats_job.enabled:
         dirs.add(services_config.market_stats_job.output_root)
