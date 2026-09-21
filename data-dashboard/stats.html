@@ -176,7 +176,17 @@
     .date-squares .date-square:focus-visible { outline: 2px solid #2563eb; outline-offset: 2px; }
     .toolbar > button { width: auto; }
     .page-status { margin-top: 20px; text-align: right; padding: 10px 0; color: var(--muted); font-size: 13px; white-space: nowrap; }
-    #instrumentSelect { max-width: 100%; }
+    .instrument-picker { position: relative; flex: 0 1 auto; align-self: flex-start; min-width: 0; }
+    .instrument-label { display: block; margin-bottom: 5px; color: var(--muted); font-size: 12px; font-weight: 650; text-transform: uppercase; }
+    .instrument-trigger { display: flex; align-items: center; justify-content: space-between; gap: 16px; width: 100%; background: white; color: var(--ink); border-color: var(--line-strong); }
+    .instrument-trigger::after { content: "▾"; }
+    .instrument-menu { position: absolute; top: calc(100% + 6px); left: 0; z-index: 10; width: 310px; max-width: calc(100vw - 60px); padding: 10px; background: white; border: 1px solid var(--line); border-radius: 6px; box-shadow: 0 8px 24px #17202a24; }
+    .instrument-options { max-height: min(320px, 45vh); overflow: auto; margin-top: 8px; }
+    .instrument-option { display: block; width: 100%; height: auto; min-height: 32px; padding: 7px; text-align: left; background: white; color: var(--ink); border: 0; font-size: 13px; }
+    .instrument-option:hover, .instrument-option:focus-visible { background: #f1f5f9; }
+    .instrument-option[aria-selected="true"] { background: #eff6ff; color: var(--accent); }
+    .instrument-empty { padding: 12px 0; color: var(--muted); font-size: 13px; }
+    .instrument-menu[hidden], .instrument-option[hidden] { display: none; }
     #source:not([hidden]) { margin-bottom: 14px; }
     .pagination { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; margin: 16px 0 10px; font-size: 13px; }
     .pagination[hidden] { display: none; }
@@ -294,10 +304,16 @@
     <div class="source" id="source" hidden></div>
 
     <form class="toolbar" id="statsForm">
-      <label>
-        Instrument
-        <select id="instrumentSelect"></select>
-      </label>
+      <div class="instrument-picker" id="instrumentPicker">
+        <span class="instrument-label" id="instrumentLabel">Instrument</span>
+        <select id="instrumentSelect" hidden aria-label="Instrument"></select>
+        <button type="button" class="instrument-trigger" id="instrumentTrigger" aria-labelledby="instrumentLabel instrumentValue" aria-expanded="false" aria-controls="instrumentMenu" aria-haspopup="listbox"><span id="instrumentValue">Select instrument</span></button>
+        <div class="instrument-menu" id="instrumentMenu" hidden>
+          <input type="search" id="instrumentSearch" placeholder="Search instruments…" aria-label="Search instruments" autocomplete="off">
+          <div class="instrument-options" id="instrumentOptions" role="listbox" aria-label="Instrument"></div>
+          <div class="instrument-empty" id="instrumentEmpty" hidden>No matches</div>
+        </div>
+      </div>
       <div class="date-picker">
         <div class="date-picker-heading"><span id="calendarLabel" aria-live="polite">Past 60 days · UTC</span><div class="range-controls" id="rangeControls">
           <span class="range-date-control"><span>Start date: <span id="startDateLabel" aria-live="polite"></span></span><button type="button" data-bound="start" data-step="-1" aria-label="Start date minus one day">−</button><button type="button" data-bound="start" data-step="1" aria-label="Start date plus one day">+</button></span>
@@ -504,16 +520,69 @@
         return `<option value="${text}"${value === selected ? " selected" : ""}>${text}</option>`;
       }).join("");
       select.disabled = values.length === 0;
-      const context = document.createElement("canvas").getContext("2d");
-      context.font = getComputedStyle(select).font;
-      const longest = Math.max(80, ...values.map(value => context.measureText(value).width));
-      select.style.width = `${Math.ceil((longest * 1.25 + 32) * 1.5)}px`;
-      document.fonts.ready.then(() => {
-        context.font = getComputedStyle(select).font;
-        const width = Math.max(80, ...Array.from(select.options, option => context.measureText(option.text).width));
-        select.style.width = `${Math.ceil((width * 1.25 + 32) * 1.5)}px`;
-      });
+      document.getElementById("instrumentValue").textContent = selected || "Select instrument";
+      instrumentTrigger.disabled = select.disabled;
+      instrumentOptions.innerHTML = values.map(value => `<button type="button" class="instrument-option" role="option" aria-selected="${value === selected}" data-value="${esc(value)}">${esc(value)}</button>`).join("");
+      filterInstruments();
     }
+
+    const instrumentPicker = document.getElementById("instrumentPicker");
+    const instrumentTrigger = document.getElementById("instrumentTrigger");
+    const instrumentMenu = document.getElementById("instrumentMenu");
+    const instrumentSearch = document.getElementById("instrumentSearch");
+    const instrumentOptions = document.getElementById("instrumentOptions");
+    function filterInstruments() {
+      const query = instrumentSearch.value.trim().toLowerCase();
+      let count = 0;
+      for (const option of instrumentOptions.children) {
+        option.hidden = !option.dataset.value.toLowerCase().includes(query);
+        if (!option.hidden) count++;
+      }
+      document.getElementById("instrumentEmpty").hidden = count > 0;
+    }
+    function closeInstruments(restoreFocus = false) {
+      instrumentMenu.hidden = true;
+      instrumentTrigger.setAttribute("aria-expanded", "false");
+      if (restoreFocus) instrumentTrigger.focus();
+    }
+    instrumentTrigger.addEventListener("click", () => {
+      if (!instrumentMenu.hidden) return closeInstruments();
+      instrumentSearch.value = "";
+      filterInstruments();
+      instrumentMenu.hidden = false;
+      instrumentTrigger.setAttribute("aria-expanded", "true");
+      instrumentSearch.focus();
+    });
+    instrumentSearch.addEventListener("input", filterInstruments);
+    instrumentOptions.addEventListener("click", event => {
+      const option = event.target.closest("[data-value]");
+      if (!option) return;
+      els.instrument.value = option.dataset.value;
+      document.getElementById("instrumentValue").textContent = option.dataset.value;
+      closeInstruments(true);
+      els.instrument.dispatchEvent(new Event("change"));
+    });
+    instrumentPicker.addEventListener("keydown", event => {
+      if (event.key === "Escape") { closeInstruments(true); event.preventDefault(); }
+      if (!instrumentMenu.hidden && ["ArrowDown", "ArrowUp"].includes(event.key)) {
+        event.preventDefault();
+        const options = [...instrumentOptions.children].filter(option => !option.hidden);
+        const index = options.indexOf(document.activeElement);
+        const next = index < 0 ? (event.key === "ArrowDown" ? 0 : options.length - 1)
+          : (index + (event.key === "ArrowDown" ? 1 : -1) + options.length) % options.length;
+        options[next]?.focus();
+      }
+      if (event.target === instrumentSearch && event.key === "Enter") {
+        event.preventDefault();
+        [...instrumentOptions.children].find(option => !option.hidden)?.click();
+      }
+    });
+    document.addEventListener("click", event => {
+      if (!instrumentPicker.contains(event.target)) closeInstruments();
+    });
+    instrumentPicker.addEventListener("focusout", event => {
+      if (!instrumentPicker.contains(event.relatedTarget)) closeInstruments();
+    });
 
     function renderTablePage() {
       const size = Number(els.pageSize.value);
