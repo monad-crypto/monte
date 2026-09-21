@@ -505,3 +505,14 @@ fn checkpoint_written_before_narrowing_still_restores_renewal_metadata() {
     assert_eq!(attrs.order_type, OrderType::OpenLong);
     assert_eq!(attrs.side, BookSide::Buy);
 }
+
+#[tokio::test]
+async fn block_timestamp_prefetch_is_a_no_op_without_clickhouse() {
+    // Without a ClickHouse client the prefetch is a no-op, so a lazily cached
+    // entry survives: the RPC path must keep its existing behaviour.
+    let mut app = test_app(test_runtime(test_market()));
+    app.block_cache.insert(7, BlockInfo { timestamp_ns: 70 });
+    app.prefetch_block_infos(100, 200).await.unwrap();
+    assert_eq!(app.block_cache.get(&7).map(|b| b.timestamp_ns), Some(70));
+    assert_eq!(app.block_info(7).await.unwrap().timestamp_ns, 70);
+}

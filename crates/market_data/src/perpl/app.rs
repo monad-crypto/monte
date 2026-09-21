@@ -323,6 +323,7 @@ impl App {
     }
 
     pub(super) async fn process_range(&mut self, from_block: u64, to_block: u64) -> Result<()> {
+        self.prefetch_block_infos(from_block, to_block).await?;
         let raw_logs = self.logs_for_range(from_block, to_block).await?;
         let mut events = Vec::new();
         for raw_log in raw_logs {
@@ -857,6 +858,26 @@ impl App {
                 market.publish_live_updates(timestamp_ns, received_timestamp_ns, live_updates);
             }
         }
+        Ok(())
+    }
+
+    /// Load every block timestamp in the range up front. `process_ordered_events`
+    /// needs a timestamp for each block an order expires in, and those blocks
+    /// usually carry no market log, so without this each one is its own round
+    /// trip. Only ClickHouse can answer in bulk; the RPC path stays lazy.
+    pub(super) async fn prefetch_block_infos(
+        &mut self,
+        from_block: u64,
+        to_block: u64,
+    ) -> Result<()> {
+        let Some(clickhouse) = &self.clickhouse else {
+            return Ok(());
+        };
+        let infos = clickhouse.block_infos(from_block, to_block).await?;
+        // Bounded by one span: the cache is only consulted for the range in
+        // flight, so retaining earlier spans would grow without limit.
+        self.block_cache.clear();
+        self.block_cache.extend(infos);
         Ok(())
     }
 

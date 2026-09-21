@@ -2,6 +2,7 @@ use crate::evm_rpc::{RpcBlockInfo, RpcLog, to_hex_quantity};
 use anyhow::{Context, Result, anyhow, bail};
 use reqwest::{Client as HttpClient, Url};
 use serde::{Deserialize, de::DeserializeOwned};
+use std::collections::HashMap;
 use tokio::time::{Duration, sleep};
 
 pub struct ClickHouseClient {
@@ -114,6 +115,41 @@ LIMIT 1
         })
     }
 
+    /// Block timestamps for a whole range in one request. Expiries fall on blocks
+    /// that carry no market log of their own, and asking for those one at a time
+    /// costs a round trip each, which dominates a multi-month backfill.
+    pub async fn block_infos(
+        &self,
+        from_block: u64,
+        to_block: u64,
+    ) -> Result<HashMap<u64, RpcBlockInfo>> {
+        let sql = format!(
+            r#"
+SELECT
+    number,
+    toUInt64(toUnixTimestamp(timestamp)) AS timestamp_s
+FROM blocks
+WHERE number >= {from_block}
+  AND number <= {to_block}
+  AND is_deleted = 0
+ORDER BY number, insert_time DESC
+LIMIT 1 BY number
+"#
+        );
+        self.query::<ClickHouseNumberedBlockRow>(&sql)
+            .await?
+            .into_iter()
+            .map(|row| {
+                Ok((
+                    row.number,
+                    RpcBlockInfo {
+                        timestamp_ns: row.block.timestamp_s_to_ns()?,
+                    },
+                ))
+            })
+            .collect()
+    }
+
     async fn query<T: DeserializeOwned>(&self, sql: &str) -> Result<Vec<T>> {
         let mut request = self
             .http
@@ -203,6 +239,13 @@ impl ClickHouseLogRow {
 #[derive(Deserialize)]
 struct ClickHouseBlockRow {
     timestamp_s: u64,
+}
+
+#[derive(Deserialize)]
+struct ClickHouseNumberedBlockRow {
+    number: u64,
+    #[serde(flatten)]
+    block: ClickHouseBlockRow,
 }
 
 impl ClickHouseBlockRow {
