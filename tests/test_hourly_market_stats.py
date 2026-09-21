@@ -184,7 +184,8 @@ class HourlyMarketStatsTests(unittest.TestCase):
                 "\n".join(
                     [
                         "timestamp,TradeSampler:any,ClockSampler:any,trade_side,trade_quantity,trade_price,Expression:mid,Expression:bbo,Expression:s100,Expression:s1000,Expression:s10000,Expression:s25000,Expression:s50000,Expression:s100000,MarketDataCounter:packets,MarketDataCounter:updates",
-                        "1782000001000000000,0,1,0,0,0,0.020,,0.004,0.005,0.006,0.0065,0.0068,0.007,1,2",
+                        # A trade sampler can fire with an empty trade impulse.
+                        "1782000001000000000,1,1,-1,0,0,0.020,,0.004,0.005,0.006,0.0065,0.0068,0.007,1,2",
                         "1782003601000000000,0,1,0,0,0,0.030,0.010,,,,,,,3,4",
                     ]
                 )
@@ -201,6 +202,8 @@ class HourlyMarketStatsTests(unittest.TestCase):
             )
 
             self.assertEqual(rows[0].trade_count, 0)
+            self.assertIsNone(rows[0].min_trade_price)
+            self.assertIsNone(rows[0].max_trade_price)
             self.assertIsNone(rows[0].avg_bbo_spread_bps)
             self.assertEqual(rows[0].spread_bps_100, 40.0)
             self.assertEqual(rows[0].spread_bps_1000, 50.0)

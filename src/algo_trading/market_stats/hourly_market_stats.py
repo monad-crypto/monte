@@ -513,6 +513,8 @@ def add_trade(bucket: dict[str, object], row: Mapping[str, str]) -> None:
     if not quantity_raw:
         return
     quantity = float(quantity_raw)
+    if quantity == 0:
+        return
     price = float(price_raw) if price_raw else 0.0
     notional = quantity * price
     bucket["trade_count"] = int(bucket["trade_count"]) + 1

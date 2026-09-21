@@ -45,6 +45,11 @@ emits:
 - `packet_count`: market-data packet count in the hour.
 - `update_count`: market-data update count in the hour.
 
+Zero-quantity trade observations are ignored when computing trade statistics.
+Price ranges otherwise retain source-reported prices, including zero-price
+deleveraging records published by Lighter; a zero minimum on that feed does not
+necessarily represent an ordinary market execution.
+
 The output schema is:
 
 ```text
