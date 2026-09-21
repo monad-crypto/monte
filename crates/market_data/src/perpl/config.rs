@@ -141,11 +141,11 @@ pub(super) struct MarketConfig {
 }
 
 #[derive(Clone, Deserialize)]
-struct PerplMarketDataConfigFile {
+pub(super) struct PerplMarketDataConfigFile {
     #[serde(default, alias = "instanceAddress")]
     instance_address: Option<String>,
     #[serde(default)]
-    markets: Vec<PerplMarketDataConfigMarket>,
+    pub(super) markets: Vec<PerplMarketDataConfigMarket>,
 }
 
 impl PerplMarketDataConfigFile {
@@ -165,15 +165,15 @@ impl PerplMarketDataConfigFile {
 }
 
 #[derive(Clone, Deserialize)]
-struct PerplMarketDataConfigMarket {
+pub(super) struct PerplMarketDataConfigMarket {
     #[serde(default, alias = "market_id", alias = "marketId")]
-    id: Option<u64>,
+    pub(super) id: Option<u64>,
     #[serde(default)]
-    symbol: Option<String>,
+    pub(super) symbol: Option<String>,
     #[serde(default, alias = "priceDecimals")]
-    price_decimals: Option<u32>,
+    pub(super) price_decimals: Option<u32>,
     #[serde(default, alias = "sizeDecimals")]
-    size_decimals: Option<u32>,
+    pub(super) size_decimals: Option<u32>,
 }
 
 fn parse_markets(config: PerplMarketDataConfigFile) -> Result<Vec<MarketConfig>> {
@@ -199,7 +199,7 @@ fn parse_markets(config: PerplMarketDataConfigFile) -> Result<Vec<MarketConfig>>
         .collect()
 }
 
-fn default_markets() -> Vec<PerplMarketDataConfigMarket> {
+pub(super) fn default_markets() -> Vec<PerplMarketDataConfigMarket> {
     vec![
         PerplMarketDataConfigMarket {
             id: Some(1),
@@ -219,10 +219,18 @@ fn default_markets() -> Vec<PerplMarketDataConfigMarket> {
             price_decimals: Some(2),
             size_decimals: Some(3),
         },
+        // Market 30 stopped trading on 2026-07-16 when SOL relisted as market
+        // 31 with different decimals. The retired book keeps its own identity.
         PerplMarketDataConfigMarket {
             id: Some(30),
-            symbol: Some("SOLAUSDP".to_string()),
+            symbol: Some("SOLAUSDPV1".to_string()),
             price_decimals: Some(2),
+            size_decimals: Some(3),
+        },
+        PerplMarketDataConfigMarket {
+            id: Some(31),
+            symbol: Some("SOLAUSDP".to_string()),
+            price_decimals: Some(3),
             size_decimals: Some(3),
         },
         PerplMarketDataConfigMarket {
@@ -230,6 +238,24 @@ fn default_markets() -> Vec<PerplMarketDataConfigMarket> {
             symbol: Some("HYPEAUSDP".to_string()),
             price_decimals: Some(4),
             size_decimals: Some(2),
+        },
+        PerplMarketDataConfigMarket {
+            id: Some(50),
+            symbol: Some("ZECAUSDP".to_string()),
+            price_decimals: Some(2),
+            size_decimals: Some(4),
+        },
+        PerplMarketDataConfigMarket {
+            id: Some(60),
+            symbol: Some("LITAUSDP".to_string()),
+            price_decimals: Some(5),
+            size_decimals: Some(1),
+        },
+        PerplMarketDataConfigMarket {
+            id: Some(90),
+            symbol: Some("PUMPAUSDP".to_string()),
+            price_decimals: Some(6),
+            size_decimals: Some(0),
         },
     ]
 }

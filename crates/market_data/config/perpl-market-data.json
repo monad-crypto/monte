@@ -22,8 +22,14 @@
     },
     {
       "id": 30,
-      "symbol": "SOLAUSDP",
+      "symbol": "SOLAUSDPV1",
       "price_decimals": 2,
+      "size_decimals": 3
+    },
+    {
+      "id": 31,
+      "symbol": "SOLAUSDP",
+      "price_decimals": 3,
       "size_decimals": 3
     },
     {
@@ -31,6 +37,24 @@
       "symbol": "HYPEAUSDP",
       "price_decimals": 4,
       "size_decimals": 2
+    },
+    {
+      "id": 50,
+      "symbol": "ZECAUSDP",
+      "price_decimals": 2,
+      "size_decimals": 4
+    },
+    {
+      "id": 60,
+      "symbol": "LITAUSDP",
+      "price_decimals": 5,
+      "size_decimals": 1
+    },
+    {
+      "id": 90,
+      "symbol": "PUMPAUSDP",
+      "price_decimals": 6,
+      "size_decimals": 0
     }
   ]
 }

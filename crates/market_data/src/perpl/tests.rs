@@ -741,3 +741,24 @@ fn order_event_filter_keeps_closing_order_context() {
 }
 
 mod regressions;
+
+#[test]
+fn default_markets_match_the_checked_in_config() {
+    // The hardcoded fallback and the shipped JSON are two copies of the same
+    // market list. They silently drifted once already, and a market missing
+    // from either is dropped from capture with only a log line to show for it.
+    let path =
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("config/perpl-market-data.json");
+    let file: PerplMarketDataConfigFile =
+        serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+    let shipped: Vec<_> = file
+        .markets
+        .iter()
+        .map(|m| (m.id, m.symbol.clone(), m.price_decimals, m.size_decimals))
+        .collect();
+    let fallback: Vec<_> = default_markets()
+        .iter()
+        .map(|m| (m.id, m.symbol.clone(), m.price_decimals, m.size_decimals))
+        .collect();
+    assert_eq!(shipped, fallback);
+}

@@ -919,8 +919,15 @@ mod tests {
             "PERPL.BTCAUSDP",
             "PERPL.MONAUSDP",
             "PERPL.ETHAUSDP",
+            // Market 30 stopped trading on 2026-07-16 when SOL relisted as
+            // market 31 with different decimals; both must stay configured so
+            // the retired book replays under its own identity.
+            "PERPL.SOLAUSDPV1",
             "PERPL.SOLAUSDP",
             "PERPL.HYPEAUSDP",
+            "PERPL.ZECAUSDP",
+            "PERPL.LITAUSDP",
+            "PERPL.PUMPAUSDP",
         ] {
             assert!(
                 source
