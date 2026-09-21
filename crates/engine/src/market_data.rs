@@ -92,6 +92,9 @@ pub enum PerplSourceEventType {
     OrderCancelled,
     OrderCancelledByAuthority,
     ClearingOrder,
+    /// Depth removed because the order reached its expiry block, not because of
+    /// an explicit cancellation.
+    OrderExpired,
     MakerOrderFilled,
     TakerOrderFilled,
     OrderRequest,
@@ -572,7 +575,8 @@ impl MarketDataUpdate {
             }
             PerplSourceEventType::OrderCancelled
             | PerplSourceEventType::OrderCancelledByAuthority
-            | PerplSourceEventType::ClearingOrder => MarketDataUpdatePayload::Order(
+            | PerplSourceEventType::ClearingOrder
+            | PerplSourceEventType::OrderExpired => MarketDataUpdatePayload::Order(
                 OrderUpdate::Cancel(CancelOrderUpdate::BookUpdate(update)),
             ),
             _ => MarketDataUpdatePayload::Order(OrderUpdate::Change(

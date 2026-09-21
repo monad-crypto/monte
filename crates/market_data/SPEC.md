@@ -781,6 +781,15 @@ are `i64::MAX`. Orders remain executable during their expiry block. Snapshots
 before that block retain the order. Expired metadata is excluded from displayed
 depth but retained in checkpoints so a later change can recover its side.
 
+Every path reports an expiry as the `OrderExpired` source event type: live
+capture, replay of a recorded `OrderExpired` row, and replay pruning of an old
+file that has none. The label therefore does not depend on file vintage or on
+whether a run is live or historical. Like the other removal types it carries
+`order_qty_after` of zero, so consumers that only track depth need no change.
+Note that `OrderExpired` is a new live `source_event_type` token, and the live
+consumer rejects tokens it does not know: consumers must be rebuilt against this
+schema before a writer that emits it is deployed.
+
 Same-price quantity reductions retain FIFO priority; increases and price changes
 lose priority. Snapshot, replay, live transport, and simulation preserve this queue
 sequence. `ClearingRemainingOrderLockBeyondBalance` is context, not a depth removal.

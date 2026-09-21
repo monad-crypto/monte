@@ -62,19 +62,7 @@ impl App {
             if keys.is_empty() {
                 continue;
             }
-            // This synthetic position sorts after every real log in the block.
-            // It is persisted so a seed snapshot excludes all already-applied
-            // expiry records even when later files share the same timestamp.
-            let event = DecodedEvent {
-                block_number: block,
-                transaction_index: i64::MAX as u64,
-                log_index: i64::MAX as u64,
-                timestamp_ns,
-                received_timestamp_ns: timestamp_ns,
-                transaction_hash: [0; 32],
-                block_hash: None,
-                payload: RawPayload::OrderBatchCompleted(OrderBatchCompleted { gas_left: 0 }),
-            };
+            let event = synthetic_expiry_event(block, timestamp_ns);
             if should_write {
                 for key in keys {
                     let payload = NormalizedPayload::OrderExpired {
@@ -85,12 +73,32 @@ impl App {
                     market.event_writer.append(timestamp_ns, value)?;
                 }
             }
-            let updates = market.prune_expired_orders_before(block.saturating_add(1))?;
+            let updates = market.prune_expired_orders_before(
+                block.saturating_add(1),
+                should_write.then_some(&event),
+            )?;
             market.last_position = Some(PersistedPosition::from_event(&event));
             if should_write && !updates.is_empty() {
                 market.publish_live_updates(timestamp_ns, timestamp_ns, updates);
             }
         }
         Ok(())
+    }
+}
+
+/// End-of-block position for expiries, which have no log of their own. It sorts
+/// after every real log in the block, and is persisted so a seed snapshot
+/// excludes all already-applied expiry records even when later files share the
+/// same timestamp.
+pub(super) fn synthetic_expiry_event(block: u64, timestamp_ns: i64) -> DecodedEvent {
+    DecodedEvent {
+        block_number: block,
+        transaction_index: i64::MAX as u64,
+        log_index: i64::MAX as u64,
+        timestamp_ns,
+        received_timestamp_ns: timestamp_ns,
+        transaction_hash: [0; 32],
+        block_hash: None,
+        payload: RawPayload::OrderBatchCompleted(OrderBatchCompleted { gas_left: 0 }),
     }
 }

@@ -212,6 +212,10 @@ enum PerplRawEventKind {
         account_id: u64,
         order_id: u64,
     },
+    OrderExpired {
+        account_id: u64,
+        order_id: u64,
+    },
     MakerOrderFilled {
         account_id: u64,
         order_id: u64,
@@ -346,28 +350,23 @@ impl PerplOrderBookState {
             PerplRawEventKind::OrderCancelled {
                 account_id,
                 order_id,
-            } => {
-                let key = PerplOrderKey::new(account_id, order_id);
-                let Some(order) = self.orders.remove(&key) else {
-                    return Ok(Vec::new());
-                };
-                let qty_after = self.quantity_at(order.side, order.price);
-                Ok(vec![MarketDataUpdate::perpl_order_update(
-                    instrument,
-                    PerplSourceEventType::OrderCancelled,
-                    order_book_update_with_attrs(
-                        timestamp,
-                        order.side,
-                        order.price,
-                        qty_after + order.lot,
-                        qty_after,
-                        order.key(),
-                        0.0,
-                        None,
-                        event.blockchain_attrs,
-                    ),
-                )])
-            }
+            } => Ok(self.remove_order_updates(
+                timestamp,
+                instrument,
+                PerplOrderKey::new(account_id, order_id),
+                PerplSourceEventType::OrderCancelled,
+                event.blockchain_attrs,
+            )),
+            PerplRawEventKind::OrderExpired {
+                account_id,
+                order_id,
+            } => Ok(self.remove_order_updates(
+                timestamp,
+                instrument,
+                PerplOrderKey::new(account_id, order_id),
+                PerplSourceEventType::OrderExpired,
+                event.blockchain_attrs,
+            )),
             PerplRawEventKind::MakerOrderFilled {
                 account_id,
                 order_id,
@@ -522,6 +521,35 @@ impl PerplOrderBookState {
         levels
     }
 
+    fn remove_order_updates(
+        &mut self,
+        timestamp: Timestamp,
+        instrument: InstrumentId,
+        key: PerplOrderKey,
+        source_event_type: PerplSourceEventType,
+        blockchain_attrs: Option<BlockchainAttrs>,
+    ) -> Vec<MarketDataUpdate> {
+        let Some(order) = self.orders.remove(&key) else {
+            return Vec::new();
+        };
+        let qty_after = self.quantity_at(order.side, order.price);
+        vec![MarketDataUpdate::perpl_order_update(
+            instrument,
+            source_event_type,
+            order_book_update_with_attrs(
+                timestamp,
+                order.side,
+                order.price,
+                qty_after + order.lot,
+                qty_after,
+                order.key(),
+                0.0,
+                None,
+                blockchain_attrs,
+            ),
+        )]
+    }
+
     fn prune_expired_orders_before(
         &mut self,
         block_number: u64,
@@ -542,7 +570,7 @@ impl PerplOrderBookState {
                     timestamp,
                     instrument.clone(),
                     PerplOrder { lot: 0.0, ..order },
-                    PerplSourceEventType::ClearingOrder,
+                    PerplSourceEventType::OrderExpired,
                     None,
                 )
             })
@@ -748,7 +776,13 @@ fn order_event_kind(
         2 => Ok(Some(PerplRawEventKind::OrderChanged(order(
             payload_fields,
         )?))),
-        3 | 4 | 10 | 13 => Ok(Some(PerplRawEventKind::OrderCancelled {
+        3 | 4 | 10 => Ok(Some(PerplRawEventKind::OrderCancelled {
+            account_id: u64::try_from(long_field(payload_fields, "accountId")?)
+                .context("Perpl accountId must be non-negative")?,
+            order_id: u64::try_from(long_field(payload_fields, "orderId")?)
+                .context("Perpl orderId must be non-negative")?,
+        })),
+        13 => Ok(Some(PerplRawEventKind::OrderExpired {
             account_id: u64::try_from(long_field(payload_fields, "accountId")?)
                 .context("Perpl accountId must be non-negative")?,
             order_id: u64::try_from(long_field(payload_fields, "orderId")?)

@@ -55,13 +55,6 @@ impl BookSide {
             BookSide::Sell => Value::Enum(2, "Sell".to_string()),
         }
     }
-
-    pub(super) fn live_side(self) -> LiveSide {
-        match self {
-            BookSide::Buy => LiveSide::Buy,
-            BookSide::Sell => LiveSide::Sell,
-        }
-    }
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]

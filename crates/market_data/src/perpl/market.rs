@@ -421,9 +421,12 @@ impl MarketRuntime {
             .remove(&OrderKey::new(account_id, order_id));
     }
 
+    /// Passing `live_event` builds the removal updates for the live bus; the
+    /// catch-up and checkpoint paths prune without publishing and pass `None`.
     pub(super) fn prune_expired_orders_before(
         &mut self,
         block_number: u64,
+        live_event: Option<&DecodedEvent>,
     ) -> Result<Vec<LiveMarketDataUpdate>> {
         let mut keys: Vec<_> = self
             .orders
@@ -434,8 +437,14 @@ impl MarketRuntime {
         keys.sort_by_key(|key| (key.account_id, key.order_id));
         let mut updates = Vec::new();
         for key in keys {
-            let order = self.orders.get(&key).expect("collected order");
-            updates.push(self.live_order_removal_delta(order)?);
+            if let Some(event) = live_event {
+                let order = self.orders.get(&key).expect("collected order");
+                updates.extend(self.live_order_removal(
+                    event,
+                    order,
+                    PerplSourceEventType::OrderExpired,
+                )?);
+            }
             let order = self.orders.remove(&key).expect("collected order");
             self.expired_orders.insert(key, order);
         }
@@ -466,26 +475,6 @@ impl MarketRuntime {
         Ok(live_updates_from_market_data_updates(vec![
             MarketDataUpdate::perpl_order_update(self.instrument_id(), source_event_type, update),
         ]))
-    }
-
-    pub(super) fn live_order_removal_delta(
-        &self,
-        order: &ActiveOrder,
-    ) -> Result<LiveMarketDataUpdate> {
-        let price = scaled_biguint_to_f64(&order.price_raw, self.config.price_decimals)?;
-        let order_lot = scaled_biguint_to_f64(&order.lot_raw, self.config.size_decimals)?;
-        let qty_before = self.quantity_at(order.side, price)?;
-        let qty_after = (qty_before - order_lot).max(0.0);
-        Ok(LiveMarketDataUpdate::OrderBookDelta {
-            side: order.side.live_side(),
-            price,
-            qty_before: Some(qty_before),
-            qty_after,
-            order_id: perpl_order_id(order.account_id, order.order_id),
-            order_qty_after: 0.0,
-            previous_order_side: None,
-            previous_order_price: None,
-        })
     }
 
     pub(super) fn allocate_queue_sequence(&mut self) -> u64 {

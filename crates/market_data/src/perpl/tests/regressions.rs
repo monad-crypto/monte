@@ -50,7 +50,7 @@ fn change_request() -> OrderRequest {
 fn renewed_order_recovers_side_after_expiry() {
     let mut runtime = test_runtime(test_market());
     runtime.insert_order(&order(1, Some(100)), &placed_event());
-    runtime.prune_expired_orders_before(151).unwrap();
+    runtime.prune_expired_orders_before(151, None).unwrap();
     let app = test_app(runtime);
     assert_eq!(
         app.order_change_book_attrs(&change_request(), 1),

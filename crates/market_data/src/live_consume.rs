@@ -765,6 +765,7 @@ fn perpl_source_event_type_from_value(value: &JsonValue) -> Result<PerplSourceEv
             Ok(PerplSourceEventType::OrderCancelledByAuthority)
         }
         "clearingorder" => Ok(PerplSourceEventType::ClearingOrder),
+        "orderexpired" => Ok(PerplSourceEventType::OrderExpired),
         "makerorderfilled" => Ok(PerplSourceEventType::MakerOrderFilled),
         "takerorderfilled" => Ok(PerplSourceEventType::TakerOrderFilled),
         "orderrequest" => Ok(PerplSourceEventType::OrderRequest),

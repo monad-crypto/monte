@@ -836,8 +836,16 @@ impl App {
                 self.config.write_end_ns,
             )
         });
+        // Same end-of-block position the expiry records carry, so a removal
+        // published here is indistinguishable from one published by expiry.rs.
+        let live_event = live_timestamp_ns
+            .filter(|_| should_publish)
+            .map(|timestamp_ns| {
+                synthetic_expiry_event(block_number.saturating_sub(1), timestamp_ns)
+            });
         for market in self.markets.values_mut() {
-            let live_updates = market.prune_expired_orders_before(block_number)?;
+            let live_updates =
+                market.prune_expired_orders_before(block_number, live_event.as_ref())?;
             if should_publish && !live_updates.is_empty() {
                 let timestamp_ns = live_timestamp_ns.expect("should_publish requires a timestamp");
                 let received_timestamp_ns =

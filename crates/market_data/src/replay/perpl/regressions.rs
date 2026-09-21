@@ -1,4 +1,5 @@
 use super::*;
+use algo_mm_engine::SourceEventType;
 use algo_mm_feed::Feed;
 
 fn order(id: u64, price: f64, expiry: Option<u64>) -> PerplOrder {
@@ -124,4 +125,36 @@ fn legacy_placement_recovers_expiry_from_request() {
         })
         .unwrap();
     assert_eq!(order.expiry_block, Some(87803866));
+}
+
+#[test]
+fn expiry_reports_the_same_source_event_type_with_and_without_recorded_records() {
+    // Files written before OrderExpired records existed lose their depth through
+    // the synthetic prune; newer files carry an explicit record. Both are the
+    // same economic event and must not be labelled differently.
+    let source_event_types = |kind: Option<PerplRawEventKind>| {
+        let mut book = PerplOrderBookState::default();
+        let instrument = InstrumentId::from("PERPL.MONAUSDP");
+        book.apply_to_updates(
+            event(9, PerplRawEventKind::OrderPlaced(order(1, 100.0, Some(10)))),
+            instrument.clone(),
+        )
+        .unwrap();
+        // Block 11 is the first block that can no longer show the order.
+        let expiry = event(11, kind.unwrap_or(PerplRawEventKind::Clock));
+        book.apply_to_updates(expiry, instrument)
+            .unwrap()
+            .into_iter()
+            .map(|update| update.header.source_event_type.clone())
+            .collect::<Vec<_>>()
+    };
+    let expected = vec![SourceEventType::Perpl(PerplSourceEventType::OrderExpired)];
+    assert_eq!(
+        source_event_types(Some(PerplRawEventKind::OrderExpired {
+            account_id: 7,
+            order_id: 1,
+        })),
+        expected
+    );
+    assert_eq!(source_event_types(None), expected);
 }

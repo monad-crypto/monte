@@ -1,4 +1,6 @@
 use super::*;
+use algo_mm_core::Side as CoreSide;
+use algo_mm_engine::PerplSourceEventType;
 
 fn word(value: u64) -> Vec<u8> {
     let mut out = vec![0u8; 32];
@@ -601,24 +603,28 @@ fn runtime_prunes_orders_expired_before_block() {
 
     runtime.insert_order(&expiring, &event);
     runtime.insert_order(&live, &event);
-    let updates = runtime.prune_expired_orders_before(10).unwrap();
+    let updates = runtime
+        .prune_expired_orders_before(10, Some(&synthetic_expiry_event(9, 1)))
+        .unwrap();
     assert!(updates.is_empty());
     assert!(runtime.orders.contains_key(&OrderKey::new(25, 14)));
     assert!(runtime.orders.contains_key(&OrderKey::new(25, 15)));
 
-    let updates = runtime.prune_expired_orders_before(11).unwrap();
+    let updates = runtime
+        .prune_expired_orders_before(11, Some(&synthetic_expiry_event(10, 1)))
+        .unwrap();
     assert_eq!(updates.len(), 1);
     assert!(!runtime.orders.contains_key(&OrderKey::new(25, 14)));
     assert!(runtime.orders.contains_key(&OrderKey::new(25, 15)));
     assert!(matches!(
         &updates[0],
-        LiveMarketDataUpdate::OrderBookDelta {
-            side: LiveSide::Buy,
-            price,
-            order_id,
-            order_qty_after: 0.0,
-            ..
-        } if *price == 6_302.75 && order_id == "25:14"
+        LiveMarketDataUpdate::PerplOrderUpdate {
+            source_event_type: PerplSourceEventType::OrderExpired,
+            update,
+        } if update.book_update.side == CoreSide::Buy
+            && update.book_update.price == 6_302.75
+            && update.order_id.as_str() == "25:14"
+            && update.order_qty_after == 0.0
     ));
 }
 

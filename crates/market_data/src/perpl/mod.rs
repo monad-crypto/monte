@@ -9,7 +9,7 @@ use crate::evm_rpc::{
     parse_new_head_message,
 };
 use crate::live_publish::{
-    BestEffortNatsPublisher, LiveBookLevel, LiveEnvelopeMeta, LiveMarketDataUpdate, LiveSide,
+    BestEffortNatsPublisher, LiveBookLevel, LiveEnvelopeMeta, LiveMarketDataUpdate,
     new_publisher_session_id,
 };
 use anyhow::{Context, Result, anyhow, bail};
@@ -41,7 +41,8 @@ mod types;
 mod writer;
 
 use self::{
-    app::*, avro::*, checkpoint::*, config::*, decode::*, market::*, rpc::*, types::*, writer::*,
+    app::*, avro::*, checkpoint::*, config::*, decode::*, expiry::*, market::*, rpc::*, types::*,
+    writer::*,
 };
 
 const PERPL_DATA_DIR_NAME: &str = "perpl";
