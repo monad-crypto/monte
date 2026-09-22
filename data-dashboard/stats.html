@@ -253,6 +253,8 @@
       text-transform: uppercase;
     }
 
+    .summary-row td { background: #f1f5f9; font-weight: normal; font-style: italic; border-bottom: 2px solid var(--line-strong); }
+
     tr:last-child td {
       border-bottom: 0;
     }
@@ -589,7 +591,8 @@
       const pages = Math.max(1, Math.ceil(tableRows.length / size));
       pageIndex = Math.max(0, Math.min(pageIndex, pages - 1));
       const offset = pageIndex * size;
-      els.rows.innerHTML = tableRows.slice(offset, offset + size).map(renderRow).join("");
+      els.rows.innerHTML = (tableRows.length ? renderSummaryRow(tableRows) : "")
+        + tableRows.slice(offset, offset + size).map(renderRow).join("");
       els.pagination.hidden = tableRows.length === 0;
       els.pageSummary.textContent = `${tableRows.length ? offset + 1 : 0}–${Math.min(offset + size, tableRows.length)} of ${whole.format(tableRows.length)} rows · Page ${pageIndex + 1} of ${pages}`;
       els.previousPage.disabled = pageIndex === 0;
@@ -620,6 +623,23 @@
       link.remove();
       setTimeout(() => URL.revokeObjectURL(url), 1000);
     });
+
+    function renderSummaryRow(rows) {
+      const dates = new Set(rows.map(row => row.date)).size;
+      const sum = key => rows.reduce((total, row) => total + Number(row[key] || 0), 0);
+      return `<tr class="summary-row" aria-label="Totals for the selected range">
+        <td>${whole.format(dates)} ${dates === 1 ? "day" : "days"}</td>
+        <td></td>
+        <td>${whole.format(sum("trade_count"))}</td>
+        <td>${fmt(sum("base_volume"))}</td>
+        <td>${fmt(sum("notional"))}</td>
+        <td>${fmt(sum("buy_notional"))}</td>
+        <td>${fmt(sum("sell_notional"))}</td>
+        ${"<td></td>".repeat(10)}
+        <td>${whole.format(sum("packet_count"))}</td>
+        <td>${whole.format(sum("update_count"))}</td>
+      </tr>`;
+    }
 
     function renderRow(row) {
       return `
