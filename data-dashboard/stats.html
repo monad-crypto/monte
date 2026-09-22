@@ -176,6 +176,7 @@
     .date-squares .date-square.preview { background: #dbeafe; border-color: #60a5fa; color: #1e40af; }
     .date-squares .date-square.endpoint { box-shadow: inset 0 0 0 1px #1d4ed8; }
     .date-squares .date-square.no-data { background: var(--grey-200); border-color: var(--grey-200); color: var(--grey-600); box-shadow: none; opacity: 1; cursor: not-allowed; }
+    .date-squares .date-square.monday { border-width: 2px; }
     .date-squares .date-square:focus-visible { outline: 2px solid #2563eb; outline-offset: 2px; }
     .toolbar > button { width: auto; }
     .page-status { margin-top: 20px; text-align: right; padding: 10px 0; color: var(--muted); font-size: 13px; white-space: nowrap; }
@@ -208,6 +209,11 @@
     .pagination[hidden] { display: none; }
     .pagination label { display: flex; align-items: center; }
     .pagination select, .pagination button { width: auto; }
+    .granularity-toggle { display: inline-flex; }
+    .granularity-toggle button { border-radius: 0; background: var(--panel); color: var(--ink); border-color: var(--line-strong); }
+    .granularity-toggle button:first-child { border-radius: 4px 0 0 4px; }
+    .granularity-toggle button:last-child { border-radius: 0 4px 4px 0; margin-left: -1px; }
+    .granularity-toggle button[aria-pressed="true"] { position: relative; background: var(--accent); border-color: var(--accent); color: white; }
     .pagination .page-summary { color: var(--muted); }
     .pagination .page-size-control { margin-left: auto; }
     .pagination .download-csv { display: inline-flex; align-items: center; justify-content: center; padding: 8px; }
@@ -345,7 +351,10 @@
     <section class="empty" id="empty">No rows are available.</section>
     <section class="spread-charts" id="spreadCharts" aria-label="Hourly market charts"></section>
     <nav class="pagination" id="pagination" aria-label="Table pagination" hidden>
-      <label>Group by <select id="granularity"><option value="hours">Hours</option><option value="days">Days</option></select></label>
+      <div id="granularity" class="granularity-toggle" role="group" aria-label="Group rows by">
+        <button type="button" data-granularity="hours" aria-pressed="true">HOURS</button>
+        <button type="button" data-granularity="days" aria-pressed="false">DAYS</button>
+      </div>
       <label class="page-size-control">Rows per page <select id="pageSize"><option>25</option><option>50</option><option selected>100</option><option>250</option><option>500</option></select></label>
       <span class="page-summary" id="pageSummary" aria-live="polite"></span>
       <button id="previousPage" type="button">Previous</button>
@@ -365,13 +374,13 @@
             <th>Notional</th>
             <th>Buy<br>Notional</th>
             <th>Sell<br>Notional</th>
-            <th>BBO<br>Spr bps</th>
-            <th>$100<br>Spr bps</th>
-            <th>$1k<br>Spr bps</th>
-            <th>$10k<br>Spr bps</th>
-            <th>$25k<br>Spr bps</th>
-            <th>$50k<br>Spr bps</th>
-            <th>$100k<br>Spr bps</th>
+            <th title="bps">BBO<br>Spr</th>
+            <th title="bps">$100<br>Spr</th>
+            <th title="bps">$1k<br>Spr</th>
+            <th title="bps">$10k<br>Spr</th>
+            <th title="bps">$25k<br>Spr</th>
+            <th title="bps">$50k<br>Spr</th>
+            <th title="bps">$100k<br>Spr</th>
             <th>Start<br>Price</th>
             <th>Min<br>Price</th>
             <th>Max<br>Price</th>
@@ -549,14 +558,18 @@
     });
 
     function updateTableRows() {
-      els.granularity.value = state.granularity;
+      for (const button of els.granularity.querySelectorAll("[data-granularity]")) {
+        button.setAttribute("aria-pressed", String(button.dataset.granularity === state.granularity));
+      }
       els.hourHeading.hidden = state.granularity === "days";
       tableRows = state.granularity === "days" ? dailyStatsRows(hourlyRows) : hourlyRows;
       pageIndex = 0;
       renderTablePage();
     }
-    els.granularity.addEventListener("change", () => {
-      state.granularity = els.granularity.value;
+    els.granularity.addEventListener("click", event => {
+      const button = event.target.closest("[data-granularity]");
+      if (!button || button.dataset.granularity === state.granularity) return;
+      state.granularity = button.dataset.granularity;
       syncUrlSelection("push");
       updateTableRows();
     });
@@ -666,9 +679,10 @@
       els.calendarLabel.textContent = `${addUtcDays(calendarEnd, -59)} – ${calendarEnd} · UTC`;
       els.dates.innerHTML = Array.from({ length: 60 }, (_, index) => {
         const date = addUtcDays(calendarEnd, index - 59);
+        const weekday = new Date(`${date}T00:00:00Z`).toLocaleDateString("en", { weekday: "short", timeZone: "UTC" });
         const hasData = availableDates.has(date);
-        const label = `${date} UTC${hasData ? "" : ": no data"}`;
-        return `<button type="button" class="date-square${hasData ? "" : " no-data"}" data-date="${date}" aria-label="${label}" title="${label}" aria-pressed="false"><span class="square-month">${new Date(`${date}T00:00:00Z`).toLocaleDateString("en", { month: "short", timeZone: "UTC" })}</span><span>${date.slice(-2)}</span></button>`;
+        const label = `${weekday}, ${date} UTC${hasData ? "" : ": no data"}`;
+        return `<button type="button" class="date-square${weekday === "Mon" ? " monday" : ""}${hasData ? "" : " no-data"}" data-date="${date}" aria-label="${label}" title="${label}" aria-pressed="false"><span class="square-month">${new Date(`${date}T00:00:00Z`).toLocaleDateString("en", { month: "short", timeZone: "UTC" })}</span><span>${date.slice(-2)}</span></button>`;
       }).join("");
       paintDateSquares();
     }

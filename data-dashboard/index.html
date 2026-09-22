@@ -139,6 +139,7 @@
     .date-squares .date-square.selected { background: #2563eb; border-color: #2563eb; color: white; }
     .date-squares .date-square.preview { background: #dbeafe; border-color: #60a5fa; color: #1e40af; }
     .date-squares .date-square.endpoint { box-shadow: inset 0 0 0 1px #1d4ed8; }
+    .date-squares .date-square.monday { border-width: 2px; }
     .date-squares .date-square:focus-visible { outline: 2px solid #2563eb; outline-offset: 2px; }
     .toolbar > .date-field { flex: 0 1 220px; width: 100%; max-width: 220px; min-width: 0; }
     .toolbar-spacer { flex: 1 1 0; }
@@ -1002,8 +1003,9 @@
       document.getElementById("calendarLabel").textContent = `${addUtcDays(calendarEnd, -59)} – ${calendarEnd} · UTC`;
       dates.innerHTML = Array.from({ length: 60 }, (_, index) => {
         const date = addUtcDays(calendarEnd, index - 59);
+        const weekday = new Date(`${date}T00:00:00Z`).toLocaleDateString("en", { weekday: "short", timeZone: "UTC" });
         const month = new Date(`${date}T00:00:00Z`).toLocaleDateString("en", { month: "short", timeZone: "UTC" });
-        return `<button type="button" class="date-square" data-date="${date}" aria-label="${date} UTC" title="${date} UTC" aria-pressed="false"><span class="square-month">${month}</span><span>${date.slice(-2)}</span></button>`;
+        return `<button type="button" class="date-square${weekday === "Mon" ? " monday" : ""}" data-date="${date}" aria-label="${weekday}, ${date} UTC" title="${weekday}, ${date} UTC" aria-pressed="false"><span class="square-month">${month}</span><span>${date.slice(-2)}</span></button>`;
       }).join("");
       paintDateSquares();
     }
