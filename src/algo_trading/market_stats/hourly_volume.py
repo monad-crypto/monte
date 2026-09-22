@@ -193,7 +193,7 @@ def volume_signal_dump_spec(
     return DataCaptureSpec(
         signals=[trade_quantity, trade_price],
         capture_signals=[trade_quantity, trade_price],
-        samplers=[TradeSampler(instrument)],
+        samplers=[TradeSampler(instrument, intra_packet=True)],
         start_ts=start_ns,
         end_ts=end_ns,
         output_path=output_path,

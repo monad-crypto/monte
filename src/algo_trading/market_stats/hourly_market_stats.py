@@ -262,7 +262,7 @@ def compute_daily_hourly_market_stats(
             signals = market_stats_signals(instrument=instrument)
             samplers = MarketStatsSamplers(
                 book=BookSampler(instrument),
-                trade=TradeSampler(instrument),
+                trade=TradeSampler(instrument, intra_packet=True),
                 clock=ClockSampler(sample_interval_ms),
             )
             spec = market_stats_signal_dump_spec(

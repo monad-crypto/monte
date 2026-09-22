@@ -66,7 +66,12 @@ For each instrument, `hourly_market_stats.py` builds a SignalDump spec with:
 - `PriceForNotional` bid/ask pairs for target notionals `100`, `1000`,
   `10000`, `25000`, `50000`, and `100000`.
 - `MarketDataCounter` signals for packet and update counts.
-- a `BookSampler`, `TradeSampler`, and `ClockSampler`.
+- a `BookSampler`, `TradeSampler(intra_packet=True)`, and `ClockSampler`.
+
+Trade sampling runs on every trade within a packet because `TradeAttrImpulse`
+contains only the latest trade. Sampling at packet end would omit earlier
+trades, understating counts and volumes and potentially missing price extrema.
+Historical rows generated with packet-end trade sampling require regeneration.
 
 SignalDump writes a temporary capture CSV for the full day. The Python job then
 aggregates that capture into 24 hourly rows.

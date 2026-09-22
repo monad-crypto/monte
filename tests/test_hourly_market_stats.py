@@ -46,7 +46,7 @@ class HourlyMarketStatsTests(unittest.TestCase):
                         "  header,",
                         "  '1782000001000000000,1,0,1,0,0,0,2.0,0.001,0.002,0.003,0.004,0.0045,0.0048,0.005,1,1',",
                         "  '1782000061000000000,1,1,1,1,2,3,2.1,0.003,0.004,0.005,0.006,0.0065,0.0068,0.007,2,3',",
-                        "  '1782001800000000000,1,1,0,-1,1.5,4,,,,,,,,,5,8',",
+                        "  '1782000061000000000,1,1,0,-1,1.5,4,,,,,,,,,5,8',",
                         "  '1782003601000000000,1,0,1,0,0,0,5.0,0.020,0.030,0.040,0.050,0.055,0.058,0.060,7,10',",
                         "]) + '\\n', encoding='utf-8')",
                     ]
@@ -64,6 +64,11 @@ class HourlyMarketStatsTests(unittest.TestCase):
             )
 
             spec = json.loads(captured_spec.read_text(encoding="utf-8"))
+            # Every trade must be captured, including trades sharing a packet.
+            trade_sampler = next(
+                s for s in spec["samplers"] if s["type"] == "TradeSampler"
+            )
+            self.assertTrue(trade_sampler["intra_packet"])
             self.assertEqual(spec["start_ts"], 1782000000000000000)
             self.assertEqual(spec["end_ts"], 1782086400000000000)
             self.assertEqual(

@@ -35,7 +35,7 @@ class HourlyVolumeTests(unittest.TestCase):
                         "out.write_text('\\n'.join([",
                         "  'timestamp,TradeSampler:any,trade_quantity,trade_price',",
                         "  '1782000300000000000,1,2,3',",
-                        "  '1782001800000000000,1,1.5,4',",
+                        "  '1782000300000000000,1,1.5,4',",
                         "  '1782003600000000000,1,10,2',",
                         "]) + '\\n', encoding='utf-8')",
                     ]
@@ -53,6 +53,11 @@ class HourlyVolumeTests(unittest.TestCase):
             )
 
             spec = json.loads(captured_spec.read_text(encoding="utf-8"))
+            # Every trade must be captured, including trades sharing a packet.
+            trade_sampler = next(
+                s for s in spec["samplers"] if s["type"] == "TradeSampler"
+            )
+            self.assertTrue(trade_sampler["intra_packet"])
             self.assertEqual(spec["start_ts"], 1782000000000000000)
             self.assertEqual(spec["end_ts"], 1782086400000000000)
             self.assertEqual(spec["feeds"], [{"instrument": "COINBASE.MONUSD"}])
