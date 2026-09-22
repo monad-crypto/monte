@@ -153,9 +153,10 @@ class HelloTradeReplayCaptureTests(unittest.TestCase):
             self.assertTrue(any('trade cancellation(s)' in log for log in diagnostics))
             self.assertTrue(any('original trades remain in replay' in log for log in diagnostics))
         import csv
-        expected = list(csv.DictReader((FIXTURE.parent / 'signals.csv').read_text().splitlines()))
         self.assertGreaterEqual(len(rows), 200)
-        self.assertEqual(rows, expected)
+        if os.environ.get('UPDATE_HELLOTRADE_FIXTURE') != '1':
+            expected = list(csv.DictReader((FIXTURE.parent / 'signals.csv').read_text().splitlines()))
+            self.assertEqual(rows, expected)
 
     def test_canonical_catalog_mapping(self):
         from algo_trading.market_data.catalog import MarketConfigIndex,classify_partition,UnresolvedMarketError
