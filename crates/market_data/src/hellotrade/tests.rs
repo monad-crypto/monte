@@ -238,3 +238,62 @@ fn typed_avro_round_trips_every_payload_without_json_fields() {
         panic!("book expected");
     }
 }
+
+#[test]
+fn replay_cancellations_respect_interval_and_preserve_book_seed() {
+    use crate::replay::hellotrade::HelloTradeHistoricalSource;
+    use algo_mm_core::InstrumentId;
+    let root = env::temp_dir().join(format!(
+        "hellotrade-cancellations-{}-{}",
+        std::process::id(),
+        now_ns()
+    ));
+    let config = Config::load(None).unwrap();
+    let mut capture = Capture::new(&config, root.clone(), 900, true).unwrap();
+    capture.on_message(trade("-1"), 1_000_000_000).unwrap();
+    capture
+        .on_message(
+            book(
+                json!([{"price":"99","quantity":"2"}]),
+                json!([{"price":"101","quantity":"3"}]),
+            ),
+            2_000_000_000,
+        )
+        .unwrap();
+    capture.on_message(trade("0"), 2_100_000_000).unwrap();
+    capture.on_message(trade("-1"), 3_000_000_000).unwrap();
+    capture.on_message(trade("1"), 4_000_000_000).unwrap();
+    // A correction in the same packet must not remove the positive print.
+    capture.on_message(trade("-1"), 4_000_000_000).unwrap();
+    capture.on_message(trade("-1"), 5_000_000_000).unwrap();
+    capture.close().unwrap();
+    let source = HelloTradeHistoricalSource::new(None).unwrap();
+    for (start, end, timestamps) in [
+        (1_000_000_000, 2_000_000_000, vec![]),
+        (3_000_000_000, 4_000_000_000, vec![3_000_000_000]),
+        (
+            3_000_000_000,
+            5_000_000_000,
+            vec![3_000_000_000, 4_000_000_000],
+        ),
+        (5_000_000_000, 6_000_000_000, vec![5_000_000_000]),
+    ] {
+        let packets = source
+            .load_packets(
+                &root,
+                &InstrumentId::from("HELLOTRADE.BTCUSDCP"),
+                start,
+                end,
+                false,
+                #[cfg(feature = "profiling")]
+                None,
+            )
+            .unwrap();
+        assert_eq!(
+            packets.iter().map(|p| p.timestamp()).collect::<Vec<_>>(),
+            timestamps
+        );
+        assert!(packets.iter().all(|p| p.updates().len() == 1));
+    }
+    std::fs::remove_dir_all(root).unwrap();
+}

@@ -54,6 +54,7 @@ impl HelloTradeHistoricalSource {
         let mut events = Vec::new();
         let mut seed = None;
         let mut last = -1;
+        let mut cancellations = 0;
         for path in paths {
             for row in Reader::new(File::open(&path)?)? {
                 let event = Event::from_avro(&row?)?;
@@ -72,9 +73,20 @@ impl HelloTradeHistoricalSource {
                         seed = Some(event);
                     }
                 } else if event.timestamp_ns < end {
-                    events.push(event);
+                    if matches!(event.payload, Payload::Correction { .. }) {
+                        // Replay the feed as observed. The engine cannot retract
+                        // earlier trades, and a cancellation is not a sell print.
+                        cancellations += 1;
+                    } else {
+                        events.push(event);
+                    }
                 }
             }
+        }
+        if cancellations > 0 {
+            eprintln!(
+                "HelloTrade {instrument}: skipped {cancellations} trade cancellation(s) in [{start}, {end}); original trades remain in replay because historical trade retraction is unsupported"
+            );
         }
         // Restore the latest preceding snapshot without replaying earlier trades.
         if let Some(mut seed) = seed {

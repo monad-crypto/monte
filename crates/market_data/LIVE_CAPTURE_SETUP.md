@@ -359,8 +359,11 @@ Direction is inferred using the available BBO and tick rule, and stored in the
 archive; a trade with no inferable direction is archived but omitted from signals.
 Identical live prints are preserved rather than deduplicated by price/time.
 Negative quantities are trade cancellations, never sell prints. They are retained
-as typed correction records and reported as live status events; historical replay stops with an explicit
-error if it encounters one because the engine cannot retract earlier trades.
+as typed correction records and reported as live status events. Historical replay
+skips corrections and reports their count per instrument and requested interval.
+Replay preserves trades as originally observed: it does not retract cancelled
+trades or subtract their volume because the engine cannot undo earlier trades.
+Corrections never generate trade signals or modify the snapshot book.
 This feed is suitable for snapshot-based research, not exact order-level queue
 reconstruction. There is no historical order-book backfill adapter.
 

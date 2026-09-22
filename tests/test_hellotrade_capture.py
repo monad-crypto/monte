@@ -47,7 +47,7 @@ class HelloTradeWireCaptureTests(unittest.TestCase):
         self.assertIn('NVDA', {b['symbol'] for b in books})
 
 
-def replay_capture(data_root, output_dir):
+def replay_capture(data_root, output_dir, diagnostics=None):
     import csv
     from algo_trading.capture import BookSampler, TradeSampler, Capturer, DataCaptureSpec
     from algo_trading.signals import BookField, TradeAttrImpulse
@@ -67,9 +67,11 @@ def replay_capture(data_root, output_dir):
         output = output_dir / f'{raw}.csv'
         spec = DataCaptureSpec(signals=signals,capture_signals=signals,samplers=[book,trade],
                                start_ts=start,end_ts=end,output_path=str(output),output_format='csv')
-        Capturer.capture_data(spec,binary_path=repo/'target/debug/signal_dump',
+        result = Capturer.capture_data(spec,binary_path=repo/'target/debug/signal_dump',
                               env={'MARKET_DATA_ROOT':str(data_root),
                                    'MARKET_DATA_CONFIG':str(repo/'crates/market_data/config/hellotrade-market-data.json')})
+        if diagnostics is not None:
+            diagnostics.append(result.stderr)
         for row in csv.DictReader(output.read_text().splitlines()):
             keys=['timestamp','best_bid_price_0','best_bid_quantity_0','best_ask_quantity_0','best_ask_price_0',
                   'trade_signed_quantity','trade_price',book.id,trade.id]
@@ -106,7 +108,7 @@ class HelloTradeReplayCaptureTests(unittest.TestCase):
         if os.environ.get('UPDATE_HELLOTRADE_FIXTURE')=='1': expected.write_text(output.getvalue())
         self.assertEqual(output.getvalue().splitlines(),expected.read_text().splitlines())
 
-    def test_archived_cancellation_replay_baseline(self):
+    def test_archived_cancellations_preserve_observed_capture(self):
         import copy
         import os
         from tempfile import TemporaryDirectory
@@ -146,10 +148,14 @@ class HelloTradeReplayCaptureTests(unittest.TestCase):
                 cwd=root, env=env, check=True, capture_output=True, text=True,
             )
             self.assertIn('trade cancellation', writer.stderr)
-            with self.assertRaises(subprocess.CalledProcessError) as failure:
-                replay_capture(root / 'data', root)
-            self.assertIn('trade cancellation', failure.exception.stderr)
-            self.assertIn('historical trade retraction is unsupported', failure.exception.stderr)
+            diagnostics = []
+            rows = replay_capture(root / 'data', root, diagnostics)
+            self.assertTrue(any('trade cancellation(s)' in log for log in diagnostics))
+            self.assertTrue(any('original trades remain in replay' in log for log in diagnostics))
+        import csv
+        expected = list(csv.DictReader((FIXTURE.parent / 'signals.csv').read_text().splitlines()))
+        self.assertGreaterEqual(len(rows), 200)
+        self.assertEqual(rows, expected)
 
     def test_canonical_catalog_mapping(self):
         from algo_trading.market_data.catalog import MarketConfigIndex,classify_partition,UnresolvedMarketError

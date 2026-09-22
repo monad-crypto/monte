@@ -32,3 +32,10 @@ PYTHONPATH=src python3.12 -m unittest tests.test_hellotrade_capture
 
 Set `UPDATE_HELLOTRADE_FIXTURE=1` to regenerate the CSV. Review every changed row
 against `messages.jsonl` before accepting a new snapshot.
+
+The cancellation regression test inserts synthetic negative-quantity copies
+immediately after positive trades in `messages.jsonl`, covering initial history
+and live prints across symbols. The writer retains these corrections and emits
+status diagnostics. Replay skips them with a warning and must reproduce all 258
+rows of `signals.csv` exactly, including book context and signed trade impulses.
+The original recorded fixture and snapshot remain unchanged.
