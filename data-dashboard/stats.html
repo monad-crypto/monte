@@ -25,6 +25,9 @@
       padding: 24px 16px 36px;
     }
 
+    body main { padding-top: 12px; }
+    form.toolbar { padding-top: 8px; }
+
     .top-tabs {
       background: var(--panel);
       border-bottom: 1px solid var(--line);
@@ -176,24 +179,38 @@
     .date-squares .date-square:focus-visible { outline: 2px solid #2563eb; outline-offset: 2px; }
     .toolbar > button { width: auto; }
     .page-status { margin-top: 20px; text-align: right; padding: 10px 0; color: var(--muted); font-size: 13px; white-space: nowrap; }
-    .instrument-picker { position: relative; flex: 0 1 auto; align-self: flex-start; min-width: 0; }
-    .instrument-label { display: block; margin-bottom: 5px; color: var(--muted); font-size: 12px; font-weight: 650; text-transform: uppercase; }
-    .instrument-trigger { display: flex; align-items: center; justify-content: space-between; gap: 16px; width: 100%; background: white; color: var(--ink); border-color: var(--line-strong); }
-    .instrument-trigger::after { content: "▾"; }
-    .instrument-menu { position: absolute; top: calc(100% + 6px); left: 0; z-index: 10; width: 310px; max-width: calc(100vw - 60px); padding: 10px; background: white; border: 1px solid var(--line); border-radius: 6px; box-shadow: 0 8px 24px #17202a24; }
-    .instrument-options { max-height: min(320px, 45vh); overflow: auto; margin-top: 8px; }
-    .instrument-option { display: block; width: 100%; height: auto; min-height: 32px; padding: 7px; text-align: left; background: white; color: var(--ink); border: 0; font-size: 13px; }
-    .instrument-option:hover, .instrument-option:focus-visible { background: #f1f5f9; }
-    .instrument-option[aria-selected="true"] { background: #eff6ff; color: var(--accent); }
-    .instrument-empty { padding: 12px 0; color: var(--muted); font-size: 13px; }
-    .instrument-menu[hidden], .instrument-option[hidden] { display: none; }
+    .instrument-picker { flex: 0 0 100%; min-width: 0; display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+    .instrument-filters { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+    .instrument-picker button { background: white; color: var(--ink); border-color: var(--line-strong); }
+    .instrument-buttons { display: contents; }
+    .instrument-buttons button { height: 25px; padding: 0 9px; border-radius: 999px; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 11px; letter-spacing: 0; }
+    .instrument-buttons[hidden] { display: none; }
+    .instrument-buttons button[aria-pressed="true"] { background: var(--accent); border-color: var(--accent); color: white; }
+    .instrument-no-matches { color: var(--muted); }
+    .filter { position: relative; }
+    .filter-trigger { display: flex; align-items: center; border: 1px solid var(--line-strong); border-radius: 6px; background: white; }
+    .filter-trigger button { border: 0; background: transparent; }
+    .filter-trigger.active { background: var(--accent-weak); border-color: var(--accent); color: var(--accent); }
+    .filter-trigger.active button { color: inherit; }
+    .filter-menu { position: absolute; top: calc(100% + 6px); left: 0; z-index: 10; width: 310px; max-width: calc(100vw - 32px); padding: 10px; background: white; border: 1px solid var(--line); border-radius: 6px; box-shadow: 0 8px 24px #17202a24; }
+    .filter-actions { display: flex; justify-content: space-between; gap: 6px; margin: 8px 0; }
+    .filter-actions button, .filter-option button { height: 28px; padding: 0 7px; font-size: 12px; }
+    .filter-options { max-height: min(320px, 45vh); overflow: auto; }
+    .filter-option { display: flex; align-items: center; gap: 8px; padding: 5px 0; }
+    .filter-option label { display: flex; flex: 1; align-items: center; gap: 8px; min-width: 0; text-transform: none; color: var(--ink); font-size: 13px; cursor: pointer; }
+    .filter-option input { width: 15px; height: 15px; flex-shrink: 0; }
+    .filter-option label span { overflow-wrap: anywhere; }
+    .filter-count { color: var(--muted); font-variant-numeric: tabular-nums; }
+    .filter-no-matches { padding: 12px 0; color: var(--muted); }
+    .filter-menu[hidden], .filter-option[hidden], .filter-no-matches[hidden] { display: none; }
     #source:not([hidden]) { margin-bottom: 14px; }
     .pagination { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; margin: 16px 0 10px; font-size: 13px; }
     .pagination[hidden] { display: none; }
     .pagination label { display: flex; align-items: center; }
     .pagination select, .pagination button { width: auto; }
     .pagination .page-summary { color: var(--muted); }
-    .pagination .download-csv { margin-left: auto; display: inline-flex; align-items: center; justify-content: center; padding: 8px; }
+    .pagination .page-size-control { margin-left: auto; }
+    .pagination .download-csv { display: inline-flex; align-items: center; justify-content: center; padding: 8px; }
     .date-field, .range-field { display: grid; gap: 5px; }
     .field-label { color: var(--muted); font-size: 12px; text-transform: uppercase; }
     .date-stepper { display: grid; grid-template-columns: 36px minmax(0, 1fr) 36px; gap: 5px; }
@@ -306,16 +323,8 @@
     <div class="source" id="source" hidden></div>
 
     <form class="toolbar" id="statsForm">
-      <div class="instrument-picker" id="instrumentPicker">
-        <span class="instrument-label" id="instrumentLabel">Instrument</span>
-        <select id="instrumentSelect" hidden aria-label="Instrument"></select>
-        <button type="button" class="instrument-trigger" id="instrumentTrigger" aria-labelledby="instrumentLabel instrumentValue" aria-expanded="false" aria-controls="instrumentMenu" aria-haspopup="listbox"><span id="instrumentValue">Select instrument</span></button>
-        <div class="instrument-menu" id="instrumentMenu" hidden>
-          <input type="search" id="instrumentSearch" placeholder="Search instruments…" aria-label="Search instruments" autocomplete="off">
-          <div class="instrument-options" id="instrumentOptions" role="listbox" aria-label="Instrument"></div>
-          <div class="instrument-empty" id="instrumentEmpty" hidden>No matches</div>
-        </div>
-      </div>
+      <select id="instrumentSelect" hidden aria-label="Instrument"></select>
+      <div class="instrument-picker" id="instrumentPicker"></div>
       <div class="date-picker">
         <div class="date-picker-heading"><span id="calendarLabel" aria-live="polite">Past 60 days · UTC</span><div class="range-controls" id="rangeControls">
           <span class="range-date-control"><span>Start date: <span id="startDateLabel" aria-live="polite"></span></span><button type="button" data-bound="start" data-step="-1" aria-label="Start date minus one day">−</button><button type="button" data-bound="start" data-step="1" aria-label="Start date plus one day">+</button></span>
@@ -330,10 +339,11 @@
     </form>
 
     <section class="error" id="error"></section>
-    <section class="empty" id="empty">No hourly rows are available.</section>
+    <section class="empty" id="empty">No rows are available.</section>
     <section class="spread-charts" id="spreadCharts" aria-label="Hourly market charts"></section>
     <nav class="pagination" id="pagination" aria-label="Table pagination" hidden>
-      <label>Rows per page <select id="pageSize"><option>25</option><option>50</option><option selected>100</option><option>250</option><option>500</option></select></label>
+      <label>Group by <select id="granularity"><option value="hours">Hours</option><option value="days">Days</option></select></label>
+      <label class="page-size-control">Rows per page <select id="pageSize"><option>25</option><option>50</option><option selected>100</option><option>250</option><option>500</option></select></label>
       <span class="page-summary" id="pageSummary" aria-live="polite"></span>
       <button id="previousPage" type="button">Previous</button>
       <button id="nextPage" type="button">Next</button>
@@ -346,7 +356,7 @@
         <thead>
           <tr>
             <th>Date (UTC)</th>
-            <th>Hour</th>
+            <th id="hourHeading">Hour</th>
             <th>Trades</th>
             <th>Base</th>
             <th>Notional</th>
@@ -372,7 +382,9 @@
     <div id="status" class="page-status" role="status">idle</div>
   </main>
 
-  <script src="/stats-charts.js"></script>
+  <script src="/stats-charts.js?v=20260922-2"></script>
+  <script src="/stats-table.js"></script>
+  <script src="/stats-instruments.js?v=20260922-5"></script>
   <script>
     const els = {
       form: document.getElementById("statsForm"),
@@ -393,6 +405,8 @@
       rows: document.getElementById("rows"),
       pagination: document.getElementById("pagination"),
       pageSize: document.getElementById("pageSize"),
+      granularity: document.getElementById("granularity"),
+      hourHeading: document.getElementById("hourHeading"),
       pageSummary: document.getElementById("pageSummary"),
       previousPage: document.getElementById("previousPage"),
       nextPage: document.getElementById("nextPage"),
@@ -408,7 +422,7 @@
     let requestId = 0;
     let availableDates = new Set();
     let pendingStart = null, hoverDate = null, datesLoading = true;
-    let tableRows = [], pageIndex = 0;
+    let hourlyRows = [], tableRows = [], pageIndex = 0;
     const whole = new Intl.NumberFormat();
     const compact = new Intl.NumberFormat(undefined, { maximumFractionDigits: 2 });
     const precise = new Intl.NumberFormat(undefined, { maximumFractionDigits: 8 });
@@ -442,8 +456,8 @@
         els.empty.style.display = "none";
         els.tableWrap.style.display = "none";
         els.charts.replaceChildren();
-        tableRows = [];
-        renderTablePage();
+        hourlyRows = [];
+        updateTableRows();
       } finally {
         if (id === requestId) setLoading(false);
       }
@@ -452,6 +466,7 @@
     function readUrlSelection() {
       const params = new URLSearchParams(window.location.search);
       return {
+        granularity: params.get("granularity") === "days" ? "days" : "hours",
         instrument: params.get("instrument") || "KURU.MONUSDC",
         start: params.get("start") || params.get("date") || addUtcDays(todayDateString(), -1),
         end: params.get("end") || params.get("date") || params.get("start") || addUtcDays(todayDateString(), -1),
@@ -481,6 +496,7 @@
       } else {
         params.delete("instrument");
       }
+      params.set("granularity", state.granularity);
       params.delete("date");
       params.set("start", state.start);
       params.set("end", state.end);
@@ -507,9 +523,8 @@
       renderDateSquares();
 
       const rows = data.rows || [];
-      tableRows = rows;
-      pageIndex = 0;
-      renderTablePage();
+      hourlyRows = rows;
+      updateTableRows();
       renderSpreadCharts(els.charts, rows, state.start, state.end, enabledSpreadSizes);
       renderNotionalPriceChart(els.charts, rows, state.start, state.end);
       els.empty.style.display = rows.length ? "none" : "block";
@@ -522,68 +537,25 @@
         return `<option value="${text}"${value === selected ? " selected" : ""}>${text}</option>`;
       }).join("");
       select.disabled = values.length === 0;
-      document.getElementById("instrumentValue").textContent = selected || "Select instrument";
-      instrumentTrigger.disabled = select.disabled;
-      instrumentOptions.innerHTML = values.map(value => `<button type="button" class="instrument-option" role="option" aria-selected="${value === selected}" data-value="${esc(value)}">${esc(value)}</button>`).join("");
-      filterInstruments();
+      instrumentPicker.setData(values, selected);
     }
 
-    const instrumentPicker = document.getElementById("instrumentPicker");
-    const instrumentTrigger = document.getElementById("instrumentTrigger");
-    const instrumentMenu = document.getElementById("instrumentMenu");
-    const instrumentSearch = document.getElementById("instrumentSearch");
-    const instrumentOptions = document.getElementById("instrumentOptions");
-    function filterInstruments() {
-      const query = instrumentSearch.value.trim().toLowerCase();
-      let count = 0;
-      for (const option of instrumentOptions.children) {
-        option.hidden = !option.dataset.value.toLowerCase().includes(query);
-        if (!option.hidden) count++;
-      }
-      document.getElementById("instrumentEmpty").hidden = count > 0;
-    }
-    function closeInstruments(restoreFocus = false) {
-      instrumentMenu.hidden = true;
-      instrumentTrigger.setAttribute("aria-expanded", "false");
-      if (restoreFocus) instrumentTrigger.focus();
-    }
-    instrumentTrigger.addEventListener("click", () => {
-      if (!instrumentMenu.hidden) return closeInstruments();
-      instrumentSearch.value = "";
-      filterInstruments();
-      instrumentMenu.hidden = false;
-      instrumentTrigger.setAttribute("aria-expanded", "true");
-      instrumentSearch.focus();
-    });
-    instrumentSearch.addEventListener("input", filterInstruments);
-    instrumentOptions.addEventListener("click", event => {
-      const option = event.target.closest("[data-value]");
-      if (!option) return;
-      els.instrument.value = option.dataset.value;
-      document.getElementById("instrumentValue").textContent = option.dataset.value;
-      closeInstruments(true);
+    const instrumentPicker = createStatsInstrumentPicker(document.getElementById("instrumentPicker"), value => {
+      els.instrument.value = value;
       els.instrument.dispatchEvent(new Event("change"));
     });
-    instrumentPicker.addEventListener("keydown", event => {
-      if (event.key === "Escape") { closeInstruments(true); event.preventDefault(); }
-      if (!instrumentMenu.hidden && ["ArrowDown", "ArrowUp"].includes(event.key)) {
-        event.preventDefault();
-        const options = [...instrumentOptions.children].filter(option => !option.hidden);
-        const index = options.indexOf(document.activeElement);
-        const next = index < 0 ? (event.key === "ArrowDown" ? 0 : options.length - 1)
-          : (index + (event.key === "ArrowDown" ? 1 : -1) + options.length) % options.length;
-        options[next]?.focus();
-      }
-      if (event.target === instrumentSearch && event.key === "Enter") {
-        event.preventDefault();
-        [...instrumentOptions.children].find(option => !option.hidden)?.click();
-      }
-    });
-    document.addEventListener("click", event => {
-      if (!instrumentPicker.contains(event.target)) closeInstruments();
-    });
-    instrumentPicker.addEventListener("focusout", event => {
-      if (!instrumentPicker.contains(event.relatedTarget)) closeInstruments();
+
+    function updateTableRows() {
+      els.granularity.value = state.granularity;
+      els.hourHeading.hidden = state.granularity === "days";
+      tableRows = state.granularity === "days" ? dailyStatsRows(hourlyRows) : hourlyRows;
+      pageIndex = 0;
+      renderTablePage();
+    }
+    els.granularity.addEventListener("change", () => {
+      state.granularity = els.granularity.value;
+      syncUrlSelection("push");
+      updateTableRows();
     });
 
     function renderTablePage() {
@@ -603,7 +575,7 @@
     els.pageSize.addEventListener("change", () => { pageIndex = 0; renderTablePage(); });
 
     function hourlyStatsCsv(rows) {
-      const columns = ["instrument", "date", "hour", "trade_count", "base_volume",
+      const columns = ["instrument", "date", ...(state.granularity === "hours" ? ["hour"] : []), "trade_count", "base_volume",
         "notional", "buy_notional", "sell_notional", "avg_bbo_spread_bps",
         "spread_bps_100", "spread_bps_1000", "spread_bps_10000", "spread_bps_25000", "spread_bps_50000", "spread_bps_100000",
         "start_price", "min_trade_price", "max_trade_price", "packet_count", "update_count"];
@@ -629,7 +601,7 @@
       const sum = key => rows.reduce((total, row) => total + Number(row[key] || 0), 0);
       return `<tr class="summary-row" aria-label="Totals for the selected range">
         <td>${whole.format(dates)} ${dates === 1 ? "day" : "days"}</td>
-        <td></td>
+        ${state.granularity === "hours" ? "<td></td>" : ""}
         <td>${whole.format(sum("trade_count"))}</td>
         <td>${fmt(sum("base_volume"))}</td>
         <td>${fmt(sum("notional"))}</td>
@@ -645,7 +617,7 @@
       return `
         <tr>
           <td>${esc(row.date)}</td>
-          <td>${String(row.hour).padStart(2, "0")}:00</td>
+          ${state.granularity === "hours" ? `<td>${String(row.hour).padStart(2, "0")}:00</td>` : ""}
           <td>${whole.format(row.trade_count)}</td>
           <td>${fmt(row.base_volume)}</td>
           <td>${fmt(row.notional)}</td>
@@ -685,6 +657,9 @@
     }
 
     function renderDateSquares() {
+      const today = todayDateString();
+      if (calendarEnd > today) calendarEnd = today;
+      els.calendarLater.disabled = calendarEnd >= today;
       els.calendarLabel.textContent = `${addUtcDays(calendarEnd, -59)} – ${calendarEnd} · UTC`;
       els.dates.innerHTML = Array.from({ length: 60 }, (_, index) => {
         const date = addUtcDays(calendarEnd, index - 59);
@@ -729,7 +704,8 @@
     });
 
     function shiftCalendar(days) {
-      calendarEnd = addUtcDays(calendarEnd, days);
+      const next = addUtcDays(calendarEnd, days);
+      calendarEnd = next > todayDateString() ? todayDateString() : next;
       hoverDate = null;
       renderDateSquares();
     }
@@ -773,6 +749,7 @@
       loadStats({ instrument: els.instrument.value }, { urlMode: "push" });
     });
     window.addEventListener("popstate", () => {
+      instrumentPicker.restore();
       Object.assign(state, readUrlSelection());
       loadStats();
     });

@@ -14,6 +14,8 @@ const pages = {
   "/coverage.html": "coverage.html",
   "/stats": "stats.html",
   "/stats.html": "stats.html",
+  "/stats-instruments.js": "stats-instruments.js",
+  "/stats-table.js": "stats-table.js",
   "/stats-charts.js": "stats-charts.js",
   "/theme.css": "theme.css",
 };

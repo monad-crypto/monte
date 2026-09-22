@@ -73,7 +73,7 @@ function renderSpreadCharts(container, rows, start, end, enabled = [true, true, 
   let ticks = '';
   for (let hour = 0; hour < hours; hour += step) {
     const date = stamp(hour);
-    ticks += `<line x1="${x(hour / bucketHours)}" x2="${x(hour / bucketHours)}" y1="${top}" y2="${height - bottom}" stroke="var(--line)"/>`;
+    ticks += `<line x1="${x(hour / bucketHours)}" x2="${x(hour / bucketHours)}" y1="${top}" y2="${height - bottom}" stroke="${hour % 24 === 0 ? 'color-mix(in srgb, var(--line) 50%, var(--muted))' : 'var(--line)'}"/>`;
     ticks += `<text x="${x(hour / bucketHours)}" y="${height - 30}" text-anchor="middle">${date.slice(11, 13)}:00</text>`;
     if (hour % 24 === 0) ticks += `<text x="${x(hour / bucketHours)}" y="${height - 12}" text-anchor="middle">${date.slice(5, 10)}</text>`;
   }
@@ -213,7 +213,7 @@ function renderNotionalPriceChart(container, rows, start, end) {
   const barWidth = plotWidth / count * 0.7;
   for (let hour = 0; hour < hours; hour += step) {
     const date = stamp(hour);
-    ticks += `<line x1="${x(hour / bucketHours)}" x2="${x(hour / bucketHours)}" y1="${top}" y2="${height - bottom}" stroke="var(--line)"/>`;
+    ticks += `<line x1="${x(hour / bucketHours)}" x2="${x(hour / bucketHours)}" y1="${top}" y2="${height - bottom}" stroke="${hour % 24 === 0 ? 'color-mix(in srgb, var(--line) 50%, var(--muted))' : 'var(--line)'}"/>`;
     ticks += `<text x="${x(hour / bucketHours)}" y="${height - 30}" text-anchor="middle">${date.slice(11, 13)}:00</text>`;
     if (hour % 24 === 0) ticks += `<text x="${x(hour / bucketHours)}" y="${height - 12}" text-anchor="middle">${date.slice(5, 10)}</text>`;
   }
