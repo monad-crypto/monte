@@ -209,3 +209,34 @@ when you need to decide which repo subsystem deserves that deeper inspection.
   responses, or PnL is not an optimization.
 - Treating nested counters as additive. Use the large totals to locate a
   bottleneck, then drill down into the relevant section.
+
+## Capture input memory
+
+CSV signal captures read historical input in one-minute windows through
+`HistoricalReplayRun::load_continuous_packet_stream`. The initial window also
+loads any bootstrap data needed to reconstruct the book. Each feed retains its
+parser/book state between windows, and the capture retains its signal, sampler,
+and lookahead state; later windows do not reapply seed snapshots. Consumed input
+packets are released as replay proceeds.
+
+This bounds the requested input window, not total capture memory: captured rows
+and pending lookaheads still accumulate until CSV output is written. Strategy
+simulation continues to use its existing replay paths.
+
+Each window rescans the archive files it overlaps and keeps a record only when
+that record's own timestamp falls in the window. Archives are not sorted -- live
+captures interleave streams keyed by exchange event time -- so a record's window
+can never be inferred from its position in the file. The cost of that guarantee
+is rereading a segment once per window it spans; with one-minute windows and
+fifteen-minute segments that is fifteen decodes of each segment.
+
+Within a window records still replay in file order, so where an archive is out
+of order the window size is observable: a record whose timestamp sits just
+before a boundary replays ahead of the later-timestamped records it trails in
+the file, instead of behind them. Only the websocket feeds are affected --
+binance, bybit, coinbase, databento, hyperliquid and lighter archives interleave
+streams, while the chain feeds are block ordered. Compare captures at one chunk
+size, not across sizes.
+
+When profiling, `replay_load_total` includes the lazy iterator reads, and
+packet/update counts are collected after replay completes.

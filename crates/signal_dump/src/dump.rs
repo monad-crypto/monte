@@ -5,6 +5,7 @@ use crate::{
     util::{feed_instruments_from_config, init_ns_from_config, required_timestamp_ns},
 };
 use algo_mm_config::DataCaptureConfig;
+use algo_mm_core::Timestamp;
 use algo_mm_engine::{MarketDataEngine, VenueEventLoop};
 use algo_mm_market_data::replay::{HistoricalMarketDataReader, HistoricalReplayRun};
 use algo_mm_valuation::SignalRegistry;
@@ -12,6 +13,9 @@ use anyhow::{Result, bail};
 #[cfg(feature = "profiling")]
 use std::time::Instant;
 use std::{io::Write, path::PathBuf};
+
+// Read one-minute input windows while keeping capture and signal state alive.
+const REPLAY_CHUNK_NS: Timestamp = 60 * 1_000_000_000;
 
 pub(crate) struct HistoricalSignalDumpRun {
     replay: HistoricalReplayRun,
@@ -84,26 +88,46 @@ impl HistoricalSignalDumpRun {
     }
 
     fn run_capture(&mut self) -> Result<()> {
+        self.run_capture_chunked(REPLAY_CHUNK_NS)
+    }
+
+    fn run_capture_chunked(&mut self, chunk_ns: Timestamp) -> Result<()> {
+        let mut packets = self.replay.load_continuous_packet_stream(chunk_ns)?;
         #[cfg(feature = "profiling")]
-        let replay_start = self.data_capture.profile.enabled().then(Instant::now);
-        let packets = self.replay.load_packet_stream()?;
+        let profiling = self.data_capture.profile.enabled();
         #[cfg(feature = "profiling")]
-        {
-            if let Some(replay_start) = replay_start {
-                self.data_capture
-                    .profile
-                    .replay_load_total
-                    .record(replay_start.elapsed());
-            }
-            self.data_capture.profile.packets_loaded = packets.packet_count() as u64;
-            self.data_capture.profile.updates_loaded = packets.update_count() as u64;
-        }
+        let mut replay_elapsed = std::time::Duration::ZERO;
         {
             let mut handler = SignalDumpCsvHandler {
                 market_data: &mut self.market_data,
                 data_capture: &mut self.data_capture,
             };
-            self.event_loop.run_replay(packets, &mut handler)?;
+            // Loading happens lazily in next(), so time it separately from signal evaluation.
+            #[cfg(feature = "profiling")]
+            let stream = std::iter::from_fn(|| {
+                let start = profiling.then(Instant::now);
+                let packet = packets.next();
+                if let Some(start) = start {
+                    replay_elapsed += start.elapsed();
+                }
+                packet
+            });
+            #[cfg(not(feature = "profiling"))]
+            let stream = &mut packets;
+            self.event_loop.run_replay(stream, &mut handler)?;
+        }
+        // Iterator exhaustion can mean a deferred read error, not successful completion.
+        packets.take_error()?;
+        #[cfg(feature = "profiling")]
+        {
+            if profiling {
+                self.data_capture
+                    .profile
+                    .replay_load_total
+                    .record(replay_elapsed);
+            }
+            self.data_capture.profile.packets_loaded = packets.packet_count() as u64;
+            self.data_capture.profile.updates_loaded = packets.update_count() as u64;
         }
         self.data_capture
             .fulfill_remaining_time_lookaheads(&self.market_data);
@@ -135,3 +159,7 @@ impl HistoricalSignalDumpRun {
         Some(summary)
     }
 }
+
+#[cfg(test)]
+#[path = "dump_tests.rs"]
+mod tests;

@@ -1,3 +1,4 @@
+use super::continuation::ReplayContinuation;
 use crate::avro_files::{
     discover_avro_files, discover_avro_files_at_or_before, ensure_avro_files_cover_end,
     ensure_avro_files_cover_start,
@@ -6,6 +7,7 @@ use crate::kuru::normalize::{
     KuruBookEventKind, KuruBookState, KuruIncrementalAction, KuruOrderCanceledAction,
     KuruOrderCreatedAction, KuruRestingOrder, KuruTradeAction,
 };
+use crate::replay::avro_cursor::read_records;
 use algo_mm_core::{InstrumentId, Side, Timestamp};
 use algo_mm_engine::{KuruSourceEventType, MarketDataPacket};
 use algo_mm_feed::BlockchainAttrs;
@@ -57,8 +59,10 @@ impl KuruHistoricalSource {
         start_ns: Timestamp,
         end_ns: Timestamp,
         require_end_coverage: bool,
+        continuation: Option<&mut ReplayContinuation>,
         #[cfg(feature = "profiling")] mut profile: Option<&mut HistoricalReplayProfile>,
     ) -> Result<Vec<MarketDataPacket>> {
+        let continuing = continuation.as_ref().is_some_and(|state| state.initialized);
         let market = self.market_for_instrument(instrument)?;
         let start_ns_i64 = i64::try_from(start_ns).context("start_ts exceeds i64")?;
         let end_ns_i64 = i64::try_from(end_ns).context("end_ts exceeds i64")?;
@@ -66,8 +70,11 @@ impl KuruHistoricalSource {
         // incremental records in their file order without timestamp sorting.
         #[cfg(feature = "profiling")]
         let snapshot_read_start = replay_profile_start(profile.as_deref());
-        let seed_snapshot =
-            self.latest_snapshot(market_data_root, &market.address, start_ns_i64)?;
+        let seed_snapshot = if continuing {
+            None
+        } else {
+            self.latest_snapshot(market_data_root, &market.address, start_ns_i64)?
+        };
         #[cfg(feature = "profiling")]
         record_replay_avro_read(
             profile.as_deref_mut(),
@@ -83,7 +90,11 @@ impl KuruHistoricalSource {
             .unwrap_or(start_ns_i64);
         let incremental_start_ns = replay_incremental_start_ns(seed_position, snapshot_start_ns);
 
-        let mut book = KuruBookState::default();
+        let mut local_state = KuruBookState::default();
+        let book = match continuation {
+            Some(state) => state.book::<KuruBookState>(),
+            None => &mut local_state,
+        };
         let mut packets = Vec::new();
         #[cfg(feature = "profiling")]
         let seed_normalize_start = replay_profile_start(profile.as_deref());
@@ -292,14 +303,11 @@ fn read_incremental_file(
     end_ns: i64,
     events: &mut Vec<KuruRawBookEvent>,
 ) -> Result<()> {
-    let file = File::open(path).with_context(|| format!("failed to open {}", path.display()))?;
-    let reader = Reader::new(file).with_context(|| format!("failed to read {}", path.display()))?;
-    for value in reader {
-        let value = value.with_context(|| format!("failed to decode {}", path.display()))?;
+    read_records(path, |value| {
         let fields = record_fields(&value)?;
         let timestamp_ns = long_field(fields, "timestampNs")?;
         if timestamp_ns < start_ns || timestamp_ns >= end_ns {
-            continue;
+            return Ok(());
         }
         let blockchain_attrs = blockchain_attrs(fields)?;
         events.push(KuruRawBookEvent {
@@ -310,8 +318,8 @@ fn read_incremental_file(
                 action: incremental_action(fields)?,
             },
         });
-    }
-    Ok(())
+        Ok(())
+    })
 }
 
 fn incremental_action(fields: &[(String, AvroValue)]) -> Result<KuruIncrementalAction> {

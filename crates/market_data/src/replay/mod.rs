@@ -4,9 +4,11 @@
 //! Signal dump and historical strategy simulations should use this shared path
 //! so exchange parsing and book reconstruction stay consistent.
 
+pub(crate) mod avro_cursor;
 mod binance;
 mod bybit;
 mod coinbase;
+pub(crate) mod continuation;
 mod databento;
 mod drake;
 pub(crate) mod hellotrade;
@@ -16,6 +18,7 @@ mod lighter;
 mod okx;
 mod perpl;
 
+use crate::crystal::replay::CrystalHistoricalSource;
 use algo_mm_core::{InstrumentId, Side, Timestamp};
 use algo_mm_engine::{MarketDataPacket, MarketDataUpdate};
 use algo_mm_feed::BlockchainAttrs;
@@ -26,7 +29,7 @@ use apache_avro::types::Value as AvroValue;
 use binance::BinanceHistoricalSource;
 use bybit::BybitHistoricalSource;
 use coinbase::CoinbaseHistoricalSource;
-use crate::crystal::replay::CrystalHistoricalSource;
+use continuation::ReplayContinuation;
 use databento::DatabentoHistoricalSource;
 use drake::DrakeHistoricalSource;
 use hellotrade::HelloTradeHistoricalSource;
@@ -317,6 +320,7 @@ pub struct HistoricalReplayChunkedPacketStream<'a> {
     packet_count: usize,
     update_count: usize,
     error: Option<anyhow::Error>,
+    continuations: Option<Vec<ReplayContinuation>>,
 }
 
 impl<'a> HistoricalReplayChunkedPacketStream<'a> {
@@ -334,6 +338,7 @@ impl<'a> HistoricalReplayChunkedPacketStream<'a> {
             packet_count: 0,
             update_count: 0,
             error: None,
+            continuations: None,
         })
     }
 
@@ -373,6 +378,7 @@ impl<'a> HistoricalReplayChunkedPacketStream<'a> {
                 chunk_start_ns,
                 chunk_end_ns,
                 require_end_coverage,
+                self.continuations.as_deref_mut(),
             )?;
             let packets = stream
                 .filter(|packet| {
@@ -418,6 +424,7 @@ fn load_instrument_replay_stream(
     init_ns: Timestamp,
     end_ns: Timestamp,
     require_end_coverage: bool,
+    mut continuation: Option<&mut ReplayContinuation>,
     #[cfg(feature = "profiling")] profiling_enabled: bool,
 ) -> Result<InstrumentReplayLoad> {
     #[cfg(feature = "profiling")]
@@ -432,10 +439,14 @@ fn load_instrument_replay_stream(
         init_ns,
         end_ns,
         require_end_coverage,
+        continuation.as_deref_mut(),
         #[cfg(feature = "profiling")]
         Some(&mut profile),
     )?;
 
+    if let Some(state) = continuation {
+        state.initialized = true;
+    }
     #[cfg(feature = "profiling")]
     {
         if let Some(instrument_start) = instrument_start {
@@ -478,6 +489,7 @@ impl HistoricalMarketDataReader {
             start_ns,
             end_ns,
             false,
+            None,
             #[cfg(feature = "profiling")]
             None,
         )
@@ -489,6 +501,7 @@ impl HistoricalMarketDataReader {
         start_ns: Timestamp,
         end_ns: Timestamp,
         require_end_coverage: bool,
+        continuation: Option<&mut ReplayContinuation>,
         #[cfg(feature = "profiling")] mut profile: Option<&mut HistoricalReplayProfile>,
     ) -> Result<Vec<MarketDataPacket>> {
         let (exchange, _) = instrument
@@ -502,6 +515,7 @@ impl HistoricalMarketDataReader {
                 start_ns,
                 end_ns,
                 require_end_coverage,
+                continuation,
                 #[cfg(feature = "profiling")]
                 profile.as_deref_mut(),
             ),
@@ -512,6 +526,7 @@ impl HistoricalMarketDataReader {
                     start_ns,
                     end_ns,
                     require_end_coverage,
+                    continuation,
                     #[cfg(feature = "profiling")]
                     profile.as_deref_mut(),
                 ),
@@ -522,6 +537,7 @@ impl HistoricalMarketDataReader {
                     start_ns,
                     end_ns,
                     require_end_coverage,
+                    continuation,
                     #[cfg(feature = "profiling")]
                     profile.as_deref_mut(),
                 ),
@@ -532,6 +548,7 @@ impl HistoricalMarketDataReader {
                     start_ns,
                     end_ns,
                     require_end_coverage,
+                    continuation,
                     #[cfg(feature = "profiling")]
                     profile.as_deref_mut(),
                 ),
@@ -542,6 +559,7 @@ impl HistoricalMarketDataReader {
                     start_ns,
                     end_ns,
                     require_end_coverage,
+                    continuation,
                     #[cfg(feature = "profiling")]
                     profile.as_deref_mut(),
                 ),
@@ -552,6 +570,7 @@ impl HistoricalMarketDataReader {
                     start_ns,
                     end_ns,
                     require_end_coverage,
+                    continuation,
                     #[cfg(feature = "profiling")]
                     profile.as_deref_mut(),
                 ),
@@ -561,6 +580,7 @@ impl HistoricalMarketDataReader {
                 start_ns,
                 end_ns,
                 require_end_coverage,
+                continuation,
                 #[cfg(feature = "profiling")]
                 profile.as_deref_mut(),
             ),
@@ -571,6 +591,7 @@ impl HistoricalMarketDataReader {
                     start_ns,
                     end_ns,
                     require_end_coverage,
+                    continuation,
                     #[cfg(feature = "profiling")]
                     profile.as_deref_mut(),
                 ),
@@ -580,6 +601,7 @@ impl HistoricalMarketDataReader {
                 start_ns,
                 end_ns,
                 require_end_coverage,
+                continuation,
                 #[cfg(feature = "profiling")]
                 profile.as_deref_mut(),
             ),
@@ -589,6 +611,7 @@ impl HistoricalMarketDataReader {
                 start_ns,
                 end_ns,
                 require_end_coverage,
+                continuation,
                 #[cfg(feature = "profiling")]
                 profile.as_deref_mut(),
             ),
@@ -598,18 +621,21 @@ impl HistoricalMarketDataReader {
                 start_ns,
                 end_ns,
                 require_end_coverage,
+                continuation,
                 #[cfg(feature = "profiling")]
                 profile.as_deref_mut(),
             ),
-            "CRYSTAL" => CrystalHistoricalSource::new(self.market_data_config.clone())?.load_packets(
-                &self.market_data_root,
-                instrument,
-                start_ns,
-                end_ns,
-                require_end_coverage,
-                #[cfg(feature = "profiling")]
-                profile.as_deref_mut(),
-            ),
+            "CRYSTAL" => CrystalHistoricalSource::new(self.market_data_config.clone())?
+                .load_packets(
+                    &self.market_data_root,
+                    instrument,
+                    start_ns,
+                    end_ns,
+                    require_end_coverage,
+                    continuation,
+                    #[cfg(feature = "profiling")]
+                    profile.as_deref_mut(),
+                ),
             other => bail!("unsupported historical market data exchange {other}"),
         }
     }
@@ -681,7 +707,12 @@ impl HistoricalReplayRun {
     }
 
     pub fn load_packet_stream(&self) -> Result<HistoricalReplayPacketStream> {
-        self.load_packet_stream_for_range(self.init_ns, self.end_ns, self.require_end_coverage)
+        self.load_packet_stream_for_range(
+            self.init_ns,
+            self.end_ns,
+            self.require_end_coverage,
+            None,
+        )
     }
 
     pub fn load_chunked_packet_stream(
@@ -689,6 +720,22 @@ impl HistoricalReplayRun {
         chunk_ns: Timestamp,
     ) -> Result<HistoricalReplayChunkedPacketStream<'_>> {
         HistoricalReplayChunkedPacketStream::new(self, chunk_ns)
+    }
+
+    /// Read bounded windows while preserving each feed's parser and book state.
+    /// Unlike independently seeded chunks, this never reapplies bootstrap snapshots.
+    pub fn load_continuous_packet_stream(
+        &self,
+        chunk_ns: Timestamp,
+    ) -> Result<HistoricalReplayChunkedPacketStream<'_>> {
+        let mut stream = HistoricalReplayChunkedPacketStream::new(self, chunk_ns)?;
+        stream.continuations = Some(
+            self.instruments
+                .iter()
+                .map(|_| ReplayContinuation::default())
+                .collect(),
+        );
+        Ok(stream)
     }
 
     /// Load per-feed packet streams and return a lazy k-way timestamp merge iterator.
@@ -701,13 +748,18 @@ impl HistoricalReplayRun {
         init_ns: Timestamp,
         end_ns: Timestamp,
         require_end_coverage: bool,
+        continuations: Option<&mut [ReplayContinuation]>,
     ) -> Result<HistoricalReplayPacketStream> {
         #[cfg(feature = "profiling")]
         let profiling_enabled = self.profile.borrow().enabled();
 
         let streams = thread::scope(|scope| {
             let mut handles = Vec::with_capacity(self.instruments.len());
-            for instrument in &self.instruments {
+            let states = match continuations {
+                Some(states) => states.iter_mut().map(Some).collect::<Vec<_>>(),
+                None => self.instruments.iter().map(|_| None).collect(),
+            };
+            for (instrument, continuation) in self.instruments.iter().zip(states) {
                 let reader = self.reader.clone();
                 let instrument = instrument.clone();
                 handles.push(scope.spawn(move || {
@@ -717,6 +769,7 @@ impl HistoricalReplayRun {
                         init_ns,
                         end_ns,
                         require_end_coverage,
+                        continuation,
                         #[cfg(feature = "profiling")]
                         profiling_enabled,
                     )

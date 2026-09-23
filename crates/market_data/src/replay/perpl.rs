@@ -1,7 +1,9 @@
+use super::continuation::ReplayContinuation;
 use crate::avro_files::{
     discover_avro_files, discover_avro_files_at_or_before, ensure_avro_files_cover_end,
     ensure_avro_files_cover_start,
 };
+use crate::replay::avro_cursor::read_records;
 use algo_mm_core::{InstrumentId, Side, Timestamp};
 use algo_mm_engine::{
     BookSnapshot, MarketDataPacket, MarketDataUpdate, PerplMakerOrderFilledUpdate,
@@ -31,6 +33,12 @@ use super::{HistoricalReplayProfile, record_replay_avro_read, replay_profile_sta
 
 pub(crate) struct PerplHistoricalSource {
     markets: Vec<PerplMarketConfig>,
+}
+
+#[derive(Default)]
+struct PerplReplayState {
+    book: PerplOrderBookState,
+    request_context: Option<(Option<String>, Option<u64>)>,
 }
 
 impl PerplHistoricalSource {
@@ -65,15 +73,21 @@ impl PerplHistoricalSource {
         start_ns: Timestamp,
         end_ns: Timestamp,
         require_end_coverage: bool,
+        continuation: Option<&mut ReplayContinuation>,
         #[cfg(feature = "profiling")] mut profile: Option<&mut HistoricalReplayProfile>,
     ) -> Result<Vec<MarketDataPacket>> {
+        let continuing = continuation.as_ref().is_some_and(|state| state.initialized);
         let market = self.market_for_instrument(instrument)?;
         let start_ns_i64 = i64::try_from(start_ns).context("start_ts exceeds i64")?;
         let end_ns_i64 = i64::try_from(end_ns).context("end_ts exceeds i64")?;
 
         #[cfg(feature = "profiling")]
         let snapshot_read_start = replay_profile_start(profile.as_deref());
-        let seed_snapshot = latest_snapshot(market_data_root, market.id, start_ns_i64)?;
+        let seed_snapshot = if continuing {
+            None
+        } else {
+            latest_snapshot(market_data_root, market.id, start_ns_i64)?
+        };
         #[cfg(feature = "profiling")]
         record_replay_avro_read(
             profile.as_deref_mut(),
@@ -89,7 +103,12 @@ impl PerplHistoricalSource {
             .unwrap_or(start_ns_i64);
         let event_start_ns = replay_incremental_start_ns(seed_position, snapshot_start_ns);
 
-        let mut book = PerplOrderBookState::default();
+        let mut local_state = PerplReplayState::default();
+        let state = match continuation {
+            Some(state) => state.book::<PerplReplayState>(),
+            None => &mut local_state,
+        };
+        let book = &mut state.book;
         let mut packets = Vec::new();
         #[cfg(feature = "profiling")]
         let seed_normalize_start = replay_profile_start(profile.as_deref());
@@ -122,6 +141,7 @@ impl PerplHistoricalSource {
             &dataset_name,
             require_end_coverage,
             &mut raw_events,
+            &mut state.request_context,
         )?;
         raw_events
             .retain(|event| is_after_seed_position(seed_position, event.blockchain_attrs.as_ref()));
@@ -694,6 +714,7 @@ fn read_order_events(
     dataset_name: &str,
     require_end_coverage: bool,
     events: &mut Vec<PerplRawEvent>,
+    request_context: &mut Option<(Option<String>, Option<u64>)>,
 ) -> Result<()> {
     let partition_root = market_data_partition_root(market_data_root, "order_events", market_id);
     let paths = discover_avro_files(&partition_root, start_ns, end_ns)?;
@@ -703,7 +724,6 @@ fn read_order_events(
     if require_end_coverage {
         ensure_avro_files_cover_end(&paths, end_ns, dataset_name)?;
     }
-    let mut request_context = None;
     for path in paths {
         read_order_event_file(
             &path,
@@ -711,7 +731,7 @@ fn read_order_events(
             start_ns,
             end_ns,
             events,
-            &mut request_context,
+            request_context,
         )?;
     }
     Ok(())
@@ -725,14 +745,11 @@ fn read_order_event_file(
     events: &mut Vec<PerplRawEvent>,
     request_context: &mut Option<(Option<String>, Option<u64>)>,
 ) -> Result<()> {
-    let file = File::open(path).with_context(|| format!("failed to open {}", path.display()))?;
-    let reader = Reader::new(file).with_context(|| format!("failed to read {}", path.display()))?;
-    for value in reader {
-        let value = value.with_context(|| format!("failed to decode {}", path.display()))?;
+    read_records(path, |value| {
         let fields = record_fields(&value)?;
         let timestamp_ns = long_field(fields, "timestampNs")?;
         if timestamp_ns < start_ns || timestamp_ns >= end_ns {
-            continue;
+            return Ok(());
         }
         let blockchain_attrs = blockchain_attrs(fields)?;
         if request_context
@@ -762,8 +779,8 @@ fn read_order_event_file(
             blockchain_attrs: Some(blockchain_attrs),
             kind,
         });
-    }
-    Ok(())
+        Ok(())
+    })
 }
 
 fn order_event_kind(

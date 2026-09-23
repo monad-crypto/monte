@@ -1,0 +1,134 @@
+use super::*;
+use serde_json::json;
+
+fn fixture_root() -> PathBuf {
+    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../tests/fixtures/market_data")
+}
+
+fn config(instruments: &[&str]) -> DataCaptureConfig {
+    let mut signals = Vec::new();
+    let mut lookaheads = Vec::new();
+    let mut samplers =
+        vec![json!({"id": "ClockSampler:second", "type": "ClockSampler", "interval_ms": 1000})];
+    for (i, instrument) in instruments.iter().enumerate() {
+        for (side, field) in [
+            ("bid", "price"),
+            ("bid", "quantity"),
+            ("ask", "quantity"),
+            ("ask", "price"),
+        ] {
+            signals.push(
+                json!({"id": format!("BookField:{i}_{side}_{field}"), "type": "BookField",
+                "instrument": instrument, "side": side, "field": field, "level": 0}),
+            );
+        }
+        let trade = format!("TradeAttrImpulse:{i}");
+        signals.push(json!({"id": trade, "type": "TradeAttrImpulse", "instrument": instrument, "attr": "signed_quantity"}));
+        signals.push(json!({"id": format!("TradeAttrImpulse:price{i}"), "type": "TradeAttrImpulse", "instrument": instrument, "attr": "price"}));
+        signals.push(json!({"id": format!("Accumulator:{i}"), "type": "Accumulator", "input_signal": trade, "snap_signal": trade}));
+        samplers.push(json!({"id": format!("TradeSampler:{i}"), "type": "TradeSampler", "instrument": instrument}));
+        lookaheads.push(json!({"id": format!("TimeLookahead:{i}"), "type": "TimeLookahead", "signal": format!("BookField:{i}_bid_price"), "seconds": 10}));
+        lookaheads.push(json!({"id": format!("TradeCountLookahead:{i}"), "type": "TradeCountLookahead", "signal": format!("BookField:{i}_bid_price"), "instrument": instrument, "length": 2}));
+    }
+    let outputs: Vec<_> = signals.iter().map(|signal| signal["id"].clone()).collect();
+    DataCaptureConfig::from_json(&json!({
+        "signals": signals, "capture_signals": outputs, "samplers": samplers, "lookaheads": lookaheads,
+        "feeds": instruments.iter().map(|instrument| json!({"instrument": instrument})).collect::<Vec<_>>(),
+        "start_ts": "2026-06-29T01:00:00Z", "end_ts": "2026-06-29T01:01:00Z"
+    }).to_string()).unwrap()
+}
+
+fn unchunked_csv(config: DataCaptureConfig) -> String {
+    let mut run = HistoricalSignalDumpRun::new(config, Some(fixture_root()), None).unwrap();
+    let packets = run.replay.load_packet_stream().unwrap();
+    let mut handler = SignalDumpCsvHandler {
+        market_data: &mut run.market_data,
+        data_capture: &mut run.data_capture,
+    };
+    run.event_loop.run_replay(packets, &mut handler).unwrap();
+    run.data_capture
+        .fulfill_remaining_time_lookaheads(&run.market_data);
+    run.data_capture.to_csv()
+}
+
+#[test]
+fn chunks_preserve_books_signals_clocks_and_lookaheads_across_feeds() {
+    for instruments in [
+        vec!["KURU.MONUSDC"],
+        vec!["PERPL.MONAUSDP"],
+        vec!["COINBASE.MONUSD"],
+        vec!["KURU.MONUSDC", "PERPL.MONAUSDP", "COINBASE.MONUSD"],
+    ] {
+        let expected = unchunked_csv(config(&instruments));
+        assert!(expected.lines().count() > 60);
+        // Include boundaries aligned with clock ticks and between clock ticks.
+        for chunk_ns in [7_000_000_000, 13_500_000_000] {
+            let mut run =
+                HistoricalSignalDumpRun::new(config(&instruments), Some(fixture_root()), None)
+                    .unwrap();
+            run.run_capture_chunked(chunk_ns).unwrap();
+            assert_eq!(
+                run.data_capture.to_csv(),
+                expected,
+                "feeds {instruments:?}, chunk {chunk_ns}"
+            );
+        }
+    }
+}
+
+#[test]
+fn chunked_read_errors_are_returned_before_writing_csv() {
+    let mut run =
+        HistoricalSignalDumpRun::new(config(&["KURU.MONUSDC"]), Some(fixture_root()), None)
+            .unwrap();
+    // An unsupported feed makes the deferred reader fail on its first chunk.
+    run.replay = HistoricalReplayRun::new(
+        HistoricalMarketDataReader::new(Some(fixture_root()), None).unwrap(),
+        [algo_mm_core::InstrumentId::from("UNKNOWN.TEST")],
+        1_782_694_800_000_000_000,
+        1_782_694_860_000_000_000,
+    )
+    .unwrap();
+    let mut output = Vec::new();
+    assert!(run.write_csv(&mut output).is_err());
+    assert!(output.is_empty());
+}
+
+#[test]
+fn empty_chunks_preserve_clock_samples() {
+    let json = json!({
+        "signals": [], "capture_signals": [],
+        "samplers": [{"id": "ClockSampler:second", "type": "ClockSampler", "interval_ms": 1000}],
+        "feeds": [{"instrument": "KURU.MONUSDC"}],
+        "init_ts": 0, "start_ts": 10_000_000_000_u64, "end_ts": 15_000_000_000_u64
+    })
+    .to_string();
+    let expected = unchunked_csv(DataCaptureConfig::from_json(&json).unwrap());
+    let mut run = HistoricalSignalDumpRun::new(
+        DataCaptureConfig::from_json(&json).unwrap(),
+        Some(fixture_root()),
+        None,
+    )
+    .unwrap();
+    run.run_capture_chunked(2_000_000_000).unwrap();
+    assert_eq!(run.data_capture.to_csv(), expected);
+    assert_eq!(expected.lines().count(), 5);
+}
+
+#[test]
+fn continuation_does_not_reseed_stale_orders_or_drop_boundary_trades() {
+    let mut capture = config(&["KURU.MONUSDC"]);
+    capture.init_ts = Some(json!("2026-08-06T13:16:00Z"));
+    capture.start_ts = Some(json!("2026-08-06T13:20:00Z"));
+    capture.end_ts = Some(json!("2026-08-06T13:29:00Z"));
+    capture.samplers.push(
+        serde_json::from_value(json!({
+            "id": "BookSampler:all", "type": "BookSampler", "instrument": "KURU.MONUSDC"
+        }))
+        .unwrap(),
+    );
+    let expected = unchunked_csv(capture.clone());
+    let mut run = HistoricalSignalDumpRun::new(capture, Some(fixture_root()), None).unwrap();
+    run.run_capture_chunked(60_000_000_000).unwrap();
+    assert_eq!(run.data_capture.to_csv(), expected);
+}

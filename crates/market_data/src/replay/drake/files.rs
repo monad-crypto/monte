@@ -1,6 +1,7 @@
 use crate::avro_files::{
     discover_avro_files, discover_avro_files_at_or_before, ensure_avro_files_cover_end,
 };
+use crate::replay::avro_cursor::read_records;
 use algo_mm_core::Side;
 use algo_mm_engine::DrakeSourceEventType;
 use anyhow::{Context, Result, bail};
@@ -109,17 +110,14 @@ fn read_order_event_file(
     end_ns: i64,
     events: &mut Vec<DrakeRawEvent>,
 ) -> Result<()> {
-    let file = File::open(path).with_context(|| format!("failed to open {}", path.display()))?;
-    let reader = Reader::new(file).with_context(|| format!("failed to read {}", path.display()))?;
-    for value in reader {
-        let value = value.with_context(|| format!("failed to decode {}", path.display()))?;
+    read_records(path, |value| {
         let fields = record_fields(&value)?;
         let timestamp_ns = long_field(fields, "timestampNs")?;
         if timestamp_ns < start_ns || timestamp_ns >= end_ns {
-            continue;
+            return Ok(());
         }
         let Some(kind) = order_event_kind(fields)? else {
-            continue;
+            return Ok(());
         };
         let blockchain_attrs = blockchain_attrs(fields)?;
         events.push(DrakeRawEvent {
@@ -128,8 +126,8 @@ fn read_order_event_file(
             blockchain_attrs: Some(blockchain_attrs),
             kind,
         });
-    }
-    Ok(())
+        Ok(())
+    })
 }
 
 fn order_event_kind(fields: &[(String, AvroValue)]) -> Result<Option<DrakeRawEventKind>> {

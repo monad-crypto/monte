@@ -170,6 +170,7 @@ fn archive_rotation_has_book_checkpoint_and_replay_matches() {
             2_000_000_000,
             2_200_000_000,
             false,
+            None,
             #[cfg(feature = "profiling")]
             None,
         )
@@ -285,6 +286,7 @@ fn replay_cancellations_respect_interval_and_preserve_book_seed() {
                 start,
                 end,
                 false,
+                None,
                 #[cfg(feature = "profiling")]
                 None,
             )

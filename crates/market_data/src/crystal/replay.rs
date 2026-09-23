@@ -2,15 +2,14 @@ use super::decode::trade_topic;
 use super::{BlockRecord, CrystalConfig, decode_snapshot, decode_trade};
 use crate::avro_files::{discover_avro_files, ensure_avro_files_cover_end};
 use crate::evm_rpc::parse_hex_u64;
+use crate::replay::avro_cursor::read_records;
 use crate::replay::collect_packets;
+use crate::replay::continuation::ReplayContinuation;
 use algo_mm_core::{InstrumentId, Timestamp};
 use algo_mm_engine::{MarketDataPacket, MarketDataUpdate};
 use anyhow::{Context, Result, ensure};
-use apache_avro::{Reader, types::Value};
-use std::{
-    fs::File,
-    path::{Path, PathBuf},
-};
+use apache_avro::types::Value;
+use std::path::{Path, PathBuf};
 
 #[cfg(feature = "profiling")]
 use crate::replay::HistoricalReplayProfile;
@@ -36,6 +35,7 @@ impl CrystalHistoricalSource {
         start_ns: Timestamp,
         end_ns: Timestamp,
         require_end_coverage: bool,
+        continuation: Option<&mut ReplayContinuation>,
         #[cfg(feature = "profiling")] profile: Option<&mut HistoricalReplayProfile>,
     ) -> Result<Vec<MarketDataPacket>> {
         let market = self
@@ -46,19 +46,24 @@ impl CrystalHistoricalSource {
             .context("Crystal instrument is not configured")?;
         let start = i64::try_from(start_ns)?;
         let end = i64::try_from(end_ns)?;
+        // A continuous replay asks for one window at a time, so a window with no
+        // overlapping archive file is a gap in coverage, not a missing archive.
+        let continuous = continuation.is_some();
         let files = discover_avro_files(&root.join("crystal").join(&market.symbol), start, end)?;
         ensure!(
-            !files.is_empty(),
+            continuous || !files.is_empty(),
             "no Crystal archive files for {instrument}"
         );
         if require_end_coverage {
             ensure_avro_files_cover_end(&files, end, instrument.as_str())?;
         }
         let mut records = Vec::new();
+        // Every window rescans the files it overlaps, so block-chain validation
+        // stays per call. Carrying it across windows would see the same blocks twice.
         let mut previous: Option<(u64, i64)> = None;
         for path in files {
-            for value in Reader::new(File::open(path)?)? {
-                let Value::Record(fields) = value? else {
+            read_records(&path, |value| {
+                let Value::Record(fields) = value else {
                     anyhow::bail!("invalid Crystal Avro record")
                 };
                 let timestamp = fields
@@ -103,10 +108,11 @@ impl CrystalHistoricalSource {
                 if timestamp >= start {
                     records.push(record);
                 }
-            }
+                Ok(())
+            })?;
         }
         ensure!(
-            !records.is_empty(),
+            continuous || !records.is_empty(),
             "no Crystal records in requested interval"
         );
         if require_end_coverage {

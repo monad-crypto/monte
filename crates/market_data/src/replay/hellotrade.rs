@@ -1,4 +1,6 @@
+use super::avro_cursor::read_records;
 use super::collect_packets;
+use super::continuation::ReplayContinuation;
 #[cfg(feature = "profiling")]
 use super::{HistoricalReplayProfile, record_replay_avro_read, replay_profile_start};
 use crate::avro_files::{discover_avro_files, ensure_avro_files_cover_end};
@@ -9,11 +11,7 @@ use crate::hellotrade::{
 use algo_mm_core::{InstrumentId, Timestamp};
 use algo_mm_engine::MarketDataPacket;
 use anyhow::{Context, Result, ensure};
-use apache_avro::Reader;
-use std::{
-    fs::File,
-    path::{Path, PathBuf},
-};
+use std::path::{Path, PathBuf};
 
 pub(crate) struct HelloTradeHistoricalSource {
     config: Config,
@@ -31,8 +29,10 @@ impl HelloTradeHistoricalSource {
         start: Timestamp,
         end: Timestamp,
         require_end_coverage: bool,
+        continuation: Option<&mut ReplayContinuation>,
         #[cfg(feature = "profiling")] mut profile: Option<&mut HistoricalReplayProfile>,
     ) -> Result<Vec<MarketDataPacket>> {
+        let continuing = continuation.as_ref().is_some_and(|state| state.initialized);
         let market = self
             .config
             .markets
@@ -53,11 +53,13 @@ impl HelloTradeHistoricalSource {
         }
         let mut events = Vec::new();
         let mut seed = None;
+        // Every window rescans the files it overlaps, so the ordering guard stays
+        // per call; a carried-over value would trip on the rescan's first record.
         let mut last = -1;
         let mut cancellations = 0;
         for path in paths {
-            for row in Reader::new(File::open(&path)?)? {
-                let event = Event::from_avro(&row?)?;
+            read_records(&path, |value| {
+                let event = Event::from_avro(&value)?;
                 ensure!(
                     event.timestamp_ns >= last,
                     "HelloTrade timestamp mismatch or regression in {}",
@@ -81,7 +83,8 @@ impl HelloTradeHistoricalSource {
                         events.push(event);
                     }
                 }
-            }
+                Ok(())
+            })?;
         }
         if cancellations > 0 {
             eprintln!(
@@ -89,7 +92,7 @@ impl HelloTradeHistoricalSource {
             );
         }
         // Restore the latest preceding snapshot without replaying earlier trades.
-        if let Some(mut seed) = seed {
+        if let Some(mut seed) = seed.filter(|_| !continuing) {
             seed.timestamp_ns = start;
             seed.checkpoint = true;
             events.insert(0, seed);

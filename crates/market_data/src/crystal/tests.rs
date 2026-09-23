@@ -188,12 +188,73 @@ fn archive_round_trip_replays_210_blocks_and_rejects_gaps() {
             base as u64,
             records.last().unwrap().timestamp_ns as u64,
             true,
+            None,
             #[cfg(feature = "profiling")]
             None,
         )
         .unwrap();
     assert_eq!(packets.len(), 210);
     assert!(packets.iter().all(|packet| packet.len() == 2));
+    // Continuous windows retain block validation and reassemble the same stream.
+    let mut continuation = crate::replay::continuation::ReplayContinuation::default();
+    let end = records.last().unwrap().timestamp_ns as u64;
+    let mut chunked = Vec::new();
+    let mut start = base as u64;
+    while start < end {
+        let stop = (start + 500_000_000).min(end);
+        chunked.extend(
+            source
+                .load_packets(
+                    &dir,
+                    &instrument,
+                    start,
+                    stop,
+                    stop == end,
+                    Some(&mut continuation),
+                    #[cfg(feature = "profiling")]
+                    None,
+                )
+                .unwrap()
+                .into_iter()
+                // The chunked packet stream bounds each window the same way.
+                .filter(|packet| packet.timestamp() >= start && packet.timestamp() < stop),
+        );
+        start = stop;
+    }
+    let expected: Vec<_> = packets.iter().filter(|p| p.timestamp() < end).collect();
+    assert_eq!(format!("{chunked:?}"), format!("{expected:?}"));
+    // Windows past the archive have no overlapping file; a continuous replay
+    // treats that as a coverage gap, while a standalone load still rejects it.
+    let past_end = end + 1_000_000_000;
+    assert!(
+        source
+            .load_packets(
+                &dir,
+                &instrument,
+                past_end,
+                past_end + 500_000_000,
+                false,
+                Some(&mut continuation),
+                #[cfg(feature = "profiling")]
+                None,
+            )
+            .unwrap()
+            .is_empty()
+    );
+    assert!(
+        source
+            .load_packets(
+                &dir,
+                &instrument,
+                past_end,
+                past_end + 500_000_000,
+                false,
+                None,
+                #[cfg(feature = "profiling")]
+                None,
+            )
+            .is_err()
+    );
     let gap_root = dir.join("gap");
     let mut gap = records[..3].to_vec();
     gap.remove(1);
@@ -206,6 +267,7 @@ fn archive_round_trip_replays_210_blocks_and_rejects_gaps() {
                 base as u64,
                 gap.last().unwrap().timestamp_ns as u64,
                 false,
+                None,
                 #[cfg(feature = "profiling")]
                 None
             )

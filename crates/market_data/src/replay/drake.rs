@@ -1,3 +1,4 @@
+use super::continuation::ReplayContinuation;
 mod files;
 mod state;
 mod types;
@@ -51,15 +52,21 @@ impl DrakeHistoricalSource {
         start_ns: Timestamp,
         end_ns: Timestamp,
         require_end_coverage: bool,
+        continuation: Option<&mut ReplayContinuation>,
         #[cfg(feature = "profiling")] mut profile: Option<&mut HistoricalReplayProfile>,
     ) -> Result<Vec<MarketDataPacket>> {
+        let continuing = continuation.as_ref().is_some_and(|state| state.initialized);
         let market = self.market_for_instrument(instrument)?;
         let start_ns_i64 = i64::try_from(start_ns).context("start_ts exceeds i64")?;
         let end_ns_i64 = i64::try_from(end_ns).context("end_ts exceeds i64")?;
 
         #[cfg(feature = "profiling")]
         let snapshot_read_start = replay_profile_start(profile.as_deref());
-        let seed_snapshot = latest_snapshot(market_data_root, market.id, start_ns_i64)?;
+        let seed_snapshot = if continuing {
+            None
+        } else {
+            latest_snapshot(market_data_root, market.id, start_ns_i64)?
+        };
         #[cfg(feature = "profiling")]
         record_replay_avro_read(
             profile.as_deref_mut(),
@@ -74,7 +81,11 @@ impl DrakeHistoricalSource {
             .map(|snapshot| snapshot.timestamp_ns)
             .unwrap_or(start_ns_i64);
 
-        let mut book = DrakeOrderBookState::default();
+        let mut local_state = DrakeOrderBookState::default();
+        let book = match continuation {
+            Some(state) => state.book::<DrakeOrderBookState>(),
+            None => &mut local_state,
+        };
         let mut packets = Vec::new();
         #[cfg(feature = "profiling")]
         let seed_normalize_start = replay_profile_start(profile.as_deref());

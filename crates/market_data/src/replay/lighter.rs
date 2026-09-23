@@ -1,12 +1,14 @@
+use super::avro_cursor::read_records;
+use super::continuation::ReplayContinuation;
 use crate::avro_files::{discover_avro_files, ensure_avro_files_cover_end};
 use algo_mm_core::{InstrumentId, Side, Timestamp};
 use algo_mm_engine::{BookSnapshot, MarketDataPacket, MarketDataUpdate};
 use algo_mm_feed::{BookOrder, BookUpdate, FeedBookLevel, MultiLevelBookUpdate, TradeUpdate};
 use anyhow::{Context, Result, anyhow, bail};
-use apache_avro::{Reader, types::Value as AvroValue};
+use apache_avro::types::Value as AvroValue;
 use serde::Deserialize;
 use std::{
-    fs::{self, File},
+    fs,
     path::{Path, PathBuf},
 };
 
@@ -56,6 +58,7 @@ impl LighterHistoricalSource {
         start_ns: Timestamp,
         end_ns: Timestamp,
         require_end_coverage: bool,
+        continuation: Option<&mut ReplayContinuation>,
         #[cfg(feature = "profiling")] mut profile: Option<&mut HistoricalReplayProfile>,
     ) -> Result<Vec<MarketDataPacket>> {
         let market = self.market_for_instrument(instrument)?;
@@ -83,7 +86,11 @@ impl LighterHistoricalSource {
             raw_events.len().saturating_sub(raw_events_before),
         );
 
-        let mut book = LighterBookState::default();
+        let mut local_state = LighterBookState::default();
+        let book = match continuation {
+            Some(state) => state.book::<LighterBookState>(),
+            None => &mut local_state,
+        };
         collect_packets(
             raw_events,
             |event| event.timestamp_ns,
@@ -388,21 +395,18 @@ fn read_event_file(
     end_ns: i64,
     events: &mut Vec<LighterRawEvent>,
 ) -> Result<()> {
-    let file = File::open(path).with_context(|| format!("failed to open {}", path.display()))?;
-    let reader = Reader::new(file).with_context(|| format!("failed to read {}", path.display()))?;
-    for value in reader {
-        let value = value.with_context(|| format!("failed to decode {}", path.display()))?;
+    read_records(path, |value| {
         let fields = record_fields(&value)?;
         let timestamp_ns = long_field_at(fields, 5, "timestampNs")?;
         if timestamp_ns < start_ns || timestamp_ns >= end_ns {
-            continue;
+            return Ok(());
         }
         events.push(LighterRawEvent {
             timestamp_ns,
             kind: event_kind(fields)?,
         });
-    }
-    Ok(())
+        Ok(())
+    })
 }
 
 fn event_kind(fields: &[(String, AvroValue)]) -> Result<LighterRawEventKind> {
