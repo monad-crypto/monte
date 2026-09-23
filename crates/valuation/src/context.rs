@@ -127,12 +127,14 @@ impl SignalContext {
         side: Side,
         target_qty: f64,
         invalid_if_out_of_size: bool,
+        max_depth_bps: Option<f64>,
     ) -> Option<f64> {
         self.book_pricing_cache.borrow_mut().price_for_size(
             feed,
             side,
             target_qty,
             invalid_if_out_of_size,
+            max_depth_bps,
         )
     }
 
@@ -142,12 +144,14 @@ impl SignalContext {
         side: Side,
         target_notional: f64,
         invalid_if_out_of_size: bool,
+        max_depth_bps: Option<f64>,
     ) -> Option<f64> {
         self.book_pricing_cache.borrow_mut().price_for_notional(
             feed,
             side,
             target_notional,
             invalid_if_out_of_size,
+            max_depth_bps,
         )
     }
 

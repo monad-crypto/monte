@@ -23,14 +23,20 @@ def get_midpoint_signal(instrument: str) -> list[MidpointFitSignal]:
 def get_pfn_signals(
     instrument: str,
     notionals: Sequence[int | float] = PFN_NOTIONALS,
+    max_depth_bps: int | float | None = None,
 ) -> list[PriceForNotionalFitSignal]:
-    """Return PriceForNotional fit signals for the requested notional sizes."""
+    """Return PriceForNotional fit signals for the requested notional sizes.
+
+    Set ``max_depth_bps`` to ignore book levels that far from the best price;
+    thin books with stray far-away orders otherwise distort the walk.
+    """
     positive_number_sequence("notionals", notionals)
     return [
         PriceForNotionalFitSignal(
             instrument=instrument,
             notional=notional,
             invalid_if_out_of_size=False,
+            max_depth_bps=max_depth_bps,
         )
         for notional in notionals
     ]
@@ -40,8 +46,12 @@ def get_pfs_signals(
     instrument: str,
     quantities: Sequence[int | float] = PFS_QUANTITIES,
     metric: str = "mean",
+    max_depth_bps: int | float | None = None,
 ) -> list[PriceForSizeFitSignal]:
-    """Return PriceForSize fit signals for the requested base quantities."""
+    """Return PriceForSize fit signals for the requested base quantities.
+
+    ``max_depth_bps`` behaves as in :func:`get_pfn_signals`.
+    """
     positive_number_sequence("quantities", quantities)
     return [
         PriceForSizeFitSignal(
@@ -49,6 +59,7 @@ def get_pfs_signals(
             quantity=quantity,
             metric=metric,
             invalid_if_out_of_size=False,
+            max_depth_bps=max_depth_bps,
         )
         for quantity in quantities
     ]

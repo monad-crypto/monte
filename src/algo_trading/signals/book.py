@@ -79,6 +79,16 @@ class BookField(Signal):
         return {self.instrument}
 
 
+def _validated_depth_bps(max_depth_bps: int | float) -> int | float:
+    if (
+        not isinstance(max_depth_bps, int | float)
+        or isinstance(max_depth_bps, bool)
+        or max_depth_bps < 0
+    ):
+        raise ValueError("max_depth_bps must be a non-negative number")
+    return max_depth_bps
+
+
 @dataclass(frozen=True)
 class PriceForSize(Signal):
     """Book-derived price required to execute a target base quantity."""
@@ -89,20 +99,22 @@ class PriceForSize(Signal):
         target_qty: int | float,
         metric: str = "mean",
         invalid_if_out_of_size: bool = True,
+        max_depth_bps: int | float | None = None,
     ) -> None:
         if metric not in {"bid", "ask", "mean"}:
             raise ValueError("metric must be 'bid', 'ask', or 'mean'")
         if not isinstance(invalid_if_out_of_size, bool):
             raise ValueError("invalid_if_out_of_size must be a bool")
-        super().__init__(
-            name="PriceForSize",
-            params={
-                "instrument": instrument,
-                "target_qty": target_qty,
-                "metric": metric,
-                "invalid_if_out_of_size": invalid_if_out_of_size,
-            },
-        )
+        params = {
+            "instrument": instrument,
+            "target_qty": target_qty,
+            "metric": metric,
+            "invalid_if_out_of_size": invalid_if_out_of_size,
+        }
+        # Omitted when None so existing signal ids are unchanged.
+        if max_depth_bps is not None:
+            params["max_depth_bps"] = _validated_depth_bps(max_depth_bps)
+        super().__init__(name="PriceForSize", params=params)
 
     @property
     def instrument(self) -> str:
@@ -120,8 +132,14 @@ class PriceForSize(Signal):
     def invalid_if_out_of_size(self) -> bool:
         return bool(self.params["invalid_if_out_of_size"])
 
+    @property
+    def max_depth_bps(self) -> int | float | None:
+        return self.params.get("max_depth_bps")
+
     def _readable_str(self) -> str:
         suffix = "" if self.invalid_if_out_of_size else ", invalid_if_out_of_size=False"
+        if self.max_depth_bps is not None:
+            suffix += f", max_depth_bps={self.max_depth_bps}"
         return (
             "PriceForSize("
             f"{self.instrument}, qty={self.target_qty}, metric={self.metric}{suffix}"
@@ -132,6 +150,8 @@ class PriceForSize(Signal):
         parts = [self.instrument, f"qty={self.target_qty}"]
         if self.metric != "mean":
             parts.append(f"metric={self.metric}")
+        if self.max_depth_bps is not None:
+            parts.append(f"max_depth_bps={self.max_depth_bps}")
         return f"PriceForSize({', '.join(parts)})"
 
     @property
@@ -149,20 +169,22 @@ class PriceForNotional(Signal):
         target_notional: int | float,
         metric: str = "mean",
         invalid_if_out_of_size: bool = True,
+        max_depth_bps: int | float | None = None,
     ) -> None:
         if metric not in {"bid", "ask", "mean"}:
             raise ValueError("metric must be 'bid', 'ask', or 'mean'")
         if not isinstance(invalid_if_out_of_size, bool):
             raise ValueError("invalid_if_out_of_size must be a bool")
-        super().__init__(
-            name="PriceForNotional",
-            params={
-                "instrument": instrument,
-                "target_notional": target_notional,
-                "metric": metric,
-                "invalid_if_out_of_size": invalid_if_out_of_size,
-            },
-        )
+        params = {
+            "instrument": instrument,
+            "target_notional": target_notional,
+            "metric": metric,
+            "invalid_if_out_of_size": invalid_if_out_of_size,
+        }
+        # Omitted when None so existing signal ids are unchanged.
+        if max_depth_bps is not None:
+            params["max_depth_bps"] = _validated_depth_bps(max_depth_bps)
+        super().__init__(name="PriceForNotional", params=params)
 
     @property
     def instrument(self) -> str:
@@ -180,8 +202,14 @@ class PriceForNotional(Signal):
     def invalid_if_out_of_size(self) -> bool:
         return bool(self.params["invalid_if_out_of_size"])
 
+    @property
+    def max_depth_bps(self) -> int | float | None:
+        return self.params.get("max_depth_bps")
+
     def _readable_str(self) -> str:
         suffix = "" if self.invalid_if_out_of_size else ", invalid_if_out_of_size=False"
+        if self.max_depth_bps is not None:
+            suffix += f", max_depth_bps={self.max_depth_bps}"
         return (
             "PriceForNotional("
             f"{self.instrument}, notional={self.target_notional}, "
@@ -193,6 +221,8 @@ class PriceForNotional(Signal):
         parts = [self.instrument, f"notional={self.target_notional}"]
         if self.metric != "mean":
             parts.append(f"metric={self.metric}")
+        if self.max_depth_bps is not None:
+            parts.append(f"max_depth_bps={self.max_depth_bps}")
         return f"PriceForNotional({', '.join(parts)})"
 
     @property

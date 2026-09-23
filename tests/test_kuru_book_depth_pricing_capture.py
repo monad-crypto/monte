@@ -3,7 +3,7 @@
 On 2026-09-16 around 13:16 UTC the KURU.XAUT0USDC bid side held about $1,000
 of real depth near $4,359 plus a 5 oz bid at $0.02. Book walks that run past
 the real depth price the remainder at $0.02, which collapses the bid-side
-average price and halves the mean.
+average price and halves the mean. The max_depth_bps variants ignore that bid.
 """
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -40,6 +40,13 @@ def book_depth_signals():
         PriceForSize(INSTRUMENT, 0.3, 'bid', invalid_if_out_of_size=False),
         PriceForSize(INSTRUMENT, 0.3, 'bid'),
         PriceForSize(INSTRUMENT, 0.3, 'mean', invalid_if_out_of_size=False),
+        # max_depth_bps ignores the far bid: ~5 bps of spread plus 20 bps of depth.
+        PriceForNotional(INSTRUMENT, 1000, 'bid', invalid_if_out_of_size=False, max_depth_bps=25),
+        PriceForNotional(INSTRUMENT, 1000, 'bid', max_depth_bps=25),
+        PriceForNotional(INSTRUMENT, 1000, 'mean', invalid_if_out_of_size=False, max_depth_bps=25),
+        PriceForSize(INSTRUMENT, 0.3, 'bid', invalid_if_out_of_size=False, max_depth_bps=25),
+        PriceForSize(INSTRUMENT, 0.3, 'bid', max_depth_bps=25),
+        PriceForSize(INSTRUMENT, 0.3, 'mean', invalid_if_out_of_size=False, max_depth_bps=25),
     ]
 
 

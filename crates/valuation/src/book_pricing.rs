@@ -21,22 +21,17 @@ impl BookPricingCache {
         side: Side,
         target_qty: f64,
         invalid_if_out_of_size: bool,
+        max_depth_bps: Option<f64>,
     ) -> Option<f64> {
         self.ensure_feed(feed);
-        match side {
-            Side::Buy => self
-                .bid
-                .get_or_insert_with(BookSidePricing::default)
-                .price_for_size(feed.buy_book().levels(), target_qty, invalid_if_out_of_size),
-            Side::Sell => self
-                .ask
-                .get_or_insert_with(BookSidePricing::default)
-                .price_for_size(
-                    feed.sell_book().levels(),
-                    target_qty,
-                    invalid_if_out_of_size,
-                ),
-        }
+        let (pricing, feed_levels) = self.side_pricing(feed, side);
+        pricing.price_for_size(
+            feed_levels,
+            side,
+            target_qty,
+            invalid_if_out_of_size,
+            max_depth_bps,
+        )
     }
 
     pub(crate) fn price_for_notional(
@@ -45,25 +40,33 @@ impl BookPricingCache {
         side: Side,
         target_notional: f64,
         invalid_if_out_of_size: bool,
+        max_depth_bps: Option<f64>,
     ) -> Option<f64> {
         self.ensure_feed(feed);
+        let (pricing, feed_levels) = self.side_pricing(feed, side);
+        pricing.price_for_notional(
+            feed_levels,
+            side,
+            target_notional,
+            invalid_if_out_of_size,
+            max_depth_bps,
+        )
+    }
+
+    fn side_pricing<'a>(
+        &mut self,
+        feed: &'a Feed,
+        side: Side,
+    ) -> (&mut BookSidePricing, &'a [FeedBookLevel]) {
         match side {
-            Side::Buy => self
-                .bid
-                .get_or_insert_with(BookSidePricing::default)
-                .price_for_notional(
-                    feed.buy_book().levels(),
-                    target_notional,
-                    invalid_if_out_of_size,
-                ),
-            Side::Sell => self
-                .ask
-                .get_or_insert_with(BookSidePricing::default)
-                .price_for_notional(
-                    feed.sell_book().levels(),
-                    target_notional,
-                    invalid_if_out_of_size,
-                ),
+            Side::Buy => (
+                self.bid.get_or_insert_with(BookSidePricing::default),
+                feed.buy_book().levels(),
+            ),
+            Side::Sell => (
+                self.ask.get_or_insert_with(BookSidePricing::default),
+                feed.sell_book().levels(),
+            ),
         }
     }
 
@@ -138,17 +141,22 @@ impl BookSidePricing {
     fn price_for_size(
         &mut self,
         feed_levels: &[FeedBookLevel],
+        side: Side,
         target_qty: f64,
         invalid_if_out_of_size: bool,
+        max_depth_bps: Option<f64>,
     ) -> Option<f64> {
-        self.extend_until(feed_levels, |level| level.cumulative_qty >= target_qty);
-        let index = self
-            .levels
-            .partition_point(|level| level.cumulative_qty < target_qty);
-        if let Some(level) = self.levels.get(index) {
+        let limit_price = depth_limit_price(feed_levels, side, max_depth_bps);
+        self.extend_until(feed_levels, |level| {
+            level.cumulative_qty >= target_qty
+                || limit_price.is_some_and(|limit| is_beyond_depth(side, level.price, limit))
+        });
+        let levels = self.levels_within(side, limit_price);
+        let index = levels.partition_point(|level| level.cumulative_qty < target_qty);
+        if let Some(level) = levels.get(index) {
             let prior = index
                 .checked_sub(1)
-                .and_then(|prior_index| self.levels.get(prior_index));
+                .and_then(|prior_index| levels.get(prior_index));
             let prior_qty = prior.map(|level| level.cumulative_qty).unwrap_or(0.0);
             let prior_notional = prior.map(|level| level.cumulative_notional).unwrap_or(0.0);
             let remaining = target_qty - prior_qty;
@@ -158,9 +166,10 @@ impl BookSidePricing {
         if invalid_if_out_of_size {
             None
         } else {
-            self.levels.last().map(|level| {
+            levels.last().map(|level| {
                 let remaining = target_qty - level.cumulative_qty;
-                (level.cumulative_notional + remaining * level.price) / target_qty
+                let remaining_price = limit_price.unwrap_or(level.price);
+                (level.cumulative_notional + remaining * remaining_price) / target_qty
             })
         }
     }
@@ -168,19 +177,22 @@ impl BookSidePricing {
     fn price_for_notional(
         &mut self,
         feed_levels: &[FeedBookLevel],
+        side: Side,
         target_notional: f64,
         invalid_if_out_of_size: bool,
+        max_depth_bps: Option<f64>,
     ) -> Option<f64> {
+        let limit_price = depth_limit_price(feed_levels, side, max_depth_bps);
         self.extend_until(feed_levels, |level| {
             level.cumulative_notional >= target_notional
+                || limit_price.is_some_and(|limit| is_beyond_depth(side, level.price, limit))
         });
-        let index = self
-            .levels
-            .partition_point(|level| level.cumulative_notional < target_notional);
-        if let Some(level) = self.levels.get(index) {
+        let levels = self.levels_within(side, limit_price);
+        let index = levels.partition_point(|level| level.cumulative_notional < target_notional);
+        if let Some(level) = levels.get(index) {
             let prior = index
                 .checked_sub(1)
-                .and_then(|prior_index| self.levels.get(prior_index));
+                .and_then(|prior_index| levels.get(prior_index));
             let prior_qty = prior.map(|level| level.cumulative_qty).unwrap_or(0.0);
             let prior_notional = prior.map(|level| level.cumulative_notional).unwrap_or(0.0);
             let remaining_notional = target_notional - prior_notional;
@@ -191,11 +203,24 @@ impl BookSidePricing {
         if invalid_if_out_of_size {
             None
         } else {
-            self.levels.last().map(|level| {
+            levels.last().map(|level| {
                 let remaining_notional = target_notional - level.cumulative_notional;
-                target_notional / (level.cumulative_qty + remaining_notional / level.price)
+                let remaining_price = limit_price.unwrap_or(level.price);
+                target_notional / (level.cumulative_qty + remaining_notional / remaining_price)
             })
         }
+    }
+
+    /// Cached levels priced at or inside `limit_price`. The cache is shared by
+    /// signals with different limits, so it can hold levels beyond this one.
+    fn levels_within(&self, side: Side, limit_price: Option<f64>) -> &[BookPricingLevel] {
+        let Some(limit) = limit_price else {
+            return &self.levels;
+        };
+        let len = self
+            .levels
+            .partition_point(|level| !is_beyond_depth(side, level.price, limit));
+        &self.levels[..len]
     }
 
     fn extend_until(
@@ -295,6 +320,20 @@ fn capped_price_for_size(
     }
 
     Some(filled_notional / target_qty)
+}
+
+/// Worst price a walk may use: `max_depth_bps` away from the best level.
+fn depth_limit_price(
+    feed_levels: &[FeedBookLevel],
+    side: Side,
+    max_depth_bps: Option<f64>,
+) -> Option<f64> {
+    let depth_multiplier = max_depth_bps? / 10_000.0;
+    let best_price = feed_levels.first()?.price;
+    Some(match side {
+        Side::Buy => best_price * (1.0 - depth_multiplier),
+        Side::Sell => best_price * (1.0 + depth_multiplier),
+    })
 }
 
 fn is_beyond_depth(side: Side, price: f64, fallback_price: f64) -> bool {
