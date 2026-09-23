@@ -63,17 +63,17 @@ class SignalFamiliesTests(unittest.TestCase):
         self.assert_fit_signal_names(
             fit_signals,
             [
-                "pfn_100_d100_OKX.MONUSDT",
-                "pfn_1000_d100_OKX.MONUSDT",
-                "pfn_10000_d100_OKX.MONUSDT",
-                "pfn_50000_d100_OKX.MONUSDT",
+                "pfn_100_d25_OKX.MONUSDT",
+                "pfn_1000_d25_OKX.MONUSDT",
+                "pfn_10000_d25_OKX.MONUSDT",
+                "pfn_50000_d25_OKX.MONUSDT",
             ],
         )
         self.assertEqual(
             self.concrete_signals(fit_signals),
             [
                 PriceForNotional(
-                    "OKX.MONUSDT", notional, invalid_if_out_of_size=False, max_depth_bps=100
+                    "OKX.MONUSDT", notional, invalid_if_out_of_size=False, max_depth_bps=25
                 )
                 for notional in (100, 1000, 10000, 50000)
             ],
@@ -160,15 +160,15 @@ class SignalFamiliesTests(unittest.TestCase):
         self.assert_fit_signal_names(
             fit_signals,
             [
-                "pfs_ask_25_d100_OKX.MONUSDT",
-                "pfs_ask_75_d100_OKX.MONUSDT",
+                "pfs_ask_25_d25_OKX.MONUSDT",
+                "pfs_ask_75_d25_OKX.MONUSDT",
             ],
         )
         self.assertEqual(
             fit_signals,
             [
-                PriceForSizeFitSignal("OKX.MONUSDT", 25, metric="ask", max_depth_bps=100),
-                PriceForSizeFitSignal("OKX.MONUSDT", 75, metric="ask", max_depth_bps=100),
+                PriceForSizeFitSignal("OKX.MONUSDT", 25, metric="ask", max_depth_bps=25),
+                PriceForSizeFitSignal("OKX.MONUSDT", 75, metric="ask", max_depth_bps=25),
             ],
         )
         self.assertEqual(
@@ -179,14 +179,14 @@ class SignalFamiliesTests(unittest.TestCase):
                     25,
                     metric="ask",
                     invalid_if_out_of_size=False,
-                    max_depth_bps=100,
+                    max_depth_bps=25,
                 ),
                 PriceForSize(
                     "OKX.MONUSDT",
                     75,
                     metric="ask",
                     invalid_if_out_of_size=False,
-                    max_depth_bps=100,
+                    max_depth_bps=25,
                 ),
             ],
         )

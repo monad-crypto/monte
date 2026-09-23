@@ -13,10 +13,10 @@ from ._validation import positive_number_sequence
 
 PFN_NOTIONALS = (100, 1000, 10000, 50000)
 PFS_QUANTITIES = (100, 1000, 10000, 50000)
-# Book walks ignore levels this far from the best price. Wide enough to leave
-# real MON depth at 50k notional alone, which often reaches past 25 bps; stray
-# orders on thin books sit far outside it. Pass None to walk the whole book.
-BOOK_WALK_MAX_DEPTH_BPS = 100
+# Book walks ignore levels this far from the best price, so stray far-away
+# orders on thin books cannot distort them. Large walks on deep books can reach
+# past it; pass a wider limit, or None to walk the whole book.
+BOOK_WALK_MAX_DEPTH_BPS = 25
 
 
 def get_midpoint_signal(instrument: str) -> list[MidpointFitSignal]:

@@ -160,10 +160,10 @@ depth.
 PriceForNotional("KURU.XAUT0USDC", 1_000, metric="mean", max_depth_bps=25)
 ```
 
-`get_pfn_signals` and `get_pfs_signals` default to `max_depth_bps=100`, so
-their feature names carry `_d100`. That is wide enough to leave real MON depth
-at 50k notional alone, which often reaches past 25 bps. Tighten it for thin
-books, or pass `max_depth_bps=None` to walk the whole book.
+`get_pfn_signals` and `get_pfs_signals` default to `max_depth_bps=25`, so
+their feature names carry `_d25`. Large walks on deep books can reach past
+25 bps: 50k MON walks often do. That depth is then priced at the limit, so pass
+a wider limit for those sizes, or `max_depth_bps=None` to walk the whole book.
 
 ### Event-Weighted Recent Trade Price
 
