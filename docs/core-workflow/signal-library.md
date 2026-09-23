@@ -157,6 +157,11 @@ against this: a large enough stray order counts as available depth.
 PriceForNotional("KURU.XAUT0USDC", 1_000, metric="mean", max_depth_bps=25)
 ```
 
+`get_pfn_signals` and `get_pfs_signals` default to `max_depth_bps=100`, so
+their feature names carry `_d100`. That is wide enough to keep real MON depth
+at 50k notional, which often reaches past 25 bps. Tighten it for thin books,
+or pass `max_depth_bps=None` to walk the whole book.
+
 ### Event-Weighted Recent Trade Price
 
 Use when trades, not time, should drive the update:

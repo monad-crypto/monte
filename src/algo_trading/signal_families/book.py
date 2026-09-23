@@ -13,6 +13,10 @@ from ._validation import positive_number_sequence
 
 PFN_NOTIONALS = (100, 1000, 10000, 50000)
 PFS_QUANTITIES = (100, 1000, 10000, 50000)
+# Book walks ignore levels this far from the best price. Wide enough to keep
+# real MON depth at 50k notional, which often reaches past 25 bps; stray orders
+# on thin books sit far outside it. Pass None to walk the whole book.
+BOOK_WALK_MAX_DEPTH_BPS = 100
 
 
 def get_midpoint_signal(instrument: str) -> list[MidpointFitSignal]:
@@ -23,12 +27,13 @@ def get_midpoint_signal(instrument: str) -> list[MidpointFitSignal]:
 def get_pfn_signals(
     instrument: str,
     notionals: Sequence[int | float] = PFN_NOTIONALS,
-    max_depth_bps: int | float | None = None,
+    max_depth_bps: int | float | None = BOOK_WALK_MAX_DEPTH_BPS,
 ) -> list[PriceForNotionalFitSignal]:
     """Return PriceForNotional fit signals for the requested notional sizes.
 
-    Set ``max_depth_bps`` to ignore book levels that far from the best price;
-    thin books with stray far-away orders otherwise distort the walk.
+    ``max_depth_bps`` ignores book levels that far from the best price, so stray
+    far-away orders on thin books cannot distort the walk. Depth missing inside
+    the limit is priced at the limit. Pass ``None`` to walk the whole book.
     """
     positive_number_sequence("notionals", notionals)
     return [
@@ -46,7 +51,7 @@ def get_pfs_signals(
     instrument: str,
     quantities: Sequence[int | float] = PFS_QUANTITIES,
     metric: str = "mean",
-    max_depth_bps: int | float | None = None,
+    max_depth_bps: int | float | None = BOOK_WALK_MAX_DEPTH_BPS,
 ) -> list[PriceForSizeFitSignal]:
     """Return PriceForSize fit signals for the requested base quantities.
 

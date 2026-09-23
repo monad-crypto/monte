@@ -63,25 +63,27 @@ class SignalFamiliesTests(unittest.TestCase):
         self.assert_fit_signal_names(
             fit_signals,
             [
-                "pfn_100_OKX.MONUSDT",
-                "pfn_1000_OKX.MONUSDT",
-                "pfn_10000_OKX.MONUSDT",
-                "pfn_50000_OKX.MONUSDT",
+                "pfn_100_d100_OKX.MONUSDT",
+                "pfn_1000_d100_OKX.MONUSDT",
+                "pfn_10000_d100_OKX.MONUSDT",
+                "pfn_50000_d100_OKX.MONUSDT",
             ],
         )
         self.assertEqual(
             self.concrete_signals(fit_signals),
             [
-                PriceForNotional("OKX.MONUSDT", 100, invalid_if_out_of_size=False),
-                PriceForNotional("OKX.MONUSDT", 1000, invalid_if_out_of_size=False),
-                PriceForNotional("OKX.MONUSDT", 10000, invalid_if_out_of_size=False),
-                PriceForNotional("OKX.MONUSDT", 50000, invalid_if_out_of_size=False),
+                PriceForNotional(
+                    "OKX.MONUSDT", notional, invalid_if_out_of_size=False, max_depth_bps=100
+                )
+                for notional in (100, 1000, 10000, 50000)
             ],
         )
         self.assertTrue(all(signal.price_centered for signal in fit_signals))
 
     def test_get_pfn_signals_accepts_custom_notional_options(self) -> None:
-        fit_signals = get_pfn_signals("OKX.MONUSDT", notionals=[2500, 7500])
+        fit_signals = get_pfn_signals(
+            "OKX.MONUSDT", notionals=[2500, 7500], max_depth_bps=None
+        )
 
         self.assert_fit_signal_names(
             fit_signals,
@@ -155,15 +157,15 @@ class SignalFamiliesTests(unittest.TestCase):
         self.assert_fit_signal_names(
             fit_signals,
             [
-                "pfs_ask_25_OKX.MONUSDT",
-                "pfs_ask_75_OKX.MONUSDT",
+                "pfs_ask_25_d100_OKX.MONUSDT",
+                "pfs_ask_75_d100_OKX.MONUSDT",
             ],
         )
         self.assertEqual(
             fit_signals,
             [
-                PriceForSizeFitSignal("OKX.MONUSDT", 25, metric="ask"),
-                PriceForSizeFitSignal("OKX.MONUSDT", 75, metric="ask"),
+                PriceForSizeFitSignal("OKX.MONUSDT", 25, metric="ask", max_depth_bps=100),
+                PriceForSizeFitSignal("OKX.MONUSDT", 75, metric="ask", max_depth_bps=100),
             ],
         )
         self.assertEqual(
@@ -174,14 +176,20 @@ class SignalFamiliesTests(unittest.TestCase):
                     25,
                     metric="ask",
                     invalid_if_out_of_size=False,
+                    max_depth_bps=100,
                 ),
                 PriceForSize(
                     "OKX.MONUSDT",
                     75,
                     metric="ask",
                     invalid_if_out_of_size=False,
+                    max_depth_bps=100,
                 ),
             ],
+        )
+        self.assertEqual(
+            get_pfs_signals("OKX.MONUSDT", quantities=[25], max_depth_bps=None),
+            [PriceForSizeFitSignal("OKX.MONUSDT", 25)],
         )
         self.assertTrue(all(signal.price_centered for signal in fit_signals))
         with self.assertRaisesRegex(ValueError, "quantities"):
