@@ -384,11 +384,13 @@ where
                     }
                 }
             }
-            if let Err(error) = self.venue.send(request.clone()) {
+        }
+        if let Err(error) = self.venue.send_batch(requests) {
+            for request in requests {
                 self.pending_action_records
                     .remove(request.client_order_id());
-                return Err(error.into());
             }
+            return Err(error.into());
         }
         if defer_action_records {
             self.write_ready_deferred_action_records()?;

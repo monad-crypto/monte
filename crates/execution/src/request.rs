@@ -17,6 +17,14 @@ impl OrderRequest {
             Self::Cancel(request) => &request.client_order_id,
         }
     }
+
+    pub fn side(&self) -> Side {
+        match self {
+            Self::Submit(request) => request.side,
+            Self::Modify(request) => request.side,
+            Self::Cancel(request) => request.side,
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq)]

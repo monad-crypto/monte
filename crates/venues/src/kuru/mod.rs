@@ -4,7 +4,7 @@ use algo_mm_core::{
 };
 use algo_mm_execution::{
     CancelOrderRequest, ExecutionError, ExecutionVenue, FillLiquidity, ModifyOrderRequest,
-    OrderEvent, SubmitOrderRequest, TimedActionLifecycle, TimedOrderEvent,
+    OrderEvent, OrderRequest, SubmitOrderRequest, TimedActionLifecycle, TimedOrderEvent,
 };
 use algo_mm_feed::{BookUpdate, Feed, FeedBookLevel, TradeUpdate};
 use futures_util::{SinkExt, StreamExt};
@@ -22,6 +22,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use tokio::net::TcpStream;
 use tokio_tungstenite::{MaybeTlsStream, WebSocketStream, connect_async, tungstenite::Message};
 
+mod batch;
 mod sync_send;
 
 pub const DEFAULT_KURU_REST_BASE_URL: &str = "https://exchange.kuru.io";
@@ -822,6 +823,20 @@ pub trait KuruExecutionClient {
     fn submit_ioc(&mut self, request: KuruIocOrderRequest) -> Result<(), KuruClientError>;
     fn modify_order(&mut self, request: KuruModifyOrderRequest) -> Result<(), KuruClientError>;
     fn cancel_order(&mut self, request: KuruCancelOrderRequest) -> Result<(), KuruClientError>;
+    /// Cancel and place post-only limits together. On-chain clients send one
+    /// `batchUpdate`; the default sends each order on its own.
+    fn batch_update(
+        &mut self,
+        cancels: Vec<KuruCancelOrderRequest>,
+        submits: Vec<KuruLimitOrderRequest>,
+    ) -> Result<(), KuruClientError> {
+        cancels
+            .into_iter()
+            .try_for_each(|cancel| self.cancel_order(cancel))?;
+        submits
+            .into_iter()
+            .try_for_each(|submit| self.submit_limit(submit))
+    }
     fn poll_events(&mut self) -> Vec<KuruOrderEvent>;
     fn poll_events_with_timing(&mut self) -> Vec<TimedKuruOrderEvent> {
         self.poll_events()
@@ -961,6 +976,22 @@ impl<C: KuruExecutionClient> KuruExecutionClient for GuardedKuruExecutionClient<
         self.inner.cancel_order(request)
     }
 
+    fn batch_update(
+        &mut self,
+        cancels: Vec<KuruCancelOrderRequest>,
+        submits: Vec<KuruLimitOrderRequest>,
+    ) -> Result<(), KuruClientError> {
+        for submit in &submits {
+            self.check_order(
+                "limit submit",
+                &submit.client_order_id,
+                submit.price,
+                submit.size,
+            )?;
+        }
+        self.inner.batch_update(cancels, submits)
+    }
+
     fn poll_events(&mut self) -> Vec<KuruOrderEvent> {
         self.inner.poll_events()
     }
@@ -1011,6 +1042,7 @@ pub enum KuruOnchainAction {
     SubmitLimit,
     SubmitIoc,
     Cancel,
+    BatchUpdate { cancels: usize, submits: usize },
 }
 
 const KURU_SUBMIT_GAS_LIMIT: u64 = 375_000;
@@ -1178,6 +1210,31 @@ impl KuruExecutionClient for KuruAsyncExecutionClient {
         self.enqueue(cancel_transaction(request)?)
     }
 
+    fn batch_update(
+        &mut self,
+        cancels: Vec<KuruCancelOrderRequest>,
+        submits: Vec<KuruLimitOrderRequest>,
+    ) -> Result<(), KuruClientError> {
+        let (timestamp, market_address) = match (cancels.first(), submits.first()) {
+            (Some(cancel), _) => (cancel.timestamp, cancel.market_address.clone()),
+            (None, Some(submit)) => (submit.timestamp, submit.market_address.clone()),
+            (None, None) => return Ok(()),
+        };
+        let (data, legs) = batch::encode(&cancels, &submits, &self.params)?;
+        let pending = PendingKuruTransaction::batch(legs);
+        self.enqueue(PendingKuruTransactionRequest {
+            request: KuruTransactionRequest {
+                timestamp,
+                client_order_id: pending.client_order_id.clone(),
+                action: pending.action,
+                to: market_address,
+                data,
+                value: 0,
+            },
+            pending,
+        })
+    }
+
     fn poll_events(&mut self) -> Vec<KuruOrderEvent> {
         self.poll_events_with_timing()
             .into_iter()
@@ -1275,21 +1332,20 @@ fn run_kuru_receipt_worker(
                 continue;
             }
             let receipt_poll_start_ts = now_timestamp_ns();
-            if let Some(pending) = pending_by_hash.get_mut(&tx_hash) {
-                if !pending.action_timing_sent {
-                    let mut action_timing = pending.action_timing;
-                    action_timing.receipt_poll_start_ts = Some(receipt_poll_start_ts);
+            if let Some(pending) = pending_by_hash.get_mut(&tx_hash)
+                && !pending.action_timing_sent
+            {
+                let mut action_timing = pending.action_timing;
+                action_timing.receipt_poll_start_ts = Some(receipt_poll_start_ts);
+                for client_order_id in pending.pending.client_order_ids() {
                     if action_timing_tx
-                        .send(TimedActionLifecycle::new(
-                            pending.pending.client_order_id.clone(),
-                            action_timing,
-                        ))
+                        .send(TimedActionLifecycle::new(client_order_id, action_timing))
                         .is_err()
                     {
                         return;
                     }
-                    pending.action_timing_sent = true;
                 }
+                pending.action_timing_sent = true;
             }
             match client.transaction_receipt(&tx_hash, receipt_poll_start_ts) {
                 Ok(Some(receipt)) => {
@@ -1489,7 +1545,8 @@ fn events_for_kuru_receipt(
     receipt: &KuruTransactionReceipt,
     params: &KuruOrderBookParams,
 ) -> Vec<KuruOrderEvent> {
-    if !receipt.success {
+    // A reverted batch rejects each of its legs in `events_from_receipt`.
+    if !receipt.success && pending.batch.is_empty() {
         return vec![pending.rejected(
             receipt.timestamp,
             "transaction reverted",
@@ -1698,12 +1755,16 @@ impl KuruRpcTransactionClient {
     }
 
     fn gas_limit(&self, request: &KuruTransactionRequest) -> Result<u64, KuruClientError> {
-        if let Some(gas_limit) = self.gas_limit {
-            return Ok(gas_limit);
-        }
-        Ok(match request.action {
-            KuruOnchainAction::SubmitLimit | KuruOnchainAction::SubmitIoc => KURU_SUBMIT_GAS_LIMIT,
-            KuruOnchainAction::Cancel => KURU_CANCEL_GAS_LIMIT,
+        // `KURU_GAS_LIMIT` is sized for one order, so batches keep their own limit.
+        Ok(match (request.action, self.gas_limit) {
+            (KuruOnchainAction::BatchUpdate { cancels, submits }, _) => {
+                batch::gas_limit(cancels, submits)
+            }
+            (_, Some(gas_limit)) => gas_limit,
+            (KuruOnchainAction::SubmitLimit | KuruOnchainAction::SubmitIoc, None) => {
+                KURU_SUBMIT_GAS_LIMIT
+            }
+            (KuruOnchainAction::Cancel, None) => KURU_CANCEL_GAS_LIMIT,
         })
     }
 
@@ -2086,14 +2147,44 @@ struct PendingKuruTransaction {
     client_order_id: ClientOrderId,
     action: KuruOnchainAction,
     side: Option<Side>,
+    /// The cancel and submit legs of a `BatchUpdate`; empty otherwise.
+    batch: Vec<PendingKuruTransaction>,
 }
 
 impl PendingKuruTransaction {
+    fn batch(legs: Vec<PendingKuruTransaction>) -> Self {
+        let cancels = legs
+            .iter()
+            .filter(|leg| leg.action == KuruOnchainAction::Cancel)
+            .count();
+        Self {
+            client_order_id: legs[0].client_order_id.clone(),
+            action: KuruOnchainAction::BatchUpdate {
+                cancels,
+                submits: legs.len() - cancels,
+            },
+            side: None,
+            batch: legs,
+        }
+    }
+
+    /// Every order this transaction acts on.
+    fn client_order_ids(&self) -> Vec<ClientOrderId> {
+        if self.batch.is_empty() {
+            return vec![self.client_order_id.clone()];
+        }
+        self.batch
+            .iter()
+            .map(|leg| leg.client_order_id.clone())
+            .collect()
+    }
+
     fn submit_limit(client_order_id: ClientOrderId, side: Side) -> Self {
         Self {
             client_order_id,
             action: KuruOnchainAction::SubmitLimit,
             side: Some(side),
+            batch: Vec::new(),
         }
     }
 
@@ -2102,6 +2193,7 @@ impl PendingKuruTransaction {
             client_order_id,
             action: KuruOnchainAction::SubmitIoc,
             side: Some(side),
+            batch: Vec::new(),
         }
     }
 
@@ -2110,6 +2202,7 @@ impl PendingKuruTransaction {
             client_order_id,
             action: KuruOnchainAction::Cancel,
             side: None,
+            batch: Vec::new(),
         }
     }
 
@@ -2126,14 +2219,14 @@ impl PendingKuruTransaction {
                 reason: reason.into(),
                 transaction_hash: Some(transaction_hash),
             },
-            KuruOnchainAction::SubmitLimit | KuruOnchainAction::SubmitIoc => {
-                KuruOrderEvent::Rejected {
-                    timestamp,
-                    client_order_id: self.client_order_id.clone(),
-                    reason: reason.into(),
-                    transaction_hash: Some(transaction_hash),
-                }
-            }
+            KuruOnchainAction::SubmitLimit
+            | KuruOnchainAction::SubmitIoc
+            | KuruOnchainAction::BatchUpdate { .. } => KuruOrderEvent::Rejected {
+                timestamp,
+                client_order_id: self.client_order_id.clone(),
+                reason: reason.into(),
+                transaction_hash: Some(transaction_hash),
+            },
         }
     }
 }
@@ -2148,6 +2241,9 @@ fn events_from_receipt(
             submit_limit_events_from_receipt(pending, receipt, params)
         }
         KuruOnchainAction::SubmitIoc => submit_ioc_events_from_receipt(pending, receipt, params),
+        KuruOnchainAction::BatchUpdate { .. } => {
+            batch::events_from_receipt(&pending.batch, receipt)
+        }
         KuruOnchainAction::Cancel => vec![KuruOrderEvent::CancelAccepted {
             timestamp: receipt.timestamp,
             client_order_id: pending.client_order_id.clone(),
@@ -2738,6 +2834,41 @@ impl<C: KuruExecutionClient> ExecutionVenue for KuruExecutionVenue<C> {
         self.client.modify_order(request).map_err(client_error)
     }
 
+    fn send_batch(&mut self, requests: &[OrderRequest]) -> Result<(), ExecutionError> {
+        // IOCs, taker limits and modifies can trade on arrival, so any cycle with
+        // one keeps the strategy's exact order.
+        if !requests.iter().all(batch::can_batch) {
+            return requests
+                .iter()
+                .try_for_each(|request| self.send(request.clone()));
+        }
+        // One batch per side: a reverted replacement only keeps its own side's
+        // stale quote live. Sides go out in the order the strategy sent them.
+        let mut sides = Vec::new();
+        for request in requests {
+            if !sides.contains(&request.side()) {
+                sides.push(request.side());
+            }
+        }
+        for side in sides {
+            let side_requests: Vec<OrderRequest> = requests
+                .iter()
+                .filter(|request| request.side() == side)
+                .cloned()
+                .collect();
+            match batch::batchable(&side_requests, &self.market).map_err(request_error)? {
+                Some((cancels, submits)) => self
+                    .client
+                    .batch_update(cancels, submits)
+                    .map_err(client_error)?,
+                None => side_requests
+                    .into_iter()
+                    .try_for_each(|request| self.send(request))?,
+            }
+        }
+        Ok(())
+    }
+
     fn poll(&mut self) -> Vec<OrderEvent> {
         self.poll_with_timing()
             .into_iter()
@@ -3069,6 +3200,7 @@ mod tests {
         SubmitIoc(KuruIocOrderRequest),
         Modify(KuruModifyOrderRequest),
         Cancel(KuruCancelOrderRequest),
+        BatchUpdate(Vec<KuruCancelOrderRequest>, Vec<KuruLimitOrderRequest>),
     }
 
     fn expiring_pending(deadline: Instant) -> PendingSubmittedKuruTransaction {
@@ -3149,6 +3281,15 @@ mod tests {
 
         fn cancel_order(&mut self, request: KuruCancelOrderRequest) -> Result<(), KuruClientError> {
             self.calls.push(KuruCall::Cancel(request));
+            self.next_error.take().map_or(Ok(()), Err)
+        }
+
+        fn batch_update(
+            &mut self,
+            cancels: Vec<KuruCancelOrderRequest>,
+            submits: Vec<KuruLimitOrderRequest>,
+        ) -> Result<(), KuruClientError> {
+            self.calls.push(KuruCall::BatchUpdate(cancels, submits));
             self.next_error.take().map_or(Ok(()), Err)
         }
 
@@ -3309,6 +3450,104 @@ mod tests {
                 is_buy: false,
             })]
         );
+    }
+
+    fn requote(side: Side, post_only: bool) -> Vec<OrderRequest> {
+        vec![
+            OrderRequest::Cancel(CancelOrderRequest {
+                timestamp: 200,
+                client_order_id: ClientOrderId::from("Strategy:s|Quoter:q|old|1"),
+                venue_order_id: Some(VenueOrderId::from("11560335")),
+                actor_id: algo_mm_core::ActorId::from("Quoter:q"),
+                instrument: InstrumentId::from("KURU.MONUSDC"),
+                side,
+            }),
+            OrderRequest::Submit(SubmitOrderRequest {
+                post_only,
+                ..limit_submit(side)
+            }),
+        ]
+    }
+
+    #[test]
+    fn venue_sends_each_side_of_a_post_only_requote_as_one_batch_update() {
+        let mut venue = KuruExecutionVenue::new(FakeKuruClient::default(), market());
+
+        let mut cycle = requote(Side::Sell, true);
+        cycle.extend(requote(Side::Buy, true));
+        venue.send_batch(&cycle).unwrap();
+
+        // One batch per side, so a crossing replacement cannot undo the other
+        // side's cancel.
+        let sides: Vec<(usize, bool)> = venue
+            .client()
+            .calls
+            .iter()
+            .map(|call| match call {
+                KuruCall::BatchUpdate(cancels, submits) => {
+                    (cancels.len() + submits.len(), submits[0].is_buy)
+                }
+                other => panic!("expected a batch, got {other:?}"),
+            })
+            .collect();
+        // In the strategy's order: sell first, then buy.
+        assert_eq!(sides, [(2, false), (2, true)]);
+    }
+
+    #[test]
+    fn venue_sends_a_taker_requote_one_request_at_a_time() {
+        let mut venue = KuruExecutionVenue::new(FakeKuruClient::default(), market());
+
+        venue.send_batch(&requote(Side::Sell, false)).unwrap();
+
+        assert!(matches!(
+            venue.client().calls.as_slice(),
+            [KuruCall::Cancel(_), KuruCall::SubmitLimit(_)]
+        ));
+    }
+
+    #[test]
+    fn venue_keeps_the_strategy_order_when_a_cycle_can_trade() {
+        let mut venue = KuruExecutionVenue::new(FakeKuruClient::default(), market());
+        let mut cycle = requote(Side::Sell, true);
+        cycle.insert(
+            1,
+            OrderRequest::Submit(SubmitOrderRequest {
+                order_type: OrderType::Ioc,
+                time_in_force: TimeInForce::Ioc,
+                ..limit_submit(Side::Buy)
+            }),
+        );
+
+        venue.send_batch(&cycle).unwrap();
+
+        // Cancel our ask before the IOC buy that could otherwise trade with it.
+        assert!(matches!(
+            venue.client().calls.as_slice(),
+            [
+                KuruCall::Cancel(_),
+                KuruCall::SubmitIoc(_),
+                KuruCall::SubmitLimit(_)
+            ]
+        ));
+    }
+
+    #[test]
+    fn guarded_client_checks_every_batched_submit_before_inner_call() {
+        let market = market();
+        let submit = to_kuru_limit_order(&limit_submit(Side::Buy), &market).unwrap();
+        let mut client = GuardedKuruExecutionClient::new(
+            FakeKuruClient::default(),
+            KuruExecutionLimits {
+                max_base_quantity: Some(9.0),
+                max_quote_notional: None,
+            },
+        );
+
+        let error = client.batch_update(Vec::new(), vec![submit]).unwrap_err();
+
+        assert!(error.message().contains("exceeds max_base_quantity"));
+        assert!(client.inner().calls.is_empty());
     }
 
     #[test]
@@ -3636,6 +3875,14 @@ mod tests {
                 .gas_limit(&transaction_request(KuruOnchainAction::Cancel))
                 .unwrap(),
             123_456
+        );
+        let batch = KuruOnchainAction::BatchUpdate {
+            cancels: 1,
+            submits: 1,
+        };
+        assert_eq!(
+            client.gas_limit(&transaction_request(batch)).unwrap(),
+            batch::gas_limit(1, 1)
         );
     }
 

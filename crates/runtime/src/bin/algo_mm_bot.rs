@@ -6,7 +6,7 @@ use algo_mm_engine::{
 };
 use algo_mm_execution::{
     CancelOrderRequest, ExecutionError, ExecutionVenue, ModifyOrderRequest, OrderEvent,
-    SubmitOrderRequest, TimedActionLifecycle, TimedOrderEvent,
+    OrderRequest, SubmitOrderRequest, TimedActionLifecycle, TimedOrderEvent,
 };
 use algo_mm_market_data::live_consume::{
     EnvelopeMeta, NatsClient, market_data_subject_for_instrument, parse_market_data_envelope,
@@ -882,6 +882,35 @@ impl<C> KuruLiveSafetyVenue<C> {
         }
     }
 
+    /// Expire, rather than send, a cancel for an order absent from the local
+    /// order book; on chain it would revert.
+    fn suppress_absent_cancel(&mut self, request: &CancelOrderRequest) -> bool {
+        let Some(venue_order_id) = request.venue_order_id.as_ref() else {
+            return false;
+        };
+        if self.live_venue_order_ids.contains(venue_order_id) {
+            return false;
+        }
+        eprintln!(
+            "kuru-live suppressing cancel for {} venue_order_id={} because it is absent from the local order book",
+            request.client_order_id, venue_order_id
+        );
+        self.forget_client_order(&request.client_order_id);
+        let client_order_id = request.client_order_id.clone();
+        self.pending_events
+            .push_back(TimedOrderEvent::untimed(OrderEvent::Expired {
+                timestamp: request.timestamp,
+                client_order_id: client_order_id.clone(),
+                transaction_hash: None,
+            }));
+        self.pending_action_lifecycle_timestamps
+            .push_back(TimedActionLifecycle::new(
+                client_order_id,
+                ActionLifecycleTimestamps::default(),
+            ));
+        true
+    }
+
     fn poll_events(&mut self) -> Vec<TimedOrderEvent> {
         let events = self.pending_events.drain(..).collect::<Vec<_>>();
         for timed_event in events.iter() {
@@ -901,29 +930,22 @@ impl<C: KuruExecutionClient> ExecutionVenue for KuruLiveSafetyVenue<C> {
     }
 
     fn cancel(&mut self, request: CancelOrderRequest) -> Result<(), ExecutionError> {
-        if let Some(venue_order_id) = request.venue_order_id.as_ref() {
-            if !self.live_venue_order_ids.contains(venue_order_id) {
-                eprintln!(
-                    "kuru-live suppressing cancel for {} venue_order_id={} because it is absent from the local order book",
-                    request.client_order_id, venue_order_id
-                );
-                self.forget_client_order(&request.client_order_id);
-                let client_order_id = request.client_order_id.clone();
-                self.pending_events
-                    .push_back(TimedOrderEvent::untimed(OrderEvent::Expired {
-                        timestamp: request.timestamp,
-                        client_order_id: client_order_id.clone(),
-                        transaction_hash: None,
-                    }));
-                self.pending_action_lifecycle_timestamps
-                    .push_back(TimedActionLifecycle::new(
-                        client_order_id,
-                        ActionLifecycleTimestamps::default(),
-                    ));
-                return Ok(());
-            }
+        if self.suppress_absent_cancel(&request) {
+            return Ok(());
         }
         self.inner.cancel(request)
+    }
+
+    fn send_batch(&mut self, requests: &[OrderRequest]) -> Result<(), ExecutionError> {
+        let requests: Vec<OrderRequest> = requests
+            .iter()
+            .filter(|request| match request {
+                OrderRequest::Cancel(cancel) => !self.suppress_absent_cancel(cancel),
+                _ => true,
+            })
+            .cloned()
+            .collect();
+        self.inner.send_batch(&requests)
     }
 
     fn poll(&mut self) -> Vec<OrderEvent> {

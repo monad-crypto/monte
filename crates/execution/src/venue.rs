@@ -69,6 +69,14 @@ pub trait ExecutionVenue {
             OrderRequest::Cancel(request) => self.cancel(request),
         }
     }
+
+    /// Send one strategy cycle's requests. Venues that can combine them, for
+    /// example into one on-chain transaction, override this.
+    fn send_batch(&mut self, requests: &[OrderRequest]) -> Result<(), ExecutionError> {
+        requests
+            .iter()
+            .try_for_each(|request| self.send(request.clone()))
+    }
 }
 
 pub trait Gateway {

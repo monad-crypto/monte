@@ -234,10 +234,11 @@ impl SyncSender {
         };
         match result {
             Ok(Some(receipt)) => {
-                let _ = self.action_timing_tx.send(TimedActionLifecycle::new(
-                    request.pending.client_order_id.clone(),
-                    action_timing,
-                ));
+                for client_order_id in request.pending.client_order_ids() {
+                    let _ = self
+                        .action_timing_tx
+                        .send(TimedActionLifecycle::new(client_order_id, action_timing));
+                }
                 let receipt =
                     receipt.into_kuru_receipt(rpc_submit_start_ts, rpc_submit_done_ts, None);
                 let timing = ResponseLifecycleTimestamps {
@@ -397,16 +398,19 @@ mod tests {
         json!({"result": {"transactionHash": "0x01", "status": status, "blockNumber": "0x10", "logs": []}})
     }
 
-    fn wait_for_event(client: &mut KuruAsyncExecutionClient) -> TimedKuruOrderEvent {
+    fn wait_for_events(
+        client: &mut KuruAsyncExecutionClient,
+        count: usize,
+    ) -> Vec<TimedKuruOrderEvent> {
         let deadline = Instant::now() + Duration::from_secs(10);
-        loop {
+        let mut events = Vec::new();
+        while events.len() < count {
             client.check_health().unwrap();
-            if let Some(event) = client.poll_events_with_timing().pop() {
-                return event;
-            }
-            assert!(Instant::now() < deadline, "timed out waiting for an event");
+            events.extend(client.poll_events_with_timing());
+            assert!(Instant::now() < deadline, "timed out waiting for events");
             thread::sleep(Duration::from_millis(5));
         }
+        events
     }
 
     fn test_sender(
@@ -584,7 +588,7 @@ mod tests {
         let mut client = client(&url);
 
         cancel(&mut client);
-        let event = wait_for_event(&mut client);
+        let event = wait_for_events(&mut client, 1).remove(0);
 
         assert!(matches!(event.event, KuruOrderEvent::CancelAccepted { .. }));
         assert!(event.timing.receipt_observed_ts.is_some());
@@ -614,7 +618,7 @@ mod tests {
         let mut client = client(&url);
 
         cancel(&mut client);
-        let event = wait_for_event(&mut client);
+        let event = wait_for_events(&mut client, 1).remove(0);
 
         assert!(matches!(event.event, KuruOrderEvent::CancelRejected { .. }));
         let params = server.join().unwrap();
@@ -654,7 +658,7 @@ mod tests {
         );
         // Shutdown cancels still send, on the nonce the rejected send left unused.
         cancel(&mut client);
-        wait_for_event(&mut client);
+        wait_for_events(&mut client, 1);
 
         let params = server.join().unwrap();
         assert_eq!(params[1], params[2], "reuses the unmined nonce");
@@ -693,13 +697,78 @@ mod tests {
                 .contains("rate limited")
         );
         cancel(&mut client);
-        wait_for_event(&mut client);
+        wait_for_events(&mut client, 1);
 
         let params = server.join().unwrap();
         assert_ne!(
             params[1], params[4],
             "refetched nonce, not the rejected one"
         );
+    }
+
+    fn log(signature: &str, words: &[u128]) -> Value {
+        let mut data = Vec::new();
+        for word in words {
+            push_word_u128(&mut data, *word);
+        }
+        json!({"address": MARKET, "topics": [event_topic_hex(signature)], "data": hex_data(&data)})
+    }
+
+    #[test]
+    fn batch_update_is_one_transaction_with_an_event_per_order() {
+        let logs = json!([
+            log(
+                "OrderCreated(uint40,address,uint96,uint32,bool)",
+                &[42, 0, 1, 1, 1]
+            ),
+            log("OrdersCanceled(uint40[],address)", &[64, 0, 1, 7]),
+        ]);
+        let (url, server) = mock_rpc(vec![
+            ("eth_getTransactionCount", json!({"result": "0x0"})),
+            (
+                "eth_sendRawTransactionSync",
+                json!({"result": {"transactionHash": "0x01", "status": "0x1", "blockNumber": "0x10", "logs": logs}}),
+            ),
+        ]);
+        let mut client = client(&url);
+        let old = KuruCancelOrderRequest {
+            timestamp: 1,
+            client_order_id: ClientOrderId::from("old"),
+            venue_order_id: VenueOrderId::from("7"),
+            instrument: InstrumentId::from("KURU.XAUT0USDC"),
+            market_address: MARKET.to_owned(),
+            side: Side::Buy,
+            is_buy: true,
+        };
+        let new = KuruLimitOrderRequest {
+            timestamp: 1,
+            client_order_id: ClientOrderId::from("new"),
+            instrument: InstrumentId::from("KURU.XAUT0USDC"),
+            market_address: MARKET.to_owned(),
+            side: Side::Buy,
+            is_buy: true,
+            price: 99.5,
+            size: 10.0,
+            post_only: true,
+        };
+
+        client.batch_update(vec![old], vec![new]).unwrap();
+        let events: Vec<KuruOrderEvent> = wait_for_events(&mut client, 2)
+            .into_iter()
+            .map(|timed| timed.event)
+            .collect();
+
+        assert!(events.iter().any(|event| matches!(
+            event,
+            KuruOrderEvent::CancelAccepted { client_order_id, .. } if client_order_id.as_str() == "old"
+        )));
+        assert!(events.iter().any(|event| matches!(
+            event,
+            KuruOrderEvent::Accepted { client_order_id, venue_order_id, .. }
+                if client_order_id.as_str() == "new" && venue_order_id.as_str() == "42"
+        )));
+        assert_eq!(client.poll_action_lifecycle_timestamps().len(), 2);
+        server.join().unwrap();
     }
 
     #[test]
