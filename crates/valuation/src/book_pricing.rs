@@ -166,9 +166,10 @@ impl BookSidePricing {
         if invalid_if_out_of_size {
             None
         } else {
+            let shortfall_price = self.shortfall_price(levels.len(), limit_price);
             levels.last().map(|level| {
                 let remaining = target_qty - level.cumulative_qty;
-                let remaining_price = limit_price.unwrap_or(level.price);
+                let remaining_price = shortfall_price.unwrap_or(level.price);
                 (level.cumulative_notional + remaining * remaining_price) / target_qty
             })
         }
@@ -203,12 +204,20 @@ impl BookSidePricing {
         if invalid_if_out_of_size {
             None
         } else {
+            let shortfall_price = self.shortfall_price(levels.len(), limit_price);
             levels.last().map(|level| {
                 let remaining_notional = target_notional - level.cumulative_notional;
-                let remaining_price = limit_price.unwrap_or(level.price);
+                let remaining_price = shortfall_price.unwrap_or(level.price);
                 target_notional / (level.cumulative_qty + remaining_notional / remaining_price)
             })
         }
+    }
+
+    /// Price for depth missing from a walk that used `within_len` levels. The
+    /// limit applies only when it excluded a level; a book that simply ends
+    /// inside the limit is priced at its last level, as without a limit.
+    fn shortfall_price(&self, within_len: usize, limit_price: Option<f64>) -> Option<f64> {
+        limit_price.filter(|_| within_len < self.levels.len())
     }
 
     /// Cached levels priced at or inside `limit_price`. The cache is shared by

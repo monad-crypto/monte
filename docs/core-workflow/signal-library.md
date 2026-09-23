@@ -148,19 +148,22 @@ On thin books, set `max_depth_bps` on `PriceForNotional` or `PriceForSize`.
 Levels priced more than that many basis points from the best level are ignored.
 Without it, a stray far-away order can dominate the walk. For example, a
 2-cent bid behind about $1,000 of real XAUt0 depth priced a $1,000 sale near
-zero. Depth missing inside the limit makes the signal invalid, or with
-`invalid_if_out_of_size=False` is priced at the limit, as in
-`PriceForRestingQuantity`. `invalid_if_out_of_size=True` alone does not protect
-against this: a large enough stray order counts as available depth.
+zero. Depth missing inside the limit makes the signal invalid. With
+`invalid_if_out_of_size=False`, it is priced at the limit when the limit cut
+off a level, as in `PriceForRestingQuantity`. If the book simply ends inside
+the limit, it is priced at the last level, as without a limit, so the limit
+changes nothing unless it excludes a level. `invalid_if_out_of_size=True` alone
+does not protect against this: a large enough stray order counts as available
+depth.
 
 ```python
 PriceForNotional("KURU.XAUT0USDC", 1_000, metric="mean", max_depth_bps=25)
 ```
 
 `get_pfn_signals` and `get_pfs_signals` default to `max_depth_bps=100`, so
-their feature names carry `_d100`. That is wide enough to keep real MON depth
-at 50k notional, which often reaches past 25 bps. Tighten it for thin books,
-or pass `max_depth_bps=None` to walk the whole book.
+their feature names carry `_d100`. That is wide enough to leave real MON depth
+at 50k notional alone, which often reaches past 25 bps. Tighten it for thin
+books, or pass `max_depth_bps=None` to walk the whole book.
 
 ### Event-Weighted Recent Trade Price
 

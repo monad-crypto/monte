@@ -13,9 +13,9 @@ from ._validation import positive_number_sequence
 
 PFN_NOTIONALS = (100, 1000, 10000, 50000)
 PFS_QUANTITIES = (100, 1000, 10000, 50000)
-# Book walks ignore levels this far from the best price. Wide enough to keep
-# real MON depth at 50k notional, which often reaches past 25 bps; stray orders
-# on thin books sit far outside it. Pass None to walk the whole book.
+# Book walks ignore levels this far from the best price. Wide enough to leave
+# real MON depth at 50k notional alone, which often reaches past 25 bps; stray
+# orders on thin books sit far outside it. Pass None to walk the whole book.
 BOOK_WALK_MAX_DEPTH_BPS = 100
 
 
@@ -32,8 +32,9 @@ def get_pfn_signals(
     """Return PriceForNotional fit signals for the requested notional sizes.
 
     ``max_depth_bps`` ignores book levels that far from the best price, so stray
-    far-away orders on thin books cannot distort the walk. Depth missing inside
-    the limit is priced at the limit. Pass ``None`` to walk the whole book.
+    far-away orders on thin books cannot distort the walk. Depth the limit cuts
+    off is priced at the limit; a book that ends inside it is priced as without
+    a limit. Pass ``None`` to walk the whole book.
     """
     positive_number_sequence("notionals", notionals)
     return [

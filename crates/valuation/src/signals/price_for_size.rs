@@ -468,6 +468,17 @@ mod tests {
                         ("max_depth_bps", Value::from(50)),
                     ],
                 ),
+                signal_config(
+                    "PriceForSize:limited_short_book",
+                    "PriceForSize",
+                    vec![
+                        ("instrument", Value::String("EX.A".to_owned())),
+                        ("target_qty", Value::from(20)),
+                        ("metric", Value::String("ask".to_owned())),
+                        ("invalid_if_out_of_size", Value::Bool(false)),
+                        ("max_depth_bps", Value::from(50)),
+                    ],
+                ),
             ],
             &SignalRegistry::with_builtins(),
         )
@@ -486,6 +497,8 @@ mod tests {
         assert_signal_number_close(&runtime, "PriceForSize:limited", 50.0 + 0.5 * 99.5);
         assert!(!runtime.is_valid(&SignalId::from("PriceForSize:limited_strict")));
         assert_signal_number_close(&runtime, "PriceForSize:limited_in_size", 100.0);
+        // The ask book ends inside the limit, so the shortfall uses its last level.
+        assert_signal_number_close(&runtime, "PriceForSize:limited_short_book", 101.0);
     }
 
     #[test]
