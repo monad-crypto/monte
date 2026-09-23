@@ -98,6 +98,22 @@ KURU_RPC_URL=https://...
 KURU_CHAIN_ID=...
 ```
 
+### Kuru transaction sending
+
+Each Kuru transaction is sent with one `eth_sendRawTransactionSync` call, which
+returns the receipt. A send that gets no answer is resent once and falls back to
+receipt polling. Any other send error, including a nonce error, stops the
+strategy. Sends run concurrently, so transactions signed after the rejected one
+can still land during shutdown; after such a stop, check the account's resting
+orders on the book and cancel any the bot does not know about.
+
+`rpc_submit_done_ts` is the receipt time. `chain_block_ts` and
+`receipt_poll_start_ts` are set only for polled fallbacks.
+
+On prod on 2026-09-23, at 6 actions per 0.5 s, this cut median action-to-event
+latency from 1,910 ms (send, then poll) to 301 ms (measured with
+`cargo run --release -p algo-mm-venues --example kuru_tx_latency`).
+
 Run live mode with the strategy secret file explicitly:
 
 ```sh

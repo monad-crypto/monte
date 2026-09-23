@@ -15,11 +15,14 @@ use sha3::{Digest, Keccak256};
 use std::collections::{BTreeMap, VecDeque};
 use std::env;
 use std::fmt;
-use std::sync::mpsc;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, mpsc};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use tokio::net::TcpStream;
 use tokio_tungstenite::{MaybeTlsStream, WebSocketStream, connect_async, tungstenite::Message};
+
+mod sync_send;
 
 pub const DEFAULT_KURU_REST_BASE_URL: &str = "https://exchange.kuru.io";
 pub const DEFAULT_KURU_WEBSOCKET_URL: &str = "wss://ws.kuru.io/ws";
@@ -1235,7 +1238,6 @@ impl<C: KuruTransactionClient> KuruExecutionClient for KuruOnchainExecutionClien
 
 const KURU_ASYNC_COMMAND_QUEUE_CAPACITY: usize = 4096;
 const KURU_ASYNC_RECEIPT_POLL_INTERVAL: Duration = Duration::from_millis(50);
-const KURU_NONCE_RETRY_DELAY: Duration = Duration::from_secs(1);
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct PendingKuruTransactionRequest {
@@ -1282,14 +1284,17 @@ impl KuruAsyncExecutionClient {
         let (action_timing_tx, action_timing_rx) = mpsc::channel();
         let (fatal_tx, fatal_rx) = mpsc::channel();
         let receipt_params = params.clone();
-        let send_fatal_tx = fatal_tx.clone();
 
-        let send_handle = thread::Builder::new()
-            .name("kuru-tx-send".to_owned())
-            .spawn(move || {
-                run_kuru_send_worker(transaction_client, command_rx, submitted_tx, send_fatal_tx);
-            })
-            .expect("failed to spawn Kuru tx send worker");
+        let send_handle = sync_send::spawn(
+            transaction_client,
+            params.clone(),
+            command_rx,
+            submitted_tx,
+            event_tx.clone(),
+            action_timing_tx.clone(),
+            fatal_tx.clone(),
+        );
+        // Polls receipts for sends that got no answer.
         let receipt_handle = thread::Builder::new()
             .name("kuru-receipt-poll".to_owned())
             .spawn(move || {
@@ -1497,77 +1502,6 @@ impl KuruExecutionClient for KuruAsyncExecutionClient {
     }
 }
 
-fn run_kuru_send_worker(
-    mut client: KuruRpcTransactionClient,
-    command_rx: mpsc::Receiver<KuruAsyncSendCommand>,
-    submitted_tx: mpsc::Sender<SubmittedKuruTransaction>,
-    fatal_tx: mpsc::Sender<KuruClientError>,
-) {
-    while let Ok(command) = command_rx.recv() {
-        match command {
-            KuruAsyncSendCommand::Send(request) => {
-                send_kuru_transaction_with_nonce_retry(
-                    &mut client,
-                    request,
-                    &submitted_tx,
-                    &fatal_tx,
-                );
-            }
-            KuruAsyncSendCommand::Shutdown => break,
-        }
-    }
-}
-
-fn send_kuru_transaction_with_nonce_retry(
-    client: &mut KuruRpcTransactionClient,
-    request: PendingKuruTransactionRequest,
-    submitted_tx: &mpsc::Sender<SubmittedKuruTransaction>,
-    fatal_tx: &mpsc::Sender<KuruClientError>,
-) {
-    loop {
-        let rpc_submit_start_ts = now_timestamp_ns();
-        match client.send_transaction_untracked(request.request.clone()) {
-            Ok(submitted) => {
-                let rpc_submit_done_ts = now_timestamp_ns();
-                if submitted_tx
-                    .send(SubmittedKuruTransaction {
-                        tx_hash: submitted.tx_hash,
-                        pending: request.pending,
-                        action_timing: ActionLifecycleTimestamps {
-                            rpc_submit_start_ts: Some(rpc_submit_start_ts),
-                            rpc_submit_done_ts: Some(rpc_submit_done_ts),
-                            ..ActionLifecycleTimestamps::default()
-                        },
-                    })
-                    .is_err()
-                {
-                    let _ = fatal_tx.send(KuruClientError::new(
-                        "Kuru receipt poll worker disconnected before transaction could be tracked",
-                    ));
-                }
-                return;
-            }
-            Err(error) if is_nonce_error(&error) => {
-                eprintln!(
-                    "Kuru send worker saw nonce error for {}; pausing before nonce refresh: {}",
-                    request.request.client_order_id, error
-                );
-                thread::sleep(KURU_NONCE_RETRY_DELAY);
-                if let Err(refresh_error) = client.refresh_pending_nonce() {
-                    let _ = fatal_tx.send(KuruClientError::new(format!(
-                        "failed to refresh Kuru nonce after nonce error: {refresh_error}"
-                    )));
-                    return;
-                }
-            }
-            Err(error) => {
-                let _ = fatal_tx.send(error);
-                return;
-            }
-        }
-    }
-}
-
 fn run_kuru_receipt_worker(
     client: KuruRpcReceiptClient,
     params: KuruOrderBookParams,
@@ -1706,15 +1640,6 @@ fn events_for_kuru_receipt(
     events_from_receipt(pending, receipt, params)
 }
 
-fn is_nonce_error(error: &KuruClientError) -> bool {
-    let message = error.message().to_ascii_lowercase();
-    message.contains("nonce too low")
-        || message.contains("nonce too high")
-        || message.contains("invalid nonce")
-        || message.contains("incorrect nonce")
-        || message.contains("nonce has already been used")
-}
-
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct KuruRpcTransactionClientConfig {
     pub rpc_url: String,
@@ -1789,7 +1714,8 @@ pub struct KuruRpcTransactionClient {
     max_fee_per_gas_wei: Option<u128>,
     max_priority_fee_per_gas_wei: Option<u128>,
     poll_limit: usize,
-    pending_receipts: VecDeque<String>,
+    /// Latest `eth_gasPrice`, refreshed in the background; `None` with fixed fees.
+    gas_price_wei: Option<Arc<AtomicU64>>,
 }
 
 impl KuruRpcTransactionClient {
@@ -1806,10 +1732,13 @@ impl KuruRpcTransactionClient {
             max_fee_per_gas_wei: config.max_fee_per_gas_wei,
             max_priority_fee_per_gas_wei: config.max_priority_fee_per_gas_wei,
             poll_limit: config.poll_limit.max(1),
-            pending_receipts: VecDeque::new(),
+            gas_price_wei: None,
         };
         if client.chain_id == 0 {
             client.chain_id = client.rpc_hex_u64("eth_chainId", json!([]))?;
+        }
+        if client.max_fee_per_gas_wei.is_none() {
+            client.gas_price_wei = Some(sync_send::gas_price_cache(&client)?);
         }
         Ok(client)
     }
@@ -1880,13 +1809,6 @@ impl KuruRpcTransactionClient {
         self.next_nonce = Some(nonce + 1);
         Ok(nonce)
     }
-
-    fn refresh_pending_nonce(&mut self) -> Result<u64, KuruClientError> {
-        let nonce = self.fetch_pending_nonce()?;
-        self.next_nonce = Some(nonce);
-        Ok(nonce)
-    }
-
     fn fetch_pending_nonce(&self) -> Result<u64, KuruClientError> {
         self.rpc_hex_u64(
             "eth_getTransactionCount",
@@ -1899,13 +1821,20 @@ impl KuruRpcTransactionClient {
             (Some(max_fee), Some(priority_fee)) => Ok((max_fee, priority_fee)),
             (Some(max_fee), None) => Ok((max_fee, max_fee)),
             (None, Some(priority_fee)) => {
-                let gas_price = self.rpc_hex_u128("eth_gasPrice", json!([]))?;
+                let gas_price = self.gas_price()?;
                 Ok((gas_price.max(priority_fee), priority_fee))
             }
             (None, None) => {
-                let gas_price = self.rpc_hex_u128("eth_gasPrice", json!([]))?;
+                let gas_price = self.gas_price()?;
                 Ok((gas_price, gas_price))
             }
+        }
+    }
+
+    fn gas_price(&self) -> Result<u128, KuruClientError> {
+        match &self.gas_price_wei {
+            Some(wei) => Ok(u128::from(wei.load(Ordering::Relaxed))),
+            None => self.rpc_hex_u128("eth_gasPrice", json!([])),
         }
     }
 
@@ -1931,59 +1860,12 @@ impl KuruRpcTransactionClient {
         parse_hex_u128(&self.rpc::<String>(method, params)?)
     }
 
-    fn block_timestamp_ns(
-        &self,
-        block_number: Option<&str>,
-    ) -> Result<Option<Timestamp>, KuruClientError> {
-        let Some(block_number) = block_number else {
-            return Ok(None);
-        };
-        let Some(block) = self
-            .rpc_nullable::<KuruRpcBlock>("eth_getBlockByNumber", json!([block_number, false]))?
-        else {
-            return Ok(None);
-        };
-        let seconds = parse_hex_u64(&block.timestamp)?;
-        Ok(seconds.checked_mul(1_000_000_000))
-    }
-
     fn rpc<T: for<'de> Deserialize<'de>>(
         &self,
         method: &str,
         params: serde_json::Value,
     ) -> Result<T, KuruClientError> {
-        let payload = json!({
-            "jsonrpc": "2.0",
-            "id": 1,
-            "method": method,
-            "params": params,
-        });
-        let response = self
-            .http
-            .post(&self.rpc_url)
-            .json(&payload)
-            .send()
-            .map_err(|error| KuruClientError::new(format!("rpc {method} send failed: {error}")))?;
-        let status = response.status();
-        let body = response.text().map_err(|error| {
-            KuruClientError::new(format!("rpc {method} body read failed: {error}"))
-        })?;
-        if !status.is_success() {
-            return Err(KuruClientError::new(format!(
-                "rpc {method} failed with HTTP {status}: {body}"
-            )));
-        }
-        let envelope: KuruRpcEnvelope<T> = serde_json::from_str(&body).map_err(|error| {
-            KuruClientError::new(format!("rpc {method} decode failed: {error}: {body}"))
-        })?;
-        if let Some(error) = envelope.error {
-            return Err(KuruClientError::new(format!(
-                "rpc {method} returned error {}: {}",
-                error.code, error.message
-            )));
-        }
-        envelope
-            .result
+        self.rpc_nullable(method, params)?
             .ok_or_else(|| KuruClientError::new(format!("rpc {method} returned no result")))
     }
 
@@ -1992,44 +1874,15 @@ impl KuruRpcTransactionClient {
         method: &str,
         params: serde_json::Value,
     ) -> Result<Option<T>, KuruClientError> {
-        let payload = json!({
-            "jsonrpc": "2.0",
-            "id": 1,
-            "method": method,
-            "params": params,
-        });
-        let response = self
-            .http
-            .post(&self.rpc_url)
-            .json(&payload)
-            .send()
-            .map_err(|error| KuruClientError::new(format!("rpc {method} send failed: {error}")))?;
-        let status = response.status();
-        let body = response.text().map_err(|error| {
-            KuruClientError::new(format!("rpc {method} body read failed: {error}"))
-        })?;
-        if !status.is_success() {
-            return Err(KuruClientError::new(format!(
-                "rpc {method} failed with HTTP {status}: {body}"
-            )));
-        }
-        let envelope: KuruRpcEnvelope<T> = serde_json::from_str(&body).map_err(|error| {
-            KuruClientError::new(format!("rpc {method} decode failed: {error}: {body}"))
-        })?;
-        if let Some(error) = envelope.error {
-            return Err(KuruClientError::new(format!(
-                "rpc {method} returned error {}: {}",
-                error.code, error.message
-            )));
-        }
-        Ok(envelope.result)
+        post_json_rpc(&self.http, &self.rpc_url, method, params).map_err(KuruClientError::from)
     }
 
-    fn send_transaction_untracked(
+    /// Assign the next nonce and sign; no RPC unless fees or nonce are unknown.
+    fn sign_transaction(
         &mut self,
-        request: KuruTransactionRequest,
-    ) -> Result<KuruSubmittedTransaction, KuruClientError> {
-        let gas_limit = self.gas_limit(&request)?;
+        request: &KuruTransactionRequest,
+    ) -> Result<SignedKuruTransaction, KuruClientError> {
+        let gas_limit = self.gas_limit(request)?;
         let (max_fee_per_gas, max_priority_fee_per_gas) = self.fees()?;
         if max_fee_per_gas < max_priority_fee_per_gas {
             return Err(KuruClientError::new(format!(
@@ -2046,64 +1899,17 @@ impl KuruRpcTransactionClient {
             gas_limit,
             to,
             value: request.value,
-            data: request.data,
+            data: request.data.clone(),
         };
         let raw = self.signer.sign_eip1559(&transaction)?;
-        let tx_hash = match self.rpc::<String>("eth_sendRawTransaction", json!([hex_data(&raw)])) {
-            Ok(tx_hash) => tx_hash,
-            Err(error) => {
-                self.next_nonce = None;
-                return Err(error);
-            }
-        };
-        Ok(KuruSubmittedTransaction { tx_hash })
+        let tx_hash = hex_data(&Keccak256::digest(&raw));
+        Ok(SignedKuruTransaction { raw, tx_hash })
     }
 }
 
-impl KuruTransactionClient for KuruRpcTransactionClient {
-    fn send_transaction(
-        &mut self,
-        request: KuruTransactionRequest,
-    ) -> Result<KuruSubmittedTransaction, KuruClientError> {
-        let submitted = self.send_transaction_untracked(request)?;
-        let tx_hash = submitted.tx_hash.clone();
-        self.pending_receipts.push_back(tx_hash.clone());
-        Ok(submitted)
-    }
-
-    fn poll_receipts(&mut self) -> Vec<KuruTransactionReceipt> {
-        let poll_count = self.pending_receipts.len().min(self.poll_limit);
-        let mut receipts = Vec::new();
-        for _ in 0..poll_count {
-            let Some(tx_hash) = self.pending_receipts.pop_front() else {
-                break;
-            };
-            let receipt_poll_start_ts = now_timestamp_ns();
-            match self.rpc_nullable::<KuruRpcTransactionReceipt>(
-                "eth_getTransactionReceipt",
-                json!([tx_hash]),
-            ) {
-                Ok(Some(receipt)) => {
-                    let receipt_observed_ts = now_timestamp_ns();
-                    let chain_block_ts = self
-                        .block_timestamp_ns(receipt.block_number.as_deref())
-                        .ok()
-                        .flatten();
-                    receipts.push(receipt.into_kuru_receipt(
-                        receipt_poll_start_ts,
-                        receipt_observed_ts,
-                        chain_block_ts,
-                    ));
-                }
-                Ok(None) => self.pending_receipts.push_back(tx_hash),
-                Err(error) => {
-                    eprintln!("failed to poll Kuru receipt for {tx_hash}: {error}");
-                    self.pending_receipts.push_back(tx_hash);
-                }
-            }
-        }
-        receipts
-    }
+struct SignedKuruTransaction {
+    raw: Vec<u8>,
+    tx_hash: String,
 }
 
 struct KuruRpcReceiptClient {
@@ -2167,38 +1973,71 @@ impl KuruRpcReceiptClient {
         method: &str,
         params: serde_json::Value,
     ) -> Result<Option<T>, KuruClientError> {
-        let payload = json!({
-            "jsonrpc": "2.0",
-            "id": 1,
-            "method": method,
-            "params": params,
-        });
-        let response = self
-            .http
-            .post(&self.rpc_url)
-            .json(&payload)
-            .send()
-            .map_err(|error| KuruClientError::new(format!("rpc {method} send failed: {error}")))?;
-        let status = response.status();
-        let body = response.text().map_err(|error| {
-            KuruClientError::new(format!("rpc {method} body read failed: {error}"))
-        })?;
-        if !status.is_success() {
-            return Err(KuruClientError::new(format!(
-                "rpc {method} failed with HTTP {status}: {body}"
-            )));
-        }
-        let envelope: KuruRpcEnvelope<T> = serde_json::from_str(&body).map_err(|error| {
-            KuruClientError::new(format!("rpc {method} decode failed: {error}: {body}"))
-        })?;
-        if let Some(error) = envelope.error {
-            return Err(KuruClientError::new(format!(
-                "rpc {method} returned error {}: {}",
-                error.code, error.message
-            )));
-        }
-        Ok(envelope.result)
+        post_json_rpc(&self.http, &self.rpc_url, method, params).map_err(KuruClientError::from)
     }
+}
+
+/// A failed JSON-RPC call. `may_be_live` is set when the request may have reached
+/// the node without a usable answer, so a sent transaction must still be polled.
+/// `code` is the JSON-RPC error code when the node answered with an error.
+#[derive(Debug)]
+struct RpcCallError {
+    message: String,
+    may_be_live: bool,
+    code: Option<i64>,
+}
+
+impl From<RpcCallError> for KuruClientError {
+    fn from(error: RpcCallError) -> Self {
+        KuruClientError::new(error.message)
+    }
+}
+
+fn post_json_rpc<T: for<'de> Deserialize<'de>>(
+    http: &reqwest::blocking::Client,
+    rpc_url: &str,
+    method: &str,
+    params: serde_json::Value,
+) -> Result<Option<T>, RpcCallError> {
+    let error = |message: String, may_be_live: bool| RpcCallError {
+        message,
+        may_be_live,
+        code: None,
+    };
+    let payload = json!({
+        "jsonrpc": "2.0",
+        "id": 1,
+        "method": method,
+        "params": params,
+    });
+    let response = http
+        .post(rpc_url)
+        .json(&payload)
+        .send()
+        .map_err(|e| error(format!("rpc {method} send failed: {e}"), !e.is_connect()))?;
+    let status = response.status();
+    let body = response
+        .text()
+        .map_err(|e| error(format!("rpc {method} body read failed: {e}"), true))?;
+    if !status.is_success() {
+        return Err(error(
+            format!("rpc {method} failed with HTTP {status}: {body}"),
+            status.is_server_error(),
+        ));
+    }
+    let envelope: KuruRpcEnvelope<T> = serde_json::from_str(&body)
+        .map_err(|e| error(format!("rpc {method} decode failed: {e}: {body}"), true))?;
+    if let Some(rpc_error) = envelope.error {
+        return Err(RpcCallError {
+            message: format!(
+                "rpc {method} returned error {}: {}",
+                rpc_error.code, rpc_error.message
+            ),
+            may_be_live: false,
+            code: Some(rpc_error.code),
+        });
+    }
+    Ok(envelope.result)
 }
 
 #[derive(Deserialize)]
@@ -3863,6 +3702,7 @@ mod tests {
             "0x0000000000000000000000000000000000000000000000000000000000000001",
         )
         .with_chain_id(10_143)
+        .with_fees(100, 2)
     }
 
     #[test]
@@ -3908,19 +3748,6 @@ mod tests {
                 .unwrap(),
             123_456
         );
-    }
-
-    #[test]
-    fn nonce_error_detector_matches_common_rpc_nonce_errors() {
-        assert!(is_nonce_error(&KuruClientError::new(
-            "rpc eth_sendRawTransaction returned error -32000: nonce too low"
-        )));
-        assert!(is_nonce_error(&KuruClientError::new(
-            "rpc eth_sendRawTransaction returned error -32000: invalid nonce"
-        )));
-        assert!(!is_nonce_error(&KuruClientError::new(
-            "rpc eth_sendRawTransaction returned error -32603: execution reverted"
-        )));
     }
 
     #[test]
