@@ -86,6 +86,9 @@ def _validated_depth_bps(max_depth_bps: int | float) -> int | float:
         or max_depth_bps < 0
     ):
         raise ValueError("max_depth_bps must be a non-negative number")
+    # 100.0 and 100 are the same limit, so give them the same signal id.
+    if isinstance(max_depth_bps, float) and max_depth_bps.is_integer():
+        return int(max_depth_bps)
     return max_depth_bps
 
 

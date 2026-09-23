@@ -16,6 +16,15 @@ from algo_trading.signals import (
 )
 
 
+def _depth_suffix(max_depth_bps: int | float | None) -> str:
+    if max_depth_bps is None:
+        return ""
+    # 100.0 and 100 name the same limit.
+    if isinstance(max_depth_bps, float) and max_depth_bps.is_integer():
+        max_depth_bps = int(max_depth_bps)
+    return f"_d{max_depth_bps}"
+
+
 @dataclass(frozen=True)
 class MidpointFitSignal(FitSignal):
     """Fit signal for the midpoint of one instrument."""
@@ -69,7 +78,7 @@ class PriceForNotionalFitSignal(FitSignal):
 
     @property
     def name(self) -> str:
-        depth = "" if self.max_depth_bps is None else f"_d{self.max_depth_bps}"
+        depth = _depth_suffix(self.max_depth_bps)
         if self.metric == "mean":
             return f"pfn_{self.notional}{depth}_{self.instrument}"
         return f"pfn_{self.metric}_{self.notional}{depth}_{self.instrument}"
@@ -98,7 +107,7 @@ class PriceForSizeFitSignal(FitSignal):
 
     @property
     def name(self) -> str:
-        depth = "" if self.max_depth_bps is None else f"_d{self.max_depth_bps}"
+        depth = _depth_suffix(self.max_depth_bps)
         if self.metric == "mean":
             return f"pfs_{self.quantity}{depth}_{self.instrument}"
         return f"pfs_{self.metric}_{self.quantity}{depth}_{self.instrument}"

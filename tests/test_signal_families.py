@@ -142,6 +142,9 @@ class SignalFamiliesTests(unittest.TestCase):
         unbounded = PriceForNotional("KURU.XAUT0USDC", 1000, invalid_if_out_of_size=False)
         self.assertNotIn("max_depth_bps", unbounded.to_json())
         self.assertIsNone(unbounded.max_depth_bps)
+        float_bps = get_pfn_signals("KURU.XAUT0USDC", notionals=[1000], max_depth_bps=25.0)
+        self.assert_fit_signal_names(float_bps, ["pfn_1000_d25_KURU.XAUT0USDC"])
+        self.assertEqual(float_bps[0].get_signal().id, pfn[0].get_signal().id)
         with self.assertRaisesRegex(ValueError, "max_depth_bps"):
             PriceForNotional("KURU.XAUT0USDC", 1000, max_depth_bps=-1)
         with self.assertRaisesRegex(ValueError, "max_depth_bps"):
