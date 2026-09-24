@@ -65,3 +65,21 @@ impl fmt::Display for ExecutionError {
 }
 
 impl std::error::Error for ExecutionError {}
+
+/// A failed batch may already have queued some requests. Keep their action
+/// records until timing arrives. Locally completed requests (such as suppressed
+/// cancels) also belong in `sent_client_order_ids`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct BatchSendError<E = ExecutionError> {
+    pub error: E,
+    pub sent_client_order_ids: Vec<ClientOrderId>,
+}
+
+impl<E> From<E> for BatchSendError<E> {
+    fn from(error: E) -> Self {
+        Self {
+            error,
+            sent_client_order_ids: Vec::new(),
+        }
+    }
+}

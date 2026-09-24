@@ -1975,6 +1975,7 @@ fn engine_routes_end_of_packet_actor_decisions_before_impulse_reset() {
         pnl_valuations: BTreeMap::from([(InstrumentId::from("KURU.MONUSDC"), fair_signal.clone())]),
         resting_orders_dirty: true,
         submit_reject_policy: None,
+        cancel_recovery: Default::default(),
         #[cfg(feature = "profiling")]
         profile: StrategyEngineProfile::default(),
     };

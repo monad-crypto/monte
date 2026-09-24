@@ -1,4 +1,5 @@
 pub use algo_mm_actors::StrategyMode;
+mod cancel_recovery;
 pub mod engine;
 #[cfg(feature = "profiling")]
 mod profile;

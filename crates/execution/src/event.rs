@@ -1,3 +1,7 @@
+/// Reserved cancel rejection reason: an atomic cancel/replace rolled back.
+/// The old order needs a standalone cancel, not cancel-failure escalation.
+pub const CANCEL_BATCH_ROLLBACK_REASON: &str = "atomic cancel/replace batch reverted";
+
 use algo_mm_core::{ClientOrderId, Side, Timestamp, VenueOrderId};
 use serde::{Deserialize, Serialize};
 

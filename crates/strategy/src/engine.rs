@@ -31,6 +31,7 @@ pub struct StrategyEngine {
     pub pnl_valuations: BTreeMap<InstrumentId, SignalId>,
     pub(crate) resting_orders_dirty: bool,
     pub(crate) submit_reject_policy: Option<SubmitRejectPolicy>,
+    pub(crate) cancel_recovery: crate::cancel_recovery::CancelRecovery,
     #[cfg(feature = "profiling")]
     pub(crate) profile: StrategyEngineProfile,
 }
@@ -160,6 +161,7 @@ impl StrategyEngine {
             pnl_valuation,
             pnl_valuations,
             resting_orders_dirty: true,
+            cancel_recovery: Default::default(),
             submit_reject_policy: options.submit_reject_policy.clone().map(|config| {
                 SubmitRejectPolicy::new(
                     config,
@@ -473,6 +475,7 @@ impl StrategyEngine {
             .live_order(response_order_event.client_order_id())
             .and_then(|order| books.get(&order.instrument).map(BboRecord::from_book));
         if let Some(applied_order_event) = &applied_order_event {
+            self.cancel_recovery.record_event(applied_order_event);
             self.mark_resting_orders_dirty();
             let client_order_id = applied_order_event.client_order_id();
             let Some(order) = self.order_manager.live_order(client_order_id) else {
@@ -904,6 +907,9 @@ impl StrategyEngine {
         order_intents: Vec<OrderIntent>,
         timestamp: Timestamp,
     ) -> Result<Vec<OrderRequest>, OrderManagerError> {
+        let order_intents = self
+            .cancel_recovery
+            .filter_intents(order_intents, &self.order_manager);
         let order_intents = self.filter_submit_reject_policy(order_intents, timestamp);
         let order_requests = self.order_manager.apply_intents(order_intents, timestamp)?;
         if !order_requests.is_empty() {
@@ -1200,3 +1206,7 @@ fn cycle_signal_notifications(cycle: MarketDataEngineCycle) -> Vec<SignalNotific
         } => signal_notifications,
     }
 }
+
+#[cfg(test)]
+#[path = "cancel_recovery_tests.rs"]
+mod cancel_recovery_tests;

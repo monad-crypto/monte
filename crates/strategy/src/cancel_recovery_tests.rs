@@ -1,0 +1,212 @@
+use super::*;
+use algo_mm_core::{ClientOrderId, Side};
+use algo_mm_execution::{CANCEL_BATCH_ROLLBACK_REASON, FillLiquidity};
+use algo_mm_valuation::SignalRegistry;
+
+fn engine() -> StrategyEngine {
+    let config = StrategyConfig::from_json(
+        r#"
+        {
+          "actors": [
+            {
+              "id": "Quoter:runner",
+              "type": "Quoter",
+              "valuation": "Midpoint:fair",
+              "instrument": "KURU.MONUSDC",
+              "quantity": 1000,
+              "max_position": 100000,
+              "baseline_edge_bps": 2,
+              "prop_skew_entry": 0.5,
+              "prop_skew_exit": 0.25,
+              "prop_maintain": 0.3
+            }
+          ],
+          "signals": [
+            {
+              "id": "Midpoint:fair",
+              "type": "Midpoint",
+              "instrument": "REF.MONUSDC"
+            }
+          ],
+          "feeds": [
+            {
+              "instrument": "KURU.MONUSDC"
+            },
+            {
+              "instrument": "REF.MONUSDC"
+            }
+          ],
+          "starting_position": 0,
+          "pnl_monitor_params": {
+            "drawdown_reduce": 500,
+            "drawdown_shutdown": 1500,
+            "pnl_valuation_resume_delay_seconds": 0
+          }
+        }
+        "#,
+    )
+    .unwrap();
+    let engine = StrategyEngine::from_config(
+        &config,
+        &RuntimeBuildOptions::new(0.01).with_strategy_id("Strategy:runner"),
+        &SignalRegistry::with_builtins(),
+    )
+    .unwrap();
+    engine
+}
+
+fn submit(side: Side, price: f64) -> OrderIntent {
+    OrderIntent::SubmitLimit {
+        actor_id: "Quoter:runner".into(),
+        instrument: "KURU.MONUSDC".into(),
+        side,
+        price,
+        quantity: 10.0,
+        post_only: true,
+    }
+}
+
+fn start_recovery(engine: &mut StrategyEngine) -> ClientOrderId {
+    let requests = engine
+        .apply_order_intents(vec![submit(Side::Buy, 99.0)], 1)
+        .unwrap();
+    let id = requests[0].client_order_id().clone();
+    engine
+        .on_order_event(OrderEvent::Accepted {
+            timestamp: 2,
+            client_order_id: id.clone(),
+            venue_order_id: "42".into(),
+            transaction_hash: None,
+        })
+        .unwrap();
+    let requests = engine
+        .apply_order_intents(
+            vec![
+                OrderIntent::CancelOrder {
+                    actor_id: "Quoter:runner".into(),
+                    instrument: "KURU.MONUSDC".into(),
+                    client_order_id: id.clone(),
+                },
+                submit(Side::Buy, 100.0),
+            ],
+            3,
+        )
+        .unwrap();
+    let replacement = requests
+        .iter()
+        .find(|r| matches!(r, OrderRequest::Submit(_)))
+        .unwrap()
+        .client_order_id()
+        .clone();
+    let cycle = engine
+        .on_order_event(OrderEvent::CancelRejected {
+            timestamp: 4,
+            client_order_id: id.clone(),
+            reason: CANCEL_BATCH_ROLLBACK_REASON.into(),
+            transaction_hash: Some("0xbatch".into()),
+        })
+        .unwrap();
+    assert!(
+        matches!(cycle.order_requests.as_slice(), [OrderRequest::Cancel(cancel)] if cancel.client_order_id == id)
+    );
+    engine
+        .on_order_event(OrderEvent::Rejected {
+            timestamp: 4,
+            client_order_id: replacement,
+            reason: "transaction reverted".into(),
+            transaction_hash: Some("0xbatch".into()),
+        })
+        .unwrap();
+    id
+}
+
+#[test]
+fn rollback_retries_cancels_without_replacements_until_acknowledged() {
+    let mut engine = engine();
+    let id = start_recovery(&mut engine);
+    // Genuine cancel rejections continue to retry independently; no re-batching.
+    for timestamp in 5..8 {
+        let cycle = engine
+            .on_order_event(OrderEvent::CancelRejected {
+                timestamp,
+                client_order_id: id.clone(),
+                reason: "transaction reverted".into(),
+                transaction_hash: None,
+            })
+            .unwrap();
+        assert!(
+            matches!(cycle.order_requests.as_slice(), [OrderRequest::Cancel(cancel)] if cancel.client_order_id == id)
+        );
+        let requests = engine
+            .apply_order_intents(vec![submit(Side::Buy, 101.0)], timestamp)
+            .unwrap();
+        assert!(requests.is_empty());
+    }
+    // Other side remains available.
+    let requests = engine
+        .apply_order_intents(vec![submit(Side::Sell, 110.0)], 8)
+        .unwrap();
+    assert!(matches!(requests.as_slice(), [OrderRequest::Submit(_)]));
+    engine
+        .on_order_event(OrderEvent::CancelAccepted {
+            timestamp: 9,
+            client_order_id: id,
+            transaction_hash: None,
+        })
+        .unwrap();
+    let requests = engine
+        .apply_order_intents(vec![submit(Side::Buy, 102.0)], 10)
+        .unwrap();
+    assert!(
+        matches!(requests.as_slice(), [OrderRequest::Submit(request)] if request.price == 102.0)
+    );
+}
+
+#[test]
+fn fill_or_expiry_clears_recovery_but_partial_fill_does_not() {
+    for expired in [false, true] {
+        let mut engine = engine();
+        let id = start_recovery(&mut engine);
+        engine
+            .on_order_event(OrderEvent::Filled {
+                timestamp: 5,
+                client_order_id: id.clone(),
+                fill_id: "partial".into(),
+                liquidity: FillLiquidity::Passive,
+                side: Side::Buy,
+                price: 99.0,
+                quantity: 4.0,
+                fee_quote: 0.0,
+            })
+            .unwrap();
+        assert!(
+            engine
+                .apply_order_intents(vec![submit(Side::Buy, 101.0)], 6)
+                .unwrap()
+                .is_empty()
+        );
+        let terminal = if expired {
+            OrderEvent::Expired {
+                timestamp: 7,
+                client_order_id: id,
+                transaction_hash: None,
+            }
+        } else {
+            OrderEvent::Filled {
+                timestamp: 7,
+                client_order_id: id,
+                fill_id: "remaining".into(),
+                liquidity: FillLiquidity::Passive,
+                side: Side::Buy,
+                price: 99.0,
+                quantity: 6.0,
+                fee_quote: 0.0,
+            }
+        };
+        engine.on_order_event(terminal).unwrap();
+        let requests = engine
+            .apply_order_intents(vec![submit(Side::Buy, 102.0)], 8)
+            .unwrap();
+        assert!(matches!(requests.as_slice(), [OrderRequest::Submit(_)]));
+    }
+}

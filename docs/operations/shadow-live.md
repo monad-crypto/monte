@@ -127,7 +127,10 @@ post-only limit orders go out as one `batchUpdate` transaction: the stale quote
 is cancelled and its replacement placed atomically, for about 30% less gas than
 separate transactions. If the batch reverts, for example because the
 replacement would cross, its orders are rejected and that side's old quote stays
-live. Cancel-only cycles, such as shutdown, are not batched.
+live. The strategy retries rolled-back cancels independently and holds new limit
+quotes on that side until the old orders are canceled, filled, or expired. Batch
+rollbacks do not increment the cancel-rejection shutdown counter; failed
+standalone cancels still do. Cancel-only cycles, such as shutdown, are not batched.
 
 On prod on 2026-09-23, at 6 actions per 0.5 s, this cut median action-to-event
 latency from 1,910 ms (send, then poll) to 301 ms (measured with

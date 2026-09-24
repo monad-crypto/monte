@@ -4,12 +4,11 @@
 //! `batchUpdate` cancels first, then places, atomically. An already-filled
 //! order is skipped and logged as id `0` in `OrdersCanceled`. A cancel of a
 //! missing order, or a post-only order that would cross, reverts the whole
-//! transaction and leaves that side's old orders live for another cycle. That is
-//! acceptable because each batch holds one side: a replacement only crosses
-//! once the market has moved through its price, so the old order on that side
-//! is then either already filled or less aggressive than its replacement.
+//! transaction. Rolled-back cancels trigger standalone cancellation recovery
+//! before the strategy may place new limit orders on that side.
 
 use super::*;
+use algo_mm_execution::CANCEL_BATCH_ROLLBACK_REASON;
 
 const BATCH_UPDATE_SIGNATURE: &str =
     "batchUpdate(uint32[],uint96[],uint32[],uint96[],uint40[],bool)";
@@ -128,7 +127,14 @@ pub(super) fn events_from_receipt(
     if !receipt.success {
         return legs
             .iter()
-            .map(|leg| leg.rejected(timestamp, "transaction reverted", tx_hash.clone()))
+            .map(|leg| {
+                let reason = if leg.action == KuruOnchainAction::Cancel {
+                    CANCEL_BATCH_ROLLBACK_REASON
+                } else {
+                    "transaction reverted"
+                };
+                leg.rejected(timestamp, reason, tx_hash.clone())
+            })
             .collect();
     }
     let canceled_ids = receipt
@@ -377,7 +383,7 @@ mod tests {
         let events = events_from_receipt(&legs(), &receipt(false, Vec::new()));
 
         assert!(
-            matches!(&events[0], KuruOrderEvent::CancelRejected { reason, .. } if reason == "transaction reverted")
+            matches!(&events[0], KuruOrderEvent::CancelRejected { reason, .. } if reason == CANCEL_BATCH_ROLLBACK_REASON)
         );
         assert!(matches!(&events[1], KuruOrderEvent::CancelRejected { .. }));
         assert!(

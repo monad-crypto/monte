@@ -3,8 +3,9 @@ use algo_mm_core::{
     Side, TimeInForce, Timestamp, VenueOrderId,
 };
 use algo_mm_execution::{
-    CancelOrderRequest, ExecutionError, ExecutionVenue, FillLiquidity, ModifyOrderRequest,
-    OrderEvent, OrderRequest, SubmitOrderRequest, TimedActionLifecycle, TimedOrderEvent,
+    BatchSendError, CancelOrderRequest, ExecutionError, ExecutionVenue, FillLiquidity,
+    ModifyOrderRequest, OrderEvent, OrderRequest, SubmitOrderRequest, TimedActionLifecycle,
+    TimedOrderEvent,
 };
 use algo_mm_feed::{BookUpdate, Feed, FeedBookLevel, TradeUpdate};
 use futures_util::{SinkExt, StreamExt};
@@ -23,6 +24,8 @@ use tokio::net::TcpStream;
 use tokio_tungstenite::{MaybeTlsStream, WebSocketStream, connect_async, tungstenite::Message};
 
 mod batch;
+#[cfg(test)]
+mod batch_send_tests;
 mod sync_send;
 
 pub const DEFAULT_KURU_REST_BASE_URL: &str = "https://exchange.kuru.io";
@@ -829,13 +832,25 @@ pub trait KuruExecutionClient {
         &mut self,
         cancels: Vec<KuruCancelOrderRequest>,
         submits: Vec<KuruLimitOrderRequest>,
-    ) -> Result<(), KuruClientError> {
-        cancels
-            .into_iter()
-            .try_for_each(|cancel| self.cancel_order(cancel))?;
-        submits
-            .into_iter()
-            .try_for_each(|submit| self.submit_limit(submit))
+    ) -> Result<(), BatchSendError<KuruClientError>> {
+        let mut sent_client_order_ids = Vec::new();
+        let result = (|| {
+            for cancel in cancels {
+                let id = cancel.client_order_id.clone();
+                self.cancel_order(cancel)?;
+                sent_client_order_ids.push(id);
+            }
+            for submit in submits {
+                let id = submit.client_order_id.clone();
+                self.submit_limit(submit)?;
+                sent_client_order_ids.push(id);
+            }
+            Ok(())
+        })();
+        result.map_err(|error| BatchSendError {
+            error,
+            sent_client_order_ids,
+        })
     }
     fn poll_events(&mut self) -> Vec<KuruOrderEvent>;
     fn poll_events_with_timing(&mut self) -> Vec<TimedKuruOrderEvent> {
@@ -980,7 +995,7 @@ impl<C: KuruExecutionClient> KuruExecutionClient for GuardedKuruExecutionClient<
         &mut self,
         cancels: Vec<KuruCancelOrderRequest>,
         submits: Vec<KuruLimitOrderRequest>,
-    ) -> Result<(), KuruClientError> {
+    ) -> Result<(), BatchSendError<KuruClientError>> {
         for submit in &submits {
             self.check_order(
                 "limit submit",
@@ -1214,7 +1229,7 @@ impl KuruExecutionClient for KuruAsyncExecutionClient {
         &mut self,
         cancels: Vec<KuruCancelOrderRequest>,
         submits: Vec<KuruLimitOrderRequest>,
-    ) -> Result<(), KuruClientError> {
+    ) -> Result<(), BatchSendError<KuruClientError>> {
         let (timestamp, market_address) = match (cancels.first(), submits.first()) {
             (Some(cancel), _) => (cancel.timestamp, cancel.market_address.clone()),
             (None, Some(submit)) => (submit.timestamp, submit.market_address.clone()),
@@ -1233,6 +1248,7 @@ impl KuruExecutionClient for KuruAsyncExecutionClient {
             },
             pending,
         })
+        .map_err(Into::into)
     }
 
     fn poll_events(&mut self) -> Vec<KuruOrderEvent> {
@@ -2834,39 +2850,56 @@ impl<C: KuruExecutionClient> ExecutionVenue for KuruExecutionVenue<C> {
         self.client.modify_order(request).map_err(client_error)
     }
 
-    fn send_batch(&mut self, requests: &[OrderRequest]) -> Result<(), ExecutionError> {
-        // IOCs, taker limits and modifies can trade on arrival, so any cycle with
-        // one keeps the strategy's exact order.
-        if !requests.iter().all(batch::can_batch) {
-            return requests
-                .iter()
-                .try_for_each(|request| self.send(request.clone()));
-        }
-        // One batch per side: a reverted replacement only keeps its own side's
-        // stale quote live. Sides go out in the order the strategy sent them.
-        let mut sides = Vec::new();
-        for request in requests {
-            if !sides.contains(&request.side()) {
-                sides.push(request.side());
+    fn send_batch(&mut self, requests: &[OrderRequest]) -> Result<(), BatchSendError> {
+        let mut sent_client_order_ids = Vec::new();
+        let result = (|| {
+            // Cycles that can trade must retain the strategy's exact order.
+            if !requests.iter().all(batch::can_batch) {
+                for request in requests {
+                    self.send(request.clone())?;
+                    sent_client_order_ids.push(request.client_order_id().clone());
+                }
+                return Ok(());
             }
-        }
-        for side in sides {
-            let side_requests: Vec<OrderRequest> = requests
-                .iter()
-                .filter(|request| request.side() == side)
-                .cloned()
-                .collect();
-            match batch::batchable(&side_requests, &self.market).map_err(request_error)? {
-                Some((cancels, submits)) => self
-                    .client
-                    .batch_update(cancels, submits)
-                    .map_err(client_error)?,
-                None => side_requests
-                    .into_iter()
-                    .try_for_each(|request| self.send(request))?,
+            let mut sides = Vec::new();
+            for request in requests {
+                if !sides.contains(&request.side()) {
+                    sides.push(request.side());
+                }
             }
-        }
-        Ok(())
+            for side in sides {
+                let side_requests: Vec<OrderRequest> = requests
+                    .iter()
+                    .filter(|request| request.side() == side)
+                    .cloned()
+                    .collect();
+                match batch::batchable(&side_requests, &self.market).map_err(request_error)? {
+                    Some((cancels, submits)) => {
+                        if let Err(error) = self.client.batch_update(cancels, submits) {
+                            sent_client_order_ids.extend(error.sent_client_order_ids);
+                            return Err(client_error(error.error));
+                        }
+                        sent_client_order_ids.extend(
+                            side_requests
+                                .iter()
+                                .map(|request| request.client_order_id().clone()),
+                        );
+                    }
+                    None => {
+                        for request in side_requests {
+                            let id = request.client_order_id().clone();
+                            self.send(request)?;
+                            sent_client_order_ids.push(id);
+                        }
+                    }
+                }
+            }
+            Ok(())
+        })();
+        result.map_err(|error| BatchSendError {
+            error,
+            sent_client_order_ids,
+        })
     }
 
     fn poll(&mut self) -> Vec<OrderEvent> {
@@ -3288,9 +3321,11 @@ mod tests {
             &mut self,
             cancels: Vec<KuruCancelOrderRequest>,
             submits: Vec<KuruLimitOrderRequest>,
-        ) -> Result<(), KuruClientError> {
+        ) -> Result<(), BatchSendError<KuruClientError>> {
             self.calls.push(KuruCall::BatchUpdate(cancels, submits));
-            self.next_error.take().map_or(Ok(()), Err)
+            self.next_error
+                .take()
+                .map_or(Ok(()), |error| Err(error.into()))
         }
 
         fn poll_events(&mut self) -> Vec<KuruOrderEvent> {
@@ -3495,6 +3530,45 @@ mod tests {
     }
 
     #[test]
+    fn failed_second_side_reports_both_ids_from_first_atomic_batch() {
+        let client = GuardedKuruExecutionClient::new(
+            FakeKuruClient::default(),
+            KuruExecutionLimits {
+                max_base_quantity: Some(10.0),
+                max_quote_notional: None,
+            },
+        );
+        let mut venue = KuruExecutionVenue::new(client, market());
+        let mut cycle = requote(Side::Buy, true);
+        cycle.extend(requote(Side::Sell, true));
+        for (index, request) in cycle.iter_mut().enumerate() {
+            match request {
+                OrderRequest::Cancel(cancel) => {
+                    cancel.client_order_id = format!("order-{index}").into()
+                }
+                OrderRequest::Submit(submit) => {
+                    submit.client_order_id = format!("order-{index}").into();
+                    submit.quantity = if submit.side == Side::Buy { 1.0 } else { 20.0 };
+                }
+                _ => unreachable!(),
+            }
+        }
+        cycle.swap(1, 2);
+        let error = venue.send_batch(&cycle).unwrap_err();
+        assert_eq!(
+            error.sent_client_order_ids,
+            vec![
+                ClientOrderId::from("order-0"),
+                ClientOrderId::from("order-1")
+            ]
+        );
+        assert!(matches!(
+            venue.client().inner().calls.as_slice(),
+            [KuruCall::BatchUpdate(_, _)]
+        ));
+    }
+
+    #[test]
     fn venue_sends_a_taker_requote_one_request_at_a_time() {
         let mut venue = KuruExecutionVenue::new(FakeKuruClient::default(), market());
 
@@ -3546,7 +3620,8 @@ mod tests {
 
         let error = client.batch_update(Vec::new(), vec![submit]).unwrap_err();
 
-        assert!(error.message().contains("exceeds max_base_quantity"));
+        assert!(error.error.message().contains("exceeds max_base_quantity"));
+        assert!(error.sent_client_order_ids.is_empty());
         assert!(client.inner().calls.is_empty());
     }
 

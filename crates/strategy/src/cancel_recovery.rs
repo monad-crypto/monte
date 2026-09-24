@@ -1,0 +1,66 @@
+use algo_mm_actors::OrderIntent;
+use algo_mm_core::ClientOrderId;
+use algo_mm_execution::{CANCEL_BATCH_ROLLBACK_REASON, OrderEvent, OrderManager};
+use std::collections::BTreeSet;
+
+/// Cancel orders left live by atomic cancel/replace rollbacks before requoting.
+#[derive(Default)]
+pub(crate) struct CancelRecovery {
+    orders: BTreeSet<ClientOrderId>,
+}
+
+impl CancelRecovery {
+    pub fn record_event(&mut self, event: &OrderEvent) {
+        if let OrderEvent::CancelRejected {
+            client_order_id,
+            reason,
+            ..
+        } = event
+            && reason == CANCEL_BATCH_ROLLBACK_REASON
+        {
+            self.orders.insert(client_order_id.clone());
+        }
+    }
+
+    pub fn filter_intents(
+        &mut self,
+        intents: Vec<OrderIntent>,
+        manager: &OrderManager,
+    ) -> Vec<OrderIntent> {
+        self.orders
+            .retain(|id| manager.live_order(id).is_some_and(|order| order.is_open()));
+        if self.orders.is_empty() {
+            return intents;
+        }
+        let orders: Vec<_> = self
+            .orders
+            .iter()
+            .filter_map(|id| manager.live_order(id))
+            .collect();
+        let mut result: Vec<_> = orders
+            .iter()
+            .filter(|order| {
+                order.is_cancelable_with(manager.cancel_identifier_for(&order.instrument))
+            })
+            .map(|order| OrderIntent::CancelOrder {
+                actor_id: order.actor_id.clone(),
+                instrument: order.instrument.clone(),
+                client_order_id: order.client_order_id.clone(),
+            })
+            .collect();
+        result.extend(intents.into_iter().filter(|intent| {
+            match intent {
+                OrderIntent::SubmitLimit {
+                    instrument, side, ..
+                }
+                | OrderIntent::ModifyLimit {
+                    instrument, side, ..
+                } => !orders
+                    .iter()
+                    .any(|order| order.instrument == *instrument && order.side == *side),
+                _ => true,
+            }
+        }));
+        result
+    }
+}

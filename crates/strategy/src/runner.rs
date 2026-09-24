@@ -387,10 +387,15 @@ where
         }
         if let Err(error) = self.venue.send_batch(requests) {
             for request in requests {
-                self.pending_action_records
-                    .remove(request.client_order_id());
+                if !error
+                    .sent_client_order_ids
+                    .contains(request.client_order_id())
+                {
+                    self.pending_action_records
+                        .remove(request.client_order_id());
+                }
             }
-            return Err(error.into());
+            return Err(error.error.into());
         }
         if defer_action_records {
             self.write_ready_deferred_action_records()?;
@@ -475,3 +480,7 @@ fn merge_action_lifecycle_timestamps(
         target.receipt_poll_start_ts = source.receipt_poll_start_ts;
     }
 }
+
+#[cfg(test)]
+#[path = "runner_batch_tests.rs"]
+mod batch_tests;

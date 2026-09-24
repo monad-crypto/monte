@@ -1,5 +1,5 @@
 use crate::{
-    CancelOrderRequest, ExecutionError, GenericCancel, GenericModify, GenericOrder,
+    BatchSendError, CancelOrderRequest, ExecutionError, GenericCancel, GenericModify, GenericOrder,
     ModifyOrderRequest, OrderEvent, OrderRequest, SubmitOrderRequest,
 };
 use algo_mm_core::{
@@ -71,11 +71,20 @@ pub trait ExecutionVenue {
     }
 
     /// Send one strategy cycle's requests. Venues that can combine them, for
-    /// example into one on-chain transaction, override this.
-    fn send_batch(&mut self, requests: &[OrderRequest]) -> Result<(), ExecutionError> {
-        requests
-            .iter()
-            .try_for_each(|request| self.send(request.clone()))
+    /// example into one on-chain transaction, override this. On failure, report
+    /// every request already queued or completed locally in `BatchSendError`.
+    fn send_batch(&mut self, requests: &[OrderRequest]) -> Result<(), BatchSendError> {
+        let mut sent_client_order_ids = Vec::new();
+        for request in requests {
+            if let Err(error) = self.send(request.clone()) {
+                return Err(BatchSendError {
+                    error,
+                    sent_client_order_ids,
+                });
+            }
+            sent_client_order_ids.push(request.client_order_id().clone());
+        }
+        Ok(())
     }
 }
 
