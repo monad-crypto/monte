@@ -9,6 +9,7 @@ mod event_history;
 mod event_seed;
 mod history;
 pub(crate) mod replay;
+mod rpc_capture;
 
 pub use archive::run_from_env;
 pub use decode::{decode_snapshot, decode_trade, snapshot_call};

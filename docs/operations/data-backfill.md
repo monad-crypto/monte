@@ -197,8 +197,8 @@ EIP-1898 block-hash call support. The router receives all calls and log filters.
 For historical backfill, set `CLICKHOUSE_URL` in the environment to read block
 headers and `OrdersUpdated`, `Fill`, and `Trade` logs in bulk. The writer seeds
 all resting price levels once at `START_BLOCK - 1`, then reconstructs closing
-books from events. Without `CLICKHOUSE_URL`, the writer reads each block's
-snapshot and Trade logs from RPC.
+books from events. Realtime capture and historical runs without `CLICKHOUSE_URL`
+use the same reconstruction, reading incremental logs from RPC instead.
 
 ```sh
 CRYSTAL_MARKET_DATA_CONFIG=/absolute/path/crystal.json \
@@ -213,10 +213,13 @@ blocks, set `FOLLOW=true` and omit `END_BLOCK`. Optional settings:
 
 - `CONFIRMATIONS`: default 10; blocks must be this far behind the RPC head.
 - `BATCH_BLOCKS`: default 100, maximum 10000.
+- `CRYSTAL_BOOK_VERIFY_BLOCKS`: RPC event capture only; default 1000, must be
+  positive. Check the reconstructed book against RPC at the first batch boundary
+  after this many blocks, and at `END_BLOCK` when specified.
 
 The ClickHouse path applies only to bounded historical runs (`END_BLOCK` set
-and `FOLLOW=false`). It requires `START_BLOCK > 0` and historical RPC support
-for the seed and validation calls. The seed uses unrestricted-depth
+and `FOLLOW=false`). All event capture requires `START_BLOCK > 0` and historical
+RPC support for the seed and validation calls. The seed uses unrestricted-depth
 `getPriceLevels` calls on both sides; a truncated snapshot would lose deeper
 liquidity that can later become visible. Market tick rules are read from the
 market contract at the same block hash.
@@ -227,19 +230,48 @@ and base units for asks. Order updates can be emitted after fills within the
 same call, so deltas are combined before publishing each block's closing book.
 `Trade` remains the only source of replay trades, avoiding duplicate volume.
 
-Before publishing each batch, the reconstructed closing book must match an
-RPC snapshot pinned to the batch's final block hash. Missing blocks, invalid
-log identities, negative liquidity, crossed books, changed indexed hashes, or
+For ClickHouse backfills, before publishing each batch, the reconstructed
+closing book must match an RPC snapshot pinned to the batch's final block hash.
+Missing blocks, invalid log identities, negative liquidity, crossed books, changed indexed hashes, or
 an RPC mismatch stop the run before that batch is published. `BATCH_BLOCKS`
 controls this validation interval as well as file size; 2000 is a useful
 historical setting. Seed and validation calls use `requireCanonical=true`.
 
-Set `CRYSTAL_BOOK_SOURCE=snapshots` to use the previous ClickHouse path with an
-RPC snapshot for every block. Only that mode uses
-`CRYSTAL_SNAPSHOT_CONCURRENCY` (default 16, range 1–128). Live capture continues
-to use RPC snapshots and logs.
+#### Realtime capture
 
-Both historical modes retain the existing archive format: a closing book and
+Set `FOLLOW=true` and omit `END_BLOCK` to poll confirmed blocks continuously.
+Realtime always reads headers and logs from RPC, even when `CLICKHOUSE_URL` is
+set. The default `CRYSTAL_BOOK_SOURCE=events` takes one full-depth seed per
+market at `START_BLOCK - 1`, then applies `OrdersUpdated` and `Fill` events to
+that in-memory book. The seed is pinned to that historical block, not the latest
+RPC book. Each restart takes a new seed at its requested starting boundary.
+
+```sh
+CRYSTAL_MARKET_DATA_CONFIG=/absolute/path/crystal.json \
+CRYSTAL_RPC_HTTP_URL=https://your-monad-rpc \
+MARKET_DATA_ROOT=/absolute/path/market_data \
+START_BLOCK=101000 FOLLOW=true CRYSTAL_BOOK_VERIFY_BLOCKS=1000 \
+cargo run --release -p algo-mm-market-data-archive --bin crystal_market_data_writer
+```
+
+Unset `END_BLOCK` in the environment for an unbounded run. Choose `START_BLOCK`
+as the block after the last complete archive batch. A fresh capture also requires
+an explicit starting block; the writer does not choose the current head for you.
+
+Periodic bounded RPC snapshots validate the reconstructed book; they do not
+replace it or reseed it. Validation follows `CRYSTAL_BOOK_VERIFY_BLOCKS`,
+independently of small polling batches near the head. A mismatch stops capture
+before publishing the current batch. Previously published batches since the
+last successful check may need investigation. Parent hashes and timestamps
+must remain continuous across batches, and block hashes are rechecked before
+publication. A chain change stops capture; it does not automatically rewind.
+
+Set `CRYSTAL_BOOK_SOURCE=snapshots` for an RPC snapshot at every block instead.
+This fallback supports both realtime and historical capture. Only the
+ClickHouse snapshot fallback uses `CRYSTAL_SNAPSHOT_CONCURRENCY` (default 16,
+range 1–128).
+
+All capture modes retain the existing archive format: a closing book and
 aggregate Trade logs per block, ordered by block and split at UTC day
 boundaries. Event reconstruction generates these book records locally; it does
 not fetch a book snapshot for every block. The writer does not repair archives
