@@ -172,7 +172,7 @@ fn archive_round_trip_replays_210_blocks_and_rejects_gaps() {
             market: market.clone(), snapshot: snapshot(), trades: vec![json!({
                 "address": config.router_address, "blockHash": hash,
                 "blockNumber": format!("0x{block_number:x}"), "logIndex": "0x1",
-                "topics": [decode::trade_topic(), format!("0x{:0>64}", &market.address[2..]), word(0)],
+                "topics": [decode::trade_topic(), decode::address_topic(&market.address), word(0)],
                 "data": trade(1, 2_001_000, 100 * 10_u128.pow(18))
             })] }
     }).collect();

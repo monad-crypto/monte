@@ -1,7 +1,8 @@
 //! Historical book reconstruction from a complete seed and indexed events.
+use super::decode::{address_topic, trade_topic};
 use super::event_book::{fill_topic, orders_topic};
 use super::history::{group_logs, validate_headers};
-use super::{BlockRecord, CrystalConfig, archive::write_records, decode::trade_topic};
+use super::{BlockRecord, CrystalConfig, archive::write_days};
 use super::{decode_snapshot, decode_trade, event_seed};
 use crate::clickhouse::ClickHouseClient;
 use crate::evm_rpc::{EvmRpcClient, to_hex_quantity};
@@ -40,6 +41,11 @@ pub(super) async fn run(
         "Crystal using ClickHouse event reconstruction; full book seeded at {seed_block}; RPC verification at every batch boundary"
     );
     let topics = vec![trade_topic(), orders_topic(), fill_topic()];
+    let market_topics: Vec<String> = config
+        .markets
+        .iter()
+        .map(|m| address_topic(&m.address))
+        .collect();
     let topic_refs: Vec<_> = topics.iter().map(String::as_str).collect();
     while next <= end {
         let stop = end.min(next.saturating_add(batch - 1));
@@ -62,7 +68,6 @@ pub(super) async fn run(
                 .and_then(|n| i64::try_from(n).ok())
                 .context("Crystal timestamp overflow")?;
             for (index, market) in config.markets.iter().enumerate() {
-                let topic = format!("0x{:0>64}", &market.address[2..]);
                 let events: Vec<_> = logs
                     .get(&header.number)
                     .into_iter()
@@ -70,7 +75,7 @@ pub(super) async fn run(
                     .filter(|l| {
                         l["topics"][1]
                             .as_str()
-                            .is_some_and(|a| a.eq_ignore_ascii_case(&topic))
+                            .is_some_and(|a| a.eq_ignore_ascii_case(&market_topics[index]))
                     })
                     .cloned()
                     .collect();
@@ -103,32 +108,13 @@ pub(super) async fn run(
         }
         // Check reconstructed state against the contract before publishing any market.
         // This also ensures the indexed boundary hash is canonical on the RPC node.
-        for (index, market) in config.markets.iter().enumerate() {
-            let last = records[index].last().context("empty event batch")?;
-            let expected = event_seed::snapshot(rpc, config, market, &last.block_hash).await?;
-            ensure!(
-                last.snapshot == expected,
-                "Crystal {} reconstructed book differs from RPC at block {stop}; batch not published",
-                market.symbol
-            );
-        }
+        event_seed::verify_batch(rpc, config, &records, stop).await?;
         ensure!(
             headers == history.block_headers(next, stop).await?,
             "ClickHouse chain changed during Crystal event capture"
         );
         for market_records in records {
-            let mut start = 0;
-            while start < market_records.len() {
-                let day = market_records[start]
-                    .timestamp_ns
-                    .div_euclid(crate::avro_files::DAY_NS);
-                let count = market_records[start..]
-                    .iter()
-                    .take_while(|r| r.timestamp_ns.div_euclid(crate::avro_files::DAY_NS) == day)
-                    .count();
-                write_records(root, schema, &market_records[start..start + count])?;
-                start += count;
-            }
+            write_days(root, schema, &market_records)?;
         }
         eprintln!(
             "Crystal archived blocks {next}..={stop} via ClickHouse events (RPC book verified)"

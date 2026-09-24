@@ -1,6 +1,6 @@
 //! Confirmed RPC capture with one full-depth seed and incremental book events.
-use super::archive::write_records;
-use super::decode::trade_topic;
+use super::archive::write_days;
+use super::decode::{address_topic, trade_topic};
 use super::event_book::{fill_topic, orders_topic};
 use super::{BlockRecord, CrystalConfig, decode_snapshot, decode_trade, event_seed, snapshot_call};
 use crate::evm_rpc::{EvmRpcClient, hex_seconds_to_ns, parse_hex_u64, to_hex_quantity};
@@ -44,6 +44,11 @@ pub(super) async fn run(
     } else {
         vec![trade_topic()]
     };
+    let market_topics: Vec<String> = config
+        .markets
+        .iter()
+        .map(|m| address_topic(&m.address))
+        .collect();
     let mut books = None;
     let mut previous: Option<(String, i64)> = None;
     let mut unverified = 0_u64;
@@ -150,13 +155,12 @@ pub(super) async fn run(
             }
             logs.sort_by_key(|log| parse_hex_u64(log["logIndex"].as_str().unwrap()).unwrap());
             for (index, market) in config.markets.iter().enumerate() {
-                let market_topic = format!("0x{:0>64}", &market.address[2..]);
                 let market_logs: Vec<_> = logs
                     .iter()
                     .filter(|log| {
                         log["topics"][1]
                             .as_str()
-                            .is_some_and(|address| address.eq_ignore_ascii_case(&market_topic))
+                            .is_some_and(|a| a.eq_ignore_ascii_case(&market_topics[index]))
                     })
                     .cloned()
                     .collect();
@@ -177,7 +181,7 @@ pub(super) async fn run(
                 decode_snapshot(market, u64::try_from(timestamp)?, &snapshot)?;
                 let trades: Vec<_> = market_logs
                     .into_iter()
-                    .filter(|l| l["topics"][0] == trade_topic())
+                    .filter(|l| l["topics"][0] == topics[0])
                     .collect();
                 for trade in &trades {
                     decode_trade(
@@ -200,15 +204,7 @@ pub(super) async fn run(
         }
         unverified = unverified.saturating_add(stop - next + 1);
         if events && (unverified >= verify_blocks || end == Some(stop)) {
-            for (index, market) in config.markets.iter().enumerate() {
-                let last = records[index].last().context("empty Crystal batch")?;
-                let expected = event_seed::snapshot(rpc, config, market, &last.block_hash).await?;
-                ensure!(
-                    last.snapshot == expected,
-                    "Crystal {} reconstructed book differs from RPC at block {stop}; batch not published",
-                    market.symbol
-                );
-            }
+            event_seed::verify_batch(rpc, config, &records, stop).await?;
             unverified = 0;
         }
         // Recheck canonical identity before publishing the batch.
@@ -225,19 +221,7 @@ pub(super) async fn run(
             );
         }
         for market_records in records {
-            // Split on UTC day boundaries for standard archive discovery.
-            let mut start = 0;
-            while start < market_records.len() {
-                let day = market_records[start]
-                    .timestamp_ns
-                    .div_euclid(crate::avro_files::DAY_NS);
-                let count = market_records[start..]
-                    .iter()
-                    .take_while(|r| r.timestamp_ns.div_euclid(crate::avro_files::DAY_NS) == day)
-                    .count();
-                write_records(&root, &schema, &market_records[start..start + count])?;
-                start += count;
-            }
+            write_days(root, schema, &market_records)?;
         }
         eprintln!("Crystal archived blocks {next}..={stop}");
         next = stop.checked_add(1).context("block number overflow")?;

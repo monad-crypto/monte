@@ -1,4 +1,4 @@
-use super::decode::trade_topic;
+use super::decode::{address_topic, trade_topic};
 use super::{BlockRecord, CrystalConfig, decode_snapshot, decode_trade};
 use crate::avro_files::{discover_avro_files, ensure_avro_files_cover_end};
 use crate::evm_rpc::parse_hex_u64;
@@ -142,12 +142,9 @@ impl CrystalHistoricalSource {
                             && log["topics"][0]
                                 .as_str()
                                 .is_some_and(|v| v.eq_ignore_ascii_case(&trade_topic()))
-                            && log["topics"][1]
-                                .as_str()
-                                .is_some_and(|v| v.eq_ignore_ascii_case(&format!(
-                                    "0x{:0>64}",
-                                    &record.market.address[2..]
-                                ))),
+                            && log["topics"][1].as_str().is_some_and(|v| {
+                                v.eq_ignore_ascii_case(&address_topic(&record.market.address))
+                            }),
                         "Crystal trade identity mismatch"
                     );
                     ensure!(

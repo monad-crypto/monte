@@ -1,6 +1,7 @@
 //! Exact resting-liquidity deltas from OrdersUpdated and Fill events.
 //! See CrystalMarket.sol at 0c0ecd74f87e479a6b9087e5a434aa59092c38b4.
-use super::{CrystalMarket, decode::topic};
+use super::CrystalMarket;
+use super::decode::{bytes as abi_bytes, topic};
 use anyhow::{Context, Result, ensure};
 use serde_json::Value;
 use std::collections::BTreeMap;
@@ -10,12 +11,6 @@ pub(super) fn orders_topic() -> String {
 }
 pub(super) fn fill_topic() -> String {
     topic("Fill(address,address,uint256,uint256)")
-}
-
-pub(super) fn abi_bytes(raw: &str) -> Result<Vec<u8>> {
-    Ok(hex::decode(
-        raw.strip_prefix("0x").context("missing ABI prefix")?,
-    )?)
 }
 
 pub(super) fn integer(bytes: &[u8]) -> Result<u128> {
@@ -73,14 +68,15 @@ impl EventBook {
     /// OrdersUpdated is buffered and may follow fills of newly placed orders.
     /// Sum deltas first; intermediate log-order balances need not be positive.
     pub fn apply_block(&mut self, logs: &[Value]) -> Result<()> {
+        let (orders, fill) = (orders_topic(), fill_topic());
         let mut changes = BTreeMap::<(bool, u128), i128>::new();
         for log in logs {
             let kind = log["topics"][0].as_str().context("event topic missing")?;
-            if kind != orders_topic() && kind != fill_topic() {
+            if kind != orders && kind != fill {
                 continue;
             }
             let data = abi_bytes(log["data"].as_str().context("event data missing")?)?;
-            if kind == orders_topic() {
+            if kind == orders {
                 ensure!(
                     data.len() >= 64 && integer(&data[..32])? == 32,
                     "invalid OrdersUpdated offset"
@@ -103,7 +99,7 @@ impl EventBook {
                     data.len() == 64 && data[0] & 15 == 0 && data[0] >> 4 <= 1,
                     "invalid Fill ABI"
                 );
-                // Fill side is the taker side: flag 1 (sell) consumes bids.
+                // Fill side is the resting maker order: flag 1 (buy) consumes bids.
                 // Low 128 bits of fillAmount are the maker's outgoing tokens:
                 // quote for a resting bid, base for a resting ask.
                 let price = integer(&data[1..11])?;

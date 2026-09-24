@@ -1,5 +1,6 @@
 //! Bulk ClickHouse history with block-hash-pinned RPC book snapshots.
-use super::{BlockRecord, CrystalConfig, archive::write_records, decode::trade_topic};
+use super::decode::{address_topic, trade_topic};
+use super::{BlockRecord, CrystalConfig, archive::write_days};
 use super::{decode_snapshot, decode_trade, snapshot_call};
 use crate::clickhouse::{ClickHouseBlockHeader, ClickHouseClient};
 use crate::evm_rpc::{EvmRpcClient, RpcLog, parse_hex_u64};
@@ -97,6 +98,12 @@ pub(super) async fn run(
     concurrency: usize,
 ) -> Result<()> {
     let history = ClickHouseClient::new(url, 60)?;
+    let topics = [trade_topic()];
+    let market_topics: Vec<String> = config
+        .markets
+        .iter()
+        .map(|m| address_topic(&m.address))
+        .collect();
     eprintln!("Crystal using ClickHouse block/log history; RPC snapshot concurrency={concurrency}");
     while next <= end {
         let stop = end.min(next.saturating_add(batch - 1));
@@ -105,14 +112,15 @@ pub(super) async fn run(
         let logs = history
             .logs_by_address(
                 &config.router_address.to_ascii_lowercase(),
-                &[&trade_topic()],
+                &[topics[0].as_str()],
                 next,
                 stop,
             )
             .await?;
-        let logs = group_logs(logs, &headers, &config.router_address, &[trade_topic()])?;
+        let logs = group_logs(logs, &headers, &config.router_address, &topics)?;
         let records: Vec<Vec<BlockRecord>> = stream::iter(headers.iter().map(|header| {
             let logs = &logs;
+            let market_topics = &market_topics;
             async move {
                 let timestamp = header
                     .timestamp_s
@@ -120,7 +128,7 @@ pub(super) async fn run(
                     .and_then(|t| i64::try_from(t).ok())
                     .context("Crystal timestamp overflow")?;
                 let mut records = Vec::with_capacity(config.markets.len());
-                for market in &config.markets {
+                for (index, market) in config.markets.iter().enumerate() {
                     let snapshot: String = rpc
                         .rpc(
                             "eth_call",
@@ -130,7 +138,6 @@ pub(super) async fn run(
                         )
                         .await?;
                     decode_snapshot(market, timestamp as u64, &snapshot)?;
-                    let topic = format!("0x{:0>64}", &market.address[2..]);
                     let trades: Vec<_> = logs
                         .get(&header.number)
                         .into_iter()
@@ -138,7 +145,7 @@ pub(super) async fn run(
                         .filter(|l| {
                             l["topics"][1]
                                 .as_str()
-                                .is_some_and(|a| a.eq_ignore_ascii_case(&topic))
+                                .is_some_and(|a| a.eq_ignore_ascii_case(&market_topics[index]))
                         })
                         .cloned()
                         .collect();
@@ -173,18 +180,7 @@ pub(super) async fn run(
         );
         for index in 0..config.markets.len() {
             let records: Vec<_> = records.iter().map(|r| r[index].clone()).collect();
-            let mut start = 0;
-            while start < records.len() {
-                let day = records[start]
-                    .timestamp_ns
-                    .div_euclid(crate::avro_files::DAY_NS);
-                let count = records[start..]
-                    .iter()
-                    .take_while(|r| r.timestamp_ns.div_euclid(crate::avro_files::DAY_NS) == day)
-                    .count();
-                write_records(root, schema, &records[start..start + count])?;
-                start += count;
-            }
+            write_days(root, schema, &records)?;
         }
         eprintln!("Crystal archived blocks {next}..={stop} via ClickHouse");
         next = stop.checked_add(1).context("block number overflow")?;

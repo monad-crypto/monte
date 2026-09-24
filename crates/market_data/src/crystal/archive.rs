@@ -71,15 +71,11 @@ pub async fn run_from_env() -> Result<()> {
                 .is_some_and(|head| end <= head),
             "requested blocks are not confirmed yet"
         );
-        match book_source.as_str() {
-            "events" => {
-                return super::event_history::run(
-                    &rpc, &url, &config, &root, &schema, next, end, batch,
-                )
-                .await;
-            }
-            "snapshots" => {}
-            _ => anyhow::bail!("CRYSTAL_BOOK_SOURCE must be events or snapshots"),
+        if book_source == "events" {
+            return super::event_history::run(
+                &rpc, &url, &config, &root, &schema, next, end, batch,
+            )
+            .await;
         }
         return super::history::run(
             &rpc,
@@ -108,14 +104,32 @@ pub async fn run_from_env() -> Result<()> {
             confirmations,
             batch,
             events,
+            // Unused in snapshots mode, where there is no reconstructed book.
             verify_blocks: if events {
                 env_u64("CRYSTAL_BOOK_VERIFY_BLOCKS", Some(1000))?
             } else {
-                1000
+                0
             },
         },
     )
     .await
+}
+
+/// Split a batch on UTC day boundaries for standard archive discovery.
+pub(crate) fn write_days(root: &Path, schema: &Schema, records: &[BlockRecord]) -> Result<()> {
+    let mut start = 0;
+    while start < records.len() {
+        let day = records[start]
+            .timestamp_ns
+            .div_euclid(crate::avro_files::DAY_NS);
+        let count = records[start..]
+            .iter()
+            .take_while(|r| r.timestamp_ns.div_euclid(crate::avro_files::DAY_NS) == day)
+            .count();
+        write_records(root, schema, &records[start..start + count])?;
+        start += count;
+    }
+    Ok(())
 }
 
 pub(crate) fn write_records(root: &Path, schema: &Schema, records: &[BlockRecord]) -> Result<()> {

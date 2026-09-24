@@ -26,9 +26,14 @@ pub fn snapshot_call(market: &CrystalMarket) -> Result<String> {
     ))
 }
 
-fn bytes(raw: &str) -> Result<Vec<u8>> {
+pub(crate) fn bytes(raw: &str) -> Result<Vec<u8>> {
     hex::decode(raw.strip_prefix("0x").context("ABI data needs 0x prefix")?)
         .context("invalid ABI hex")
+}
+
+/// An address left-padded to an indexed log topic.
+pub(crate) fn address_topic(address: &str) -> String {
+    format!("0x{:0>64}", &address[2..])
 }
 
 fn word(data: &[u8], offset: usize) -> Result<&[u8]> {

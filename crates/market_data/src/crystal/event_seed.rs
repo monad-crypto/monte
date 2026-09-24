@@ -1,6 +1,7 @@
 //! Full-depth, block-hash-pinned initialization. Never seed from a truncated BBO.
-use super::event_book::{EventBook, Rules, abi_bytes, integer};
-use super::{CrystalConfig, CrystalMarket, decode::topic, snapshot_call};
+use super::decode::{bytes as abi_bytes, topic};
+use super::event_book::{EventBook, Rules, integer};
+use super::{BlockRecord, CrystalConfig, CrystalMarket, snapshot_call};
 use crate::evm_rpc::EvmRpcClient;
 use anyhow::{Context, Result, ensure};
 use serde_json::json;
@@ -18,6 +19,26 @@ pub(super) async fn snapshot(
         {"blockHash": hash, "requireCanonical": true}]),
     )
     .await
+}
+
+/// Compare each market's reconstructed closing book against the contract at the
+/// batch's final block, before any of it is published.
+pub(super) async fn verify_batch(
+    rpc: &EvmRpcClient,
+    config: &CrystalConfig,
+    records: &[Vec<BlockRecord>],
+    stop: u64,
+) -> Result<()> {
+    for (index, market) in config.markets.iter().enumerate() {
+        let last = records[index].last().context("empty Crystal batch")?;
+        let expected = snapshot(rpc, config, market, &last.block_hash).await?;
+        ensure!(
+            last.snapshot == expected,
+            "Crystal {} reconstructed book differs from RPC at block {stop}; batch not published",
+            market.symbol
+        );
+    }
+    Ok(())
 }
 
 pub(super) async fn seed(
