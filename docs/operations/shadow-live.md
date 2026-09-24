@@ -105,7 +105,9 @@ returns the receipt. A send that gets no answer is resent once and falls back to
 receipt polling; if no receipt arrives within 30 s the transaction is reported
 unconfirmed and stops the strategy, so a dead RPC endpoint surfaces instead of
 leaving every order pending. Any other send error, including a nonce error,
-stops the strategy. Sends run concurrently, so transactions signed after the
+stops the strategy. Sends run concurrently, up to 256 at once, and a send
+refused at that ceiling also stops the strategy; reaching it means sends have
+stopped completing. Because sends are concurrent, transactions signed after the
 rejected one can still land during shutdown; after such a stop, check the
 account's resting orders on the book and cancel any the bot does not know about.
 

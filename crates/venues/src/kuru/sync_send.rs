@@ -3,6 +3,8 @@
 //!
 //! The signer assigns nonces in order and signs, then gives each transaction its
 //! own thread for the blocking call, so actions never queue behind each other.
+//! Concurrency is capped at `MAX_IN_FLIGHT_SENDS`; refusing past that is fatal,
+//! and so is failing to start a thread, but neither stops the signer.
 //! A send that may be live but got no receipt is resent once and handed to the
 //! receipt poller by its locally computed hash; the poller gives up on it after
 //! `KURU_RECEIPT_POLL_TIMEOUT` and reports a fatal. Any other error, including a
@@ -30,6 +32,13 @@ const GAS_PRICE_REFRESH: Duration = Duration::from_secs(1);
 /// Each send ends within `SYNC_SEND_TIMEOUT`; the slack covers thread scheduling.
 const QUIESCE_TIMEOUT: Duration = SYNC_SEND_TIMEOUT.saturating_add(Duration::from_secs(2));
 const QUIESCE_POLL: Duration = Duration::from_millis(5);
+/// Ceiling on concurrent send threads. A hung endpoint holds each one for
+/// `SYNC_SEND_TIMEOUT`, so prod's 6 actions per 0.5 s tops out near 120; this
+/// leaves headroom and only trips when sends have stopped completing.
+const MAX_IN_FLIGHT_SENDS: usize = 256;
+/// A send thread does one HTTP POST and a JSON decode, so it needs far less
+/// than the 2 MiB default.
+const SEND_THREAD_STACK: usize = 256 * 1024;
 
 pub(super) fn spawn(
     mut client: KuruRpcTransactionClient,
@@ -70,12 +79,12 @@ pub(super) fn spawn(
                 match client.sign_transaction(&request.request, nonce) {
                     Ok(signed) => {
                         // One thread per in-flight send; each ends within SYNC_SEND_TIMEOUT.
-                        sender.in_flight.fetch_add(1, Ordering::SeqCst);
-                        let sender = sender.clone();
-                        thread::Builder::new()
-                            .name("kuru-tx-sync".to_owned())
-                            .spawn(move || sender.send(signed, request))
-                            .expect("failed to spawn Kuru tx sync send");
+                        // Failing to start one must not kill the signer: it would take
+                        // graceful-shutdown cancels down with every later send.
+                        if let Err(error) = sender.spawn_send(signed, request) {
+                            sender.release_nonce(nonce);
+                            let _ = sender.fatal_tx.send(error);
+                        }
                     }
                     Err(error) => {
                         // Keep running so graceful-shutdown cancels can still be sent.
@@ -155,6 +164,38 @@ impl SyncSender {
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .insert(nonce);
+    }
+
+    /// Start a send on its own thread. Refuses once `MAX_IN_FLIGHT_SENDS` are
+    /// outstanding: at that point sends are not completing, which the receipt
+    /// deadline already treats as fatal. Queueing instead would reintroduce the
+    /// head-of-line blocking that sending per thread exists to avoid.
+    fn spawn_send(
+        &self,
+        signed: SignedKuruTransaction,
+        request: PendingKuruTransactionRequest,
+    ) -> Result<(), KuruClientError> {
+        let client_order_id = request.request.client_order_id.clone();
+        if self.in_flight.load(Ordering::SeqCst) >= MAX_IN_FLIGHT_SENDS {
+            return Err(KuruClientError::new(format!(
+                "{MAX_IN_FLIGHT_SENDS} Kuru sends already in flight; not sending {client_order_id}"
+            )));
+        }
+        self.in_flight.fetch_add(1, Ordering::SeqCst);
+        let sender = self.clone();
+        thread::Builder::new()
+            .name("kuru-tx-sync".to_owned())
+            .stack_size(SEND_THREAD_STACK)
+            .spawn(move || sender.send(signed, request))
+            .map(|_| ())
+            .map_err(|error| {
+                // The count is raised before the spawn, so a leak here would make
+                // every later nonce refetch wait out QUIESCE_TIMEOUT.
+                self.in_flight.fetch_sub(1, Ordering::SeqCst);
+                KuruClientError::new(format!(
+                    "failed to spawn Kuru tx sync send for {client_order_id}: {error}"
+                ))
+            })
     }
 
     /// Block until no send is in flight. Bounded: a send that outlives
@@ -435,6 +476,49 @@ mod tests {
         assert_eq!(sender.next_send_nonce(&mut client).unwrap(), 20);
     }
 
+    fn signed(nonce: u64) -> SignedKuruTransaction {
+        SignedKuruTransaction {
+            raw: vec![1, 2, 3],
+            tx_hash: format!("0x{nonce:02x}"),
+            nonce,
+        }
+    }
+
+    #[test]
+    fn sends_are_refused_once_the_in_flight_ceiling_is_reached() {
+        let sender = test_sender(mpsc::channel().0, mpsc::channel().0);
+        sender
+            .in_flight
+            .store(MAX_IN_FLIGHT_SENDS, Ordering::SeqCst);
+
+        let error = sender
+            .spawn_send(signed(10), pending_request())
+            .expect_err("should refuse past the ceiling");
+
+        assert!(error.message().contains("already in flight"), "{error}");
+        // Refusing must not consume a slot or start a thread.
+        assert_eq!(sender.in_flight.load(Ordering::SeqCst), MAX_IN_FLIGHT_SENDS);
+    }
+
+    #[test]
+    fn a_refused_send_frees_its_nonce_for_the_next_one() {
+        let (url, _server) = mock_rpc(vec![("eth_getTransactionCount", json!({"result": "0xa"}))]);
+        let mut client = transaction_client(&url);
+        let sender = test_sender(mpsc::channel().0, mpsc::channel().0);
+        sender
+            .in_flight
+            .store(MAX_IN_FLIGHT_SENDS, Ordering::SeqCst);
+
+        let nonce = sender.next_send_nonce(&mut client).unwrap();
+        assert_eq!(nonce, 10);
+        assert!(sender.spawn_send(signed(nonce), pending_request()).is_err());
+        // The signer hands a refused nonce back rather than leaving a gap.
+        sender.release_nonce(nonce);
+
+        sender.in_flight.store(0, Ordering::SeqCst);
+        assert_eq!(sender.next_send_nonce(&mut client).unwrap(), 10);
+    }
+
     #[test]
     fn nonce_refresh_waits_for_in_flight_sends() {
         let sender = test_sender(mpsc::channel().0, mpsc::channel().0);
@@ -473,11 +557,7 @@ mod tests {
         drop(submitted_rx);
 
         sender.poll(
-            SignedKuruTransaction {
-                raw: vec![1, 2, 3],
-                tx_hash: "0xaa".to_owned(),
-                nonce: 10,
-            },
+            signed(10),
             pending_request(),
             ActionLifecycleTimestamps::default(),
             "no receipt".to_owned(),
