@@ -150,6 +150,24 @@ LIMIT 1 BY number
             .collect()
     }
 
+    /// Canonical identities and timestamps for block-pinned historical capture.
+    pub async fn block_headers(
+        &self,
+        from_block: u64,
+        to_block: u64,
+    ) -> Result<Vec<ClickHouseBlockHeader>> {
+        self.query(&format!(
+            r#"
+SELECT number, hash, toUInt64(toUnixTimestamp(timestamp)) AS timestamp_s
+FROM blocks
+WHERE number >= {from_block} AND number <= {to_block} AND is_deleted = 0
+ORDER BY number, insert_time DESC
+LIMIT 1 BY number
+"#
+        ))
+        .await
+    }
+
     async fn query<T: DeserializeOwned>(&self, sql: &str) -> Result<Vec<T>> {
         let mut request = self
             .http
@@ -259,4 +277,11 @@ impl ClickHouseBlockRow {
 
 fn sql_string(value: &str) -> String {
     format!("'{}'", value.replace('\'', "''"))
+}
+
+#[derive(Debug, Deserialize, PartialEq, Eq)]
+pub struct ClickHouseBlockHeader {
+    pub number: u64,
+    pub hash: String,
+    pub timestamp_s: u64,
 }

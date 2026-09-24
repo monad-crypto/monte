@@ -4,6 +4,10 @@
 //! taker transfers (including fees), not individual executions.
 mod archive;
 mod decode;
+mod event_book;
+mod event_history;
+mod event_seed;
+mod history;
 pub(crate) mod replay;
 
 pub use archive::run_from_env;

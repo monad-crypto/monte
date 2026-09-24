@@ -56,6 +56,45 @@ pub async fn run_from_env() -> Result<()> {
         "BATCH_BLOCKS must be 1..10000"
     );
     let schema = Schema::parse_str(SCHEMA)?;
+    if let (Some(end), false, Ok(url)) = (end, follow, env::var("CLICKHOUSE_URL")) {
+        let concurrency = env_u64("CRYSTAL_SNAPSHOT_CONCURRENCY", Some(16))?;
+        ensure!(
+            (1..=128).contains(&concurrency),
+            "CRYSTAL_SNAPSHOT_CONCURRENCY must be 1..128"
+        );
+        let head = rpc.block_number().await?;
+        ensure!(
+            head.checked_sub(confirmations)
+                .is_some_and(|head| end <= head),
+            "requested blocks are not confirmed yet"
+        );
+        match env::var("CRYSTAL_BOOK_SOURCE")
+            .as_deref()
+            .unwrap_or("events")
+        {
+            "events" => {
+                return super::event_history::run(
+                    &rpc, &url, &config, &root, &schema, next, end, batch,
+                )
+                .await;
+            }
+            "snapshots" => {}
+            _ => anyhow::bail!("CRYSTAL_BOOK_SOURCE must be events or snapshots"),
+        }
+        return super::history::run(
+            &rpc,
+            &url,
+            &config,
+            &root,
+            &schema,
+            next,
+            end,
+            batch,
+            concurrency as usize,
+        )
+        .await;
+    }
+
     loop {
         if end.is_some_and(|end| next > end) {
             return Ok(());
