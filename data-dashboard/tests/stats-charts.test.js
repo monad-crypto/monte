@@ -65,8 +65,8 @@ test('periods retain hourly detail or select the smallest allowed size below 200
     assert.ok(result.buckets.length < 200);
     assert.ok(Math.ceil(result.hours / periods[index - 1]) >= 200);
   }
-  assert.equal(groupedDays(365).bucketHours, 24);
-  assert.equal(groupedDays(365).buckets.length, 365);
+  assert.equal(groupedDays(365).bucketHours, 48);
+  assert.equal(groupedDays(365).buckets.length, 183);
 });
 
 test('grouping sums volumes and independently averages available prices and spreads', () => {
@@ -125,11 +125,31 @@ test('grouped chart paths align with points and volume bars', () => {
     const path = card.innerHTML.match(/<path d="([^"]*)"/)[1];
     const pathXs = [...path.matchAll(/[ML]([^, ]+),/g)].map(match => Number(match[1]));
     const dotXs = [...card.innerHTML.matchAll(/<circle cx="([^"]+)"/g)].map(match => Number(match[1]));
-    assert.equal(pathXs.length, 144);
+    assert.equal(pathXs.length, 96);
     assert.deepEqual(pathXs, dotXs);
-    assert.match(card.innerHTML, /2h periods/);
-    assert.match(card.innerHTML, /aria-valuemax="143"/);
+    assert.match(card.innerHTML, /3h periods/);
+    assert.match(card.innerHTML, /aria-valuemax="95"/);
   }
   const bars = cards[1].innerHTML.match(/<g class="notional-bars"[^>]*>(.*?)<\/g>/)[1];
-  assert.equal([...bars.matchAll(/<rect /g)].length, 144);
+  assert.equal([...bars.matchAll(/<rect /g)].length, 96);
+});
+
+
+test('long ranges fit the viewport with fewer buckets and readable date ticks', () => {
+  const start = '2026-06-20', end = '2026-08-10';
+  for (const clientWidth of [320, 700, 1200]) {
+    const layout = context.hourlyChartDimensions({ clientWidth });
+    const grouped = context.hourlyChartBuckets([
+      { date: start, hour: 0, notional: 10 },
+      { date: end, hour: 23, notional: 20 },
+    ], start, end, layout.maxBars);
+    assert.ok(layout.width <= clientWidth);
+    assert.ok(grouped.buckets.length < layout.maxBars);
+    assert.ok(grouped.buckets.length < 156); // Previously eight-hour periods.
+    assert.equal(grouped.buckets.reduce((sum, row) => sum + (row.notional ?? 0), 0), 30);
+    assert.equal(grouped.buckets.at(-1).notional, 20);
+    const step = context.hourlyChartTickStep(grouped.hours, grouped.bucketHours, layout.maxTicks);
+    assert.ok(Math.ceil(grouped.hours / step) <= layout.maxTicks);
+    assert.equal(step % 24, 0);
+  }
 });

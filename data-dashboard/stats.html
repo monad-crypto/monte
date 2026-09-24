@@ -394,7 +394,7 @@
     <div id="status" class="page-status" role="status">idle</div>
   </main>
 
-  <script src="/stats-charts.js?v=20260922-2"></script>
+  <script src="/stats-charts.js?v=20260924-1"></script>
   <script src="/stats-table.js"></script>
   <script src="/stats-instruments.js?v=20260922-5"></script>
   <script>
@@ -537,11 +537,23 @@
       const rows = data.rows || [];
       hourlyRows = rows;
       updateTableRows();
-      renderSpreadCharts(els.charts, rows, state.start, state.end, enabledSpreadSizes);
-      renderNotionalPriceChart(els.charts, rows, state.start, state.end);
+      renderCharts();
       els.empty.style.display = rows.length ? "none" : "block";
       els.tableWrap.style.display = rows.length ? "block" : "none";
     }
+
+    function renderCharts() {
+      renderSpreadCharts(els.charts, hourlyRows, state.start, state.end, enabledSpreadSizes);
+      renderNotionalPriceChart(els.charts, hourlyRows, state.start, state.end);
+    }
+
+    let chartWidth = 0;
+    new ResizeObserver(([entry]) => {
+      const width = Math.round(entry.contentRect.width);
+      if (width === chartWidth) return;
+      chartWidth = width;
+      if (hourlyRows.length) renderCharts();
+    }).observe(els.charts);
 
     function setOptions(select, values, selected) {
       select.innerHTML = values.map((value) => {

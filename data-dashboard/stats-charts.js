@@ -1,11 +1,12 @@
 // Group UTC hours from the selected range. Missing values remain gaps.
-function hourlyChartBuckets(rows, start, end) {
+function hourlyChartBuckets(rows, start, end, maxBars = 200) {
   const hourMs = 3600000, startMs = Date.parse(`${start}T00:00:00Z`);
   const hours = Math.round((Date.parse(`${end}T00:00:00Z`) - startMs) / hourMs) + 24;
-  // Preserve hourly detail through 200 points, then use the smallest allowed period.
-  // Ranges of 200+ days use the largest allowed period even if the bar limit is exceeded.
+  // Keep bars readable within the viewport, extending to whole-day periods as needed.
   const periods = [1, 2, 3, 4, 6, 8, 12, 24];
-  const bucketHours = hours <= 200 ? 1 : periods.find(size => Math.ceil(hours / size) < 200) ?? 24;
+  const bucketHours = hours <= maxBars ? 1
+    : periods.find(size => Math.ceil(hours / size) < maxBars)
+      ?? Math.ceil(hours / (24 * (maxBars - 1))) * 24;
   const buckets = Array.from({ length: Math.ceil(hours / bucketHours) }, () => ({}));
   const sumFields = ['notional', 'base_volume', 'buy_notional', 'sell_notional'];
   const meanFields = ['start_price', 'min_trade_price', 'max_trade_price', 'avg_bbo_spread_bps',
@@ -38,28 +39,33 @@ function hourlyChartBuckets(rows, start, end) {
   return { hours, bucketHours, buckets, startMs, label };
 }
 
-// Widen the SVG coordinate space, preserving the previous chart height.
-function hourlyChartDimensions(container, hours, step) {
-  const originalWidth = Math.max(1000, Math.ceil(hours / step) * 60 + 66);
-  const minWidth = (originalWidth > 1000 ? originalWidth : 640) * 0.7;
-  const fullWidth = container.clientWidth;
-  const previousFraction = window.matchMedia('(max-width: 700px)').matches ? 1 : 0.7;
-  const previousPlotWidth = Math.max(minWidth, fullWidth * previousFraction - 30);
-  const plotWidth = Math.max(minWidth, fullWidth - 30);
-  return { width: originalWidth * plotWidth / previousPlotWidth, minWidth, left: 90, right: 90 };
+// Size the chart to its card; range length only changes aggregation and tick density.
+function hourlyChartDimensions(container) {
+  const width = Math.max(240, container.clientWidth - 30);
+  const margin = Math.min(90, width * 0.18);
+  const plotWidth = width - margin * 2;
+  return { width, left: margin, right: margin,
+    maxBars: Math.max(2, Math.min(200, Math.floor(plotWidth / 8))),
+    maxTicks: Math.max(2, Math.floor(plotWidth / 70)) };
+}
+
+function hourlyChartTickStep(hours, bucketHours, maxTicks) {
+  const minimum = Math.max(bucketHours, Math.ceil(hours / maxTicks));
+  return [1, 2, 3, 4, 6, 8, 12, 24].find(size => size >= minimum)
+    ?? Math.ceil(minimum / 24) * 24;
 }
 
 /* Hourly UTC spread charts. Missing buckets remain gaps, not zeroes. */
 function renderSpreadCharts(container, rows, start, end, enabled = [true, true, true, true, true, true]) {
   container.replaceChildren();
   if (!rows.length) return;
-  const { hours, bucketHours, buckets, startMs, label } = hourlyChartBuckets(rows, start, end);
+  const { width, left, right, maxBars, maxTicks } = hourlyChartDimensions(container);
+  const { hours, bucketHours, buckets, startMs, label } = hourlyChartBuckets(rows, start, end, maxBars);
   const hourMs = 3600000, count = buckets.length;
   const thresholds = [100, 1000, 10000, 25000, 50000, 100000];
   const labels = ['$100', '$1k', '$10k', '$25k', '$50k', '$100k'];
   const colors = ['#2563eb', '#0d9488', '#b45309', '#dc2626', '#0891b2', '#9333ea'];
-  const step = hours <= 24 ? 3 : hours <= 48 ? 6 : hours <= 96 ? 12 : 24;
-  const { width, minWidth, left, right } = hourlyChartDimensions(container, hours, step);
+  const step = hourlyChartTickStep(hours, bucketHours, maxTicks);
   const height = 300, top = 16, bottom = 54;
   const plotWidth = width - left - right, plotHeight = height - top - bottom;
   const x = index => left + (index + 0.5) / count * plotWidth;
@@ -94,7 +100,7 @@ function renderSpreadCharts(container, rows, start, end, enabled = [true, true, 
     <div class="spread-toggles" role="group" aria-label="Spread series" style="right: ${right / width * 100}%">
       ${labels.map((label, index) => `<button type="button" aria-pressed="${enabled[index]}" aria-label="${label} spread" style="--series-color:${colors[index]}">${label.slice(1)}</button>`).join('')}
     </div>
-    <div class="chart-scroll"><svg style="min-width: ${minWidth}px" viewBox="0 0 ${width} ${height}" role="img" aria-label="Spreads in basis points, ${bucketHours}-hour periods, UTC">
+    <div class="chart-scroll"><svg viewBox="0 0 ${width} ${height}" role="img" aria-label="Spreads in basis points, ${bucketHours}-hour periods, UTC">
       <defs><clipPath id="spread-clip"><rect x="${left}" y="${top}" width="${plotWidth}" height="${plotHeight}"/></clipPath></defs>
       <g fill="var(--muted)" font-size="11"><g class="spread-grid">${renderGrid()}</g>${ticks}</g>
       <g class="spread-series-container" clip-path="url(#spread-clip)">${renderSeries()}</g>
@@ -194,11 +200,11 @@ function roundChartAxis(values, zeroBased = false) {
 
 function renderNotionalPriceChart(container, rows, start, end) {
   if (!rows.length) return;
-  const { hours, bucketHours, buckets, startMs, label } = hourlyChartBuckets(rows, start, end);
+  const { width, left, right, maxBars, maxTicks } = hourlyChartDimensions(container);
+  const { hours, bucketHours, buckets, startMs, label } = hourlyChartBuckets(rows, start, end, maxBars);
   const hourMs = 3600000, count = buckets.length;
   const priceLabel = bucketHours === 1 ? 'Start price' : 'Average start price';
-  const step = hours <= 24 ? 3 : hours <= 48 ? 6 : hours <= 96 ? 12 : 24;
-  const { width, minWidth, left, right } = hourlyChartDimensions(container, hours, step);
+  const step = hourlyChartTickStep(hours, bucketHours, maxTicks);
   const height = 300;
   const top = 30, bottom = 54;
   const plotWidth = width - left - right, plotHeight = height - top - bottom;
@@ -232,7 +238,7 @@ function renderNotionalPriceChart(container, rows, start, end) {
   card.className = 'spread-chart';
   card.innerHTML = `<h2>Notional traded and ${priceLabel.toLowerCase()} <span class="source">UTC · ${bucketHours}h periods</span></h2>
     <div class="chart-legend"><span><i style="background:#2563eb;height:10px"></i>Notional traded · left axis</span><span><i style="background:#b45309"></i>${priceLabel} · right axis</span></div>
-    <div class="chart-scroll"><svg style="min-width: ${minWidth}px" viewBox="0 0 ${width} ${height}" role="img" aria-label="Notional traded as bars with ${priceLabel.toLowerCase()} as a line, ${bucketHours}-hour periods, UTC">
+    <div class="chart-scroll"><svg viewBox="0 0 ${width} ${height}" role="img" aria-label="Notional traded as bars with ${priceLabel.toLowerCase()} as a line, ${bucketHours}-hour periods, UTC">
       <g fill="var(--muted)" font-size="11"><text x="${left}" y="14">Notional</text><text x="${width - right}" y="14" text-anchor="end">Price</text>${grid}${priceTicks}${ticks}</g>
       <g class="notional-bars" fill="#2563eb" fill-opacity="0.55">${bars}</g>
       <g class="start-price-series"><path d="${path}" fill="none" stroke="#b45309" stroke-width="2"/><g fill="#b45309">${dots}</g></g>
