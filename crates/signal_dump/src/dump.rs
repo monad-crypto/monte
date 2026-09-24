@@ -87,11 +87,11 @@ impl HistoricalSignalDumpRun {
         })
     }
 
-    fn run_capture(&mut self) -> Result<()> {
-        self.run_capture_chunked(REPLAY_CHUNK_NS)
-    }
-
-    fn run_capture_chunked(&mut self, chunk_ns: Timestamp) -> Result<()> {
+    fn run_capture_chunked(
+        &mut self,
+        chunk_ns: Timestamp,
+        writer: Option<&mut dyn Write>,
+    ) -> Result<()> {
         let mut packets = self.replay.load_continuous_packet_stream(chunk_ns)?;
         #[cfg(feature = "profiling")]
         let profiling = self.data_capture.profile.enabled();
@@ -101,6 +101,7 @@ impl HistoricalSignalDumpRun {
             let mut handler = SignalDumpCsvHandler {
                 market_data: &mut self.market_data,
                 data_capture: &mut self.data_capture,
+                writer,
             };
             // Loading happens lazily in next(), so time it separately from signal evaluation.
             #[cfg(feature = "profiling")]
@@ -135,16 +136,9 @@ impl HistoricalSignalDumpRun {
     }
 
     pub(crate) fn write_csv<W: Write>(&mut self, writer: &mut W) -> Result<()> {
-        self.run_capture()?;
-
-        #[cfg(feature = "profiling")]
-        {
-            self.data_capture.write_csv_profiled(writer)?;
-        }
-        #[cfg(not(feature = "profiling"))]
-        {
-            self.data_capture.write_csv(writer)?;
-        }
+        self.run_capture_chunked(REPLAY_CHUNK_NS, Some(writer))?;
+        // End-of-run finalization leaves unfulfilled event lookaheads blank.
+        self.data_capture.write_ready_csv(writer, true)?;
         Ok(())
     }
 

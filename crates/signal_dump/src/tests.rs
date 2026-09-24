@@ -980,6 +980,7 @@ fn run_capture_packets_with_event_loop(
         let mut handler = SignalDumpCsvHandler {
             market_data,
             data_capture,
+            writer: None,
         };
         event_loop.run_replay(packets, &mut handler).unwrap();
     }

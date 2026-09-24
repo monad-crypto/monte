@@ -205,6 +205,12 @@ CSV output contains:
 - one column per lookahead, blank when the lookahead does not fire before the
   capture end or its snapshotted signal is invalid.
 
+Rows are written incrementally in capture order and released from memory once
+their lookaheads resolve. Unresolved lookaheads can delay subsequent rows until
+the run finishes. A failed run may leave a partial CSV; only a successful exit
+indicates complete output. See [capture memory](profiling.md#capture-input-memory)
+for details.
+
 ## Example
 
 This samples fixed-notional depth once per second for one instrument.

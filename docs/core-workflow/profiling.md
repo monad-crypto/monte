@@ -219,9 +219,21 @@ parser/book state between windows, and the capture retains its signal, sampler,
 and lookahead state; later windows do not reapply seed snapshots. Consumed input
 packets are released as replay proceeds.
 
-This bounds the requested input window, not total capture memory: captured rows
-and pending lookaheads still accumulate until CSV output is written. Strategy
-simulation continues to use its existing replay paths.
+CSV output is also incremental: after each packet or clock tick, completed rows
+are written in capture order through the buffered writer and released. Without
+lookaheads, output memory covers only rows from the current callback. With time
+lookaheads, rows are retained until their lookahead targets are fulfilled;
+lookaheads beyond the capture end remain blank and do not delay writing.
+
+This is not a hard bound on total capture memory. An unresolved trade-count,
+BBO-change, volume, or signal lookahead can hold up the front of the output queue,
+retaining later rows and pending lookahead state until completion. At completion,
+unfulfilled lookahead cells remain blank. Strategy simulation continues to use
+its existing replay paths.
+
+A replay or output error can leave a partial CSV on disk. Treat output as complete
+only when the command exits successfully. `csv_total` and `csv_rows` now measure
+incremental serialization during replay as well as the final drain.
 
 Each window rescans the archive files it overlaps and keeps a record only when
 that record's own timestamp falls in the window. Archives are not sorted -- live

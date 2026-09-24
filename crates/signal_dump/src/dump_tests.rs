@@ -44,6 +44,7 @@ fn unchunked_csv(config: DataCaptureConfig) -> String {
     let mut handler = SignalDumpCsvHandler {
         market_data: &mut run.market_data,
         data_capture: &mut run.data_capture,
+        writer: None,
     };
     run.event_loop.run_replay(packets, &mut handler).unwrap();
     run.data_capture
@@ -66,18 +67,34 @@ fn chunks_preserve_books_signals_clocks_and_lookaheads_across_feeds() {
             let mut run =
                 HistoricalSignalDumpRun::new(config(&instruments), Some(fixture_root()), None)
                     .unwrap();
-            run.run_capture_chunked(chunk_ns).unwrap();
+            run.run_capture_chunked(chunk_ns, None).unwrap();
             assert_eq!(
                 run.data_capture.to_csv(),
                 expected,
                 "feeds {instruments:?}, chunk {chunk_ns}"
+            );
+            let mut streamed_run =
+                HistoricalSignalDumpRun::new(config(&instruments), Some(fixture_root()), None)
+                    .unwrap();
+            let mut output = Vec::new();
+            streamed_run
+                .run_capture_chunked(chunk_ns, Some(&mut output))
+                .unwrap();
+            streamed_run
+                .data_capture
+                .write_ready_csv(&mut output, true)
+                .unwrap();
+            assert_eq!(
+                String::from_utf8(output).unwrap(),
+                expected,
+                "streamed feeds {instruments:?}, chunk {chunk_ns}"
             );
         }
     }
 }
 
 #[test]
-fn chunked_read_errors_are_returned_before_writing_csv() {
+fn chunked_read_errors_propagate_even_after_streaming_output() {
     let mut run =
         HistoricalSignalDumpRun::new(config(&["KURU.MONUSDC"]), Some(fixture_root()), None)
             .unwrap();
@@ -91,7 +108,8 @@ fn chunked_read_errors_are_returned_before_writing_csv() {
     .unwrap();
     let mut output = Vec::new();
     assert!(run.write_csv(&mut output).is_err());
-    assert!(output.is_empty());
+    // Clock samples may already have been streamed before the lazy read error surfaces.
+    assert!(output.starts_with(b"timestamp,"));
 }
 
 #[test]
@@ -110,7 +128,7 @@ fn empty_chunks_preserve_clock_samples() {
         None,
     )
     .unwrap();
-    run.run_capture_chunked(2_000_000_000).unwrap();
+    run.run_capture_chunked(2_000_000_000, None).unwrap();
     assert_eq!(run.data_capture.to_csv(), expected);
     assert_eq!(expected.lines().count(), 5);
 }
@@ -129,6 +147,6 @@ fn continuation_does_not_reseed_stale_orders_or_drop_boundary_trades() {
     );
     let expected = unchunked_csv(capture.clone());
     let mut run = HistoricalSignalDumpRun::new(capture, Some(fixture_root()), None).unwrap();
-    run.run_capture_chunked(60_000_000_000).unwrap();
+    run.run_capture_chunked(60_000_000_000, None).unwrap();
     assert_eq!(run.data_capture.to_csv(), expected);
 }

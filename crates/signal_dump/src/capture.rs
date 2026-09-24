@@ -17,22 +17,25 @@ use anyhow::{Result, anyhow, bail};
 #[cfg(feature = "profiling")]
 use std::time::Instant;
 use std::{
-    collections::{BTreeMap, BTreeSet},
-    fmt::Write as _,
-    io::{self, Write as IoWrite},
+    collections::{BTreeMap, BTreeSet, VecDeque},
+    io::Write,
 };
 
-pub(crate) struct SignalDumpCsvHandler<'a> {
+#[path = "capture_output.rs"]
+mod output;
+
+pub(crate) struct SignalDumpCsvHandler<'a, 'w> {
     pub(crate) market_data: &'a mut MarketDataEngine,
     pub(crate) data_capture: &'a mut DataCaptureProcess,
+    pub(crate) writer: Option<&'w mut dyn Write>,
 }
 
-impl EventLoopHandler for SignalDumpCsvHandler<'_> {
+impl EventLoopHandler for SignalDumpCsvHandler<'_, '_> {
     type Error = anyhow::Error;
 
     fn on_clock_tick(&mut self, tick: ClockTick) -> Result<()> {
         self.data_capture.on_clock_tick(tick, self.market_data);
-        Ok(())
+        self.write_ready_rows()
     }
 
     fn on_market_data_packet(&mut self, packet: MarketDataPacket) -> Result<()> {
@@ -41,7 +44,7 @@ impl EventLoopHandler for SignalDumpCsvHandler<'_> {
             .fulfill_time_lookaheads_before(packet_timestamp, self.market_data);
         apply_packet_to_capture(packet, self.market_data, self.data_capture);
         finish_packet_capture(packet_timestamp, self.market_data, self.data_capture);
-        Ok(())
+        self.write_ready_rows()
     }
 }
 
@@ -228,7 +231,10 @@ pub(crate) struct DataCaptureProcess {
     signal_ids: Vec<SignalId>,
     signal_indices: Option<Vec<usize>>,
     columns: Vec<String>,
-    rows: Vec<CaptureRow>,
+    rows: VecDeque<CaptureRow>,
+    // Lookahead instances use absolute row indices even after the queue drains.
+    first_row_index: usize,
+    csv_header_written: bool,
     #[cfg(feature = "profiling")]
     pub(crate) profile: SignalDumpProfile,
 }
@@ -238,6 +244,7 @@ struct CaptureRow {
     sampler_fired: Vec<bool>,
     signal_values: Vec<String>,
     lookahead_values: Vec<Option<String>>,
+    pending_lookaheads: usize,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -414,7 +421,9 @@ impl DataCaptureProcess {
             signal_ids,
             signal_indices: None,
             columns,
-            rows: Vec::new(),
+            rows: VecDeque::new(),
+            first_row_index: 0,
+            csv_header_written: false,
             #[cfg(feature = "profiling")]
             profile: SignalDumpProfile::default(),
         })
@@ -861,11 +870,18 @@ impl DataCaptureProcess {
         engine: &MarketDataEngine,
     ) {
         let value = formatted_signal_snapshot(engine, &instance.signal);
-        if let Some(row) = self.rows.get_mut(instance.row_index)
-            && let Some(column) = row.lookahead_values.get_mut(instance.lookahead_index)
-        {
-            *column = Some(value);
-        }
+        let index = instance
+            .row_index
+            .checked_sub(self.first_row_index)
+            .expect("pending lookahead row has not been written");
+        let row = self
+            .rows
+            .get_mut(index)
+            .expect("pending lookahead row exists");
+        let column = &mut row.lookahead_values[instance.lookahead_index];
+        debug_assert!(column.is_none());
+        *column = Some(value);
+        row.pending_lookaheads -= 1;
     }
 
     pub(crate) fn record_cycle_signal_notifications(&mut self, cycles: &[MarketDataEngineCycle]) {
@@ -890,7 +906,7 @@ impl DataCaptureProcess {
     ) {
         #[cfg(feature = "profiling")]
         let start = self.profile.enabled().then(Instant::now);
-        let row_index = self.rows.len();
+        let row_index = self.first_row_index + self.rows.len();
         #[cfg(feature = "profiling")]
         let signal_start = self.profile.enabled().then(Instant::now);
         if self.signal_indices.is_none() {
@@ -910,11 +926,12 @@ impl DataCaptureProcess {
                 .row_signal_snapshots
                 .record(signal_start.elapsed());
         }
-        self.rows.push(CaptureRow {
+        self.rows.push_back(CaptureRow {
             timestamp_ns,
             sampler_fired,
             signal_values,
             lookahead_values: vec![None; self.lookaheads.len()],
+            pending_lookaheads: 0,
         });
         #[cfg(feature = "profiling")]
         let instantiate_start = self.profile.enabled().then(Instant::now);
@@ -930,6 +947,10 @@ impl DataCaptureProcess {
                 {
                     self.profile.lookahead_instances_created += 1;
                 }
+                self.rows
+                    .back_mut()
+                    .expect("just appended row")
+                    .pending_lookaheads += 1;
                 match instance.kind() {
                     LookaheadKind::Time => {
                         let target_ns = instance
@@ -999,112 +1020,4 @@ impl DataCaptureProcess {
             }
         }
     }
-
-    #[cfg_attr(feature = "profiling", allow(dead_code))]
-    pub(crate) fn to_csv(&self) -> String {
-        let mut csv = String::new();
-        self.write_csv_header(&mut csv);
-        for row in &self.rows {
-            row.write_csv_line(&mut csv);
-        }
-        csv
-    }
-
-    #[cfg_attr(feature = "profiling", allow(dead_code))]
-    pub(crate) fn write_csv<W: IoWrite>(&self, writer: &mut W) -> io::Result<()> {
-        self.write_csv_header_to(writer)?;
-        for row in &self.rows {
-            row.write_csv_line_to(writer)?;
-        }
-        Ok(())
-    }
-
-    #[cfg(feature = "profiling")]
-    pub(crate) fn write_csv_profiled<W: IoWrite>(&mut self, writer: &mut W) -> io::Result<()> {
-        let start = self.profile.enabled().then(Instant::now);
-        self.write_csv_header_to(writer)?;
-        for row in &self.rows {
-            let row_start = self.profile.enabled().then(Instant::now);
-            row.write_csv_line_to(writer)?;
-            if let Some(row_start) = row_start {
-                self.profile.csv_rows.record(row_start.elapsed());
-            }
-        }
-        if let Some(start) = start {
-            self.profile.csv_total.record(start.elapsed());
-        }
-        Ok(())
-    }
-
-    fn write_csv_header(&self, csv: &mut String) {
-        write_csv_cells(csv, self.columns.iter().map(String::as_str));
-        csv.push('\n');
-    }
-
-    fn write_csv_header_to<W: IoWrite>(&self, writer: &mut W) -> io::Result<()> {
-        write_csv_cells_to(writer, self.columns.iter().map(String::as_str))?;
-        writer.write_all(b"\n")
-    }
-}
-
-impl CaptureRow {
-    fn write_csv_line(&self, csv: &mut String) {
-        write!(csv, "{}", self.timestamp_ns).expect("write to string");
-        for fired in &self.sampler_fired {
-            csv.push(',');
-            csv.push_str(if *fired { "1" } else { "0" });
-        }
-        for value in &self.signal_values {
-            csv.push(',');
-            csv.push_str(value);
-        }
-        for value in &self.lookahead_values {
-            csv.push(',');
-            if let Some(value) = value {
-                csv.push_str(value);
-            }
-        }
-        csv.push('\n');
-    }
-
-    fn write_csv_line_to<W: IoWrite>(&self, writer: &mut W) -> io::Result<()> {
-        write!(writer, "{}", self.timestamp_ns)?;
-        for fired in &self.sampler_fired {
-            writer.write_all(b",")?;
-            writer.write_all(if *fired { b"1" } else { b"0" })?;
-        }
-        for value in &self.signal_values {
-            writer.write_all(b",")?;
-            writer.write_all(value.as_bytes())?;
-        }
-        for value in &self.lookahead_values {
-            writer.write_all(b",")?;
-            if let Some(value) = value {
-                writer.write_all(value.as_bytes())?;
-            }
-        }
-        writer.write_all(b"\n")
-    }
-}
-
-fn write_csv_cells<'a>(csv: &mut String, cells: impl IntoIterator<Item = &'a str>) {
-    for (index, cell) in cells.into_iter().enumerate() {
-        if index > 0 {
-            csv.push(',');
-        }
-        csv.push_str(cell);
-    }
-}
-
-fn write_csv_cells_to<'a, W: IoWrite>(
-    writer: &mut W,
-    cells: impl IntoIterator<Item = &'a str>,
-) -> io::Result<()> {
-    for (index, cell) in cells.into_iter().enumerate() {
-        if index > 0 {
-            writer.write_all(b",")?;
-        }
-        writer.write_all(cell.as_bytes())?;
-    }
-    Ok(())
 }
