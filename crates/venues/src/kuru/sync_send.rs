@@ -29,12 +29,15 @@ const SYNC_SEND_TIMEOUT: Duration = Duration::from_secs(10);
 const SYNC_SEND_TIMEOUT_CODE: i64 = 4;
 const GAS_PRICE_REFRESH: Duration = Duration::from_secs(1);
 /// How long to wait for in-flight sends to finish before refreshing the nonce.
-/// Each send ends within `SYNC_SEND_TIMEOUT`; the slack covers thread scheduling.
-const QUIESCE_TIMEOUT: Duration = SYNC_SEND_TIMEOUT.saturating_add(Duration::from_secs(2));
+/// A send that got no answer makes a second call to resend, so it ends within
+/// two `SYNC_SEND_TIMEOUT`s; the slack covers thread scheduling.
+const QUIESCE_TIMEOUT: Duration = SYNC_SEND_TIMEOUT
+    .saturating_mul(2)
+    .saturating_add(Duration::from_secs(2));
 const QUIESCE_POLL: Duration = Duration::from_millis(5);
-/// Ceiling on concurrent send threads. A hung endpoint holds each one for
-/// `SYNC_SEND_TIMEOUT`, so prod's 6 actions per 0.5 s tops out near 120; this
-/// leaves headroom and only trips when sends have stopped completing.
+/// Ceiling on concurrent send threads. A hung endpoint holds each one for the
+/// sync send plus the resend, so prod's 6 actions per 0.5 s tops out near 240;
+/// this only trips when sends have stopped completing.
 const MAX_IN_FLIGHT_SENDS: usize = 256;
 /// A send thread does one HTTP POST and a JSON decode, so it needs far less
 /// than the 2 MiB default.
