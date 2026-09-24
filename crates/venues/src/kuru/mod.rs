@@ -18,7 +18,7 @@ use std::fmt;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, mpsc};
 use std::thread::{self, JoinHandle};
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use tokio::net::TcpStream;
 use tokio_tungstenite::{MaybeTlsStream, WebSocketStream, connect_async, tungstenite::Message};
 
@@ -1238,6 +1238,10 @@ impl<C: KuruTransactionClient> KuruExecutionClient for KuruOnchainExecutionClien
 
 const KURU_ASYNC_COMMAND_QUEUE_CAPACITY: usize = 4096;
 const KURU_ASYNC_RECEIPT_POLL_INTERVAL: Duration = Duration::from_millis(50);
+/// How long a transaction may sit unconfirmed before the poller gives up on it.
+/// A send that never lands must surface: without this the poller would retry it
+/// forever while `check_health` stayed green.
+const KURU_RECEIPT_POLL_TIMEOUT: Duration = Duration::from_secs(30);
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct PendingKuruTransactionRequest {
@@ -1257,6 +1261,8 @@ struct PendingSubmittedKuruTransaction {
     pending: PendingKuruTransaction,
     action_timing: ActionLifecycleTimestamps,
     action_timing_sent: bool,
+    /// When to stop polling and report the transaction as unconfirmed.
+    poll_deadline: Instant,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -1304,6 +1310,7 @@ impl KuruAsyncExecutionClient {
                     submitted_rx,
                     event_tx,
                     action_timing_tx,
+                    fatal_tx,
                 );
             })
             .expect("failed to spawn Kuru receipt poll worker");
@@ -1508,6 +1515,7 @@ fn run_kuru_receipt_worker(
     submitted_rx: mpsc::Receiver<SubmittedKuruTransaction>,
     event_tx: mpsc::Sender<TimedKuruOrderEvent>,
     action_timing_tx: mpsc::Sender<TimedActionLifecycle>,
+    fatal_tx: mpsc::Sender<KuruClientError>,
 ) {
     let mut pending_by_hash = BTreeMap::new();
     let mut pending_hashes = VecDeque::new();
@@ -1533,6 +1541,7 @@ fn run_kuru_receipt_worker(
                             pending: submitted.pending,
                             action_timing: submitted.action_timing,
                             action_timing_sent: false,
+                            poll_deadline: Instant::now() + KURU_RECEIPT_POLL_TIMEOUT,
                         },
                     );
                 }
@@ -1585,16 +1594,55 @@ fn run_kuru_receipt_worker(
                         }
                     }
                 }
-                Ok(None) => pending_hashes.push_back(tx_hash),
+                Ok(None) => retry_or_expire(
+                    tx_hash,
+                    None,
+                    &mut pending_by_hash,
+                    &mut pending_hashes,
+                    &fatal_tx,
+                ),
                 Err(error) => {
                     eprintln!("failed to poll Kuru receipt for {tx_hash}: {error}");
-                    pending_hashes.push_back(tx_hash);
+                    retry_or_expire(
+                        tx_hash,
+                        Some(error),
+                        &mut pending_by_hash,
+                        &mut pending_hashes,
+                        &fatal_tx,
+                    );
                 }
             }
         }
 
         thread::sleep(KURU_ASYNC_RECEIPT_POLL_INTERVAL);
     }
+}
+
+/// Requeue a transaction that has no receipt yet, or drop it and report a fatal
+/// once it is past its deadline. Polling forever would hide a dead endpoint.
+fn retry_or_expire(
+    tx_hash: String,
+    error: Option<KuruClientError>,
+    pending_by_hash: &mut BTreeMap<String, PendingSubmittedKuruTransaction>,
+    pending_hashes: &mut VecDeque<String>,
+    fatal_tx: &mpsc::Sender<KuruClientError>,
+) {
+    let expired = pending_by_hash
+        .get(&tx_hash)
+        .is_some_and(|pending| Instant::now() >= pending.poll_deadline);
+    if !expired {
+        pending_hashes.push_back(tx_hash);
+        return;
+    }
+    let client_order_id = pending_by_hash
+        .remove(&tx_hash)
+        .map(|pending| pending.pending.client_order_id.to_string())
+        .unwrap_or_else(|| "unknown order".to_owned());
+    let detail = error.map_or_else(|| "no receipt".to_owned(), |error| error.to_string());
+    let _ = fatal_tx.send(KuruClientError::new(format!(
+        "Kuru transaction {tx_hash} for {client_order_id} unconfirmed after \
+         {KURU_RECEIPT_POLL_TIMEOUT:?}: {detail}"
+    )));
 }
 
 fn drain_submitted_kuru_transactions(
@@ -1613,6 +1661,7 @@ fn drain_submitted_kuru_transactions(
                         pending: submitted.pending,
                         action_timing: submitted.action_timing,
                         action_timing_sent: false,
+                        poll_deadline: Instant::now() + KURU_RECEIPT_POLL_TIMEOUT,
                     },
                 );
             }
@@ -1877,10 +1926,12 @@ impl KuruRpcTransactionClient {
         post_json_rpc(&self.http, &self.rpc_url, method, params).map_err(KuruClientError::from)
     }
 
-    /// Assign the next nonce and sign; no RPC unless fees or nonce are unknown.
+    /// Sign at `nonce`; no RPC unless fees are unknown. The caller allocates the
+    /// nonce so it can hand a failed one back for reuse.
     fn sign_transaction(
         &mut self,
         request: &KuruTransactionRequest,
+        nonce: u64,
     ) -> Result<SignedKuruTransaction, KuruClientError> {
         let gas_limit = self.gas_limit(request)?;
         let (max_fee_per_gas, max_priority_fee_per_gas) = self.fees()?;
@@ -1889,7 +1940,6 @@ impl KuruRpcTransactionClient {
                 "max_fee_per_gas {max_fee_per_gas} is below max_priority_fee_per_gas {max_priority_fee_per_gas}"
             )));
         }
-        let nonce = self.next_nonce()?;
         let to = parse_evm_address("transaction.to", &request.to)?;
         let transaction = Eip1559Transaction {
             chain_id: self.chain_id,
@@ -1903,13 +1953,30 @@ impl KuruRpcTransactionClient {
         };
         let raw = self.signer.sign_eip1559(&transaction)?;
         let tx_hash = hex_data(&Keccak256::digest(&raw));
-        Ok(SignedKuruTransaction { raw, tx_hash })
+        Ok(SignedKuruTransaction {
+            raw,
+            tx_hash,
+            nonce,
+        })
     }
 }
 
 struct SignedKuruTransaction {
     raw: Vec<u8>,
     tx_hash: String,
+    nonce: u64,
+}
+
+/// The chain disagrees with our nonce sequence, so the local sequence and any
+/// reusable nonces are worthless; only a refetch recovers. Every other rejection
+/// leaves the nonce unused and reusable.
+fn is_nonce_error(error: &KuruClientError) -> bool {
+    let message = error.message().to_ascii_lowercase();
+    message.contains("nonce too low")
+        || message.contains("nonce too high")
+        || message.contains("invalid nonce")
+        || message.contains("incorrect nonce")
+        || message.contains("nonce has already been used")
 }
 
 struct KuruRpcReceiptClient {
@@ -3192,6 +3259,52 @@ mod tests {
         SubmitIoc(KuruIocOrderRequest),
         Modify(KuruModifyOrderRequest),
         Cancel(KuruCancelOrderRequest),
+    }
+
+    fn expiring_pending(deadline: Instant) -> PendingSubmittedKuruTransaction {
+        PendingSubmittedKuruTransaction {
+            pending: PendingKuruTransaction::submit_limit(ClientOrderId::from("c1"), Side::Buy),
+            action_timing: ActionLifecycleTimestamps::default(),
+            action_timing_sent: false,
+            poll_deadline: deadline,
+        }
+    }
+
+    #[test]
+    fn unconfirmed_receipts_requeue_until_the_deadline_then_report_a_fatal() {
+        let (fatal_tx, fatal_rx) = mpsc::channel();
+        let mut pending_by_hash = BTreeMap::new();
+        let mut pending_hashes = VecDeque::new();
+        pending_by_hash.insert(
+            "0xaa".to_owned(),
+            expiring_pending(Instant::now() + Duration::from_secs(30)),
+        );
+
+        retry_or_expire(
+            "0xaa".to_owned(),
+            None,
+            &mut pending_by_hash,
+            &mut pending_hashes,
+            &fatal_tx,
+        );
+        assert_eq!(pending_hashes.pop_front().as_deref(), Some("0xaa"));
+        assert!(pending_by_hash.contains_key("0xaa"));
+        assert!(fatal_rx.try_recv().is_err());
+
+        // A transaction that never lands must surface rather than poll forever.
+        pending_by_hash.insert("0xaa".to_owned(), expiring_pending(Instant::now()));
+        retry_or_expire(
+            "0xaa".to_owned(),
+            Some(KuruClientError::new("connection refused")),
+            &mut pending_by_hash,
+            &mut pending_hashes,
+            &fatal_tx,
+        );
+        assert!(pending_hashes.is_empty());
+        assert!(pending_by_hash.is_empty());
+        let fatal = fatal_rx.try_recv().unwrap().to_string();
+        assert!(fatal.contains("0xaa"), "{fatal}");
+        assert!(fatal.contains("connection refused"), "{fatal}");
     }
 
     #[derive(Default)]

@@ -4,12 +4,21 @@
 //! The signer assigns nonces in order and signs, then gives each transaction its
 //! own thread for the blocking call, so actions never queue behind each other.
 //! A send that may be live but got no receipt is resent once and handed to the
-//! receipt poller by its locally computed hash. Any other error, including a
-//! nonce error, is fatal. The signer keeps running and re-fetches the nonce, so
-//! graceful-shutdown cancels can still be sent.
+//! receipt poller by its locally computed hash; the poller gives up on it after
+//! `KURU_RECEIPT_POLL_TIMEOUT` and reports a fatal. Any other error, including a
+//! nonce error, is fatal. The signer keeps running so graceful-shutdown cancels
+//! can still be sent.
+//!
+//! A rejected send leaves its nonce unused while later sends are already live at
+//! higher nonces, so the signer reuses that one nonce rather than refetching:
+//! the node reports the unused nonce as next pending, and refetching would hand
+//! out the live ones a second time. A nonce error means the chain disagrees with
+//! the whole sequence, so that alone forces a refetch.
 
-use std::sync::Weak;
-use std::sync::atomic::AtomicBool;
+use std::collections::BTreeSet;
+use std::sync::atomic::{AtomicBool, AtomicUsize};
+use std::sync::{Mutex, Weak};
+use std::time::Instant;
 
 use super::*;
 
@@ -17,6 +26,10 @@ const SYNC_SEND_TIMEOUT: Duration = Duration::from_secs(10);
 /// EIP-7966 "no receipt before the node's timeout" (5 s on Monad): may still land.
 const SYNC_SEND_TIMEOUT_CODE: i64 = 4;
 const GAS_PRICE_REFRESH: Duration = Duration::from_secs(1);
+/// How long to wait for in-flight sends to finish before refreshing the nonce.
+/// Each send ends within `SYNC_SEND_TIMEOUT`; the slack covers thread scheduling.
+const QUIESCE_TIMEOUT: Duration = SYNC_SEND_TIMEOUT.saturating_add(Duration::from_secs(2));
+const QUIESCE_POLL: Duration = Duration::from_millis(5);
 
 pub(super) fn spawn(
     mut client: KuruRpcTransactionClient,
@@ -39,18 +52,25 @@ pub(super) fn spawn(
         action_timing_tx,
         fatal_tx,
         nonce_stale: Arc::new(AtomicBool::new(false)),
+        free_nonces: Arc::new(Mutex::new(BTreeSet::new())),
+        in_flight: Arc::new(AtomicUsize::new(0)),
     };
     thread::Builder::new()
         .name("kuru-tx-sign".to_owned())
         .spawn(move || {
             // Ends on Shutdown or when the client is dropped.
             while let Ok(KuruAsyncSendCommand::Send(request)) = command_rx.recv() {
-                if sender.nonce_stale.swap(false, Ordering::Relaxed) {
-                    client.next_nonce = None;
-                }
-                match client.sign_transaction(&request.request) {
+                let nonce = match sender.next_send_nonce(&mut client) {
+                    Ok(nonce) => nonce,
+                    Err(error) => {
+                        let _ = sender.fatal_tx.send(error);
+                        continue;
+                    }
+                };
+                match client.sign_transaction(&request.request, nonce) {
                     Ok(signed) => {
                         // One thread per in-flight send; each ends within SYNC_SEND_TIMEOUT.
+                        sender.in_flight.fetch_add(1, Ordering::SeqCst);
                         let sender = sender.clone();
                         thread::Builder::new()
                             .name("kuru-tx-sync".to_owned())
@@ -59,8 +79,8 @@ pub(super) fn spawn(
                     }
                     Err(error) => {
                         // Keep running so graceful-shutdown cancels can still be sent.
+                        sender.release_nonce(nonce);
                         let _ = sender.fatal_tx.send(error);
-                        client.next_nonce = None;
                     }
                 }
             }
@@ -77,12 +97,83 @@ struct SyncSender {
     event_tx: mpsc::Sender<TimedKuruOrderEvent>,
     action_timing_tx: mpsc::Sender<TimedActionLifecycle>,
     fatal_tx: mpsc::Sender<KuruClientError>,
-    /// Set after a rejected send; the signer then re-fetches the nonce.
+    /// Set after a nonce error; the signer then re-fetches the nonce.
     nonce_stale: Arc<AtomicBool>,
+    /// Nonces that were allocated but never reached the chain. Reused before any
+    /// new nonce, so the gap they leave cannot strand live higher-nonce sends.
+    free_nonces: Arc<Mutex<BTreeSet<u64>>>,
+    /// Sends that have been signed but have not finished. The signer drains this
+    /// before refreshing the nonce so a refresh cannot reissue a live nonce.
+    in_flight: Arc<AtomicUsize>,
+}
+
+/// Decrements the in-flight count when a send thread ends, including on panic.
+struct InFlightGuard(Arc<AtomicUsize>);
+
+impl Drop for InFlightGuard {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, Ordering::SeqCst);
+    }
 }
 
 impl SyncSender {
+    /// Reuse the lowest unused nonce, else continue the local sequence. A nonce
+    /// error is the one case where the local sequence cannot be trusted at all.
+    fn next_send_nonce(
+        &self,
+        client: &mut KuruRpcTransactionClient,
+    ) -> Result<u64, KuruClientError> {
+        if self.nonce_stale.swap(false, Ordering::Relaxed) {
+            // A refetch must not race sends that have not reached the node yet.
+            self.await_quiesced();
+            // A refetched sequence supersedes anything held for reuse.
+            self.clear_free_nonces();
+            client.next_nonce = None;
+        }
+        if let Some(nonce) = self.take_free_nonce() {
+            return Ok(nonce);
+        }
+        client.next_nonce()
+    }
+
+    fn clear_free_nonces(&self) {
+        self.free_nonces
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clear();
+    }
+
+    fn take_free_nonce(&self) -> Option<u64> {
+        self.free_nonces
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .pop_first()
+    }
+
+    fn release_nonce(&self, nonce: u64) {
+        self.free_nonces
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .insert(nonce);
+    }
+
+    /// Block until no send is in flight. Bounded: a send that outlives
+    /// `QUIESCE_TIMEOUT` has already broken the timeout the HTTP client enforces.
+    fn await_quiesced(&self) {
+        let deadline = Instant::now() + QUIESCE_TIMEOUT;
+        while self.in_flight.load(Ordering::SeqCst) > 0 {
+            if Instant::now() >= deadline {
+                eprintln!(
+                    "Kuru sends still in flight after {QUIESCE_TIMEOUT:?}; refreshing nonce anyway"
+                );
+                return;
+            }
+            thread::sleep(QUIESCE_POLL);
+        }
+    }
+
     fn send(self, signed: SignedKuruTransaction, request: PendingKuruTransactionRequest) {
+        let _in_flight = InFlightGuard(self.in_flight.clone());
         let rpc_submit_start_ts = now_timestamp_ns();
         let result = post_json_rpc::<KuruRpcTransactionReceipt>(
             &self.http,
@@ -117,17 +208,32 @@ impl SyncSender {
             Err(error) if error.may_be_live || error.code == Some(SYNC_SEND_TIMEOUT_CODE) => {
                 // A gateway error may mean the node never saw the transaction.
                 // Resending the same bytes is harmless if it did ("already known").
-                let _ = post_json_rpc::<String>(
+                let resend = post_json_rpc::<String>(
                     &self.http,
                     &self.rpc_url,
                     "eth_sendRawTransaction",
                     json!([hex_data(&signed.raw)]),
                 );
+                // Not fatal on its own: the original send may still be live, and
+                // the receipt poller decides. Worth seeing when an endpoint is down.
+                if let Err(resend_error) = resend {
+                    eprintln!(
+                        "Kuru resend for {} failed: {}",
+                        request.request.client_order_id, resend_error.message
+                    );
+                }
                 self.poll(signed, request, action_timing, error.message);
             }
             Err(error) => {
-                self.nonce_stale.store(true, Ordering::Relaxed);
-                let _ = self.fatal_tx.send(error.into());
+                let error: KuruClientError = error.into();
+                if is_nonce_error(&error) {
+                    self.nonce_stale.store(true, Ordering::Relaxed);
+                } else {
+                    // The node rejected it, so this nonce never lands. Later sends
+                    // are already live above it; reuse it instead of refetching.
+                    self.release_nonce(signed.nonce);
+                }
+                let _ = self.fatal_tx.send(error);
             }
         }
     }
@@ -143,11 +249,19 @@ impl SyncSender {
             "Kuru sync send for {} ({}) unconfirmed, polling receipt: {reason}",
             request.request.client_order_id, signed.tx_hash
         );
-        let _ = self.submitted_tx.send(SubmittedKuruTransaction {
-            tx_hash: signed.tx_hash,
-            pending: request.pending,
-            action_timing,
-        });
+        if self
+            .submitted_tx
+            .send(SubmittedKuruTransaction {
+                tx_hash: signed.tx_hash,
+                pending: request.pending,
+                action_timing,
+            })
+            .is_err()
+        {
+            let _ = self.fatal_tx.send(KuruClientError::new(
+                "Kuru receipt poll worker disconnected before transaction could be tracked",
+            ));
+        }
     }
 }
 
@@ -200,6 +314,16 @@ mod tests {
 
     const MARKET: &str = "0x00000000000000000000000000000000000000aa";
 
+    fn transaction_client(url: &str) -> KuruRpcTransactionClient {
+        let config = KuruRpcTransactionClientConfig::new(
+            url,
+            "0x0000000000000000000000000000000000000000000000000000000000000001",
+        )
+        .with_chain_id(143)
+        .with_fees(100, 2);
+        KuruRpcTransactionClient::try_new(config).unwrap()
+    }
+
     fn client(url: &str) -> KuruAsyncExecutionClient {
         let config = KuruRpcTransactionClientConfig::new(
             url,
@@ -239,6 +363,133 @@ mod tests {
             assert!(Instant::now() < deadline, "timed out waiting for an event");
             thread::sleep(Duration::from_millis(5));
         }
+    }
+
+    fn test_sender(
+        submitted_tx: mpsc::Sender<SubmittedKuruTransaction>,
+        fatal_tx: mpsc::Sender<KuruClientError>,
+    ) -> SyncSender {
+        SyncSender {
+            http: reqwest::blocking::Client::new(),
+            rpc_url: "http://127.0.0.1:1".to_owned(),
+            params: KuruOrderBookParams::new(1_000_000, 1_000_000, 6, 6),
+            submitted_tx,
+            event_tx: mpsc::channel().0,
+            action_timing_tx: mpsc::channel().0,
+            fatal_tx,
+            nonce_stale: Arc::new(AtomicBool::new(false)),
+            free_nonces: Arc::new(Mutex::new(BTreeSet::new())),
+            in_flight: Arc::new(AtomicUsize::new(0)),
+        }
+    }
+
+    fn pending_request() -> PendingKuruTransactionRequest {
+        PendingKuruTransactionRequest {
+            request: KuruTransactionRequest {
+                timestamp: 1,
+                client_order_id: ClientOrderId::from("c1"),
+                action: KuruOnchainAction::Cancel,
+                to: MARKET.to_owned(),
+                data: Vec::new(),
+                value: 0,
+            },
+            pending: PendingKuruTransaction::submit_limit(ClientOrderId::from("c1"), Side::Buy),
+        }
+    }
+
+    /// 10, 11 and 12 go out in parallel and 10 is rejected. 11 and 12 are already
+    /// live at the node, so the next send must fill the hole at 10 and the one
+    /// after it must continue at 13 rather than colliding with the live 11.
+    #[test]
+    fn a_rejected_nonce_is_reused_and_live_nonces_are_not_reissued() {
+        let (url, _server) = mock_rpc(vec![("eth_getTransactionCount", json!({"result": "0xa"}))]);
+        let mut client = transaction_client(&url);
+        let sender = test_sender(mpsc::channel().0, mpsc::channel().0);
+
+        let issued: Vec<u64> = (0..3)
+            .map(|_| sender.next_send_nonce(&mut client).unwrap())
+            .collect();
+        assert_eq!(issued, [10, 11, 12]);
+
+        sender.release_nonce(10);
+
+        assert_eq!(sender.next_send_nonce(&mut client).unwrap(), 10);
+        assert_eq!(sender.next_send_nonce(&mut client).unwrap(), 13);
+    }
+
+    /// A nonce error means the chain disagrees with the sequence, so the local
+    /// sequence and anything held for reuse are both discarded.
+    #[test]
+    fn a_nonce_error_refetches_and_drops_reusable_nonces() {
+        let (url, _server) = mock_rpc(vec![
+            ("eth_getTransactionCount", json!({"result": "0xa"})),
+            ("eth_getTransactionCount", json!({"result": "0x14"})),
+        ]);
+        let mut client = transaction_client(&url);
+        let sender = test_sender(mpsc::channel().0, mpsc::channel().0);
+
+        assert_eq!(sender.next_send_nonce(&mut client).unwrap(), 10);
+        sender.release_nonce(10);
+        sender.nonce_stale.store(true, Ordering::Relaxed);
+
+        assert_eq!(sender.next_send_nonce(&mut client).unwrap(), 20);
+    }
+
+    #[test]
+    fn nonce_refresh_waits_for_in_flight_sends() {
+        let sender = test_sender(mpsc::channel().0, mpsc::channel().0);
+        sender.in_flight.fetch_add(1, Ordering::SeqCst);
+        let guard = InFlightGuard(sender.in_flight.clone());
+        thread::spawn(move || {
+            thread::sleep(Duration::from_millis(50));
+            drop(guard);
+        });
+
+        // Refreshing here would reissue the nonce the in-flight send already holds.
+        let start = Instant::now();
+        sender.await_quiesced();
+        assert_eq!(sender.in_flight.load(Ordering::SeqCst), 0);
+        assert!(start.elapsed() >= Duration::from_millis(50));
+    }
+
+    #[test]
+    fn in_flight_guard_releases_on_panic() {
+        let in_flight = Arc::new(AtomicUsize::new(1));
+        let guard = InFlightGuard(in_flight.clone());
+        let _ = thread::spawn(move || {
+            let _guard = guard;
+            panic!("send thread died");
+        })
+        .join();
+        assert_eq!(in_flight.load(Ordering::SeqCst), 0);
+    }
+
+    #[test]
+    fn poll_reports_a_fatal_when_the_receipt_worker_is_gone() {
+        let (submitted_tx, submitted_rx) = mpsc::channel();
+        let (fatal_tx, fatal_rx) = mpsc::channel();
+        let sender = test_sender(submitted_tx, fatal_tx);
+        // A live transaction must not go untracked without anyone noticing.
+        drop(submitted_rx);
+
+        sender.poll(
+            SignedKuruTransaction {
+                raw: vec![1, 2, 3],
+                tx_hash: "0xaa".to_owned(),
+                nonce: 10,
+            },
+            pending_request(),
+            ActionLifecycleTimestamps::default(),
+            "no receipt".to_owned(),
+        );
+
+        assert!(
+            fatal_rx
+                .try_recv()
+                .unwrap()
+                .to_string()
+                .contains("receipt poll worker disconnected")
+        );
     }
 
     #[test]
@@ -308,11 +559,6 @@ mod tests {
                 "eth_sendRawTransactionSync",
                 json!({"error": {"code": -32000, "message": "insufficient funds"}}),
             ),
-            (
-                "eth_getTransactionCount",
-                json!({"error": {"code": -32005, "message": "rate limited"}}),
-            ),
-            ("eth_getTransactionCount", json!({"result": "0x5"})),
             ("eth_sendRawTransactionSync", receipt("0x1")),
         ]);
         let mut client = client(&url);
@@ -323,7 +569,40 @@ mod tests {
                 .message()
                 .contains("insufficient funds")
         );
-        // Shutdown cancels: the nonce re-fetch fails, then the next one sends.
+        // Shutdown cancels still send, on the nonce the rejected send left unused.
+        cancel(&mut client);
+        wait_for_event(&mut client);
+
+        let params = server.join().unwrap();
+        assert_eq!(params[1], params[2], "reuses the unmined nonce");
+    }
+
+    /// Only a nonce error refetches. The sequence is worthless then, so the next
+    /// send must not reuse the nonce the rejected one held.
+    #[test]
+    fn sync_send_nonce_error_refetches_before_the_next_send() {
+        let (url, server) = mock_rpc(vec![
+            ("eth_getTransactionCount", json!({"result": "0x5"})),
+            (
+                "eth_sendRawTransactionSync",
+                json!({"error": {"code": -32000, "message": "nonce too low"}}),
+            ),
+            (
+                "eth_getTransactionCount",
+                json!({"error": {"code": -32005, "message": "rate limited"}}),
+            ),
+            ("eth_getTransactionCount", json!({"result": "0x9"})),
+            ("eth_sendRawTransactionSync", receipt("0x1")),
+        ]);
+        let mut client = client(&url);
+
+        cancel(&mut client);
+        assert!(
+            wait_for_fatal(&mut client)
+                .message()
+                .contains("nonce too low")
+        );
+        // The re-fetch fails, then the next one sends.
         cancel(&mut client);
         assert!(
             wait_for_fatal(&mut client)
@@ -334,7 +613,10 @@ mod tests {
         wait_for_event(&mut client);
 
         let params = server.join().unwrap();
-        assert_eq!(params[1], params[4], "reuses the unmined nonce");
+        assert_ne!(
+            params[1], params[4],
+            "refetched nonce, not the rejected one"
+        );
     }
 
     #[test]

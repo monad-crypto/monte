@@ -102,10 +102,20 @@ KURU_CHAIN_ID=...
 
 Each Kuru transaction is sent with one `eth_sendRawTransactionSync` call, which
 returns the receipt. A send that gets no answer is resent once and falls back to
-receipt polling. Any other send error, including a nonce error, stops the
-strategy. Sends run concurrently, so transactions signed after the rejected one
-can still land during shutdown; after such a stop, check the account's resting
-orders on the book and cancel any the bot does not know about.
+receipt polling; if no receipt arrives within 30 s the transaction is reported
+unconfirmed and stops the strategy, so a dead RPC endpoint surfaces instead of
+leaving every order pending. Any other send error, including a nonce error,
+stops the strategy. Sends run concurrently, so transactions signed after the
+rejected one can still land during shutdown; after such a stop, check the
+account's resting orders on the book and cancel any the bot does not know about.
+
+A rejected send leaves its nonce unused while later sends are already live at
+higher nonces. The signer reuses that nonce for its next send rather than asking
+the node: the node reports the unused nonce as next pending, so refetching would
+hand out the live nonces a second time and one transaction of each colliding
+pair would be dropped with no event. Only a nonce error, which means the chain
+disagrees with the whole sequence, triggers a refetch; that path first waits for
+in-flight sends to finish.
 
 `rpc_submit_done_ts` is the receipt time. `chain_block_ts` and
 `receipt_poll_start_ts` are set only for polled fallbacks.
