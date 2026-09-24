@@ -1,0 +1,105 @@
+//! Conversion at the consumer boundary; archives and NATS retain venue units.
+use algo_mm_engine::{
+    AccountTradeUpdate, AddOrderUpdate, CancelOrderUpdate, ChangeOrderUpdate, LevelUpdate,
+    MarketDataPacket, MarketDataUpdate, MarketDataUpdatePayload, OrderUpdate, PublicTradeUpdate,
+    SnapshotUpdate, TradeOrderUpdate,
+};
+use algo_mm_feed::{BookUpdate, OrderBookUpdate};
+
+/// Convert every decoded quantity in `packet` into underlying units. Reuses the
+/// packet's allocation; prices and raw wire fields are left untouched.
+pub(crate) fn scale_packet(packet: MarketDataPacket, multiplier: f64) -> MarketDataPacket {
+    if multiplier == 1.0 {
+        return packet;
+    }
+    let mut updates = packet.into_updates();
+    for update in &mut updates {
+        scale_update(update, multiplier);
+    }
+    MarketDataPacket::new(updates)
+}
+
+fn scale_book(update: &mut BookUpdate, multiplier: f64) {
+    update.qty_before *= multiplier;
+    update.qty_after *= multiplier;
+}
+
+fn scale_order(update: &mut OrderBookUpdate, multiplier: f64) {
+    scale_book(&mut update.book_update, multiplier);
+    update.order_qty_after *= multiplier;
+}
+
+pub(crate) fn scale_update(update: &mut MarketDataUpdate, multiplier: f64) {
+    match &mut update.payload {
+        MarketDataUpdatePayload::Snapshot(SnapshotUpdate::BookSnapshot(snapshot)) => {
+            for level in snapshot.bids.iter_mut().chain(&mut snapshot.asks) {
+                for order in &mut level.orders {
+                    order.quantity *= multiplier;
+                }
+            }
+        }
+        MarketDataUpdatePayload::Level(LevelUpdate::BookUpdate(update)) => {
+            scale_book(update, multiplier)
+        }
+        MarketDataUpdatePayload::Level(LevelUpdate::MultiLevelBookUpdate(update)) => {
+            for level in &mut update.updates {
+                scale_book(level, multiplier);
+            }
+        }
+        MarketDataUpdatePayload::Order(OrderUpdate::Add(AddOrderUpdate::BookUpdate(update)))
+        | MarketDataUpdatePayload::Order(OrderUpdate::Change(ChangeOrderUpdate::BookUpdate(
+            update,
+        )))
+        | MarketDataUpdatePayload::Order(OrderUpdate::Cancel(CancelOrderUpdate::BookUpdate(
+            update,
+        ))) => scale_order(update, multiplier),
+        MarketDataUpdatePayload::Order(OrderUpdate::Add(AddOrderUpdate::Kuru(update))) => {
+            scale_order(&mut update.order_book_update, multiplier);
+            update.size *= multiplier;
+        }
+        MarketDataUpdatePayload::Order(OrderUpdate::Cancel(CancelOrderUpdate::Kuru(update))) => {
+            scale_order(&mut update.order_book_update, multiplier);
+            update.size *= multiplier;
+        }
+        MarketDataUpdatePayload::Order(OrderUpdate::Add(AddOrderUpdate::Drake(update))) => {
+            scale_order(&mut update.order_book_update, multiplier);
+            update.size *= multiplier;
+        }
+        MarketDataUpdatePayload::Order(OrderUpdate::Change(ChangeOrderUpdate::Drake(update))) => {
+            scale_order(&mut update.order_book_update, multiplier);
+            update.size *= multiplier;
+        }
+        MarketDataUpdatePayload::Order(OrderUpdate::Cancel(CancelOrderUpdate::Drake(update))) => {
+            scale_order(&mut update.order_book_update, multiplier);
+            update.size *= multiplier;
+        }
+        MarketDataUpdatePayload::TradeOrder(TradeOrderUpdate::Kuru(update)) => {
+            scale_order(&mut update.order_book_update, multiplier);
+            update.trade_update.size *= multiplier;
+            update.filled_size *= multiplier;
+            update.remaining_size *= multiplier;
+            update.notional *= multiplier;
+        }
+        MarketDataUpdatePayload::TradeOrder(TradeOrderUpdate::Perpl(update)) => {
+            scale_order(&mut update.order_book_update, multiplier);
+            update.trade_update.size *= multiplier;
+            update.filled_lot *= multiplier;
+            if let Some(size) = &mut update.remaining_lot {
+                *size *= multiplier;
+            }
+        }
+        MarketDataUpdatePayload::TradeOrder(TradeOrderUpdate::Drake(update)) => {
+            scale_order(&mut update.order_book_update, multiplier);
+            update.trade_update.size *= multiplier;
+            update.filled_size *= multiplier;
+            if let Some(size) = &mut update.remaining_size {
+                *size *= multiplier;
+            }
+        }
+        MarketDataUpdatePayload::PublicTrade(PublicTradeUpdate::TradeUpdate(update))
+        | MarketDataUpdatePayload::AccountTrade(AccountTradeUpdate::TradeUpdate(update)) => {
+            update.size *= multiplier
+        }
+        MarketDataUpdatePayload::OrderLifecycle(update) => match *update {},
+    }
+}

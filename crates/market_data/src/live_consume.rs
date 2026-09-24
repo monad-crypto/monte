@@ -222,6 +222,18 @@ pub fn market_data_subject_for_instrument(instrument: &InstrumentId, channel: &s
 }
 
 pub fn parse_market_data_envelope(payload: &[u8]) -> Result<Option<ParsedEnvelope>> {
+    let Some(mut envelope) = parse_venue_envelope(payload)? else {
+        return Ok(None);
+    };
+    if let Some(packet) = envelope.packet.take() {
+        let multiplier = crate::instrument_metadata::InstrumentMetadataCatalog::configured()?
+            .quantity_multiplier(envelope.meta.instrument.as_str())?;
+        envelope.packet = Some(crate::quantity_scaling::scale_packet(packet, multiplier));
+    }
+    Ok(Some(envelope))
+}
+
+fn parse_venue_envelope(payload: &[u8]) -> Result<Option<ParsedEnvelope>> {
     let value: JsonValue =
         serde_json::from_slice(payload).context("market data envelope is not valid JSON")?;
     if value

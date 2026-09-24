@@ -508,7 +508,7 @@ impl HistoricalMarketDataReader {
             .as_str()
             .split_once('.')
             .ok_or_else(|| anyhow!("instrument must have exchange prefix: {instrument}"))?;
-        match exchange {
+        let packets = match exchange {
             "KURU" => KuruHistoricalSource::new(self.market_data_config.clone())?.load_packets(
                 &self.market_data_root,
                 instrument,
@@ -637,7 +637,14 @@ impl HistoricalMarketDataReader {
                     profile.as_deref_mut(),
                 ),
             other => bail!("unsupported historical market data exchange {other}"),
-        }
+        }?;
+        // Archives hold decoded venue quantities; convert once per instrument load.
+        let multiplier = crate::instrument_metadata::InstrumentMetadataCatalog::configured()?
+            .quantity_multiplier(instrument.as_str())?;
+        Ok(packets
+            .into_iter()
+            .map(|packet| crate::quantity_scaling::scale_packet(packet, multiplier))
+            .collect())
     }
 }
 

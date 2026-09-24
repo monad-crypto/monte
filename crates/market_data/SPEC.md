@@ -36,6 +36,15 @@ exchange parser/normalization behavior used by the
 Operational setup for live-only websocket capture is kept in
 [LIVE_CAPTURE_SETUP.md](LIVE_CAPTURE_SETUP.md).
 
+Quantity conversion is controlled by
+[`config/instrument-metadata.json`](config/instrument-metadata.json), keyed by
+canonical instrument. Archives and publisher envelopes retain decoded venue
+quantities. Historical replay and live consumers convert book and trade
+quantities into underlying units before delivering engine packets; prices and raw
+wire fields are preserved. One multiplier applies to all of history. See
+[instrument metadata](../../docs/reference/instrument-metadata.md) for the schema,
+override configuration, contract values, and stats backfills.
+
 Related documents:
 
 - Live-only writer setup and output path summaries for Binance, Bybit, Lighter,

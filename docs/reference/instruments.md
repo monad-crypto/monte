@@ -93,3 +93,6 @@ PERPL.ZECAUSDP
 
 Check the exchange config files in `crates/market_data/config/` if this list
 needs to be refreshed.
+
+Quantity conversion and contract values are documented in
+[instrument metadata](instrument-metadata.md).

@@ -1180,7 +1180,7 @@ mod tests {
             0.003,
         );
         let update = MarketDataUpdate::drake_maker_order_matched(
-            "DRAKE.XAUT0USDC",
+            "DRAKE.ETHAUSDP",
             DrakeTradeOrderUpdate {
                 order_book_update,
                 trade_update: TradeUpdate::new(timestamp, Side::Buy, 4033.0, 0.002),
@@ -1199,7 +1199,7 @@ mod tests {
         let envelope = market_data_envelope(
             LiveEnvelopeMeta::new(
                 "drake",
-                "XAUT0USDC",
+                "ETHAUSDP",
                 1,
                 "session-1",
                 timestamp_i64,

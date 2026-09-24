@@ -25,6 +25,7 @@ Keep these direct entrypoints working:
 - `scripts/capture/historical_research.py`
 - `scripts/market_data/backfill.py`
 - `scripts/market_data/catalog.py`
+- `scripts/market_data/check_instrument_metadata.py`
 - `scripts/market_data/fixture.py`
 - `scripts/market_data/sync.py`
 - `scripts/market_data/backpopulate_missing_kuru_data.py`
