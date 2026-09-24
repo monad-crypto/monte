@@ -1,42 +1,44 @@
 # Data Backfill
 
+Backfill writes normalized historical market data so replay, SignalDump, and
+strategy simulation can consume the same format as live capture.
+
 ## Table of Contents
 
 - [Entry Points](#entry-points)
 - [Common Flow](#common-flow)
 - [Fixture Data](#fixture-data)
+- [Databento](#databento)
+- [Drake](#drake)
+- [Perpl](#perpl)
 - [Crystal](#crystal)
 - [References](#references)
 
-Backfill writes normalized historical market data so replay, SignalDump, and
-strategy simulation can consume the same format as live capture.
-
 ## Entry Points
 
-Useful entry points:
+| Task | Entry point |
+| --- | --- |
+| Backfill Databento, Kuru, Perpl, or Drake | `scripts/market_data/backfill.py` |
+| Backfill or capture Crystal | `crystal_market_data_writer`; see [Crystal](#crystal) |
+| Generate checked-in fixtures | `scripts/market_data/fixture.py` |
+| Refresh the catalog | `scripts/market_data/catalog.py` |
+| Sync data to object storage | `scripts/market_data/sync.py` |
 
-- `scripts/market_data/backfill.py`
-- `scripts/market_data/fixture.py`
-- `scripts/market_data/sync.py`
-- `scripts/market_data/catalog.py`
-- archive writer binaries under `crates/market_data_archive/src/bin`
-- Databento timestamp-range backfill under
-  `crates/market_data_backfill/src/bin/databento_backfill.rs`
-- on-chain backfill writer binaries under `crates/market_data_backfill/src/bin`
+Writer binaries live under `crates/market_data_archive/src/bin` and
+`crates/market_data_backfill/src/bin`. Crystal uses its dedicated writer;
+`backfill.py` does not accept `--exchange crystal`.
 
 ## Common Flow
 
-Common flow:
-
-1. backfill or capture data into `MARKET_DATA_ROOT`.
-2. finalize any open files if needed.
-3. refresh the catalog.
-4. sync local files to object storage.
-5. run feed replay or SignalDump to verify.
+1. Backfill or capture data into `MARKET_DATA_ROOT`.
+2. Finalize any open files if needed.
+3. Refresh the catalog.
+4. Sync local files to object storage.
+5. Run feed replay or SignalDump to verify.
 
 ## Fixture Data
 
-Use `scripts/market_data/fixture.py` when creating checked-in Kuru or Perpl
+Use `scripts/market_data/fixture.py` when creating checked-in Kuru, Perpl, or Drake
 market-data fixtures for replay, Signal Viewer, or strategy-simulation tests.
 The fixture command takes the requested test window, writes the last minute
 snapshot strictly before the requested start, then writes all incremental events
@@ -51,7 +53,69 @@ By default, the fixture recipe:
 - requires `--seed-checkpoint` or `--replay-start-block`, avoiding cold books
 - supports `--exchange kuru`, `--exchange perpl`, and `--exchange drake`
 
-## Perpl closing-order repair
+### Kuru fixture example
+
+```bash
+PYTHONPATH=src python3 scripts/market_data/fixture.py plan \
+  --exchange kuru \
+  --start 2026-06-29T01:00:00Z \
+  --end 2026-06-29T01:14:57.083282205Z \
+  --market-data-root tests/fixtures/market_data \
+  --replay-start-block 84300000 \
+  --end-block 84362000 \
+  --avro-codec null \
+  --skip-catalog
+```
+
+Change `plan` to `run` to generate the fixture. Choose a replay start block or
+seed checkpoint that is early enough to warm the in-memory book before the seed
+snapshot is written. Fixture generation writes from `seed_snapshot_ns` minus
+`--start-padding-seconds`, which defaults to 10 seconds so order-book replay has
+the incremental tail needed to position the snapshot in the event stream. The
+command reports the requested start/end separately from the persisted
+`seed_snapshot_ns`, `WRITE_START_NS`, and `WRITE_END_NS` passed to the writer.
+
+## Databento
+
+Databento backfill is timestamp-based. It does not use block, RPC, or checkpoint
+options. The writer pulls historical `MBP-1` and `Trades` for the configured
+symbols, writes the same Avro event schema as live capture, and then uses the
+shared finalize, promote, catalog, and upload flow.
+
+Example:
+
+```bash
+PYTHONPATH=src python3 scripts/market_data/backfill.py run \
+  --exchange databento \
+  --start 2026-09-18T14:30:00Z \
+  --end 2026-09-18T14:31:00Z \
+  --market-data-root /data/market_data \
+  --config crates/market_data/config/databento-market-data.json \
+  --segment-seconds 900
+```
+
+The Databento writer requires `DATABENTO_API_KEY`. It also accepts
+`DATABENTO_BACKFILL_CHUNK_SECONDS` to bound one API request window and
+`DATABENTO_BACKFILL_REQUEST_PAD_SECONDS` to pad API requests before filtering
+events back to the exact requested event-time window.
+
+## Drake
+
+For Drake, historical backfill seeds empty order books with historical
+`eth_call` at `START_BLOCK - 1` using `getTopNBuyOrders` and
+`getTopNSellOrders`. The default depth is the top 200 price levels per side;
+set `DRAKE_SNAPSHOT_DEPTH` to adjust it, or to `0` to skip the RPC seed.
+
+## Perpl
+
+Perpl repair procedures depend on which events or state were lost:
+
+- [Closing-order repair](#perpl-closing-order-repair): stale orders left behind
+  when closing context logs were omitted.
+- [V1/V2, expiry, and queue repair](#perpl-v1v2-expiry-and-queue-repair): missing
+  event versions or expired-order metadata.
+
+### Perpl closing-order repair
 
 Perpl capture must request both `PositionClosed` and `OrderBatchCompleted` logs.
 For a closing maker order, a `PositionClosed` log one or two log positions before
@@ -85,58 +149,26 @@ Keep both stdout and stderr in the repair log. A failed run must retain its
 checkpoint and the full error text so that it can resume from the last completed
 block range.
 
-## Databento
+### Perpl V1/V2, expiry, and queue repair
 
-Databento backfill is timestamp-based. It does not use block, RPC, or checkpoint
-options. The writer pulls historical `MBP-1` and `Trades` for the configured
-symbols, writes the same Avro event schema as live capture, and then uses the
-shared finalize, promote, catalog, and upload flow.
+The acquisition filter and decoder accept both V1 and V2 request/maker/taker
+logs, without a date switch. Historical ranges can cross the upgrade. Recorded
+mainnet logs of both formats and an offline RPC-to-Avro-to-replay capture cover
+this compatibility (`tests.test_perpl_book_capture`).
 
-Example:
+Existing Avro files remain readable. Legacy placement expiry is recovered from
+request context where available, but missing V2 events, previously discarded
+expired-order metadata, and exact expiry times in empty blocks cannot be restored
+from those files alone. Rebuild affected history from raw chain logs using a
+separate `MARKET_DATA_ROOT` and fresh checkpoint, starting early enough to reconstruct
+the orders present at the requested interval. Do not seed that rebuild with a
+checkpoint that already lost expired orders or missed V2 events.
 
-```bash
-PYTHONPATH=src python3 scripts/market_data/backfill.py run \
-  --exchange databento \
-  --start 2026-09-18T14:30:00Z \
-  --end 2026-09-18T14:31:00Z \
-  --market-data-root /data/market_data \
-  --config crates/market_data/config/databento-market-data.json \
-  --segment-seconds 900
-```
-
-The Databento writer requires `DATABENTO_API_KEY`. It also accepts
-`DATABENTO_BACKFILL_CHUNK_SECONDS` to bound one API request window and
-`DATABENTO_BACKFILL_REQUEST_PAD_SECONDS` to pad API requests before filtering
-events back to the exact requested event-time window.
-
-## Drake
-
-For Drake, historical backfill seeds empty order books with historical
-`eth_call` at `START_BLOCK - 1` using `getTopNBuyOrders` and
-`getTopNSellOrders`. The default depth is the top 200 price levels per side;
-set `DRAKE_SNAPSHOT_DEPTH` to adjust it, or to `0` to skip the RPC seed.
-
-Example:
-
-```bash
-PYTHONPATH=src python3 scripts/market_data/fixture.py plan \
-  --exchange kuru \
-  --start 2026-06-29T01:00:00Z \
-  --end 2026-06-29T01:14:57.083282205Z \
-  --market-data-root tests/fixtures/market_data \
-  --replay-start-block 84300000 \
-  --end-block 84362000 \
-  --avro-codec null \
-  --skip-catalog
-```
-
-Change `plan` to `run` to generate the fixture. Choose a replay start block or
-seed checkpoint that is early enough to warm the in-memory book before the seed
-snapshot is written. Fixture generation writes from `seed_snapshot_ns` minus
-`--start-padding-seconds`, which defaults to 10 seconds so order-book replay has
-the incremental tail needed to position the snapshot in the event stream. The
-command reports the requested start/end separately from the persisted
-`seed_snapshot_ns`, `WRITE_START_NS`, and `WRITE_END_NS` passed to the writer.
+New order-event files include placement expiry and synthetic `OrderExpired`
+records. Resuming an old container with the new schema is rejected explicitly;
+use a separate data root instead of appending incompatible records to its header.
+The reader supports both old and new containers. New checkpoints retain expired
+metadata; old checkpoints deserialize with an empty expired-order map.
 
 ## Crystal
 
@@ -144,20 +176,6 @@ Crystal support is experimental. It provides read-only RPC capture and historica
 replay for `CRYSTAL.<symbol>`. The separate
 [order-entry adapter](shadow-live.md#crystal-order-entry) supports post-only orders, IOC,
 cancellation, and replacement through the execution interface.
-
-The implementation uses the singleton router ABI in
-[Crystal-Contracts at 0c0ecd7](https://github.com/CrystalExch/Crystal-Contracts/tree/0c0ecd74f87e479a6b9087e5a434aa59092c38b4) and the
-[methods reference](https://docs.crystal.exchange/developer-resources/smart-contract-methods/crystal).
-The configured Monad mainnet router is
-`0x508254c838B2e936B0631440c5C6E3AB3a4a98BD`, supplied by the user.
-Its `getMarketByTokens` lookup returns MON/USDC market
-`0x39fAE95717cfD4bdA22317F1c124660A166b6BEc`. Read-only RPC checks confirmed
-chain ID 143, deployed router code, the market scale factor, and token decimals.
-At block 106363482, the block-hash snapshot call and log query succeeded. The
-snapshot had no resting orders, and that block had no MON/USDC trade events.
-This confirms the empty-book call format; populated books and live trade decoding
-still need validation. The raw response is in
-`tests/fixtures/crystal_monusdc_live_block.json`.
 
 ### Configuration
 
@@ -176,13 +194,18 @@ bid with no bid levels.
 
 Use an RPC service with historical `eth_call`, `eth_getLogs` by block hash, and
 EIP-1898 block-hash call support. The router receives all calls and log filters.
+For historical backfill, set `CLICKHOUSE_URL` in the environment to read block
+headers and `OrdersUpdated`, `Fill`, and `Trade` logs in bulk. The writer seeds
+all resting price levels once at `START_BLOCK - 1`, then reconstructs closing
+books from events. Without `CLICKHOUSE_URL`, the writer reads each block's
+snapshot and Trade logs from RPC.
 
 ```sh
 CRYSTAL_MARKET_DATA_CONFIG=/absolute/path/crystal.json \
 CRYSTAL_RPC_HTTP_URL=https://your-monad-rpc \
 MARKET_DATA_ROOT=/absolute/path/market_data \
-START_BLOCK=100000 END_BLOCK=100999 \
-cargo run -p algo-mm-market-data-archive --bin crystal_market_data_writer
+START_BLOCK=100000 END_BLOCK=100999 FOLLOW=false \
+cargo run --release -p algo-mm-market-data-archive --bin crystal_market_data_writer
 ```
 
 Replace the sample block numbers. `END_BLOCK` is inclusive. To continue with new
@@ -191,10 +214,38 @@ blocks, set `FOLLOW=true` and omit `END_BLOCK`. Optional settings:
 - `CONFIRMATIONS`: default 10; blocks must be this far behind the RPC head.
 - `BATCH_BLOCKS`: default 100, maximum 10000.
 
-Each block contains the raw ABI book snapshot and aggregate `Trade` logs.
-Snapshots and logs use the same block hash. The writer checks canonical block
-hashes again before it publishes each batch. It stops on an RPC error or a chain
-change. It does not repair an earlier archive after a later reorganization.
+The ClickHouse path applies only to bounded historical runs (`END_BLOCK` set
+and `FOLLOW=false`). It requires `START_BLOCK > 0` and historical RPC support
+for the seed and validation calls. The seed uses unrestricted-depth
+`getPriceLevels` calls on both sides; a truncated snapshot would lose deeper
+liquidity that can later become visible. Market tick rules are read from the
+market contract at the same block hash.
+
+`OrdersUpdated` supplies placement, cancellation, and decrease quantities.
+`Fill` supplies the exact resting quantity consumed, in quote units for bids
+and base units for asks. Order updates can be emitted after fills within the
+same call, so deltas are combined before publishing each block's closing book.
+`Trade` remains the only source of replay trades, avoiding duplicate volume.
+
+Before publishing each batch, the reconstructed closing book must match an
+RPC snapshot pinned to the batch's final block hash. Missing blocks, invalid
+log identities, negative liquidity, crossed books, changed indexed hashes, or
+an RPC mismatch stop the run before that batch is published. `BATCH_BLOCKS`
+controls this validation interval as well as file size; 2000 is a useful
+historical setting. Seed and validation calls use `requireCanonical=true`.
+
+Set `CRYSTAL_BOOK_SOURCE=snapshots` to use the previous ClickHouse path with an
+RPC snapshot for every block. Only that mode uses
+`CRYSTAL_SNAPSHOT_CONCURRENCY` (default 16, range 1–128). Live capture continues
+to use RPC snapshots and logs.
+
+Both historical modes retain the existing archive format: a closing book and
+aggregate Trade logs per block, ordered by block and split at UTC day
+boundaries. Event reconstruction generates these book records locally; it does
+not fetch a book snapshot for every block. The writer does not repair archives
+after a later chain reorganization.
+
+### Archive layout and resuming
 
 Files are stored under `crystal/SYMBOL/YYYY/MM/DD/start_ns_stop_ns.avro`. They
 include the market configuration and router address used for capture. Publication
@@ -203,7 +254,7 @@ file. Inspect that file before removing it and retrying the batch.
 
 There is no automatic checkpoint. Resume from the block after the last complete
 archived batch. With multiple markets, check each market before restart;
-publication is per market. Block timestamps have the RPC header's precision.
+publication is per market. Block timestamps have the source header's precision.
 Very small batches can have the same timestamp range and filename. The writer
 fails on a collision. Use larger batches for capture.
 
@@ -230,32 +281,36 @@ AMM execution. It is not an individual fill price. `Fill` events are not also
 emitted as trades, to prevent duplicate volume. Do not use this feed for research
 that requires individual execution prices or exact intrablock book state.
 
-Tests use synthetic ABI data, including a 210-block archive/replay round trip,
-plus the recorded mainnet empty-book response. The Rust tests remain unverified
-in this workspace because filesystem permissions block Cargo build cleanup.
+### Implementation and validation
+
+The implementation uses the singleton router ABI in
+[Crystal-Contracts at 0c0ecd7](https://github.com/CrystalExch/Crystal-Contracts/tree/0c0ecd74f87e479a6b9087e5a434aa59092c38b4) and the
+[methods reference](https://docs.crystal.exchange/developer-resources/smart-contract-methods/crystal).
+The configured Monad mainnet router is
+`0x508254c838B2e936B0631440c5C6E3AB3a4a98BD`.
+Its `getMarketByTokens` lookup returns MON/USDC market
+`0x39fAE95717cfD4bdA22317F1c124660A166b6BEc`. Read-only RPC checks confirmed
+chain ID 143, deployed router code, the market scale factor, and token decimals.
+At block 106363482, the block-hash snapshot call and log query succeeded. The
+snapshot had no resting orders, and that block had no MON/USDC trade events.
+The raw response is in `tests/fixtures/crystal_monusdc_live_block.json`.
+
+The test coverage includes:
+
+- Synthetic ABI decoding and a 210-block archive/replay round trip in
+  `crates/market_data/src/crystal/tests.rs`.
+- A recorded mainnet empty-book response in
+  `tests/fixtures/crystal_monusdc_live_block.json`.
+- A 1,989-block mainnet archive with populated books and a real trade, sampled
+  into 601 rows by `tests.test_crystal_data_capture`.
+- A 223-row synthetic capture covering placements, cancellations, decreases,
+  replacements, partial/full fills, deferred order updates, and deep liquidity
+  moving into view (`tests.test_crystal_event_capture`). Its pre-change book
+  snapshots are also the oracle for the event decoder's Rust tests.
+- ClickHouse header continuity and log identity checks in
+  `crates/market_data/src/crystal/history.rs`.
 
 ## References
 
 For on-chain feeds, see the backpopulation notes in
 [Live Deployment Design](../architecture/live-deployment-design.md).
-
-## Perpl V1/V2, expiry, and queue repair
-
-The acquisition filter and decoder accept both V1 and V2 request/maker/taker
-logs, without a date switch. Historical ranges can cross the upgrade. Recorded
-mainnet logs of both formats and an offline RPC-to-Avro-to-replay capture cover
-this compatibility (`tests.test_perpl_book_capture`).
-
-Existing Avro files remain readable. Legacy placement expiry is recovered from
-request context where available, but missing V2 events, previously discarded
-expired-order metadata, and exact expiry times in empty blocks cannot be restored
-from those files alone. Rebuild affected history from raw chain logs using a
-separate `MARKET_DATA_ROOT` and fresh checkpoint, starting early enough to reconstruct
-the orders present at the requested interval. Do not seed that rebuild with a
-checkpoint that already lost expired orders or missed V2 events.
-
-New order-event files include placement expiry and synthetic `OrderExpired`
-records. Resuming an old container with the new schema is rejected explicitly;
-use a separate data root instead of appending incompatible records to its header.
-The reader supports both old and new containers. New checkpoints retain expired
-metadata; old checkpoints deserialize with an empty expired-order map.
