@@ -42,8 +42,8 @@ clock Signal is valid and nonzero.
 Signals can subscribe directly to market-data callbacks by returning instrument
 ids from the subscription methods:
 
-- `book_update_subscriptions()`: receive `on_book_update` for book changes on
-  those instruments.
+- `book_update_subscriptions()`: receive `on_book_update` for single-level changes.
+  Snapshots and level batches use `on_multi_level_book_update`.
 - `trade_update_subscriptions()`: receive `on_trade_update` for trade prints on
   those instruments.
 
@@ -189,6 +189,15 @@ When adding a Signal:
 5. Return precise `SignalUpdate` flags whenever value or validity changes.
 6. Add a Python wrapper that emits deterministic config and ids.
 7. Add tests for value updates, validity changes, and callback timing.
+8. Add a capture test with at least 200 rows.
+9. Capture `BP`, `BQ`, `AQ`, `AP`, and trade signed quantity and price.
+10. Review every fixture difference.
+
+Use `TradeSampler(intra_packet=True)` to inspect individual trades.
+Use `EOPSignalSampler` to inspect packet-final behavior.
+Before changing an existing signal or parser, check capture coverage.
+If coverage is missing, add it and commit it before the behavior change.
+See [AGENTS.md](../../AGENTS.md).
 
 See [Signals](../concepts/signals.md),
 [Callback Structure](../concepts/callback-structure.md), and

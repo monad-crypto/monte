@@ -1,6 +1,10 @@
 # Crate Layout
 
-## Table of Contents
+This workspace is organized around dependency direction: small domain crates at
+the bottom, exchange/data integrations at the edge, reusable processing in the
+middle, and runtime assembly at the top.
+
+## Contents
 
 - [Dependency Shape](#dependency-shape)
 - [Target Boundaries](#target-boundaries)
@@ -15,18 +19,16 @@
   - [`post_trade`](#post_trade)
 - [Orchestration Crates](#orchestration-crates)
   - [`strategy`](#strategy)
+  - [`simulator`](#simulator)
   - [`runtime`](#runtime)
 - [Integration Crates](#integration-crates)
   - [`venues`](#venues)
   - [`market_data`](#market_data)
   - [`market_data_archive`](#market_data_archive)
   - [`market_data_backfill`](#market_data_backfill)
+  - [`market_data_viewer`](#market_data_viewer)
   - [`signal_dump`](#signal_dump)
 - [Boundary Rules](#boundary-rules)
-
-This workspace is organized around dependency direction: small domain crates at
-the bottom, exchange/data integrations at the edge, reusable processing in the
-middle, and runtime assembly at the top.
 
 ## Dependency Shape
 
@@ -46,8 +48,8 @@ free of live venue APIs, process wiring, file formats, and binary concerns.
 
 These are the boundaries this workspace should move toward as it grows:
 
-- `market_data` contains exchange-specific parsers, persisted schemas, and
-  replay readers.
+- `market_data` contains venue parsers, persisted schemas, replay readers,
+  and live envelope publication and consumption.
 - `market_data_archive` contains live archive writer binaries that subscribe to
   exchange feeds and persist raw market data.
 - `market_data_backfill` contains bounded historical backfill and market-data
@@ -161,8 +163,9 @@ own packet ordering rules itself.
 
 Live venue adapters. Venue modules translate between external exchange APIs and
 the workspace's normalized execution/feed traits and types. Kuru currently lives
-at `venues::kuru`; future Perpl, Hyperliquid, or other live trading adapters
-should fit beside it.
+at `venues::kuru`. Crystal lives at `venues::crystal`.
+The bot JSON currently selects only Kuru.
+Other live adapters should use modules in this crate.
 
 ### `market_data`
 
@@ -184,6 +187,11 @@ Historical market-data backfill and repair entrypoints. This crate owns bounded
 backfill binaries such as `kuru_historical_market_data_writer` and
 `perpl_backfill`, plus maintenance tools such as `finalize_market_data_files`.
 The exchange parsers and Avro helpers still live in `market_data`.
+
+### `market_data_viewer`
+
+Live browser viewer and strategy controls.
+It reads NATS envelopes and maintains its own engine book state.
 
 ### `signal_dump`
 

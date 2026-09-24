@@ -9,7 +9,7 @@ gains/losses and the marked value of open base inventory.
 Strategy PnL starts at zero when the process launches. The Strategy tracks
 realized quote PnL from fills and marks its current base position to fair value.
 The mark comes from `pnl_valuation` when configured, or from the first Actor
-valuation when `pnl_valuation` is omitted.
+valuation for each instrument when `pnl_valuation` is omitted.
 
 If `starting_position` is nonzero, the Strategy records the launch fair value as
 the initial mark for that starting position. This makes PnL equal to zero at
@@ -65,26 +65,29 @@ Required parameter relationship:
 0 <= Drawdown_Reduce <= Drawdown_Shutdown
 ```
 
-If both values are zero, drawdown controls are disabled. In production, shutdown
-should always be enabled.
+A zero threshold disables that threshold.
+If both values are zero, drawdown controls are disabled.
+Set explicit thresholds for production.
 
 `ReducePosition` prevents the Strategy from increasing risk while still allowing
 it to work back toward flat:
 
 - If long, it may place asks but not bids.
 - If short, it may place bids but not asks.
-- If flat, it should generally place no new orders until the operator resets the
-  mode or PnL recovers according to the configured policy.
+- If flat, it sends no new orders.
+- PnL recovery alone does not reset `ReducePosition` to `Normal`.
 
 If the PnL valuation is invalid, the Strategy enters `NormalPaused` from
 `Normal` or `ReducePositionPaused` from `ReducePosition`. Paused states cancel
 existing live orders and place no new orders. When the PnL valuation becomes
-valid again, the Strategy returns to the corresponding active state.
+valid again, the Strategy waits for the configured resume delay.
+The default delay is 10 seconds.
+Invalid valuation resets that delay.
+After the delay, the Strategy returns to the corresponding active state.
 
 `Stopped` means:
 
 - The Strategy places no new passive orders.
-- The Strategy sends no IOC orders unless a separate emergency policy explicitly
-  allows it.
+- The Strategy sends no IOC orders.
 - Existing live orders should be canceled.
 - Human review is required before resuming.

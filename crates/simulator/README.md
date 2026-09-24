@@ -14,6 +14,8 @@ Order requests are applied in market-data time:
 
 - Submit requests become visible after `submit_latency_to_md_ms`.
 - Cancel requests become visible after `cancel_latency_to_md_ms`.
+- Modify requests use `modify_latency_to_md_ms`.
+  The default is `cancel_latency_to_md_ms`.
 - Fill notifications are timestamped at the source market-data timestamp plus
   `fill_delta_vs_md_ms`, which may be positive or negative.
 - When `fill_delta_vs_md_ms` is negative, submit, cancel, and modify latencies

@@ -54,7 +54,7 @@ ALGO_MM_PROFILE=true
 ALGO_MM_PROFILE=yes
 ```
 
-False-ish values disable runtime profiling even in a profiling build:
+False values disable runtime profiling even in a profiling build:
 
 ```text
 ALGO_MM_PROFILE=0
@@ -168,24 +168,17 @@ Use the built-in profiler and wall-clock timing together.
 5. Record wall time and the profile totals before changing code.
 6. Make one optimization at a time.
 7. Rerun the exact same command and compare both wall time and profile totals.
-8. If the optimization is positive, run fixture tests that cover the affected
-   behavior before committing.
+8. If performance improves, run both fixture suites before committing.
+9. Inspect changed fixture output. Explain every difference.
 
-For SignalDump or capture changes, run the relevant capture fixtures, and when
-in doubt run all capture fixtures:
-
-```sh
-PYTHONPATH=src python3 -m unittest tests.test_data_capture
-```
-
-For simulation, actor, strategy, or simulator changes, run all simulation
-fixtures:
+The repository requires both suites after a successful optimization:
 
 ```sh
-PYTHONPATH=src python3 -m unittest tests.test_strategy_simulation
+PYTHONPATH=src python3 -m unittest tests.test_data_capture tests.test_strategy_simulation
 ```
 
-For changes shared by SignalDump and simulation, run both fixture suites.
+Commit only after the comparison improves and both suites pass.
+See [AGENTS.md](../../AGENTS.md).
 
 ## What It Does Not Measure
 

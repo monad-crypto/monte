@@ -1,21 +1,23 @@
 # Actors
 
-## Table of Contents
+Actors turn signal-derived fair value into orders.
+
+## Contents
 
 - [Overview](#overview)
 - [Fair Value](#fair-value)
 - [Quoter](#quoter)
-  - [Base Edge (`baseline_edge_bps`)](#base-edge-baseline_edge_bps)
-  - [Position Skew (`prop_skew_entry` and `prop_skew_exit`)](#position-skew-prop_skew_entry-and-prop_skew_exit)
+  - [Base edge (`baseline_edge_bps`)](#base-edge-baseline_edge_bps)
+  - [Position skew (`prop_skew_entry` and `prop_skew_exit`)](#position-skew-prop_skew_entry-and-prop_skew_exit)
+  - [Position limits](#position-limits)
   - [Submit vs maintenance edges](#submit-vs-maintenance-edges)
 - [Aggressor](#aggressor)
+  - [Position skew (`prop_skew_entry` and `prop_skew_exit`)](#position-skew-prop_skew_entry-and-prop_skew_exit-1)
 - [Global Position](#global-position)
   - [LinearProjector](#linearprojector)
   - [Python Construction](#python-construction)
   - [Global Skew](#global-skew)
 - [Inventory And Risk](#inventory-and-risk)
-
-Actors turn signal-derived fair value into orders.
 
 ## Overview
 
@@ -35,10 +37,10 @@ There are two kinds of Actors:
 - A `Quoter` sends limit orders, typically passive.
 - An `Aggressor` sends IOC orders.
 
-All Actors share the same Strategy position. If one Actor buys or sells and
-changes `strategy_position`, every other Actor reacts to the new position. For
-example, a fill from one Quoter changes the skew used by all other Quoters and
-Aggressors.
+Actors on the same instrument share its Strategy position.
+A fill updates that position and any global position projectors.
+The Strategy then wakes all actors.
+Actors on other instruments use their own local positions and optional projected positions.
 
 Quoters and Aggressors differ in how they express desired trades:
 
@@ -90,8 +92,7 @@ inventory controls to decide when to submit, maintain, or cancel orders.
 
 Use a quoter when you want to earn spread and provide liquidity.
 
-Multiple Quoters can create layered liquidity at different sizes and edges,
-often called a wedding cake of quotes.
+Multiple Quoters can place orders at different sizes and edges.
 
 The first part of this section describes Quoter pricing using only the
 position in the instrument being quoted. Multi-instrument strategies can add a
@@ -275,8 +276,7 @@ replacement is pending, it keeps the stale order live and does not send another
 replacement. Once the replacement is accepted, it cancels stale same-side orders
 by client order id.
 
-This logic makes orders "stickier" and reduces the amount of messaging sent by
-the Quoter.
+The maintenance range reduces cancel and replacement requests.
 
 ## Aggressor
 
@@ -289,8 +289,9 @@ Aggressors never leave resting liquidity on the book. If an Aggressor sends an
 order, the order should execute immediately against available liquidity or
 cancel the unfilled remainder.
 
-An aggressor has the same parameters as the quoter, except it does not have
-`prop_maintain` since there is no concept of passive-order maintenance:
+An Aggressor shares the Quoter's size and skew parameters.
+It does not use passive-order controls such as `prop_maintain`, `prop_improve`,
+`price_change_mode`, or `post_only`:
 
 - `quantity` is the maximum IOC size in base units.
 - `baseline_edge_bps` is the edge required when the Strategy is flat.
@@ -355,8 +356,7 @@ Aggressors must respect Strategy state:
   the side would not increase an already-at-limit position.
 - In `ReducePosition`, an Aggressor may only trade in the direction that reduces
   absolute `strategy_position`.
-- In `Stopped`, an Aggressor sends no orders unless a separate emergency policy
-  explicitly allows it.
+- In `Stopped` or a paused mode, an Aggressor sends no new orders.
 
 ## Global Position
 

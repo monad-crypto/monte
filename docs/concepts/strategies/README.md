@@ -1,11 +1,10 @@
 # Strategies
 
-## Table of Contents
+## Contents
 
 - [Overview](#overview)
 - [Strategy Config](#strategy-config)
 - [Behavioral Details](#behavioral-details)
-  - [Two-Instrument Strategy Example](two_instrument_strategy.md)
 - [Strategy State Machine](#strategy-state-machine)
 
 ## Overview
@@ -15,8 +14,10 @@ valuations, position and exposure limits, PnL controls, and runtime state into
 one config. Python helpers build immutable config objects, and Rust executes
 the generated Strategy JSON in live or historical mode.
 
-A Strategy trades one base asset, also called the risk asset, against one quote
-asset, usually USDC.
+A Strategy can trade multiple instruments.
+It tracks positions by instrument.
+Each actor uses its local instrument position.
+An optional projector supplies a global position in that actor's units.
 
 The main Strategy subcomponents are:
 
@@ -43,8 +44,11 @@ It has these top-level keys:
   Defaults to `0`.
 - `max_short_position`: optional absolute maximum short exposure in base units,
   measured across Strategy position and working offer-side orders.
-- `pnl_valuation`: optional Signal id used by the PnL monitor to mark open
-  inventory. Defaults to the first Actor valuation if omitted.
+- `starting_positions`: optional instrument-to-position map.
+- `feeds`: generated feed subscriptions.
+- `global_position_projectors`: optional position conversion definitions.
+- `pnl_valuation`: optional signal ID or instrument-to-signal-ID map.
+  Without it, the runtime selects the first actor valuation for each instrument.
 - `pnl_monitor_params`: PnL monitor parameters.
 
 In the Python helper library, `Strategy` is constructed from Actors and PnL
@@ -158,8 +162,10 @@ In `ReducePosition`, the Strategy may only place orders that reduce positional
 risk. If it is long, it may only sell. If it is short, it may only buy. Orders
 should be sized down when needed to avoid overshooting through flat.
 
-In `Stopped`, the Strategy places no orders until a human operator manually
-re-enables it.
+In `Stopped`, the Strategy sends only cancels.
+An operator must change the mode before it can submit new orders.
+Live bot modes start stopped unless `--start-running` is supplied.
+The state diagram below shows the active-state transitions.
 
 In `NormalPaused` and `ReducePositionPaused`, the Strategy cancels working
 orders and does not place new orders. These states are for transient PnL mark

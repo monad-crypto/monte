@@ -1,15 +1,18 @@
 # SignalDump
 
-SignalDump produces matrices of data, where each row is a sampling point
-and each column is a signal (or a lookahead, see below).
+SignalDump writes sampled signal values to CSV.
+Each row represents a sampling point.
+Columns contain signals, sampler indicators, and optional lookaheads.
+Use the output for fitting or analysis.
 
-The data can then be used for fitting or analysis.
+Choose these inputs:
 
-The main choices when constructing a SignalDump are:
-- **signals**: what to capture
-- **samplers**: where to sample
-- **lookaheads**: see explanation below
-- the **time range**, including a warmup period where signals are receiving market data but not being captured yet
+- `capture_signals`: values to write.
+- `samplers`: conditions that select rows.
+- `lookaheads`: future observations for research labels.
+- Time range: warmup start, capture start, and capture end.
+
+During warmup, signals receive data without producing capture rows.
 
 ## Samplers
 
@@ -42,8 +45,12 @@ from algo_trading.capture import (
   after the capture start and before the capture end. SignalDump emits a clock
   row even when no market-data packet arrives at that timestamp. Internally,
   these are timer-clock tokens on the shared `VenueEventLoop`.
-- `EOPSignalSampler`: fires at end of packet when a signal crosses an absolute
-  or relative threshold.
+- `EOPSignalSampler`: checks a signal at packet end.
+  Absolute mode fires when `abs(input) >= threshold`.
+  Relative mode first samples a valid input.
+  It then fires when `abs(input - last_sampled_input) >= threshold`.
+  Relative means a numeric difference, not a percentage change.
+  Both input and threshold must be valid numeric signals.
 - `ImpulseSampler`: fires during market-data update processing when its
   `input_signal` emits a value or validity notification. It is intended for
   impulse-style signals such as `TradeAttrImpulse`, but it is not restricted to
@@ -56,7 +63,8 @@ Every time a sampler fires, SignalDump creates one instance for each configured
 lookahead. The instance waits for its condition, then writes the configured
 signal's value into that sample row.
 
-Lookaheads are extremely useful for producing targets to fit on.
+Use lookaheads as fitting targets.
+Do not include future observations in live model inputs.
 
 Python lookahead builders are exported from `algo_trading.capture`; their
 implementations live in
@@ -158,7 +166,6 @@ It takes:
 
 - `signals`
 - `capture_signals`
-- `feeds`
 - `samplers`
 - `lookaheads`
 - `init_ts`
@@ -167,8 +174,9 @@ It takes:
 - `output_path` or `name`
 - `output_format`
 
-The Python classes infer required instruments from signals and samplers. The
-Rust `signal_dump` binary still consumes a concrete JSON spec.
+The Python helper infers feeds from signals, samplers, and lookaheads.
+`feeds` is an emitted JSON field, not a `DataCaptureSpec` constructor argument.
+The Rust `signal_dump` binary consumes the JSON specification.
 
 Common captured Signals include:
 

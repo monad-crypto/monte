@@ -6,8 +6,8 @@ operator workflow.
 
 ## Layout
 
-- `market_data/` - market-data maintenance workflows that do more than delegate
-  to `src/algo_trading`, such as Kuru partition backpopulation.
+- `market_data/` - capture metadata, backfill, sync, and statistics commands.
+  Most entry points delegate to `src/algo_trading`.
 - `capture/` - historical replay, capture research, and signal-viewer helpers.
 - `deployment/` - host and service deployment helpers.
 - `notebooks/` - notebook server helpers.
@@ -25,6 +25,7 @@ Keep these direct entrypoints working:
 - `scripts/capture/historical_research.py`
 - `scripts/market_data/backfill.py`
 - `scripts/market_data/catalog.py`
+- `scripts/market_data/metadata_db.py`
 - `scripts/market_data/check_instrument_metadata.py`
 - `scripts/market_data/fixture.py`
 - `scripts/market_data/sync.py`
@@ -37,6 +38,5 @@ Keep these direct entrypoints working:
 - `scripts/presentations/build_demo_presentation.py`
 - `scripts/research/kuru_xaut0usdc/build_kuru_xaut0usdc_runtime_config.py`
 - `scripts/research/kuru_xaut0usdc/fit_kuru_xaut0usdc_valuation.py`
-- `scripts/research/kuru_xaut0usdc/kuru_xaut0usdc_valuation.json`
 - `scripts/research/kuru_xaut0usdc/run_kuru_xaut0usdc_sims.py`
 - `scripts/capture/signal_viewer_sim.py`

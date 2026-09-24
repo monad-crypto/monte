@@ -1,12 +1,12 @@
 # Signal Library
 
-The current Signal catalog lives in
+The signal catalog is in
 [`crates/valuation/SIGNALS.md`](../../crates/valuation/SIGNALS.md).
 
 Use the library first when building research features. Many strategy features
 should be expressible as compositions of simple Signals rather than one large
-custom Signal. This page is the quant-facing map: it explains which families to
-reach for and when to create a new Signal.
+custom Signal. This page explains how to choose a signal family.
+It also explains when to add a signal.
 
 ## Choosing A Signal Shape
 

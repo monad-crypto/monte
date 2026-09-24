@@ -1,6 +1,11 @@
 # Market Data
 
-## Table of Contents
+Market data enters the strategy layer as normalized `MarketDataPacket` values.
+Exchange-specific parsing happens before this point. Once a packet reaches
+`MarketDataEngine`, replay, simulation, SignalDump, and live trading should use
+the same feed and signal path.
+
+## Contents
 
 - [Instruments](#instruments)
 - [Packets And Updates](#packets-and-updates)
@@ -9,11 +14,6 @@
 - [Adjusting Books for Trades](#adjusting-books-for-trades)
 - [Removing Stale Kuru Orders](#removing-stale-kuru-orders)
 - [Historical Files](#historical-files)
-
-Market data enters the strategy layer as normalized `MarketDataPacket` values.
-Exchange-specific parsing happens before this point. Once a packet reaches
-`MarketDataEngine`, replay, simulation, SignalDump, and live trading should use
-the same feed and signal path.
 
 ## Instruments
 
@@ -42,7 +42,7 @@ The main normalized update families are:
   state and prints a trade.
 
 See [Market Update Types](../architecture/market-update-types.md) for
-the planned type hierarchy and exchange-specific source fields.
+the implemented payload types and exchange-specific source fields.
 
 ## Exchange Feed Semantics
 

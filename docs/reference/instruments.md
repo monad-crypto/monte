@@ -1,18 +1,22 @@
 # Instruments
 
-## Table of Contents
+## Canonical IDs
 
-- [Rules](#rules)
-- [Current Symbols](#current-symbols)
-- [Refreshing](#refreshing)
+Use `EXCHANGE.SYMBOL` for instrument IDs.
+Use the canonical ID from the venue configuration.
+Do not substitute exchange display names or legacy aliases.
 
-## Rules
+Perpetual IDs usually end in `P`.
+For example, `BINANCE.BTCUSDT` is spot and `BINANCE.BTCUSDTP` is perpetual.
+The suffix is part of the symbol.
 
-Instrument ids are canonical and aliases are not accepted.
+## Configured instruments
 
-## Current Symbols
+This list comes from the checked-in venue configurations.
+It includes the Crystal example configuration.
+It does not prove live capture, data availability, or current venue listing status.
 
-Current configured symbols:
+### BINANCE
 
 ```text
 BINANCE.BTCUSDT
@@ -23,6 +27,13 @@ BINANCE.HYPEUSDTP
 BINANCE.MONUSDTP
 BINANCE.SOLUSDT
 BINANCE.SOLUSDTP
+BINANCE.XAUTUSDT
+BINANCE.XAUTUSDTP
+```
+
+### BYBIT
+
+```text
 BYBIT.BTCUSDT
 BYBIT.BTCUSDTP
 BYBIT.ETHUSDT
@@ -33,11 +44,29 @@ BYBIT.MONUSDT
 BYBIT.MONUSDTP
 BYBIT.SOLUSDT
 BYBIT.SOLUSDTP
+BYBIT.XAUTUSDT
+BYBIT.XAUTUSDTP
+```
+
+### COINBASE
+
+```text
 COINBASE.BTCUSD
 COINBASE.ETHUSD
 COINBASE.HYPEUSD
 COINBASE.MONUSD
 COINBASE.SOLUSD
+```
+
+### CRYSTAL
+
+```text
+CRYSTAL.MONUSDC
+```
+
+### DATABENTO
+
+```text
 DATABENTO.EWY
 DATABENTO.NVDA
 DATABENTO.QQQ
@@ -45,6 +74,20 @@ DATABENTO.SGOV
 DATABENTO.SMH
 DATABENTO.SPY
 DATABENTO.TSLA
+```
+
+### DRAKE
+
+```text
+DRAKE.BTCAUSDP
+DRAKE.ETHAUSDP
+DRAKE.MONAUSDP
+DRAKE.SOLAUSDP
+```
+
+### HELLOTRADE
+
+```text
 HELLOTRADE.AMZNUSDCP
 HELLOTRADE.BTCUSDCP
 HELLOTRADE.ETHUSDCP
@@ -56,18 +99,43 @@ HELLOTRADE.SPYUSDCP
 HELLOTRADE.TSLAUSDCP
 HELLOTRADE.XAGUSDCP
 HELLOTRADE.XAUUSDCP
+```
+
+### HYPERLIQUID
+
+```text
 HYPERLIQUID.BTCUSDCP
 HYPERLIQUID.ETHUSDCP
+HYPERLIQUID.GOLDUSDCP
 HYPERLIQUID.HYPEUSDC
 HYPERLIQUID.HYPEUSDCP
 HYPERLIQUID.MONUSDCP
 HYPERLIQUID.SOLUSDCP
+```
+
+### KURU
+
+```text
+KURU.AUSDUSDC
+KURU.CBBTCUSDC
 KURU.MONUSDC
 KURU.WETHUSDC
+KURU.XAUT0USDC
+```
+
+### LIGHTER
+
+```text
 LIGHTER.BTCUSDCP
 LIGHTER.ETHUSDCP
 LIGHTER.MONUSDCP
 LIGHTER.SOLUSDCP
+LIGHTER.XAUUSDCP
+```
+
+### OKX
+
+```text
 OKX.BTCUSDT
 OKX.BTCUSDTP
 OKX.ETHUSDT
@@ -78,6 +146,13 @@ OKX.MONUSDT
 OKX.MONUSDTP
 OKX.SOLUSDT
 OKX.SOLUSDTP
+OKX.XAUTUSDT
+OKX.XAUUSDTP
+```
+
+### PERPL
+
+```text
 PERPL.BTCAUSDP
 PERPL.ETHAUSDP
 PERPL.HYPEAUSDP
@@ -89,10 +164,18 @@ PERPL.SOLAUSDPV1
 PERPL.ZECAUSDP
 ```
 
-## Refreshing
+## Refresh the list
 
-Check the exchange config files in `crates/market_data/config/` if this list
-needs to be refreshed.
+Run this from the repository root after changing venue configurations:
 
-Quantity conversion and contract values are documented in
-[instrument metadata](instrument-metadata.md).
+```sh
+PYTHONPATH=src python3 - <<'PYTHON'
+from algo_trading.market_data.instrument_metadata_check import CONFIG, configured_markets
+for market in configured_markets(CONFIG):
+    print(market.instrument)
+PYTHON
+```
+
+Add quantity metadata for each new canonical ID.
+Keep metadata for delisted instruments so old archives remain readable.
+See [Instrument metadata](instrument-metadata.md).

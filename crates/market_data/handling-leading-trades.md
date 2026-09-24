@@ -137,7 +137,9 @@ these examples are based on successive printed-book diffs.
 
 `OKX.MONUSDTP` examples from 2026-06-23. These were captured before the OKX
 integration moved from `books5` snapshots to the `books` snapshot-plus-delta
-channel, so the examples are based on successive printed-book diffs.
+channel, so the examples use successive printed-book differences.
+The quantities below are archived contract units.
+Current replay multiplies MON swap quantities by 10 to obtain MON units.
 
 ```text
 1) bids 0.020600, book 00:00:01.707, 9 -> 0

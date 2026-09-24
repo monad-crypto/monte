@@ -1,6 +1,12 @@
 # Packet Lifecycle
 
-## Table of Contents
+This page describes what happens after a live or historical market-data source
+has already normalized exchange data into `MarketDataPacket` and
+`MarketDataUpdate` values. It is the canonical reference for callback ordering
+inside `MarketDataEngine`, `ValuationRuntime`, `StrategyEngine`, and
+SignalDump/DataCapture.
+
+## Contents
 
 - [Main Objects](#main-objects)
 - [Event Loop Boundary](#event-loop-boundary)
@@ -11,12 +17,6 @@
 - [End-Of-Packet](#end-of-packet)
 - [After-Packet](#after-packet)
 - [Summary](#summary)
-
-This page describes what happens after a live or historical market-data source
-has already normalized exchange data into `MarketDataPacket` and
-`MarketDataUpdate` values. It is the canonical reference for callback ordering
-inside `MarketDataEngine`, `ValuationRuntime`, `StrategyEngine`, and
-SignalDump/DataCapture.
 
 ## Main Objects
 
@@ -58,8 +58,11 @@ The loop owns clock scheduling, not domain behavior:
 4. It then delivers all market-data packets with timestamp `t`.
 5. After those packets, it emits clock ticks at exactly `t`.
 
-That same ordering applies to replay and live processing. It prevents a
-timestamp-aligned clock tick from observing half of a packet.
+Replay groups consecutive packets at the same timestamp before that timestamp's clock tick.
+Live processing receives one packet per call.
+It emits clocks through that packet's timestamp after processing the packet.
+It cannot wait for a later live packet with the same timestamp.
+Both paths complete a packet before a clock tick observes its state.
 
 ## Packet Boundary
 

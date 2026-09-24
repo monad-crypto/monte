@@ -4,7 +4,7 @@ This page explains how historical simulation turns Strategy decisions into
 simulated exchange responses, how request latency is modeled, and how simulator
 time relates to replayed market data.
 
-## Table of Contents
+## Contents
 
 - [Core Objects](#core-objects)
 - [Request Lifecycle](#request-lifecycle)
@@ -125,8 +125,9 @@ Submits support GTC limit orders and IOC orders.
 
 - A submit request is scheduled at `request.timestamp +
   submit_latency_to_md_ms`.
-- At visibility time, the simulator emits `Accepted` unless the local order id
-  is a duplicate.
+- The simulator rejects duplicate local order IDs.
+- It rejects post-only orders that would cross real resting liquidity.
+- Otherwise, it emits `Accepted` at visibility time.
 - A newly accepted order is attached behind the last real order currently known
   at the same price level.
 - A crossing order immediately matches against real resting liquidity at
@@ -204,11 +205,11 @@ smoke test. Use positive submit and cancel latency when you want the Strategy
 to experience queue and cancellation risk on the replay timeline.
 
 Use `fill_delta_vs_md_ms = 0` when the fill response should be visible at the
-same timestamp as the market-data event that caused it. Use a positive fill
-delta to model slower fill reports. Avoid negative fill deltas for production
-research assumptions until the simulator can insert those fills into the replay
-timeline before intervening packets and clock ticks. Today, a negative value
-only changes the fill timestamp and the immediate post-discovery ordering.
+same timestamp as the market-data event that caused it.
+Use a positive fill delta to model slower fill reports.
+A negative delta uses simulator lookahead before the public replay cursor advances.
+Set submit, cancel, and modify latency to at least the lookahead duration.
+The strategy signal graph still sees only the public cursor.
 
 See [Build A Strategy](../core-workflow/build-a-strategy.md),
 [Config Schema](../reference/config-schema.md), and

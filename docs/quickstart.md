@@ -13,26 +13,35 @@ git clone git@github.com:monad-exp/algo-trading.git
 cd algo-trading
 ```
 
-You need access to the GitHub repository. Install Git, Python, and Node.js with
-npm locally. The dashboard needs a Node.js version that supports `--env-file`.
-Ask your AI to set up a Python virtual environment and the dependencies used by
-[the research notebook](../examples/build_strategy.ipynb).
+You need repository access, Git, Python, and Rust.
+The workspace declares Rust 1.95 as its minimum version in `Cargo.toml`.
+Use Python 3.12 for the research examples.
+The dashboard also needs Node.js with `--env-file` support and npm.
 
-## 2. Rent a cloud server and configure SSH
+Create a Python environment from the repository root:
 
-We recommend a [Hetzner CCX33](https://www.hetzner.com/cloud/general-purpose/):
-8 dedicated vCPUs, 32 GB RAM, and 240 GB local disk. Add a 1 TB volume for market
-data. Use about **$74/month as a planning estimate**, and check the combined
-server and volume quote before ordering. The volume is a separate billed
-resource; prices depend on region, currency, and tax.
+```sh
+python3.12 -m venv .venv
+source .venv/bin/activate
+python -m pip install numpy pandas scipy scikit-learn matplotlib jupyter
+export PYTHONPATH="$PWD/src"
+```
 
-Choose a European location close to Amsterdam. For Hetzner, choose a German
-location such as Nuremberg or Falkenstein; Hetzner does not offer an Amsterdam
-cloud location. Use a supported Ubuntu image.
+These packages support the research workflow.
+The repository does not provide a pinned Python dependency lockfile.
+
+## 2. Prepare a capture server
+
+Use a server with enough CPU, memory, and disk for the selected feeds.
+The host installer targets Debian/Ubuntu.
+Choose the location based on latency to the required data and execution endpoints.
+Check current provider prices before ordering storage or compute.
+
+Use a separate data volume when archive growth requires it.
 
 Select your SSH public key when creating the server. If you do not have a key,
 create one locally with `ssh-keygen -t ed25519`, then add its public key to
-Hetzner. Keep the private key on your local machine.
+the server provider. Keep the private key on your local machine.
 
 Add an SSH alias named `prod` to your local SSH configuration, with the server
 IP, login user, and key. Test it:
@@ -41,8 +50,9 @@ IP, login user, and key. Test it:
 ssh prod 'hostname'
 ```
 
-Attach the 1 TB volume. Ask your AI to mount it at `/data`, make the mount persist
-across restarts, and confirm that `/data/market_data` uses that volume.
+Mount the data volume at `/data`.
+Make the mount persist across restarts.
+Confirm that `/data/market_data` uses the intended disk.
 
 ## 3. Open the repo in your AI tool
 
@@ -64,10 +74,9 @@ Capture files live on the server's disk. Postgres stores the capture index:
 which instrument each file contains, its time range, and its storage status.
 The dashboard reads that index.
 
-The simplest option is the [Neon integration in Vercel](https://vercel.com/marketplace/neon/neon).
-Create or select a Vercel project, add Neon from the Marketplace, and select its
-Free plan to start. Copy the Postgres connection URL. The Free plan has usage
-limits; check them as your capture index grows.
+Create a Postgres database and copy its connection URL.
+The dashboard supports a Neon connection through `DATABASE_URL`.
+Choose database capacity from the expected index size and query load.
 
 Use the same database for the capture index and dashboard. You can also host
 Postgres elsewhere.
@@ -161,7 +170,8 @@ handled by the valuation.
 > Fit in Python locally and save the valuation as JSON. Choose explicit training
 > dates and separate out-of-sample dates. Backtest KURU.MONUSDC on the held-out
 > dates with a reasonable quoting configuration: quote size, edge, inventory
-> limits, fees, and latency. Report PnL, fills, inventory, and drawdown, and
+> limits and latency. Include a separate estimate for fees and gas costs.
+> The simulator records zero fees. Report PnL, fills, inventory, and drawdown, and
 > compare with a simple midpoint valuation.
 
 Keep the out-of-sample dates out of fitting and parameter selection. Collect

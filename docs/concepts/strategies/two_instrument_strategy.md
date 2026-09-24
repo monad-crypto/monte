@@ -1,5 +1,10 @@
 # Two-Instrument Strategy Example
 
+This example configures one Quoter for each instrument.
+Both actors use the same reference price and global position projector.
+Use two simulator configurations to test both executable instruments.
+The current live bot supports Kuru execution only.
+
 ```python
 from algo_trading.signals import Midpoint
 from algo_trading.strategy import LinearProjector, Quoter, Strategy

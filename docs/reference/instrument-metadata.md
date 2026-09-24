@@ -12,9 +12,9 @@ per canonical `EXCHANGE.INSTRUMENT` id.
 }
 ```
 
-A single value applies to all of history. If a venue ever changes a contract
-value, this file needs an effective-dated schema and replay needs to rebase
-in-flight book state at the boundary; that is deliberately not built yet.
+A single value applies to all history.
+Contract changes require an effective-dated schema and a book-state conversion at the boundary.
+Neither behavior is implemented.
 Unknown instruments and nonpositive multipliers fail explicitly. Add metadata
 when adding a market to a venue config, and keep delisted instruments so their
 archives still replay.
@@ -26,7 +26,9 @@ wire integer. Prices are unchanged. Thus quote notional is
 `size_scale`, and other wire encodings remain in their venue configs; this factor
 does not replace those encodings.
 
-The catalog includes all configured spot, perp and equity instruments, including
+## Catalog values
+
+The catalog includes configured spot, perpetual, and equity instruments, including
 the Crystal example config. Non-OKX entries use 1, preserving existing adapters'
 underlying/share units; these entries encode the current adapter convention, not
 an independent audit of every exchange contract specification. OKX spot also uses
@@ -49,8 +51,21 @@ also reports multiplier 1 for all five configured perp markets as of that date.
 These are linear-contract conversions. Adding an inverse contract requires its
 price-dependent conversion, not just assigning it a constant base multiplier.
 
-`scripts/market_data/check_instrument_metadata.py` re-checks the catalog against
-the venues' public APIs. It is read-only and never edits the file.
+## Check values
+
+The metadata checker compares configured values with venue APIs where supported.
+It does not edit the catalog.
+
+```sh
+PYTHONPATH=src python3 scripts/market_data/check_instrument_metadata.py --exchanges OKX LIGHTER
+```
+
+Omit `--exchanges` to check all configured markets.
+`OK` means the API agrees with the catalog.
+`FIXED` means the checker used a fixed unit convention without an API check.
+`CHANGED` means the observed multiplier differs.
+`ERROR` means the check could not complete.
+Use `--require-api` to reject fixed-convention checks.
 
 ## Application
 
@@ -67,7 +82,9 @@ The catalog is embedded in the binaries. Rebuild to pick up edits, or set
 process. The catalog is loaded once per process; changing an override requires a
 restart. No API access is needed during replay or live consumption.
 
-Previously computed hourly/daily stats must be regenerated from the archives.
+## Recompute derived data
+
+Recompute statistics that used the old quantity convention.
 This corrects volume, buy/sell notionals and notional-depth spreads. Trade counts
 and prices do not change. This code change does not backfill a deployed database.
 Fitted valuation configs with absolute size or notional thresholds on OKX swaps

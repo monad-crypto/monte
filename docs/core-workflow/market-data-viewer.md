@@ -92,10 +92,11 @@ Live NATS publishing from the feed publishers is opt-in:
 MARKET_DATA_NATS_URL=nats://127.0.0.1:4222
 ```
 
-The writers append to Avro first. Only after the durable append succeeds do they
-enqueue a bounded, best-effort NATS publish. If NATS is unset, unavailable, slow,
-or has no subscribers, the writer continues writing Avro and drops the live copy
-instead of failing capture.
+Writers enqueue archive rows before live publication.
+Background Avro writes can still be pending when a live message is published.
+Rotation and clean shutdown wait for queued archive work.
+NATS publication uses a separate bounded, best-effort NATS queue.
+An unavailable or slow NATS server does not stop archive capture.
 
 ## Hetzner Shape
 
@@ -114,7 +115,7 @@ exposing it outside the host.
 
 ## Envelope Contract
 
-The viewer expects the planned normalized live envelope:
+The viewer accepts the implemented normalized live envelope:
 
 ```json
 {
@@ -138,9 +139,11 @@ The viewer expects the planned normalized live envelope:
 }
 ```
 
-Supported update `type` values are `BookSnapshot`, `BookDelta`,
-`OrderBookDelta`, `Trade`, and `Status`. The parser also accepts snake-case
-field names such as `book_delta`, `qty_after`, and `publisher_sequence`.
+Generic update types include `BookSnapshot`, `BookDelta`, `OrderBookDelta`,
+`Trade`, and `Status`. The consumer also accepts typed Kuru, Perpl, and Drake updates.
+See [live_consume.rs](../../crates/market_data/src/live_consume.rs) for all variants.
+`Status` updates do not change the engine book.
+The parser accepts snake-case spellings such as `book_delta`.
 
 The backend canonicalizes `exchange + instrument` into strategy-style
 instrument ids like `KURU.MONUSDC`, then uses `MarketDataEngine::ensure_feed`

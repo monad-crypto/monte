@@ -1,14 +1,37 @@
 # Live Market Data Capture Setup
 
-## Table of Contents
+This page describes the implemented live capture writers.
+The exchange sections list repository defaults and overrides.
+They do not guarantee that a public endpoint remains available.
+
+Live-only exchanges:
+
+- Binance
+- Bybit
+- Coinbase
+- HelloTrade
+- Hyperliquid
+- Lighter
+- OKX
+
+Kuru and Perpl have chain/RPC backfill paths.
+Their storage contracts are in [SPEC.md](SPEC.md).
+Drake, Databento, and Crystal also support historical capture.
+See [Data backfill](../../docs/operations/data-backfill.md).
+For live-only feeds, stopped capture leaves a gap.
+An independent capture can supply the missing data.
+
+## Contents
 
 - [Capture Contract](#capture-contract)
 - [Shared Environment](#shared-environment)
 - [Exchange Configs](#exchange-configs)
+  - [Databento](#databento)
   - [Binance](#binance)
   - [Lighter](#lighter)
   - [Bybit](#bybit)
   - [Coinbase](#coinbase)
+  - [HelloTrade](#hellotrade)
   - [Hyperliquid](#hyperliquid)
   - [OKX](#okx)
 - [Build And Smoke Test](#build-and-smoke-test)
@@ -16,25 +39,12 @@
 - [Finalizer And Repair](#finalizer-and-repair)
 - [Replay Readiness](#replay-readiness)
 
-This document summarizes what needs to be configured for exchanges whose
-historical data is only available from live websocket capture in this repo.
-
-Live-only exchanges:
-
-- Binance
-- Bybit
-- Coinbase
-- Hyperliquid
-- Lighter
-- OKX
-
-Kuru and Perpl are covered in [SPEC.md](SPEC.md) because they have chain/RPC
-historical backfill paths. For the exchanges above, missed runtime means missed
-data unless another independent capture process was running.
-
 ## Capture Contract
 
-Each live writer:
+The rotating WebSocket writers use this contract.
+Crystal has a separate batch layout described in [Data backfill](../../docs/operations/data-backfill.md#crystal).
+
+Each rotating writer:
 
 - Reads market selection from a JSON config file.
 - Reads `MARKET_DATA_ROOT` for the root output directory. `DATA_DIR` is accepted
@@ -61,11 +71,11 @@ All timestamps are UTC epoch nanoseconds.
 
 ## Shared Environment
 
-Set these for every capture process:
+Export these values in the shell that starts the capture process:
 
 ```sh
-MARKET_DATA_ROOT=/Users/keone/market_data
-AVRO_CODEC=zstandard
+export MARKET_DATA_ROOT=/data/market_data
+export AVRO_CODEC=zstandard
 ```
 
 Optional shared controls:
@@ -85,15 +95,16 @@ Notes:
   `SEGMENT_SECONDS=900`, aligned to even 15-minute UTC boundaries.
 - Omit `RUN_SECONDS` and `CAPTURE_SECONDS` for persistent captures.
 - `RUN_SECONDS`/`CAPTURE_SECONDS` are useful for smoke tests.
-- Writers check the market config file mtime every 60 seconds by default and
+- Writers with config-refresh support check the file mtime every 60 seconds and
   parse changed configs in a background task. Set
   `MARKET_DATA_CONFIG_REFRESH_SECONDS` or `CONFIG_REFRESH_SECONDS` to tune that
   check interval, or set it to `0` to disable refresh. Refresh adds newly
   configured markets to the running websocket subscription and opens matching
   writers. Removing markets or changing websocket/depth settings still requires
   a restart.
-- `AVRO_CODEC` defaults to `zstandard`. Supported values are `zstandard`,
-  `zstd`, `deflate`, and `null`.
+- `AVRO_CODEC` defaults to `zstandard`. Codec support depends on the writer.
+  The shared writers accept `zstandard`, `zstd`, `deflate`, and `null`.
+  HelloTrade accepts `zstandard` and `null`.
 - Prefer exchange-specific config variables such as
   `BINANCE_MARKET_DATA_CONFIG` over the generic `MARKET_DATA_CONFIG` when more
   than one writer is supervised from the same environment.

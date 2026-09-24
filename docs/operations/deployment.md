@@ -1,11 +1,15 @@
 # Deployment
 
-## Table of Contents
+## Contents
 
 - [Generate Services](#generate-services)
 - [Validate Config](#validate-config)
 - [Shadow Live](#shadow-live)
 - [Generated Bundle](#generated-bundle)
+  - [Segment ingestion and uploads](#segment-ingestion-and-uploads)
+  - [Capture diagnostics](#capture-diagnostics)
+  - [Missing segment files](#missing-segment-files)
+  - [Unresolved markets](#unresolved-markets)
 - [Host Deployment](#host-deployment)
 - [Architecture Reference](#architecture-reference)
 
@@ -82,10 +86,11 @@ yesterday. New PostgreSQL records do not immediately update those manifests.
 
 ### Capture diagnostics
 
-Writers do not stop when they meet something they cannot handle, such as an
-event for a market that is not configured. They log it, keep capturing, and
-spool a summary to `MARKET_DATA_DIAGNOSTIC_SPOOL` for
-`market_data_diagnostics` in PostgreSQL. One row per reported key:
+Writers with diagnostic-spool support report skipped unconfigured-market events.
+They continue capture for configured markets.
+Other errors can still stop a writer.
+`MARKET_DATA_DIAGNOSTIC_SPOOL` selects the diagnostic spool.
+Ingestion writes its summaries to `market_data_diagnostics` in Postgres:
 
 ```sql
 SELECT exchange, kind, detail_key, event_count, first_block, last_block, observed_at

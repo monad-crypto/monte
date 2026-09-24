@@ -1,16 +1,5 @@
 # Valuation Signals
 
-## Table of Contents
-
-- [Signal Families](#signal-families)
-- [Price-Centered Signals](#price-centered-signals)
-- [Attribute Signals](#attribute-signals)
-- [Counter Signals](#counter-signals)
-- [Building Blocks](#building-blocks)
-- [Expression Syntax](#expression-syntax)
-- [Feed Subscriptions And Dependencies](#feed-subscriptions-and-dependencies)
-- [Impulse Signals](#impulse-signals)
-
 This crate builds and runs signal graphs from `SignalConfig` entries. Every
 signal config has an `id` and a `type`; the parameters below are the additional
 fields used by each signal type.
@@ -25,6 +14,18 @@ deterministic signal ids as:
 Nested signal parameters are represented by the nested signal id when computing
 the hash and when serializing the Rust config.
 
+## Contents
+
+- [Signal Families](#signal-families)
+- [Price-Centered Signals](#price-centered-signals)
+  - [Depth limits](#depth-limits)
+- [Attribute Signals](#attribute-signals)
+- [Counter Signals](#counter-signals)
+- [Building Blocks](#building-blocks)
+- [Expression Syntax](#expression-syntax)
+- [Feed Subscriptions And Dependencies](#feed-subscriptions-and-dependencies)
+- [Impulse Signals](#impulse-signals)
+
 ## Signal Families
 
 Price and depth Signals:
@@ -32,6 +33,7 @@ Price and depth Signals:
 - `Midpoint`: best bid/ask midpoint.
 - `PriceForSize`: average fill price for a target base quantity.
 - `PriceForNotional`: average fill price for a target quote notional.
+- `PriceForRestingQuantity`: depth price based on opposite-side resting quantity.
 - `BookField`: price or quantity at a zero-indexed aggregate book level.
 
 Trade and metadata Signals:
@@ -46,7 +48,12 @@ Trade and metadata Signals:
 
 Composition Signals:
 
+- `Invalid`: always-invalid value.
 - `Constant`: fixed numeric value.
+- `PreviousPacket`: the prior packet's pre-cleanup value.
+- `TimeClock`: pulse on an absolute time grid.
+- `WeightedEMA`: weighted average on a signal clock.
+- `VolumeClockedEMA`: average with volume-based decay.
 - `Accumulator`: rolling sum that snapshots an input at the pre-reset
   end-of-packet boundary when a snap signal is nonzero.
 - `Hold`: stores the latest input value observed when an update signal is
@@ -68,6 +75,18 @@ Composition Signals:
 | `PriceForNotional` | `instrument`<br>`target_notional`<br>`metric`<br>`invalid_if_out_of_size` | `target_notional` must be positive<br>`metric`: `bid`, `ask`, `mean`<br>`metric` defaults to `mean`<br>`invalid_if_out_of_size` defaults to `true` | Subscribes to book updates for `instrument`.<br>`bid` walks aggregate bid depth by cumulative `price * quantity` and emits the average fill price for a sale receiving `target_notional`.<br>`ask` walks aggregate ask depth and emits the average fill price for a purchase spending `target_notional`.<br>`mean` emits the average of those two VWAP prices.<br>Invalid when the required side lacks enough displayed notional and `invalid_if_out_of_size=true`.<br>Otherwise, the outermost available level on each non-empty side is treated as having all remaining notional. |
 | `PriceForRestingQuantity` | `instrument`<br>`max_depth_bps`<br>`metric`<br>`levels`<br>`max_size` | `max_depth_bps` is required and must be non-negative<br>`metric`: `bid`, `ask`, `mean`<br>`metric` defaults to `mean`<br>`levels` must be positive<br>`levels` defaults to `1`<br>`max_size`, when present, must be positive | Subscribes to book updates for `instrument`.<br>`ask` sums quantity resting on the inside `levels` bids, optionally caps that quantity at `max_size`, then walks ask depth and emits the average fill price to buy that quantity.<br>`bid` does the symmetric calculation from inside asks into bid depth.<br>`mean` emits the average of those two prices.<br>The depth cap is measured from the quantity-weighted average price of the inside `levels` on the resting side. If the opposite-side walk reaches a price beyond `max_depth_bps`, or runs out of displayed levels, remaining quantity is filled at the capped price.<br>Invalid when the resting side has fewer than `levels` levels. |
 
+### Depth limits
+
+`PriceForSize` and `PriceForNotional` also accept `max_depth_bps`.
+The default is no depth limit.
+A supplied limit must be finite and non-negative.
+The limit is measured from the best price on the side being consumed.
+
+With `invalid_if_out_of_size=true`, insufficient depth makes the signal invalid.
+With `false`, an excluded level causes remaining size to use the limit price.
+If the book ends before the limit excludes a level, remaining size uses the last price.
+This differs from `PriceForRestingQuantity`, which uses its resting-side reference price.
+
 ## Attribute Signals
 
 | Type | Parameters | Valid values | Behavior |
@@ -75,6 +94,11 @@ Composition Signals:
 | `BookField` | `instrument`<br>`side`<br>`field`<br>`level` | `side`: `bid`, `ask`<br>`field`: `price`, `quantity`<br>`level`: zero-based aggregate book level | Subscribes to book updates for `instrument` and emits the selected aggregate book field.<br>Invalid if the requested level is missing. |
 | `BlockchainAttr` | `instrument`<br>`attr` | `attr`: `BlockNumber`, `TransactionIndex`, `LogIndex`, `TransactionHash` | Subscribes to book updates for `instrument` and emits the selected blockchain attribute carried by the feed.<br>`TransactionHash` emits text.<br>The other attributes emit integers.<br>Invalid if the feed does not currently have that attribute.<br>`LogIndex` is the index of the log within the block. |
 | `TradeAttrImpulse` | `instrument`<br>`attr` | `attr`: `side`, `price`, `quantity`, `signed_quantity` | Subscribes to trade updates for `instrument`.<br>`side` emits `+1` for buys and `-1` for sells.<br>`signed_quantity` emits side sign times trade size.<br>Starts valid at `0.0`.<br>Resets to `0.0` during after-packet cleanup after downstream consumers can observe the trade value. |
+
+`TradePacketAccumulatorImpulse(instrument, attr)` aggregates trades within a packet.
+Its `attr` can be `count`, `quantity`, `signed_quantity`, or `average_price`.
+`average_price` is quantity-weighted.
+The signal resets during after-packet cleanup.
 
 ## Counter Signals
 
@@ -86,6 +110,7 @@ Composition Signals:
 
 | Type | Parameters | Valid values | Behavior |
 | --- | --- | --- | --- |
+| `Invalid` | none | | Always invalid. |
 | `Constant` | `value` | numeric | Always emits `value`.<br>Starts valid.<br>Has no dependencies or feed subscriptions. |
 | `TimeClock` | `interval_seconds` | positive numeric | Starts valid at `0.0`.<br>Emits `1.0` when the runtime receives a time-clock event on the configured interval grid.<br>Resets to `0.0` during time-clock cleanup.<br>Useful as an EMA clock for fixed-time sampling. |
 | `Cond` | `condition`<br>`signal_if_true`<br>`signal_if_false` | parameters are signal ids | Emits `signal_if_true` when `condition != 0.0`, otherwise emits `signal_if_false`.<br>Valid only when `condition` and the selected branch are valid. |

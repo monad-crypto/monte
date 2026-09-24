@@ -1,17 +1,16 @@
 # Signal Viewer
 
-## Table of Contents
+Signal Viewer displays a SignalDump trace in a local browser.
+Use it to inspect unexpected signal values.
+Step through market updates, book state, packet-end frames, and signal notifications.
+
+## Contents
 
 - [Quick Start](#quick-start)
 - [Python Usage](#python-usage)
 - [Simulation Events](#simulation-events)
 - [Reading The Viewer](#reading-the-viewer)
 - [Troubleshooting](#troubleshooting)
-
-The signal viewer is a local browser UI for inspecting a packet-level
-SignalDump trace. Use it when a signal value looks surprising and you want to
-step through the exact market-data updates, one or more order books,
-end-of-packet frames, and signal notifications that produced it.
 
 ## Quick Start
 

@@ -11,10 +11,10 @@ order, a newly placed expiring order, partial fills, implicit removal of a
 closing order, explicit cancellation, and an unconfigured market request.
 
 The capture samples BP, BQ, AQ, AP and signed trade size/price every 500 ms and
-on every trade. There are at least 200 samples. The initial capture committed
-before parser changes records the broken behavior: stale best bid/ask, a lost
-renewal fill, and no V2 updates. Subsequent fixture changes must be explained by
-these named transitions.
+on every trade. There are at least 200 samples. The original pre-change capture recorded stale quotes, a lost renewal fill,
+and missing V2 updates.
+The current capture records the corrected behavior.
+Explain later fixture changes against the named scenario transitions.
 
 Run:
 

@@ -1,11 +1,5 @@
 # Signals
 
-## Table of Contents
-
-- [Python Construction](#python-construction)
-- [Validity](#validity)
-- [Impulses](#impulses)
-
 Signals are deterministic values computed from market data or other signals.
 They are the core feature layer used by SignalDump, replay, and live actors.
 
@@ -54,8 +48,8 @@ kuru_spread_bps = Expression(
 
 ## Validity
 
-Signals carry a value and a validity flag. Invalid signals are not safe to use
-for capture columns or actor decisions. Examples:
+Signals carry a value and a validity flag. Actors must check signal validity.
+SignalDump writes a blank capture cell for an invalid signal. Examples:
 
 - a book field is invalid when the requested level is missing.
 - fixed-notional depth can be invalid when displayed depth is insufficient.

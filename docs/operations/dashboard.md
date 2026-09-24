@@ -1,12 +1,5 @@
 # Dashboard
 
-## Table of Contents
-
-- [Pages](#pages)
-- [Data Sources](#data-sources)
-- [Environment](#environment)
-- [References](#references)
-
 The dashboard lives under `data-dashboard/`.
 
 ## Pages

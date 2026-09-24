@@ -1,8 +1,7 @@
 # Fitting A Model
 
-This page describes the standard path from a market hypothesis to a repo-native
-valuation Signal that can be used by SignalDump, simulation, and live Strategy
-runtime.
+This page explains how to fit a valuation signal.
+SignalDump, simulation, and live strategies can use the resulting signal graph.
 
 The core rule is simple: fit on values produced by the same Signal graph that
 will run in simulation or live trading. Research code may decide which columns
@@ -18,7 +17,7 @@ and book/trade source Signals.
 3. Capture a feature matrix with SignalDump.
 4. Build future-price targets from lookahead columns.
 5. Fit and validate the model.
-6. Convert the selected fit back into a repo-native Signal.
+6. Convert the selected fit back into a runtime Signal.
 7. Save the valuation artifact and run out-of-sample simulations.
 
 ## Choose Inputs

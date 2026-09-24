@@ -1,10 +1,9 @@
 # Object Configuration
 
-Signals, Actors, Strategies, and SignalDump jobs are configured as JSON object
-graphs. Python is the ergonomic construction layer: it builds immutable objects,
-derives deterministic identifiers from their parameters, serializes the graph to
-JSON, and launches the Rust binaries. Rust is the execution and validation
-layer: it reads the generated JSON and constructs the runtime components.
+Signals, actors, strategies, and capture jobs use JSON object graphs.
+Python builds immutable configuration objects.
+It derives IDs from their parameters and serializes their dependencies.
+Rust validates the JSON and constructs runtime components.
 
 ## Object Shape
 
@@ -30,8 +29,8 @@ For example, generated Signal JSON includes deterministic Signal IDs:
 }
 ```
 
-The exact parameter set is owned by the object family. Rust should validate the
-JSON independently even when it was produced by the Python helper library.
+Each object type defines its parameters.
+Rust validates the JSON independently of Python.
 
 ## Object References
 
@@ -69,32 +68,29 @@ parameters should produce the same key.
 Example SignalDump construction:
 
 ```python
-from algo_trading.capture import DataCaptureSpec, Capturer
+from algo_trading.capture import BookSampler, TradeSampler, DataCaptureSpec, Capturer
 from algo_trading.signals import PriceForSize
 
 sizes = [1000, 5000, 10000]
 pfss = [PriceForSize(instrument='COINBASE.MONUSD', target_qty=x) for x in sizes]
 
 samplers = [
-    {
-        'type': 'BookSampler',
-        'instrument': 'COINBASE.MONUSD',
-        'bbo_price_only': True,
-        'bbo_quantity_only': False,
-        'intra_packet': False,
-    },
-    {
-        'type': 'TradeSampler',
-        'instrument': 'COINBASE.MONUSD',
-        'min_quantity': 1000,
-        'intra_packet': False,
-    }
+    BookSampler("COINBASE.MONUSD", bbo_price_only=True),
+    TradeSampler("COINBASE.MONUSD", min_quantity=1000),
 ]
 
-dc = DataCaptureSpec(signals=pfss, samplers=samplers, init_ts=..., start_ts=..., end_ts=...)
-data = Capturer.capture_data(dc)  # this invokes the binary
-
-signal_1 = data.signals[0]
+dc = DataCaptureSpec(
+    signals=pfss,
+    capture_signals=pfss,
+    samplers=samplers,
+    init_ts="2026-06-29T01:00:00Z",
+    start_ts="2026-06-29T01:00:10Z",
+    end_ts="2026-06-29T01:01:00Z",
+    output_path="target/captures/depth.csv",
+)
+process = Capturer.capture_data(dc)  # invokes the Rust binary
+print(process.returncode)
+# Read target/captures/depth.csv to load the captured values.
 ```
 
 `init_ts` is the first requested replay timestamp. `start_ts` is the first
@@ -114,7 +110,7 @@ is blank.
 Example Strategy construction:
 
 ```python
-from algo_trading.strategy import Quoter, Aggressor
+from algo_trading.strategy import Quoter, Aggressor, Strategy
 from algo_trading.signals import PriceForSize, Midpoint, LinearCombination
 
 instr = 'KURU.MONUSDC'

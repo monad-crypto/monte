@@ -1,6 +1,10 @@
 # Quant Workflow
 
-## Table of Contents
+This system is built around one idea: research, replay, data capture, and live
+trading should share the same market-data and signal path. A signal that works
+in SignalDump should be the same signal a live actor reads.
+
+## Contents
 
 - [1. Have A Signal Idea](#1-have-a-signal-idea)
 - [2. Write Signals](#2-write-signals)
@@ -11,10 +15,6 @@
 - [7. Plug Fair Value Into Actors](#7-plug-fair-value-into-actors)
 - [8. Replay, Simulate, Then Run Live](#8-replay-simulate-then-run-live)
 - [9. Measure And Iterate](#9-measure-and-iterate)
-
-This system is built around one idea: research, replay, data capture, and live
-trading should share the same market-data and signal path. A signal that works
-in SignalDump should be the same signal a live actor reads.
 
 ## 1. Have A Signal Idea
 
@@ -52,7 +52,8 @@ A model matrix needs rows. Rows are produced by samplers:
   with `intra_packet=True`.
 - `ClockSampler`: sample on absolute time intervals.
 - `ImpulseSampler`: sample when an impulse-style Signal emits a notification.
-- `EOPSignalSampler`: sample at packet end when a signal crosses a threshold.
+- `EOPSignalSampler`: sample at packet end using a magnitude or change threshold.
+  See [SignalDump](core-workflow/signal-dump.md#samplers) for the exact conditions.
 
 Sampling chooses the rows used for fitting. The fitted valuation Signal still
 evaluates over every packet in simulation and live runtime when its inputs
@@ -108,9 +109,8 @@ See [Actors](concepts/actors.md) and
 
 ## 8. Replay, Simulate, Then Run Live
 
-Use replay and simulation before live trading. The goal is to keep the
-production path boring: the live system should run the same signal graph and
-actor logic that research exercised.
+Use replay and simulation before live trading.
+Use the same signal graph and actor logic in research and live execution.
 
 See [Replay Vs Live](concepts/replay-vs-live.md).
 
@@ -122,6 +122,6 @@ Operational stats and post-trade data close the loop:
   update counts by hour.
 - [Profiling](core-workflow/profiling.md) shows where engine and signal time is
   spent.
-- [CLI Commands](reference/cli-commands.md) gives copy/paste commands for
+- [CLI Commands](reference/cli-commands.md) gives command examples for
   fixtures, SignalDump, simulation, viewer, market data, and stats workflows.
 - Post-trade records capture action and fill context for later analysis.

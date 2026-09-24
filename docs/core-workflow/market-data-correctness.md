@@ -33,6 +33,13 @@ A normalized market-data feed is correct when:
 
 ## Hard Invariants
 
+These are validation requirements, not a claim that every adapter enforces them.
+Document source exceptions before applying a check.
+WebSocket archives can contain regressing event timestamps across streams.
+Lighter can report zero-price deleveraging records.
+HelloTrade reports trade corrections that replay cannot retract.
+See [Live capture setup](../../crates/market_data/LIVE_CAPTURE_SETUP.md).
+
 These checks should fail validation unless the feed has a documented exception
 and the validator records that exception explicitly.
 

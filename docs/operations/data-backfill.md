@@ -3,15 +3,23 @@
 Backfill writes normalized historical market data so replay, SignalDump, and
 strategy simulation can consume the same format as live capture.
 
-## Table of Contents
+## Contents
 
 - [Entry Points](#entry-points)
 - [Common Flow](#common-flow)
 - [Fixture Data](#fixture-data)
+  - [Kuru fixture example](#kuru-fixture-example)
 - [Databento](#databento)
 - [Drake](#drake)
 - [Perpl](#perpl)
+  - [Perpl closing-order repair](#perpl-closing-order-repair)
+  - [Perpl V1/V2, expiry, and queue repair](#perpl-v1v2-expiry-and-queue-repair)
 - [Crystal](#crystal)
+  - [Configuration](#configuration)
+  - [Capture](#capture)
+  - [Archive layout and resuming](#archive-layout-and-resuming)
+  - [Replay and limits](#replay-and-limits)
+  - [Implementation and validation](#implementation-and-validation)
 - [References](#references)
 
 ## Entry Points
@@ -30,11 +38,15 @@ Writer binaries live under `crates/market_data_archive/src/bin` and
 
 ## Common Flow
 
-1. Backfill or capture data into `MARKET_DATA_ROOT`.
-2. Finalize any open files if needed.
-3. Refresh the catalog.
-4. Sync local files to object storage.
-5. Run feed replay or SignalDump to verify.
+1. Write backfill data to an isolated staging root.
+2. Use a separate checkpoint for chain backfills.
+3. Finalize the output files.
+4. Inspect replay and capture output.
+5. Promote the verified files into `MARKET_DATA_ROOT`.
+6. Update metadata and upload the finalized files.
+
+The backfill supervisor manages staging, finalization, and promotion.
+Use its `plan` command to inspect paths before `run`.
 
 ## Fixture Data
 
@@ -344,5 +356,5 @@ The test coverage includes:
 
 ## References
 
-For on-chain feeds, see the backpopulation notes in
+For on-chain feeds, see the backfill notes in
 [Live Deployment Design](../architecture/live-deployment-design.md).

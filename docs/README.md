@@ -69,6 +69,7 @@ For the Python research workflow, see
 
 - [Config Schema](reference/config-schema.md)
 - [Instruments](reference/instruments.md)
+- [Instrument Metadata](reference/instrument-metadata.md)
 
 ## Operations
 
@@ -83,4 +84,4 @@ For the Python research workflow, see
 
 - [CLI Commands](reference/cli-commands.md)
 - [Profiling](core-workflow/profiling.md)
-- [Feed Replay](core-workflow/feed-replay.md), the poor man's signal viewer
+- [Feed Replay](core-workflow/feed-replay.md): inspect normalized updates in the terminal.

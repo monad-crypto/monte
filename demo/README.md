@@ -1,95 +1,89 @@
-# Hackathon demo — MON cross-venue paper market maker
+# MON paper market-making demo
 
-## Table of Contents
-
-- [Run](#run)
-- [What's real vs. simulated](#whats-real-vs-simulated)
-- [Strategy](#strategy)
-- [Layout](#layout)
-- [Units](#units)
-- [Where the real code lives](#where-the-real-code-lives)
-
-Single-page web UI that pairs **Coinbase MON-USD** and **Kuru MON-USDC** on a shared price ladder, runs a JS port of the in-repo Quoter actor on top of a Coinbase-derived fair value, and overlays paper quotes on the Kuru side. Coinbase depth grows toward the center from the left, Kuru depth grows toward the center from the right. SVG elbow connectors fan out from the fair-value row to each paper quote so you can see how the strategy projects a Coinbase price into a Kuru quote.
-
-No backend, no Rust runtime. The page opens both websockets directly from the browser. All quotes are paper — nothing is signed or submitted onchain.
-
-This directory is intentionally isolated from the rest of the workspace.
-It is local-only and is not served by the public data-dashboard Vercel project.
+This browser demo displays Coinbase MON-USD and Kuru MON-USDC books.
+It computes a Coinbase-based fair value and displays paper quotes on Kuru.
+It never signs or submits orders.
 
 ## Run
 
-```bash
-# from the repo root
+Run from the repository root:
+
+```sh
 python3 -m http.server 8000 --directory demo
-# then open http://localhost:8000/index.html
 ```
 
-## What's real vs. simulated
+Open `http://localhost:8000/index.html`.
+The browser connects directly to both exchange WebSockets.
+The demo does not use a Rust backend.
 
-| Surface           | Source                                                |
-|-------------------|-------------------------------------------------------|
-| Coinbase book     | Real. `wss://ws-feed.exchange.coinbase.com` · `level2_batch` · `MON-USD`. Snapshot + per-level diffs maintained client-side. |
-| Kuru book         | Real. `wss://ws.kuru.io/ws` · `orderbook` channel · market `0x065c9d28e428a0db40191a54d33d5b7c71a9c394` (MON-USDC). Server emits the full updated book on every onchain event (OrderCreated / OrderCancelled / Trade); the page replaces both sides wholesale on each message. |
-| Fair value        | Real, computed from the live Coinbase book each tick. |
-| Paper quotes      | Local strategy (see below). |
-| Paper fills       | Simulated against the live Kuru top-of-book. |
+## Inputs
 
-## Strategy
+| Input | Endpoint and subscription used by the page |
+| --- | --- |
+| Coinbase | `wss://ws-feed.exchange.coinbase.com`, `level2_batch`, `MON-USD` |
+| Kuru | `wss://ws.kuru.io/ws`, `orderbook`, market `0x065c9d28e428a0db40191a54d33d5b7c71a9c394` |
 
-JS port of the reference `LinearCombination(Midpoint, PriceForSize)` fair value plus the `Quoter` actor from `crates/valuation` and `crates/actors`. Same shape, same constants where it matters, no order management.
+These are the endpoints configured in `index.html`.
+Their presence in the code does not confirm current public-feed availability.
+The production Coinbase writer uses Advanced Trade instead.
 
-**Fair value** (Coinbase only):
+The page applies Coinbase snapshots and level updates.
+It replaces the Kuru book on each book message.
 
-- `Midpoint` = `(bestBid + bestAsk) / 2`.
-- `PriceForSize` walks each side of the Coinbase book until cumulative quantity reaches `PFS_TARGET_QTY = 50,000` MON, then averages the bid-depth and ask-depth prices.
-- `fair = w_mid · Midpoint + w_pfs · PriceForSize`, with `w_pfs` user-controlled via the **Fair weighting** slider (range 0–1, default 0.80). `w_mid = 1 − w_pfs`.
+## Fair value and quotes
 
-**Quoter:**
+The demo combines midpoint and a depth-walk price from Coinbase.
+The depth target is 50,000 MON.
+The demo uses the terminal price reached on each side.
+Rust `PriceForSize` uses a volume-weighted average fill price.
+The default weights are 0.2 for midpoint and 0.8 for depth price.
+The weighting slider changes those values.
 
-- `baseline_edge_bps`: user-controlled via the **Required edge** slider, range 1–25 bps (step 0.5), default **20**.
-- `max_position = 50,000`, `prop_skew_entry = 0.5`, `prop_skew_exit = 0.25` — matching the Rust defaults.
-- `skewedEdges(position, baseline, max, entry, exit)` produces position-dependent buy/sell edges: when long, the buy edge widens by `|position/max| · entry` and the sell edge tightens by `|position/max| · exit` (mirrored when short). Net effect: bids back off, asks lean in, so the book tries to bleed inventory.
-- `bid = fair · (1 − buyEdgeBps / 10_000)`, `ask = fair · (1 + sellEdgeBps / 10_000)`.
-- Quote size: `9,000 + uniform(0, 2,000)` MON, jittered each tick.
+The required-edge slider defaults to 20 bps.
+The demo uses a 50,000 MON position scale.
+Entry skew is 0.5 and exit skew is 0.25.
+These are demo constants, not Rust actor defaults.
+Quote size varies from 9,000 to 11,000 MON.
 
-**Modes:**
+```text
+bid = fair_value * (1 - buy_edge_bps / 10000)
+ask = fair_value * (1 + sell_edge_bps / 10000)
+```
 
-- **Normal** — quote both sides at full size.
-- **ReducePosition** — trips when `|position| ≥ max_position`. Only the flattening side is quoted, sized to `|position|`. The mode pill, position banner, and connector overlay all reflect this; the suppressed side's edge row dims and strikes through.
+A long position widens the buy edge and reduces the sell edge.
+A short position has the reverse effect.
+At the demo position cap, only the side that reduces position remains active.
+This demo mode rule differs from the production drawdown state machine.
 
-**Paper fills.** Each side has both a price-condition and a counterparty-top condition:
+## Paper fills
 
-- Bid fills only when `paperBid ≥ kuruBestBid` (at or inside the touch) **and** `kuruBestAsk ≤ paperBid` (the opposing top has crossed through our level). Ask mirrored.
-- Fill probability per qualifying tick is `0.05 + min(0.20, aggressiveness_bps · 0.04)`, with a 1.5 s per-side cooldown.
-- Position is clipped to `±max_position` on every fill.
+The demo checks whether the opposing Kuru price crosses a paper quote.
+It then uses a random fill decision with a 1.5-second cooldown per side.
+It clips the resulting position to the demo cap.
 
-## Layout
+These fills do not use the Rust simulator's latency or queue model.
+Use [strategy simulation](../docs/core-workflow/build-a-strategy.md) for reproducible backtests.
 
-- **Unified ladder.** Three columns: Coinbase bars grow rightward to center, Kuru bars grow leftward to center, price ladder runs down the middle.
-- **Variable tick.** 29 rows total: a 1 bp tick for the inner 5 rows each side of the mid, then a 2 bp tick for 9 outer rows each side. Visible band ≈ ±22 bps from the Coinbase mid. Levels are bucketed into the row whose ±widthBps/2 range contains them; nearest wins on overlap.
-- **Cumulative depth.** Each bar shows cumulative size from the touch outward, normalized per venue so a thin Kuru side still reads at full visual scale next to a deeper Coinbase side. Paper-quote rows show paper size only, not cumulative.
-- **Tinted ladder rails.** Each row gets a thin Coinbase-blue rail on its left edge when CB has size at that price, and a Kuru-green rail on its right edge when Kuru does.
-- **Header treatment.** Soft venue tints (Coinbase blue / Kuru green) on the header backgrounds with a 2 px colored bottom border and a faint full-column guide so the eye knows which venue owns which column.
-- **Elbow connectors.** Source anchored next to the FAIR price label deep inside the ladder; targets snap to the exact left edge of the paper bid / paper ask rows on the Kuru side. Vertical elbow sits just to the left of those rows; `+sellEdge` / `−buyEdge` bps labels render to the left of the vertical elbow (not over the row body).
-- **Mode pill** above the position meter. Reads `NORMAL · both sides` in the default state, flips to `REDUCE POSITION · ask only (flatten long)` or `bid only (flatten short)` when capped.
-- **Position banner** reads `pos +N%` / `pos −N%` of cap. The position meter glows amber at the cap.
-- **Merged FAIR row.** When the Coinbase mid and the computed fair value snap to the same ladder row, the row label collapses to just `FAIR`.
+## Display and units
 
-## Units
+The shared ladder uses 29 rows around the Coinbase midpoint.
+The five inner rows on each side use 1 bp spacing.
+The nine outer rows use 2 bps spacing.
+Connectors show the relationship between fair value and paper quotes.
 
-- Coinbase MON-USD: price in USD, size native in MON.
-- Kuru MON-USDC: price = `raw / 1e18` (USDC per MON), size = `raw / 1e10` (MON).
-- Vault placeholder levels (`size ≤ 0`) from the Kuru feed are filtered before rendering.
+Both books display quantity in MON.
+Kuru price uses `raw / 1e18`.
+Kuru quantity uses `raw / 1e10`.
+The page excludes nonpositive Kuru quantities.
 
-Both venues' sizes are therefore in MON throughout the UI, so bar widths are directly comparable across columns.
+Each venue scales its own depth bars.
+Equal bar widths across venues do not mean equal quantities.
 
-## Where the real code lives
+## Production code
 
-Production Rust paths for the same flow:
+- [Market-data parsing](../crates/market_data) and [feed state](../crates/feed).
+- [Signals](../crates/valuation) and [actors](../crates/actors).
+- [Strategy state](../crates/strategy) and [simulator](../crates/simulator).
 
-- Kuru feed and book reconstruction — `crates/kuru`, `crates/feed`.
-- Signals (`Midpoint`, `PriceForSize`, `LinearCombination`) — `crates/valuation`.
-- Quoter actor + `skewed_edges` + `ReducePosition` mode — `crates/actors`, `crates/strategy`.
-- Canonical replay test driving the same signal stack and Quoter on a historical fixture — `crates/market_data/tests/simple_strategy_replay.rs`.
-
-This page is a stripped JS port that talks to the same Kuru ws endpoint as the Rust client and computes the same signal/quoter math, omitting order management, drawdown-driven mode transitions, and onchain submission.
+The demo is a separate JavaScript implementation.
+It omits production order management, drawdown controls, and transaction submission.

@@ -141,7 +141,7 @@ cargo run -q \
 
 Simulation configs write:
 
-- `actions.csv`: strategy submit, cancel, and IOC decisions.
+- `actions.csv`: strategy submit, cancel, modify, and IOC decisions.
 - `responses.csv`: order acceptances, rejections, cancel/modify responses,
   expirations, and fills.
 - `states.csv`: strategy mode, position, PnL, drawdown, and fair-value validity
@@ -295,7 +295,7 @@ PYTHONPATH=src python3 scripts/market_data/sync.py upload-db \
   --execute
 ```
 
-Export yesterday's uploaded rows to object-store manifests:
+Export uploaded rows for an explicit UTC date:
 
 ```sh
 PYTHONPATH=src python3 scripts/market_data/metadata_db.py export-manifests \

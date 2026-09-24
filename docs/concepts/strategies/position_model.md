@@ -1,7 +1,9 @@
 # Position Model And Objective
 
-The Strategy tracks its own position in base units. This Strategy position is
-independent of the raw base token balance in the account that runs the Strategy.
+The Strategy tracks a position in base units for each traded instrument.
+These positions are independent of account token balances.
+Use `starting_positions` for instrument-specific initial positions.
+Use `starting_position` for a single-instrument strategy.
 
 By default, the Strategy starts flat:
 

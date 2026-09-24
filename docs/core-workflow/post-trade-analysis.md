@@ -32,8 +32,8 @@ action record should include:
 - Strategy ID.
 - Actor ID.
 - Actor type: `Quoter` or `Aggressor`.
-- Strategy state: `Normal`, `ReducePosition`, or `Stopped`.
-- Action type: `submit`, `cancel`, or `ioc_submit`.
+- Strategy state, including paused states.
+- Action type, including limit submit, IOC submit, modify, and cancel.
 - Order identifier, if known.
 - Side.
 - Price.

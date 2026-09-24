@@ -14,7 +14,7 @@ It does not invent fills.
 Start the feed publishers with live NATS enabled:
 
 ```sh
-MARKET_DATA_NATS_URL=nats://127.0.0.1:4222
+export MARKET_DATA_NATS_URL=nats://127.0.0.1:4222
 ```
 
 Then run the bot on the same host:
@@ -292,7 +292,6 @@ not validate funded order placement or fills.
 cargo test -p algo-mm-venues -p algo-mm-execution --lib
 ```
 
-The workspace currently blocks Cargo from removing temporary build directories.
-The test suite must pass in an environment without that restriction before use.
+Run these tests in the target build environment before deployment.
 Contract reference:
 [Crystal-Contracts at 0c0ecd7](https://github.com/CrystalExch/Crystal-Contracts/tree/0c0ecd74f87e479a6b9087e5a434aa59092c38b4).

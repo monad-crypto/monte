@@ -1,13 +1,5 @@
 # Replay Vs Live
 
-## Table of Contents
-
-- [SignalDump](#signaldump)
-- [Historical Strategy Replay](#historical-strategy-replay)
-- [Live Trading](#live-trading)
-- [Shared Event Loop](#shared-event-loop)
-- [Why This Matters](#why-this-matters)
-
 The system is designed so research and live trading share the same core path:
 
 ```text
@@ -45,10 +37,10 @@ producing strategy orders.
 
 ## Live Trading
 
-Live trading consumes normalized market data from live venue adapters today and
-should consume it from the production market-data publisher as that fanout layer
-lands. Either way, live updates are packaged as `MarketDataPacket`s and passed
-through `VenueEventLoop::process_live_packet`.
+The live bot consumes normalized envelopes from Core NATS.
+Capture writers publish those envelopes when live publication is enabled.
+The consumer converts envelopes into `MarketDataPacket`s.
+It passes packets through `VenueEventLoop::process_live_packet`.
 
 Live mode uses the same `MarketDataEngine`, Signal graph, strategy Actors, and
 post-trade recording path as replay. Its terminal consumer routes order
@@ -62,8 +54,10 @@ Perpl, SignalDump, actors, or exchange simulation. It only owns:
 - replay packet iteration or live single-packet processing
 - absolute `TimeClock` scheduling derived from signal configs
 - optional timer clocks identified by opaque tokens
-- the rule that packets at timestamp `t` are processed before clock ticks at
-  the same `t`
+- Packet-before-clock ordering at timestamp `t`.
+  Replay groups consecutive packets at `t` before the clock.
+  Live processing emits the clock after the current packet at `t`.
+  It does not wait for future live packets with that timestamp.
 
 Mode-specific behavior lives in handlers:
 

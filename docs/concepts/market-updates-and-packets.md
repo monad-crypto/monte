@@ -1,7 +1,7 @@
 # Market Updates And Packets
 
-Market data enters the system as packets. A packet contains one or more
-normalized market updates that share a source timestamp or transport boundary.
+Market data enters the system as packets. A packet contains one or more normalized market updates.
+The parser groups updates by a source timestamp or transport boundary.
 
 Market updates are the normalized events consumed by feeds, Signals, SignalDump,
 simulation, and live strategies. Updates are either level-based or order-based,

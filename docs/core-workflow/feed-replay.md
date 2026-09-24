@@ -36,7 +36,7 @@ window:
 
 ```sh
 cargo run -q -p algo-mm-market-data --bin feed_replay -- \
-  --instrument PERPL.MON-PERP \
+  --instrument PERPL.MONAUSDP \
   --date 2026-06-03 \
   --start-time 12:00:00 \
   --stop-time 12:00:10

@@ -51,7 +51,7 @@ Use this table when deciding how a new Signal should update.
 | Reads trade prints for an instrument | `trade_update_subscriptions()` | `on_trade_update` | `TradeAttrImpulse`, trade counters |
 | Recomputes from other Signal values | `dependencies()` | `on_signal_update` and often `on_signal_valid_update` | `Expression`, `LinearCombination`, `Hold`, `EMA` |
 | Emits a packet-final value after all updates in the packet | `before_end_of_packet_subscribed()` and `dependencies()` for inputs | `on_before_end_of_packet` | `Accumulator` |
-| Emits an event inside the packet, then resets before the next packet | `after_packet_subscribed()` | `on_after_packet` | `TradeAttrImpulse`, `TimeClock` cleanup |
+| Emits an event inside the packet, then resets before the next packet | `after_packet_subscribed()` | `on_after_packet` | `TradeAttrImpulse`, `TradePacketAccumulatorImpulse` |
 | Reacts to cleanup-driven changes from upstream impulses | `dependencies()` | `on_after_packet_signal_changed` | clocked or impulse-driven derived Signals |
 | Reacts to synthetic wall-clock ticks | `time_clock_subscribed()` | `on_time_clock` and `on_time_clock_cleanup` | `TimeClock` |
 

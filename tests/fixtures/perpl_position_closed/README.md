@@ -1,5 +1,7 @@
 # Perpl closing-order regression
 
+## Cases
+
 These captures use `PERPL.MONAUSDP` and two confirmed chain transactions:
 
 | Case | Block / log | Account / order | Filled | Incorrect residual |
@@ -9,6 +11,8 @@ These captures use `PERPL.MONAUSDP` and two confirmed chain transactions:
 
 Each fill follows a `PositionClosed` log. The full closing order must be removed,
 although the trade quantity is smaller than the resting order quantity.
+
+## Capture provenance
 
 Commit `1c88c335` contains the original capture before the filter fix. The fixed
 files were generated from ClickHouse chain logs with the Perpl writer. Each run
@@ -20,6 +24,8 @@ they test the two specified fills, not a complete history repair.
 Within those blocks, the regenerated data adds 587 `OrderBatchCompleted` records
 and six `PositionClosed` records. No existing record is lost. Only two existing
 payloads change: the specified fills now have `remainingLotRaw = 0`.
+
+## Expected output
 
 The bid capture has 533 samples and no BBO change, because another stale bid is
 above this order. The ask capture has 402 samples. Starting at 19:03:40 UTC,

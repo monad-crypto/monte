@@ -13,6 +13,8 @@ allow the frontend origin with `MARKET_DATA_VIEWER_ALLOWED_ORIGINS`.
 
 Local static testing:
 
+Run from `apps/market-data-viewer`:
+
 ```sh
 npm test
 npm run build

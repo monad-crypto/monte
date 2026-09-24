@@ -39,10 +39,10 @@ Available samplers from `algo_trading.capture` are:
 
 | Sampler | When to use it |
 | --- | --- |
-| `BookSampler(instrument, ...)` | Book updates; use `bbo_price_only=True` for best-price changes or `bbo_quantity_only=True` for best-quantity changes. |
+| `BookSampler(instrument, ...)` | Book updates; use `bbo_price_only=True` for best-price changes or `bbo_quantity_only=True` for best-price or best-quantity changes. |
 | `TradeSampler(instrument, min_quantity=...)` | Trade-driven information, optionally filtering out small trades. |
 | `ClockSampler(interval_ms=...)` | Regular elapsed-time observations, including quiet periods with no market-data packet. |
-| `EOPSignalSampler(input_signal, threshold, mode)` | End-of-packet observations triggered by an absolute or relative signal-movement threshold; `mode` is `"absolute"` or `"relative"`. |
+| `EOPSignalSampler(input_signal, threshold, mode)` | Packet-end observations. `"absolute"` checks `abs(input) >= threshold`. `"relative"` first samples a valid input, then checks the absolute difference from the last sampled value. Relative mode does not compute a percentage. |
 | `ImpulseSampler(input_signal)` | Observations during update processing when the input emits a value or validity notification, particularly for impulse-style signals. |
 
 `BookSampler` and `TradeSampler` default to one sample per matching packet at packet end. Set `intra_packet=True` when individual matching updates are the intended observation points. This timing choice changes the state visible to the model. Combine samplers across event types or instruments when the hypothesis calls for it.

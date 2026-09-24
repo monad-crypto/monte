@@ -1,6 +1,6 @@
 # Prod Strategy Architecture
 
-## Table of Contents
+## Contents
 
 - [1. Scope](#1-scope)
 - [2. Artifact Ownership](#2-artifact-ownership)
@@ -50,7 +50,7 @@ target/release/algo_mm_bot \
   --strategy /data/runtime/<strategy_slug>/strategy.json \
   --secrets-env /data/runtime/<strategy_slug>/secrets.env \
   --prod-strategy-id <id> \
-  --<live-mode>
+  --kuru-live
 ```
 
 Keeping `strategy.json` separate from `runtime.json` lets the same strategy
@@ -62,7 +62,7 @@ and secrets in the runtime layer.
 Production startup begins in stopped mode by default:
 
 ```sh
-target/release/algo_mm_bot ... --<live-mode>
+target/release/algo_mm_bot ... --kuru-live
 ```
 
 In stopped mode the process still connects to the live market-data bus, builds
@@ -99,32 +99,34 @@ changes instead of mutating state concurrently from a control thread.
 
 ## 5. Threading Model
 
-The current on-chain live runner owns six explicit application threads:
+The live runner separates strategy work from blocking I/O.
 
-| Thread | Responsibility |
+| Worker | Responsibility |
 | --- | --- |
-| Main thread | Read live market data, run `VenueEventLoop`, update signals, run actors, drain control commands, and poll venue events. |
-| Post-trade writer | Write JSONL, action CSV, and response CSV records off the main strategy thread. |
-| Strategy status publisher | Serialize and publish strategy telemetry to the live bus. |
-| Strategy control listener | Listen for UI control commands and forward them to the main thread. |
-| Transaction sender | Own transaction signing, nonce assignment, and raw transaction submission. |
-| Receipt poller | Poll transaction receipts and turn them into order events. |
+| Main thread | Process market data, signals, actors, controls, and venue events. |
+| Post-trade writer | Write JSONL and CSV records. |
+| Status publisher | Serialize and publish telemetry. |
+| Control listener | Forward operator commands to the main thread. |
+| Kuru signer | Assign nonces and sign transactions. |
+| Kuru send workers | Send transactions concurrently and decode synchronous receipts. |
+| Receipt poller | Resolve sends that did not return a receipt. |
+| Gas-price worker | Refresh the cached gas price. |
 
-The architectural rule is that network or disk work should not block the core
-market-data, valuation, and actor loop.
+The number of send workers varies with the number of in-flight transactions.
+The current ceiling is 256 concurrent sends.
+The runtime reports refusal at that ceiling as a fatal execution error.
 
-The strategy hot path uses bounded or non-blocking queues:
+Queues isolate the main loop from I/O:
 
-| Queue | Capacity | Main-thread behavior |
+| Queue | Capacity | Full-queue behavior |
 | --- | ---: | --- |
-| On-chain command queue | `4096` | Order enqueue uses `try_send`; a full queue becomes a venue error instead of blocking. |
-| Strategy telemetry queue | `32` | Status publish uses `try_send`; stale telemetry can be dropped. |
-| Strategy control queue | `16` | Control listener rejects commands if the queue is full. |
-| Post-trade queue | Runtime-configured. | Writes use `try_send` and expose dropped/write-error counters. |
+| On-chain commands | `4096` | Return a venue error. |
+| Strategy telemetry | `32` | Drop the status update. |
+| Strategy controls | `16` | Reject the command. |
+| Post-trade records | Runtime setting | Count the dropped record. |
 
-The receipt poller uses a `50ms` poll interval and supports multiple in-flight
-transactions. The sender thread owns nonce state. On nonce errors it pauses for
-`1s`, refreshes the pending nonce from RPC, and retries the same request.
+See [Kuru transaction sending](../operations/shadow-live.md#kuru-transaction-sending)
+for timeout, nonce, and retry behavior.
 
 ## 6. Strategy Telemetry And Control
 
@@ -213,25 +215,25 @@ The on-chain execution path is the most venue-specific part of the current
 architecture, but the core decision is general: transaction submission and
 receipt polling are separated from the strategy loop.
 
-The strategy loop produces order requests. The venue adapter validates and
-encodes those requests, then enqueues transaction work to the sender thread. The
-sender thread signs transactions, assigns nonces, submits raw transactions, and
-passes submitted transaction hashes to the receipt poller. The receipt poller
-maps confirmed receipts back into order events that the main thread drains on
-future venue polls.
+The strategy loop enqueues order requests.
+The Kuru signer assigns nonces and signs transactions.
+Send workers call `eth_sendRawTransactionSync` concurrently.
+A successful call returns the receipt.
+The receipt poller handles uncertain sends after one resend.
 
-This means the main strategy loop does not wait for:
+The strategy loop does not wait for signing, RPC submission, or receipt polling.
+Send errors, including nonce errors, report a fatal execution condition.
+The signer stays available for shutdown cancels.
 
-- Transaction signing.
-- RPC submission latency.
-- Nonce refresh after nonce errors.
-- Receipt polling.
-- Receipt decoding.
+A replacement cycle can combine same-side cancels and post-only limit orders
+in one `batchUpdate` transaction.
+If the batch reverts, its old orders remain live.
+The strategy retries the rolled-back cancels separately.
+It holds new limit quotes on that side until the old orders reach terminal state.
+Cancel-only cycles are not batched.
 
-The current on-chain path supports multiple actions in flight at the same time.
-Nonce errors are treated as a retryable sender-thread condition. Other fatal
-send failures are reported through an execution health channel and cause the
-live strategy to run its normal shutdown routine.
+See [Kuru transaction sending](../operations/shadow-live.md#kuru-transaction-sending)
+for the full behavior.
 
 Transaction gas limits are fixed by action unless explicitly overridden by
 environment:
@@ -245,10 +247,8 @@ environment:
 The default path does not estimate gas before every action. This avoids a
 per-order RPC round trip and gives a predictable bound for live submission.
 
-The current quoter deployment uses post-only limit orders and cancel-and-submit
-price changes. More generally, strategy behavior should decide the order intent,
-while the venue adapter owns the mechanics of turning that intent into venue or
-chain-specific calls.
+The strategy config selects post-only behavior and the price-change mode.
+The venue adapter converts order intents into chain calls.
 
 For on-chain order-book venues, cancel requests have one extra local safety
 check before the transaction is sent. The live runtime maintains a local set of
@@ -311,9 +311,9 @@ Actor/instrument/side, and moves the Strategy to `Stopped` after repeated
 submit rejects for the same Actor/instrument. This prevents a bad quote or
 venue-side constraint from causing a tight reject/resubmit loop.
 
-Fatal execution errors include non-nonce send failures and async execution
-health-channel failures. Nonce errors are retried in the sender thread and do
-not immediately stop the strategy.
+Fatal execution errors include send failures and execution health-channel failures.
+Nonce errors also trigger shutdown.
+The signer refreshes nonce state for subsequent shutdown work.
 
 ## 10. Post-Trade Records
 

@@ -1,11 +1,5 @@
 # Market data availability dashboard
 
-## Table of Contents
-
-- [Vercel](#vercel)
-- [Local Test](#local-test)
-- [Hourly stats date ranges](#hourly-stats-date-ranges)
-
 Vercel app for the Postgres market data availability dashboard and hourly
 market stats view. The availability page is served from `/` and `/coverage`;
 the hourly stats page is served from `/stats`.
@@ -15,18 +9,15 @@ Both dashboard APIs always use Postgres/Neon through one required variable:
 reads `hourly_market_stats`. There is no object-storage or alternate-URL fallback.
 The connection URL stays on the server and is never sent to the browser.
 
-The hourly stats API reads aggregate rows from Postgres/Neon. The database URL
-also stays in Vercel environment variables and is never sent to the browser.
-The expected table is keyed by `(instrument, date, hour)` and includes trade
+The hourly stats table is keyed by `(instrument, date, hour)` and includes trade
 counts, base/notional volume, aggressor-side buy/sell notional,
 `avg_bbo_spread_bps`, fixed-notional depth-spread bps, start/min/max trade
 price, and packet/update counts.
 
 ## Vercel
 
-Project: `mf-exp/algo-trading-data`
-
-Public URL: <https://algo-trading-md-zeta.vercel.app>
+The repository does not determine the active Vercel project or deployment URL.
+Use the project selected for your deployment.
 
 Set the Vercel Root Directory to `data-dashboard`. Configure this URL for each
 Vercel environment that serves the dashboard, and in the repository `.env` for
@@ -47,7 +38,7 @@ Capture and upload services retain their separate configuration.
 
 ```bash
 cd data-dashboard
-npm install
+npm ci
 npm test
 npm run dev
 ```

@@ -44,7 +44,7 @@ config and by historical simulation.
 | `actors` | no | Actor configs. Each Actor has `type`, usually `instrument`, usually `valuation`, and actor-specific parameters. |
 | `signals` | no | Signal graph definitions used by Actors, PnL valuation, and any composed Signals. |
 | `feeds` | no | Feed subscriptions. Python `Strategy` normally infers these from Actors and Signals. |
-| `global_position_projectors` | no | Optional mappings from external/global position state into Strategy-local positions. |
+| `global_position_projectors` | no | Projectors that convert instrument positions into equivalent positions for actors. |
 | `starting_position` | no | Legacy single-instrument starting position. |
 | `starting_positions` | no | Instrument-keyed starting positions. Prefer this for multi-instrument strategies. |
 | `max_short_position` | no | Optional risk parameter for total short exposure. |
@@ -72,7 +72,7 @@ in a separate strategy JSON file and pass it on the command line with
 
 | Field | Required | Meaning |
 | --- | --- | --- |
-| `strategy_id` | yes | Stable Strategy identifier. |
+| `strategy_id` | yes | Strategy identifier in `StrategyName:identifier` form. |
 | `venue` | yes | Venue config. Currently `{"type": "Kuru", ...}`. |
 | `post_trade` | no | Post-trade output config, such as `jsonl_path`. |
 

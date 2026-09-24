@@ -1,17 +1,5 @@
 # Market Stats
 
-## Table of Contents
-
-- [What It Measures](#what-it-measures)
-- [How It Works](#how-it-works)
-- [Local Usage](#local-usage)
-- [Remote Usage](#remote-usage)
-- [Database Load](#database-load)
-- [Deployment](#deployment)
-- [Dashboard](#dashboard)
-- [Troubleshooting](#troubleshooting)
-- [September 2026 Rebuild](#september-2026-rebuild)
-
 The market stats job computes one row per instrument per UTC hour from replayed
 market data. It is intended for daily operational reporting and the dashboard
 stats view.
@@ -24,6 +12,18 @@ The main entry points are:
 - `market_stats_job` in `deploy/production-services.json.example`: configure the
   generated systemd job and timer.
 - `data-dashboard/stats.html`: dashboard view backed by the stats table.
+
+## Contents
+
+- [What It Measures](#what-it-measures)
+- [How It Works](#how-it-works)
+- [Local Usage](#local-usage)
+- [Remote Usage](#remote-usage)
+- [Database Load](#database-load)
+- [Deployment](#deployment)
+- [Dashboard](#dashboard)
+- [Troubleshooting](#troubleshooting)
+- [September 2026 Rebuild](#september-2026-rebuild)
 
 ## What It Measures
 
@@ -207,7 +207,7 @@ The data dashboard reads the stats table through `/api/hourly-stats` and serves
 the page at `/stats`. Configure the dashboard environment with:
 
 ```text
-MARKET_STATS_DATABASE_URL=postgresql://...
+DATABASE_URL=postgresql://...
 MARKET_STATS_TABLE=hourly_market_stats
 ```
 
@@ -229,6 +229,10 @@ stats command for the required UTC dates and load its output.
 
 ## September 2026 Rebuild
 
+This section records the 2026-09-20 operation.
+It does not describe the current database contents or host configuration.
+Later parser and quantity-conversion changes require new statistics.
+
 The 2026-09-20 rebuild replaced the stats table with 21,000 verified rows for
 875 instrument-days across the 14 configured instruments, through 2026-09-19.
 It includes the $25k and $50k depth spreads. The plan used available archive
@@ -245,6 +249,6 @@ packet and update counters were subtracted before hourly aggregation. Existing
 PERPL crossed-book values were not changed by this work.
 
 Run files, CSVs, logs, and partial-day details are on Hetzner under
-`/data/hourly-market-stats/depth-20260920/`. The deployed stats job uses
+`/data/hourly-market-stats/depth-20260920/`. At the time of the rebuild, the deployed stats job used
 `/opt/algo-mm/bin/signal_dump-market-stats`, the tested replay binary used for
 this rebuild, and the `DATABASE_URL` setting.

@@ -1,9 +1,9 @@
 # Build A Strategy
 
-## Table of Contents
+## Contents
 
 - [Intro](#intro)
-- [Configure Actors And Strategy](#configure-actors-and-strategy)
+- [Configure Actors and Strategy](#configure-actors-and-strategy)
 - [Simulation Behavior](#simulation-behavior)
   - [Simulation Inputs](#simulation-inputs)
   - [Runtime Path](#runtime-path)
@@ -135,7 +135,8 @@ Simulation writes:
   context.
 - `responses.csv`: simulated order acceptances, rejections,
   cancel/modify acceptances and rejections, expiries, and fills.
-- a summary JSON containing aggregate counts, PnL, and ending position.
+- `states.csv`: strategy mode, position, PnL, drawdown, and valuation state.
+- summary JSON containing aggregate counts, PnL, and ending position.
 
 See [`crates/simulator/README.md`](../../crates/simulator/README.md) for lower
 level simulator queue and fill assumptions.
@@ -279,6 +280,9 @@ print(batch_result.summary["strategies"])
 ```
 
 ## Validation
+
+The simulator records zero fees.
+Include fees and gas costs in a separate cost analysis when evaluating results.
 
 Before live trading:
 

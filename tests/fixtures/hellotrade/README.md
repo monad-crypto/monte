@@ -12,8 +12,11 @@ quantity: the feed does not supply aggressor side or trade IDs. Zero quantities
 mark the end of the initial trade snapshot; negative quantities are corrections.
 
 Sources:
+
 - https://docs.hello.trade/developer-tools/websocket-api/market-data/partial-order-book
 - https://docs.hello.trade/developer-tools/websocket-api/market-data/live-trades
+
+## Expected output
 
 `signals.csv` is the 258-row end-to-end SignalDump snapshot generated from this
 wire fixture through the production HelloTrade writer. It samples every book
@@ -23,7 +26,7 @@ trade signals. Each instrument's last event is the exclusive replay end.
 Every captured book value, trade price, and trade quantity magnitude has been
 checked against the original wire message with the same receive timestamp.
 
-Build and run:
+## Run
 
 ```sh
 cargo build --release -p algo-mm-market-data-archive --bin hellotrade_market_data_writer -p algo-mm-signal-dump --bin signal_dump
@@ -32,6 +35,8 @@ PYTHONPATH=src python3.12 -m unittest tests.test_hellotrade_capture
 
 Set `UPDATE_HELLOTRADE_FIXTURE=1` to regenerate the CSV. Review every changed row
 against `messages.jsonl` before accepting a new snapshot.
+
+## Cancellation coverage
 
 The cancellation regression test inserts synthetic negative-quantity copies
 immediately after positive trades in `messages.jsonl`, covering initial history

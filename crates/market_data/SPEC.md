@@ -1,6 +1,31 @@
 # Market Data Storage and Replay Specification
 
-## Table of Contents
+This document is the durable implementation contract for the
+`algo-mm-market-data` crate: Avro storage layouts, replay semantics, and the
+exchange parser/normalization behavior used by the
+`algo-mm-market-data-archive` and `algo-mm-market-data-backfill` binaries.
+Operational setup for live-only websocket capture is kept in
+[LIVE_CAPTURE_SETUP.md](LIVE_CAPTURE_SETUP.md).
+
+Quantity conversion is controlled by
+[`config/instrument-metadata.json`](config/instrument-metadata.json), keyed by
+canonical instrument. Archives and publisher envelopes retain decoded venue
+quantities. Historical replay and live consumers convert book and trade
+quantities into underlying units before delivering engine packets; prices and raw
+wire fields are preserved. One multiplier applies to all of history. See
+[instrument metadata](../../docs/reference/instrument-metadata.md) for the schema,
+override configuration, contract values, and stats backfills.
+
+Related documents:
+
+- Live-only writer setup and output path summaries for Binance, Bybit, Lighter,
+  OKX, Hyperliquid, and Coinbase live in
+  [LIVE_CAPTURE_SETUP.md](LIVE_CAPTURE_SETUP.md).
+- Kuru and Perpl sections below describe the chain/RPC writer behavior
+  implemented by `algo-mm-market-data-backfill` binaries using schemas and
+  helpers from this crate.
+
+## Contents
 
 - [Hyperliquid Public Market Data](#hyperliquid-public-market-data)
 - [Coinbase Advanced Trade Public Market Data](#coinbase-advanced-trade-public-market-data)
@@ -28,31 +53,6 @@
   - [File Rotation](#file-rotation-1)
   - [Persistence and Resume](#persistence-and-resume-1)
   - [Configuration](#configuration-1)
-
-This document is the durable implementation contract for the
-`algo-mm-market-data` crate: Avro storage layouts, replay semantics, and the
-exchange parser/normalization behavior used by the
-`algo-mm-market-data-archive` and `algo-mm-market-data-backfill` binaries.
-Operational setup for live-only websocket capture is kept in
-[LIVE_CAPTURE_SETUP.md](LIVE_CAPTURE_SETUP.md).
-
-Quantity conversion is controlled by
-[`config/instrument-metadata.json`](config/instrument-metadata.json), keyed by
-canonical instrument. Archives and publisher envelopes retain decoded venue
-quantities. Historical replay and live consumers convert book and trade
-quantities into underlying units before delivering engine packets; prices and raw
-wire fields are preserved. One multiplier applies to all of history. See
-[instrument metadata](../../docs/reference/instrument-metadata.md) for the schema,
-override configuration, contract values, and stats backfills.
-
-Related documents:
-
-- Live-only writer setup and output path summaries for Binance, Bybit, Lighter,
-  OKX, Hyperliquid, and Coinbase live in
-  [LIVE_CAPTURE_SETUP.md](LIVE_CAPTURE_SETUP.md).
-- Kuru and Perpl sections below describe the chain/RPC writer behavior
-  implemented by `algo-mm-market-data-backfill` binaries using schemas and
-  helpers from this crate.
 
 ## Hyperliquid Public Market Data
 
@@ -105,9 +105,8 @@ side codes are normalized as `B`/`Buy` -> `Buy` and `A`/`Sell` -> `Sell`.
 
 ## Coinbase Advanced Trade Public Market Data
 
-Coinbase support captures public Advanced Trade websocket market data. Coinbase
-Exchange's unauthenticated `level2` websocket channel now rejects public
-subscriptions, so this integration uses the Advanced Trade Market Data endpoint.
+Coinbase capture uses the Advanced Trade Market Data endpoint.
+This is the endpoint selected by the checked-in writer.
 The writer subscribes to:
 
 - `level2`
@@ -145,7 +144,9 @@ feeding the common book API.
 
 `Trade` rows are public trade prints from the `market_trades` feed. Coinbase
 documents the market-trade `side` field as the maker side, and the
-persisted/replayed trade side keeps that source semantic.
+archive preserves that source side.
+Replay converts maker side to aggressor side before engine processing.
+The live publisher also emits aggressor side.
 
 ## Replay Contract
 
@@ -161,9 +162,10 @@ Historical replay is split into two layers:
 - `HistoricalReplayRun` owns a run's feed list and time window, then merges the
   per-feed packet streams before handing packets to `MarketDataEngine`.
 
-The reader must preserve the order stored inside each Avro file and must not
-sort packets within one feed. Files are expected to have already been written in
-the correct exchange-specific order. When a run includes multiple feeds,
+Readers preserve record order within each loaded feed window.
+WebSocket archives can interleave streams with regressing event timestamps.
+CSV SignalDump loads one-minute windows, which can change order across window boundaries.
+See [Capture input memory](../../docs/core-workflow/profiling.md#capture-input-memory). When a run includes multiple feeds,
 `HistoricalReplayRun` performs the only cross-feed merge: it repeatedly selects
 the lowest-timestamp stream head, using the configured feed order to break ties.
 This keeps multi-feed historical runs deterministic without changing the
@@ -198,7 +200,7 @@ The Rust program is responsible for:
 - Resuming from the last processed position without duplicating output.
 
 The writer has two modes. If `END_BLOCK` is set, it is a bounded historical
-backpopulation run and exits after finalizing files through that block. If
+backfill run and exits after finalizing files through that block. If
 `END_BLOCK` is not set, it is a live capture process: it resumes from its
 checkpoint, catches up to the confirmed head, subscribes to new heads, and keeps
 running. `START_BLOCK` is only valid together with `END_BLOCK`.
@@ -211,7 +213,8 @@ before recording file state or finalizing files.
 The Rust program is not responsible for:
 
 - Matching orders locally.
-- Inferring events that are not represented on chain.
+- Recovering missing chain events.
+  The parser can infer stale-order removals from later prices.
 - Writing the redundant batch `OrdersCanceled` event into the default
   incremental feed.
 
@@ -232,7 +235,9 @@ it duplicates the per-order cancellations.
 `FlipOrderCreated` and `FlippedOrderCreated` must be normalized to
 `OrderCreated` feed rows. The live book order is represented by `orderId`,
 `owner`, `size`, `price`, and `isBuy`; `flippedId` and `flippedPrice` describe
-the paired flip behavior and are not persisted in the normalized row.
+the paired flip behavior.
+The row preserves these values as `flippedId`, `flippedPriceRaw`, and `flippedPrice`.
+`sourceEventType` preserves the original event name.
 
 Events must be processed in canonical chain order:
 
@@ -356,8 +361,9 @@ The same pattern is used for side:
 
 #### OrderCanceled Payload
 
-`OrderCanceledPayload` uses the same field set and types as
-`OrderCreatedPayload`.
+`OrderCanceledPayload` stores `orderId`, `owner`, `side`, `priceRaw`, `price`,
+`sizeRaw`, and `size`.
+It does not contain the creation payload's flip-pair fields.
 
 #### Trade Payload
 
@@ -452,6 +458,10 @@ At minimum that state should include:
 - `last_timestamp_ns`
 
 #### Applying Events
+
+Before a trade or order creation, remove resting orders that conflict with its price.
+Use strict comparisons.
+See [Removal of stale Kuru orders](../../docs/architecture/market-update-types.md#removal-of-stale-kuru-orders).
 
 When an `OrderCreated` event is received:
 
@@ -564,18 +574,13 @@ market.
 
 ### Reorg Handling
 
-The program should support a configurable confirmation depth.
+`CONFIRMATIONS` delays processing behind the RPC head.
+The writer can retain source block hashes in checkpoint position metadata.
+It does not implement automatic checkpoint-hash validation and rewind.
 
-Recommended behavior:
-
-- process only logs that are at least `N` confirmations deep
-- store block hash in the checkpoint when available
-- on resume, verify the checkpoint block hash still matches chain state
-- if a mismatch is detected, rewind to the last known finalized checkpoint and
-  replay from there
-
-If the deployment accepts near-realtime unconfirmed logs, reorg handling must be
-documented as best-effort and downstream consumers must tolerate corrections.
+After a chain reorganization, inspect affected files and checkpoint state.
+Rebuild affected history from a verified boundary in an isolated data root.
+Do not treat confirmation depth as automatic repair.
 
 ### Configuration
 
