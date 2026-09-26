@@ -12,7 +12,7 @@ the same feed and signal path.
 - [Exchange Feed Semantics](#exchange-feed-semantics)
 - [Feed State](#feed-state)
 - [Adjusting Books for Trades](#adjusting-books-for-trades)
-- [Removing Stale Kuru Orders](#removing-stale-kuru-orders)
+- [Removing Stale Orders in Order-by-Order Sources](#removing-stale-orders-in-order-by-order-sources)
 - [Historical Files](#historical-files)
 
 ## Instruments
@@ -46,23 +46,53 @@ the implemented payload types and exchange-specific source fields.
 
 ## Exchange Feed Semantics
 
-This section records the public-feed behavior that matters when comparing trade
-updates with book updates. It was last reviewed on 2026-06-23.
+This section records the public-feed behavior of each source we ingest. The
+feed model determines how the book and trades relate in time, which in turn
+drives the corrections described in later sections. It was last reviewed on
+2026-09-26.
 
-For most level-book CEX feeds, book updates are throttled or coalesced while
-trade updates are published from a separate trade stream. That means a trade can
-arrive before the next book update that removes or reduces the displayed level.
-Hyperliquid is different: its book feed is block/snapshot oriented and should
-not be assumed to behave like the throttled CEX depth streams.
+Sources fall into three feed models:
 
-| Exchange | Instrument examples | WebSocket feeds used | Publish behavior |
-| --- | --- | --- | --- |
-| Binance | `BINANCE.MONUSDTP` | Multiple streams on one connection: partial depth and trades. Current code uses top-20 depth at `100ms`. | Partial-depth streams publish top levels at a fixed cadence. Trade streams publish raw trades separately. |
-| Bybit | `BYBIT.MONUSDTP` | `orderbook.50.<symbol>` and `publicTrade.<symbol>`. | Level-50 order book updates are pushed at high frequency when the book changes. Trade messages are pushed separately and may contain multiple trades. |
-| Coinbase | `COINBASE.MONUSD` | `level2`, `market_trades`, and `heartbeats`. | `level2` provides absolute level quantities and guarantees delivery of book updates. `market_trades` is a separate trade feed batched on a short interval. Coinbase trade `side` is the maker side. |
-| Hyperliquid | `HYPERLIQUID.MONUSDCP` | `l2Book`, `bbo`, and `trades`. | `l2Book` is snapshot/block oriented. `bbo` only publishes when the BBO changes on a block. Trades arrive on a separate feed. |
-| Lighter | `LIGHTER.MONUSDCP` | `order_book/{market_index}` and `trade/{market_index}`. | Order-book changes are batched at a short interval. Trade data is published separately; observed data often has a book update immediately after a trade. |
-| OKX | `OKX.MONUSDTP` | `books` and `trades`. | `books` publishes an initial 400-depth snapshot and then absolute level updates at a short fixed cadence. Trades are pushed whenever trades occur and may be aggregated. |
+- **Coalesced level books (centralized exchanges).** The book is published as
+  aggregate price levels: an initial snapshot followed by incremental level
+  updates, throttled or coalesced to a cadence. Public trades arrive on a
+  separate stream. Because the two streams are independent, a trade can arrive
+  before the next book update that removes or reduces the displayed level. This
+  is the timing gap that [Adjusting Books for Trades](#adjusting-books-for-trades)
+  compensates for. Binance, Bybit, Coinbase, Lighter, and OKX use this model.
+  Hyperliquid is a variant: its `l2Book` feed is snapshot/block oriented rather
+  than a throttled depth stream, so it should not be assumed to behave like the
+  CEX depth streams.
+- **Order-by-order books (on-chain CLOBs).** The book is reconstructed from
+  individual order creation, change, cancellation, and trade events sourced from
+  chain blocks (EVM RPC `newHeads`). Each event carries its own book-state
+  change, so the book and trades stay consistent within a source event and no
+  leading-trade correction is needed. Their cadence is block time rather than a
+  fixed millisecond interval. Kuru, Perpl, and Drake use this model. Because
+  events can in principle be missed, these feeds get the
+  [stale-order safeguard](#removing-stale-orders-in-order-by-order-sources).
+- **Block-snapshot books.** The book is published as a full snapshot per chain
+  block, and trades are aggregate taker transfers rather than individual
+  executions. Crystal uses this model; it does not expose per-order state or
+  queue position.
+
+| Venue | Instrument examples | Feed model | Feeds / channels used | Publish behavior |
+| --- | --- | --- | --- | --- |
+| Binance | `BINANCE.MONUSDTP` | Coalesced level book | Multiple streams on one connection: partial depth and trades. Current code uses top-20 depth at `100ms`. | Partial-depth streams publish the top levels as a pulsed snapshot at a fixed cadence. Trade streams publish raw trades separately. |
+| Bybit | `BYBIT.MONUSDTP` | Coalesced level book | `orderbook.50.<symbol>` and `publicTrade.<symbol>`. | A level-50 snapshot followed by incremental deltas, pushed at high frequency when the book changes. Trade messages are pushed separately and may contain multiple trades. |
+| Coinbase | `COINBASE.MONUSD` | Coalesced level book | `level2`, `market_trades`, and `heartbeats`. | `level2` provides a snapshot plus absolute-quantity level updates and guarantees delivery of book updates. `market_trades` is a separate trade feed batched on a short interval. Coinbase trade `side` is the maker side. |
+| Hyperliquid | `HYPERLIQUID.MONUSDCP` | Snapshot/block level book | `l2Book`, `bbo`, and `trades`. | `l2Book` publishes full book snapshots and is snapshot/block oriented. `bbo` only publishes when the BBO changes on a block. Trades arrive on a separate feed. |
+| Lighter | `LIGHTER.MONUSDCP` | Coalesced level book | `order_book/{market_index}` and `trade/{market_index}`. | Order-book changes are batched at a short interval. Trade data is published separately; observed data often has a book update in the same packet or immediately after a trade. |
+| OKX | `OKX.MONUSDTP` | Coalesced level book | `books` and `trades`. | `books` publishes an initial 400-depth snapshot and then absolute level updates at a short fixed cadence. Trades are pushed whenever trades occur and may be aggregated. |
+| Kuru | `KURU.MONUSDC` | Order-by-order (on-chain) | EVM RPC `newHeads`; on-chain order and trade events. | Emits incremental `OrderBookUpdate` deltas per source event (create, flip-create, cancel, trade) and pulsed full snapshots at minute boundaries. A trade arrives combined with its book delta in one update. |
+| Perpl | `PERPL.MONUSDCP` | Order-by-order (on-chain) | EVM RPC `newHeads`; on-chain order lifecycle events. | Emits incremental order deltas per source event (placement, change, cancellation, authority cancel, expiry) plus periodic snapshots. Maker fills arrive as a combined order-and-trade update. Note `OrderExpired` is a source-driven event, distinct from the inferred stale-order removal below. |
+| Drake | `DRAKE.MONUSDCP` | Order-by-order (on-chain) | EVM RPC `newHeads`; on-chain order events. | Same shape as Kuru and Perpl: typed order add/change/cancel deltas plus combined fills. |
+| Crystal | `CRYSTAL.MONUSDC` | Block snapshot | EVM RPC; per-block CLOB state and trade logs. | Emits a full `BookSnapshot` of resting liquidity at block end, preceded by aggregate taker trades for the block. Does not expose individual executions or queue position. Not yet a first-class `SourceExchange` variant, so `CRYSTAL.*` instruments currently resolve to `Other`. |
+
+Two additional sources are historical-only and are not part of the live
+comparison above: **Databento** (top-of-book L1 plus trades) and **HelloTrade**
+(public snapshots plus trades over WebSocket). Both replay into the same
+normalized packets and resolve to `SourceExchange::Other`.
 
 Relevant public documentation:
 
@@ -86,18 +116,20 @@ would see live.
 
 ## Adjusting Books for Trades
 
-For `BINANCE`, `BYBIT`, `LIGHTER`, and `OKX`, `MarketDataEngine` applies public
-trade impact directly to the feed's local book before dispatching the trade
-callback. A buy trade reduces the displayed ask quantity at the trade price, and
-a sell trade reduces the displayed bid quantity at the trade price, clamping the
-level to zero when the printed trade size exhausts it.
+**Why.** On coalesced level-book feeds, public trades and book updates arrive on
+separate streams. A trade print is effectively real time, but the book that
+reflects it is only published on the next throttled update. In the gap between
+them, signals that read the last published book see stale displayed liquidity at
+a level that a trade has already consumed. Applying the trade's impact to the
+local book closes that gap so research, replay, SignalDump, and strategy logic
+observe a book closer to the tradable state.
 
-See
-[`crates/market_data/handling-leading-trades.md`](../../crates/market_data/handling-leading-trades.md)
-for the empirical timing analysis that motivates local leading-trade handling.
-
-When this local correction changes the book, `MarketDataEngine` first dispatches
-the trade callback, then dispatches a synthetic book callback so signals
+**Behavior.** `MarketDataEngine` applies public trade impact directly to the
+feed's local book before dispatching the trade callback. A buy trade reduces the
+displayed ask quantity at the trade price, and a sell trade reduces the displayed
+bid quantity at the trade price, clamping the level to zero when the printed
+trade size exhausts it. When this correction changes the book, the engine
+dispatches the trade callback first, then a synthetic book callback so signals
 subscribed to book updates can refresh from the cleaned `Feed`. The synthetic
 `FeedBookUpdate` has `is_synthetic = true` and `update = None`; consumers that
 need source update fields must skip synthetic updates before reading `update`.
@@ -105,15 +137,30 @@ SignalDump `BookSampler`s ignore synthetic callbacks, so these callbacks refresh
 book-derived signal values without firing book-sampler indicators by themselves.
 The next exchange book message remains the next source-of-truth book update.
 
-This behavior is currently disabled for Coinbase and Hyperliquid based on the
-linked timing analysis, and for Kuru and Perpl because their normalized order
-updates already carry the book-state changes from the source events.
+**Where it applies.** Enabled for `BINANCE`, `BYBIT`, `LIGHTER`, and `OKX`,
+where the empirical timing analysis shows trades reliably lead the next matching
+book reduction. It is disabled for Coinbase and Hyperliquid, where the observed
+relationship is less consistently a clean leading-trade pattern, and it is
+unnecessary for the order-by-order (Kuru, Perpl, Drake) and block-snapshot
+(Crystal) sources, whose normalized updates already carry the book-state changes
+from the source events.
 
-## Removing Stale Kuru Orders
+See
+[`crates/market_data/handling-leading-trades.md`](../../crates/market_data/handling-leading-trades.md)
+for the empirical timing analysis that motivates local leading-trade handling.
 
-A missing cancellation can leave a stale order in the Kuru book. Before applying
-an incoming trade or order creation, the parser removes resting orders that
-conflict with the event price:
+## Removing Stale Orders in Order-by-Order Sources
+
+**Why.** Order-by-order feeds reconstruct the book from an incremental stream of
+create, cancel, and trade events. We expect to receive every incremental update,
+but it is always possible that one is missed — a dropped event or a gap in the
+source. A missed cancellation leaves a stale resting order in the book, and
+because the book is never resent as a full snapshot between the pulsed
+boundaries, that phantom order would otherwise persist. This safeguard uses
+later events to infer and remove such orders.
+
+**Behavior.** Before applying an incoming trade or order creation, the parser
+removes resting orders that conflict with the event price:
 
 - A trade at price P removes all bids above P and all offers below P, regardless
   of the trade side.
@@ -135,11 +182,20 @@ create trades or source cancellation events. The writer also removes these
 orders from the state used for new snapshots and checkpoints, so later
 snapshots do not restore them.
 
-This rule does not recover missing events or prove that an archive is complete.
-A stale order can remain until a later trade or order creation crosses its
-price. Raw archived events and existing snapshots remain unchanged. Stored
-hourly statistics must be regenerated with the updated parser to reflect the
-corrections.
+**Where it applies.** This inference is currently implemented only for `KURU`.
+It is not exchange-specific in principle — the same logic would apply to any
+order-by-order source (Perpl, Drake) if we found it useful there. It is not
+relevant to level-book or block-snapshot feeds, which are periodically resent in
+full.
+
+The correction leaves the book slightly wrong in the meantime: it does not
+recover the missing event or prove that an archive is complete, and a stale
+order can linger until a later trade or order creation crosses its price. In
+practice this is not a big deal — the book heals as soon as such an event
+arrives, and the missed order is one that could not have traded at the observed
+prices anyway. Raw archived events and existing snapshots remain unchanged.
+Stored hourly statistics must be regenerated with the updated parser to reflect
+the corrections.
 
 See [Removal of stale Kuru orders](../architecture/market-update-types.md#removal-of-stale-kuru-orders)
 for update types and regression capture results.
