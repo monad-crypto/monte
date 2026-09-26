@@ -8,6 +8,7 @@ mod event_book;
 mod event_history;
 mod event_seed;
 mod history;
+mod order_events;
 pub(crate) mod replay;
 mod rpc_capture;
 

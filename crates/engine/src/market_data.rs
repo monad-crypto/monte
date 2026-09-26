@@ -42,6 +42,7 @@ pub enum SourceExchange {
     Okx,
     Perpl,
     Drake,
+    Crystal,
     Other(String),
 }
 
@@ -61,6 +62,7 @@ impl SourceExchange {
             Some("OKX") => Self::Okx,
             Some("PERPL") => Self::Perpl,
             Some("DRAKE") => Self::Drake,
+            Some("CRYSTAL") => Self::Crystal,
             Some(other) => Self::Other(other.to_owned()),
             None => Self::Other(String::new()),
         }
@@ -104,6 +106,20 @@ pub enum PerplSourceEventType {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CrystalSourceEventType {
+    OrderBookSnapshot,
+    /// A resting limit order was placed (`OrdersUpdated` add entry).
+    OrderPlaced,
+    /// A resting order was fully removed (`OrdersUpdated` cancel entry).
+    OrderCanceled,
+    /// A resting order's size was reduced (`OrdersUpdated` decrease entry).
+    OrderDecreased,
+    /// A resting maker order was consumed by a taker (`Fill` event). Carries
+    /// both the book reduction and the public trade print.
+    Fill,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum DrakeSourceEventType {
     OrderBookSnapshot,
     LimitOrderCreated,
@@ -120,6 +136,7 @@ pub enum SourceEventType {
     Kuru(KuruSourceEventType),
     Perpl(PerplSourceEventType),
     Drake(DrakeSourceEventType),
+    Crystal(CrystalSourceEventType),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -208,6 +225,7 @@ pub enum TradeOrderUpdate {
     Kuru(KuruTradeOrderUpdate),
     Perpl(PerplMakerOrderFilledUpdate),
     Drake(DrakeTradeOrderUpdate),
+    Crystal(CrystalTradeOrderUpdate),
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -333,6 +351,32 @@ pub struct DrakeTradeOrderUpdate {
     pub filled_size: f64,
     pub remaining_size_raw: Option<String>,
     pub remaining_size: Option<f64>,
+}
+
+/// A resting Crystal maker order consumed by a taker (a `Fill` chain event).
+///
+/// Carries both the book reduction of the maker order and the public trade
+/// print, so a single source event mutates the book and prints a trade
+/// atomically. Crystal exposes per-maker fills, so a taker that sweeps several
+/// resting orders produces one of these updates per consumed maker order.
+#[derive(Clone, Debug, PartialEq)]
+pub struct CrystalTradeOrderUpdate {
+    pub order_book_update: OrderBookUpdate,
+    pub trade_update: TradeUpdate,
+    /// Maker order id, unique within its `(side, price)` level.
+    pub order_id: u64,
+    pub maker: String,
+    pub maker_side: Side,
+    pub taker_side: Side,
+    pub price_raw: u128,
+    pub price: f64,
+    pub filled_size_raw: u128,
+    pub filled_size: f64,
+    /// Maker order size remaining after the fill. Zero when the maker order was
+    /// fully consumed and removed.
+    pub remaining_size_raw: u128,
+    pub remaining_size: f64,
+    pub notional: f64,
 }
 
 /// A single normalized market-data update.
@@ -586,6 +630,62 @@ impl MarketDataUpdate {
         Self::new(header, payload)
     }
 
+    pub fn crystal_order_book_snapshot(snapshot: BookSnapshot) -> Self {
+        let header = MarketUpdateHeader::new(
+            snapshot.timestamp,
+            snapshot.instrument.clone(),
+            SourceEventType::Crystal(CrystalSourceEventType::OrderBookSnapshot),
+        );
+        Self::new(
+            header,
+            MarketDataUpdatePayload::Snapshot(SnapshotUpdate::BookSnapshot(snapshot)),
+        )
+    }
+
+    /// Build an order add/cancel/decrease update from a Crystal `OrdersUpdated`
+    /// entry. Reuses the generic `BookUpdate` order variants; the source event
+    /// type records which lifecycle action produced it.
+    pub fn crystal_order_update(
+        instrument: impl Into<InstrumentId>,
+        source_event_type: CrystalSourceEventType,
+        update: OrderBookUpdate,
+    ) -> Self {
+        let instrument = instrument.into();
+        let header = MarketUpdateHeader::new(
+            update.book_update.timestamp,
+            instrument,
+            SourceEventType::Crystal(source_event_type),
+        );
+        let payload = match source_event_type {
+            CrystalSourceEventType::OrderPlaced => {
+                MarketDataUpdatePayload::Order(OrderUpdate::Add(AddOrderUpdate::BookUpdate(update)))
+            }
+            CrystalSourceEventType::OrderCanceled => MarketDataUpdatePayload::Order(
+                OrderUpdate::Cancel(CancelOrderUpdate::BookUpdate(update)),
+            ),
+            _ => MarketDataUpdatePayload::Order(OrderUpdate::Change(
+                ChangeOrderUpdate::BookUpdate(update),
+            )),
+        };
+        Self::new(header, payload)
+    }
+
+    pub fn crystal_maker_order_filled(
+        instrument: impl Into<InstrumentId>,
+        update: CrystalTradeOrderUpdate,
+    ) -> Self {
+        let instrument = instrument.into();
+        let header = MarketUpdateHeader::new(
+            update.order_book_update.book_update.timestamp,
+            instrument,
+            SourceEventType::Crystal(CrystalSourceEventType::Fill),
+        );
+        Self::new(
+            header,
+            MarketDataUpdatePayload::TradeOrder(TradeOrderUpdate::Crystal(update)),
+        )
+    }
+
     pub fn timestamp(&self) -> Timestamp {
         self.header.timestamp_ns
     }
@@ -639,6 +739,9 @@ impl MarketDataUpdate {
             MarketDataUpdatePayload::TradeOrder(TradeOrderUpdate::Drake(update)) => {
                 Some(&update.order_book_update.book_update)
             }
+            MarketDataUpdatePayload::TradeOrder(TradeOrderUpdate::Crystal(update)) => {
+                Some(&update.order_book_update.book_update)
+            }
             _ => None,
         }
     }
@@ -687,6 +790,9 @@ impl MarketDataUpdate {
             MarketDataUpdatePayload::TradeOrder(TradeOrderUpdate::Drake(update)) => {
                 Some(&update.order_book_update)
             }
+            MarketDataUpdatePayload::TradeOrder(TradeOrderUpdate::Crystal(update)) => {
+                Some(&update.order_book_update)
+            }
             _ => None,
         }
     }
@@ -706,6 +812,9 @@ impl MarketDataUpdate {
                 Some(&update.trade_update)
             }
             MarketDataUpdatePayload::TradeOrder(TradeOrderUpdate::Drake(update)) => {
+                Some(&update.trade_update)
+            }
+            MarketDataUpdatePayload::TradeOrder(TradeOrderUpdate::Crystal(update)) => {
                 Some(&update.trade_update)
             }
             _ => None,

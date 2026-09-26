@@ -160,6 +160,16 @@ fn append_source_leaf_fields(fields: &mut Vec<(&'static str, String)>, update: &
             ));
             fields.push(("remaining_size", optional_quantity(update.remaining_size)));
         }
+        MarketDataUpdatePayload::TradeOrder(TradeOrderUpdate::Crystal(update)) => {
+            fields.push(("maker", update.maker.clone()));
+            fields.push(("maker_side", side_label(update.maker_side).to_owned()));
+            fields.push(("taker_side", side_label(update.taker_side).to_owned()));
+            fields.push(("price_raw", update.price_raw.to_string()));
+            fields.push(("filled_size_raw", update.filled_size_raw.to_string()));
+            fields.push(("remaining_size_raw", update.remaining_size_raw.to_string()));
+            fields.push(("remaining_size", format_quantity(update.remaining_size)));
+            fields.push(("notional", format_quantity(update.notional)));
+        }
         _ => {}
     }
 }

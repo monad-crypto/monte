@@ -539,6 +539,11 @@ impl MarketDataEngine {
                     .push(self.on_order_book_update(instrument.clone(), update.order_book_update));
                 self.on_trade_update_into(instrument, update.trade_update, cycles);
             }
+            MarketDataUpdatePayload::TradeOrder(TradeOrderUpdate::Crystal(update)) => {
+                cycles
+                    .push(self.on_order_book_update(instrument.clone(), update.order_book_update));
+                self.on_trade_update_into(instrument, update.trade_update, cycles);
+            }
             MarketDataUpdatePayload::PublicTrade(PublicTradeUpdate::TradeUpdate(update)) => {
                 self.on_trade_update_into(instrument, update, cycles);
             }

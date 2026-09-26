@@ -96,6 +96,13 @@ pub(crate) fn scale_update(update: &mut MarketDataUpdate, multiplier: f64) {
                 *size *= multiplier;
             }
         }
+        MarketDataUpdatePayload::TradeOrder(TradeOrderUpdate::Crystal(update)) => {
+            scale_order(&mut update.order_book_update, multiplier);
+            update.trade_update.size *= multiplier;
+            update.filled_size *= multiplier;
+            update.remaining_size *= multiplier;
+            update.notional *= multiplier;
+        }
         MarketDataUpdatePayload::PublicTrade(PublicTradeUpdate::TradeUpdate(update))
         | MarketDataUpdatePayload::AccountTrade(AccountTradeUpdate::TradeUpdate(update)) => {
             update.size *= multiplier
