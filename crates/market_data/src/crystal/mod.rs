@@ -13,6 +13,8 @@ mod normalize;
 mod order_events;
 pub(crate) mod replay;
 mod rpc_capture;
+#[allow(dead_code)] // consumed by the forthcoming order-by-order capture/replay
+mod seed;
 
 pub use archive::run_from_env;
 pub use decode::{decode_snapshot, decode_trade, snapshot_call};

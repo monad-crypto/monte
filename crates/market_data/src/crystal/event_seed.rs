@@ -41,12 +41,12 @@ pub(super) async fn verify_batch(
     Ok(())
 }
 
-pub(super) async fn seed(
+/// Fetch the market's tick/price rules at a pinned block.
+pub(super) async fn market_rules(
     rpc: &EvmRpcClient,
-    config: &CrystalConfig,
     market: &CrystalMarket,
     hash: &str,
-) -> Result<EventBook> {
+) -> Result<Rules> {
     let mut params = Vec::new();
     for signature in ["marketType()", "tickSize()", "maxPrice()"] {
         let raw: String = rpc
@@ -69,6 +69,29 @@ pub(super) async fn seed(
         rules.market_type <= 1 && rules.max_price > 0 && rules.tick_size > 0,
         "invalid Crystal market rules"
     );
+    Ok(rules)
+}
+
+/// Best bid and ask (raw) from the bounded snapshot at a pinned block.
+pub(super) async fn best_bid_ask(
+    rpc: &EvmRpcClient,
+    config: &CrystalConfig,
+    market: &CrystalMarket,
+    hash: &str,
+) -> Result<(u128, u128)> {
+    let expected = snapshot(rpc, config, market, hash).await?;
+    let top = abi_bytes(&expected)?;
+    ensure!(top.len() >= 64, "invalid Crystal seed snapshot");
+    Ok((integer(&top[..32])?, integer(&top[32..64])?))
+}
+
+pub(super) async fn seed(
+    rpc: &EvmRpcClient,
+    config: &CrystalConfig,
+    market: &CrystalMarket,
+    hash: &str,
+) -> Result<EventBook> {
+    let rules = market_rules(rpc, market, hash).await?;
     let expected = snapshot(rpc, config, market, hash).await?;
     let top = abi_bytes(&expected)?;
     ensure!(top.len() >= 64, "invalid Crystal seed snapshot");
@@ -85,7 +108,7 @@ pub(super) async fn seed(
 }
 
 #[allow(clippy::too_many_arguments)]
-async fn levels(
+pub(super) async fn levels(
     rpc: &EvmRpcClient,
     config: &CrystalConfig,
     market: &CrystalMarket,
