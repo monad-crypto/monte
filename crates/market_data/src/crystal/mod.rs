@@ -8,6 +8,8 @@ mod event_book;
 mod event_history;
 mod event_seed;
 mod history;
+#[allow(dead_code)] // consumed by the forthcoming order-by-order replay reader
+mod normalize;
 mod order_events;
 pub(crate) mod replay;
 mod rpc_capture;
