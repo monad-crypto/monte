@@ -30,6 +30,7 @@ For the Python research workflow, see
 
 ## Core Concepts
 
+- [Execution Flow](concepts/execution-flow.md)
 - [Market Data](concepts/market-data.md)
 - [Market Updates And Packets](concepts/market-updates-and-packets.md)
 - [Callback Structure](concepts/callback-structure.md)
