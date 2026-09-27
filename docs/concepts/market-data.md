@@ -71,10 +71,6 @@ Sources fall into two feed models:
   fixed millisecond interval. Kuru, Perpl, Drake, and Crystal use this model.
   Because events can in principle be missed, these feeds get the
   [stale-order safeguard](#removing-stale-orders-in-order-by-order-sources).
-  Crystal is reconstructed from on-chain `OrdersUpdated` and `Fill` logs (which
-  carry the maker order id), seeded at replay from a per-order snapshot built by
-  walking the contract's FIFO order queues; only its CLOB orders are event
-  tracked, so any AMM depth is not represented.
 
 | Venue | Instrument examples | Feed model | Feeds / channels used | Publish behavior |
 | --- | --- | --- | --- | --- |
@@ -84,10 +80,11 @@ Sources fall into two feed models:
 | Hyperliquid | `HYPERLIQUID.MONUSDCP` | Snapshot/block level book | `l2Book`, `bbo`, and `trades`. | `l2Book` publishes full book snapshots and is snapshot/block oriented. `bbo` only publishes when the BBO changes on a block. Trades arrive on a separate feed. |
 | Lighter | `LIGHTER.MONUSDCP` | Coalesced level book | `order_book/{market_index}` and `trade/{market_index}`. | Order-book changes are batched at a short interval. Trade data is published separately; observed data often has a book update in the same packet or immediately after a trade. |
 | OKX | `OKX.MONUSDTP` | Coalesced level book | `books` and `trades`. | `books` publishes an initial 400-depth snapshot and then absolute level updates at a short fixed cadence. Trades are pushed whenever trades occur and may be aggregated. |
+| Crystal | `CRYSTAL.MONUSDC` | Order-by-order (on-chain) | EVM RPC; on-chain `OrdersUpdated` and `Fill` logs. | Decodes per-order place/cancel/decrease from `OrdersUpdated` and combined trade+order updates from each `Fill` (the aggregate `Trade` log is dropped). Replay seeds from periodic per-order snapshots reconstructed by an on-chain FIFO linked-list walk. |
+| Drake | `DRAKE.MONUSDCP` | Order-by-order (on-chain) | EVM RPC `newHeads`; on-chain order events. | Same shape as Kuru and Perpl: typed order add/change/cancel deltas plus combined fills. |
 | Kuru | `KURU.MONUSDC` | Order-by-order (on-chain) | EVM RPC `newHeads`; on-chain order and trade events. | Emits incremental `OrderBookUpdate` deltas per source event (create, flip-create, cancel, trade) and pulsed full snapshots at minute boundaries. A trade arrives combined with its book delta in one update. |
 | Perpl | `PERPL.MONUSDCP` | Order-by-order (on-chain) | EVM RPC `newHeads`; on-chain order lifecycle events. | Emits incremental order deltas per source event (placement, change, cancellation, authority cancel, expiry) plus periodic snapshots. Maker fills arrive as a combined order-and-trade update. Note `OrderExpired` is a source-driven event, distinct from the inferred stale-order removal below. |
-| Drake | `DRAKE.MONUSDCP` | Order-by-order (on-chain) | EVM RPC `newHeads`; on-chain order events. | Same shape as Kuru and Perpl: typed order add/change/cancel deltas plus combined fills. |
-| Crystal | `CRYSTAL.MONUSDC` | Order-by-order (on-chain) | EVM RPC; on-chain `OrdersUpdated` and `Fill` logs. | Decodes per-order place/cancel/decrease from `OrdersUpdated` and combined trade+order updates from each `Fill` (the aggregate `Trade` log is dropped). Replay seeds from periodic per-order snapshots reconstructed by an on-chain FIFO linked-list walk. |
+
 
 Two additional sources are historical-only and are not part of the live
 comparison above: **Databento** (top-of-book L1 plus trades) and **HelloTrade**
