@@ -51,7 +51,22 @@ pub async fn run_from_env() -> Result<()> {
     ensure!(snapshot_interval >= 1, "CRYSTAL_SNAPSHOT_INTERVAL_BLOCKS >= 1");
 
     if follow {
-        let mut next = next;
+        // Resume after the newest snapshot already on disk so a restarted
+        // service continues instead of re-capturing from START_BLOCK (and
+        // colliding on existing files). Use the least-advanced market so no
+        // market is skipped; idempotent writes absorb any re-processing.
+        let mut resume = None;
+        for market in &config.markets {
+            let address = market.address.to_ascii_lowercase();
+            if let Some(block) = super::store::latest_snapshot_block(&root, &address)? {
+                resume = Some(resume.map_or(block, |current: u64| current.min(block)));
+            }
+        }
+        let mut next = match resume {
+            Some(block) if block + 1 > next => block + 1,
+            _ => next,
+        };
+        eprintln!("Crystal follow capture starting at block {next}");
         loop {
             let safe = rpc.block_number().await?.saturating_sub(confirmations);
             if safe >= next {

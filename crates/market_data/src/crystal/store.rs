@@ -8,7 +8,7 @@
 //!
 //! Sizes are stored as raw venue units (decimal strings), so decoding is exact;
 //! the replay layer converts to base units using the market's decimals.
-use anyhow::{Context, Result, ensure};
+use anyhow::{Context, Result};
 use apache_avro::{Reader, Schema, Writer};
 use chrono::{Datelike, TimeZone, Utc};
 use serde::{Deserialize, Serialize};
@@ -280,7 +280,12 @@ pub(crate) fn write_snapshot(
 fn write_records<T: Serialize>(dir: &Path, name: &str, schema: &Schema, rows: &[T]) -> Result<()> {
     fs::create_dir_all(dir)?;
     let path = dir.join(name);
-    ensure!(!path.exists(), "Crystal output already exists: {}", path.display());
+    if path.exists() {
+        // Idempotent: a restarted follow-mode service may re-process the last
+        // batches before its resume point. Re-emitting the same events yields the
+        // same file name, so skip rather than fail.
+        return Ok(());
+    }
     let temporary = dir.join(format!(".{name}.partial"));
     let file = OpenOptions::new()
         .write(true)
@@ -305,6 +310,22 @@ pub(crate) fn incremental_partition_root(root: &Path, market_address: &str) -> P
 
 pub(crate) fn snapshot_partition_root(root: &Path, market_address: &str) -> PathBuf {
     partition_root(root, "snapshot", market_address)
+}
+
+/// Block number of the most recent snapshot already captured for a market, used
+/// to resume follow-mode capture after a restart. `None` if no snapshot exists.
+pub(crate) fn latest_snapshot_block(root: &Path, market_address: &str) -> Result<Option<u64>> {
+    let files = crate::avro_files::discover_avro_files_at_or_before(
+        &snapshot_partition_root(root, market_address),
+        i64::MAX,
+    )?;
+    // discover_avro_files_at_or_before returns most-recent first.
+    for path in files {
+        if let Some(snapshot) = read_snapshot_file(&path)?.into_iter().next_back() {
+            return Ok(Some(u64::try_from(snapshot.block_number)?));
+        }
+    }
+    Ok(None)
 }
 
 pub(crate) fn read_incremental_file(path: &Path) -> Result<Vec<StoredEvent>> {
@@ -404,6 +425,21 @@ mod tests {
         assert_eq!(snap_files.len(), 1);
         let read_snap = read_snapshot_file(&snap_files[0]).unwrap();
         assert_eq!(read_snap, vec![snapshot]);
+
+        // Idempotent re-write: no error, no duplicate files.
+        write_incrementals(&dir, addr, &events).unwrap();
+        write_snapshot(&dir, addr, &read_snap[0]).unwrap();
+        let inc_again = crate::avro_files::discover_avro_files(
+            &incremental_partition_root(&dir, addr),
+            1_699_000_000_000_000_000,
+            1_701_000_000_000_000_000,
+        )
+        .unwrap();
+        assert_eq!(inc_again.len(), 1);
+
+        // Resume helper reads the latest snapshot's block.
+        assert_eq!(latest_snapshot_block(&dir, addr).unwrap(), Some(10));
+
         let _ = fs::remove_dir_all(&dir);
     }
 }
