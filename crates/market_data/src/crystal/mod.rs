@@ -1,7 +1,10 @@
-//! Experimental Crystal singleton-contract market data.
+//! Crystal singleton-contract market data, normalized order-by-order.
 //!
-//! Snapshots are resting CLOB liquidity at block end. Trades are aggregate
-//! taker transfers (including fees), not individual executions.
+//! Per-order events are decoded from the on-chain `OrdersUpdated` and `Fill`
+//! logs (each carries the maker order id); the aggregate `Trade` log is dropped
+//! in favor of per-`Fill` trades. Replay seeds from periodic per-order snapshots
+//! reconstructed by walking the contract's FIFO order queues. Only CLOB orders
+//! are event tracked, so any AMM depth is not represented.
 mod archive;
 mod capture;
 mod decode;

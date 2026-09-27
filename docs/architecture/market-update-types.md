@@ -20,13 +20,14 @@ MarketDataUpdatePayload
     BookUpdate
     MultiLevelBookUpdate
   Order
-    Add: Kuru, Drake, or generic OrderBookUpdate
-    Change: Drake or generic OrderBookUpdate
-    Cancel: Kuru, Drake, or generic OrderBookUpdate
+    Add: Kuru, Drake, or generic OrderBookUpdate (Crystal uses generic)
+    Change: Drake or generic OrderBookUpdate (Crystal uses generic)
+    Cancel: Kuru, Drake, or generic OrderBookUpdate (Crystal uses generic)
   TradeOrder
     Kuru
     Perpl
     Drake
+    Crystal
   PublicTrade
     TradeUpdate
   AccountTrade
@@ -94,9 +95,13 @@ See [Storage and replay specification](../../crates/market_data/SPEC.md).
 | Perpl placement, change, cancellation, or expiry | Apply an order-level mutation with source metadata. |
 | Perpl maker fill | Apply a combined order and trade update. |
 | Drake order events | Apply typed order mutations and combined fills. |
-| Crystal block | Emit aggregate trades before the closing book snapshot. |
+| Crystal `OrdersUpdated` entry | Apply an order place, cancel, or decrease. |
+| Crystal `Fill` | Apply a combined order and trade update. |
 
-Crystal does not expose exact intrablock order state or queue position.
+Crystal decodes order-by-order events from `OrdersUpdated` and `Fill` logs
+(each carries the maker order id) and seeds replay from per-order snapshots built
+by walking the contract's FIFO order queues; the aggregate `Trade` log is dropped
+in favor of per-`Fill` trades.
 Perpl lifecycle records can provide reconstruction context without becoming public trades.
 
 ## Removal of stale Kuru orders

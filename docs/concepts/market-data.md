@@ -51,7 +51,7 @@ feed model determines how the book and trades relate in time, which in turn
 drives the corrections described in later sections. It was last reviewed on
 2026-09-26.
 
-Sources fall into three feed models:
+Sources fall into two feed models:
 
 - **Coalesced level books (centralized exchanges).** The book is published as
   aggregate price levels: an initial snapshot followed by incremental level
@@ -68,13 +68,13 @@ Sources fall into three feed models:
   chain blocks (EVM RPC `newHeads`). Each event carries its own book-state
   change, so the book and trades stay consistent within a source event and no
   leading-trade correction is needed. Their cadence is block time rather than a
-  fixed millisecond interval. Kuru, Perpl, and Drake use this model. Because
-  events can in principle be missed, these feeds get the
+  fixed millisecond interval. Kuru, Perpl, Drake, and Crystal use this model.
+  Because events can in principle be missed, these feeds get the
   [stale-order safeguard](#removing-stale-orders-in-order-by-order-sources).
-- **Block-snapshot books.** The book is published as a full snapshot per chain
-  block, and trades are aggregate taker transfers rather than individual
-  executions. Crystal uses this model; it does not expose per-order state or
-  queue position.
+  Crystal is reconstructed from on-chain `OrdersUpdated` and `Fill` logs (which
+  carry the maker order id), seeded at replay from a per-order snapshot built by
+  walking the contract's FIFO order queues; only its CLOB orders are event
+  tracked, so any AMM depth is not represented.
 
 | Venue | Instrument examples | Feed model | Feeds / channels used | Publish behavior |
 | --- | --- | --- | --- | --- |
@@ -87,7 +87,7 @@ Sources fall into three feed models:
 | Kuru | `KURU.MONUSDC` | Order-by-order (on-chain) | EVM RPC `newHeads`; on-chain order and trade events. | Emits incremental `OrderBookUpdate` deltas per source event (create, flip-create, cancel, trade) and pulsed full snapshots at minute boundaries. A trade arrives combined with its book delta in one update. |
 | Perpl | `PERPL.MONUSDCP` | Order-by-order (on-chain) | EVM RPC `newHeads`; on-chain order lifecycle events. | Emits incremental order deltas per source event (placement, change, cancellation, authority cancel, expiry) plus periodic snapshots. Maker fills arrive as a combined order-and-trade update. Note `OrderExpired` is a source-driven event, distinct from the inferred stale-order removal below. |
 | Drake | `DRAKE.MONUSDCP` | Order-by-order (on-chain) | EVM RPC `newHeads`; on-chain order events. | Same shape as Kuru and Perpl: typed order add/change/cancel deltas plus combined fills. |
-| Crystal | `CRYSTAL.MONUSDC` | Block snapshot | EVM RPC; per-block CLOB state and trade logs. | Emits a full `BookSnapshot` of resting liquidity at block end, preceded by aggregate taker trades for the block. Does not expose individual executions or queue position. Not yet a first-class `SourceExchange` variant, so `CRYSTAL.*` instruments currently resolve to `Other`. |
+| Crystal | `CRYSTAL.MONUSDC` | Order-by-order (on-chain) | EVM RPC; on-chain `OrdersUpdated` and `Fill` logs. | Decodes per-order place/cancel/decrease from `OrdersUpdated` and combined trade+order updates from each `Fill` (the aggregate `Trade` log is dropped). Replay seeds from periodic per-order snapshots reconstructed by an on-chain FIFO linked-list walk. |
 
 Two additional sources are historical-only and are not part of the live
 comparison above: **Databento** (top-of-book L1 plus trades) and **HelloTrade**
@@ -141,9 +141,8 @@ The next exchange book message remains the next source-of-truth book update.
 where the empirical timing analysis shows trades reliably lead the next matching
 book reduction. It is disabled for Coinbase and Hyperliquid, where the observed
 relationship is less consistently a clean leading-trade pattern, and it is
-unnecessary for the order-by-order (Kuru, Perpl, Drake) and block-snapshot
-(Crystal) sources, whose normalized updates already carry the book-state changes
-from the source events.
+unnecessary for the order-by-order sources (Kuru, Perpl, Drake, Crystal), whose
+normalized updates already carry the book-state changes from the source events.
 
 See
 [`crates/market_data/handling-leading-trades.md`](../../crates/market_data/handling-leading-trades.md)
@@ -184,9 +183,8 @@ snapshots do not restore them.
 
 **Where it applies.** This inference is currently implemented only for `KURU`.
 It is not exchange-specific in principle — the same logic would apply to any
-order-by-order source (Perpl, Drake) if we found it useful there. It is not
-relevant to level-book or block-snapshot feeds, which are periodically resent in
-full.
+order-by-order source (Perpl, Drake, Crystal) if we found it useful there. It is
+not relevant to level-book feeds, which are periodically resent in full.
 
 The correction leaves the book slightly wrong in the meantime: it does not
 recover the missing event or prove that an archive is complete, and a stale
