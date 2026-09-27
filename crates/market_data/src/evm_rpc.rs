@@ -42,19 +42,29 @@ impl EvmRpcClient {
             "params": params,
         });
 
-        let response = self
-            .http
-            .post(&self.http_url)
-            .json(&payload)
-            .send()
-            .await
-            .with_context(|| format!("rpc send failed for {method}"))?;
-
-        let status = response.status();
-        let body = response
-            .text()
-            .await
-            .with_context(|| format!("rpc body read failed for {method}"))?;
+        // Providers rate-limit bursts (for example the on-chain order-book seed
+        // walk). Retry HTTP 429 a few times with exponential backoff.
+        let mut delay_ms = 200;
+        let (status, body) = loop {
+            let response = self
+                .http
+                .post(&self.http_url)
+                .json(&payload)
+                .send()
+                .await
+                .with_context(|| format!("rpc send failed for {method}"))?;
+            let status = response.status();
+            let body = response
+                .text()
+                .await
+                .with_context(|| format!("rpc body read failed for {method}"))?;
+            if status.as_u16() == 429 && delay_ms <= 6_400 {
+                tokio::time::sleep(std::time::Duration::from_millis(delay_ms)).await;
+                delay_ms *= 2;
+                continue;
+            }
+            break (status, body);
+        };
         if !status.is_success() {
             bail!("rpc {method} failed with HTTP {status}: {body}");
         }

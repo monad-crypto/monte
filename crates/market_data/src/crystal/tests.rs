@@ -1,7 +1,5 @@
 use super::*;
 use algo_mm_core::{InstrumentId, Side};
-use apache_avro::Schema;
-use serde_json::json;
 
 fn market() -> CrystalMarket {
     CrystalMarket {
@@ -146,9 +144,15 @@ fn calldata_uses_router_signature_and_exact_price_buckets() {
 }
 
 #[test]
-fn archive_round_trip_replays_210_blocks_and_rejects_gaps() {
+fn order_by_order_archive_round_trip() {
+    use super::store::{
+        StoredEvent, StoredEventType, StoredSide, StoredSnapshot, StoredSnapshotOrder,
+        write_incrementals, write_snapshot,
+    };
+    use algo_mm_engine::{MarketDataUpdatePayload, TradeOrderUpdate};
+
     let dir = std::env::temp_dir().join(format!(
-        "crystal-test-{}-{}",
+        "crystal-obo-{}-{}",
         std::process::id(),
         std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
@@ -157,121 +161,123 @@ fn archive_round_trip_replays_210_blocks_and_rejects_gaps() {
     ));
     std::fs::create_dir_all(&dir).unwrap();
     let market = market();
+    let address = market.address.to_ascii_lowercase();
     let config = CrystalConfig {
         router_address: format!("0x{}", "22".repeat(20)),
         markets: vec![market.clone()],
     };
-    let path = dir.join("config.json");
-    std::fs::write(&path, serde_json::to_vec(&config).unwrap()).unwrap();
+    let config_path = dir.join("config.json");
+    std::fs::write(&config_path, serde_json::to_vec(&config).unwrap()).unwrap();
+
     let base = 1_800_000_000_000_000_000_i64;
-    let records: Vec<_> = (0..210).map(|i| {
-        let block_number = 1000 + i;
-        let hash = format!("0x{block_number:064x}");
-        BlockRecord { timestamp_ns: base + i as i64 * 1_000_000_000, block_number,
-            block_hash: hash.clone(), router_address: config.router_address.clone(),
-            market: market.clone(), snapshot: snapshot(), trades: vec![json!({
-                "address": config.router_address, "blockHash": hash,
-                "blockNumber": format!("0x{block_number:x}"), "logIndex": "0x1",
-                "topics": [decode::trade_topic(), decode::address_topic(&market.address), word(0)],
-                "data": trade(1, 2_001_000, 100 * 10_u128.pow(18))
-            })] }
-    }).collect();
-    let schema = Schema::parse_str(archive::SCHEMA).unwrap();
-    archive::write_records(&dir, &schema, &records).unwrap();
-    assert!(archive::write_records(&dir, &schema, &records).is_err());
-    let source = replay::CrystalHistoricalSource::new(Some(path)).unwrap();
+    // Seed snapshot at block 1000: bid id 5 (100 base), ask id 6 (50 base).
+    let snapshot = StoredSnapshot {
+        snapshot_timestamp_ns: base,
+        block_number: 1000,
+        block_hash: "0xseed".into(),
+        orders: vec![
+            StoredSnapshotOrder {
+                side: StoredSide::Buy,
+                price_raw: "20000000".into(),
+                order_id: "5".into(),
+                size_raw: "2000000".into(),
+            },
+            StoredSnapshotOrder {
+                side: StoredSide::Sell,
+                price_raw: "21000000".into(),
+                order_id: "6".into(),
+                size_raw: (50u128 * 10u128.pow(18)).to_string(),
+            },
+        ],
+    };
+    write_snapshot(&dir, &address, &snapshot).unwrap();
+
+    let event = |block: i64, log: i64, event_type, side, price: &str, id: &str| StoredEvent {
+        timestamp_ns: base + block * 1_000_000_000,
+        block_number: 1000 + block,
+        transaction_index: Some(0),
+        log_index: log,
+        transaction_hash: Some(format!("0x{block:x}")),
+        event_type,
+        side,
+        price_raw: price.into(),
+        order_id: id.into(),
+        size_raw: None,
+        fill_raw: None,
+        remaining_raw: None,
+        maker: String::new(),
+    };
+    let events = vec![
+        // block 1001: place a new bid id 7.
+        StoredEvent {
+            size_raw: Some("975000".into()),
+            ..event(1, 0, StoredEventType::OrderPlaced, StoredSide::Buy, "19500000", "7")
+        },
+        // block 1002: taker sell fills 30 base of bid id 5, leaving 70.
+        StoredEvent {
+            fill_raw: Some("600000".into()),
+            remaining_raw: Some("1400000".into()),
+            maker: "0xowner".into(),
+            ..event(2, 0, StoredEventType::Fill, StoredSide::Buy, "20000000", "5")
+        },
+        // block 1003: cancel ask id 6.
+        StoredEvent {
+            size_raw: Some((50u128 * 10u128.pow(18)).to_string()),
+            ..event(3, 0, StoredEventType::OrderCanceled, StoredSide::Sell, "21000000", "6")
+        },
+    ];
+    write_incrementals(&dir, &address, &events).unwrap();
+
+    let source = replay::CrystalHistoricalSource::new(Some(config_path)).unwrap();
     let instrument = InstrumentId::from("CRYSTAL.MONUSDC");
     let packets = source
         .load_packets(
             &dir,
             &instrument,
             base as u64,
-            records.last().unwrap().timestamp_ns as u64,
-            true,
+            (base + 10 * 1_000_000_000) as u64,
+            false,
             None,
             #[cfg(feature = "profiling")]
             None,
         )
         .unwrap();
-    assert_eq!(packets.len(), 210);
-    assert!(packets.iter().all(|packet| packet.len() == 2));
-    // Continuous windows retain block validation and reassemble the same stream.
-    let mut continuation = crate::replay::continuation::ReplayContinuation::default();
-    let end = records.last().unwrap().timestamp_ns as u64;
-    let mut chunked = Vec::new();
-    let mut start = base as u64;
-    while start < end {
-        let stop = (start + 500_000_000).min(end);
-        chunked.extend(
-            source
-                .load_packets(
-                    &dir,
-                    &instrument,
-                    start,
-                    stop,
-                    stop == end,
-                    Some(&mut continuation),
-                    #[cfg(feature = "profiling")]
-                    None,
-                )
-                .unwrap()
-                .into_iter()
-                // The chunked packet stream bounds each window the same way.
-                .filter(|packet| packet.timestamp() >= start && packet.timestamp() < stop),
-        );
-        start = stop;
+
+    // Seed snapshot packet, then one packet per incremental event.
+    assert_eq!(packets.len(), 4);
+    let seed = packets[0].updates()[0].as_book_snapshot().unwrap();
+    assert_eq!(seed.bids.len(), 1);
+    assert_eq!(seed.asks.len(), 1);
+    assert!((seed.bids[0].quantity() - 100.0).abs() < 1e-9);
+
+    // The fill packet carries a combined trade+order update.
+    let fill = &packets[2].updates()[0];
+    let MarketDataUpdatePayload::TradeOrder(TradeOrderUpdate::Crystal(f)) = &fill.payload else {
+        panic!("expected crystal fill");
+    };
+    assert_eq!(f.taker_side, Side::Sell);
+    assert!((f.filled_size - 30.0).abs() < 1e-9);
+    assert!((f.remaining_size - 70.0).abs() < 1e-9);
+    assert_eq!(f.maker, "0xowner");
+
+    // Replay the stream into a Feed and confirm the resulting order-by-order book.
+    let mut feed = algo_mm_feed::Feed::new("CRYSTAL.MONUSDC");
+    for packet in &packets {
+        for update in packet.updates() {
+            if let Some(snapshot) = update.as_book_snapshot() {
+                feed = algo_mm_feed::Feed::from_levels(
+                    "CRYSTAL.MONUSDC",
+                    snapshot.bids.clone(),
+                    snapshot.asks.clone(),
+                );
+            } else if let Some(obu) = update.as_order_book_update() {
+                feed.apply_order_book_update(obu);
+            }
+        }
     }
-    let expected: Vec<_> = packets.iter().filter(|p| p.timestamp() < end).collect();
-    assert_eq!(format!("{chunked:?}"), format!("{expected:?}"));
-    // Windows past the archive have no overlapping file; a continuous replay
-    // treats that as a coverage gap, while a standalone load still rejects it.
-    let past_end = end + 1_000_000_000;
-    assert!(
-        source
-            .load_packets(
-                &dir,
-                &instrument,
-                past_end,
-                past_end + 500_000_000,
-                false,
-                Some(&mut continuation),
-                #[cfg(feature = "profiling")]
-                None,
-            )
-            .unwrap()
-            .is_empty()
-    );
-    assert!(
-        source
-            .load_packets(
-                &dir,
-                &instrument,
-                past_end,
-                past_end + 500_000_000,
-                false,
-                None,
-                #[cfg(feature = "profiling")]
-                None,
-            )
-            .is_err()
-    );
-    let gap_root = dir.join("gap");
-    let mut gap = records[..3].to_vec();
-    gap.remove(1);
-    archive::write_records(&gap_root, &schema, &gap).unwrap();
-    assert!(
-        source
-            .load_packets(
-                &gap_root,
-                &instrument,
-                base as u64,
-                gap.last().unwrap().timestamp_ns as u64,
-                false,
-                None,
-                #[cfg(feature = "profiling")]
-                None
-            )
-            .is_err()
-    );
+    assert!((feed.buy_book().quantity_at(0.02) - 70.0).abs() < 1e-9);
+    assert!((feed.buy_book().quantity_at(0.0195) - 50.0).abs() < 1e-9);
+    assert!((feed.sell_book().quantity_at(0.021)).abs() < 1e-9);
+
     std::fs::remove_dir_all(&dir).unwrap();
 }

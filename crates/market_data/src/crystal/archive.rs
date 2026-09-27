@@ -53,66 +53,38 @@ pub async fn run_from_env() -> Result<()> {
         (1..=10_000).contains(&batch),
         "BATCH_BLOCKS must be 1..10000"
     );
-    let schema = Schema::parse_str(SCHEMA)?;
-    let book_source = env::var("CRYSTAL_BOOK_SOURCE").unwrap_or_else(|_| "events".into());
-    ensure!(
-        matches!(book_source.as_str(), "events" | "snapshots"),
-        "CRYSTAL_BOOK_SOURCE must be events or snapshots"
-    );
-    if let (Some(end), false, Ok(url)) = (end, follow, env::var("CLICKHOUSE_URL")) {
-        let concurrency = env_u64("CRYSTAL_SNAPSHOT_CONCURRENCY", Some(16))?;
-        ensure!(
-            (1..=128).contains(&concurrency),
-            "CRYSTAL_SNAPSHOT_CONCURRENCY must be 1..128"
-        );
-        let head = rpc.block_number().await?;
-        ensure!(
-            head.checked_sub(confirmations)
-                .is_some_and(|head| end <= head),
-            "requested blocks are not confirmed yet"
-        );
-        if book_source == "events" {
-            return super::event_history::run(
-                &rpc, &url, &config, &root, &schema, next, end, batch,
-            )
-            .await;
+    let snapshot_interval = env_u64("CRYSTAL_SNAPSHOT_INTERVAL_BLOCKS", Some(500))?;
+    ensure!(snapshot_interval >= 1, "CRYSTAL_SNAPSHOT_INTERVAL_BLOCKS >= 1");
+
+    if follow {
+        let mut next = next;
+        loop {
+            let safe = rpc.block_number().await?.saturating_sub(confirmations);
+            if safe >= next {
+                super::capture::capture_range(
+                    &rpc,
+                    &config,
+                    &root,
+                    next,
+                    safe,
+                    batch,
+                    snapshot_interval,
+                )
+                .await?;
+                next = safe + 1;
+            }
+            tokio::time::sleep(std::time::Duration::from_secs(2)).await;
         }
-        return super::history::run(
-            &rpc,
-            &url,
-            &config,
-            &root,
-            &schema,
-            next,
-            end,
-            batch,
-            concurrency as usize,
-        )
-        .await;
     }
 
-    let events = book_source == "events";
-    super::rpc_capture::run(
-        &rpc,
-        &config,
-        &root,
-        &schema,
-        super::rpc_capture::CaptureOptions {
-            next,
-            end,
-            follow,
-            confirmations,
-            batch,
-            events,
-            // Unused in snapshots mode, where there is no reconstructed book.
-            verify_blocks: if events {
-                env_u64("CRYSTAL_BOOK_VERIFY_BLOCKS", Some(1000))?
-            } else {
-                0
-            },
-        },
-    )
-    .await
+    let end = end.context("END_BLOCK is required when FOLLOW is not set")?;
+    let head = rpc.block_number().await?;
+    ensure!(
+        head.checked_sub(confirmations)
+            .is_some_and(|confirmed| end <= confirmed),
+        "requested blocks are not confirmed yet"
+    );
+    super::capture::capture_range(&rpc, &config, &root, next, end, batch, snapshot_interval).await
 }
 
 /// Split a batch on UTC day boundaries for standard archive discovery.

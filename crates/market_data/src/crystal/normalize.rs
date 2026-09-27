@@ -140,6 +140,18 @@ impl CrystalBookState {
         Ok(updates)
     }
 
+    /// Normalize a single already-decoded event (replay path, from stored rows).
+    pub(crate) fn apply_decoded(
+        &mut self,
+        event: CrystalOrderEvent,
+        ctx: &CrystalBlockContext,
+        maker: &str,
+    ) -> Vec<MarketDataUpdate> {
+        let mut updates = Vec::new();
+        self.apply_event(event, ctx, maker, &mut updates);
+        updates
+    }
+
     fn apply_event(
         &mut self,
         event: CrystalOrderEvent,

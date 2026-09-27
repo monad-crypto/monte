@@ -62,3 +62,103 @@ async fn seed_walk_reconstructs_book_from_chain() {
         snapshot.asks.len()
     );
 }
+
+/// Full pipeline against live chain: capture a small block range to a temp
+/// archive, replay it through the normalizer into a Feed, and confirm the
+/// reconstructed order-by-order book matches the contract's aggregate levels at
+/// the final block. Run with --ignored.
+#[tokio::test]
+#[ignore]
+async fn capture_then_replay_matches_chain() {
+    use crate::crystal::{capture, decode_snapshot, replay, snapshot_call};
+    use algo_mm_core::InstrumentId;
+    use algo_mm_feed::Feed;
+
+    let url = std::env::var("CRYSTAL_RPC_HTTP_URL")
+        .unwrap_or_else(|_| "https://rpc-mainnet.monadinfra.com".to_owned());
+    let rpc = EvmRpcClient::new(url, None, 30).unwrap();
+    let head = rpc.block_number().await.unwrap();
+    let end = head - 25;
+    let start = end - 2; // 3-block window keeps the RPC burst small
+
+    async fn block(rpc: &EvmRpcClient, n: u64) -> (String, u64) {
+        let b: Value = rpc
+            .rpc("eth_getBlockByNumber", serde_json::json!([to_hex_quantity(n), false]))
+            .await
+            .unwrap();
+        let hash = b["hash"].as_str().unwrap().to_owned();
+        let ts = crate::evm_rpc::parse_hex_u64(b["timestamp"].as_str().unwrap()).unwrap();
+        (hash, ts * 1_000_000_000)
+    }
+
+    let config = test_config();
+    let market = test_market();
+    let root = std::env::temp_dir().join(format!("crystal-live-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    let config_path = root.join("crystal.json");
+    std::fs::create_dir_all(&root).unwrap();
+    std::fs::write(&config_path, serde_json::to_vec(&config).unwrap()).unwrap();
+
+    capture::capture_range(&rpc, &config, &root, start, end, 5, 1000)
+        .await
+        .unwrap();
+
+    let (_, start_ts) = block(&rpc, start).await;
+    let (end_hash, end_ts) = block(&rpc, end).await;
+
+    let source = replay::CrystalHistoricalSource::new(Some(config_path)).unwrap();
+    let instrument = InstrumentId::from("CRYSTAL.MONUSDC");
+    let packets = source
+        .load_packets(&root, &instrument, start_ts, end_ts + 1, false, None)
+        .unwrap();
+
+    let mut feed = Feed::new("CRYSTAL.MONUSDC");
+    for packet in &packets {
+        for update in packet.updates() {
+            if let Some(snapshot) = update.as_book_snapshot() {
+                feed = Feed::from_levels(
+                    "CRYSTAL.MONUSDC",
+                    snapshot.bids.clone(),
+                    snapshot.asks.clone(),
+                );
+            } else if let Some(obu) = update.as_order_book_update() {
+                feed.apply_order_book_update(obu);
+            }
+        }
+    }
+
+    // Expected aggregate book from the contract at the final block.
+    let raw: String = rpc
+        .rpc(
+            "eth_call",
+            serde_json::json!([
+                {"to": config.router_address, "data": snapshot_call(&market).unwrap()},
+                {"blockHash": end_hash, "requireCanonical": true},
+            ]),
+        )
+        .await
+        .unwrap();
+    let expected = decode_snapshot(&market, end_ts, &raw).unwrap();
+
+    let check = |label: &str, levels: &[algo_mm_feed::FeedBookLevel], side_qty: &dyn Fn(f64) -> f64| {
+        for level in levels {
+            let got = side_qty(level.price);
+            let want = level.quantity();
+            let tol = (want.abs() * 1e-6).max(1e-6);
+            assert!(
+                (got - want).abs() <= tol,
+                "{label} @ {}: replay {got} vs chain {want}",
+                level.price
+            );
+        }
+    };
+    check("bid", &expected.bids, &|p| feed.buy_book().quantity_at(p));
+    check("ask", &expected.asks, &|p| feed.sell_book().quantity_at(p));
+    eprintln!(
+        "captured+replayed blocks {start}..={end}: {} packets, {} bid / {} ask levels matched chain",
+        packets.len(),
+        expected.bids.len(),
+        expected.asks.len()
+    );
+    let _ = std::fs::remove_dir_all(&root);
+}

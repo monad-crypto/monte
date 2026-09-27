@@ -1,18 +1,37 @@
-use super::decode::{address_topic, trade_topic};
-use super::{BlockRecord, CrystalConfig, decode_snapshot, decode_trade};
-use crate::avro_files::{discover_avro_files, ensure_avro_files_cover_end};
-use crate::evm_rpc::parse_hex_u64;
-use crate::replay::avro_cursor::read_records;
+//! Order-by-order Crystal replay.
+//!
+//! Seeds the per-order book from the latest snapshot at or before the requested
+//! start, then applies stored incremental events after that snapshot's block.
+//! For windowed (continuation) replay the seeded book and last-applied chain
+//! position carry across calls, so each window returns only its new packets.
+use super::normalize::{CrystalBlockContext, CrystalBookState, seed_state};
+use super::seed::{SeedOrder, seed_snapshot};
+use super::store::{
+    StoredSnapshot, from_stored_event, incremental_partition_root, read_incremental_file,
+    read_snapshot_file, snapshot_partition_root,
+};
+use super::{CrystalConfig, CrystalMarket};
+use crate::avro_files::{
+    discover_avro_files, discover_avro_files_at_or_before, ensure_avro_files_cover_end,
+};
 use crate::replay::collect_packets;
 use crate::replay::continuation::ReplayContinuation;
-use algo_mm_core::{InstrumentId, Timestamp};
+use algo_mm_core::{InstrumentId, Side, Timestamp};
 use algo_mm_engine::{MarketDataPacket, MarketDataUpdate};
 use anyhow::{Context, Result, ensure};
-use apache_avro::types::Value;
 use std::path::{Path, PathBuf};
 
 #[cfg(feature = "profiling")]
 use crate::replay::HistoricalReplayProfile;
+
+/// Carried parser state for continuous (windowed) Crystal replay.
+#[derive(Default)]
+pub(crate) struct CrystalReplayState {
+    book: Option<CrystalBookState>,
+    /// Highest `(block_number, log_index)` already applied, to dedupe across
+    /// windows and to skip events already reflected in the seed snapshot.
+    last_position: Option<(u64, u64)>,
+}
 
 pub(crate) struct CrystalHistoricalSource {
     config: CrystalConfig,
@@ -36,7 +55,7 @@ impl CrystalHistoricalSource {
         end_ns: Timestamp,
         require_end_coverage: bool,
         continuation: Option<&mut ReplayContinuation>,
-        #[cfg(feature = "profiling")] profile: Option<&mut HistoricalReplayProfile>,
+        #[cfg(feature = "profiling")] _profile: Option<&mut HistoricalReplayProfile>,
     ) -> Result<Vec<MarketDataPacket>> {
         let market = self
             .config
@@ -44,143 +63,129 @@ impl CrystalHistoricalSource {
             .iter()
             .find(|m| m.instrument() == instrument.as_str())
             .context("Crystal instrument is not configured")?;
+        let address = market.address.to_ascii_lowercase();
         let start = i64::try_from(start_ns)?;
         let end = i64::try_from(end_ns)?;
-        // A continuous replay asks for one window at a time, so a window with no
-        // overlapping archive file is a gap in coverage, not a missing archive.
-        let continuous = continuation.is_some();
-        let files = discover_avro_files(&root.join("crystal").join(&market.symbol), start, end)?;
-        ensure!(
-            continuous || !files.is_empty(),
-            "no Crystal archive files for {instrument}"
-        );
-        if require_end_coverage {
+        let continuing = continuation.as_ref().is_some_and(|state| state.initialized);
+
+        let mut packets = Vec::new();
+
+        // Local state used when this replay is not continuous; otherwise the
+        // seeded book and chain position carry across windows.
+        let mut local = CrystalReplayState::default();
+        let mut continuation = continuation;
+        let state: &mut CrystalReplayState = match continuation.as_deref_mut() {
+            Some(cont) => cont.book::<CrystalReplayState>(),
+            None => &mut local,
+        };
+
+        // Seed from the latest snapshot at or before start (first call only).
+        let mut incremental_start = start;
+        if !continuing {
+            if let Some(snapshot) = latest_snapshot(root, &address, start)? {
+                let seed_snapshot = build_seed_snapshot(market, &snapshot)?;
+                packets.push(MarketDataPacket::new(vec![
+                    MarketDataUpdate::crystal_order_book_snapshot(seed_snapshot.clone()),
+                ]));
+                state.book = Some(seed_state(market.clone(), &seed_snapshot));
+                // The snapshot already reflects every event through its block, so
+                // skip anything at or before it.
+                state.last_position = Some((snapshot.block_number as u64, u64::MAX));
+                incremental_start = incremental_start.min(snapshot.snapshot_timestamp_ns);
+            } else {
+                state.book = Some(CrystalBookState::new(market.clone()));
+            }
+        }
+        let book = state
+            .book
+            .as_mut()
+            .context("Crystal replay state was not seeded")?;
+
+        // Discover and read incremental events covering the window.
+        let partition_root = incremental_partition_root(root, &address);
+        let files = discover_avro_files(&partition_root, incremental_start, end)?;
+        if require_end_coverage && !continuing {
             ensure_avro_files_cover_end(&files, end, instrument.as_str())?;
         }
-        let mut records = Vec::new();
-        // Every window rescans the files it overlaps, so block-chain validation
-        // stays per call. Carrying it across windows would see the same blocks twice.
-        let mut previous: Option<(u64, i64)> = None;
-        for path in files {
-            read_records(&path, |value| {
-                let Value::Record(fields) = value else {
-                    anyhow::bail!("invalid Crystal Avro record")
-                };
-                let timestamp = fields
-                    .iter()
-                    .find_map(|(name, v)| match (name.as_str(), v) {
-                        ("timestamp_ns", Value::Long(value)) => Some(*value),
-                        _ => None,
-                    })
-                    .context("Crystal timestamp missing")?;
-                let payload = fields
-                    .iter()
-                    .find_map(|(name, v)| match (name.as_str(), v) {
-                        ("payload", Value::String(value)) => Some(value),
-                        _ => None,
-                    })
-                    .context("Crystal payload missing")?;
-                let record: BlockRecord = serde_json::from_str(payload)?;
-                ensure!(
-                    timestamp == record.timestamp_ns && timestamp >= 0,
-                    "Crystal timestamp mismatch"
-                );
-                ensure!(
-                    record
-                        .router_address
-                        .eq_ignore_ascii_case(&self.config.router_address)
-                        && record.market.address.eq_ignore_ascii_case(&market.address)
-                        && record.market.symbol == market.symbol
-                        && record.market.base_decimals == market.base_decimals
-                        && record.market.quote_decimals == market.quote_decimals
-                        && record.market.scale_factor == market.scale_factor
-                        && record.market.distance == market.distance
-                        && record.market.max_levels == market.max_levels,
-                    "Crystal archive configuration mismatch"
-                );
-                if let Some((block, time)) = previous {
-                    ensure!(
-                        block.checked_add(1) == Some(record.block_number) && timestamp >= time,
-                        "Crystal archive has a block gap, overlap, or time regression"
-                    );
-                }
-                previous = Some((record.block_number, timestamp));
-                if timestamp >= start {
-                    records.push(record);
-                }
-                Ok(())
-            })?;
-        }
         ensure!(
-            continuous || !records.is_empty(),
-            "no Crystal records in requested interval"
+            continuing || !files.is_empty() || state.last_position.is_some(),
+            "no Crystal archive files for {instrument}"
         );
-        if require_end_coverage {
-            ensure!(
-                previous.is_some_and(|(_, t)| t >= end),
-                "Crystal records do not cover requested end"
-            );
+        let mut events = Vec::new();
+        for path in &files {
+            events.extend(read_incremental_file(path)?);
         }
-        collect_packets(
-            records,
-            |r| r.timestamp_ns,
-            end,
-            |record| {
-                let timestamp = u64::try_from(record.timestamp_ns)?;
-                let mut updates = Vec::new();
-                let mut last_log = None;
-                for log in record.trades {
-                    ensure!(
-                        log["removed"].as_bool() != Some(true),
-                        "removed Crystal log in archive"
-                    );
-                    ensure!(
-                        log["address"]
-                            .as_str()
-                            .is_some_and(|v| v.eq_ignore_ascii_case(&record.router_address))
-                            && log["blockHash"].as_str() == Some(&record.block_hash)
-                            && log["topics"][0]
-                                .as_str()
-                                .is_some_and(|v| v.eq_ignore_ascii_case(&trade_topic()))
-                            && log["topics"][1].as_str().is_some_and(|v| {
-                                v.eq_ignore_ascii_case(&address_topic(&record.market.address))
-                            }),
-                        "Crystal trade identity mismatch"
-                    );
-                    ensure!(
-                        parse_hex_u64(
-                            log["blockNumber"]
-                                .as_str()
-                                .context("missing block number")?
-                        )? == record.block_number,
-                        "Crystal trade block mismatch"
-                    );
-                    let index =
-                        parse_hex_u64(log["logIndex"].as_str().context("missing log index")?)?;
-                    ensure!(
-                        last_log.is_none_or(|prev| index > prev),
-                        "Crystal trades duplicate or out of order"
-                    );
-                    last_log = Some(index);
-                    updates.push(MarketDataUpdate::trade_update(
-                        instrument.clone(),
-                        decode_trade(
-                            market,
-                            timestamp,
-                            log["data"].as_str().context("missing trade data")?,
-                        )?,
-                    ));
-                }
-                // Do not expose block-end book state before that block's trades.
-                updates.push(MarketDataUpdate::book_snapshot(decode_snapshot(
-                    market,
-                    timestamp,
-                    &record.snapshot,
-                )?));
-                Ok(updates)
+        let floor = state.last_position;
+        events.retain(|event| {
+            let position = (event.block_number as u64, event.log_index as u64);
+            floor.is_none_or(|floor| position > floor) && event.timestamp_ns < end
+        });
+        events.sort_by_key(|event| (event.block_number, event.log_index));
+        if let Some(last) = events.last() {
+            state.last_position = Some((last.block_number as u64, last.log_index as u64));
+        }
+
+        packets.extend(collect_packets(
+            events,
+            |event| event.timestamp_ns,
+            i64::MAX,
+            |event| {
+                let (decoded, ctx, maker) = from_stored_event(&event)?;
+                Ok(book.apply_decoded(decoded, &ctx, &maker))
             },
             #[cfg(feature = "profiling")]
-            profile,
-        )
+            None,
+        )?);
+
+        if let Some(state) = continuation {
+            state.initialized = true;
+        }
+        Ok(packets)
     }
+}
+
+fn latest_snapshot(root: &Path, address: &str, target_ns: i64) -> Result<Option<StoredSnapshot>> {
+    let partition_root = snapshot_partition_root(root, address);
+    for path in discover_avro_files_at_or_before(&partition_root, target_ns)? {
+        let mut best: Option<StoredSnapshot> = None;
+        for snapshot in read_snapshot_file(&path)? {
+            if snapshot.snapshot_timestamp_ns <= target_ns
+                && best
+                    .as_ref()
+                    .is_none_or(|b| snapshot.snapshot_timestamp_ns >= b.snapshot_timestamp_ns)
+            {
+                best = Some(snapshot);
+            }
+        }
+        if best.is_some() {
+            return Ok(best);
+        }
+    }
+    Ok(None)
+}
+
+fn build_seed_snapshot(
+    market: &CrystalMarket,
+    snapshot: &StoredSnapshot,
+) -> Result<algo_mm_engine::BookSnapshot> {
+    let orders = snapshot
+        .orders
+        .iter()
+        .map(|order| {
+            Ok(SeedOrder {
+                side: match order.side {
+                    super::store::StoredSide::Buy => Side::Buy,
+                    super::store::StoredSide::Sell => Side::Sell,
+                },
+                price_raw: order.price_raw.parse().context("invalid snapshot price")?,
+                order_id: order.order_id.parse().context("invalid snapshot order id")?,
+                size_raw: order.size_raw.parse().context("invalid snapshot size")?,
+            })
+        })
+        .collect::<Result<Vec<_>>>()?;
+    Ok(seed_snapshot(
+        market,
+        snapshot.snapshot_timestamp_ns as u64,
+        &orders,
+    ))
 }

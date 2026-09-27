@@ -3,6 +3,7 @@
 //! Snapshots are resting CLOB liquidity at block end. Trades are aggregate
 //! taker transfers (including fees), not individual executions.
 mod archive;
+mod capture;
 mod decode;
 mod event_book;
 mod event_history;
@@ -15,6 +16,8 @@ pub(crate) mod replay;
 mod rpc_capture;
 #[allow(dead_code)] // consumed by the forthcoming order-by-order capture/replay
 mod seed;
+#[allow(dead_code)] // consumed by the forthcoming order-by-order capture/replay
+mod store;
 
 pub use archive::run_from_env;
 pub use decode::{decode_snapshot, decode_trade, snapshot_call};

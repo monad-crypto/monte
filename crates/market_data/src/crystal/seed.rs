@@ -56,31 +56,15 @@ async fn eth_call(
     hash: &str,
     data: String,
 ) -> Result<Vec<u8>> {
-    // The FIFO walk issues many sequential eth_calls; public RPCs rate-limit the
-    // burst. Seeding is a one-time startup cost, so retry 429s with backoff.
-    let mut delay_ms = 200;
-    let raw: String = loop {
-        match rpc
-            .rpc(
-                "eth_call",
-                json!([{"to": config.router_address, "data": data.clone()},
-                {"blockHash": hash, "requireCanonical": true}]),
-            )
-            .await
-        {
-            Ok(raw) => break raw,
-            Err(error) => {
-                let message = error.to_string();
-                if delay_ms <= 3_200 && (message.contains("429") || message.contains("Too Many"))
-                {
-                    tokio::time::sleep(std::time::Duration::from_millis(delay_ms)).await;
-                    delay_ms *= 2;
-                    continue;
-                }
-                return Err(error);
-            }
-        }
-    };
+    // The FIFO walk bursts many sequential eth_calls; EvmRpcClient::rpc retries
+    // 429s with backoff.
+    let raw: String = rpc
+        .rpc(
+            "eth_call",
+            json!([{"to": config.router_address, "data": data},
+            {"blockHash": hash, "requireCanonical": true}]),
+        )
+        .await?;
     abi_bytes(&raw)
 }
 
