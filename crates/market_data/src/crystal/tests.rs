@@ -15,24 +15,25 @@ fn market() -> CrystalMarket {
 
 #[test]
 fn decodes_mainnet_empty_book_at_block_106363482() {
-    let record: BlockRecord = serde_json::from_str(include_str!(
+    let record: serde_json::Value = serde_json::from_str(include_str!(
         "../../../../tests/fixtures/crystal_monusdc_live_block.json"
     ))
     .unwrap();
-    assert_eq!(record.block_number, 106363482);
+    assert_eq!(record["block_number"].as_u64().unwrap(), 106363482);
     assert_eq!(
-        record.router_address,
+        record["router_address"].as_str().unwrap(),
         "0x508254c838B2e936B0631440c5C6E3AB3a4a98BD"
     );
+    let market: CrystalMarket = serde_json::from_value(record["market"].clone()).unwrap();
     let snapshot = decode_snapshot(
-        &record.market,
-        record.timestamp_ns.try_into().unwrap(),
-        &record.snapshot,
+        &market,
+        record["timestamp_ns"].as_i64().unwrap().try_into().unwrap(),
+        record["snapshot"].as_str().unwrap(),
     )
     .unwrap();
     assert!(snapshot.bids.is_empty());
     assert!(snapshot.asks.is_empty());
-    assert!(record.trades.is_empty());
+    assert!(record["trades"].as_array().unwrap().is_empty());
 }
 
 fn word(value: u128) -> String {

@@ -57,6 +57,9 @@ impl Rules {
     }
 }
 
+/// Price-level book reconstruction, retained as the oracle the per-order decode
+/// is validated against (see `order_events` / `event_book` tests).
+#[allow(dead_code)]
 #[derive(Clone, Debug)]
 pub(super) struct EventBook {
     pub rules: Rules,
@@ -64,6 +67,7 @@ pub(super) struct EventBook {
     pub asks: BTreeMap<u128, u128>,
 }
 
+#[allow(dead_code)]
 impl EventBook {
     /// OrdersUpdated is buffered and may follow fills of newly placed orders.
     /// Sum deltas first; intermediate log-order balances need not be positive.
@@ -181,6 +185,7 @@ impl EventBook {
     }
 }
 
+#[allow(dead_code)]
 fn add_delta(
     changes: &mut BTreeMap<(bool, u128), i128>,
     bid: bool,
@@ -194,6 +199,7 @@ fn add_delta(
     Ok(())
 }
 
+#[allow(dead_code)]
 fn put_word(out: &mut Vec<u8>, value: u128) {
     out.extend([0; 16]);
     out.extend(value.to_be_bytes());

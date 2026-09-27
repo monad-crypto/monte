@@ -4,7 +4,7 @@
 //! start, then applies stored incremental events after that snapshot's block.
 //! For windowed (continuation) replay the seeded book and last-applied chain
 //! position carry across calls, so each window returns only its new packets.
-use super::normalize::{CrystalBlockContext, CrystalBookState, seed_state};
+use super::normalize::{CrystalBookState, seed_state};
 use super::seed::{SeedOrder, seed_snapshot};
 use super::store::{
     StoredSnapshot, from_stored_event, incremental_partition_root, read_incremental_file,

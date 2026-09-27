@@ -1,7 +1,7 @@
 //! Full-depth, block-hash-pinned initialization. Never seed from a truncated BBO.
 use super::decode::{bytes as abi_bytes, topic};
-use super::event_book::{EventBook, Rules, integer};
-use super::{BlockRecord, CrystalConfig, CrystalMarket, snapshot_call};
+use super::event_book::{Rules, integer};
+use super::{CrystalConfig, CrystalMarket, snapshot_call};
 use crate::evm_rpc::EvmRpcClient;
 use anyhow::{Context, Result, ensure};
 use serde_json::json;
@@ -19,26 +19,6 @@ pub(super) async fn snapshot(
         {"blockHash": hash, "requireCanonical": true}]),
     )
     .await
-}
-
-/// Compare each market's reconstructed closing book against the contract at the
-/// batch's final block, before any of it is published.
-pub(super) async fn verify_batch(
-    rpc: &EvmRpcClient,
-    config: &CrystalConfig,
-    records: &[Vec<BlockRecord>],
-    stop: u64,
-) -> Result<()> {
-    for (index, market) in config.markets.iter().enumerate() {
-        let last = records[index].last().context("empty Crystal batch")?;
-        let expected = snapshot(rpc, config, market, &last.block_hash).await?;
-        ensure!(
-            last.snapshot == expected,
-            "Crystal {} reconstructed book differs from RPC at block {stop}; batch not published",
-            market.symbol
-        );
-    }
-    Ok(())
 }
 
 /// Fetch the market's tick/price rules at a pinned block.
@@ -83,28 +63,6 @@ pub(super) async fn best_bid_ask(
     let top = abi_bytes(&expected)?;
     ensure!(top.len() >= 64, "invalid Crystal seed snapshot");
     Ok((integer(&top[..32])?, integer(&top[32..64])?))
-}
-
-pub(super) async fn seed(
-    rpc: &EvmRpcClient,
-    config: &CrystalConfig,
-    market: &CrystalMarket,
-    hash: &str,
-) -> Result<EventBook> {
-    let rules = market_rules(rpc, market, hash).await?;
-    let expected = snapshot(rpc, config, market, hash).await?;
-    let top = abi_bytes(&expected)?;
-    ensure!(top.len() >= 64, "invalid Crystal seed snapshot");
-    let best_bid = integer(&top[..32])?;
-    let best_ask = integer(&top[32..64])?;
-    let bids = levels(rpc, config, market, hash, &rules, false, best_bid).await?;
-    let asks = levels(rpc, config, market, hash, &rules, true, best_ask).await?;
-    let book = EventBook { rules, bids, asks };
-    ensure!(
-        book.snapshot(market)? == expected,
-        "full Crystal seed differs from bounded snapshot"
-    );
-    Ok(book)
 }
 
 #[allow(clippy::too_many_arguments)]

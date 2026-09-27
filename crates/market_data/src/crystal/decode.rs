@@ -9,10 +9,6 @@ pub(crate) fn topic(signature: &str) -> String {
     format!("0x{}", hex::encode(Keccak256::digest(signature.as_bytes())))
 }
 
-pub(crate) fn trade_topic() -> String {
-    topic("Trade(address,address,bool,uint256,uint256,uint256,uint256)")
-}
-
 pub fn snapshot_call(market: &CrystalMarket) -> Result<String> {
     market.validate()?;
     let signature = topic("getPriceLevelsFromMid(address,uint256,uint256,uint256)");

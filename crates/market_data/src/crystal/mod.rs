@@ -6,17 +6,11 @@ mod archive;
 mod capture;
 mod decode;
 mod event_book;
-mod event_history;
 mod event_seed;
-mod history;
-#[allow(dead_code)] // consumed by the forthcoming order-by-order replay reader
 mod normalize;
 mod order_events;
 pub(crate) mod replay;
-mod rpc_capture;
-#[allow(dead_code)] // consumed by the forthcoming order-by-order capture/replay
 mod seed;
-#[allow(dead_code)] // consumed by the forthcoming order-by-order capture/replay
 mod store;
 
 pub use archive::run_from_env;
@@ -121,17 +115,6 @@ fn validate_address(address: &str) -> Result<()> {
         "expected nonzero 20-byte Crystal address"
     );
     Ok(())
-}
-
-#[derive(Clone, Debug, Deserialize, Serialize)]
-pub(crate) struct BlockRecord {
-    pub timestamp_ns: i64,
-    pub block_number: u64,
-    pub block_hash: String,
-    pub router_address: String,
-    pub market: CrystalMarket,
-    pub snapshot: String,
-    pub trades: Vec<serde_json::Value>,
 }
 
 #[cfg(test)]

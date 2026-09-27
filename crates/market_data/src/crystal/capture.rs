@@ -5,7 +5,7 @@
 //! reconstructed by the on-chain FIFO walk ([`super::seed`]). The aggregate
 //! `Trade` log is intentionally dropped; per-`Fill` trades carry the same volume
 //! order-by-order.
-use super::decode::{address_topic, topic};
+use super::decode::address_topic;
 use super::event_book::{fill_topic, orders_topic};
 use super::normalize::CrystalBlockContext;
 use super::order_events::decode_log;

@@ -41,7 +41,6 @@ pub(crate) struct CrystalBlockContext {
 struct CrystalRestingOrder {
     side: Side,
     price_raw: u128,
-    price: f64,
     base_qty: f64,
 }
 
@@ -123,7 +122,10 @@ impl CrystalBookState {
         .with_blockchain_attrs(self.attrs(ctx))
     }
 
-    /// Normalize every order-by-order update carried by one chain log.
+    /// Normalize every order-by-order update carried by one raw chain log.
+    /// Capture decodes+stores events and replay re-normalizes from stored rows,
+    /// so this whole-log path is exercised only by tests.
+    #[allow(dead_code)]
     pub(crate) fn apply_log(
         &mut self,
         log: &Value,
@@ -174,7 +176,6 @@ impl CrystalBookState {
                     CrystalRestingOrder {
                         side,
                         price_raw,
-                        price,
                         base_qty: base,
                     },
                 );
@@ -320,7 +321,6 @@ pub(crate) fn seed_state(market: CrystalMarket, snapshot: &BookSnapshot) -> Crys
                         CrystalRestingOrder {
                             side,
                             price_raw,
-                            price: level.price,
                             base_qty: order.quantity,
                         },
                     );

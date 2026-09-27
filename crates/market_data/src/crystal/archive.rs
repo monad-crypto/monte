@@ -1,16 +1,10 @@
-use super::{BlockRecord, CrystalConfig};
+use super::CrystalConfig;
 use crate::evm_rpc::EvmRpcClient;
 use anyhow::{Context, Result, ensure};
-use apache_avro::{Schema, Writer, types::Value};
-use chrono::{Datelike, TimeZone, Utc};
 use std::{
     env,
-    fs::{self, OpenOptions},
-    io::BufWriter,
     path::{Path, PathBuf},
 };
-
-pub(crate) const SCHEMA: &str = include_str!("../../schemas/crystal_block.avsc");
 
 fn env_u64(name: &str, default: Option<u64>) -> Result<u64> {
     match env::var(name) {
@@ -85,68 +79,4 @@ pub async fn run_from_env() -> Result<()> {
         "requested blocks are not confirmed yet"
     );
     super::capture::capture_range(&rpc, &config, &root, next, end, batch, snapshot_interval).await
-}
-
-/// Split a batch on UTC day boundaries for standard archive discovery.
-pub(crate) fn write_days(root: &Path, schema: &Schema, records: &[BlockRecord]) -> Result<()> {
-    let mut start = 0;
-    while start < records.len() {
-        let day = records[start]
-            .timestamp_ns
-            .div_euclid(crate::avro_files::DAY_NS);
-        let count = records[start..]
-            .iter()
-            .take_while(|r| r.timestamp_ns.div_euclid(crate::avro_files::DAY_NS) == day)
-            .count();
-        write_records(root, schema, &records[start..start + count])?;
-        start += count;
-    }
-    Ok(())
-}
-
-pub(crate) fn write_records(root: &Path, schema: &Schema, records: &[BlockRecord]) -> Result<()> {
-    let first = records.first().context("empty Crystal batch")?;
-    let last = records.last().unwrap();
-    let date = Utc.timestamp_nanos(first.timestamp_ns);
-    let dir = root
-        .join("crystal")
-        .join(&first.market.symbol)
-        .join(format!(
-            "{:04}/{:02}/{:02}",
-            date.year(),
-            date.month(),
-            date.day()
-        ));
-    fs::create_dir_all(&dir)?;
-    let path = dir.join(format!("{}_{}.avro", first.timestamp_ns, last.timestamp_ns));
-    let temporary = dir.join(format!(
-        ".{}-{}.partial",
-        first.block_number, last.block_number
-    ));
-    ensure!(
-        !path.exists(),
-        "Crystal output already exists: {}",
-        path.display()
-    );
-    let file = OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .open(&temporary)?;
-    let mut writer = Writer::new(schema, BufWriter::new(file));
-    for record in records {
-        writer.append(Value::Record(vec![
-            ("timestamp_ns".into(), Value::Long(record.timestamp_ns)),
-            (
-                "payload".into(),
-                Value::String(serde_json::to_string(record)?),
-            ),
-        ]))?;
-    }
-    let mut output = writer.into_inner()?;
-    std::io::Write::flush(&mut output)?;
-    output.get_ref().sync_all()?;
-    // Hard-link publication never overwrites an existing archive.
-    fs::hard_link(&temporary, &path)?;
-    fs::remove_file(temporary)?;
-    Ok(())
 }
