@@ -17,11 +17,25 @@ Before modifying an existing parser, inspect its capture coverage. If it does no
 
 Inspect nearby implementations in `crates/market_data/src`, replay adapters in `crates/market_data/src/replay`, and the relevant configuration and archive schemas. Read [market-data correctness](../../docs/core-workflow/market-data-correctness.md) for the repository's normalization contract and [live capture setup](../../crates/market_data/LIVE_CAPTURE_SETUP.md) when wiring a collector.
 
+## Prefer the most granular representation the source offers
+
+Ingest the finest-grained feed the venue exposes; everything coarser can be derived from it, but not the reverse. In order of preference:
+
+1. **Order-by-order incremental updates** — individual add/change/cancel events carrying an order id and remaining quantity, plus per-fill trade events. These preserve per-order identity, queue position, and exact causality that aggregated feeds discard.
+2. **Aggregate level deltas** — per-price quantity changes when order-level data is unavailable.
+3. **Periodic full snapshots** — only when nothing finer exists; a pulsed snapshot loses every intra-interval change.
+
+Choose the richest available source channel even when a simpler one exists (for example, prefer a per-order stream over a throttled depth stream, and a full-precision channel over a truncated top-N one). If the venue publishes order data only through on-chain logs or a verbose stream, decode that rather than settling for a coarsened summary.
+
+Model order-by-order venues on the existing on-chain integrations (Kuru, Perpl, Drake, Crystal). Emit engine `Order` add/change/cancel updates that carry the order id and the order's remaining quantity, and a combined trade-and-order (`TradeOrder`) update whenever one source event both mutates the book and prints a trade, so the book reduction and the public trade stay in a single atomic update. Because an order-by-order book is reconstructed from an incremental stream, define explicitly how it is seeded (a periodic full snapshot the writer emits, or an on-chain/REST state read) and how replay resumes: seed from the latest snapshot at or before the requested start, then apply only incrementals after that snapshot's position. See [market update types](../../docs/architecture/market-update-types.md) for the payload families and the per-venue writer specifications in [SPEC.md](../../crates/market_data/SPEC.md) for worked examples.
+
 ## Implement the complete ingestion path
 
 Implement decoding and normalization, instrument routing, archive writing/reading, and replay support as required. Preserve atomic source boundaries in `MarketDataPacket`: a transaction or message containing a trade and book mutation must retain both and their intended ordering.
 
 Handle snapshot initialization, the incremental boundary after a snapshot, reconnects, duplicate events, sequence gaps, and resynchronization explicitly. Do not silently continue from an incomplete book. Test creates, changes, cancels, partial fills, full fills, and resets that the source supports. Keep raw inputs available so normalization errors can be traced to source events.
+
+Write archives as Avro OCF using the shared `AVRO_CODEC` selection so files stay consistent and compressed like every other feed: accept `null`, `deflate`, and `zstandard`, and default to `zstandard` when the variable is unset. Do not write uncompressed Avro just because it is the library default. Follow the existing day-partitioned path and file-naming conventions, and make writes restart-safe — a live capture service runs under `Restart=always`, so it must resume after the last persisted position (a checkpoint, or the newest snapshot on disk) and treat re-emitting an already-written file as a no-op rather than an error. The per-venue writer contracts, including the `AVRO_CODEC` and resume behavior, are specified in [SPEC.md](../../crates/market_data/SPEC.md).
 
 ## Capture real raw data after implementation
 
