@@ -8,8 +8,8 @@
 //!
 //! Sizes are stored as raw venue units (decimal strings), so decoding is exact;
 //! the replay layer converts to base units using the market's decimals.
-use anyhow::{Context, Result};
-use apache_avro::{Reader, Schema, Writer};
+use anyhow::{Context, Result, bail};
+use apache_avro::{Codec, Reader, Schema, Writer};
 use chrono::{Datelike, TimeZone, Utc};
 use serde::{Deserialize, Serialize};
 use std::{
@@ -277,6 +277,20 @@ pub(crate) fn write_snapshot(
     write_records(&dir, &name, &SNAPSHOT, std::slice::from_ref(snapshot))
 }
 
+/// Avro OCF codec from `AVRO_CODEC`, matching the other market-data writers
+/// (default `zstandard`).
+fn configured_codec() -> Result<Codec> {
+    match std::env::var("AVRO_CODEC") {
+        Ok(value) => match value.trim().to_ascii_lowercase().as_str() {
+            "null" => Ok(Codec::Null),
+            "deflate" => Ok(Codec::Deflate),
+            "zstandard" | "zstd" => Ok(Codec::Zstandard(Default::default())),
+            other => bail!("unsupported AVRO_CODEC {other}"),
+        },
+        Err(_) => Ok(Codec::Zstandard(Default::default())),
+    }
+}
+
 fn write_records<T: Serialize>(dir: &Path, name: &str, schema: &Schema, rows: &[T]) -> Result<()> {
     fs::create_dir_all(dir)?;
     let path = dir.join(name);
@@ -292,7 +306,11 @@ fn write_records<T: Serialize>(dir: &Path, name: &str, schema: &Schema, rows: &[
         .create(true)
         .truncate(true)
         .open(&temporary)?;
-    let mut writer = Writer::new(schema, BufWriter::new(file));
+    let mut writer = Writer::builder()
+        .schema(schema)
+        .writer(BufWriter::new(file))
+        .codec(configured_codec()?)
+        .build();
     for row in rows {
         writer.append_ser(row)?;
     }

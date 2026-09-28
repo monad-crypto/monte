@@ -53,6 +53,14 @@ Related documents:
   - [File Rotation](#file-rotation-1)
   - [Persistence and Resume](#persistence-and-resume-1)
   - [Configuration](#configuration-1)
+- [Crystal Market Data Writer Behavior](#crystal-market-data-writer-behavior)
+  - [Purpose](#purpose-2)
+  - [Event Source](#event-source-2)
+  - [Avro Files](#avro-files-2)
+  - [Snapshots and Seeding](#snapshots-and-seeding)
+  - [Persistence and Resume](#persistence-and-resume-2)
+  - [Configuration](#configuration-2)
+  - [Consumer Contract](#consumer-contract-1)
 
 ## Hyperliquid Public Market Data
 
@@ -893,3 +901,125 @@ from the checked-in market data config:
 - `CLICKHOUSE_URL`: optional historical log source for bounded backfills.
 
 All timestamps are UTC.
+
+## Crystal Market Data Writer Behavior
+
+### Purpose
+
+The Crystal writer behavior is implemented by the `crystal_market_data_writer`
+entrypoint. It:
+
+1. Reads Crystal exchange events from Monad JSON-RPC logs.
+2. Writes an append-only, order-by-order event feed to disk.
+3. Reconstructs the full per-order book by walking the contract's on-chain FIFO
+   order queues.
+4. Writes periodic full per-order snapshots used to seed replay.
+5. Resumes from the newest snapshot on disk without duplicating output.
+
+There are two modes. If `END_BLOCK` is set, the writer performs a bounded
+historical backfill and exits after that block. If `END_BLOCK` is omitted and
+`FOLLOW=true`, it resumes from the newest snapshot on disk, catches up to the
+confirmed head, and keeps polling. `START_BLOCK` is the initial block used only
+when no snapshot exists yet.
+
+### Event Source
+
+Market selection belongs in the Crystal market data config
+(`CRYSTAL_MARKET_DATA_CONFIG`): the `router_address` and, per market, the
+`symbol`, contract `address`, `base_decimals`, `quote_decimals`, `scale_factor`,
+`distance`, and `max_levels`.
+
+The writer fetches logs for the router address, filtered to each market, and
+decodes the two order-by-order events (each carries the affected maker order id):
+
+- `OrdersUpdated` — batched per transaction; each entry is an order place,
+  cancel, or size decrease.
+- `Fill` — one per maker order consumed by a taker; carries the maker order id,
+  the remaining order size, and the fill quantity.
+
+The aggregate `Trade` log is intentionally dropped; per-`Fill` trades carry the
+same volume order-by-order. Events are processed in canonical chain order
+(`block_number`, then `log_index`). Log requests are chunked to `BATCH_BLOCKS`
+blocks because the RPC caps the `eth_getLogs` range.
+
+### Avro Files
+
+Implemented path layout:
+
+```text
+data/
+  crystal/
+    incremental/
+      <market_address>/
+        YYYY/MM/DD/
+          <first_timestamp_ns>_<last_timestamp_ns>.avro
+    snapshot/
+      <market_address>/
+        YYYY/MM/DD/
+          <snapshot_timestamp_ns>_<snapshot_timestamp_ns>.avro
+```
+
+Where:
+
+- `<market_address>` is the lowercase hex market contract address.
+- `YYYY/MM/DD` is derived from the row timestamp in UTC.
+- Each incremental file holds one captured batch that contained events.
+- Each snapshot file holds one full per-order book.
+
+The authoritative Avro schemas are:
+
+- [schemas/crystal_market_event.avsc](schemas/crystal_market_event.avsc)
+- [schemas/crystal_orderbook_snapshot.avsc](schemas/crystal_orderbook_snapshot.avsc)
+
+Sizes are stored as raw venue units (quote-denominated for bids, base-denominated
+for asks); the replay layer converts to base units using the market decimals.
+Order ids are the on-chain order pointer; cloid orders encode
+`(cloid << 41) | userId`, matching the id field in the events.
+
+### Snapshots and Seeding
+
+Snapshots are reconstructed by walking each price level's on-chain FIFO queue
+(`getPriceLevels` for occupied prices, then `getPriceLevel.fillNext` and each
+order's `fillAfter` via `getOrder` / `getOrderByCloid`). The walk asserts that
+the per-order sizes sum to the contract's aggregate at every level before the
+snapshot is written, so each snapshot is chain-consistent by construction.
+
+Snapshots are written at the start block, every `CRYSTAL_SNAPSHOT_INTERVAL_BLOCKS`
+blocks, and at `END_BLOCK`. Replay seeds from the latest snapshot at or before the
+requested start, then applies incremental events after that snapshot's block.
+
+### Persistence and Resume
+
+Crystal does not use a checkpoint file. In follow mode the writer resumes after
+the newest snapshot block already on disk (the least-advanced market across the
+config), falling back to `START_BLOCK` when the archive is empty. Archive writes
+are idempotent: an output file that already exists is skipped, so re-processing
+the last batches after a restart is harmless.
+
+### Configuration
+
+The market data config path is read from `CRYSTAL_MARKET_DATA_CONFIG`. Crystal
+data is stored under `MARKET_DATA_ROOT/crystal`.
+
+Runtime controls:
+
+- `CRYSTAL_RPC_HTTP_URL` / `RPC_URL`: HTTP JSON-RPC endpoint. Backfills need an
+  archive endpoint that serves historical state for the seed walk.
+- `START_BLOCK`: initial block for capture or a bounded backfill.
+- `END_BLOCK`: final block for a bounded backfill. Omit for follow mode.
+- `FOLLOW`: `true` for continuous capture.
+- `CONFIRMATIONS`: confirmation depth before blocks are processed (default 10).
+- `BATCH_BLOCKS`: block span per `eth_getLogs` request (default 100; the RPC caps
+  the span).
+- `CRYSTAL_SNAPSHOT_INTERVAL_BLOCKS`: blocks between full snapshots (default 500).
+- `AVRO_CODEC`: Avro OCF codec (`null`, `deflate`, or `zstandard`; default
+  `zstandard`).
+
+All timestamps are UTC.
+
+### Consumer Contract
+
+Crystal replays as `SourceExchange::Crystal`. `OrdersUpdated` entries become order
+add/cancel/decrease updates (generic `OrderBookUpdate`), and each `Fill` becomes a
+combined trade-and-order update (`TradeOrderUpdate::Crystal`). Only CLOB orders are
+event tracked, so any AMM depth is not represented.
