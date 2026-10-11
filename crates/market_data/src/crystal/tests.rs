@@ -283,3 +283,81 @@ fn order_by_order_archive_round_trip() {
 
     std::fs::remove_dir_all(&dir).unwrap();
 }
+
+#[test]
+fn overlapping_files_after_a_restart_replay_each_log_once() {
+    use super::store::{StoredEvent, StoredEventType, StoredSide, StoredSnapshot};
+    use super::store::{write_incrementals, write_snapshot};
+
+    let dir = std::env::temp_dir().join(format!("crystal-overlap-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let market = market();
+    let address = market.address.to_ascii_lowercase();
+    let config_path = dir.join("config.json");
+    std::fs::create_dir_all(&dir).unwrap();
+    let config = CrystalConfig {
+        router_address: format!("0x{}", "22".repeat(20)),
+        markets: vec![market],
+    };
+    std::fs::write(&config_path, serde_json::to_vec(&config).unwrap()).unwrap();
+
+    let base = 1_800_000_000_000_000_000_i64;
+    let snapshot = StoredSnapshot {
+        snapshot_timestamp_ns: base,
+        block_number: 1000,
+        block_hash: "0xseed".into(),
+        orders: vec![],
+    };
+    write_snapshot(&dir, &address, &snapshot, None).unwrap();
+    let placed = |block: i64, log: i64, id: &str| StoredEvent {
+        timestamp_ns: base + block * 1_000_000_000,
+        block_number: 1000 + block,
+        transaction_index: Some(0),
+        log_index: log,
+        transaction_hash: None,
+        event_type: StoredEventType::OrderPlaced,
+        side: StoredSide::Buy,
+        price_raw: "20000000".into(),
+        order_id: id.into(),
+        size_raw: Some("1000000".into()),
+        fill_raw: None,
+        remaining_raw: None,
+        maker: String::new(),
+    };
+    // One OrdersUpdated log can carry several entries with the same position.
+    let batch = vec![placed(1, 0, "7"), placed(1, 0, "8")];
+    let load = |root: &std::path::Path| {
+        replay::CrystalHistoricalSource::new(Some(config_path.clone()))
+            .unwrap()
+            .load_packets(
+                root,
+                &InstrumentId::from("CRYSTAL.MONUSDC"),
+                base as u64,
+                (base + 10 * 1_000_000_000) as u64,
+                false,
+                None,
+                #[cfg(feature = "profiling")]
+                None,
+            )
+            .unwrap()
+    };
+    let second = 1_000_000_000;
+    let mut recut = batch.clone();
+    recut.push(placed(3, 4, "9"));
+    // The same events published once, as the expected replay.
+    let single = dir.join("single");
+    write_snapshot(&single, &address, &snapshot, None).unwrap();
+    write_incrementals(&single, &address, &recut, (base, base + 4 * second), None).unwrap();
+
+    write_incrementals(&dir, &address, &batch, (base, base + 2 * second), None).unwrap();
+    // A restart before the checkpoint re-cuts the batch from the same block
+    // into a longer range, so the same logs land in a second file.
+    write_incrementals(&dir, &address, &recut, (base, base + 4 * second), None).unwrap();
+
+    let packets = load(&dir);
+    let updates: usize = packets.iter().map(|packet| packet.updates().len()).sum();
+    // Seed snapshot plus three order placements, none of them doubled.
+    assert_eq!(updates, 4);
+    assert_eq!(packets, load(&single));
+    std::fs::remove_dir_all(&dir).unwrap();
+}

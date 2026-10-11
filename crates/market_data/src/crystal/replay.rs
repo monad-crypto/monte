@@ -19,6 +19,7 @@ use crate::replay::{canonical_market_data_config_path, collect_packets};
 use algo_mm_core::{InstrumentId, Side, Timestamp};
 use algo_mm_engine::{MarketDataPacket, MarketDataUpdate};
 use anyhow::{Context, Result, ensure};
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
 #[cfg(feature = "profiling")]
@@ -113,9 +114,24 @@ impl CrystalHistoricalSource {
             continuing || !files.is_empty() || state.last_position.is_some(),
             "no Crystal archive files for {instrument}"
         );
+        // A restart before the checkpoint can re-cut a batch from the same block,
+        // so two files may hold the same logs. A log's entries (several for a
+        // batched OrdersUpdated) are always published together, so keep each
+        // `(block_number, log_index)` from the first file that has it.
         let mut events = Vec::new();
+        let mut published_logs = HashSet::new();
         for path in &files {
-            events.extend(read_incremental_file(path)?);
+            let file_events = read_incremental_file(path)?;
+            let file_logs: HashSet<_> = file_events
+                .iter()
+                .map(|event| (event.block_number, event.log_index))
+                .collect();
+            events.extend(
+                file_events.into_iter().filter(|event| {
+                    !published_logs.contains(&(event.block_number, event.log_index))
+                }),
+            );
+            published_logs.extend(file_logs);
         }
         let floor = state.last_position;
         events.retain(|event| {
