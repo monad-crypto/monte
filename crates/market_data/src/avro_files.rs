@@ -90,14 +90,30 @@ pub fn finalize_avro_file(
 }
 
 fn write_finalized_segment_event(path: &Path, start_ns: i64, stop_ns: i64) -> Result<()> {
-    let Ok(spool_root) = env::var("MARKET_DATA_SEGMENT_SPOOL") else {
-        return Ok(());
-    };
-    if spool_root.trim().is_empty() {
-        return Ok(());
+    match segment_spool_from_env() {
+        Some(spool_root) => write_segment_spool_event(&spool_root, path, start_ns, stop_ns),
+        None => Ok(()),
     }
-    let spool_root = PathBuf::from(spool_root);
-    fs::create_dir_all(&spool_root)
+}
+
+/// Segment spool directory from `MARKET_DATA_SEGMENT_SPOOL`; `None` when unset
+/// or blank.
+pub fn segment_spool_from_env() -> Option<PathBuf> {
+    let spool_root = env::var("MARKET_DATA_SEGMENT_SPOOL").ok()?;
+    (!spool_root.trim().is_empty()).then(|| PathBuf::from(spool_root))
+}
+
+/// Announce a finalized segment to spool ingestion, which registers it in
+/// `market_data_segments` for upload. Writers that publish files without
+/// [`finalize_avro_file`] must call this for every published file, or the file
+/// is never cataloged or uploaded.
+pub fn write_segment_spool_event(
+    spool_root: &Path,
+    path: &Path,
+    start_ns: i64,
+    stop_ns: i64,
+) -> Result<()> {
+    fs::create_dir_all(spool_root)
         .with_context(|| format!("failed to create segment spool {}", spool_root.display()))?;
     let now = SystemTime::now()
         .duration_since(UNIX_EPOCH)

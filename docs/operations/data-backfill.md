@@ -191,10 +191,10 @@ cancellation, and replacement through the execution interface.
 
 ### Configuration
 
-Copy `crates/market_data/config/crystal-market-data.json.example` to a local JSON
-file. The example contains the verified MON/USDC addresses, 18 base decimals,
-6 quote decimals, and scale factor `1000000000000000000000`. For other markets,
-confirm addresses, token decimals, and scale factor from the deployed contracts.
+`crates/market_data/config/crystal-market-data.json` is the checked-in config.
+It contains the verified MON/USDC addresses, 18 base decimals, 6 quote decimals,
+and scale factor `1000000000000000000000`. For other markets, confirm addresses,
+token decimals, and scale factor from the deployed contracts.
 
 `distance` limits the number of ticks searched on each side. `max_levels` limits
 book depth. Buckets use `interval=1` to preserve individual prices. The current
@@ -291,23 +291,23 @@ after a later chain reorganization.
 
 ### Archive layout and resuming
 
-Files are stored under `crystal/SYMBOL/YYYY/MM/DD/start_ns_stop_ns.avro`. They
-include the market configuration and router address used for capture. Publication
-does not overwrite existing files. A failed write can leave a hidden `.partial`
-file. Inspect that file before removing it and retrying the batch.
+Files are stored under `crystal/incremental/<market_address>/YYYY/MM/DD/` and
+`crystal/snapshot/<market_address>/YYYY/MM/DD/`; see the
+[Crystal writer spec](../../crates/market_data/SPEC.md#crystal-market-data-writer-behavior).
+Publication does not overwrite existing files. A failed write can leave a hidden
+`.partial` file. Inspect that file before removing it and retrying the batch.
+Follow mode resumes after the newest snapshot on disk.
 
-There is no automatic checkpoint. Resume from the block after the last complete
-archived batch. With multiple markets, check each market before restart;
-publication is per market. Block timestamps have the source header's precision.
-Very small batches can have the same timestamp range and filename. The writer
-fails on a collision. Use larger batches for capture.
+With `MARKET_DATA_SEGMENT_SPOOL` set, each published file is announced to the
+segment spool. Spool ingestion maps the market address to `CRYSTAL.<symbol>`
+through the checked-in config and registers `incremental` and `snapshot` segments
+for upload.
 
 ### Replay and limits
 
 Use `CRYSTAL.MONUSDC` (or another configured symbol) with the existing historical
-reader, signal dump, or simulator. Pass the config through `market_data_config`
-or `CRYSTAL_MARKET_DATA_CONFIG`. The Python market-data catalog recognizes these
-files as the `events` channel.
+reader, signal dump, or simulator. Replay uses `market_data_config`, then
+`CRYSTAL_MARKET_DATA_CONFIG`, then the checked-in config.
 
 Replay checks the archived router, market, decimals, scale, and depth settings
 against the supplied config. It rejects block gaps, overlapping records, time

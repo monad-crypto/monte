@@ -71,11 +71,6 @@ def read_json(path: Path) -> dict:
 
 def configured_markets(config_dir: Path, exchanges: set[str] | None = None) -> list[Market]:
     paths = sorted(config_dir.glob('*-market-data.json'))
-    # Crystal's checked-in example is part of the initial catalog, but prefer
-    # an actual config when an operator supplies one.
-    example = config_dir / 'crystal-market-data.json.example'
-    if example.exists() and not (config_dir / 'crystal-market-data.json').exists():
-        paths.append(example)
     markets = []
     seen = set()
     for path in paths:

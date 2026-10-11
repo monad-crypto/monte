@@ -128,8 +128,8 @@ Do not delete a retry event until its missing data has been investigated.
 Config-based imports require a symbol mapping in the repo's
 `crates/market_data/config/*-market-data.json` files or explicitly supplied market
 configs. This applies to Kuru, Perpl, Drake, Hyperliquid, Coinbase, OKX, Lighter,
-and Databento. The importer does not use raw addresses, numeric IDs, or unmapped
-names as fallback symbols. Binance, Bybit, and Crystal use explicit symbols in
+Databento, and Crystal. The importer does not use raw addresses, numeric IDs, or
+unmapped names as fallback symbols. Binance and Bybit use explicit symbols in
 their paths and do not require this lookup.
 
 Spool ingestion logs the unresolved market, config paths, and event path, leaves

@@ -109,7 +109,9 @@ async fn snapshot_at(
 
 /// Capture `[start, end]` (inclusive) for every configured market: a seed
 /// snapshot at `start`, incremental events per batch, and a fresh snapshot every
-/// `snapshot_interval` blocks and at `end`.
+/// `snapshot_interval` blocks and at `end`. Published files are announced to
+/// the segment `spool` when set.
+#[allow(clippy::too_many_arguments)]
 pub(crate) async fn capture_range(
     rpc: &EvmRpcClient,
     config: &CrystalConfig,
@@ -118,13 +120,15 @@ pub(crate) async fn capture_range(
     end: u64,
     batch: u64,
     snapshot_interval: u64,
+    spool: Option<&std::path::Path>,
 ) -> Result<()> {
     ensure!(end >= start, "end block precedes start block");
     ensure!(batch >= 1, "batch must be >= 1");
     for market in &config.markets {
         let address = market.address.to_ascii_lowercase();
         let seed_block = block_ref(rpc, start).await?;
-        write_snapshot(root, &address, &snapshot_at(rpc, config, market, start, &seed_block).await?)?;
+        let seed = snapshot_at(rpc, config, market, start, &seed_block).await?;
+        write_snapshot(root, &address, &seed, spool)?;
 
         let mut last_snapshot = start;
         let mut from = start;
@@ -159,11 +163,12 @@ pub(crate) async fn capture_range(
                     events.push(to_stored_event(&event, &ctx, &maker));
                 }
             }
-            write_incrementals(root, &address, &events)?;
+            write_incrementals(root, &address, &events, spool)?;
 
             if to >= last_snapshot + snapshot_interval || to == end {
                 let block = block_ref(rpc, to).await?;
-                write_snapshot(root, &address, &snapshot_at(rpc, config, market, to, &block).await?)?;
+                let snapshot = snapshot_at(rpc, config, market, to, &block).await?;
+                write_snapshot(root, &address, &snapshot, spool)?;
                 last_snapshot = to;
             }
             from = to + 1;

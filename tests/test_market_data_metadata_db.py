@@ -153,6 +153,43 @@ class MarketDataMetadataDbTests(unittest.TestCase):
             self.assertEqual(rows[0]["instrument_id"], "KURU.MONUSDC")
             self.assertEqual(rows[0]["closed_at"], "2026-06-20T00:00:00Z")
 
+    def test_write_spool_segments_csv_maps_crystal_market_address(self) -> None:
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            market_data_root = root / "market-data"
+            spool_root = root / "spool"
+            market = market_data_root / "crystal" / "{}" / "0x39fae95717cfd4bda22317f1c124660a166b6bec"
+            for index, stream in enumerate(("incremental", "snapshot")):
+                segment = self._write_file(
+                    Path(str(market).format(stream)) / "2026" / "10" / "11" / "100_200.avro",
+                    stream.encode(),
+                )
+                (spool_root / f"segment-{index}.json").parent.mkdir(parents=True, exist_ok=True)
+                (spool_root / f"segment-{index}.json").write_text(
+                    json.dumps({"schema_version": 1, "local_path": str(segment)}),
+                    encoding="utf-8",
+                )
+            csv_path = root / "segments.csv"
+
+            batch = write_spool_segments_csv(
+                market_data_root=market_data_root,
+                spool_root=spool_root,
+                output_path=csv_path,
+                data_prefix="market-data/v1",
+                include_default_configs=True,
+            )
+
+            rows = list(csv.DictReader(csv_path.read_text(encoding="utf-8").splitlines()))
+            self.assertEqual(batch.row_count, 2)
+            self.assertEqual(
+                [(row["exchange"], row["instrument_id"], row["stream"]) for row in rows],
+                [("CRYSTAL", "CRYSTAL.MONUSDC", "incremental"), ("CRYSTAL", "CRYSTAL.MONUSDC", "snapshot")],
+            )
+            self.assertEqual(
+                rows[0]["object_key"],
+                "market-data/v1/crystal/incremental/0x39fae95717cfd4bda22317f1c124660a166b6bec/2026/10/11/100_200.avro",
+            )
+
     def test_upsert_manifest_segments_uses_libpq_env(self) -> None:
         with TemporaryDirectory() as tmp:
             root = Path(tmp)

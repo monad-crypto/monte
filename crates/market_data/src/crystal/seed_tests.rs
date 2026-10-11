@@ -99,7 +99,7 @@ async fn capture_then_replay_matches_chain() {
     std::fs::create_dir_all(&root).unwrap();
     std::fs::write(&config_path, serde_json::to_vec(&config).unwrap()).unwrap();
 
-    capture::capture_range(&rpc, &config, &root, start, end, 5, 1000)
+    capture::capture_range(&rpc, &config, &root, start, end, 5, 1000, None)
         .await
         .unwrap();
 

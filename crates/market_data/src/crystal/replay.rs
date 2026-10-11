@@ -14,8 +14,8 @@ use super::{CrystalConfig, CrystalMarket};
 use crate::avro_files::{
     discover_avro_files, discover_avro_files_at_or_before, ensure_avro_files_cover_end,
 };
-use crate::replay::collect_packets;
 use crate::replay::continuation::ReplayContinuation;
+use crate::replay::{canonical_market_data_config_path, collect_packets};
 use algo_mm_core::{InstrumentId, Side, Timestamp};
 use algo_mm_engine::{MarketDataPacket, MarketDataUpdate};
 use anyhow::{Context, Result, ensure};
@@ -38,10 +38,12 @@ pub(crate) struct CrystalHistoricalSource {
 }
 
 impl CrystalHistoricalSource {
+    /// Config from `path`, else `CRYSTAL_MARKET_DATA_CONFIG`, else the
+    /// checked-in `crystal-market-data.json` like the other venues.
     pub(crate) fn new(path: Option<PathBuf>) -> Result<Self> {
         let path = path
             .or_else(|| std::env::var_os("CRYSTAL_MARKET_DATA_CONFIG").map(PathBuf::from))
-            .context("Crystal replay requires market_data_config or CRYSTAL_MARKET_DATA_CONFIG")?;
+            .unwrap_or_else(|| canonical_market_data_config_path("crystal-market-data.json"));
         Ok(Self {
             config: CrystalConfig::load(&path)?,
         })

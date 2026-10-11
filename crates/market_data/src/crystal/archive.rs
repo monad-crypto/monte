@@ -49,6 +49,7 @@ pub async fn run_from_env() -> Result<()> {
     );
     let snapshot_interval = env_u64("CRYSTAL_SNAPSHOT_INTERVAL_BLOCKS", Some(500))?;
     ensure!(snapshot_interval >= 1, "CRYSTAL_SNAPSHOT_INTERVAL_BLOCKS >= 1");
+    let spool = crate::avro_files::segment_spool_from_env();
 
     if follow {
         // Resume after the newest snapshot already on disk so a restarted
@@ -78,6 +79,7 @@ pub async fn run_from_env() -> Result<()> {
                     safe,
                     batch,
                     snapshot_interval,
+                    spool.as_deref(),
                 )
                 .await?;
                 next = safe + 1;
@@ -93,5 +95,15 @@ pub async fn run_from_env() -> Result<()> {
             .is_some_and(|confirmed| end <= confirmed),
         "requested blocks are not confirmed yet"
     );
-    super::capture::capture_range(&rpc, &config, &root, next, end, batch, snapshot_interval).await
+    super::capture::capture_range(
+        &rpc,
+        &config,
+        &root,
+        next,
+        end,
+        batch,
+        snapshot_interval,
+        spool.as_deref(),
+    )
+    .await
 }

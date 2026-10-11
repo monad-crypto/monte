@@ -996,10 +996,19 @@ config), falling back to `START_BLOCK` when the archive is empty. Archive writes
 are idempotent: an output file that already exists is skipped, so re-processing
 the last batches after a restart is harmless.
 
+When `MARKET_DATA_SEGMENT_SPOOL` is set, every published incremental and snapshot
+file is announced there, as with the other writers, so spool ingestion registers
+it in `market_data_segments` and the uploader copies it to object storage. A file
+that already exists is announced again; ingestion upserts by object key, so this
+is harmless and repairs an announcement lost to a crash.
+
 ### Configuration
 
-The market data config path is read from `CRYSTAL_MARKET_DATA_CONFIG`. Crystal
-data is stored under `MARKET_DATA_ROOT/crystal`.
+The market data config path is read from `CRYSTAL_MARKET_DATA_CONFIG`. The
+checked-in [config/crystal-market-data.json](config/crystal-market-data.json)
+holds the verified MON/USDC market; replay and the segment catalog fall back to
+it, mapping `<market_address>` to `CRYSTAL.<symbol>`. Crystal data is stored
+under `MARKET_DATA_ROOT/crystal`.
 
 Runtime controls:
 
@@ -1014,6 +1023,8 @@ Runtime controls:
 - `CRYSTAL_SNAPSHOT_INTERVAL_BLOCKS`: blocks between full snapshots (default 500).
 - `AVRO_CODEC`: Avro OCF codec (`null`, `deflate`, or `zstandard`; default
   `zstandard`).
+- `MARKET_DATA_SEGMENT_SPOOL`: segment spool directory; unset disables
+  announcements.
 
 All timestamps are UTC.
 

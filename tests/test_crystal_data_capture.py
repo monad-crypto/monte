@@ -54,7 +54,7 @@ class CrystalDataCaptureTests(unittest.TestCase):
                     "MARKET_DATA_ROOT": FIXTURES / "market_data",
                     "CRYSTAL_MARKET_DATA_CONFIG": (
                         Path(__file__).parents[1]
-                        / "crates/market_data/config/crystal-market-data.json.example"
+                        / "crates/market_data/config/crystal-market-data.json"
                     ),
                 },
             )

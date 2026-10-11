@@ -85,7 +85,9 @@ pub struct CrystalConfig {
 
 impl CrystalConfig {
     pub fn load(path: &Path) -> Result<Self> {
-        let config: Self = serde_json::from_slice(&std::fs::read(path)?)?;
+        let raw = std::fs::read(path)
+            .with_context(|| format!("failed to read Crystal config {}", path.display()))?;
+        let config: Self = serde_json::from_slice(&raw)?;
         config.validate()?;
         Ok(config)
     }

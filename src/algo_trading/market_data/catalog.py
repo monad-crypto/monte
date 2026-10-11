@@ -81,6 +81,7 @@ class MarketConfigIndex:
     def __init__(self) -> None:
         self.config_paths: list[Path] = []
         self.kuru_by_address: dict[str, str] = {}
+        self.crystal_by_address: dict[str, str] = {}
         self.hyperliquid_by_coin: dict[str, str] = {}
         self.coinbase_by_product: dict[str, str] = {}
         self.okx_by_category_inst_id: dict[tuple[str, str], str] = {}
@@ -115,6 +116,8 @@ class MarketConfigIndex:
         name = path.name.lower()
         if "kuru" in name:
             self._load_kuru(data)
+        elif "crystal" in name:
+            self.crystal_by_address.update(_symbols_by_address(data))
         elif "hellotrade" in name:
             for market in _markets(data):
                 raw, symbol = market.get("raw_symbol"), market.get("symbol")
@@ -136,11 +139,7 @@ class MarketConfigIndex:
             self._load_databento(data)
 
     def _load_kuru(self, data: JsonObject) -> None:
-        for market in _markets(data):
-            address = market.get("address")
-            symbol = market.get("symbol")
-            if isinstance(address, str) and isinstance(symbol, str):
-                self.kuru_by_address[_normalize_address(address)] = normalize_symbol(symbol)
+        self.kuru_by_address.update(_symbols_by_address(data))
 
     def _load_hyperliquid(self, data: JsonObject) -> None:
         for market in _markets(data):
@@ -307,8 +306,10 @@ def classify_partition(
     if not prefix:
         return None
     exchange = prefix[0].lower()
-    if exchange == "crystal" and len(prefix) == 2:
-        return _key("CRYSTAL", normalize_symbol(prefix[1])), "events"
+    if exchange == "crystal" and len(prefix) >= 3 and prefix[1] in {"incremental", "snapshot"}:
+        address = _normalize_address(prefix[2])
+        instrument = config_index.resolve("crystal", address, config_index.crystal_by_address.get(address))
+        return _key("CRYSTAL", instrument), prefix[1]
 
     if exchange == "coinbase" and len(prefix) >= 3 and prefix[1] == "events":
         product_id = _normalize_product_id(prefix[2])
@@ -517,6 +518,16 @@ def _repo_root() -> Path:
 def _markets(data: JsonObject) -> list[JsonObject]:
     markets = data.get("markets", [])
     return [market for market in markets if isinstance(market, dict)]
+
+
+def _symbols_by_address(data: JsonObject) -> dict[str, str]:
+    symbols: dict[str, str] = {}
+    for market in _markets(data):
+        address = market.get("address")
+        symbol = market.get("symbol")
+        if isinstance(address, str) and isinstance(symbol, str):
+            symbols[_normalize_address(address)] = normalize_symbol(symbol)
+    return symbols
 
 
 def _key(exchange: str, instrument: str) -> PartitionKey:

@@ -191,7 +191,7 @@ fn order_by_order_archive_round_trip() {
             },
         ],
     };
-    write_snapshot(&dir, &address, &snapshot).unwrap();
+    write_snapshot(&dir, &address, &snapshot, None).unwrap();
 
     let event = |block: i64, log: i64, event_type, side, price: &str, id: &str| StoredEvent {
         timestamp_ns: base + block * 1_000_000_000,
@@ -227,7 +227,7 @@ fn order_by_order_archive_round_trip() {
             ..event(3, 0, StoredEventType::OrderCanceled, StoredSide::Sell, "21000000", "6")
         },
     ];
-    write_incrementals(&dir, &address, &events).unwrap();
+    write_incrementals(&dir, &address, &events, None).unwrap();
 
     let source = replay::CrystalHistoricalSource::new(Some(config_path)).unwrap();
     let instrument = InstrumentId::from("CRYSTAL.MONUSDC");

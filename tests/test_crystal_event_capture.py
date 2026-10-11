@@ -29,7 +29,7 @@ class CrystalEventCaptureTests(unittest.TestCase):
                 env={
                     'MARKET_DATA_ROOT': FIXTURES / 'market_data',
                     'CRYSTAL_MARKET_DATA_CONFIG': (
-                        ROOT / 'crates/market_data/config/crystal-market-data.json.example'
+                        ROOT / 'crates/market_data/config/crystal-market-data.json'
                     ),
                 },
             )
