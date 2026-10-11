@@ -345,14 +345,13 @@ The test coverage includes:
   `crates/market_data/src/crystal/tests.rs`.
 - A recorded mainnet empty-book response in
   `tests/fixtures/crystal_monusdc_live_block.json`.
-- A 1,989-block mainnet archive with populated books and a real trade, sampled
-  into 601 rows by `tests.test_crystal_data_capture`.
-- A 223-row synthetic capture covering placements, cancellations, decreases,
-  replacements, partial/full fills, deferred order updates, and deep liquidity
-  moving into view (`tests.test_crystal_event_capture`). Its pre-change book
-  snapshots are also the oracle for the event decoder's Rust tests.
-- ClickHouse header continuity and log identity checks in
-  `crates/market_data/src/crystal/history.rs`.
+- A 2,085-block mainnet archive around the first MON/USDC trade, sampled into
+  601 rows by `tests.test_crystal_data_capture`.
+- A busy ten-minute mainnet archive (1,954 placements, 1,951 cancellations, and
+  51 fills) sampled into 809 rows by `tests.test_crystal_event_capture`.
+- A synthetic event fixture, `tests/fixtures/crystal_event_book.json`, covering
+  decreases, replacements, deferred order updates, and deep liquidity moving
+  into view. It is the oracle for the event decoder's Rust tests.
 
 ## References
 

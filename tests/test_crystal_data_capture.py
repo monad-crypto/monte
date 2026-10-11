@@ -78,12 +78,12 @@ class CrystalDataCaptureTests(unittest.TestCase):
             ("1789885224000000000", ("0.020000", "250.000000", "250.000000", "0.030000")),
         ])
         trades = [row for row in rows if float(row["trade_signed_quantity"]) != 0]
-        # The maker Fill event must not duplicate the aggregate taker Trade.
+        # One maker Fill; the aggregate taker Trade log is not replayed as well.
         self.assertEqual(len(trades), 1)
         self.assertEqual(trades[0]["timestamp"], "1789885224000000000")
-        self.assertEqual(trades[0]["trade_signed_quantity"], "-208.343751")
-        # Replay reports net quote proceeds / base input, including fees.
-        self.assertEqual(trades[0]["trade_price"], "0.023992")
+        # The Fill fully consumes the 5 USDC bid at the maker price.
+        self.assertEqual(trades[0]["trade_signed_quantity"], "-208.333333")
+        self.assertEqual(trades[0]["trade_price"], "0.024000")
         for row in rows:
             if row not in trades:
                 self.assertEqual(row["trade_price"], "0.000000")
@@ -94,7 +94,9 @@ class CrystalDataCaptureTests(unittest.TestCase):
         self.assertEqual(manifest["start_utc"], "2026-09-20T06:12:50Z")
         self.assertEqual(manifest["end_utc"], "2026-09-20T06:22:50Z")
         self.assertEqual(manifest["blocks"], manifest["end_block"] - manifest["start_block"] + 1)
-        self.assertTrue((Path(__file__).parents[1] / manifest["archive"]).is_file())
+        archive = Path(__file__).parents[1] / manifest["archive_root"]
+        self.assertTrue(any((archive / "snapshot").rglob("*.avro")))
+        self.assertTrue(any((archive / "incremental").rglob("*.avro")))
         target = "0x4a3730361919fca98013c353e274dac3e21490543b3d860a518ebbfc89ba4b79"
         self.assertEqual(manifest["target_transaction"], target)
         receipt = manifest["target_receipt"]
