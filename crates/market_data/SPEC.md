@@ -914,13 +914,13 @@ entrypoint. It:
 3. Reconstructs the full per-order book by walking the contract's on-chain FIFO
    order queues.
 4. Writes periodic full per-order snapshots used to seed replay.
-5. Resumes from the newest snapshot on disk without duplicating output.
+5. Resumes from a per-market checkpoint without losing or duplicating events.
 
 There are two modes. If `END_BLOCK` is set, the writer performs a bounded
 historical backfill and exits after that block. If `END_BLOCK` is omitted and
-`FOLLOW=true`, it resumes from the newest snapshot on disk, catches up to the
-confirmed head, and keeps polling. `START_BLOCK` is the initial block used only
-when no snapshot exists yet.
+`FOLLOW=true`, it resumes after the checkpoint, catches up to the confirmed
+head, and keeps polling. `START_BLOCK` is the initial block used when nothing is
+on disk yet.
 
 ### Event Source
 
@@ -952,7 +952,7 @@ data/
     incremental/
       <market_address>/
         YYYY/MM/DD/
-          <first_timestamp_ns>_<last_timestamp_ns>.avro
+          <range_start_ns>_<range_stop_ns>.avro
     snapshot/
       <market_address>/
         YYYY/MM/DD/
@@ -963,7 +963,13 @@ Where:
 
 - `<market_address>` is the lowercase hex market contract address.
 - `YYYY/MM/DD` is derived from the row timestamp in UTC.
-- Each incremental file holds one captured batch that contained events.
+- Each incremental file holds the events of one checked block range (one
+  `BATCH_BLOCKS` request, or less near the head). Ranges without events write
+  no file.
+- `<range_start_ns>` and `<range_stop_ns>` are the timestamps of the first and
+  last blocks checked, clamped to the file's UTC day. Naming by the checked range
+  rather than the first and last events keeps consecutive batches distinct even
+  when their events share a one-second block timestamp.
 - Each snapshot file holds one full per-order book.
 
 The authoritative Avro schemas are:
@@ -984,17 +990,31 @@ order's `fillAfter` via `getOrder` / `getOrderByCloid`). The walk asserts that
 the per-order sizes sum to the contract's aggregate at every level before the
 snapshot is written, so each snapshot is chain-consistent by construction.
 
-Snapshots are written at the start block, every `CRYSTAL_SNAPSHOT_INTERVAL_BLOCKS`
-blocks, and at `END_BLOCK`. Replay seeds from the latest snapshot at or before the
-requested start, then applies incremental events after that snapshot's block.
+A seed snapshot is written when a market starts with nothing on disk (and always
+at `START_BLOCK` in bounded mode). After that, a snapshot is written at the end of
+the first batch at least `CRYSTAL_SNAPSHOT_INTERVAL_BLOCKS` blocks after the
+previous one; this interval carries across follow-mode polls. Bounded runs also
+snapshot `END_BLOCK`. Replay seeds from the latest snapshot at or before the
+requested start (for signal dumps, `init_ts`), then applies incremental events
+after that snapshot's block.
 
 ### Persistence and Resume
 
-Crystal does not use a checkpoint file. In follow mode the writer resumes after
-the newest snapshot block already on disk (the least-advanced market across the
-config), falling back to `START_BLOCK` when the archive is empty. Archive writes
-are idempotent: an output file that already exists is skipped, so re-processing
-the last batches after a restart is harmless.
+In follow mode each market writes
+`MARKET_DATA_ROOT/crystal/checkpoint/<market_address>.json` after every batch,
+recording the last block whose events are published. On restart each market
+resumes after its checkpoint (or, for archives without one, after its newest
+snapshot). If `START_BLOCK` is later than that point, capture starts fresh at
+`START_BLOCK` with a new seed snapshot, because skipped blocks would corrupt the
+book. Bounded runs neither read nor write checkpoints.
+
+A restart between publishing a batch and saving the checkpoint re-captures that
+batch. If it gets the same name, the existing file must have identical contents
+and is kept; a name collision with different contents stops the writer instead of
+dropping events. If the re-cut batch gets a longer range and a new name, replay
+reads each `(block_number, log_index)` log from only the first file containing
+it. A log's entries (several for a batched `OrdersUpdated`) are always published
+together.
 
 When `MARKET_DATA_SEGMENT_SPOOL` is set, every published incremental and snapshot
 file is announced there, as with the other writers, so spool ingestion registers

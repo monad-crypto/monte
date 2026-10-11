@@ -296,7 +296,7 @@ Files are stored under `crystal/incremental/<market_address>/YYYY/MM/DD/` and
 [Crystal writer spec](../../crates/market_data/SPEC.md#crystal-market-data-writer-behavior).
 Publication does not overwrite existing files. A failed write can leave a hidden
 `.partial` file. Inspect that file before removing it and retrying the batch.
-Follow mode resumes after the newest snapshot on disk.
+Follow mode resumes after each market's checkpoint in `crystal/checkpoint/`.
 
 With `MARKET_DATA_SEGMENT_SPOOL` set, each published file is announced to the
 segment spool. Spool ingestion maps the market address to `CRYSTAL.<symbol>`
