@@ -37,6 +37,8 @@ Handle snapshot initialization, the incremental boundary after a snapshot, recon
 
 Write archives as Avro OCF using the shared `AVRO_CODEC` selection so files stay consistent and compressed like every other feed: accept `null`, `deflate`, and `zstandard`, and default to `zstandard` when the variable is unset. Do not write uncompressed Avro just because it is the library default. Follow the existing day-partitioned path and file-naming conventions, and make writes restart-safe — a live capture service runs under `Restart=always`, so it must resume after the last persisted position (a checkpoint, or the newest snapshot on disk) and treat re-emitting an already-written file as a no-op rather than an error. The per-venue writer contracts, including the `AVRO_CODEC` and resume behavior, are specified in [SPEC.md](../../crates/market_data/SPEC.md).
 
+Announce every finalized file to the segment spool (`MARKET_DATA_SEGMENT_SPOOL`), through `avro_files::finalize_avro_file` or, for writers that publish complete files directly, `avro_files::write_segment_spool_event`. Teach `classify_partition` in `src/algo_trading/market_data/catalog.py` the new path layout, and check in any config it needs to resolve the instrument. Otherwise spool ingestion never registers the files, and they are never uploaded or shown on the availability dashboard.
+
 ## Capture real raw data after implementation
 
 Record a representative active window from the source, including the seed snapshot and incremental history needed to replay it correctly. Preserve original messages or logs as well as replayable archives; a derived CSV alone cannot establish whether the decoder interpreted the source correctly.

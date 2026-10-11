@@ -30,6 +30,22 @@
 - The fixture should contain at least 200 rows so there is enough data to reason
   about the signal behavior.
 
+## New Market Data Sources
+
+- Every capture writer must announce each finalized archive file to the segment
+  spool (`MARKET_DATA_SEGMENT_SPOOL`). Rotating writers get this from
+  `avro_files::finalize_avro_file`; writers that publish complete files directly
+  must call `avro_files::write_segment_spool_event`. Without it, files stay on
+  the capture host: they are never registered in `market_data_segments`, never
+  uploaded, and never shown on the dashboard.
+- Make `classify_partition` in `src/algo_trading/market_data/catalog.py` map the
+  writer's on-disk path layout to an instrument. Spool ingestion leaves
+  unmapped events queued. Check in the market config the mapping needs under
+  `crates/market_data/config/`.
+- Run the writer as a capture service that sets `MARKET_DATA_SEGMENT_SPOOL`,
+  for example one generated from the production services config. Then confirm
+  its rows appear in `market_data_segments` with status `uploaded`.
+
 ## Signal And Feed Parser Changes
 
 - Before modifying a signal or feed parser, check whether the repo already has
