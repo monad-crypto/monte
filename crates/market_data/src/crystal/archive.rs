@@ -1,4 +1,5 @@
 use super::CrystalConfig;
+use super::capture::{CaptureMode, CaptureSettings, MarketCapture};
 use crate::evm_rpc::EvmRpcClient;
 use anyhow::{Context, Result, ensure};
 use std::{
@@ -26,7 +27,7 @@ pub async fn run_from_env() -> Result<()> {
         30,
     )?;
     let root = PathBuf::from(env::var("MARKET_DATA_ROOT").context("MARKET_DATA_ROOT is required")?);
-    let next = env_u64("START_BLOCK", None)?;
+    let start = env_u64("START_BLOCK", None)?;
     let end = env::var("END_BLOCK")
         .ok()
         .map(|v| v.parse::<u64>())
@@ -38,7 +39,7 @@ pub async fn run_from_env() -> Result<()> {
     };
     ensure!(follow || end.is_some(), "set END_BLOCK or FOLLOW=true");
     ensure!(
-        end.is_none_or(|end| end >= next),
+        end.is_none_or(|end| end >= start),
         "END_BLOCK precedes START_BLOCK"
     );
     let confirmations = env_u64("CONFIRMATIONS", Some(10))?;
@@ -51,38 +52,41 @@ pub async fn run_from_env() -> Result<()> {
     ensure!(snapshot_interval >= 1, "CRYSTAL_SNAPSHOT_INTERVAL_BLOCKS >= 1");
     let spool = crate::avro_files::segment_spool_from_env();
 
+    let settings = CaptureSettings {
+        rpc: &rpc,
+        config: &config,
+        root: &root,
+        batch,
+        snapshot_interval,
+        spool: spool.as_deref(),
+        mode: if follow {
+            CaptureMode::Follow
+        } else {
+            CaptureMode::Bounded
+        },
+    };
+
     if follow {
-        // Resume after the newest snapshot already on disk so a restarted
-        // service continues instead of re-capturing from START_BLOCK (and
-        // colliding on existing files). Use the least-advanced market so no
-        // market is skipped; idempotent writes absorb any re-processing.
-        let mut resume = None;
-        for market in &config.markets {
-            let address = market.address.to_ascii_lowercase();
-            if let Some(block) = super::store::latest_snapshot_block(&root, &address)? {
-                resume = Some(resume.map_or(block, |current: u64| current.min(block)));
-            }
+        // Each market resumes after its own checkpoint, so a restart continues
+        // where publication stopped instead of re-capturing from START_BLOCK.
+        let mut markets = config
+            .markets
+            .iter()
+            .map(|market| MarketCapture::resume(&root, market, start))
+            .collect::<Result<Vec<_>>>()?;
+        for market in &markets {
+            eprintln!(
+                "Crystal follow capture for {} starting at block {}",
+                market.symbol(),
+                market.next_block()
+            );
         }
-        let mut next = match resume {
-            Some(block) if block + 1 > next => block + 1,
-            _ => next,
-        };
-        eprintln!("Crystal follow capture starting at block {next}");
         loop {
             let safe = rpc.block_number().await?.saturating_sub(confirmations);
-            if safe >= next {
-                super::capture::capture_range(
-                    &rpc,
-                    &config,
-                    &root,
-                    next,
-                    safe,
-                    batch,
-                    snapshot_interval,
-                    spool.as_deref(),
-                )
-                .await?;
-                next = safe + 1;
+            for market in &mut markets {
+                if safe >= market.next_block() {
+                    market.capture_to(&settings, safe).await?;
+                }
             }
             tokio::time::sleep(std::time::Duration::from_secs(2)).await;
         }
@@ -95,15 +99,10 @@ pub async fn run_from_env() -> Result<()> {
             .is_some_and(|confirmed| end <= confirmed),
         "requested blocks are not confirmed yet"
     );
-    super::capture::capture_range(
-        &rpc,
-        &config,
-        &root,
-        next,
-        end,
-        batch,
-        snapshot_interval,
-        spool.as_deref(),
-    )
-    .await
+    for market in &config.markets {
+        MarketCapture::starting_at(market, start)
+            .capture_to(&settings, end)
+            .await?;
+    }
+    Ok(())
 }

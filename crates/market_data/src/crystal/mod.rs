@@ -7,6 +7,7 @@
 //! are event tracked, so any AMM depth is not represented.
 mod archive;
 mod capture;
+mod checkpoint;
 mod decode;
 mod event_book;
 mod event_seed;

@@ -8,7 +8,8 @@
 //!
 //! Sizes are stored as raw venue units (decimal strings), so decoding is exact;
 //! the replay layer converts to base units using the market's decimals.
-use anyhow::{Context, Result, bail};
+use crate::avro_files::{DAY_NS, floor_to_utc_day_start};
+use anyhow::{Context, Result, bail, ensure};
 use apache_avro::{Codec, Reader, Schema, Writer};
 use chrono::{Datelike, TimeZone, Utc};
 use serde::{Deserialize, Serialize};
@@ -230,14 +231,19 @@ fn dated_dir(root: &Path, timestamp_ns: i64) -> Result<PathBuf> {
     )))
 }
 
-/// Publish a batch of incremental events, split on UTC day boundaries so the
-/// shared day-partitioned discovery can find them. Files are named
-/// `{first_ns}_{last_ns}.avro`; publication never overwrites an existing file.
-/// Each file is announced to `spool` (the segment spool) when set.
+/// Publish the events found while checking one block range, split on UTC day
+/// boundaries so the shared day-partitioned discovery can find them.
+///
+/// `range_ns` holds the timestamps of the first and last blocks checked. Files
+/// are named `{start_ns}_{stop_ns}.avro` after that range, clamped to the file's
+/// UTC day, rather than after the first and last events: consecutive batches
+/// whose events share a (one-second) timestamp would otherwise get the same
+/// name. Each file is announced to `spool` (the segment spool) when set.
 pub(crate) fn write_incrementals(
     root: &Path,
     market_address: &str,
     events: &[StoredEvent],
+    range_ns: (i64, i64),
     spool: Option<&Path>,
 ) -> Result<()> {
     if events.is_empty() {
@@ -246,16 +252,24 @@ pub(crate) fn write_incrementals(
     let base = partition_root(root, "incremental", market_address);
     let mut start = 0;
     while start < events.len() {
-        let day = events[start].timestamp_ns.div_euclid(crate::avro_files::DAY_NS);
+        let day_start_ns = floor_to_utc_day_start(events[start].timestamp_ns);
         let count = events[start..]
             .iter()
-            .take_while(|e| e.timestamp_ns.div_euclid(crate::avro_files::DAY_NS) == day)
+            .take_while(|e| floor_to_utc_day_start(e.timestamp_ns) == day_start_ns)
             .count();
         let group = &events[start..start + count];
-        let dir = dated_dir(&base, group[0].timestamp_ns)?;
-        let (first_ns, last_ns) = (group[0].timestamp_ns, group[count - 1].timestamp_ns);
-        let name = format!("{first_ns}_{last_ns}.avro");
-        write_records(&dir, &name, &INCREMENTAL, group, spool, first_ns, last_ns)?;
+        let dir = dated_dir(&base, day_start_ns)?;
+        // Clamp to the day, and never exclude an event even if block timestamps
+        // and event timestamps disagree.
+        let start_ns = range_ns.0.max(day_start_ns).min(group[0].timestamp_ns);
+        let stop_ns = range_ns
+            .1
+            .min(day_start_ns + DAY_NS - 1)
+            .max(group[count - 1].timestamp_ns);
+        let name = format!("{start_ns}_{stop_ns}.avro");
+        let matches = |path: &Path| Ok(read_incremental_file(path)? == group);
+        let window = (start_ns, stop_ns);
+        write_records(&dir, &name, &INCREMENTAL, group, window, matches, spool)?;
         start += count;
     }
     Ok(())
@@ -273,8 +287,9 @@ pub(crate) fn write_snapshot(
     let dir = dated_dir(&base, timestamp_ns)?;
     let name = format!("{timestamp_ns}_{timestamp_ns}.avro");
     let rows = std::slice::from_ref(snapshot);
-    let (start_ns, stop_ns) = (timestamp_ns, timestamp_ns);
-    write_records(&dir, &name, &SNAPSHOT, rows, spool, start_ns, stop_ns)
+    let matches = |path: &Path| Ok(read_snapshot_file(path)? == rows);
+    let window = (timestamp_ns, timestamp_ns);
+    write_records(&dir, &name, &SNAPSHOT, rows, window, matches, spool)
 }
 
 /// Avro OCF codec from `AVRO_CODEC`, matching the other market-data writers
@@ -296,21 +311,30 @@ fn write_records<T: Serialize>(
     name: &str,
     schema: &Schema,
     rows: &[T],
+    window: (i64, i64),
+    matches_existing: impl FnOnce(&Path) -> Result<bool>,
     spool: Option<&Path>,
-    start_ns: i64,
-    stop_ns: i64,
 ) -> Result<()> {
     fs::create_dir_all(dir)?;
     let path = dir.join(name);
     if !path.exists() {
         publish_records(dir, name, &path, schema, rows)?;
+    } else {
+        // A restarted service may republish a batch it already wrote; that is
+        // only harmless if the contents match. Skipping different rows would
+        // silently lose them, so fail instead: after a restart the batch is
+        // re-cut from the checkpoint and normally gets a different name.
+        ensure!(
+            matches_existing(&path)?,
+            "refusing to skip {}: the existing file has different contents",
+            path.display()
+        );
     }
-    // Announce even an existing file: a restarted follow-mode service may
-    // re-process the last batches before its resume point (same events, same
-    // file name), and re-announcing repairs a file whose event was lost to a
-    // crash. Ingestion upserts by object key, so duplicates are harmless.
+    // Announce even an existing file: re-announcing repairs a file whose event
+    // was lost to a crash. Ingestion upserts by object key, so duplicates are
+    // harmless.
     if let Some(spool) = spool {
-        crate::avro_files::write_segment_spool_event(spool, &path, start_ns, stop_ns)?;
+        crate::avro_files::write_segment_spool_event(spool, &path, window.0, window.1)?;
     }
     Ok(())
 }
@@ -394,160 +418,5 @@ pub(crate) fn read_snapshot_file(path: &Path) -> Result<Vec<StoredSnapshot>> {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn incremental_and_snapshot_roundtrip() {
-        let dir = std::env::temp_dir().join(format!("crystal_store_{}", std::process::id()));
-        let _ = fs::remove_dir_all(&dir);
-        let addr = "0xabc";
-        let events = vec![
-            StoredEvent {
-                timestamp_ns: 1_700_000_000_000_000_000,
-                block_number: 10,
-                transaction_index: Some(0),
-                log_index: 3,
-                transaction_hash: Some("0xhash".into()),
-                event_type: StoredEventType::OrderPlaced,
-                side: StoredSide::Buy,
-                price_raw: "26819000".into(),
-                order_id: "26819000:2199023255554".into(),
-                size_raw: Some("2000000".into()),
-                fill_raw: None,
-                remaining_raw: None,
-                maker: String::new(),
-            },
-            StoredEvent {
-                timestamp_ns: 1_700_000_000_000_000_000,
-                block_number: 10,
-                transaction_index: Some(1),
-                log_index: 5,
-                transaction_hash: None,
-                event_type: StoredEventType::Fill,
-                side: StoredSide::Buy,
-                price_raw: "26819000".into(),
-                order_id: "26819000:2199023255554".into(),
-                size_raw: None,
-                fill_raw: Some("600000".into()),
-                remaining_raw: Some("1400000".into()),
-                maker: "0xowner".into(),
-            },
-        ];
-        write_incrementals(&dir, addr, &events, None).unwrap();
-        let files = crate::avro_files::discover_avro_files(
-            &incremental_partition_root(&dir, addr),
-            1_699_000_000_000_000_000,
-            1_701_000_000_000_000_000,
-        )
-        .unwrap();
-        assert_eq!(files.len(), 1);
-        let read = read_incremental_file(&files[0]).unwrap();
-        assert_eq!(read, events);
-
-        let snapshot = StoredSnapshot {
-            snapshot_timestamp_ns: 1_700_000_000_000_000_000,
-            block_number: 10,
-            block_hash: "0xblock".into(),
-            orders: vec![StoredSnapshotOrder {
-                side: StoredSide::Sell,
-                price_raw: "26839000".into(),
-                order_id: "26839000:7".into(),
-                size_raw: "14364374437372559884288".into(),
-            }],
-        };
-        write_snapshot(&dir, addr, &snapshot, None).unwrap();
-        let snap_files = crate::avro_files::discover_avro_files_at_or_before(
-            &snapshot_partition_root(&dir, addr),
-            i64::MAX,
-        )
-        .unwrap();
-        assert_eq!(snap_files.len(), 1);
-        let read_snap = read_snapshot_file(&snap_files[0]).unwrap();
-        assert_eq!(read_snap, vec![snapshot]);
-
-        // Idempotent re-write: no error, no duplicate files.
-        write_incrementals(&dir, addr, &events, None).unwrap();
-        write_snapshot(&dir, addr, &read_snap[0], None).unwrap();
-        let inc_again = crate::avro_files::discover_avro_files(
-            &incremental_partition_root(&dir, addr),
-            1_699_000_000_000_000_000,
-            1_701_000_000_000_000_000,
-        )
-        .unwrap();
-        assert_eq!(inc_again.len(), 1);
-
-        // Resume helper reads the latest snapshot's block.
-        assert_eq!(latest_snapshot_block(&dir, addr).unwrap(), Some(10));
-
-        let _ = fs::remove_dir_all(&dir);
-    }
-
-    fn spool_events(spool: &Path) -> Vec<serde_json::Value> {
-        let mut events: Vec<serde_json::Value> = fs::read_dir(spool)
-            .unwrap()
-            .map(|entry| serde_json::from_slice(&fs::read(entry.unwrap().path()).unwrap()).unwrap())
-            .collect();
-        events.sort_by_key(|event| event["local_path"].as_str().unwrap().to_owned());
-        events
-    }
-
-    #[test]
-    fn published_files_are_announced_to_the_segment_spool() {
-        let dir = std::env::temp_dir().join(format!("crystal_spool_{}", std::process::id()));
-        let _ = fs::remove_dir_all(&dir);
-        let (root, spool) = (dir.join("market_data"), dir.join("spool"));
-        let addr = "0xabc";
-        let day = 1_700_000_000_000_000_000;
-        let event = |timestamp_ns: i64, block_number: i64| StoredEvent {
-            timestamp_ns,
-            block_number,
-            transaction_index: Some(0),
-            log_index: 0,
-            transaction_hash: None,
-            event_type: StoredEventType::OrderPlaced,
-            side: StoredSide::Buy,
-            price_raw: "26819000".into(),
-            order_id: "26819000:1".into(),
-            size_raw: Some("2000000".into()),
-            fill_raw: None,
-            remaining_raw: None,
-            maker: String::new(),
-        };
-        // Straddles a UTC midnight, so the batch publishes two files.
-        let midnight = crate::avro_files::next_utc_day_start(day);
-        let events = vec![event(midnight - 5, 10), event(midnight + 5, 11)];
-        let snapshot = StoredSnapshot {
-            snapshot_timestamp_ns: day,
-            block_number: 9,
-            block_hash: "0xblock".into(),
-            orders: vec![],
-        };
-        write_incrementals(&root, addr, &events, Some(&spool)).unwrap();
-        write_snapshot(&root, addr, &snapshot, Some(&spool)).unwrap();
-
-        let announced = spool_events(&spool);
-        let file = |dataset: PathBuf, date: &str, ns: i64| {
-            (dataset.join(date).join(format!("{ns}_{ns}.avro")), ns)
-        };
-        let incremental = incremental_partition_root(&root, addr);
-        let expected = [
-            file(incremental.clone(), "2023/11/14", midnight - 5),
-            file(incremental, "2023/11/15", midnight + 5),
-            file(snapshot_partition_root(&root, addr), "2023/11/14", day),
-        ];
-        assert_eq!(announced.len(), expected.len());
-        for (event, (path, timestamp_ns)) in announced.iter().zip(&expected) {
-            assert!(path.exists(), "{} was not published", path.display());
-            assert_eq!(event["local_path"], path.to_string_lossy().as_ref());
-            assert_eq!(event["segment_start_ns"], *timestamp_ns);
-            assert_eq!(event["segment_end_ns"], *timestamp_ns);
-        }
-
-        // Re-publishing an existing file re-announces it without rewriting it.
-        write_snapshot(&root, addr, &snapshot, Some(&spool)).unwrap();
-        assert_eq!(spool_events(&spool).len(), expected.len() + 1);
-
-        let _ = fs::remove_dir_all(&dir);
-    }
-}
+#[path = "store_tests.rs"]
+mod tests;

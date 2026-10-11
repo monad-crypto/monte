@@ -227,7 +227,8 @@ fn order_by_order_archive_round_trip() {
             ..event(3, 0, StoredEventType::OrderCanceled, StoredSide::Sell, "21000000", "6")
         },
     ];
-    write_incrementals(&dir, &address, &events, None).unwrap();
+    let range_ns = (events[0].timestamp_ns, events[events.len() - 1].timestamp_ns);
+    write_incrementals(&dir, &address, &events, range_ns, None).unwrap();
 
     let source = replay::CrystalHistoricalSource::new(Some(config_path)).unwrap();
     let instrument = InstrumentId::from("CRYSTAL.MONUSDC");

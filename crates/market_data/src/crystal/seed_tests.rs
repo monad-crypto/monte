@@ -99,7 +99,17 @@ async fn capture_then_replay_matches_chain() {
     std::fs::create_dir_all(&root).unwrap();
     std::fs::write(&config_path, serde_json::to_vec(&config).unwrap()).unwrap();
 
-    capture::capture_range(&rpc, &config, &root, start, end, 5, 1000, None)
+    let settings = capture::CaptureSettings {
+        rpc: &rpc,
+        config: &config,
+        root: &root,
+        batch: 5,
+        snapshot_interval: 1000,
+        spool: None,
+        mode: capture::CaptureMode::Bounded,
+    };
+    capture::MarketCapture::starting_at(&market, start)
+        .capture_to(&settings, end)
         .await
         .unwrap();
 

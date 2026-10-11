@@ -5,20 +5,22 @@
 //! reconstructed by the on-chain FIFO walk ([`super::seed`]). The aggregate
 //! `Trade` log is intentionally dropped; per-`Fill` trades carry the same volume
 //! order-by-order.
+use super::checkpoint;
 use super::decode::address_topic;
 use super::event_book::{fill_topic, orders_topic};
 use super::normalize::CrystalBlockContext;
 use super::order_events::decode_log;
 use super::seed::{SeedOrder, seed_orders};
 use super::store::{
-    StoredSide, StoredSnapshot, StoredSnapshotOrder, to_stored_event, write_incrementals,
-    write_snapshot,
+    StoredEvent, StoredSide, StoredSnapshot, StoredSnapshotOrder, latest_snapshot_block,
+    to_stored_event, write_incrementals, write_snapshot,
 };
 use super::{CrystalConfig, CrystalMarket};
 use crate::evm_rpc::{EvmRpcClient, RpcLog, parse_hex_u64, to_hex_quantity};
 use algo_mm_core::Side;
 use anyhow::{Context, Result, ensure};
 use serde_json::{Value, json};
+use std::path::Path;
 
 /// Hash and nanosecond timestamp of a block.
 struct BlockRef {
@@ -107,72 +109,186 @@ async fn snapshot_at(
     })
 }
 
-/// Capture `[start, end]` (inclusive) for every configured market: a seed
-/// snapshot at `start`, incremental events per batch, and a fresh snapshot every
-/// `snapshot_interval` blocks and at `end`. Published files are announced to
-/// the segment `spool` when set.
-#[allow(clippy::too_many_arguments)]
-pub(crate) async fn capture_range(
-    rpc: &EvmRpcClient,
-    config: &CrystalConfig,
-    root: &std::path::Path,
-    start: u64,
+/// How a capture run treats resume points and its final block.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum CaptureMode {
+    /// Bounded backfill: seeds at the start block, snapshots the end block, and
+    /// neither reads nor writes checkpoints.
+    Bounded,
+    /// Continuous capture: resumes from the checkpoint, snapshots only every
+    /// `snapshot_interval` blocks, and checkpoints after every batch.
+    Follow,
+}
+
+/// Capture settings shared by every market.
+pub(crate) struct CaptureSettings<'a> {
+    pub rpc: &'a EvmRpcClient,
+    pub config: &'a CrystalConfig,
+    pub root: &'a Path,
+    pub batch: u64,
+    pub snapshot_interval: u64,
+    /// Segment spool that published files are announced to, when set.
+    pub spool: Option<&'a Path>,
+    pub mode: CaptureMode,
+}
+
+/// Whether to snapshot after the batch ending at `to`: once
+/// `snapshot_interval` blocks have passed since the last snapshot, and at the
+/// end of a bounded run. Follow mode does not snapshot at the end of each poll.
+fn snapshot_due(
+    last_snapshot: Option<u64>,
+    to: u64,
     end: u64,
-    batch: u64,
-    snapshot_interval: u64,
-    spool: Option<&std::path::Path>,
-) -> Result<()> {
-    ensure!(end >= start, "end block precedes start block");
-    ensure!(batch >= 1, "batch must be >= 1");
-    for market in &config.markets {
-        let address = market.address.to_ascii_lowercase();
-        let seed_block = block_ref(rpc, start).await?;
-        let seed = snapshot_at(rpc, config, market, start, &seed_block).await?;
-        write_snapshot(root, &address, &seed, spool)?;
+    interval: u64,
+    mode: CaptureMode,
+) -> bool {
+    last_snapshot.is_none_or(|block| to >= block + interval)
+        || (mode == CaptureMode::Bounded && to == end)
+}
 
-        let mut last_snapshot = start;
-        let mut from = start;
-        while from <= end {
-            let to = end.min(from + batch - 1);
-            let logs = market_logs(rpc, config, market, from, to).await?;
-            let mut events = Vec::new();
-            let mut cached_block: Option<(u64, BlockRef)> = None;
-            for log in &logs {
-                let block_number = parse_hex_u64(&log.block_number)?;
-                let timestamp_ns = match &log.block_timestamp {
-                    Some(hex) => parse_hex_u64(hex)?
-                        .checked_mul(1_000_000_000)
-                        .context("block timestamp overflow")?,
-                    None => {
-                        if cached_block.as_ref().map(|(n, _)| *n) != Some(block_number) {
-                            cached_block = Some((block_number, block_ref(rpc, block_number).await?));
-                        }
-                        cached_block.as_ref().unwrap().1.timestamp_ns
-                    }
-                };
-                let ctx = CrystalBlockContext {
-                    timestamp_ns,
-                    block_number,
-                    transaction_index: Some(parse_hex_u64(&log.transaction_index)?),
-                    log_index: parse_hex_u64(&log.log_index)?,
-                    transaction_hash: Some(log.transaction_hash.clone()),
-                };
-                let maker = maker_of(log);
-                let value = json!({"topics": log.topics, "data": log.data});
-                for event in decode_log(&value)? {
-                    events.push(to_stored_event(&event, &ctx, &maker));
-                }
-            }
-            write_incrementals(root, &address, &events, spool)?;
+/// One market's capture position, carried across follow-mode polls so the
+/// snapshot interval spans polls instead of restarting with each one.
+pub(crate) struct MarketCapture {
+    market: CrystalMarket,
+    address: String,
+    /// Next block to fetch events for.
+    next_block: u64,
+    /// Block of the newest snapshot; `None` makes the next capture seed one.
+    last_snapshot: Option<u64>,
+}
 
-            if to >= last_snapshot + snapshot_interval || to == end {
-                let block = block_ref(rpc, to).await?;
-                let snapshot = snapshot_at(rpc, config, market, to, &block).await?;
-                write_snapshot(root, &address, &snapshot, spool)?;
-                last_snapshot = to;
-            }
-            from = to + 1;
+impl MarketCapture {
+    /// Start at `start` with a fresh seed snapshot.
+    pub(crate) fn starting_at(market: &CrystalMarket, start: u64) -> Self {
+        Self {
+            market: market.clone(),
+            address: market.address.to_ascii_lowercase(),
+            next_block: start,
+            last_snapshot: None,
         }
     }
-    Ok(())
+
+    /// Resume after the last published block: the checkpoint, or the newest
+    /// snapshot for archives written before checkpoints existed. Start fresh at
+    /// `start` when nothing is on disk or `start` is later, because skipping
+    /// blocks breaks the book and needs a new seed.
+    pub(crate) fn resume(root: &Path, market: &CrystalMarket, start: u64) -> Result<Self> {
+        let mut capture = Self::starting_at(market, start);
+        let latest_snapshot = latest_snapshot_block(root, &capture.address)?;
+        let published = match checkpoint::load(root, &capture.address)? {
+            Some(block) => Some(block),
+            None => latest_snapshot,
+        };
+        if let Some(block) = published.filter(|block| block + 1 >= start) {
+            capture.next_block = block + 1;
+            capture.last_snapshot = latest_snapshot;
+        }
+        Ok(capture)
+    }
+
+    pub(crate) fn symbol(&self) -> &str {
+        &self.market.symbol
+    }
+
+    pub(crate) fn next_block(&self) -> u64 {
+        self.next_block
+    }
+
+    /// Capture through `end` (inclusive) in `batch`-block requests.
+    pub(crate) async fn capture_to(
+        &mut self,
+        settings: &CaptureSettings<'_>,
+        end: u64,
+    ) -> Result<()> {
+        ensure!(end >= self.next_block, "end block precedes the next block");
+        ensure!(settings.batch >= 1, "batch must be >= 1");
+        if self.last_snapshot.is_none() {
+            self.snapshot(settings, self.next_block, None).await?;
+        }
+        let mut from = self.next_block;
+        while from <= end {
+            let to = end.min(from + settings.batch - 1);
+            let events = self.events(settings, from, to).await?;
+            let mut to_block = None;
+            if !events.is_empty() {
+                let first = block_ref(settings.rpc, from).await?;
+                let last = block_ref(settings.rpc, to).await?;
+                let range_ns = (first.timestamp_ns as i64, last.timestamp_ns as i64);
+                let (root, spool) = (settings.root, settings.spool);
+                write_incrementals(root, &self.address, &events, range_ns, spool)?;
+                to_block = Some(last);
+            }
+            let (interval, mode) = (settings.snapshot_interval, settings.mode);
+            if snapshot_due(self.last_snapshot, to, end, interval, mode) {
+                self.snapshot(settings, to, to_block).await?;
+            }
+            if settings.mode == CaptureMode::Follow {
+                checkpoint::save(settings.root, &self.address, to)?;
+            }
+            from = to + 1;
+            self.next_block = from;
+        }
+        Ok(())
+    }
+
+    async fn snapshot(
+        &mut self,
+        settings: &CaptureSettings<'_>,
+        block_number: u64,
+        block: Option<BlockRef>,
+    ) -> Result<()> {
+        let block = match block {
+            Some(block) => block,
+            None => block_ref(settings.rpc, block_number).await?,
+        };
+        let (rpc, config) = (settings.rpc, settings.config);
+        let snapshot = snapshot_at(rpc, config, &self.market, block_number, &block).await?;
+        write_snapshot(settings.root, &self.address, &snapshot, settings.spool)?;
+        self.last_snapshot = Some(block_number);
+        Ok(())
+    }
+
+    /// Decode the market's order events in `[from, to]`, in chain order.
+    async fn events(
+        &self,
+        settings: &CaptureSettings<'_>,
+        from: u64,
+        to: u64,
+    ) -> Result<Vec<StoredEvent>> {
+        let rpc = settings.rpc;
+        let logs = market_logs(rpc, settings.config, &self.market, from, to).await?;
+        let mut events = Vec::new();
+        let mut cached_block: Option<(u64, BlockRef)> = None;
+        for log in &logs {
+            let block_number = parse_hex_u64(&log.block_number)?;
+            let timestamp_ns = match &log.block_timestamp {
+                Some(hex) => parse_hex_u64(hex)?
+                    .checked_mul(1_000_000_000)
+                    .context("block timestamp overflow")?,
+                None => {
+                    if cached_block.as_ref().map(|(n, _)| *n) != Some(block_number) {
+                        cached_block = Some((block_number, block_ref(rpc, block_number).await?));
+                    }
+                    cached_block.as_ref().unwrap().1.timestamp_ns
+                }
+            };
+            let ctx = CrystalBlockContext {
+                timestamp_ns,
+                block_number,
+                transaction_index: Some(parse_hex_u64(&log.transaction_index)?),
+                log_index: parse_hex_u64(&log.log_index)?,
+                transaction_hash: Some(log.transaction_hash.clone()),
+            };
+            let maker = maker_of(log);
+            let value = json!({"topics": log.topics, "data": log.data});
+            for event in decode_log(&value)? {
+                events.push(to_stored_event(&event, &ctx, &maker));
+            }
+        }
+        Ok(events)
+    }
 }
+
+#[cfg(test)]
+#[path = "capture_tests.rs"]
+mod tests;
