@@ -82,8 +82,16 @@ fn decoded_order_events_aggregate_to_event_book() {
         for (price, delta) in ask_delta {
             apply_delta(&mut asks, price, delta);
         }
-        assert_eq!(bids, event_book.bids, "bid mismatch at offset {}", block["offset"]);
-        assert_eq!(asks, event_book.asks, "ask mismatch at offset {}", block["offset"]);
+        assert_eq!(
+            bids, event_book.bids,
+            "bid mismatch at offset {}",
+            block["offset"]
+        );
+        assert_eq!(
+            asks, event_book.asks,
+            "ask mismatch at offset {}",
+            block["offset"]
+        );
     }
 }
 
@@ -95,9 +103,7 @@ fn fill_carries_maker_order_id_and_remaining() {
         for log in block["logs"].as_array().unwrap() {
             for event in decode_log(log).unwrap() {
                 if let CrystalOrderEvent::Fill {
-                    order_id,
-                    fill_raw,
-                    ..
+                    order_id, fill_raw, ..
                 } = event
                 {
                     saw_fill = true;

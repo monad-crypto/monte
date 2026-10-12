@@ -1,4 +1,5 @@
-pub(crate) const INDEX_HTML: &str = concat!(r#"<!doctype html>
+pub(crate) const INDEX_HTML: &str = concat!(
+    r#"<!doctype html>
 <html lang="en">
 <head>
 <meta charset="utf-8">
@@ -518,7 +519,9 @@ main {
     width: 100%;
   }
 }
-"#, include_str!("../../../apps/market-data-viewer/market-filters.css"), r#"
+"#,
+    include_str!("../../../apps/market-data-viewer/market-filters.css"),
+    r#"
 </style>
 </head>
 <body>
@@ -545,7 +548,9 @@ main {
   <div class="ladders" id="ladders"></div>
 </main>
 <script>
-"#, include_str!("../../../apps/market-data-viewer/market-filters.js"), r#"
+"#,
+    include_str!("../../../apps/market-data-viewer/market-filters.js"),
+    r#"
 
 const URL_PARAM_LEVELS = "levels";
 const URL_PARAM_MARKETS = "markets";
@@ -1302,4 +1307,5 @@ events.onerror = () => {
 </script>
 </body>
 </html>
-"#);
+"#
+);

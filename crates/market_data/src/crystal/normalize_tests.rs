@@ -80,7 +80,10 @@ fn normalizes_place_fill_cancel_into_order_by_order_updates() {
     let mut state = CrystalBookState::new(market());
     // Bid id=1 @ 0.02, base 100 (quote size = 100 * 1e6 * 0.02).
     let place_bid = state
-        .apply_log(&orders_updated_log(&[(2, 20_000_000, 1, 2_000_000)]), &ctx(0))
+        .apply_log(
+            &orders_updated_log(&[(2, 20_000_000, 1, 2_000_000)]),
+            &ctx(0),
+        )
         .unwrap();
     // Ask id=2 @ 0.021, base 50 (base size = 50 * 1e18).
     let place_ask = state
@@ -136,7 +139,10 @@ fn normalizes_place_fill_cancel_into_order_by_order_updates() {
         cancel[0].header.source_event_type,
         SourceEventType::Crystal(CrystalSourceEventType::OrderCanceled)
     ));
-    approx(cancel[0].as_order_book_update().unwrap().order_qty_after, 0.0);
+    approx(
+        cancel[0].as_order_book_update().unwrap().order_qty_after,
+        0.0,
+    );
 
     // Apply the whole sequence to a Feed and confirm the resulting book.
     let mut feed = Feed::new("CRYSTAL.MONUSDC");
