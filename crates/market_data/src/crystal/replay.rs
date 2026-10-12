@@ -4,13 +4,13 @@
 //! start, then applies stored incremental events after that snapshot's block.
 //! For windowed (continuation) replay the seeded book and last-applied chain
 //! position carry across calls, so each window returns only its new packets.
-use super::normalize::{CrystalBookState, seed_state};
+use super::CrystalConfig;
+use super::normalize::CrystalBookState;
 use super::seed::{SeedOrder, seed_snapshot};
 use super::store::{
     StoredSnapshot, from_stored_event, incremental_partition_root, read_incremental_file,
     read_snapshot_file, snapshot_partition_root,
 };
-use super::{CrystalConfig, CrystalMarket};
 use crate::avro_files::{
     discover_avro_files, discover_avro_files_at_or_before, ensure_avro_files_cover_end,
 };
@@ -86,11 +86,13 @@ impl CrystalHistoricalSource {
         let mut incremental_start = start;
         if !continuing {
             if let Some(snapshot) = latest_snapshot(root, &address, start)? {
-                let seed_snapshot = build_seed_snapshot(market, &snapshot)?;
+                let orders = stored_orders(&snapshot)?;
+                let timestamp_ns = snapshot.snapshot_timestamp_ns as u64;
+                let seed = seed_snapshot(market, timestamp_ns, &orders);
                 packets.push(MarketDataPacket::new(vec![
-                    MarketDataUpdate::crystal_order_book_snapshot(seed_snapshot.clone()),
+                    MarketDataUpdate::crystal_order_book_snapshot(seed),
                 ]));
-                state.book = Some(seed_state(market.clone(), &seed_snapshot));
+                state.book = Some(CrystalBookState::from_orders(market.clone(), &orders));
                 // The snapshot already reflects every event through its block, so
                 // skip anything at or before it.
                 state.last_position = Some((snapshot.block_number as u64, u64::MAX));
@@ -182,11 +184,9 @@ fn latest_snapshot(root: &Path, address: &str, target_ns: i64) -> Result<Option<
     Ok(None)
 }
 
-fn build_seed_snapshot(
-    market: &CrystalMarket,
-    snapshot: &StoredSnapshot,
-) -> Result<algo_mm_engine::BookSnapshot> {
-    let orders = snapshot
+/// A stored snapshot's orders with raw sizes, in stored (queue) order.
+pub(super) fn stored_orders(snapshot: &StoredSnapshot) -> Result<Vec<SeedOrder>> {
+    snapshot
         .orders
         .iter()
         .map(|order| {
@@ -196,14 +196,12 @@ fn build_seed_snapshot(
                     super::store::StoredSide::Sell => Side::Sell,
                 },
                 price_raw: order.price_raw.parse().context("invalid snapshot price")?,
-                order_id: order.order_id.parse().context("invalid snapshot order id")?,
+                order_id: order
+                    .order_id
+                    .parse()
+                    .context("invalid snapshot order id")?,
                 size_raw: order.size_raw.parse().context("invalid snapshot size")?,
             })
         })
-        .collect::<Result<Vec<_>>>()?;
-    Ok(seed_snapshot(
-        market,
-        snapshot.snapshot_timestamp_ns as u64,
-        &orders,
-    ))
+        .collect()
 }

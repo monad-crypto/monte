@@ -6,8 +6,6 @@
 //! reconstructed by walking the contract's FIFO order queues. Only CLOB orders
 //! are event tracked, so any AMM depth is not represented.
 mod archive;
-mod capture;
-mod checkpoint;
 mod decode;
 mod event_book;
 mod event_seed;
@@ -16,6 +14,7 @@ mod order_events;
 pub(crate) mod replay;
 mod seed;
 mod store;
+mod venue;
 
 pub use archive::run_from_env;
 pub use decode::{decode_snapshot, decode_trade, snapshot_call};

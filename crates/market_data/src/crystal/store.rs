@@ -8,26 +8,22 @@
 //!
 //! Sizes are stored as raw venue units (decimal strings), so decoding is exact;
 //! the replay layer converts to base units using the market's decimals.
-use crate::avro_files::{DAY_NS, floor_to_utc_day_start};
-use anyhow::{Context, Result, bail, ensure};
-use apache_avro::{Codec, Reader, Schema, Writer};
-use chrono::{Datelike, TimeZone, Utc};
+use anyhow::{Context, Result};
+use apache_avro::{Reader, Schema};
 use serde::{Deserialize, Serialize};
 use std::{
-    fs::{self, OpenOptions},
-    io::BufWriter,
+    fs,
     path::{Path, PathBuf},
     sync::LazyLock,
 };
 
-pub(crate) const INCREMENTAL_SCHEMA: &str =
-    include_str!("../../schemas/crystal_market_event.avsc");
+pub(crate) const INCREMENTAL_SCHEMA: &str = include_str!("../../schemas/crystal_market_event.avsc");
 pub(crate) const SNAPSHOT_SCHEMA: &str =
     include_str!("../../schemas/crystal_orderbook_snapshot.avsc");
 
-static INCREMENTAL: LazyLock<Schema> =
+pub(crate) static INCREMENTAL: LazyLock<Schema> =
     LazyLock::new(|| Schema::parse_str(INCREMENTAL_SCHEMA).expect("valid incremental schema"));
-static SNAPSHOT: LazyLock<Schema> =
+pub(crate) static SNAPSHOT: LazyLock<Schema> =
     LazyLock::new(|| Schema::parse_str(SNAPSHOT_SCHEMA).expect("valid snapshot schema"));
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -221,153 +217,6 @@ fn partition_root(root: &Path, dataset: &str, market_address: &str) -> PathBuf {
     root.join("crystal").join(dataset).join(market_address)
 }
 
-fn dated_dir(root: &Path, timestamp_ns: i64) -> Result<PathBuf> {
-    let date = Utc.timestamp_nanos(timestamp_ns);
-    Ok(root.join(format!(
-        "{:04}/{:02}/{:02}",
-        date.year(),
-        date.month(),
-        date.day()
-    )))
-}
-
-/// Publish the events found while checking one block range, split on UTC day
-/// boundaries so the shared day-partitioned discovery can find them.
-///
-/// `range_ns` holds the timestamps of the first and last blocks checked. Files
-/// are named `{start_ns}_{stop_ns}.avro` after that range, clamped to the file's
-/// UTC day, rather than after the first and last events: consecutive batches
-/// whose events share a (one-second) timestamp would otherwise get the same
-/// name. Each file is announced to `spool` (the segment spool) when set.
-pub(crate) fn write_incrementals(
-    root: &Path,
-    market_address: &str,
-    events: &[StoredEvent],
-    range_ns: (i64, i64),
-    spool: Option<&Path>,
-) -> Result<()> {
-    if events.is_empty() {
-        return Ok(());
-    }
-    let base = partition_root(root, "incremental", market_address);
-    let mut start = 0;
-    while start < events.len() {
-        let day_start_ns = floor_to_utc_day_start(events[start].timestamp_ns);
-        let count = events[start..]
-            .iter()
-            .take_while(|e| floor_to_utc_day_start(e.timestamp_ns) == day_start_ns)
-            .count();
-        let group = &events[start..start + count];
-        let dir = dated_dir(&base, day_start_ns)?;
-        // Clamp to the day, and never exclude an event even if block timestamps
-        // and event timestamps disagree.
-        let start_ns = range_ns.0.max(day_start_ns).min(group[0].timestamp_ns);
-        let stop_ns = range_ns
-            .1
-            .min(day_start_ns + DAY_NS - 1)
-            .max(group[count - 1].timestamp_ns);
-        let name = format!("{start_ns}_{stop_ns}.avro");
-        let matches = |path: &Path| Ok(read_incremental_file(path)? == group);
-        let window = (start_ns, stop_ns);
-        write_records(&dir, &name, &INCREMENTAL, group, window, matches, spool)?;
-        start += count;
-    }
-    Ok(())
-}
-
-/// Publish one full-book snapshot to its own single-record file.
-pub(crate) fn write_snapshot(
-    root: &Path,
-    market_address: &str,
-    snapshot: &StoredSnapshot,
-    spool: Option<&Path>,
-) -> Result<()> {
-    let base = partition_root(root, "snapshot", market_address);
-    let timestamp_ns = snapshot.snapshot_timestamp_ns;
-    let dir = dated_dir(&base, timestamp_ns)?;
-    let name = format!("{timestamp_ns}_{timestamp_ns}.avro");
-    let rows = std::slice::from_ref(snapshot);
-    let matches = |path: &Path| Ok(read_snapshot_file(path)? == rows);
-    let window = (timestamp_ns, timestamp_ns);
-    write_records(&dir, &name, &SNAPSHOT, rows, window, matches, spool)
-}
-
-/// Avro OCF codec from `AVRO_CODEC`, matching the other market-data writers
-/// (default `zstandard`).
-fn configured_codec() -> Result<Codec> {
-    match std::env::var("AVRO_CODEC") {
-        Ok(value) => match value.trim().to_ascii_lowercase().as_str() {
-            "null" => Ok(Codec::Null),
-            "deflate" => Ok(Codec::Deflate),
-            "zstandard" | "zstd" => Ok(Codec::Zstandard(Default::default())),
-            other => bail!("unsupported AVRO_CODEC {other}"),
-        },
-        Err(_) => Ok(Codec::Zstandard(Default::default())),
-    }
-}
-
-fn write_records<T: Serialize>(
-    dir: &Path,
-    name: &str,
-    schema: &Schema,
-    rows: &[T],
-    window: (i64, i64),
-    matches_existing: impl FnOnce(&Path) -> Result<bool>,
-    spool: Option<&Path>,
-) -> Result<()> {
-    fs::create_dir_all(dir)?;
-    let path = dir.join(name);
-    if !path.exists() {
-        publish_records(dir, name, &path, schema, rows)?;
-    } else {
-        // A restarted service may republish a batch it already wrote; that is
-        // only harmless if the contents match. Skipping different rows would
-        // silently lose them, so fail instead: after a restart the batch is
-        // re-cut from the checkpoint and normally gets a different name.
-        ensure!(
-            matches_existing(&path)?,
-            "refusing to skip {}: the existing file has different contents",
-            path.display()
-        );
-    }
-    // Announce even an existing file: re-announcing repairs a file whose event
-    // was lost to a crash. Ingestion upserts by object key, so duplicates are
-    // harmless.
-    if let Some(spool) = spool {
-        crate::avro_files::write_segment_spool_event(spool, &path, window.0, window.1)?;
-    }
-    Ok(())
-}
-
-fn publish_records<T: Serialize>(
-    dir: &Path,
-    name: &str,
-    path: &Path,
-    schema: &Schema,
-    rows: &[T],
-) -> Result<()> {
-    let temporary = dir.join(format!(".{name}.partial"));
-    let file = OpenOptions::new()
-        .write(true)
-        .create(true)
-        .truncate(true)
-        .open(&temporary)?;
-    let mut writer = Writer::builder()
-        .schema(schema)
-        .writer(BufWriter::new(file))
-        .codec(configured_codec()?)
-        .build();
-    for row in rows {
-        writer.append_ser(row)?;
-    }
-    let mut output = writer.into_inner()?;
-    std::io::Write::flush(&mut output)?;
-    output.get_ref().sync_all()?;
-    fs::hard_link(&temporary, path)?;
-    fs::remove_file(temporary)?;
-    Ok(())
-}
-
 pub(crate) fn incremental_partition_root(root: &Path, market_address: &str) -> PathBuf {
     partition_root(root, "incremental", market_address)
 }
@@ -376,25 +225,9 @@ pub(crate) fn snapshot_partition_root(root: &Path, market_address: &str) -> Path
     partition_root(root, "snapshot", market_address)
 }
 
-/// Block number of the most recent snapshot already captured for a market, used
-/// to resume follow-mode capture after a restart. `None` if no snapshot exists.
-pub(crate) fn latest_snapshot_block(root: &Path, market_address: &str) -> Result<Option<u64>> {
-    let files = crate::avro_files::discover_avro_files_at_or_before(
-        &snapshot_partition_root(root, market_address),
-        i64::MAX,
-    )?;
-    // discover_avro_files_at_or_before returns most-recent first.
-    for path in files {
-        if let Some(snapshot) = read_snapshot_file(&path)?.into_iter().next_back() {
-            return Ok(Some(u64::try_from(snapshot.block_number)?));
-        }
-    }
-    Ok(None)
-}
-
 pub(crate) fn read_incremental_file(path: &Path) -> Result<Vec<StoredEvent>> {
-    let file = fs::File::open(path)
-        .with_context(|| format!("failed to open {}", path.display()))?;
+    let file =
+        fs::File::open(path).with_context(|| format!("failed to open {}", path.display()))?;
     let reader = Reader::new(file).with_context(|| format!("failed to read {}", path.display()))?;
     let mut events = Vec::new();
     for value in reader {
@@ -405,8 +238,8 @@ pub(crate) fn read_incremental_file(path: &Path) -> Result<Vec<StoredEvent>> {
 }
 
 pub(crate) fn read_snapshot_file(path: &Path) -> Result<Vec<StoredSnapshot>> {
-    let file = fs::File::open(path)
-        .with_context(|| format!("failed to open {}", path.display()))?;
+    let file =
+        fs::File::open(path).with_context(|| format!("failed to open {}", path.display()))?;
     let reader = Reader::new(file).with_context(|| format!("failed to read {}", path.display()))?;
     let mut snapshots = Vec::new();
     for value in reader {
@@ -415,6 +248,34 @@ pub(crate) fn read_snapshot_file(path: &Path) -> Result<Vec<StoredSnapshot>> {
             .push(apache_avro::from_value(&value).context("invalid CrystalOrderBookSnapshot")?);
     }
     Ok(snapshots)
+}
+
+/// Write `rows` as one `dataset` file for tests, the way capture publishes it.
+#[cfg(test)]
+pub(crate) fn write_test_file<T: Serialize>(
+    root: &Path,
+    dataset: &str,
+    market_address: &str,
+    rows: &[T],
+    window_ns: (i64, i64),
+) -> PathBuf {
+    let schema: &Schema = match dataset {
+        "incremental" => &INCREMENTAL,
+        _ => &SNAPSHOT,
+    };
+    let rows: Vec<_> = rows
+        .iter()
+        .map(|row| apache_avro::to_value(row).unwrap())
+        .collect();
+    let file = crate::onchain::files::WindowFile {
+        market_dir: partition_root(root, dataset, market_address),
+        start_ns: window_ns.0,
+        end_ns: window_ns.1,
+        schema,
+        rows: &rows,
+        metadata: &[],
+    };
+    crate::onchain::files::publish(&file, apache_avro::Codec::Null, None).unwrap()
 }
 
 #[cfg(test)]

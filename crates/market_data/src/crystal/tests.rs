@@ -148,7 +148,7 @@ fn calldata_uses_router_signature_and_exact_price_buckets() {
 fn order_by_order_archive_round_trip() {
     use super::store::{
         StoredEvent, StoredEventType, StoredSide, StoredSnapshot, StoredSnapshotOrder,
-        write_incrementals, write_snapshot,
+        write_test_file,
     };
     use algo_mm_engine::{MarketDataUpdatePayload, TradeOrderUpdate};
 
@@ -191,7 +191,16 @@ fn order_by_order_archive_round_trip() {
             },
         ],
     };
-    write_snapshot(&dir, &address, &snapshot, None).unwrap();
+    write_test_file(
+        &dir,
+        "snapshot",
+        &address,
+        std::slice::from_ref(&snapshot),
+        (
+            snapshot.snapshot_timestamp_ns,
+            snapshot.snapshot_timestamp_ns,
+        ),
+    );
 
     let event = |block: i64, log: i64, event_type, side, price: &str, id: &str| StoredEvent {
         timestamp_ns: base + block * 1_000_000_000,
@@ -212,23 +221,47 @@ fn order_by_order_archive_round_trip() {
         // block 1001: place a new bid id 7.
         StoredEvent {
             size_raw: Some("975000".into()),
-            ..event(1, 0, StoredEventType::OrderPlaced, StoredSide::Buy, "19500000", "7")
+            ..event(
+                1,
+                0,
+                StoredEventType::OrderPlaced,
+                StoredSide::Buy,
+                "19500000",
+                "7",
+            )
         },
         // block 1002: taker sell fills 30 base of bid id 5, leaving 70.
         StoredEvent {
             fill_raw: Some("600000".into()),
             remaining_raw: Some("1400000".into()),
             maker: "0xowner".into(),
-            ..event(2, 0, StoredEventType::Fill, StoredSide::Buy, "20000000", "5")
+            ..event(
+                2,
+                0,
+                StoredEventType::Fill,
+                StoredSide::Buy,
+                "20000000",
+                "5",
+            )
         },
         // block 1003: cancel ask id 6.
         StoredEvent {
             size_raw: Some((50u128 * 10u128.pow(18)).to_string()),
-            ..event(3, 0, StoredEventType::OrderCanceled, StoredSide::Sell, "21000000", "6")
+            ..event(
+                3,
+                0,
+                StoredEventType::OrderCanceled,
+                StoredSide::Sell,
+                "21000000",
+                "6",
+            )
         },
     ];
-    let range_ns = (events[0].timestamp_ns, events[events.len() - 1].timestamp_ns);
-    write_incrementals(&dir, &address, &events, range_ns, None).unwrap();
+    let range_ns = (
+        events[0].timestamp_ns,
+        events[events.len() - 1].timestamp_ns,
+    );
+    write_test_file(&dir, "incremental", &address, &events, range_ns);
 
     let source = replay::CrystalHistoricalSource::new(Some(config_path)).unwrap();
     let instrument = InstrumentId::from("CRYSTAL.MONUSDC");
@@ -286,8 +319,8 @@ fn order_by_order_archive_round_trip() {
 
 #[test]
 fn overlapping_files_after_a_restart_replay_each_log_once() {
+    use super::store::write_test_file;
     use super::store::{StoredEvent, StoredEventType, StoredSide, StoredSnapshot};
-    use super::store::{write_incrementals, write_snapshot};
 
     let dir = std::env::temp_dir().join(format!("crystal-overlap-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
@@ -308,7 +341,16 @@ fn overlapping_files_after_a_restart_replay_each_log_once() {
         block_hash: "0xseed".into(),
         orders: vec![],
     };
-    write_snapshot(&dir, &address, &snapshot, None).unwrap();
+    write_test_file(
+        &dir,
+        "snapshot",
+        &address,
+        std::slice::from_ref(&snapshot),
+        (
+            snapshot.snapshot_timestamp_ns,
+            snapshot.snapshot_timestamp_ns,
+        ),
+    );
     let placed = |block: i64, log: i64, id: &str| StoredEvent {
         timestamp_ns: base + block * 1_000_000_000,
         block_number: 1000 + block,
@@ -346,13 +388,40 @@ fn overlapping_files_after_a_restart_replay_each_log_once() {
     recut.push(placed(3, 4, "9"));
     // The same events published once, as the expected replay.
     let single = dir.join("single");
-    write_snapshot(&single, &address, &snapshot, None).unwrap();
-    write_incrementals(&single, &address, &recut, (base, base + 4 * second), None).unwrap();
+    write_test_file(
+        &single,
+        "snapshot",
+        &address,
+        std::slice::from_ref(&snapshot),
+        (
+            snapshot.snapshot_timestamp_ns,
+            snapshot.snapshot_timestamp_ns,
+        ),
+    );
+    write_test_file(
+        &single,
+        "incremental",
+        &address,
+        &recut,
+        (base, base + 4 * second),
+    );
 
-    write_incrementals(&dir, &address, &batch, (base, base + 2 * second), None).unwrap();
+    write_test_file(
+        &dir,
+        "incremental",
+        &address,
+        &batch,
+        (base, base + 2 * second),
+    );
     // A restart before the checkpoint re-cuts the batch from the same block
     // into a longer range, so the same logs land in a second file.
-    write_incrementals(&dir, &address, &recut, (base, base + 4 * second), None).unwrap();
+    write_test_file(
+        &dir,
+        "incremental",
+        &address,
+        &recut,
+        (base, base + 4 * second),
+    );
 
     let packets = load(&dir);
     let updates: usize = packets.iter().map(|packet| packet.updates().len()).sum();

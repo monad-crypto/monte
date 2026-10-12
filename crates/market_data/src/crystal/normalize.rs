@@ -18,12 +18,14 @@
 //! self-heals once a later event references a known order.
 use super::CrystalMarket;
 use super::order_events::{CrystalOrderEvent, decode_log};
+use super::seed::{SeedOrder, seed_snapshot};
 use algo_mm_core::Side;
 use algo_mm_engine::{
     BookSnapshot, CrystalSourceEventType, CrystalTradeOrderUpdate, MarketDataUpdate,
 };
 use algo_mm_feed::{BlockchainAttrs, BookUpdate, OrderBookUpdate, TradeUpdate};
 use anyhow::Result;
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::HashMap;
 
@@ -37,18 +39,25 @@ pub(crate) struct CrystalBlockContext {
     pub transaction_hash: Option<String>,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 struct CrystalRestingOrder {
     side: Side,
     price_raw: u128,
-    base_qty: f64,
+    order_id: u128,
+    /// Raw on-chain size: quote units for bids, base units for asks.
+    size_raw: u128,
+    /// Queue position: orders at a price fill in ascending order.
+    queue: u64,
 }
 
-/// Per-order Crystal book that emits normalized order-by-order updates.
+/// Per-order Crystal book that emits normalized order-by-order updates. It
+/// keeps raw on-chain sizes, so it also yields exact archive snapshots.
+#[derive(Clone, Serialize, Deserialize)]
 pub(crate) struct CrystalBookState {
     market: CrystalMarket,
     instrument: String,
     orders: HashMap<String, CrystalRestingOrder>,
+    next_queue: u64,
 }
 
 fn order_key(price_raw: u128, order_id: u128) -> String {
@@ -69,7 +78,50 @@ impl CrystalBookState {
             market,
             instrument,
             orders: HashMap::new(),
+            next_queue: 0,
         }
+    }
+
+    /// A book holding `orders`, in queue order within each price level.
+    pub(crate) fn from_orders(market: CrystalMarket, orders: &[SeedOrder]) -> Self {
+        let mut state = Self::new(market);
+        for order in orders {
+            state.insert(order.side, order.price_raw, order.order_id, order.size_raw);
+        }
+        state
+    }
+
+    fn insert(&mut self, side: Side, price_raw: u128, order_id: u128, size_raw: u128) {
+        let queue = self.next_queue;
+        self.next_queue += 1;
+        let order = CrystalRestingOrder {
+            side,
+            price_raw,
+            order_id,
+            size_raw,
+            queue,
+        };
+        self.orders.insert(order_key(price_raw, order_id), order);
+    }
+
+    /// Resting orders sorted by side, price, then queue position.
+    pub(crate) fn orders(&self) -> Vec<SeedOrder> {
+        let mut orders: Vec<&CrystalRestingOrder> = self.orders.values().collect();
+        orders.sort_by_key(|order| (order.side == Side::Sell, order.price_raw, order.queue));
+        orders
+            .into_iter()
+            .map(|order| SeedOrder {
+                side: order.side,
+                price_raw: order.price_raw,
+                order_id: order.order_id,
+                size_raw: order.size_raw,
+            })
+            .collect()
+    }
+
+    /// Normalized book snapshot for the live feed.
+    pub(crate) fn book_snapshot(&self, timestamp_ns: u64) -> BookSnapshot {
+        seed_snapshot(&self.market, timestamp_ns, &self.orders())
     }
 
     /// Convert a raw on-chain size to base units. Bid sizes are quote
@@ -77,27 +129,27 @@ impl CrystalBookState {
     /// base denominated.
     fn to_base(&self, side: Side, price: f64, raw: u128) -> f64 {
         match side {
-            Side::Buy => {
-                raw as f64 / 10_f64.powi(self.market.quote_decimals as i32) / price
-            }
+            Side::Buy => raw as f64 / 10_f64.powi(self.market.quote_decimals as i32) / price,
             Side::Sell => raw as f64 / 10_f64.powi(self.market.base_decimals as i32),
         }
+    }
+
+    fn base_qty(&self, order: &CrystalRestingOrder) -> f64 {
+        let price = self.market.price(order.price_raw);
+        self.to_base(order.side, price, order.size_raw)
     }
 
     fn quantity_at(&self, side: Side, price_raw: u128) -> f64 {
         self.orders
             .values()
             .filter(|order| order.side == side && order.price_raw == price_raw)
-            .map(|order| order.base_qty)
+            .map(|order| self.base_qty(order))
             .sum()
     }
 
     fn attrs(&self, ctx: &CrystalBlockContext) -> BlockchainAttrs {
-        let attrs = BlockchainAttrs::new_optional(
-            ctx.block_number,
-            ctx.transaction_index,
-            ctx.log_index,
-        );
+        let attrs =
+            BlockchainAttrs::new_optional(ctx.block_number, ctx.transaction_index, ctx.log_index);
         match &ctx.transaction_hash {
             Some(hash) => attrs.with_transaction_hash(hash.clone()),
             None => attrs,
@@ -171,14 +223,7 @@ impl CrystalBookState {
                 let price = self.market.price(price_raw);
                 let base = self.to_base(side, price, size_raw);
                 let qty_before = self.quantity_at(side, price_raw);
-                self.orders.insert(
-                    order_key(price_raw, order_id),
-                    CrystalRestingOrder {
-                        side,
-                        price_raw,
-                        base_qty: base,
-                    },
-                );
+                self.insert(side, price_raw, order_id, size_raw);
                 let qty_after = self.quantity_at(side, price_raw);
                 let obu = self.order_book_update(
                     ctx,
@@ -208,9 +253,7 @@ impl CrystalBookState {
                     return; // untracked order: missed a prior event; self-heals
                 }
                 let qty_after = self.quantity_at(side, price_raw);
-                let obu = self.order_book_update(
-                    ctx, side, price, qty_before, qty_after, key, 0.0,
-                );
+                let obu = self.order_book_update(ctx, side, price, qty_before, qty_after, key, 0.0);
                 updates.push(MarketDataUpdate::crystal_order_update(
                     self.instrument.clone(),
                     CrystalSourceEventType::OrderCanceled,
@@ -225,19 +268,18 @@ impl CrystalBookState {
             } => {
                 let key = order_key(price_raw, order_id);
                 let price = self.market.price(price_raw);
-                let removed_base = self.to_base(side, price, removed_raw);
                 let qty_before = self.quantity_at(side, price_raw);
-                let remaining = match self.orders.get_mut(&key) {
+                let remaining_raw = match self.orders.get_mut(&key) {
                     Some(order) => {
-                        order.base_qty = (order.base_qty - removed_base).max(0.0);
-                        order.base_qty
+                        order.size_raw = order.size_raw.saturating_sub(removed_raw);
+                        order.size_raw
                     }
                     None => return, // untracked order: self-heals
                 };
+                let remaining = self.to_base(side, price, remaining_raw);
                 let qty_after = self.quantity_at(side, price_raw);
-                let obu = self.order_book_update(
-                    ctx, side, price, qty_before, qty_after, key, remaining,
-                );
+                let obu =
+                    self.order_book_update(ctx, side, price, qty_before, qty_after, key, remaining);
                 updates.push(MarketDataUpdate::crystal_order_update(
                     self.instrument.clone(),
                     CrystalSourceEventType::OrderDecreased,
@@ -262,13 +304,16 @@ impl CrystalBookState {
                 if !tracked {
                     // Untracked maker order: still print the trade, but leave the
                     // book to self-heal. Emit a plain public trade.
-                    updates.push(MarketDataUpdate::trade_update(self.instrument.clone(), trade));
+                    updates.push(MarketDataUpdate::trade_update(
+                        self.instrument.clone(),
+                        trade,
+                    ));
                     return;
                 }
-                if remaining_base <= 0.0 {
+                if remaining_raw == 0 {
                     self.orders.remove(&key);
                 } else if let Some(order) = self.orders.get_mut(&key) {
-                    order.base_qty = remaining_base;
+                    order.size_raw = remaining_raw;
                 }
                 let qty_after = self.quantity_at(maker_side, price_raw);
                 let obu = self.order_book_update(
@@ -301,34 +346,6 @@ impl CrystalBookState {
             }
         }
     }
-}
-
-/// Build the per-order snapshot seed used to prime replay from a captured
-/// order-level snapshot.
-pub(crate) fn seed_state(market: CrystalMarket, snapshot: &BookSnapshot) -> CrystalBookState {
-    let mut state = CrystalBookState::new(market);
-    for (side, levels) in [(Side::Buy, &snapshot.bids), (Side::Sell, &snapshot.asks)] {
-        for level in levels {
-            for order in &level.orders {
-                if let Some(id) = &order.order_id {
-                    let price_raw = id
-                        .as_str()
-                        .split_once(':')
-                        .and_then(|(price, _)| price.parse::<u128>().ok())
-                        .unwrap_or(0);
-                    state.orders.insert(
-                        id.as_str().to_owned(),
-                        CrystalRestingOrder {
-                            side,
-                            price_raw,
-                            base_qty: order.quantity,
-                        },
-                    );
-                }
-            }
-        }
-    }
-    state
 }
 
 #[cfg(test)]
