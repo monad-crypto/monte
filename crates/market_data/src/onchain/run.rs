@@ -121,6 +121,18 @@ pub(crate) async fn run<V: OnchainVenue>(
     publisher: &str,
 ) -> Result<()> {
     let source = RpcLogSource::new(rpc.clone());
+    run_with_source(venue, &source, rpc, config, publisher).await
+}
+
+/// As [`run`], but reading logs from `source`. Block headers still come from
+/// `rpc`, and so does finality.
+pub(crate) async fn run_with_source<V: OnchainVenue>(
+    venue: V,
+    source: &impl LogSource,
+    rpc: EvmRpcClient,
+    config: &RunConfig,
+    publisher: &str,
+) -> Result<()> {
     // Report the mode the environment resolved to. A misspelled END_BLOCK
     // silently becomes a live run, which no amount of validation can catch,
     // so say plainly which one is starting.
@@ -150,12 +162,10 @@ pub(crate) async fn run<V: OnchainVenue>(
                 .start
                 .context("START_BLOCK is required with END_BLOCK")?;
             let settings = config.settings(false);
-            let mut engine = Engine::open(venue, &source, &settings, start).await?;
+            let mut engine = Engine::open(venue, source, &settings, start).await?;
             let mut no_live = NoLive;
-            engine
-                .capture_to(&source, &settings, &mut no_live, end)
-                .await?;
-            engine.finish(&source, &settings).await
+            engine.capture_to(source, &settings, &mut no_live, end).await?;
+            engine.finish(source, &settings).await
         }
         None => {
             let label = venue.exchange();
@@ -171,7 +181,7 @@ pub(crate) async fn run<V: OnchainVenue>(
             let mut tracker = MonadBlockTracker::new(rpc, label);
             follow(
                 venue,
-                &source,
+                source,
                 &config.settings(true),
                 start,
                 &mut tracker,

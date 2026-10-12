@@ -1,7 +1,7 @@
 //! Where the engine reads logs and block headers from.
 use super::BlockRef;
 use crate::evm_rpc::{EvmRpcClient, RpcLog, parse_hex_u64, to_hex_quantity};
-use anyhow::{Context, Result};
+use anyhow::{Context, Result, bail};
 use serde_json::{Value as JsonValue, json};
 use std::{cell::RefCell, collections::BTreeMap, future::Future, time::Duration};
 
@@ -113,5 +113,96 @@ impl LogSource for RpcLogSource {
             blocks.pop_first();
         }
         Ok(block)
+    }
+}
+
+/// Logs from a ClickHouse mirror of the chain, with block headers still from
+/// JSON-RPC. Bounded backfills can read years of logs this way far faster than
+/// `eth_getLogs` allows.
+pub(crate) struct ClickHouseLogSource {
+    clickhouse: crate::clickhouse::ClickHouseClient,
+    blocks: RpcLogSource,
+}
+
+impl ClickHouseLogSource {
+    pub(crate) fn new(clickhouse: crate::clickhouse::ClickHouseClient, rpc: EvmRpcClient) -> Self {
+        Self {
+            clickhouse,
+            blocks: RpcLogSource::new(rpc),
+        }
+    }
+}
+
+/// The address and topic0 list an `eth_getLogs` filter selects, which is all
+/// ClickHouse indexes by. A filter it cannot express is an error rather than a
+/// silently wider query.
+fn filter_address_and_topics(filter: &JsonValue) -> Result<(String, Vec<String>)> {
+    let address = filter["address"]
+        .as_str()
+        .context("ClickHouse log source needs a single address per filter")?
+        .to_owned();
+    let topics = match &filter["topics"][0] {
+        JsonValue::Array(topics) => topics
+            .iter()
+            .map(|topic| {
+                topic
+                    .as_str()
+                    .map(str::to_owned)
+                    .context("topic0 must be a string")
+            })
+            .collect::<Result<Vec<_>>>()?,
+        JsonValue::String(topic) => vec![topic.clone()],
+        JsonValue::Null => Vec::new(),
+        other => bail!("unsupported topic0 filter {other}"),
+    };
+    Ok((address, topics))
+}
+
+impl LogSource for ClickHouseLogSource {
+    async fn logs(&self, filters: &[JsonValue], from: u64, to: u64) -> Result<Vec<RpcLog>> {
+        let mut logs = Vec::new();
+        for filter in filters {
+            let (address, topics) = filter_address_and_topics(filter)?;
+            let topics: Vec<&str> = topics.iter().map(String::as_str).collect();
+            logs.extend(
+                self.clickhouse
+                    .logs_by_address(&address, &topics, from, to)
+                    .await
+                    .with_context(|| {
+                        format!("failed to fetch ClickHouse logs in blocks {from}..{to}")
+                    })?,
+            );
+        }
+        logs.retain(|log| log.removed != Some(true));
+        logs.sort_by_key(log_position);
+        Ok(logs)
+    }
+
+    async fn block(&self, number: u64) -> Result<BlockRef> {
+        self.blocks.block(number).await
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn filter_translation_keeps_the_address_and_every_topic0() {
+        let filter = json!({
+            "address": "0xabc",
+            "topics": [["0x11", "0x22"], ["0x33"]],
+        });
+        let (address, topics) = filter_address_and_topics(&filter).unwrap();
+        assert_eq!(address, "0xabc");
+        assert_eq!(topics, ["0x11", "0x22"], "only topic0 is indexed");
+    }
+
+    #[test]
+    fn a_filter_clickhouse_cannot_express_is_an_error_not_a_wider_query() {
+        // Several addresses would silently widen into "every address".
+        let filter = json!({"address": ["0xabc", "0xdef"], "topics": [["0x11"]]});
+        let error = filter_address_and_topics(&filter).unwrap_err().to_string();
+        assert!(error.contains("single address"), "{error}");
     }
 }
