@@ -91,14 +91,15 @@ pub(crate) trait OnchainVenue {
     ) -> Result<BlockOutput>;
 
     /// Archive snapshot row of `market`'s book after block `at`, stamped
-    /// `timestamp_ns`.
+    /// `timestamp_ns`. `None` declines the snapshot, for a venue that bounds
+    /// which timestamps it persists.
     fn snapshot(
         &self,
         state: &Self::State,
         market: usize,
         at: &BlockRef,
         timestamp_ns: i64,
-    ) -> Result<AvroValue>;
+    ) -> Result<Option<AvroValue>>;
 
     /// Live-feed snapshot of `market`'s book, if the venue publishes one.
     fn live_snapshot(

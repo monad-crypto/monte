@@ -16,7 +16,9 @@ const SNAPSHOT_SECONDS: i64 = 60;
 /// Settings every on-chain writer reads the same way.
 pub(crate) struct RunConfig {
     pub root: PathBuf,
-    pub start: u64,
+    /// `None` in follow mode means start at the finalized head, for a writer
+    /// whose services never set it because they resume from a checkpoint.
+    pub start: Option<u64>,
     /// Inclusive; `None` follows finalized blocks indefinitely.
     pub end: Option<u64>,
     segment_seconds: i64,
@@ -42,21 +44,35 @@ impl RunConfig {
     /// `SEGMENT_SECONDS` (default 900), `BATCH_BLOCKS` (default 100),
     /// `AVRO_CODEC`, and `MARKET_DATA_SEGMENT_SPOOL`.
     pub(crate) fn from_env() -> Result<Self> {
+        Self::from_env_default_follow(false)
+    }
+
+    /// As [`Self::from_env`], but `default_follow` decides what an unset
+    /// `FOLLOW` means. Writers that predate the engine treat "no `END_BLOCK`"
+    /// as live mode, so their deployed services set neither.
+    pub(crate) fn from_env_default_follow(default_follow: bool) -> Result<Self> {
         let root =
             PathBuf::from(env::var("MARKET_DATA_ROOT").context("MARKET_DATA_ROOT is required")?);
-        let start = env_u64("START_BLOCK")?.context("START_BLOCK is required")?;
+        let start = env_u64("START_BLOCK")?;
         let end = env_u64("END_BLOCK")?;
-        let follow = match env::var("FOLLOW").as_deref().unwrap_or("false") {
-            "true" => true,
-            "false" => false,
-            other => bail!("FOLLOW must be true or false, got {other}"),
+        let follow = match env::var("FOLLOW") {
+            Err(_) => default_follow,
+            Ok(value) => match value.as_str() {
+                "true" => true,
+                "false" => false,
+                other => bail!("FOLLOW must be true or false, got {other}"),
+            },
         };
         ensure!(
             follow != end.is_some(),
             "set exactly one of END_BLOCK or FOLLOW=true"
         );
         ensure!(
-            end.is_none_or(|end| end >= start),
+            end.is_none() || start.is_some(),
+            "START_BLOCK is required with END_BLOCK"
+        );
+        ensure!(
+            !matches!((start, end), (Some(start), Some(end)) if end < start),
             "END_BLOCK precedes START_BLOCK"
         );
         for ignored in ["CONFIRMATIONS", "CRYSTAL_SNAPSHOT_INTERVAL_BLOCKS"] {
@@ -116,8 +132,11 @@ pub(crate) async fn run<V: OnchainVenue>(
                 end <= finalized,
                 "END_BLOCK {end} is not finalized yet (finalized: {finalized})"
             );
+            let start = config
+                .start
+                .context("START_BLOCK is required with END_BLOCK")?;
             let settings = config.settings(false);
-            let mut engine = Engine::open(venue, &source, &settings, config.start).await?;
+            let mut engine = Engine::open(venue, &source, &settings, start).await?;
             let mut no_live = NoLive;
             engine
                 .capture_to(&source, &settings, &mut no_live, end)
@@ -127,12 +146,20 @@ pub(crate) async fn run<V: OnchainVenue>(
         None => {
             let label = venue.exchange();
             let mut sink = NatsLiveSink::from_env(publisher, &label.to_ascii_lowercase());
+            let start = match config.start {
+                Some(start) => start,
+                None => {
+                    let (finalized, _) = rpc.finalized_head().await?;
+                    eprintln!("{label}: no START_BLOCK; starting at finalized block {finalized}");
+                    finalized
+                }
+            };
             let mut tracker = MonadBlockTracker::new(rpc, label);
             follow(
                 venue,
                 &source,
                 &config.settings(true),
-                config.start,
+                start,
                 &mut tracker,
                 &mut sink,
             )

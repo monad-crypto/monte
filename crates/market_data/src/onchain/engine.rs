@@ -295,9 +295,12 @@ impl<V: OnchainVenue> Engine<V> {
     /// schedule the next snapshot.
     fn boundary(&mut self, settings: &EngineSettings<'_>, timestamp_ns: i64) -> Result<()> {
         for index in 0..self.venue.markets().len() {
-            let row = self
-                .venue
-                .snapshot(&self.state, index, &self.last_block, timestamp_ns)?;
+            let Some(row) =
+                self.venue
+                    .snapshot(&self.state, index, &self.last_block, timestamp_ns)?
+            else {
+                continue;
+            };
             let Self { venue, window, .. } = self;
             let key = &venue.markets()[index];
             window

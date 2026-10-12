@@ -119,11 +119,11 @@ impl OnchainVenue for BenchVenue {
         _market: usize,
         at: &BlockRef,
         _timestamp_ns: i64,
-    ) -> Result<AvroValue> {
-        Ok(AvroValue::Record(vec![(
+    ) -> Result<Option<AvroValue>> {
+        Ok(Some(AvroValue::Record(vec![(
             "block".into(),
             AvroValue::Long(at.number as i64),
-        )]))
+        )])))
     }
     fn live_snapshot(&self, _: &i64, _: usize, _: i64) -> Option<MarketDataUpdate> {
         None

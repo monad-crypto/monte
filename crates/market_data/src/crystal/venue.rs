@@ -204,7 +204,7 @@ impl OnchainVenue for CrystalVenue {
         market: usize,
         at: &BlockRef,
         timestamp_ns: i64,
-    ) -> Result<AvroValue> {
+    ) -> Result<Option<AvroValue>> {
         let orders = state.books[market]
             .orders()
             .into_iter()
@@ -221,7 +221,9 @@ impl OnchainVenue for CrystalVenue {
             block_hash: at.hash.clone(),
             orders,
         };
-        apache_avro::to_value(snapshot).context("failed to encode Crystal snapshot")
+        apache_avro::to_value(snapshot)
+            .context("failed to encode Crystal snapshot")
+            .map(Some)
     }
 
     fn live_snapshot(

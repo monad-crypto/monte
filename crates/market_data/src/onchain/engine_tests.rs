@@ -158,12 +158,12 @@ impl OnchainVenue for FakeVenue {
         _market: usize,
         at: &BlockRef,
         timestamp_ns: i64,
-    ) -> Result<AvroValue> {
-        Ok(AvroValue::Record(vec![
+    ) -> Result<Option<AvroValue>> {
+        Ok(Some(AvroValue::Record(vec![
             ("timestampNs".into(), AvroValue::Long(timestamp_ns)),
             ("block".into(), AvroValue::Long(at.number as i64)),
             ("events".into(), AvroValue::Long(*state)),
-        ]))
+        ])))
     }
     fn live_snapshot(
         &self,
