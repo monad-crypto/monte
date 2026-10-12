@@ -248,8 +248,13 @@ impl<V: OnchainVenue> Engine<V> {
                 let boundary =
                     first_block_at_or_after(source, lo, to, self.next_boundary_ns).await?;
                 let later = blocks.split_off(&boundary);
-                self.apply(source, sink, std::mem::replace(&mut blocks, later))
-                    .await?;
+                self.apply(
+                    source,
+                    sink,
+                    std::mem::replace(&mut blocks, later),
+                    boundary - 1,
+                )
+                .await?;
                 self.last_block = source.block(boundary - 1).await?;
                 if self.next_boundary_ns == self.window.start_ns + settings.segment_ns {
                     // Verify before publishing: the window's rows are already
@@ -267,7 +272,7 @@ impl<V: OnchainVenue> Engine<V> {
                 }
                 lo = boundary;
             }
-            self.apply(source, sink, blocks).await?;
+            self.apply(source, sink, blocks, to).await?;
             self.last_block = to_block;
             self.next_block = to + 1;
         }
@@ -337,9 +342,21 @@ impl<V: OnchainVenue> Engine<V> {
         &mut self,
         source: &impl LogSource,
         sink: &mut impl LiveSink,
-        blocks: BTreeMap<u64, Vec<RpcLog>>,
+        mut blocks: BTreeMap<u64, Vec<RpcLog>>,
+        through: u64,
     ) -> Result<()> {
-        for (number, logs) in blocks {
+        loop {
+            // A venue may need a block it has no logs in. Re-ask after each
+            // one, since applying a block can schedule a later one.
+            let scheduled = self
+                .venue
+                .next_scheduled_block(&self.state, self.last_block.number)
+                .filter(|block| *block <= through);
+            let next = blocks.keys().next().copied();
+            let Some(number) = next.into_iter().chain(scheduled).min() else {
+                break;
+            };
+            let logs = blocks.remove(&number).unwrap_or_default();
             let block = match block_ref_from_logs(number, &logs) {
                 Some(block) => block,
                 None => source.block(number).await?,
@@ -371,6 +388,7 @@ impl<V: OnchainVenue> Engine<V> {
                     sink.publish(exchange, kind, market, block.timestamp_ns, updates);
                 }
             }
+            self.last_block = block;
         }
         Ok(())
     }

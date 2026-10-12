@@ -115,6 +115,15 @@ pub(crate) trait OnchainVenue {
         Ok(())
     }
 
+    /// The next block after `after` this venue must act on even when it has
+    /// no logs there, for example an order expiry that records its own row.
+    /// The engine applies that block with an empty log slice, and asks again
+    /// after each block, so applying one may schedule another. `None`, the
+    /// default, means a venue only ever acts on blocks that carry its logs.
+    fn next_scheduled_block(&self, _state: &Self::State, _after: u64) -> Option<u64> {
+        None
+    }
+
     /// Pick up a market-list change, for example from a config watcher, and
     /// prepare any new market's book as of block `at`. Returns whether
     /// [`Self::markets`] changed.

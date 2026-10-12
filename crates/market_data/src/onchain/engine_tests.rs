@@ -85,6 +85,10 @@ struct FakeVenue {
     /// Market dirs a test wants configured, standing in for a config watcher.
     /// Empty means the list never changes.
     desired: Rc<RefCell<Vec<String>>>,
+    /// Blocks the venue must act on even with no logs, like an order expiry.
+    scheduled: Rc<RefCell<Vec<u64>>>,
+    /// Every block `apply_block` saw, so a test can check the ones with no logs.
+    applied: Rc<RefCell<Vec<u64>>>,
 }
 
 fn venue() -> FakeVenue {
@@ -93,6 +97,8 @@ fn venue() -> FakeVenue {
         repair: None,
         reconciled: Rc::new(RefCell::new(Vec::new())),
         desired: Rc::new(RefCell::new(Vec::new())),
+        scheduled: Rc::new(RefCell::new(Vec::new())),
+        applied: Rc::new(RefCell::new(Vec::new())),
     }
 }
 
@@ -136,6 +142,7 @@ impl OnchainVenue for FakeVenue {
         block: &BlockRef,
         logs: &[RpcLog],
     ) -> Result<BlockOutput> {
+        self.applied.borrow_mut().push(block.number);
         let mut output = BlockOutput::default();
         for _ in logs {
             *state += 1;
@@ -176,6 +183,14 @@ impl OnchainVenue for FakeVenue {
         let trade = TradeUpdate::new(timestamp_ns as u64, Side::Sell, 0.0, 0.0);
         let instrument = self.markets[market].instrument.clone();
         Some(MarketDataUpdate::trade_update(instrument, trade))
+    }
+    fn next_scheduled_block(&self, _state: &i64, after: u64) -> Option<u64> {
+        self.scheduled
+            .borrow()
+            .iter()
+            .copied()
+            .filter(|block| *block > after)
+            .min()
     }
     async fn poll_markets(&mut self, _state: &mut i64, _at: &BlockRef) -> Result<bool> {
         let desired = self.desired.borrow().clone();
@@ -647,5 +662,39 @@ async fn a_market_added_while_live_is_announced_with_a_snapshot() {
         "the new market is announced with a snapshot before any update: {first}"
     );
     assert_eq!(*at, timestamp_s(1_100) * SECOND, "stamped when it joined");
+    let _ = fs::remove_dir_all(&root);
+}
+
+#[tokio::test]
+async fn a_venue_is_applied_at_blocks_it_schedules_even_with_no_logs() {
+    let root = temp_root("scheduled");
+    let source = FakeSource { quiet: 0..0 };
+    let settings = settings(&root, false);
+    // 1001 and 1002 carry no logs; the fake emits only on every fifth block.
+    let scheduled = Rc::new(RefCell::new(vec![1_001, 1_002]));
+    let applied = Rc::new(RefCell::new(Vec::new()));
+    let venue = FakeVenue {
+        scheduled: scheduled.clone(),
+        applied: applied.clone(),
+        ..venue()
+    };
+    let mut engine = Engine::open(venue, &source, &settings, 1_000)
+        .await
+        .unwrap();
+    engine
+        .capture_to(&source, &settings, &mut RecordingSink::default(), 1_020)
+        .await
+        .unwrap();
+
+    let applied = applied.borrow();
+    assert!(
+        applied.contains(&1_001) && applied.contains(&1_002),
+        "scheduled blocks applied: {applied:?}"
+    );
+    assert!(applied.contains(&1_005), "blocks with logs still applied");
+    assert!(
+        applied.windows(2).all(|pair| pair[0] < pair[1]),
+        "blocks stay in chain order: {applied:?}"
+    );
     let _ = fs::remove_dir_all(&root);
 }
