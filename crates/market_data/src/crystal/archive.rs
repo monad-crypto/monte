@@ -1,6 +1,7 @@
 use super::CrystalConfig;
 use super::capture::{CaptureMode, CaptureSettings, MarketCapture, RpcMarketChain};
 use crate::evm_rpc::EvmRpcClient;
+use crate::monad_blocks::MonadBlockTracker;
 use anyhow::{Context, Result, ensure};
 use std::{
     env,
@@ -25,7 +26,9 @@ pub async fn run_from_env() -> Result<()> {
         env::var("CRYSTAL_RPC_HTTP_URL")
             .or_else(|_| env::var("RPC_URL"))
             .context("CRYSTAL_RPC_HTTP_URL or RPC_URL is required")?,
-        None,
+        env::var("CRYSTAL_RPC_WS_URL")
+            .or_else(|_| env::var("RPC_WEBSOCKET_URL"))
+            .ok(),
         30,
     )?;
     let root = PathBuf::from(env::var("MARKET_DATA_ROOT").context("MARKET_DATA_ROOT is required")?);
@@ -44,7 +47,9 @@ pub async fn run_from_env() -> Result<()> {
         end.is_none_or(|end| end >= start),
         "END_BLOCK precedes START_BLOCK"
     );
-    let confirmations = env_u64("CONFIRMATIONS", Some(10))?;
+    if env::var_os("CONFIRMATIONS").is_some() {
+        eprintln!("CONFIRMATIONS is ignored; Crystal captures only finalized blocks");
+    }
     let batch = env_u64("BATCH_BLOCKS", Some(100))?;
     ensure!(
         (1..=10_000).contains(&batch),
@@ -88,28 +93,32 @@ pub async fn run_from_env() -> Result<()> {
                 market.next_block()
             );
         }
+        // Capture each block once it is finalized, so the archive never holds
+        // a block that could be reorganized away.
+        let mut tracker = MonadBlockTracker::new(rpc.clone(), "Crystal");
         loop {
-            let safe = rpc.block_number().await?.saturating_sub(confirmations);
+            let next = markets.iter().map(MarketCapture::next_block).min();
+            let finalized = tracker
+                .finalized_after(next.unwrap_or(0).saturating_sub(1))
+                .await?;
             for (market, capture) in config.markets.iter().zip(&mut markets) {
-                if safe >= capture.next_block() {
+                if finalized >= capture.next_block() {
                     let chain = RpcMarketChain {
                         rpc: &rpc,
                         config: &config,
                         market,
                     };
-                    capture.capture_to(&chain, &settings, safe).await?;
+                    capture.capture_to(&chain, &settings, finalized).await?;
                 }
             }
-            tokio::time::sleep(std::time::Duration::from_secs(2)).await;
         }
     }
 
     let end = end.context("END_BLOCK is required when FOLLOW is not set")?;
-    let head = rpc.block_number().await?;
+    let (finalized, _) = rpc.finalized_head().await?;
     ensure!(
-        head.checked_sub(confirmations)
-            .is_some_and(|confirmed| end <= confirmed),
-        "requested blocks are not confirmed yet"
+        end <= finalized,
+        "END_BLOCK {end} is not finalized yet (finalized: {finalized})"
     );
     for market in &config.markets {
         let chain = RpcMarketChain {
