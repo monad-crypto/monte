@@ -7,7 +7,6 @@ pub(super) struct Config {
     pub(super) clickhouse_url: Option<String>,
     pub(super) data_dir: PathBuf,
     pub(super) checkpoint_path: PathBuf,
-    pub(super) confirmations: u64,
     pub(super) start_block: Option<u64>,
     pub(super) end_block: Option<u64>,
     pub(super) write_start_ns: Option<i64>,
@@ -30,12 +29,9 @@ impl Config {
             .map(PathBuf::from)
             .unwrap_or_else(|| PathBuf::from("data"));
         let data_dir = market_data_root.join(KURU_DATA_DIR_NAME);
-        let confirmations = env::var("CONFIRMATIONS")
-            .ok()
-            .map(|v| v.parse())
-            .transpose()
-            .context("invalid CONFIRMATIONS")?
-            .unwrap_or(3);
+        if env::var_os("CONFIRMATIONS").is_some() {
+            eprintln!("CONFIRMATIONS is ignored; Kuru captures only finalized blocks");
+        }
         let start_block = env::var("START_BLOCK")
             .ok()
             .map(|v| v.parse())
@@ -81,7 +77,6 @@ impl Config {
             clickhouse_url,
             data_dir,
             checkpoint_path,
-            confirmations,
             start_block,
             end_block,
             write_start_ns,

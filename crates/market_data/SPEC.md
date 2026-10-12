@@ -210,8 +210,9 @@ The Rust program is responsible for:
 The writer has two modes. If `END_BLOCK` is set, it is a bounded historical
 backfill run and exits after finalizing files through that block. If
 `END_BLOCK` is not set, it is a live capture process: it resumes from its
-checkpoint, catches up to the confirmed head, subscribes to new heads, and keeps
-running. `START_BLOCK` is only valid together with `END_BLOCK`.
+checkpoint, catches up to the latest finalized block, follows `monadNewHeads`
+(see [Finalized Block Tracking](#finalized-block-tracking)), and keeps running.
+`START_BLOCK` is only valid together with `END_BLOCK`.
 
 In live mode, Avro row appends are queued onto bounded background writer
 threads so RPC/websocket ingestion and book reduction do not block on Avro file
@@ -582,9 +583,23 @@ market.
 
 ### Reorg Handling
 
-`CONFIRMATIONS` delays processing behind the RPC head.
+The writer processes only finalized blocks, so archived and published events
+cannot be reorganized away; `CONFIRMATIONS` is ignored.
 The writer can retain source block hashes in checkpoint position metadata.
 It does not implement automatic checkpoint-hash validation and rewind.
+
+### Finalized Block Tracking
+
+Monad announces each block as `Proposed`, `Voted`, `Finalized` (about 0.65s
+after proposal), and `Verified`. The shared tracker
+([src/monad_blocks.rs](src/monad_blocks.rs)) subscribes to `monadNewHeads`, and
+each `Finalized` notification lets a writer capture through that block with its
+usual `eth_getLogs` requests. After a websocket drop it reconnects with backoff
+and reads the finalized head over RPC, so missed notifications only delay
+capture. Without a websocket URL, or on an endpoint without `monadNewHeads`, it
+polls `eth_getBlockByNumber("finalized")`. The tracker also reports proposals
+that a competing block replaced at the same height, which are logged as
+abandoned. The Kuru and Crystal writers use it.
 
 After a chain reorganization, inspect affected files and checkpoint state.
 Rebuild affected history from a verified boundary in an isolated data root.
@@ -628,9 +643,7 @@ Runtime controls are not market selection and should be configured separately
 from the checked-in market data config:
 
 - `RPC_URL` / `HTTP_RPC_URL`: HTTP JSON-RPC endpoint override.
-- `RPC_WEBSOCKET_URL` / `WS_RPC_URL`: websocket endpoint override for live
-  wakeups.
-- `CONFIRMATIONS`: confirmation depth before logs are processed.
+- `RPC_WEBSOCKET_URL` / `WS_RPC_URL`: websocket endpoint for `monadNewHeads`.
 - `START_BLOCK`: first block for a bounded backfill; valid only with
   `END_BLOCK`.
 - `END_BLOCK`: final block for a bounded backfill. When omitted, the writer
@@ -1047,7 +1060,9 @@ Runtime controls:
 - `START_BLOCK`: initial block for capture or a bounded backfill.
 - `END_BLOCK`: final block for a bounded backfill. Omit for follow mode.
 - `FOLLOW`: `true` for continuous capture.
-- `CONFIRMATIONS`: confirmation depth before blocks are processed (default 10).
+- `CRYSTAL_RPC_WS_URL` / `RPC_WEBSOCKET_URL`: websocket endpoint for
+  `monadNewHeads`; follow mode captures each block once it is finalized.
+  `END_BLOCK` must already be finalized. `CONFIRMATIONS` is ignored.
 - `BATCH_BLOCKS`: block span per `eth_getLogs` request (default 100; the RPC caps
   the span). It does not affect file boundaries.
 - `SEGMENT_SECONDS`: UTC-aligned window for incremental files and snapshots

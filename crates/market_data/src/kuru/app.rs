@@ -9,7 +9,8 @@ pub(super) struct App {
     pub(super) markets: HashMap<String, MarketRuntime>,
     pub(super) checkpoint: CheckpointFile,
     pub(super) next_block: u64,
-    pub(super) latest_head: u64,
+    /// Latest finalized block; capture never goes past it.
+    pub(super) finalized_head: u64,
     pub(super) block_cache: HashMap<u64, BlockInfo>,
     pub(super) publisher: BestEffortNatsPublisher,
     pub(super) publisher_session_id: String,
@@ -48,16 +49,14 @@ impl App {
         }
         let publisher = BestEffortNatsPublisher::from_env("kuru-market-data-writer");
         let publisher_session_id = new_publisher_session_id("kuru");
-        let latest_head = if let (Some(end_block), Some(_)) = (config.end_block, &clickhouse) {
+        // Live and RPC capture only process finalized blocks, so nothing
+        // archived or published can be reorganized away.
+        let finalized_head = if let (Some(end_block), Some(_)) = (config.end_block, &clickhouse) {
             end_block
         } else {
-            rpc.block_number().await?
+            rpc.finalized_block().await?
         };
-        let confirmed_head = if let (Some(end_block), Some(_)) = (config.end_block, &clickhouse) {
-            end_block
-        } else {
-            latest_head.saturating_sub(config.confirmations)
-        };
+        let confirmed_head = finalized_head;
         let checkpoint = CheckpointFile::load(&config.checkpoint_path)?;
         let next_block = checkpoint.next_block.unwrap_or_else(|| {
             config
@@ -134,7 +133,7 @@ impl App {
             markets,
             checkpoint,
             next_block,
-            latest_head,
+            finalized_head,
             block_cache: HashMap::new(),
             publisher,
             publisher_session_id,
@@ -168,8 +167,7 @@ impl App {
     }
 
     pub(super) async fn live_loop(&mut self) -> Result<()> {
-        let (mut ws, subscription_id) = self.rpc.subscribe_new_heads().await?;
-        eprintln!("subscribed to new heads: {subscription_id}");
+        let mut tracker = MonadBlockTracker::new(self.rpc.evm().clone(), "Kuru");
 
         let mut tick = time::interval(Duration::from_secs(1));
         tick.set_missed_tick_behavior(time::MissedTickBehavior::Skip);
@@ -213,12 +211,9 @@ impl App {
                         config_refresh = None;
                     }
                 }
-                message = ws.next() => {
-                    let message = message.ok_or_else(|| anyhow!("websocket closed"))??;
-                    if let Some(head_number) = parse_new_head_message(message, &subscription_id)? {
-                        if head_number > self.latest_head {
-                            self.latest_head = head_number;
-                        }
+                event = tracker.next_event() => {
+                    if let BlockEvent::Finalized(head) = event? {
+                        self.finalized_head = self.finalized_head.max(head.number);
                         self.catch_up_to_confirmed().await?;
                         self.flush_and_checkpoint().await?;
                     }
@@ -306,17 +301,10 @@ impl App {
     }
 
     pub(super) async fn catch_up_to_confirmed(&mut self) -> Result<()> {
-        if !self.uses_clickhouse_history() {
-            let latest_head = self.rpc.block_number().await?;
-            if latest_head > self.latest_head {
-                self.latest_head = latest_head;
-            }
-        }
-
         let confirmed_head = if self.uses_clickhouse_history() {
-            self.config.end_block.unwrap_or(self.latest_head)
+            self.config.end_block.unwrap_or(self.finalized_head)
         } else {
-            self.latest_head.saturating_sub(self.config.confirmations)
+            self.finalized_head
         };
         let upper_bound = self
             .config

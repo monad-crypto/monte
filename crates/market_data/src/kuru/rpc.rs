@@ -12,8 +12,12 @@ impl RpcClient {
         })
     }
 
-    pub(super) async fn block_number(&self) -> Result<u64> {
-        self.inner.block_number().await
+    pub(super) async fn finalized_block(&self) -> Result<u64> {
+        Ok(self.inner.finalized_head().await?.0)
+    }
+
+    pub(super) fn evm(&self) -> &EvmRpcClient {
+        &self.inner
     }
 
     pub(super) async fn logs(
@@ -57,11 +61,5 @@ impl RpcClient {
             price_precision: word_to_u64(&words[0])?,
             size_precision: word_to_biguint(&words[1])?,
         })
-    }
-
-    pub(super) async fn subscribe_new_heads(
-        &self,
-    ) -> Result<(crate::evm_rpc::NewHeadsWebSocket, String)> {
-        self.inner.subscribe_new_heads().await
     }
 }

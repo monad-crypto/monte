@@ -5,17 +5,16 @@ use crate::clickhouse::ClickHouseClient;
 use crate::config_refresh::{recv_refresh, spawn_config_watcher};
 use crate::evm_rpc::{
     EvmRpcClient, RpcBlockInfo as BlockInfo, RpcLog, hex_seconds_to_ns, parse_hex_u64,
-    parse_new_head_message,
 };
 use crate::live_publish::{
     BestEffortNatsPublisher, LiveBookLevel, LiveEnvelopeMeta, LiveMarketDataUpdate,
     live_updates_from_market_data_updates, new_publisher_session_id,
 };
+use crate::monad_blocks::{BlockEvent, MonadBlockTracker};
 use anyhow::{Context, Result, anyhow, bail};
 use apache_avro::{Codec, Decimal, Schema, Writer, types::Value};
 use chrono::{Datelike, TimeZone, Utc};
 use dotenvy::dotenv;
-use futures_util::StreamExt;
 use num_bigint::{BigInt, BigUint, Sign};
 use num_traits::{ToPrimitive, Zero};
 use serde::{Deserialize, Serialize};

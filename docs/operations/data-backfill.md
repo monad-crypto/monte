@@ -223,14 +223,16 @@ START_BLOCK=100000 END_BLOCK=199999 FOLLOW=false \
 cargo run --release -p algo-mm-market-data-archive --bin crystal_market_data_writer
 ```
 
-`END_BLOCK` is inclusive and must be confirmed (`CONFIRMATIONS`, default 10). A
+`END_BLOCK` is inclusive and must already be finalized. A
 bounded run seeds a snapshot at `START_BLOCK` and does not read or write the
 follow-mode checkpoint, so leave `MARKET_DATA_SEGMENT_SPOOL` unset and register
 the files afterwards if the per-file uploader would be too slow. To split a long
 backfill into parallel runs without partial windows, start each run at the first
 block of a window and end it at the last block of a window.
 
-Live capture: set `FOLLOW=true` and omit `END_BLOCK`. Each market resumes after
+Live capture: set `FOLLOW=true`, omit `END_BLOCK`, and set `RPC_WEBSOCKET_URL`
+(or `CRYSTAL_RPC_WS_URL`) so each block is captured as soon as it is finalized
+(about 0.65s after proposal). Each market resumes after
 its checkpoint in `crystal/checkpoint/`, keeps the current window in memory, and
 publishes it when the window closes. `START_BLOCK` applies only when nothing is
 on disk, or when it is later than the checkpoint, in which case capture restarts
