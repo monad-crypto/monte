@@ -26,6 +26,7 @@ pub mod live_consume;
 pub mod live_publish;
 pub mod monad_blocks;
 pub mod okx;
+mod onchain;
 pub mod perpl;
 mod quantity_scaling;
 pub mod replay;

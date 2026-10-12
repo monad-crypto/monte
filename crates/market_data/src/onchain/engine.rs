@@ -1,0 +1,387 @@
+//! The shared capture loop.
+//!
+//! Blocks are processed in order. Every `SNAPSHOT_SECONDS` boundary (one
+//! minute) each market's book is snapshotted as it stood after the last block
+//! before the boundary. Every `SEGMENT_SECONDS` boundary (15 minutes) the
+//! window's incremental rows and snapshots are published as one immutable file
+//! per market and dataset, named `{window_start}_{window_end}` so consecutive
+//! files leave no gap, and follow mode checkpoints the book. A restart resumes
+//! from that checkpoint and re-fetches the open window, so no row is written
+//! twice or lost.
+use super::files::{WindowFile, publish};
+use super::live::LiveSink;
+use super::source::LogSource;
+use super::{BlockRef, OnchainVenue};
+use crate::evm_rpc::{RpcLog, parse_hex_u64};
+use anyhow::{Context, Result, ensure};
+use apache_avro::{Codec, types::Value as AvroValue};
+use serde::{Deserialize, Serialize};
+use std::{
+    collections::BTreeMap,
+    fs,
+    io::Write,
+    path::{Path, PathBuf},
+};
+
+/// Settings shared by every venue.
+pub(crate) struct EngineSettings<'a> {
+    pub root: &'a Path,
+    /// File window (`SEGMENT_SECONDS`), 900s in production.
+    pub segment_ns: i64,
+    /// Snapshot interval, one minute.
+    pub snapshot_ns: i64,
+    /// Blocks per `eth_getLogs` request; the RPC caps the span near 100.
+    pub batch: u64,
+    pub codec: Codec,
+    pub spool: Option<&'a Path>,
+    /// Follow mode checkpoints and publishes live updates; bounded runs do
+    /// neither.
+    pub follow: bool,
+}
+
+#[derive(Serialize, Deserialize)]
+struct Checkpoint<S> {
+    /// Last block of the last published window.
+    last_published_block: BlockRef,
+    /// Start of the window being filled.
+    window_start_ns: i64,
+    state: S,
+}
+
+fn checkpoint_path(settings: &EngineSettings<'_>, root_dir: &str) -> PathBuf {
+    settings
+        .root
+        .join(root_dir)
+        .join("checkpoint")
+        .join("engine.json")
+}
+
+struct Window {
+    start_ns: i64,
+    /// File name start: the window start, or the first checked block's time
+    /// when capture began partway through the window.
+    file_start_ns: i64,
+    rows: Vec<Vec<AvroValue>>,
+    snapshots: Vec<Vec<AvroValue>>,
+}
+
+pub(crate) struct Engine<V: OnchainVenue> {
+    venue: V,
+    state: V::State,
+    next_block: u64,
+    /// Last block applied to `state`.
+    last_block: BlockRef,
+    window: Window,
+    next_boundary_ns: i64,
+    live: bool,
+}
+
+impl<V: OnchainVenue> Engine<V> {
+    /// Resume from the checkpoint in follow mode, or start at `start` from a
+    /// seeded (or empty) book.
+    pub(crate) async fn open(
+        venue: V,
+        source: &impl LogSource,
+        settings: &EngineSettings<'_>,
+        start: u64,
+    ) -> Result<Self> {
+        let path = checkpoint_path(settings, venue.datasets().root_dir);
+        if settings.follow && path.exists() {
+            let raw =
+                fs::read(&path).with_context(|| format!("failed to read {}", path.display()))?;
+            let checkpoint: Checkpoint<V::State> = serde_json::from_slice(&raw)
+                .with_context(|| format!("failed to decode {}", path.display()))?;
+            if checkpoint.last_published_block.number + 1 >= start {
+                let mut engine =
+                    Self::new(venue, checkpoint.state, checkpoint.last_published_block);
+                engine.window =
+                    engine.window_at(checkpoint.window_start_ns, checkpoint.window_start_ns);
+                engine.boundary(settings, checkpoint.window_start_ns)?;
+                return Ok(engine);
+            }
+            eprintln!("START_BLOCK {start} is past the checkpoint; starting fresh with a new seed");
+        }
+        ensure!(start > 0, "START_BLOCK must be positive");
+        let before = source.block(start - 1).await?;
+        let state = match venue.seed(&before).await? {
+            Some(state) => state,
+            None => {
+                eprintln!("{}: no seed; starting from an empty book", venue.exchange());
+                venue.empty_state()
+            }
+        };
+        let first = source.block(start).await?;
+        let mut engine = Self::new(venue, state, before.clone());
+        let window_start = floor(first.timestamp_ns, settings.segment_ns);
+        let file_start = match before.timestamp_ns < window_start {
+            true => window_start,
+            false => first.timestamp_ns,
+        };
+        engine.window = engine.window_at(window_start, file_start);
+        engine.boundary(settings, file_start)?;
+        Ok(engine)
+    }
+
+    fn new(venue: V, state: V::State, last_block: BlockRef) -> Self {
+        let markets = venue.markets().len();
+        Self {
+            venue,
+            state,
+            next_block: last_block.number + 1,
+            last_block,
+            window: Window {
+                start_ns: 0,
+                file_start_ns: 0,
+                rows: vec![Vec::new(); markets],
+                snapshots: vec![Vec::new(); markets],
+            },
+            next_boundary_ns: 0,
+            live: false,
+        }
+    }
+
+    fn window_at(&self, start_ns: i64, file_start_ns: i64) -> Window {
+        let markets = self.venue.markets().len();
+        Window {
+            start_ns,
+            file_start_ns,
+            rows: vec![Vec::new(); markets],
+            snapshots: vec![Vec::new(); markets],
+        }
+    }
+
+    pub(crate) fn next_block(&self) -> u64 {
+        self.next_block
+    }
+
+    /// Start publishing to the live feed, beginning with a snapshot of every
+    /// market. Called once follow mode has caught up, so a restart's re-fetch
+    /// of the open window is never republished.
+    pub(crate) fn start_live(&mut self, sink: &mut impl LiveSink) {
+        self.live = true;
+        let at = self.last_block.timestamp_ns;
+        for (index, market) in self.venue.markets().iter().enumerate() {
+            if let Some(update) = self.venue.live_snapshot(&self.state, index, at) {
+                sink.publish(
+                    self.venue.exchange(),
+                    self.venue.market_type(),
+                    market,
+                    at,
+                    vec![update],
+                );
+            }
+        }
+    }
+
+    /// Capture through block `end` (inclusive).
+    pub(crate) async fn capture_to(
+        &mut self,
+        source: &impl LogSource,
+        settings: &EngineSettings<'_>,
+        sink: &mut impl LiveSink,
+        end: u64,
+    ) -> Result<()> {
+        let filters = self.venue.log_filters();
+        while self.next_block <= end {
+            let (from, to) = (
+                self.next_block,
+                end.min(self.next_block + settings.batch - 1),
+            );
+            let mut blocks = group_by_block(source.logs(&filters, from, to).await?);
+            let to_block = source.block(to).await?;
+            let mut lo = from;
+            while self.next_boundary_ns <= to_block.timestamp_ns {
+                let boundary =
+                    first_block_at_or_after(source, lo, to, self.next_boundary_ns).await?;
+                let later = blocks.split_off(&boundary);
+                self.apply(source, sink, std::mem::replace(&mut blocks, later))
+                    .await?;
+                self.last_block = source.block(boundary - 1).await?;
+                if self.next_boundary_ns == self.window.start_ns + settings.segment_ns {
+                    self.publish_window(settings, self.next_boundary_ns)?;
+                    let start = self.next_boundary_ns;
+                    self.window = self.window_at(start, start);
+                    self.venue.verify(&mut self.state, &self.last_block).await?;
+                }
+                let boundary_ns = self.next_boundary_ns;
+                self.boundary(settings, boundary_ns)?;
+                if self.live {
+                    self.publish_live_snapshots(sink, boundary_ns);
+                }
+                lo = boundary;
+            }
+            self.apply(source, sink, blocks).await?;
+            self.last_block = to_block;
+            self.next_block = to + 1;
+        }
+        Ok(())
+    }
+
+    /// Publish the open window as it stands; a bounded run ends with this.
+    /// The file ends at the last applied block, or at the window end when that
+    /// block was the window's last, so adjacent bounded runs leave no gap.
+    pub(crate) async fn finish(
+        &mut self,
+        source: &impl LogSource,
+        settings: &EngineSettings<'_>,
+    ) -> Result<()> {
+        let window_end = self.window.start_ns + settings.segment_ns;
+        let next = source.block(self.last_block.number + 1).await;
+        let end_ns = match next {
+            Ok(next) if next.timestamp_ns >= window_end => window_end,
+            _ => self.last_block.timestamp_ns,
+        };
+        self.publish_window(settings, end_ns)
+    }
+
+    /// Snapshot every market at `timestamp_ns` into the open window and
+    /// schedule the next snapshot.
+    fn boundary(&mut self, settings: &EngineSettings<'_>, timestamp_ns: i64) -> Result<()> {
+        for index in 0..self.venue.markets().len() {
+            let row = self
+                .venue
+                .snapshot(&self.state, index, &self.last_block, timestamp_ns)?;
+            self.window.snapshots[index].push(row);
+        }
+        self.next_boundary_ns = floor(timestamp_ns, settings.snapshot_ns) + settings.snapshot_ns;
+        Ok(())
+    }
+
+    fn publish_live_snapshots(&self, sink: &mut impl LiveSink, at: i64) {
+        for (index, market) in self.venue.markets().iter().enumerate() {
+            if let Some(update) = self.venue.live_snapshot(&self.state, index, at) {
+                sink.publish(
+                    self.venue.exchange(),
+                    self.venue.market_type(),
+                    market,
+                    at,
+                    vec![update],
+                );
+            }
+        }
+    }
+
+    async fn apply(
+        &mut self,
+        source: &impl LogSource,
+        sink: &mut impl LiveSink,
+        blocks: BTreeMap<u64, Vec<RpcLog>>,
+    ) -> Result<()> {
+        for (number, logs) in blocks {
+            let block = match block_ref_from_logs(number, &logs) {
+                Some(block) => block,
+                None => source.block(number).await?,
+            };
+            let output = self.venue.apply_block(&mut self.state, &block, &logs)?;
+            for (index, row) in output.rows {
+                self.window.rows[index].push(row);
+            }
+            if self.live && !output.live.is_empty() {
+                let mut by_market: BTreeMap<usize, Vec<_>> = BTreeMap::new();
+                for (index, update) in output.live {
+                    by_market.entry(index).or_default().push(update);
+                }
+                for (index, updates) in by_market {
+                    let market = &self.venue.markets()[index];
+                    let (exchange, kind) = (self.venue.exchange(), self.venue.market_type());
+                    sink.publish(exchange, kind, market, block.timestamp_ns, updates);
+                }
+            }
+        }
+        Ok(())
+    }
+
+    fn publish_window(&mut self, settings: &EngineSettings<'_>, end_ns: i64) -> Result<()> {
+        let datasets = self.venue.datasets();
+        let root = settings.root.join(datasets.root_dir);
+        for (index, market) in self.venue.markets().iter().enumerate() {
+            let metadata = [
+                ("exchange", self.venue.exchange().to_string()),
+                ("instrument", market.instrument.clone()),
+                ("market", market.dir.clone()),
+                ("schema_version", "v1".to_string()),
+            ];
+            for (dataset, rows) in [
+                (datasets.incremental, &self.window.rows[index]),
+                (datasets.snapshot, &self.window.snapshots[index]),
+            ] {
+                let file = WindowFile {
+                    market_dir: root.join(dataset.name).join(&market.dir),
+                    start_ns: self.window.file_start_ns,
+                    end_ns,
+                    schema: dataset.schema,
+                    rows,
+                    metadata: &metadata,
+                };
+                publish(&file, settings.codec, settings.spool)?;
+            }
+        }
+        if settings.follow {
+            self.save_checkpoint(settings, end_ns)?;
+        }
+        Ok(())
+    }
+
+    fn save_checkpoint(&self, settings: &EngineSettings<'_>, window_start_ns: i64) -> Result<()> {
+        let path = checkpoint_path(settings, self.venue.datasets().root_dir);
+        let dir = path.parent().context("checkpoint path has no directory")?;
+        fs::create_dir_all(dir)?;
+        let checkpoint = Checkpoint {
+            last_published_block: self.last_block.clone(),
+            window_start_ns,
+            state: &self.state,
+        };
+        let tmp = path.with_extension("json.tmp");
+        let mut file = fs::File::create(&tmp)?;
+        file.write_all(&serde_json::to_vec(&checkpoint)?)?;
+        file.sync_all()?;
+        fs::rename(&tmp, &path).with_context(|| format!("failed to replace {}", path.display()))
+    }
+}
+
+fn floor(timestamp_ns: i64, interval_ns: i64) -> i64 {
+    timestamp_ns.div_euclid(interval_ns) * interval_ns
+}
+
+fn group_by_block(logs: Vec<RpcLog>) -> BTreeMap<u64, Vec<RpcLog>> {
+    let mut blocks: BTreeMap<u64, Vec<RpcLog>> = BTreeMap::new();
+    for log in logs {
+        let number = parse_hex_u64(&log.block_number).unwrap_or(0);
+        blocks.entry(number).or_default().push(log);
+    }
+    blocks
+}
+
+/// The block's header fields as carried on its logs, when the RPC includes
+/// them, saving a header request.
+fn block_ref_from_logs(number: u64, logs: &[RpcLog]) -> Option<BlockRef> {
+    let log = logs.first()?;
+    let seconds = parse_hex_u64(log.block_timestamp.as_deref()?).ok()?;
+    Some(BlockRef {
+        number,
+        hash: log.block_hash.clone()?,
+        timestamp_ns: i64::try_from(seconds).ok()?.checked_mul(1_000_000_000)?,
+    })
+}
+
+/// First block in `[lo, hi]` stamped at or after `target_ns`; `hi` must be.
+async fn first_block_at_or_after(
+    source: &impl LogSource,
+    mut lo: u64,
+    mut hi: u64,
+    target_ns: i64,
+) -> Result<u64> {
+    while lo < hi {
+        let mid = lo + (hi - lo) / 2;
+        if source.block(mid).await?.timestamp_ns < target_ns {
+            lo = mid + 1;
+        } else {
+            hi = mid;
+        }
+    }
+    Ok(lo)
+}
+
+#[cfg(test)]
+#[path = "engine_tests.rs"]
+mod tests;
