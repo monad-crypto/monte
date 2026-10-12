@@ -15,6 +15,11 @@
 - Try to avoid creating long Python or Rust files (>500 LOC). If a file grows
   this large, consider whether it should be broken up into smaller modules that
   are logically organized.
+- This applies to production code. Test files are expected to be much longer,
+  and length alone is not a reason to split one: a long test file is usually
+  just thorough coverage plus the fakes it drives, which is what we want. Split
+  one only when there is a real reason, such as a harness a second module needs
+  to share, and do it in its own commit rather than inside a feature change.
 
 ## New Signals
 
