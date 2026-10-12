@@ -184,12 +184,16 @@ authoritative order of events inside a feed.
 ### Purpose
 
 The Kuru writer behavior is implemented by `algo-mm-market-data-backfill`
-entrypoints. It:
+entrypoints, as a plugin for the shared on-chain capture engine (see
+[On-chain Capture Engine](#on-chain-capture-engine)). It:
 
 1. Reads Kuru order book events from Monad JSON-RPC logs.
 2. Writes an append-only order-by-order market event feed to disk.
-3. Maintains a live in-memory order book.
+3. Maintains a live in-memory order book. Kuru has no on-chain book to walk,
+   so a run with no checkpoint starts empty and fills in from events.
 4. Writes full order-by-order book snapshots at one-minute granularity.
+5. Re-reads `MARKET_DATA_CONFIG` while running, so markets can be added or
+   removed without a restart.
 
 The on-disk format is Avro Object Container Files. Row-level fields that are
 constant for an entire file are omitted from the datastore and carried by file
@@ -644,14 +648,15 @@ from the checked-in market data config:
 
 - `RPC_URL` / `HTTP_RPC_URL`: HTTP JSON-RPC endpoint override.
 - `RPC_WEBSOCKET_URL` / `WS_RPC_URL`: websocket endpoint for `monadNewHeads`.
-- `START_BLOCK`: first block for a bounded backfill; valid only with
-  `END_BLOCK`.
-- `END_BLOCK`: final block for a bounded backfill. When omitted, the writer
-  runs in live mode from its checkpoint.
+- `START_BLOCK`: first block for a bounded backfill, required with `END_BLOCK`.
+  In live mode it is only the fallback when there is no checkpoint; omit it and
+  capture starts at the finalized head.
+- `END_BLOCK`: final block for a bounded backfill, and must already be
+  finalized. When omitted, the writer runs in live mode from its checkpoint.
 - `WRITE_START_NS`: optional inclusive persisted timestamp lower bound.
 - `WRITE_END_NS`: optional exclusive persisted timestamp upper bound.
-- `SEGMENT_SECONDS`: optional file rotation interval; defaults to 3-hour
-  windows.
+- `SEGMENT_SECONDS`: UTC-aligned window for incremental files and snapshots
+  (default 900, as for every writer on the engine).
 - `MARKET_DATA_CONFIG_REFRESH_SECONDS` / `CONFIG_REFRESH_SECONDS`: optional
   live-mode config-file mtime check interval. Defaults to 60 seconds; set to
   `0` to disable. Changed configs are parsed in a background task, and refresh
@@ -921,10 +926,11 @@ On-chain venues share one capture loop
 ([src/onchain/engine.rs](src/onchain/engine.rs)); each venue implements
 `OnchainVenue` (log filters, applying a block's logs to its book, snapshots, an
 optional chain seed and verification, and an optional market-list poll). Crystal
-uses it; Kuru, Perpl, and Drake are migrating to it.
+and Kuru use it; Perpl and Drake are migrating to it.
 
 - **Markets**: a venue may change its market list at runtime, for example from
-  a config watcher, through `poll_markets`. The engine asks between blocks,
+  a config watcher, through `poll_markets`. Kuru does, so markets can be added
+  or removed without restarting the writer. The engine asks between blocks,
   never inside one, and keys its per-market buffers by the market's archive
   directory rather than by position, so a list that grows or is reordered
   neither loses rows nor misfiles them. A market that joins partway through a
@@ -934,7 +940,10 @@ uses it; Kuru, Perpl, and Drake are migrating to it.
   then drops out.
 - **Blocks**: follow mode captures through each finalized block (see
   [Finalized Block Tracking](#finalized-block-tracking)); bounded runs cover
-  `[START_BLOCK, END_BLOCK]`, and `END_BLOCK` must be finalized. Logs are
+  `[START_BLOCK, END_BLOCK]`, and `END_BLOCK` must be finalized. `START_BLOCK`
+  is required with `END_BLOCK`; in follow mode it is only the fallback for a
+  first run with no checkpoint, and capture starts at the finalized head when
+  it is unset. Logs are
   fetched in `BATCH_BLOCKS` requests (default 100) and applied in chain order.
 - **Windows**: one file per market per dataset per UTC-aligned
   `SEGMENT_SECONDS` window (default 900), in both modes. Rows are buffered and
@@ -947,7 +956,8 @@ uses it; Kuru, Perpl, and Drake are migrating to it.
   without events still gets an empty incremental file.
 - **Snapshots**: one per market per minute, holding the book after the last
   block before the minute boundary and stamped on the minute; a seed snapshot
-  opens each run.
+  opens each run. A venue that bounds which timestamps it persists, through
+  `WRITE_START_NS` and `WRITE_END_NS`, may decline a snapshot outside them.
 - **Checkpoint**: follow mode writes `<venue>/checkpoint/engine.json` (with
   fsync) after each published window: the window's last block, the next window
   start, and the venue's serialized book, written after the venue has verified

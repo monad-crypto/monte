@@ -320,6 +320,25 @@ impl KuruBookState {
             .sum()
     }
 
+    /// The book as it stands, without applying an event to it, so the engine
+    /// can publish a snapshot on a minute boundary or when a market joins.
+    pub(crate) fn book_snapshot(
+        &self,
+        timestamp_ns: i64,
+        instrument: InstrumentId,
+    ) -> Result<MarketDataUpdate> {
+        let timestamp =
+            Timestamp::try_from(timestamp_ns).context("market-data timestamp is negative")?;
+        Ok(MarketDataUpdate::kuru_order_book_snapshot(
+            BookSnapshot::new(
+                timestamp,
+                instrument,
+                self.feed_levels(Side::Buy),
+                self.feed_levels(Side::Sell),
+            ),
+        ))
+    }
+
     fn feed_levels(&self, side: Side) -> Vec<FeedBookLevel> {
         let mut levels: Vec<FeedBookLevel> = Vec::new();
         for order in self.orders.values().filter(|order| order.side == side) {

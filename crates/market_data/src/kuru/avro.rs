@@ -1,3 +1,22 @@
+use std::sync::LazyLock;
+
+static INCREMENTAL: LazyLock<Schema> = LazyLock::new(|| {
+    Schema::parse_str(include_str!("../../schemas/kuru_market_event.avsc"))
+        .expect("valid Kuru incremental schema")
+});
+static SNAPSHOT: LazyLock<Schema> = LazyLock::new(|| {
+    Schema::parse_str(include_str!("../../schemas/kuru_orderbook_snapshot.avsc"))
+        .expect("valid Kuru snapshot schema")
+});
+
+pub(super) fn incremental_schema() -> &'static Schema {
+    &INCREMENTAL
+}
+
+pub(super) fn snapshot_schema() -> &'static Schema {
+    &SNAPSHOT
+}
+
 use super::*;
 
 pub(super) fn build_incremental_avro(event: &DecodedEvent, params: &MarketParams) -> Result<Value> {
@@ -168,10 +187,11 @@ pub(super) fn build_incremental_avro(event: &DecodedEvent, params: &MarketParams
 
 pub(super) fn build_snapshot_avro(
     snapshot_timestamp_ns: i64,
-    market: &MarketRuntime,
+    orders: &HashMap<u64, ActiveOrder>,
+    last_position: Option<&PersistedPosition>,
+    params: &MarketParams,
 ) -> Result<Value> {
-    let mut bids: Vec<&ActiveOrder> = market
-        .orders
+    let mut bids: Vec<&ActiveOrder> = orders
         .values()
         .filter(|order| matches!(order.side, Side::Buy))
         .collect();
@@ -182,8 +202,7 @@ pub(super) fn build_snapshot_avro(
             .then_with(|| left.order_id.cmp(&right.order_id))
     });
 
-    let mut asks: Vec<&ActiveOrder> = market
-        .orders
+    let mut asks: Vec<&ActiveOrder> = orders
         .values()
         .filter(|order| matches!(order.side, Side::Sell))
         .collect();
@@ -195,14 +214,12 @@ pub(super) fn build_snapshot_avro(
 
     let bids = bids
         .into_iter()
-        .map(|order| snapshot_order_value(order, &market.params))
+        .map(|order| snapshot_order_value(order, params))
         .collect::<Result<Vec<_>>>()?;
     let asks = asks
         .into_iter()
-        .map(|order| snapshot_order_value(order, &market.params))
+        .map(|order| snapshot_order_value(order, params))
         .collect::<Result<Vec<_>>>()?;
-
-    let last_position = market.last_position.as_ref();
 
     Ok(Value::Record(vec![
         (

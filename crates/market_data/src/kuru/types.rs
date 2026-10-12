@@ -6,7 +6,7 @@ pub(super) struct MarketParams {
     pub(super) size_precision: BigUint,
 }
 
-#[derive(Clone)]
+#[derive(Clone, Serialize, Deserialize)]
 pub(super) struct ActiveOrder {
     pub(super) order_id: u64,
     pub(super) owner: Address20,
@@ -19,7 +19,7 @@ pub(super) struct ActiveOrder {
     pub(super) last_timestamp_ns: i64,
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub(super) enum Side {
     Buy,
     Sell,
@@ -89,12 +89,10 @@ pub(super) enum EventPayload {
 
 #[derive(Clone)]
 pub(super) struct DecodedEvent {
-    pub(super) market_address: Address20,
     pub(super) block_number: u64,
     pub(super) transaction_index: u64,
     pub(super) log_index: u64,
     pub(super) timestamp_ns: i64,
-    pub(super) received_timestamp_ns: i64,
     pub(super) transaction_hash: Hash32,
     pub(super) block_hash: Option<Hash32>,
     pub(super) payload: EventPayload,

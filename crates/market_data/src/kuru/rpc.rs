@@ -12,32 +12,8 @@ impl RpcClient {
         })
     }
 
-    pub(super) async fn finalized_block(&self) -> Result<u64> {
-        Ok(self.inner.finalized_head().await?.0)
-    }
-
     pub(super) fn evm(&self) -> &EvmRpcClient {
         &self.inner
-    }
-
-    pub(super) async fn logs(
-        &self,
-        address: Address20,
-        from_block: u64,
-        to_block: u64,
-    ) -> Result<Vec<RpcLog>> {
-        self.inner
-            .logs(
-                &address_hex(&address),
-                KURU_MARKET_EVENT_TOPIC0S,
-                from_block,
-                to_block,
-            )
-            .await
-    }
-
-    pub(super) async fn block_info(&self, block_number: u64) -> Result<BlockInfo> {
-        self.inner.block_info(block_number).await
     }
 
     pub(super) async fn market_params(&self, market_address: Address20) -> Result<MarketParams> {

@@ -1,20 +1,4 @@
 use super::*;
-use chrono::Timelike;
-
-#[test]
-fn window_floor_aligns_to_midnight_utc() {
-    let ts = Utc
-        .with_ymd_and_hms(2026, 5, 27, 5, 17, 42)
-        .single()
-        .unwrap()
-        .timestamp_nanos_opt()
-        .unwrap();
-    let floored = floor_to_window_start(ts);
-    let dt = Utc.timestamp_nanos(floored);
-    assert_eq!(dt.hour(), 3);
-    assert_eq!(dt.minute(), 0);
-    assert_eq!(dt.second(), 0);
-}
 
 #[test]
 fn scale_rounding_matches_expected_examples() {
@@ -96,65 +80,35 @@ fn decodes_flipped_order_created_as_order_created() {
 
 #[test]
 fn snapshot_metadata_uses_last_applied_market_position() {
-    let market_cfg = MarketConfig {
-        symbol: "MON/USDC".to_string(),
-        address: [0; 20],
+    let params = MarketParams {
+        price_precision: 100_000_000,
+        size_precision: BigUint::from(1_000_000_000u64),
     };
-    let schema: &'static Schema = Box::leak(Box::new(
-        Schema::parse_str(include_str!("../../schemas/kuru_orderbook_snapshot.avsc")).unwrap(),
-    ));
-    let incremental_writer = RotatingAvroWriter::new(
-        DatasetKind::Snapshot,
-        schema,
-        Codec::Null,
-        PathBuf::from("unused"),
-        &market_cfg,
-        None,
-        None,
-    );
-    let snapshot_writer = RotatingAvroWriter::new(
-        DatasetKind::Snapshot,
-        schema,
-        Codec::Null,
-        PathBuf::from("unused"),
-        &market_cfg,
-        None,
-        None,
-    );
-    let mut market = MarketRuntime {
-        config: market_cfg,
-        params: MarketParams {
-            price_precision: 100_000_000,
-            size_precision: BigUint::from(1_000_000_000u64),
-        },
-        publisher: BestEffortNatsPublisher::disabled(),
-        publisher_session_id: "test-session".to_string(),
-        live_sequence_number: 0,
-        orders: HashMap::new(),
-        normalizer: KuruBookState::default(),
-        last_position: Some(PersistedPosition {
-            block_number: 82779718,
-            transaction_index: 2,
-            log_index: 2,
-            transaction_hash_hex: format!("0x{}", "11".repeat(32)),
-            block_hash_hex: None,
-        }),
-        last_snapshot_minute_ns: Some(1_782_061_500_000_000_000),
-        incremental_writer,
-        snapshot_writer,
-    };
+    let mut orders: HashMap<u64, ActiveOrder> = HashMap::new();
+    let last_position = Some(PersistedPosition {
+        block_number: 82779718,
+        transaction_index: 2,
+        log_index: 2,
+        transaction_hash_hex: format!("0x{}", "11".repeat(32)),
+        block_hash_hex: None,
+    });
 
-    let value = build_snapshot_avro(1_782_061_500_000_000_000, &market).unwrap();
+    let value = build_snapshot_avro(
+        1_782_061_500_000_000_000,
+        &orders,
+        last_position.as_ref(),
+        &params,
+    )
+    .unwrap();
     let fields = match value {
         Value::Record(fields) => fields,
         other => panic!("expected snapshot record, got {other:?}"),
     };
-
     assert_eq!(optional_long(&fields, "lastBlockNumber"), Some(82779718));
     assert_eq!(optional_long(&fields, "lastLogIndex"), Some(2));
 
     // A later snapshot must not restore an order removed by crossing evidence.
-    market.orders.insert(
+    orders.insert(
         1,
         ActiveOrder {
             order_id: 1,
@@ -169,12 +123,10 @@ fn snapshot_metadata_uses_last_applied_market_position() {
         },
     );
     let event = DecodedEvent {
-        market_address: [0; 20],
         block_number: 2,
         transaction_index: 0,
         log_index: 0,
         timestamp_ns: 2,
-        received_timestamp_ns: 2,
         transaction_hash: [0; 32],
         block_hash: None,
         payload: EventPayload::OrderCreated {
@@ -188,81 +140,20 @@ fn snapshot_metadata_uses_last_applied_market_position() {
             flipped_price_raw: 0,
         },
     };
-    market.remove_crossed_orders(&event).unwrap();
-    assert!(market.orders.is_empty());
-    let LiveMarketDataUpdate::BookSnapshot { bids, .. } = market.live_snapshot_update().unwrap()
+    remove_crossed_orders(&mut orders, &event, &params).unwrap();
+    assert!(orders.is_empty());
+
+    let book = normalizer_from_active_orders(orders.values(), &params).unwrap();
+    let update = book
+        .book_snapshot(2, algo_mm_core::InstrumentId::from("KURU.MONUSDC"))
+        .unwrap();
+    let algo_mm_engine::MarketDataUpdatePayload::Snapshot(
+        algo_mm_engine::SnapshotUpdate::BookSnapshot(snapshot),
+    ) = &update.payload
     else {
-        panic!("expected snapshot")
+        panic!("expected a book snapshot");
     };
-    assert!(bids.is_empty());
-}
-
-#[test]
-fn background_writer_flush_waits_for_queued_appends() {
-    let temp_dir = std::env::temp_dir().join(format!(
-        "algo-mm-kuru-bg-writer-{}",
-        Utc::now().timestamp_nanos_opt().unwrap()
-    ));
-    let market_cfg = MarketConfig {
-        symbol: "MON/USDC".to_string(),
-        address: [9; 20],
-    };
-    let schema: &'static Schema = Box::leak(Box::new(
-        Schema::parse_str(include_str!("../../schemas/kuru_market_event.avsc")).unwrap(),
-    ));
-    let timestamp_ns = 1_782_061_500_000_000_000;
-    let params = MarketParams {
-        price_precision: 100_000_000,
-        size_precision: BigUint::from(1_000_000_000u64),
-    };
-    let event = DecodedEvent {
-        market_address: market_cfg.address,
-        block_number: 82779718,
-        transaction_index: 2,
-        log_index: 2,
-        timestamp_ns,
-        received_timestamp_ns: timestamp_ns + 1,
-        transaction_hash: [1; 32],
-        block_hash: None,
-        payload: EventPayload::OrderCreated {
-            source_event_type: SourceEventType::OrderCreated,
-            order_id: 42,
-            owner: [2; 20],
-            side: Side::Buy,
-            price_raw: 1_000_000,
-            size_raw: BigUint::from(2_000_000_000u64),
-            flipped_id: 0,
-            flipped_price_raw: 0,
-        },
-    };
-    let value = build_incremental_avro(&event, &params).unwrap();
-
-    let mut writer = RotatingAvroWriter::new_background(
-        DatasetKind::Incremental,
-        schema,
-        Codec::Null,
-        temp_dir.clone(),
-        &market_cfg,
-        None,
-        None,
-    )
-    .unwrap();
-    writer.append(timestamp_ns, value).unwrap();
-    writer.flush().unwrap();
-
-    let state = writer.current_file_state().unwrap().unwrap();
-    let expected_window_start_ns = floor_to_window_start(timestamp_ns);
-    assert_eq!(state.window_start_ns, expected_window_start_ns);
-    let expected_path = market_window_dir(
-        &temp_dir.join(DatasetKind::Incremental.as_str()),
-        &market_cfg.address,
-        expected_window_start_ns,
-    )
-    .join(format!("{expected_window_start_ns}.avro"));
-    assert!(expected_path.exists(), "{}", expected_path.display());
-
-    writer.close().unwrap();
-    let _ = std::fs::remove_dir_all(temp_dir);
+    assert!(snapshot.bids.is_empty());
 }
 
 fn optional_long(fields: &[(String, Value)], name: &str) -> Option<i64> {

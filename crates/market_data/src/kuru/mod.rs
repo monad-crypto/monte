@@ -1,34 +1,14 @@
-use crate::avro_files::{
-    finalize_avro_file, find_avro_file_by_start, live_segment_end_for, live_segment_start_for,
-};
-use crate::clickhouse::ClickHouseClient;
-use crate::config_refresh::{recv_refresh, spawn_config_watcher};
-use crate::evm_rpc::{
-    EvmRpcClient, RpcBlockInfo as BlockInfo, RpcLog, hex_seconds_to_ns, parse_hex_u64,
-};
-use crate::live_publish::{
-    BestEffortNatsPublisher, LiveBookLevel, LiveEnvelopeMeta, LiveMarketDataUpdate,
-    live_updates_from_market_data_updates, new_publisher_session_id,
-};
-use crate::monad_blocks::{BlockEvent, MonadBlockTracker};
+use crate::config_refresh::spawn_config_watcher;
+use crate::evm_rpc::{EvmRpcClient, RpcLog, hex_seconds_to_ns, parse_hex_u64};
 use anyhow::{Context, Result, anyhow, bail};
-use apache_avro::{Codec, Decimal, Schema, Writer, types::Value};
-use chrono::{Datelike, TimeZone, Utc};
+use apache_avro::{Decimal, Schema, types::Value};
 use dotenvy::dotenv;
 use num_bigint::{BigInt, BigUint, Sign};
 use num_traits::{ToPrimitive, Zero};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
-use std::{
-    collections::{BTreeMap, HashMap},
-    env,
-    fs::{self, File, OpenOptions},
-    io::BufWriter,
-    path::{Path, PathBuf},
-};
-use tokio::time::{self, Duration};
+use std::{collections::HashMap, env, fs};
 
-mod app;
 mod avro;
 mod checkpoint;
 mod config;
@@ -37,19 +17,18 @@ mod market;
 pub(crate) mod normalize;
 mod rpc;
 mod types;
-mod writer;
+mod venue;
 
 use self::{
-    app::*, avro::*, checkpoint::*, config::*, decode::*, market::*, normalize::*, rpc::*,
-    types::*, writer::*,
+    avro::*, checkpoint::*, config::*, decode::*, market::*, normalize::*, rpc::*, types::*,
+    venue::*,
 };
+use crate::onchain::run::{RunConfig, run};
 
 const DEFAULT_MARKET_SYMBOL: &str = "MON/USDC";
 const DEFAULT_MARKET_ADDRESS: &str = "0x065c9d28e428a0db40191a54d33d5b7c71a9c394";
 const KURU_DATA_DIR_NAME: &str = "kuru";
 const GET_MARKET_PARAMS_SELECTOR: &str = "0x90c9427c";
-const MINUTE_NS: i64 = 60 * 1_000_000_000;
-const THREE_HOURS_NS: i64 = 3 * 60 * 60 * 1_000_000_000;
 const TRADE_TOPIC0: &str = "0xf16924fba1c18c108912fcacaac7450c98eb3f2d8c0a3cdf3df7066c08f21581";
 const ORDER_CREATED_TOPIC0: &str =
     "0xb81bbaf150467ef3096ed6220cb963abc169bffd2eb88f26c47359ef344cf94c";
@@ -70,21 +49,50 @@ const KURU_MARKET_EVENT_TOPIC0S: &[&str] = &[
 type Address20 = [u8; 20];
 type Hash32 = [u8; 32];
 
+/// Capture Kuru through the shared on-chain engine: a bounded backfill with
+/// `END_BLOCK`, or finalized-block follow mode when it is omitted.
 pub async fn run_from_env() -> Result<()> {
     dotenv().ok();
 
     let config = Config::from_env()?;
-    let incremental_schema = Box::leak(Box::new(
-        Schema::parse_str(include_str!("../../schemas/kuru_market_event.avsc"))
-            .context("failed to parse incremental Avro schema")?,
-    ));
-    let snapshot_schema = Box::leak(Box::new(
-        Schema::parse_str(include_str!("../../schemas/kuru_orderbook_snapshot.avsc"))
-            .context("failed to parse snapshot Avro schema")?,
-    ));
+    let rpc = RpcClient::new(
+        config.http_rpc_url.clone(),
+        config.ws_rpc_url.clone(),
+        config.rpc_timeout_secs,
+    )?;
+    let params = KuruVenue::load_params(&rpc, &config.markets).await?;
 
-    let mut app = App::new(config, incremental_schema, snapshot_schema).await?;
-    app.run().await
+    // Re-read the market config while running, so markets can be added or
+    // removed without restarting the writer.
+    let watcher_rpc = rpc.clone();
+    let refresh = spawn_config_watcher(
+        &["MARKET_DATA_CONFIG", "KURU_MARKET_DATA_CONFIG"],
+        move || {
+            let rpc = watcher_rpc.clone();
+            async move {
+                let markets = Config::from_env()?.markets;
+                let params = KuruVenue::load_params(&rpc, &markets).await?;
+                Ok(KuruConfigRefresh { markets, params })
+            }
+        },
+    )?;
+
+    let venue = KuruVenue::new(
+        config.markets.clone(),
+        params,
+        config.write_start_ns,
+        config.write_end_ns,
+        refresh,
+    );
+    // Kuru predates the engine: its services treat an absent END_BLOCK as live.
+    let run_config = RunConfig::from_env_default_follow(config.end_block.is_none())?;
+    run(
+        venue,
+        rpc.evm().clone(),
+        &run_config,
+        "kuru-market-data-writer",
+    )
+    .await
 }
 
 fn live_instrument_symbol(symbol: &str) -> String {
@@ -181,34 +189,6 @@ fn env_var_any(keys: &[&str]) -> Option<String> {
     keys.iter().find_map(|key| env::var(key).ok())
 }
 
-fn resolve_data_path(data_dir: &Path, path: PathBuf) -> PathBuf {
-    if path.is_absolute() {
-        path
-    } else {
-        data_dir.join(path)
-    }
-}
-
-fn default_checkpoint_path(data_dir: &Path) -> PathBuf {
-    data_dir
-        .join("checkpoints")
-        .join("kuru-market-data.checkpoint.json")
-}
-
-fn parse_segment_duration_env() -> Result<Option<Duration>> {
-    env::var("SEGMENT_SECONDS")
-        .or_else(|_| env::var("SEGMENT_INTERVAL_SECONDS"))
-        .ok()
-        .map(|value| {
-            let secs: u64 = value.parse().context("invalid SEGMENT_SECONDS")?;
-            if secs == 0 {
-                bail!("SEGMENT_SECONDS must be greater than zero");
-            }
-            Ok::<Duration, anyhow::Error>(Duration::from_secs(secs))
-        })
-        .transpose()
-}
-
 fn should_write_timestamp(
     timestamp_ns: i64,
     write_start_ns: Option<i64>,
@@ -225,27 +205,6 @@ fn should_write_timestamp(
         }
     }
     true
-}
-
-fn floor_to_minute(timestamp_ns: i64) -> i64 {
-    timestamp_ns.div_euclid(MINUTE_NS) * MINUTE_NS
-}
-
-fn floor_to_window_start(timestamp_ns: i64) -> i64 {
-    timestamp_ns.div_euclid(THREE_HOURS_NS) * THREE_HOURS_NS
-}
-
-fn market_window_dir(base_dir: &Path, market_address: &Address20, timestamp_ns: i64) -> PathBuf {
-    let dt = Utc.timestamp_nanos(timestamp_ns);
-    base_dir
-        .join(address_hex(market_address))
-        .join(format!("{:04}", dt.year()))
-        .join(format!("{:02}", dt.month()))
-        .join(format!("{:02}", dt.day()))
-}
-
-fn random_marker() -> [u8; 16] {
-    rand::random()
 }
 
 fn parse_address(value: &str) -> Result<Address20> {
@@ -329,11 +288,6 @@ fn bool_word_to_side(word: &[u8]) -> Result<Side> {
 
 fn pow10_biguint(exponent: u32) -> BigUint {
     BigUint::from(10u32).pow(exponent)
-}
-
-fn parse_decimal_biguint(value: &str) -> Result<BigUint> {
-    BigUint::parse_bytes(value.as_bytes(), 10)
-        .ok_or_else(|| anyhow!("invalid decimal integer {value}"))
 }
 
 #[cfg(test)]
