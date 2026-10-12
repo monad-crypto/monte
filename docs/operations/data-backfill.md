@@ -237,7 +237,8 @@ Live capture: set `FOLLOW=true`, omit `END_BLOCK`, and set `RPC_WEBSOCKET_URL`
 (or `CRYSTAL_RPC_WS_URL`) so each block is captured as soon as it is finalized
 (about 0.65s after proposal). Capture resumes from `crystal/checkpoint/engine.json`,
 keeps the current window in memory, and publishes it when the window closes;
-the live feed (`md.CRYSTAL.<SYMBOL>.default`) starts once it has caught up.
+the live feed (`md.crystal.<symbol>.default`, for example
+`md.crystal.monusdc.default`) starts once it has caught up.
 `START_BLOCK` applies only when there is no checkpoint, or when it is later than
 the checkpoint, in which case capture restarts there with a new seed.
 

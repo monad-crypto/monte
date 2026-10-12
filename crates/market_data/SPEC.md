@@ -951,7 +951,9 @@ Drake are migrating to it.
   the config between restarts.
 - **Spool**: every published file is announced to `MARKET_DATA_SEGMENT_SPOOL`.
 - **Live feed**: follow mode publishes normalized updates on
-  `md.<EXCHANGE>.<SYMBOL>.default` once it has caught up, starting with a full
+  `md.<exchange>.<symbol>.default` (subject tokens are lowercased, as for every
+  writer; the envelope payload still carries them uppercased) once it has
+  caught up, starting with a full
   book snapshot of every market, then per-block updates and a book snapshot
   every minute. Bounded runs never publish, and a restart's re-fetch of the open
   window is not republished.
@@ -1073,7 +1075,8 @@ Runtime controls, beyond the engine's (`START_BLOCK`, `END_BLOCK`, `FOLLOW`,
 - `CRYSTAL_RPC_WS_URL` / `RPC_WEBSOCKET_URL`: websocket endpoint for
   `monadNewHeads`.
 
-The live feed publishes on `md.CRYSTAL.<SYMBOL>.default`.
+The live feed publishes on `md.crystal.<symbol>.default`, for example
+`md.crystal.monusdc.default`.
 
 ### Consumer Contract
 
