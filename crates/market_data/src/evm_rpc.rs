@@ -143,7 +143,25 @@ impl EvmRpcClient {
         })
     }
 
+    pub fn has_websocket(&self) -> bool {
+        self.ws_url.is_some()
+    }
+
+    /// Number and hash of the chain's latest finalized block.
+    pub async fn finalized_head(&self) -> Result<(u64, String)> {
+        let block: RpcHead = self
+            .rpc("eth_getBlockByNumber", json!(["finalized", false]))
+            .await?;
+        Ok((parse_hex_u64(&block.number)?, block.hash))
+    }
+
     pub async fn subscribe_new_heads(&self) -> Result<(NewHeadsWebSocket, String)> {
+        self.subscribe(json!(["newHeads"])).await
+    }
+
+    /// Open a websocket and `eth_subscribe` with `params`, returning the
+    /// socket and subscription id.
+    pub async fn subscribe(&self, params: JsonValue) -> Result<(NewHeadsWebSocket, String)> {
         let ws_url = self
             .ws_url
             .as_ref()
@@ -157,7 +175,7 @@ impl EvmRpcClient {
                 "jsonrpc": "2.0",
                 "id": 1,
                 "method": "eth_subscribe",
-                "params": ["newHeads"],
+                "params": params,
             })
             .to_string()
             .into(),
@@ -284,6 +302,12 @@ struct RpcError {
 #[derive(Deserialize)]
 struct RpcBlock {
     timestamp: String,
+}
+
+#[derive(Deserialize)]
+struct RpcHead {
+    number: String,
+    hash: String,
 }
 
 #[derive(Deserialize)]

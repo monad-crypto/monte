@@ -24,6 +24,7 @@ pub mod kuru;
 pub mod lighter;
 pub mod live_consume;
 pub mod live_publish;
+pub mod monad_blocks;
 pub mod okx;
 pub mod perpl;
 mod quantity_scaling;
