@@ -32,6 +32,17 @@
 
 ## New Market Data Sources
 
+- Every capture writer, and every backfill path for it, must write one file per
+  instrument and stream per UTC-aligned 15-minute window (`SEGMENT_SECONDS=900`,
+  the production setting for every service). Request batching, polling
+  intervals, catch-up, and restarts must not change file boundaries: buffer or
+  append until the window closes, and never let a file span two windows. Only
+  the first window of a capture or backfill may be partial. A restart mid-window
+  must resume into that window's single file (reopen it, or re-fetch the window
+  from a checkpoint) rather than leave a second file for the same window.
+- Order-by-order sources must also write one full book snapshot per window,
+  taken at the window's start, so replay can seed from any window. Snapshots
+  live in their own stream, so they are also one file per window.
 - Every capture writer must announce each finalized archive file to the segment
   spool (`MARKET_DATA_SEGMENT_SPOOL`). Rotating writers get this from
   `avro_files::finalize_avro_file`; writers that publish complete files directly
