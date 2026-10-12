@@ -940,10 +940,13 @@ and Kuru use it; Perpl and Drake are migrating to it.
   then drops out.
 - **Blocks**: follow mode captures through each finalized block (see
   [Finalized Block Tracking](#finalized-block-tracking)); bounded runs cover
-  `[START_BLOCK, END_BLOCK]`, and `END_BLOCK` must be finalized. `START_BLOCK`
-  is required with `END_BLOCK`; in follow mode it is only the fallback for a
-  first run with no checkpoint, and capture starts at the finalized head when
-  it is unset. Logs are
+  `[START_BLOCK, END_BLOCK]`, and `END_BLOCK` must be finalized. `END_BLOCK`
+  alone decides the mode, the same for every venue: setting it makes the run a
+  bounded backfill, omitting it follows. `FOLLOW` is accepted but only has to
+  agree, so a value contradicting `END_BLOCK` is rejected rather than silently
+  winning. `START_BLOCK` is required with `END_BLOCK`; in follow mode it is
+  only the fallback for a first run with no checkpoint, and capture starts at
+  the finalized head when unset. Each run logs the mode it resolved to. Logs are
   fetched in `BATCH_BLOCKS` requests (default 100) and applied in chain order.
 - **Windows**: one file per market per dataset per UTC-aligned
   `SEGMENT_SECONDS` window (default 900), in both modes. Rows are buffered and
@@ -995,7 +998,7 @@ entrypoint, a plugin for the shared on-chain capture engine (see
 5. Resumes from a checkpoint without losing or duplicating events.
 
 There are two modes. If `END_BLOCK` is set, the writer performs a bounded
-historical backfill and exits after that block. With `FOLLOW=true` it resumes
+historical backfill and exits after that block. Without it the writer resumes
 from the checkpoint, catches up to the latest finalized block, captures each
 block as soon as it is finalized, and publishes the live feed.
 

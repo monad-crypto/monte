@@ -4,8 +4,6 @@ use super::*;
 pub(super) struct Config {
     pub(super) http_rpc_url: String,
     pub(super) ws_rpc_url: String,
-    pub(super) start_block: Option<u64>,
-    pub(super) end_block: Option<u64>,
     pub(super) write_start_ns: Option<i64>,
     pub(super) write_end_ns: Option<i64>,
     pub(super) rpc_timeout_secs: u64,
@@ -22,16 +20,6 @@ impl Config {
         if env::var_os("CONFIRMATIONS").is_some() {
             eprintln!("CONFIRMATIONS is ignored; Kuru captures only finalized blocks");
         }
-        let start_block = env::var("START_BLOCK")
-            .ok()
-            .map(|v| v.parse())
-            .transpose()
-            .context("invalid START_BLOCK")?;
-        let end_block = env::var("END_BLOCK")
-            .ok()
-            .map(|v| v.parse())
-            .transpose()
-            .context("invalid END_BLOCK")?;
         let write_start_ns = env::var("WRITE_START_NS")
             .ok()
             .map(|v| v.parse())
@@ -53,8 +41,6 @@ impl Config {
         let config = Self {
             http_rpc_url,
             ws_rpc_url,
-            start_block,
-            end_block,
             write_start_ns,
             write_end_ns,
             rpc_timeout_secs,
@@ -65,14 +51,6 @@ impl Config {
     }
 
     pub(super) fn validate(&self) -> Result<()> {
-        if let (Some(start_block), Some(end_block)) = (self.start_block, self.end_block) {
-            if start_block > end_block {
-                bail!("START_BLOCK must be <= END_BLOCK");
-            }
-        }
-        if self.start_block.is_some() && self.end_block.is_none() {
-            bail!("START_BLOCK requires END_BLOCK; live Kuru capture resumes from checkpoint");
-        }
         if let (Some(write_start_ns), Some(write_end_ns)) = (self.write_start_ns, self.write_end_ns)
         {
             if write_start_ns >= write_end_ns {

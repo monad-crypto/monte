@@ -221,7 +221,7 @@ Bounded backfill:
 CRYSTAL_MARKET_DATA_CONFIG=crates/market_data/config/crystal-market-data.json \
 RPC_URL=https://your-monad-rpc \
 MARKET_DATA_ROOT=/absolute/path/market_data \
-START_BLOCK=100000 END_BLOCK=199999 FOLLOW=false \
+START_BLOCK=100000 END_BLOCK=199999 \
 cargo run --release -p algo-mm-market-data-archive --bin crystal_market_data_writer
 ```
 
@@ -233,7 +233,7 @@ per-file uploader would be too slow. To split a long backfill into parallel runs
 whose files join without gaps, start each run at the first block of a window and
 end it at the last block of a window.
 
-Live capture: set `FOLLOW=true`, omit `END_BLOCK`, and set `RPC_WEBSOCKET_URL`
+Live capture: omit `END_BLOCK`, and set `RPC_WEBSOCKET_URL`
 (or `CRYSTAL_RPC_WS_URL`) so each block is captured as soon as it is finalized
 (about 0.65s after proposal). Capture resumes from `crystal/checkpoint/engine.json`,
 keeps the current window in memory, and publishes it when the window closes;

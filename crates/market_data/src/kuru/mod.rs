@@ -84,8 +84,7 @@ pub async fn run_from_env() -> Result<()> {
         config.write_end_ns,
         refresh,
     );
-    // Kuru predates the engine: its services treat an absent END_BLOCK as live.
-    let run_config = RunConfig::from_env_default_follow(config.end_block.is_none())?;
+    let run_config = RunConfig::from_env()?;
     run(
         venue,
         rpc.evm().clone(),
