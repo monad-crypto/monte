@@ -208,10 +208,12 @@ Use an RPC service with historical `eth_call` pinned by block hash (EIP-1898) an
 `eth_getLogs`. The router receives all calls and log filters. Snapshots walk the
 on-chain order queues, so backfills need state for historical blocks.
 
-Like every other writer, Crystal writes one incremental file and one book
-snapshot per UTC-aligned `SEGMENT_SECONDS` window (default 900), in both modes.
-`BATCH_BLOCKS` (default 100; the RPC rejects much larger `eth_getLogs` spans)
-only sets the request size.
+Crystal runs on the shared
+[on-chain capture engine](../../crates/market_data/SPEC.md#on-chain-capture-engine):
+one incremental and one snapshot file per market per UTC-aligned
+`SEGMENT_SECONDS` window (default 900) in both modes, with a book snapshot every
+minute. `BATCH_BLOCKS` (default 100; the RPC rejects much larger `eth_getLogs`
+spans) only sets the request size.
 
 Bounded backfill:
 
@@ -223,20 +225,21 @@ START_BLOCK=100000 END_BLOCK=199999 FOLLOW=false \
 cargo run --release -p algo-mm-market-data-archive --bin crystal_market_data_writer
 ```
 
-`END_BLOCK` is inclusive and must already be finalized. A
-bounded run seeds a snapshot at `START_BLOCK` and does not read or write the
-follow-mode checkpoint, so leave `MARKET_DATA_SEGMENT_SPOOL` unset and register
-the files afterwards if the per-file uploader would be too slow. To split a long
-backfill into parallel runs without partial windows, start each run at the first
-block of a window and end it at the last block of a window.
+`END_BLOCK` is inclusive and must already be finalized. A bounded run seeds its
+book with an on-chain walk at the block before `START_BLOCK`, never publishes to
+the live feed, and does not read or write the follow-mode checkpoint, so leave
+`MARKET_DATA_SEGMENT_SPOOL` unset and register the files afterwards if the
+per-file uploader would be too slow. To split a long backfill into parallel runs
+whose files join without gaps, start each run at the first block of a window and
+end it at the last block of a window.
 
 Live capture: set `FOLLOW=true`, omit `END_BLOCK`, and set `RPC_WEBSOCKET_URL`
 (or `CRYSTAL_RPC_WS_URL`) so each block is captured as soon as it is finalized
-(about 0.65s after proposal). Each market resumes after
-its checkpoint in `crystal/checkpoint/`, keeps the current window in memory, and
-publishes it when the window closes. `START_BLOCK` applies only when nothing is
-on disk, or when it is later than the checkpoint, in which case capture restarts
-there with a new seed snapshot.
+(about 0.65s after proposal). Capture resumes from `crystal/checkpoint/engine.json`,
+keeps the current window in memory, and publishes it when the window closes;
+the live feed (`md.CRYSTAL.<SYMBOL>.default`) starts once it has caught up.
+`START_BLOCK` applies only when there is no checkpoint, or when it is later than
+the checkpoint, in which case capture restarts there with a new seed.
 
 ### Archive layout and resuming
 

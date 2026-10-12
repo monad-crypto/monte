@@ -40,9 +40,13 @@
   the first window of a capture or backfill may be partial. A restart mid-window
   must resume into that window's single file (reopen it, or re-fetch the window
   from a checkpoint) rather than leave a second file for the same window.
-- Order-by-order sources must also write one full book snapshot per window,
-  taken at the window's start, so replay can seed from any window. Snapshots
-  live in their own stream, so they are also one file per window.
+- Order-by-order sources must also write a full book snapshot every minute,
+  in their own snapshot stream (so also one file per window), so replay can
+  seed close to any start time.
+- New on-chain (EVM log) sources should implement `OnchainVenue` on the shared
+  engine in `crates/market_data/src/onchain/` rather than a new capture loop;
+  it already provides finality, windows, snapshots, checkpoints, the spool, and
+  the live feed.
 - Every capture writer must announce each finalized archive file to the segment
   spool (`MARKET_DATA_SEGMENT_SPOOL`). Rotating writers get this from
   `avro_files::finalize_avro_file`; writers that publish complete files directly

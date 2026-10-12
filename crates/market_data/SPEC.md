@@ -915,26 +915,64 @@ from the checked-in market data config:
 
 All timestamps are UTC.
 
+## On-chain Capture Engine
+
+On-chain venues share one capture loop
+([src/onchain/engine.rs](src/onchain/engine.rs)); each venue implements
+`OnchainVenue` (log filters, applying a block's logs to its book, snapshots, and
+an optional chain seed and verification). Crystal uses it; Kuru, Perpl, and
+Drake are migrating to it.
+
+- **Blocks**: follow mode captures through each finalized block (see
+  [Finalized Block Tracking](#finalized-block-tracking)); bounded runs cover
+  `[START_BLOCK, END_BLOCK]`, and `END_BLOCK` must be finalized. Logs are
+  fetched in `BATCH_BLOCKS` requests (default 100) and applied in chain order.
+- **Windows**: one file per market per dataset per UTC-aligned
+  `SEGMENT_SECONDS` window (default 900), in both modes. Rows are buffered and
+  each window's files are published complete and immutable when the first block
+  at or after the window end is processed. Files are named
+  `<window_start_ns>_<window_end_ns>`, so consecutive files leave no gap; the
+  first file of a run starts at its first block (or the window start when that
+  block opens the window), and a bounded run's last file ends at `END_BLOCK`
+  (or the window end when `END_BLOCK` is the window's last block). A window
+  without events still gets an empty incremental file.
+- **Snapshots**: one per market per minute, holding the book after the last
+  block before the minute boundary and stamped on the minute; a seed snapshot
+  opens each run.
+- **Checkpoint**: follow mode writes `<venue>/checkpoint/engine.json` (with
+  fsync) after each published window: the window's last block, the next window
+  start, and the venue's serialized book. A restart restores the book and
+  re-fetches the open window, so rows are written exactly once. A republished
+  window must match the existing file exactly; any difference stops capture.
+  A `START_BLOCK` later than the checkpoint starts fresh from a new seed.
+- **Spool**: every published file is announced to `MARKET_DATA_SEGMENT_SPOOL`.
+- **Live feed**: follow mode publishes normalized updates on
+  `md.<EXCHANGE>.<SYMBOL>.default` once it has caught up, starting with a full
+  book snapshot of every market, then per-block updates and a book snapshot
+  every minute. Bounded runs never publish, and a restart's re-fetch of the open
+  window is not republished.
+
 ## Crystal Market Data Writer Behavior
 
 ### Purpose
 
 The Crystal writer behavior is implemented by the `crystal_market_data_writer`
-entrypoint. It:
+entrypoint, a plugin for the shared on-chain capture engine (see
+[On-chain Capture Engine](#on-chain-capture-engine)). It:
 
 1. Reads Crystal exchange events from Monad JSON-RPC logs.
-2. Writes an append-only, order-by-order event feed to disk.
-3. Reconstructs the full per-order book by walking the contract's on-chain FIFO
-   order queues.
-4. Writes one incremental file and one full per-order snapshot per UTC-aligned
-   `SEGMENT_SECONDS` window (15 minutes by default), like the other writers.
-5. Resumes from a per-market checkpoint without losing or duplicating events.
+2. Keeps a per-order book with raw on-chain sizes, which feeds both the archive
+   and the live feed.
+3. Writes one incremental file and one snapshot file per market per UTC-aligned
+   `SEGMENT_SECONDS` window, with a book snapshot every minute.
+4. Seeds the book by walking the contract's on-chain FIFO order queues, and
+   checks it against a walk once per window.
+5. Resumes from a checkpoint without losing or duplicating events.
 
 There are two modes. If `END_BLOCK` is set, the writer performs a bounded
-historical backfill and exits after that block. If `END_BLOCK` is omitted and
-`FOLLOW=true`, it resumes after the checkpoint, catches up to the confirmed
-head, and keeps polling. `START_BLOCK` is the initial block used when nothing is
-on disk yet.
+historical backfill and exits after that block. With `FOLLOW=true` it resumes
+from the checkpoint, catches up to the latest finalized block, captures each
+block as soon as it is finalized, and publishes the live feed.
 
 ### Event Source
 
@@ -966,24 +1004,23 @@ data/
     incremental/
       <market_address>/
         YYYY/MM/DD/
-          <range_start_ns>_<range_stop_ns>.avro
+          <window_start_ns>_<window_end_ns>.avro
     snapshot/
       <market_address>/
         YYYY/MM/DD/
-          <snapshot_timestamp_ns>_<snapshot_timestamp_ns>.avro
+          <window_start_ns>_<window_end_ns>.avro
+    checkpoint/
+      engine.json
 ```
 
 Where:
 
 - `<market_address>` is the lowercase hex market contract address.
-- `YYYY/MM/DD` is derived from the row timestamp in UTC.
-- Each incremental file holds every event of one UTC-aligned `SEGMENT_SECONDS`
-  window, in both bounded and follow mode. Windows without events write no file.
-- `<range_start_ns>` is the window start, or the first checked block's timestamp
-  when capture began partway through the window. `<range_stop_ns>` is the
-  timestamp of the window's last block, or of `END_BLOCK` for a bounded run that
-  stops partway through.
-- Each snapshot file holds one full per-order book.
+- Files follow the engine's window and naming rules: one file per dataset per
+  window, consecutive names without gaps, and an empty incremental file for a
+  window without events.
+- Each snapshot file holds one snapshot per minute: the book after the last block
+  before each minute boundary, stamped on the minute.
 
 The authoritative Avro schemas are:
 
@@ -993,57 +1030,23 @@ The authoritative Avro schemas are:
 Sizes are stored as raw venue units (quote-denominated for bids, base-denominated
 for asks); the replay layer converts to base units using the market decimals.
 Order ids are the on-chain order pointer; cloid orders encode
-`(cloid << 41) | userId`, matching the id field in the events.
+`(cloid << 41) | userId`, matching the id field in the events. Snapshot orders are
+listed by side, price, and queue position.
 
-### Snapshots and Seeding
+### Seeding and Verification
 
-Snapshots are reconstructed by walking each price level's on-chain FIFO queue
+The book is seeded by walking each price level's on-chain FIFO queue
 (`getPriceLevels` for occupied prices, then `getPriceLevel.fillNext` and each
-order's `fillAfter` via `getOrder` / `getOrderByCloid`). The walk asserts that
-the per-order sizes sum to the contract's aggregate at every level before the
-snapshot is written, so each snapshot is chain-consistent by construction.
+order's `fillAfter` via `getOrder` / `getOrderByCloid`) at the block before
+`START_BLOCK`. The walk asserts that per-order sizes sum to the contract's
+aggregate at every level. Every call is pinned to the block hash and retried
+with backoff (1s to 16s) when a node answers `Block requested not found`.
 
-A seed snapshot is written when a market starts with nothing on disk (and always
-at `START_BLOCK` in bounded mode). After that, one snapshot is written at the
-first block of each window, so each window holds one snapshot. Replay seeds from
-the latest snapshot at or before the requested start (for signal dumps,
-`init_ts`), then applies incremental events after that snapshot's block.
-
-Events are fetched in `BATCH_BLOCKS` requests and buffered until the window ends.
-The window's end is found by binary search for the first block stamped at or
-after it; that block's events open the next window.
-
-### Persistence and Resume
-
-In follow mode each market writes
-`MARKET_DATA_ROOT/crystal/checkpoint/<market_address>.json` when it publishes a
-window, recording the window's last block. The current window is buffered in
-memory, so live files appear when each window closes, as with the other writers.
-On restart each market resumes after its checkpoint (or, for archives without
-one, after its newest snapshot) and re-fetches the open window's events, at most
-one window of `eth_getLogs` requests. If `START_BLOCK` is later than that point,
-capture starts fresh at `START_BLOCK` with a new seed snapshot, because skipped
-blocks would corrupt the book. Bounded runs neither read nor write checkpoints;
-to produce only whole windows, start them at a window's first block and end them
-at a window's last block.
-
-A restart between publishing a window and saving the checkpoint republishes the
-same window under the same name. The existing file must have identical contents
-and is kept; a name collision with different contents stops the writer instead of
-dropping events. Replay also reads each `(block_number, log_index)` log from only
-the first file containing it, so overlapping files (for example from archives
-written before windows) never double-apply events. A log's entries (several for a
-batched `OrdersUpdated`) are always published together.
-
-Snapshot walks pin every call to the block hash. A node that serves a block's
-header before its state answers `Block requested not found`; the walk is retried
-with backoff (1s to 16s) before the writer gives up.
-
-When `MARKET_DATA_SEGMENT_SPOOL` is set, every published incremental and snapshot
-file is announced there, as with the other writers, so spool ingestion registers
-it in `market_data_segments` and the uploader copies it to object storage. A file
-that already exists is announced again; ingestion upserts by object key, so this
-is harmless and repairs an announcement lost to a crash.
+At each window boundary the in-memory book is compared with a fresh walk; any
+difference is logged and the walk replaces the book. Replay seeds from the
+latest snapshot at or before the requested start (for signal dumps, `init_ts`),
+then applies incremental events after that snapshot's block, reading each
+`(block_number, log_index)` log from only the first file that contains it.
 
 ### Configuration
 
@@ -1053,26 +1056,16 @@ holds the verified MON/USDC market; replay and the segment catalog fall back to
 it, mapping `<market_address>` to `CRYSTAL.<symbol>`. Crystal data is stored
 under `MARKET_DATA_ROOT/crystal`.
 
-Runtime controls:
+Runtime controls, beyond the engine's (`START_BLOCK`, `END_BLOCK`, `FOLLOW`,
+`SEGMENT_SECONDS`, `BATCH_BLOCKS`, `AVRO_CODEC`, `MARKET_DATA_SEGMENT_SPOOL`,
+`NATS_URL`):
 
 - `CRYSTAL_RPC_HTTP_URL` / `RPC_URL`: HTTP JSON-RPC endpoint. Backfills need an
   archive endpoint that serves historical state for the seed walk.
-- `START_BLOCK`: initial block for capture or a bounded backfill.
-- `END_BLOCK`: final block for a bounded backfill. Omit for follow mode.
-- `FOLLOW`: `true` for continuous capture.
 - `CRYSTAL_RPC_WS_URL` / `RPC_WEBSOCKET_URL`: websocket endpoint for
-  `monadNewHeads`; follow mode captures each block once it is finalized.
-  `END_BLOCK` must already be finalized. `CONFIRMATIONS` is ignored.
-- `BATCH_BLOCKS`: block span per `eth_getLogs` request (default 100; the RPC caps
-  the span). It does not affect file boundaries.
-- `SEGMENT_SECONDS`: UTC-aligned window for incremental files and snapshots
-  (default 900; must divide a day).
-- `AVRO_CODEC`: Avro OCF codec (`null`, `deflate`, or `zstandard`; default
-  `zstandard`).
-- `MARKET_DATA_SEGMENT_SPOOL`: segment spool directory; unset disables
-  announcements.
+  `monadNewHeads`.
 
-All timestamps are UTC.
+The live feed publishes on `md.CRYSTAL.<SYMBOL>.default`.
 
 ### Consumer Contract
 
