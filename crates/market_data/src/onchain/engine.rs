@@ -11,7 +11,7 @@
 use super::files::{WindowFile, publish};
 use super::live::LiveSink;
 use super::source::LogSource;
-use super::{BlockRef, OnchainVenue};
+use super::{BlockRef, MarketKey, OnchainVenue};
 use crate::evm_rpc::{RpcLog, parse_hex_u64};
 use anyhow::{Context, Result, ensure};
 use apache_avro::{Codec, types::Value as AvroValue};
@@ -56,13 +56,24 @@ fn checkpoint_path(settings: &EngineSettings<'_>, root_dir: &str) -> PathBuf {
         .join("engine.json")
 }
 
+/// One market's buffered rows for the open window.
+struct MarketWindow {
+    key: MarketKey,
+    /// File name start: the window start, or the time the market joined when
+    /// it came in partway through the window.
+    file_start_ns: i64,
+    rows: Vec<AvroValue>,
+    snapshots: Vec<AvroValue>,
+}
+
 struct Window {
     start_ns: i64,
-    /// File name start: the window start, or the first checked block's time
-    /// when capture began partway through the window.
-    file_start_ns: i64,
-    rows: Vec<Vec<AvroValue>>,
-    snapshots: Vec<Vec<AvroValue>>,
+    /// Buffers keyed by `MarketKey.dir`, the market's archive directory and so
+    /// unique within a venue. Keying rather than indexing by position is what
+    /// lets the market list change between blocks: a market that leaves the
+    /// config keeps its buffer until the window is published, then drops out
+    /// when the next window is built from the current list.
+    markets: BTreeMap<String, MarketWindow>,
 }
 
 pub(crate) struct Engine<V: OnchainVenue> {
@@ -74,6 +85,17 @@ pub(crate) struct Engine<V: OnchainVenue> {
     window: Window,
     next_boundary_ns: i64,
     live: bool,
+}
+
+impl MarketWindow {
+    fn new(key: MarketKey, file_start_ns: i64) -> Self {
+        Self {
+            key,
+            file_start_ns,
+            rows: Vec::new(),
+            snapshots: Vec::new(),
+        }
+    }
 }
 
 impl<V: OnchainVenue> Engine<V> {
@@ -129,7 +151,6 @@ impl<V: OnchainVenue> Engine<V> {
     }
 
     fn new(venue: V, state: V::State, last_block: BlockRef) -> Self {
-        let markets = venue.markets().len();
         Self {
             venue,
             state,
@@ -137,23 +158,47 @@ impl<V: OnchainVenue> Engine<V> {
             last_block,
             window: Window {
                 start_ns: 0,
-                file_start_ns: 0,
-                rows: vec![Vec::new(); markets],
-                snapshots: vec![Vec::new(); markets],
+                markets: BTreeMap::new(),
             },
             next_boundary_ns: 0,
             live: false,
         }
     }
 
+    /// An empty window holding a buffer for every market configured now.
     fn window_at(&self, start_ns: i64, file_start_ns: i64) -> Window {
-        let markets = self.venue.markets().len();
-        Window {
-            start_ns,
-            file_start_ns,
-            rows: vec![Vec::new(); markets],
-            snapshots: vec![Vec::new(); markets],
+        let markets = self
+            .venue
+            .markets()
+            .iter()
+            .map(|key| {
+                (
+                    key.dir.clone(),
+                    MarketWindow::new(key.clone(), file_start_ns),
+                )
+            })
+            .collect();
+        Window { start_ns, markets }
+    }
+
+    /// Give any market that joined since the last check a buffer, starting its
+    /// first file at `at_ns`. Returns their indices in the current list. A
+    /// market that left keeps its buffer so the open window still publishes.
+    fn sync_markets(&mut self, at_ns: i64) -> Vec<usize> {
+        // A market that joins before the window's first block is processed
+        // still covers the whole window, as in `open`.
+        let file_start_ns = at_ns.max(self.window.start_ns);
+        let mut added = Vec::new();
+        for (index, key) in self.venue.markets().iter().enumerate() {
+            if !self.window.markets.contains_key(&key.dir) {
+                self.window.markets.insert(
+                    key.dir.clone(),
+                    MarketWindow::new(key.clone(), file_start_ns),
+                );
+                added.push(index);
+            }
         }
+        added
     }
 
     pub(crate) fn next_block(&self) -> u64 {
@@ -166,17 +211,7 @@ impl<V: OnchainVenue> Engine<V> {
     pub(crate) fn start_live(&mut self, sink: &mut impl LiveSink) {
         self.live = true;
         let at = self.last_block.timestamp_ns;
-        for (index, market) in self.venue.markets().iter().enumerate() {
-            if let Some(update) = self.venue.live_snapshot(&self.state, index, at) {
-                sink.publish(
-                    self.venue.exchange(),
-                    self.venue.market_type(),
-                    market,
-                    at,
-                    vec![update],
-                );
-            }
-        }
+        self.publish_live_snapshots(sink, at);
     }
 
     /// Capture through block `end` (inclusive).
@@ -187,8 +222,21 @@ impl<V: OnchainVenue> Engine<V> {
         sink: &mut impl LiveSink,
         end: u64,
     ) -> Result<()> {
-        let filters = self.venue.log_filters();
+        let mut filters = self.venue.log_filters();
         while self.next_block <= end {
+            // Between blocks is the only safe point to change the market list:
+            // no block is half applied, so a new market's rows start at a block
+            // boundary and the filters match what is about to be fetched.
+            let at = self.last_block.clone();
+            if self.venue.poll_markets(&mut self.state, &at).await? {
+                filters = self.venue.log_filters();
+                let added = self.sync_markets(at.timestamp_ns);
+                if self.live {
+                    for index in added {
+                        self.publish_live_snapshot(sink, index, at.timestamp_ns);
+                    }
+                }
+            }
             let (from, to) = (
                 self.next_block,
                 end.min(self.next_block + settings.batch - 1),
@@ -250,23 +298,35 @@ impl<V: OnchainVenue> Engine<V> {
             let row = self
                 .venue
                 .snapshot(&self.state, index, &self.last_block, timestamp_ns)?;
-            self.window.snapshots[index].push(row);
+            let Self { venue, window, .. } = self;
+            let key = &venue.markets()[index];
+            window
+                .markets
+                .entry(key.dir.clone())
+                .or_insert_with(|| MarketWindow::new(key.clone(), timestamp_ns))
+                .snapshots
+                .push(row);
         }
         self.next_boundary_ns = floor(timestamp_ns, settings.snapshot_ns) + settings.snapshot_ns;
         Ok(())
     }
 
     fn publish_live_snapshots(&self, sink: &mut impl LiveSink, at: i64) {
-        for (index, market) in self.venue.markets().iter().enumerate() {
-            if let Some(update) = self.venue.live_snapshot(&self.state, index, at) {
-                sink.publish(
-                    self.venue.exchange(),
-                    self.venue.market_type(),
-                    market,
-                    at,
-                    vec![update],
-                );
-            }
+        for index in 0..self.venue.markets().len() {
+            self.publish_live_snapshot(sink, index, at);
+        }
+    }
+
+    /// Publish one market's full book, so a consumer can start from it.
+    fn publish_live_snapshot(&self, sink: &mut impl LiveSink, index: usize, at: i64) {
+        if let Some(update) = self.venue.live_snapshot(&self.state, index, at) {
+            sink.publish(
+                self.venue.exchange(),
+                self.venue.market_type(),
+                &self.venue.markets()[index],
+                at,
+                vec![update],
+            );
         }
     }
 
@@ -282,8 +342,15 @@ impl<V: OnchainVenue> Engine<V> {
                 None => source.block(number).await?,
             };
             let output = self.venue.apply_block(&mut self.state, &block, &logs)?;
+            let Self { venue, window, .. } = self;
             for (index, row) in output.rows {
-                self.window.rows[index].push(row);
+                let key = &venue.markets()[index];
+                window
+                    .markets
+                    .entry(key.dir.clone())
+                    .or_insert_with(|| MarketWindow::new(key.clone(), block.timestamp_ns))
+                    .rows
+                    .push(row);
             }
             if self.live && !output.live.is_empty() {
                 let mut by_market: BTreeMap<usize, Vec<_>> = BTreeMap::new();
@@ -303,7 +370,8 @@ impl<V: OnchainVenue> Engine<V> {
     fn publish_window(&mut self, settings: &EngineSettings<'_>, end_ns: i64) -> Result<()> {
         let datasets = self.venue.datasets();
         let root = settings.root.join(datasets.root_dir);
-        for (index, market) in self.venue.markets().iter().enumerate() {
+        for buffered in self.window.markets.values() {
+            let market = &buffered.key;
             let metadata = [
                 ("exchange", self.venue.exchange().to_string()),
                 ("instrument", market.instrument.clone()),
@@ -311,12 +379,12 @@ impl<V: OnchainVenue> Engine<V> {
                 ("schema_version", "v1".to_string()),
             ];
             for (dataset, rows) in [
-                (datasets.incremental, &self.window.rows[index]),
-                (datasets.snapshot, &self.window.snapshots[index]),
+                (datasets.incremental, &buffered.rows),
+                (datasets.snapshot, &buffered.snapshots),
             ] {
                 let file = WindowFile {
                     market_dir: root.join(dataset.name).join(&market.dir),
-                    start_ns: self.window.file_start_ns,
+                    start_ns: buffered.file_start_ns,
                     end_ns,
                     schema: dataset.schema,
                     rows,

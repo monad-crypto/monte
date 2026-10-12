@@ -114,6 +114,20 @@ pub(crate) trait OnchainVenue {
         Ok(())
     }
 
+    /// Pick up a market-list change, for example from a config watcher, and
+    /// prepare any new market's book as of block `at`. Returns whether
+    /// [`Self::markets`] changed.
+    ///
+    /// Called between blocks, never inside one, so the engine can resize its
+    /// per-market buffers at a point where no block is half applied. A market
+    /// that joins partway through a window gets a partial first file, like the
+    /// first window of a run; a market that leaves keeps its buffered rows
+    /// until that window is published, then drops out. The default never
+    /// changes the list.
+    async fn poll_markets(&mut self, _state: &mut Self::State, _at: &BlockRef) -> Result<bool> {
+        Ok(false)
+    }
+
     /// Fit a resumed checkpoint's state to the current market list, seeding
     /// any market the checkpoint predates at block `at`. Called once when
     /// follow mode resumes, before the state is indexed by market, so a venue

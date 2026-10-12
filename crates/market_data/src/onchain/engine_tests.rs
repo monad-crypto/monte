@@ -66,7 +66,15 @@ impl LogSource for FakeSource {
     }
 }
 
-/// Counts events; one market.
+fn market_key(dir: &str) -> MarketKey {
+    MarketKey {
+        dir: dir.into(),
+        instrument: format!("FAKE.{}", dir.to_ascii_uppercase()),
+        symbol: dir.to_ascii_uppercase(),
+    }
+}
+
+/// Counts events; one market unless a test drives `desired`.
 struct FakeVenue {
     markets: Vec<MarketKey>,
     /// Count `verify` replaces the book with, standing in for a chain walk
@@ -74,17 +82,17 @@ struct FakeVenue {
     repair: Option<i64>,
     /// Block number of each `reconcile` call, shared across restarts.
     reconciled: Rc<RefCell<Vec<u64>>>,
+    /// Market dirs a test wants configured, standing in for a config watcher.
+    /// Empty means the list never changes.
+    desired: Rc<RefCell<Vec<String>>>,
 }
 
 fn venue() -> FakeVenue {
     FakeVenue {
-        markets: vec![MarketKey {
-            dir: "m".into(),
-            instrument: "FAKE.M".into(),
-            symbol: "M".into(),
-        }],
+        markets: vec![market_key("m")],
         repair: None,
         reconciled: Rc::new(RefCell::new(Vec::new())),
+        desired: Rc::new(RefCell::new(Vec::new())),
     }
 }
 
@@ -131,13 +139,16 @@ impl OnchainVenue for FakeVenue {
         let mut output = BlockOutput::default();
         for _ in logs {
             *state += 1;
-            let row =
-                AvroValue::Record(vec![("block".into(), AvroValue::Long(block.number as i64))]);
-            output.rows.push((0, row));
-            let trade = TradeUpdate::new(block.timestamp_ns as u64, Side::Buy, 1.0, 1.0);
-            output
-                .live
-                .push((0, MarketDataUpdate::trade_update("FAKE.M", trade)));
+            for (index, market) in self.markets.iter().enumerate() {
+                let row =
+                    AvroValue::Record(vec![("block".into(), AvroValue::Long(block.number as i64))]);
+                output.rows.push((index, row));
+                let trade = TradeUpdate::new(block.timestamp_ns as u64, Side::Buy, 1.0, 1.0);
+                output.live.push((
+                    index,
+                    MarketDataUpdate::trade_update(market.instrument.clone(), trade),
+                ));
+            }
         }
         Ok(output)
     }
@@ -157,11 +168,26 @@ impl OnchainVenue for FakeVenue {
     fn live_snapshot(
         &self,
         _state: &i64,
-        _market: usize,
+        market: usize,
         timestamp_ns: i64,
     ) -> Option<MarketDataUpdate> {
+        // A zero-size sell stands in for a book snapshot, so a test can tell
+        // it apart from the unit-size buy trades `apply_block` emits.
         let trade = TradeUpdate::new(timestamp_ns as u64, Side::Sell, 0.0, 0.0);
-        Some(MarketDataUpdate::trade_update("FAKE.M", trade))
+        let instrument = self.markets[market].instrument.clone();
+        Some(MarketDataUpdate::trade_update(instrument, trade))
+    }
+    async fn poll_markets(&mut self, _state: &mut i64, _at: &BlockRef) -> Result<bool> {
+        let desired = self.desired.borrow().clone();
+        if desired.is_empty() {
+            return Ok(false);
+        }
+        let current: Vec<String> = self.markets.iter().map(|key| key.dir.clone()).collect();
+        if current == desired {
+            return Ok(false);
+        }
+        self.markets = desired.iter().map(|dir| market_key(dir)).collect();
+        Ok(true)
     }
     async fn reconcile(&self, _state: &mut i64, at: &BlockRef) -> Result<()> {
         self.reconciled.borrow_mut().push(at.number);
@@ -237,6 +263,27 @@ fn files(root: &Path, dataset: &str) -> Vec<(String, Vec<AvroValue>)> {
         }
     }
     found.sort_by(|a, b| a.0.cmp(&b.0));
+    found
+}
+
+/// `dataset` file names for one market, in name order.
+fn market_files(root: &Path, dataset: &str, market: &str) -> Vec<String> {
+    let mut found = Vec::new();
+    let mut dirs = vec![root.join("fake").join(dataset).join(market)];
+    while let Some(dir) = dirs.pop() {
+        let Ok(entries) = fs::read_dir(dir) else {
+            continue;
+        };
+        for entry in entries {
+            let path = entry.unwrap().path();
+            if path.is_dir() {
+                dirs.push(path);
+            } else {
+                found.push(path.file_name().unwrap().to_string_lossy().into_owned());
+            }
+        }
+    }
+    found.sort();
     found
 }
 
@@ -474,5 +521,131 @@ async fn reconcile_runs_once_per_resume_and_never_on_a_fresh_start() {
         "reconciled once, at the last published block"
     );
     assert_eq!(engine.next_block(), 1_000 + WINDOW_BLOCKS);
+    let _ = fs::remove_dir_all(&root);
+}
+
+/// Drive a follow-mode engine whose configured markets are `desired`, which a
+/// test mutates between calls the way a config watcher would.
+async fn dynamic_engine<'a>(
+    root: &'a Path,
+    desired: &Rc<RefCell<Vec<String>>>,
+) -> (FakeSource, EngineSettings<'a>, Engine<FakeVenue>) {
+    let source = FakeSource { quiet: 0..0 };
+    let settings = settings(root, true);
+    let venue = FakeVenue {
+        desired: desired.clone(),
+        ..venue()
+    };
+    let engine = Engine::open(venue, &source, &settings, 1_000)
+        .await
+        .unwrap();
+    (source, settings, engine)
+}
+
+#[tokio::test]
+async fn a_market_added_mid_window_gets_a_partial_first_file() {
+    let root = temp_root("add_market");
+    let desired = Rc::new(RefCell::new(vec!["m".to_string()]));
+    let (source, settings, mut engine) = dynamic_engine(&root, &desired).await;
+    let mut sink = RecordingSink::default();
+
+    // Part way through window 0, the config gains a second market.
+    let joined_at = 1_000 + WINDOW_BLOCKS / 2;
+    engine
+        .capture_to(&source, &settings, &mut sink, joined_at)
+        .await
+        .unwrap();
+    *desired.borrow_mut() = vec!["m".to_string(), "n".to_string()];
+    // Run past the end of window 0 so it is published.
+    engine
+        .capture_to(&source, &settings, &mut sink, 1_000 + WINDOW_BLOCKS + 10)
+        .await
+        .unwrap();
+
+    assert_eq!(
+        market_files(&root, "incremental", "m"),
+        [window_name(0)],
+        "the existing market still gets a full window file"
+    );
+    let joined_ns = timestamp_s(joined_at) * SECOND;
+    let window_0_end = (W0_S + 900) * SECOND;
+    assert_eq!(
+        market_files(&root, "incremental", "n"),
+        [format!("{joined_ns}_{window_0_end}.avro")],
+        "the new market's first file starts when it joined"
+    );
+    let _ = fs::remove_dir_all(&root);
+}
+
+#[tokio::test]
+async fn a_market_removed_mid_window_still_publishes_that_window_then_stops() {
+    let root = temp_root("remove_market");
+    let desired = Rc::new(RefCell::new(vec!["m".to_string(), "n".to_string()]));
+    let (source, settings, mut engine) = dynamic_engine(&root, &desired).await;
+    let mut sink = RecordingSink::default();
+
+    // Both markets capture into window 0, then one leaves the config.
+    engine
+        .capture_to(&source, &settings, &mut sink, 1_000 + WINDOW_BLOCKS / 2)
+        .await
+        .unwrap();
+    *desired.borrow_mut() = vec!["m".to_string()];
+    engine
+        .capture_to(&source, &settings, &mut sink, 1_000 + WINDOW_BLOCKS + 10)
+        .await
+        .unwrap();
+    assert_eq!(
+        market_files(&root, "incremental", "n"),
+        [window_name(0)],
+        "the rows buffered before it left are not dropped"
+    );
+
+    // Run past the end of window 1; the retired market gets no second file.
+    engine
+        .capture_to(
+            &source,
+            &settings,
+            &mut sink,
+            1_000 + 2 * WINDOW_BLOCKS + 10,
+        )
+        .await
+        .unwrap();
+    assert_eq!(market_files(&root, "incremental", "n"), [window_name(0)]);
+    assert_eq!(
+        market_files(&root, "incremental", "m"),
+        [window_name(0), window_name(1)],
+        "the remaining market keeps publishing"
+    );
+    let _ = fs::remove_dir_all(&root);
+}
+
+#[tokio::test]
+async fn a_market_added_while_live_is_announced_with_a_snapshot() {
+    let root = temp_root("add_live");
+    let desired = Rc::new(RefCell::new(vec!["m".to_string()]));
+    let (source, settings, mut engine) = dynamic_engine(&root, &desired).await;
+    let mut sink = RecordingSink::default();
+
+    engine
+        .capture_to(&source, &settings, &mut sink, 1_100)
+        .await
+        .unwrap();
+    engine.start_live(&mut sink);
+    let before = sink.packets.len();
+    *desired.borrow_mut() = vec!["m".to_string(), "n".to_string()];
+    engine
+        .capture_to(&source, &settings, &mut sink, 1_110)
+        .await
+        .unwrap();
+
+    let (at, first) = sink.packets[before..]
+        .iter()
+        .find(|(_, updates)| updates.contains("FAKE.N"))
+        .expect("the market that joined reaches the live feed");
+    assert!(
+        first.contains("side: Sell") && first.contains("size: 0.0"),
+        "the new market is announced with a snapshot before any update: {first}"
+    );
+    assert_eq!(*at, timestamp_s(1_100) * SECOND, "stamped when it joined");
     let _ = fs::remove_dir_all(&root);
 }

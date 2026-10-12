@@ -919,10 +919,19 @@ All timestamps are UTC.
 
 On-chain venues share one capture loop
 ([src/onchain/engine.rs](src/onchain/engine.rs)); each venue implements
-`OnchainVenue` (log filters, applying a block's logs to its book, snapshots, and
-an optional chain seed and verification). Crystal uses it; Kuru, Perpl, and
-Drake are migrating to it.
+`OnchainVenue` (log filters, applying a block's logs to its book, snapshots, an
+optional chain seed and verification, and an optional market-list poll). Crystal
+uses it; Kuru, Perpl, and Drake are migrating to it.
 
+- **Markets**: a venue may change its market list at runtime, for example from
+  a config watcher, through `poll_markets`. The engine asks between blocks,
+  never inside one, and keys its per-market buffers by the market's archive
+  directory rather than by position, so a list that grows or is reordered
+  neither loses rows nor misfiles them. A market that joins partway through a
+  window gets a partial first file, named from when it joined, like the first
+  window of a run; it is announced on the live feed with a book snapshot. A
+  market that leaves keeps its buffered rows until that window is published,
+  then drops out.
 - **Blocks**: follow mode captures through each finalized block (see
   [Finalized Block Tracking](#finalized-block-tracking)); bounded runs cover
   `[START_BLOCK, END_BLOCK]`, and `END_BLOCK` must be finalized. Logs are
