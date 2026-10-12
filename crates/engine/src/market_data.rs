@@ -460,6 +460,18 @@ impl MarketDataUpdate {
         )
     }
 
+    pub fn perpl_order_book_snapshot(snapshot: BookSnapshot) -> Self {
+        let header = MarketUpdateHeader::new(
+            snapshot.timestamp,
+            snapshot.instrument.clone(),
+            SourceEventType::Perpl(PerplSourceEventType::OrderBookSnapshot),
+        );
+        Self::new(
+            header,
+            MarketDataUpdatePayload::Snapshot(SnapshotUpdate::BookSnapshot(snapshot)),
+        )
+    }
+
     pub fn drake_order_book_snapshot(snapshot: BookSnapshot) -> Self {
         let header = MarketUpdateHeader::new(
             snapshot.timestamp,

@@ -164,7 +164,9 @@ pub(crate) async fn run_with_source<V: OnchainVenue>(
             let settings = config.settings(false);
             let mut engine = Engine::open(venue, source, &settings, start).await?;
             let mut no_live = NoLive;
-            engine.capture_to(source, &settings, &mut no_live, end).await?;
+            engine
+                .capture_to(source, &settings, &mut no_live, end)
+                .await?;
             engine.finish(source, &settings).await
         }
         None => {
