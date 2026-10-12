@@ -941,10 +941,12 @@ Drake are migrating to it.
   opens each run.
 - **Checkpoint**: follow mode writes `<venue>/checkpoint/engine.json` (with
   fsync) after each published window: the window's last block, the next window
-  start, and the venue's serialized book. A restart restores the book and
-  re-fetches the open window, so rows are written exactly once. A republished
-  window must match the existing file exactly; any difference stops capture.
-  A `START_BLOCK` later than the checkpoint starts fresh from a new seed.
+  start, and the venue's serialized book, written after the venue has verified
+  that book against the chain so a repair is never lost to a restart. A restart
+  restores the book and re-fetches the open window, so rows are written exactly
+  once. A republished window must match the existing file exactly; any
+  difference stops capture. A `START_BLOCK` later than the checkpoint starts
+  fresh from a new seed.
 - **Spool**: every published file is announced to `MARKET_DATA_SEGMENT_SPOOL`.
 - **Live feed**: follow mode publishes normalized updates on
   `md.<EXCHANGE>.<SYMBOL>.default` once it has caught up, starting with a full
@@ -1043,7 +1045,8 @@ aggregate at every level. Every call is pinned to the block hash and retried
 with backoff (1s to 16s) when a node answers `Block requested not found`.
 
 At each window boundary the in-memory book is compared with a fresh walk; any
-difference is logged and the walk replaces the book. Replay seeds from the
+difference is logged and the walk replaces the book, before the checkpoint
+that carries it is written. Replay seeds from the
 latest snapshot at or before the requested start (for signal dumps, `init_ts`),
 then applies incremental events after that snapshot's block, reading each
 `(block_number, log_index)` log from only the first file that contains it.

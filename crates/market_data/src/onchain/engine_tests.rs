@@ -69,6 +69,9 @@ impl LogSource for FakeSource {
 /// Counts events; one market.
 struct FakeVenue {
     markets: Vec<MarketKey>,
+    /// Count `verify` replaces the book with, standing in for a chain walk
+    /// that found drift.
+    repair: Option<i64>,
 }
 
 fn venue() -> FakeVenue {
@@ -78,6 +81,7 @@ fn venue() -> FakeVenue {
             instrument: "FAKE.M".into(),
             symbol: "M".into(),
         }],
+        repair: None,
     }
 }
 
@@ -155,6 +159,12 @@ impl OnchainVenue for FakeVenue {
     ) -> Option<MarketDataUpdate> {
         let trade = TradeUpdate::new(timestamp_ns as u64, Side::Sell, 0.0, 0.0);
         Some(MarketDataUpdate::trade_update("FAKE.M", trade))
+    }
+    async fn verify(&self, state: &mut i64, _at: &BlockRef) -> Result<()> {
+        if let Some(repair) = self.repair {
+            *state = repair;
+        }
+        Ok(())
     }
 }
 
@@ -374,5 +384,50 @@ async fn live_updates_start_after_catch_up_and_never_repeat_across_restarts() {
         distinct.len(),
         "no packet published twice"
     );
+    let _ = fs::remove_dir_all(&root);
+}
+
+#[tokio::test]
+async fn verify_repairs_reach_the_checkpoint_that_carries_them() {
+    let root = temp_root("verify");
+    let source = FakeSource { quiet: 0..0 };
+    let settings = settings(&root, true);
+    let mut sink = RecordingSink::default();
+    let repaired = 9_999;
+    let repairing = || FakeVenue {
+        repair: Some(repaired),
+        ..venue()
+    };
+
+    // Cross the first window boundary, where `verify` repairs the book and the
+    // checkpoint is written.
+    let mut engine = Engine::open(repairing(), &source, &settings, 1_000)
+        .await
+        .unwrap();
+    engine
+        .capture_to(&source, &settings, &mut sink, 1_000 + WINDOW_BLOCKS + 49)
+        .await
+        .unwrap();
+
+    // Restart mid-window: the resumed book must be the repaired one, so the
+    // window published next opens on it.
+    let mut engine = Engine::open(repairing(), &source, &settings, 1_000)
+        .await
+        .unwrap();
+    engine
+        .capture_to(&source, &settings, &mut sink, 1_000 + 3 * WINDOW_BLOCKS - 1)
+        .await
+        .unwrap();
+
+    let snapshots = files(&root, "snapshot");
+    let (_, rows) = snapshots
+        .iter()
+        .find(|(name, _)| *name == window_name(1))
+        .expect("window 1 was published");
+    let events = match &rows[0] {
+        AvroValue::Record(fields) => fields[2].1.clone(),
+        _ => panic!("not a record"),
+    };
+    assert_eq!(events, AvroValue::Long(repaired));
     let _ = fs::remove_dir_all(&root);
 }

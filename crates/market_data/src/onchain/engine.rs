@@ -198,10 +198,13 @@ impl<V: OnchainVenue> Engine<V> {
                     .await?;
                 self.last_block = source.block(boundary - 1).await?;
                 if self.next_boundary_ns == self.window.start_ns + settings.segment_ns {
+                    // Verify before publishing: the window's rows are already
+                    // buffered, so a repair cannot change them, but it must
+                    // reach the checkpoint that `publish_window` writes.
+                    self.venue.verify(&mut self.state, &self.last_block).await?;
                     self.publish_window(settings, self.next_boundary_ns)?;
                     let start = self.next_boundary_ns;
                     self.window = self.window_at(start, start);
-                    self.venue.verify(&mut self.state, &self.last_block).await?;
                 }
                 let boundary_ns = self.next_boundary_ns;
                 self.boundary(settings, boundary_ns)?;
