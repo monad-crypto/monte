@@ -946,7 +946,9 @@ Drake are migrating to it.
   restores the book and re-fetches the open window, so rows are written exactly
   once. A republished window must match the existing file exactly; any
   difference stops capture. A `START_BLOCK` later than the checkpoint starts
-  fresh from a new seed.
+  fresh from a new seed. On resume the venue reconciles the restored book with
+  the current market list, so markets can be added, removed, or reordered in
+  the config between restarts.
 - **Spool**: every published file is announced to `MARKET_DATA_SEGMENT_SPOOL`.
 - **Live feed**: follow mode publishes normalized updates on
   `md.<EXCHANGE>.<SYMBOL>.default` once it has caught up, starting with a full
@@ -1045,8 +1047,11 @@ aggregate at every level. Every call is pinned to the block hash and retried
 with backoff (1s to 16s) when a node answers `Block requested not found`.
 
 At each window boundary the in-memory book is compared with a fresh walk; any
-difference is logged and the walk replaces the book, before the checkpoint
-that carries it is written. Replay seeds from the
+difference is logged and the walk replaces the book, before the checkpoint that
+carries it is written. On resume each configured market is matched to its
+checkpointed book by address, so reordering markets is harmless and only a
+market the checkpoint has no book for is walked; a market dropped from the
+config has its book discarded. Replay seeds from the
 latest snapshot at or before the requested start (for signal dumps, `init_ts`),
 then applies incremental events after that snapshot's block, reading each
 `(block_number, log_index)` log from only the first file that contains it.

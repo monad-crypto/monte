@@ -113,4 +113,13 @@ pub(crate) trait OnchainVenue {
     async fn verify(&self, _state: &mut Self::State, _at: &BlockRef) -> Result<()> {
         Ok(())
     }
+
+    /// Fit a resumed checkpoint's state to the current market list, seeding
+    /// any market the checkpoint predates at block `at`. Called once when
+    /// follow mode resumes, before the state is indexed by market, so a venue
+    /// whose state is positional must reorder it here. The default accepts the
+    /// checkpoint unchanged.
+    async fn reconcile(&self, _state: &mut Self::State, _at: &BlockRef) -> Result<()> {
+        Ok(())
+    }
 }

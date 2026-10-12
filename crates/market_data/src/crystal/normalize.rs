@@ -91,6 +91,18 @@ impl CrystalBookState {
         state
     }
 
+    pub(crate) fn market(&self) -> &CrystalMarket {
+        &self.market
+    }
+
+    /// Adopt `market`'s current settings, keeping the resting orders. Used on
+    /// resume, where the book comes from a checkpoint that may predate an edit
+    /// to the market's decimals or scale factor.
+    pub(crate) fn set_market(&mut self, market: CrystalMarket) {
+        self.instrument = market.instrument();
+        self.market = market;
+    }
+
     fn insert(&mut self, side: Side, price_raw: u128, order_id: u128, size_raw: u128) {
         let queue = self.next_queue;
         self.next_queue += 1;

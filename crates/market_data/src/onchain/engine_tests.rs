@@ -5,7 +5,7 @@ use algo_mm_engine::MarketDataUpdate;
 use algo_mm_feed::TradeUpdate;
 use apache_avro::{Reader, Schema};
 use serde_json::{Value as JsonValue, json};
-use std::{collections::BTreeSet, sync::LazyLock};
+use std::{cell::RefCell, collections::BTreeSet, rc::Rc, sync::LazyLock};
 
 const SECOND: i64 = 1_000_000_000;
 /// A UTC-aligned window start (seconds); block 1000 is its first block.
@@ -72,6 +72,8 @@ struct FakeVenue {
     /// Count `verify` replaces the book with, standing in for a chain walk
     /// that found drift.
     repair: Option<i64>,
+    /// Block number of each `reconcile` call, shared across restarts.
+    reconciled: Rc<RefCell<Vec<u64>>>,
 }
 
 fn venue() -> FakeVenue {
@@ -82,6 +84,7 @@ fn venue() -> FakeVenue {
             symbol: "M".into(),
         }],
         repair: None,
+        reconciled: Rc::new(RefCell::new(Vec::new())),
     }
 }
 
@@ -159,6 +162,10 @@ impl OnchainVenue for FakeVenue {
     ) -> Option<MarketDataUpdate> {
         let trade = TradeUpdate::new(timestamp_ns as u64, Side::Sell, 0.0, 0.0);
         Some(MarketDataUpdate::trade_update("FAKE.M", trade))
+    }
+    async fn reconcile(&self, _state: &mut i64, at: &BlockRef) -> Result<()> {
+        self.reconciled.borrow_mut().push(at.number);
+        Ok(())
     }
     async fn verify(&self, state: &mut i64, _at: &BlockRef) -> Result<()> {
         if let Some(repair) = self.repair {
@@ -429,5 +436,43 @@ async fn verify_repairs_reach_the_checkpoint_that_carries_them() {
         _ => panic!("not a record"),
     };
     assert_eq!(events, AvroValue::Long(repaired));
+    let _ = fs::remove_dir_all(&root);
+}
+
+#[tokio::test]
+async fn reconcile_runs_once_per_resume_and_never_on_a_fresh_start() {
+    let root = temp_root("reconcile");
+    let source = FakeSource { quiet: 0..0 };
+    let settings = settings(&root, true);
+    let mut sink = RecordingSink::default();
+    let reconciled = Rc::new(RefCell::new(Vec::new()));
+    let venue = || FakeVenue {
+        reconciled: reconciled.clone(),
+        ..venue()
+    };
+
+    let mut engine = Engine::open(venue(), &source, &settings, 1_000)
+        .await
+        .unwrap();
+    assert!(
+        reconciled.borrow().is_empty(),
+        "a fresh start seeds instead of reconciling"
+    );
+    // Cross a window boundary so a checkpoint exists to resume from.
+    let end = 1_000 + WINDOW_BLOCKS + 49;
+    engine
+        .capture_to(&source, &settings, &mut sink, end)
+        .await
+        .unwrap();
+
+    let engine = Engine::open(venue(), &source, &settings, 1_000)
+        .await
+        .unwrap();
+    assert_eq!(
+        *reconciled.borrow(),
+        [1_000 + WINDOW_BLOCKS - 1],
+        "reconciled once, at the last published block"
+    );
+    assert_eq!(engine.next_block(), 1_000 + WINDOW_BLOCKS);
     let _ = fs::remove_dir_all(&root);
 }

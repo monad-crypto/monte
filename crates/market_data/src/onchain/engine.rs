@@ -94,6 +94,12 @@ impl<V: OnchainVenue> Engine<V> {
             if checkpoint.last_published_block.number + 1 >= start {
                 let mut engine =
                     Self::new(venue, checkpoint.state, checkpoint.last_published_block);
+                // The market list may have changed while the writer was down;
+                // fit the checkpoint to it before anything indexes by market.
+                engine
+                    .venue
+                    .reconcile(&mut engine.state, &engine.last_block)
+                    .await?;
                 engine.window =
                     engine.window_at(checkpoint.window_start_ns, checkpoint.window_start_ns);
                 engine.boundary(settings, checkpoint.window_start_ns)?;

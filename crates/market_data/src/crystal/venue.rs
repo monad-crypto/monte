@@ -4,7 +4,6 @@
 //! archive (incremental events and exact snapshots) and the live feed. The book
 //! is seeded and, once per window, checked by walking the contract's on-chain
 //! FIFO order queues ([`super::seed`]); a mismatch is logged and the walk wins.
-use super::CrystalConfig;
 use super::decode::address_topic;
 use super::event_book::{fill_topic, orders_topic};
 use super::normalize::{CrystalBlockContext, CrystalBookState};
@@ -13,6 +12,7 @@ use super::seed::{SeedOrder, seed_orders};
 use super::store::{
     INCREMENTAL, SNAPSHOT, StoredSide, StoredSnapshot, StoredSnapshotOrder, to_stored_event,
 };
+use super::{CrystalConfig, CrystalMarket};
 use crate::evm_rpc::{EvmRpcClient, RpcLog, parse_hex_u64};
 use crate::onchain::source::{STATE_LAG_DELAYS, retry_state_lag};
 use crate::onchain::{BlockOutput, BlockRef, DatasetSpec, Datasets, MarketKey, OnchainVenue};
@@ -61,12 +61,17 @@ impl CrystalVenue {
         }
     }
 
+    /// Walk one market's resting orders after block `at`.
+    async fn walk_one(&self, market: &CrystalMarket, at: &BlockRef) -> Result<Vec<SeedOrder>> {
+        let walk = || seed_orders(&self.rpc, &self.config, market, &at.hash);
+        retry_state_lag(walk, &STATE_LAG_DELAYS).await
+    }
+
     /// Walk every market's resting orders after block `at`.
     async fn walk(&self, at: &BlockRef) -> Result<Vec<Vec<SeedOrder>>> {
         let mut books = Vec::with_capacity(self.config.markets.len());
         for market in &self.config.markets {
-            let walk = || seed_orders(&self.rpc, &self.config, market, &at.hash);
-            books.push(retry_state_lag(walk, &STATE_LAG_DELAYS).await?);
+            books.push(self.walk_one(market, at).await?);
         }
         Ok(books)
     }
@@ -229,6 +234,45 @@ impl OnchainVenue for CrystalVenue {
         Some(MarketDataUpdate::crystal_order_book_snapshot(snapshot))
     }
 
+    /// Rebuild `books` in config order, matching each market to its
+    /// checkpointed book by address. A market the checkpoint has no book for
+    /// is walked; the rest cost nothing, so an unchanged market list makes no
+    /// RPC calls here.
+    async fn reconcile(&self, state: &mut CrystalState, at: &BlockRef) -> Result<()> {
+        let mut books = Vec::with_capacity(self.config.markets.len());
+        for market in &self.config.markets {
+            let found = state
+                .books
+                .iter()
+                .position(|book| book.market().address.eq_ignore_ascii_case(&market.address));
+            match found {
+                Some(index) => {
+                    let mut book = state.books.swap_remove(index);
+                    // The config may have been edited while the writer was
+                    // down; the book's own copy is what prices its orders.
+                    book.set_market(market.clone());
+                    books.push(book);
+                }
+                None => {
+                    eprintln!(
+                        "Crystal {}: no book in the checkpoint; seeding from a walk at block {}",
+                        market.symbol, at.number
+                    );
+                    let orders = self.walk_one(market, at).await?;
+                    books.push(CrystalBookState::from_orders(market.clone(), &orders));
+                }
+            }
+        }
+        for stale in &state.books {
+            eprintln!(
+                "Crystal {}: no longer configured; dropping its checkpointed book",
+                stale.market().symbol
+            );
+        }
+        state.books = books;
+        Ok(())
+    }
+
     async fn verify(&self, state: &mut CrystalState, at: &BlockRef) -> Result<()> {
         let walks = self.walk(at).await?;
         for ((market, book), walk) in self.config.markets.iter().zip(&mut state.books).zip(walks) {
@@ -243,3 +287,7 @@ impl OnchainVenue for CrystalVenue {
         Ok(())
     }
 }
+
+#[cfg(test)]
+#[path = "venue_tests.rs"]
+mod tests;
