@@ -100,16 +100,19 @@ async fn capture_then_replay_matches_chain() {
     std::fs::write(&config_path, serde_json::to_vec(&config).unwrap()).unwrap();
 
     let settings = capture::CaptureSettings {
-        rpc: &rpc,
-        config: &config,
         root: &root,
         batch: 5,
-        snapshot_interval: 1000,
+        window_ns: 900_000_000_000,
         spool: None,
         mode: capture::CaptureMode::Bounded,
     };
+    let chain = capture::RpcMarketChain {
+        rpc: &rpc,
+        config: &config,
+        market: &market,
+    };
     capture::MarketCapture::starting_at(&market, start)
-        .capture_to(&settings, end)
+        .capture_to(&chain, &settings, end)
         .await
         .unwrap();
 

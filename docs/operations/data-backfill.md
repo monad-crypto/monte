@@ -204,90 +204,37 @@ bid with no bid levels.
 
 ### Capture
 
-Use an RPC service with historical `eth_call`, `eth_getLogs` by block hash, and
-EIP-1898 block-hash call support. The router receives all calls and log filters.
-For historical backfill, set `CLICKHOUSE_URL` in the environment to read block
-headers and `OrdersUpdated`, `Fill`, and `Trade` logs in bulk. The writer seeds
-all resting price levels once at `START_BLOCK - 1`, then reconstructs closing
-books from events. Realtime capture and historical runs without `CLICKHOUSE_URL`
-use the same reconstruction, reading incremental logs from RPC instead.
+Use an RPC service with historical `eth_call` pinned by block hash (EIP-1898) and
+`eth_getLogs`. The router receives all calls and log filters. Snapshots walk the
+on-chain order queues, so backfills need state for historical blocks.
+
+Like every other writer, Crystal writes one incremental file and one book
+snapshot per UTC-aligned `SEGMENT_SECONDS` window (default 900), in both modes.
+`BATCH_BLOCKS` (default 100; the RPC rejects much larger `eth_getLogs` spans)
+only sets the request size.
+
+Bounded backfill:
 
 ```sh
-CRYSTAL_MARKET_DATA_CONFIG=/absolute/path/crystal.json \
-CRYSTAL_RPC_HTTP_URL=https://your-monad-rpc \
+CRYSTAL_MARKET_DATA_CONFIG=crates/market_data/config/crystal-market-data.json \
+RPC_URL=https://your-monad-rpc \
 MARKET_DATA_ROOT=/absolute/path/market_data \
-START_BLOCK=100000 END_BLOCK=100999 FOLLOW=false \
+START_BLOCK=100000 END_BLOCK=199999 FOLLOW=false \
 cargo run --release -p algo-mm-market-data-archive --bin crystal_market_data_writer
 ```
 
-Replace the sample block numbers. `END_BLOCK` is inclusive. To continue with new
-blocks, set `FOLLOW=true` and omit `END_BLOCK`. Optional settings:
+`END_BLOCK` is inclusive and must be confirmed (`CONFIRMATIONS`, default 10). A
+bounded run seeds a snapshot at `START_BLOCK` and does not read or write the
+follow-mode checkpoint, so leave `MARKET_DATA_SEGMENT_SPOOL` unset and register
+the files afterwards if the per-file uploader would be too slow. To split a long
+backfill into parallel runs without partial windows, start each run at the first
+block of a window and end it at the last block of a window.
 
-- `CONFIRMATIONS`: default 10; blocks must be this far behind the RPC head.
-- `BATCH_BLOCKS`: default 100, maximum 10000.
-- `CRYSTAL_BOOK_VERIFY_BLOCKS`: RPC event capture only; default 1000, must be
-  positive. Check the reconstructed book against RPC at the first batch boundary
-  after this many blocks, and at `END_BLOCK` when specified.
-
-The ClickHouse path applies only to bounded historical runs (`END_BLOCK` set
-and `FOLLOW=false`). All event capture requires `START_BLOCK > 0` and historical
-RPC support for the seed and validation calls. The seed uses unrestricted-depth
-`getPriceLevels` calls on both sides; a truncated snapshot would lose deeper
-liquidity that can later become visible. Market tick rules are read from the
-market contract at the same block hash.
-
-`OrdersUpdated` supplies placement, cancellation, and decrease quantities.
-`Fill` supplies the exact resting quantity consumed, in quote units for bids
-and base units for asks. Order updates can be emitted after fills within the
-same call, so deltas are combined before publishing each block's closing book.
-`Trade` remains the only source of replay trades, avoiding duplicate volume.
-
-For ClickHouse backfills, before publishing each batch, the reconstructed
-closing book must match an RPC snapshot pinned to the batch's final block hash.
-Missing blocks, invalid log identities, negative liquidity, crossed books, changed indexed hashes, or
-an RPC mismatch stop the run before that batch is published. `BATCH_BLOCKS`
-controls this validation interval as well as file size; 2000 is a useful
-historical setting. Seed and validation calls use `requireCanonical=true`.
-
-#### Realtime capture
-
-Set `FOLLOW=true` and omit `END_BLOCK` to poll confirmed blocks continuously.
-Realtime always reads headers and logs from RPC, even when `CLICKHOUSE_URL` is
-set. The default `CRYSTAL_BOOK_SOURCE=events` takes one full-depth seed per
-market at `START_BLOCK - 1`, then applies `OrdersUpdated` and `Fill` events to
-that in-memory book. The seed is pinned to that historical block, not the latest
-RPC book. Each restart takes a new seed at its requested starting boundary.
-
-```sh
-CRYSTAL_MARKET_DATA_CONFIG=/absolute/path/crystal.json \
-CRYSTAL_RPC_HTTP_URL=https://your-monad-rpc \
-MARKET_DATA_ROOT=/absolute/path/market_data \
-START_BLOCK=101000 FOLLOW=true CRYSTAL_BOOK_VERIFY_BLOCKS=1000 \
-cargo run --release -p algo-mm-market-data-archive --bin crystal_market_data_writer
-```
-
-Unset `END_BLOCK` in the environment for an unbounded run. Choose `START_BLOCK`
-as the block after the last complete archive batch. A fresh capture also requires
-an explicit starting block; the writer does not choose the current head for you.
-
-Periodic bounded RPC snapshots validate the reconstructed book; they do not
-replace it or reseed it. Validation follows `CRYSTAL_BOOK_VERIFY_BLOCKS`,
-independently of small polling batches near the head. A mismatch stops capture
-before publishing the current batch. Previously published batches since the
-last successful check may need investigation. Parent hashes and timestamps
-must remain continuous across batches, and block hashes are rechecked before
-publication. A chain change stops capture; it does not automatically rewind.
-
-Set `CRYSTAL_BOOK_SOURCE=snapshots` for an RPC snapshot at every block instead.
-This fallback supports both realtime and historical capture. Only the
-ClickHouse snapshot fallback uses `CRYSTAL_SNAPSHOT_CONCURRENCY` (default 16,
-range 1–128).
-
-All capture modes retain the existing archive format: a closing book and
-aggregate Trade logs per block, ordered by block and split at UTC day
-boundaries. Event reconstruction generates these book records locally; it does
-not fetch a book snapshot for every block. The writer does not repair archives
-after a later chain reorganization.
+Live capture: set `FOLLOW=true` and omit `END_BLOCK`. Each market resumes after
+its checkpoint in `crystal/checkpoint/`, keeps the current window in memory, and
+publishes it when the window closes. `START_BLOCK` applies only when nothing is
+on disk, or when it is later than the checkpoint, in which case capture restarts
+there with a new seed snapshot.
 
 ### Archive layout and resuming
 
@@ -295,8 +242,7 @@ Files are stored under `crystal/incremental/<market_address>/YYYY/MM/DD/` and
 `crystal/snapshot/<market_address>/YYYY/MM/DD/`; see the
 [Crystal writer spec](../../crates/market_data/SPEC.md#crystal-market-data-writer-behavior).
 Publication does not overwrite existing files. A failed write can leave a hidden
-`.partial` file. Inspect that file before removing it and retrying the batch.
-Follow mode resumes after each market's checkpoint in `crystal/checkpoint/`.
+`.partial` file. Inspect that file before removing it and retrying.
 
 With `MARKET_DATA_SEGMENT_SPOOL` set, each published file is announced to the
 segment spool. Spool ingestion maps the market address to `CRYSTAL.<symbol>`

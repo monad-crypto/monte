@@ -913,7 +913,8 @@ entrypoint. It:
 2. Writes an append-only, order-by-order event feed to disk.
 3. Reconstructs the full per-order book by walking the contract's on-chain FIFO
    order queues.
-4. Writes periodic full per-order snapshots used to seed replay.
+4. Writes one incremental file and one full per-order snapshot per UTC-aligned
+   `SEGMENT_SECONDS` window (15 minutes by default), like the other writers.
 5. Resumes from a per-market checkpoint without losing or duplicating events.
 
 There are two modes. If `END_BLOCK` is set, the writer performs a bounded
@@ -963,13 +964,12 @@ Where:
 
 - `<market_address>` is the lowercase hex market contract address.
 - `YYYY/MM/DD` is derived from the row timestamp in UTC.
-- Each incremental file holds the events of one checked block range (one
-  `BATCH_BLOCKS` request, or less near the head). Ranges without events write
-  no file.
-- `<range_start_ns>` and `<range_stop_ns>` are the timestamps of the first and
-  last blocks checked, clamped to the file's UTC day. Naming by the checked range
-  rather than the first and last events keeps consecutive batches distinct even
-  when their events share a one-second block timestamp.
+- Each incremental file holds every event of one UTC-aligned `SEGMENT_SECONDS`
+  window, in both bounded and follow mode. Windows without events write no file.
+- `<range_start_ns>` is the window start, or the first checked block's timestamp
+  when capture began partway through the window. `<range_stop_ns>` is the
+  timestamp of the window's last block, or of `END_BLOCK` for a bounded run that
+  stops partway through.
 - Each snapshot file holds one full per-order book.
 
 The authoritative Avro schemas are:
@@ -991,30 +991,40 @@ the per-order sizes sum to the contract's aggregate at every level before the
 snapshot is written, so each snapshot is chain-consistent by construction.
 
 A seed snapshot is written when a market starts with nothing on disk (and always
-at `START_BLOCK` in bounded mode). After that, a snapshot is written at the end of
-the first batch at least `CRYSTAL_SNAPSHOT_INTERVAL_BLOCKS` blocks after the
-previous one; this interval carries across follow-mode polls. Bounded runs also
-snapshot `END_BLOCK`. Replay seeds from the latest snapshot at or before the
-requested start (for signal dumps, `init_ts`), then applies incremental events
-after that snapshot's block.
+at `START_BLOCK` in bounded mode). After that, one snapshot is written at the
+first block of each window, so each window holds one snapshot. Replay seeds from
+the latest snapshot at or before the requested start (for signal dumps,
+`init_ts`), then applies incremental events after that snapshot's block.
+
+Events are fetched in `BATCH_BLOCKS` requests and buffered until the window ends.
+The window's end is found by binary search for the first block stamped at or
+after it; that block's events open the next window.
 
 ### Persistence and Resume
 
 In follow mode each market writes
-`MARKET_DATA_ROOT/crystal/checkpoint/<market_address>.json` after every batch,
-recording the last block whose events are published. On restart each market
-resumes after its checkpoint (or, for archives without one, after its newest
-snapshot). If `START_BLOCK` is later than that point, capture starts fresh at
-`START_BLOCK` with a new seed snapshot, because skipped blocks would corrupt the
-book. Bounded runs neither read nor write checkpoints.
+`MARKET_DATA_ROOT/crystal/checkpoint/<market_address>.json` when it publishes a
+window, recording the window's last block. The current window is buffered in
+memory, so live files appear when each window closes, as with the other writers.
+On restart each market resumes after its checkpoint (or, for archives without
+one, after its newest snapshot) and re-fetches the open window's events, at most
+one window of `eth_getLogs` requests. If `START_BLOCK` is later than that point,
+capture starts fresh at `START_BLOCK` with a new seed snapshot, because skipped
+blocks would corrupt the book. Bounded runs neither read nor write checkpoints;
+to produce only whole windows, start them at a window's first block and end them
+at a window's last block.
 
-A restart between publishing a batch and saving the checkpoint re-captures that
-batch. If it gets the same name, the existing file must have identical contents
+A restart between publishing a window and saving the checkpoint republishes the
+same window under the same name. The existing file must have identical contents
 and is kept; a name collision with different contents stops the writer instead of
-dropping events. If the re-cut batch gets a longer range and a new name, replay
-reads each `(block_number, log_index)` log from only the first file containing
-it. A log's entries (several for a batched `OrdersUpdated`) are always published
-together.
+dropping events. Replay also reads each `(block_number, log_index)` log from only
+the first file containing it, so overlapping files (for example from archives
+written before windows) never double-apply events. A log's entries (several for a
+batched `OrdersUpdated`) are always published together.
+
+Snapshot walks pin every call to the block hash. A node that serves a block's
+header before its state answers `Block requested not found`; the walk is retried
+with backoff (1s to 16s) before the writer gives up.
 
 When `MARKET_DATA_SEGMENT_SPOOL` is set, every published incremental and snapshot
 file is announced there, as with the other writers, so spool ingestion registers
@@ -1039,8 +1049,9 @@ Runtime controls:
 - `FOLLOW`: `true` for continuous capture.
 - `CONFIRMATIONS`: confirmation depth before blocks are processed (default 10).
 - `BATCH_BLOCKS`: block span per `eth_getLogs` request (default 100; the RPC caps
-  the span).
-- `CRYSTAL_SNAPSHOT_INTERVAL_BLOCKS`: blocks between full snapshots (default 500).
+  the span). It does not affect file boundaries.
+- `SEGMENT_SECONDS`: UTC-aligned window for incremental files and snapshots
+  (default 900; must divide a day).
 - `AVRO_CODEC`: Avro OCF codec (`null`, `deflate`, or `zstandard`; default
   `zstandard`).
 - `MARKET_DATA_SEGMENT_SPOOL`: segment spool directory; unset disables

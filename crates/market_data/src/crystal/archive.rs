@@ -1,5 +1,5 @@
 use super::CrystalConfig;
-use super::capture::{CaptureMode, CaptureSettings, MarketCapture};
+use super::capture::{CaptureMode, CaptureSettings, MarketCapture, RpcMarketChain};
 use crate::evm_rpc::EvmRpcClient;
 use anyhow::{Context, Result, ensure};
 use std::{
@@ -22,7 +22,9 @@ pub async fn run_from_env() -> Result<()> {
             .context("CRYSTAL_MARKET_DATA_CONFIG is required")?,
     ))?;
     let rpc = EvmRpcClient::new(
-        env::var("CRYSTAL_RPC_HTTP_URL").context("CRYSTAL_RPC_HTTP_URL is required")?,
+        env::var("CRYSTAL_RPC_HTTP_URL")
+            .or_else(|_| env::var("RPC_URL"))
+            .context("CRYSTAL_RPC_HTTP_URL or RPC_URL is required")?,
         None,
         30,
     )?;
@@ -48,16 +50,21 @@ pub async fn run_from_env() -> Result<()> {
         (1..=10_000).contains(&batch),
         "BATCH_BLOCKS must be 1..10000"
     );
-    let snapshot_interval = env_u64("CRYSTAL_SNAPSHOT_INTERVAL_BLOCKS", Some(500))?;
-    ensure!(snapshot_interval >= 1, "CRYSTAL_SNAPSHOT_INTERVAL_BLOCKS >= 1");
+    // One file and one snapshot per UTC-aligned window, like the other writers.
+    let segment_seconds = env_u64("SEGMENT_SECONDS", Some(900))?;
+    ensure!(
+        segment_seconds > 0 && 86_400 % segment_seconds == 0,
+        "SEGMENT_SECONDS must divide a UTC day"
+    );
+    if env::var_os("CRYSTAL_SNAPSHOT_INTERVAL_BLOCKS").is_some() {
+        eprintln!("CRYSTAL_SNAPSHOT_INTERVAL_BLOCKS is ignored; snapshots follow SEGMENT_SECONDS");
+    }
     let spool = crate::avro_files::segment_spool_from_env();
 
     let settings = CaptureSettings {
-        rpc: &rpc,
-        config: &config,
         root: &root,
         batch,
-        snapshot_interval,
+        window_ns: segment_seconds as i64 * 1_000_000_000,
         spool: spool.as_deref(),
         mode: if follow {
             CaptureMode::Follow
@@ -83,9 +90,14 @@ pub async fn run_from_env() -> Result<()> {
         }
         loop {
             let safe = rpc.block_number().await?.saturating_sub(confirmations);
-            for market in &mut markets {
-                if safe >= market.next_block() {
-                    market.capture_to(&settings, safe).await?;
+            for (market, capture) in config.markets.iter().zip(&mut markets) {
+                if safe >= capture.next_block() {
+                    let chain = RpcMarketChain {
+                        rpc: &rpc,
+                        config: &config,
+                        market,
+                    };
+                    capture.capture_to(&chain, &settings, safe).await?;
                 }
             }
             tokio::time::sleep(std::time::Duration::from_secs(2)).await;
@@ -100,8 +112,13 @@ pub async fn run_from_env() -> Result<()> {
         "requested blocks are not confirmed yet"
     );
     for market in &config.markets {
+        let chain = RpcMarketChain {
+            rpc: &rpc,
+            config: &config,
+            market,
+        };
         MarketCapture::starting_at(market, start)
-            .capture_to(&settings, end)
+            .capture_to(&chain, &settings, end)
             .await?;
     }
     Ok(())
