@@ -470,6 +470,7 @@ struct Config {
 
 impl Config {
     fn from_env() -> Result<Self> {
+        crate::avro_files::require_segment_spool()?;
         let config_file = LighterMarketDataConfigFile::load_from_env()?;
         let ws_url = env_var_any(&["LIGHTER_WS_URL", "WS_URL"])
             .or(config_file.websocket_url.clone())

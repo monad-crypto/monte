@@ -1,4 +1,4 @@
-use anyhow::{Context, Result, anyhow, bail};
+use anyhow::{Context, Result, anyhow, bail, ensure};
 use apache_avro::{Reader, types::Value as AvroValue};
 use chrono::Datelike;
 use serde_json::json;
@@ -110,11 +110,38 @@ fn write_finalized_segment_event(path: &Path, start_ns: i64, stop_ns: i64) -> Re
     }
 }
 
-/// Segment spool directory from `MARKET_DATA_SEGMENT_SPOOL`; `None` when unset
-/// or blank.
+/// `MARKET_DATA_SEGMENT_SPOOL` value meaning "no spool, on purpose".
+pub const NO_SEGMENT_SPOOL: &str = "none";
+
+/// Segment spool directory from `MARKET_DATA_SEGMENT_SPOOL`, or `None` for
+/// [`NO_SEGMENT_SPOOL`].
+///
+/// Unset is an error rather than a quiet `None`. A writer without a spool
+/// keeps capturing while every file it finalizes goes unannounced: never
+/// registered in `market_data_segments`, never uploaded, never on the
+/// dashboard. From the outside that is indistinguishable from working, so it
+/// has to be said out loud either way. A backfill that registers its files
+/// afterwards sets `none`.
+pub fn require_segment_spool() -> Result<Option<PathBuf>> {
+    let spool_root = env::var("MARKET_DATA_SEGMENT_SPOOL").map_err(|_| {
+        anyhow!(
+            "MARKET_DATA_SEGMENT_SPOOL is required: without it finalized files are never \
+             registered for upload. Set it to the spool directory, or to `{NO_SEGMENT_SPOOL}` \
+             to capture without one on purpose."
+        )
+    })?;
+    let spool_root = spool_root.trim();
+    ensure!(
+        !spool_root.is_empty(),
+        "MARKET_DATA_SEGMENT_SPOOL is blank: set it to the spool directory, or to \
+         `{NO_SEGMENT_SPOOL}` to capture without one on purpose."
+    );
+    Ok((!spool_root.eq_ignore_ascii_case(NO_SEGMENT_SPOOL)).then(|| PathBuf::from(spool_root)))
+}
+
+/// The spool for a writer already past [`require_segment_spool`] at startup.
 pub fn segment_spool_from_env() -> Option<PathBuf> {
-    let spool_root = env::var("MARKET_DATA_SEGMENT_SPOOL").ok()?;
-    (!spool_root.trim().is_empty()).then(|| PathBuf::from(spool_root))
+    require_segment_spool().ok().flatten()
 }
 
 /// Announce a finalized segment to spool ingestion, which registers it in
@@ -484,6 +511,49 @@ fn dated_partition_dir(root: &Path, timestamp_ns: i64) -> Result<PathBuf> {
 
 #[cfg(test)]
 mod tests {
+
+    /// The spool is process-wide state, so these run under one lock and
+    /// restore what they touched.
+    fn with_spool(value: Option<&str>, body: impl FnOnce()) {
+        static LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+        let _guard = LOCK.lock().unwrap_or_else(|error| error.into_inner());
+        let saved = env::var("MARKET_DATA_SEGMENT_SPOOL").ok();
+        match value {
+            Some(value) => unsafe { env::set_var("MARKET_DATA_SEGMENT_SPOOL", value) },
+            None => unsafe { env::remove_var("MARKET_DATA_SEGMENT_SPOOL") },
+        }
+        body();
+        match saved {
+            Some(value) => unsafe { env::set_var("MARKET_DATA_SEGMENT_SPOOL", value) },
+            None => unsafe { env::remove_var("MARKET_DATA_SEGMENT_SPOOL") },
+        }
+    }
+
+    /// Unset and blank both mean "nobody said", which is the case that
+    /// stranded archives on a capture host. Only the sentinel opts out.
+    #[test]
+    fn only_the_sentinel_opts_out_of_the_segment_spool() {
+        for missing in [None, Some(""), Some("   ")] {
+            with_spool(missing, || {
+                assert!(
+                    require_segment_spool().is_err(),
+                    "{missing:?} must be refused"
+                );
+            });
+        }
+        for sentinel in ["none", "NONE", " None "] {
+            with_spool(Some(sentinel), || {
+                assert_eq!(require_segment_spool().unwrap(), None, "{sentinel:?}");
+            });
+        }
+        with_spool(Some(" /data/spool "), || {
+            assert_eq!(
+                require_segment_spool().unwrap(),
+                Some(PathBuf::from("/data/spool"))
+            );
+        });
+    }
+
     use super::*;
     use std::fs;
     use std::path::PathBuf;

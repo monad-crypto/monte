@@ -172,6 +172,7 @@ fn now_ns() -> i64 {
 }
 
 pub async fn run_from_env() -> Result<()> {
+    crate::avro_files::require_segment_spool()?;
     dotenvy::dotenv().ok();
     let config = Config::load(None)?;
     let input = env::var_os("HELLOTRADE_INPUT_JSONL");

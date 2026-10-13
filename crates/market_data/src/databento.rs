@@ -480,6 +480,7 @@ struct Config {
 
 impl Config {
     fn from_env() -> Result<Self> {
+        crate::avro_files::require_segment_spool()?;
         let config_file = DatabentoMarketDataConfigFile::load_from_env()?;
         let dataset = env_var_any(&["DATABENTO_DATASET", "MARKET_DATA_DATASET"])
             .or_else(|| config_file.dataset.clone())

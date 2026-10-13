@@ -95,7 +95,7 @@ impl RunConfig {
             segment_seconds: segment_seconds as i64,
             batch,
             codec: codec_from_env()?,
-            spool: crate::avro_files::segment_spool_from_env(),
+            spool: crate::avro_files::require_segment_spool()?,
         })
     }
 
@@ -262,11 +262,27 @@ mod tests {
         }
     }
 
-    const BASE: [(&str, Option<&str>); 4] = [
+    /// A writer with no spool captures into a tree nothing ever registers or
+    /// uploads, which looks identical to working. Refuse it rather than warn.
+    #[test]
+    fn an_unset_segment_spool_is_refused() {
+        with_env(&env_with(&[("MARKET_DATA_SEGMENT_SPOOL", None)]), || {
+            let Err(error) = RunConfig::from_env() else {
+                panic!("unset spool must be refused");
+            };
+            assert!(
+                format!("{error:#}").contains("MARKET_DATA_SEGMENT_SPOOL is required"),
+                "unexpected error: {error:#}"
+            );
+        });
+    }
+
+    const BASE: [(&str, Option<&str>); 5] = [
         ("MARKET_DATA_ROOT", Some("/tmp/onchain-run-tests")),
         ("START_BLOCK", None),
         ("END_BLOCK", None),
         ("FOLLOW", None),
+        ("MARKET_DATA_SEGMENT_SPOOL", Some("none")),
     ];
 
     fn env_with(overrides: &[(&str, Option<&str>)]) -> Vec<(&'static str, Option<&'static str>)> {

@@ -1149,7 +1149,8 @@ it, mapping `<market_address>` to `CRYSTAL.<symbol>`. Crystal data is stored
 under `MARKET_DATA_ROOT/crystal`.
 
 Runtime controls, beyond the engine's (`START_BLOCK`, `END_BLOCK`, `FOLLOW`,
-`SEGMENT_SECONDS`, `BATCH_BLOCKS`, `AVRO_CODEC`, `MARKET_DATA_SEGMENT_SPOOL`,
+`SEGMENT_SECONDS`, `BATCH_BLOCKS`, `AVRO_CODEC`, `MARKET_DATA_SEGMENT_SPOOL`
+(required; `none` to run unregistered on purpose),
 `NATS_URL`):
 
 - `CRYSTAL_RPC_HTTP_URL` / `RPC_URL`: HTTP JSON-RPC endpoint. Backfills need an

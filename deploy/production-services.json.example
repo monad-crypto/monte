@@ -31,56 +31,72 @@
       "binary": "coinbase_market_data_writer",
       "config_env": "COINBASE_MARKET_DATA_CONFIG",
       "config_path": "/srv/algo-mm/crates/market_data/config/coinbase-market-data.json",
-      "extra_env": { "SEGMENT_SECONDS": "900" }
+      "extra_env": {
+        "SEGMENT_SECONDS": "900"
+      }
     },
     {
       "name": "databento",
       "binary": "databento_market_data_writer",
       "config_env": "DATABENTO_MARKET_DATA_CONFIG",
       "config_path": "/srv/algo-mm/crates/market_data/config/databento-market-data.json",
-      "extra_env": { "SEGMENT_SECONDS": "900" }
+      "extra_env": {
+        "SEGMENT_SECONDS": "900"
+      }
     },
     {
       "name": "hellotrade",
       "binary": "hellotrade_market_data_writer",
       "config_env": "HELLOTRADE_MARKET_DATA_CONFIG",
       "config_path": "/srv/algo-mm/crates/market_data/config/hellotrade-market-data.json",
-      "extra_env": { "SEGMENT_SECONDS": "900" }
+      "extra_env": {
+        "SEGMENT_SECONDS": "900"
+      }
     },
     {
       "name": "hyperliquid",
       "binary": "hyperliquid_market_data_writer",
       "config_env": "HYPERLIQUID_MARKET_DATA_CONFIG",
       "config_path": "/srv/algo-mm/crates/market_data/config/hyperliquid-market-data.json",
-      "extra_env": { "SEGMENT_SECONDS": "900" }
+      "extra_env": {
+        "SEGMENT_SECONDS": "900"
+      }
     },
     {
       "name": "lighter",
       "binary": "lighter_market_data_writer",
       "config_env": "LIGHTER_MARKET_DATA_CONFIG",
       "config_path": "/srv/algo-mm/crates/market_data/config/lighter-market-data.json",
-      "extra_env": { "SEGMENT_SECONDS": "900" }
+      "extra_env": {
+        "SEGMENT_SECONDS": "900"
+      }
     },
     {
       "name": "binance",
       "binary": "binance_market_data_writer",
       "config_env": "BINANCE_MARKET_DATA_CONFIG",
       "config_path": "/srv/algo-mm/crates/market_data/config/binance-market-data.json",
-      "extra_env": { "SEGMENT_SECONDS": "900" }
+      "extra_env": {
+        "SEGMENT_SECONDS": "900"
+      }
     },
     {
       "name": "bybit",
       "binary": "bybit_market_data_writer",
       "config_env": "BYBIT_MARKET_DATA_CONFIG",
       "config_path": "/srv/algo-mm/crates/market_data/config/bybit-market-data.json",
-      "extra_env": { "SEGMENT_SECONDS": "900" }
+      "extra_env": {
+        "SEGMENT_SECONDS": "900"
+      }
     },
     {
       "name": "okx",
       "binary": "okx_market_data_writer",
       "config_env": "OKX_MARKET_DATA_CONFIG",
       "config_path": "/srv/algo-mm/crates/market_data/config/okx-market-data.json",
-      "extra_env": { "SEGMENT_SECONDS": "900" }
+      "extra_env": {
+        "SEGMENT_SECONDS": "900"
+      }
     },
     {
       "name": "kuru",
@@ -88,7 +104,6 @@
       "config_env": "KURU_MARKET_DATA_CONFIG",
       "config_path": "/srv/algo-mm/crates/market_data/config/kuru-market-data.json",
       "extra_env": {
-        "CHECKPOINT_PATH": "/data/market_data/kuru/checkpoints/kuru-live.checkpoint.json",
         "SEGMENT_SECONDS": "900"
       }
     },
@@ -98,7 +113,6 @@
       "config_env": "PERPL_MARKET_DATA_CONFIG",
       "config_path": "/srv/algo-mm/crates/market_data/config/perpl-market-data.json",
       "extra_env": {
-        "CHECKPOINT_PATH": "/data/market_data/perpl/checkpoints/perpl-live.checkpoint.json",
         "SEGMENT_SECONDS": "900"
       }
     },
@@ -108,7 +122,17 @@
       "config_env": "DRAKE_MARKET_DATA_CONFIG",
       "config_path": "/srv/algo-mm/crates/market_data/config/drake-market-data.json",
       "extra_env": {
-        "CHECKPOINT_PATH": "/data/market_data/drake/checkpoints/drake-live.checkpoint.json",
+        "SEGMENT_SECONDS": "900"
+      }
+    },
+    {
+      "name": "crystal",
+      "binary": "crystal_market_data_writer",
+      "config_env": "CRYSTAL_MARKET_DATA_CONFIG",
+      "config_path": "/srv/algo-mm/crates/market_data/config/crystal-market-data.json",
+      "extra_env": {
+        "FOLLOW": "true",
+        "BATCH_BLOCKS": "100",
         "SEGMENT_SECONDS": "900"
       }
     }

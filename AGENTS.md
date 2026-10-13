@@ -53,7 +53,10 @@
   it already provides finality, windows, snapshots, checkpoints, the spool, and
   the live feed.
 - Every capture writer must announce each finalized archive file to the segment
-  spool (`MARKET_DATA_SEGMENT_SPOOL`). Rotating writers get this from
+  spool (`MARKET_DATA_SEGMENT_SPOOL`). The variable is required: resolve it with
+  `avro_files::require_segment_spool` at startup so a misconfigured writer fails
+  immediately instead of capturing into a tree nothing registers. A run that
+  means to go unregistered sets `none`. Rotating writers get this from
   `avro_files::finalize_avro_file`; writers that publish complete files directly
   must call `avro_files::write_segment_spool_event`. Without it, files stay on
   the capture host: they are never registered in `market_data_segments`, never

@@ -149,8 +149,9 @@ To repair that history:
    Replay from the first contract logs, or from a verified clean checkpoint.
    Use `WRITE_START_NS` to omit output before the required date, while keeping
    the earlier events for book initialization.
-2. Unset `MARKET_DATA_SEGMENT_SPOOL`, `MARKET_DATA_NATS_URL`, `NATS_URL`, and
-   `NATS_ADDR` for the repair. Do not publish the test run as live data.
+2. Set `MARKET_DATA_SEGMENT_SPOOL=none`, and unset `MARKET_DATA_NATS_URL`,
+   `NATS_URL`, and `NATS_ADDR` for the repair. Do not publish the test run as
+   live data.
 3. Compare the closing fills, trade quantities, snapshots, and replay output.
    Use `tests.test_perpl_position_closed_capture` for the known regression cases.
 4. Back up the old files. Replace affected event and snapshot segments together.
@@ -231,9 +232,10 @@ cargo run --release -p algo-mm-market-data-archive --bin crystal_market_data_wri
 
 `END_BLOCK` is inclusive and must already be finalized. A bounded run seeds its
 book with an on-chain walk at the block before `START_BLOCK`, never publishes to
-the live feed, and does not read or write the follow-mode checkpoint, so leave
-`MARKET_DATA_SEGMENT_SPOOL` unset and register the files afterwards if the
-per-file uploader would be too slow. To split a long backfill into parallel runs
+the live feed, and does not read or write the follow-mode checkpoint, so set
+`MARKET_DATA_SEGMENT_SPOOL=none` and register the files afterwards if the
+per-file uploader would be too slow. The variable is required, so `none` is how
+a run says it means to go unregistered; leaving it unset is an error. To split a long backfill into parallel runs
 whose files join without gaps, start each run at the first block of a window and
 end it at the last block of a window.
 
