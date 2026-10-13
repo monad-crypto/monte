@@ -1,4 +1,57 @@
 use super::*;
+use crate::onchain::BlockRef;
+
+/// Decode one log into an event, or `None` when its topic carries nothing the
+/// book reacts to. The block supplies the timestamp, so no RPC is needed.
+pub(super) fn decoded_event(
+    raw: &RpcLog,
+    trading_address: Address20,
+    configs: &[MarketConfig],
+    block: &BlockRef,
+) -> Result<Option<DecodedEvent>> {
+    let contract_address = parse_address(
+        raw.address
+            .as_deref()
+            .ok_or_else(|| anyhow!("Drake log is missing address"))?,
+    )?;
+    let contract_kind = if contract_address == trading_address {
+        ContractKind::Trading
+    } else if configs
+        .iter()
+        .any(|config| config.order_book_address == contract_address)
+    {
+        ContractKind::OrderBook
+    } else {
+        bail!(
+            "received Drake log for unconfigured contract {}",
+            address_hex(&contract_address)
+        );
+    };
+    let topic0 = raw
+        .topics
+        .first()
+        .map(|topic| topic.to_ascii_lowercase())
+        .ok_or_else(|| anyhow!("Drake log missing topic0"))?;
+    let words = abi_words(&raw.data)?;
+    let Some(payload) = decode_payload(contract_kind, &topic0, &raw.topics, &words)? else {
+        return Ok(None);
+    };
+    // The log's own timestamp when the node sends one, else the block's.
+    let timestamp_ns = match raw.block_timestamp.as_deref() {
+        Some(block_timestamp) => hex_seconds_to_ns(block_timestamp)?,
+        None => block.timestamp_ns,
+    };
+    Ok(Some(DecodedEvent {
+        contract_kind,
+        contract_address,
+        block_number: parse_hex_u64(&raw.block_number)?,
+        transaction_index: parse_hex_u64(&raw.transaction_index)?,
+        log_index: parse_hex_u64(&raw.log_index)?,
+        timestamp_ns,
+        transaction_hash: parse_hash32(&raw.transaction_hash)?,
+        payload,
+    }))
+}
 
 pub(super) fn decode_payload(
     contract_kind: ContractKind,

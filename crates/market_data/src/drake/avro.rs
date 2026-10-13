@@ -1,8 +1,28 @@
+use std::sync::LazyLock;
+
+static ORDER_EVENT: LazyLock<Schema> = LazyLock::new(|| {
+    Schema::parse_str(include_str!("../../schemas/drake_order_event.avsc"))
+        .expect("valid Drake order event schema")
+});
+static SNAPSHOT: LazyLock<Schema> = LazyLock::new(|| {
+    Schema::parse_str(include_str!("../../schemas/drake_orderbook_snapshot.avsc"))
+        .expect("valid Drake snapshot schema")
+});
+
+pub(super) fn order_event_schema() -> &'static Schema {
+    &ORDER_EVENT
+}
+
+pub(super) fn snapshot_schema() -> &'static Schema {
+    &SNAPSHOT
+}
+
 use super::*;
 
 pub(super) fn build_order_event_avro(
     event: &DecodedEvent,
-    market: &MarketRuntime,
+    book: &DrakeMarketState,
+    config: &MarketConfig,
 ) -> Result<Value> {
     Ok(Value::Record(vec![
         ("eventType".to_string(), event_type_avro(&event.payload)),
@@ -31,12 +51,12 @@ pub(super) fn build_order_event_avro(
             "transactionHash".to_string(),
             Value::Fixed(32, event.transaction_hash.to_vec()),
         ),
-        ("marketId".to_string(), Value::Long(market.config.id as i64)),
+        ("marketId".to_string(), Value::Long(config.id as i64)),
+        ("symbol".to_string(), Value::String(config.symbol.clone())),
         (
-            "symbol".to_string(),
-            Value::String(market.config.symbol.clone()),
+            "payload".to_string(),
+            payload_avro(&event.payload, book, config)?,
         ),
-        ("payload".to_string(), payload_avro(&event.payload, market)?),
     ]))
 }
 
@@ -56,7 +76,11 @@ fn event_type_avro(payload: &EventPayload) -> Value {
     }
 }
 
-fn payload_avro(payload: &EventPayload, market: &MarketRuntime) -> Result<Value> {
+fn payload_avro(
+    payload: &EventPayload,
+    book: &DrakeMarketState,
+    config: &MarketConfig,
+) -> Result<Value> {
     match payload {
         EventPayload::LimitOrderCreated(created) => {
             let mut fields = vec![
@@ -72,21 +96,21 @@ fn payload_avro(payload: &EventPayload, market: &MarketRuntime) -> Result<Value>
                 "totalSizeRaw",
                 "totalSize",
                 &created.total_size_raw,
-                &market.config.size_scale,
+                &config.size_scale,
             );
             push_raw_scaled(
                 &mut fields,
                 "postedSizeRaw",
                 "postedSize",
                 &created.posted_size_raw,
-                &market.config.size_scale,
+                &config.size_scale,
             );
             push_raw_scaled(
                 &mut fields,
                 "limitPriceRaw",
                 "limitPrice",
                 &created.limit_price_raw,
-                &market.config.price_scale,
+                &config.price_scale,
             );
             fields.push((
                 "reduceOnly".to_string(),
@@ -95,7 +119,7 @@ fn payload_avro(payload: &EventPayload, market: &MarketRuntime) -> Result<Value>
             Ok(Value::Union(0, Box::new(Value::Record(fields))))
         }
         EventPayload::LimitOrderModified(modified) => {
-            let prior = market.orders.get(&modified.order_id);
+            let prior = book.orders.get(&modified.order_id);
             let mut fields = vec![
                 ("orderId".to_string(), Value::Long(modified.order_id as i64)),
                 (
@@ -122,19 +146,19 @@ fn payload_avro(payload: &EventPayload, market: &MarketRuntime) -> Result<Value>
                 "newRemainingSizeRaw",
                 "newRemainingSize",
                 &modified.new_remaining_size_raw,
-                &market.config.size_scale,
+                &config.size_scale,
             );
             push_raw_scaled(
                 &mut fields,
                 "newLimitPriceRaw",
                 "newLimitPrice",
                 &modified.new_limit_price_raw,
-                &market.config.price_scale,
+                &config.price_scale,
             );
             Ok(Value::Union(1, Box::new(Value::Record(fields))))
         }
         EventPayload::OrderCancelled(cancelled) => {
-            let prior = market.orders.get(&cancelled.order_id);
+            let prior = book.orders.get(&cancelled.order_id);
             Ok(Value::Union(
                 2,
                 Box::new(Value::Record(order_context_fields(
@@ -161,21 +185,21 @@ fn payload_avro(payload: &EventPayload, market: &MarketRuntime) -> Result<Value>
                 "executionPriceRaw",
                 "executionPrice",
                 &taker.execution_price_raw,
-                &market.config.price_scale,
+                &config.price_scale,
             );
             push_raw_scaled(
                 &mut fields,
                 "orderbookVolumeRaw",
                 "orderbookVolume",
                 &taker.orderbook_volume_raw,
-                &market.config.size_scale,
+                &config.size_scale,
             );
             push_raw_scaled(
                 &mut fields,
                 "vaultVolumeRaw",
                 "vaultVolume",
                 &taker.vault_volume_raw,
-                &market.config.size_scale,
+                &config.size_scale,
             );
             Ok(Value::Union(3, Box::new(Value::Record(fields))))
         }
@@ -197,21 +221,21 @@ fn payload_avro(payload: &EventPayload, market: &MarketRuntime) -> Result<Value>
                 "sizeRaw",
                 "size",
                 &trigger.size_raw,
-                &market.config.size_scale,
+                &config.size_scale,
             );
             push_raw_scaled(
                 &mut fields,
                 "stopLossTriggerPriceRaw",
                 "stopLossTriggerPrice",
                 &trigger.stop_loss_trigger_price_raw,
-                &market.config.price_scale,
+                &config.price_scale,
             );
             push_raw_scaled(
                 &mut fields,
                 "takeProfitTriggerPriceRaw",
                 "takeProfitTriggerPrice",
                 &trigger.take_profit_trigger_price_raw,
-                &market.config.price_scale,
+                &config.price_scale,
             );
             fields.push((
                 "reduceOnly".to_string(),
@@ -220,7 +244,7 @@ fn payload_avro(payload: &EventPayload, market: &MarketRuntime) -> Result<Value>
             Ok(Value::Union(4, Box::new(Value::Record(fields))))
         }
         EventPayload::MakerOrderMatched(fill) => {
-            let prior = market.orders.get(&fill.order_id);
+            let prior = book.orders.get(&fill.order_id);
             let remaining = prior.map(|order| {
                 if fill.size_raw >= order.size_raw {
                     BigUint::zero()
@@ -245,14 +269,14 @@ fn payload_avro(payload: &EventPayload, market: &MarketRuntime) -> Result<Value>
                 "sizeRaw",
                 "size",
                 &fill.size_raw,
-                &market.config.size_scale,
+                &config.size_scale,
             );
             push_raw_scaled(
                 &mut fields,
                 "priceRaw",
                 "price",
                 &fill.price_raw,
-                &market.config.price_scale,
+                &config.price_scale,
             );
             fields.push((
                 "remainingSizeRaw".to_string(),
@@ -263,17 +287,14 @@ fn payload_avro(payload: &EventPayload, market: &MarketRuntime) -> Result<Value>
                 remaining
                     .as_ref()
                     .map(|raw| {
-                        Value::Union(
-                            1,
-                            Box::new(scaled_decimal_value(raw, &market.config.size_scale)),
-                        )
+                        Value::Union(1, Box::new(scaled_decimal_value(raw, &config.size_scale)))
                     })
                     .unwrap_or_else(|| Value::Union(0, Box::new(Value::Null))),
             ));
             Ok(Value::Union(5, Box::new(Value::Record(fields))))
         }
         EventPayload::OrderRejectedAndRemoved(rejected) => {
-            let prior = market.orders.get(&rejected.order_id);
+            let prior = book.orders.get(&rejected.order_id);
             Ok(Value::Union(
                 6,
                 Box::new(Value::Record(order_context_fields(
@@ -283,7 +304,7 @@ fn payload_avro(payload: &EventPayload, market: &MarketRuntime) -> Result<Value>
             ))
         }
         EventPayload::OrderStateChanged(changed) => {
-            let prior = market.orders.get(&changed.order_id);
+            let prior = book.orders.get(&changed.order_id);
             let mut fields = order_context_fields(changed.order_id, prior);
             fields.push((
                 "newState".to_string(),
@@ -292,7 +313,7 @@ fn payload_avro(payload: &EventPayload, market: &MarketRuntime) -> Result<Value>
             Ok(Value::Union(7, Box::new(Value::Record(fields))))
         }
         EventPayload::OrderSkipped(skipped) => {
-            let prior = market.orders.get(&skipped.order_id);
+            let prior = book.orders.get(&skipped.order_id);
             let mut fields = order_context_fields(skipped.order_id, prior);
             fields.push((
                 "revertReason".to_string(),
@@ -321,9 +342,10 @@ fn order_context_fields(order_id: u64, order: Option<&ActiveOrder>) -> Vec<(Stri
 
 pub(super) fn build_snapshot_avro(
     snapshot_timestamp_ns: i64,
-    market: &MarketRuntime,
+    book: &DrakeMarketState,
+    config: &MarketConfig,
 ) -> Result<Value> {
-    let mut bids: Vec<&ActiveOrder> = market
+    let mut bids: Vec<&ActiveOrder> = book
         .orders
         .values()
         .filter(|order| order.side == Side::Buy)
@@ -335,7 +357,7 @@ pub(super) fn build_snapshot_avro(
             .then_with(|| left.queue_sequence.cmp(&right.queue_sequence))
     });
 
-    let mut asks: Vec<&ActiveOrder> = market
+    let mut asks: Vec<&ActiveOrder> = book
         .orders
         .values()
         .filter(|order| order.side == Side::Sell)
@@ -346,17 +368,14 @@ pub(super) fn build_snapshot_avro(
             .then_with(|| left.queue_sequence.cmp(&right.queue_sequence))
     });
 
-    let last_position = market.last_position.as_ref();
+    let last_position = book.last_position.as_ref();
     Ok(Value::Record(vec![
         (
             "snapshotTimestampNs".to_string(),
             Value::Long(snapshot_timestamp_ns),
         ),
-        ("marketId".to_string(), Value::Long(market.config.id as i64)),
-        (
-            "symbol".to_string(),
-            Value::String(market.config.symbol.clone()),
-        ),
+        ("marketId".to_string(), Value::Long(config.id as i64)),
+        ("symbol".to_string(), Value::String(config.symbol.clone())),
         (
             "lastBlockNumber".to_string(),
             last_position
@@ -388,7 +407,7 @@ pub(super) fn build_snapshot_avro(
             "bids".to_string(),
             Value::Array(
                 bids.into_iter()
-                    .map(|order| snapshot_order_value(order, &market.config))
+                    .map(|order| snapshot_order_value(order, config))
                     .collect::<Result<Vec<_>>>()?,
             ),
         ),
@@ -396,7 +415,7 @@ pub(super) fn build_snapshot_avro(
             "asks".to_string(),
             Value::Array(
                 asks.into_iter()
-                    .map(|order| snapshot_order_value(order, &market.config))
+                    .map(|order| snapshot_order_value(order, config))
                     .collect::<Result<Vec<_>>>()?,
             ),
         ),

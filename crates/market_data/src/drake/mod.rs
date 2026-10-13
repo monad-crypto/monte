@@ -1,62 +1,42 @@
-use crate::avro_files::{
-    finalize_avro_file, find_avro_file_by_start, live_segment_end_for, live_segment_start_for,
-};
 use crate::clickhouse::ClickHouseClient;
-use crate::config_refresh::{recv_refresh, spawn_config_watcher};
-use crate::diagnostics::{DiagnosticSummary, SummarizedDiagnostics, spool_diagnostic_summary};
-use crate::evm_rpc::{
-    EvmRpcClient, RpcBlockInfo as BlockInfo, RpcLog, hex_seconds_to_ns, parse_hex_u64,
-    parse_new_head_message, to_hex_quantity,
-};
-use crate::live_publish::{
-    BestEffortNatsPublisher, LiveBookLevel, LiveEnvelopeMeta, LiveMarketDataUpdate,
-    new_publisher_session_id,
-};
+use crate::config_refresh::spawn_config_watcher;
+use crate::evm_rpc::{EvmRpcClient, RpcLog, hex_seconds_to_ns, parse_hex_u64, to_hex_quantity};
 use anyhow::{Context, Result, anyhow, bail};
-use apache_avro::{Codec, Decimal, Schema, Writer, types::Value};
-use chrono::{Datelike, TimeZone, Utc};
+use apache_avro::{Decimal, Schema, types::Value};
 use dotenvy::dotenv;
-use futures_util::StreamExt;
 use num_bigint::{BigInt, BigUint, Sign};
 use num_traits::{ToPrimitive, Zero};
-use serde::{Deserialize, Serialize};
+use serde::Deserialize;
 use serde_json::json;
 use std::{
-    collections::{BTreeMap, HashMap, HashSet},
-    env,
-    fs::{self, File, OpenOptions},
-    io::BufWriter,
+    collections::{BTreeMap, HashMap},
+    env, fs,
     path::{Path, PathBuf},
 };
-use tokio::time::{self, Duration};
 
-mod app;
 mod avro;
-mod checkpoint;
+mod book;
 mod config;
 mod decode;
-mod diagnostics;
-mod history;
 mod market;
-mod persistence;
 mod prepare;
+mod recover;
 mod rpc;
-mod snapshot;
+mod state;
 mod types;
-mod writer;
+mod venue;
 
 use self::{
-    app::*, avro::*, checkpoint::*, config::*, decode::*, market::*, prepare::*, rpc::*, types::*,
-    writer::*,
+    avro::*, config::*, decode::*, market::*, prepare::*, recover::*, rpc::*, state::*, types::*,
+    venue::*,
 };
+use crate::onchain::run::{RunConfig, run, run_with_source};
+use crate::onchain::source::ClickHouseLogSource;
 
 const DRAKE_DATA_DIR_NAME: &str = "drake";
 const DEFAULT_TRADING_ADDRESS: &str = "0xE6dfD064F1CFf4F62236fC862A2543EA98380F32";
 const DEFAULT_COMMON_HELPER_ADDRESS: &str = "0x4939AEf78CD2Dc2bAE5bf9DA51C61A113Cae909a";
 const DEFAULT_PLATFORM_MANAGER_ADDRESS: &str = "0x7940575377C3c2ABdA23813c123b4C880E217d6d";
-const MINUTE_NS: i64 = 60 * 1_000_000_000;
-const THREE_HOURS_NS: i64 = 3 * 60 * 60 * 1_000_000_000;
-const DIAGNOSTIC_FLUSH_INTERVAL_SECS: u64 = 60;
 pub(crate) const TERMINAL_ORDER_STATE: u64 = 3;
 
 const INSTRUMENT_SELECTOR: &str = "0xc05ac17c";
@@ -100,52 +80,62 @@ const DRAKE_ORDER_BOOK_TOPIC0S: &[&str] = &[
 type Address20 = [u8; 20];
 type Hash32 = [u8; 32];
 
+/// Capture Drake through the shared on-chain engine: a bounded backfill with
+/// `END_BLOCK`, or finalized-block follow mode when it is omitted.
 pub async fn run_from_env() -> Result<()> {
     dotenv().ok();
 
-    let event_schema = Box::leak(Box::new(
-        Schema::parse_str(include_str!("../../schemas/drake_order_event.avsc"))
-            .context("failed to parse Drake order event schema")?,
-    ));
-    let snapshot_schema = Box::leak(Box::new(
-        Schema::parse_str(include_str!("../../schemas/drake_orderbook_snapshot.avsc"))
-            .context("failed to parse Drake snapshot schema")?,
-    ));
     let config = Config::from_env()?;
-    let mut app = App::new(config, event_schema, snapshot_schema).await?;
-    app.run().await
+    let rpc = RpcClient::new(
+        config.http_rpc_url.clone(),
+        config.ws_rpc_url.clone(),
+        config.rpc_timeout_secs,
+    )?;
+    let markets = prepare_markets(&rpc, &config).await?;
+
+    // Re-read the market config while running, so markets can be added or
+    // removed without restarting the writer.
+    let watcher_rpc = rpc.clone();
+    let refresh = spawn_config_watcher(
+        &["DRAKE_MARKET_DATA_CONFIG", "MARKET_DATA_CONFIG"],
+        move || {
+            let rpc = watcher_rpc.clone();
+            async move {
+                let config = Config::from_env()?;
+                let markets = prepare_markets(&rpc, &config).await?;
+                Ok(DrakeConfigRefresh { markets })
+            }
+        },
+    )?;
+
+    let venue = DrakeVenue::new(
+        rpc.clone(),
+        config.trading_address,
+        markets,
+        config.snapshot_depth,
+        config.write_start_ns,
+        config.write_end_ns,
+        refresh,
+    );
+    let run_config = RunConfig::from_env()?;
+    let publisher = "drake-market-data-writer";
+
+    // A bounded backfill can read its logs from the ClickHouse mirror, which
+    // is far faster over long ranges than eth_getLogs.
+    match (&config.clickhouse_url, config.end_block) {
+        (Some(url), Some(_)) => {
+            let source = ClickHouseLogSource::new(
+                ClickHouseClient::new(url, config.rpc_timeout_secs)?,
+                rpc.evm().clone(),
+            );
+            run_with_source(venue, &source, rpc.evm().clone(), &run_config, publisher).await
+        }
+        _ => run(venue, rpc.evm().clone(), &run_config, publisher).await,
+    }
 }
 
 fn env_var_any(keys: &[&str]) -> Option<String> {
     keys.iter().find_map(|key| env::var(key).ok())
-}
-
-fn parse_segment_duration_env() -> Result<Option<Duration>> {
-    env::var("SEGMENT_SECONDS")
-        .or_else(|_| env::var("SEGMENT_INTERVAL_SECONDS"))
-        .ok()
-        .map(|value| {
-            let secs: u64 = value.parse().context("invalid SEGMENT_SECONDS")?;
-            if secs == 0 {
-                bail!("SEGMENT_SECONDS must be greater than zero");
-            }
-            Ok::<Duration, anyhow::Error>(Duration::from_secs(secs))
-        })
-        .transpose()
-}
-
-fn resolve_data_path(data_dir: &Path, path: PathBuf) -> PathBuf {
-    if path.is_absolute() {
-        path
-    } else {
-        data_dir.join(path)
-    }
-}
-
-fn default_checkpoint_path(data_dir: &Path) -> PathBuf {
-    data_dir
-        .join("checkpoints")
-        .join("drake-market-data.checkpoint.json")
 }
 
 fn should_write_timestamp(
@@ -164,23 +154,6 @@ fn should_write_timestamp(
         }
     }
     true
-}
-
-fn floor_to_minute(timestamp_ns: i64) -> i64 {
-    timestamp_ns.div_euclid(MINUTE_NS) * MINUTE_NS
-}
-
-fn floor_to_window_start(timestamp_ns: i64) -> i64 {
-    timestamp_ns.div_euclid(THREE_HOURS_NS) * THREE_HOURS_NS
-}
-
-fn market_window_dir(base_dir: &Path, market_id: u64, timestamp_ns: i64) -> PathBuf {
-    let dt = Utc.timestamp_nanos(timestamp_ns);
-    base_dir
-        .join(market_id.to_string())
-        .join(format!("{:04}", dt.year()))
-        .join(format!("{:02}", dt.month()))
-        .join(format!("{:02}", dt.day()))
 }
 
 fn parse_address(value: &str) -> Result<Address20> {

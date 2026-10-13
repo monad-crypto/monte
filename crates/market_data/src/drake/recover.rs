@@ -1,0 +1,176 @@
+//! Recovering the capture book from the archive.
+//!
+//! The chain only exposes the top levels of a Drake book, so a restart
+//! prefers the newest archived snapshot, which holds every resting order.
+//! Snapshots are written every minute, so at most a minute of blocks has to
+//! be re-captured after one.
+use super::*;
+use crate::avro_files::discover_avro_files_at_or_before;
+use crate::onchain::Seed;
+use apache_avro::{Reader, types::Value as AvroValue};
+use std::fs::File;
+
+fn market_data_partition_root(root: &Path, dataset: &str, market_id: u64) -> PathBuf {
+    root.join(DRAKE_DATA_DIR_NAME)
+        .join(dataset)
+        .join(market_id.to_string())
+}
+
+fn field<'a>(fields: &'a [(String, AvroValue)], name: &str) -> Option<&'a AvroValue> {
+    fields
+        .iter()
+        .find_map(|(key, value)| (key == name).then_some(value))
+}
+
+fn long(fields: &[(String, AvroValue)], name: &str) -> Result<i64> {
+    match field(fields, name) {
+        Some(AvroValue::Long(value)) => Ok(*value),
+        other => bail!("snapshot field {name} is not a long: {other:?}"),
+    }
+}
+
+fn optional_long(fields: &[(String, AvroValue)], name: &str) -> Option<i64> {
+    match field(fields, name) {
+        Some(AvroValue::Union(_, value)) => match value.as_ref() {
+            AvroValue::Long(value) => Some(*value),
+            _ => None,
+        },
+        Some(AvroValue::Long(value)) => Some(*value),
+        _ => None,
+    }
+}
+
+fn optional_fixed(fields: &[(String, AvroValue)], name: &str) -> Option<Vec<u8>> {
+    match field(fields, name) {
+        Some(AvroValue::Union(_, value)) => match value.as_ref() {
+            AvroValue::Fixed(_, bytes) => Some(bytes.clone()),
+            _ => None,
+        },
+        Some(AvroValue::Fixed(_, bytes)) => Some(bytes.clone()),
+        _ => None,
+    }
+}
+
+fn decimal(fields: &[(String, AvroValue)], name: &str) -> Result<BigUint> {
+    match field(fields, name) {
+        Some(AvroValue::Decimal(value)) => {
+            let bytes: Vec<u8> = value.try_into().context("decimal is not bytes")?;
+            Ok(BigUint::from_bytes_be(&bytes))
+        }
+        other => bail!("snapshot field {name} is not a decimal: {other:?}"),
+    }
+}
+
+fn boolean(fields: &[(String, AvroValue)], name: &str) -> Result<bool> {
+    match field(fields, name) {
+        Some(AvroValue::Boolean(value)) => Ok(*value),
+        other => bail!("snapshot field {name} is not a boolean: {other:?}"),
+    }
+}
+
+/// One resting order, as the snapshot recorded it. `last_transaction_hash`
+/// and `last_timestamp_ns` are not archived because nothing reads them.
+fn active_order(value: &AvroValue, side: Side) -> Result<ActiveOrder> {
+    let AvroValue::Record(fields) = value else {
+        bail!("snapshot order is not a record");
+    };
+    let portfolio = match field(fields, "portfolio") {
+        Some(AvroValue::Fixed(_, bytes)) if bytes.len() == 20 => {
+            let mut address = [0u8; 20];
+            address.copy_from_slice(bytes);
+            address
+        }
+        other => bail!("snapshot order portfolio is not a 20-byte fixed: {other:?}"),
+    };
+    Ok(ActiveOrder {
+        order_id: u64::try_from(long(fields, "orderId")?)?,
+        portfolio,
+        side,
+        price_raw: decimal(fields, "priceRaw")?,
+        size_raw: decimal(fields, "sizeRaw")?,
+        reduce_only: boolean(fields, "reduceOnly")?,
+        queue_sequence: u64::try_from(long(fields, "queueSequence")?)?,
+        last_block_number: u64::try_from(long(fields, "lastBlockNumber")?)?,
+        last_transaction_hash: [0; 32],
+        last_log_index: u64::try_from(long(fields, "lastLogIndex")?)?,
+        last_timestamp_ns: 0,
+    })
+}
+
+/// The newest snapshot for `market_id` at or before `target_ns`, as a book.
+fn newest_snapshot(
+    root: &Path,
+    market_id: u64,
+    target_ns: i64,
+) -> Result<Option<DrakeMarketState>> {
+    let partition = market_data_partition_root(root, "orderbook_snapshots", market_id);
+    for path in discover_avro_files_at_or_before(&partition, target_ns)? {
+        let mut newest: Option<DrakeMarketState> = None;
+        let mut newest_ns = i64::MIN;
+        for value in Reader::new(File::open(&path)?)? {
+            let AvroValue::Record(fields) = value? else {
+                continue;
+            };
+            let stamp = long(&fields, "snapshotTimestampNs")?;
+            if stamp > target_ns || stamp < newest_ns {
+                continue;
+            }
+            let mut book = DrakeMarketState::new(market_id);
+            for (name, side) in [("bids", Side::Buy), ("asks", Side::Sell)] {
+                let Some(AvroValue::Array(orders)) = field(&fields, name) else {
+                    continue;
+                };
+                for order in orders {
+                    let order = active_order(order, side)?;
+                    book.next_queue_sequence =
+                        book.next_queue_sequence.max(order.queue_sequence + 1);
+                    book.orders.insert(order.order_id, order);
+                }
+            }
+            if let Some(block_number) = optional_long(&fields, "lastBlockNumber") {
+                book.last_position = Some(PersistedPosition {
+                    block_number: u64::try_from(block_number)?,
+                    log_index: u64::try_from(optional_long(&fields, "lastLogIndex").unwrap_or(0))?,
+                    transaction_hash_hex: optional_fixed(&fields, "lastTransactionHash")
+                        .map(|bytes| format!("0x{}", hex::encode(bytes)))
+                        .unwrap_or_default(),
+                });
+            }
+            newest_ns = stamp;
+            newest = Some(book);
+        }
+        if newest.is_some() {
+            return Ok(newest);
+        }
+    }
+    Ok(None)
+}
+
+/// Rebuild every configured market's book from the archive, and say which
+/// block it is valid as of. `None` when nothing has been archived yet.
+pub(super) fn recover(
+    root: &Path,
+    configs: &[MarketConfig],
+    target_ns: i64,
+) -> Result<Option<Seed<DrakeState>>> {
+    let mut markets = Vec::with_capacity(configs.len());
+    let mut at: Option<u64> = None;
+    for config in configs {
+        match newest_snapshot(root, config.id, target_ns)? {
+            Some(book) => {
+                if let Some(position) = &book.last_position {
+                    // Resume from the earliest market, so none is skipped.
+                    at = Some(at.map_or(position.block_number, |seen: u64| {
+                        seen.min(position.block_number)
+                    }));
+                }
+                markets.push(book);
+            }
+            None => markets.push(DrakeMarketState::new(config.id)),
+        }
+    }
+    Ok(at.map(|at| Seed {
+        at,
+        state: DrakeState { markets },
+    }))
+}

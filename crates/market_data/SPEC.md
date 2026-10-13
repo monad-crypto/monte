@@ -925,12 +925,12 @@ All timestamps are UTC.
 On-chain venues share one capture loop
 ([src/onchain/engine.rs](src/onchain/engine.rs)); each venue implements
 `OnchainVenue` (log filters, applying a block's logs to its book, snapshots, an
-optional chain seed and verification, and an optional market-list poll). Crystal
-and Kuru use it; Perpl and Drake are migrating to it.
+optional chain seed and verification, and an optional market-list poll).
+Crystal, Kuru, Perpl, and Drake all use it.
 
 - **Markets**: a venue may change its market list at runtime, for example from
-  a config watcher, through `poll_markets`. Kuru does, so markets can be added
-  or removed without restarting the writer. The engine asks between blocks,
+  a config watcher, through `poll_markets`. Kuru and Drake do, so markets can
+  be added or removed without restarting the writer. The engine asks between blocks,
   never inside one, and keys its per-market buffers by the market's archive
   directory rather than by position, so a list that grows or is reordered
   neither loses rows nor misfiles them. A market that joins partway through a
@@ -945,7 +945,7 @@ and Kuru use it; Perpl and Drake are migrating to it.
   bounded backfill, omitting it follows. `FOLLOW` is accepted but only has to
   agree, so a value contradicting `END_BLOCK` is rejected rather than silently
   winning. `START_BLOCK` is required with `END_BLOCK`; in follow mode it is
-  only the fallback for a first run with no checkpoint, and capture starts at
+  only the fallback for a first run with nothing archived, and capture starts at
   the finalized head when unset. Each run logs the mode it resolved to. Logs are
   fetched in `BATCH_BLOCKS` requests (default 100) and applied in chain order.
 - **Windows**: one file per market per dataset per UTC-aligned
@@ -961,16 +961,14 @@ and Kuru use it; Perpl and Drake are migrating to it.
   block before the minute boundary and stamped on the minute; a seed snapshot
   opens each run. A venue that bounds which timestamps it persists, through
   `WRITE_START_NS` and `WRITE_END_NS`, may decline a snapshot outside them.
-- **Checkpoint**: follow mode writes `<venue>/checkpoint/engine.json` (with
-  fsync) after each published window: the window's last block, the next window
-  start, and the venue's serialized book, written after the venue has verified
-  that book against the chain so a repair is never lost to a restart. A restart
-  restores the book and re-fetches the open window, so rows are written exactly
-  once. A republished window must match the existing file exactly; any
-  difference stops capture. A `START_BLOCK` later than the checkpoint starts
-  fresh from a new seed. On resume the venue reconciles the restored book with
-  the current market list, so markets can be added, removed, or reordered in
-  the config between restarts.
+- **Resume**: there is no checkpoint file. A restart recovers the book from
+  the archive the writer already wrote, through `OnchainVenue::seed`: the
+  newest snapshot at or before the target, with at most the minute of blocks
+  after it re-captured. The publish frontier comes from the window file names
+  on disk, so a replayed window that was already published is rebuilt in memory
+  and not rewritten. Crystal and Drake can also walk the chain when the archive
+  has nothing for a market; Perpl cannot, and keeps only its expired-order
+  metadata (`perpl/checkpoint/expired_orders.json`), which no snapshot carries.
 - **Spool**: every published file is announced to `MARKET_DATA_SEGMENT_SPOOL`.
 - **Live feed**: follow mode publishes normalized updates on
   `md.<exchange>.<symbol>.default` (subject tokens are lowercased, as for every

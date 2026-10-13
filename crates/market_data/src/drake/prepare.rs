@@ -53,7 +53,7 @@ pub(super) async fn prepare_markets(rpc: &RpcClient, config: &Config) -> Result<
     Ok(markets)
 }
 
-fn default_market_scales(market_id: u64) -> Result<Option<(Scale, Scale)>> {
+pub(super) fn default_market_scales(market_id: u64) -> Result<Option<(Scale, Scale)>> {
     let price = match market_id {
         1..=4 => Scale::from_denominator(BigUint::from(1_000_000u64))?,
         _ => return Ok(None),

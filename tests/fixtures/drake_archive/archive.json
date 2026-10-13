@@ -2,7 +2,7 @@
   "order_events": {
     "1": [
       {
-        "file": "1788350400000000000_1788350540000000000.avro",
+        "file": "1788350400000000000_1788350640000000000.avro",
         "row": {
           "blockNumber": 5000,
           "eventType": "LimitOrderCreated",
@@ -29,7 +29,7 @@
         }
       },
       {
-        "file": "1788350400000000000_1788350540000000000.avro",
+        "file": "1788350400000000000_1788350640000000000.avro",
         "row": {
           "blockNumber": 5000,
           "eventType": "LimitOrderCreated",
@@ -56,7 +56,7 @@
         }
       },
       {
-        "file": "1788350400000000000_1788350540000000000.avro",
+        "file": "1788350400000000000_1788350640000000000.avro",
         "row": {
           "blockNumber": 5001,
           "eventType": "LimitOrderCreated",
@@ -83,7 +83,7 @@
         }
       },
       {
-        "file": "1788350400000000000_1788350540000000000.avro",
+        "file": "1788350400000000000_1788350640000000000.avro",
         "row": {
           "blockNumber": 5001,
           "eventType": "LimitOrderCreated",
@@ -110,7 +110,7 @@
         }
       },
       {
-        "file": "1788350400000000000_1788350540000000000.avro",
+        "file": "1788350400000000000_1788350640000000000.avro",
         "row": {
           "blockNumber": 5002,
           "eventType": "LimitOrderCreated",
@@ -137,7 +137,7 @@
         }
       },
       {
-        "file": "1788350400000000000_1788350540000000000.avro",
+        "file": "1788350400000000000_1788350640000000000.avro",
         "row": {
           "blockNumber": 5002,
           "eventType": "LimitOrderCreated",
@@ -164,7 +164,7 @@
         }
       },
       {
-        "file": "1788350400000000000_1788350540000000000.avro",
+        "file": "1788350400000000000_1788350640000000000.avro",
         "row": {
           "blockNumber": 5070,
           "eventType": "MakerOrderMatched",
@@ -191,7 +191,7 @@
         }
       },
       {
-        "file": "1788350400000000000_1788350540000000000.avro",
+        "file": "1788350400000000000_1788350640000000000.avro",
         "row": {
           "blockNumber": 5140,
           "eventType": "OrderCancelled",
@@ -213,7 +213,7 @@
     ],
     "2": [
       {
-        "file": "1788350400000000000_1788350540000000000.avro",
+        "file": "1788350400000000000_1788350640000000000.avro",
         "row": {
           "blockNumber": 5000,
           "eventType": "LimitOrderCreated",
@@ -240,7 +240,7 @@
         }
       },
       {
-        "file": "1788350400000000000_1788350540000000000.avro",
+        "file": "1788350400000000000_1788350640000000000.avro",
         "row": {
           "blockNumber": 5000,
           "eventType": "LimitOrderCreated",
@@ -267,7 +267,7 @@
         }
       },
       {
-        "file": "1788350400000000000_1788350540000000000.avro",
+        "file": "1788350400000000000_1788350640000000000.avro",
         "row": {
           "blockNumber": 5001,
           "eventType": "LimitOrderCreated",
@@ -294,7 +294,7 @@
         }
       },
       {
-        "file": "1788350400000000000_1788350540000000000.avro",
+        "file": "1788350400000000000_1788350640000000000.avro",
         "row": {
           "blockNumber": 5001,
           "eventType": "LimitOrderCreated",
@@ -321,7 +321,7 @@
         }
       },
       {
-        "file": "1788350400000000000_1788350540000000000.avro",
+        "file": "1788350400000000000_1788350640000000000.avro",
         "row": {
           "blockNumber": 5002,
           "eventType": "LimitOrderCreated",
@@ -348,7 +348,7 @@
         }
       },
       {
-        "file": "1788350400000000000_1788350540000000000.avro",
+        "file": "1788350400000000000_1788350640000000000.avro",
         "row": {
           "blockNumber": 5002,
           "eventType": "LimitOrderCreated",
@@ -375,7 +375,7 @@
         }
       },
       {
-        "file": "1788350400000000000_1788350540000000000.avro",
+        "file": "1788350400000000000_1788350640000000000.avro",
         "row": {
           "blockNumber": 5070,
           "eventType": "MakerOrderMatched",
@@ -402,7 +402,7 @@
         }
       },
       {
-        "file": "1788350400000000000_1788350540000000000.avro",
+        "file": "1788350400000000000_1788350640000000000.avro",
         "row": {
           "blockNumber": 5140,
           "eventType": "OrderCancelled",
@@ -421,51 +421,27 @@
           "transactionIndex": 0
         }
       }
-    ]
+    ],
+    "3": [],
+    "4": []
   },
   "orderbook_snapshots": {
     "1": [
       {
-        "file": "1788350400000000000_1788350580000000000.avro",
+        "file": "1788350400000000000_1788350640000000000.avro",
         "row": {
-          "asks": [
-            {
-              "lastBlockNumber": 5000,
-              "lastLogIndex": 1,
-              "orderId": 1500,
-              "portfolio": "1111111111111111111111111111111111111111",
-              "price": "50000000",
-              "priceRaw": "50000000",
-              "queueSequence": 2,
-              "reduceOnly": false,
-              "size": "40000",
-              "sizeRaw": "400"
-            }
-          ],
-          "bids": [
-            {
-              "lastBlockNumber": 5000,
-              "lastLogIndex": 0,
-              "orderId": 1000,
-              "portfolio": "1111111111111111111111111111111111111111",
-              "price": "50000000",
-              "priceRaw": "50000000",
-              "queueSequence": 1,
-              "reduceOnly": false,
-              "size": "50000",
-              "sizeRaw": "500"
-            }
-          ],
-          "lastBlockNumber": 5000,
-          "lastLogIndex": 1,
-          "lastTransactionHash": "0000000000000000000000000000000000000000000000000000000000001388",
+          "asks": [],
+          "bids": [],
+          "lastBlockNumber": null,
+          "lastLogIndex": null,
+          "lastTransactionHash": null,
           "marketId": 1,
           "snapshotTimestampNs": 1788350400000000000,
           "symbol": "BTCAUSDP"
         }
       },
       {
-        "file": "1788350400000000000_1788350580000000000.avro",
+        "file": "1788350400000000000_1788350640000000000.avro",
         "row": {
           "asks": [
             {
@@ -552,7 +528,7 @@
         }
       },
       {
-        "file": "1788350400000000000_1788350580000000000.avro",
+        "file": "1788350400000000000_1788350640000000000.avro",
         "row": {
           "asks": [
             {
@@ -639,7 +615,7 @@
         }
       },
       {
-        "file": "1788350400000000000_1788350580000000000.avro",
+        "file": "1788350400000000000_1788350640000000000.avro",
         "row": {
           "asks": [
             {
@@ -710,52 +686,101 @@
           "lastTransactionHash": "0000000000000000000000000000000000000000000000000000000000001414",
           "marketId": 1,
           "snapshotTimestampNs": 1788350580000000000,
+          "symbol": "BTCAUSDP"
+        }
+      },
+      {
+        "file": "1788350400000000000_1788350640000000000.avro",
+        "row": {
+          "asks": [
+            {
+              "lastBlockNumber": 5000,
+              "lastLogIndex": 1,
+              "orderId": 1500,
+              "portfolio": "1111111111111111111111111111111111111111",
+              "price": "50000000",
+              "priceRaw": "50000000",
+              "queueSequence": 2,
+              "reduceOnly": false,
+              "size": "40000",
+              "sizeRaw": "400"
+            },
+            {
+              "lastBlockNumber": 5002,
+              "lastLogIndex": 1,
+              "orderId": 1502,
+              "portfolio": "1111111111111111111111111111111111111111",
+              "price": "50002000",
+              "priceRaw": "50002000",
+              "queueSequence": 6,
+              "reduceOnly": false,
+              "size": "40000",
+              "sizeRaw": "400"
+            }
+          ],
+          "bids": [
+            {
+              "lastBlockNumber": 5070,
+              "lastLogIndex": 0,
+              "orderId": 1000,
+              "portfolio": "1111111111111111111111111111111111111111",
+              "price": "50000000",
+              "priceRaw": "50000000",
+              "queueSequence": 1,
+              "reduceOnly": false,
+              "size": "38000",
+              "sizeRaw": "380"
+            },
+            {
+              "lastBlockNumber": 5001,
+              "lastLogIndex": 0,
+              "orderId": 1001,
+              "portfolio": "1111111111111111111111111111111111111111",
+              "price": "49999000",
+              "priceRaw": "49999000",
+              "queueSequence": 3,
+              "reduceOnly": false,
+              "size": "50000",
+              "sizeRaw": "500"
+            },
+            {
+              "lastBlockNumber": 5002,
+              "lastLogIndex": 0,
+              "orderId": 1002,
+              "portfolio": "1111111111111111111111111111111111111111",
+              "price": "49998000",
+              "priceRaw": "49998000",
+              "queueSequence": 5,
+              "reduceOnly": false,
+              "size": "50000",
+              "sizeRaw": "500"
+            }
+          ],
+          "lastBlockNumber": 5140,
+          "lastLogIndex": 0,
+          "lastTransactionHash": "0000000000000000000000000000000000000000000000000000000000001414",
+          "marketId": 1,
+          "snapshotTimestampNs": 1788350640000000000,
           "symbol": "BTCAUSDP"
         }
       }
     ],
     "2": [
       {
-        "file": "1788350400000000000_1788350580000000000.avro",
+        "file": "1788350400000000000_1788350640000000000.avro",
         "row": {
-          "asks": [
-            {
-              "lastBlockNumber": 5000,
-              "lastLogIndex": 3,
-              "orderId": 2500,
-              "portfolio": "1111111111111111111111111111111111111111",
-              "price": "100000000",
-              "priceRaw": "100000000",
-              "queueSequence": 2,
-              "reduceOnly": false,
-              "size": "40000",
-              "sizeRaw": "400"
-            }
-          ],
-          "bids": [
-            {
-              "lastBlockNumber": 5000,
-              "lastLogIndex": 2,
-              "orderId": 2000,
-              "portfolio": "1111111111111111111111111111111111111111",
-              "price": "100000000",
-              "priceRaw": "100000000",
-              "queueSequence": 1,
-              "reduceOnly": false,
-              "size": "50000",
-              "sizeRaw": "500"
-            }
-          ],
-          "lastBlockNumber": 5000,
-          "lastLogIndex": 3,
-          "lastTransactionHash": "0000000000000000000000000000000000000000000000000000000000001388",
+          "asks": [],
+          "bids": [],
+          "lastBlockNumber": null,
+          "lastLogIndex": null,
+          "lastTransactionHash": null,
           "marketId": 2,
           "snapshotTimestampNs": 1788350400000000000,
           "symbol": "ETHAUSDP"
         }
       },
       {
-        "file": "1788350400000000000_1788350580000000000.avro",
+        "file": "1788350400000000000_1788350640000000000.avro",
         "row": {
           "asks": [
             {
@@ -842,7 +867,7 @@
         }
       },
       {
-        "file": "1788350400000000000_1788350580000000000.avro",
+        "file": "1788350400000000000_1788350640000000000.avro",
         "row": {
           "asks": [
             {
@@ -929,7 +954,7 @@
         }
       },
       {
-        "file": "1788350400000000000_1788350580000000000.avro",
+        "file": "1788350400000000000_1788350640000000000.avro",
         "row": {
           "asks": [
             {
@@ -1002,11 +1027,86 @@
           "snapshotTimestampNs": 1788350580000000000,
           "symbol": "ETHAUSDP"
         }
+      },
+      {
+        "file": "1788350400000000000_1788350640000000000.avro",
+        "row": {
+          "asks": [
+            {
+              "lastBlockNumber": 5000,
+              "lastLogIndex": 3,
+              "orderId": 2500,
+              "portfolio": "1111111111111111111111111111111111111111",
+              "price": "100000000",
+              "priceRaw": "100000000",
+              "queueSequence": 2,
+              "reduceOnly": false,
+              "size": "40000",
+              "sizeRaw": "400"
+            },
+            {
+              "lastBlockNumber": 5002,
+              "lastLogIndex": 3,
+              "orderId": 2502,
+              "portfolio": "1111111111111111111111111111111111111111",
+              "price": "100002000",
+              "priceRaw": "100002000",
+              "queueSequence": 6,
+              "reduceOnly": false,
+              "size": "40000",
+              "sizeRaw": "400"
+            }
+          ],
+          "bids": [
+            {
+              "lastBlockNumber": 5070,
+              "lastLogIndex": 1,
+              "orderId": 2000,
+              "portfolio": "1111111111111111111111111111111111111111",
+              "price": "100000000",
+              "priceRaw": "100000000",
+              "queueSequence": 1,
+              "reduceOnly": false,
+              "size": "38000",
+              "sizeRaw": "380"
+            },
+            {
+              "lastBlockNumber": 5001,
+              "lastLogIndex": 2,
+              "orderId": 2001,
+              "portfolio": "1111111111111111111111111111111111111111",
+              "price": "99999000",
+              "priceRaw": "99999000",
+              "queueSequence": 3,
+              "reduceOnly": false,
+              "size": "50000",
+              "sizeRaw": "500"
+            },
+            {
+              "lastBlockNumber": 5002,
+              "lastLogIndex": 2,
+              "orderId": 2002,
+              "portfolio": "1111111111111111111111111111111111111111",
+              "price": "99998000",
+              "priceRaw": "99998000",
+              "queueSequence": 5,
+              "reduceOnly": false,
+              "size": "50000",
+              "sizeRaw": "500"
+            }
+          ],
+          "lastBlockNumber": 5140,
+          "lastLogIndex": 1,
+          "lastTransactionHash": "0000000000000000000000000000000000000000000000000000000000001414",
+          "marketId": 2,
+          "snapshotTimestampNs": 1788350640000000000,
+          "symbol": "ETHAUSDP"
+        }
       }
     ],
     "3": [
       {
-        "file": "1788350400000000000_1788350580000000000.avro",
+        "file": "1788350400000000000_1788350640000000000.avro",
         "row": {
           "asks": [],
           "bids": [],
@@ -1019,7 +1119,7 @@
         }
       },
       {
-        "file": "1788350400000000000_1788350580000000000.avro",
+        "file": "1788350400000000000_1788350640000000000.avro",
         "row": {
           "asks": [],
           "bids": [],
@@ -1032,7 +1132,7 @@
         }
       },
       {
-        "file": "1788350400000000000_1788350580000000000.avro",
+        "file": "1788350400000000000_1788350640000000000.avro",
         "row": {
           "asks": [],
           "bids": [],
@@ -1045,7 +1145,7 @@
         }
       },
       {
-        "file": "1788350400000000000_1788350580000000000.avro",
+        "file": "1788350400000000000_1788350640000000000.avro",
         "row": {
           "asks": [],
           "bids": [],
@@ -1054,13 +1154,26 @@
           "lastTransactionHash": null,
           "marketId": 3,
           "snapshotTimestampNs": 1788350580000000000,
+          "symbol": "SOLAUSDP"
+        }
+      },
+      {
+        "file": "1788350400000000000_1788350640000000000.avro",
+        "row": {
+          "asks": [],
+          "bids": [],
+          "lastBlockNumber": null,
+          "lastLogIndex": null,
+          "lastTransactionHash": null,
+          "marketId": 3,
+          "snapshotTimestampNs": 1788350640000000000,
           "symbol": "SOLAUSDP"
         }
       }
     ],
     "4": [
       {
-        "file": "1788350400000000000_1788350580000000000.avro",
+        "file": "1788350400000000000_1788350640000000000.avro",
         "row": {
           "asks": [],
           "bids": [],
@@ -1073,7 +1186,7 @@
         }
       },
       {
-        "file": "1788350400000000000_1788350580000000000.avro",
+        "file": "1788350400000000000_1788350640000000000.avro",
         "row": {
           "asks": [],
           "bids": [],
@@ -1086,7 +1199,7 @@
         }
       },
       {
-        "file": "1788350400000000000_1788350580000000000.avro",
+        "file": "1788350400000000000_1788350640000000000.avro",
         "row": {
           "asks": [],
           "bids": [],
@@ -1099,7 +1212,7 @@
         }
       },
       {
-        "file": "1788350400000000000_1788350580000000000.avro",
+        "file": "1788350400000000000_1788350640000000000.avro",
         "row": {
           "asks": [],
           "bids": [],
@@ -1108,6 +1221,19 @@
           "lastTransactionHash": null,
           "marketId": 4,
           "snapshotTimestampNs": 1788350580000000000,
+          "symbol": "MONAUSDP"
+        }
+      },
+      {
+        "file": "1788350400000000000_1788350640000000000.avro",
+        "row": {
+          "asks": [],
+          "bids": [],
+          "lastBlockNumber": null,
+          "lastLogIndex": null,
+          "lastTransactionHash": null,
+          "marketId": 4,
+          "snapshotTimestampNs": 1788350640000000000,
           "symbol": "MONAUSDP"
         }
       }

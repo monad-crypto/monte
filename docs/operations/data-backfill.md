@@ -113,10 +113,14 @@ events back to the exact requested event-time window.
 
 ## Drake
 
-For Drake, historical backfill seeds empty order books with historical
-`eth_call` at `START_BLOCK - 1` using `getTopNBuyOrders` and
-`getTopNSellOrders`. The default depth is the top 200 price levels per side;
-set `DRAKE_SNAPSHOT_DEPTH` to adjust it, or to `0` to skip the RPC seed.
+For Drake, a backfill first tries to recover each book from the archive: the
+newest snapshot at or before the requested start, which holds every resting
+order. Only a market the archive has nothing for falls back to a chain walk,
+a historical `eth_call` at `START_BLOCK - 1` using `getTopNBuyOrders` and
+`getTopNSellOrders`. That walk is depth-limited, which is why it is the
+fallback: the default is the top 200 price levels per side; set
+`DRAKE_SNAPSHOT_DEPTH` to adjust it, or to `0` to skip the walk entirely and
+start from an empty book.
 
 ## Perpl
 
