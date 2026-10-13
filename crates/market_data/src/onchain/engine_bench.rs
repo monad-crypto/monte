@@ -1,11 +1,11 @@
 //! Throughput of the per-row buffer path. Run with
 //! `cargo test -p algo-mm-market-data --release engine_row_throughput -- --ignored --nocapture`.
 use super::*;
-use crate::onchain::{BlockOutput, DatasetSpec, Datasets, MarketKey};
+use crate::onchain::{BlockOutput, DatasetSpec, Datasets, MarketKey, Seed};
 use algo_mm_engine::MarketDataUpdate;
 use apache_avro::Schema;
 use serde_json::{Value as JsonValue, json};
-use std::sync::LazyLock;
+use std::{fs, sync::LazyLock};
 
 const SECOND: i64 = 1_000_000_000;
 const W0_S: i64 = 1_789_999_200;
@@ -95,7 +95,11 @@ impl OnchainVenue for BenchVenue {
     fn empty_state(&self) -> i64 {
         0
     }
-    async fn seed(&self, _at: &BlockRef) -> Result<Option<i64>> {
+    async fn seed(
+        &self,
+        _root: &std::path::Path,
+        _at: Option<&BlockRef>,
+    ) -> Result<Option<Seed<i64>>> {
         Ok(None)
     }
     fn apply_block(

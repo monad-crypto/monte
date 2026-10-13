@@ -10,18 +10,20 @@ use super::normalize::{CrystalBlockContext, CrystalBookState};
 use super::order_events::decode_log;
 use super::seed::{SeedOrder, seed_orders};
 use super::store::{
-    INCREMENTAL, SNAPSHOT, StoredSide, StoredSnapshot, StoredSnapshotOrder, to_stored_event,
+    INCREMENTAL, SNAPSHOT, StoredSide, StoredSnapshot, StoredSnapshotOrder, read_snapshot_file,
+    snapshot_partition_root, to_stored_event,
 };
 use super::{CrystalConfig, CrystalMarket};
+use crate::avro_files::discover_avro_files_at_or_before;
 use crate::evm_rpc::{EvmRpcClient, RpcLog, parse_hex_u64};
 use crate::onchain::source::{STATE_LAG_DELAYS, retry_state_lag};
-use crate::onchain::{BlockOutput, BlockRef, DatasetSpec, Datasets, MarketKey, OnchainVenue};
+use crate::onchain::{BlockOutput, BlockRef, DatasetSpec, Datasets, MarketKey, OnchainVenue, Seed};
 use algo_mm_core::Side;
 use algo_mm_engine::MarketDataUpdate;
 use anyhow::{Context, Result};
 use apache_avro::types::Value as AvroValue;
-use serde::{Deserialize, Serialize};
 use serde_json::{Value as JsonValue, json};
+use std::path::Path;
 
 pub(crate) struct CrystalVenue {
     config: CrystalConfig,
@@ -32,7 +34,6 @@ pub(crate) struct CrystalVenue {
 }
 
 /// Every configured market's book, in config order.
-#[derive(Serialize, Deserialize)]
 pub(crate) struct CrystalState {
     books: Vec<CrystalBookState>,
 }
@@ -61,19 +62,41 @@ impl CrystalVenue {
         }
     }
 
-    /// Walk one market's resting orders after block `at`.
-    async fn walk_one(&self, market: &CrystalMarket, at: &BlockRef) -> Result<Vec<SeedOrder>> {
-        let walk = || seed_orders(&self.rpc, &self.config, market, &at.hash);
+    /// Walk one market's resting orders at block `hash`.
+    async fn walk_one(&self, market: &CrystalMarket, hash: &str) -> Result<Vec<SeedOrder>> {
+        let walk = || seed_orders(&self.rpc, &self.config, market, hash);
         retry_state_lag(walk, &STATE_LAG_DELAYS).await
     }
 
-    /// Walk every market's resting orders after block `at`.
-    async fn walk(&self, at: &BlockRef) -> Result<Vec<Vec<SeedOrder>>> {
+    /// Walk every market's resting orders at block `hash`.
+    async fn walk_at(&self, hash: &str) -> Result<Vec<Vec<SeedOrder>>> {
         let mut books = Vec::with_capacity(self.config.markets.len());
         for market in &self.config.markets {
-            books.push(self.walk_one(market, at).await?);
+            books.push(self.walk_one(market, hash).await?);
         }
         Ok(books)
+    }
+
+    /// The block the newest archived snapshot was taken at, which is how far
+    /// capture got. Snapshot rows carry the block's hash, so the walk can pin
+    /// to it without another lookup.
+    fn archived_frontier(&self, root: &Path) -> Result<Option<(u64, String)>> {
+        let mut newest: Option<(u64, String)> = None;
+        for market in &self.markets {
+            let partition = snapshot_partition_root(root, &market.dir);
+            let files = discover_avro_files_at_or_before(&partition, i64::MAX)?;
+            let Some(path) = files.first() else {
+                continue;
+            };
+            let Some(snapshot) = read_snapshot_file(path)?.into_iter().next_back() else {
+                continue;
+            };
+            let block = u64::try_from(snapshot.block_number)?;
+            if newest.as_ref().is_none_or(|(seen, _)| block > *seen) {
+                newest = Some((block, snapshot.block_hash));
+            }
+        }
+        Ok(newest)
     }
 }
 
@@ -154,8 +177,18 @@ impl OnchainVenue for CrystalVenue {
         CrystalState { books }
     }
 
-    async fn seed(&self, at: &BlockRef) -> Result<Option<CrystalState>> {
-        let walks = self.walk(at).await?;
+    /// Crystal keeps its book on chain, so recovery is a walk rather than a
+    /// read of the archive. Resuming live capture walks at the block the
+    /// newest archived snapshot names, which is where capture stopped.
+    async fn seed(&self, root: &Path, at: Option<&BlockRef>) -> Result<Option<Seed<CrystalState>>> {
+        let (number, hash) = match at {
+            Some(at) => (at.number, at.hash.clone()),
+            None => match self.archived_frontier(root)? {
+                Some(frontier) => frontier,
+                None => return Ok(None),
+            },
+        };
+        let walks = self.walk_at(&hash).await?;
         let books = self
             .config
             .markets
@@ -163,7 +196,10 @@ impl OnchainVenue for CrystalVenue {
             .zip(walks)
             .map(|(market, orders)| CrystalBookState::from_orders(market.clone(), &orders))
             .collect();
-        Ok(Some(CrystalState { books }))
+        Ok(Some(Seed {
+            at: number,
+            state: CrystalState { books },
+        }))
     }
 
     fn apply_block(
@@ -236,47 +272,8 @@ impl OnchainVenue for CrystalVenue {
         Some(MarketDataUpdate::crystal_order_book_snapshot(snapshot))
     }
 
-    /// Rebuild `books` in config order, matching each market to its
-    /// checkpointed book by address. A market the checkpoint has no book for
-    /// is walked; the rest cost nothing, so an unchanged market list makes no
-    /// RPC calls here.
-    async fn reconcile(&self, state: &mut CrystalState, at: &BlockRef) -> Result<()> {
-        let mut books = Vec::with_capacity(self.config.markets.len());
-        for market in &self.config.markets {
-            let found = state
-                .books
-                .iter()
-                .position(|book| book.market().address.eq_ignore_ascii_case(&market.address));
-            match found {
-                Some(index) => {
-                    let mut book = state.books.swap_remove(index);
-                    // The config may have been edited while the writer was
-                    // down; the book's own copy is what prices its orders.
-                    book.set_market(market.clone());
-                    books.push(book);
-                }
-                None => {
-                    eprintln!(
-                        "Crystal {}: no book in the checkpoint; seeding from a walk at block {}",
-                        market.symbol, at.number
-                    );
-                    let orders = self.walk_one(market, at).await?;
-                    books.push(CrystalBookState::from_orders(market.clone(), &orders));
-                }
-            }
-        }
-        for stale in &state.books {
-            eprintln!(
-                "Crystal {}: no longer configured; dropping its checkpointed book",
-                stale.market().symbol
-            );
-        }
-        state.books = books;
-        Ok(())
-    }
-
     async fn verify(&self, state: &mut CrystalState, at: &BlockRef) -> Result<()> {
-        let walks = self.walk(at).await?;
+        let walks = self.walk_at(&at.hash).await?;
         for ((market, book), walk) in self.config.markets.iter().zip(&mut state.books).zip(walks) {
             if sorted(&book.orders()) != sorted(&walk) {
                 eprintln!(
@@ -289,7 +286,3 @@ impl OnchainVenue for CrystalVenue {
         Ok(())
     }
 }
-
-#[cfg(test)]
-#[path = "venue_tests.rs"]
-mod tests;

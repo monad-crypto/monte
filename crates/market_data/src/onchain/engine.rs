@@ -8,20 +8,14 @@
 //! files leave no gap, and follow mode checkpoints the book. A restart resumes
 //! from that checkpoint and re-fetches the open window, so no row is written
 //! twice or lost.
-use super::files::{WindowFile, publish};
+use super::files::{WindowFile, publish, published_through};
 use super::live::LiveSink;
 use super::source::LogSource;
 use super::{BlockRef, MarketKey, OnchainVenue};
 use crate::evm_rpc::{RpcLog, parse_hex_u64};
-use anyhow::{Context, Result, ensure};
+use anyhow::{Result, ensure};
 use apache_avro::{Codec, types::Value as AvroValue};
-use serde::{Deserialize, Serialize};
-use std::{
-    collections::BTreeMap,
-    fs,
-    io::Write,
-    path::{Path, PathBuf},
-};
+use std::{collections::BTreeMap, path::Path};
 
 /// Settings shared by every venue.
 pub(crate) struct EngineSettings<'a> {
@@ -37,23 +31,6 @@ pub(crate) struct EngineSettings<'a> {
     /// Follow mode checkpoints and publishes live updates; bounded runs do
     /// neither.
     pub follow: bool,
-}
-
-#[derive(Serialize, Deserialize)]
-struct Checkpoint<S> {
-    /// Last block of the last published window.
-    last_published_block: BlockRef,
-    /// Start of the window being filled.
-    window_start_ns: i64,
-    state: S,
-}
-
-fn checkpoint_path(settings: &EngineSettings<'_>, root_dir: &str) -> PathBuf {
-    settings
-        .root
-        .join(root_dir)
-        .join("checkpoint")
-        .join("engine.json")
 }
 
 /// One market's buffered rows for the open window.
@@ -84,6 +61,10 @@ pub(crate) struct Engine<V: OnchainVenue> {
     last_block: BlockRef,
     window: Window,
     next_boundary_ns: i64,
+    /// Windows starting before this are already on disk, from before a
+    /// restart. The engine replays them to rebuild the book, but must not
+    /// write them a second time.
+    published_through_ns: i64,
     live: bool,
 }
 
@@ -101,47 +82,53 @@ impl MarketWindow {
 impl<V: OnchainVenue> Engine<V> {
     /// Resume from the checkpoint in follow mode, or start at `start` from a
     /// seeded (or empty) book.
+    /// Recover the book and resume after the block it is valid as of.
+    ///
+    /// In follow mode that is as late as the venue's archive reaches, so a
+    /// restart continues where capture stopped. A bounded backfill recovers as
+    /// of the block before `start`. With nothing to recover, capture begins at
+    /// `start` from an empty book.
     pub(crate) async fn open(
         venue: V,
         source: &impl LogSource,
         settings: &EngineSettings<'_>,
         start: u64,
     ) -> Result<Self> {
-        let path = checkpoint_path(settings, venue.datasets().root_dir);
-        if settings.follow && path.exists() {
-            let raw =
-                fs::read(&path).with_context(|| format!("failed to read {}", path.display()))?;
-            let checkpoint: Checkpoint<V::State> = serde_json::from_slice(&raw)
-                .with_context(|| format!("failed to decode {}", path.display()))?;
-            if checkpoint.last_published_block.number + 1 >= start {
-                let mut engine =
-                    Self::new(venue, checkpoint.state, checkpoint.last_published_block);
-                // The market list may have changed while the writer was down;
-                // fit the checkpoint to it before anything indexes by market.
-                engine
-                    .venue
-                    .reconcile(&mut engine.state, &engine.last_block)
-                    .await?;
-                engine.window =
-                    engine.window_at(checkpoint.window_start_ns, checkpoint.window_start_ns);
-                engine.boundary(settings, checkpoint.window_start_ns)?;
-                return Ok(engine);
-            }
-            eprintln!("START_BLOCK {start} is past the checkpoint; starting fresh with a new seed");
-        }
         ensure!(start > 0, "START_BLOCK must be positive");
         let before = source.block(start - 1).await?;
-        let state = match venue.seed(&before).await? {
-            Some(state) => state,
+        let target = match settings.follow {
+            // Live capture resumes as late as the archive allows.
+            true => None,
+            false => Some(&before),
+        };
+        let recovered = venue.seed(settings.root, target).await?;
+        let (state, last_block) = match recovered {
+            Some(seed) if seed.at + 1 >= start => {
+                let at = source.block(seed.at).await?;
+                (seed.state, at)
+            }
+            Some(_) => {
+                eprintln!(
+                    "{}: START_BLOCK {start} is past what the archive holds; starting from an empty book",
+                    venue.exchange()
+                );
+                (venue.empty_state(), before.clone())
+            }
             None => {
-                eprintln!("{}: no seed; starting from an empty book", venue.exchange());
-                venue.empty_state()
+                eprintln!(
+                    "{}: nothing to recover; starting from an empty book",
+                    venue.exchange()
+                );
+                (venue.empty_state(), before.clone())
             }
         };
-        let first = source.block(start).await?;
-        let mut engine = Self::new(venue, state, before.clone());
+        let resume = last_block.number + 1;
+        let frontier = Self::published_frontier(&venue, settings)?;
+        let mut engine = Self::new(venue, state, last_block);
+        engine.published_through_ns = frontier.unwrap_or(i64::MIN);
+        let first = source.block(resume).await?;
         let window_start = floor(first.timestamp_ns, settings.segment_ns);
-        let file_start = match before.timestamp_ns < window_start {
+        let file_start = match engine.last_block.timestamp_ns < window_start {
             true => window_start,
             false => first.timestamp_ns,
         };
@@ -161,11 +148,29 @@ impl<V: OnchainVenue> Engine<V> {
                 markets: BTreeMap::new(),
             },
             next_boundary_ns: 0,
+            published_through_ns: i64::MIN,
             live: false,
         }
     }
 
     /// An empty window holding a buffer for every market configured now.
+    /// The end of the newest window already written, across every market and
+    /// dataset. Publishing resumes there.
+    fn published_frontier(venue: &V, settings: &EngineSettings<'_>) -> Result<Option<i64>> {
+        let datasets = venue.datasets();
+        let root = settings.root.join(datasets.root_dir);
+        let mut newest: Option<i64> = None;
+        for market in venue.markets() {
+            for dataset in [datasets.incremental, datasets.snapshot] {
+                let dir = root.join(dataset.name).join(&market.dir);
+                if let Some(end) = published_through(&dir)? {
+                    newest = Some(newest.map_or(end, |seen: i64| seen.max(end)));
+                }
+            }
+        }
+        Ok(newest)
+    }
+
     fn window_at(&self, start_ns: i64, file_start_ns: i64) -> Window {
         let markets = self
             .venue
@@ -394,6 +399,10 @@ impl<V: OnchainVenue> Engine<V> {
     }
 
     fn publish_window(&mut self, settings: &EngineSettings<'_>, end_ns: i64) -> Result<()> {
+        if self.window.start_ns < self.published_through_ns {
+            // Replayed to rebuild the book after a restart; already archived.
+            return Ok(());
+        }
         let datasets = self.venue.datasets();
         let root = settings.root.join(datasets.root_dir);
         for buffered in self.window.markets.values() {
@@ -419,26 +428,8 @@ impl<V: OnchainVenue> Engine<V> {
                 publish(&file, settings.codec, settings.spool)?;
             }
         }
-        if settings.follow {
-            self.save_checkpoint(settings, end_ns)?;
-        }
+        self.venue.persist(settings.root, &self.state)?;
         Ok(())
-    }
-
-    fn save_checkpoint(&self, settings: &EngineSettings<'_>, window_start_ns: i64) -> Result<()> {
-        let path = checkpoint_path(settings, self.venue.datasets().root_dir);
-        let dir = path.parent().context("checkpoint path has no directory")?;
-        fs::create_dir_all(dir)?;
-        let checkpoint = Checkpoint {
-            last_published_block: self.last_block.clone(),
-            window_start_ns,
-            state: &self.state,
-        };
-        let tmp = path.with_extension("json.tmp");
-        let mut file = fs::File::create(&tmp)?;
-        file.write_all(&serde_json::to_vec(&checkpoint)?)?;
-        file.sync_all()?;
-        fs::rename(&tmp, &path).with_context(|| format!("failed to replace {}", path.display()))
     }
 }
 

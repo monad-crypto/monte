@@ -16,8 +16,8 @@ use crate::evm_rpc::RpcLog;
 use algo_mm_engine::MarketDataUpdate;
 use anyhow::Result;
 use apache_avro::{Schema, types::Value as AvroValue};
-use serde::{Serialize, de::DeserializeOwned};
 use serde_json::Value as JsonValue;
+use std::path::Path;
 
 /// A block's number, hash, and timestamp.
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -63,10 +63,17 @@ pub(crate) struct BlockOutput {
     pub live: Vec<(usize, MarketDataUpdate)>,
 }
 
+/// A recovered book, and the number of the block it is valid as of. The
+/// engine fetches that block's header, so a venue never synthesises one.
+pub(crate) struct Seed<S> {
+    pub at: u64,
+    pub state: S,
+}
+
 /// The venue-specific half of the pipeline.
 pub(crate) trait OnchainVenue {
-    /// Every market's book at a block boundary; persisted in the checkpoint.
-    type State: Serialize + DeserializeOwned;
+    /// Every market's book at a block boundary.
+    type State;
 
     /// Exchange name for the live feed, for example `CRYSTAL`.
     fn exchange(&self) -> &'static str;
@@ -76,11 +83,18 @@ pub(crate) trait OnchainVenue {
     /// `eth_getLogs` filter objects, without the block range.
     fn log_filters(&self) -> Vec<JsonValue>;
 
-    /// A book with no resting orders, used when there is no seed.
+    /// A book with no resting orders, used when there is nothing to recover.
     fn empty_state(&self) -> Self::State;
-    /// The resting book after block `at`, read from the chain, if the venue
-    /// can. Without a seed, capture starts from an empty book.
-    async fn seed(&self, at: &BlockRef) -> Result<Option<Self::State>>;
+
+    /// Recover the book, and say which block it is valid as of.
+    ///
+    /// `at` is the block to recover as of, for a bounded backfill; `None` asks
+    /// for the latest the venue can reach, which is how live capture resumes.
+    /// A venue recovers from the chain if it can read its book there, else
+    /// from its own archive under `root`: the newest snapshot at or before the
+    /// target, with the archived increments after it replayed forward.
+    /// `None` when there is nothing to recover, and capture starts empty.
+    async fn seed(&self, root: &Path, at: Option<&BlockRef>) -> Result<Option<Seed<Self::State>>>;
 
     /// Apply one block's logs, in chain order, to the book.
     fn apply_block(
@@ -109,6 +123,13 @@ pub(crate) trait OnchainVenue {
         timestamp_ns: i64,
     ) -> Option<MarketDataUpdate>;
 
+    /// Persist whatever a venue cannot rebuild from its archive. Called after
+    /// each window is published. Most venues need nothing: their book comes
+    /// from the archive, and a row records everything a consumer reads.
+    fn persist(&self, _root: &Path, _state: &Self::State) -> Result<()> {
+        Ok(())
+    }
+
     /// Compare the book with the chain after block `at` and repair drift.
     /// Called once per window; the default does nothing.
     async fn verify(&self, _state: &mut Self::State, _at: &BlockRef) -> Result<()> {
@@ -136,14 +157,5 @@ pub(crate) trait OnchainVenue {
     /// changes the list.
     async fn poll_markets(&mut self, _state: &mut Self::State, _at: &BlockRef) -> Result<bool> {
         Ok(false)
-    }
-
-    /// Fit a resumed checkpoint's state to the current market list, seeding
-    /// any market the checkpoint predates at block `at`. Called once when
-    /// follow mode resumes, before the state is indexed by market, so a venue
-    /// whose state is positional must reorder it here. The default accepts the
-    /// checkpoint unchanged.
-    async fn reconcile(&self, _state: &mut Self::State, _at: &BlockRef) -> Result<()> {
-        Ok(())
     }
 }

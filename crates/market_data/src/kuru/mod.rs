@@ -15,13 +15,14 @@ mod config;
 mod decode;
 mod market;
 pub(crate) mod normalize;
+mod recover;
 mod rpc;
 mod types;
 mod venue;
 
 use self::{
-    avro::*, checkpoint::*, config::*, decode::*, market::*, normalize::*, rpc::*, types::*,
-    venue::*,
+    avro::*, checkpoint::*, config::*, decode::*, market::*, normalize::*, recover::*, rpc::*,
+    types::*, venue::*,
 };
 use crate::onchain::run::{RunConfig, run};
 

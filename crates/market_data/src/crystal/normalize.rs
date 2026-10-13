@@ -25,7 +25,6 @@ use algo_mm_engine::{
 };
 use algo_mm_feed::{BlockchainAttrs, BookUpdate, OrderBookUpdate, TradeUpdate};
 use anyhow::Result;
-use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::HashMap;
 
@@ -39,7 +38,7 @@ pub(crate) struct CrystalBlockContext {
     pub transaction_hash: Option<String>,
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug)]
 struct CrystalRestingOrder {
     side: Side,
     price_raw: u128,
@@ -52,7 +51,7 @@ struct CrystalRestingOrder {
 
 /// Per-order Crystal book that emits normalized order-by-order updates. It
 /// keeps raw on-chain sizes, so it also yields exact archive snapshots.
-#[derive(Clone, Serialize, Deserialize)]
+#[derive(Clone)]
 pub(crate) struct CrystalBookState {
     market: CrystalMarket,
     instrument: String,
@@ -89,18 +88,6 @@ impl CrystalBookState {
             state.insert(order.side, order.price_raw, order.order_id, order.size_raw);
         }
         state
-    }
-
-    pub(crate) fn market(&self) -> &CrystalMarket {
-        &self.market
-    }
-
-    /// Adopt `market`'s current settings, keeping the resting orders. Used on
-    /// resume, where the book comes from a checkpoint that may predate an edit
-    /// to the market's decimals or scale factor.
-    pub(crate) fn set_market(&mut self, market: CrystalMarket) {
-        self.instrument = market.instrument();
-        self.market = market;
     }
 
     fn insert(&mut self, side: Side, price_raw: u128, order_id: u128, size_raw: u128) {

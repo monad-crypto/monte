@@ -61,64 +61,6 @@ fn order_ids(state: &KuruState, index: usize) -> Vec<u64> {
     ids
 }
 
-#[tokio::test]
-async fn reconcile_matches_checkpointed_books_to_the_config_by_address() {
-    let (a, b) = (market("MON/USDC", 0x11), market("WETH/USDC", 0x22));
-    // The config now lists them the other way round.
-    let venue = venue(vec![b.clone(), a.clone()], (None, None));
-    let mut state = state_with(&[(&a, 7), (&b, 8)]);
-
-    venue.reconcile(&mut state, &at()).await.unwrap();
-
-    assert_eq!(
-        state.markets[0].address_hex,
-        address_hex(&b.address),
-        "books follow the config order"
-    );
-    assert_eq!(order_ids(&state, 0), [8], "each book followed its market");
-    assert_eq!(order_ids(&state, 1), [7]);
-}
-
-#[tokio::test]
-async fn reconcile_starts_an_unknown_market_empty_and_drops_one_that_left() {
-    let (a, b) = (market("MON/USDC", 0x11), market("WETH/USDC", 0x22));
-    let shrunk = venue(vec![a.clone()], (None, None));
-    let mut state = state_with(&[(&a, 7), (&b, 8)]);
-
-    shrunk.reconcile(&mut state, &at()).await.unwrap();
-    assert_eq!(state.markets.len(), 1);
-    assert_eq!(order_ids(&state, 0), [7]);
-
-    // A market the checkpoint has never seen starts from an empty book, as a
-    // fresh run does; Kuru has no on-chain book to walk.
-    let grown = venue(vec![a.clone(), b.clone()], (None, None));
-    grown.reconcile(&mut state, &at()).await.unwrap();
-    assert_eq!(state.markets.len(), 2);
-    assert!(state.markets[1].orders.is_empty());
-}
-
-#[tokio::test]
-async fn reconcile_rebuilds_the_live_book_from_the_checkpointed_orders() {
-    let a = market("MON/USDC", 0x11);
-    let venue = venue(vec![a.clone()], (None, None));
-    let mut state = state_with(&[(&a, 7)]);
-    // The normalizer is derived, so a freshly decoded checkpoint has none.
-    assert!(
-        venue
-            .live_snapshot(&state, 0, 1)
-            .is_some_and(|update| format!("{update:?}").contains("bids: []")),
-        "an un-rehydrated book looks empty"
-    );
-
-    venue.reconcile(&mut state, &at()).await.unwrap();
-
-    let update = venue.live_snapshot(&state, 0, 1).expect("a live snapshot");
-    assert!(
-        !format!("{update:?}").contains("bids: []"),
-        "the resting order is back on the live book: {update:?}"
-    );
-}
-
 #[test]
 fn write_bounds_decide_which_snapshots_are_persisted() {
     let a = market("MON/USDC", 0x11);

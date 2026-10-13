@@ -5,7 +5,7 @@ use apache_avro::{Codec, Reader, Schema, Writer, types::Value as AvroValue};
 use chrono::{Datelike, TimeZone, Utc};
 use std::{
     fs::{self, File, OpenOptions},
-    io::{BufWriter, Write},
+    io::Write,
     path::{Path, PathBuf},
 };
 
@@ -55,27 +55,19 @@ pub(crate) fn publish(
     spool: Option<&Path>,
 ) -> Result<PathBuf> {
     let path = file.path();
-    let rows = file
-        .rows
-        .iter()
-        .map(|row| {
-            row.clone()
-                .resolve(file.schema)
-                .map_err(anyhow::Error::from)
-        })
-        .collect::<Result<Vec<_>>>()
-        .context("row does not match its schema")?;
     if path.exists() {
-        let existing = Reader::new(File::open(&path)?)?
-            .collect::<Result<Vec<_>, _>>()
-            .with_context(|| format!("failed to read {}", path.display()))?;
+        // Compare like for like: encode the candidate the same way, so both
+        // sides have been through the writer and the reader.
+        let candidate = encode(file, Codec::Null)?;
+        let candidate = read_all(&mut candidate.as_slice(), &path)?;
+        let existing = read_all(&mut File::open(&path)?, &path)?;
         ensure!(
-            existing == rows,
+            existing == candidate,
             "refusing to replace {}: the existing file has different rows",
             path.display()
         );
     } else {
-        write_new(&path, file, &rows, codec)?;
+        write_new(&path, file, codec)?;
     }
     if let Some(spool) = spool {
         write_segment_spool_event(spool, &path, file.start_ns, file.end_ns)?;
@@ -83,20 +75,19 @@ pub(crate) fn publish(
     Ok(path)
 }
 
-fn write_new(path: &Path, file: &WindowFile<'_>, rows: &[AvroValue], codec: Codec) -> Result<()> {
-    let dir = path.parent().context("window file has no directory")?;
-    fs::create_dir_all(dir).with_context(|| format!("failed to create {}", dir.display()))?;
-    let name = path.file_name().context("window file has no name")?;
-    let partial = dir.join(format!(".{}.partial", name.to_string_lossy()));
-    let output = OpenOptions::new()
-        .write(true)
-        .create(true)
-        .truncate(true)
-        .open(&partial)
-        .with_context(|| format!("failed to create {}", partial.display()))?;
+fn read_all(source: &mut impl std::io::Read, path: &Path) -> Result<Vec<AvroValue>> {
+    Reader::new(source)?
+        .collect::<Result<Vec<_>, _>>()
+        .with_context(|| format!("failed to read {}", path.display()))
+}
+
+/// Encode the window into memory, which is also how a row is validated: the
+/// writer rejects one that does not fit the schema. `Value::resolve` is not
+/// used for that, because it rejects decimals the writer accepts.
+fn encode(file: &WindowFile<'_>, codec: Codec) -> Result<Vec<u8>> {
     let mut writer = Writer::builder()
         .schema(file.schema)
-        .writer(BufWriter::new(output))
+        .writer(Vec::new())
         .codec(codec)
         .build();
     let window = [
@@ -106,12 +97,31 @@ fn write_new(path: &Path, file: &WindowFile<'_>, rows: &[AvroValue], codec: Code
     for (key, value) in file.metadata.iter().cloned().chain(window) {
         writer.add_user_metadata(key.to_string(), value)?;
     }
-    for row in rows {
-        writer.append(row.clone())?;
+    for (index, row) in file.rows.iter().enumerate() {
+        // Name the row: a schema mismatch is otherwise opaque.
+        writer
+            .append(row.clone())
+            .with_context(|| format!("row {index} does not match its schema"))?;
     }
-    let mut output = writer.into_inner()?;
+    writer.into_inner().map_err(anyhow::Error::from)
+}
+
+fn write_new(path: &Path, file: &WindowFile<'_>, codec: Codec) -> Result<()> {
+    let dir = path.parent().context("window file has no directory")?;
+    fs::create_dir_all(dir).with_context(|| format!("failed to create {}", dir.display()))?;
+    let name = path.file_name().context("window file has no name")?;
+    let partial = dir.join(format!(".{}.partial", name.to_string_lossy()));
+    let encoded =
+        encode(file, codec).with_context(|| format!("failed to encode {}", path.display()))?;
+    let mut output = OpenOptions::new()
+        .write(true)
+        .create(true)
+        .truncate(true)
+        .open(&partial)
+        .with_context(|| format!("failed to create {}", partial.display()))?;
+    output.write_all(&encoded)?;
     output.flush()?;
-    output.get_ref().sync_all()?;
+    output.sync_all()?;
     // Publish atomically: the final name appears only once the file is complete.
     fs::hard_link(&partial, path)
         .with_context(|| format!("failed to publish {}", path.display()))?;
@@ -169,4 +179,35 @@ mod tests {
         assert_eq!(stored, rows);
         let _ = fs::remove_dir_all(&root);
     }
+}
+
+/// How far publishing got under `market_dir`: the end of the newest window
+/// file. The engine names every file `{start_ns}_{end_ns}.avro`, so this needs
+/// no index. `None` when nothing has been published.
+pub(crate) fn published_through(market_dir: &Path) -> Result<Option<i64>> {
+    let mut newest: Option<i64> = None;
+    let mut dirs = vec![market_dir.to_path_buf()];
+    while let Some(dir) = dirs.pop() {
+        let Ok(entries) = fs::read_dir(&dir) else {
+            continue;
+        };
+        for entry in entries {
+            let path = entry?.path();
+            if path.is_dir() {
+                dirs.push(path);
+                continue;
+            }
+            let Some(name) = path.file_stem().and_then(|name| name.to_str()) else {
+                continue;
+            };
+            let Some((_, end)) = name.split_once('_') else {
+                continue;
+            };
+            let Ok(end) = end.parse::<i64>() else {
+                continue;
+            };
+            newest = Some(newest.map_or(end, |seen: i64| seen.max(end)));
+        }
+    }
+    Ok(newest)
 }

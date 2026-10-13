@@ -1,11 +1,18 @@
 use super::*;
-use crate::onchain::{BlockOutput, DatasetSpec, Datasets, MarketKey};
+use crate::onchain::{BlockOutput, DatasetSpec, Datasets, MarketKey, Seed};
 use algo_mm_core::Side;
 use algo_mm_engine::MarketDataUpdate;
 use algo_mm_feed::TradeUpdate;
 use apache_avro::{Reader, Schema};
 use serde_json::{Value as JsonValue, json};
-use std::{cell::RefCell, collections::BTreeSet, rc::Rc, sync::LazyLock};
+use std::{
+    cell::RefCell,
+    collections::BTreeSet,
+    fs,
+    path::{Path, PathBuf},
+    rc::Rc,
+    sync::LazyLock,
+};
 
 const SECOND: i64 = 1_000_000_000;
 /// A UTC-aligned window start (seconds); block 1000 is its first block.
@@ -133,8 +140,27 @@ impl OnchainVenue for FakeVenue {
     fn empty_state(&self) -> i64 {
         0
     }
-    async fn seed(&self, _at: &BlockRef) -> Result<Option<i64>> {
-        Ok(None)
+    /// Recover the event count from the newest archived snapshot at or before
+    /// the target, the way a venue with no on-chain book does.
+    async fn seed(&self, root: &Path, at: Option<&BlockRef>) -> Result<Option<Seed<i64>>> {
+        let target_ns = at.map_or(i64::MAX, |at| at.timestamp_ns);
+        let mut newest: Option<(i64, u64, i64)> = None;
+        for (_, rows) in files(root, "snapshot") {
+            for row in rows {
+                let AvroValue::Record(fields) = row else {
+                    continue;
+                };
+                let long = |index: usize| match &fields[index].1 {
+                    AvroValue::Long(value) => *value,
+                    _ => 0,
+                };
+                let (stamp, block, events) = (long(0), long(1) as u64, long(2));
+                if stamp <= target_ns && newest.is_none_or(|(seen, ..)| stamp >= seen) {
+                    newest = Some((stamp, block, events));
+                }
+            }
+        }
+        Ok(newest.map(|(_, at, state)| Seed { at, state }))
     }
     fn apply_block(
         &mut self,
@@ -203,10 +229,6 @@ impl OnchainVenue for FakeVenue {
         }
         self.markets = desired.iter().map(|dir| market_key(dir)).collect();
         Ok(true)
-    }
-    async fn reconcile(&self, _state: &mut i64, at: &BlockRef) -> Result<()> {
-        self.reconciled.borrow_mut().push(at.number);
-        Ok(())
     }
     async fn verify(&self, state: &mut i64, _at: &BlockRef) -> Result<()> {
         if let Some(repair) = self.repair {
@@ -498,44 +520,6 @@ async fn verify_repairs_reach_the_checkpoint_that_carries_them() {
         _ => panic!("not a record"),
     };
     assert_eq!(events, AvroValue::Long(repaired));
-    let _ = fs::remove_dir_all(&root);
-}
-
-#[tokio::test]
-async fn reconcile_runs_once_per_resume_and_never_on_a_fresh_start() {
-    let root = temp_root("reconcile");
-    let source = FakeSource { quiet: 0..0 };
-    let settings = settings(&root, true);
-    let mut sink = RecordingSink::default();
-    let reconciled = Rc::new(RefCell::new(Vec::new()));
-    let venue = || FakeVenue {
-        reconciled: reconciled.clone(),
-        ..venue()
-    };
-
-    let mut engine = Engine::open(venue(), &source, &settings, 1_000)
-        .await
-        .unwrap();
-    assert!(
-        reconciled.borrow().is_empty(),
-        "a fresh start seeds instead of reconciling"
-    );
-    // Cross a window boundary so a checkpoint exists to resume from.
-    let end = 1_000 + WINDOW_BLOCKS + 49;
-    engine
-        .capture_to(&source, &settings, &mut sink, end)
-        .await
-        .unwrap();
-
-    let engine = Engine::open(venue(), &source, &settings, 1_000)
-        .await
-        .unwrap();
-    assert_eq!(
-        *reconciled.borrow(),
-        [1_000 + WINDOW_BLOCKS - 1],
-        "reconciled once, at the last published block"
-    );
-    assert_eq!(engine.next_block(), 1_000 + WINDOW_BLOCKS);
     let _ = fs::remove_dir_all(&root);
 }
 

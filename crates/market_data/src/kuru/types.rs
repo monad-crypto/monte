@@ -6,7 +6,7 @@ pub(super) struct MarketParams {
     pub(super) size_precision: BigUint,
 }
 
-#[derive(Clone, Serialize, Deserialize)]
+#[derive(Clone)]
 pub(super) struct ActiveOrder {
     pub(super) order_id: u64,
     pub(super) owner: Address20,
@@ -19,7 +19,7 @@ pub(super) struct ActiveOrder {
     pub(super) last_timestamp_ns: i64,
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(super) enum Side {
     Buy,
     Sell,

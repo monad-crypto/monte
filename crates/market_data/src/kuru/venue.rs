@@ -6,25 +6,25 @@
 //! fills it from events; `MARKET_DATA_CONFIG` is re-read while running, so
 //! markets can be added or removed without a restart.
 use super::*;
-use crate::onchain::{BlockOutput, BlockRef, DatasetSpec, Datasets, MarketKey, OnchainVenue};
+use crate::onchain::{BlockOutput, BlockRef, DatasetSpec, Datasets, MarketKey, OnchainVenue, Seed};
 use algo_mm_core::{InstrumentId, Timestamp};
 use algo_mm_engine::MarketDataUpdate;
 use apache_avro::types::Value as AvroValue;
 use serde_json::Value as JsonValue;
+use std::path::Path;
 
 /// One market's book as the checkpoint stores it. The normalizer is derived
 /// from `orders`, so it is rebuilt on resume rather than persisted twice.
-#[derive(Default, Serialize, Deserialize)]
+#[derive(Default)]
 pub(super) struct KuruMarketState {
     pub(super) address_hex: String,
     pub(super) orders: HashMap<u64, ActiveOrder>,
     pub(super) last_position: Option<PersistedPosition>,
-    #[serde(skip)]
     pub(super) book: KuruBookState,
 }
 
 /// Every configured market's book, in config order.
-#[derive(Default, Serialize, Deserialize)]
+#[derive(Default)]
 pub(super) struct KuruState {
     pub(super) markets: Vec<KuruMarketState>,
 }
@@ -32,7 +32,7 @@ pub(super) struct KuruState {
 pub(super) struct KuruVenue {
     markets: Vec<MarketKey>,
     /// `getMarketParams` per market, in `markets` order. Read from the chain,
-    /// so it is venue state rather than checkpoint state.
+    /// so it is venue state rather than part of the book.
     params: Vec<MarketParams>,
     /// Market address (lowercase hex) per market, for matching a log.
     addresses: Vec<String>,
@@ -173,10 +173,16 @@ impl OnchainVenue for KuruVenue {
         }
     }
 
-    /// Kuru has no on-chain book to walk, so a fresh run starts empty and
-    /// fills in as orders are created.
-    async fn seed(&self, _at: &BlockRef) -> Result<Option<KuruState>> {
-        Ok(None)
+    /// Kuru has no on-chain book to walk, so the archive is the authority: the
+    /// newest snapshot at or before the target, with the engine re-capturing
+    /// the at most one minute of blocks after it.
+    async fn seed(&self, root: &Path, at: Option<&BlockRef>) -> Result<Option<Seed<KuruState>>> {
+        let target_ns = at.map_or(i64::MAX, |at| at.timestamp_ns);
+        let mut state = recover(root, &self.addresses, target_ns)?;
+        if let Some(seed) = state.as_mut() {
+            self.rehydrate(&mut seed.state)?;
+        }
+        Ok(state)
     }
 
     /// Re-read `MARKET_DATA_CONFIG`, so a market can be added or removed
@@ -224,36 +230,6 @@ impl OnchainVenue for KuruVenue {
         self.params = refresh.params;
         self.rehydrate(state)?;
         Ok(true)
-    }
-
-    /// Fit a resumed checkpoint to the current market list, matching by
-    /// address, and rebuild each normalizer from its orders.
-    async fn reconcile(&self, state: &mut KuruState, _at: &BlockRef) -> Result<()> {
-        let mut markets = Vec::with_capacity(self.addresses.len());
-        for address_hex in &self.addresses {
-            let existing = state
-                .markets
-                .iter()
-                .position(|market| market.address_hex.eq_ignore_ascii_case(address_hex));
-            match existing {
-                Some(index) => markets.push(state.markets.swap_remove(index)),
-                None => {
-                    eprintln!("Kuru {address_hex}: no book in the checkpoint; starting from empty");
-                    markets.push(KuruMarketState {
-                        address_hex: address_hex.clone(),
-                        ..Default::default()
-                    });
-                }
-            }
-        }
-        for dropped in &state.markets {
-            eprintln!(
-                "Kuru {}: no longer configured; dropping its checkpointed book",
-                dropped.address_hex
-            );
-        }
-        state.markets = markets;
-        self.rehydrate(state)
     }
 
     fn apply_block(
