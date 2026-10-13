@@ -110,6 +110,55 @@ const POSITION_CLOSED_TOPIC0: &str =
 type Address20 = [u8; 20];
 type Hash32 = [u8; 32];
 
+/// Report what a live resume would recover, and change nothing.
+///
+/// `Engine::open` only says "starting from an empty book", which does not say
+/// which market held it back. The resume point is the oldest `last_position`
+/// across configured markets, so one market with a stale or degenerate
+/// snapshot decides it for all of them, and that is invisible from outside.
+pub fn explain_seed_from_env() -> Result<()> {
+    dotenv().ok();
+    let config = Config::from_env()?;
+    let root =
+        PathBuf::from(std::env::var("MARKET_DATA_ROOT").context("MARKET_DATA_ROOT is required")?);
+    println!("perpl seed report, root {}", root.display());
+    let mut oldest: Option<(u64, u64)> = None;
+    for market in &config.markets {
+        match recover(&root, std::slice::from_ref(market), i64::MAX)? {
+            Some(seed) => {
+                let position = seed
+                    .state
+                    .markets
+                    .first()
+                    .and_then(|state| state.last_position.as_ref());
+                match position {
+                    Some(position) => {
+                        println!(
+                            "  market {:<6} last_position block {} log {}",
+                            market.id, position.block_number, position.log_index
+                        );
+                        oldest = Some(match oldest {
+                            Some(seen) if seen.0 <= position.block_number => seen,
+                            _ => (position.block_number, market.id),
+                        });
+                    }
+                    None => println!("  market {:<6} snapshot without a position", market.id),
+                }
+            }
+            None => println!("  market {:<6} nothing to recover", market.id),
+        }
+    }
+    match oldest {
+        Some((block, market)) => println!(
+            "resume point: block {block}, held by market {market}; \
+             a START_BLOCK above {} starts from an empty book",
+            block + 1
+        ),
+        None => println!("resume point: none, capture would start from an empty book"),
+    }
+    Ok(())
+}
+
 /// Capture Perpl through the shared on-chain engine: a bounded backfill with
 /// `END_BLOCK`, or finalized-block follow mode when it is omitted.
 pub async fn run_from_env() -> Result<()> {
