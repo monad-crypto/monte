@@ -1,13 +1,13 @@
-use crate::avro_files::{finalize_avro_file, live_segment_end_for, live_segment_start_for};
-use crate::background_avro_writer::{BackgroundAvroWriter, BackgroundAvroWriterBackend};
+use crate::background_avro_writer::BackgroundAvroWriter;
 use crate::live_publish::{
     BestEffortNatsPublisher, LiveBookLevel, LiveEnvelopeMeta, LiveMarketDataUpdate,
     new_publisher_session_id,
 };
+use crate::rotating_writer::{RotatingAvroWriter, RotatingWriterSpec};
 use algo_mm_core::Side;
 use anyhow::{Context, Result, anyhow, bail};
-use apache_avro::{Codec, Schema as AvroSchema, Writer, types::Value};
-use chrono::{Datelike, TimeZone, Utc};
+use apache_avro::{Codec, Schema as AvroSchema, types::Value};
+use chrono::Utc;
 use databento::{
     LiveClient,
     dbn::{
@@ -22,10 +22,9 @@ use serde::Deserialize;
 use std::{
     collections::HashMap,
     env,
-    fs::{self, File, OpenOptions},
-    io::BufWriter,
+    fs::{self},
     io::Cursor,
-    path::{Path, PathBuf},
+    path::PathBuf,
 };
 use tokio::time::{Duration, Instant, interval, sleep_until};
 
@@ -75,7 +74,7 @@ impl App {
                         config: market.clone(),
                         publisher: publisher.clone(),
                         publisher_session_id: publisher_session_id.clone(),
-                        writer: RotatingAvroWriter::new_background(
+                        writer: new_background(
                             schema,
                             config.avro_codec.codec(),
                             config.data_dir.clone(),
@@ -242,14 +241,14 @@ impl BackfillApp {
     }
 
     async fn backfill_market(&self, client: &reqwest::Client, market: &MarketConfig) -> Result<()> {
-        let mut writer = RotatingAvroWriter::new(
+        let mut writer = RotatingAvroWriter::new(writer_spec(
             self.schema,
             self.config.avro_codec.codec(),
             self.config.data_dir.clone(),
             market,
             self.config.write_start_ns,
             self.config.segment_duration,
-        );
+        ));
         let mut sequence_number = 0;
         let mut chunk_start_ns = self.config.write_start_ns;
         while chunk_start_ns < self.config.write_end_ns {
@@ -755,204 +754,54 @@ enum DatabentoPayload {
     },
 }
 
-struct RotatingAvroWriter {
+/// How a Databento market's archive files are opened.
+fn writer_spec(
     schema: &'static AvroSchema,
     codec: Codec,
     data_dir: PathBuf,
-    market: MarketConfig,
+    market: &MarketConfig,
     capture_start_ns: i64,
-    segment_duration_ns: Option<i64>,
-    current: Option<OpenAvroFile>,
+    segment_duration: Option<Duration>,
+) -> RotatingWriterSpec {
+    RotatingWriterSpec {
+        schema,
+        codec,
+        dataset_dir: data_dir.join("events"),
+        market_dir: market.raw_symbol.clone(),
+        metadata: vec![
+            ("dataset_kind".to_string(), "events".to_string()),
+            ("exchange".to_string(), "databento".to_string()),
+            ("raw_symbol".to_string(), market.raw_symbol.clone()),
+            ("market_symbol".to_string(), market.symbol.clone()),
+            ("schema_version".to_string(), "v1".to_string()),
+        ],
+        capture_start_ns,
+        segment_duration,
+        label: "Databento",
+        timestamp_field: "tsEventNs",
+    }
 }
 
-struct OpenAvroFile {
-    segment_start_ns: i64,
-    segment_end_ns: i64,
-    path: PathBuf,
-    writer: Writer<'static, BufWriter<File>>,
-}
-
-impl RotatingAvroWriter {
-    fn new(
-        schema: &'static AvroSchema,
-        codec: Codec,
-        data_dir: PathBuf,
-        market: &MarketConfig,
-        capture_start_ns: i64,
-        segment_duration: Option<Duration>,
-    ) -> Self {
-        let segment_duration_ns =
-            segment_duration.map(|duration| duration.as_nanos().min(i64::MAX as u128) as i64);
-        Self {
+/// One background rotating writer for a Databento market.
+fn new_background(
+    schema: &'static AvroSchema,
+    codec: Codec,
+    data_dir: PathBuf,
+    market: &MarketConfig,
+    capture_start_ns: i64,
+    segment_duration: Option<Duration>,
+) -> Result<BackgroundAvroWriter> {
+    RotatingAvroWriter::spawn(
+        "databento-avro-writer",
+        writer_spec(
             schema,
             codec,
             data_dir,
-            market: market.clone(),
+            market,
             capture_start_ns,
-            segment_duration_ns,
-            current: None,
-        }
-    }
-
-    fn new_background(
-        schema: &'static AvroSchema,
-        codec: Codec,
-        data_dir: PathBuf,
-        market: &MarketConfig,
-        capture_start_ns: i64,
-        segment_duration: Option<Duration>,
-    ) -> Result<BackgroundAvroWriter> {
-        BackgroundAvroWriter::spawn(
-            "Databento Avro writer",
-            "databento-avro-writer",
-            Self::new(
-                schema,
-                codec,
-                data_dir,
-                market,
-                capture_start_ns,
-                segment_duration,
-            ),
-        )
-    }
-
-    fn append(&mut self, timestamp_ns: i64, value: Value) -> Result<()> {
-        let segment_start_ns = self.segment_start_for(timestamp_ns);
-        self.ensure_open(segment_start_ns)?;
-        self.current
-            .as_mut()
-            .expect("writer opened")
-            .writer
-            .append(value)
-            .context("failed to append Databento Avro row")?;
-        Ok(())
-    }
-
-    fn close(&mut self) -> Result<()> {
-        self.close_current()
-    }
-
-    fn close_expired(&mut self, now_ns: i64) -> Result<()> {
-        if self
-            .current
-            .as_ref()
-            .map(|current| now_ns >= current.segment_end_ns)
-            .unwrap_or(false)
-        {
-            self.close_current()?;
-        }
-        Ok(())
-    }
-
-    fn ensure_open(&mut self, segment_start_ns: i64) -> Result<()> {
-        if self
-            .current
-            .as_ref()
-            .map(|current| current.segment_start_ns == segment_start_ns)
-            .unwrap_or(false)
-        {
-            return Ok(());
-        }
-        self.close_current()?;
-        self.current = Some(self.open_file(segment_start_ns)?);
-        Ok(())
-    }
-
-    fn close_current(&mut self) -> Result<()> {
-        let Some(mut current) = self.current.take() else {
-            return Ok(());
-        };
-        current
-            .writer
-            .flush()
-            .context("failed to flush Databento Avro writer")?;
-        drop(current.writer);
-        finalize_avro_file(&current.path, current.segment_start_ns, &["tsEventNs"])?;
-        Ok(())
-    }
-
-    fn open_file(&self, segment_start_ns: i64) -> Result<OpenAvroFile> {
-        let segment_end_ns = live_segment_end_for(segment_start_ns, self.segment_duration_ns);
-        let path = self.file_path(segment_start_ns);
-        if let Some(parent) = path.parent() {
-            fs::create_dir_all(parent)
-                .with_context(|| format!("failed to create {}", parent.display()))?;
-        }
-        let file = OpenOptions::new()
-            .create_new(true)
-            .write(true)
-            .open(&path)
-            .with_context(|| format!("failed to create {}", path.display()))?;
-        let mut writer = Writer::builder()
-            .schema(self.schema)
-            .writer(BufWriter::new(file))
-            .codec(self.codec)
-            .marker(rand::random())
-            .build();
-        writer
-            .add_user_metadata("dataset_kind".to_string(), "events")
-            .context("failed to add Databento Avro metadata dataset_kind")?;
-        writer
-            .add_user_metadata("exchange".to_string(), "databento")
-            .context("failed to add Databento Avro metadata exchange")?;
-        writer
-            .add_user_metadata("raw_symbol".to_string(), self.market.raw_symbol.clone())
-            .context("failed to add Databento Avro metadata raw_symbol")?;
-        writer
-            .add_user_metadata("market_symbol".to_string(), self.market.symbol.clone())
-            .context("failed to add Databento Avro metadata market_symbol")?;
-        writer
-            .add_user_metadata("schema_version".to_string(), "v1")
-            .context("failed to add Databento Avro metadata schema_version")?;
-        writer
-            .add_user_metadata("window_start_ns".to_string(), segment_start_ns.to_string())
-            .context("failed to add Databento Avro metadata window_start_ns")?;
-        writer
-            .add_user_metadata("window_end_ns".to_string(), segment_end_ns.to_string())
-            .context("failed to add Databento Avro metadata window_end_ns")?;
-        Ok(OpenAvroFile {
-            segment_start_ns,
-            segment_end_ns,
-            path,
-            writer,
-        })
-    }
-
-    fn file_path(&self, segment_start_ns: i64) -> PathBuf {
-        market_window_dir(
-            &self.data_dir.join("events"),
-            &self.market.raw_symbol,
-            segment_start_ns,
-        )
-        .join(format!("{segment_start_ns}.avro"))
-    }
-
-    fn segment_start_for(&self, timestamp_ns: i64) -> i64 {
-        if let Some(current) = &self.current {
-            if timestamp_ns < current.segment_end_ns {
-                return current.segment_start_ns;
-            }
-        }
-        live_segment_start_for(
-            timestamp_ns,
-            self.capture_start_ns,
-            self.segment_duration_ns,
-        )
-    }
-}
-
-impl BackgroundAvroWriterBackend for RotatingAvroWriter {
-    fn append(&mut self, timestamp_ns: i64, value: Value) -> Result<()> {
-        RotatingAvroWriter::append(self, timestamp_ns, value)
-    }
-
-    fn close(&mut self) -> Result<()> {
-        RotatingAvroWriter::close(self)
-    }
-
-    fn close_expired(&mut self, now_ns: i64) -> Result<()> {
-        RotatingAvroWriter::close_expired(self, now_ns)
-    }
+            segment_duration,
+        ),
+    )
 }
 
 #[derive(Clone, Copy)]
@@ -1138,15 +987,6 @@ fn now_timestamp_ns() -> Result<i64> {
     Utc::now()
         .timestamp_nanos_opt()
         .ok_or_else(|| anyhow!("current timestamp out of range"))
-}
-
-fn market_window_dir(base_dir: &Path, raw_symbol: &str, timestamp_ns: i64) -> PathBuf {
-    let dt = Utc.timestamp_nanos(timestamp_ns);
-    base_dir
-        .join(raw_symbol)
-        .join(format!("{:04}", dt.year()))
-        .join(format!("{:02}", dt.month()))
-        .join(format!("{:02}", dt.day()))
 }
 
 fn normalize_raw_symbol(value: &str) -> String {

@@ -1,0 +1,210 @@
+//! The rotating Avro writer every websocket capture writer shares.
+//!
+//! One file per market per UTC-aligned `SEGMENT_SECONDS` window. Venues differ
+//! only in where their files live and what metadata they carry, so both arrive
+//! as parameters and the rotation itself lives here once.
+use crate::avro_files::{finalize_avro_file, live_segment_end_for, live_segment_start_for};
+use crate::background_avro_writer::{BackgroundAvroWriter, BackgroundAvroWriterBackend};
+use anyhow::{Context, Result};
+use apache_avro::{Codec, Schema, Writer, types::Value};
+use chrono::{Datelike, TimeZone, Utc};
+use std::{
+    fs::{self, File, OpenOptions},
+    io::BufWriter,
+    path::{Path, PathBuf},
+    time::Duration,
+};
+
+/// A market's dated window directory, `<base>/<market>/YYYY/MM/DD`.
+pub(crate) fn market_window_dir(base_dir: &Path, market: &str, timestamp_ns: i64) -> PathBuf {
+    let dt = Utc.timestamp_nanos(timestamp_ns);
+    base_dir
+        .join(market)
+        .join(format!("{:04}", dt.year()))
+        .join(format!("{:02}", dt.month()))
+        .join(format!("{:02}", dt.day()))
+}
+
+/// What a venue has to say to open its own files.
+pub(crate) struct RotatingWriterSpec {
+    pub schema: &'static Schema,
+    pub codec: Codec,
+    /// Directory holding this market's dated window directories.
+    pub dataset_dir: PathBuf,
+    /// The market's directory name, for example a symbol or product id.
+    pub market_dir: String,
+    /// Avro user metadata, written to every file this writer opens.
+    pub metadata: Vec<(String, String)>,
+    pub capture_start_ns: i64,
+    pub segment_duration: Option<Duration>,
+    /// Names the writer in errors, for example `Binance`.
+    pub label: &'static str,
+    /// The row timestamp field a finalized file is named from.
+    pub timestamp_field: &'static str,
+}
+
+pub(crate) struct RotatingAvroWriter {
+    spec: RotatingWriterSpec,
+    segment_duration_ns: Option<i64>,
+    current: Option<OpenAvroFile>,
+}
+
+struct OpenAvroFile {
+    segment_start_ns: i64,
+    segment_end_ns: i64,
+    path: PathBuf,
+    writer: Writer<'static, BufWriter<File>>,
+}
+
+impl RotatingAvroWriter {
+    pub(crate) fn new(spec: RotatingWriterSpec) -> Self {
+        let segment_duration_ns = spec
+            .segment_duration
+            .map(|duration| duration.as_nanos().min(i64::MAX as u128) as i64);
+        Self {
+            spec,
+            segment_duration_ns,
+            current: None,
+        }
+    }
+
+    /// Run the writer on its own thread, so appends never block the feed.
+    pub(crate) fn spawn(
+        thread_name: &'static str,
+        spec: RotatingWriterSpec,
+    ) -> Result<BackgroundAvroWriter> {
+        let label: &'static str = spec.label;
+        BackgroundAvroWriter::spawn(label, thread_name, Self::new(spec))
+    }
+
+    pub(crate) fn append(&mut self, timestamp_ns: i64, value: Value) -> Result<()> {
+        let segment_start_ns = self.segment_start_for(timestamp_ns);
+        self.ensure_open(segment_start_ns, timestamp_ns)?;
+        self.current
+            .as_mut()
+            .expect("writer opened")
+            .writer
+            .append(value)
+            .with_context(|| format!("failed to append {} Avro row", self.spec.label))?;
+        Ok(())
+    }
+
+    pub(crate) fn close(&mut self) -> Result<()> {
+        let now_ns = Utc::now().timestamp_nanos_opt().unwrap_or(i64::MAX);
+        self.close_current(now_ns)
+    }
+
+    pub(crate) fn close_expired(&mut self, now_ns: i64) -> Result<()> {
+        if self
+            .current
+            .as_ref()
+            .is_some_and(|current| now_ns >= current.segment_end_ns)
+        {
+            self.close_current(now_ns)?;
+        }
+        Ok(())
+    }
+
+    fn ensure_open(&mut self, segment_start_ns: i64, now_ns: i64) -> Result<()> {
+        if self
+            .current
+            .as_ref()
+            .is_some_and(|current| current.segment_start_ns == segment_start_ns)
+        {
+            return Ok(());
+        }
+        self.close_current(now_ns)?;
+        self.current = Some(self.open_file(segment_start_ns)?);
+        Ok(())
+    }
+
+    fn close_current(&mut self, _now_ns: i64) -> Result<()> {
+        let Some(mut current) = self.current.take() else {
+            return Ok(());
+        };
+        current
+            .writer
+            .flush()
+            .with_context(|| format!("failed to flush {} Avro writer", self.spec.label))?;
+        drop(current.writer);
+        finalize_avro_file(
+            &current.path,
+            current.segment_start_ns,
+            &[self.spec.timestamp_field],
+        )?;
+        Ok(())
+    }
+
+    fn open_file(&self, segment_start_ns: i64) -> Result<OpenAvroFile> {
+        let segment_end_ns = live_segment_end_for(segment_start_ns, self.segment_duration_ns);
+        let path = self.file_path(segment_start_ns);
+        if let Some(parent) = path.parent() {
+            fs::create_dir_all(parent)
+                .with_context(|| format!("failed to create {}", parent.display()))?;
+        }
+        let file = OpenOptions::new()
+            .create_new(true)
+            .write(true)
+            .open(&path)
+            .with_context(|| format!("failed to create {}", path.display()))?;
+        let mut writer = Writer::builder()
+            .schema(self.spec.schema)
+            .writer(BufWriter::new(file))
+            .codec(self.spec.codec)
+            .marker(rand::random())
+            .build();
+        let window = [
+            ("window_start_ns".to_string(), segment_start_ns.to_string()),
+            ("window_end_ns".to_string(), segment_end_ns.to_string()),
+        ];
+        for (key, value) in self.spec.metadata.iter().chain(window.iter()) {
+            writer
+                .add_user_metadata(key.clone(), value.as_str())
+                .with_context(|| {
+                    format!("failed to add {} Avro metadata {key}", self.spec.label)
+                })?;
+        }
+        Ok(OpenAvroFile {
+            segment_start_ns,
+            segment_end_ns,
+            path,
+            writer,
+        })
+    }
+
+    fn file_path(&self, segment_start_ns: i64) -> PathBuf {
+        market_window_dir(
+            &self.spec.dataset_dir,
+            &self.spec.market_dir,
+            segment_start_ns,
+        )
+        .join(format!("{segment_start_ns}.avro"))
+    }
+
+    fn segment_start_for(&self, timestamp_ns: i64) -> i64 {
+        if let Some(current) = &self.current
+            && timestamp_ns < current.segment_end_ns
+        {
+            return current.segment_start_ns;
+        }
+        live_segment_start_for(
+            timestamp_ns,
+            self.spec.capture_start_ns,
+            self.segment_duration_ns,
+        )
+    }
+}
+
+impl BackgroundAvroWriterBackend for RotatingAvroWriter {
+    fn append(&mut self, timestamp_ns: i64, value: Value) -> Result<()> {
+        RotatingAvroWriter::append(self, timestamp_ns, value)
+    }
+
+    fn close(&mut self) -> Result<()> {
+        RotatingAvroWriter::close(self)
+    }
+
+    fn close_expired(&mut self, now_ns: i64) -> Result<()> {
+        RotatingAvroWriter::close_expired(self, now_ns)
+    }
+}
