@@ -92,6 +92,13 @@ impl RotatingAvroWriter {
         self.close_current(now_ns)
     }
 
+    /// Close at a stop the caller knows, for a run that ends somewhere other
+    /// than wall clock. A backfill of a historical range stops at its
+    /// configured end, not at the time the process happens to run.
+    pub(crate) fn close_at(&mut self, stop_ns: i64) -> Result<()> {
+        self.close_current(stop_ns)
+    }
+
     pub(crate) fn close_expired(&mut self, now_ns: i64) -> Result<()> {
         if self
             .current

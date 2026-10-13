@@ -258,8 +258,13 @@ impl BackfillApp {
             let mut events = self
                 .fetch_chunk_events(client, market, chunk_start_ns, chunk_end_ns)
                 .await?;
+            // Write in receive-time order: the clock that segments the files
+            // and that replay filters by. Sorting by event time instead would
+            // let a row land in a window whose name does not cover it, and
+            // replay discovers files by name.
             events.sort_by_key(|event| {
                 (
+                    event.ts_recv_ns,
                     event.ts_event_ns,
                     event.sort_rank(),
                     event.source_sequence.unwrap_or_default(),
@@ -273,7 +278,9 @@ impl BackfillApp {
             }
             chunk_start_ns = chunk_end_ns;
         }
-        writer.close()
+        // The run stops at its configured end, which need not be a window
+        // boundary, so the last file must not claim the rest of its window.
+        writer.close_at(self.config.write_end_ns)
     }
 
     async fn fetch_chunk_events(
