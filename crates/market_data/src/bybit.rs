@@ -395,7 +395,7 @@ struct MarketRuntime {
     config: MarketConfig,
     publisher: BestEffortNatsPublisher,
     publisher_session_id: String,
-    writer: BackgroundAvroWriter<RotatingAvroWriter>,
+    writer: BackgroundAvroWriter,
     sequence_number: i64,
 }
 
@@ -915,7 +915,7 @@ impl RotatingAvroWriter {
         market: &MarketConfig,
         capture_start_ns: i64,
         segment_duration: Option<Duration>,
-    ) -> Result<BackgroundAvroWriter<Self>> {
+    ) -> Result<BackgroundAvroWriter> {
         BackgroundAvroWriter::spawn(
             "Bybit Avro writer",
             "bybit-avro-writer",
@@ -1068,14 +1068,8 @@ impl RotatingAvroWriter {
 }
 
 impl BackgroundAvroWriterBackend for RotatingAvroWriter {
-    type FileState = ();
-
     fn append(&mut self, timestamp_ns: i64, value: Value) -> Result<()> {
         RotatingAvroWriter::append(self, timestamp_ns, value)
-    }
-
-    fn flush(&mut self) -> Result<()> {
-        Ok(())
     }
 
     fn close(&mut self) -> Result<()> {
@@ -1084,10 +1078,6 @@ impl BackgroundAvroWriterBackend for RotatingAvroWriter {
 
     fn close_expired(&mut self, now_ns: i64) -> Result<()> {
         RotatingAvroWriter::close_expired(self, now_ns)
-    }
-
-    fn current_file_state(&self) -> Option<Self::FileState> {
-        None
     }
 }
 

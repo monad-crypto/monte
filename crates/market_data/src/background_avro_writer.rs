@@ -7,28 +7,23 @@ const BACKGROUND_WRITER_QUEUE_CAPACITY: usize = 65_536;
 type WriterReply<T> = std::result::Result<T, String>;
 
 pub(crate) trait BackgroundAvroWriterBackend: Send + 'static {
-    type FileState: Send + 'static;
-
     fn append(&mut self, timestamp_ns: i64, value: Value) -> Result<()>;
-    fn flush(&mut self) -> Result<()>;
     fn close(&mut self) -> Result<()>;
     fn close_expired(&mut self, now_ns: i64) -> Result<()>;
-    fn current_file_state(&self) -> Option<Self::FileState>;
 }
 
-pub(crate) struct BackgroundAvroWriter<W: BackgroundAvroWriterBackend> {
-    sender: mpsc::SyncSender<WriterCommand<W::FileState>>,
+/// A handle to a writer thread. The backend type only matters at spawn, so
+/// the handle itself is not generic over it.
+pub(crate) struct BackgroundAvroWriter {
+    sender: mpsc::SyncSender<WriterCommand>,
     handle: Option<thread::JoinHandle<()>>,
     label: &'static str,
 }
 
-enum WriterCommand<FileState> {
+enum WriterCommand {
     Append {
         timestamp_ns: i64,
         value: Value,
-    },
-    Flush {
-        reply: mpsc::Sender<WriterReply<()>>,
     },
     Close {
         reply: mpsc::Sender<WriterReply<()>>,
@@ -37,16 +32,13 @@ enum WriterCommand<FileState> {
         now_ns: i64,
         reply: mpsc::Sender<WriterReply<()>>,
     },
-    CurrentFileState {
-        reply: mpsc::Sender<WriterReply<Option<FileState>>>,
-    },
     Shutdown {
         reply: mpsc::Sender<WriterReply<()>>,
     },
 }
 
-impl<W: BackgroundAvroWriterBackend> BackgroundAvroWriter<W> {
-    pub(crate) fn spawn(
+impl BackgroundAvroWriter {
+    pub(crate) fn spawn<W: BackgroundAvroWriterBackend>(
         label: &'static str,
         thread_name: impl Into<String>,
         writer: W,
@@ -72,10 +64,6 @@ impl<W: BackgroundAvroWriterBackend> BackgroundAvroWriter<W> {
             .with_context(|| format!("failed to queue append for {}", self.label))
     }
 
-    pub(crate) fn flush(&mut self) -> Result<()> {
-        self.request(|reply| WriterCommand::Flush { reply })
-    }
-
     pub(crate) fn close(&mut self) -> Result<()> {
         self.request(|reply| WriterCommand::Close { reply })
     }
@@ -84,13 +72,9 @@ impl<W: BackgroundAvroWriterBackend> BackgroundAvroWriter<W> {
         self.request(|reply| WriterCommand::CloseExpired { now_ns, reply })
     }
 
-    pub(crate) fn current_file_state(&mut self) -> Result<Option<W::FileState>> {
-        self.request(|reply| WriterCommand::CurrentFileState { reply })
-    }
-
     fn request<T>(
         &self,
-        build_command: impl FnOnce(mpsc::Sender<WriterReply<T>>) -> WriterCommand<W::FileState>,
+        build_command: impl FnOnce(mpsc::Sender<WriterReply<T>>) -> WriterCommand,
     ) -> Result<T> {
         let (reply, response) = mpsc::channel();
         self.sender
@@ -103,7 +87,7 @@ impl<W: BackgroundAvroWriterBackend> BackgroundAvroWriter<W> {
     }
 }
 
-impl<W: BackgroundAvroWriterBackend> Drop for BackgroundAvroWriter<W> {
+impl Drop for BackgroundAvroWriter {
     fn drop(&mut self) {
         let (reply, response) = mpsc::channel();
         if self.sender.send(WriterCommand::Shutdown { reply }).is_ok() {
@@ -117,7 +101,7 @@ impl<W: BackgroundAvroWriterBackend> Drop for BackgroundAvroWriter<W> {
 
 fn background_writer_loop<W: BackgroundAvroWriterBackend>(
     mut writer: W,
-    receiver: mpsc::Receiver<WriterCommand<W::FileState>>,
+    receiver: mpsc::Receiver<WriterCommand>,
 ) {
     let mut error: Option<String> = None;
     for command in receiver {
@@ -132,11 +116,6 @@ fn background_writer_loop<W: BackgroundAvroWriterBackend>(
                     error = Some(format!("{err:#}"));
                 }
             }
-            WriterCommand::Flush { reply } => {
-                let _ = reply.send(run_writer_command(&mut writer, &mut error, |writer| {
-                    writer.flush()
-                }));
-            }
             WriterCommand::Close { reply } => {
                 let _ = reply.send(run_writer_command(&mut writer, &mut error, |writer| {
                     writer.close()
@@ -146,14 +125,6 @@ fn background_writer_loop<W: BackgroundAvroWriterBackend>(
                 let _ = reply.send(run_writer_command(&mut writer, &mut error, |writer| {
                     writer.close_expired(now_ns)
                 }));
-            }
-            WriterCommand::CurrentFileState { reply } => {
-                let result = if let Some(error) = &error {
-                    Err(error.clone())
-                } else {
-                    Ok(writer.current_file_state())
-                };
-                let _ = reply.send(result);
             }
             WriterCommand::Shutdown { reply } => {
                 let result = run_writer_command(&mut writer, &mut error, |writer| writer.close());
