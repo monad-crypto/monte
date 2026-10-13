@@ -62,7 +62,9 @@ pub fn live_segment_start_for(
 /// Name a finalized file for the interval it actually covers, `start_ns` to
 /// `stop_ns`. Callers that know their window pass its cutoff; the repair tool,
 /// which only has the file, derives one from the rows (see
-/// [`finalize_avro_file`]).
+/// [`finalize_avro_file`]). A caller deriving a stop has to read the same
+/// clock the file was segmented on, which for off-chain venues is receive
+/// time, not the exchange's event time.
 pub fn finalize_avro_file_at(path: &Path, start_ns: i64, stop_ns: i64) -> Result<Option<PathBuf>> {
     finalize_to(path, start_ns, stop_ns)
 }

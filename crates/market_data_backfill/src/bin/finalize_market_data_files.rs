@@ -76,7 +76,17 @@ fn main() -> Result<()> {
     Ok(())
 }
 
-const TIMESTAMP_FIELDS: &[&str] = &["timestampNs", "snapshotTimestampNs"];
+/// Searched in order, so the first field a record carries wins. Off-chain
+/// records carry both a receive time and an exchange time, and receive time is
+/// the clock that segments their files and that replay filters by; reading the
+/// exchange time instead would rename correctly named windows. On-chain
+/// records only have `timestampNs`, the block time, which is their own clock.
+const TIMESTAMP_FIELDS: &[&str] = &[
+    "receivedTimestampNs",
+    "tsRecvNs",
+    "timestampNs",
+    "snapshotTimestampNs",
+];
 
 struct Args {
     root: PathBuf,
