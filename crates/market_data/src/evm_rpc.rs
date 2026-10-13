@@ -220,7 +220,7 @@ pub struct RpcBlockInfo {
     pub timestamp_ns: i64,
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Clone, Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct RpcLog {
     #[serde(default)]

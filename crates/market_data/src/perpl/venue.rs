@@ -301,3 +301,7 @@ pub(super) fn synthetic_expiry_event(block: u64, timestamp_ns: i64) -> DecodedEv
         payload: RawPayload::OrderBatchCompleted(OrderBatchCompleted { gas_left: 0 }),
     }
 }
+
+#[cfg(test)]
+#[path = "archive_tests.rs"]
+mod archive_tests;

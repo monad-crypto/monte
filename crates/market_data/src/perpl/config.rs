@@ -133,7 +133,7 @@ pub(super) struct PerplMarketDataConfigMarket {
     pub(super) size_decimals: Option<u32>,
 }
 
-fn parse_markets(config: PerplMarketDataConfigFile) -> Result<Vec<MarketConfig>> {
+pub(super) fn parse_markets(config: PerplMarketDataConfigFile) -> Result<Vec<MarketConfig>> {
     config
         .markets
         .into_iter()
