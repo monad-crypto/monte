@@ -852,6 +852,14 @@ fn new_background(
                     market.market_type.as_str().to_string(),
                 ),
                 ("symbol".to_string(), market.symbol.clone()),
+                ("market_index".to_string(), market.market_index.to_string()),
+                (
+                    "instrument".to_string(),
+                    format!(
+                        "LIGHTER.{}",
+                        market.market_type.instrument_symbol(&market.symbol)
+                    ),
+                ),
                 ("schema_version".to_string(), "v1".to_string()),
             ],
             capture_start_ns,

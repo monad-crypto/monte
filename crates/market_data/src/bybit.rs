@@ -890,6 +890,13 @@ fn new_background(
                 ("exchange".to_string(), "bybit".to_string()),
                 ("category".to_string(), market.category.as_str().to_string()),
                 ("symbol".to_string(), market.symbol.clone()),
+                (
+                    "instrument".to_string(),
+                    format!(
+                        "BYBIT.{}",
+                        market.category.instrument_symbol(&market.symbol)
+                    ),
+                ),
                 ("schema_version".to_string(), "v1".to_string()),
             ],
             capture_start_ns,

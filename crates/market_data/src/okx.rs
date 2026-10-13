@@ -889,6 +889,10 @@ fn new_background(
                 ("category".to_string(), market.category.as_str().to_string()),
                 ("inst_id".to_string(), market.inst_id.clone()),
                 ("symbol".to_string(), market.symbol.clone()),
+                (
+                    "instrument".to_string(),
+                    format!("OKX.{}", market.category.instrument_symbol(&market.symbol)),
+                ),
                 ("schema_version".to_string(), "v1".to_string()),
             ],
             capture_start_ns,
