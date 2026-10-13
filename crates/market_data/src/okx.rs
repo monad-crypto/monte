@@ -893,7 +893,6 @@ fn new_background(
             capture_start_ns,
             segment_duration,
             label: "OKX",
-            timestamp_field: "timestampNs",
         },
     )
 }

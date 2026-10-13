@@ -59,6 +59,14 @@ pub fn live_segment_start_for(
     timestamp_ns.div_euclid(segment_duration_ns) * segment_duration_ns
 }
 
+/// Name a finalized file for the interval it actually covers, `start_ns` to
+/// `stop_ns`. Callers that know their window pass its cutoff; the repair tool,
+/// which only has the file, derives one from the rows (see
+/// [`finalize_avro_file`]).
+pub fn finalize_avro_file_at(path: &Path, start_ns: i64, stop_ns: i64) -> Result<Option<PathBuf>> {
+    finalize_to(path, start_ns, stop_ns)
+}
+
 pub fn finalize_avro_file(
     path: &Path,
     start_ns: i64,
@@ -67,6 +75,10 @@ pub fn finalize_avro_file(
     let Some(stop_ns) = last_avro_timestamp_ns(path, timestamp_fields)? else {
         return Ok(None);
     };
+    finalize_to(path, start_ns, stop_ns)
+}
+
+fn finalize_to(path: &Path, start_ns: i64, stop_ns: i64) -> Result<Option<PathBuf>> {
     let finalized_path = finalized_avro_file_path(path, start_ns, stop_ns)?;
     if finalized_path == path {
         return Ok(Some(finalized_path));

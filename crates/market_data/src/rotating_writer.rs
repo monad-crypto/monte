@@ -3,7 +3,7 @@
 //! One file per market per UTC-aligned `SEGMENT_SECONDS` window. Venues differ
 //! only in where their files live and what metadata they carry, so both arrive
 //! as parameters and the rotation itself lives here once.
-use crate::avro_files::{finalize_avro_file, live_segment_end_for, live_segment_start_for};
+use crate::avro_files::{finalize_avro_file_at, live_segment_end_for, live_segment_start_for};
 use crate::background_avro_writer::{BackgroundAvroWriter, BackgroundAvroWriterBackend};
 use anyhow::{Context, Result};
 use apache_avro::{Codec, Schema, Writer, types::Value};
@@ -39,8 +39,6 @@ pub(crate) struct RotatingWriterSpec {
     pub segment_duration: Option<Duration>,
     /// Names the writer in errors, for example `Binance`.
     pub label: &'static str,
-    /// The row timestamp field a finalized file is named from.
-    pub timestamp_field: &'static str,
 }
 
 pub(crate) struct RotatingAvroWriter {
@@ -118,7 +116,10 @@ impl RotatingAvroWriter {
         Ok(())
     }
 
-    fn close_current(&mut self, _now_ns: i64) -> Result<()> {
+    /// Close the open file and name it for the interval it covers. That is
+    /// the window's own cutoff, except for the last file of a run, which stops
+    /// where the writer did: a file must never claim coverage it does not have.
+    fn close_current(&mut self, now_ns: i64) -> Result<()> {
         let Some(mut current) = self.current.take() else {
             return Ok(());
         };
@@ -127,11 +128,8 @@ impl RotatingAvroWriter {
             .flush()
             .with_context(|| format!("failed to flush {} Avro writer", self.spec.label))?;
         drop(current.writer);
-        finalize_avro_file(
-            &current.path,
-            current.segment_start_ns,
-            &[self.spec.timestamp_field],
-        )?;
+        let stop_ns = current.segment_end_ns.min(now_ns);
+        finalize_avro_file_at(&current.path, current.segment_start_ns, stop_ns)?;
         Ok(())
     }
 
@@ -206,5 +204,128 @@ impl BackgroundAvroWriterBackend for RotatingAvroWriter {
 
     fn close_expired(&mut self, now_ns: i64) -> Result<()> {
         RotatingAvroWriter::close_expired(self, now_ns)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use apache_avro::types::Value;
+    use std::sync::LazyLock;
+
+    const MINUTE_NS: i64 = 60 * 1_000_000_000;
+
+    static SCHEMA: LazyLock<Schema> = LazyLock::new(|| {
+        Schema::parse_str(
+            r#"{"type":"record","name":"Row","fields":[{"name":"timestampNs","type":"long"}]}"#,
+        )
+        .expect("test schema")
+    });
+
+    fn writer(root: &Path, capture_start_ns: i64) -> RotatingAvroWriter {
+        RotatingAvroWriter::new(RotatingWriterSpec {
+            schema: &SCHEMA,
+            codec: Codec::Null,
+            dataset_dir: root.to_path_buf(),
+            market_dir: "TEST".to_string(),
+            metadata: Vec::new(),
+            capture_start_ns,
+            segment_duration: Some(Duration::from_secs(60)),
+            label: "Test",
+        })
+    }
+
+    fn row(timestamp_ns: i64) -> Value {
+        Value::Record(vec![("timestampNs".to_string(), Value::Long(timestamp_ns))])
+    }
+
+    fn file_names(root: &Path) -> Vec<String> {
+        let mut names = Vec::new();
+        let mut dirs = vec![root.to_path_buf()];
+        while let Some(dir) = dirs.pop() {
+            let Ok(entries) = fs::read_dir(&dir) else {
+                continue;
+            };
+            for entry in entries.flatten() {
+                let path = entry.path();
+                match path.is_dir() {
+                    true => dirs.push(path),
+                    false => names.push(path.file_name().unwrap().to_string_lossy().into_owned()),
+                }
+            }
+        }
+        names.sort();
+        names
+    }
+
+    fn temp_root(name: &str) -> PathBuf {
+        let root = std::env::temp_dir().join(format!("rotating-{name}-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        root
+    }
+
+    /// A window the run covers end to end is named for the window, not for
+    /// the rows that happened to land in it.
+    #[test]
+    fn a_rotated_file_is_named_for_its_window() {
+        let root = temp_root("rotated");
+        let start = 10 * MINUTE_NS;
+        let mut writer = writer(&root, start);
+        // Two rows well inside the window, then one that opens the next.
+        writer.append(start + 1, row(start + 1)).expect("append");
+        writer
+            .append(start + 5_000_000_000, row(start + 5_000_000_000))
+            .expect("append");
+        writer
+            .append(start + MINUTE_NS, row(start + MINUTE_NS))
+            .expect("append");
+
+        let expected = format!("{start}_{}.avro", start + MINUTE_NS);
+        assert_eq!(
+            file_names(&root),
+            vec![expected, format!("{}.avro", start + MINUTE_NS)]
+        );
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    /// The last file of a run stops where the writer did, so it never claims
+    /// coverage of a window it only saw part of.
+    #[test]
+    fn the_last_file_of_a_run_stops_where_the_writer_did() {
+        let root = temp_root("stopped");
+        let start = 10 * MINUTE_NS;
+        let mut writer = writer(&root, start);
+        writer.append(start + 1, row(start + 1)).expect("append");
+        let stopped_at = start + 20_000_000_000;
+        writer.close_current(stopped_at).expect("close");
+
+        assert_eq!(
+            file_names(&root),
+            vec![format!("{start}_{stopped_at}.avro")]
+        );
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    /// A run that starts mid-window has a partial first file, named from when
+    /// it started rather than from the window it fell into.
+    #[test]
+    fn the_first_file_of_a_run_starts_where_the_run_did() {
+        let root = temp_root("first");
+        let capture_start = 10 * MINUTE_NS + 30_000_000_000;
+        let mut writer = writer(&root, capture_start);
+        writer
+            .append(capture_start + 1, row(capture_start + 1))
+            .expect("append");
+        let window_end = 11 * MINUTE_NS;
+        writer.append(window_end, row(window_end)).expect("append");
+
+        assert_eq!(
+            file_names(&root),
+            vec![
+                format!("{capture_start}_{window_end}.avro"),
+                format!("{window_end}.avro"),
+            ]
+        );
+        let _ = fs::remove_dir_all(&root);
     }
 }

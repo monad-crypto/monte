@@ -778,7 +778,6 @@ fn writer_spec(
         capture_start_ns,
         segment_duration,
         label: "Databento",
-        timestamp_field: "tsEventNs",
     }
 }
 

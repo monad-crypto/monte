@@ -856,7 +856,6 @@ fn new_background(
             capture_start_ns,
             segment_duration,
             label: "Lighter",
-            timestamp_field: "timestampNs",
         },
     )
 }
