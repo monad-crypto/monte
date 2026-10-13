@@ -67,6 +67,13 @@ impl SourceExchange {
             None => Self::Other(String::new()),
         }
     }
+
+    /// Whether this venue's events are chain events. Those are timestamped by
+    /// the block that contains them; everywhere else the honest clock is when
+    /// the feed was received, which is what a live strategy actually had.
+    pub fn is_onchain(&self) -> bool {
+        matches!(self, Self::Kuru | Self::Perpl | Self::Drake | Self::Crystal)
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

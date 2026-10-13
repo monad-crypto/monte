@@ -5,7 +5,7 @@ use algo_mm_engine::{
     DrakeChangeOrderUpdate, DrakeSourceEventType, DrakeTradeOrderUpdate, GenericSourceEventType,
     KuruAddOrderUpdate, KuruCancelOrderUpdate, KuruSourceEventType, KuruTradeOrderUpdate,
     MarketDataPacket, MarketDataUpdate, MarketDataUpdatePayload, MarketUpdateHeader, OrderUpdate,
-    PerplMakerOrderFilledUpdate, PerplSourceEventType, SourceEventType,
+    PerplMakerOrderFilledUpdate, PerplSourceEventType, SourceEventType, SourceExchange,
 };
 use algo_mm_feed::{
     BlockchainAttrs, BookUpdate, FeedBookLevel, MultiLevelBookUpdate, OrderBookUpdate, TradeUpdate,
@@ -255,11 +255,18 @@ fn parse_venue_envelope(payload: &[u8]) -> Result<Option<ParsedEnvelope>> {
     let received_ts_ns = optional_u64(&value, &["received_ts_ns", "receivedTsNs"])?;
     let normalized_ts_ns = optional_u64(&value, &["normalized_ts_ns", "normalizedTsNs"])?;
     let published_ts_ns = optional_u64(&value, &["published_ts_ns", "publishedTsNs"])?;
-    let timestamp_ns = event_ts_ns
-        .or(normalized_ts_ns)
-        .or(received_ts_ns)
-        .or(published_ts_ns)
-        .unwrap_or_else(|| unix_time_ms().saturating_mul(1_000_000));
+    // Live and replay have to run on the same clock, or a strategy sees one
+    // ordering in production and another in research.
+    let timestamp_ns = match SourceExchange::from_instrument(&InstrumentId::from(
+        instrument.as_str(),
+    ))
+    .is_onchain()
+    {
+        true => event_ts_ns.or(normalized_ts_ns).or(received_ts_ns),
+        false => received_ts_ns.or(normalized_ts_ns).or(event_ts_ns),
+    }
+    .or(published_ts_ns)
+    .unwrap_or_else(|| unix_time_ms().saturating_mul(1_000_000));
     let updates = value
         .get("updates")
         .and_then(JsonValue::as_array)

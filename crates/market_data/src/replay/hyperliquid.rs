@@ -325,7 +325,9 @@ fn read_event_file(
 ) -> Result<()> {
     read_records(path, |value| {
         let fields = record_fields(&value)?;
-        let timestamp_ns = long_field_at(fields, 2, "timestampNs")?;
+        // Replay runs on receive time: the clock a live strategy saw,
+        // rather than an exchange clock that can lag or jump.
+        let timestamp_ns = long_field_at(fields, 3, "receivedTimestampNs")?;
         if timestamp_ns < start_ns || timestamp_ns >= end_ns {
             return Ok(());
         }

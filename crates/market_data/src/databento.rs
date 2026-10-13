@@ -266,7 +266,8 @@ impl BackfillApp {
                 )
             });
             for event in events {
-                let timestamp_ns = event.ts_event_ns;
+                // Files segment on receive time, the clock a live strategy ran on.
+                let timestamp_ns = event.ts_recv_ns;
                 writer.append(timestamp_ns, event.to_avro(sequence_number))?;
                 sequence_number += 1;
             }
@@ -394,7 +395,8 @@ impl MarketRuntime {
     fn append_event(&mut self, event: DatabentoEvent) -> Result<()> {
         let sequence_number = self.sequence_number;
         self.sequence_number += 1;
-        let timestamp_ns = event.ts_event_ns;
+        // Files segment on receive time, the clock a live strategy ran on.
+        let timestamp_ns = event.ts_recv_ns;
         let source_sequence = event.source_sequence;
         let live_updates = self.live_updates_for_event(&event);
         let value = event.clone().to_avro(sequence_number);

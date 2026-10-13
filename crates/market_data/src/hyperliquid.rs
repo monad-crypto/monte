@@ -375,7 +375,8 @@ impl MarketRuntime {
     fn append_event(&mut self, event: HyperliquidEvent) -> Result<()> {
         let sequence_number = self.sequence_number;
         self.sequence_number += 1;
-        let timestamp_ns = event.timestamp_ns;
+        // Files segment on receive time, the clock a live strategy ran on.
+        let timestamp_ns = event.received_timestamp_ns;
         let live_event = event.clone();
         let value = event.to_avro(sequence_number);
         self.writer.append(timestamp_ns, value)?;

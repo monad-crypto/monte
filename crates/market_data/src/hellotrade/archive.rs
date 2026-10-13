@@ -1,5 +1,5 @@
 use super::event::{Event, Payload};
-use crate::avro_files::{finalize_avro_file, live_segment_end_for, live_segment_start_for};
+use crate::avro_files::{finalize_avro_file_at, live_segment_end_for, live_segment_start_for};
 use anyhow::{Context, Result, ensure};
 use apache_avro::{Codec, Schema, Writer};
 use chrono::{DateTime, Utc};
@@ -106,15 +106,21 @@ impl Archive {
     }
     pub fn close_expired(&mut self, now: i64) -> Result<()> {
         if self.current.as_ref().is_some_and(|f| now >= f.end) {
-            self.close()?;
+            self.close_at(now)?;
         }
         Ok(())
     }
     pub fn close(&mut self) -> Result<()> {
+        let now = Utc::now().timestamp_nanos_opt().unwrap_or(i64::MAX);
+        self.close_at(now)
+    }
+    /// Name the file for its window's cutoff, except the last file of a run,
+    /// which stops where the writer did.
+    fn close_at(&mut self, now: i64) -> Result<()> {
         if let Some(mut file) = self.current.take() {
             file.writer.flush()?;
             drop(file.writer);
-            finalize_avro_file(&file.path, file.start, &["timestampNs"])?;
+            finalize_avro_file_at(&file.path, file.start, file.end.min(now))?;
         }
         Ok(())
     }
