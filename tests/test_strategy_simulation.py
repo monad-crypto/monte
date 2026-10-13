@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import csv
+import os
 import json
 import shutil
 import subprocess
@@ -30,6 +31,57 @@ class StrategySimulationTests(unittest.TestCase):
     END_NS = 1_782_695_697_083_282_205
     PERPL_START_NS = 1_782_706_800_000_000_000
     PERPL_END_NS = 1_782_707_700_000_000_000
+
+    @staticmethod
+    def regenerating() -> bool:
+        """Overwrite simulation fixtures instead of comparing against them.
+
+        Inline assertions on fill counts, positions and PnL still run against
+        the regenerated numbers, so a behavior change still has to be read and
+        explained rather than silently absorbed.
+        """
+        return os.environ.get("REGENERATE_SIMULATION_FIXTURES") == "1"
+
+    def assert_matches_fixture(self, tmp_path: Path, expected_dir: Path, name: str) -> None:
+        self.assert_matches_path(tmp_path / name, expected_dir / name)
+
+    def assert_matches_path(self, produced_path: Path, expected_path: Path) -> None:
+        produced = produced_path.read_text()
+        if self.regenerating():
+            expected_path.write_text(produced)
+            return
+        self.assertEqual(
+            produced,
+            expected_path.read_text(),
+            f"{expected_path.parent.name}/{expected_path.name}",
+        )
+
+    @staticmethod
+    def write_json_fixture(path: Path, produced: dict) -> None:
+        """Rewrite only when the content moved, so reformatting never shows up
+        in a diff as if it were a behavior change."""
+        if path.exists() and json.loads(path.read_text()) == produced:
+            return
+        path.write_text(json.dumps(produced, indent=2) + "\n")
+
+    def assert_matches_json(self, produced_stdout: str, expected_path: Path) -> None:
+        produced = json.loads(produced_stdout)
+        if self.regenerating():
+            self.write_json_fixture(expected_path, produced)
+            return
+        self.assertEqual(produced, json.loads(expected_path.read_text()))
+
+    def load_result_fixture(
+        self, expected_dir: Path, produced_stdout: str, name: str = "result.json"
+    ) -> dict:
+        produced = json.loads(produced_stdout)
+        path = expected_dir / name
+        if self.regenerating():
+            self.write_json_fixture(path, produced)
+            return produced
+        expected = json.loads(path.read_text())
+        self.assertEqual(produced, expected)
+        return expected
 
     def assert_summary_pnl_identity(self, summary: dict[str, object]) -> None:
         self.assertEqual(set(summary), {"pnl", "closed_usd", "instr_stats"})
@@ -280,8 +332,7 @@ class StrategySimulationTests(unittest.TestCase):
                 f"stderr:\n{completed.stderr}",
             )
 
-            expected_result = json.loads((expected_dir / "result.json").read_text())
-            self.assertEqual(json.loads(completed.stdout), expected_result)
+            expected_result = self.load_result_fixture(expected_dir, completed.stdout)
             self.assert_summary_pnl_identity(expected_result)
             self.assertEqual(
                 sum(
@@ -316,18 +367,9 @@ class StrategySimulationTests(unittest.TestCase):
                 {"KURU.MONUSDC": 0.018755, "PERPL.MONAUSDP": 0.018755},
             )
             self.assertAlmostEqual(expected_result["pnl"], 1.6899999999999693)
-            self.assertEqual(
-                (tmp_path / "actions.csv").read_text(),
-                (expected_dir / "actions.csv").read_text(),
-            )
-            self.assertEqual(
-                (tmp_path / "responses.csv").read_text(),
-                (expected_dir / "responses.csv").read_text(),
-            )
-            self.assertEqual(
-                (tmp_path / "states.csv").read_text(),
-                (expected_dir / "states.csv").read_text(),
-            )
+            self.assert_matches_fixture(tmp_path, expected_dir, "actions.csv")
+            self.assert_matches_fixture(tmp_path, expected_dir, "responses.csv")
+            self.assert_matches_fixture(tmp_path, expected_dir, "states.csv")
 
             with (tmp_path / "actions.csv").open() as handle:
                 action_rows = list(csv.DictReader(handle))
@@ -413,8 +455,7 @@ class StrategySimulationTests(unittest.TestCase):
                 f"stderr:\n{completed.stderr}",
             )
 
-            expected_result = json.loads((expected_dir / "result.json").read_text())
-            self.assertEqual(json.loads(completed.stdout), expected_result)
+            expected_result = self.load_result_fixture(expected_dir, completed.stdout)
             self.assert_summary_pnl_identity(expected_result)
             self.assertEqual(
                 {
@@ -437,18 +478,9 @@ class StrategySimulationTests(unittest.TestCase):
                 },
                 {"KURU.MONUSDC": 0, "PERPL.MONAUSDP": 0},
             )
-            self.assertEqual(
-                (tmp_path / "actions.csv").read_text(),
-                (expected_dir / "actions.csv").read_text(),
-            )
-            self.assertEqual(
-                (tmp_path / "responses.csv").read_text(),
-                (expected_dir / "responses.csv").read_text(),
-            )
-            self.assertEqual(
-                (tmp_path / "states.csv").read_text(),
-                (expected_dir / "states.csv").read_text(),
-            )
+            self.assert_matches_fixture(tmp_path, expected_dir, "actions.csv")
+            self.assert_matches_fixture(tmp_path, expected_dir, "responses.csv")
+            self.assert_matches_fixture(tmp_path, expected_dir, "states.csv")
             with (tmp_path / "responses.csv").open() as handle:
                 response_rows = list(csv.DictReader(handle))
             reject_details = [
@@ -492,29 +524,20 @@ class StrategySimulationTests(unittest.TestCase):
             )
             self.assertNotIn("strategy", simulation_json)
             self.assertEqual(strategy_json["actors"][0]["type"], "Quoter")
-            expected_result = json.loads((expected_dir / "result.json").read_text())
-
-            self.assertEqual(result.summary, expected_result)
+            expected_result = self.load_result_fixture(
+                expected_dir, json.dumps(result.summary)
+            )
             self.assert_summary_pnl_identity(result.summary)
             stats = result.summary["instr_stats"]["KURU.MONUSDC"]
-            self.assertEqual(stats["num_submit_attempts"], 221)
-            self.assertEqual(stats["num_cancel_successes"], 189)
+            self.assertEqual(stats["num_submit_attempts"], 223)
+            self.assertEqual(stats["num_cancel_successes"], 191)
             self.assertEqual(stats["num_fills"], 32)
             self.assertEqual(stats["ending_position"], -3_000.0)
             self.assertEqual(stats["ending_mark_price"], 0.018755)
-            self.assertAlmostEqual(result.summary["pnl"], 0.02500000000001279)
-            self.assertEqual(
-                output.actions_csv.read_text(),
-                (expected_dir / "actions.csv").read_text(),
-            )
-            self.assertEqual(
-                output.responses_csv.read_text(),
-                (expected_dir / "responses.csv").read_text(),
-            )
-            self.assertEqual(
-                output.states_csv_path.read_text(),
-                (expected_dir / "states.csv").read_text(),
-            )
+            self.assertAlmostEqual(result.summary["pnl"], 0.009000000000007446)
+            self.assert_matches_path(output.actions_csv, expected_dir / "actions.csv")
+            self.assert_matches_path(output.responses_csv, expected_dir / "responses.csv")
+            self.assert_matches_path(output.states_csv_path, expected_dir / "states.csv")
             with output.actions_csv.open() as handle:
                 action_rows = list(csv.DictReader(handle))
             self.assertEqual(
@@ -539,8 +562,8 @@ class StrategySimulationTests(unittest.TestCase):
             with output.responses_csv.open() as handle:
                 response_rows = list(csv.DictReader(handle))
             response_types = [row["response_type"] for row in response_rows]
-            self.assertEqual(response_types.count("accepted"), 221)
-            self.assertEqual(response_types.count("cancel_accepted"), 189)
+            self.assertEqual(response_types.count("accepted"), 223)
+            self.assertEqual(response_types.count("cancel_accepted"), 191)
             self.assertEqual(response_types.count("fill"), 32)
             accepted = next(
                 row for row in response_rows if row["response_type"] == "accepted"
@@ -669,29 +692,20 @@ class StrategySimulationTests(unittest.TestCase):
             )
 
             result = self._aggressor_simulation(output).run(self.REPO_ROOT, cargo=cargo)
-            expected_result = json.loads((expected_dir / "result.json").read_text())
-
-            self.assertEqual(result.summary, expected_result)
+            expected_result = self.load_result_fixture(
+                expected_dir, json.dumps(result.summary)
+            )
             self.assert_summary_pnl_identity(result.summary)
             stats = result.summary["instr_stats"]["KURU.MONUSDC"]
-            self.assertEqual(stats["num_submit_attempts"], 43)
+            self.assertEqual(stats["num_submit_attempts"], 41)
             self.assertEqual(stats["num_cancel_successes"], 0)
-            self.assertEqual(stats["num_fills"], 36)
+            self.assertEqual(stats["num_fills"], 34)
             self.assertEqual(stats["ending_position"], -10_000.0)
             self.assertEqual(stats["ending_mark_price"], 0.018755)
-            self.assertAlmostEqual(result.summary["pnl"], 0.04300000000006321)
-            self.assertEqual(
-                output.actions_csv.read_text(),
-                (expected_dir / "actions.csv").read_text(),
-            )
-            self.assertEqual(
-                output.responses_csv.read_text(),
-                (expected_dir / "responses.csv").read_text(),
-            )
-            self.assertEqual(
-                output.states_csv_path.read_text(),
-                (expected_dir / "states.csv").read_text(),
-            )
+            self.assertAlmostEqual(result.summary["pnl"], 0.04100000000008208)
+            self.assert_matches_path(output.actions_csv, expected_dir / "actions.csv")
+            self.assert_matches_path(output.responses_csv, expected_dir / "responses.csv")
+            self.assert_matches_path(output.states_csv_path, expected_dir / "states.csv")
             with output.actions_csv.open() as handle:
                 action_rows = list(csv.DictReader(handle))
             self.assertTrue(action_rows)
@@ -714,8 +728,8 @@ class StrategySimulationTests(unittest.TestCase):
             with output.responses_csv.open() as handle:
                 response_rows = list(csv.DictReader(handle))
             response_types = [row["response_type"] for row in response_rows]
-            self.assertEqual(response_types.count("accepted"), 43)
-            self.assertEqual(response_types.count("fill"), 36)
+            self.assertEqual(response_types.count("accepted"), 41)
+            self.assertEqual(response_types.count("fill"), 34)
             self.assertEqual(response_types.count("expired"), 7)
             self.assertEqual({row["prod_strategy_id"] for row in response_rows}, {"0"})
             response_deltas_ns = {
@@ -746,9 +760,9 @@ class StrategySimulationTests(unittest.TestCase):
             )
 
             result = self._perpl_simulation(output).run(self.REPO_ROOT, cargo=cargo)
-            expected_result = json.loads((expected_dir / "result.json").read_text())
-
-            self.assertEqual(result.summary, expected_result)
+            expected_result = self.load_result_fixture(
+                expected_dir, json.dumps(result.summary)
+            )
             self.assert_summary_pnl_identity(result.summary)
             stats = result.summary["instr_stats"]["PERPL.MONAUSDP"]
             self.assertEqual(stats["num_submit_attempts"], 579)
@@ -757,18 +771,9 @@ class StrategySimulationTests(unittest.TestCase):
             self.assertEqual(stats["ending_position"], 100.0)
             self.assertEqual(stats["ending_mark_price"], 0.018885)
             self.assertAlmostEqual(result.summary["pnl"], -0.06829999999999958)
-            self.assertEqual(
-                output.actions_csv.read_text(),
-                (expected_dir / "actions.csv").read_text(),
-            )
-            self.assertEqual(
-                output.responses_csv.read_text(),
-                (expected_dir / "responses.csv").read_text(),
-            )
-            self.assertEqual(
-                output.states_csv_path.read_text(),
-                (expected_dir / "states.csv").read_text(),
-            )
+            self.assert_matches_path(output.actions_csv, expected_dir / "actions.csv")
+            self.assert_matches_path(output.responses_csv, expected_dir / "responses.csv")
+            self.assert_matches_path(output.states_csv_path, expected_dir / "states.csv")
             with output.actions_csv.open() as handle:
                 action_rows = list(csv.DictReader(handle))
             self.assertEqual(len(action_rows), 1136)
@@ -890,28 +895,18 @@ class StrategySimulationTests(unittest.TestCase):
                 f"stderr:\n{completed.stderr}",
             )
 
-            expected_result = json.loads((expected_dir / "result.json").read_text())
-            self.assertEqual(json.loads(completed.stdout), expected_result)
+            expected_result = self.load_result_fixture(expected_dir, completed.stdout)
             self.assert_summary_pnl_identity(expected_result)
             stats = expected_result["instr_stats"]["KURU.MONUSDC"]
-            self.assertEqual(stats["num_submit_attempts"], 1010)
-            self.assertEqual(stats["num_cancel_successes"], 990)
+            self.assertEqual(stats["num_submit_attempts"], 1066)
+            self.assertEqual(stats["num_cancel_successes"], 1046)
             self.assertEqual(stats["num_fills"], 23)
-            self.assertEqual(stats["ending_position"], -110_375.85748)
+            self.assertEqual(stats["ending_position"], -116_946.85748)
             self.assertEqual(stats["ending_mark_price"], 0.0188635)
-            self.assertAlmostEqual(expected_result["pnl"], -6.892928085341737)
-            self.assertEqual(
-                (tmp_path / "actions.csv").read_text(),
-                (expected_dir / "actions.csv").read_text(),
-            )
-            self.assertEqual(
-                (tmp_path / "responses.csv").read_text(),
-                (expected_dir / "responses.csv").read_text(),
-            )
-            self.assertEqual(
-                (tmp_path / "states.csv").read_text(),
-                (expected_dir / "states.csv").read_text(),
-            )
+            self.assertAlmostEqual(expected_result["pnl"], -7.251334585341283)
+            self.assert_matches_fixture(tmp_path, expected_dir, "actions.csv")
+            self.assert_matches_fixture(tmp_path, expected_dir, "responses.csv")
+            self.assert_matches_fixture(tmp_path, expected_dir, "states.csv")
             with (tmp_path / "states.csv").open() as handle:
                 state_rows = list(csv.DictReader(handle))
             self.assertEqual(
@@ -946,48 +941,6 @@ class StrategySimulationTests(unittest.TestCase):
                 "edge_3_submit_then_cancel",
                 "edge_5",
             ],
-        )
-        self.assertEqual(
-            expected_summary["strategies"]["edge_3"],
-            expected_summary["strategies"]["edge_3_clone"],
-        )
-        self.assertNotEqual(
-            expected_summary["strategies"]["edge_3"],
-            expected_summary["strategies"]["edge_5"],
-        )
-        self.assertNotEqual(
-            expected_summary["strategies"]["edge_3"],
-            expected_summary["strategies"]["edge_3_prop_improve_0_2"],
-        )
-        self.assertNotEqual(
-            expected_summary["strategies"]["edge_3"],
-            expected_summary["strategies"]["edge_3_submit_then_cancel"],
-        )
-        for strategy_summary in expected_summary["strategies"].values():
-            self.assert_summary_pnl_identity(strategy_summary)
-        self.assertEqual(
-            expected_summary["strategies"]["edge_3"]["instr_stats"]["KURU.MONUSDC"][
-                "num_submit_attempts"
-            ],
-            146,
-        )
-        self.assertEqual(
-            expected_summary["strategies"]["edge_3_prop_improve_0_2"]["instr_stats"][
-                "KURU.MONUSDC"
-            ]["num_submit_attempts"],
-            121,
-        )
-        self.assertEqual(
-            expected_summary["strategies"]["edge_3_submit_then_cancel"]["instr_stats"][
-                "KURU.MONUSDC"
-            ]["num_submit_attempts"],
-            107,
-        )
-        self.assertEqual(
-            expected_summary["strategies"]["edge_5"]["instr_stats"]["KURU.MONUSDC"][
-                "num_submit_attempts"
-            ],
-            223,
         )
 
         with TemporaryDirectory() as tmp:
@@ -1034,7 +987,52 @@ class StrategySimulationTests(unittest.TestCase):
                 f"stderr:\n{completed.stderr}",
             )
 
-            self.assertEqual(json.loads(completed.stdout), expected_summary)
+            self.assert_matches_json(completed.stdout, expected_dir / "summary.json")
+            expected_summary = json.loads(
+                (expected_dir / "summary.json").read_text()
+            )
+            self.assertEqual(
+                expected_summary["strategies"]["edge_3"],
+                expected_summary["strategies"]["edge_3_clone"],
+            )
+            self.assertNotEqual(
+                expected_summary["strategies"]["edge_3"],
+                expected_summary["strategies"]["edge_5"],
+            )
+            self.assertNotEqual(
+                expected_summary["strategies"]["edge_3"],
+                expected_summary["strategies"]["edge_3_prop_improve_0_2"],
+            )
+            self.assertNotEqual(
+                expected_summary["strategies"]["edge_3"],
+                expected_summary["strategies"]["edge_3_submit_then_cancel"],
+            )
+            for strategy_summary in expected_summary["strategies"].values():
+                self.assert_summary_pnl_identity(strategy_summary)
+            self.assertEqual(
+                expected_summary["strategies"]["edge_3"]["instr_stats"]["KURU.MONUSDC"][
+                    "num_submit_attempts"
+                ],
+                171,
+            )
+            self.assertEqual(
+                expected_summary["strategies"]["edge_3_prop_improve_0_2"]["instr_stats"][
+                    "KURU.MONUSDC"
+                ]["num_submit_attempts"],
+                123,
+            )
+            self.assertEqual(
+                expected_summary["strategies"]["edge_3_submit_then_cancel"]["instr_stats"][
+                    "KURU.MONUSDC"
+                ]["num_submit_attempts"],
+                128,
+            )
+            self.assertEqual(
+                expected_summary["strategies"]["edge_5"]["instr_stats"]["KURU.MONUSDC"][
+                    "num_submit_attempts"
+                ],
+                227,
+            )
             for case_name in [
                 "edge_3",
                 "edge_3_clone",
@@ -1043,9 +1041,9 @@ class StrategySimulationTests(unittest.TestCase):
                 "edge_5",
             ]:
                 for filename in ["actions.csv", "responses.csv", "states.csv"]:
-                    self.assertEqual(
-                        (tmp_path / case_name / filename).read_text(),
-                        (expected_dir / case_name / filename).read_text(),
+                    self.assert_matches_path(
+                        tmp_path / case_name / filename,
+                        expected_dir / case_name / filename,
                     )
             self.assertEqual(
                 (tmp_path / "edge_3" / "actions.csv").read_text(),

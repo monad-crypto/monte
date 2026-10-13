@@ -56,6 +56,19 @@ from algo_trading.signals import (
 class DataCaptureSpecTests(unittest.TestCase):
     FIXTURES = Path(__file__).parent / "fixtures"
 
+    def assert_matches_fixture(self, produced: str, fixture_stem: str) -> None:
+        """Compare a capture against its fixture.
+
+        Set ``REGENERATE_CAPTURE_FIXTURES=1`` to overwrite the fixture instead,
+        then read the diff: every changed row should be explained by the change
+        in hand.
+        """
+        fixture = self.FIXTURES / f"{fixture_stem}.csv"
+        if os.environ.get("REGENERATE_CAPTURE_FIXTURES") == "1":
+            fixture.write_text(produced)
+            return
+        self.assertEqual(produced, fixture.read_text(), f"{fixture_stem} changed")
+
     def test_signal_to_json_matches_dict_form_from_spec(self) -> None:
         signal = PriceForSize(instrument="COINBASE.MONUSD", target_qty=1000)
 
@@ -1140,10 +1153,7 @@ output_path.write_text("timestamp,value\\n1,2\\n")
                 },
             )
 
-            self.assertEqual(
-                output_path.read_text(),
-                (self.FIXTURES / f"{fixture_stem}.csv").read_text(),
-            )
+            self.assert_matches_fixture(output_path.read_text(), fixture_stem)
             spec_path = output_path.parent / "spec.json"
             metadata_path = output_path.parent / "capture_metadata.json"
             self.assertFalse(spec_path.exists())
@@ -1334,10 +1344,7 @@ output_path.write_text("timestamp,value\\n1,2\\n")
                 },
             )
 
-            self.assertEqual(
-                output_path.read_text(),
-                (self.FIXTURES / f"{fixture_stem}.csv").read_text(),
-            )
+            self.assert_matches_fixture(output_path.read_text(), fixture_stem)
 
     def test_hyperliquid_mon_bbo_csv_signal_dump_uses_rust_engine(self) -> None:
         instrument = "HYPERLIQUID.MONUSDCP"
@@ -1378,10 +1385,7 @@ output_path.write_text("timestamp,value\\n1,2\\n")
                 },
             )
 
-            self.assertEqual(
-                output_path.read_text(),
-                (self.FIXTURES / f"{fixture_stem}.csv").read_text(),
-            )
+            self.assert_matches_fixture(output_path.read_text(), fixture_stem)
 
     def test_lighter_mon_bbo_csv_signal_dump_uses_rust_engine(self) -> None:
         instrument = "LIGHTER.MONUSDCP"
@@ -1423,10 +1427,7 @@ output_path.write_text("timestamp,value\\n1,2\\n")
                 },
             )
 
-            self.assertEqual(
-                output_path.read_text(),
-                (self.FIXTURES / f"{fixture_stem}.csv").read_text(),
-            )
+            self.assert_matches_fixture(output_path.read_text(), fixture_stem)
 
     def test_lighter_mon_bbo_csv_signal_dump_around_live_timestamp(self) -> None:
         instrument = "LIGHTER.MONUSDCP"
@@ -1468,11 +1469,12 @@ output_path.write_text("timestamp,value\\n1,2\\n")
                 },
             )
 
-            self.assertEqual(
-                output_path.read_text(),
-                (self.FIXTURES / f"{fixture_stem}.csv").read_text(),
-            )
-            self.assertIn("1782225377212742000", output_path.read_text())
+            self.assert_matches_fixture(output_path.read_text(), fixture_stem)
+            # The receive time of the L2Update whose exchange time is
+            # 1782225377212742000, 103ms earlier. Live and replay both stamp
+            # off-chain packets with receive time, so a timestamp seen on the
+            # live feed has to appear in the replayed dump.
+            self.assertIn("1782225377316172000", output_path.read_text())
 
     def test_coinbase_monusd_bbo_csv_signal_dump_uses_rust_engine(self) -> None:
         instrument = "COINBASE.MONUSD"
@@ -1514,10 +1516,7 @@ output_path.write_text("timestamp,value\\n1,2\\n")
                 },
             )
 
-            self.assertEqual(
-                output_path.read_text(),
-                (self.FIXTURES / f"{fixture_stem}.csv").read_text(),
-            )
+            self.assert_matches_fixture(output_path.read_text(), fixture_stem)
 
     def test_databento_spy_bbo_and_trades_csv_signal_dump_uses_rust_engine(
         self,
@@ -1655,10 +1654,7 @@ output_path.write_text("timestamp,value\\n1,2\\n")
                         },
                     )
 
-                    self.assertEqual(
-                        output_path.read_text(),
-                        (self.FIXTURES / f"{fixture_stem}.csv").read_text(),
-                    )
+                    self.assert_matches_fixture(output_path.read_text(), fixture_stem)
 
     def test_binance_bbo_csv_signal_dump_uses_rust_engine(self) -> None:
         cases = [
@@ -1719,10 +1715,7 @@ output_path.write_text("timestamp,value\\n1,2\\n")
                         },
                     )
 
-                    self.assertEqual(
-                        output_path.read_text(),
-                        (self.FIXTURES / f"{fixture_stem}.csv").read_text(),
-                    )
+                    self.assert_matches_fixture(output_path.read_text(), fixture_stem)
 
     def test_binance_mon_trade_eop_signal_sampler_csv_signal_dump_uses_rust_engine(
         self,
@@ -1764,10 +1757,7 @@ output_path.write_text("timestamp,value\\n1,2\\n")
                 },
             )
 
-            self.assertEqual(
-                output_path.read_text(),
-                (self.FIXTURES / f"{fixture_stem}.csv").read_text(),
-            )
+            self.assert_matches_fixture(output_path.read_text(), fixture_stem)
 
     def test_binance_xaut_price_for_resting_quantity_eop_capture_uses_rust_engine(
         self,
@@ -1865,10 +1855,7 @@ output_path.write_text("timestamp,value\\n1,2\\n")
             lines = output.splitlines()
             self.assertGreaterEqual(len(lines) - 1, 200)
             self.assertIn("EOPSignalSampler:", lines[0])
-            self.assertEqual(
-                output,
-                (self.FIXTURES / f"{fixture_stem}.csv").read_text(),
-            )
+            self.assert_matches_fixture(output, fixture_stem)
 
     def test_binance_mon_trade_packet_accumulator_impulse_csv_signal_dump_uses_rust_engine(
         self,
@@ -1929,10 +1916,7 @@ output_path.write_text("timestamp,value\\n1,2\\n")
             self.assertIn("TradeSampler:", lines[0])
             self.assertEqual(lines[0].count("TradeSampler:"), 2)
             self.assertIn("EOPSignalSampler:", lines[0])
-            self.assertEqual(
-                output,
-                (self.FIXTURES / f"{fixture_stem}.csv").read_text(),
-            )
+            self.assert_matches_fixture(output, fixture_stem)
 
     def test_binance_mon_hold_last_trade_price_csv_signal_dump_uses_rust_engine(
         self,
@@ -1983,10 +1967,7 @@ output_path.write_text("timestamp,value\\n1,2\\n")
                     self.assertIsNotNone(last_nonzero_trade_price)
                     self.assertEqual(row[last_trade_price.id], last_nonzero_trade_price)
             self.assertGreater(clock_rows, 0)
-            self.assertEqual(
-                output,
-                (self.FIXTURES / f"{fixture_stem}.csv").read_text(),
-            )
+            self.assert_matches_fixture(output, fixture_stem)
 
     def test_binance_mon_accumulator_csv_signal_dump_uses_rust_engine(
         self,
@@ -2039,10 +2020,7 @@ output_path.write_text("timestamp,value\\n1,2\\n")
             self.assertGreaterEqual(len(lines) - 1, 200)
             self.assertIn("TradeSampler:", lines[0])
             self.assertIn("EOPSignalSampler:", lines[0])
-            self.assertEqual(
-                output,
-                (self.FIXTURES / f"{fixture_stem}.csv").read_text(),
-            )
+            self.assert_matches_fixture(output, fixture_stem)
 
     def test_binance_mon_lookahead_csv_signal_dump_uses_rust_engine(
         self,
@@ -2101,10 +2079,7 @@ output_path.write_text("timestamp,value\\n1,2\\n")
                 },
             )
 
-            self.assertEqual(
-                output_path.read_text(),
-                (self.FIXTURES / f"{fixture_stem}.csv").read_text(),
-            )
+            self.assert_matches_fixture(output_path.read_text(), fixture_stem)
 
     def test_weth_sampler_lookahead_profile_fixture_csv_signal_dump_uses_rust_engine(
         self,
@@ -2179,10 +2154,7 @@ output_path.write_text("timestamp,value\\n1,2\\n")
                 },
             )
 
-            self.assertEqual(
-                output_path.read_text(),
-                (self.FIXTURES / f"{fixture_stem}.csv").read_text(),
-            )
+            self.assert_matches_fixture(output_path.read_text(), fixture_stem)
 
     def test_binance_mon_volume_and_accumulator_lookahead_match_csv_signal_dump_uses_rust_engine(
         self,
@@ -2272,10 +2244,7 @@ output_path.write_text("timestamp,value\\n1,2\\n")
                     row[accumulator_lookahead.id],
                     row["timestamp"],
                 )
-            self.assertEqual(
-                output,
-                (self.FIXTURES / f"{fixture_stem}.csv").read_text(),
-            )
+            self.assert_matches_fixture(output, fixture_stem)
 
     def test_perpl_mon_trade_eop_signal_sampler_csv_signal_dump_uses_rust_engine(
         self,
@@ -2317,10 +2286,7 @@ output_path.write_text("timestamp,value\\n1,2\\n")
                 },
             )
 
-            self.assertEqual(
-                output_path.read_text(),
-                (self.FIXTURES / f"{fixture_stem}.csv").read_text(),
-            )
+            self.assert_matches_fixture(output_path.read_text(), fixture_stem)
 
     def test_okx_mon_bbo_csv_signal_dump_uses_rust_engine(self) -> None:
         cases = [
@@ -2380,10 +2346,7 @@ output_path.write_text("timestamp,value\\n1,2\\n")
                         },
                     )
 
-                    self.assertEqual(
-                        output_path.read_text(),
-                        (self.FIXTURES / f"{fixture_stem}.csv").read_text(),
-                    )
+                    self.assert_matches_fixture(output_path.read_text(), fixture_stem)
 
     def test_perpl_btc_bbo_csv_signal_dump_uses_rust_engine(self) -> None:
         instrument = "PERPL.BTCAUSDP"
@@ -2424,10 +2387,7 @@ output_path.write_text("timestamp,value\\n1,2\\n")
                 },
             )
 
-            self.assertEqual(
-                output_path.read_text(),
-                (self.FIXTURES / f"{fixture_stem}.csv").read_text(),
-            )
+            self.assert_matches_fixture(output_path.read_text(), fixture_stem)
 
     def test_kuru_monusdc_trade_csv_signal_dump_uses_rust_engine(self) -> None:
         instrument = "KURU.MONUSDC"
@@ -2466,10 +2426,7 @@ output_path.write_text("timestamp,value\\n1,2\\n")
                 },
             )
 
-            self.assertEqual(
-                output_path.read_text(),
-                (self.FIXTURES / f"{fixture_stem}.csv").read_text(),
-            )
+            self.assert_matches_fixture(output_path.read_text(), fixture_stem)
 
     def test_kuru_monusdc_trade_attr_impulse_csv_signal_dump_uses_rust_engine(self) -> None:
         instrument = "KURU.MONUSDC"
@@ -2506,10 +2463,7 @@ output_path.write_text("timestamp,value\\n1,2\\n")
                 },
             )
 
-            self.assertEqual(
-                output_path.read_text(),
-                (self.FIXTURES / f"{fixture_stem}.csv").read_text(),
-            )
+            self.assert_matches_fixture(output_path.read_text(), fixture_stem)
 
     def test_kuru_monusdc_trade_attr_impulse_and_bbo_capture_2026_06_21(
         self,
@@ -2549,10 +2503,7 @@ output_path.write_text("timestamp,value\\n1,2\\n")
                 },
             )
 
-            self.assertEqual(
-                output_path.read_text(),
-                (self.FIXTURES / f"{fixture_stem}.csv").read_text(),
-            )
+            self.assert_matches_fixture(output_path.read_text(), fixture_stem)
 
     def test_kuru_monusdc_eop_signal_sampler_csv_signal_dump_uses_rust_engine(self) -> None:
         instrument = "KURU.MONUSDC"
@@ -2590,10 +2541,7 @@ output_path.write_text("timestamp,value\\n1,2\\n")
                 },
             )
 
-            self.assertEqual(
-                output_path.read_text(),
-                (self.FIXTURES / f"{fixture_stem}.csv").read_text(),
-            )
+            self.assert_matches_fixture(output_path.read_text(), fixture_stem)
 
     def test_kuru_monusdc_trade_attr_impulse_dependent_only_csv_signal_dump_uses_rust_engine(
         self,
@@ -2630,10 +2578,7 @@ output_path.write_text("timestamp,value\\n1,2\\n")
             self.assertIn(ts1.id, header)
             self.assertIn("trade_price", header)
             self.assertNotIn("trade_signed_quantity", header)
-            self.assertEqual(
-                output_path.read_text(),
-                (self.FIXTURES / f"{fixture_stem}.csv").read_text(),
-            )
+            self.assert_matches_fixture(output_path.read_text(), fixture_stem)
 
     def test_kuru_monusdc_cond_on_trade_attr_impulse_csv_signal_dump_uses_rust_engine(
         self,
@@ -2674,10 +2619,7 @@ output_path.write_text("timestamp,value\\n1,2\\n")
             self.assertIn(is_trade.id, header)
             self.assertIn("trade_price", header)
             self.assertNotIn("trade_signed_quantity", header)
-            self.assertEqual(
-                output_path.read_text(),
-                (self.FIXTURES / f"{fixture_stem}.csv").read_text(),
-            )
+            self.assert_matches_fixture(output_path.read_text(), fixture_stem)
 
     def test_kuru_monusdc_expression_on_trade_attr_impulse_csv_signal_dump_uses_rust_engine(
         self,
@@ -2728,10 +2670,7 @@ output_path.write_text("timestamp,value\\n1,2\\n")
                 else:
                     self.assertIn(field.id, header)
             self.assertNotIn("trade_signed_quantity", header)
-            self.assertEqual(
-                output_path.read_text(),
-                (self.FIXTURES / f"{fixture_stem}.csv").read_text(),
-            )
+            self.assert_matches_fixture(output_path.read_text(), fixture_stem)
 
     def test_kuru_monusdc_ema_trade_price_csv_signal_dump_uses_rust_engine(
         self,
@@ -2768,10 +2707,7 @@ output_path.write_text("timestamp,value\\n1,2\\n")
 
             header = output_path.read_text().splitlines()[0]
             self.assertIn(ema.id, header)
-            self.assertEqual(
-                output_path.read_text(),
-                (self.FIXTURES / f"{fixture_stem}.csv").read_text(),
-            )
+            self.assert_matches_fixture(output_path.read_text(), fixture_stem)
 
     def test_kuru_monusdc_weighted_ema_trade_price_csv_signal_dump_uses_rust_engine(
         self,
@@ -2812,10 +2748,7 @@ output_path.write_text("timestamp,value\\n1,2\\n")
 
             header = output_path.read_text().splitlines()[0]
             self.assertIn(weighted_ema.id, header)
-            self.assertEqual(
-                output_path.read_text(),
-                (self.FIXTURES / f"{fixture_stem}.csv").read_text(),
-            )
+            self.assert_matches_fixture(output_path.read_text(), fixture_stem)
 
     def test_kuru_monusdc_volume_clocked_ema_trade_price_csv_signal_dump_uses_rust_engine(
         self,
@@ -2854,10 +2787,7 @@ output_path.write_text("timestamp,value\\n1,2\\n")
 
             header = output_path.read_text().splitlines()[0]
             self.assertIn(volume_clocked_ema.id, header)
-            self.assertEqual(
-                output_path.read_text(),
-                (self.FIXTURES / f"{fixture_stem}.csv").read_text(),
-            )
+            self.assert_matches_fixture(output_path.read_text(), fixture_stem)
 
     def test_kuru_monusdc_time_clock_and_trade_sampler_csv_signal_dump_uses_rust_engine(
         self,
@@ -2897,10 +2827,7 @@ output_path.write_text("timestamp,value\\n1,2\\n")
                 header.split(",")[3:],
                 [x.id, doubled_clock.id, accumulator.id, "trade_signed_quantity"],
             )
-            self.assertEqual(
-                output_path.read_text(),
-                (self.FIXTURES / f"{fixture_stem}.csv").read_text(),
-            )
+            self.assert_matches_fixture(output_path.read_text(), fixture_stem)
 
     def test_kuru_monusdc_flip_order_created_csv_signal_dump_uses_rust_engine(
         self,
@@ -2935,10 +2862,7 @@ output_path.write_text("timestamp,value\\n1,2\\n")
                 },
             )
 
-            self.assertEqual(
-                output_path.read_text(),
-                (self.FIXTURES / f"{fixture_stem}.csv").read_text(),
-            )
+            self.assert_matches_fixture(output_path.read_text(), fixture_stem)
 
 
 if __name__ == "__main__":
