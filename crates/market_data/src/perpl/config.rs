@@ -5,18 +5,12 @@ pub(super) struct Config {
     pub(super) http_rpc_url: String,
     pub(super) ws_rpc_url: String,
     pub(super) clickhouse_url: Option<String>,
-    pub(super) data_dir: PathBuf,
-    pub(super) checkpoint_path: PathBuf,
     pub(super) instance_address: Address20,
-    pub(super) confirmations: u64,
     pub(super) start_block: Option<u64>,
     pub(super) end_block: Option<u64>,
     pub(super) write_start_ns: Option<i64>,
     pub(super) write_end_ns: Option<i64>,
     pub(super) rpc_timeout_secs: u64,
-    pub(super) rpc_log_block_span: u64,
-    pub(super) avro_codec: AvroCodecChoice,
-    pub(super) segment_duration: Option<Duration>,
     pub(super) markets: Vec<MarketConfig>,
 }
 
@@ -28,19 +22,9 @@ impl Config {
         let ws_rpc_url = env_var_any(&["RPC_WEBSOCKET_URL", "WS_RPC_URL", "ws_rpc_url"])
             .unwrap_or_else(|| "wss://rpc.monad.xyz".to_string());
         let clickhouse_url = env::var("CLICKHOUSE_URL").ok();
-        let market_data_root = env_var_any(&["MARKET_DATA_ROOT", "DATA_DIR"])
-            .map(PathBuf::from)
-            .unwrap_or_else(|| PathBuf::from("data"));
-        let data_dir = market_data_root.join(PERPL_DATA_DIR_NAME);
         let instance_address = env_var_any(&["PERPL_INSTANCE_ADDRESS", "INSTANCE_ADDRESS"])
             .or(config_file.instance_address.clone())
             .unwrap_or_else(|| DEFAULT_INSTANCE_ADDRESS.to_string());
-        let confirmations = env::var("CONFIRMATIONS")
-            .ok()
-            .map(|v| v.parse())
-            .transpose()
-            .context("invalid CONFIRMATIONS")?
-            .unwrap_or(3);
         let start_block = env::var("START_BLOCK")
             .ok()
             .map(|v| v.parse())
@@ -67,41 +51,17 @@ impl Config {
             .transpose()
             .context("invalid RPC_TIMEOUT_SECS")?
             .unwrap_or(30);
-        let rpc_log_block_span = env::var("RPC_LOG_BLOCK_SPAN")
-            .ok()
-            .map(|v| v.parse())
-            .transpose()
-            .context("invalid RPC_LOG_BLOCK_SPAN")?
-            .unwrap_or(100);
-        let avro_codec = env::var("AVRO_CODEC")
-            .ok()
-            .map(|v| AvroCodecChoice::parse(&v))
-            .transpose()?
-            .unwrap_or(AvroCodecChoice::Zstandard);
-        let segment_duration = parse_segment_duration_env()?;
         let markets = parse_markets(config_file)?;
-        let checkpoint_path = env::var("CHECKPOINT_PATH")
-            .ok()
-            .map(PathBuf::from)
-            .map(|path| resolve_data_path(&data_dir, path))
-            .unwrap_or_else(|| default_checkpoint_path(&data_dir));
-
         let config = Self {
             http_rpc_url,
             ws_rpc_url,
             clickhouse_url,
-            data_dir,
-            checkpoint_path,
             instance_address: parse_address(&instance_address)?,
-            confirmations,
             start_block,
             end_block,
             write_start_ns,
             write_end_ns,
             rpc_timeout_secs,
-            rpc_log_block_span,
-            avro_codec,
-            segment_duration,
             markets,
         };
         config.validate()?;
@@ -111,9 +71,6 @@ impl Config {
     fn validate(&self) -> Result<()> {
         if self.markets.is_empty() {
             bail!("Perpl config must contain at least one market");
-        }
-        if self.rpc_log_block_span == 0 {
-            bail!("RPC_LOG_BLOCK_SPAN must be greater than zero");
         }
         if let (Some(start), Some(end)) = (self.start_block, self.end_block) {
             if start > end {
@@ -258,30 +215,4 @@ pub(super) fn default_markets() -> Vec<PerplMarketDataConfigMarket> {
             size_decimals: Some(0),
         },
     ]
-}
-
-#[derive(Clone, Copy)]
-pub(super) enum AvroCodecChoice {
-    Null,
-    Deflate,
-    Zstandard,
-}
-
-impl AvroCodecChoice {
-    fn parse(value: &str) -> Result<Self> {
-        match value.trim().to_ascii_lowercase().as_str() {
-            "null" => Ok(Self::Null),
-            "deflate" => Ok(Self::Deflate),
-            "zstandard" | "zstd" => Ok(Self::Zstandard),
-            other => bail!("unsupported AVRO_CODEC {other}"),
-        }
-    }
-
-    pub(super) fn codec(self) -> Codec {
-        match self {
-            Self::Null => Codec::Null,
-            Self::Deflate => Codec::Deflate,
-            Self::Zstandard => Codec::Zstandard(Default::default()),
-        }
-    }
 }

@@ -98,8 +98,15 @@ def rpc_server():
             if method == 'eth_blockNumber':
                 result = hex(FIRST_BLOCK+LAST_OFFSET)
             elif method == 'eth_getBlockByNumber':
-                block = int(params[0], 16)
-                result = {'timestamp': hex(START+block-FIRST_BLOCK)}
+                # The engine follows finalized blocks and asks for the tag by
+                # name; this chain is wholly final, so its last block is it.
+                tag = params[0]
+                block = FIRST_BLOCK+LAST_OFFSET if tag in ('finalized', 'latest') else int(tag, 16)
+                result = {
+                    'number': hex(block),
+                    'hash': f'0x{block:064x}',
+                    'timestamp': hex(START+block-FIRST_BLOCK),
+                }
             elif method == 'eth_getLogs':
                 f = params[0]
                 result = [r for r in rows if int(f['fromBlock'],16) <= int(r['blockNumber'],16) <= int(f['toBlock'],16)

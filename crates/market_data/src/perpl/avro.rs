@@ -1,8 +1,27 @@
+use std::sync::LazyLock;
+
+static ORDER_EVENT: LazyLock<Schema> = LazyLock::new(|| {
+    Schema::parse_str(include_str!("../../schemas/perpl_order_event.avsc"))
+        .expect("valid Perpl order event schema")
+});
+static SNAPSHOT: LazyLock<Schema> = LazyLock::new(|| {
+    Schema::parse_str(include_str!("../../schemas/perpl_snapshot.avsc"))
+        .expect("valid Perpl snapshot schema")
+});
+
+pub(super) fn order_event_schema() -> &'static Schema {
+    &ORDER_EVENT
+}
+
+pub(super) fn snapshot_schema() -> &'static Schema {
+    &SNAPSHOT
+}
+
 use super::*;
 
 pub(super) fn build_order_event_avro(
     event: &DecodedEvent,
-    market: &MarketRuntime,
+    config: &MarketConfig,
     payload: &NormalizedPayload,
 ) -> Result<Value> {
     Ok(Value::Record(vec![
@@ -21,15 +40,9 @@ pub(super) fn build_order_event_avro(
             "transactionHash".to_string(),
             Value::Fixed(32, event.transaction_hash.to_vec()),
         ),
-        ("marketId".to_string(), Value::Long(market.config.id as i64)),
-        (
-            "symbol".to_string(),
-            Value::String(market.config.symbol.clone()),
-        ),
-        (
-            "payload".to_string(),
-            payload_avro(payload, &market.config)?,
-        ),
+        ("marketId".to_string(), Value::Long(config.id as i64)),
+        ("symbol".to_string(), Value::String(config.symbol.clone())),
+        ("payload".to_string(), payload_avro(payload, &config)?),
     ]))
 }
 
@@ -467,7 +480,8 @@ pub(super) fn order_payload_fields(
 
 pub(super) fn build_snapshot_avro(
     snapshot_timestamp_ns: i64,
-    market: &MarketRuntime,
+    market: &PerplMarketState,
+    config: &MarketConfig,
 ) -> Result<Value> {
     let mut bids: Vec<&ActiveOrder> = market
         .orders
@@ -495,11 +509,8 @@ pub(super) fn build_snapshot_avro(
             "snapshotTimestampNs".to_string(),
             Value::Long(snapshot_timestamp_ns),
         ),
-        ("marketId".to_string(), Value::Long(market.config.id as i64)),
-        (
-            "symbol".to_string(),
-            Value::String(market.config.symbol.clone()),
-        ),
+        ("marketId".to_string(), Value::Long(config.id as i64)),
+        ("symbol".to_string(), Value::String(config.symbol.clone())),
         (
             "lastBlockNumber".to_string(),
             market
@@ -535,7 +546,7 @@ pub(super) fn build_snapshot_avro(
             "bids".to_string(),
             Value::Array(
                 bids.into_iter()
-                    .map(|order| snapshot_order_value(order, &market.config))
+                    .map(|order| snapshot_order_value(order, &config))
                     .collect::<Result<Vec<_>>>()?,
             ),
         ),
@@ -543,7 +554,7 @@ pub(super) fn build_snapshot_avro(
             "asks".to_string(),
             Value::Array(
                 asks.into_iter()
-                    .map(|order| snapshot_order_value(order, &market.config))
+                    .map(|order| snapshot_order_value(order, &config))
                     .collect::<Result<Vec<_>>>()?,
             ),
         ),

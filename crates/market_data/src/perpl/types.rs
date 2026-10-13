@@ -120,19 +120,6 @@ impl OrderType {
             }
         }
     }
-
-    pub(super) fn label(self) -> &'static str {
-        match self {
-            Self::OpenLong => "OpenLong",
-            Self::OpenShort => "OpenShort",
-            Self::CloseLong => "CloseLong",
-            Self::CloseShort => "CloseShort",
-            Self::Cancel => "Cancel",
-            Self::IncreasePositionCollateral => "IncreasePositionCollateral",
-            Self::Change => "Change",
-            Self::Unknown(_) => "Unknown",
-        }
-    }
 }
 
 #[derive(Clone)]
@@ -141,9 +128,7 @@ pub(super) struct DecodedEvent {
     pub(super) transaction_index: u64,
     pub(super) log_index: u64,
     pub(super) timestamp_ns: i64,
-    pub(super) received_timestamp_ns: i64,
     pub(super) transaction_hash: Hash32,
-    pub(super) block_hash: Option<Hash32>,
     pub(super) payload: RawPayload,
 }
 

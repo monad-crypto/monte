@@ -199,3 +199,31 @@ fn validate_request_extension(words: &[Vec<u8>]) -> Result<()> {
     }
     Ok(())
 }
+
+/// Decode one instance log into an event, using the block's timestamp. The
+/// engine hands blocks over whole, so unlike the standalone writer this never
+/// needs a second RPC call for a missing `blockTimestamp`. `None` for a log
+/// whose topic Perpl does not model.
+pub(super) fn decoded_event(raw: &RpcLog, block_timestamp_ns: i64) -> Result<Option<DecodedEvent>> {
+    let timestamp_ns = match raw.block_timestamp.as_deref() {
+        Some(block_timestamp) => hex_seconds_to_ns(block_timestamp)?,
+        None => block_timestamp_ns,
+    };
+    let topic0 = raw
+        .topics
+        .first()
+        .map(|topic| topic.to_ascii_lowercase())
+        .ok_or_else(|| anyhow!("Perpl log missing topic0"))?;
+    let words = abi_words(&raw.data)?;
+    let Some(payload) = decode_payload(&topic0, &words)? else {
+        return Ok(None);
+    };
+    Ok(Some(DecodedEvent {
+        block_number: parse_hex_u64(&raw.block_number)?,
+        transaction_index: parse_hex_u64(&raw.transaction_index)?,
+        log_index: parse_hex_u64(&raw.log_index)?,
+        timestamp_ns,
+        transaction_hash: parse_hash32(&raw.transaction_hash)?,
+        payload,
+    }))
+}

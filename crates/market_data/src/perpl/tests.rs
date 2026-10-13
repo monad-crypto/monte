@@ -1,4 +1,6 @@
 use super::*;
+use crate::live_publish::{LiveMarketDataUpdate, live_updates_from_market_data_updates};
+use crate::onchain::BlockOutput;
 use algo_mm_core::Side as CoreSide;
 use algo_mm_engine::PerplSourceEventType;
 
@@ -14,9 +16,7 @@ fn event(payload: RawPayload, log_index: u64) -> DecodedEvent {
         transaction_index: 0,
         log_index,
         timestamp_ns: 1_000_000_000,
-        received_timestamp_ns: 1_000_000_100,
         transaction_hash: [7; 32],
-        block_hash: Some([8; 32]),
         payload,
     }
 }
@@ -30,95 +30,49 @@ fn test_market() -> MarketConfig {
     }
 }
 
-fn test_runtime(market: MarketConfig) -> MarketRuntime {
-    MarketRuntime {
-        config: market.clone(),
-        publisher: BestEffortNatsPublisher::disabled(),
-        publisher_session_id: "test-session".to_string(),
-        live_sequence_number: 0,
-        orders: HashMap::new(),
-        expired_orders: HashMap::new(),
+/// One market's empty book, as the checkpoint would hold it.
+fn test_book() -> PerplMarketState {
+    PerplMarketState {
+        market_id: test_market().id,
         next_queue_sequence: 1,
-        last_snapshot_minute_ns: None,
-        last_position: None,
-        event_writer: RotatingAvroWriter::new(
-            DatasetKind::OrderEvent,
-            Box::leak(Box::new(
-                Schema::parse_str(include_str!("../../schemas/perpl_order_event.avsc")).unwrap(),
-            )),
-            Codec::Null,
-            PathBuf::from("/tmp"),
-            &market,
-            [0; 20],
-            None,
-            None,
-        ),
-        snapshot_writer: RotatingAvroWriter::new(
-            DatasetKind::OrderBookSnapshot,
-            Box::leak(Box::new(
-                Schema::parse_str(include_str!("../../schemas/perpl_snapshot.avsc")).unwrap(),
-            )),
-            Codec::Null,
-            PathBuf::from("/tmp"),
-            &market,
-            [0; 20],
-            None,
-            None,
-        ),
+        ..Default::default()
     }
 }
 
-fn test_app(runtime: MarketRuntime) -> App {
-    let market = runtime.config.clone();
-    let event_schema = Box::leak(Box::new(
-        Schema::parse_str(include_str!("../../schemas/perpl_order_event.avsc")).unwrap(),
-    ));
-    let snapshot_schema = Box::leak(Box::new(
-        Schema::parse_str(include_str!("../../schemas/perpl_snapshot.avsc")).unwrap(),
-    ));
-    let mut markets = HashMap::new();
-    markets.insert(market.id, runtime);
-    App {
-        config: Config {
-            http_rpc_url: "http://127.0.0.1:0".to_string(),
-            ws_rpc_url: "ws://127.0.0.1:0".to_string(),
-            clickhouse_url: None,
-            data_dir: PathBuf::from("/tmp"),
-            checkpoint_path: PathBuf::from("/tmp/perpl-test-checkpoint.json"),
-            instance_address: [0; 20],
-            confirmations: 0,
-            start_block: None,
-            end_block: None,
-            write_start_ns: Some(i64::MAX),
-            write_end_ns: None,
-            rpc_timeout_secs: 1,
-            rpc_log_block_span: 1,
-            avro_codec: AvroCodecChoice::Null,
-            segment_duration: None,
-            markets: vec![market],
+/// A venue and state over one market, pre-seeded with `book`. Persisting is
+/// off, as the old App-based harness had it, so these tests see book and
+/// context effects without writing rows.
+fn test_driver(book: PerplMarketState) -> (PerplVenue, PerplState) {
+    (
+        test_venue((Some(i64::MAX), None)),
+        PerplState {
+            markets: vec![book],
         },
-        event_schema,
-        snapshot_schema,
-        rpc: RpcClient::new(
-            "http://127.0.0.1:0".to_string(),
-            "ws://127.0.0.1:0".to_string(),
-            1,
-        )
-        .unwrap(),
-        clickhouse: None,
-        markets,
-        checkpoint: CheckpointFile::default(),
-        next_block: 0,
-        latest_head: 0,
-        block_cache: HashMap::new(),
-        current_transaction: None,
-        order_context: None,
-        unconfigured_market_diagnostics: SummarizedDiagnostics::new(Duration::from_secs(
-            DIAGNOSTIC_FLUSH_INTERVAL_SECS,
-        )),
-        publisher: BestEffortNatsPublisher::disabled(),
-        publisher_session_id: "test-session".to_string(),
+    )
+}
+
+/// Apply one decoded event, discarding the rows it would have produced.
+fn apply(venue: &mut PerplVenue, state: &mut PerplState, event: DecodedEvent) {
+    let mut output = BlockOutput::default();
+    venue.apply_decoded(state, &event, &mut output).unwrap();
+}
+
+fn test_state() -> PerplState {
+    PerplState {
+        markets: vec![test_book()],
     }
+}
+
+/// A venue over one market. `write` bounds which timestamps are persisted;
+/// `None`s persist everything.
+fn test_venue(write: (Option<i64>, Option<i64>)) -> PerplVenue {
+    PerplVenue::new(
+        [0; 20],
+        vec![test_market()],
+        write.0,
+        write.1,
+        Duration::from_secs(60),
+    )
 }
 
 #[test]
@@ -238,7 +192,7 @@ fn decodes_perpl_context_events_for_avro() {
 #[test]
 fn change_request_uses_existing_order_side() {
     let market = test_market();
-    let mut runtime = test_runtime(market.clone());
+    let mut runtime = test_book();
     let placed = NormalizedOrder {
         order_id: 14,
         account_id: 25,
@@ -284,11 +238,12 @@ fn change_request_uses_existing_order_side() {
         max_neg_pnl_collat_bps: 1_000,
         gas_left: 10,
     };
-    let mut markets = HashMap::new();
-    markets.insert(market.id, runtime);
+    let state = PerplState {
+        markets: vec![runtime],
+    };
 
     assert_eq!(
-        order_change_book_attrs(&markets, &request, 14),
+        state.order_change_book_attrs(&request, 14),
         Some((OrderType::OpenLong, BookSide::Buy))
     );
 }
@@ -296,7 +251,7 @@ fn change_request_uses_existing_order_side() {
 #[test]
 fn unconfigured_market_request_claims_following_payload_events() {
     let market = test_market();
-    let mut runtime = test_runtime(market.clone());
+    let mut runtime = test_book();
     let resting_order = NormalizedOrder {
         order_id: 10,
         account_id: 25,
@@ -322,7 +277,7 @@ fn unconfigured_market_request_claims_following_payload_events() {
             1,
         ),
     );
-    let mut app = test_app(runtime);
+    let (mut venue, mut state) = test_driver(runtime);
 
     let configured_change_request = OrderRequest {
         perp_id: market.id,
@@ -343,61 +298,69 @@ fn unconfigured_market_request_claims_following_payload_events() {
         max_neg_pnl_collat_bps: 1_000,
         gas_left: 10,
     };
-    app.apply_event(event(
-        RawPayload::OrderRequest(configured_change_request),
-        79,
-    ))
-    .unwrap();
-    assert_eq!(
-        app.order_context.as_ref().unwrap().request.perp_id,
-        market.id
+    apply(
+        &mut venue,
+        &mut state,
+        event(RawPayload::OrderRequest(configured_change_request), 79),
+    );
+    assert_eq!(venue.order_context().unwrap().request.perp_id, market.id);
+
+    apply(
+        &mut venue,
+        &mut state,
+        event(
+            RawPayload::OrderRequest(OrderRequest {
+                perp_id: 40,
+                account_id: 25,
+                order_desc_id: 7_917,
+                order_id: 10,
+                order_type: OrderType::Change,
+                price_pns: BigUint::from(629_251u64),
+                lot_lns: BigUint::from(47_724u64),
+                expiry_block: Some(83138826),
+                post_only: true,
+                fill_or_kill: false,
+                immediate_or_cancel: false,
+                max_matches: 0,
+                leverage_hdths: 300,
+                last_execution_block: None,
+                amount_cns: BigInt::zero(),
+                max_neg_pnl_collat_bps: 1_000,
+                gas_left: 10,
+            }),
+            81,
+        ),
+    );
+    assert_eq!(venue.order_context().unwrap().request.perp_id, 40);
+
+    apply(
+        &mut venue,
+        &mut state,
+        event(
+            RawPayload::OrderChanged(OrderChanged {
+                order_id: 10,
+                price_pns: BigUint::from(629_251u64),
+                lot_lns: BigUint::from(47_724u64),
+                expiry_block: Some(83138826),
+                locked_balance_cns: BigUint::zero(),
+                balance_cns: BigUint::zero(),
+            }),
+            82,
+        ),
     );
 
-    app.apply_event(event(
-        RawPayload::OrderRequest(OrderRequest {
-            perp_id: 40,
-            account_id: 25,
-            order_desc_id: 7_917,
-            order_id: 10,
-            order_type: OrderType::Change,
-            price_pns: BigUint::from(629_251u64),
-            lot_lns: BigUint::from(47_724u64),
-            expiry_block: Some(83138826),
-            post_only: true,
-            fill_or_kill: false,
-            immediate_or_cancel: false,
-            max_matches: 0,
-            leverage_hdths: 300,
-            last_execution_block: None,
-            amount_cns: BigInt::zero(),
-            max_neg_pnl_collat_bps: 1_000,
-            gas_left: 10,
-        }),
-        81,
-    ))
-    .unwrap();
-    assert_eq!(app.order_context.as_ref().unwrap().request.perp_id, 40);
-
-    app.apply_event(event(
-        RawPayload::OrderChanged(OrderChanged {
-            order_id: 10,
-            price_pns: BigUint::from(629_251u64),
-            lot_lns: BigUint::from(47_724u64),
-            expiry_block: Some(83138826),
-            locked_balance_cns: BigUint::zero(),
-            balance_cns: BigUint::zero(),
-        }),
-        82,
-    ))
-    .unwrap();
-
-    let order = &app.markets[&market.id].orders[&OrderKey::new(25, 10)];
+    let order = &state.markets[0].orders[&OrderKey::new(25, 10)];
     assert_eq!(order.price_raw, BigUint::from(19_905u64));
     assert_eq!(order.lot_raw, BigUint::from(1_502_707u64));
 
-    assert_eq!(app.unconfigured_market_diagnostics.pending_total_count(), 1);
-    let summary = app
-        .unconfigured_market_diagnostics
+    assert_eq!(
+        venue
+            .unconfigured_market_diagnostics()
+            .pending_total_count(),
+        1
+    );
+    let summary = venue
+        .unconfigured_market_diagnostics()
         .flush()
         .expect("unconfigured market diagnostics should summarize skipped events");
     assert_eq!(summary.total_count, 1);
@@ -408,42 +371,7 @@ fn unconfigured_market_request_claims_following_payload_events() {
 
 #[test]
 fn reducer_places_fills_and_cancels_order() {
-    let market = test_market();
-    let mut runtime = MarketRuntime {
-        config: market.clone(),
-        publisher: BestEffortNatsPublisher::disabled(),
-        publisher_session_id: "test-session".to_string(),
-        live_sequence_number: 0,
-        orders: HashMap::new(),
-        expired_orders: HashMap::new(),
-        next_queue_sequence: 1,
-        last_snapshot_minute_ns: None,
-        last_position: None,
-        event_writer: RotatingAvroWriter::new(
-            DatasetKind::OrderEvent,
-            Box::leak(Box::new(
-                Schema::parse_str(include_str!("../../schemas/perpl_order_event.avsc")).unwrap(),
-            )),
-            Codec::Null,
-            PathBuf::from("/tmp"),
-            &market,
-            [0; 20],
-            None,
-            None,
-        ),
-        snapshot_writer: RotatingAvroWriter::new(
-            DatasetKind::OrderBookSnapshot,
-            Box::leak(Box::new(
-                Schema::parse_str(include_str!("../../schemas/perpl_snapshot.avsc")).unwrap(),
-            )),
-            Codec::Null,
-            PathBuf::from("/tmp"),
-            &market,
-            [0; 20],
-            None,
-            None,
-        ),
-    };
+    let mut runtime = test_book();
 
     let request = OrderRequest {
         perp_id: 30,
@@ -570,8 +498,7 @@ fn reducer_places_fills_and_cancels_order() {
 
 #[test]
 fn runtime_prunes_orders_expired_before_block() {
-    let market = test_market();
-    let mut runtime = test_runtime(market);
+    let mut runtime = test_book();
     let event = event(
         RawPayload::OrderPlaced(OrderPlaced {
             order_id: 14,
@@ -604,18 +531,19 @@ fn runtime_prunes_orders_expired_before_block() {
     runtime.insert_order(&expiring, &event);
     runtime.insert_order(&live, &event);
     let updates = runtime
-        .prune_expired_orders_before(10, Some(&synthetic_expiry_event(9, 1)))
+        .prune_expired_orders_before(&test_market(), 10, Some(&synthetic_expiry_event(9, 1)))
         .unwrap();
     assert!(updates.is_empty());
     assert!(runtime.orders.contains_key(&OrderKey::new(25, 14)));
     assert!(runtime.orders.contains_key(&OrderKey::new(25, 15)));
 
     let updates = runtime
-        .prune_expired_orders_before(11, Some(&synthetic_expiry_event(10, 1)))
+        .prune_expired_orders_before(&test_market(), 11, Some(&synthetic_expiry_event(10, 1)))
         .unwrap();
     assert_eq!(updates.len(), 1);
     assert!(!runtime.orders.contains_key(&OrderKey::new(25, 14)));
     assert!(runtime.orders.contains_key(&OrderKey::new(25, 15)));
+    let updates = live_updates_from_market_data_updates(updates);
     assert!(matches!(
         &updates[0],
         LiveMarketDataUpdate::PerplOrderUpdate {
@@ -630,8 +558,7 @@ fn runtime_prunes_orders_expired_before_block() {
 
 #[test]
 fn live_maker_fill_trade_uses_taker_side() {
-    let market = test_market();
-    let mut runtime = test_runtime(market);
+    let mut runtime = test_book();
     let order_event = event(
         RawPayload::OrderPlaced(OrderPlaced {
             order_id: 14,
@@ -669,6 +596,7 @@ fn live_maker_fill_trade_uses_taker_side() {
 
     let updates = runtime
         .live_order_updates(
+            &test_market(),
             &event(
                 RawPayload::MakerOrderFilled(MakerOrderFilled {
                     perp_id: 30,
@@ -687,6 +615,7 @@ fn live_maker_fill_trade_uses_taker_side() {
         )
         .unwrap();
 
+    let updates = live_updates_from_market_data_updates(updates);
     assert!(matches!(
         &updates[0],
         LiveMarketDataUpdate::PerplMakerOrderFilled { update }

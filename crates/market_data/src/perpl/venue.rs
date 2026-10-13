@@ -1,0 +1,303 @@
+//! Perpl as an [`OnchainVenue`] for the shared capture engine.
+//!
+//! Two things make Perpl unlike the other venues. Its orders carry an expiry
+//! block, so the engine must apply blocks it has no logs in
+//! ([`OnchainVenue::next_scheduled_block`]); and a request log sets context
+//! that later logs in the same transaction claim, which [`EventNormalizer`]
+//! holds. The book itself lives in [`book`].
+use super::*;
+use crate::onchain::{BlockOutput, BlockRef, DatasetSpec, Datasets, MarketKey, OnchainVenue, Seed};
+use algo_mm_engine::MarketDataUpdate;
+use apache_avro::types::Value as AvroValue;
+use serde_json::{Value as JsonValue, json};
+use std::path::Path;
+
+pub(super) struct PerplVenue {
+    /// The exchange instance every market trades on; one log filter covers all.
+    instance_address: Address20,
+    markets: Vec<MarketKey>,
+    /// Market settings in `markets` order, kept out of the book so editing the
+    /// config takes effect without rewriting a checkpoint.
+    configs: Vec<MarketConfig>,
+    normalizer: EventNormalizer,
+    /// Inclusive lower and exclusive upper bound on persisted timestamps.
+    write_start_ns: Option<i64>,
+    write_end_ns: Option<i64>,
+}
+
+fn market_key(config: &MarketConfig) -> MarketKey {
+    let symbol = config.symbol.to_ascii_uppercase();
+    MarketKey {
+        dir: config.id.to_string(),
+        instrument: format!("PERPL.{symbol}"),
+        symbol,
+    }
+}
+
+impl PerplVenue {
+    pub(super) fn new(
+        instance_address: Address20,
+        configs: Vec<MarketConfig>,
+        write_start_ns: Option<i64>,
+        write_end_ns: Option<i64>,
+        diagnostic_interval: Duration,
+    ) -> Self {
+        Self {
+            instance_address,
+            markets: configs.iter().map(market_key).collect(),
+            configs,
+            normalizer: EventNormalizer::new(diagnostic_interval),
+            write_start_ns,
+            write_end_ns,
+        }
+    }
+
+    fn persists(&self, timestamp_ns: i64) -> bool {
+        should_write_timestamp(timestamp_ns, self.write_start_ns, self.write_end_ns)
+    }
+
+    fn index_of(&self, market_id: u64) -> Option<usize> {
+        self.configs
+            .iter()
+            .position(|config| config.id == market_id)
+    }
+
+    /// Apply one decoded event: the sequence the standalone writer used, with
+    /// the row built before the book moves. Separate from `apply_block` so a
+    /// test can drive events without synthesising logs.
+    pub(super) fn apply_decoded(
+        &mut self,
+        state: &mut PerplState,
+        event: &DecodedEvent,
+        output: &mut BlockOutput,
+    ) -> Result<()> {
+        self.normalizer.enter_transaction(event.transaction_hash);
+        let Some(normalized) = self.normalizer.normalize_event(state, event)? else {
+            self.normalizer.update_order_context(event);
+            return Ok(());
+        };
+        let Some(index) = self.index_of(normalized.market_id) else {
+            self.normalizer.update_order_context(event);
+            return Ok(());
+        };
+        let config = &self.configs[index];
+        let market = &mut state.markets[index];
+        let persist = self.persists(event.timestamp_ns);
+        // Built before the book moves, as the standalone writer did.
+        let live = persist.then(|| market.live_order_updates(config, event, &normalized.payload));
+        market.last_position = Some(PersistedPosition::from_event(event));
+        market.apply_normalized(&normalized.payload, event);
+        if persist {
+            output.rows.push((
+                index,
+                build_order_event_avro(event, config, &normalized.payload)?,
+            ));
+            match live {
+                Some(Ok(updates)) => output
+                    .live
+                    .extend(updates.into_iter().map(|update| (index, update))),
+                Some(Err(error)) => eprintln!(
+                    "failed to build a Perpl live update for {}: {error:#}",
+                    config.symbol
+                ),
+                None => {}
+            }
+        }
+        self.normalizer.update_order_context(event);
+        Ok(())
+    }
+
+    #[cfg(test)]
+    pub(super) fn order_context(&self) -> Option<&PendingOrderContext> {
+        self.normalizer.order_context()
+    }
+
+    #[cfg(test)]
+    pub(super) fn unconfigured_market_diagnostics(&mut self) -> &mut SummarizedDiagnostics<u64> {
+        self.normalizer.unconfigured_market_diagnostics()
+    }
+
+    /// Drop orders whose expiry block has passed, recording a row for each so
+    /// replay sees the depth leave. Runs after a block's logs, matching the
+    /// contract's end-of-block pass.
+    fn expire_at_block(
+        &mut self,
+        state: &mut PerplState,
+        block: &BlockRef,
+        output: &mut BlockOutput,
+    ) -> Result<()> {
+        let persist = self.persists(block.timestamp_ns);
+        let event = synthetic_expiry_event(block.number, block.timestamp_ns);
+        for (index, config) in self.configs.iter().enumerate() {
+            let market = &mut state.markets[index];
+            let mut keys: Vec<_> = market
+                .orders
+                .values()
+                .filter(|order| order.expires_before(block.number.saturating_add(1)))
+                .map(ActiveOrder::key)
+                .collect();
+            if keys.is_empty() {
+                continue;
+            }
+            keys.sort_by_key(|key| (key.account_id, key.order_id));
+            if persist {
+                for key in keys {
+                    let payload = NormalizedPayload::OrderExpired {
+                        account_id: key.account_id,
+                        order_id: key.order_id,
+                    };
+                    output
+                        .rows
+                        .push((index, build_order_event_avro(&event, config, &payload)?));
+                }
+            }
+            let updates = market.prune_expired_orders_before(
+                config,
+                block.number.saturating_add(1),
+                persist.then_some(&event),
+            )?;
+            market.last_position = Some(PersistedPosition::from_event(&event));
+            if persist {
+                output
+                    .live
+                    .extend(updates.into_iter().map(|update| (index, update)));
+            }
+        }
+        Ok(())
+    }
+}
+
+impl OnchainVenue for PerplVenue {
+    type State = PerplState;
+
+    fn exchange(&self) -> &'static str {
+        "PERPL"
+    }
+
+    fn market_type(&self) -> &'static str {
+        "perp"
+    }
+
+    fn datasets(&self) -> Datasets {
+        Datasets {
+            root_dir: PERPL_DATA_DIR_NAME,
+            incremental: DatasetSpec {
+                name: "order_events",
+                schema: order_event_schema(),
+            },
+            snapshot: DatasetSpec {
+                name: "orderbook_snapshots",
+                schema: snapshot_schema(),
+            },
+        }
+    }
+
+    fn markets(&self) -> &[MarketKey] {
+        &self.markets
+    }
+
+    fn log_filters(&self) -> Vec<JsonValue> {
+        vec![json!({
+            "address": address_hex(&self.instance_address),
+            "topics": [ORDER_EVENT_TOPIC0S],
+        })]
+    }
+
+    fn empty_state(&self) -> PerplState {
+        PerplState {
+            markets: self
+                .configs
+                .iter()
+                .map(|config| PerplMarketState {
+                    market_id: config.id,
+                    ..Default::default()
+                })
+                .collect(),
+        }
+    }
+
+    /// Perpl has no on-chain book to read, so the archive is the authority:
+    /// the newest snapshot at or before the target, with the engine
+    /// re-capturing the at most one minute of blocks after it.
+    async fn seed(&self, root: &Path, at: Option<&BlockRef>) -> Result<Option<Seed<PerplState>>> {
+        let target_ns = at.map_or(i64::MAX, |at| at.timestamp_ns);
+        let mut seed = recover(root, &self.configs, target_ns)?;
+        if let Some(seed) = seed.as_mut() {
+            // The book comes from the archive; the side and type of orders
+            // that expired long ago cannot, so they have their own file.
+            expired::load_into(root, &mut seed.state)?;
+        }
+        Ok(seed)
+    }
+
+    fn persist(&self, root: &Path, state: &PerplState) -> Result<()> {
+        expired::save(root, state)
+    }
+
+    /// An order's expiry block needs a visit even with no logs there.
+    fn next_scheduled_block(&self, state: &PerplState, after: u64) -> Option<u64> {
+        state.next_expiry_after(after)
+    }
+
+    fn apply_block(
+        &mut self,
+        state: &mut PerplState,
+        block: &BlockRef,
+        logs: &[RpcLog],
+    ) -> Result<BlockOutput> {
+        let mut output = BlockOutput::default();
+        for log in logs {
+            let Some(event) = decoded_event(log, block.timestamp_ns)? else {
+                continue;
+            };
+            self.apply_decoded(state, &event, &mut output)?;
+        }
+        // Orders stay executable through their expiry block, then leave.
+        self.expire_at_block(state, block, &mut output)?;
+        self.normalizer.flush_diagnostics_due();
+        Ok(output)
+    }
+
+    fn snapshot(
+        &self,
+        state: &PerplState,
+        market: usize,
+        _at: &BlockRef,
+        timestamp_ns: i64,
+    ) -> Result<Option<AvroValue>> {
+        if !self.persists(timestamp_ns) {
+            return Ok(None);
+        }
+        build_snapshot_avro(timestamp_ns, &state.markets[market], &self.configs[market]).map(Some)
+    }
+
+    fn live_snapshot(
+        &self,
+        state: &PerplState,
+        market: usize,
+        timestamp_ns: i64,
+    ) -> Option<MarketDataUpdate> {
+        match state.markets[market].book_snapshot(&self.configs[market], timestamp_ns) {
+            Ok(snapshot) => Some(MarketDataUpdate::perpl_order_book_snapshot(snapshot)),
+            Err(error) => {
+                eprintln!("failed to build a Perpl live snapshot: {error:#}");
+                None
+            }
+        }
+    }
+}
+
+/// End-of-block position for expiries, which have no log of their own. It sorts
+/// after every real log in the block, and is persisted so a seed snapshot
+/// excludes all already-applied expiry records even when later files share the
+/// same timestamp.
+pub(super) fn synthetic_expiry_event(block: u64, timestamp_ns: i64) -> DecodedEvent {
+    DecodedEvent {
+        block_number: block,
+        transaction_index: i64::MAX as u64,
+        log_index: i64::MAX as u64,
+        timestamp_ns,
+        transaction_hash: [0; 32],
+        payload: RawPayload::OrderBatchCompleted(OrderBatchCompleted { gas_left: 0 }),
+    }
+}

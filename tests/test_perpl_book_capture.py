@@ -29,8 +29,8 @@ def write_fixture(root, span=241, end_offset=LAST_OFFSET):
         env.update(RPC_URL=url, RPC_WEBSOCKET_URL='ws://127.0.0.1:1',
                    PERPL_MARKET_DATA_CONFIG=str(REPO/'crates/market_data/config/perpl-market-data.json'),
                    MARKET_DATA_ROOT=str(root/'market_data'), START_BLOCK=str(FIRST_BLOCK),
-                   END_BLOCK=str(FIRST_BLOCK+end_offset), CONFIRMATIONS='0',
-                   RPC_LOG_BLOCK_SPAN=str(span), AVRO_CODEC='null')
+                   END_BLOCK=str(FIRST_BLOCK+end_offset),
+                   BATCH_BLOCKS=str(span), AVRO_CODEC='null')
         subprocess.run([str(REPO/'target/debug/perpl_backfill')], cwd=root, env=env,
                        check=True, capture_output=True, text=True)
 
@@ -69,20 +69,19 @@ class PerplBookCaptureTests(unittest.TestCase):
                 expected.write_text(capture)
             self.assertEqual(capture.splitlines(), expected.read_text().splitlines())
 
-    def test_range_size_and_checkpoint_resume_do_not_change_capture(self):
+    def test_request_size_does_not_change_capture(self):
+        # Capture must not depend on how many blocks each eth_getLogs covers.
+        # A bounded backfill neither reads nor writes a checkpoint, so there is
+        # no resume to exercise here; the engine's own tests cover follow-mode
+        # restarts, and expired-order metadata surviving a checkpoint is
+        # covered by the Perpl regression tests.
         captures = []
-        for span, restart in [(241, False), (17, False), (17, True)]:
-            with self.subTest(span=span, restart=restart), TemporaryDirectory() as tmp:
+        for span in (241, 17):
+            with self.subTest(span=span), TemporaryDirectory() as tmp:
                 root = Path(tmp)
-                if restart:
-                    write_fixture(root, span=span, end_offset=35)
-                    cp = json.loads((root/'market_data/perpl/checkpoints/perpl.checkpoint.json').read_text())
-                    market = next(m for m in cp['markets'] if m['market_id']==10)
-                    self.assertIn(20, [o['order_id'] for o in market['expired_orders']])
                 write_fixture(root, span=span)
                 captures.append(capture_fixture(root).splitlines())
         self.assertEqual(captures[0], captures[1])
-        self.assertEqual(captures[0], captures[2])
 
     def test_expected_book_transitions_and_trades(self):
         with TemporaryDirectory() as tmp:
