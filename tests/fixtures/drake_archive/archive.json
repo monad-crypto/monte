@@ -1,0 +1,1116 @@
+{
+  "order_events": {
+    "1": [
+      {
+        "file": "1788350400000000000_1788350540000000000.avro",
+        "row": {
+          "blockNumber": 5000,
+          "eventType": "LimitOrderCreated",
+          "logIndex": 0,
+          "marketId": 1,
+          "payload": {
+            "limitPrice": "50000000",
+            "limitPriceRaw": "50000000",
+            "orderId": 1000,
+            "portfolio": "1111111111111111111111111111111111111111",
+            "postedSize": "50000",
+            "postedSizeRaw": "500",
+            "reduceOnly": false,
+            "side": "Buy",
+            "totalSize": "50000",
+            "totalSizeRaw": "500"
+          },
+          "sourceContract": "Trading",
+          "sourceContractAddress": "e6dfd064f1cff4f62236fc862a2543ea98380f32",
+          "symbol": "BTCAUSDP",
+          "timestampNs": 1788350400000000000,
+          "transactionHash": "0000000000000000000000000000000000000000000000000000000000001388",
+          "transactionIndex": 0
+        }
+      },
+      {
+        "file": "1788350400000000000_1788350540000000000.avro",
+        "row": {
+          "blockNumber": 5000,
+          "eventType": "LimitOrderCreated",
+          "logIndex": 1,
+          "marketId": 1,
+          "payload": {
+            "limitPrice": "50000000",
+            "limitPriceRaw": "50000000",
+            "orderId": 1500,
+            "portfolio": "1111111111111111111111111111111111111111",
+            "postedSize": "40000",
+            "postedSizeRaw": "400",
+            "reduceOnly": false,
+            "side": "Sell",
+            "totalSize": "40000",
+            "totalSizeRaw": "400"
+          },
+          "sourceContract": "Trading",
+          "sourceContractAddress": "e6dfd064f1cff4f62236fc862a2543ea98380f32",
+          "symbol": "BTCAUSDP",
+          "timestampNs": 1788350400000000000,
+          "transactionHash": "0000000000000000000000000000000000000000000000000000000000001388",
+          "transactionIndex": 0
+        }
+      },
+      {
+        "file": "1788350400000000000_1788350540000000000.avro",
+        "row": {
+          "blockNumber": 5001,
+          "eventType": "LimitOrderCreated",
+          "logIndex": 0,
+          "marketId": 1,
+          "payload": {
+            "limitPrice": "49999000",
+            "limitPriceRaw": "49999000",
+            "orderId": 1001,
+            "portfolio": "1111111111111111111111111111111111111111",
+            "postedSize": "50000",
+            "postedSizeRaw": "500",
+            "reduceOnly": false,
+            "side": "Buy",
+            "totalSize": "50000",
+            "totalSizeRaw": "500"
+          },
+          "sourceContract": "Trading",
+          "sourceContractAddress": "e6dfd064f1cff4f62236fc862a2543ea98380f32",
+          "symbol": "BTCAUSDP",
+          "timestampNs": 1788350401000000000,
+          "transactionHash": "0000000000000000000000000000000000000000000000000000000000001389",
+          "transactionIndex": 0
+        }
+      },
+      {
+        "file": "1788350400000000000_1788350540000000000.avro",
+        "row": {
+          "blockNumber": 5001,
+          "eventType": "LimitOrderCreated",
+          "logIndex": 1,
+          "marketId": 1,
+          "payload": {
+            "limitPrice": "50001000",
+            "limitPriceRaw": "50001000",
+            "orderId": 1501,
+            "portfolio": "1111111111111111111111111111111111111111",
+            "postedSize": "40000",
+            "postedSizeRaw": "400",
+            "reduceOnly": false,
+            "side": "Sell",
+            "totalSize": "40000",
+            "totalSizeRaw": "400"
+          },
+          "sourceContract": "Trading",
+          "sourceContractAddress": "e6dfd064f1cff4f62236fc862a2543ea98380f32",
+          "symbol": "BTCAUSDP",
+          "timestampNs": 1788350401000000000,
+          "transactionHash": "0000000000000000000000000000000000000000000000000000000000001389",
+          "transactionIndex": 0
+        }
+      },
+      {
+        "file": "1788350400000000000_1788350540000000000.avro",
+        "row": {
+          "blockNumber": 5002,
+          "eventType": "LimitOrderCreated",
+          "logIndex": 0,
+          "marketId": 1,
+          "payload": {
+            "limitPrice": "49998000",
+            "limitPriceRaw": "49998000",
+            "orderId": 1002,
+            "portfolio": "1111111111111111111111111111111111111111",
+            "postedSize": "50000",
+            "postedSizeRaw": "500",
+            "reduceOnly": false,
+            "side": "Buy",
+            "totalSize": "50000",
+            "totalSizeRaw": "500"
+          },
+          "sourceContract": "Trading",
+          "sourceContractAddress": "e6dfd064f1cff4f62236fc862a2543ea98380f32",
+          "symbol": "BTCAUSDP",
+          "timestampNs": 1788350402000000000,
+          "transactionHash": "000000000000000000000000000000000000000000000000000000000000138a",
+          "transactionIndex": 0
+        }
+      },
+      {
+        "file": "1788350400000000000_1788350540000000000.avro",
+        "row": {
+          "blockNumber": 5002,
+          "eventType": "LimitOrderCreated",
+          "logIndex": 1,
+          "marketId": 1,
+          "payload": {
+            "limitPrice": "50002000",
+            "limitPriceRaw": "50002000",
+            "orderId": 1502,
+            "portfolio": "1111111111111111111111111111111111111111",
+            "postedSize": "40000",
+            "postedSizeRaw": "400",
+            "reduceOnly": false,
+            "side": "Sell",
+            "totalSize": "40000",
+            "totalSizeRaw": "400"
+          },
+          "sourceContract": "Trading",
+          "sourceContractAddress": "e6dfd064f1cff4f62236fc862a2543ea98380f32",
+          "symbol": "BTCAUSDP",
+          "timestampNs": 1788350402000000000,
+          "transactionHash": "000000000000000000000000000000000000000000000000000000000000138a",
+          "transactionIndex": 0
+        }
+      },
+      {
+        "file": "1788350400000000000_1788350540000000000.avro",
+        "row": {
+          "blockNumber": 5070,
+          "eventType": "MakerOrderMatched",
+          "logIndex": 0,
+          "marketId": 1,
+          "payload": {
+            "orderId": 1000,
+            "orderSide": "Buy",
+            "portfolio": "1111111111111111111111111111111111111111",
+            "price": "50000000",
+            "priceRaw": "50000000",
+            "remainingSize": "38000",
+            "remainingSizeRaw": "380",
+            "size": "12000",
+            "sizeRaw": "120",
+            "takerPortfolio": "2222222222222222222222222222222222222222"
+          },
+          "sourceContract": "OrderBook",
+          "sourceContractAddress": "00000000000000000000000000000000000b0001",
+          "symbol": "BTCAUSDP",
+          "timestampNs": 1788350470000000000,
+          "transactionHash": "00000000000000000000000000000000000000000000000000000000000013ce",
+          "transactionIndex": 0
+        }
+      },
+      {
+        "file": "1788350400000000000_1788350540000000000.avro",
+        "row": {
+          "blockNumber": 5140,
+          "eventType": "OrderCancelled",
+          "logIndex": 0,
+          "marketId": 1,
+          "payload": {
+            "orderId": 1501,
+            "portfolio": "1111111111111111111111111111111111111111",
+            "side": "Sell"
+          },
+          "sourceContract": "Trading",
+          "sourceContractAddress": "e6dfd064f1cff4f62236fc862a2543ea98380f32",
+          "symbol": "BTCAUSDP",
+          "timestampNs": 1788350540000000000,
+          "transactionHash": "0000000000000000000000000000000000000000000000000000000000001414",
+          "transactionIndex": 0
+        }
+      }
+    ],
+    "2": [
+      {
+        "file": "1788350400000000000_1788350540000000000.avro",
+        "row": {
+          "blockNumber": 5000,
+          "eventType": "LimitOrderCreated",
+          "logIndex": 2,
+          "marketId": 2,
+          "payload": {
+            "limitPrice": "100000000",
+            "limitPriceRaw": "100000000",
+            "orderId": 2000,
+            "portfolio": "1111111111111111111111111111111111111111",
+            "postedSize": "50000",
+            "postedSizeRaw": "500",
+            "reduceOnly": false,
+            "side": "Buy",
+            "totalSize": "50000",
+            "totalSizeRaw": "500"
+          },
+          "sourceContract": "Trading",
+          "sourceContractAddress": "e6dfd064f1cff4f62236fc862a2543ea98380f32",
+          "symbol": "ETHAUSDP",
+          "timestampNs": 1788350400000000000,
+          "transactionHash": "0000000000000000000000000000000000000000000000000000000000001388",
+          "transactionIndex": 0
+        }
+      },
+      {
+        "file": "1788350400000000000_1788350540000000000.avro",
+        "row": {
+          "blockNumber": 5000,
+          "eventType": "LimitOrderCreated",
+          "logIndex": 3,
+          "marketId": 2,
+          "payload": {
+            "limitPrice": "100000000",
+            "limitPriceRaw": "100000000",
+            "orderId": 2500,
+            "portfolio": "1111111111111111111111111111111111111111",
+            "postedSize": "40000",
+            "postedSizeRaw": "400",
+            "reduceOnly": false,
+            "side": "Sell",
+            "totalSize": "40000",
+            "totalSizeRaw": "400"
+          },
+          "sourceContract": "Trading",
+          "sourceContractAddress": "e6dfd064f1cff4f62236fc862a2543ea98380f32",
+          "symbol": "ETHAUSDP",
+          "timestampNs": 1788350400000000000,
+          "transactionHash": "0000000000000000000000000000000000000000000000000000000000001388",
+          "transactionIndex": 0
+        }
+      },
+      {
+        "file": "1788350400000000000_1788350540000000000.avro",
+        "row": {
+          "blockNumber": 5001,
+          "eventType": "LimitOrderCreated",
+          "logIndex": 2,
+          "marketId": 2,
+          "payload": {
+            "limitPrice": "99999000",
+            "limitPriceRaw": "99999000",
+            "orderId": 2001,
+            "portfolio": "1111111111111111111111111111111111111111",
+            "postedSize": "50000",
+            "postedSizeRaw": "500",
+            "reduceOnly": false,
+            "side": "Buy",
+            "totalSize": "50000",
+            "totalSizeRaw": "500"
+          },
+          "sourceContract": "Trading",
+          "sourceContractAddress": "e6dfd064f1cff4f62236fc862a2543ea98380f32",
+          "symbol": "ETHAUSDP",
+          "timestampNs": 1788350401000000000,
+          "transactionHash": "0000000000000000000000000000000000000000000000000000000000001389",
+          "transactionIndex": 0
+        }
+      },
+      {
+        "file": "1788350400000000000_1788350540000000000.avro",
+        "row": {
+          "blockNumber": 5001,
+          "eventType": "LimitOrderCreated",
+          "logIndex": 3,
+          "marketId": 2,
+          "payload": {
+            "limitPrice": "100001000",
+            "limitPriceRaw": "100001000",
+            "orderId": 2501,
+            "portfolio": "1111111111111111111111111111111111111111",
+            "postedSize": "40000",
+            "postedSizeRaw": "400",
+            "reduceOnly": false,
+            "side": "Sell",
+            "totalSize": "40000",
+            "totalSizeRaw": "400"
+          },
+          "sourceContract": "Trading",
+          "sourceContractAddress": "e6dfd064f1cff4f62236fc862a2543ea98380f32",
+          "symbol": "ETHAUSDP",
+          "timestampNs": 1788350401000000000,
+          "transactionHash": "0000000000000000000000000000000000000000000000000000000000001389",
+          "transactionIndex": 0
+        }
+      },
+      {
+        "file": "1788350400000000000_1788350540000000000.avro",
+        "row": {
+          "blockNumber": 5002,
+          "eventType": "LimitOrderCreated",
+          "logIndex": 2,
+          "marketId": 2,
+          "payload": {
+            "limitPrice": "99998000",
+            "limitPriceRaw": "99998000",
+            "orderId": 2002,
+            "portfolio": "1111111111111111111111111111111111111111",
+            "postedSize": "50000",
+            "postedSizeRaw": "500",
+            "reduceOnly": false,
+            "side": "Buy",
+            "totalSize": "50000",
+            "totalSizeRaw": "500"
+          },
+          "sourceContract": "Trading",
+          "sourceContractAddress": "e6dfd064f1cff4f62236fc862a2543ea98380f32",
+          "symbol": "ETHAUSDP",
+          "timestampNs": 1788350402000000000,
+          "transactionHash": "000000000000000000000000000000000000000000000000000000000000138a",
+          "transactionIndex": 0
+        }
+      },
+      {
+        "file": "1788350400000000000_1788350540000000000.avro",
+        "row": {
+          "blockNumber": 5002,
+          "eventType": "LimitOrderCreated",
+          "logIndex": 3,
+          "marketId": 2,
+          "payload": {
+            "limitPrice": "100002000",
+            "limitPriceRaw": "100002000",
+            "orderId": 2502,
+            "portfolio": "1111111111111111111111111111111111111111",
+            "postedSize": "40000",
+            "postedSizeRaw": "400",
+            "reduceOnly": false,
+            "side": "Sell",
+            "totalSize": "40000",
+            "totalSizeRaw": "400"
+          },
+          "sourceContract": "Trading",
+          "sourceContractAddress": "e6dfd064f1cff4f62236fc862a2543ea98380f32",
+          "symbol": "ETHAUSDP",
+          "timestampNs": 1788350402000000000,
+          "transactionHash": "000000000000000000000000000000000000000000000000000000000000138a",
+          "transactionIndex": 0
+        }
+      },
+      {
+        "file": "1788350400000000000_1788350540000000000.avro",
+        "row": {
+          "blockNumber": 5070,
+          "eventType": "MakerOrderMatched",
+          "logIndex": 1,
+          "marketId": 2,
+          "payload": {
+            "orderId": 2000,
+            "orderSide": "Buy",
+            "portfolio": "1111111111111111111111111111111111111111",
+            "price": "100000000",
+            "priceRaw": "100000000",
+            "remainingSize": "38000",
+            "remainingSizeRaw": "380",
+            "size": "12000",
+            "sizeRaw": "120",
+            "takerPortfolio": "2222222222222222222222222222222222222222"
+          },
+          "sourceContract": "OrderBook",
+          "sourceContractAddress": "00000000000000000000000000000000000b0002",
+          "symbol": "ETHAUSDP",
+          "timestampNs": 1788350470000000000,
+          "transactionHash": "00000000000000000000000000000000000000000000000000000000000013ce",
+          "transactionIndex": 0
+        }
+      },
+      {
+        "file": "1788350400000000000_1788350540000000000.avro",
+        "row": {
+          "blockNumber": 5140,
+          "eventType": "OrderCancelled",
+          "logIndex": 1,
+          "marketId": 2,
+          "payload": {
+            "orderId": 2501,
+            "portfolio": "1111111111111111111111111111111111111111",
+            "side": "Sell"
+          },
+          "sourceContract": "Trading",
+          "sourceContractAddress": "e6dfd064f1cff4f62236fc862a2543ea98380f32",
+          "symbol": "ETHAUSDP",
+          "timestampNs": 1788350540000000000,
+          "transactionHash": "0000000000000000000000000000000000000000000000000000000000001414",
+          "transactionIndex": 0
+        }
+      }
+    ]
+  },
+  "orderbook_snapshots": {
+    "1": [
+      {
+        "file": "1788350400000000000_1788350580000000000.avro",
+        "row": {
+          "asks": [
+            {
+              "lastBlockNumber": 5000,
+              "lastLogIndex": 1,
+              "orderId": 1500,
+              "portfolio": "1111111111111111111111111111111111111111",
+              "price": "50000000",
+              "priceRaw": "50000000",
+              "queueSequence": 2,
+              "reduceOnly": false,
+              "size": "40000",
+              "sizeRaw": "400"
+            }
+          ],
+          "bids": [
+            {
+              "lastBlockNumber": 5000,
+              "lastLogIndex": 0,
+              "orderId": 1000,
+              "portfolio": "1111111111111111111111111111111111111111",
+              "price": "50000000",
+              "priceRaw": "50000000",
+              "queueSequence": 1,
+              "reduceOnly": false,
+              "size": "50000",
+              "sizeRaw": "500"
+            }
+          ],
+          "lastBlockNumber": 5000,
+          "lastLogIndex": 1,
+          "lastTransactionHash": "0000000000000000000000000000000000000000000000000000000000001388",
+          "marketId": 1,
+          "snapshotTimestampNs": 1788350400000000000,
+          "symbol": "BTCAUSDP"
+        }
+      },
+      {
+        "file": "1788350400000000000_1788350580000000000.avro",
+        "row": {
+          "asks": [
+            {
+              "lastBlockNumber": 5000,
+              "lastLogIndex": 1,
+              "orderId": 1500,
+              "portfolio": "1111111111111111111111111111111111111111",
+              "price": "50000000",
+              "priceRaw": "50000000",
+              "queueSequence": 2,
+              "reduceOnly": false,
+              "size": "40000",
+              "sizeRaw": "400"
+            },
+            {
+              "lastBlockNumber": 5001,
+              "lastLogIndex": 1,
+              "orderId": 1501,
+              "portfolio": "1111111111111111111111111111111111111111",
+              "price": "50001000",
+              "priceRaw": "50001000",
+              "queueSequence": 4,
+              "reduceOnly": false,
+              "size": "40000",
+              "sizeRaw": "400"
+            },
+            {
+              "lastBlockNumber": 5002,
+              "lastLogIndex": 1,
+              "orderId": 1502,
+              "portfolio": "1111111111111111111111111111111111111111",
+              "price": "50002000",
+              "priceRaw": "50002000",
+              "queueSequence": 6,
+              "reduceOnly": false,
+              "size": "40000",
+              "sizeRaw": "400"
+            }
+          ],
+          "bids": [
+            {
+              "lastBlockNumber": 5000,
+              "lastLogIndex": 0,
+              "orderId": 1000,
+              "portfolio": "1111111111111111111111111111111111111111",
+              "price": "50000000",
+              "priceRaw": "50000000",
+              "queueSequence": 1,
+              "reduceOnly": false,
+              "size": "50000",
+              "sizeRaw": "500"
+            },
+            {
+              "lastBlockNumber": 5001,
+              "lastLogIndex": 0,
+              "orderId": 1001,
+              "portfolio": "1111111111111111111111111111111111111111",
+              "price": "49999000",
+              "priceRaw": "49999000",
+              "queueSequence": 3,
+              "reduceOnly": false,
+              "size": "50000",
+              "sizeRaw": "500"
+            },
+            {
+              "lastBlockNumber": 5002,
+              "lastLogIndex": 0,
+              "orderId": 1002,
+              "portfolio": "1111111111111111111111111111111111111111",
+              "price": "49998000",
+              "priceRaw": "49998000",
+              "queueSequence": 5,
+              "reduceOnly": false,
+              "size": "50000",
+              "sizeRaw": "500"
+            }
+          ],
+          "lastBlockNumber": 5002,
+          "lastLogIndex": 1,
+          "lastTransactionHash": "000000000000000000000000000000000000000000000000000000000000138a",
+          "marketId": 1,
+          "snapshotTimestampNs": 1788350460000000000,
+          "symbol": "BTCAUSDP"
+        }
+      },
+      {
+        "file": "1788350400000000000_1788350580000000000.avro",
+        "row": {
+          "asks": [
+            {
+              "lastBlockNumber": 5000,
+              "lastLogIndex": 1,
+              "orderId": 1500,
+              "portfolio": "1111111111111111111111111111111111111111",
+              "price": "50000000",
+              "priceRaw": "50000000",
+              "queueSequence": 2,
+              "reduceOnly": false,
+              "size": "40000",
+              "sizeRaw": "400"
+            },
+            {
+              "lastBlockNumber": 5001,
+              "lastLogIndex": 1,
+              "orderId": 1501,
+              "portfolio": "1111111111111111111111111111111111111111",
+              "price": "50001000",
+              "priceRaw": "50001000",
+              "queueSequence": 4,
+              "reduceOnly": false,
+              "size": "40000",
+              "sizeRaw": "400"
+            },
+            {
+              "lastBlockNumber": 5002,
+              "lastLogIndex": 1,
+              "orderId": 1502,
+              "portfolio": "1111111111111111111111111111111111111111",
+              "price": "50002000",
+              "priceRaw": "50002000",
+              "queueSequence": 6,
+              "reduceOnly": false,
+              "size": "40000",
+              "sizeRaw": "400"
+            }
+          ],
+          "bids": [
+            {
+              "lastBlockNumber": 5070,
+              "lastLogIndex": 0,
+              "orderId": 1000,
+              "portfolio": "1111111111111111111111111111111111111111",
+              "price": "50000000",
+              "priceRaw": "50000000",
+              "queueSequence": 1,
+              "reduceOnly": false,
+              "size": "38000",
+              "sizeRaw": "380"
+            },
+            {
+              "lastBlockNumber": 5001,
+              "lastLogIndex": 0,
+              "orderId": 1001,
+              "portfolio": "1111111111111111111111111111111111111111",
+              "price": "49999000",
+              "priceRaw": "49999000",
+              "queueSequence": 3,
+              "reduceOnly": false,
+              "size": "50000",
+              "sizeRaw": "500"
+            },
+            {
+              "lastBlockNumber": 5002,
+              "lastLogIndex": 0,
+              "orderId": 1002,
+              "portfolio": "1111111111111111111111111111111111111111",
+              "price": "49998000",
+              "priceRaw": "49998000",
+              "queueSequence": 5,
+              "reduceOnly": false,
+              "size": "50000",
+              "sizeRaw": "500"
+            }
+          ],
+          "lastBlockNumber": 5070,
+          "lastLogIndex": 0,
+          "lastTransactionHash": "00000000000000000000000000000000000000000000000000000000000013ce",
+          "marketId": 1,
+          "snapshotTimestampNs": 1788350520000000000,
+          "symbol": "BTCAUSDP"
+        }
+      },
+      {
+        "file": "1788350400000000000_1788350580000000000.avro",
+        "row": {
+          "asks": [
+            {
+              "lastBlockNumber": 5000,
+              "lastLogIndex": 1,
+              "orderId": 1500,
+              "portfolio": "1111111111111111111111111111111111111111",
+              "price": "50000000",
+              "priceRaw": "50000000",
+              "queueSequence": 2,
+              "reduceOnly": false,
+              "size": "40000",
+              "sizeRaw": "400"
+            },
+            {
+              "lastBlockNumber": 5002,
+              "lastLogIndex": 1,
+              "orderId": 1502,
+              "portfolio": "1111111111111111111111111111111111111111",
+              "price": "50002000",
+              "priceRaw": "50002000",
+              "queueSequence": 6,
+              "reduceOnly": false,
+              "size": "40000",
+              "sizeRaw": "400"
+            }
+          ],
+          "bids": [
+            {
+              "lastBlockNumber": 5070,
+              "lastLogIndex": 0,
+              "orderId": 1000,
+              "portfolio": "1111111111111111111111111111111111111111",
+              "price": "50000000",
+              "priceRaw": "50000000",
+              "queueSequence": 1,
+              "reduceOnly": false,
+              "size": "38000",
+              "sizeRaw": "380"
+            },
+            {
+              "lastBlockNumber": 5001,
+              "lastLogIndex": 0,
+              "orderId": 1001,
+              "portfolio": "1111111111111111111111111111111111111111",
+              "price": "49999000",
+              "priceRaw": "49999000",
+              "queueSequence": 3,
+              "reduceOnly": false,
+              "size": "50000",
+              "sizeRaw": "500"
+            },
+            {
+              "lastBlockNumber": 5002,
+              "lastLogIndex": 0,
+              "orderId": 1002,
+              "portfolio": "1111111111111111111111111111111111111111",
+              "price": "49998000",
+              "priceRaw": "49998000",
+              "queueSequence": 5,
+              "reduceOnly": false,
+              "size": "50000",
+              "sizeRaw": "500"
+            }
+          ],
+          "lastBlockNumber": 5140,
+          "lastLogIndex": 0,
+          "lastTransactionHash": "0000000000000000000000000000000000000000000000000000000000001414",
+          "marketId": 1,
+          "snapshotTimestampNs": 1788350580000000000,
+          "symbol": "BTCAUSDP"
+        }
+      }
+    ],
+    "2": [
+      {
+        "file": "1788350400000000000_1788350580000000000.avro",
+        "row": {
+          "asks": [
+            {
+              "lastBlockNumber": 5000,
+              "lastLogIndex": 3,
+              "orderId": 2500,
+              "portfolio": "1111111111111111111111111111111111111111",
+              "price": "100000000",
+              "priceRaw": "100000000",
+              "queueSequence": 2,
+              "reduceOnly": false,
+              "size": "40000",
+              "sizeRaw": "400"
+            }
+          ],
+          "bids": [
+            {
+              "lastBlockNumber": 5000,
+              "lastLogIndex": 2,
+              "orderId": 2000,
+              "portfolio": "1111111111111111111111111111111111111111",
+              "price": "100000000",
+              "priceRaw": "100000000",
+              "queueSequence": 1,
+              "reduceOnly": false,
+              "size": "50000",
+              "sizeRaw": "500"
+            }
+          ],
+          "lastBlockNumber": 5000,
+          "lastLogIndex": 3,
+          "lastTransactionHash": "0000000000000000000000000000000000000000000000000000000000001388",
+          "marketId": 2,
+          "snapshotTimestampNs": 1788350400000000000,
+          "symbol": "ETHAUSDP"
+        }
+      },
+      {
+        "file": "1788350400000000000_1788350580000000000.avro",
+        "row": {
+          "asks": [
+            {
+              "lastBlockNumber": 5000,
+              "lastLogIndex": 3,
+              "orderId": 2500,
+              "portfolio": "1111111111111111111111111111111111111111",
+              "price": "100000000",
+              "priceRaw": "100000000",
+              "queueSequence": 2,
+              "reduceOnly": false,
+              "size": "40000",
+              "sizeRaw": "400"
+            },
+            {
+              "lastBlockNumber": 5001,
+              "lastLogIndex": 3,
+              "orderId": 2501,
+              "portfolio": "1111111111111111111111111111111111111111",
+              "price": "100001000",
+              "priceRaw": "100001000",
+              "queueSequence": 4,
+              "reduceOnly": false,
+              "size": "40000",
+              "sizeRaw": "400"
+            },
+            {
+              "lastBlockNumber": 5002,
+              "lastLogIndex": 3,
+              "orderId": 2502,
+              "portfolio": "1111111111111111111111111111111111111111",
+              "price": "100002000",
+              "priceRaw": "100002000",
+              "queueSequence": 6,
+              "reduceOnly": false,
+              "size": "40000",
+              "sizeRaw": "400"
+            }
+          ],
+          "bids": [
+            {
+              "lastBlockNumber": 5000,
+              "lastLogIndex": 2,
+              "orderId": 2000,
+              "portfolio": "1111111111111111111111111111111111111111",
+              "price": "100000000",
+              "priceRaw": "100000000",
+              "queueSequence": 1,
+              "reduceOnly": false,
+              "size": "50000",
+              "sizeRaw": "500"
+            },
+            {
+              "lastBlockNumber": 5001,
+              "lastLogIndex": 2,
+              "orderId": 2001,
+              "portfolio": "1111111111111111111111111111111111111111",
+              "price": "99999000",
+              "priceRaw": "99999000",
+              "queueSequence": 3,
+              "reduceOnly": false,
+              "size": "50000",
+              "sizeRaw": "500"
+            },
+            {
+              "lastBlockNumber": 5002,
+              "lastLogIndex": 2,
+              "orderId": 2002,
+              "portfolio": "1111111111111111111111111111111111111111",
+              "price": "99998000",
+              "priceRaw": "99998000",
+              "queueSequence": 5,
+              "reduceOnly": false,
+              "size": "50000",
+              "sizeRaw": "500"
+            }
+          ],
+          "lastBlockNumber": 5002,
+          "lastLogIndex": 3,
+          "lastTransactionHash": "000000000000000000000000000000000000000000000000000000000000138a",
+          "marketId": 2,
+          "snapshotTimestampNs": 1788350460000000000,
+          "symbol": "ETHAUSDP"
+        }
+      },
+      {
+        "file": "1788350400000000000_1788350580000000000.avro",
+        "row": {
+          "asks": [
+            {
+              "lastBlockNumber": 5000,
+              "lastLogIndex": 3,
+              "orderId": 2500,
+              "portfolio": "1111111111111111111111111111111111111111",
+              "price": "100000000",
+              "priceRaw": "100000000",
+              "queueSequence": 2,
+              "reduceOnly": false,
+              "size": "40000",
+              "sizeRaw": "400"
+            },
+            {
+              "lastBlockNumber": 5001,
+              "lastLogIndex": 3,
+              "orderId": 2501,
+              "portfolio": "1111111111111111111111111111111111111111",
+              "price": "100001000",
+              "priceRaw": "100001000",
+              "queueSequence": 4,
+              "reduceOnly": false,
+              "size": "40000",
+              "sizeRaw": "400"
+            },
+            {
+              "lastBlockNumber": 5002,
+              "lastLogIndex": 3,
+              "orderId": 2502,
+              "portfolio": "1111111111111111111111111111111111111111",
+              "price": "100002000",
+              "priceRaw": "100002000",
+              "queueSequence": 6,
+              "reduceOnly": false,
+              "size": "40000",
+              "sizeRaw": "400"
+            }
+          ],
+          "bids": [
+            {
+              "lastBlockNumber": 5070,
+              "lastLogIndex": 1,
+              "orderId": 2000,
+              "portfolio": "1111111111111111111111111111111111111111",
+              "price": "100000000",
+              "priceRaw": "100000000",
+              "queueSequence": 1,
+              "reduceOnly": false,
+              "size": "38000",
+              "sizeRaw": "380"
+            },
+            {
+              "lastBlockNumber": 5001,
+              "lastLogIndex": 2,
+              "orderId": 2001,
+              "portfolio": "1111111111111111111111111111111111111111",
+              "price": "99999000",
+              "priceRaw": "99999000",
+              "queueSequence": 3,
+              "reduceOnly": false,
+              "size": "50000",
+              "sizeRaw": "500"
+            },
+            {
+              "lastBlockNumber": 5002,
+              "lastLogIndex": 2,
+              "orderId": 2002,
+              "portfolio": "1111111111111111111111111111111111111111",
+              "price": "99998000",
+              "priceRaw": "99998000",
+              "queueSequence": 5,
+              "reduceOnly": false,
+              "size": "50000",
+              "sizeRaw": "500"
+            }
+          ],
+          "lastBlockNumber": 5070,
+          "lastLogIndex": 1,
+          "lastTransactionHash": "00000000000000000000000000000000000000000000000000000000000013ce",
+          "marketId": 2,
+          "snapshotTimestampNs": 1788350520000000000,
+          "symbol": "ETHAUSDP"
+        }
+      },
+      {
+        "file": "1788350400000000000_1788350580000000000.avro",
+        "row": {
+          "asks": [
+            {
+              "lastBlockNumber": 5000,
+              "lastLogIndex": 3,
+              "orderId": 2500,
+              "portfolio": "1111111111111111111111111111111111111111",
+              "price": "100000000",
+              "priceRaw": "100000000",
+              "queueSequence": 2,
+              "reduceOnly": false,
+              "size": "40000",
+              "sizeRaw": "400"
+            },
+            {
+              "lastBlockNumber": 5002,
+              "lastLogIndex": 3,
+              "orderId": 2502,
+              "portfolio": "1111111111111111111111111111111111111111",
+              "price": "100002000",
+              "priceRaw": "100002000",
+              "queueSequence": 6,
+              "reduceOnly": false,
+              "size": "40000",
+              "sizeRaw": "400"
+            }
+          ],
+          "bids": [
+            {
+              "lastBlockNumber": 5070,
+              "lastLogIndex": 1,
+              "orderId": 2000,
+              "portfolio": "1111111111111111111111111111111111111111",
+              "price": "100000000",
+              "priceRaw": "100000000",
+              "queueSequence": 1,
+              "reduceOnly": false,
+              "size": "38000",
+              "sizeRaw": "380"
+            },
+            {
+              "lastBlockNumber": 5001,
+              "lastLogIndex": 2,
+              "orderId": 2001,
+              "portfolio": "1111111111111111111111111111111111111111",
+              "price": "99999000",
+              "priceRaw": "99999000",
+              "queueSequence": 3,
+              "reduceOnly": false,
+              "size": "50000",
+              "sizeRaw": "500"
+            },
+            {
+              "lastBlockNumber": 5002,
+              "lastLogIndex": 2,
+              "orderId": 2002,
+              "portfolio": "1111111111111111111111111111111111111111",
+              "price": "99998000",
+              "priceRaw": "99998000",
+              "queueSequence": 5,
+              "reduceOnly": false,
+              "size": "50000",
+              "sizeRaw": "500"
+            }
+          ],
+          "lastBlockNumber": 5140,
+          "lastLogIndex": 1,
+          "lastTransactionHash": "0000000000000000000000000000000000000000000000000000000000001414",
+          "marketId": 2,
+          "snapshotTimestampNs": 1788350580000000000,
+          "symbol": "ETHAUSDP"
+        }
+      }
+    ],
+    "3": [
+      {
+        "file": "1788350400000000000_1788350580000000000.avro",
+        "row": {
+          "asks": [],
+          "bids": [],
+          "lastBlockNumber": null,
+          "lastLogIndex": null,
+          "lastTransactionHash": null,
+          "marketId": 3,
+          "snapshotTimestampNs": 1788350400000000000,
+          "symbol": "SOLAUSDP"
+        }
+      },
+      {
+        "file": "1788350400000000000_1788350580000000000.avro",
+        "row": {
+          "asks": [],
+          "bids": [],
+          "lastBlockNumber": null,
+          "lastLogIndex": null,
+          "lastTransactionHash": null,
+          "marketId": 3,
+          "snapshotTimestampNs": 1788350460000000000,
+          "symbol": "SOLAUSDP"
+        }
+      },
+      {
+        "file": "1788350400000000000_1788350580000000000.avro",
+        "row": {
+          "asks": [],
+          "bids": [],
+          "lastBlockNumber": null,
+          "lastLogIndex": null,
+          "lastTransactionHash": null,
+          "marketId": 3,
+          "snapshotTimestampNs": 1788350520000000000,
+          "symbol": "SOLAUSDP"
+        }
+      },
+      {
+        "file": "1788350400000000000_1788350580000000000.avro",
+        "row": {
+          "asks": [],
+          "bids": [],
+          "lastBlockNumber": null,
+          "lastLogIndex": null,
+          "lastTransactionHash": null,
+          "marketId": 3,
+          "snapshotTimestampNs": 1788350580000000000,
+          "symbol": "SOLAUSDP"
+        }
+      }
+    ],
+    "4": [
+      {
+        "file": "1788350400000000000_1788350580000000000.avro",
+        "row": {
+          "asks": [],
+          "bids": [],
+          "lastBlockNumber": null,
+          "lastLogIndex": null,
+          "lastTransactionHash": null,
+          "marketId": 4,
+          "snapshotTimestampNs": 1788350400000000000,
+          "symbol": "MONAUSDP"
+        }
+      },
+      {
+        "file": "1788350400000000000_1788350580000000000.avro",
+        "row": {
+          "asks": [],
+          "bids": [],
+          "lastBlockNumber": null,
+          "lastLogIndex": null,
+          "lastTransactionHash": null,
+          "marketId": 4,
+          "snapshotTimestampNs": 1788350460000000000,
+          "symbol": "MONAUSDP"
+        }
+      },
+      {
+        "file": "1788350400000000000_1788350580000000000.avro",
+        "row": {
+          "asks": [],
+          "bids": [],
+          "lastBlockNumber": null,
+          "lastLogIndex": null,
+          "lastTransactionHash": null,
+          "marketId": 4,
+          "snapshotTimestampNs": 1788350520000000000,
+          "symbol": "MONAUSDP"
+        }
+      },
+      {
+        "file": "1788350400000000000_1788350580000000000.avro",
+        "row": {
+          "asks": [],
+          "bids": [],
+          "lastBlockNumber": null,
+          "lastLogIndex": null,
+          "lastTransactionHash": null,
+          "marketId": 4,
+          "snapshotTimestampNs": 1788350580000000000,
+          "symbol": "MONAUSDP"
+        }
+      }
+    ]
+  }
+}
