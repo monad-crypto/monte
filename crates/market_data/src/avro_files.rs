@@ -210,6 +210,16 @@ pub fn find_avro_file_by_start(active_path: &Path, start_ns: i64) -> Result<Opti
     }
 }
 
+/// How far outside the requested range to look for files.
+///
+/// A file is named for the interval it covers, but archives written before
+/// that was true are named from their last row's timestamp, and off-chain
+/// archives are named on a clock replay no longer searches by. Either way a
+/// row inside the range can sit in a file whose name falls outside it, so
+/// widen the search and let each reader's own row filter decide what is in
+/// range. A second is far wider than the worst observed gap.
+const FILE_SEARCH_SLACK_NS: i64 = 1_000_000_000;
+
 pub fn discover_avro_files(
     partition_root: &Path,
     start_ns: i64,
@@ -218,10 +228,12 @@ pub fn discover_avro_files(
     if start_ns >= end_ns {
         return Ok(Vec::new());
     }
+    let search_start_ns = start_ns.saturating_sub(FILE_SEARCH_SLACK_NS);
+    let search_end_ns = end_ns.saturating_add(FILE_SEARCH_SLACK_NS);
 
     let mut files = Vec::new();
-    let mut day_start_ns = floor_to_utc_day_start(start_ns);
-    let end_day_start_ns = floor_to_utc_day_start(end_ns);
+    let mut day_start_ns = floor_to_utc_day_start(search_start_ns);
+    let end_day_start_ns = floor_to_utc_day_start(search_end_ns);
     while day_start_ns <= end_day_start_ns {
         let day_dir = dated_partition_dir(partition_root, day_start_ns)?;
         if day_dir.exists() {
@@ -234,7 +246,12 @@ pub fn discover_avro_files(
                 let Some(window) = parse_avro_file_name(&path) else {
                     continue;
                 };
-                if window_overlaps(window.start_ns, window.stop_ns, start_ns, end_ns) {
+                if window_overlaps(
+                    window.start_ns,
+                    window.stop_ns,
+                    search_start_ns,
+                    search_end_ns,
+                ) {
                     files.push(window);
                 }
             }
@@ -534,6 +551,59 @@ mod tests {
             ]
         );
         ensure_avro_files_cover_end(&files, end_ns, "feed").unwrap();
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    /// A legacy file is named from its last row rather than from its window,
+    /// so a row inside the replay range can sit in a file whose name ends
+    /// just before it. The search has to reach past the range to find it.
+    #[test]
+    fn discover_avro_files_reaches_past_the_requested_range() {
+        let root = unique_temp_dir("algo-mm-avro-slack");
+        let start_ns = 1_782_694_800_000_000_000;
+        let end_ns = start_ns + 60 * 1_000_000_000;
+        let day = dated_partition_dir(&root, start_ns).unwrap();
+        fs::create_dir_all(&day).unwrap();
+        // Ends 200ms before the range opens, but holds rows received inside it.
+        let before_stop = start_ns - 200_000_000;
+        fs::write(
+            day.join(format!("{}_{before_stop}.avro", start_ns - 900_000_000_000)),
+            b"",
+        )
+        .unwrap();
+        // Starts 200ms after the range closes, for the same reason.
+        let after_start = end_ns + 200_000_000;
+        fs::write(
+            day.join(format!("{after_start}_{}.avro", after_start + 1)),
+            b"",
+        )
+        .unwrap();
+        // Two seconds out on either side is beyond what mis-naming explains.
+        fs::write(
+            day.join(format!(
+                "{}_{}.avro",
+                start_ns - 10_000_000_000,
+                start_ns - 2_000_000_000
+            )),
+            b"",
+        )
+        .unwrap();
+        let far = end_ns + 2_000_000_000;
+        fs::write(day.join(format!("{far}_{}.avro", far + 1)), b"").unwrap();
+
+        let names = discover_avro_files(&root, start_ns, end_ns)
+            .unwrap()
+            .iter()
+            .map(|path| path.file_name().unwrap().to_str().unwrap().to_owned())
+            .collect::<Vec<_>>();
+
+        assert_eq!(
+            names,
+            vec![
+                format!("{}_{before_stop}.avro", start_ns - 900_000_000_000),
+                format!("{after_start}_{}.avro", after_start + 1),
+            ]
+        );
         fs::remove_dir_all(root).unwrap();
     }
 

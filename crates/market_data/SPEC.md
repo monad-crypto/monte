@@ -209,6 +209,14 @@ them: `<window_start_ns>_<window_end_ns>`, clipped at the run's start for its
 first file and at the writer's stop for its last. A file never claims coverage
 it does not have, and consecutive files leave no gap.
 
+Archives written before that was true are named from their last row, and
+off-chain ones are named on a clock replay no longer searches by, so a row
+inside a replay range can sit in a file whose name falls outside it. File
+discovery therefore searches one second either side of the requested range
+and leaves it to each reader's own row filter to decide what is in range.
+A second is far wider than the worst gap observed in practice, which is
+around 200ms.
+
 ## Kuru Market Data Writer Behavior
 
 ### Purpose
