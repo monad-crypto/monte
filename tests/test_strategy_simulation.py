@@ -927,7 +927,6 @@ class StrategySimulationTests(unittest.TestCase):
 
         expected_dir = self.FIXTURES / "simulations/kuru_monusdc_20260628_multi_strategy"
         expected_config = json.loads((expected_dir / "simulation.json").read_text())
-        expected_summary = json.loads((expected_dir / "summary.json").read_text())
         self.assertEqual(expected_config["start_ns"], 1_782_658_800_000_000_000)
         self.assertEqual(expected_config["end_ns"], 1_782_659_100_000_000_000)
         self.assertNotIn("strategy_path", expected_config)
