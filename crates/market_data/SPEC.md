@@ -31,6 +31,7 @@ Related documents:
 - [Coinbase Advanced Trade Public Market Data](#coinbase-advanced-trade-public-market-data)
 - [Replay Contract](#replay-contract)
 - [Timestamp Basis](#timestamp-basis)
+  - [Clock field per venue](#clock-field-per-venue)
 - [Kuru Market Data Writer Behavior](#kuru-market-data-writer-behavior)
   - [Purpose](#purpose)
   - [Scope](#scope)
@@ -183,18 +184,39 @@ authoritative order of events inside a feed.
 
 ## Timestamp Basis
 
-Every writer and every replay runs on one clock per venue, and live and replay
-use the same one, or a strategy would see one ordering in production and
-another in research.
+Replay stamps every market-data row with the time the data was received, and
+live stamps it the same way, so a strategy sees one ordering in production and
+in research. There is one exception: **on-chain venues** (Crystal, Kuru,
+Perpl, Drake) use the timestamp of the block that contains the event.
 
-- **On-chain venues** (Crystal, Kuru, Perpl, Drake) use the timestamp of the
-  block that contains the event. Blocks are the ordering the chain itself
-  gives, and replaying a historical range has to reproduce it exactly.
-- **Every other venue** uses the writer's local receive time, archived
-  alongside the exchange's own event time. Receive time is what a live
-  strategy actually had: exchange clocks lag, round to the millisecond, and
-  occasionally jump, so ordering by them puts events in an order no live
-  system ever saw.
+The exception is per venue, not per mode: it holds in live as well as replay.
+On-chain history is mostly back-generated from the chain rather than captured
+live, so for most of it there is no meaningful receive time at all, only
+whenever the backfill happened to run. The block is the ordering the chain
+itself gives, and it is the only clock a backfilled range and a live feed can
+agree on.
+
+Everywhere else, receive time is what a live strategy actually had: exchange
+clocks lag, round to the millisecond, and occasionally jump, so ordering by
+them puts events in an order no live system ever saw. Live delivers each
+packet whenever it arrives, which is that same clock.
+
+### Clock field per venue
+
+| Venue | Clock field | Also archived |
+| --- | --- | --- |
+| Binance, Bybit, Coinbase, Hyperliquid, Lighter, OKX | `receivedTimestampNs` | `timestampNs`, the exchange's event time |
+| Databento | `tsRecvNs` | `tsEventNs` |
+| HelloTrade | `timestampNs` | `sourceTimestampNs` |
+| Crystal, Kuru, Perpl, Drake | `timestampNs`, the block time | — |
+| On-chain snapshot streams | `snapshotTimestampNs`, the block time | — |
+
+Two things the field names do not say. Receive time is the capture writer's
+own clock for the websocket venues, but for Databento it is `ts_recv` as the
+DBN message carries it, which is Databento's gateway rather than our host.
+And HelloTrade is off-chain and stores receive time, but under `timestampNs`
+rather than `receivedTimestampNs`, the name the on-chain venues use for block
+time; its files carry a `timestamp_basis` metadata key saying which it is.
 
 That basis decides three things together, and they have to agree:
 
