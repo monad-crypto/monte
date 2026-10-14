@@ -499,7 +499,7 @@ fn window_overlaps(
         .unwrap_or(true)
 }
 
-fn dated_partition_dir(root: &Path, timestamp_ns: i64) -> Result<PathBuf> {
+pub fn dated_partition_dir(root: &Path, timestamp_ns: i64) -> Result<PathBuf> {
     let seconds = timestamp_ns.div_euclid(1_000_000_000);
     let dt = chrono::DateTime::from_timestamp(seconds, 0)
         .ok_or_else(|| anyhow!("timestamp out of range: {timestamp_ns}"))?;
