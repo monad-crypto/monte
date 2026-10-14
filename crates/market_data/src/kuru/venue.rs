@@ -282,7 +282,7 @@ impl OnchainVenue for KuruVenue {
         &self,
         state: &KuruState,
         market: usize,
-        _at: &BlockRef,
+        at: &BlockRef,
         timestamp_ns: i64,
     ) -> Result<Option<AvroValue>> {
         if !self.persists(timestamp_ns) {
@@ -291,6 +291,7 @@ impl OnchainVenue for KuruVenue {
         let book = &state.markets[market];
         build_snapshot_avro(
             timestamp_ns,
+            at.number,
             &book.orders,
             book.last_position.as_ref(),
             &self.params[market],

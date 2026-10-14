@@ -10,8 +10,20 @@
       "doc": "Unix epoch nanoseconds in UTC for the snapshot boundary."
     },
     {
+      "name": "snapshotBlockNumber",
+      "type": [
+        "null",
+        "long"
+      ],
+      "default": null,
+      "doc": "Block this snapshot is valid as of. Null in files written before the field existed, where the resume point is unknown rather than zero."
+    },
+    {
       "name": "lastBlockNumber",
-      "type": ["null", "long"],
+      "type": [
+        "null",
+        "long"
+      ],
       "default": null
     },
     {
@@ -29,7 +41,10 @@
     },
     {
       "name": "lastLogIndex",
-      "type": ["null", "long"],
+      "type": [
+        "null",
+        "long"
+      ],
       "default": null
     },
     {

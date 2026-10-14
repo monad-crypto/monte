@@ -11,7 +11,7 @@
 use super::files::{WindowFile, publish, published_through};
 use super::live::LiveSink;
 use super::source::LogSource;
-use super::{BlockRef, MarketKey, OnchainVenue};
+use super::{BlockRef, MarketKey, OnchainVenue, SeedBlock};
 use crate::evm_rpc::{RpcLog, parse_hex_u64};
 use anyhow::{Result, ensure};
 use apache_avro::{Codec, types::Value as AvroValue};
@@ -79,6 +79,15 @@ impl MarketWindow {
     }
 }
 
+/// Opt-in to starting capture from an empty book away from genesis.
+const ALLOW_EMPTY_BOOK_START: &str = "ALLOW_EMPTY_BOOK_START";
+
+fn empty_book_start_allowed() -> bool {
+    std::env::var(ALLOW_EMPTY_BOOK_START)
+        .map(|value| value.trim().eq_ignore_ascii_case("true"))
+        .unwrap_or(false)
+}
+
 impl<V: OnchainVenue> Engine<V> {
     /// Resume from the checkpoint in follow mode, or start at `start` from a
     /// seeded (or empty) book.
@@ -102,23 +111,38 @@ impl<V: OnchainVenue> Engine<V> {
             false => Some(&before),
         };
         let recovered = venue.seed(settings.root, target).await?;
+        let exchange = venue.exchange();
         let (state, last_block) = match recovered {
-            Some(seed) if seed.at + 1 >= start => {
-                let at = source.block(seed.at).await?;
-                (seed.state, at)
+            // The archive reaches `start`: resume exactly where it ends.
+            Some(seed) if matches!(seed.at, SeedBlock::At(at) if at + 1 >= start) => {
+                let SeedBlock::At(at) = seed.at else {
+                    unreachable!("guarded above")
+                };
+                (seed.state, source.block(at).await?)
             }
-            Some(_) => {
-                eprintln!(
-                    "{}: START_BLOCK {start} is past what the archive holds; starting from an empty book",
-                    venue.exchange()
+            // A book exists but cannot be carried to `start`. Starting empty
+            // here is silently wrong for a venue with no on-chain book to
+            // walk, so it has to be asked for.
+            Some(seed) => {
+                let reason = match seed.at {
+                    SeedBlock::At(at) => format!(
+                        "the archive reaches block {at}, behind START_BLOCK {start},                          so resuming would skip blocks {}..{start}",
+                        at + 1
+                    ),
+                    SeedBlock::Unknown => format!(
+                        "the newest snapshot predates `snapshotBlockNumber`, so the block it                          is valid as of is unknown; regenerate the {exchange} archive, or                          start it again from genesis"
+                    ),
+                };
+                ensure!(
+                    empty_book_start_allowed(),
+                    "{exchange}: refusing to start from an empty book: {reason}.                      An empty book is correct only at genesis; anywhere else it silently                      reports orders that rest on chain as absent. Set                      {ALLOW_EMPTY_BOOK_START}=true to start empty on purpose."
                 );
+                eprintln!("{exchange}: starting from an empty book on request: {reason}");
                 (venue.empty_state(), before.clone())
             }
+            // Nothing archived at all: at genesis an empty book is the truth.
             None => {
-                eprintln!(
-                    "{}: nothing to recover; starting from an empty book",
-                    venue.exchange()
-                );
+                eprintln!("{exchange}: nothing to recover; starting from an empty book");
                 (venue.empty_state(), before.clone())
             }
         };

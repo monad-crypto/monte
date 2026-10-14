@@ -17,7 +17,9 @@ use super::{CrystalConfig, CrystalMarket};
 use crate::avro_files::discover_avro_files_at_or_before;
 use crate::evm_rpc::{EvmRpcClient, RpcLog, parse_hex_u64};
 use crate::onchain::source::{STATE_LAG_DELAYS, retry_state_lag};
-use crate::onchain::{BlockOutput, BlockRef, DatasetSpec, Datasets, MarketKey, OnchainVenue, Seed};
+use crate::onchain::{
+    BlockOutput, BlockRef, DatasetSpec, Datasets, MarketKey, OnchainVenue, Seed, SeedBlock,
+};
 use algo_mm_core::Side;
 use algo_mm_engine::MarketDataUpdate;
 use anyhow::{Context, Result};
@@ -197,7 +199,7 @@ impl OnchainVenue for CrystalVenue {
             .map(|(market, orders)| CrystalBookState::from_orders(market.clone(), &orders))
             .collect();
         Ok(Some(Seed {
-            at: number,
+            at: SeedBlock::At(number),
             state: CrystalState { books },
         }))
     }

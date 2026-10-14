@@ -1539,6 +1539,7 @@
           "lastLogIndex": null,
           "lastTransactionHash": null,
           "marketId": 1,
+          "snapshotBlockNumber": 999,
           "snapshotTimestampNs": 1786633560000000000,
           "symbol": "BTCAUSDP"
         }
@@ -1552,6 +1553,7 @@
           "lastLogIndex": null,
           "lastTransactionHash": null,
           "marketId": 1,
+          "snapshotBlockNumber": 1059,
           "snapshotTimestampNs": 1786633620000000000,
           "symbol": "BTCAUSDP"
         }
@@ -1565,6 +1567,7 @@
           "lastLogIndex": null,
           "lastTransactionHash": null,
           "marketId": 1,
+          "snapshotBlockNumber": 1119,
           "snapshotTimestampNs": 1786633680000000000,
           "symbol": "BTCAUSDP"
         }
@@ -1578,6 +1581,7 @@
           "lastLogIndex": null,
           "lastTransactionHash": null,
           "marketId": 1,
+          "snapshotBlockNumber": 1179,
           "snapshotTimestampNs": 1786633740000000000,
           "symbol": "BTCAUSDP"
         }
@@ -1591,6 +1595,7 @@
           "lastLogIndex": null,
           "lastTransactionHash": null,
           "marketId": 1,
+          "snapshotBlockNumber": 1239,
           "snapshotTimestampNs": 1786633800000000000,
           "symbol": "BTCAUSDP"
         }
@@ -1606,6 +1611,7 @@
           "lastLogIndex": null,
           "lastTransactionHash": null,
           "marketId": 10,
+          "snapshotBlockNumber": 999,
           "snapshotTimestampNs": 1786633560000000000,
           "symbol": "MONAUSDP"
         }
@@ -1686,6 +1692,7 @@
           "lastLogIndex": 2,
           "lastTransactionHash": "000000000000000000000000000000000000000000000000000000000000041a",
           "marketId": 10,
+          "snapshotBlockNumber": 1059,
           "snapshotTimestampNs": 1786633620000000000,
           "symbol": "MONAUSDP"
         }
@@ -1753,6 +1760,7 @@
           "lastLogIndex": 9223372036854775807,
           "lastTransactionHash": "0000000000000000000000000000000000000000000000000000000000000000",
           "marketId": 10,
+          "snapshotBlockNumber": 1119,
           "snapshotTimestampNs": 1786633680000000000,
           "symbol": "MONAUSDP"
         }
@@ -1833,6 +1841,7 @@
           "lastLogIndex": 3,
           "lastTransactionHash": "0000000000000000000000000000000000000000000000000000000000000492",
           "marketId": 10,
+          "snapshotBlockNumber": 1179,
           "snapshotTimestampNs": 1786633740000000000,
           "symbol": "MONAUSDP"
         }
@@ -1913,6 +1922,7 @@
           "lastLogIndex": 3,
           "lastTransactionHash": "0000000000000000000000000000000000000000000000000000000000000492",
           "marketId": 10,
+          "snapshotBlockNumber": 1239,
           "snapshotTimestampNs": 1786633800000000000,
           "symbol": "MONAUSDP"
         }
@@ -1928,6 +1938,7 @@
           "lastLogIndex": null,
           "lastTransactionHash": null,
           "marketId": 20,
+          "snapshotBlockNumber": 999,
           "snapshotTimestampNs": 1786633560000000000,
           "symbol": "ETHAUSDP"
         }
@@ -1941,6 +1952,7 @@
           "lastLogIndex": null,
           "lastTransactionHash": null,
           "marketId": 20,
+          "snapshotBlockNumber": 1059,
           "snapshotTimestampNs": 1786633620000000000,
           "symbol": "ETHAUSDP"
         }
@@ -1954,6 +1966,7 @@
           "lastLogIndex": null,
           "lastTransactionHash": null,
           "marketId": 20,
+          "snapshotBlockNumber": 1119,
           "snapshotTimestampNs": 1786633680000000000,
           "symbol": "ETHAUSDP"
         }
@@ -1967,6 +1980,7 @@
           "lastLogIndex": null,
           "lastTransactionHash": null,
           "marketId": 20,
+          "snapshotBlockNumber": 1179,
           "snapshotTimestampNs": 1786633740000000000,
           "symbol": "ETHAUSDP"
         }
@@ -1980,6 +1994,7 @@
           "lastLogIndex": null,
           "lastTransactionHash": null,
           "marketId": 20,
+          "snapshotBlockNumber": 1239,
           "snapshotTimestampNs": 1786633800000000000,
           "symbol": "ETHAUSDP"
         }
@@ -1995,6 +2010,7 @@
           "lastLogIndex": null,
           "lastTransactionHash": null,
           "marketId": 30,
+          "snapshotBlockNumber": 999,
           "snapshotTimestampNs": 1786633560000000000,
           "symbol": "SOLAUSDPV1"
         }
@@ -2008,6 +2024,7 @@
           "lastLogIndex": null,
           "lastTransactionHash": null,
           "marketId": 30,
+          "snapshotBlockNumber": 1059,
           "snapshotTimestampNs": 1786633620000000000,
           "symbol": "SOLAUSDPV1"
         }
@@ -2021,6 +2038,7 @@
           "lastLogIndex": null,
           "lastTransactionHash": null,
           "marketId": 30,
+          "snapshotBlockNumber": 1119,
           "snapshotTimestampNs": 1786633680000000000,
           "symbol": "SOLAUSDPV1"
         }
@@ -2034,6 +2052,7 @@
           "lastLogIndex": null,
           "lastTransactionHash": null,
           "marketId": 30,
+          "snapshotBlockNumber": 1179,
           "snapshotTimestampNs": 1786633740000000000,
           "symbol": "SOLAUSDPV1"
         }
@@ -2047,6 +2066,7 @@
           "lastLogIndex": null,
           "lastTransactionHash": null,
           "marketId": 30,
+          "snapshotBlockNumber": 1239,
           "snapshotTimestampNs": 1786633800000000000,
           "symbol": "SOLAUSDPV1"
         }
@@ -2062,6 +2082,7 @@
           "lastLogIndex": null,
           "lastTransactionHash": null,
           "marketId": 31,
+          "snapshotBlockNumber": 999,
           "snapshotTimestampNs": 1786633560000000000,
           "symbol": "SOLAUSDP"
         }
@@ -2075,6 +2096,7 @@
           "lastLogIndex": null,
           "lastTransactionHash": null,
           "marketId": 31,
+          "snapshotBlockNumber": 1059,
           "snapshotTimestampNs": 1786633620000000000,
           "symbol": "SOLAUSDP"
         }
@@ -2088,6 +2110,7 @@
           "lastLogIndex": null,
           "lastTransactionHash": null,
           "marketId": 31,
+          "snapshotBlockNumber": 1119,
           "snapshotTimestampNs": 1786633680000000000,
           "symbol": "SOLAUSDP"
         }
@@ -2101,6 +2124,7 @@
           "lastLogIndex": null,
           "lastTransactionHash": null,
           "marketId": 31,
+          "snapshotBlockNumber": 1179,
           "snapshotTimestampNs": 1786633740000000000,
           "symbol": "SOLAUSDP"
         }
@@ -2114,6 +2138,7 @@
           "lastLogIndex": null,
           "lastTransactionHash": null,
           "marketId": 31,
+          "snapshotBlockNumber": 1239,
           "snapshotTimestampNs": 1786633800000000000,
           "symbol": "SOLAUSDP"
         }
@@ -2129,6 +2154,7 @@
           "lastLogIndex": null,
           "lastTransactionHash": null,
           "marketId": 40,
+          "snapshotBlockNumber": 999,
           "snapshotTimestampNs": 1786633560000000000,
           "symbol": "HYPEAUSDP"
         }
@@ -2142,6 +2168,7 @@
           "lastLogIndex": null,
           "lastTransactionHash": null,
           "marketId": 40,
+          "snapshotBlockNumber": 1059,
           "snapshotTimestampNs": 1786633620000000000,
           "symbol": "HYPEAUSDP"
         }
@@ -2155,6 +2182,7 @@
           "lastLogIndex": null,
           "lastTransactionHash": null,
           "marketId": 40,
+          "snapshotBlockNumber": 1119,
           "snapshotTimestampNs": 1786633680000000000,
           "symbol": "HYPEAUSDP"
         }
@@ -2168,6 +2196,7 @@
           "lastLogIndex": null,
           "lastTransactionHash": null,
           "marketId": 40,
+          "snapshotBlockNumber": 1179,
           "snapshotTimestampNs": 1786633740000000000,
           "symbol": "HYPEAUSDP"
         }
@@ -2181,6 +2210,7 @@
           "lastLogIndex": null,
           "lastTransactionHash": null,
           "marketId": 40,
+          "snapshotBlockNumber": 1239,
           "snapshotTimestampNs": 1786633800000000000,
           "symbol": "HYPEAUSDP"
         }
@@ -2196,6 +2226,7 @@
           "lastLogIndex": null,
           "lastTransactionHash": null,
           "marketId": 50,
+          "snapshotBlockNumber": 999,
           "snapshotTimestampNs": 1786633560000000000,
           "symbol": "ZECAUSDP"
         }
@@ -2209,6 +2240,7 @@
           "lastLogIndex": null,
           "lastTransactionHash": null,
           "marketId": 50,
+          "snapshotBlockNumber": 1059,
           "snapshotTimestampNs": 1786633620000000000,
           "symbol": "ZECAUSDP"
         }
@@ -2222,6 +2254,7 @@
           "lastLogIndex": null,
           "lastTransactionHash": null,
           "marketId": 50,
+          "snapshotBlockNumber": 1119,
           "snapshotTimestampNs": 1786633680000000000,
           "symbol": "ZECAUSDP"
         }
@@ -2235,6 +2268,7 @@
           "lastLogIndex": null,
           "lastTransactionHash": null,
           "marketId": 50,
+          "snapshotBlockNumber": 1179,
           "snapshotTimestampNs": 1786633740000000000,
           "symbol": "ZECAUSDP"
         }
@@ -2248,6 +2282,7 @@
           "lastLogIndex": null,
           "lastTransactionHash": null,
           "marketId": 50,
+          "snapshotBlockNumber": 1239,
           "snapshotTimestampNs": 1786633800000000000,
           "symbol": "ZECAUSDP"
         }
@@ -2263,6 +2298,7 @@
           "lastLogIndex": null,
           "lastTransactionHash": null,
           "marketId": 60,
+          "snapshotBlockNumber": 999,
           "snapshotTimestampNs": 1786633560000000000,
           "symbol": "LITAUSDP"
         }
@@ -2276,6 +2312,7 @@
           "lastLogIndex": null,
           "lastTransactionHash": null,
           "marketId": 60,
+          "snapshotBlockNumber": 1059,
           "snapshotTimestampNs": 1786633620000000000,
           "symbol": "LITAUSDP"
         }
@@ -2289,6 +2326,7 @@
           "lastLogIndex": null,
           "lastTransactionHash": null,
           "marketId": 60,
+          "snapshotBlockNumber": 1119,
           "snapshotTimestampNs": 1786633680000000000,
           "symbol": "LITAUSDP"
         }
@@ -2302,6 +2340,7 @@
           "lastLogIndex": null,
           "lastTransactionHash": null,
           "marketId": 60,
+          "snapshotBlockNumber": 1179,
           "snapshotTimestampNs": 1786633740000000000,
           "symbol": "LITAUSDP"
         }
@@ -2315,6 +2354,7 @@
           "lastLogIndex": null,
           "lastTransactionHash": null,
           "marketId": 60,
+          "snapshotBlockNumber": 1239,
           "snapshotTimestampNs": 1786633800000000000,
           "symbol": "LITAUSDP"
         }
@@ -2330,6 +2370,7 @@
           "lastLogIndex": null,
           "lastTransactionHash": null,
           "marketId": 90,
+          "snapshotBlockNumber": 999,
           "snapshotTimestampNs": 1786633560000000000,
           "symbol": "PUMPAUSDP"
         }
@@ -2343,6 +2384,7 @@
           "lastLogIndex": null,
           "lastTransactionHash": null,
           "marketId": 90,
+          "snapshotBlockNumber": 1059,
           "snapshotTimestampNs": 1786633620000000000,
           "symbol": "PUMPAUSDP"
         }
@@ -2356,6 +2398,7 @@
           "lastLogIndex": null,
           "lastTransactionHash": null,
           "marketId": 90,
+          "snapshotBlockNumber": 1119,
           "snapshotTimestampNs": 1786633680000000000,
           "symbol": "PUMPAUSDP"
         }
@@ -2369,6 +2412,7 @@
           "lastLogIndex": null,
           "lastTransactionHash": null,
           "marketId": 90,
+          "snapshotBlockNumber": 1179,
           "snapshotTimestampNs": 1786633740000000000,
           "symbol": "PUMPAUSDP"
         }
@@ -2382,6 +2426,7 @@
           "lastLogIndex": null,
           "lastTransactionHash": null,
           "marketId": 90,
+          "snapshotBlockNumber": 1239,
           "snapshotTimestampNs": 1786633800000000000,
           "symbol": "PUMPAUSDP"
         }

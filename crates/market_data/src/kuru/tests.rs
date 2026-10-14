@@ -95,6 +95,7 @@ fn snapshot_metadata_uses_last_applied_market_position() {
 
     let value = build_snapshot_avro(
         1_782_061_500_000_000_000,
+        9_900_001,
         &orders,
         last_position.as_ref(),
         &params,

@@ -262,13 +262,19 @@ impl OnchainVenue for PerplVenue {
         &self,
         state: &PerplState,
         market: usize,
-        _at: &BlockRef,
+        at: &BlockRef,
         timestamp_ns: i64,
     ) -> Result<Option<AvroValue>> {
         if !self.persists(timestamp_ns) {
             return Ok(None);
         }
-        build_snapshot_avro(timestamp_ns, &state.markets[market], &self.configs[market]).map(Some)
+        build_snapshot_avro(
+            timestamp_ns,
+            at.number,
+            &state.markets[market],
+            &self.configs[market],
+        )
+        .map(Some)
     }
 
     fn live_snapshot(

@@ -5,7 +5,9 @@
 //! market's own order book. An event that names no market is attributed by
 //! finding the book its order rests on.
 use super::*;
-use crate::onchain::{BlockOutput, BlockRef, DatasetSpec, Datasets, MarketKey, OnchainVenue, Seed};
+use crate::onchain::{
+    BlockOutput, BlockRef, DatasetSpec, Datasets, MarketKey, OnchainVenue, Seed, SeedBlock,
+};
 use algo_mm_engine::MarketDataUpdate;
 use apache_avro::types::Value as AvroValue;
 use serde_json::{Value as JsonValue, json};
@@ -207,7 +209,7 @@ impl<R: BookReader> OnchainVenue for DrakeVenue<R> {
         };
         let state = self.walk(at).await?;
         Ok(Some(Seed {
-            at: at.number,
+            at: SeedBlock::At(at.number),
             state,
         }))
     }
@@ -305,13 +307,19 @@ impl<R: BookReader> OnchainVenue for DrakeVenue<R> {
         &self,
         state: &DrakeState,
         market: usize,
-        _at: &BlockRef,
+        at: &BlockRef,
         timestamp_ns: i64,
     ) -> Result<Option<AvroValue>> {
         if !self.persists(timestamp_ns) {
             return Ok(None);
         }
-        build_snapshot_avro(timestamp_ns, &state.markets[market], &self.configs[market]).map(Some)
+        build_snapshot_avro(
+            timestamp_ns,
+            at.number,
+            &state.markets[market],
+            &self.configs[market],
+        )
+        .map(Some)
     }
 
     fn live_snapshot(

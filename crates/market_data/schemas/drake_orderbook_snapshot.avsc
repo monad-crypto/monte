@@ -4,16 +4,55 @@
   "namespace": "io.drake.marketdata.orderbook.v1",
   "doc": "Derived Drake full order-by-order order book snapshot reconstructed from on-chain order events.",
   "fields": [
-    { "name": "snapshotTimestampNs", "type": "long" },
-    { "name": "marketId", "type": "long" },
-    { "name": "symbol", "type": "string" },
-    { "name": "lastBlockNumber", "type": ["null", "long"], "default": null },
     {
-      "name": "lastTransactionHash",
-      "type": ["null", { "type": "fixed", "name": "SnapshotHash32", "size": 32 }],
+      "name": "snapshotTimestampNs",
+      "type": "long"
+    },
+    {
+      "name": "snapshotBlockNumber",
+      "type": [
+        "null",
+        "long"
+      ],
+      "default": null,
+      "doc": "Block this snapshot is valid as of. Null in files written before the field existed, where the resume point is unknown rather than zero."
+    },
+    {
+      "name": "marketId",
+      "type": "long"
+    },
+    {
+      "name": "symbol",
+      "type": "string"
+    },
+    {
+      "name": "lastBlockNumber",
+      "type": [
+        "null",
+        "long"
+      ],
       "default": null
     },
-    { "name": "lastLogIndex", "type": ["null", "long"], "default": null },
+    {
+      "name": "lastTransactionHash",
+      "type": [
+        "null",
+        {
+          "type": "fixed",
+          "name": "SnapshotHash32",
+          "size": 32
+        }
+      ],
+      "default": null
+    },
+    {
+      "name": "lastLogIndex",
+      "type": [
+        "null",
+        "long"
+      ],
+      "default": null
+    },
     {
       "name": "bids",
       "type": {
@@ -22,16 +61,70 @@
           "type": "record",
           "name": "BidOrder",
           "fields": [
-            { "name": "orderId", "type": "long" },
-            { "name": "portfolio", "type": { "type": "fixed", "name": "SnapshotAddress20", "size": 20 } },
-            { "name": "priceRaw", "type": { "type": "bytes", "logicalType": "decimal", "precision": 78, "scale": 0 } },
-            { "name": "price", "type": { "type": "bytes", "logicalType": "decimal", "precision": 84, "scale": 6 } },
-            { "name": "sizeRaw", "type": { "type": "bytes", "logicalType": "decimal", "precision": 78, "scale": 0 } },
-            { "name": "size", "type": { "type": "bytes", "logicalType": "decimal", "precision": 84, "scale": 6 } },
-            { "name": "reduceOnly", "type": "boolean" },
-            { "name": "queueSequence", "type": "long" },
-            { "name": "lastBlockNumber", "type": "long" },
-            { "name": "lastLogIndex", "type": "long" }
+            {
+              "name": "orderId",
+              "type": "long"
+            },
+            {
+              "name": "portfolio",
+              "type": {
+                "type": "fixed",
+                "name": "SnapshotAddress20",
+                "size": 20
+              }
+            },
+            {
+              "name": "priceRaw",
+              "type": {
+                "type": "bytes",
+                "logicalType": "decimal",
+                "precision": 78,
+                "scale": 0
+              }
+            },
+            {
+              "name": "price",
+              "type": {
+                "type": "bytes",
+                "logicalType": "decimal",
+                "precision": 84,
+                "scale": 6
+              }
+            },
+            {
+              "name": "sizeRaw",
+              "type": {
+                "type": "bytes",
+                "logicalType": "decimal",
+                "precision": 78,
+                "scale": 0
+              }
+            },
+            {
+              "name": "size",
+              "type": {
+                "type": "bytes",
+                "logicalType": "decimal",
+                "precision": 84,
+                "scale": 6
+              }
+            },
+            {
+              "name": "reduceOnly",
+              "type": "boolean"
+            },
+            {
+              "name": "queueSequence",
+              "type": "long"
+            },
+            {
+              "name": "lastBlockNumber",
+              "type": "long"
+            },
+            {
+              "name": "lastLogIndex",
+              "type": "long"
+            }
           ]
         }
       }
@@ -44,16 +137,66 @@
           "type": "record",
           "name": "AskOrder",
           "fields": [
-            { "name": "orderId", "type": "long" },
-            { "name": "portfolio", "type": "SnapshotAddress20" },
-            { "name": "priceRaw", "type": { "type": "bytes", "logicalType": "decimal", "precision": 78, "scale": 0 } },
-            { "name": "price", "type": { "type": "bytes", "logicalType": "decimal", "precision": 84, "scale": 6 } },
-            { "name": "sizeRaw", "type": { "type": "bytes", "logicalType": "decimal", "precision": 78, "scale": 0 } },
-            { "name": "size", "type": { "type": "bytes", "logicalType": "decimal", "precision": 84, "scale": 6 } },
-            { "name": "reduceOnly", "type": "boolean" },
-            { "name": "queueSequence", "type": "long" },
-            { "name": "lastBlockNumber", "type": "long" },
-            { "name": "lastLogIndex", "type": "long" }
+            {
+              "name": "orderId",
+              "type": "long"
+            },
+            {
+              "name": "portfolio",
+              "type": "SnapshotAddress20"
+            },
+            {
+              "name": "priceRaw",
+              "type": {
+                "type": "bytes",
+                "logicalType": "decimal",
+                "precision": 78,
+                "scale": 0
+              }
+            },
+            {
+              "name": "price",
+              "type": {
+                "type": "bytes",
+                "logicalType": "decimal",
+                "precision": 84,
+                "scale": 6
+              }
+            },
+            {
+              "name": "sizeRaw",
+              "type": {
+                "type": "bytes",
+                "logicalType": "decimal",
+                "precision": 78,
+                "scale": 0
+              }
+            },
+            {
+              "name": "size",
+              "type": {
+                "type": "bytes",
+                "logicalType": "decimal",
+                "precision": 84,
+                "scale": 6
+              }
+            },
+            {
+              "name": "reduceOnly",
+              "type": "boolean"
+            },
+            {
+              "name": "queueSequence",
+              "type": "long"
+            },
+            {
+              "name": "lastBlockNumber",
+              "type": "long"
+            },
+            {
+              "name": "lastLogIndex",
+              "type": "long"
+            }
           ]
         }
       }

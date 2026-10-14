@@ -187,6 +187,7 @@ pub(super) fn build_incremental_avro(event: &DecodedEvent, params: &MarketParams
 
 pub(super) fn build_snapshot_avro(
     snapshot_timestamp_ns: i64,
+    snapshot_block_number: u64,
     orders: &HashMap<u64, ActiveOrder>,
     last_position: Option<&PersistedPosition>,
     params: &MarketParams,
@@ -225,6 +226,10 @@ pub(super) fn build_snapshot_avro(
         (
             "snapshotTimestampNs".to_string(),
             Value::Long(snapshot_timestamp_ns),
+        ),
+        (
+            "snapshotBlockNumber".to_string(),
+            Value::Union(1, Box::new(Value::Long(snapshot_block_number as i64))),
         ),
         (
             "lastBlockNumber".to_string(),

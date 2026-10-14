@@ -5,7 +5,7 @@
 //! engine only has to re-capture at most a minute of blocks after it.
 use super::*;
 use crate::avro_files::discover_avro_files_at_or_before;
-use crate::onchain::Seed;
+use crate::onchain::{Seed, SeedBlock};
 use apache_avro::{Reader, types::Value as AvroValue};
 use std::fs::File;
 use std::path::{Path, PathBuf};
@@ -93,15 +93,17 @@ fn active_order(value: &AvroValue) -> Result<ActiveOrder> {
     })
 }
 
-/// The newest snapshot for `market_id` at or before `target_ns`, as a book.
+/// The newest snapshot for `market_id` at or before `target_ns`, as a book
+/// and the block it is valid as of. That block is `None` in files written
+/// before `snapshotBlockNumber` existed.
 fn newest_snapshot(
     root: &Path,
     market_id: u64,
     target_ns: i64,
-) -> Result<Option<PerplMarketState>> {
+) -> Result<Option<(PerplMarketState, Option<u64>)>> {
     let partition = market_data_partition_root(root, "orderbook_snapshots", market_id);
     for path in discover_avro_files_at_or_before(&partition, target_ns)? {
-        let mut newest: Option<PerplMarketState> = None;
+        let mut newest: Option<(PerplMarketState, Option<u64>)> = None;
         let mut newest_ns = i64::MIN;
         for value in Reader::new(File::open(&path)?)? {
             let AvroValue::Record(fields) = value? else {
@@ -131,8 +133,11 @@ fn newest_snapshot(
                 log_index: u64::try_from(optional_long(&fields, "lastLogIndex").unwrap_or(0))?,
                 transaction_hash_hex: String::new(),
             });
+            let snapshot_block = optional_long(&fields, "snapshotBlockNumber")
+                .map(u64::try_from)
+                .transpose()?;
             newest_ns = stamp;
-            newest = Some(book);
+            newest = Some((book, snapshot_block));
         }
         if newest.is_some() {
             return Ok(newest);
@@ -149,27 +154,36 @@ pub(super) fn recover(
     target_ns: i64,
 ) -> Result<Option<Seed<PerplState>>> {
     let mut markets = Vec::with_capacity(configs.len());
-    let mut at: Option<u64> = None;
+    // Every market is snapshotted at the same block, so these agree. Take the
+    // earliest anyway: a market the engine had not reached yet must not be
+    // skipped. A market with no usable block makes the whole resume unknown,
+    // because the book would be carried forward from a point we cannot name.
+    let mut at: Option<SeedBlock> = None;
+    let mut recovered_any = false;
     for config in configs {
-        let book = newest_snapshot(root, config.id, target_ns)?;
-        match book {
-            Some(book) => {
-                if let Some(position) = &book.last_position {
-                    // Resume from the earliest market, so none is skipped.
-                    at = Some(at.map_or(position.block_number, |seen: u64| {
-                        seen.min(position.block_number)
-                    }));
-                }
+        match newest_snapshot(root, config.id, target_ns)? {
+            Some((book, snapshot_block)) => {
+                recovered_any = true;
+                at = Some(match (at, snapshot_block) {
+                    (Some(SeedBlock::Unknown), _) | (_, None) => SeedBlock::Unknown,
+                    (None, Some(block)) => SeedBlock::At(block),
+                    (Some(SeedBlock::At(seen)), Some(block)) => SeedBlock::At(seen.min(block)),
+                });
                 markets.push(book);
             }
+            // Never archived: an empty book for this market is the truth, and
+            // it says nothing about where the venue resumes.
             None => markets.push(PerplMarketState {
                 market_id: config.id,
                 ..Default::default()
             }),
         }
     }
-    Ok(at.map(|at| Seed {
-        at,
+    if !recovered_any {
+        return Ok(None);
+    }
+    Ok(Some(Seed {
+        at: at.unwrap_or(SeedBlock::Unknown),
         state: PerplState { markets },
     }))
 }

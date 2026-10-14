@@ -342,6 +342,7 @@ fn order_context_fields(order_id: u64, order: Option<&ActiveOrder>) -> Vec<(Stri
 
 pub(super) fn build_snapshot_avro(
     snapshot_timestamp_ns: i64,
+    snapshot_block_number: u64,
     book: &DrakeMarketState,
     config: &MarketConfig,
 ) -> Result<Value> {
@@ -373,6 +374,10 @@ pub(super) fn build_snapshot_avro(
         (
             "snapshotTimestampNs".to_string(),
             Value::Long(snapshot_timestamp_ns),
+        ),
+        (
+            "snapshotBlockNumber".to_string(),
+            Value::Union(1, Box::new(Value::Long(snapshot_block_number as i64))),
         ),
         ("marketId".to_string(), Value::Long(config.id as i64)),
         ("symbol".to_string(), Value::String(config.symbol.clone())),

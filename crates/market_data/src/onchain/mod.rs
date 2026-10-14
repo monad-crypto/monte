@@ -63,10 +63,22 @@ pub(crate) struct BlockOutput {
     pub live: Vec<(usize, MarketDataUpdate)>,
 }
 
+/// The block a recovered book is valid as of.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum SeedBlock {
+    /// The snapshot recorded the block it was taken at.
+    At(u64),
+    /// The snapshot predates `snapshotBlockNumber`, so the book is readable
+    /// but there is no honest way to say where to resume it from. Guessing
+    /// from the newest event each market happened to see is what let a quiet
+    /// market drag the resume point back and hand capture an empty book.
+    Unknown,
+}
+
 /// A recovered book, and the number of the block it is valid as of. The
 /// engine fetches that block's header, so a venue never synthesises one.
 pub(crate) struct Seed<S> {
-    pub at: u64,
+    pub at: SeedBlock,
     pub state: S,
 }
 
