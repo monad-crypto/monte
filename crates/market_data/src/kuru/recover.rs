@@ -91,6 +91,10 @@ pub(super) fn recover(
     // skipped, and treat a snapshot with no block as unknown rather than
     // carrying the book forward from a point we cannot name.
     let mut at: Option<SeedBlock> = None;
+    // The derived block is venue-wide and every market snapshots at the same
+    // boundary, so this resolves once. Deriving per market would walk every
+    // market's partition tree once per market.
+    let mut derived: Option<(i64, Option<u64>)> = None;
     let mut recovered_any = false;
     for address_hex in addresses {
         let address_hex = address_hex.clone();
@@ -133,11 +137,18 @@ pub(super) fn recover(
                 // the incremental stream still records.
                 let snapshot_block = match snapshot_block {
                     Some(block) => Some(block),
-                    None => newest_event_block_before(
-                        &root.join(KURU_DATA_DIR_NAME).join("incremental"),
-                        addresses,
-                        snapshot_ns,
-                    )?,
+                    None => match derived {
+                        Some((ns, block)) if ns == snapshot_ns => block,
+                        _ => {
+                            let block = newest_event_block_before(
+                                &root.join(KURU_DATA_DIR_NAME).join("incremental"),
+                                addresses,
+                                snapshot_ns,
+                            )?;
+                            derived = Some((snapshot_ns, block));
+                            block
+                        }
+                    },
                 };
                 at = Some(match (at, snapshot_block) {
                     (Some(SeedBlock::Unknown), _) | (_, None) => SeedBlock::Unknown,
