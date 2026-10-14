@@ -693,26 +693,41 @@ async fn a_venue_is_applied_at_blocks_it_schedules_even_with_no_logs() {
     let _ = fs::remove_dir_all(&root);
 }
 
-/// An empty book is the truth only at genesis. Anywhere else it reports
-/// orders that rest on chain as absent, and capture used to do that silently,
-/// which is how Kuru and Drake spent an afternoon writing wrong snapshots.
+/// A book that stops short of `START_BLOCK` is carried forward by replaying
+/// the gap, not by starting at `START_BLOCK` from a stale or empty one. The
+/// blocks between were never captured, so capture them now.
 #[tokio::test]
-async fn an_archive_that_cannot_reach_the_start_is_refused() {
+async fn an_archive_behind_the_start_is_replayed_forward() {
     let root = temp_root("seed-behind");
     let source = FakeSource { quiet: 0..0 };
     let settings = settings(&root, false);
+    let applied = Rc::new(RefCell::new(Vec::new()));
     let venue = FakeVenue {
         force_seed: Some(SeedBlock::At(900)),
+        applied: applied.clone(),
         ..venue()
     };
 
-    let Err(error) = Engine::open(venue, &source, &settings, 1_000).await else {
-        panic!("a seed behind START_BLOCK must not start from an empty book");
-    };
+    let mut engine = Engine::open(venue, &source, &settings, 1_000)
+        .await
+        .expect("a seed behind START_BLOCK is replayed, not refused");
+    engine
+        .capture_to(&source, &settings, &mut RecordingSink::default(), 1_010)
+        .await
+        .unwrap();
 
-    let message = format!("{error:#}");
-    assert!(message.contains("behind START_BLOCK 1000"), "{message}");
-    assert!(message.contains("ALLOW_EMPTY_BOOK_START"), "{message}");
+    // The fake only carries logs on every fifth block, so the first applied
+    // block is the first one after the snapshot that has any.
+    let applied = applied.borrow();
+    let first = applied.first().copied().expect("blocks were applied");
+    assert!(
+        (901..1_000).contains(&first),
+        "replay starts in the gap after the snapshot, not at START_BLOCK: {applied:?}"
+    );
+    assert!(
+        applied.contains(&1_000),
+        "the gap is captured through START_BLOCK: {applied:?}"
+    );
     let _ = std::fs::remove_dir_all(&root);
 }
 

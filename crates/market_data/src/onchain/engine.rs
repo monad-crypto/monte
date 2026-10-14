@@ -11,7 +11,7 @@
 use super::files::{WindowFile, publish, published_through};
 use super::live::LiveSink;
 use super::source::LogSource;
-use super::{BlockRef, MarketKey, OnchainVenue, SeedBlock};
+use super::{BlockRef, MarketKey, OnchainVenue, Seed, SeedBlock};
 use crate::evm_rpc::{RpcLog, parse_hex_u64};
 use anyhow::{Result, ensure};
 use apache_avro::{Codec, types::Value as AvroValue};
@@ -113,31 +113,46 @@ impl<V: OnchainVenue> Engine<V> {
         let recovered = venue.seed(settings.root, target).await?;
         let exchange = venue.exchange();
         let (state, last_block) = match recovered {
-            // The archive reaches `start`: resume exactly where it ends.
-            Some(seed) if matches!(seed.at, SeedBlock::At(at) if at + 1 >= start) => {
-                let SeedBlock::At(at) = seed.at else {
-                    unreachable!("guarded above")
-                };
-                (seed.state, source.block(at).await?)
-            }
-            // A book exists but cannot be carried to `start`. Starting empty
-            // here is silently wrong for a venue with no on-chain book to
-            // walk, so it has to be asked for.
-            Some(seed) => {
-                let reason = match seed.at {
-                    SeedBlock::At(at) => format!(
-                        "the archive reaches block {at}, behind START_BLOCK {start},                          so resuming would skip blocks {}..{start}",
+            // Resume where the book is actually valid, even when that is
+            // behind `start`. Carrying a stale book forward to `start` would
+            // miss everything in between, and an empty one is worse: it
+            // reports orders resting on chain as absent. Replaying from the
+            // snapshot re-derives the gap, and `published_through_ns` keeps
+            // windows already on disk from being written twice, so blocks
+            // that were never captured get captured now.
+            Some(Seed {
+                at: SeedBlock::At(at),
+                state,
+            }) => {
+                if at + 1 < start {
+                    eprintln!(
+                        "{exchange}: archive is valid as of block {at}, behind START_BLOCK \
+                         {start}; replaying {}..{start} to carry the book forward",
                         at + 1
-                    ),
-                    SeedBlock::Unknown => format!(
-                        "the newest snapshot predates `snapshotBlockNumber`, so the block it                          is valid as of is unknown; regenerate the {exchange} archive, or                          start it again from genesis"
-                    ),
-                };
+                    );
+                }
+                (state, source.block(at).await?)
+            }
+            // The snapshot cannot say which block it is valid as of, so there
+            // is no point to replay from. Guessing is what handed capture an
+            // empty book in the first place.
+            Some(Seed {
+                at: SeedBlock::Unknown,
+                ..
+            }) => {
                 ensure!(
                     empty_book_start_allowed(),
-                    "{exchange}: refusing to start from an empty book: {reason}.                      An empty book is correct only at genesis; anywhere else it silently                      reports orders that rest on chain as absent. Set                      {ALLOW_EMPTY_BOOK_START}=true to start empty on purpose."
+                    "{exchange}: refusing to start from an empty book: the newest snapshot \
+                     predates `snapshotBlockNumber`, so the block it is valid as of is \
+                     unknown. An empty book is correct only at genesis; anywhere else it \
+                     silently reports orders that rest on chain as absent. Regenerate the \
+                     {exchange} archive, or set {ALLOW_EMPTY_BOOK_START}=true to start \
+                     empty on purpose."
                 );
-                eprintln!("{exchange}: starting from an empty book on request: {reason}");
+                eprintln!(
+                    "{exchange}: starting from an empty book on request; the newest \
+                     snapshot does not say which block it is valid as of"
+                );
                 (venue.empty_state(), before.clone())
             }
             // Nothing archived at all: at genesis an empty book is the truth.
