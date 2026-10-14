@@ -6,6 +6,7 @@
 //! be re-captured after one.
 use super::*;
 use crate::avro_files::discover_avro_files_at_or_before;
+use crate::onchain::files::newest_event_block_before;
 use crate::onchain::{Seed, SeedBlock};
 use apache_avro::{Reader, types::Value as AvroValue};
 use std::fs::File;
@@ -102,10 +103,10 @@ fn newest_snapshot(
     root: &Path,
     market_id: u64,
     target_ns: i64,
-) -> Result<Option<(DrakeMarketState, Option<u64>)>> {
+) -> Result<Option<(DrakeMarketState, Option<u64>, i64)>> {
     let partition = market_data_partition_root(root, "orderbook_snapshots", market_id);
     for path in discover_avro_files_at_or_before(&partition, target_ns)? {
-        let mut newest: Option<(DrakeMarketState, Option<u64>)> = None;
+        let mut newest: Option<(DrakeMarketState, Option<u64>, i64)> = None;
         let mut newest_ns = i64::MIN;
         for value in Reader::new(File::open(&path)?)? {
             let AvroValue::Record(fields) = value? else {
@@ -140,7 +141,7 @@ fn newest_snapshot(
             let snapshot_block = optional_long(&fields, "snapshotBlockNumber")
                 .map(u64::try_from)
                 .transpose()?;
-            newest = Some((book, snapshot_block));
+            newest = Some((book, snapshot_block, stamp));
         }
         if newest.is_some() {
             return Ok(newest);
@@ -165,8 +166,19 @@ pub(super) fn recover(
     let mut recovered_any = false;
     for config in configs {
         match newest_snapshot(root, config.id, target_ns)? {
-            Some((book, snapshot_block)) => {
+            Some((book, snapshot_block, snapshot_ns)) => {
                 recovered_any = true;
+                // Written before the field existed: the engine's cursor is
+                // the newest event any market saw before the snapshot, which
+                // the incremental stream still records.
+                let snapshot_block = match snapshot_block {
+                    Some(block) => Some(block),
+                    None => newest_event_block_before(
+                        &root.join(DRAKE_DATA_DIR_NAME).join("order_events"),
+                        &configs.iter().map(|c| c.id.to_string()).collect::<Vec<_>>(),
+                        snapshot_ns,
+                    )?,
+                };
                 at = Some(match (at, snapshot_block) {
                     (Some(SeedBlock::Unknown), _) | (_, None) => SeedBlock::Unknown,
                     (None, Some(block)) => SeedBlock::At(block),

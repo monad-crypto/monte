@@ -5,6 +5,7 @@
 //! engine only has to re-capture at most a minute of blocks after it.
 use super::*;
 use crate::avro_files::discover_avro_files_at_or_before;
+use crate::onchain::files::newest_event_block_before;
 use crate::onchain::{Seed, SeedBlock};
 use apache_avro::{Reader, types::Value as AvroValue};
 use std::fs::File;
@@ -121,12 +122,23 @@ pub(super) fn recover(
                     }
                 }
                 newest_ns = stamp;
-                found = Some((orders, optional_long(&fields, "snapshotBlockNumber")));
+                found = Some((orders, optional_long(&fields, "snapshotBlockNumber"), stamp));
             }
-            if let Some((orders, snapshot_block)) = found {
+            if let Some((orders, snapshot_block, snapshot_ns)) = found {
                 book.orders = orders;
                 recovered_any = true;
                 let snapshot_block = snapshot_block.map(u64::try_from).transpose()?;
+                // Written before the field existed: the engine's cursor is
+                // the newest event any market saw before the snapshot, which
+                // the incremental stream still records.
+                let snapshot_block = match snapshot_block {
+                    Some(block) => Some(block),
+                    None => newest_event_block_before(
+                        &root.join(KURU_DATA_DIR_NAME).join("incremental"),
+                        addresses,
+                        snapshot_ns,
+                    )?,
+                };
                 at = Some(match (at, snapshot_block) {
                     (Some(SeedBlock::Unknown), _) | (_, None) => SeedBlock::Unknown,
                     (None, Some(block)) => SeedBlock::At(block),
