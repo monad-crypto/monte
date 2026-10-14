@@ -53,6 +53,18 @@ fn optional_long(fields: &[(String, AvroValue)], name: &str) -> Option<i64> {
     }
 }
 
+/// A `fixed` field that may be wrapped in a nullable union.
+fn optional_fixed(fields: &[(String, AvroValue)], name: &str) -> Option<Vec<u8>> {
+    match field(fields, name) {
+        Some(AvroValue::Union(_, value)) => match value.as_ref() {
+            AvroValue::Fixed(_, bytes) => Some(bytes.clone()),
+            _ => None,
+        },
+        Some(AvroValue::Fixed(_, bytes)) => Some(bytes.clone()),
+        _ => None,
+    }
+}
+
 fn decimal(fields: &[(String, AvroValue)], name: &str) -> Result<BigUint> {
     match field(fields, name) {
         Some(AvroValue::Decimal(value)) => {
@@ -132,7 +144,12 @@ fn newest_snapshot(
             book.last_position = Some(PersistedPosition {
                 block_number: u64::try_from(long(&fields, "lastBlockNumber").unwrap_or(0))?,
                 log_index: u64::try_from(optional_long(&fields, "lastLogIndex").unwrap_or(0))?,
-                transaction_hash_hex: String::new(),
+                // The snapshot records it, and the next snapshot this writer
+                // publishes parses it back, so dropping it here made the
+                // first write after a resume fail.
+                transaction_hash_hex: optional_fixed(&fields, "lastTransactionHash")
+                    .map(|bytes| format!("0x{}", hex::encode(bytes)))
+                    .unwrap_or_default(),
             });
             let snapshot_block = optional_long(&fields, "snapshotBlockNumber")
                 .map(u64::try_from)

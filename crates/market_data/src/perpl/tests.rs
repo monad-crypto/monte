@@ -182,6 +182,36 @@ fn an_over_wide_caller_chosen_order_desc_id_does_not_stop_capture() {
         .expect("OrderRequest is modelled");
 }
 
+/// A book recovered from a snapshot that recorded no transaction hash still
+/// has to be writable. `parse_hash32("")` refused, so the first snapshot
+/// published after any such resume failed and took capture with it.
+#[test]
+fn a_recovered_book_without_a_transaction_hash_still_writes() {
+    let mut market = PerplMarketState::default();
+    market.last_position = Some(PersistedPosition {
+        block_number: 1_234,
+        log_index: 7,
+        transaction_hash_hex: String::new(),
+    });
+    let config = test_market();
+    market.market_id = config.id;
+
+    let value = build_snapshot_avro(1_782_061_500_000_000_000, 1_234, &market, &config)
+        .expect("a missing hash must not fail the snapshot");
+
+    let Value::Record(fields) = value else {
+        panic!("expected a record");
+    };
+    let hash = fields
+        .iter()
+        .find(|(name, _)| name == "lastTransactionHash")
+        .map(|(_, value)| value);
+    assert!(
+        matches!(hash, Some(Value::Union(0, _))),
+        "a missing hash is written as null, not refused: {hash:?}"
+    );
+}
+
 #[test]
 fn decodes_perpl_context_events_for_avro() {
     let completed = decode_payload(ORDER_BATCH_COMPLETED_TOPIC0, &[word(91_234)])

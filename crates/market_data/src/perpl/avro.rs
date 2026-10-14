@@ -529,14 +529,17 @@ pub(super) fn build_snapshot_avro(
         (
             "lastTransactionHash".to_string(),
             match &market.last_position {
-                Some(position) => Value::Union(
+                // A book recovered from a snapshot that recorded no hash has
+                // nothing to write back. Refusing here would fail the first
+                // snapshot after every such resume.
+                Some(position) if !position.transaction_hash_hex.is_empty() => Value::Union(
                     1,
                     Box::new(Value::Fixed(
                         32,
                         parse_hash32(&position.transaction_hash_hex)?.to_vec(),
                     )),
                 ),
-                None => Value::Union(0, Box::new(Value::Null)),
+                _ => Value::Union(0, Box::new(Value::Null)),
             },
         ),
         (
