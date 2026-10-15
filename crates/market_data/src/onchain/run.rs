@@ -133,6 +133,9 @@ pub(crate) async fn run_with_source<V: OnchainVenue>(
     config: &RunConfig,
     publisher: &str,
 ) -> Result<()> {
+    // Claim the tree before anything is written, so a second writer on the
+    // same root stops here rather than halfway through a window.
+    crate::archive_lock::claim(&config.root.join(venue.datasets().root_dir))?;
     // Report the mode the environment resolved to. A misspelled END_BLOCK
     // silently becomes a live run, which no amount of validation can catch,
     // so say plainly which one is starting.

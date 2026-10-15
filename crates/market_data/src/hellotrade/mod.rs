@@ -177,6 +177,8 @@ pub async fn run_from_env() -> Result<()> {
     let config = Config::load(None)?;
     let input = env::var_os("HELLOTRADE_INPUT_JSONL");
     let root = PathBuf::from(env::var("MARKET_DATA_ROOT").unwrap_or_else(|_| "market_data".into()));
+    // One writer per venue tree; a backfill uses its own staging root.
+    crate::archive_lock::claim(&root.join("hellotrade"))?;
     let segment_seconds = env::var("SEGMENT_SECONDS")
         .unwrap_or_else(|_| "900".into())
         .parse::<i64>()?;

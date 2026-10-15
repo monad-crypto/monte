@@ -442,6 +442,8 @@ impl Config {
             .map(PathBuf::from)
             .unwrap_or_else(|| PathBuf::from("data"));
         let data_dir = market_data_root.join(BINANCE_DATA_DIR_NAME);
+        // One writer per venue tree; a backfill uses its own staging root.
+        crate::archive_lock::claim(&data_dir)?;
         let run_seconds = env::var("RUN_SECONDS")
             .or_else(|_| env::var("CAPTURE_SECONDS"))
             .ok()

@@ -5,6 +5,7 @@
 //! exchanges can be added without changing Strategy Runner or Signal Dump
 //! consumers.
 
+pub mod archive_lock;
 pub mod avro_files;
 mod background_avro_writer;
 pub mod binance;
