@@ -12,7 +12,7 @@
 
 ## Python And Rust Module Size
 
-- Try to avoid creating long Python or Rust files (>500 LOC). If a file grows
+- Try to avoid creating long Python or Rust files (>800 LOC). If a file grows
   this large, consider whether it should be broken up into smaller modules that
   are logically organized.
 - This applies to production code. Test files are expected to be much longer,
