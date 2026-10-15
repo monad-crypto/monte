@@ -285,6 +285,10 @@ impl<V: OnchainVenue> Engine<V> {
                 self.next_block,
                 end.min(self.next_block + settings.batch - 1),
             );
+            // Warm the headers this batch will ask for -- scheduled blocks and
+            // the boundary search -- so they cost one request rather than one
+            // each.
+            source.prefetch_blocks(from, to).await?;
             let mut blocks = group_by_block(source.logs(&filters, from, to).await?);
             let to_block = source.block(to).await?;
             let mut lo = from;

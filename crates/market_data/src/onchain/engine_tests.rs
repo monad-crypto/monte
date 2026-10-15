@@ -6,8 +6,8 @@ use algo_mm_feed::TradeUpdate;
 use apache_avro::{Reader, Schema};
 use serde_json::{Value as JsonValue, json};
 use std::{
-    cell::RefCell,
-    collections::BTreeSet,
+    cell::{Cell, RefCell},
+    collections::{BTreeMap, BTreeSet},
     fs,
     path::{Path, PathBuf},
     rc::Rc,
@@ -751,4 +751,109 @@ async fn a_snapshot_without_a_block_is_refused() {
     let message = format!("{error:#}");
     assert!(message.contains("snapshotBlockNumber"), "{message}");
     let _ = std::fs::remove_dir_all(&root);
+}
+
+/// Answers headers from a cache the engine warmed, like `RpcLogSource` after a
+/// batched prefetch, and counts the ones it still had to fetch singly.
+struct PrefetchedSource {
+    inner: FakeSource,
+    cached: RefCell<BTreeMap<u64, BlockRef>>,
+    singly: Cell<usize>,
+}
+
+impl LogSource for PrefetchedSource {
+    async fn logs(&self, filters: &[JsonValue], from: u64, to: u64) -> Result<Vec<RpcLog>> {
+        self.inner.logs(filters, from, to).await
+    }
+
+    async fn block(&self, number: u64) -> Result<BlockRef> {
+        if let Some(block) = self.cached.borrow().get(&number) {
+            return Ok(block.clone());
+        }
+        self.singly.set(self.singly.get() + 1);
+        self.inner.block(number).await
+    }
+
+    async fn prefetch_blocks(&self, from: u64, to: u64) -> Result<()> {
+        for number in from..=to {
+            let block = self.inner.block(number).await?;
+            self.cached.borrow_mut().insert(number, block);
+        }
+        Ok(())
+    }
+}
+
+#[tokio::test]
+async fn prefetched_headers_archive_exactly_what_fetching_them_one_at_a_time_does() {
+    let last = 1_000 + 2 * WINDOW_BLOCKS - 1;
+    // Expiries land on blocks with no logs, the case that needs a header.
+    let expiries: Vec<u64> = (1_001..=last).step_by(4).collect();
+
+    let mut written = Vec::new();
+    let mut singly = Vec::new();
+    for (name, prefetched) in [("one_at_a_time", false), ("prefetched", true)] {
+        let root = temp_root(name);
+        let settings = settings(&root, false);
+        let venue = FakeVenue {
+            scheduled: Rc::new(RefCell::new(expiries.clone())),
+            ..venue()
+        };
+        let source = PrefetchedSource {
+            inner: FakeSource { quiet: 0..0 },
+            cached: RefCell::new(BTreeMap::new()),
+            singly: Cell::new(0),
+        };
+        let mut engine = Engine::open(venue, &source, &settings, 1_000)
+            .await
+            .unwrap();
+        if prefetched {
+            engine
+                .capture_to(&source, &settings, &mut RecordingSink::default(), last)
+                .await
+                .unwrap();
+        } else {
+            // Drive the same run with the prefetch suppressed.
+            engine
+                .capture_to(
+                    &SinglyFetched(&source),
+                    &settings,
+                    &mut RecordingSink::default(),
+                    last,
+                )
+                .await
+                .unwrap();
+        }
+        engine.finish(&source, &settings).await.unwrap();
+        written.push((files(&root, "incremental"), files(&root, "snapshot")));
+        singly.push(source.singly.get());
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    println!(
+        "single-header fetches: one_at_a_time={} prefetched={}",
+        singly[0], singly[1]
+    );
+    assert_eq!(
+        written[0], written[1],
+        "prefetching changes nothing archived"
+    );
+    assert!(
+        singly[1] * 10 < singly[0],
+        "prefetch should remove nearly every single-header fetch: {} -> {}",
+        singly[0],
+        singly[1]
+    );
+}
+
+/// Forwards everything but the prefetch, standing in for a source that cannot
+/// batch.
+struct SinglyFetched<'a>(&'a PrefetchedSource);
+
+impl LogSource for SinglyFetched<'_> {
+    async fn logs(&self, filters: &[JsonValue], from: u64, to: u64) -> Result<Vec<RpcLog>> {
+        self.0.logs(filters, from, to).await
+    }
+    async fn block(&self, number: u64) -> Result<BlockRef> {
+        self.0.block(number).await
+    }
 }

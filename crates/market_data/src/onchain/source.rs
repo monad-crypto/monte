@@ -3,12 +3,29 @@ use super::BlockRef;
 use crate::evm_rpc::{EvmRpcClient, RpcLog, parse_hex_u64, to_hex_quantity};
 use anyhow::{Context, Result, bail};
 use serde_json::{Value as JsonValue, json};
-use std::{cell::RefCell, collections::BTreeMap, future::Future, time::Duration};
+use std::{
+    cell::{Cell, RefCell},
+    collections::BTreeMap,
+    future::Future,
+    time::Duration,
+};
 
 pub(crate) trait LogSource {
     /// Logs matching any of `filters` in `[from, to]`, in chain order.
     async fn logs(&self, filters: &[JsonValue], from: u64, to: u64) -> Result<Vec<RpcLog>>;
     async fn block(&self, number: u64) -> Result<BlockRef>;
+
+    /// Warm the header cache for `[from, to]`, which the engine is about to
+    /// walk.
+    ///
+    /// Blocks carrying logs already arrive with their timestamp, but a venue
+    /// with scheduled work -- a Perpl order expiry -- also needs headers for
+    /// blocks that have none, and so does the window-boundary search. Fetched
+    /// one at a time those dominate a backfill. This is only ever an
+    /// optimisation: whatever it does not cache, [`Self::block`] still fetches.
+    async fn prefetch_blocks(&self, _from: u64, _to: u64) -> Result<()> {
+        Ok(())
+    }
 }
 
 /// Whether an RPC error means the node has not caught up to the requested block
@@ -53,11 +70,30 @@ pub(crate) fn log_position(log: &RpcLog) -> (u64, u64, u64) {
 }
 
 const BLOCK_CACHE_LIMIT: usize = 4_096;
+/// Headers per batched request. Providers cap how many calls one JSON-RPC
+/// batch may carry, and `BATCH_BLOCKS` is 100 in production, so a batch is
+/// normally a single request.
+const HEADER_BATCH: usize = 100;
+
+/// A header as the engine needs it, or `None` if the provider left out a field
+/// a `BlockRef` requires. A prefetch skips those; a direct fetch reports them.
+fn block_ref_from_header(number: u64, header: &JsonValue) -> Option<BlockRef> {
+    let seconds = parse_hex_u64(header["timestamp"].as_str()?).ok()?;
+    Some(BlockRef {
+        number,
+        hash: header["hash"].as_str()?.to_owned(),
+        timestamp_ns: i64::try_from(seconds).ok()?.checked_mul(1_000_000_000)?,
+    })
+}
 
 /// Logs and headers over JSON-RPC, with a bounded header cache.
 pub(crate) struct RpcLogSource {
     rpc: EvmRpcClient,
     blocks: RefCell<BTreeMap<u64, BlockRef>>,
+    /// Set once a prefetch fails, so an endpoint that will not batch costs one
+    /// failed request rather than one per batch. Headers then come from
+    /// [`LogSource::block`] one at a time, exactly as before.
+    prefetch_off: Cell<bool>,
 }
 
 impl RpcLogSource {
@@ -65,6 +101,7 @@ impl RpcLogSource {
         Self {
             rpc,
             blocks: RefCell::new(BTreeMap::new()),
+            prefetch_off: Cell::new(false),
         }
     }
 }
@@ -95,24 +132,64 @@ impl LogSource for RpcLogSource {
             )
         };
         let header = retry_state_lag(request, &STATE_LAG_DELAYS).await?;
-        let block = BlockRef {
-            number,
-            hash: header["hash"]
-                .as_str()
-                .context("missing block hash")?
-                .to_owned(),
-            timestamp_ns: i64::try_from(parse_hex_u64(
-                header["timestamp"].as_str().context("missing timestamp")?,
-            )?)?
-            .checked_mul(1_000_000_000)
-            .context("block timestamp overflow")?,
-        };
+        let block = block_ref_from_header(number, &header)
+            .with_context(|| format!("block {number} header is missing a hash or timestamp"))?;
         let mut blocks = self.blocks.borrow_mut();
         blocks.insert(number, block.clone());
         while blocks.len() > BLOCK_CACHE_LIMIT {
             blocks.pop_first();
         }
         Ok(block)
+    }
+
+    async fn prefetch_blocks(&self, from: u64, to: u64) -> Result<()> {
+        // A range that cannot fit would evict itself as it loads.
+        if self.prefetch_off.get() || to < from || (to - from) as usize >= BLOCK_CACHE_LIMIT {
+            return Ok(());
+        }
+        let missing: Vec<u64> = {
+            let blocks = self.blocks.borrow();
+            (from..=to)
+                .filter(|number| !blocks.contains_key(number))
+                .collect()
+        };
+        for chunk in missing.chunks(HEADER_BATCH) {
+            let params: Vec<JsonValue> = chunk
+                .iter()
+                .map(|number| json!([to_hex_quantity(*number), false]))
+                .collect();
+            let request = || {
+                self.rpc
+                    .rpc_batch::<JsonValue>("eth_getBlockByNumber", &params)
+            };
+            // Only ever an optimisation: a provider that cannot answer a
+            // batch must not stop capture, because `block` still works.
+            let headers = match retry_state_lag(request, &STATE_LAG_DELAYS).await {
+                Ok(headers) => headers,
+                Err(error) => {
+                    eprintln!(
+                        "rpc eth_getBlockByNumber: batched header prefetch failed ({error:#}); \
+                         falling back to one request per header"
+                    );
+                    self.prefetch_off.set(true);
+                    return Ok(());
+                }
+            };
+            let mut blocks = self.blocks.borrow_mut();
+            for (number, header) in chunk.iter().zip(headers) {
+                let Some(block) = header
+                    .as_ref()
+                    .and_then(|header| block_ref_from_header(*number, header))
+                else {
+                    continue;
+                };
+                blocks.insert(*number, block);
+            }
+            while blocks.len() > BLOCK_CACHE_LIMIT {
+                blocks.pop_first();
+            }
+        }
+        Ok(())
     }
 }
 
@@ -180,6 +257,10 @@ impl LogSource for ClickHouseLogSource {
 
     async fn block(&self, number: u64) -> Result<BlockRef> {
         self.blocks.block(number).await
+    }
+
+    async fn prefetch_blocks(&self, from: u64, to: u64) -> Result<()> {
+        self.blocks.prefetch_blocks(from, to).await
     }
 }
 

@@ -88,6 +88,63 @@ impl EvmRpcClient {
             .ok_or_else(|| anyhow!("rpc {method} returned no result"))
     }
 
+    /// Several calls to one method in a single request.
+    ///
+    /// A JSON-RPC batch is one round trip, so a backfill that needs a header
+    /// for every block pays per batch rather than per block. Providers may
+    /// answer in any order, so replies are paired back by `id`. A call the
+    /// provider simply omitted comes back as `None` rather than shifting every
+    /// later result onto the wrong block.
+    pub async fn rpc_batch<T: for<'de> Deserialize<'de>>(
+        &self,
+        method: &str,
+        params: &[JsonValue],
+    ) -> Result<Vec<Option<T>>> {
+        if params.is_empty() {
+            return Ok(Vec::new());
+        }
+        let payload = JsonValue::Array(
+            params
+                .iter()
+                .enumerate()
+                .map(|(index, params)| {
+                    json!({
+                        "jsonrpc": "2.0",
+                        "id": index,
+                        "method": method,
+                        "params": params,
+                    })
+                })
+                .collect(),
+        );
+        let (status, body) = self.post_with_retry(method, &payload).await?;
+        if !status.is_success() {
+            bail!("rpc {method} batch failed with HTTP {status}: {body}");
+        }
+        let envelopes: Vec<RpcEnvelope<T>> = serde_json::from_str(&body)
+            .with_context(|| format!("rpc batch decode failed for {method}: {body}"))?;
+        let mut results = Vec::new();
+        results.resize_with(params.len(), || None);
+        for envelope in envelopes {
+            if let Some(error) = envelope.error {
+                bail!(
+                    "rpc {method} batch returned error {}: {}",
+                    error.code,
+                    error.message
+                );
+            }
+            let Some(slot) = envelope
+                .id
+                .and_then(|id| usize::try_from(id).ok())
+                .and_then(|index| results.get_mut(index))
+            else {
+                continue;
+            };
+            *slot = envelope.result;
+        }
+        Ok(results)
+    }
+
     /// POST the call, retrying only what the provider recovers from by itself.
     ///
     /// A shared endpoint behind a CDN answers 429, 502, 503 and 504 under load
@@ -345,6 +402,9 @@ pub fn hex_seconds_to_ns(value: &str) -> Result<i64> {
 
 #[derive(Deserialize)]
 struct RpcEnvelope<T> {
+    /// Only read for batches, where replies may come back in any order.
+    #[serde(default)]
+    id: Option<i64>,
     result: Option<T>,
     error: Option<RpcError>,
 }
