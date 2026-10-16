@@ -1520,12 +1520,15 @@
         }
       }
     ],
+    "100": [],
+    "110": [],
     "20": [],
     "30": [],
     "31": [],
     "40": [],
     "50": [],
     "60": [],
+    "70": [],
     "90": []
   },
   "orderbook_snapshots": {
@@ -1925,6 +1928,150 @@
           "snapshotBlockNumber": 1239,
           "snapshotTimestampNs": 1786633800000000000,
           "symbol": "MONAUSDP"
+        }
+      }
+    ],
+    "100": [
+      {
+        "file": "1786633560000000000_1786633800000000000.avro",
+        "row": {
+          "asks": [],
+          "bids": [],
+          "lastBlockNumber": null,
+          "lastLogIndex": null,
+          "lastTransactionHash": null,
+          "marketId": 100,
+          "snapshotBlockNumber": 999,
+          "snapshotTimestampNs": 1786633560000000000,
+          "symbol": "NEARAUSDP"
+        }
+      },
+      {
+        "file": "1786633560000000000_1786633800000000000.avro",
+        "row": {
+          "asks": [],
+          "bids": [],
+          "lastBlockNumber": null,
+          "lastLogIndex": null,
+          "lastTransactionHash": null,
+          "marketId": 100,
+          "snapshotBlockNumber": 1059,
+          "snapshotTimestampNs": 1786633620000000000,
+          "symbol": "NEARAUSDP"
+        }
+      },
+      {
+        "file": "1786633560000000000_1786633800000000000.avro",
+        "row": {
+          "asks": [],
+          "bids": [],
+          "lastBlockNumber": null,
+          "lastLogIndex": null,
+          "lastTransactionHash": null,
+          "marketId": 100,
+          "snapshotBlockNumber": 1119,
+          "snapshotTimestampNs": 1786633680000000000,
+          "symbol": "NEARAUSDP"
+        }
+      },
+      {
+        "file": "1786633560000000000_1786633800000000000.avro",
+        "row": {
+          "asks": [],
+          "bids": [],
+          "lastBlockNumber": null,
+          "lastLogIndex": null,
+          "lastTransactionHash": null,
+          "marketId": 100,
+          "snapshotBlockNumber": 1179,
+          "snapshotTimestampNs": 1786633740000000000,
+          "symbol": "NEARAUSDP"
+        }
+      },
+      {
+        "file": "1786633560000000000_1786633800000000000.avro",
+        "row": {
+          "asks": [],
+          "bids": [],
+          "lastBlockNumber": null,
+          "lastLogIndex": null,
+          "lastTransactionHash": null,
+          "marketId": 100,
+          "snapshotBlockNumber": 1239,
+          "snapshotTimestampNs": 1786633800000000000,
+          "symbol": "NEARAUSDP"
+        }
+      }
+    ],
+    "110": [
+      {
+        "file": "1786633560000000000_1786633800000000000.avro",
+        "row": {
+          "asks": [],
+          "bids": [],
+          "lastBlockNumber": null,
+          "lastLogIndex": null,
+          "lastTransactionHash": null,
+          "marketId": 110,
+          "snapshotBlockNumber": 999,
+          "snapshotTimestampNs": 1786633560000000000,
+          "symbol": "UNIAUSDP"
+        }
+      },
+      {
+        "file": "1786633560000000000_1786633800000000000.avro",
+        "row": {
+          "asks": [],
+          "bids": [],
+          "lastBlockNumber": null,
+          "lastLogIndex": null,
+          "lastTransactionHash": null,
+          "marketId": 110,
+          "snapshotBlockNumber": 1059,
+          "snapshotTimestampNs": 1786633620000000000,
+          "symbol": "UNIAUSDP"
+        }
+      },
+      {
+        "file": "1786633560000000000_1786633800000000000.avro",
+        "row": {
+          "asks": [],
+          "bids": [],
+          "lastBlockNumber": null,
+          "lastLogIndex": null,
+          "lastTransactionHash": null,
+          "marketId": 110,
+          "snapshotBlockNumber": 1119,
+          "snapshotTimestampNs": 1786633680000000000,
+          "symbol": "UNIAUSDP"
+        }
+      },
+      {
+        "file": "1786633560000000000_1786633800000000000.avro",
+        "row": {
+          "asks": [],
+          "bids": [],
+          "lastBlockNumber": null,
+          "lastLogIndex": null,
+          "lastTransactionHash": null,
+          "marketId": 110,
+          "snapshotBlockNumber": 1179,
+          "snapshotTimestampNs": 1786633740000000000,
+          "symbol": "UNIAUSDP"
+        }
+      },
+      {
+        "file": "1786633560000000000_1786633800000000000.avro",
+        "row": {
+          "asks": [],
+          "bids": [],
+          "lastBlockNumber": null,
+          "lastLogIndex": null,
+          "lastTransactionHash": null,
+          "marketId": 110,
+          "snapshotBlockNumber": 1239,
+          "snapshotTimestampNs": 1786633800000000000,
+          "symbol": "UNIAUSDP"
         }
       }
     ],
@@ -2357,6 +2504,78 @@
           "snapshotBlockNumber": 1239,
           "snapshotTimestampNs": 1786633800000000000,
           "symbol": "LITAUSDP"
+        }
+      }
+    ],
+    "70": [
+      {
+        "file": "1786633560000000000_1786633800000000000.avro",
+        "row": {
+          "asks": [],
+          "bids": [],
+          "lastBlockNumber": null,
+          "lastLogIndex": null,
+          "lastTransactionHash": null,
+          "marketId": 70,
+          "snapshotBlockNumber": 999,
+          "snapshotTimestampNs": 1786633560000000000,
+          "symbol": "VVVAUSDP"
+        }
+      },
+      {
+        "file": "1786633560000000000_1786633800000000000.avro",
+        "row": {
+          "asks": [],
+          "bids": [],
+          "lastBlockNumber": null,
+          "lastLogIndex": null,
+          "lastTransactionHash": null,
+          "marketId": 70,
+          "snapshotBlockNumber": 1059,
+          "snapshotTimestampNs": 1786633620000000000,
+          "symbol": "VVVAUSDP"
+        }
+      },
+      {
+        "file": "1786633560000000000_1786633800000000000.avro",
+        "row": {
+          "asks": [],
+          "bids": [],
+          "lastBlockNumber": null,
+          "lastLogIndex": null,
+          "lastTransactionHash": null,
+          "marketId": 70,
+          "snapshotBlockNumber": 1119,
+          "snapshotTimestampNs": 1786633680000000000,
+          "symbol": "VVVAUSDP"
+        }
+      },
+      {
+        "file": "1786633560000000000_1786633800000000000.avro",
+        "row": {
+          "asks": [],
+          "bids": [],
+          "lastBlockNumber": null,
+          "lastLogIndex": null,
+          "lastTransactionHash": null,
+          "marketId": 70,
+          "snapshotBlockNumber": 1179,
+          "snapshotTimestampNs": 1786633740000000000,
+          "symbol": "VVVAUSDP"
+        }
+      },
+      {
+        "file": "1786633560000000000_1786633800000000000.avro",
+        "row": {
+          "asks": [],
+          "bids": [],
+          "lastBlockNumber": null,
+          "lastLogIndex": null,
+          "lastTransactionHash": null,
+          "marketId": 70,
+          "snapshotBlockNumber": 1239,
+          "snapshotTimestampNs": 1786633800000000000,
+          "symbol": "VVVAUSDP"
         }
       }
     ],

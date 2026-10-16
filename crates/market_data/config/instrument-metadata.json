@@ -253,6 +253,9 @@
     "PERPL.MONAUSDP": {
       "quantity_multiplier": 1
     },
+    "PERPL.NEARAUSDP": {
+      "quantity_multiplier": 1
+    },
     "PERPL.PUMPAUSDP": {
       "quantity_multiplier": 1
     },
@@ -260,6 +263,12 @@
       "quantity_multiplier": 1
     },
     "PERPL.SOLAUSDPV1": {
+      "quantity_multiplier": 1
+    },
+    "PERPL.UNIAUSDP": {
+      "quantity_multiplier": 1
+    },
+    "PERPL.VVVAUSDP": {
       "quantity_multiplier": 1
     },
     "PERPL.ZECAUSDP": {

@@ -55,6 +55,24 @@
       "symbol": "PUMPAUSDP",
       "price_decimals": 6,
       "size_decimals": 0
+    },
+    {
+      "id": 70,
+      "symbol": "VVVAUSDP",
+      "price_decimals": 4,
+      "size_decimals": 2
+    },
+    {
+      "id": 100,
+      "symbol": "NEARAUSDP",
+      "price_decimals": 4,
+      "size_decimals": 2
+    },
+    {
+      "id": 110,
+      "symbol": "UNIAUSDP",
+      "price_decimals": 4,
+      "size_decimals": 2
     }
   ]
 }

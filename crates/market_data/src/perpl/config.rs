@@ -201,5 +201,23 @@ pub(super) fn default_markets() -> Vec<PerplMarketDataConfigMarket> {
             price_decimals: Some(6),
             size_decimals: Some(0),
         },
+        PerplMarketDataConfigMarket {
+            id: Some(70),
+            symbol: Some("VVVAUSDP".to_string()),
+            price_decimals: Some(4),
+            size_decimals: Some(2),
+        },
+        PerplMarketDataConfigMarket {
+            id: Some(100),
+            symbol: Some("NEARAUSDP".to_string()),
+            price_decimals: Some(4),
+            size_decimals: Some(2),
+        },
+        PerplMarketDataConfigMarket {
+            id: Some(110),
+            symbol: Some("UNIAUSDP".to_string()),
+            price_decimals: Some(4),
+            size_decimals: Some(2),
+        },
     ]
 }

@@ -945,6 +945,9 @@ mod tests {
             "PERPL.ZECAUSDP",
             "PERPL.LITAUSDP",
             "PERPL.PUMPAUSDP",
+            "PERPL.VVVAUSDP",
+            "PERPL.NEARAUSDP",
+            "PERPL.UNIAUSDP",
         ] {
             assert!(
                 source
