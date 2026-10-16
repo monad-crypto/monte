@@ -212,6 +212,33 @@ fn a_recovered_book_without_a_transaction_hash_still_writes() {
     );
 }
 
+/// The position a snapshot records has to survive the trip back through
+/// recovery; `--explain-seed` and the next snapshot both read it.
+#[test]
+fn a_snapshot_position_round_trips_through_recovery() {
+    let mut market = PerplMarketState::default();
+    market.last_position = Some(PersistedPosition {
+        block_number: 108_316_532,
+        log_index: 110,
+        transaction_hash_hex: format!("0x{}", "ab".repeat(32)),
+    });
+    let config = test_market();
+    market.market_id = config.id;
+
+    let Value::Record(fields) =
+        build_snapshot_avro(1_782_061_500_000_000_000, 108_316_540, &market, &config).unwrap()
+    else {
+        panic!("expected a record");
+    };
+    let position = recover::snapshot_position(&fields).unwrap();
+    assert_eq!(position.block_number, 108_316_532);
+    assert_eq!(position.log_index, 110);
+    assert_eq!(
+        position.transaction_hash_hex,
+        format!("0x{}", "ab".repeat(32))
+    );
+}
+
 #[test]
 fn decodes_perpl_context_events_for_avro() {
     let completed = decode_payload(ORDER_BATCH_COMPLETED_TOPIC0, &[word(91_234)])

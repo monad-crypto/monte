@@ -106,6 +106,23 @@ fn active_order(value: &AvroValue) -> Result<ActiveOrder> {
     })
 }
 
+/// The market's last event position as a snapshot records it.
+/// `lastBlockNumber` is a nullable union, like `lastLogIndex`; reading it as a
+/// plain long failed and fell back to 0, so every recovered book claimed block
+/// 0 and wrote that back into the next snapshot of a quiet market.
+pub(super) fn snapshot_position(fields: &[(String, AvroValue)]) -> Result<PersistedPosition> {
+    Ok(PersistedPosition {
+        block_number: u64::try_from(optional_long(fields, "lastBlockNumber").unwrap_or(0))?,
+        log_index: u64::try_from(optional_long(fields, "lastLogIndex").unwrap_or(0))?,
+        // The snapshot records it, and the next snapshot this writer
+        // publishes parses it back, so dropping it here made the
+        // first write after a resume fail.
+        transaction_hash_hex: optional_fixed(fields, "lastTransactionHash")
+            .map(|bytes| format!("0x{}", hex::encode(bytes)))
+            .unwrap_or_default(),
+    })
+}
+
 /// The newest snapshot for `market_id` at or before `target_ns`, as a book
 /// and the block it is valid as of. That block is `None` in files written
 /// before `snapshotBlockNumber` existed.
@@ -141,16 +158,7 @@ fn newest_snapshot(
                     book.orders.insert(order.key(), order);
                 }
             }
-            book.last_position = Some(PersistedPosition {
-                block_number: u64::try_from(long(&fields, "lastBlockNumber").unwrap_or(0))?,
-                log_index: u64::try_from(optional_long(&fields, "lastLogIndex").unwrap_or(0))?,
-                // The snapshot records it, and the next snapshot this writer
-                // publishes parses it back, so dropping it here made the
-                // first write after a resume fail.
-                transaction_hash_hex: optional_fixed(&fields, "lastTransactionHash")
-                    .map(|bytes| format!("0x{}", hex::encode(bytes)))
-                    .unwrap_or_default(),
-            });
+            book.last_position = Some(snapshot_position(&fields)?);
             let snapshot_block = optional_long(&fields, "snapshotBlockNumber")
                 .map(u64::try_from)
                 .transpose()?;
