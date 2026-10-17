@@ -18,6 +18,7 @@ pub mod crystal;
 pub mod databento;
 pub mod diagnostics;
 pub mod drake;
+mod evm_abi;
 pub mod evm_rpc;
 pub mod hellotrade;
 pub mod hyperliquid;

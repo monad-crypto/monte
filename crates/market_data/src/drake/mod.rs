@@ -1,6 +1,10 @@
 use crate::capture_common::env_var_any;
 use crate::clickhouse::ClickHouseClient;
 use crate::config_refresh::spawn_config_watcher;
+use crate::evm_abi::{
+    abi_words, address_hex, ensure_words, hash_hex, parse_address, parse_hash32,
+    should_write_timestamp,
+};
 use crate::evm_rpc::{EvmRpcClient, RpcLog, hex_seconds_to_ns, parse_hex_u64, to_hex_quantity};
 use anyhow::{Context, Result, anyhow, bail};
 use apache_avro::{Decimal, Schema, types::Value};
@@ -135,73 +139,9 @@ pub async fn run_from_env() -> Result<()> {
     }
 }
 
-fn should_write_timestamp(
-    timestamp_ns: i64,
-    write_start_ns: Option<i64>,
-    write_end_ns: Option<i64>,
-) -> bool {
-    if let Some(write_start_ns) = write_start_ns {
-        if timestamp_ns < write_start_ns {
-            return false;
-        }
-    }
-    if let Some(write_end_ns) = write_end_ns {
-        if timestamp_ns >= write_end_ns {
-            return false;
-        }
-    }
-    true
-}
-
-fn parse_address(value: &str) -> Result<Address20> {
-    parse_hex_bytes::<20>(value)
-}
-
-fn parse_hash32(value: &str) -> Result<Hash32> {
-    parse_hex_bytes::<32>(value)
-}
-
-fn parse_hex_bytes<const N: usize>(value: &str) -> Result<[u8; N]> {
-    let bytes = hex::decode(value.trim_start_matches("0x"))
-        .with_context(|| format!("invalid hex {value}"))?;
-    if bytes.len() != N {
-        bail!("expected {N} bytes, got {} for {value}", bytes.len());
-    }
-    let mut out = [0u8; N];
-    out.copy_from_slice(&bytes);
-    Ok(out)
-}
-
 fn parse_decimal_biguint(value: &str) -> Result<BigUint> {
     BigUint::parse_bytes(value.as_bytes(), 10)
         .ok_or_else(|| anyhow!("invalid decimal BigUint {value}"))
-}
-
-fn address_hex(address: &Address20) -> String {
-    format!("0x{}", hex::encode(address))
-}
-
-fn hash_hex(hash: &Hash32) -> String {
-    format!("0x{}", hex::encode(hash))
-}
-
-fn abi_words(data: &str) -> Result<Vec<Vec<u8>>> {
-    let bytes = hex::decode(data.trim_start_matches("0x"))
-        .with_context(|| format!("invalid ABI hex {data}"))?;
-    if bytes.len() % 32 != 0 {
-        bail!("ABI payload length {} is not a multiple of 32", bytes.len());
-    }
-    Ok(bytes.chunks(32).map(|chunk| chunk.to_vec()).collect())
-}
-
-fn ensure_words(words: &[Vec<u8>], expected: usize, label: &str) -> Result<()> {
-    if words.len() < expected {
-        bail!(
-            "{label} expected at least {expected} ABI words, got {}",
-            words.len()
-        );
-    }
-    Ok(())
 }
 
 fn word_to_biguint(word: &[u8]) -> Result<BigUint> {
