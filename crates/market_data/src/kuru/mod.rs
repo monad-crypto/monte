@@ -1,3 +1,4 @@
+use crate::capture_common::env_var_any;
 use crate::config_refresh::spawn_config_watcher;
 use crate::evm_rpc::{EvmRpcClient, RpcLog, hex_seconds_to_ns, parse_hex_u64};
 use anyhow::{Context, Result, anyhow, bail};
@@ -183,10 +184,6 @@ fn market_configs_from_file(markets: &[KuruMarketDataConfigMarket]) -> Result<Ve
             })
         })
         .collect()
-}
-
-fn env_var_any(keys: &[&str]) -> Option<String> {
-    keys.iter().find_map(|key| env::var(key).ok())
 }
 
 fn should_write_timestamp(

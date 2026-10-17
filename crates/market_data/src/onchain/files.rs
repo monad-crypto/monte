@@ -2,7 +2,7 @@
 use crate::avro_files::{
     DAY_NS, dated_partition_dir, floor_to_utc_day_start, write_segment_spool_event,
 };
-use anyhow::{Context, Result, bail, ensure};
+use anyhow::{Context, Result, ensure};
 use apache_avro::{Codec, Reader, Schema, Writer, types::Value as AvroValue};
 use chrono::{Datelike, TimeZone, Utc};
 use std::{
@@ -14,15 +14,7 @@ use std::{
 /// Avro OCF codec from `AVRO_CODEC`, matching the other writers (default
 /// `zstandard`).
 pub(crate) fn codec_from_env() -> Result<Codec> {
-    match std::env::var("AVRO_CODEC") {
-        Ok(value) => match value.trim().to_ascii_lowercase().as_str() {
-            "null" => Ok(Codec::Null),
-            "deflate" => Ok(Codec::Deflate),
-            "zstandard" | "zstd" => Ok(Codec::Zstandard(Default::default())),
-            other => bail!("unsupported AVRO_CODEC {other}"),
-        },
-        Err(_) => Ok(Codec::Zstandard(Default::default())),
-    }
+    Ok(crate::capture_common::AvroCodecChoice::from_env()?.codec())
 }
 
 /// One file to publish: `<market_dir>/YYYY/MM/DD/<start_ns>_<end_ns>.avro`.

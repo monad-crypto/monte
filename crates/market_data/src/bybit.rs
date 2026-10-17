@@ -1,4 +1,8 @@
 use crate::background_avro_writer::BackgroundAvroWriter;
+use crate::capture_common::{
+    AvroCodecChoice, env_var_any, json_scalar_to_string, now_timestamp_ns, optional_long_value,
+    parse_decimal_f64, parse_segment_duration_env, side_avro_enum, timestamp_ms_to_ns,
+};
 use crate::config_refresh::{recv_refresh, spawn_config_watcher};
 use crate::live_publish::{
     BestEffortNatsPublisher, LiveBookLevel, LiveEnvelopeMeta, LiveMarketDataUpdate,
@@ -6,9 +10,8 @@ use crate::live_publish::{
 };
 use crate::rotating_writer::{RotatingAvroWriter, RotatingWriterSpec};
 use algo_mm_core::Side;
-use anyhow::{Context, Result, anyhow, bail};
+use anyhow::{Context, Result, bail};
 use apache_avro::{Codec, Schema, types::Value};
-use chrono::Utc;
 use dotenvy::dotenv;
 use futures_util::{Sink, SinkExt, StreamExt, future::try_join_all};
 use serde::Deserialize;
@@ -25,6 +28,8 @@ use tokio_tungstenite::{
     tungstenite::{Error as WsError, Message},
 };
 
+/// The venue as error messages name it.
+const VENUE: &str = "Bybit";
 const BYBIT_DATA_DIR_NAME: &str = "bybit";
 const DEFAULT_SPOT_WS_URL: &str = "wss://stream.bybit.com/v5/public/spot";
 const DEFAULT_LINEAR_WS_URL: &str = "wss://stream.bybit.com/v5/public/linear";
@@ -324,7 +329,7 @@ impl CategoryApp {
         let Some(market) = self.markets.get_mut(&symbol) else {
             return Ok(());
         };
-        let timestamp_ns = timestamp_ms_to_ns(message.cts.unwrap_or(message.ts))?;
+        let timestamp_ns = timestamp_ms_to_ns(VENUE, message.cts.unwrap_or(message.ts))?;
         if timestamp_ns < self.min_event_timestamp_ns {
             return Ok(());
         }
@@ -368,7 +373,7 @@ impl CategoryApp {
             let Some(market) = self.markets.get_mut(&symbol) else {
                 continue;
             };
-            let timestamp_ns = timestamp_ms_to_ns(trade.timestamp_ms)?;
+            let timestamp_ns = timestamp_ms_to_ns(VENUE, trade.timestamp_ms)?;
             if timestamp_ns < self.min_event_timestamp_ns {
                 continue;
             }
@@ -381,8 +386,8 @@ impl CategoryApp {
                 update_id: None,
                 payload: BybitPayload::Trade {
                     side: side_from_bybit_code(&trade.side)?,
-                    price: parse_decimal_f64(&trade.price, "trade price")?,
-                    size: parse_decimal_f64(&trade.size, "trade size")?,
+                    price: parse_decimal_f64(VENUE, &trade.price, "trade price")?,
+                    size: parse_decimal_f64(VENUE, &trade.size, "trade size")?,
                     trade_id: json_scalar_to_string(&trade.trade_id),
                     tick_direction: trade.tick_direction,
                     block_trade: trade.block_trade,
@@ -503,11 +508,7 @@ impl Config {
             })
             .transpose()?;
         let segment_duration = parse_segment_duration_env()?;
-        let avro_codec = env::var("AVRO_CODEC")
-            .ok()
-            .map(|value| AvroCodecChoice::parse(&value))
-            .transpose()?
-            .unwrap_or(AvroCodecChoice::Zstandard);
+        let avro_codec = AvroCodecChoice::from_env()?;
         let initial_lookback = env::var("INITIAL_LOOKBACK_SECONDS")
             .ok()
             .map(|value| {
@@ -661,20 +662,6 @@ fn default_markets() -> Vec<BybitMarketDataConfigMarket> {
             symbol: Some("HYPEUSDT".to_string()),
         },
     ]
-}
-
-fn parse_segment_duration_env() -> Result<Option<Duration>> {
-    env::var("SEGMENT_SECONDS")
-        .or_else(|_| env::var("SEGMENT_INTERVAL_SECONDS"))
-        .ok()
-        .map(|value| {
-            let secs: u64 = value.parse().context("invalid SEGMENT_SECONDS")?;
-            if secs == 0 {
-                bail!("SEGMENT_SECONDS must be greater than zero");
-            }
-            Ok::<Duration, anyhow::Error>(Duration::from_secs(secs))
-        })
-        .transpose()
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -911,39 +898,13 @@ fn new_background(
     )
 }
 
-#[derive(Clone, Copy)]
-enum AvroCodecChoice {
-    Null,
-    Deflate,
-    Zstandard,
-}
-
-impl AvroCodecChoice {
-    fn parse(value: &str) -> Result<Self> {
-        match value.trim().to_ascii_lowercase().as_str() {
-            "null" => Ok(Self::Null),
-            "deflate" => Ok(Self::Deflate),
-            "zstandard" | "zstd" => Ok(Self::Zstandard),
-            other => bail!("unsupported AVRO_CODEC {other}"),
-        }
-    }
-
-    fn codec(self) -> Codec {
-        match self {
-            Self::Null => Codec::Null,
-            Self::Deflate => Codec::Deflate,
-            Self::Zstandard => Codec::Zstandard(Default::default()),
-        }
-    }
-}
-
 fn levels_from_ws(values: Vec<[String; 2]>, field: &str) -> Result<Vec<BybitLevel>> {
     values
         .into_iter()
         .map(|[price, size]| {
             Ok(BybitLevel {
-                price: parse_decimal_f64(&price, field)?,
-                size: parse_decimal_f64(&size, field)?,
+                price: parse_decimal_f64(VENUE, &price, field)?,
+                size: parse_decimal_f64(VENUE, &size, field)?,
             })
         })
         .collect()
@@ -957,15 +918,15 @@ fn level_changes_from_ws(
     for [price, size] in bids {
         changes.push(BybitLevelChange {
             side: Side::Buy,
-            price: parse_decimal_f64(&price, "orderbook bid price")?,
-            size: parse_decimal_f64(&size, "orderbook bid size")?,
+            price: parse_decimal_f64(VENUE, &price, "orderbook bid price")?,
+            size: parse_decimal_f64(VENUE, &size, "orderbook bid size")?,
         });
     }
     for [price, size] in asks {
         changes.push(BybitLevelChange {
             side: Side::Sell,
-            price: parse_decimal_f64(&price, "orderbook ask price")?,
-            size: parse_decimal_f64(&size, "orderbook ask size")?,
+            price: parse_decimal_f64(VENUE, &price, "orderbook ask price")?,
+            size: parse_decimal_f64(VENUE, &size, "orderbook ask size")?,
         });
     }
     Ok(changes)
@@ -996,13 +957,6 @@ fn level_change_values(changes: Vec<BybitLevelChange>) -> Vec<Value> {
         .collect()
 }
 
-fn optional_long_value(value: Option<i64>) -> Value {
-    match value {
-        Some(value) => Value::Union(1, Box::new(Value::Long(value))),
-        None => Value::Union(0, Box::new(Value::Null)),
-    }
-}
-
 fn optional_string_value(value: Option<String>) -> Value {
     match value {
         Some(value) => Value::Union(1, Box::new(Value::String(value))),
@@ -1017,13 +971,6 @@ fn optional_bool_value(value: Option<bool>) -> Value {
     }
 }
 
-fn side_avro_enum(side: Side) -> Value {
-    match side {
-        Side::Buy => Value::Enum(1, "Buy".to_string()),
-        Side::Sell => Value::Enum(2, "Sell".to_string()),
-    }
-}
-
 fn side_from_bybit_code(value: &str) -> Result<Side> {
     match value.trim().to_ascii_lowercase().as_str() {
         "buy" => Ok(Side::Buy),
@@ -1032,48 +979,12 @@ fn side_from_bybit_code(value: &str) -> Result<Side> {
     }
 }
 
-fn parse_decimal_f64(value: &str, field: &str) -> Result<f64> {
-    let parsed = value
-        .parse::<f64>()
-        .with_context(|| format!("invalid Bybit {field}: {value}"))?;
-    if parsed.is_finite() {
-        Ok(parsed)
-    } else {
-        bail!("invalid non-finite Bybit {field}: {value}");
-    }
-}
-
-fn timestamp_ms_to_ns(value: i64) -> Result<i64> {
-    value
-        .checked_mul(1_000_000)
-        .ok_or_else(|| anyhow!("Bybit timestamp overflows nanoseconds: {value}"))
-}
-
-fn json_scalar_to_string(value: &JsonValue) -> String {
-    match value {
-        JsonValue::String(value) => value.clone(),
-        JsonValue::Number(value) => value.to_string(),
-        JsonValue::Bool(value) => value.to_string(),
-        JsonValue::Null | JsonValue::Array(_) | JsonValue::Object(_) => value.to_string(),
-    }
-}
-
-fn now_timestamp_ns() -> Result<i64> {
-    Utc::now()
-        .timestamp_nanos_opt()
-        .ok_or_else(|| anyhow!("current timestamp out of range"))
-}
-
 fn normalize_symbol(value: &str) -> String {
     value.replace(['/', '-', '_'], "").to_ascii_uppercase()
 }
 
 fn subscription_arg_batches(args: &[String]) -> impl Iterator<Item = &[String]> {
     args.chunks(MAX_SUBSCRIBE_ARGS_PER_REQUEST)
-}
-
-fn env_var_any(keys: &[&str]) -> Option<String> {
-    keys.iter().find_map(|key| env::var(key).ok())
 }
 
 #[cfg(test)]

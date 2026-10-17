@@ -1,4 +1,8 @@
 use crate::background_avro_writer::BackgroundAvroWriter;
+use crate::capture_common::{
+    AvroCodecChoice, env_var_any, now_timestamp_ns, optional_long_value, parse_decimal_f64,
+    parse_segment_duration_env, side_avro_enum, timestamp_ms_to_ns,
+};
 use crate::config_refresh::{recv_refresh, spawn_config_watcher};
 use crate::live_publish::{
     BestEffortNatsPublisher, LiveBookLevel, LiveEnvelopeMeta, LiveMarketDataUpdate,
@@ -8,7 +12,6 @@ use crate::rotating_writer::{RotatingAvroWriter, RotatingWriterSpec};
 use algo_mm_core::Side;
 use anyhow::{Context, Result, anyhow, bail};
 use apache_avro::{Codec, Schema, types::Value};
-use chrono::Utc;
 use dotenvy::dotenv;
 use futures_util::{Sink, SinkExt, StreamExt, future::try_join_all};
 use serde::Deserialize;
@@ -25,6 +28,8 @@ use tokio_tungstenite::{
     tungstenite::{Error as WsError, Message},
 };
 
+/// The venue as error messages name it.
+const VENUE: &str = "Binance";
 const BINANCE_DATA_DIR_NAME: &str = "binance";
 const DEFAULT_SPOT_WS_URL: &str = "wss://stream.binance.com:9443";
 const DEFAULT_USDM_WS_URL: &str = "wss://fstream.binance.com/public";
@@ -301,7 +306,7 @@ impl CategoryApp {
         let timestamp_ns = data
             .transaction_time_ms
             .or(data.event_time_ms)
-            .map(timestamp_ms_to_ns)
+            .map(|value| timestamp_ms_to_ns(VENUE, value))
             .transpose()?
             .unwrap_or(received_timestamp_ns);
         if timestamp_ns < self.min_event_timestamp_ns {
@@ -334,7 +339,7 @@ impl CategoryApp {
             return Ok(());
         };
         let received_timestamp_ns = now_timestamp_ns()?;
-        let timestamp_ns = timestamp_ms_to_ns(trade.trade_time_ms)?;
+        let timestamp_ns = timestamp_ms_to_ns(VENUE, trade.trade_time_ms)?;
         if timestamp_ns < self.min_event_timestamp_ns {
             return Ok(());
         }
@@ -346,8 +351,8 @@ impl CategoryApp {
             source_sequence: Some(trade.trade_id),
             payload: BinancePayload::Trade {
                 side: side_from_buyer_is_maker(trade.buyer_is_maker),
-                price: parse_decimal_f64(&trade.price, "trade price")?,
-                size: parse_decimal_f64(&trade.quantity, "trade quantity")?,
+                price: parse_decimal_f64(VENUE, &trade.price, "trade price")?,
+                size: parse_decimal_f64(VENUE, &trade.quantity, "trade quantity")?,
                 trade_id: trade.trade_id.to_string(),
                 buyer_is_maker: trade.buyer_is_maker,
             },
@@ -455,11 +460,7 @@ impl Config {
             })
             .transpose()?;
         let segment_duration = parse_segment_duration_env()?;
-        let avro_codec = env::var("AVRO_CODEC")
-            .ok()
-            .map(|value| AvroCodecChoice::parse(&value))
-            .transpose()?
-            .unwrap_or(AvroCodecChoice::Zstandard);
+        let avro_codec = AvroCodecChoice::from_env()?;
         let initial_lookback = env::var("INITIAL_LOOKBACK_SECONDS")
             .ok()
             .map(|value| {
@@ -636,20 +637,6 @@ fn default_markets() -> Vec<BinanceMarketDataConfigMarket> {
             symbol: Some("HYPEUSDT".to_string()),
         },
     ]
-}
-
-fn parse_segment_duration_env() -> Result<Option<Duration>> {
-    env::var("SEGMENT_SECONDS")
-        .or_else(|_| env::var("SEGMENT_INTERVAL_SECONDS"))
-        .ok()
-        .map(|value| {
-            let secs: u64 = value.parse().context("invalid SEGMENT_SECONDS")?;
-            if secs == 0 {
-                bail!("SEGMENT_SECONDS must be greater than zero");
-            }
-            Ok::<Duration, anyhow::Error>(Duration::from_secs(secs))
-        })
-        .transpose()
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -845,39 +832,13 @@ fn new_background(
     )
 }
 
-#[derive(Clone, Copy)]
-enum AvroCodecChoice {
-    Null,
-    Deflate,
-    Zstandard,
-}
-
-impl AvroCodecChoice {
-    fn parse(value: &str) -> Result<Self> {
-        match value.trim().to_ascii_lowercase().as_str() {
-            "null" => Ok(Self::Null),
-            "deflate" => Ok(Self::Deflate),
-            "zstandard" | "zstd" => Ok(Self::Zstandard),
-            other => bail!("unsupported AVRO_CODEC {other}"),
-        }
-    }
-
-    fn codec(self) -> Codec {
-        match self {
-            Self::Null => Codec::Null,
-            Self::Deflate => Codec::Deflate,
-            Self::Zstandard => Codec::Zstandard(Default::default()),
-        }
-    }
-}
-
 fn levels_from_ws(values: Vec<[String; 2]>, field: &str) -> Result<Vec<BinanceLevel>> {
     values
         .into_iter()
         .map(|[price, size]| {
             Ok(BinanceLevel {
-                price: parse_decimal_f64(&price, field)?,
-                size: parse_decimal_f64(&size, field)?,
+                price: parse_decimal_f64(VENUE, &price, field)?,
+                size: parse_decimal_f64(VENUE, &size, field)?,
             })
         })
         .collect()
@@ -893,20 +854,6 @@ fn level_values(levels: Vec<BinanceLevel>) -> Vec<Value> {
             ])
         })
         .collect()
-}
-
-fn optional_long_value(value: Option<i64>) -> Value {
-    match value {
-        Some(value) => Value::Union(1, Box::new(Value::Long(value))),
-        None => Value::Union(0, Box::new(Value::Null)),
-    }
-}
-
-fn side_avro_enum(side: Side) -> Value {
-    match side {
-        Side::Buy => Value::Enum(1, "Buy".to_string()),
-        Side::Sell => Value::Enum(2, "Sell".to_string()),
-    }
 }
 
 fn side_from_buyer_is_maker(buyer_is_maker: bool) -> Side {
@@ -925,35 +872,8 @@ fn stream_symbol(stream: &str) -> Result<String> {
     Ok(normalize_symbol(symbol))
 }
 
-fn parse_decimal_f64(value: &str, field: &str) -> Result<f64> {
-    let parsed = value
-        .parse::<f64>()
-        .with_context(|| format!("invalid Binance {field}: {value}"))?;
-    if parsed.is_finite() {
-        Ok(parsed)
-    } else {
-        bail!("invalid non-finite Binance {field}: {value}");
-    }
-}
-
-fn timestamp_ms_to_ns(value: i64) -> Result<i64> {
-    value
-        .checked_mul(1_000_000)
-        .ok_or_else(|| anyhow!("Binance timestamp overflows nanoseconds: {value}"))
-}
-
-fn now_timestamp_ns() -> Result<i64> {
-    Utc::now()
-        .timestamp_nanos_opt()
-        .ok_or_else(|| anyhow!("current timestamp out of range"))
-}
-
 fn normalize_symbol(value: &str) -> String {
     value.replace(['/', '-', '_'], "").to_ascii_uppercase()
-}
-
-fn env_var_any(keys: &[&str]) -> Option<String> {
-    keys.iter().find_map(|key| env::var(key).ok())
 }
 
 #[cfg(test)]

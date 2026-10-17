@@ -18,6 +18,7 @@ mod lighter;
 mod okx;
 mod perpl;
 
+use crate::capture_common::env_var_any;
 use crate::crystal::replay::CrystalHistoricalSource;
 use algo_mm_core::{InstrumentId, Side, Timestamp};
 use algo_mm_engine::{MarketDataPacket, MarketDataUpdate};
@@ -1079,10 +1080,6 @@ fn scaled_decimal_to_f64(value: &BigInt, scale: i32) -> Result<f64> {
         .to_f64()
         .ok_or_else(|| anyhow!("decimal value does not fit in f64"))?;
     Ok(value / 10_f64.powi(scale))
-}
-
-fn env_var_any(keys: &[&str]) -> Option<String> {
-    keys.iter().find_map(|key| env::var(key).ok())
 }
 
 #[cfg(test)]

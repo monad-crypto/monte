@@ -1,4 +1,8 @@
 use crate::background_avro_writer::BackgroundAvroWriter;
+use crate::capture_common::{
+    AvroCodecChoice, env_var_any, now_timestamp_ns, optional_long_value, parse_decimal_f64,
+    parse_segment_duration_env, side_avro_enum,
+};
 use crate::config_refresh::{recv_refresh, spawn_config_watcher};
 use crate::live_publish::{
     BestEffortNatsPublisher, LiveBookLevel, LiveEnvelopeMeta, LiveMarketDataUpdate,
@@ -8,7 +12,7 @@ use crate::rotating_writer::{RotatingAvroWriter, RotatingWriterSpec};
 use algo_mm_core::Side;
 use anyhow::{Context, Result, anyhow, bail};
 use apache_avro::{Codec, Schema, types::Value};
-use chrono::{DateTime, Utc};
+use chrono::DateTime;
 use dotenvy::dotenv;
 use futures_util::{Sink, SinkExt, StreamExt};
 use serde::Deserialize;
@@ -25,6 +29,8 @@ use tokio_tungstenite::{
     tungstenite::{Error as WsError, Message},
 };
 
+/// The venue as error messages name it.
+const VENUE: &str = "Coinbase";
 const COINBASE_DATA_DIR_NAME: &str = "coinbase";
 const DEFAULT_WS_URL: &str = "wss://advanced-trade-ws.coinbase.com";
 
@@ -374,8 +380,8 @@ impl App {
                         // The historical replay layer inverts it when producing
                         // normalized TradeUpdate values.
                         side: side_from_coinbase_code(&trade.side)?,
-                        price: parse_decimal_f64(&trade.price, "market trade price")?,
-                        size: parse_decimal_f64(&trade.size, "market trade size")?,
+                        price: parse_decimal_f64(VENUE, &trade.price, "market trade price")?,
+                        size: parse_decimal_f64(VENUE, &trade.size, "market trade size")?,
                         trade_id: trade.trade_id,
                     },
                 })?;
@@ -487,11 +493,7 @@ impl Config {
             })
             .transpose()?;
         let segment_duration = parse_segment_duration_env()?;
-        let avro_codec = env::var("AVRO_CODEC")
-            .ok()
-            .map(|value| AvroCodecChoice::parse(&value))
-            .transpose()?
-            .unwrap_or(AvroCodecChoice::Zstandard);
+        let avro_codec = AvroCodecChoice::from_env()?;
         let initial_lookback = env::var("INITIAL_LOOKBACK_SECONDS")
             .ok()
             .map(|value| {
@@ -595,20 +597,6 @@ fn parse_markets(config: CoinbaseMarketDataConfigFile) -> Result<Vec<MarketConfi
         .collect()
 }
 
-fn parse_segment_duration_env() -> Result<Option<Duration>> {
-    env::var("SEGMENT_SECONDS")
-        .or_else(|_| env::var("SEGMENT_INTERVAL_SECONDS"))
-        .ok()
-        .map(|value| {
-            let secs: u64 = value.parse().context("invalid SEGMENT_SECONDS")?;
-            if secs == 0 {
-                bail!("SEGMENT_SECONDS must be greater than zero");
-            }
-            Ok::<Duration, anyhow::Error>(Duration::from_secs(secs))
-        })
-        .transpose()
-}
-
 #[derive(Clone)]
 struct CoinbaseEvent {
     timestamp_ns: i64,
@@ -699,8 +687,8 @@ struct CoinbaseLevel {
 impl CoinbaseLevel {
     fn from_l2_update(value: WsL2LevelUpdate) -> Result<Self> {
         Ok(Self {
-            price: parse_decimal_f64(&value.price_level, "level2 price_level")?,
-            size: parse_decimal_f64(&value.new_quantity, "level2 new_quantity")?,
+            price: parse_decimal_f64(VENUE, &value.price_level, "level2 price_level")?,
+            size: parse_decimal_f64(VENUE, &value.new_quantity, "level2 new_quantity")?,
         })
     }
 }
@@ -716,8 +704,8 @@ impl CoinbaseLevelChange {
     fn from_l2_update(value: WsL2LevelUpdate) -> Result<Self> {
         Ok(Self {
             side: side_from_coinbase_l2_code(&value.side)?,
-            price: parse_decimal_f64(&value.price_level, "level2 price_level")?,
-            size: parse_decimal_f64(&value.new_quantity, "level2 new_quantity")?,
+            price: parse_decimal_f64(VENUE, &value.price_level, "level2 price_level")?,
+            size: parse_decimal_f64(VENUE, &value.new_quantity, "level2 new_quantity")?,
         })
     }
 }
@@ -799,32 +787,6 @@ fn new_background(
     )
 }
 
-#[derive(Clone, Copy)]
-enum AvroCodecChoice {
-    Null,
-    Deflate,
-    Zstandard,
-}
-
-impl AvroCodecChoice {
-    fn parse(value: &str) -> Result<Self> {
-        match value.trim().to_ascii_lowercase().as_str() {
-            "null" => Ok(Self::Null),
-            "deflate" => Ok(Self::Deflate),
-            "zstandard" | "zstd" => Ok(Self::Zstandard),
-            other => bail!("unsupported AVRO_CODEC {other}"),
-        }
-    }
-
-    fn codec(self) -> Codec {
-        match self {
-            Self::Null => Codec::Null,
-            Self::Deflate => Codec::Deflate,
-            Self::Zstandard => Codec::Zstandard(Default::default()),
-        }
-    }
-}
-
 fn level_values(levels: Vec<CoinbaseLevel>) -> Vec<Value> {
     levels
         .into_iter()
@@ -848,20 +810,6 @@ fn level_change_values(changes: Vec<CoinbaseLevelChange>) -> Vec<Value> {
             ])
         })
         .collect()
-}
-
-fn optional_long_value(value: Option<i64>) -> Value {
-    match value {
-        Some(value) => Value::Union(1, Box::new(Value::Long(value))),
-        None => Value::Union(0, Box::new(Value::Null)),
-    }
-}
-
-fn side_avro_enum(side: Side) -> Value {
-    match side {
-        Side::Buy => Value::Enum(1, "Buy".to_string()),
-        Side::Sell => Value::Enum(2, "Sell".to_string()),
-    }
 }
 
 fn side_from_coinbase_code(value: &str) -> Result<Side> {
@@ -910,28 +858,11 @@ fn coinbase_l2_update_timestamp_ns(updates: &[WsL2LevelUpdate], fallback_ns: i64
     Ok(timestamp_ns)
 }
 
-fn parse_decimal_f64(value: &str, field: &str) -> Result<f64> {
-    let parsed = value
-        .parse::<f64>()
-        .with_context(|| format!("invalid Coinbase {field}: {value}"))?;
-    if parsed.is_finite() {
-        Ok(parsed)
-    } else {
-        bail!("invalid non-finite Coinbase {field}: {value}");
-    }
-}
-
 fn parse_coinbase_time_ns(value: &str) -> Result<i64> {
     DateTime::parse_from_rfc3339(value)
         .with_context(|| format!("invalid Coinbase timestamp {value}"))?
         .timestamp_nanos_opt()
         .ok_or_else(|| anyhow!("Coinbase timestamp out of range: {value}"))
-}
-
-fn now_timestamp_ns() -> Result<i64> {
-    Utc::now()
-        .timestamp_nanos_opt()
-        .ok_or_else(|| anyhow!("current timestamp out of range"))
 }
 
 fn normalize_product_id(value: &str) -> String {
@@ -956,10 +887,6 @@ fn product_id_from_symbol(value: &str) -> String {
         }
     }
     normalized
-}
-
-fn env_var_any(keys: &[&str]) -> Option<String> {
-    keys.iter().find_map(|key| env::var(key).ok())
 }
 
 #[cfg(test)]

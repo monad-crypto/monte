@@ -1,3 +1,4 @@
+use crate::capture_common::env_var_any;
 use crate::clickhouse::ClickHouseClient;
 use crate::diagnostics::{DiagnosticSummary, SummarizedDiagnostics, spool_diagnostic_summary};
 use crate::evm_rpc::{EvmRpcClient, RpcLog, hex_seconds_to_ns, parse_hex_u64};
@@ -221,10 +222,6 @@ impl ClearingReason {
             Self::SelfMatching => "SelfMatching",
         }
     }
-}
-
-fn env_var_any(keys: &[&str]) -> Option<String> {
-    keys.iter().find_map(|key| env::var(key).ok())
 }
 
 fn should_write_timestamp(

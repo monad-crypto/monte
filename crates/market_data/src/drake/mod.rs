@@ -1,3 +1,4 @@
+use crate::capture_common::env_var_any;
 use crate::clickhouse::ClickHouseClient;
 use crate::config_refresh::spawn_config_watcher;
 use crate::evm_rpc::{EvmRpcClient, RpcLog, hex_seconds_to_ns, parse_hex_u64, to_hex_quantity};
@@ -132,10 +133,6 @@ pub async fn run_from_env() -> Result<()> {
         }
         _ => run(venue, rpc.evm().clone(), &run_config, publisher).await,
     }
-}
-
-fn env_var_any(keys: &[&str]) -> Option<String> {
-    keys.iter().find_map(|key| env::var(key).ok())
 }
 
 fn should_write_timestamp(

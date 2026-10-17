@@ -10,6 +10,7 @@ pub mod avro_files;
 mod background_avro_writer;
 pub mod binance;
 pub mod bybit;
+pub mod capture_common;
 pub mod clickhouse;
 pub mod coinbase;
 pub mod config_refresh;

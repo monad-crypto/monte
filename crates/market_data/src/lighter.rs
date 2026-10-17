@@ -1,4 +1,8 @@
 use crate::background_avro_writer::BackgroundAvroWriter;
+use crate::capture_common::{
+    AvroCodecChoice, env_var_any, now_timestamp_ns, optional_long_value, parse_decimal_f64,
+    parse_segment_duration_env, side_avro_enum, timestamp_ms_to_ns,
+};
 use crate::config_refresh::{recv_refresh, spawn_config_watcher};
 use crate::live_publish::{
     BestEffortNatsPublisher, LiveBookLevel, LiveEnvelopeMeta, LiveMarketDataUpdate,
@@ -8,7 +12,6 @@ use crate::rotating_writer::{RotatingAvroWriter, RotatingWriterSpec};
 use algo_mm_core::Side;
 use anyhow::{Context, Result, anyhow, bail};
 use apache_avro::{Codec, Schema, types::Value};
-use chrono::Utc;
 use dotenvy::dotenv;
 use futures_util::{Sink, SinkExt, StreamExt};
 use serde::Deserialize;
@@ -25,6 +28,8 @@ use tokio_tungstenite::{
     tungstenite::{Error as WsError, Message},
 };
 
+/// The venue as error messages name it.
+const VENUE: &str = "Lighter";
 const LIGHTER_DATA_DIR_NAME: &str = "lighter";
 const DEFAULT_WS_URL: &str = "wss://mainnet.zklighter.elliot.ai/stream?readonly=true";
 
@@ -310,7 +315,10 @@ impl App {
             .or(message.last_updated_at)
             .map(timestamp_us_to_ns)
             .transpose()?
-            .or(message.timestamp.map(timestamp_ms_to_ns).transpose()?)
+            .or(message
+                .timestamp
+                .map(|value| timestamp_ms_to_ns(VENUE, value))
+                .transpose()?)
             .unwrap_or(received_timestamp_ns);
         if timestamp_ns < self.min_event_timestamp_ns {
             return Ok(());
@@ -360,7 +368,7 @@ impl App {
                 .transaction_time
                 .map(timestamp_us_to_ns)
                 .transpose()?
-                .unwrap_or(timestamp_ms_to_ns(trade.timestamp)?);
+                .unwrap_or(timestamp_ms_to_ns(VENUE, trade.timestamp)?);
             if timestamp_ns < self.min_event_timestamp_ns {
                 continue;
             }
@@ -375,8 +383,8 @@ impl App {
                 begin_nonce: None,
                 payload: LighterPayload::Trade {
                     side: side_from_maker_ask(trade.is_maker_ask),
-                    price: parse_decimal_f64(&trade.price, "trade price")?,
-                    size: parse_decimal_f64(&trade.size, "trade size")?,
+                    price: parse_decimal_f64(VENUE, &trade.price, "trade price")?,
+                    size: parse_decimal_f64(VENUE, &trade.size, "trade size")?,
                     trade_id: trade
                         .trade_id_str
                         .unwrap_or_else(|| trade.trade_id.to_string()),
@@ -492,11 +500,7 @@ impl Config {
             })
             .transpose()?;
         let segment_duration = parse_segment_duration_env()?;
-        let avro_codec = env::var("AVRO_CODEC")
-            .ok()
-            .map(|value| AvroCodecChoice::parse(&value))
-            .transpose()?
-            .unwrap_or(AvroCodecChoice::Zstandard);
+        let avro_codec = AvroCodecChoice::from_env()?;
         let initial_lookback = env::var("INITIAL_LOOKBACK_SECONDS")
             .ok()
             .map(|value| {
@@ -609,20 +613,6 @@ fn default_markets() -> Vec<LighterMarketDataConfigMarket> {
             market_index: Some(2),
         },
     ]
-}
-
-fn parse_segment_duration_env() -> Result<Option<Duration>> {
-    env::var("SEGMENT_SECONDS")
-        .or_else(|_| env::var("SEGMENT_INTERVAL_SECONDS"))
-        .ok()
-        .map(|value| {
-            let secs: u64 = value.parse().context("invalid SEGMENT_SECONDS")?;
-            if secs == 0 {
-                bail!("SEGMENT_SECONDS must be greater than zero");
-            }
-            Ok::<Duration, anyhow::Error>(Duration::from_secs(secs))
-        })
-        .transpose()
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -874,39 +864,13 @@ fn new_background(
     )
 }
 
-#[derive(Clone, Copy)]
-enum AvroCodecChoice {
-    Null,
-    Deflate,
-    Zstandard,
-}
-
-impl AvroCodecChoice {
-    fn parse(value: &str) -> Result<Self> {
-        match value.trim().to_ascii_lowercase().as_str() {
-            "null" => Ok(Self::Null),
-            "deflate" => Ok(Self::Deflate),
-            "zstandard" | "zstd" => Ok(Self::Zstandard),
-            other => bail!("unsupported AVRO_CODEC {other}"),
-        }
-    }
-
-    fn codec(self) -> Codec {
-        match self {
-            Self::Null => Codec::Null,
-            Self::Deflate => Codec::Deflate,
-            Self::Zstandard => Codec::Zstandard(Default::default()),
-        }
-    }
-}
-
 fn levels_from_ws(values: Vec<WsLevel>, field: &str) -> Result<Vec<LighterLevel>> {
     values
         .into_iter()
         .map(|level| {
             Ok(LighterLevel {
-                price: parse_decimal_f64(&level.price, field)?,
-                size: parse_decimal_f64(&level.size, field)?,
+                price: parse_decimal_f64(VENUE, &level.price, field)?,
+                size: parse_decimal_f64(VENUE, &level.size, field)?,
             })
         })
         .collect()
@@ -920,15 +884,15 @@ fn level_changes_from_ws(
     for level in bids {
         changes.push(LighterLevelChange {
             side: Side::Buy,
-            price: parse_decimal_f64(&level.price, "order_book bid price")?,
-            size: parse_decimal_f64(&level.size, "order_book bid size")?,
+            price: parse_decimal_f64(VENUE, &level.price, "order_book bid price")?,
+            size: parse_decimal_f64(VENUE, &level.size, "order_book bid size")?,
         });
     }
     for level in asks {
         changes.push(LighterLevelChange {
             side: Side::Sell,
-            price: parse_decimal_f64(&level.price, "order_book ask price")?,
-            size: parse_decimal_f64(&level.size, "order_book ask size")?,
+            price: parse_decimal_f64(VENUE, &level.price, "order_book ask price")?,
+            size: parse_decimal_f64(VENUE, &level.size, "order_book ask size")?,
         });
     }
     Ok(changes)
@@ -959,20 +923,6 @@ fn level_change_values(changes: Vec<LighterLevelChange>) -> Vec<Value> {
         .collect()
 }
 
-fn optional_long_value(value: Option<i64>) -> Value {
-    match value {
-        Some(value) => Value::Union(1, Box::new(Value::Long(value))),
-        None => Value::Union(0, Box::new(Value::Null)),
-    }
-}
-
-fn side_avro_enum(side: Side) -> Value {
-    match side {
-        Side::Buy => Value::Enum(1, "Buy".to_string()),
-        Side::Sell => Value::Enum(2, "Sell".to_string()),
-    }
-}
-
 fn side_from_maker_ask(is_maker_ask: bool) -> Side {
     if is_maker_ask { Side::Buy } else { Side::Sell }
 }
@@ -991,41 +941,14 @@ fn parse_channel_market_index(channel: &str, prefix: &str) -> Result<i64> {
         .with_context(|| format!("invalid Lighter channel market index: {channel}"))
 }
 
-fn parse_decimal_f64(value: &str, field: &str) -> Result<f64> {
-    let parsed = value
-        .parse::<f64>()
-        .with_context(|| format!("invalid Lighter {field}: {value}"))?;
-    if parsed.is_finite() {
-        Ok(parsed)
-    } else {
-        bail!("invalid non-finite Lighter {field}: {value}");
-    }
-}
-
-fn timestamp_ms_to_ns(value: i64) -> Result<i64> {
-    value
-        .checked_mul(1_000_000)
-        .ok_or_else(|| anyhow!("Lighter millisecond timestamp overflows nanoseconds: {value}"))
-}
-
 fn timestamp_us_to_ns(value: i64) -> Result<i64> {
     value
         .checked_mul(1_000)
         .ok_or_else(|| anyhow!("Lighter microsecond timestamp overflows nanoseconds: {value}"))
 }
 
-fn now_timestamp_ns() -> Result<i64> {
-    Utc::now()
-        .timestamp_nanos_opt()
-        .ok_or_else(|| anyhow!("current timestamp out of range"))
-}
-
 fn normalize_symbol(value: &str) -> String {
     value.replace(['/', '-', '_'], "").to_ascii_uppercase()
-}
-
-fn env_var_any(keys: &[&str]) -> Option<String> {
-    keys.iter().find_map(|key| env::var(key).ok())
 }
 
 #[cfg(test)]

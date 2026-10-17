@@ -1,4 +1,5 @@
 use algo_mm_market_data::avro_files::finalize_avro_file;
+use algo_mm_market_data::capture_common::env_var_any;
 use anyhow::{Context, Result, bail};
 use apache_avro::{Reader, types::Value as AvroValue};
 use dotenvy::dotenv;
@@ -305,10 +306,6 @@ fn read_skip_open_list(path: PathBuf) -> Result<HashSet<PathBuf>> {
 fn required_arg(args: &mut impl Iterator<Item = String>, name: &str) -> Result<String> {
     args.next()
         .with_context(|| format!("{name} requires an argument"))
-}
-
-fn env_var_any(keys: &[&str]) -> Option<String> {
-    keys.iter().find_map(|key| env::var(key).ok())
 }
 
 fn print_usage() {

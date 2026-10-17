@@ -1,7 +1,8 @@
 use crate::filter::EventTypeFilter;
+use algo_mm_market_data::capture_common::env_var_any;
 use anyhow::{Context, Result, anyhow, bail};
 use chrono::{NaiveDate, NaiveTime, TimeZone, Utc};
-use std::{env, path::PathBuf};
+use std::path::PathBuf;
 
 #[derive(Debug)]
 pub(crate) struct Args {
@@ -141,10 +142,6 @@ fn timestamp_ns(date: NaiveDate, time: NaiveTime) -> Result<i64> {
     let dt = Utc.from_utc_datetime(&date.and_time(time));
     dt.timestamp_nanos_opt()
         .ok_or_else(|| anyhow!("timestamp out of range for {date} {time} UTC"))
-}
-
-fn env_var_any(keys: &[&str]) -> Option<String> {
-    keys.iter().find_map(|key| env::var(key).ok())
 }
 
 #[cfg(test)]

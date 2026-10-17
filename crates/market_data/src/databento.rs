@@ -1,4 +1,7 @@
 use crate::background_avro_writer::BackgroundAvroWriter;
+use crate::capture_common::{
+    AvroCodecChoice, env_var_any, now_timestamp_ns, optional_long_value, parse_segment_duration_env,
+};
 use crate::live_publish::{
     BestEffortNatsPublisher, LiveBookLevel, LiveEnvelopeMeta, LiveMarketDataUpdate,
     new_publisher_session_id,
@@ -7,7 +10,6 @@ use crate::rotating_writer::{RotatingAvroWriter, RotatingWriterSpec};
 use algo_mm_core::Side;
 use anyhow::{Context, Result, anyhow, bail};
 use apache_avro::{Codec, Schema as AvroSchema, types::Value};
-use chrono::Utc;
 use databento::{
     LiveClient,
     dbn::{
@@ -503,11 +505,7 @@ impl Config {
             })
             .transpose()?;
         let segment_duration = parse_segment_duration_env()?;
-        let avro_codec = env::var("AVRO_CODEC")
-            .ok()
-            .map(|value| AvroCodecChoice::parse(&value))
-            .transpose()?
-            .unwrap_or(AvroCodecChoice::Zstandard);
+        let avro_codec = AvroCodecChoice::from_env()?;
         let markets = parse_markets(config_file)?;
         if markets.is_empty() {
             bail!("Databento config must contain at least one market");
@@ -818,46 +816,6 @@ fn new_background(
     )
 }
 
-#[derive(Clone, Copy)]
-enum AvroCodecChoice {
-    Null,
-    Deflate,
-    Zstandard,
-}
-
-impl AvroCodecChoice {
-    fn parse(value: &str) -> Result<Self> {
-        match value.trim().to_ascii_lowercase().as_str() {
-            "null" => Ok(Self::Null),
-            "deflate" => Ok(Self::Deflate),
-            "zstandard" | "zstd" => Ok(Self::Zstandard),
-            other => bail!("unsupported AVRO_CODEC {other}"),
-        }
-    }
-
-    fn codec(self) -> Codec {
-        match self {
-            Self::Null => Codec::Null,
-            Self::Deflate => Codec::Deflate,
-            Self::Zstandard => Codec::Zstandard(Default::default()),
-        }
-    }
-}
-
-fn parse_segment_duration_env() -> Result<Option<Duration>> {
-    env::var("SEGMENT_SECONDS")
-        .or_else(|_| env::var("SEGMENT_INTERVAL_SECONDS"))
-        .ok()
-        .map(|value| {
-            let secs: u64 = value.parse().context("invalid SEGMENT_SECONDS")?;
-            if secs == 0 {
-                bail!("SEGMENT_SECONDS must be greater than zero");
-            }
-            Ok::<Duration, anyhow::Error>(Duration::from_secs(secs))
-        })
-        .transpose()
-}
-
 fn parse_i64_env(name: &str) -> Result<i64> {
     env::var(name)
         .with_context(|| format!("{name} is required"))?
@@ -883,13 +841,6 @@ fn parse_optional_duration_ns_env(names: &[&str], default: Duration) -> Result<i
 
 fn ns_u64_to_i64(value: u64, field: &str) -> Result<i64> {
     i64::try_from(value).with_context(|| format!("Databento {field} exceeds i64"))
-}
-
-fn optional_long_value(value: Option<i64>) -> Value {
-    match value {
-        Some(value) => Value::Union(1, Box::new(Value::Long(value))),
-        None => Value::Union(0, Box::new(Value::Null)),
-    }
 }
 
 fn optional_side_avro_enum(side: Option<Side>) -> Value {
@@ -997,12 +948,6 @@ fn finite_positive_level(price: f64, size: f64) -> Option<LiveBookLevel> {
     (price.is_finite() && size > 0.0).then(|| LiveBookLevel::new(price, size))
 }
 
-fn now_timestamp_ns() -> Result<i64> {
-    Utc::now()
-        .timestamp_nanos_opt()
-        .ok_or_else(|| anyhow!("current timestamp out of range"))
-}
-
 fn normalize_raw_symbol(value: &str) -> String {
     value.trim().to_ascii_uppercase()
 }
@@ -1012,8 +957,4 @@ fn normalize_instrument_symbol(value: &str) -> String {
         .trim()
         .replace(['/', '-', '_', '.'], "")
         .to_ascii_uppercase()
-}
-
-fn env_var_any(keys: &[&str]) -> Option<String> {
-    keys.iter().find_map(|key| env::var(key).ok())
 }
