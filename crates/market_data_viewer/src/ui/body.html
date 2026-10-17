@@ -1,0 +1,23 @@
+<body>
+<header>
+  <h1>Market Data Viewer</h1>
+  <form class="add-form" id="add-form">
+    <input id="instrument-input" list="feed-options" autocomplete="off" placeholder="KURU.MONUSDC">
+    <datalist id="feed-options"></datalist>
+    <button type="submit" title="Add ladder" aria-label="Add ladder">+</button>
+  </form>
+  <label class="levels-control" title="Max book levels">
+    Levels
+    <input class="levels-input" id="levels-input" type="number" min="1" max="200" step="1" inputmode="numeric" aria-label="Max book levels">
+  </label>
+  <div class="status">
+    <span class="status-dot" id="status-dot"></span>
+    <span id="status-text">starting</span>
+    <button class="theme-toggle" id="theme-toggle" title="Toggle dark mode" aria-label="Toggle dark mode">◐</button>
+  </div>
+</header>
+<main>
+  <section class="strategy-panel" id="strategy-panel"></section>
+  <div class="available" id="available"></div>
+  <div class="ladders" id="ladders"></div>
+</main>
