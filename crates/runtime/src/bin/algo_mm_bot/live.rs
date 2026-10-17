@@ -1,0 +1,626 @@
+//! The live loop every on-chain venue shares: NATS market data drives the
+//! strategy, the venue sends its orders, and strategy control, status
+//! publishing, the cancel-reject policy, and graceful shutdown work the same way
+//! whatever the venue. A venue plugs in through [`LiveVenue`].
+
+use super::*;
+
+/// What the live loop needs from a venue beyond [`ExecutionVenue`].
+pub(super) trait LiveVenue: ExecutionVenue + Sized {
+    /// Names the mode in logs and the NATS client, e.g. `kuru-live`.
+    const LABEL: &'static str;
+
+    /// How long graceful shutdown waits for its cancels to be confirmed.
+    fn shutdown_grace(&self) -> Duration;
+
+    /// Venue bookkeeping a market-data packet implies, applied before the
+    /// strategy sees it. Returns the order-event cycles of any fills it
+    /// derives, for venues that learn of passive fills from market data.
+    fn on_market_data_packet(
+        runner: &mut LiveRunner<Self>,
+        packet: &MarketDataPacket,
+    ) -> Result<Vec<StrategyEngineOrderEventCycle>, CliError>;
+}
+
+/// Run a live venue: NATS market data in, venue orders out, until a signal,
+/// `max_messages`, a fatal error, or the cancel-reject policy stops it.
+/// `build` assembles the venue-specific runtime from the post-trade sink.
+pub(super) fn run_live<V: LiveVenue>(
+    config: &RuntimeConfig,
+    config_path: &PathBuf,
+    prod_strategy_id: u64,
+    settings: ShadowLiveSettings,
+    build: impl FnOnce(RuntimePostTradeSink) -> Result<LiveRuntime<V>, CliError>,
+) -> Result<String, CliError> {
+    install_shutdown_signal_handlers();
+    let sink = open_post_trade_sink(config)?;
+    let subjects = shadow_subjects(config, &settings.subjects)?;
+    let mut runtime = build(sink)?;
+    runtime.apply_initial_mode(settings.initial_strategy_mode);
+
+    if settings.max_messages == Some(0) {
+        return Ok(format!(
+            "{} runtime assembled: {} subjects={}",
+            V::LABEL,
+            config_path.to_string_lossy(),
+            subjects.join(",")
+        ));
+    }
+
+    println!(
+        "{} connecting to {} subscribed to {}",
+        V::LABEL,
+        settings.nats_label,
+        subjects.join(",")
+    );
+    let mut client = NatsClient::connect(
+        &settings.nats_addr,
+        &format!("algo-mm-{}-bot", V::LABEL),
+        &subjects,
+    )
+    .map_err(|error| CliError::Live(format!("{error:#}")))?;
+    let mut stats = ShadowLiveStats::default();
+    let comms = start_strategy_comms(config, prod_strategy_id, &settings)?;
+    runtime.strategy_log.attach(&comms);
+    runtime.publish_status_force(&comms, now_timestamp_ns());
+
+    loop {
+        if shutdown_requested() {
+            return graceful_shutdown(&mut runtime, &mut stats, "signal");
+        }
+        if let Err(error) = drain_controls(&mut runtime, &comms, &mut stats) {
+            return Err(stop_after_error(
+                &mut runtime,
+                &mut stats,
+                "control_error",
+                error,
+            ));
+        }
+        if let Some(summary) = maybe_handle_cancel_reject_policy(&mut runtime, &mut stats)? {
+            return Ok(summary);
+        }
+
+        let message = match client.next_message_timeout(LIVE_NATS_POLL_TIMEOUT) {
+            Ok(Some(message)) => message,
+            Ok(None) => continue,
+            Err(_) if shutdown_requested() => {
+                return graceful_shutdown(&mut runtime, &mut stats, "signal");
+            }
+            Err(error) => return Err(CliError::Live(format!("{error:#}"))),
+        };
+        let packet_receive_ts = now_timestamp_ns();
+        stats.messages += 1;
+
+        match parse_market_data_envelope(&message.payload) {
+            Ok(Some(envelope)) => {
+                stats.record_meta(&envelope.meta);
+                if let Some(packet) = envelope.packet {
+                    stats.packets += 1;
+                    let cycles = match runtime.on_market_data_packet(
+                        packet,
+                        action_lifecycle_from_envelope(&envelope.meta, packet_receive_ts),
+                    ) {
+                        Ok(cycles) => cycles,
+                        Err(error) => {
+                            return Err(stop_after_error(
+                                &mut runtime,
+                                &mut stats,
+                                "market_data_error",
+                                error,
+                            ));
+                        }
+                    };
+                    stats.record_market_cycles(&cycles);
+                    if let Err(error) = drain_venue(&mut runtime, &mut stats) {
+                        return Err(stop_after_error(
+                            &mut runtime,
+                            &mut stats,
+                            "venue_error",
+                            error,
+                        ));
+                    }
+                    if let Some(summary) =
+                        maybe_handle_cancel_reject_policy(&mut runtime, &mut stats)?
+                    {
+                        return Ok(summary);
+                    }
+                    runtime.publish_status_if_due(&comms, now_timestamp_ns());
+                }
+            }
+            Ok(None) => stats.heartbeats += 1,
+            Err(error) => {
+                stats.bad_envelopes += 1;
+                eprintln!(
+                    "failed to parse market data envelope on {}: {error:#}",
+                    message.subject
+                );
+            }
+        }
+
+        if settings.status_every_messages > 0
+            && stats
+                .messages
+                .is_multiple_of(settings.status_every_messages)
+        {
+            println!("{}", stats.status_line(runtime.post_trade_metrics()));
+        }
+
+        if settings
+            .max_messages
+            .is_some_and(|max_messages| stats.messages >= max_messages)
+        {
+            runtime.publish_status_force(&comms, now_timestamp_ns());
+            return graceful_shutdown(&mut runtime, &mut stats, "max_messages");
+        }
+
+        if shutdown_requested() {
+            return graceful_shutdown(&mut runtime, &mut stats, "signal");
+        }
+    }
+}
+
+fn stop_after_error<V: LiveVenue>(
+    runtime: &mut LiveRuntime<V>,
+    stats: &mut ShadowLiveStats,
+    reason: &str,
+    error: CliError,
+) -> CliError {
+    eprintln!(
+        "{} fatal error ({reason}): {error}; attempting graceful shutdown",
+        V::LABEL
+    );
+    runtime
+        .strategy_log
+        .error(now_timestamp_ns(), format!("fatal {reason}: {error}"));
+    let shutdown_result = graceful_shutdown(runtime, stats, reason);
+    live_error_after_shutdown_result(error, shutdown_result)
+}
+
+pub(super) fn live_error_after_shutdown_result(
+    error: CliError,
+    shutdown_result: Result<String, CliError>,
+) -> CliError {
+    let original = error.to_string();
+    match shutdown_result {
+        Ok(summary) => CliError::Live(format!(
+            "fatal live error: {original}; graceful shutdown completed: {summary}"
+        )),
+        Err(shutdown_error) => CliError::Live(format!(
+            "fatal live error: {original}; graceful shutdown failed: {shutdown_error}"
+        )),
+    }
+}
+
+/// Every live exit runs through here, so this is the one place that has to get
+/// the shutdown's own log entries out before the process goes away.
+fn graceful_shutdown<V: LiveVenue>(
+    runtime: &mut LiveRuntime<V>,
+    stats: &mut ShadowLiveStats,
+    reason: &str,
+) -> Result<String, CliError> {
+    let result = cancel_open_orders_for_shutdown(runtime, stats, reason);
+    runtime.strategy_log.flush();
+    result
+}
+
+fn cancel_open_orders_for_shutdown<V: LiveVenue>(
+    runtime: &mut LiveRuntime<V>,
+    stats: &mut ShadowLiveStats,
+    reason: &str,
+) -> Result<String, CliError> {
+    let grace = runtime.shutdown_grace();
+    eprintln!(
+        "{} graceful shutdown requested ({reason}); canceling open orders for up to {}s",
+        V::LABEL,
+        grace.as_secs()
+    );
+    let deadline = Instant::now() + grace;
+    loop {
+        if let Some(reason) = runtime.cancel_reject_stop_reason() {
+            return Err(CliError::Live(reason));
+        }
+        let cycle = runtime.request_shutdown_cancels(now_timestamp_ns())?;
+        stats.record_market_cycles(std::slice::from_ref(&cycle));
+        drain_venue(runtime, stats)?;
+        if let Some(reason) = runtime.cancel_reject_stop_reason() {
+            return Err(CliError::Live(reason));
+        }
+
+        let open_orders = runtime.open_order_count();
+        if open_orders == 0 || Instant::now() >= deadline {
+            return Ok(format!(
+                "{} graceful shutdown reason={reason} open_orders={open_orders} {}",
+                V::LABEL,
+                stats.status_line(runtime.post_trade_metrics())
+            ));
+        }
+
+        thread::sleep(SHUTDOWN_POLL_INTERVAL);
+    }
+}
+
+fn maybe_handle_cancel_reject_policy<V: LiveVenue>(
+    runtime: &mut LiveRuntime<V>,
+    stats: &mut ShadowLiveStats,
+) -> Result<Option<String>, CliError> {
+    if let Some(reason) = runtime.cancel_reject_stop_reason() {
+        runtime
+            .strategy_log
+            .error(now_timestamp_ns(), format!("stopping: {reason}"));
+        runtime.strategy_log.flush();
+        return Err(CliError::Live(reason));
+    }
+    if let Some(reason) = runtime.take_cancel_reject_shutdown_reason() {
+        runtime
+            .strategy_log
+            .error(now_timestamp_ns(), format!("graceful shutdown: {reason}"));
+        return graceful_shutdown(runtime, stats, &reason).map(Some);
+    }
+    Ok(None)
+}
+
+fn drain_venue<V: LiveVenue>(
+    runtime: &mut LiveRuntime<V>,
+    stats: &mut ShadowLiveStats,
+) -> Result<(), CliError> {
+    loop {
+        let cycles = runtime
+            .poll_venue()
+            .map_err(|error| CliError::Live(format!("{error:?}")))?;
+        if cycles.is_empty() {
+            return Ok(());
+        }
+        stats.record_order_event_cycles(&cycles);
+    }
+}
+
+fn drain_controls<V: LiveVenue>(
+    runtime: &mut LiveRuntime<V>,
+    comms: &strategy_control::StrategyComms,
+    stats: &mut ShadowLiveStats,
+) -> Result<(), CliError> {
+    loop {
+        let pending = match comms.control_rx.try_recv() {
+            Ok(pending) => pending,
+            Err(std::sync::mpsc::TryRecvError::Empty) => return Ok(()),
+            Err(std::sync::mpsc::TryRecvError::Disconnected) => return Ok(()),
+        };
+        let timestamp = now_timestamp_ns();
+        let response = match runtime.apply_control_command(pending.command, comms, timestamp) {
+            Ok((response, cycle)) => {
+                stats.record_market_cycles(std::slice::from_ref(&cycle));
+                if let Some(status) = response.status.clone() {
+                    publish_status_snapshot(comms, status, &mut runtime.last_status_publish);
+                    runtime.status_dirty = false;
+                }
+                response
+            }
+            Err(error) => strategy_control::rejected_response(error),
+        };
+        let _ = pending.response_tx.send(response);
+        drain_venue(runtime, stats)?;
+        runtime.publish_status_if_due(comms, now_timestamp_ns());
+    }
+}
+
+/// Escalate an order whose cancel keeps being rejected: graceful shutdown at 3
+/// rejects, an immediate stop at 6. Batch rollbacks do not count.
+pub(super) struct CancelRejectPolicy {
+    label: &'static str,
+    pub(super) counts: BTreeMap<ClientOrderId, usize>,
+    shutdown_client_order_id: Option<ClientOrderId>,
+    stop_client_order_id: Option<ClientOrderId>,
+}
+
+impl Default for CancelRejectPolicy {
+    fn default() -> Self {
+        Self::new("live")
+    }
+}
+
+impl CancelRejectPolicy {
+    fn new(label: &'static str) -> Self {
+        Self {
+            label,
+            counts: BTreeMap::new(),
+            shutdown_client_order_id: None,
+            stop_client_order_id: None,
+        }
+    }
+
+    pub(super) fn record_cycles(&mut self, cycles: &[StrategyEngineOrderEventCycle]) {
+        for cycle in cycles {
+            if let Some(event) = cycle.applied_order_event.as_ref() {
+                self.record_applied_order_event(event);
+            }
+        }
+    }
+
+    pub(super) fn record_applied_order_event(&mut self, event: &OrderEvent) {
+        match event {
+            OrderEvent::CancelRejected { reason, .. } if reason == CANCEL_BATCH_ROLLBACK_REASON => {
+            }
+            OrderEvent::CancelRejected {
+                client_order_id, ..
+            } => {
+                let count = self.counts.entry(client_order_id.clone()).or_default();
+                *count += 1;
+                if *count == 3 && self.shutdown_client_order_id.is_none() {
+                    eprintln!(
+                        "{} cancel rejected 3 times for {}; requesting graceful shutdown",
+                        self.label, client_order_id
+                    );
+                    self.shutdown_client_order_id = Some(client_order_id.clone());
+                }
+                if *count >= 6 && self.stop_client_order_id.is_none() {
+                    eprintln!(
+                        "{} cancel rejected 6 times for {}; stopping immediately",
+                        self.label, client_order_id
+                    );
+                    self.stop_client_order_id = Some(client_order_id.clone());
+                }
+            }
+            OrderEvent::CancelAccepted {
+                client_order_id, ..
+            }
+            | OrderEvent::Expired {
+                client_order_id, ..
+            }
+            | OrderEvent::Rejected {
+                client_order_id, ..
+            } => {
+                self.counts.remove(client_order_id);
+            }
+            _ => {}
+        }
+    }
+
+    pub(super) fn take_shutdown_reason(&mut self) -> Option<String> {
+        self.shutdown_client_order_id.take().map(|client_order_id| {
+            format!(
+                "cancel_rejected_threshold client_order_id={} rejects=3",
+                client_order_id
+            )
+        })
+    }
+
+    pub(super) fn stop_reason(&self) -> Option<String> {
+        self.stop_client_order_id.as_ref().map(|client_order_id| {
+            format!(
+                "cancel_rejected_limit client_order_id={} rejects=6",
+                client_order_id
+            )
+        })
+    }
+}
+
+pub(super) type LiveRunner<V> = StrategyRunner<V, RuntimePostTradeSink>;
+
+/// The strategy runner plus what the live loop tracks around it: the clock-
+/// driven event loop, status publishing, and the cancel-reject policy.
+pub(super) struct LiveRuntime<V: LiveVenue> {
+    runner: LiveRunner<V>,
+    event_loop: VenueEventLoop,
+    last_metrics: Option<StrategyMetrics>,
+    status_sequence: u64,
+    last_status_publish: Option<Instant>,
+    status_dirty: bool,
+    action_diagnostics: strategy_control::StrategyActionDiagnostics,
+    cancel_reject_policy: CancelRejectPolicy,
+    pub(super) strategy_log: strategy_control::StrategyLog,
+}
+
+impl<V: LiveVenue> LiveRuntime<V> {
+    /// Wrap a runner whose venue is ready to trade. Lifecycle timestamps come
+    /// from the wall clock, as every live venue reports them.
+    pub(super) fn new(mut runner: LiveRunner<V>, config: &RuntimeConfig) -> Result<Self, CliError> {
+        runner.enable_wall_clock_lifecycle_timestamps();
+        let clock_config = EventLoopClockConfig::from_signal_configs(&config.strategy.signals)
+            .map_err(RuntimeBuildError::from)?;
+        Ok(Self {
+            runner,
+            event_loop: VenueEventLoop::live(clock_config),
+            last_metrics: None,
+            status_sequence: 0,
+            last_status_publish: None,
+            status_dirty: false,
+            action_diagnostics: strategy_control::StrategyActionDiagnostics::default(),
+            cancel_reject_policy: CancelRejectPolicy::new(V::LABEL),
+            strategy_log: strategy_control::StrategyLog::disabled(),
+        })
+    }
+
+    fn shutdown_grace(&self) -> Duration {
+        self.runner.venue.shutdown_grace()
+    }
+
+    fn on_market_data_packet(
+        &mut self,
+        packet: MarketDataPacket,
+        action_lifecycle_timestamps: ActionLifecycleTimestamps,
+    ) -> Result<Vec<StrategyEngineCycle>, CliError> {
+        let (cycles, order_event_cycles) = {
+            let mut handler = LiveRuntimeLoopHandler {
+                runner: &mut self.runner,
+                action_lifecycle_timestamps,
+                cycles: Vec::new(),
+                order_event_cycles: Vec::new(),
+            };
+            self.event_loop
+                .process_live_packet(packet, &mut handler)
+                .map_err(|error| CliError::Live(format!("{error:?}")))?;
+            (handler.cycles, handler.order_event_cycles)
+        };
+        self.record_order_event_cycles(&order_event_cycles);
+        self.record_market_cycles(&cycles);
+        Ok(cycles)
+    }
+
+    fn poll_venue(&mut self) -> Result<Vec<StrategyEngineOrderEventCycle>, CliError> {
+        self.runner
+            .poll_venue()
+            .map(|cycles| {
+                self.record_order_event_cycles(&cycles);
+                cycles
+            })
+            .map_err(|error| CliError::Live(format!("{error:?}")))
+    }
+
+    fn request_shutdown_cancels(
+        &mut self,
+        timestamp: u64,
+    ) -> Result<StrategyEngineCycle, CliError> {
+        self.runner
+            .request_shutdown_cancels(timestamp)
+            .map(|cycle| {
+                self.record_market_cycles(std::slice::from_ref(&cycle));
+                cycle
+            })
+            .map_err(|error| CliError::Live(format!("{error:?}")))
+    }
+
+    fn open_order_count(&self) -> usize {
+        self.runner
+            .engine
+            .order_manager
+            .orders()
+            .values()
+            .filter(|order| order.is_open())
+            .count()
+    }
+
+    fn post_trade_metrics(&self) -> algo_mm_post_trade::AsyncPostTradeMetrics {
+        self.runner.post_trade_sink.metrics()
+    }
+
+    fn apply_initial_mode(&mut self, mode: Option<StrategyMode>) {
+        if let Some(mode) = mode {
+            self.runner.engine.strategy.state.mode = mode;
+        }
+    }
+
+    fn publish_status_force(&mut self, comms: &strategy_control::StrategyComms, timestamp: u64) {
+        let snapshot = next_status_snapshot(
+            &self.runner.engine,
+            self.last_metrics,
+            &mut self.status_sequence,
+            comms,
+            timestamp,
+            self.action_diagnostics,
+        );
+        publish_status_snapshot(comms, snapshot, &mut self.last_status_publish);
+        self.status_dirty = false;
+    }
+
+    fn publish_status_if_due(&mut self, comms: &strategy_control::StrategyComms, timestamp: u64) {
+        if self.status_dirty || status_publish_due(self.last_status_publish) {
+            self.publish_status_force(comms, timestamp);
+        }
+    }
+
+    fn apply_control_command(
+        &mut self,
+        command: strategy_control::StrategyControlCommand,
+        comms: &strategy_control::StrategyComms,
+        timestamp: u64,
+    ) -> Result<
+        (
+            strategy_control::StrategyControlResponse,
+            StrategyEngineCycle,
+        ),
+        String,
+    > {
+        let message = strategy_control::apply_control_command(
+            &mut self.runner.engine,
+            self.last_metrics,
+            &command,
+        )?;
+        let cycle = self
+            .runner
+            .on_manual_control(timestamp)
+            .map_err(|error| format!("{error:?}"))?;
+        self.record_market_cycles(std::slice::from_ref(&cycle));
+        let snapshot = next_status_snapshot(
+            &self.runner.engine,
+            self.last_metrics,
+            &mut self.status_sequence,
+            comms,
+            timestamp,
+            self.action_diagnostics,
+        );
+        Ok((
+            strategy_control::accepted_response(message, snapshot),
+            cycle,
+        ))
+    }
+
+    fn record_market_cycles(&mut self, cycles: &[StrategyEngineCycle]) {
+        if market_cycles_change_order_state(cycles) {
+            self.status_dirty = true;
+        }
+        for cycle in cycles {
+            record_action_diagnostics(&mut self.action_diagnostics, &cycle.action_records);
+            self.last_metrics = cycle.metrics;
+        }
+        self.strategy_log.publish(market_cycle_log_entries(cycles));
+    }
+
+    fn record_order_event_cycles(&mut self, cycles: &[StrategyEngineOrderEventCycle]) {
+        if order_event_cycles_change_order_state(cycles) {
+            self.status_dirty = true;
+        }
+        for cycle in cycles {
+            record_action_diagnostics(&mut self.action_diagnostics, &cycle.action_records);
+            self.last_metrics = cycle.metrics;
+        }
+        self.strategy_log.publish(order_event_cycle_log_entries(
+            cycles,
+            &self.runner.engine.order_manager,
+        ));
+        self.cancel_reject_policy.record_cycles(cycles);
+    }
+
+    fn take_cancel_reject_shutdown_reason(&mut self) -> Option<String> {
+        self.cancel_reject_policy.take_shutdown_reason()
+    }
+
+    fn cancel_reject_stop_reason(&self) -> Option<String> {
+        self.cancel_reject_policy.stop_reason()
+    }
+}
+
+struct LiveRuntimeLoopHandler<'a, V: LiveVenue> {
+    runner: &'a mut LiveRunner<V>,
+    action_lifecycle_timestamps: ActionLifecycleTimestamps,
+    cycles: Vec<StrategyEngineCycle>,
+    order_event_cycles: Vec<StrategyEngineOrderEventCycle>,
+}
+
+impl<V: LiveVenue> EventLoopHandler for LiveRuntimeLoopHandler<'_, V> {
+    type Error = CliError;
+
+    fn on_clock_tick(&mut self, tick: ClockTick) -> Result<(), Self::Error> {
+        if tick.time_clock {
+            self.cycles.push(
+                self.runner
+                    .on_time_clock(tick.timestamp_ns)
+                    .map_err(|error| CliError::Live(format!("{error:?}")))?,
+            );
+        }
+        Ok(())
+    }
+
+    fn on_market_data_packet(&mut self, packet: MarketDataPacket) -> Result<(), Self::Error> {
+        self.order_event_cycles
+            .extend(V::on_market_data_packet(self.runner, &packet)?);
+        self.cycles.push(
+            self.runner
+                .on_market_data_packet_with_action_lifecycle(
+                    packet,
+                    self.action_lifecycle_timestamps,
+                )
+                .map_err(|error| CliError::Live(format!("{error:?}")))?,
+        );
+        Ok(())
+    }
+}
