@@ -131,7 +131,7 @@ pub(super) fn events_from_receipt(
                 let reason = if leg.action == KuruOnchainAction::Cancel {
                     CANCEL_BATCH_ROLLBACK_REASON
                 } else {
-                    "transaction reverted"
+                    revert::REVERTED_REASON
                 };
                 leg.rejected(timestamp, reason, tx_hash.clone())
             })

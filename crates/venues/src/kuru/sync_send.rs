@@ -245,7 +245,13 @@ impl SyncSender {
                     receipt_observed_ts: Some(rpc_submit_done_ts),
                     ..ResponseLifecycleTimestamps::default()
                 };
-                for event in events_for_kuru_receipt(&request.pending, &receipt, &self.params) {
+                let events = revert::annotate_reverted_events(
+                    events_for_kuru_receipt(&request.pending, &receipt, &self.params),
+                    &receipt,
+                    &self.http,
+                    &self.rpc_url,
+                );
+                for event in events {
                     let _ = self.event_tx.send(TimedKuruOrderEvent::new(event, timing));
                 }
             }

@@ -26,6 +26,7 @@ use tokio_tungstenite::{MaybeTlsStream, WebSocketStream, connect_async, tungsten
 mod batch;
 #[cfg(test)]
 mod batch_send_tests;
+mod revert;
 mod sync_send;
 
 pub const DEFAULT_KURU_REST_BASE_URL: &str = "https://exchange.kuru.io";
@@ -1371,7 +1372,13 @@ fn run_kuru_receipt_worker(
                             chain_block_ts: receipt.chain_block_ts,
                             ..ResponseLifecycleTimestamps::default()
                         };
-                        for event in events_for_kuru_receipt(&pending.pending, &receipt, &params) {
+                        let events = revert::annotate_reverted_events(
+                            events_for_kuru_receipt(&pending.pending, &receipt, &params),
+                            &receipt,
+                            &client.http,
+                            &client.rpc_url,
+                        );
+                        for event in events {
                             if event_tx
                                 .send(TimedKuruOrderEvent::new(event, timing))
                                 .is_err()
@@ -1565,7 +1572,7 @@ fn events_for_kuru_receipt(
     if !receipt.success && pending.batch.is_empty() {
         return vec![pending.rejected(
             receipt.timestamp,
-            "transaction reverted",
+            revert::REVERTED_REASON,
             receipt.tx_hash.clone(),
         )];
     }
