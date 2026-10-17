@@ -213,22 +213,27 @@ impl ClickHouseLogSource {
 /// The address and topic0 list an `eth_getLogs` filter selects, which is all
 /// ClickHouse indexes by. A filter it cannot express is an error rather than a
 /// silently wider query.
+///
+/// Hex is lowercased to match how the mirror stores it. JSON-RPC treats an
+/// address as case-insensitive, so a config written in EIP-55 checksum case
+/// works against a node; against ClickHouse it is a string compare that would
+/// match nothing and quietly yield a log-free archive.
 fn filter_address_and_topics(filter: &JsonValue) -> Result<(String, Vec<String>)> {
     let address = filter["address"]
         .as_str()
         .context("ClickHouse log source needs a single address per filter")?
-        .to_owned();
+        .to_ascii_lowercase();
     let topics = match &filter["topics"][0] {
         JsonValue::Array(topics) => topics
             .iter()
             .map(|topic| {
                 topic
                     .as_str()
-                    .map(str::to_owned)
+                    .map(str::to_ascii_lowercase)
                     .context("topic0 must be a string")
             })
             .collect::<Result<Vec<_>>>()?,
-        JsonValue::String(topic) => vec![topic.clone()],
+        JsonValue::String(topic) => vec![topic.to_ascii_lowercase()],
         JsonValue::Null => Vec::new(),
         other => bail!("unsupported topic0 filter {other}"),
     };
@@ -277,6 +282,20 @@ mod tests {
         let (address, topics) = filter_address_and_topics(&filter).unwrap();
         assert_eq!(address, "0xabc");
         assert_eq!(topics, ["0x11", "0x22"], "only topic0 is indexed");
+    }
+
+    /// The mirror stores canonical lowercase hex. A config in EIP-55 checksum
+    /// case, which Crystal's is, would otherwise match no rows and leave an
+    /// archive with every log missing.
+    #[test]
+    fn checksum_cased_hex_is_lowercased_to_match_the_mirror() {
+        let filter = json!({
+            "address": "0x508254c838B2e936B0631440c5C6E3AB3a4a98BD",
+            "topics": [["0xAB", "0xCd"], ["0xEF"]],
+        });
+        let (address, topics) = filter_address_and_topics(&filter).unwrap();
+        assert_eq!(address, "0x508254c838b2e936b0631440c5c6e3ab3a4a98bd");
+        assert_eq!(topics, ["0xab", "0xcd"]);
     }
 
     #[test]
