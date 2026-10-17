@@ -8,11 +8,13 @@ import subprocess
 from tempfile import TemporaryDirectory
 import unittest
 
+from algo_trading.deployment.hosts import HostDeployConfig, build_host_deploy_plan
 from algo_trading.deployment.services import (
     DeploymentConfig,
     generate_deployment,
     main,
     validate_deployment,
+    viewer_unit,
 )
 
 
@@ -332,6 +334,142 @@ class DeploymentServicesTests(unittest.TestCase):
         self.assertTrue(any("database_upload" in error for error in errors))
         self.assertTrue(any("database_table" in error for error in errors))
         self.assertTrue(any("sample_interval_ms" in error for error in errors))
+
+    def test_viewer_unit_matches_the_unit_running_in_production(self) -> None:
+        """The generated unit is meant to replace a hand-installed one, so
+        adopting it must not change how the viewer runs."""
+        config = DeploymentConfig.from_dict(
+            {
+                "repo_path": "/srv/algo-mm",
+                "user": "algo",
+                "group": "algo",
+                "env_file": "/etc/algo-mm/algo-mm.env",
+                "viewer_service": {"enabled": True},
+            }
+        )
+
+        self.assertEqual(
+            viewer_unit(config),
+            """[Unit]
+Description=algo-mm realtime market data viewer
+Wants=network-online.target nats-server.service
+After=network-online.target nats-server.service
+
+[Service]
+User=algo
+Group=algo
+WorkingDirectory=/srv/algo-mm
+EnvironmentFile=/etc/algo-mm/algo-mm.env
+Environment=NATS_URL=nats://127.0.0.1:4222
+Environment=MARKET_DATA_VIEWER_BIND=127.0.0.1:8787
+Environment=MARKET_DATA_VIEWER_SUBJECTS=md.*.*.*
+ExecStart=/srv/algo-mm/target/release/market_data_viewer
+Restart=always
+RestartSec=5
+KillSignal=SIGINT
+TimeoutStopSec=30
+LimitNOFILE=1048576
+
+[Install]
+WantedBy=multi-user.target
+""",
+        )
+
+    def test_viewer_unit_leaves_strategy_subjects_to_the_binary(self) -> None:
+        config = DeploymentConfig.from_dict(
+            {"repo_path": "/srv/algo-mm", "viewer_service": {"enabled": True}}
+        )
+
+        self.assertNotIn("MARKET_DATA_VIEWER_STRATEGY_SUBJECTS", viewer_unit(config))
+
+    def test_viewer_unit_carries_optional_settings(self) -> None:
+        config = DeploymentConfig.from_dict(
+            {
+                "repo_path": "/srv/algo-mm",
+                "viewer_service": {
+                    "enabled": True,
+                    "bind": "0.0.0.0:9000",
+                    "subjects": ["md.kuru.*.*", "md.coinbase.*.*"],
+                    "strategy_subjects": ["strategy.*.status", "strategy.*.log"],
+                    "book_depth": 25,
+                    "allowed_origins": ["https://viewer.example.com"],
+                },
+            }
+        )
+        unit = viewer_unit(config)
+
+        self.assertIn("Environment=MARKET_DATA_VIEWER_BIND=0.0.0.0:9000", unit)
+        self.assertIn(
+            "Environment=MARKET_DATA_VIEWER_SUBJECTS=md.kuru.*.*,md.coinbase.*.*", unit
+        )
+        self.assertIn(
+            "Environment=MARKET_DATA_VIEWER_STRATEGY_SUBJECTS="
+            "strategy.*.status,strategy.*.log",
+            unit,
+        )
+        self.assertIn("Environment=MARKET_DATA_VIEWER_BOOK_DEPTH=25", unit)
+        self.assertIn(
+            "Environment=MARKET_DATA_VIEWER_ALLOWED_ORIGINS=https://viewer.example.com",
+            unit,
+        )
+
+    def test_viewer_unit_is_only_generated_when_enabled(self) -> None:
+        enabled = DeploymentConfig.from_dict(
+            {"repo_path": "/srv/algo-mm", "viewer_service": {"enabled": True}}
+        )
+        disabled = DeploymentConfig.from_dict({"repo_path": "/srv/algo-mm"})
+        unit_name = "algo-mm-market-data-viewer.service"
+
+        with TemporaryDirectory() as tmp:
+            written = generate_deployment(enabled, tmp)
+            self.assertIn(Path(tmp) / "systemd" / unit_name, written)
+            self.assertIn(unit_name, (Path(tmp) / "README.md").read_text())
+        with TemporaryDirectory() as tmp:
+            written = generate_deployment(disabled, tmp)
+            self.assertNotIn(Path(tmp) / "systemd" / unit_name, written)
+
+    def test_validate_rejects_strategy_subjects_without_the_log_subject(self) -> None:
+        config = DeploymentConfig.from_dict(
+            {
+                "repo_path": "/srv/algo-mm",
+                "viewer_service": {
+                    "enabled": True,
+                    "bind": "8787",
+                    "book_depth": 0,
+                    "strategy_subjects": ["strategy.*.status"],
+                },
+            }
+        )
+
+        errors = validate_deployment(config, repo_root=".")
+
+        self.assertTrue(any("strategy.*.log" in error for error in errors))
+        self.assertTrue(any("viewer_service.bind" in error for error in errors))
+        self.assertTrue(any("book_depth" in error for error in errors))
+
+    def test_release_build_includes_every_deployed_binary(self) -> None:
+        """A package missing here leaves its binary stale on the host while the
+        rest of the deploy succeeds."""
+        plan = build_host_deploy_plan(
+            host_config=HostDeployConfig.from_dict(
+                {"host": "example.invalid", "build_release": True}
+            ),
+            services_config=DeploymentConfig.from_dict({"repo_path": "/srv/algo-mm"}),
+            services_config_path="production-services.json",
+        )
+        build = next(
+            action for action in plan.actions if "build release binaries" in action.description
+        )
+
+        for package in (
+            "algo-mm-market-data",
+            "algo-mm-market-data-archive",
+            "algo-mm-market-data-backfill",
+            "algo-mm-signal-dump",
+            "algo-mm-runtime",
+            "algo-mm-market-data-viewer",
+        ):
+            self.assertIn(f"-p {package} ", " ".join(build.argv) + " ")
 
     def test_cli_validate_outputs_result(self) -> None:
         stdout = io.StringIO()

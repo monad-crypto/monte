@@ -25,6 +25,14 @@
     "database_table": "hourly_market_stats",
     "psql_bin": "psql"
   },
+  "viewer_service": {
+    "enabled": true,
+    "bind": "127.0.0.1:8787",
+    "nats_url": "nats://127.0.0.1:4222",
+    "subjects": [
+      "md.*.*.*"
+    ]
+  },
   "capture_services": [
     {
       "name": "coinbase",

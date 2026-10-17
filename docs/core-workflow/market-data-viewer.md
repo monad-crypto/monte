@@ -148,6 +148,10 @@ cargo run -p algo-mm-market-data-viewer --bin market_data_viewer -- \
 Put a reverse proxy with authentication in front of the HTTP port before
 exposing it outside the host.
 
+For a managed host, set `viewer_service` in the deployment config instead and
+install the generated `algo-mm-market-data-viewer.service`. See
+[Deployment](../operations/deployment.md#market-data-viewer).
+
 ## Envelope Contract
 
 The viewer accepts the implemented normalized live envelope:

@@ -357,7 +357,12 @@ def _build_release_command(repo_path: str, rust_toolchain: str) -> str:
         repo_path_q,
         [
             f"$HOME/.cargo/bin/rustup default {toolchain}",
-            "$HOME/.cargo/bin/cargo build --release -p algo-mm-market-data -p algo-mm-market-data-archive -p algo-mm-market-data-backfill -p algo-mm-signal-dump -p algo-mm-runtime --bins",
+            (
+                "$HOME/.cargo/bin/cargo build --release "
+                "-p algo-mm-market-data -p algo-mm-market-data-archive "
+                "-p algo-mm-market-data-backfill -p algo-mm-signal-dump "
+                "-p algo-mm-runtime -p algo-mm-market-data-viewer --bins"
+            ),
         ],
     )
 

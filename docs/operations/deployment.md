@@ -47,8 +47,26 @@ The generated bundle can include:
 - independent spool ingestion timer (one minute after each completed run).
 - catalog/upload timer.
 - hourly market stats timer.
+- market data viewer service.
 - environment-file template.
 - install instructions.
+
+### Market data viewer
+
+Set `viewer_service.enabled` to generate `algo-mm-market-data-viewer.service`.
+The viewer only reads NATS and serves HTTP, so it can be restarted on its own
+without affecting capture or a running strategy:
+
+```sh
+systemctl restart algo-mm-market-data-viewer
+curl -s http://127.0.0.1:8787/healthz
+```
+
+`subjects`, `bind`, `nats_url`, `book_depth`, and `allowed_origins` map to the
+matching `MARKET_DATA_VIEWER_*` variables. Leave `strategy_subjects` unset
+unless you mean to override the binary's defaults: the variable replaces them
+outright, so a list that omits `strategy.*.log` silently disables the
+per-strategy log. Validation rejects that case.
 
 ### Segment ingestion and uploads
 

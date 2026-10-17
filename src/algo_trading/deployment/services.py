@@ -30,6 +30,9 @@ DEFAULT_MARKET_STATS_TABLE = "hourly_market_stats"
 DEFAULT_MARKET_STATS_CATALOG_ROOT = "/data/algo-mm-stats-catalog"
 DEFAULT_MARKET_DATA_SEGMENTS_DATABASE_URL_ENV = "MARKET_DATA_SEGMENTS_DATABASE_URL"
 DEFAULT_MARKET_DATA_SEGMENTS_TABLE = "market_data_segments"
+DEFAULT_VIEWER_BIND = "127.0.0.1:8787"
+DEFAULT_VIEWER_NATS_URL = "nats://127.0.0.1:4222"
+DEFAULT_VIEWER_SUBJECTS = ("md.*.*.*",)
 
 
 @dataclass(frozen=True)
@@ -65,6 +68,27 @@ class MarketStatsJob:
 
 
 @dataclass(frozen=True)
+class ViewerService:
+    """The browser viewer. Reads NATS and serves HTTP; it never trades, so it
+    is safe to restart on its own."""
+
+    enabled: bool = False
+    bind: str = DEFAULT_VIEWER_BIND
+    nats_url: str = DEFAULT_VIEWER_NATS_URL
+    subjects: tuple[str, ...] = DEFAULT_VIEWER_SUBJECTS
+    # Empty leaves `MARKET_DATA_VIEWER_STRATEGY_SUBJECTS` unset, so the binary's
+    # own defaults apply. Pinning the list here means a subject added in a later
+    # release is silently not subscribed.
+    strategy_subjects: tuple[str, ...] = ()
+    book_depth: int | None = None
+    allowed_origins: tuple[str, ...] = ()
+
+    @property
+    def unit_name(self) -> str:
+        return "algo-mm-market-data-viewer.service"
+
+
+@dataclass(frozen=True)
 class DeploymentConfig:
     repo_path: str
     user: str = DEFAULT_USER
@@ -85,6 +109,7 @@ class DeploymentConfig:
     rclone_bin: str = "rclone"
     capture_services: tuple[CaptureService, ...] = ()
     market_stats_job: MarketStatsJob = MarketStatsJob()
+    viewer_service: ViewerService = ViewerService()
 
     @classmethod
     def from_file(cls, path: str | Path) -> "DeploymentConfig":
@@ -130,6 +155,7 @@ class DeploymentConfig:
                 for item in data.get("capture_services", [])
             ),
             market_stats_job=_market_stats_job_from_dict(data.get("market_stats_job")),
+            viewer_service=_viewer_service_from_dict(data.get("viewer_service")),
         )
 
 
@@ -190,6 +216,11 @@ def generate_deployment(config: DeploymentConfig, output_dir: str | Path) -> lis
         stats_timer.write_text(hourly_market_stats_timer(config), encoding="utf-8")
         written.append(stats_timer)
 
+    if config.viewer_service.enabled:
+        viewer_path = systemd_dir / config.viewer_service.unit_name
+        viewer_path.write_text(viewer_unit(config), encoding="utf-8")
+        written.append(viewer_path)
+
     env_path = env_dir / "algo-mm.env.example"
     env_path.write_text(env_example(config), encoding="utf-8")
     written.append(env_path)
@@ -227,6 +258,24 @@ def validate_deployment(
             errors.append("market_stats_job.sample_interval_ms must be positive")
         if job.fetch and not config.rclone_remote:
             errors.append("market_stats_job.fetch requires rclone_remote")
+
+    if config.viewer_service.enabled:
+        viewer = config.viewer_service
+        if not viewer.subjects:
+            errors.append("viewer_service.subjects must list at least one subject")
+        if ":" not in viewer.bind:
+            errors.append("viewer_service.bind should have shape HOST:PORT")
+        # Setting this replaces the binary's defaults outright, so a list that
+        # omits the log subject silently disables the per-strategy log.
+        if viewer.strategy_subjects and not any(
+            subject.endswith(".log") for subject in viewer.strategy_subjects
+        ):
+            errors.append(
+                "viewer_service.strategy_subjects overrides the defaults and must "
+                "include a strategy log subject such as strategy.*.log"
+            )
+        if viewer.book_depth is not None and viewer.book_depth <= 0:
+            errors.append("viewer_service.book_depth must be positive")
 
     seen_units: set[str] = set()
     for service in config.capture_services:
@@ -294,6 +343,52 @@ def capture_unit(config: DeploymentConfig, service: CaptureService) -> str:
             "RestartSec=5",
             "KillSignal=SIGINT",
             "TimeoutStopSec=60",
+            "LimitNOFILE=1048576",
+            "",
+            "[Install]",
+            "WantedBy=multi-user.target",
+            "",
+        ]
+    )
+    return "\n".join(lines)
+
+
+def viewer_unit(config: DeploymentConfig) -> str:
+    viewer = config.viewer_service
+    lines = [
+        "[Unit]",
+        "Description=algo-mm realtime market data viewer",
+        "Wants=network-online.target nats-server.service",
+        "After=network-online.target nats-server.service",
+        "",
+        "[Service]",
+        f"User={config.user}",
+        f"Group={config.group}",
+        f"WorkingDirectory={config.repo_path}",
+        f"EnvironmentFile={config.env_file}",
+        f"Environment=NATS_URL={viewer.nats_url}",
+        f"Environment=MARKET_DATA_VIEWER_BIND={viewer.bind}",
+        f"Environment=MARKET_DATA_VIEWER_SUBJECTS={','.join(viewer.subjects)}",
+    ]
+    if viewer.strategy_subjects:
+        lines.append(
+            "Environment=MARKET_DATA_VIEWER_STRATEGY_SUBJECTS="
+            f"{','.join(viewer.strategy_subjects)}"
+        )
+    if viewer.book_depth is not None:
+        lines.append(f"Environment=MARKET_DATA_VIEWER_BOOK_DEPTH={viewer.book_depth}")
+    if viewer.allowed_origins:
+        lines.append(
+            "Environment=MARKET_DATA_VIEWER_ALLOWED_ORIGINS="
+            f"{','.join(viewer.allowed_origins)}"
+        )
+    lines.extend(
+        [
+            f"ExecStart={config.repo_path}/target/release/market_data_viewer",
+            "Restart=always",
+            "RestartSec=5",
+            "KillSignal=SIGINT",
+            "TimeoutStopSec=30",
             "LimitNOFILE=1048576",
             "",
             "[Install]",
@@ -648,6 +743,13 @@ def bundle_readme(config: DeploymentConfig) -> str:
         if config.market_stats_job.enabled
         else ""
     )
+    viewer_note = (
+        f"\nEnable `{config.viewer_service.unit_name}` to serve the browser viewer "
+        f"on `{config.viewer_service.bind}`. It only reads NATS and serves HTTP, so "
+        "it can be restarted without affecting capture or trading.\n"
+        if config.viewer_service.enabled
+        else ""
+    )
     return f"""# algo-mm Deployment Bundle
 
 Generated files for installing algo-mm capture services on a host.
@@ -667,7 +769,7 @@ sudo systemctl enable --now algo-mm-manifest-export.timer
 
 Enable capture units after reviewing `{config.env_file}` and building release binaries in
 `{config.repo_path}/target/release`.
-{stats_timer}
+{stats_timer}{viewer_note}
 
 ## Capture Units
 
@@ -741,6 +843,37 @@ def _market_stats_job_from_dict(data: Any) -> MarketStatsJob:
         psql_bin=str(data.get("psql_bin", "psql")),
         catalog_root=str(data.get("catalog_root", DEFAULT_MARKET_STATS_CATALOG_ROOT)),
     )
+
+
+def _viewer_service_from_dict(data: Any) -> ViewerService:
+    if data is None:
+        return ViewerService()
+    if not isinstance(data, dict):
+        raise ValueError("viewer_service must be a JSON object")
+    book_depth = data.get("book_depth")
+    return ViewerService(
+        enabled=bool(data.get("enabled", False)),
+        bind=str(data.get("bind", DEFAULT_VIEWER_BIND)),
+        nats_url=str(data.get("nats_url", DEFAULT_VIEWER_NATS_URL)),
+        subjects=_string_tuple(
+            data.get("subjects"), "viewer_service.subjects", DEFAULT_VIEWER_SUBJECTS
+        ),
+        strategy_subjects=_string_tuple(
+            data.get("strategy_subjects"), "viewer_service.strategy_subjects", ()
+        ),
+        book_depth=None if book_depth is None else int(book_depth),
+        allowed_origins=_string_tuple(
+            data.get("allowed_origins"), "viewer_service.allowed_origins", ()
+        ),
+    )
+
+
+def _string_tuple(value: Any, field: str, default: tuple[str, ...]) -> tuple[str, ...]:
+    if value is None:
+        return default
+    if not isinstance(value, list):
+        raise ValueError(f"{field} must be an array")
+    return tuple(str(item) for item in value)
 
 
 def _valid_table_name(table_name: str) -> bool:
