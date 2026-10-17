@@ -27,6 +27,7 @@ DEFAULT_MARKET_STATS_OUTPUT_ROOT = "/data/hourly-market-stats"
 DEFAULT_MARKET_STATS_ON_CALENDAR = "*-*-* 01:15:00 UTC"
 DEFAULT_MARKET_STATS_DATABASE_URL_ENV = "MARKET_STATS_DATABASE_URL"
 DEFAULT_MARKET_STATS_TABLE = "hourly_market_stats"
+DEFAULT_MARKET_STATS_CATALOG_ROOT = "/data/algo-mm-stats-catalog"
 DEFAULT_MARKET_DATA_SEGMENTS_DATABASE_URL_ENV = "MARKET_DATA_SEGMENTS_DATABASE_URL"
 DEFAULT_MARKET_DATA_SEGMENTS_TABLE = "market_data_segments"
 
@@ -59,6 +60,8 @@ class MarketStatsJob:
     database_url_env: str = DEFAULT_MARKET_STATS_DATABASE_URL_ENV
     database_table: str = DEFAULT_MARKET_STATS_TABLE
     psql_bin: str = "psql"
+    # Manifests for instrument discovery, including segments not yet uploaded.
+    catalog_root: str = DEFAULT_MARKET_STATS_CATALOG_ROOT
 
 
 @dataclass(frozen=True)
@@ -485,16 +488,50 @@ def hourly_market_stats_script(config: DeploymentConfig) -> str:
         *instrument_args,
     ]
 
+    # Discovery reads manifests. The shared catalog lists only uploaded
+    # segments, so an upload backlog hides instruments whose files are already
+    # on this host. Without fetch the job replays local files, so discover from
+    # a stats-only catalog that also lists the local segments.
+    discovery_lines: list[str] = []
+    discovery_root = '"$CATALOG_ROOT"'
+    if not job.fetch and not job.instruments:
+        segments_env = DEFAULT_MARKET_DATA_SEGMENTS_DATABASE_URL_ENV
+        discovery_root = '"$DISCOVERY_ROOT"'
+        discovery_lines = [
+            'DISCOVERY_ROOT="$CATALOG_ROOT"',
+            f'if [ -n "${{{segments_env}:-}}" ]; then',
+            f"  {shlex.quote(config.python_bin)} scripts/market_data/metadata_db.py export-manifests \\",
+            '    --market-data-root "$MARKET_DATA_ROOT" \\',
+            '    --catalog-root "$STATS_CATALOG_ROOT" \\',
+            '    --date "$DATE" \\',
+            f"    --data-prefix {shlex.quote(config.data_prefix)} \\",
+            f"    --table-name {shlex.quote(DEFAULT_MARKET_DATA_SEGMENTS_TABLE)} \\",
+            "    --status closed_local \\",
+            "    --status upload_pending",
+            '  DISCOVERY_ROOT="$STATS_CATALOG_ROOT"',
+            "fi",
+            "",
+        ]
+
     command_lines = [
+        # One instrument's failed replay must not cost every other
+        # instrument its day; the rows that computed are still loaded below.
+        "set +e",
         f"{shlex.quote(config.python_bin)} scripts/market_data/hourly_market_stats.py \\",
         '  --date "$DATE" \\',
         '  --market-data-root "$MARKET_DATA_ROOT" \\',
-        '  --catalog-root "$CATALOG_ROOT" \\',
+        f"  --catalog-root {discovery_root} \\",
         f"  --signal-dump-binary {shlex.quote(job.signal_dump_binary)} \\",
         f"  --format {shlex.quote(job.output_format)} \\",
         f"  --sample-interval-ms {job.sample_interval_ms} \\",
+        "  --keep-going \\",
         *optional_args,
         '  --output "$OUTPUT_PATH"',
+        "STATS_STATUS=$?",
+        "set -e",
+        'if [ ! -s "$OUTPUT_PATH" ]; then',
+        '  exit "$STATS_STATUS"',
+        "fi",
     ]
     database_lines: list[str] = []
     if job.database_upload:
@@ -514,6 +551,7 @@ def hourly_market_stats_script(config: DeploymentConfig) -> str:
             f"export PYTHONPATH={shlex.quote(config.repo_path + '/src')}",
             f"MARKET_DATA_ROOT={shlex.quote(config.market_data_root)}",
             f"CATALOG_ROOT={shlex.quote(config.catalog_root)}",
+            f"STATS_CATALOG_ROOT={shlex.quote(job.catalog_root)}",
             f"OUTPUT_ROOT={shlex.quote(job.output_root)}",
             *remote_setup,
             'DATE="${ALGO_MM_STATS_DATE:-$(date -u -d yesterday +%F)}"',
@@ -521,9 +559,14 @@ def hourly_market_stats_script(config: DeploymentConfig) -> str:
             'OUTPUT_PATH="$OUTPUT_ROOT/hourly-market-stats-$DATE.'
             + job.output_format
             + '"',
+            # A stale file from an earlier run must not be uploaded as today's.
+            'rm -f "$OUTPUT_PATH"',
             "",
+            *discovery_lines,
             *command_lines,
             *database_lines,
+            "",
+            'exit "$STATS_STATUS"',
             "",
         ]
     )
@@ -696,6 +739,7 @@ def _market_stats_job_from_dict(data: Any) -> MarketStatsJob:
         ),
         database_table=str(data.get("database_table", DEFAULT_MARKET_STATS_TABLE)),
         psql_bin=str(data.get("psql_bin", "psql")),
+        catalog_root=str(data.get("catalog_root", DEFAULT_MARKET_STATS_CATALOG_ROOT)),
     )
 
 

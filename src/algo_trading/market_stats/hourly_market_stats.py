@@ -8,6 +8,7 @@ import json
 from pathlib import Path
 import shlex
 import subprocess
+import sys
 import tempfile
 from typing import Any, Mapping, Sequence
 
@@ -44,6 +45,8 @@ MIDPOINT_EXPRESSION = "(s0+s1)/2"
 TRADE_SIDE_COLUMN = "trade_side"
 TRADE_QUANTITY_COLUMN = "trade_quantity"
 TRADE_PRICE_COLUMN = "trade_price"
+# Enough of signal_dump's stderr to show the error and the file it names.
+FAILURE_DETAIL_CHARS = 2_000
 
 
 @dataclass(frozen=True)
@@ -106,12 +109,20 @@ class HourlyMarketStatsRow:
 
 
 @dataclass(frozen=True)
+class InstrumentStatsFailure:
+    instrument: str
+    error: str
+
+
+@dataclass(frozen=True)
 class DailyHourlyMarketStatsResult:
     date: date
     start_ns: int
     end_ns: int
     instruments: tuple[str, ...]
     rows: tuple[HourlyMarketStatsRow, ...]
+    # Instruments skipped under `keep_going`; their rows are absent.
+    failures: tuple[InstrumentStatsFailure, ...] = ()
 
     def to_dict(
         self,
@@ -127,6 +138,10 @@ class DailyHourlyMarketStatsResult:
             "end_ns": self.end_ns,
             "instrument_count": len(self.instruments),
             "instruments": list(self.instruments),
+            "failures": [
+                {"instrument": failure.instrument, "error": failure.error}
+                for failure in self.failures
+            ],
             "hourly": [
                 row.to_dict(
                     volume_decimals=volume_decimals,
@@ -222,6 +237,7 @@ def compute_daily_hourly_market_stats(
     refresh_manifest: bool = False,
     fetch_runner: Runner | None = None,
     sample_interval_ms: int = DEFAULT_SAMPLE_INTERVAL_MS,
+    keep_going: bool = False,
 ) -> DailyHourlyMarketStatsResult:
     if sample_interval_ms <= 0:
         raise ValueError("sample_interval_ms must be positive")
@@ -255,6 +271,7 @@ def compute_daily_hourly_market_stats(
     )
 
     rows: list[HourlyMarketStatsRow] = []
+    failures: list[InstrumentStatsFailure] = []
     with tempfile.TemporaryDirectory(prefix="algo-mm-hourly-market-stats-") as tmpdir:
         tmpdir_path = Path(tmpdir)
         for instrument in selected_instruments:
@@ -272,22 +289,29 @@ def compute_daily_hourly_market_stats(
                 signals=signals,
                 samplers=samplers,
             )
-            client.signal_dump(
-                spec,
-                output_path=output_path,
-                fetch=fetch,
-                refresh_manifest=refresh_manifest,
-                fetch_runner=fetch_runner,
-            )
-            rows.extend(
-                aggregate_capture_csv(
+            try:
+                client.signal_dump(
+                    spec,
+                    output_path=output_path,
+                    fetch=fetch,
+                    refresh_manifest=refresh_manifest,
+                    fetch_runner=fetch_runner,
+                )
+                instrument_rows = aggregate_capture_csv(
                     output_path,
                     instrument=instrument,
                     day=day,
                     start_ns=start_ns,
                     columns=market_stats_columns(signals=signals, samplers=samplers),
                 )
-            )
+            except Exception as error:
+                if not keep_going:
+                    raise
+                failures.append(
+                    InstrumentStatsFailure(instrument, f"{instrument}: {failure_detail(error)}")
+                )
+                continue
+            rows.extend(instrument_rows)
 
     return DailyHourlyMarketStatsResult(
         date=day,
@@ -295,7 +319,22 @@ def compute_daily_hourly_market_stats(
         end_ns=end_ns,
         instruments=selected_instruments,
         rows=tuple(rows),
+        failures=tuple(failures),
     )
+
+
+def failure_detail(error: BaseException) -> str:
+    """The error with signal_dump's stderr, which names the file it rejected.
+
+    `check=True` keeps that output on the exception but out of its message,
+    so a traceback alone does not say why the replay failed.
+    """
+    if not isinstance(error, subprocess.CalledProcessError):
+        return str(error)
+    output = (error.stderr or error.stdout or "").strip()
+    if not output:
+        return str(error)
+    return f"{error}\n{output[-FAILURE_DETAIL_CHARS:]}"
 
 
 def market_stats_signals(*, instrument: str) -> MarketStatsSignals:
@@ -657,20 +696,25 @@ def main(argv: list[str] | None = None) -> int:
     if args.remote_host:
         return run_remote(args, day)
 
-    result = compute_daily_hourly_market_stats(
-        day=day,
-        instruments=args.instrument,
-        market_data_root=args.market_data_root,
-        catalog_root=args.catalog_root,
-        remote=args.remote,
-        data_prefix=args.data_prefix,
-        catalog_prefix=args.catalog_prefix,
-        market_data_config_path=args.market_data_config,
-        signal_dump_binary_path=args.signal_dump_binary,
-        fetch=args.fetch,
-        refresh_manifest=args.refresh_manifest,
-        sample_interval_ms=args.sample_interval_ms,
-    )
+    try:
+        result = compute_daily_hourly_market_stats(
+            day=day,
+            instruments=args.instrument,
+            market_data_root=args.market_data_root,
+            catalog_root=args.catalog_root,
+            remote=args.remote,
+            data_prefix=args.data_prefix,
+            catalog_prefix=args.catalog_prefix,
+            market_data_config_path=args.market_data_config,
+            signal_dump_binary_path=args.signal_dump_binary,
+            fetch=args.fetch,
+            refresh_manifest=args.refresh_manifest,
+            sample_interval_ms=args.sample_interval_ms,
+            keep_going=args.keep_going,
+        )
+    except subprocess.CalledProcessError as error:
+        print(f"hourly-market-stats: {failure_detail(error)}", file=sys.stderr)
+        return error.returncode or 1
     output = (
         render_csv(
             result,
@@ -687,7 +731,11 @@ def main(argv: list[str] | None = None) -> int:
         Path(args.output).write_text(output, encoding="utf-8")
     else:
         print(output, end="")
-    return 0
+    # The rows that did compute are written above; a nonzero exit still marks
+    # the day incomplete for whoever runs this.
+    for failure in result.failures:
+        print(f"hourly-market-stats: skipped {failure.error}", file=sys.stderr)
+    return 1 if result.failures else 0
 
 
 def arg_parser() -> argparse.ArgumentParser:
@@ -747,6 +795,14 @@ def arg_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="refresh object-store manifests during prefetch",
     )
+    parser.add_argument(
+        "--keep-going",
+        action="store_true",
+        help=(
+            "skip an instrument whose replay fails, write the others, and exit 1; "
+            "without it the first failure aborts the whole day"
+        ),
+    )
     parser.add_argument("--output", help="write results to this file instead of stdout")
     parser.add_argument("--format", choices=["json", "csv"], default="json")
     parser.add_argument("--volume-decimals", type=int, default=0)
@@ -796,20 +852,22 @@ def arg_parser() -> argparse.ArgumentParser:
 def run_remote(args: argparse.Namespace, day: date) -> int:
     command = remote_hourly_market_stats_command(args, day)
     result = subprocess.run(command, text=True, capture_output=True, check=False)
-    if result.returncode != 0:
+    # Under --keep-going a nonzero exit still carries the rows that computed.
+    partial = args.keep_going and result.returncode == 1 and bool(result.stdout)
+    if result.returncode != 0 and not partial:
         if result.stdout:
             print(result.stdout, end="")
         if result.stderr:
-            import sys
-
             print(result.stderr, end="", file=sys.stderr)
         return result.returncode
+    if partial and result.stderr:
+        print(result.stderr, end="", file=sys.stderr)
     if args.output:
         Path(args.output).parent.mkdir(parents=True, exist_ok=True)
         Path(args.output).write_text(result.stdout, encoding="utf-8")
     else:
         print(result.stdout, end="")
-    return 0
+    return result.returncode
 
 
 def remote_hourly_market_stats_command(args: argparse.Namespace, day: date) -> list[str]:
@@ -854,6 +912,8 @@ def remote_hourly_market_stats_command(args: argparse.Namespace, day: date) -> l
         remote_args.append("--fetch")
     if args.refresh_manifest:
         remote_args.append("--refresh-manifest")
+    if args.keep_going:
+        remote_args.append("--keep-going")
 
     remote_command = " ".join(
         [

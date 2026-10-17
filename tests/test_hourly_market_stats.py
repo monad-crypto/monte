@@ -1,8 +1,11 @@
 from __future__ import annotations
 
+import contextlib
 from datetime import date
+import io
 import json
 from pathlib import Path
+import subprocess
 from tempfile import TemporaryDirectory
 import unittest
 
@@ -14,6 +17,7 @@ from algo_trading.market_stats.hourly_market_stats import (
     aggregate_capture_csv,
     arg_parser,
     compute_daily_hourly_market_stats,
+    main,
     market_stats_signal_dump_spec,
     market_stats_signals,
     remote_hourly_market_stats_command,
@@ -144,6 +148,133 @@ class HourlyMarketStatsTests(unittest.TestCase):
             self.assertEqual(second.start_price, 5.0)
             self.assertEqual(second.packet_count, 2)
             self.assertEqual(second.update_count, 2)
+
+    def _write_signal_dump_failing_for(self, root: Path, failing: str) -> Path:
+        """A fake signal_dump that rejects `failing` and writes one hour otherwise."""
+        fake = root / "fake_signal_dump.py"
+        fake.write_text(
+            "\n".join(
+                [
+                    "#!/usr/bin/env python3",
+                    "import json, pathlib, sys",
+                    "spec = json.loads(sys.stdin.read())",
+                    f"if spec['feeds'][0]['instrument'] == {failing!r}:",
+                    "    print('Error: failed to open replay-view/x/1783185300000000000.avro', file=sys.stderr)",
+                    "    print('Caused by: Failed to read header', file=sys.stderr)",
+                    "    sys.exit(1)",
+                    "out = pathlib.Path(spec['output_path'])",
+                    "samplers = {s['type']: s['id'] for s in spec['samplers']}",
+                    "capture = spec['capture_signals']",
+                    "packets, updates = capture[11:13]",
+                    "header = f\"timestamp,{samplers['TradeSampler']},trade_side,trade_quantity,trade_price,{packets},{updates}\"",
+                    "out.write_text(header + '\\n1782000061000000000,1,1,2,3,1,1\\n', encoding='utf-8')",
+                ]
+            ),
+            encoding="utf-8",
+        )
+        fake.chmod(0o755)
+        return fake
+
+    def test_keep_going_skips_a_failed_instrument_and_keeps_the_rest(self) -> None:
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            fake = self._write_signal_dump_failing_for(root, "BYBIT.BTCUSDT")
+
+            result = compute_daily_hourly_market_stats(
+                day=date(2026, 6, 21),
+                instruments=["BYBIT.BTCUSDT", "KURU.MONUSDC"],
+                market_data_root=root / "market_data",
+                catalog_root=root / "catalog",
+                signal_dump_binary_path=fake,
+                keep_going=True,
+            )
+
+            self.assertEqual({row.instrument for row in result.rows}, {"KURU.MONUSDC"})
+            self.assertEqual(len(result.rows), 24)
+            self.assertEqual(result.rows[0].trade_count, 1)
+            self.assertEqual([f.instrument for f in result.failures], ["BYBIT.BTCUSDT"])
+            # The stderr naming the rejected file is what makes a failure fixable.
+            self.assertIn("1783185300000000000.avro", result.failures[0].error)
+            self.assertIn("Failed to read header", result.failures[0].error)
+
+    def test_without_keep_going_a_failed_instrument_aborts_the_day(self) -> None:
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            fake = self._write_signal_dump_failing_for(root, "BYBIT.BTCUSDT")
+
+            with self.assertRaises(subprocess.CalledProcessError):
+                compute_daily_hourly_market_stats(
+                    day=date(2026, 6, 21),
+                    instruments=["BYBIT.BTCUSDT", "KURU.MONUSDC"],
+                    market_data_root=root / "market_data",
+                    catalog_root=root / "catalog",
+                    signal_dump_binary_path=fake,
+                )
+
+    def test_main_writes_computed_rows_and_exits_nonzero_on_a_skip(self) -> None:
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            fake = self._write_signal_dump_failing_for(root, "BYBIT.BTCUSDT")
+            output = root / "stats.csv"
+            stderr = io.StringIO()
+
+            with contextlib.redirect_stderr(stderr):
+                rc = main(
+                    [
+                        "--date",
+                        "2026-06-21",
+                        "--instrument",
+                        "BYBIT.BTCUSDT",
+                        "--instrument",
+                        "KURU.MONUSDC",
+                        "--market-data-root",
+                        str(root / "market_data"),
+                        "--catalog-root",
+                        str(root / "catalog"),
+                        "--signal-dump-binary",
+                        str(fake),
+                        "--format",
+                        "csv",
+                        "--keep-going",
+                        "--output",
+                        str(output),
+                    ]
+                )
+
+            self.assertEqual(rc, 1)
+            lines = output.read_text(encoding="utf-8").splitlines()
+            self.assertEqual(len(lines), 25)
+            self.assertTrue(all(line.startswith("KURU.MONUSDC,") for line in lines[1:]))
+            self.assertIn("skipped BYBIT.BTCUSDT", stderr.getvalue())
+            self.assertIn("Failed to read header", stderr.getvalue())
+
+    def test_main_reports_signal_dump_stderr_when_it_aborts(self) -> None:
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            fake = self._write_signal_dump_failing_for(root, "BYBIT.BTCUSDT")
+            stderr = io.StringIO()
+
+            with contextlib.redirect_stderr(stderr):
+                rc = main(
+                    [
+                        "--date",
+                        "2026-06-21",
+                        "--instrument",
+                        "BYBIT.BTCUSDT",
+                        "--market-data-root",
+                        str(root / "market_data"),
+                        "--catalog-root",
+                        str(root / "catalog"),
+                        "--signal-dump-binary",
+                        str(fake),
+                        "--output",
+                        str(root / "stats.json"),
+                    ]
+                )
+
+            self.assertEqual(rc, 1)
+            self.assertFalse((root / "stats.json").exists())
+            self.assertIn("Failed to read header", stderr.getvalue())
 
     def test_market_stats_signal_dump_spec_includes_capture_signals(self) -> None:
         signals = market_stats_signals(instrument="KURU.MONUSDC")
@@ -303,6 +434,16 @@ class HourlyMarketStatsTests(unittest.TestCase):
         self.assertIn("--signal-dump-binary target/release/signal_dump", remote)
         self.assertIn("--instrument KURU.MONUSDC", remote)
         self.assertIn("--format csv", remote)
+        self.assertNotIn("--keep-going", remote)
+
+    def test_remote_command_forwards_keep_going(self) -> None:
+        args = arg_parser().parse_args(
+            ["--remote-host", "hetzner", "--date", "2026-06-21", "--keep-going"]
+        )
+
+        command = remote_hourly_market_stats_command(args, date(2026, 6, 21))
+
+        self.assertIn("--keep-going", command[-1])
 
 
 if __name__ == "__main__":

@@ -192,10 +192,38 @@ PYTHONPATH=src python3 scripts/deployment/services.py generate \
 
 Omit `market_stats_job.instruments` (or set it to `[]`) to compute stats for
 every instrument cataloged for the requested date. Set an explicit list only
-when intentionally restricting the job. Ensure daily manifest export completes
-before stats run. For an existing deployment, remove any instrument allowlist
-from its service configuration, regenerate the bundle, and install the updated
-stats script. Updating the template alone does not change an installed job.
+when intentionally restricting the job. For an existing deployment, remove any
+instrument allowlist from its service configuration, regenerate the bundle, and
+install the updated stats script. Updating the template alone does not change an
+installed job.
+
+Without `fetch`, the job replays files already on the host. It first exports
+that date's manifests into `market_stats_job.catalog_root` (default
+`/data/algo-mm-stats-catalog`) and discovers instruments there. That export
+includes `closed_local` and `upload_pending` segments, which the shared catalog
+leaves out. The shared catalog lists only uploaded segments, so an upload backlog
+would otherwise drop instruments whose data is on disk. The export needs
+`MARKET_DATA_SEGMENTS_DATABASE_URL`. Without it, the job falls back to the
+shared catalog.
+
+The job passes `--keep-going`. If one instrument's replay fails, it is skipped,
+and the error, including `signal_dump`'s stderr, goes to the journal. The other
+instruments' rows are still written and loaded. The service then exits nonzero
+so the day shows as incomplete. To rerun a date:
+
+```sh
+sudo systemctl set-environment ALGO_MM_STATS_DATE=2026-10-15
+sudo systemctl start algo-mm-hourly-market-stats.service
+sudo systemctl unset-environment ALGO_MM_STATS_DATE
+```
+
+Rerunning the whole date is safe because rows upsert by
+`(instrument, date, hour)`.
+
+Leave `signal_dump_binary` at `target/release/signal_dump`, which the deploy
+builds from the same checkout. A binary pinned to an older commit loses later
+replay fixes. Before 2026-09-23 (#50), replay loaded a whole day of input at
+once, and Crystal replay needs #66 or later.
 
 When enabled, the generated `algo-mm-hourly-market-stats.timer` runs yesterday's
 UTC date by default. Set `ALGO_MM_STATS_DATE=YYYY-MM-DD` in the service
@@ -217,6 +245,9 @@ MARKET_STATS_TABLE=hourly_market_stats
   catalog manifests exist under `--catalog-root`.
 - If SignalDump cannot find data, prefetch with `--fetch --refresh-manifest` or
   run on a host with local market data.
+- If the service fails, look for `hourly-market-stats: skipped` lines in its
+  journal. Each one names the instrument and quotes `signal_dump`'s error, which
+  usually names the file it rejected.
 - If database upload fails, rerun `hourly_market_stats_db.py upsert` against the
   CSV left in the configured `output_root`.
 - If the dashboard is empty, confirm the target table exists and contains rows

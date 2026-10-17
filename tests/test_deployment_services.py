@@ -4,6 +4,7 @@ import contextlib
 import io
 import json
 from pathlib import Path
+import subprocess
 from tempfile import TemporaryDirectory
 import unittest
 
@@ -123,6 +124,10 @@ class DeploymentServicesTests(unittest.TestCase):
             self.assertIn("--database-url-env MARKET_STATS_DATABASE_URL", stats_script)
             self.assertIn("--table-name analytics.hourly_market_stats", stats_script)
             self.assertIn("--psql-bin /usr/bin/psql", stats_script)
+            self.assertIn("--keep-going", stats_script)
+            # Explicit instruments and fetch need no local discovery catalog.
+            self.assertNotIn("export-manifests", stats_script)
+            self.assertIn('--catalog-root "$CATALOG_ROOT"', stats_script)
 
             stats_service = (
                 root / "systemd" / "algo-mm-hourly-market-stats.service"
@@ -185,6 +190,107 @@ class DeploymentServicesTests(unittest.TestCase):
         errors = validate_deployment(config, repo_root=".")
 
         self.assertEqual(errors, [])
+
+    def test_stats_job_discovers_instruments_with_local_segments(self) -> None:
+        config = DeploymentConfig.from_dict(
+            {
+                "repo_path": "/srv/algo-mm",
+                "market_data_root": "/data/market_data",
+                "catalog_root": "/data/catalog",
+                "market_stats_job": {
+                    "enabled": True,
+                    "catalog_root": "/data/stats-catalog",
+                    "database_upload": True,
+                },
+            }
+        )
+        with TemporaryDirectory() as tmp:
+            generate_deployment(config, tmp)
+            script = (Path(tmp) / "bin" / "algo-mm-hourly-market-stats.sh").read_text(
+                encoding="utf-8"
+            )
+
+        self.assertIn("STATS_CATALOG_ROOT=/data/stats-catalog", script)
+        export = script.index("metadata_db.py export-manifests")
+        stats = script.index("hourly_market_stats.py")
+        upload = script.index("hourly_market_stats_db.py upsert")
+        self.assertLess(export, stats)
+        self.assertLess(stats, upload)
+        # The shared catalog lists only uploaded segments; the upload backlog
+        # would otherwise hide instruments whose files are on this host.
+        self.assertIn("--status closed_local", script)
+        self.assertIn("--status upload_pending", script)
+        self.assertIn('--catalog-root "$DISCOVERY_ROOT"', script)
+        self.assertIn('DISCOVERY_ROOT="$CATALOG_ROOT"', script)
+        # A failed instrument skips; computed rows still upload, and the
+        # job still exits nonzero.
+        self.assertIn("--keep-going", script)
+        self.assertLess(script.index("set +e"), stats)
+        self.assertLess(script.index("STATS_STATUS=$?"), upload)
+        self.assertTrue(script.rstrip().endswith('exit "$STATS_STATUS"'))
+        self.assertLess(script.index('rm -f "$OUTPUT_PATH"'), stats)
+
+    def test_stats_job_script_runs_under_bash(self) -> None:
+        """Run the generated script with stub python and psql to check its flow."""
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            log = root / "calls.log"
+            stub = root / "stub_python"
+            stub.write_text(
+                "\n".join(
+                    [
+                        "#!/usr/bin/env bash",
+                        f'echo "$1" >> {log}',
+                        'if [[ "$1" == *hourly_market_stats.py ]]; then',
+                        '  while [ $# -gt 0 ]; do',
+                        '    if [ "$1" = --output ]; then echo "instrument,date" > "$2"; fi',
+                        "    shift",
+                        "  done",
+                        "  exit 1",
+                        "fi",
+                    ]
+                ),
+                encoding="utf-8",
+            )
+            stub.chmod(0o755)
+            config = DeploymentConfig.from_dict(
+                {
+                    "repo_path": str(root),
+                    "python_bin": str(stub),
+                    "market_data_root": str(root / "market_data"),
+                    "catalog_root": str(root / "catalog"),
+                    "market_stats_job": {
+                        "enabled": True,
+                        "output_root": str(root / "out"),
+                        "catalog_root": str(root / "stats-catalog"),
+                        "database_upload": True,
+                    },
+                }
+            )
+            generate_deployment(config, root / "bundle")
+            script = root / "bundle" / "bin" / "algo-mm-hourly-market-stats.sh"
+
+            result = subprocess.run(
+                ["bash", str(script)],
+                env={
+                    "PATH": "/usr/bin:/bin",
+                    "ALGO_MM_STATS_DATE": "2026-10-15",
+                    "MARKET_DATA_SEGMENTS_DATABASE_URL": "postgresql://example",
+                },
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+
+            self.assertEqual(result.returncode, 1, result.stderr)
+            self.assertEqual(
+                log.read_text(encoding="utf-8").split(),
+                [
+                    "scripts/market_data/metadata_db.py",
+                    "scripts/market_data/hourly_market_stats.py",
+                    "scripts/market_data/hourly_market_stats_db.py",
+                ],
+            )
 
     def test_validate_deployment_reports_missing_binary_and_config(self) -> None:
         config = DeploymentConfig.from_dict(
