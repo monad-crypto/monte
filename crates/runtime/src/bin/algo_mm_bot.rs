@@ -465,8 +465,22 @@ fn run_shadow_live(
     runtime.strategy_log.attach(&comms);
     runtime.publish_status_force(&comms, now_timestamp_ns());
 
+    // However the loop ends, the strategy log's tail is only worth having if it
+    // goes out before the process does.
+    let result = run_shadow_live_loop(&mut runtime, &comms, &mut client, &settings, &mut stats);
+    runtime.strategy_log.flush();
+    result
+}
+
+fn run_shadow_live_loop(
+    runtime: &mut ShadowRuntime,
+    comms: &strategy_control::StrategyComms,
+    client: &mut NatsClient,
+    settings: &ShadowLiveSettings,
+    stats: &mut ShadowLiveStats,
+) -> Result<String, CliError> {
     loop {
-        drain_shadow_controls(&mut runtime, &comms, &mut stats)?;
+        drain_shadow_controls(runtime, comms, stats)?;
         let Some(message) = client
             .next_message_timeout(LIVE_NATS_POLL_TIMEOUT)
             .map_err(|error| CliError::Shadow(format!("{error:#}")))?
@@ -488,8 +502,8 @@ fn run_shadow_live(
                         )
                         .map_err(|error| CliError::Shadow(format!("{error:?}")))?;
                     stats.record_market_cycles(&cycles);
-                    drain_shadow_venue(&mut runtime, &mut stats)?;
-                    runtime.publish_status_if_due(&comms, now_timestamp_ns());
+                    drain_shadow_venue(runtime, stats)?;
+                    runtime.publish_status_if_due(comms, now_timestamp_ns());
                 }
             }
             Ok(None) => stats.heartbeats += 1,
@@ -514,7 +528,7 @@ fn run_shadow_live(
             .max_messages
             .is_some_and(|max_messages| stats.messages >= max_messages)
         {
-            runtime.publish_status_force(&comms, now_timestamp_ns());
+            runtime.publish_status_force(comms, now_timestamp_ns());
             return Ok(stats.status_line(runtime.post_trade_metrics()));
         }
     }
@@ -702,7 +716,6 @@ fn stop_kuru_live_after_error(
         .strategy_log
         .error(now_timestamp_ns(), format!("fatal {reason}: {error}"));
     let shutdown_result = graceful_shutdown_kuru_live(runtime, stats, reason);
-    runtime.strategy_log.flush();
     live_error_after_shutdown_result(error, shutdown_result)
 }
 
@@ -721,7 +734,19 @@ fn live_error_after_shutdown_result(
     }
 }
 
+/// Every kuru-live exit runs through here, so this is the one place that has to
+/// get the shutdown's own log entries out before the process goes away.
 fn graceful_shutdown_kuru_live(
+    runtime: &mut KuruLiveRuntime,
+    stats: &mut ShadowLiveStats,
+    reason: &str,
+) -> Result<String, CliError> {
+    let result = cancel_open_orders_for_shutdown(runtime, stats, reason);
+    runtime.strategy_log.flush();
+    result
+}
+
+fn cancel_open_orders_for_shutdown(
     runtime: &mut KuruLiveRuntime,
     stats: &mut ShadowLiveStats,
     reason: &str,
