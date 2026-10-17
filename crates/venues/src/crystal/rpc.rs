@@ -5,6 +5,7 @@ use super::{
     error,
 };
 use crate::kuru::{Eip1559Transaction, EvmLocalSigner};
+use algo_mm_core::InstrumentId;
 use serde_json::{Value, json};
 use sha3::{Digest, Keccak256};
 use std::collections::{BTreeMap, HashMap};
@@ -27,8 +28,142 @@ struct Pending {
     submitted: Instant,
 }
 
-pub struct CrystalRpcTransport {
+/// Blocking JSON-RPC over HTTP, with errors that never echo the URL (it may
+/// embed an API key).
+pub(super) struct JsonRpc {
     http: reqwest::blocking::Client,
+    url: String,
+}
+
+impl JsonRpc {
+    pub(super) fn new(url: &str) -> Result<Self> {
+        let http = reqwest::blocking::Client::builder()
+            .timeout(Duration::from_secs(20))
+            .build()
+            .map_err(|_| error("cannot build Crystal RPC client"))?;
+        Ok(Self {
+            http,
+            url: url.to_owned(),
+        })
+    }
+
+    pub(super) fn request(&self, method: &str, params: Value) -> Result<Value> {
+        let response = self
+            .http
+            .post(&self.url)
+            .json(&json!({"jsonrpc":"2.0","id":1,"method":method,"params":params}))
+            .send()
+            .map_err(|_| error(format!("Crystal RPC {method} request failed")))?;
+        if !response.status().is_success() {
+            return Err(error(format!(
+                "Crystal RPC {method} HTTP {}",
+                response.status()
+            )));
+        }
+        let value: Value = response
+            .json()
+            .map_err(|_| error("invalid Crystal RPC response"))?;
+        if !value["error"].is_null() {
+            return Err(error(format!("Crystal RPC {method}: {}", value["error"])));
+        }
+        value
+            .get("result")
+            .cloned()
+            .ok_or_else(|| error("Crystal RPC result missing"))
+    }
+
+    /// `eth_call` against `to` at the latest block.
+    fn eth_call(&self, to: &str, data: &[u8]) -> Result<Vec<u8>> {
+        let result = self.request(
+            "eth_call",
+            json!([{"to": to, "data": format!("0x{}", hex::encode(data))}, "latest"]),
+        )?;
+        hex_data(
+            result
+                .as_str()
+                .ok_or_else(|| error("invalid eth_call result"))?,
+        )
+    }
+}
+
+/// What the router reports for a market, decoded from `getMarket` and the two
+/// tokens' `decimals()`.
+#[derive(Debug, PartialEq)]
+struct ChainMarket {
+    market_type: u64,
+    base_decimals: u8,
+    quote_decimals: u8,
+    scale_factor: u128,
+    tick_size: u128,
+    max_price: u128,
+    min_size: u128,
+}
+
+impl ChainMarket {
+    fn read(rpc: &JsonRpc, router: &str, market: &str) -> Result<Self> {
+        let data = rpc.eth_call(router, &call("getMarket(address)", &[address(market)?]))?;
+        if data.len() != 14 * 32 {
+            return Err(error("Crystal getMarket ABI mismatch"));
+        }
+        let words: Vec<_> = data.chunks_exact(32).collect();
+        let decimals = |word: &[u8]| -> Result<u8> {
+            let token = format!("0x{}", hex::encode(&word[12..]));
+            let raw = rpc.eth_call(&token, &call("decimals()", &[]))?;
+            u8::try_from(read_uint(&raw)?).map_err(|_| error("Crystal token decimals out of range"))
+        };
+        Ok(Self {
+            market_type: u64::try_from(read_uint(words[2])?)
+                .map_err(|_| error("Crystal market type out of range"))?,
+            quote_decimals: decimals(words[0])?,
+            base_decimals: decimals(words[1])?,
+            scale_factor: read_uint(words[5])?,
+            tick_size: read_uint(words[6])?,
+            max_price: read_uint(words[7])?,
+            min_size: read_uint(words[8])?,
+        })
+    }
+
+    fn matches(&self, params: &CrystalMarketParams) -> bool {
+        self.market_type == params.market_type
+            && self.base_decimals == params.base_decimals
+            && self.quote_decimals == params.quote_decimals
+            && self.scale_factor == params.scale_factor
+            && self.tick_size == params.tick_size
+            && self.max_price == params.max_price
+            && self.min_size == params.min_size
+    }
+}
+
+impl CrystalMarketParams {
+    /// Read a market's parameters from the router, so configuration cannot
+    /// disagree with the chain. Read-only; needs no signing key.
+    pub fn fetch(
+        rpc_url: &str,
+        router_address: &str,
+        market_address: &str,
+        instrument: InstrumentId,
+    ) -> Result<Self> {
+        address(router_address)?;
+        let rpc = JsonRpc::new(rpc_url)?;
+        let market = ChainMarket::read(&rpc, router_address, market_address)?;
+        let params = Self {
+            instrument,
+            market_address: market_address.to_owned(),
+            base_decimals: market.base_decimals,
+            quote_decimals: market.quote_decimals,
+            scale_factor: market.scale_factor,
+            tick_size: market.tick_size,
+            max_price: market.max_price,
+            min_size: market.min_size,
+            market_type: market.market_type,
+        };
+        params.validate()?;
+        Ok(params)
+    }
+}
+
+pub struct CrystalRpcTransport {
+    rpc: JsonRpc,
     config: CrystalRpcConfig,
     signer: EvmLocalSigner,
     market: String,
@@ -55,12 +190,9 @@ impl CrystalRpcTransport {
         }
         let signer = EvmLocalSigner::from_private_key_hex(&config.private_key_hex)
             .map_err(|_| error("invalid EVM signing key"))?;
-        let http = reqwest::blocking::Client::builder()
-            .timeout(Duration::from_secs(20))
-            .build()
-            .map_err(|_| error("cannot build Crystal RPC client"))?;
+        let rpc = JsonRpc::new(&config.rpc_url)?;
         let mut client = Self {
-            http,
+            rpc,
             config,
             signer,
             market: params.market_address.clone(),
@@ -131,43 +263,14 @@ impl CrystalRpcTransport {
     }
 
     fn validate_market(&self, params: &CrystalMarketParams) -> Result<()> {
-        let data = self.eth_call(call("getMarket(address)", &[address(&self.market)?]))?;
-        if data.len() != 14 * 32 {
-            return Err(error("Crystal getMarket ABI mismatch"));
-        }
-        let words: Vec<_> = data.chunks_exact(32).collect();
-        for (i, value) in [
-            (2, params.market_type as u128),
-            (5, params.scale_factor),
-            (6, params.tick_size),
-            (7, params.max_price),
-            (8, params.min_size),
-        ] {
-            if read_uint(words[i])? != value {
-                return Err(error("Crystal market parameters differ from chain"));
-            }
-        }
-        for (i, decimals) in [(0, params.quote_decimals), (1, params.base_decimals)] {
-            let token = format!("0x{}", hex::encode(&words[i][12..]));
-            let value = self.rpc("eth_call",json!([{"to":token,"data":format!("0x{}",hex::encode(call("decimals()",&[])))},"latest"]))?;
-            let raw = hex_data(
-                value
-                    .as_str()
-                    .ok_or_else(|| error("invalid decimals response"))?,
-            )?;
-            if read_uint(&raw)? != decimals as u128 {
-                return Err(error("Crystal token decimals differ from chain"));
-            }
+        let market = ChainMarket::read(&self.rpc, &self.config.router_address, &self.market)?;
+        if !market.matches(params) {
+            return Err(error("Crystal market parameters differ from chain"));
         }
         Ok(())
     }
     fn eth_call(&self, data: Vec<u8>) -> Result<Vec<u8>> {
-        let result = self.rpc("eth_call", json!([{"to":self.config.router_address,"data":format!("0x{}",hex::encode(data))},"latest"]))?;
-        hex_data(
-            result
-                .as_str()
-                .ok_or_else(|| error("invalid eth_call result"))?,
-        )
+        self.rpc.eth_call(&self.config.router_address, &data)
     }
     fn number(&self, method: &str, params: Value) -> Result<u64> {
         parse_u64(
@@ -177,28 +280,7 @@ impl CrystalRpcTransport {
         )
     }
     fn rpc(&self, method: &str, params: Value) -> Result<Value> {
-        let response = self
-            .http
-            .post(&self.config.rpc_url)
-            .json(&json!({"jsonrpc":"2.0","id":1,"method":method,"params":params}))
-            .send()
-            .map_err(|_| error(format!("Crystal RPC {method} request failed")))?;
-        if !response.status().is_success() {
-            return Err(error(format!(
-                "Crystal RPC {method} HTTP {}",
-                response.status()
-            )));
-        }
-        let value: Value = response
-            .json()
-            .map_err(|_| error("invalid Crystal RPC response"))?;
-        if !value["error"].is_null() {
-            return Err(error(format!("Crystal RPC {method}: {}", value["error"])));
-        }
-        value
-            .get("result")
-            .cloned()
-            .ok_or_else(|| error("Crystal RPC result missing"))
+        self.rpc.request(method, params)
     }
 }
 

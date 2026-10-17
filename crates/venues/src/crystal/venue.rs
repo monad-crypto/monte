@@ -119,6 +119,40 @@ impl<T: CrystalTransport> CrystalExecutionVenue<T> {
         }
         Ok(order)
     }
+    /// Poll without treating a transport failure as fatal.
+    ///
+    /// The transport leaves its block cursor in place when a poll fails, so
+    /// the next poll rereads the same blocks; the caller decides how many
+    /// failures in a row to tolerate. A receipt that cannot be reconciled still
+    /// stops the venue, since its state can no longer be trusted.
+    pub fn try_poll(&mut self) -> Result<Vec<OrderEvent>> {
+        if self.health.is_some() {
+            return Ok(Vec::new());
+        }
+        let receipts = self.transport.poll()?;
+        let mut events = Vec::new();
+        for receipt in receipts {
+            let mut staged = self.state.clone();
+            match apply(
+                &mut staged,
+                &self.params,
+                &self.router,
+                &self.owner,
+                receipt,
+            ) {
+                Ok(new) => {
+                    self.state = staged;
+                    events.extend(new);
+                }
+                Err(e) => {
+                    self.health = Some(e);
+                    break;
+                }
+            }
+        }
+        Ok(events)
+    }
+
     fn send(&mut self, id: ClientOrderId, action: Action, call: CrystalCall) -> Result<()> {
         let data = call.encode(&self.params.market_address, self.deposited_balances)?;
         let hash = self.transport.send(data)?;
@@ -246,37 +280,13 @@ impl<T: CrystalTransport> ExecutionVenue for CrystalExecutionVenue<T> {
         )
     }
     fn poll(&mut self) -> Vec<OrderEvent> {
-        if self.health.is_some() {
-            return Vec::new();
-        }
-        let receipts = match self.transport.poll() {
-            Ok(v) => v,
-            Err(e) => {
-                self.health = Some(e);
-                return Vec::new();
-            }
-        };
-        let mut events = Vec::new();
-        for receipt in receipts {
-            let mut staged = self.state.clone();
-            match apply(
-                &mut staged,
-                &self.params,
-                &self.router,
-                &self.owner,
-                receipt,
-            ) {
-                Ok(new) => {
-                    self.state = staged;
-                    events.extend(new);
-                }
-                Err(e) => {
-                    self.health = Some(e);
-                    break;
-                }
+        match self.try_poll() {
+            Ok(events) => events,
+            Err(error) => {
+                self.health = Some(error);
+                Vec::new()
             }
         }
-        events
     }
     fn check_health(&mut self) -> Result<()> {
         self.health.clone().map_or(Ok(()), Err)

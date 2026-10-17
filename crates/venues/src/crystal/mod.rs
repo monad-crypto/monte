@@ -2,11 +2,13 @@
 //! implementation directly.
 mod abi;
 mod events;
+mod live;
 mod rpc;
 mod venue;
 
 pub use abi::{CrystalCall, CrystalMarketParams};
 pub use events::{CrystalEvent, CrystalLog};
+pub use live::{CrystalLiveSettings, CrystalLiveVenue};
 pub use rpc::{CrystalRpcConfig, CrystalRpcTransport};
 pub use venue::CrystalExecutionVenue;
 

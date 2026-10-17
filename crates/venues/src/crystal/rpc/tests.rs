@@ -5,10 +5,7 @@ fn client(url: String) -> CrystalRpcTransport {
     // Public test key, used only against the in-process mock RPC server.
     let key = format!("{:064x}", 1);
     CrystalRpcTransport {
-        http: reqwest::blocking::Client::builder()
-            .timeout(Duration::from_secs(3))
-            .build()
-            .unwrap(),
+        rpc: JsonRpc::new(&url).unwrap(),
         config: CrystalRpcConfig {
             rpc_url: url,
             private_key_hex: String::new(),
@@ -148,4 +145,60 @@ fn confirmed_reorg_stops_before_loading_new_events() {
     assert!(client.poll().is_err());
     assert_eq!(client.next_block, 10);
     server.join().unwrap();
+}
+
+fn word(value: u128) -> String {
+    format!("{value:064x}")
+}
+
+fn address_word(address: &str) -> String {
+    format!("{:0>64}", address.trim_start_matches("0x"))
+}
+
+/// `getMarket` decodes by position: quote token, base token, market type, then
+/// scale factor, tick, max price, and min size at words 5 to 8.
+#[test]
+fn fetches_market_parameters_from_the_router() {
+    let quote = "0x00000000000000000000000000000000000000aa";
+    let base = "0x00000000000000000000000000000000000000bb";
+    let mut words = vec![
+        address_word(quote),
+        address_word(base),
+        word(1),
+        word(0),
+        word(0),
+        word(1_000_000_000_000_000_000_000),
+        word(1),
+        word(1_000_000_000_000_000),
+        word(5_000_000),
+    ];
+    words.resize(14, word(0));
+    let (url, server) = mock_rpc(vec![
+        (
+            "eth_call",
+            json!({"result": format!("0x{}", words.concat())}),
+        ),
+        ("eth_call", json!({"result": format!("0x{}", word(6))})),
+        ("eth_call", json!({"result": format!("0x{}", word(18))})),
+    ]);
+
+    let params = CrystalMarketParams::fetch(
+        &url,
+        super::super::DEFAULT_ROUTER,
+        super::super::MON_USDC_MARKET,
+        InstrumentId::from("CRYSTAL.MONUSDC"),
+    )
+    .unwrap();
+
+    assert_eq!(params.quote_decimals, 6);
+    assert_eq!(params.base_decimals, 18);
+    assert_eq!(params.market_type, 1);
+    assert_eq!(params.scale_factor, 1_000_000_000_000_000_000_000);
+    assert_eq!(params.tick_size, 1);
+    assert_eq!(params.max_price, 1_000_000_000_000_000);
+    assert_eq!(params.min_size, 5_000_000);
+    let calls = server.join().unwrap();
+    // The decimals reads go to the token contracts the market names.
+    assert_eq!(calls[1][0]["to"], quote);
+    assert_eq!(calls[2][0]["to"], base);
 }

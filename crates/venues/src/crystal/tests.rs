@@ -9,17 +9,17 @@ use algo_mm_execution::{
 };
 use std::collections::VecDeque;
 
-const OWNER: &str = "0x1111111111111111111111111111111111111111";
-const PRICE: u128 = 20_000_000;
+pub(super) const OWNER: &str = "0x1111111111111111111111111111111111111111";
+pub(super) const PRICE: u128 = 20_000_000;
 const BASE: u128 = 300_000_000_000_000_000_000;
-const QUOTE: u128 = 6_000_000;
+pub(super) const QUOTE: u128 = 6_000_000;
 
 #[derive(Default)]
-struct Mock {
-    sent: Vec<Vec<u8>>,
-    receipts: VecDeque<CrystalReceipt>,
-    fail_send: bool,
-    fail_poll: bool,
+pub(super) struct Mock {
+    pub(super) sent: Vec<Vec<u8>>,
+    pub(super) receipts: VecDeque<CrystalReceipt>,
+    pub(super) fail_send: bool,
+    pub(super) fail_poll: bool,
 }
 impl CrystalTransport for Mock {
     fn send(&mut self, data: Vec<u8>) -> Result<String> {
@@ -36,7 +36,7 @@ impl CrystalTransport for Mock {
         Ok(self.receipts.drain(..).collect())
     }
 }
-fn params() -> CrystalMarketParams {
+pub(super) fn params() -> CrystalMarketParams {
     CrystalMarketParams {
         instrument: InstrumentId::from("CRYSTAL.MONUSDC"),
         market_address: MON_USDC_MARKET.into(),
@@ -59,7 +59,7 @@ fn venue() -> CrystalExecutionVenue<Mock> {
     )
     .unwrap()
 }
-fn submit(side: Side) -> SubmitOrderRequest {
+pub(super) fn submit(side: Side) -> SubmitOrderRequest {
     SubmitOrderRequest {
         timestamp: 1,
         client_order_id: ClientOrderId::from("test-order"),
@@ -94,7 +94,7 @@ fn log(name: &str, data: Vec<u8>, index: u64) -> CrystalLog {
         removed: false,
     }
 }
-fn order_log(kind: u8, price: u128, size: u128, index: u64) -> CrystalLog {
+pub(super) fn order_log(kind: u8, price: u128, size: u128, index: u64) -> CrystalLog {
     log(
         ORDERS,
         [
@@ -106,7 +106,7 @@ fn order_log(kind: u8, price: u128, size: u128, index: u64) -> CrystalLog {
         index,
     )
 }
-fn receipt(hash: u64, logs: Vec<CrystalLog>) -> CrystalReceipt {
+pub(super) fn receipt(hash: u64, logs: Vec<CrystalLog>) -> CrystalReceipt {
     CrystalReceipt {
         transaction_hash: format!("0x{hash:064x}"),
         timestamp: hash + 10,
@@ -367,6 +367,24 @@ fn malformed_receipt_and_poll_failure_stop_the_venue() {
     v.transport_mut().fail_poll = true;
     assert!(v.poll().is_empty());
     assert!(v.check_health().is_err());
+}
+
+/// A transport failure seen through try_poll leaves the venue healthy and the
+/// next poll still delivers what the failed one would have.
+#[test]
+fn try_poll_reports_transport_failure_without_stopping() {
+    let mut v = venue();
+    v.submit(submit(Side::Buy)).unwrap();
+    v.transport_mut().fail_poll = true;
+    assert!(v.try_poll().is_err());
+    assert!(v.check_health().is_ok());
+    v.transport_mut().fail_poll = false;
+    v.transport_mut()
+        .receipts
+        .push_back(receipt(1, vec![order_log(2, PRICE, QUOTE, 0)]));
+    let events = v.try_poll().unwrap();
+    assert!(matches!(events.as_slice(), [OrderEvent::Accepted { .. }]));
+    assert!(v.check_health().is_ok());
 }
 
 #[test]
