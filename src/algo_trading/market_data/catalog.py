@@ -164,22 +164,14 @@ class MarketConfigIndex:
             symbol = market.get("symbol") or inst_id
             if isinstance(inst_id, str) and isinstance(symbol, str):
                 self.okx_by_category_inst_id[(category, _normalize_inst_id(inst_id))] = (
-                    _okx_instrument_symbol(category, normalize_okx_symbol(symbol))
+                    _category_instrument_symbol(category, normalize_okx_symbol(symbol))
                 )
 
     def _load_perpl(self, data: JsonObject) -> None:
-        for market in _markets(data):
-            market_id = market.get("id")
-            symbol = market.get("symbol")
-            if market_id is not None and isinstance(symbol, str):
-                self.perpl_by_id[str(market_id)] = normalize_symbol(symbol)
+        _load_symbols_by_id(data, self.perpl_by_id)
 
     def _load_drake(self, data: JsonObject) -> None:
-        for market in _markets(data):
-            market_id = market.get("id")
-            symbol = market.get("symbol")
-            if market_id is not None and isinstance(symbol, str):
-                self.drake_by_id[str(market_id)] = normalize_symbol(symbol)
+        _load_symbols_by_id(data, self.drake_by_id)
 
     def _load_lighter(self, data: JsonObject) -> None:
         for market in _markets(data):
@@ -570,16 +562,21 @@ def _lighter_market_type(value: str) -> str:
     return "spot" if value == "spot" else "perp"
 
 
+def _load_symbols_by_id(data: JsonObject, target: dict[str, str]) -> None:
+    """Venues whose config keys markets by numeric id (Perpl, Drake)."""
+    for market in _markets(data):
+        market_id = market.get("id")
+        symbol = market.get("symbol")
+        if market_id is not None and isinstance(symbol, str):
+            target[str(market_id)] = normalize_symbol(symbol)
+
+
 def _category_instrument_symbol(category: str, symbol: str) -> str:
     return symbol if category == "spot" else f"{symbol}P"
 
 
 def _lighter_instrument_symbol(market_type: str, symbol: str) -> str:
     return symbol if market_type == "spot" else f"{symbol}USDCP"
-
-
-def _okx_instrument_symbol(category: str, symbol: str) -> str:
-    return symbol if category == "spot" else f"{symbol}P"
 
 
 def _atomic_write_json(path: Path, payload: JsonObject) -> None:
