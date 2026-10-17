@@ -3,25 +3,35 @@ from __future__ import annotations
 import argparse
 import csv
 from dataclasses import dataclass
-from datetime import date, datetime, time, timedelta, timezone
+from datetime import date
 import json
 import math
 from pathlib import Path
 import shlex
 import subprocess
 import tempfile
-from typing import Any, Callable, Sequence
+from typing import Any, Sequence
 
 from algo_trading.capture import ClockSampler, DataCaptureSpec
 from algo_trading.capture.historical_research import HistoricalResearchClient, HistoricalResearchConfig
+from algo_trading.market_stats.hourly_volume import (
+    DAY_HOURS,
+    DEFAULT_CHANNEL,
+    HOUR_NS,
+    Runner,
+    day_start_ns,
+    default_catalog_root,
+    default_market_data_root,
+    discover_instruments,
+    hour_start_iso,
+    normalize_instrument,
+    ns_to_iso,
+    parse_date_arg,
+    safe_name,
+)
 from algo_trading.signals import Expression, PriceForSize
 
 JsonObject = dict[str, Any]
-Runner = Callable[[list[str]], object]
-UTC = timezone.utc
-HOUR_NS = 60 * 60 * 1_000_000_000
-DAY_HOURS = 24
-DEFAULT_CHANNEL = "default"
 DEFAULT_LOT_SIZE = 10_000
 DEFAULT_SAMPLE_INTERVAL_MS = 60_000
 SPREAD_EXPRESSION = "(s1-s0)/((s1+s0)/2)"
@@ -543,62 +553,6 @@ def remote_hourly_spread_command(args: argparse.Namespace, day: date) -> list[st
     return ["ssh", *args.ssh_arg, target, remote_command]
 
 
-def parse_date_arg(value: str | None) -> date:
-    if value is None:
-        return datetime.now(UTC).date() - timedelta(days=1)
-    return date.fromisoformat(value)
-
-
-def discover_instruments(
-    catalog_root: Path | None,
-    day: date,
-    *,
-    channel: str,
-) -> list[str]:
-    if catalog_root is None:
-        return []
-    date_text = day.isoformat()
-    instruments: list[str] = []
-    for manifest_path in sorted(catalog_root.glob(f"*/*/{channel}/{date_text}/manifest.json")):
-        try:
-            with manifest_path.open(encoding="utf-8") as handle:
-                manifest = json.load(handle)
-        except (OSError, json.JSONDecodeError):
-            continue
-        instrument_id = manifest.get("instrument_id")
-        if isinstance(instrument_id, str) and instrument_id:
-            instruments.append(normalize_instrument(instrument_id))
-            continue
-        parts = manifest_path.parts
-        if len(parts) >= 5:
-            instruments.append(normalize_instrument(f"{parts[-5]}.{parts[-4]}"))
-    return sorted(dict.fromkeys(instruments))
-
-
-def day_start_ns(day: date) -> int:
-    return int(datetime.combine(day, time.min, tzinfo=UTC).timestamp() * 1_000_000_000)
-
-
-def ns_to_iso(timestamp_ns: int) -> str:
-    dt = datetime.fromtimestamp(timestamp_ns / 1_000_000_000, UTC)
-    return dt.isoformat().replace("+00:00", "Z")
-
-
-def hour_start_iso(day: date, hour: int) -> str:
-    return ns_to_iso(day_start_ns(day) + hour * HOUR_NS)
-
-
-def normalize_instrument(value: str) -> str:
-    value = value.strip().upper()
-    if "." not in value:
-        raise ValueError(f"instrument must include exchange prefix: {value}")
-    return value
-
-
-def safe_name(value: str) -> str:
-    return "".join(ch if ch.isalnum() or ch in "._-" else "_" for ch in value)
-
-
 def normalized_lot_size(value: int | float) -> int | float:
     numeric = float(value)
     if numeric <= 0 or not math.isfinite(numeric):
@@ -643,18 +597,6 @@ def number_to_text(value: int | float) -> str:
     if float(value).is_integer():
         return str(int(value))
     return f"{value:.12g}"
-
-
-def default_market_data_root() -> str:
-    import os
-
-    return os.environ.get("MARKET_DATA_ROOT", "/data/market_data")
-
-
-def default_catalog_root() -> str:
-    import os
-
-    return os.environ.get("CATALOG_ROOT", "/data/algo-mm-catalog")
 
 
 if __name__ == "__main__":
