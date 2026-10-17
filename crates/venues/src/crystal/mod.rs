@@ -1,5 +1,5 @@
 //! Crystal order entry through the singleton router. No calls target the market
-//! implementation directly. See docs/operations/shadow-live.md#crystal-order-entry.
+//! implementation directly. See docs/architecture/crystal-order-entry.md.
 mod abi;
 mod events;
 mod rpc;

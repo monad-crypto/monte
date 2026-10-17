@@ -191,7 +191,7 @@ metadata; old checkpoints deserialize with an empty expired-order map.
 
 Crystal support is experimental. It provides read-only RPC capture and historical
 replay for `CRYSTAL.<symbol>`. The separate
-[order-entry adapter](shadow-live.md#crystal-order-entry) supports post-only orders, IOC,
+[order-entry adapter](../architecture/crystal-order-entry.md) supports post-only orders, IOC,
 cancellation, and replacement through the execution interface.
 
 ### Configuration

@@ -81,7 +81,8 @@ A consumer must not treat Core NATS as an archive or replay service.
 The current bot supports Kuru live execution and Kuru shadow execution.
 The Crystal execution adapter is available as a library.
 The bot's venue JSON does not select Crystal.
-See [Shadow and live execution](../operations/shadow-live.md).
+See [Running live strategies](../operations/live-strategies.md) and
+[Crystal order entry](crystal-order-entry.md).
 
 ## Research and storage
 

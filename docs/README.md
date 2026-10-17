@@ -60,6 +60,7 @@ For the Python research workflow, see
 - [System Layout](architecture/system-layout.md)
 - [Rust Architecture](architecture/rust-architecture.md)
 - [Prod Strategy Architecture](architecture/prod-strategy-architecture.md)
+- [Crystal Order Entry](architecture/crystal-order-entry.md)
 - [ADR 0001: Market Data Metadata Catalog](architecture/decisions/0001-market-data-metadata-catalog.md)
 
 ## Infrastructure
@@ -79,7 +80,7 @@ For the Python research workflow, see
 - [Market Data Correctness](core-workflow/market-data-correctness.md)
 - [Data Backfill](operations/data-backfill.md)
 - [Deployment](operations/deployment.md)
-- [Shadow Live Strategies](operations/shadow-live.md)
+- [Running Live Strategies](operations/live-strategies.md)
 
 ## Tools
 

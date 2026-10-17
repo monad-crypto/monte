@@ -37,7 +37,7 @@ PYTHONPATH=src python3 scripts/deployment/services.py validate \
 
 Before enabling real execution, run strategy configs in shadow mode on the same
 host as NATS and the feed publishers. See
-[Shadow Live Strategies](shadow-live.md).
+[Running Live Strategies](live-strategies.md#shadow-mode).
 
 ## Generated Bundle
 

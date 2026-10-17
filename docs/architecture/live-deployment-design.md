@@ -111,7 +111,7 @@ The viewer displays that state and forwards controls.
 A viewer failure does not stop the strategy loop.
 
 See [Production strategy architecture](prod-strategy-architecture.md) for execution and controls.
-See [Shadow live](../operations/shadow-live.md) for commands.
+See [Running live strategies](../operations/live-strategies.md) for commands.
 
 ## Archive and metadata lifecycle
 

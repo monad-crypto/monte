@@ -65,7 +65,7 @@ error, `Error(string)` message, panic code, or tracer error such as
 
 The backend keeps the last 2000 lines per strategy. Lines published before the
 viewer started are not shown; the bot's own
-[strategy log file](../operations/shadow-live.md#strategy-log-file) is the
+[strategy log file](../operations/live-strategies.md#strategy-log-file) is the
 complete record of a run. `GET /strategy-log?strategy_id=...` returns the
 stored lines, and the `strategy_log` server-sent event streams new ones.
 The viewer notes skipped batch sequence numbers and bot restarts in the log.

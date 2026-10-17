@@ -194,7 +194,7 @@ trade. The prediction target and execution instrument can be different.
 
 The Rust production process loads the JSON configuration, subscribes to live
 market data, evaluates the valuation, and submits orders to the configured
-venue. See [Shadow Live](operations/shadow-live.md) and
+venue. See [Running Live Strategies](operations/live-strategies.md) and
 [Deployment](operations/deployment.md) for the commands and service setup.
 
 ## What runs where

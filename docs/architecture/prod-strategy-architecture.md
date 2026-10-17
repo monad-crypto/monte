@@ -9,7 +9,7 @@
 - [5. Threading Model](#5-threading-model)
 - [6. Strategy Telemetry And Control](#6-strategy-telemetry-and-control)
 - [7. Market Data Viewer](#7-market-data-viewer)
-- [8. Order Submission And Receipt Polling](#8-order-submission-and-receipt-polling)
+- [8. Order Submission And Order Events](#8-order-submission-and-order-events)
 - [9. Risk And Shutdown Behavior](#9-risk-and-shutdown-behavior)
 - [10. Post-Trade Records](#10-post-trade-records)
 - [11. Operational Assumptions](#11-operational-assumptions)
@@ -125,7 +125,7 @@ Queues isolate the main loop from I/O:
 | Strategy controls | `16` | Reject the command. |
 | Post-trade records | Runtime setting | Count the dropped record. |
 
-See [Kuru transaction sending](../operations/shadow-live.md#kuru-transaction-sending)
+See [Order Submission And Order Events](#8-order-submission-and-order-events)
 for timeout, nonce, and retry behavior.
 
 ## 6. Strategy Telemetry And Control
@@ -150,7 +150,7 @@ strategy.<strategy_id_token>.log
 
 The same batches are appended to a file, one per run, so the record outlives
 both the bus and the viewer. See
-[the strategy log file](../operations/shadow-live.md#strategy-log-file).
+[the strategy log file](../operations/live-strategies.md#strategy-log-file).
 
 The default subjects can be overridden with CLI flags, but the status payload
 also includes the actual status and control subjects, the `prod_strategy_id`,
@@ -223,31 +223,66 @@ The viewer is intentionally outside the strategy hot path:
 For details on running and exposing the viewer, see
 [Market Data Viewer](../core-workflow/market-data-viewer.md).
 
-## 8. Order Submission And Receipt Polling
+## 8. Order Submission And Order Events
 
 The on-chain execution path is the most venue-specific part of the current
 architecture, but the core decision is general: transaction submission and
-receipt polling are separated from the strategy loop.
+receipt polling are separated from the strategy loop. This section describes
+the Kuru path, the only venue the live bot trades today.
 
-The strategy loop enqueues order requests.
-The Kuru signer assigns nonces and signs transactions.
-Send workers call `eth_sendRawTransactionSync` concurrently.
-A successful call returns the receipt.
-The receipt poller handles uncertain sends after one resend.
+### Sending
 
-The strategy loop does not wait for signing, RPC submission, or receipt polling.
-Send errors, including nonce errors, report a fatal execution condition.
-The signer stays available for shutdown cancels.
+The strategy loop puts each order request on a bounded command queue and does
+not wait for signing, RPC submission, or receipts. A single signer thread
+assigns nonces and signs in queue order. It then gives each transaction its own
+thread for one `eth_sendRawTransactionSync` call, which returns the receipt once
+the transaction's block executes. Sends run concurrently, up to 256 at once.
 
-A replacement cycle can combine same-side cancels and post-only limit orders
-in one `batchUpdate` transaction.
-If the batch reverts, its old orders remain live.
-The strategy retries the rolled-back cancels separately.
-It holds new limit quotes on that side until the old orders reach terminal state.
-Cancel-only cycles are not batched.
+Because nonces are assigned in request order, transactions execute on chain in
+the order the strategy issued them, even though the sends race each other to
+the node.
 
-See [Kuru transaction sending](../operations/shadow-live.md#kuru-transaction-sending)
-for the full behavior.
+A send that gets no answer is resent once and falls back to receipt polling; if
+no receipt arrives within 30 s the transaction is reported unconfirmed and stops
+the strategy, so a dead RPC endpoint surfaces instead of leaving every order
+pending. Any other send error, including a nonce error, stops the strategy. A
+send refused at the 256 ceiling also stops the strategy; reaching it means sends
+have stopped completing. Because sends are concurrent, transactions signed after
+the rejected one can still land during shutdown.
+
+`rpc_submit_done_ts` is the receipt time. `chain_block_ts` and
+`receipt_poll_start_ts` are set only for polled fallbacks.
+
+### Nonces
+
+The signer fetches the account's pending nonce once and counts locally from
+there.
+
+A rejected send leaves its nonce unused while later sends are already live at
+higher nonces. The signer reuses that nonce for its next send rather than asking
+the node: the node reports the unused nonce as next pending, so refetching would
+hand out the live nonces a second time and one transaction of each colliding
+pair would be dropped with no event. Only a nonce error, which means the chain
+disagrees with the whole sequence, triggers a refetch. That path first waits up
+to 22 s for in-flight sends to finish. The signer keeps running after fatal
+errors so shutdown cancels can still be sent.
+
+### Batched Replacements
+
+When a strategy cycle replaces orders on one side, that side's cancels and
+post-only limit orders go out as one `batchUpdate` transaction: the stale quote
+is cancelled and its replacement placed atomically, for about 30% less gas than
+separate transactions. If the batch reverts, for example because the
+replacement would cross, its orders are rejected and that side's old quote stays
+live. The strategy retries rolled-back cancels independently and holds new limit
+quotes on that side until the old orders are canceled, filled, or expired.
+Cancel-only cycles, such as shutdown, are not batched.
+
+On prod on 2026-09-23, at 6 actions per 0.5 s, this cut median action-to-event
+latency from 1,910 ms (send, then poll) to 301 ms (measured with
+`cargo run --release -p algo-mm-venues --example kuru_tx_latency`).
+
+### Gas
 
 Transaction gas limits are fixed by action unless explicitly overridden by
 environment:
@@ -258,11 +293,49 @@ environment:
 | Submit IOC | `375000` |
 | Cancel | `315000` |
 
+A `batchUpdate` sizes its own limit from its number of cancels and submits.
+
 The default path does not estimate gas before every action. This avoids a
 per-order RPC round trip and gives a predictable bound for live submission.
 
 The strategy config selects post-only behavior and the price-change mode.
 The venue adapter converts order intents into chain calls.
+
+### Order Events
+
+| Event | Source |
+| --- | --- |
+| `Accepted` | The submit receipt's `OrderCreated` log, which carries the Kuru order id used as the venue order id. An IOC uses its transaction hash. |
+| Taker fill | `Trade` logs in the submit receipt: IOC orders, or a limit order that crosses on arrival. |
+| Passive (maker) fill | Kuru trade updates on the live market-data feed, matched to open orders by maker order id. |
+| `Expired` | An IOC's unfilled remainder, from its receipt, or a cancel suppressed locally (below). |
+| `CancelAccepted` | The cancel receipt, or the `OrdersCanceled` log of a `batchUpdate`. |
+| `Rejected`, `CancelRejected` | A reverted receipt. See [Rejects](#rejects). |
+
+There is no separate polling for fills. The live feed follows finalized blocks,
+so a maker fill arrives about one finality lag after it executes, while receipts
+arrive at execution. Simulation fills are also driven by market data, so live
+and simulation share a fill source.
+
+Receipt events reach the main thread over a channel. The main loop drains it
+without blocking after every market-data packet and every control command.
+
+### Actions In Flight
+
+Many actions can be in flight at once, across orders and sides. For one order:
+
+- Kuru cancels by venue order id, so an order cannot be cancelled until its
+  submit receipt has arrived. Actors see `can_cancel_pending_submit = false`
+  and leave `PendingSubmit` orders alone.
+- An order with a cancel in flight is not cancelled again.
+- Kuru has no modify. Quoters reprice by cancel and submit.
+
+The Quoter's `price_change_mode` sets the per-side sequence; see
+[Actors](../concepts/actors.md). In `submit_then_cancel` mode, a side waits for
+its replacement's receipt before cancelling the stale quote, so both rest until
+that cancel lands.
+
+### Cancel Guard
 
 For on-chain order-book venues, cancel requests have one extra local safety
 check before the transaction is sent. The live runtime maintains a local set of
@@ -274,11 +347,11 @@ cancel it.
 
 The local set is intentionally optimistic on submit acknowledgement and then
 corrected by market data. When an accepted submit response includes a venue
-order id, the runtime adds that id immediately, even if the corresponding
-order-level market-data add has not arrived yet. This lets an immediate
-post-ack cancel go out normally. Later order-level market data removes the id
+order id, the runtime adds that id immediately. The receipt normally arrives
+before the order appears in finalized market data, so this is what lets an
+immediate post-ack cancel go out. Later order-level market data removes the id
 when the order's remaining size reaches zero because of a fill, cancel, or other
-book removal.
+book removal. Each minute's book snapshot replaces the set.
 
 This guard is deliberately separate from normal venue responses. If a cancel
 transaction was already sent and later reverts because the order filled first,
@@ -286,6 +359,33 @@ the `CancelRejected` response is still written to post-trade responses for
 action-response auditability. If the order manager has already marked the order
 filled, that stale reject does not wake Actors, does not revive the order, and
 does not count as a surprising cancel failure.
+
+### Rejects
+
+A submit is rejected (`Rejected`) when:
+
+- Its transaction reverts. The reason is decoded with `debug_traceTransaction`
+  against Kuru's errors: for example `PostOnlyError()` (the post-only order
+  would cross, usually because the local book was behind the chain),
+  `PriceError()`, `TickSizeError()`, `SizeError()`, `InsufficientBalance()`,
+  `MarketStateError()`, or the tracer's own error such as `out of gas`.
+- A limit order's transaction succeeds without an `OrderCreated` log or a fill.
+- The `batchUpdate` it was part of reverts. Every submit leg is rejected with
+  the batch's revert reason.
+
+A cancel is rejected (`CancelRejected`) when:
+
+- Its transaction reverts, usually with `OrderAlreadyFilledOrCancelled()`
+  because a fill landed first.
+- In a `batchUpdate`, the order was already filled (`order already filled`).
+- Its `batchUpdate` reverts (`atomic cancel/replace batch reverted`).
+
+Revert tracing is bounded at 2 s and delays the reject event by up to that
+long. If it fails, the reason stays `transaction reverted`.
+
+Problems caught before the chain are not reject events. Local order checks and
+RPC send errors stop the strategy; see
+[Fatal Errors](#fatal-errors).
 
 ## 9. Risk And Shutdown Behavior
 
@@ -299,6 +399,8 @@ The strategy has five modes:
 | `ReducePositionPaused` | Entered from `ReducePosition` when the PnL valuation is invalid. Only cancels are allowed. |
 | `Stopped` | Only cancels are allowed until an operator changes the mode. |
 
+In the cancel-only modes, Quoters cancel their resting orders.
+
 Drawdown logic compares current PnL to the high-water mark:
 
 - `drawdown_reduce` moves the strategy into `ReducePosition`.
@@ -306,28 +408,66 @@ Drawdown logic compares current PnL to the high-water mark:
 - An invalid PnL valuation pauses the active mode until valuation validity
   resumes for the configured delay.
 
-On fatal live errors, the bot attempts the normal shutdown routine before
-returning the error. The current graceful shutdown path requests cancels for
-open orders and polls venue events for up to `5s`, sleeping `250ms` between
-polls. SIGINT and SIGTERM use the same graceful shutdown path.
+### Submit Rejects
+
+Applied submit rejects feed the live submit-reject policy before the rejected
+order's Actor sees the order event. This prevents a bad quote or venue-side
+constraint from causing a tight reject/resubmit loop:
+
+| Rejects | Within | Effect |
+| --- | --- | --- |
+| 1 | — | The identical intent (actor, instrument, side, order type, price, quantity) is blocked for 5 s. |
+| 3 for one actor, instrument, and side | 30 s | That side is blocked for 60 s. |
+| 6 for one actor and instrument | 60 s | The strategy moves to `Stopped`. |
+
+Submit rejects never end the process. After the policy stops the strategy, it
+keeps running and cancels its orders until an operator sets a mode. Submit legs
+of a reverted `batchUpdate` count.
+
+### Cancel Rejects
 
 Repeated applied cancel rejects are treated as a live safety condition for
 on-chain order-book venues. If the same order receives three applied cancel
 rejects, the bot starts graceful shutdown. If the same order reaches six applied
 cancel rejects, the bot stops immediately instead of continuing to send more
-cancels. Stale cancel rejects that arrive after the order is already terminal
-are still logged as responses but are not counted for this escalation policy.
+cancels. The count for an order clears when it is cancelled, expires, or is
+rejected.
 
-Applied submit rejects feed the live submit-reject policy before the rejected
-order's Actor sees the order event. The default policy suppresses an immediate
-retry of the same submit intent, rate-limits repeated rejects for the same
-Actor/instrument/side, and moves the Strategy to `Stopped` after repeated
-submit rejects for the same Actor/instrument. This prevents a bad quote or
-venue-side constraint from causing a tight reject/resubmit loop.
+Batch rollbacks are not counted. Stale cancel rejects that arrive after the
+order is already terminal are still logged as responses but are not counted. A
+batch leg rejected as `order already filled` counts unless the fill from market
+data was applied first.
 
-Fatal execution errors include send failures and execution health-channel failures.
-Nonce errors also trigger shutdown.
-The signer refreshes nonce state for subsequent shutdown work.
+### Fatal Errors
+
+These stop the strategy on the first occurrence, through graceful shutdown:
+
+- An RPC send error other than a timeout, including nonce errors.
+- A transaction still unconfirmed 30 s after its send.
+- A send refused because 256 are already in flight.
+- A full on-chain command queue.
+- A failed local order check: a non-positive price or quantity, the
+  `runtime.json` order guardrails, or a price or size too large for the
+  contract call.
+- An order event the order manager cannot apply.
+- A failed control command.
+- A failure of the execution health channel.
+
+SIGINT and SIGTERM also use graceful shutdown. A NATS read error ends the
+process without it.
+
+### Graceful Shutdown
+
+Graceful shutdown sets the strategy to `Stopped` and requests cancels for every
+open order that has a venue order id. It polls venue events every `250ms` for up
+to `5s` and repeats the cancel requests each time, so orders whose submit
+receipts arrive during shutdown are cancelled too. It does not read market data.
+
+It ends when no orders are open or after `5s`, whichever comes first. Orders
+still open at that point stay on the book. A new process does not learn about
+orders from an earlier run, so after any stop other than a clean graceful
+shutdown, check the account's resting orders on the book and cancel any the bot
+does not know about.
 
 ## 10. Post-Trade Records
 
