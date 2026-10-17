@@ -571,12 +571,14 @@ def iter_manifest_segment_rows(
             relative_path = str(segment.get("path") or "")
             if not relative_path:
                 continue
-            if exchange in {"KURU", "PERPL", "DRAKE", "HYPERLIQUID", "COINBASE", "OKX", "LIGHTER", "DATABENTO", "HELLOTRADE"}:
-                partition = classify_partition(tuple(Path(relative_path).parts[:-4]), config_index)
-                if partition is None or partition[0].exchange != exchange:
-                    raise ValueError(f"invalid {exchange} segment path in {manifest_path}: {relative_path}")
-                instrument_id = partition[0].instrument_id
-                venue_symbol = partition[0].instrument
+            # The path, not the manifest, says which instrument a segment is.
+            # Every venue resolves here: an allowlist grew one venue per commit
+            # and silently trusted whichever ones it missed.
+            partition = classify_partition(tuple(Path(relative_path).parts[:-4]), config_index)
+            if partition is None or partition[0].exchange != exchange:
+                raise ValueError(f"invalid {exchange} segment path in {manifest_path}: {relative_path}")
+            instrument_id = partition[0].instrument_id
+            venue_symbol = partition[0].instrument
             local_path = market_data_root / relative_path
             yield {
                 "exchange": exchange,

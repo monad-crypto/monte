@@ -153,6 +153,51 @@ class MarketDataMetadataDbTests(unittest.TestCase):
             self.assertEqual(rows[0]["instrument_id"], "KURU.MONUSDC")
             self.assertEqual(rows[0]["closed_at"], "2026-06-20T00:00:00Z")
 
+    def test_write_manifest_segments_csv_resolves_every_venue_from_the_path(self) -> None:
+        # Manifests cataloged under a raw market address, or without the perp
+        # suffix, must still import under the canonical instrument.
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            market_data_root = root / "market-data"
+            catalog_root = root / "catalog"
+            cases = [
+                (
+                    "crystal/snapshot/0x39fae95717cfd4bda22317f1c124660a166b6bec",
+                    "CRYSTAL/0x39fae95717cfd4bda22317f1c124660a166b6bec",
+                ),
+                ("binance/usdm/events/BTCUSDT", "BINANCE/BTCUSDT"),
+                ("bybit/linear/events/BTCUSDT", "BYBIT/BTCUSDT"),
+            ]
+            for partition, catalog_key in cases:
+                segment = self._write_file(
+                    market_data_root / partition / "2026" / "10" / "11" / "100_200.avro",
+                    partition.encode(),
+                )
+                self._write_manifest(
+                    catalog_root / catalog_key / "default" / "2026-10-11" / "manifest.json",
+                    market_data_root=market_data_root,
+                    segments=[self._segment(market_data_root, segment, 100, 200, True)],
+                )
+            csv_path = root / "segments.csv"
+
+            write_manifest_segments_csv(
+                catalog_root=catalog_root,
+                market_data_root=market_data_root,
+                output_path=csv_path,
+                data_prefix="market-data/v1",
+                status="closed_local",
+            )
+
+            rows = list(csv.DictReader(csv_path.read_text(encoding="utf-8").splitlines()))
+            self.assertEqual(
+                sorted((row["instrument_id"], row["venue_symbol"]) for row in rows),
+                [
+                    ("BINANCE.BTCUSDTP", "BTCUSDTP"),
+                    ("BYBIT.BTCUSDTP", "BTCUSDTP"),
+                    ("CRYSTAL.MONUSDC", "MONUSDC"),
+                ],
+            )
+
     def test_write_spool_segments_csv_maps_crystal_market_address(self) -> None:
         with TemporaryDirectory() as tmp:
             root = Path(tmp)
