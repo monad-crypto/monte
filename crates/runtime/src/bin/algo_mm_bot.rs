@@ -6,7 +6,7 @@ use algo_mm_engine::{
 };
 use algo_mm_execution::{
     BatchSendError, CANCEL_BATCH_ROLLBACK_REASON, CancelOrderRequest, ExecutionError,
-    ExecutionVenue, ModifyOrderRequest, OrderEvent, OrderRequest, SubmitOrderRequest,
+    ExecutionVenue, ModifyOrderRequest, OrderEvent, OrderManager, OrderRequest, SubmitOrderRequest,
     TimedActionLifecycle, TimedOrderEvent,
 };
 use algo_mm_market_data::live_consume::{
@@ -462,6 +462,7 @@ fn run_shadow_live(
         .map_err(|error| CliError::Shadow(format!("{error:#}")))?;
     let mut stats = ShadowLiveStats::default();
     let comms = start_strategy_comms(config, prod_strategy_id, &settings)?;
+    runtime.strategy_log.attach(&comms);
     runtime.publish_status_force(&comms, now_timestamp_ns());
 
     loop {
@@ -592,6 +593,7 @@ fn run_kuru_live(
         .map_err(|error| CliError::Live(format!("{error:#}")))?;
     let mut stats = ShadowLiveStats::default();
     let comms = start_strategy_comms(config, prod_strategy_id, &settings)?;
+    runtime.strategy_log.attach(&comms);
     runtime.publish_status_force(&comms, now_timestamp_ns());
 
     loop {
@@ -696,7 +698,11 @@ fn stop_kuru_live_after_error(
     error: CliError,
 ) -> CliError {
     eprintln!("kuru-live fatal error ({reason}): {error}; attempting graceful shutdown");
+    runtime
+        .strategy_log
+        .error(now_timestamp_ns(), format!("fatal {reason}: {error}"));
     let shutdown_result = graceful_shutdown_kuru_live(runtime, stats, reason);
+    runtime.strategy_log.flush();
     live_error_after_shutdown_result(error, shutdown_result)
 }
 
@@ -753,9 +759,16 @@ fn maybe_handle_kuru_cancel_reject_policy(
     stats: &mut ShadowLiveStats,
 ) -> Result<Option<String>, CliError> {
     if let Some(reason) = runtime.cancel_reject_stop_reason() {
+        runtime
+            .strategy_log
+            .error(now_timestamp_ns(), format!("stopping: {reason}"));
+        runtime.strategy_log.flush();
         return Err(CliError::Live(reason));
     }
     if let Some(reason) = runtime.take_cancel_reject_shutdown_reason() {
+        runtime
+            .strategy_log
+            .error(now_timestamp_ns(), format!("graceful shutdown: {reason}"));
         return graceful_shutdown_kuru_live(runtime, stats, &reason).map(Some);
     }
     Ok(None)
@@ -1086,6 +1099,7 @@ struct KuruLiveRuntime {
     status_dirty: bool,
     action_diagnostics: strategy_control::StrategyActionDiagnostics,
     cancel_reject_policy: CancelRejectPolicy,
+    strategy_log: strategy_control::StrategyLog,
 }
 
 impl KuruLiveRuntime {
@@ -1125,6 +1139,7 @@ impl KuruLiveRuntime {
             status_dirty: false,
             action_diagnostics: strategy_control::StrategyActionDiagnostics::default(),
             cancel_reject_policy: CancelRejectPolicy::default(),
+            strategy_log: strategy_control::StrategyLog::disabled(),
         })
     }
 
@@ -1256,6 +1271,7 @@ impl KuruLiveRuntime {
             record_action_diagnostics(&mut self.action_diagnostics, &cycle.action_records);
             self.last_metrics = cycle.metrics;
         }
+        self.strategy_log.publish(market_cycle_log_entries(cycles));
     }
 
     fn record_order_event_cycles(&mut self, cycles: &[StrategyEngineOrderEventCycle]) {
@@ -1266,6 +1282,10 @@ impl KuruLiveRuntime {
             record_action_diagnostics(&mut self.action_diagnostics, &cycle.action_records);
             self.last_metrics = cycle.metrics;
         }
+        self.strategy_log.publish(order_event_cycle_log_entries(
+            cycles,
+            &self.runner.engine.order_manager,
+        ));
         self.cancel_reject_policy.record_cycles(cycles);
     }
 
@@ -1369,6 +1389,33 @@ fn order_event_cycles_change_order_state(cycles: &[StrategyEngineOrderEventCycle
     })
 }
 
+fn market_cycle_log_entries(
+    cycles: &[StrategyEngineCycle],
+) -> Vec<strategy_control::StrategyLogEntry> {
+    cycles
+        .iter()
+        .flat_map(|cycle| strategy_control::action_entries(&cycle.action_records))
+        .collect()
+}
+
+/// The order event first, then the actions it triggered.
+fn order_event_cycle_log_entries(
+    cycles: &[StrategyEngineOrderEventCycle],
+    orders: &OrderManager,
+) -> Vec<strategy_control::StrategyLogEntry> {
+    cycles
+        .iter()
+        .flat_map(|cycle| {
+            cycle
+                .applied_order_event
+                .as_ref()
+                .and_then(|event| strategy_control::order_event_entry(event, orders))
+                .into_iter()
+                .chain(strategy_control::action_entries(&cycle.action_records))
+        })
+        .collect()
+}
+
 fn record_action_diagnostics(
     diagnostics: &mut strategy_control::StrategyActionDiagnostics,
     records: &[ActionRecord],
@@ -1433,6 +1480,7 @@ struct ShadowRuntime {
     last_status_publish: Option<Instant>,
     status_dirty: bool,
     action_diagnostics: strategy_control::StrategyActionDiagnostics,
+    strategy_log: strategy_control::StrategyLog,
 }
 
 impl ShadowRuntime {
@@ -1460,6 +1508,7 @@ impl ShadowRuntime {
             last_status_publish: None,
             status_dirty: false,
             action_diagnostics: strategy_control::StrategyActionDiagnostics::default(),
+            strategy_log: strategy_control::StrategyLog::disabled(),
         })
     }
 
@@ -1566,6 +1615,7 @@ impl ShadowRuntime {
             record_action_diagnostics(&mut self.action_diagnostics, &cycle.action_records);
             self.last_metrics = cycle.metrics;
         }
+        self.strategy_log.publish(market_cycle_log_entries(cycles));
     }
 
     fn record_order_event_cycles(&mut self, cycles: &[StrategyEngineOrderEventCycle]) {
@@ -1576,6 +1626,10 @@ impl ShadowRuntime {
             record_action_diagnostics(&mut self.action_diagnostics, &cycle.action_records);
             self.last_metrics = cycle.metrics;
         }
+        self.strategy_log.publish(order_event_cycle_log_entries(
+            cycles,
+            &self.runner.engine.order_manager,
+        ));
     }
 }
 

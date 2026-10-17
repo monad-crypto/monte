@@ -5,12 +5,17 @@ use std::sync::mpsc::{self, Receiver, SyncSender, TrySendError};
 use std::thread;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
+#[path = "strategy_control/log.rs"]
+mod log;
 #[path = "strategy_control/snapshot.rs"]
 mod snapshot;
+pub(crate) use log::{StrategyLog, StrategyLogEntry, action_entries, order_event_entry};
 pub(crate) use snapshot::StrategyActionDiagnostics;
 pub(crate) use snapshot::{StrategyStatusContext, StrategyStatusSnapshot, build_status_snapshot};
 
-const TELEMETRY_QUEUE_CAPACITY: usize = 32;
+/// Status snapshots and log batches share this queue; a full queue drops the
+/// newest message rather than stall the trading loop.
+const TELEMETRY_QUEUE_CAPACITY: usize = 256;
 const CONTROL_QUEUE_CAPACITY: usize = 16;
 const CONTROL_RESPONSE_TIMEOUT: Duration = Duration::from_secs(2);
 const CONTROL_RECONNECT_DELAY: Duration = Duration::from_secs(1);
@@ -24,7 +29,14 @@ pub(crate) struct StrategyComms {
 
 #[derive(Clone)]
 pub(crate) struct StrategyTelemetryHandle {
-    sender: SyncSender<StrategyStatusSnapshot>,
+    sender: SyncSender<TelemetryMessage>,
+}
+
+enum TelemetryMessage {
+    Status(Box<StrategyStatusSnapshot>),
+    Log(log::StrategyLogBatch),
+    /// Acknowledged once every earlier message has been published or dropped.
+    Flush(SyncSender<()>),
 }
 
 pub(crate) struct PendingControlCommand {
@@ -74,6 +86,7 @@ impl StrategyComms {
             status_subject,
             control_subject,
         };
+        let log_subject = default_log_subject(&context.strategy_id);
 
         let (telemetry_tx, telemetry_rx) = mpsc::sync_channel(TELEMETRY_QUEUE_CAPACITY);
         let (control_tx, control_rx) = mpsc::sync_channel(CONTROL_QUEUE_CAPACITY);
@@ -83,7 +96,7 @@ impl StrategyComms {
             let subject = context.status_subject.clone();
             thread::Builder::new()
                 .name("strategy-status-publisher".to_owned())
-                .spawn(move || telemetry_loop(addr, subject, telemetry_rx))
+                .spawn(move || telemetry_loop(addr, subject, log_subject, telemetry_rx))
                 .expect("strategy telemetry thread must spawn");
         }
 
@@ -108,7 +121,28 @@ impl StrategyComms {
 
 impl StrategyTelemetryHandle {
     pub(crate) fn publish(&self, snapshot: StrategyStatusSnapshot) {
-        match self.sender.try_send(snapshot) {
+        self.send(TelemetryMessage::Status(Box::new(snapshot)));
+    }
+
+    fn publish_log(&self, batch: log::StrategyLogBatch) {
+        self.send(TelemetryMessage::Log(batch));
+    }
+
+    /// Wait up to `timeout` for queued telemetry to go out, so a final log entry
+    /// is not lost when the process exits right after it.
+    fn flush(&self, timeout: Duration) {
+        let (ack_tx, ack_rx) = mpsc::sync_channel(1);
+        if self
+            .sender
+            .try_send(TelemetryMessage::Flush(ack_tx))
+            .is_ok()
+        {
+            let _ = ack_rx.recv_timeout(timeout);
+        }
+    }
+
+    fn send(&self, message: TelemetryMessage) {
+        match self.sender.try_send(message) {
             Ok(()) | Err(TrySendError::Full(_)) | Err(TrySendError::Disconnected(_)) => {}
         }
     }
@@ -170,13 +204,31 @@ pub(crate) fn default_control_subject(strategy_id: &str) -> String {
     format!("strategy.{}.control", subject_token(strategy_id))
 }
 
-fn telemetry_loop(nats_addr: String, subject: String, rx: Receiver<StrategyStatusSnapshot>) {
+/// Not configurable: the viewer subscribes to `strategy.*.log`.
+pub(crate) fn default_log_subject(strategy_id: &str) -> String {
+    format!("strategy.{}.log", subject_token(strategy_id))
+}
+
+fn telemetry_loop(
+    nats_addr: String,
+    status_subject: String,
+    log_subject: String,
+    rx: Receiver<TelemetryMessage>,
+) {
     let mut client = None;
-    while let Ok(snapshot) = rx.recv() {
-        let payload = match serde_json::to_vec(&snapshot) {
+    while let Ok(message) = rx.recv() {
+        let (subject, payload) = match &message {
+            TelemetryMessage::Status(snapshot) => (&status_subject, serde_json::to_vec(snapshot)),
+            TelemetryMessage::Log(batch) => (&log_subject, serde_json::to_vec(batch)),
+            TelemetryMessage::Flush(ack) => {
+                let _ = ack.try_send(());
+                continue;
+            }
+        };
+        let payload = match payload {
             Ok(payload) => payload,
             Err(error) => {
-                eprintln!("failed to serialize strategy status: {error}");
+                eprintln!("failed to serialize strategy telemetry: {error}");
                 continue;
             }
         };
@@ -187,8 +239,8 @@ fn telemetry_loop(nats_addr: String, subject: String, rx: Receiver<StrategyStatu
             thread::sleep(TELEMETRY_RECONNECT_DELAY);
             continue;
         };
-        if let Err(error) = nats.publish(&subject, &payload) {
-            eprintln!("strategy status publish failed: {error:#}");
+        if let Err(error) = nats.publish(subject, &payload) {
+            eprintln!("strategy telemetry publish failed: {error:#}");
             client = None;
         }
     }
