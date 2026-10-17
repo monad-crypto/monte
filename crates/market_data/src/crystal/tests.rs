@@ -215,6 +215,7 @@ fn order_by_order_archive_round_trip() {
         size_raw: None,
         fill_raw: None,
         remaining_raw: None,
+        received_raw: None,
         maker: String::new(),
     };
     let events = vec![
@@ -294,6 +295,10 @@ fn order_by_order_archive_round_trip() {
     assert!((f.filled_size - 30.0).abs() < 1e-9);
     assert!((f.remaining_size - 70.0).abs() < 1e-9);
     assert_eq!(f.maker, "0xowner");
+    // This row predates `receivedRaw`, so replay reports no fee rather than
+    // a zero one.
+    assert_eq!(f.received_size_raw, None);
+    assert_eq!(f.fee_quote, None);
 
     // Replay the stream into a Feed and confirm the resulting order-by-order book.
     let mut feed = algo_mm_feed::Feed::new("CRYSTAL.MONUSDC");
@@ -364,6 +369,7 @@ fn overlapping_files_after_a_restart_replay_each_log_once() {
         size_raw: Some("1000000".into()),
         fill_raw: None,
         remaining_raw: None,
+        received_raw: None,
         maker: String::new(),
     };
     // One OrdersUpdated log can carry several entries with the same position.

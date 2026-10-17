@@ -45,9 +45,24 @@ fn orders_updated_log(entries: &[(u8, u128, u128, u128)]) -> serde_json::Value {
     })
 }
 
-fn fill_log(flag: u8, price: u128, id: u128, remaining: u128, fill: u128) -> serde_json::Value {
+/// `fillAmount` packs what the maker received (high 128 bits) against what it
+/// paid out (low 128 bits), in opposite denominations.
+fn fill_amount_word(received: u128, fill: u128) -> Vec<u8> {
+    let mut word = received.to_be_bytes().to_vec();
+    word.extend_from_slice(&fill.to_be_bytes());
+    word
+}
+
+fn fill_log(
+    flag: u8,
+    price: u128,
+    id: u128,
+    remaining: u128,
+    received: u128,
+    fill: u128,
+) -> serde_json::Value {
     let mut data = order_word(flag, price, id, remaining);
-    data.extend(u256(fill));
+    data.extend(fill_amount_word(received, fill));
     json!({
         "topics": [
             fill_topic(),
@@ -94,7 +109,17 @@ fn normalizes_place_fill_cancel_into_order_by_order_updates() {
         .unwrap();
     // Taker sell hits the bid for base 30, leaving base 70.
     let fill = state
-        .apply_log(&fill_log(1, 20_000_000, 1, 1_400_000, 600_000), &ctx(2))
+        .apply_log(
+            &fill_log(
+                1,
+                20_000_000,
+                1,
+                1_400_000,
+                30_030_000_000_000_000_000,
+                600_000,
+            ),
+            &ctx(2),
+        )
         .unwrap();
     // Cancel the ask.
     let cancel = state
@@ -134,6 +159,9 @@ fn normalizes_place_fill_cancel_into_order_by_order_updates() {
     approx(f.order_book_update.book_update.qty_after, 70.0);
     approx(f.notional, 0.02 * 30.0);
     assert_eq!(f.maker, "0x00000000000000000000000000000000000000ab");
+    // The maker paid 0.6 quote and got base worth 0.6006 back: a rebate.
+    assert_eq!(f.received_size_raw, Some(30_030_000_000_000_000_000));
+    approx(f.fee_quote.unwrap(), -0.0006);
 
     assert!(matches!(
         cancel[0].header.source_event_type,
@@ -161,7 +189,10 @@ fn normalizes_place_fill_cancel_into_order_by_order_updates() {
 fn fill_for_untracked_order_still_prints_trade() {
     let mut state = CrystalBookState::new(market());
     let updates = state
-        .apply_log(&fill_log(1, 20_000_000, 999, 0, 600_000), &ctx(0))
+        .apply_log(
+            &fill_log(1, 20_000_000, 999, 0, 30_030_000_000_000_000_000, 600_000),
+            &ctx(0),
+        )
         .unwrap();
     assert_eq!(updates.len(), 1);
     // Untracked maker order: emit a plain public trade, no book mutation.
@@ -170,4 +201,98 @@ fn fill_for_untracked_order_still_prints_trade() {
         MarketDataUpdatePayload::PublicTrade(_)
     ));
     approx(updates[0].as_trade_update().unwrap().size, 30.0);
+}
+
+/// The maker fee is the gap between what the maker paid out and what it took
+/// in, valued at the fill price, and it is the only thing the high half of
+/// `fillAmount` is good for. Crystal pays a rebate, so the fee is negative.
+#[test]
+fn maker_fee_comes_from_what_the_maker_received() {
+    let mut state = CrystalBookState::new(market());
+    // Bid id=1 @ 0.02 for base 100, ask id=2 @ 0.02 for base 100.
+    state
+        .apply_log(
+            &orders_updated_log(&[(2, 20_000_000, 1, 2_000_000)]),
+            &ctx(0),
+        )
+        .unwrap();
+    state
+        .apply_log(
+            &orders_updated_log(&[(3, 20_000_000, 2, 100_000_000_000_000_000_000)]),
+            &ctx(1),
+        )
+        .unwrap();
+
+    // Taker sell: the maker bid pays 0.6 quote and receives base 30.03.
+    let bid_fill = state
+        .apply_log(
+            &fill_log(
+                1,
+                20_000_000,
+                1,
+                1_400_000,
+                30_030_000_000_000_000_000,
+                600_000,
+            ),
+            &ctx(2),
+        )
+        .unwrap();
+    // Taker buy: the maker ask pays base 30 and receives 0.6006 quote.
+    let ask_fill = state
+        .apply_log(
+            &fill_log(
+                0,
+                20_000_000,
+                2,
+                70_000_000_000_000_000_000,
+                600_600,
+                30_000_000_000_000_000_000,
+            ),
+            &ctx(3),
+        )
+        .unwrap();
+
+    for (updates, side) in [(bid_fill, Side::Buy), (ask_fill, Side::Sell)] {
+        let MarketDataUpdatePayload::TradeOrder(TradeOrderUpdate::Crystal(f)) = &updates[0].payload
+        else {
+            panic!("expected crystal trade order");
+        };
+        assert_eq!(f.maker_side, side);
+        approx(f.filled_size, 30.0);
+        // Both sides are the same trade seen from opposite books: 10 bp back
+        // on a 0.6 quote notional.
+        approx(f.fee_quote.unwrap(), -0.0006);
+    }
+}
+
+/// Rows captured before `receivedRaw` existed carry no fee at all. Reporting
+/// zero would quietly book a rebate venue as fee-free.
+#[test]
+fn a_fill_without_a_received_amount_has_no_fee() {
+    let mut state = CrystalBookState::new(market());
+    state
+        .apply_log(
+            &orders_updated_log(&[(2, 20_000_000, 1, 2_000_000)]),
+            &ctx(0),
+        )
+        .unwrap();
+    let updates = state.apply_decoded(
+        CrystalOrderEvent::Fill {
+            maker_side: Side::Buy,
+            price_raw: 20_000_000,
+            order_id: 1,
+            fill_raw: 600_000,
+            remaining_raw: 1_400_000,
+            received_raw: None,
+        },
+        &ctx(1),
+        "0xowner",
+    );
+    let MarketDataUpdatePayload::TradeOrder(TradeOrderUpdate::Crystal(f)) = &updates[0].payload
+    else {
+        panic!("expected crystal trade order");
+    };
+    approx(f.filled_size, 30.0);
+    assert_eq!(f.received_size_raw, None);
+    assert_eq!(f.fee_quote, None);
 }

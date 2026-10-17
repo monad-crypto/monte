@@ -15,9 +15,12 @@
 //! - `Fill(market, owner, fillInfo, fillAmount)`: `fillInfo =
 //!   flag | price<<168 | makerOrderId<<112 | remainingSize (112b)`; flag encodes
 //!   the taker side (0 buy / 1 sell), so the maker side is the opposite.
-//!   `fillAmount` low 128 bits are the fill quantity in the maker's outgoing
-//!   units (quote for a resting bid, base for a resting ask), matching the
-//!   `remainingSize` units.
+//!   `fillAmount` packs two uint128s: the low 128 bits are the fill quantity in
+//!   the maker's outgoing units (quote for a resting bid, base for a resting
+//!   ask), matching the `remainingSize` units, and the high 128 bits are what
+//!   the maker received, in the opposite denomination. The gap between the two,
+//!   valued at the fill price, is the maker fee, which is negative when the
+//!   venue pays a rebate.
 use super::decode::bytes as abi_bytes;
 use super::event_book::{fill_topic, integer, orders_topic};
 use algo_mm_core::Side;
@@ -58,6 +61,10 @@ pub(crate) enum CrystalOrderEvent {
         order_id: u128,
         fill_raw: u128,
         remaining_raw: u128,
+        /// What the maker received, in the opposite denomination to
+        /// `fill_raw`. `None` for rows captured before the field existed, so a
+        /// consumer can tell "no fee charged" from "fee not recorded".
+        received_raw: Option<u128>,
     },
 }
 
@@ -166,6 +173,7 @@ fn decode_fill(data: &[u8]) -> Result<CrystalOrderEvent> {
     let price_raw = integer(&data[1..11])?;
     let order_id = integer(&data[11..18])?;
     let remaining_raw = integer(&data[18..32])?;
+    let received_raw = integer(&data[32..48])?;
     let fill_raw = integer(&data[48..64])?;
     Ok(CrystalOrderEvent::Fill {
         maker_side,
@@ -173,6 +181,7 @@ fn decode_fill(data: &[u8]) -> Result<CrystalOrderEvent> {
         order_id,
         fill_raw,
         remaining_raw,
+        received_raw: Some(received_raw),
     })
 }
 

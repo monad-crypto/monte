@@ -117,3 +117,43 @@ fn fill_carries_maker_order_id_and_remaining() {
     }
     assert!(saw_fill, "fixture should exercise at least one Fill event");
 }
+
+/// Pin the `fillAmount` split against a real captured MON/USDC fill. The high
+/// half is the only record of what the maker got back, and so the only way to
+/// recover the fee; reading the wrong 16 bytes would silently invent one.
+#[test]
+fn fill_decodes_what_the_maker_received_from_a_captured_log() {
+    let capture: serde_json::Value = serde_json::from_str(include_str!(
+        "../../../../tests/fixtures/crystal_monusdc_2026-09-20_061250_062250.json"
+    ))
+    .unwrap();
+    let topic = fill_topic();
+    let log = capture["logs"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|log| log["topics"][0].as_str() == Some(topic.as_str()))
+        .expect("the captured window contains a Fill log");
+
+    let events = decode_log(log).unwrap();
+    let [
+        CrystalOrderEvent::Fill {
+            maker_side,
+            price_raw,
+            fill_raw,
+            remaining_raw,
+            received_raw,
+            ..
+        },
+    ] = events[..]
+    else {
+        panic!("expected one Fill, got {events:?}");
+    };
+    // A resting bid fully consumed: it paid 5 USDC (6 decimals) and received
+    // 208.34375 MON (18 decimals), which at 0.024 is worth 5.00025 USDC.
+    assert_eq!(maker_side, Side::Buy);
+    assert_eq!(price_raw, 24_000_000);
+    assert_eq!(fill_raw, 5_000_000);
+    assert_eq!(remaining_raw, 0);
+    assert_eq!(received_raw, Some(208_343_750_520_859_376_301));
+}

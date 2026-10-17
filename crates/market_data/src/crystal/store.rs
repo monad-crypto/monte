@@ -55,6 +55,9 @@ pub(crate) struct StoredEvent {
     pub size_raw: Option<String>,
     pub fill_raw: Option<String>,
     pub remaining_raw: Option<String>,
+    /// Absent in files written before the field existed, hence the default.
+    #[serde(default)]
+    pub received_raw: Option<String>,
     #[serde(default)]
     pub maker: String,
 }
@@ -116,6 +119,7 @@ pub(crate) fn to_stored_event(
         size_raw: None,
         fill_raw: None,
         remaining_raw: None,
+        received_raw: None,
         maker: String::new(),
     };
     match *event {
@@ -152,9 +156,11 @@ pub(crate) fn to_stored_event(
             order_id,
             fill_raw,
             remaining_raw,
+            received_raw,
         } => StoredEvent {
             fill_raw: Some(fill_raw.to_string()),
             remaining_raw: Some(remaining_raw.to_string()),
+            received_raw: received_raw.map(|raw| raw.to_string()),
             maker: maker.to_owned(),
             ..base(StoredEventType::Fill, maker_side, price_raw, order_id)
         },
@@ -201,6 +207,14 @@ pub(crate) fn from_stored_event(
             order_id,
             fill_raw: size(&row.fill_raw, "fill")?,
             remaining_raw: size(&row.remaining_raw, "remaining")?,
+            // Optional, not missing: rows written before the field existed
+            // carry no received amount, and so no fee.
+            received_raw: row
+                .received_raw
+                .as_ref()
+                .map(|raw| raw.parse())
+                .transpose()
+                .context("invalid stored received")?,
         },
     };
     let ctx = CrystalBlockContext {

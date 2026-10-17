@@ -123,13 +123,39 @@ impl CrystalBookState {
         seed_snapshot(&self.market, timestamp_ns, &self.orders())
     }
 
+    /// Raw quote units as a quote amount.
+    fn quote_amount(&self, raw: u128) -> f64 {
+        raw as f64 / 10_f64.powi(self.market.quote_decimals as i32)
+    }
+
+    /// Raw base units as a base amount.
+    fn base_amount(&self, raw: u128) -> f64 {
+        raw as f64 / 10_f64.powi(self.market.base_decimals as i32)
+    }
+
     /// Convert a raw on-chain size to base units. Bid sizes are quote
     /// denominated (divide by the price to reach base); ask sizes are already
     /// base denominated.
     fn to_base(&self, side: Side, price: f64, raw: u128) -> f64 {
         match side {
-            Side::Buy => raw as f64 / 10_f64.powi(self.market.quote_decimals as i32) / price,
-            Side::Sell => raw as f64 / 10_f64.powi(self.market.base_decimals as i32),
+            Side::Buy => self.quote_amount(raw) / price,
+            Side::Sell => self.base_amount(raw),
+        }
+    }
+
+    /// The maker fee in quote units, from what the maker paid out against what
+    /// it took in. A resting bid pays quote and receives base; a resting ask is
+    /// the other way round. Negative is a rebate.
+    fn maker_fee_quote(
+        &self,
+        maker_side: Side,
+        price: f64,
+        paid_raw: u128,
+        received_raw: u128,
+    ) -> f64 {
+        match maker_side {
+            Side::Buy => self.quote_amount(paid_raw) - self.base_amount(received_raw) * price,
+            Side::Sell => self.base_amount(paid_raw) * price - self.quote_amount(received_raw),
         }
     }
 
@@ -291,6 +317,7 @@ impl CrystalBookState {
                 order_id,
                 fill_raw,
                 remaining_raw,
+                received_raw,
             } => {
                 let price = self.market.price(price_raw);
                 let fill_base = self.to_base(maker_side, price, fill_raw);
@@ -340,6 +367,10 @@ impl CrystalBookState {
                         remaining_size_raw: remaining_raw,
                         remaining_size: remaining_base,
                         notional: price * fill_base,
+                        received_size_raw: received_raw,
+                        fee_quote: received_raw.map(|received| {
+                            self.maker_fee_quote(maker_side, price, fill_raw, received)
+                        }),
                     },
                 ));
             }

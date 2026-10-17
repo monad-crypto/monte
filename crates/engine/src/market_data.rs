@@ -384,6 +384,13 @@ pub struct CrystalTradeOrderUpdate {
     pub remaining_size_raw: u128,
     pub remaining_size: f64,
     pub notional: f64,
+    /// What the maker received, in the opposite denomination to
+    /// `filled_size_raw`. `None` for data captured before Crystal recorded it.
+    pub received_size_raw: Option<u128>,
+    /// The maker fee in quote units: what the maker gave up less what it got
+    /// back, valued at the fill price. Negative is a rebate. `None` when
+    /// `received_size_raw` is, so a consumer never reads a missing fee as zero.
+    pub fee_quote: Option<f64>,
 }
 
 /// A single normalized market-data update.

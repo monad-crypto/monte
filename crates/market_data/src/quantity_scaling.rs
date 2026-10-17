@@ -102,6 +102,11 @@ pub(crate) fn scale_update(update: &mut MarketDataUpdate, multiplier: f64) {
             update.filled_size *= multiplier;
             update.remaining_size *= multiplier;
             update.notional *= multiplier;
+            // The fee is quote-denominated and scales with the quantity it was
+            // charged on; the raw wire fields stay in venue units.
+            if let Some(fee_quote) = &mut update.fee_quote {
+                *fee_quote *= multiplier;
+            }
         }
         MarketDataUpdatePayload::PublicTrade(PublicTradeUpdate::TradeUpdate(update))
         | MarketDataUpdatePayload::AccountTrade(AccountTradeUpdate::TradeUpdate(update)) => {
