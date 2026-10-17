@@ -40,6 +40,9 @@ pub(crate) struct ViewerLogLine {
     pub(crate) level: &'static str,
     pub(crate) kind: String,
     pub(crate) text: String,
+    /// Carried through so the client can colour a line by side without
+    /// re-parsing `text`.
+    pub(crate) side: Option<String>,
     pub(crate) client_order_id: Option<String>,
     pub(crate) transaction_hash: Option<String>,
 }
@@ -77,18 +80,28 @@ impl StrategyLogs {
 
         let mut added = Vec::with_capacity(notes.len() + batch.entries.len());
         for (level, text) in notes {
-            added.push(self.line(first_ts, level, "note", text, None, None));
+            added.push(ViewerLogLine {
+                id: self.next_line_id(),
+                timestamp_ns: first_ts,
+                level,
+                kind: "note".to_owned(),
+                text,
+                side: None,
+                client_order_id: None,
+                transaction_hash: None,
+            });
         }
         for entry in batch.entries {
-            let text = format_entry(&entry);
-            added.push(self.line(
-                entry.timestamp_ns,
-                entry_level(&entry.kind),
-                entry.kind,
-                text,
-                entry.client_order_id,
-                entry.transaction_hash,
-            ));
+            added.push(ViewerLogLine {
+                id: self.next_line_id(),
+                timestamp_ns: entry.timestamp_ns,
+                level: entry_level(&entry.kind),
+                text: format_entry(&entry),
+                kind: entry.kind,
+                side: entry.side,
+                client_order_id: entry.client_order_id,
+                transaction_hash: entry.transaction_hash,
+            });
         }
 
         let state = self
@@ -114,25 +127,9 @@ impl StrategyLogs {
             .unwrap_or_default()
     }
 
-    fn line(
-        &mut self,
-        timestamp_ns: u64,
-        level: &'static str,
-        kind: impl Into<String>,
-        text: String,
-        client_order_id: Option<String>,
-        transaction_hash: Option<String>,
-    ) -> ViewerLogLine {
+    fn next_line_id(&mut self) -> u64 {
         self.next_id += 1;
-        ViewerLogLine {
-            id: self.next_id,
-            timestamp_ns,
-            level,
-            kind: kind.into(),
-            text,
-            client_order_id,
-            transaction_hash,
-        }
+        self.next_id
     }
 }
 
@@ -299,6 +296,42 @@ mod tests {
         assert_eq!(split("BINANCE.ETHUSDTP"), ("ETH".into(), "USDT".into()));
         assert_eq!(split("COINBASE.BTCUSD"), ("BTC".into(), "USD".into()));
         assert_eq!(split("DATABENTO.SPY"), ("SPY".into(), String::new()));
+    }
+
+    /// The client colours a line from `kind` and `side`, so both have to
+    /// survive into the serialized line.
+    #[test]
+    fn lines_carry_the_side_the_client_colours_by() {
+        let mut logs = StrategyLogs::default();
+        let lines = logs.apply(batch(
+            "s1",
+            1,
+            vec![
+                entry("submit", "buy", 1.0, 1.0),
+                entry("cancel", "sell", 2.0, 2.0),
+            ],
+        ));
+
+        assert_eq!(
+            lines
+                .iter()
+                .map(|line| (line.kind.as_str(), line.side.as_deref()))
+                .collect::<Vec<_>>(),
+            vec![("submit", Some("buy")), ("cancel", Some("sell"))]
+        );
+        let json = serde_json::to_value(&lines[1]).unwrap();
+        assert_eq!(json["side"], "sell");
+        assert_eq!(json["kind"], "cancel");
+    }
+
+    #[test]
+    fn notes_have_no_side_to_colour_by() {
+        let mut logs = StrategyLogs::default();
+        logs.apply(batch("s1", 1, vec![entry("submit", "buy", 1.0, 1.0)]));
+        let restart = logs.apply(batch("s2", 1, vec![entry("submit", "buy", 1.0, 1.0)]));
+
+        assert_eq!(restart[0].kind, "note");
+        assert_eq!(restart[0].side, None);
     }
 
     #[test]

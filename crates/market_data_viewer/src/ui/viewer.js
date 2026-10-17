@@ -40,6 +40,7 @@ const els = {
   strategyCount: document.getElementById("strategy-count"),
   tabs: document.querySelectorAll(".tab[data-tab]"),
   panels: document.querySelectorAll(".tab-panel[data-panel]"),
+  logViewer: document.getElementById("log-viewer"),
   logTitle: document.getElementById("log-title"),
   logBody: document.getElementById("log-body"),
   logErrorsOnly: document.getElementById("log-errors-only"),
@@ -353,9 +354,12 @@ function renderStrategyDetailRow(strategy, draft, telemetry, busy) {
   </tr>`;
 }
 
+/// Pressing Log on the strategy already showing collapses the viewer.
 async function selectLogStrategy(strategyId) {
-  logStrategyId = strategyId;
+  logStrategyId = strategyId === logStrategyId ? "" : strategyId;
   logLines = [];
+  // A stale request must not repopulate a viewer the user just closed.
+  logRequestToken += 1;
   syncUrlParams();
   renderStrategyPanel({ force: true });
   renderLog();
@@ -397,11 +401,13 @@ function applyStrategyLog(update) {
 }
 
 function renderLog() {
-  els.logTitle.textContent = logStrategyId ? `Log · ${logStrategyId}` : "Log";
+  els.logViewer.hidden = !logStrategyId;
   if (!logStrategyId) {
-    els.logBody.innerHTML = `<div class="log-empty">Press Log on a strategy to see its orders, fills, and errors.</div>`;
+    els.logTitle.textContent = "Log";
+    els.logBody.innerHTML = "";
     return;
   }
+  els.logTitle.textContent = `Log · ${logStrategyId}`;
   const shown = logLines.filter(logLineVisible);
   els.logBody.innerHTML = shown.length > 0
     ? shown.map(renderLogLine).join("")
@@ -413,13 +419,25 @@ function logLineVisible(line) {
   return !els.logErrorsOnly.checked || line.level === "error" || line.level === "warn";
 }
 
+// Submits and cancels are coloured by side so a glance separates the four;
+// everything else falls back to its level.
+const LOG_SIDE_CLASS = {
+  "submit:buy": "log-sub-bid",
+  "submit:sell": "log-sub-ask",
+  "cancel:buy": "log-cxl-bid",
+  "cancel:sell": "log-cxl-ask",
+  "fill:buy": "log-fill",
+  "fill:sell": "log-fill",
+};
+
 function renderLogLine(line) {
-  const kindClass = line.kind === "submit" ? " log-sub" : line.kind === "fill" ? " log-fill" : "";
+  const kindClass = LOG_SIDE_CLASS[`${line.kind}:${line.side}`];
   const title = [
     line.client_order_id ? `order ${line.client_order_id}` : "",
     line.transaction_hash ? `tx ${line.transaction_hash}` : "",
   ].filter(Boolean).join("\n");
-  return `<div class="log-line log-${escapeHtml(line.level)}${kindClass}"${title ? ` title="${escapeHtml(title)}"` : ""}>
+  const classes = `log-line log-${escapeHtml(line.level)}${kindClass ? ` ${kindClass}` : ""}`;
+  return `<div class="${classes}"${title ? ` title="${escapeHtml(title)}"` : ""}>
     <span class="log-time">${escapeHtml(formatLogTime(line.timestamp_ns))}</span><span class="log-text">${escapeHtml(line.text)}</span>
   </div>`;
 }

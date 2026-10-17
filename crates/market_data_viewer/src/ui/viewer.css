@@ -14,6 +14,13 @@
   --accent-soft: #e8f0fb;
   --good: #0f766e;
   --warn: #a16207;
+  /* Log line colours. Steps chosen for >= 4.5:1 on --panel, so the 12px log
+     text clears WCAG AA in both themes. */
+  --log-sub-bid: #2563eb;
+  --log-sub-ask: #be123c;
+  --log-cxl-bid: #15803d;
+  --log-cxl-ask: #9333ea;
+  --log-error: #b45309;
   --button-bg: #ffffff;
   --row-bg: #ffffff;
   --nav-bg: #f4f7fb;
@@ -36,12 +43,20 @@
   --accent-soft: #1e3a5f;
   --good: #5eead4;
   --warn: #fbbf24;
+  --log-sub-bid: #60a5fa;
+  --log-sub-ask: #f87171;
+  --log-cxl-bid: #4ade80;
+  --log-cxl-ask: #d8b4fe;
+  --log-error: #fbbf24;
   --button-bg: #172033;
   --row-bg: #111827;
   --nav-bg: #172033;
   --shadow: rgba(0, 0, 0, 0.28);
 }
 * { box-sizing: border-box; }
+/* A `display` rule would otherwise beat the attribute's UA style and leave a
+   hidden element on screen. */
+[hidden] { display: none !important; }
 body {
   margin: 0;
   background: var(--bg);
@@ -364,10 +379,15 @@ button.active {
 .log-line:hover { background: var(--nav-bg); }
 .log-time { color: var(--muted); }
 .log-text { white-space: pre-wrap; word-break: break-word; }
-.log-error .log-text { color: var(--ask); font-weight: 650; }
+.log-error .log-text { color: var(--log-error); font-weight: 650; }
 .log-warn .log-text { color: var(--warn); }
-.log-sub .log-text { color: var(--bid); }
 .log-fill .log-text { color: var(--good); font-weight: 650; }
+/* Side colours win over the level: a reject keeps the error colour because it
+   has no side class. */
+.log-sub-bid .log-text { color: var(--log-sub-bid); }
+.log-sub-ask .log-text { color: var(--log-sub-ask); }
+.log-cxl-bid .log-text { color: var(--log-cxl-bid); }
+.log-cxl-ask .log-text { color: var(--log-cxl-ask); }
 .log-empty {
   color: var(--muted);
   font-family: ui-sans-serif, system-ui, sans-serif;
