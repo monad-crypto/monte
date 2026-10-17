@@ -871,11 +871,8 @@ pub trait KuruExecutionClient {
     }
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
-pub struct KuruExecutionLimits {
-    pub max_base_quantity: Option<f64>,
-    pub max_quote_notional: Option<f64>,
-}
+/// Kuru's per-order caps; the check itself is shared with every live venue.
+pub type KuruExecutionLimits = algo_mm_execution::ExecutionLimits;
 
 pub struct GuardedKuruExecutionClient<C> {
     inner: C,
@@ -910,50 +907,9 @@ impl<C> GuardedKuruExecutionClient<C> {
         price: f64,
         base_quantity: f64,
     ) -> Result<(), KuruClientError> {
-        if !price.is_finite() || price <= 0.0 {
-            return Err(KuruClientError::new(format!(
-                "Kuru {action} for {client_order_id} has invalid price {price}"
-            )));
-        }
-        if !base_quantity.is_finite() || base_quantity <= 0.0 {
-            return Err(KuruClientError::new(format!(
-                "Kuru {action} for {client_order_id} has invalid base quantity {base_quantity}"
-            )));
-        }
-
-        if let Some(max_base_quantity) = self.limits.max_base_quantity {
-            if !max_base_quantity.is_finite() || max_base_quantity <= 0.0 {
-                return Err(KuruClientError::new(format!(
-                    "Kuru execution limit max_base_quantity must be positive and finite; got {max_base_quantity}"
-                )));
-            }
-            if base_quantity > max_base_quantity {
-                return Err(KuruClientError::new(format!(
-                    "Kuru {action} for {client_order_id} exceeds max_base_quantity: {base_quantity} > {max_base_quantity}"
-                )));
-            }
-        }
-
-        let quote_notional = price * base_quantity;
-        if !quote_notional.is_finite() || quote_notional <= 0.0 {
-            return Err(KuruClientError::new(format!(
-                "Kuru {action} for {client_order_id} has invalid quote notional {quote_notional}"
-            )));
-        }
-        if let Some(max_quote_notional) = self.limits.max_quote_notional {
-            if !max_quote_notional.is_finite() || max_quote_notional <= 0.0 {
-                return Err(KuruClientError::new(format!(
-                    "Kuru execution limit max_quote_notional must be positive and finite; got {max_quote_notional}"
-                )));
-            }
-            if quote_notional > max_quote_notional {
-                return Err(KuruClientError::new(format!(
-                    "Kuru {action} for {client_order_id} exceeds max_quote_notional: {quote_notional} > {max_quote_notional}"
-                )));
-            }
-        }
-
-        Ok(())
+        self.limits
+            .check("Kuru", action, client_order_id, price, base_quantity)
+            .map_err(KuruClientError::new)
     }
 }
 

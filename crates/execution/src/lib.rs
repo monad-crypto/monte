@@ -1,5 +1,6 @@
 mod error;
 mod event;
+mod limits;
 mod manager;
 mod order;
 mod request;
@@ -8,6 +9,7 @@ mod venue;
 
 pub use error::{BatchSendError, ExecutionError, OrderManagerError};
 pub use event::{CANCEL_BATCH_ROLLBACK_REASON, FillLiquidity, OrderEvent};
+pub use limits::{ExecutionLimits, GuardedExecutionVenue};
 pub use manager::OrderManager;
 pub use order::{CancelOrderIdentifier, LiveOrder, OrderStatus};
 pub use request::{
