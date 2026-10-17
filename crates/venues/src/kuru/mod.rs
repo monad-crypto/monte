@@ -620,7 +620,11 @@ impl From<KuruOrderEvent> for OrderEvent {
                 timestamp,
                 client_order_id,
                 fill_id,
-                liquidity: FillLiquidity::Unknown,
+                // Every Kuru order event comes from a receipt for a transaction
+                // this client sent, so its Trade logs are our own taking.
+                // Passive fills never reach here: they are derived from market
+                // data, which labels them itself.
+                liquidity: FillLiquidity::Aggressive,
                 side,
                 price,
                 quantity,
@@ -3655,7 +3659,7 @@ mod tests {
                     timestamp: 102,
                     client_order_id: ClientOrderId::from("Strategy:s|Quoter:q|buy|1"),
                     fill_id: "tx-1:0".to_owned(),
-                    liquidity: FillLiquidity::Unknown,
+                    liquidity: FillLiquidity::Aggressive,
                     side: Side::Buy,
                     price: 99.0,
                     quantity: 3.0,
