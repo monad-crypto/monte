@@ -1,7 +1,7 @@
 use crate::{
-    ActorConfig, FeedConfig, GlobalPositionProjectorConfig, KuruVenueConfig, LookaheadConfig,
-    PnlMonitorParams, PnlValuationConfig, PostTradeConfig, SamplerConfig, SignalConfig,
-    StrategyConfig, VenueConfig,
+    ActorConfig, CrystalVenueConfig, FeedConfig, GlobalPositionProjectorConfig, KuruVenueConfig,
+    LookaheadConfig, PnlMonitorParams, PnlValuationConfig, PostTradeConfig, SamplerConfig,
+    SignalConfig, StrategyConfig, VenueConfig,
 };
 use algo_mm_core::{InstrumentId, SignalId, StrategyId};
 use serde_json::{Map, Value};
@@ -839,6 +839,69 @@ pub(crate) fn validate_strategy_id(
 pub(crate) fn validate_venue(venue: &VenueConfig, errors: &mut Vec<ValidationError>) {
     match venue {
         VenueConfig::Kuru(config) => validate_kuru_venue(config, errors),
+        VenueConfig::Crystal(config) => validate_crystal_venue(config, errors),
+    }
+}
+
+fn validate_crystal_venue(venue: &CrystalVenueConfig, errors: &mut Vec<ValidationError>) {
+    match &venue.instrument {
+        None => errors.push(ValidationError::new(
+            "venue.instrument",
+            "missing instrument",
+        )),
+        Some(instrument) if !instrument.as_str().starts_with("CRYSTAL.") => {
+            errors.push(ValidationError::new(
+                "venue.instrument",
+                "Crystal instruments start with CRYSTAL.",
+            ))
+        }
+        Some(_) => {}
+    }
+    validate_positive_option(venue.tick_size, "venue.tick_size", errors);
+    validate_required_string_option(
+        venue.market_address.as_deref(),
+        "venue.market_address",
+        errors,
+    );
+    if let Some(router) = venue.router_address.as_deref() {
+        validate_required_string_option(Some(router), "venue.router_address", errors);
+    }
+    if venue.deposited_balances.is_none() {
+        errors.push(ValidationError::new(
+            "venue.deposited_balances",
+            "required: true settles from Crystal deposits, false from the wallet",
+        ));
+    }
+    match venue.confirmations {
+        None => errors.push(ValidationError::new(
+            "venue.confirmations",
+            "missing integer field",
+        )),
+        Some(0) => errors.push(ValidationError::new(
+            "venue.confirmations",
+            "must be positive",
+        )),
+        Some(_) => {}
+    }
+    for (value, path) in [
+        (venue.gas_limit_cap, "venue.gas_limit_cap"),
+        (venue.pending_timeout_secs, "venue.pending_timeout_secs"),
+        (venue.shutdown_grace_secs, "venue.shutdown_grace_secs"),
+    ] {
+        if value == Some(0) {
+            errors.push(ValidationError::new(path, "must be positive"));
+        }
+    }
+    for (value, path) in [
+        (venue.max_order_quantity, "venue.max_order_quantity"),
+        (
+            venue.max_order_quote_notional,
+            "venue.max_order_quote_notional",
+        ),
+    ] {
+        if value.is_some() {
+            validate_positive_option(value, path, errors);
+        }
     }
 }
 

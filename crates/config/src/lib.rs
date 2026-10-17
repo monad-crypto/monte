@@ -61,6 +61,7 @@ impl RuntimeConfig {
 #[derive(Clone, Debug, PartialEq)]
 pub enum VenueConfig {
     Kuru(KuruVenueConfig),
+    Crystal(CrystalVenueConfig),
 }
 
 impl<'de> Deserialize<'de> for VenueConfig {
@@ -84,6 +85,11 @@ impl<'de> Deserialize<'de> for VenueConfig {
                     .map_err(de::Error::custom)?;
                 Ok(Self::Kuru(config))
             }
+            "Crystal" => {
+                let config = serde_json::from_value(Value::Object(object.clone()))
+                    .map_err(de::Error::custom)?;
+                Ok(Self::Crystal(config))
+            }
             other => Err(de::Error::custom(format!("unknown venue type {other}"))),
         }
     }
@@ -93,18 +99,36 @@ impl VenueConfig {
     pub fn venue_type(&self) -> &'static str {
         match self {
             Self::Kuru(_) => "Kuru",
+            Self::Crystal(_) => "Crystal",
         }
     }
 
     pub fn instrument(&self) -> Option<&InstrumentId> {
         match self {
             Self::Kuru(config) => config.instrument.as_ref(),
+            Self::Crystal(config) => config.instrument.as_ref(),
+        }
+    }
+
+    /// The price tick the strategy engine rounds quotes to.
+    pub fn tick_size(&self) -> Option<f64> {
+        match self {
+            Self::Kuru(config) => config.tick_size,
+            Self::Crystal(config) => config.tick_size,
         }
     }
 
     pub fn as_kuru(&self) -> Option<&KuruVenueConfig> {
         match self {
             Self::Kuru(config) => Some(config),
+            Self::Crystal(_) => None,
+        }
+    }
+
+    pub fn as_crystal(&self) -> Option<&CrystalVenueConfig> {
+        match self {
+            Self::Crystal(config) => Some(config),
+            Self::Kuru(_) => None,
         }
     }
 }
@@ -121,6 +145,43 @@ pub struct KuruVenueConfig {
     pub symbol: Option<String>,
     #[serde(flatten)]
     pub params: Map<String, Value>,
+}
+
+/// A Crystal market traded through Crystal's router. Market parameters (scale
+/// factor, tick, minimum size, token decimals) are read from chain at startup,
+/// so only what the chain cannot say is configured here.
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct CrystalVenueConfig {
+    #[serde(default)]
+    pub instrument: Option<InstrumentId>,
+    /// Price tick the strategy rounds to; must be a multiple of the chain tick.
+    #[serde(default)]
+    pub tick_size: Option<f64>,
+    #[serde(default)]
+    pub market_address: Option<String>,
+    /// Defaults to Crystal's mainnet router.
+    #[serde(default)]
+    pub router_address: Option<String>,
+    /// Settle from Crystal deposited balances (true) or the wallet through a
+    /// router approval (false). Required: the two need different funding.
+    #[serde(default)]
+    pub deposited_balances: Option<bool>,
+    /// Blocks an order event waits before it is reported. Required.
+    #[serde(default)]
+    pub confirmations: Option<u64>,
+    #[serde(default)]
+    pub gas_limit_cap: Option<u64>,
+    /// How long a sent transaction may go unconfirmed before the venue stops.
+    #[serde(default)]
+    pub pending_timeout_secs: Option<u64>,
+    /// How long graceful shutdown waits for cancels to confirm.
+    #[serde(default)]
+    pub shutdown_grace_secs: Option<u64>,
+    #[serde(default)]
+    pub max_order_quantity: Option<f64>,
+    #[serde(default)]
+    pub max_order_quote_notional: Option<f64>,
 }
 
 #[derive(Clone, Debug, PartialEq, Deserialize)]

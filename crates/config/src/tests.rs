@@ -1113,6 +1113,87 @@ fn rejects_feed_without_instrument() {
     );
 }
 
+const KURU_VENUE: &str = r#""venue": {
+    "type": "Kuru",
+    "instrument": "KURU.MONUSDC",
+    "tick_size": 0.01,
+    "market_address": "0xmarket",
+    "symbol": "MON_USDC"
+  }"#;
+
+/// The valid runtime JSON trading Crystal instead of Kuru, with `venue` as the
+/// body of the venue object.
+fn crystal_runtime_json(venue: &str) -> String {
+    let json = valid_runtime_json();
+    assert!(json.contains(KURU_VENUE));
+    json.replace(
+        KURU_VENUE,
+        &format!("\"venue\": {{\n    \"type\": \"Crystal\",\n{venue}\n  }}"),
+    )
+    .replace("KURU.MONUSDC", "CRYSTAL.MONUSDC")
+}
+
+const CRYSTAL_VENUE: &str = r#"    "instrument": "CRYSTAL.MONUSDC",
+    "tick_size": 0.00001,
+    "market_address": "0x39fAE95717cfD4bdA22317F1c124660A166b6BEc",
+    "deposited_balances": true,
+    "confirmations": 2,
+    "max_order_quantity": 500"#;
+
+#[test]
+fn parses_crystal_venue() {
+    let config = RuntimeConfig::from_json(&crystal_runtime_json(CRYSTAL_VENUE)).unwrap();
+
+    assert_eq!(config.venue.venue_type(), "Crystal");
+    assert!(config.venue.as_kuru().is_none());
+    assert_eq!(
+        config.venue.instrument(),
+        Some(&InstrumentId::from("CRYSTAL.MONUSDC"))
+    );
+    assert_eq!(config.venue.tick_size(), Some(0.00001));
+    let venue = config.venue.as_crystal().unwrap();
+    assert_eq!(venue.deposited_balances, Some(true));
+    assert_eq!(venue.confirmations, Some(2));
+    assert_eq!(venue.max_order_quantity, Some(500.0));
+    assert_eq!(venue.router_address, None);
+}
+
+/// Settlement mode and confirmations have no safe default, so both must be set.
+#[test]
+fn crystal_venue_requires_settlement_and_confirmations() {
+    let venue = CRYSTAL_VENUE
+        .replace("    \"deposited_balances\": true,\n", "")
+        .replace("    \"confirmations\": 2,\n", "");
+    let result = RuntimeConfig::from_json(&crystal_runtime_json(&venue));
+    assert_validation_message_contains(result, "venue.deposited_balances: required");
+    let result = RuntimeConfig::from_json(&crystal_runtime_json(&venue));
+    assert_validation_message_contains(result, "venue.confirmations: missing integer field");
+}
+
+#[test]
+fn crystal_venue_rejects_zero_confirmations_and_foreign_instruments() {
+    let venue = CRYSTAL_VENUE.replace("\"confirmations\": 2", "\"confirmations\": 0");
+    assert_validation_message_contains(
+        RuntimeConfig::from_json(&crystal_runtime_json(&venue)),
+        "venue.confirmations: must be positive",
+    );
+    let venue = CRYSTAL_VENUE.replace("CRYSTAL.MONUSDC", "OTHER.MONUSDC");
+    assert_validation_message_contains(
+        RuntimeConfig::from_json(&crystal_runtime_json(&venue)),
+        "venue.instrument: Crystal instruments start with CRYSTAL.",
+    );
+}
+
+/// A misspelt safety parameter must fail loudly, not fall back to a default.
+#[test]
+fn crystal_venue_rejects_unknown_fields() {
+    let venue = format!("{CRYSTAL_VENUE},\n    \"max_order_qty\": 1");
+    assert_json_error_contains(
+        RuntimeConfig::from_json(&crystal_runtime_json(&venue)),
+        "unknown field `max_order_qty`",
+    );
+}
+
 fn assert_validation_message_contains<T>(result: Result<T, ConfigError>, expected: &str) {
     let Err(ConfigError::Validation(errors)) = result else {
         panic!("expected validation error");
