@@ -1,15 +1,19 @@
 use algo_mm_market_data::live_consume::NatsClient;
 use algo_mm_strategy::{StrategyEngine, StrategyMetrics, StrategyMode};
 use serde::{Deserialize, Serialize};
+use std::path::PathBuf;
 use std::sync::mpsc::{self, Receiver, SyncSender, TrySendError};
 use std::thread;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 #[path = "strategy_control/log.rs"]
 mod log;
+#[path = "strategy_control/log_file.rs"]
+mod log_file;
 #[path = "strategy_control/snapshot.rs"]
 mod snapshot;
 pub(crate) use log::{StrategyLog, StrategyLogEntry, action_entries, order_event_entry};
+pub(crate) use log_file::NO_LOG_DIR;
 pub(crate) use snapshot::StrategyActionDiagnostics;
 pub(crate) use snapshot::{StrategyStatusContext, StrategyStatusSnapshot, build_status_snapshot};
 
@@ -72,6 +76,7 @@ impl StrategyComms {
         prod_strategy_id: u64,
         status_subject: Option<String>,
         control_subject: Option<String>,
+        log_dir: Option<PathBuf>,
     ) -> Self {
         let nats_addr = nats_addr.into();
         let strategy_id = strategy_id.into();
@@ -94,9 +99,18 @@ impl StrategyComms {
         {
             let addr = nats_addr.clone();
             let subject = context.status_subject.clone();
+            let session_id = context.session_id.clone();
             thread::Builder::new()
                 .name("strategy-status-publisher".to_owned())
-                .spawn(move || telemetry_loop(addr, subject, log_subject, telemetry_rx))
+                .spawn(move || {
+                    telemetry_loop(
+                        addr,
+                        subject,
+                        log_subject,
+                        log_file::open_or_report(log_dir.as_deref(), &session_id),
+                        telemetry_rx,
+                    )
+                })
                 .expect("strategy telemetry thread must spawn");
         }
 
@@ -209,18 +223,28 @@ pub(crate) fn default_log_subject(strategy_id: &str) -> String {
     format!("strategy.{}.log", subject_token(strategy_id))
 }
 
+/// Owns both telemetry sinks: the NATS publish the viewer reads live, and the
+/// session's log file. Neither can stall the trading loop, which only ever
+/// `try_send`s onto the queue this drains.
 fn telemetry_loop(
     nats_addr: String,
     status_subject: String,
     log_subject: String,
+    mut log_file: Option<log_file::StrategyLogFile>,
     rx: Receiver<TelemetryMessage>,
 ) {
     let mut client = None;
     while let Ok(message) = rx.recv() {
         let (subject, payload) = match &message {
             TelemetryMessage::Status(snapshot) => (&status_subject, serde_json::to_vec(snapshot)),
-            TelemetryMessage::Log(batch) => (&log_subject, serde_json::to_vec(batch)),
+            TelemetryMessage::Log(batch) => {
+                // Written before the publish, so an unreachable NATS does not
+                // also cost the file a batch.
+                write_log_file(&mut log_file, batch);
+                (&log_subject, serde_json::to_vec(batch))
+            }
             TelemetryMessage::Flush(ack) => {
+                flush_log_file(&mut log_file);
                 let _ = ack.try_send(());
                 continue;
             }
@@ -243,6 +267,31 @@ fn telemetry_loop(
             eprintln!("strategy telemetry publish failed: {error:#}");
             client = None;
         }
+    }
+    flush_log_file(&mut log_file);
+}
+
+/// A file that stops accepting writes is dropped after one report, so a full
+/// disk cannot turn into a line of stderr per batch.
+fn write_log_file(file: &mut Option<log_file::StrategyLogFile>, batch: &log::StrategyLogBatch) {
+    let Some(open) = file else { return };
+    if let Err(error) = open.write_batch(batch) {
+        eprintln!(
+            "strategy log file {} failed: {error}; continuing without it",
+            open.path().display()
+        );
+        *file = None;
+    }
+}
+
+fn flush_log_file(file: &mut Option<log_file::StrategyLogFile>) {
+    if let Some(open) = file
+        && let Err(error) = open.flush()
+    {
+        eprintln!(
+            "strategy log file {} flush failed: {error}",
+            open.path().display()
+        );
     }
 }
 
@@ -401,4 +450,77 @@ fn now_unix_nanos() -> u128 {
         .duration_since(UNIX_EPOCH)
         .unwrap_or_default()
         .as_nanos()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use log::{StrategyLogEntry, StrategyLogKind};
+
+    fn batch(sequence: u64, kind: StrategyLogKind) -> log::StrategyLogBatch {
+        log::StrategyLogBatch {
+            schema_version: 1,
+            message_type: "strategy_log",
+            strategy_id: "Strategy:test".to_owned(),
+            session_id: "s1".to_owned(),
+            sequence,
+            entries: vec![StrategyLogEntry {
+                timestamp_ns: 200,
+                kind,
+                client_order_id: Some("Strategy:test|Quoter:q1|buy|1".to_owned()),
+                instrument: Some("KURU.MONUSDC".to_owned()),
+                side: Some("buy"),
+                price: Some(0.0341),
+                quantity: Some(120.0),
+                message: None,
+                transaction_hash: None,
+            }],
+        }
+    }
+
+    /// The file is the durable copy, so it has to survive the case the NATS
+    /// publish does not: an unreachable server.
+    #[test]
+    fn log_batches_reach_the_file_even_with_nats_down() {
+        let dir = std::env::temp_dir().join(format!(
+            "algo-mm-telemetry-loop-{}-{}",
+            std::process::id(),
+            now_unix_nanos()
+        ));
+        let (tx, rx) = mpsc::sync_channel(8);
+        let log_file = log_file::StrategyLogFile::open(&dir, "s1").unwrap();
+        let worker = thread::spawn(move || {
+            telemetry_loop(
+                // Port 1 refuses, so every publish fails and the loop only ever
+                // gets as far as the file.
+                "127.0.0.1:1".to_owned(),
+                "strategy.test.status".to_owned(),
+                "strategy.test.log".to_owned(),
+                Some(log_file),
+                rx,
+            )
+        });
+
+        tx.send(TelemetryMessage::Log(batch(1, StrategyLogKind::Submit)))
+            .unwrap();
+        tx.send(TelemetryMessage::Log(batch(2, StrategyLogKind::Fill)))
+            .unwrap();
+        let (ack_tx, ack_rx) = mpsc::sync_channel(1);
+        tx.send(TelemetryMessage::Flush(ack_tx)).unwrap();
+        ack_rx.recv_timeout(Duration::from_secs(5)).unwrap();
+        drop(tx);
+        worker.join().unwrap();
+
+        let body = std::fs::read_to_string(dir.join("s1.jsonl")).unwrap();
+        let lines: Vec<serde_json::Value> = body
+            .lines()
+            .map(|line| serde_json::from_str(line).unwrap())
+            .collect();
+        assert_eq!(lines.len(), 2);
+        assert_eq!(lines[0]["sequence"], 1);
+        assert_eq!(lines[0]["kind"], "submit");
+        assert_eq!(lines[1]["sequence"], 2);
+        assert_eq!(lines[1]["kind"], "fill");
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
 }

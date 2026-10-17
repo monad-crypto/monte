@@ -35,7 +35,7 @@ use std::env;
 use std::ffi::c_void;
 use std::fmt;
 use std::fs;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread;
@@ -183,6 +183,7 @@ impl CliArgs {
         let mut status_every_messages = 1_000;
         let mut strategy_status_subject = None;
         let mut strategy_control_subject = None;
+        let mut strategy_log_dir = None;
         let mut initial_strategy_mode = Some(StrategyMode::Stopped);
         let mut args = args.into_iter();
 
@@ -260,6 +261,12 @@ impl CliArgs {
                     strategy_control_subject =
                         Some(next_cli_value(&mut args, "--strategy-control-subject")?);
                 }
+                "--strategy-log-dir" => {
+                    strategy_log_dir = Some(PathBuf::from(next_cli_value(
+                        &mut args,
+                        "--strategy-log-dir",
+                    )?));
+                }
                 "--start-running" => {
                     initial_strategy_mode = Some(StrategyMode::Normal);
                 }
@@ -298,6 +305,7 @@ impl CliArgs {
                 status_every_messages,
                 strategy_status_subject,
                 strategy_control_subject,
+                strategy_log_dir,
                 initial_strategy_mode,
             };
             mode = Some(match mode {
@@ -342,6 +350,9 @@ struct ShadowLiveSettings {
     status_every_messages: u64,
     strategy_status_subject: Option<String>,
     strategy_control_subject: Option<String>,
+    /// `--strategy-log-dir` as given: unset means the default beside the
+    /// post-trade output, `none` means no file.
+    strategy_log_dir: Option<PathBuf>,
     initial_strategy_mode: Option<StrategyMode>,
 }
 
@@ -374,7 +385,7 @@ fn parse_initial_strategy_mode(value: &str) -> Result<StrategyMode, CliError> {
 }
 
 fn usage() -> &'static str {
-    "usage: algo_mm_bot --config <RUNTIME_JSON> --strategy <STRATEGY_JSON> [--secrets-env PATH] [--prod-strategy-id ID] (--validate-only | --dry-run | --shadow-live | --kuru-live [--nats-url URL] [--subject SUBJECT]... [--max-messages N] [--start-running] [--initial-strategy-mode MODE] [--strategy-status-subject SUBJECT] [--strategy-control-subject SUBJECT])"
+    "usage: algo_mm_bot --config <RUNTIME_JSON> --strategy <STRATEGY_JSON> [--secrets-env PATH] [--prod-strategy-id ID] (--validate-only | --dry-run | --shadow-live | --kuru-live [--nats-url URL] [--subject SUBJECT]... [--max-messages N] [--start-running] [--initial-strategy-mode MODE] [--strategy-status-subject SUBJECT] [--strategy-control-subject SUBJECT] [--strategy-log-dir DIR|none])"
 }
 
 #[derive(Debug)]
@@ -1363,7 +1374,23 @@ fn start_strategy_comms(
         prod_strategy_id,
         settings.strategy_status_subject.clone(),
         settings.strategy_control_subject.clone(),
+        strategy_log_dir(config, settings),
     ))
+}
+
+/// Where this run's strategy log file goes. `--strategy-log-dir` wins; `none`
+/// turns the file off; otherwise it sits beside the post-trade output, the
+/// directory the runtime config already names for this strategy's per-run files.
+fn strategy_log_dir(config: &RuntimeConfig, settings: &ShadowLiveSettings) -> Option<PathBuf> {
+    match settings.strategy_log_dir.as_deref() {
+        Some(dir) if dir == Path::new(strategy_control::NO_LOG_DIR) => None,
+        Some(dir) => Some(dir.to_path_buf()),
+        None => Some(
+            Path::new(config.post_trade.as_ref()?.jsonl_path.as_ref()?)
+                .parent()?
+                .join("strategy_log"),
+        ),
+    }
 }
 
 fn next_status_snapshot(
@@ -1986,6 +2013,7 @@ mod tests {
                     status_every_messages: 5,
                     strategy_status_subject: None,
                     strategy_control_subject: None,
+                    strategy_log_dir: None,
                     initial_strategy_mode: Some(StrategyMode::Stopped),
                 }),
                 prod_strategy_id: 0,
@@ -2020,6 +2048,7 @@ mod tests {
                     status_every_messages: 1_000,
                     strategy_status_subject: None,
                     strategy_control_subject: None,
+                    strategy_log_dir: None,
                     initial_strategy_mode: Some(StrategyMode::Stopped),
                 }),
                 prod_strategy_id: 0,
@@ -2051,6 +2080,7 @@ mod tests {
                     status_every_messages: 1_000,
                     strategy_status_subject: None,
                     strategy_control_subject: None,
+                    strategy_log_dir: None,
                     initial_strategy_mode: Some(StrategyMode::Normal),
                 }),
                 prod_strategy_id: 0,
@@ -2083,6 +2113,7 @@ mod tests {
                     status_every_messages: 1_000,
                     strategy_status_subject: None,
                     strategy_control_subject: None,
+                    strategy_log_dir: None,
                     initial_strategy_mode: Some(StrategyMode::ReducePosition),
                 }),
                 prod_strategy_id: 0,
@@ -2117,6 +2148,7 @@ mod tests {
                     status_every_messages: 1_000,
                     strategy_status_subject: None,
                     strategy_control_subject: None,
+                    strategy_log_dir: None,
                     initial_strategy_mode: Some(StrategyMode::Stopped),
                 }),
                 prod_strategy_id: 0,
@@ -2161,6 +2193,48 @@ mod tests {
         let error = read_config(&runtime_path, &strategy_path).unwrap_err();
 
         assert!(error.to_string().contains("must not embed strategy"));
+    }
+
+    #[test]
+    fn strategy_log_dir_defaults_beside_the_post_trade_output() {
+        let config = RuntimeConfig::from_json(runtime_config_json()).unwrap();
+        let mut settings = ShadowLiveSettings::default();
+
+        assert_eq!(
+            strategy_log_dir(&config, &settings),
+            Some(PathBuf::from("target/strategy_log"))
+        );
+
+        settings.strategy_log_dir = Some(PathBuf::from("/data/logs/kuru"));
+        assert_eq!(
+            strategy_log_dir(&config, &settings),
+            Some(PathBuf::from("/data/logs/kuru"))
+        );
+
+        settings.strategy_log_dir = Some(PathBuf::from(strategy_control::NO_LOG_DIR));
+        assert_eq!(strategy_log_dir(&config, &settings), None);
+    }
+
+    #[test]
+    fn parses_strategy_log_dir_after_mode_flag() {
+        let args = CliArgs::parse([
+            "--config".to_owned(),
+            "bot.json".to_owned(),
+            "--strategy".to_owned(),
+            "strategy.json".to_owned(),
+            "--kuru-live".to_owned(),
+            "--strategy-log-dir".to_owned(),
+            "/data/logs/kuru".to_owned(),
+        ])
+        .unwrap();
+
+        let CliMode::KuruLive(settings) = args.mode else {
+            panic!("expected kuru-live mode");
+        };
+        assert_eq!(
+            settings.strategy_log_dir,
+            Some(PathBuf::from("/data/logs/kuru"))
+        );
     }
 
     #[test]

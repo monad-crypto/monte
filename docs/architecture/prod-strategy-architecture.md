@@ -105,7 +105,7 @@ The live runner separates strategy work from blocking I/O.
 | --- | --- |
 | Main thread | Process market data, signals, actors, controls, and venue events. |
 | Post-trade writer | Write JSONL and CSV records. |
-| Status publisher | Serialize and publish telemetry. |
+| Status publisher | Serialize and publish telemetry, and append the strategy log file. |
 | Control listener | Forward operator commands to the main thread. |
 | Kuru signer | Assign nonces and sign transactions. |
 | Kuru send workers | Send transactions concurrently and decode synchronous receipts. |
@@ -121,7 +121,7 @@ Queues isolate the main loop from I/O:
 | Queue | Capacity | Full-queue behavior |
 | --- | ---: | --- |
 | On-chain commands | `4096` | Return a venue error. |
-| Strategy telemetry | `32` | Drop the status update. |
+| Strategy telemetry | `256` | Drop the status update or log batch. |
 | Strategy controls | `16` | Reject the command. |
 | Post-trade records | Runtime setting | Count the dropped record. |
 
@@ -141,6 +141,16 @@ Control commands are received on:
 ```text
 strategy.<strategy_id_token>.control
 ```
+
+Order actions, fills, rejects, and runtime errors are published as batches on:
+
+```text
+strategy.<strategy_id_token>.log
+```
+
+The same batches are appended to a file, one per run, so the record outlives
+both the bus and the viewer. See
+[the strategy log file](../operations/shadow-live.md#strategy-log-file).
 
 The default subjects can be overridden with CLI flags, but the status payload
 also includes the actual status and control subjects, the `prod_strategy_id`,

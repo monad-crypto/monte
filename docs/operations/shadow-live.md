@@ -65,6 +65,36 @@ Shadow live writes action records to the configured `post_trade.jsonl_path`.
 Because it never creates fills, fill records should remain empty unless a later
 shadow execution model explicitly adds simulated fills.
 
+## Strategy Log File
+
+Both live modes write a strategy log file: every order action, fill, reject, and
+runtime error, the same batches published on `strategy.<id>.log` for the
+viewer. The viewer only holds what it saw live, so this file is the durable
+copy.
+
+By default it goes beside the post-trade output, one file per run:
+
+```text
+<dir of post_trade.jsonl_path>/strategy_log/<session_id>.jsonl
+```
+
+The session id is the one the status payload carries and the viewer shows when
+it notes a restart, so a file lines up with a run without guesswork. The bot
+prints the path at startup. Pass `--strategy-log-dir DIR` to put the files
+elsewhere, or `--strategy-log-dir none` to write none.
+
+Each line is one entry, tagged with the sequence of the batch it arrived in:
+
+```json
+{"sequence":2,"timestamp_ns":1792269268122029568,"kind":"cancel","client_order_id":"Strategy:test|Quoter:q|buy|1","instrument":"KURU.XAUT0USDC","side":"buy","price":3300.84,"quantity":0.05,"message":null,"transaction_hash":null}
+```
+
+A full telemetry queue drops a whole batch, from the file as well as the bus, so
+a jump in `sequence` means entries are missing. The file is written by the
+status-publisher thread and flushed after each batch, never by the trading loop:
+a slow or full disk costs telemetry, not trading. A write that fails is reported
+once and the run continues without the file.
+
 ## Kuru Live
 
 Real Kuru execution uses the same market-data loop as shadow mode, but swaps in
