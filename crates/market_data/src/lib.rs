@@ -32,3 +32,5 @@ pub mod perpl;
 mod quantity_scaling;
 pub mod replay;
 mod rotating_writer;
+#[cfg(test)]
+mod test_env;

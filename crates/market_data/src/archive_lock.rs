@@ -29,8 +29,10 @@ const LOCK_FILE: &str = ".writer.lock";
 
 /// Claim `dir` for this process, failing if another writer already holds it.
 ///
-/// Call once at startup, after the archive root is resolved. Readers and
-/// replay never call this: the lock is about who may publish.
+/// Call once at startup, after the archive root is resolved, and never from a
+/// path that runs again (such as a config reload): a second claim from this
+/// process conflicts with its own lock. Readers and replay never call this:
+/// the lock is about who may publish.
 pub fn claim(dir: &Path) -> Result<()> {
     let file = acquire(dir)?;
     HELD.lock()
@@ -87,16 +89,19 @@ fn acquire(dir: &Path) -> Result<File> {
 /// the next operator to find the other writer. systemd does not put the unit
 /// in the environment, but the cgroup names it.
 fn invocation() -> String {
-    let unit = fs::read_to_string("/proc/self/cgroup").ok().and_then(|cgroup| {
-        cgroup
-            .split(['/', '\n'])
-            .find(|part| part.ends_with(".service"))
-            .map(str::to_string)
-    });
+    let unit = fs::read_to_string("/proc/self/cgroup")
+        .ok()
+        .and_then(|cgroup| {
+            cgroup
+                .split(['/', '\n'])
+                .find(|part| part.ends_with(".service"))
+                .map(str::to_string)
+        });
     unit.or_else(|| {
-        std::env::current_exe()
-            .ok()
-            .and_then(|path| path.file_name().map(|name| name.to_string_lossy().into_owned()))
+        std::env::current_exe().ok().and_then(|path| {
+            path.file_name()
+                .map(|name| name.to_string_lossy().into_owned())
+        })
     })
     .unwrap_or_else(|| "unknown".to_string())
 }

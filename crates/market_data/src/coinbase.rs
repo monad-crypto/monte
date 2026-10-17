@@ -32,6 +32,10 @@ pub async fn run_from_env() -> Result<()> {
     dotenv().ok();
 
     let config = Config::from_env()?;
+    // One writer per venue tree; a backfill uses its own staging root. Claimed
+    // here rather than in `Config::from_env`, which the config watcher re-runs:
+    // a second claim opens a second descriptor and conflicts with our own lock.
+    crate::archive_lock::claim(&config.data_dir)?;
     let schema = Box::leak(Box::new(
         Schema::parse_str(include_str!("../schemas/coinbase_market_event.avsc"))
             .context("failed to parse Coinbase Avro schema")?,
@@ -474,8 +478,6 @@ impl Config {
             .map(PathBuf::from)
             .unwrap_or_else(|| PathBuf::from("data"));
         let data_dir = market_data_root.join(COINBASE_DATA_DIR_NAME);
-        // One writer per venue tree; a backfill uses its own staging root.
-        crate::archive_lock::claim(&data_dir)?;
         let run_seconds = env::var("RUN_SECONDS")
             .or_else(|_| env::var("CAPTURE_SECONDS"))
             .ok()
@@ -958,4 +960,18 @@ fn product_id_from_symbol(value: &str) -> String {
 
 fn env_var_any(keys: &[&str]) -> Option<String> {
     keys.iter().find_map(|key| env::var(key).ok())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn reloading_config_does_not_reclaim_the_archive() {
+        crate::test_env::assert_reload_keeps_the_archive(
+            "coinbase",
+            &["COINBASE_MARKET_DATA_CONFIG", "MARKET_DATA_CONFIG"],
+            || Config::from_env().map(|config| config.data_dir),
+        );
+    }
 }

@@ -241,29 +241,7 @@ impl LiveSink for NoLive {
 mod tests {
     use super::*;
 
-    /// `RunConfig::from_env` reads process-wide state, so these run under one
-    /// lock and restore what they touched.
-    fn with_env(vars: &[(&str, Option<&str>)], body: impl FnOnce()) {
-        static LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
-        let _guard = LOCK.lock().unwrap_or_else(|error| error.into_inner());
-        let saved: Vec<_> = vars
-            .iter()
-            .map(|(key, _)| (*key, env::var(key).ok()))
-            .collect();
-        for (key, value) in vars {
-            match value {
-                Some(value) => unsafe { env::set_var(key, value) },
-                None => unsafe { env::remove_var(key) },
-            }
-        }
-        body();
-        for (key, value) in saved {
-            match value {
-                Some(value) => unsafe { env::set_var(key, value) },
-                None => unsafe { env::remove_var(key) },
-            }
-        }
-    }
+    use crate::test_env::with_env;
 
     /// A writer with no spool captures into a tree nothing ever registers or
     /// uploads, which looks identical to working. Refuse it rather than warn.

@@ -512,21 +512,8 @@ pub fn dated_partition_dir(root: &Path, timestamp_ns: i64) -> Result<PathBuf> {
 #[cfg(test)]
 mod tests {
 
-    /// The spool is process-wide state, so these run under one lock and
-    /// restore what they touched.
     fn with_spool(value: Option<&str>, body: impl FnOnce()) {
-        static LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
-        let _guard = LOCK.lock().unwrap_or_else(|error| error.into_inner());
-        let saved = env::var("MARKET_DATA_SEGMENT_SPOOL").ok();
-        match value {
-            Some(value) => unsafe { env::set_var("MARKET_DATA_SEGMENT_SPOOL", value) },
-            None => unsafe { env::remove_var("MARKET_DATA_SEGMENT_SPOOL") },
-        }
-        body();
-        match saved {
-            Some(value) => unsafe { env::set_var("MARKET_DATA_SEGMENT_SPOOL", value) },
-            None => unsafe { env::remove_var("MARKET_DATA_SEGMENT_SPOOL") },
-        }
+        crate::test_env::with_env(&[("MARKET_DATA_SEGMENT_SPOOL", value)], body);
     }
 
     /// Unset and blank both mean "nobody said", which is the case that

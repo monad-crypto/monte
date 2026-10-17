@@ -24,8 +24,7 @@ fn a_second_writer_in_another_process_is_refused_by_name() {
     let dir = temp_dir("refused");
     let _held = acquire(&dir).unwrap();
 
-    // flock is per open file description, so a second claim is only a real
-    // test from another process.
+    // The writer's real adversary is another process, so test across one.
     let script = format!(
         r#"
 import fcntl, sys
@@ -38,11 +37,37 @@ sys.exit(0)
 "#,
         path = dir.join(LOCK_FILE).to_string_lossy()
     );
-    let status = Command::new("python3").arg("-c").arg(script).status().unwrap();
-    assert_eq!(status.code(), Some(7), "the lock is held against other processes");
+    let status = Command::new("python3")
+        .arg("-c")
+        .arg(script)
+        .status()
+        .unwrap();
+    assert_eq!(
+        status.code(),
+        Some(7),
+        "the lock is held against other processes"
+    );
 
     let holder = fs::read_to_string(dir.join(LOCK_FILE)).unwrap();
     assert!(holder.contains("pid "), "holder is readable: {holder:?}");
+    let _ = fs::remove_dir_all(&dir);
+}
+
+/// flock belongs to the open file description, not the process, so a second
+/// `acquire` from this process conflicts with its own lock. A writer that
+/// re-runs its startup config on refresh must not claim again.
+#[test]
+fn a_second_claim_from_this_process_is_refused_too() {
+    let dir = temp_dir("same_process");
+    let _held = acquire(&dir).unwrap();
+
+    let error = acquire(&dir).expect_err("our own lock conflicts with a second open");
+    assert!(
+        error
+            .to_string()
+            .contains(&format!("pid {}", process::id())),
+        "the error names this process: {error:#}"
+    );
     let _ = fs::remove_dir_all(&dir);
 }
 
@@ -61,7 +86,14 @@ sys.exit(0)
 "#,
         path = dir.join(LOCK_FILE).to_string_lossy()
     );
-    let status = Command::new("python3").arg("-c").arg(script).status().unwrap();
-    assert!(status.success(), "a writer that exited leaves nothing stranded");
+    let status = Command::new("python3")
+        .arg("-c")
+        .arg(script)
+        .status()
+        .unwrap();
+    assert!(
+        status.success(),
+        "a writer that exited leaves nothing stranded"
+    );
     let _ = fs::remove_dir_all(&dir);
 }
