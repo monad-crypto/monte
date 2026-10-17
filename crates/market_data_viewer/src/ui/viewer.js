@@ -419,13 +419,14 @@ function logLineVisible(line) {
   return !els.logErrorsOnly.checked || line.level === "error" || line.level === "warn";
 }
 
-// Submits and cancels are coloured by side so a glance separates the four;
-// everything else falls back to its level.
+// Order actions take the book's own side colours, so a bid reads the same in
+// the log as in the ladder. Fills keep their own colour; everything else falls
+// back to its level.
 const LOG_SIDE_CLASS = {
-  "submit:buy": "log-sub-bid",
-  "submit:sell": "log-sub-ask",
-  "cancel:buy": "log-cxl-bid",
-  "cancel:sell": "log-cxl-ask",
+  "submit:buy": "log-bid",
+  "submit:sell": "log-ask",
+  "cancel:buy": "log-bid",
+  "cancel:sell": "log-ask",
   "fill:buy": "log-fill",
   "fill:sell": "log-fill",
 };

@@ -48,10 +48,9 @@ values. Strategies that stop publishing stay listed as Stale, then Offline.
 
 Each row's **Log** button switches the log viewer below the grid to that
 strategy; pressing it again on the strategy already showing collapses the
-viewer. Submits and cancels are coloured by side (bid blue, ask red for
-submits; bid green, ask purple for cancels) and anything at error level is
-orange. The line text names the action either way, so colour is only a
-scanning aid. The bot publishes `strategy_log` batches on `strategy.<id>.log`, and
+viewer. Submits and cancels take the ladder's side colours, bid blue and ask
+red, and anything at error level is orange. The line text names the action
+either way, so colour is only a scanning aid. The bot publishes `strategy_log` batches on `strategy.<id>.log`, and
 the viewer renders them as:
 
 ```text
