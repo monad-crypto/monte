@@ -1,12 +1,13 @@
 # Running Live Strategies
 
-`algo_mm_bot` runs a strategy against the live market-data bus in one of two
+`algo_mm_bot` runs a strategy against the live market-data bus in one of three
 modes:
 
 | Mode | Flag | Orders |
 | --- | --- | --- |
 | Shadow | `--shadow-live` | Never sent. A local client acknowledges them. |
 | Kuru live | `--kuru-live` | Signed and sent to Kuru on chain. |
+| Crystal live | `--crystal-live` | Signed and sent to Crystal on chain. |
 
 Both modes use the same runtime config, signal graph, actor logic, post-trade
 action records, and `VenueEventLoop::process_live_packet` path. Only the
@@ -24,6 +25,7 @@ order sending, order events, rejects, and shutdown, see
   - [Smoke Test](#smoke-test)
   - [Records](#records)
 - [Kuru Live](#kuru-live)
+- [Crystal Live](#crystal-live)
 - [Strategy Log File](#strategy-log-file)
 
 ## Shadow Mode
@@ -140,6 +142,88 @@ After any stop other than a clean graceful shutdown, check the account's resting
 orders on the book and cancel any the bot does not know about. A new process
 does not learn about orders from an earlier run. See
 [Risk And Shutdown Behavior](../architecture/prod-strategy-architecture.md#9-risk-and-shutdown-behavior).
+
+## Crystal Live
+
+`--crystal-live` shares the Kuru live loop: NATS market data, strategy control
+and status subjects, post-trade records, the cancel-reject policy, and graceful
+shutdown all behave as described in [Kuru Live](#kuru-live). It starts stopped
+unless `--start-running` is passed. Use the same directory layout, with a
+Crystal venue in `runtime.json`:
+
+```json
+{
+  "strategy_id": "Strategy:crystal_monusdc",
+  "venue": {
+    "type": "Crystal",
+    "instrument": "CRYSTAL.MONUSDC",
+    "tick_size": 0.000001,
+    "market_address": "0x39fAE95717cfD4bdA22317F1c124660A166b6BEc",
+    "deposited_balances": true,
+    "confirmations": 2,
+    "max_order_quantity": 500,
+    "max_order_quote_notional": 20
+  },
+  "post_trade": {"jsonl_path": "/data/post_trade/crystal_monusdc/events.jsonl"}
+}
+```
+
+- `deposited_balances` and `confirmations` are required. `true` settles from
+  Crystal deposited balances and `false` from the wallet through a router
+  approval; the two need different funding, so neither is a default.
+- Optional: `router_address` (defaults to Crystal's mainnet router),
+  `gas_limit_cap` (1,000,000), `pending_timeout_secs` (30), and
+  `shutdown_grace_secs` (30). Unknown fields are rejected.
+- Market parameters (scale factor, tick, minimum size, token decimals) are read
+  from the router at startup rather than configured. `tick_size` is the price
+  step the strategy rounds to; startup rejects one that is not on the market's
+  price grid.
+- Crystal prices also have at most five significant figures. At MON/USDC prices
+  near 0.03, use a tick of `0.000001`; raise it tenfold if the price passes 0.1.
+  A price the chain would reject comes back as an order rejection.
+- Every `Quoter` must set `post_only: true`; validation refuses a Crystal
+  strategy that does not.
+
+`secrets.env`:
+
+```text
+CRYSTAL_RPC_URL=https://...
+CRYSTAL_PRIVATE_KEY=...
+CRYSTAL_MAX_FEE_PER_GAS_WEI=...
+CRYSTAL_MAX_PRIORITY_FEE_PER_GAS_WEI=...
+```
+
+`RPC_URL` is accepted in place of `CRYSTAL_RPC_URL`. There is deliberately no
+fallback to a shared key such as `PK_1`. Give the strategy its own wallet: the
+venue stops if the account nonce moves under it, so a manual transaction from
+the same wallet ends the run.
+
+Before trading, check the setup offline and then against the chain:
+
+```sh
+algo_mm_bot --config runtime.json --strategy strategy.json --dry-run
+algo_mm_bot --config runtime.json --strategy strategy.json \
+  --secrets-env secrets.env --crystal-live --max-messages 0
+```
+
+The second command reads market parameters and runs every startup check without
+sending a transaction or connecting to NATS. Startup refuses an account with
+resting Crystal client-ID orders or pending transactions.
+
+At run time the venue's blocking RPC runs on its own thread. A request Crystal
+refuses before broadcast, for example off tick, below the minimum size, or a
+preflight revert, becomes a rejection for the strategy rather than a fatal
+error, because nothing was sent. Orders are reported only after `confirmations`
+blocks, so they stay pending longer than on Kuru. A failed poll is retried; 20
+consecutive failures stop the runner.
+
+Maker fills come from the venue's own log polling, filtered to this account.
+Unlike Kuru, the runner does not derive fills from market-data trades, which
+would count each fill twice.
+
+Once the venue is unhealthy it refuses every request, including shutdown
+cancels, so a fatal error can leave orders resting. Check the account after any
+fatal exit. No funded order has been placed through the adapter yet.
 
 ## Strategy Log File
 

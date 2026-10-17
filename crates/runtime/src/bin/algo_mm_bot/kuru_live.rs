@@ -33,15 +33,11 @@ pub(super) fn kuru_live_runtime(
         KuruLiveSafetyVenue::new(runner.venue),
         runner.post_trade_sink,
     );
-    LiveRuntime::new(runner, config)
+    LiveRuntime::new(runner, config, KURU_SHUTDOWN_GRACE)
 }
 
 impl LiveVenue for KuruLiveVenue {
     const LABEL: &'static str = "kuru-live";
-
-    fn shutdown_grace(&self) -> Duration {
-        KURU_SHUTDOWN_GRACE
-    }
 
     /// Track which orders the book shows, so cancels of vanished orders are
     /// expired locally; and turn trades against our orders into passive fills,

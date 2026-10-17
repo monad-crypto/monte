@@ -1131,6 +1131,11 @@ fn crystal_runtime_json(venue: &str) -> String {
         &format!("\"venue\": {{\n    \"type\": \"Crystal\",\n{venue}\n  }}"),
     )
     .replace("KURU.MONUSDC", "CRYSTAL.MONUSDC")
+    // Crystal only accepts post-only resting orders.
+    .replace(
+        "\"prop_maintain\": 0.3",
+        "\"prop_maintain\": 0.3,\n          \"post_only\": true",
+    )
 }
 
 const CRYSTAL_VENUE: &str = r#"    "instrument": "CRYSTAL.MONUSDC",
@@ -1181,6 +1186,17 @@ fn crystal_venue_rejects_zero_confirmations_and_foreign_instruments() {
     assert_validation_message_contains(
         RuntimeConfig::from_json(&crystal_runtime_json(&venue)),
         "venue.instrument: Crystal instruments start with CRYSTAL.",
+    );
+}
+
+#[test]
+fn crystal_quoters_must_be_post_only() {
+    let json = crystal_runtime_json(CRYSTAL_VENUE);
+    assert_eq!(json.matches("\"post_only\": true").count(), 1);
+    let json = json.replace("\"post_only\": true", "\"post_only\": false");
+    assert_validation_message_contains(
+        RuntimeConfig::from_json(&json),
+        "strategy.actors[0].post_only: Crystal only accepts post-only resting orders",
     );
 }
 

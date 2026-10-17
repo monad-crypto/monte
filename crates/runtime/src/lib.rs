@@ -23,6 +23,8 @@ use algo_mm_venues::kuru::{
     KuruMarketDataClient, KuruMarketDataClientError, KuruMarketDataError, KuruOrderBookTradeEvent,
     KuruTradeSideMode, KuruTradeStreamUpdate,
 };
+pub mod crystal;
+
 use std::fmt;
 use std::fs::{File, OpenOptions};
 use std::io::{self, BufWriter};
@@ -46,6 +48,8 @@ pub enum RuntimeBuildError {
         message: String,
     },
     UnsupportedVenue(String),
+    /// A venue's startup checks or connection failed.
+    Venue(String),
 }
 
 #[derive(Debug)]
@@ -354,6 +358,7 @@ impl fmt::Display for RuntimeBuildError {
                 write!(f, "invalid runtime config field {field}: {message}")
             }
             Self::UnsupportedVenue(venue_type) => write!(f, "unsupported venue type {venue_type}"),
+            Self::Venue(message) => write!(f, "venue setup failed: {message}"),
         }
     }
 }
@@ -655,10 +660,9 @@ pub fn open_jsonl_post_trade_sink(
 fn ensure_kuru_venue(venue: &VenueConfig) -> Result<&KuruVenueConfig, RuntimeBuildError> {
     match venue {
         VenueConfig::Kuru(config) => Ok(config),
-        other => Err(RuntimeBuildError::UnsupportedVenue(format!(
-            "expected a Kuru venue, got {}",
-            other.venue_type()
-        ))),
+        other => Err(RuntimeBuildError::UnsupportedVenue(
+            other.venue_type().to_owned(),
+        )),
     }
 }
 

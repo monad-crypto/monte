@@ -1,4 +1,4 @@
-use algo_mm_config::RuntimeConfig;
+use algo_mm_config::{RuntimeConfig, VenueConfig};
 use algo_mm_core::{ActionLifecycleTimestamps, ClientOrderId, InstrumentId, VenueOrderId};
 use algo_mm_engine::{
     BookSnapshot, ClockTick, EventLoopClockConfig, EventLoopHandler, MarketDataPacket,
@@ -41,6 +41,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
+#[path = "algo_mm_bot/crystal_live.rs"]
+mod crystal_live;
 #[path = "algo_mm_bot/kuru_live.rs"]
 mod kuru_live;
 #[path = "algo_mm_bot/live.rs"]
@@ -48,6 +50,7 @@ mod live;
 #[path = "algo_mm_bot/strategy_control.rs"]
 mod strategy_control;
 
+use crystal_live::crystal_live_runtime;
 #[cfg(test)]
 use kuru_live::KuruLiveSafetyVenue;
 use kuru_live::kuru_live_runtime;
@@ -110,13 +113,26 @@ fn run(args: impl IntoIterator<Item = String>) -> Result<String, CliError> {
         )),
         CliMode::DryRun => {
             let sink = open_post_trade_sink(&config)?;
-            let _runner = build_guarded_kuru_runner_with_prod_strategy_id(
-                &config,
-                NoopKuruClient,
-                sink,
-                &SignalRegistry::with_builtins(),
-                args.prod_strategy_id,
-            )?;
+            match &config.venue {
+                VenueConfig::Kuru(_) => {
+                    let _runner = build_guarded_kuru_runner_with_prod_strategy_id(
+                        &config,
+                        NoopKuruClient,
+                        sink,
+                        &SignalRegistry::with_builtins(),
+                        args.prod_strategy_id,
+                    )?;
+                }
+                // Assembling the venue means RPC startup checks, which a dry run
+                // must not need; build the strategy engine only.
+                VenueConfig::Crystal(_) => {
+                    let _engine = build_strategy_engine_with_prod_strategy_id(
+                        &config,
+                        &SignalRegistry::with_builtins(),
+                        args.prod_strategy_id,
+                    )?;
+                }
+            }
             Ok(format!(
                 "dry-run runtime assembled: {}",
                 args.config_path.to_string_lossy()
@@ -131,6 +147,13 @@ fn run(args: impl IntoIterator<Item = String>) -> Result<String, CliError> {
             args.prod_strategy_id,
             settings,
             |sink| kuru_live_runtime(&config, sink, args.prod_strategy_id),
+        ),
+        CliMode::CrystalLive(settings) => run_live(
+            &config,
+            &args.config_path,
+            args.prod_strategy_id,
+            settings,
+            |sink| crystal_live_runtime(&config, sink, args.prod_strategy_id),
         ),
     }
 }
@@ -297,6 +320,10 @@ impl CliArgs {
                 "--kuru-live" => {
                     set_mode(&mut mode, CliMode::KuruLive(ShadowLiveSettings::default()))?
                 }
+                "--crystal-live" => set_mode(
+                    &mut mode,
+                    CliMode::CrystalLive(ShadowLiveSettings::default()),
+                )?,
                 "--help" | "-h" => return Err(CliError::Usage(usage().to_owned())),
                 unknown => {
                     return Err(CliError::Usage(format!(
@@ -307,7 +334,10 @@ impl CliArgs {
             }
         }
 
-        if matches!(mode, Some(CliMode::ShadowLive(_) | CliMode::KuruLive(_))) {
+        if matches!(
+            mode,
+            Some(CliMode::ShadowLive(_) | CliMode::KuruLive(_) | CliMode::CrystalLive(_))
+        ) {
             let nats_addr = nats_addr_from_url(&nats_label).map_err(|error| {
                 CliError::Usage(format!("invalid NATS address {nats_label}: {error}"))
             })?;
@@ -325,6 +355,7 @@ impl CliArgs {
             mode = Some(match mode {
                 Some(CliMode::ShadowLive(_)) => CliMode::ShadowLive(settings),
                 Some(CliMode::KuruLive(_)) => CliMode::KuruLive(settings),
+                Some(CliMode::CrystalLive(_)) => CliMode::CrystalLive(settings),
                 other => other.expect("live mode checked above"),
             });
         }
@@ -338,7 +369,7 @@ impl CliArgs {
             secrets_env_path,
             mode: mode.ok_or_else(|| {
                 CliError::Usage(format!(
-                    "choose exactly one mode: --validate-only, --dry-run, --shadow-live, or --kuru-live\n{}",
+                    "choose exactly one mode: --validate-only, --dry-run, --shadow-live, --kuru-live, or --crystal-live\n{}",
                     usage()
                 ))
             })?,
@@ -353,6 +384,7 @@ enum CliMode {
     DryRun,
     ShadowLive(ShadowLiveSettings),
     KuruLive(ShadowLiveSettings),
+    CrystalLive(ShadowLiveSettings),
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -373,7 +405,7 @@ struct ShadowLiveSettings {
 fn set_mode(mode: &mut Option<CliMode>, next: CliMode) -> Result<(), CliError> {
     if mode.replace(next).is_some() {
         return Err(CliError::Usage(
-            "choose only one mode: --validate-only, --dry-run, --shadow-live, or --kuru-live"
+            "choose only one mode: --validate-only, --dry-run, --shadow-live, --kuru-live, or --crystal-live"
                 .to_owned(),
         ));
     }
@@ -399,7 +431,7 @@ fn parse_initial_strategy_mode(value: &str) -> Result<StrategyMode, CliError> {
 }
 
 fn usage() -> &'static str {
-    "usage: algo_mm_bot --config <RUNTIME_JSON> --strategy <STRATEGY_JSON> [--secrets-env PATH] [--prod-strategy-id ID] (--validate-only | --dry-run | --shadow-live | --kuru-live [--nats-url URL] [--subject SUBJECT]... [--max-messages N] [--start-running] [--initial-strategy-mode MODE] [--strategy-status-subject SUBJECT] [--strategy-control-subject SUBJECT] [--strategy-log-dir DIR|none])"
+    "usage: algo_mm_bot --config <RUNTIME_JSON> --strategy <STRATEGY_JSON> [--secrets-env PATH] [--prod-strategy-id ID] (--validate-only | --dry-run | --shadow-live | --kuru-live | --crystal-live [--nats-url URL] [--subject SUBJECT]... [--max-messages N] [--start-running] [--initial-strategy-mode MODE] [--strategy-status-subject SUBJECT] [--strategy-control-subject SUBJECT] [--strategy-log-dir DIR|none])"
 }
 
 #[derive(Debug)]
@@ -1826,6 +1858,78 @@ mod tests {
         .unwrap_err();
 
         assert!(error.to_string().contains("missing --strategy <PATH>"));
+    }
+
+    #[test]
+    fn parses_crystal_live_args() {
+        let args = CliArgs::parse([
+            "--config".to_owned(),
+            "bot.json".to_owned(),
+            "--strategy".to_owned(),
+            "strategy.json".to_owned(),
+            "--crystal-live".to_owned(),
+            "--max-messages".to_owned(),
+            "0".to_owned(),
+        ])
+        .unwrap();
+        let CliMode::CrystalLive(settings) = args.mode else {
+            panic!("expected crystal-live, got {:?}", args.mode);
+        };
+        assert_eq!(settings.max_messages, Some(0));
+        // Like Kuru, a live Crystal run starts stopped until told otherwise.
+        assert_eq!(settings.initial_strategy_mode, Some(StrategyMode::Stopped));
+    }
+
+    /// Validation and a dry run must not need RPC, keys, or funding.
+    #[test]
+    fn crystal_config_validates_and_dry_runs_offline() {
+        let dir = test_dir("crystal-dry-run");
+        let config = dir.join("runtime.json");
+        let strategy = dir.join("strategy.json");
+        fs::write(&config, crystal_runtime_config_json(&dir)).unwrap();
+        fs::write(&strategy, crystal_strategy_json()).unwrap();
+        let base = [
+            "--config".to_owned(),
+            config.to_string_lossy().into_owned(),
+            "--strategy".to_owned(),
+            strategy.to_string_lossy().into_owned(),
+        ];
+        for (mode, expected) in [
+            ("--validate-only", "valid runtime config"),
+            ("--dry-run", "dry-run runtime assembled"),
+        ] {
+            let output = run(base.iter().cloned().chain([mode.to_owned()])).unwrap();
+            assert!(output.starts_with(expected), "{mode}: {output}");
+        }
+    }
+
+    fn crystal_runtime_config_json(dir: &std::path::Path) -> String {
+        format!(
+            r#"{{
+              "strategy_id": "Strategy:crystal",
+              "venue": {{
+                "type": "Crystal",
+                "instrument": "CRYSTAL.MONUSDC",
+                "tick_size": 0.000001,
+                "market_address": "0x39fAE95717cfD4bdA22317F1c124660A166b6BEc",
+                "deposited_balances": true,
+                "confirmations": 2,
+                "max_order_quantity": 500,
+                "max_order_quote_notional": 20
+              }},
+              "post_trade": {{"jsonl_path": "{}"}}
+            }}"#,
+            dir.join("post-trade.jsonl").to_string_lossy()
+        )
+    }
+
+    fn crystal_strategy_json() -> String {
+        strategy_json()
+            .replace("KURU.XAUT0USDC", "CRYSTAL.MONUSDC")
+            .replace(
+                "\"price_change_mode\": \"cancel_and_submit\"",
+                "\"price_change_mode\": \"cancel_and_submit\",\n              \"post_only\": true",
+            )
     }
 
     #[test]

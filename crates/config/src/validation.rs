@@ -1007,6 +1007,17 @@ pub(crate) fn validate_strategy_venue_compatibility(
                 ),
             ));
         }
+        // Crystal refuses resting orders that could take liquidity, so a Quoter
+        // left at the default post_only=false would have every order rejected.
+        if matches!(venue, VenueConfig::Crystal(_))
+            && actor.actor_type.as_deref() == Some("Quoter")
+            && actor.params.get("post_only").and_then(Value::as_bool) != Some(true)
+        {
+            errors.push(ValidationError::new(
+                format!("strategy.actors[{index}].post_only"),
+                "Crystal only accepts post-only resting orders; set post_only to true",
+            ));
+        }
     }
 }
 

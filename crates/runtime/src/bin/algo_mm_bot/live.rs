@@ -10,9 +10,6 @@ pub(super) trait LiveVenue: ExecutionVenue + Sized {
     /// Names the mode in logs and the NATS client, e.g. `kuru-live`.
     const LABEL: &'static str;
 
-    /// How long graceful shutdown waits for its cancels to be confirmed.
-    fn shutdown_grace(&self) -> Duration;
-
     /// Venue bookkeeping a market-data packet implies, applied before the
     /// strategy sees it. Returns the order-event cycles of any fills it
     /// derives, for venues that learn of passive fills from market data.
@@ -407,13 +404,20 @@ pub(super) struct LiveRuntime<V: LiveVenue> {
     status_dirty: bool,
     action_diagnostics: strategy_control::StrategyActionDiagnostics,
     cancel_reject_policy: CancelRejectPolicy,
+    shutdown_grace: Duration,
     pub(super) strategy_log: strategy_control::StrategyLog,
 }
 
 impl<V: LiveVenue> LiveRuntime<V> {
     /// Wrap a runner whose venue is ready to trade. Lifecycle timestamps come
     /// from the wall clock, as every live venue reports them.
-    pub(super) fn new(mut runner: LiveRunner<V>, config: &RuntimeConfig) -> Result<Self, CliError> {
+    /// `shutdown_grace` bounds how long graceful shutdown waits for its cancels
+    /// to be confirmed.
+    pub(super) fn new(
+        mut runner: LiveRunner<V>,
+        config: &RuntimeConfig,
+        shutdown_grace: Duration,
+    ) -> Result<Self, CliError> {
         runner.enable_wall_clock_lifecycle_timestamps();
         let clock_config = EventLoopClockConfig::from_signal_configs(&config.strategy.signals)
             .map_err(RuntimeBuildError::from)?;
@@ -426,12 +430,13 @@ impl<V: LiveVenue> LiveRuntime<V> {
             status_dirty: false,
             action_diagnostics: strategy_control::StrategyActionDiagnostics::default(),
             cancel_reject_policy: CancelRejectPolicy::new(V::LABEL),
+            shutdown_grace,
             strategy_log: strategy_control::StrategyLog::disabled(),
         })
     }
 
     fn shutdown_grace(&self) -> Duration {
-        self.runner.venue.shutdown_grace()
+        self.shutdown_grace
     }
 
     fn on_market_data_packet(
