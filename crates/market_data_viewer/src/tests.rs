@@ -1,7 +1,7 @@
 use crate::apply::apply_envelope;
 use crate::config::ViewerConfig;
 use crate::control::apply_control_response_status;
-use crate::http::cors_headers;
+use crate::http::{cors_headers, query_param};
 use crate::state::{SharedState, ViewerStrategy};
 use algo_mm_core::InstrumentId;
 use algo_mm_engine::MarketDataEngine;
@@ -92,7 +92,10 @@ fn parses_cli_subjects_and_nats_url() {
     assert_eq!(config.bind_addr, "0.0.0.0:9000");
     assert_eq!(config.nats_addr, "localhost:4222");
     assert_eq!(config.subjects, vec!["md.kuru.monusdc.default"]);
-    assert_eq!(config.strategy_subjects, vec!["strategy.*.status"]);
+    assert_eq!(
+        config.strategy_subjects,
+        vec!["strategy.*.status", "strategy.*.log"]
+    );
     assert_eq!(config.book_depth, 25);
     assert_eq!(config.allowed_origins, vec!["https://viewer.example.com"]);
 }
@@ -188,6 +191,51 @@ fn applies_strategy_status_from_control_response() {
     assert_eq!(snapshot.strategies[0].session_id, "session-1");
     assert_eq!(snapshot.strategies[0].sequence, 11);
     assert_eq!(snapshot.strategies[0].mode, "Stopped");
+}
+
+#[test]
+fn reads_percent_encoded_query_params() {
+    let query = "strategy_id=Strategy%3Akuru_mon+a&x=1&bad=%zz%4";
+    assert_eq!(
+        query_param(query, "strategy_id").as_deref(),
+        Some("Strategy:kuru_mon a")
+    );
+    assert_eq!(query_param(query, "bad").as_deref(), Some("%zz%4"));
+    assert_eq!(query_param(query, "missing"), None);
+}
+
+#[test]
+fn keeps_strategy_log_lines_for_history_requests() {
+    let shared = SharedState::new(test_config());
+    let rx = shared.subscribe();
+    let batch = serde_json::from_value(json!({
+        "schema_version": 1,
+        "message_type": "strategy_log",
+        "strategy_id": "Strategy:test",
+        "session_id": "session-1",
+        "sequence": 1,
+        "entries": [{
+            "timestamp_ns": 1780000000000000000_u64,
+            "kind": "submit",
+            "client_order_id": "c1",
+            "instrument": "KURU.MONUSDC",
+            "side": "buy",
+            "price": 0.0341,
+            "quantity": 120.0,
+            "message": null,
+            "transaction_hash": null
+        }]
+    }))
+    .unwrap();
+    shared.apply_strategy_log(batch);
+
+    let event = rx.try_recv().unwrap();
+    assert!(!event.coalesce);
+    assert!(event.payload.starts_with("event: strategy_log\n"));
+    let history = shared.strategy_log("Strategy:test");
+    assert_eq!(history.lines.len(), 1);
+    assert_eq!(history.lines[0].text, "SUB Bid 120 MON @ 0.0341 USDC");
+    assert!(shared.strategy_log("Strategy:other").lines.is_empty());
 }
 
 fn test_config() -> ViewerConfig {

@@ -4,6 +4,7 @@ mod control;
 mod http;
 mod nats;
 mod state;
+mod strategy_log;
 mod ui;
 
 use anyhow::Result;

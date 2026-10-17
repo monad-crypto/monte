@@ -1,12 +1,16 @@
 <body>
 <header>
   <h1>Market Data Viewer</h1>
-  <form class="add-form" id="add-form">
+  <nav class="tabs" role="tablist" aria-label="View">
+    <button type="button" class="tab" role="tab" data-tab="markets">Markets</button>
+    <button type="button" class="tab" role="tab" data-tab="strategies">Strategies <span class="tab-count" id="strategy-count"></span></button>
+  </nav>
+  <form class="add-form market-only" id="add-form">
     <input id="instrument-input" list="feed-options" autocomplete="off" placeholder="KURU.MONUSDC">
     <datalist id="feed-options"></datalist>
     <button type="submit" title="Add ladder" aria-label="Add ladder">+</button>
   </form>
-  <label class="levels-control" title="Max book levels">
+  <label class="levels-control market-only" title="Max book levels">
     Levels
     <input class="levels-input" id="levels-input" type="number" min="1" max="200" step="1" inputmode="numeric" aria-label="Max book levels">
   </label>
@@ -17,7 +21,37 @@
   </div>
 </header>
 <main>
-  <section class="strategy-panel" id="strategy-panel"></section>
-  <div class="available" id="available"></div>
-  <div class="ladders" id="ladders"></div>
+  <section class="tab-panel" id="markets-panel" data-panel="markets">
+    <div class="available" id="available"></div>
+    <div class="ladders" id="ladders"></div>
+  </section>
+  <section class="tab-panel" id="strategies-panel" data-panel="strategies" hidden>
+    <div class="strategy-grid-scroll">
+      <table class="strategy-grid">
+        <thead>
+          <tr>
+            <th class="col-strategy">Strategy</th>
+            <th>Telemetry</th>
+            <th class="num">PnL</th>
+            <th class="num">Position</th>
+            <th class="num">Fair Value</th>
+            <th class="num">Open Orders</th>
+            <th class="num">Submits</th>
+            <th class="num">Cancels</th>
+            <th class="col-controls">Controls</th>
+            <th class="col-log">Log</th>
+          </tr>
+        </thead>
+        <tbody id="strategy-panel"></tbody>
+      </table>
+    </div>
+    <section class="log-viewer">
+      <div class="log-header">
+        <span class="log-title" id="log-title">Log</span>
+        <label class="log-option"><input type="checkbox" id="log-errors-only"> Errors only</label>
+        <label class="log-option"><input type="checkbox" id="log-follow" checked> Follow</label>
+      </div>
+      <div class="log-body" id="log-body"></div>
+    </section>
+  </section>
 </main>

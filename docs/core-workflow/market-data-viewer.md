@@ -38,6 +38,37 @@ both picker filters. Selections are saved as repeated `exchange` and `family` UR
 parameters, for example `?exchange=HELLOTRADE&family=BTC&family=Other`. An empty
 selection is represented by an empty parameter; absent parameters also start empty. Both forms mean all values for that filter.
 
+## Strategies Tab
+
+The **Markets** tab holds the ladders above. The **Strategies** tab shows one row
+per strategy that has published `strategy_status`: telemetry freshness, PnL,
+position, fair value, open orders, submits, cancels, a mode control, and a
+**Risk** toggle for drawdown limits, high-water mark reset, and per-actor fair
+values. Strategies that stop publishing stay listed as Stale, then Offline.
+
+Each row's **Log** button switches the log viewer below the grid to that
+strategy. The bot publishes `strategy_log` batches on `strategy.<id>.log`, and
+the viewer renders them as:
+
+```text
+SUB Bid 10000 MON @ 0.034095 USDC
+CXL Ask 7500 MON @ 0.034155 USDC
+FILL Ask 2500 MON @ 0.034155 USDC
+REJ SUB Bid 10000 MON @ 0.034095 USDC: transaction reverted: PostOnlyError()
+ERROR fatal venue_error: ...
+```
+
+Kuru rejects carry the decoded revert: the venue traces reverted transactions
+with `debug_traceTransaction` and names the OrderBook/MarginAccount custom
+error, `Error(string)` message, panic code, or tracer error such as
+`out of gas`. If the trace fails, the reason stays `transaction reverted`.
+
+The backend keeps the last 2000 lines per strategy. Lines published before the
+viewer started are not shown. `GET /strategy-log?strategy_id=...` returns the
+stored lines, and the `strategy_log` server-sent event streams new ones.
+The viewer notes skipped batch sequence numbers and bot restarts in the log.
+The selected tab and log are kept in the `tab` and `log` URL parameters.
+
 Useful options:
 
 - `--subject SUBJECT` subscribes to a Core NATS subject. Pass it more than once
@@ -53,8 +84,10 @@ The same values can be configured with environment variables:
 - `MARKET_DATA_VIEWER_BIND`
 - `MARKET_DATA_VIEWER_SUBJECTS`, comma-separated
 - `MARKET_DATA_VIEWER_BOOK_DEPTH`
+- `MARKET_DATA_VIEWER_STRATEGY_SUBJECTS`, comma-separated; defaults to
+  `strategy.*.status,strategy.*.log`. Keep the log subject if you override it.
 - `MARKET_DATA_VIEWER_ALLOWED_ORIGINS`, comma-separated browser origins allowed
-  to call `/events` and `/state.json` with credentials.
+  to call `/events`, `/state.json`, and `/strategy-log` with credentials.
 
 ## Private Vercel Frontend
 

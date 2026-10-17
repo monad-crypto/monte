@@ -1,4 +1,5 @@
 use crate::config::ViewerConfig;
+use crate::strategy_log::{StrategyLogBatch, StrategyLogs, ViewerLogLine};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::sync::mpsc::{self, Receiver, Sender};
@@ -21,7 +22,7 @@ impl SharedState {
         self.inner.lock().expect("viewer state poisoned").snapshot()
     }
 
-    pub(crate) fn subscribe(&self) -> Receiver<String> {
+    pub(crate) fn subscribe(&self) -> Receiver<SseEvent> {
         let (tx, rx) = mpsc::channel();
         self.inner
             .lock()
@@ -37,7 +38,7 @@ impl SharedState {
             state.status.connection = connection.into();
             state.status.message = message.into();
             state.status.updated_unix_ms = unix_time_ms();
-            sse_event("status", &state.snapshot())
+            SseEvent::snapshot(sse_event("status", &state.snapshot()))
         };
         self.broadcast(event);
     }
@@ -55,7 +56,7 @@ impl SharedState {
                 state.feeds.insert(feed.instrument.clone(), feed);
             }
             state.snapshot_sequence = state.snapshot_sequence.saturating_add(1);
-            sse_event("books", &state.snapshot())
+            SseEvent::snapshot(sse_event("books", &state.snapshot()))
         };
         self.broadcast(event);
     }
@@ -72,9 +73,33 @@ impl SharedState {
                 .strategies
                 .insert(strategy.strategy_id.clone(), strategy);
             state.snapshot_sequence = state.snapshot_sequence.saturating_add(1);
-            sse_event("strategies", &state.snapshot())
+            SseEvent::snapshot(sse_event("strategies", &state.snapshot()))
         };
         self.broadcast(event);
+    }
+
+    pub(crate) fn apply_strategy_log(&self, batch: StrategyLogBatch) {
+        let event = {
+            let mut state = self.inner.lock().expect("viewer state poisoned");
+            let strategy_id = batch.strategy_id.clone();
+            let lines = state.logs.apply(batch);
+            if lines.is_empty() {
+                return;
+            }
+            SseEvent::log(sse_json(
+                "strategy_log",
+                &StrategyLogUpdate { strategy_id, lines },
+            ))
+        };
+        self.broadcast(event);
+    }
+
+    pub(crate) fn strategy_log(&self, strategy_id: &str) -> StrategyLogUpdate {
+        let state = self.inner.lock().expect("viewer state poisoned");
+        StrategyLogUpdate {
+            strategy_id: strategy_id.to_owned(),
+            lines: state.logs.lines(strategy_id),
+        }
     }
 
     pub(crate) fn strategy_control_subject(&self, strategy_id: &str) -> Option<String> {
@@ -86,7 +111,7 @@ impl SharedState {
             .map(|strategy| strategy.control_subject.clone())
     }
 
-    fn broadcast(&self, event: String) {
+    fn broadcast(&self, event: SseEvent) {
         let mut state = self.inner.lock().expect("viewer state poisoned");
         state
             .clients
@@ -113,7 +138,8 @@ struct ViewerState {
     pub(crate) books: BTreeMap<String, ViewerBook>,
     pub(crate) feeds: BTreeMap<String, ViewerFeed>,
     pub(crate) strategies: BTreeMap<String, ViewerStrategy>,
-    clients: Vec<Sender<String>>,
+    logs: StrategyLogs,
+    clients: Vec<Sender<SseEvent>>,
     snapshot_sequence: u64,
 }
 
@@ -131,6 +157,7 @@ impl ViewerState {
             books: BTreeMap::new(),
             feeds: BTreeMap::new(),
             strategies: BTreeMap::new(),
+            logs: StrategyLogs::default(),
             clients: Vec::new(),
             snapshot_sequence: 0,
         }
@@ -273,13 +300,47 @@ pub(crate) struct ViewerStrategyOrder {
     pub(crate) updated_timestamp: u64,
 }
 
+#[derive(Serialize)]
+pub(crate) struct StrategyLogUpdate {
+    pub(crate) strategy_id: String,
+    pub(crate) lines: Vec<ViewerLogLine>,
+}
+
+/// One server-sent event. Snapshots supersede each other, so a slow client only
+/// needs the latest; log events each carry new lines and must all be sent.
+#[derive(Clone)]
+pub(crate) struct SseEvent {
+    pub(crate) payload: String,
+    pub(crate) coalesce: bool,
+}
+
+impl SseEvent {
+    fn snapshot(payload: String) -> Self {
+        Self {
+            payload,
+            coalesce: true,
+        }
+    }
+
+    fn log(payload: String) -> Self {
+        Self {
+            payload,
+            coalesce: false,
+        }
+    }
+}
+
 pub(crate) struct AppliedEnvelope {
     pub(crate) feeds: Vec<ViewerFeed>,
     pub(crate) books: Vec<ViewerBook>,
 }
 
 pub(crate) fn sse_event(event: &str, snapshot: &ViewerSnapshot) -> String {
-    let data = serde_json::to_string(snapshot).expect("viewer snapshot must serialize");
+    sse_json(event, snapshot)
+}
+
+fn sse_json(event: &str, value: &impl Serialize) -> String {
+    let data = serde_json::to_string(value).expect("viewer event must serialize");
     format!("event: {event}\ndata: {data}\n\n")
 }
 

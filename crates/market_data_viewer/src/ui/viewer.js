@@ -1,5 +1,9 @@
 const URL_PARAM_LEVELS = "levels";
 const URL_PARAM_MARKETS = "markets";
+const URL_PARAM_TAB = "tab";
+const URL_PARAM_LOG = "log";
+const TABS = ["markets", "strategies"];
+const LOG_LINE_LIMIT = 2000;
 const books = new Map();
 const feeds = new Map();
 const strategies = new Map();
@@ -22,6 +26,10 @@ let pendingAvailableRender = false;
 let emptyLaddersRendered = false;
 let strategyPanelRenderDeferred = false;
 let strategyPanelInteractionUntil = 0;
+let activeTab = initialTab();
+let logStrategyId = new URLSearchParams(window.location.search).get(URL_PARAM_LOG) || "";
+let logLines = [];
+let logRequestToken = 0;
 
 const els = {
   form: document.getElementById("add-form"),
@@ -29,6 +37,13 @@ const els = {
   options: document.getElementById("feed-options"),
   levelsInput: document.getElementById("levels-input"),
   strategyPanel: document.getElementById("strategy-panel"),
+  strategyCount: document.getElementById("strategy-count"),
+  tabs: document.querySelectorAll(".tab[data-tab]"),
+  panels: document.querySelectorAll(".tab-panel[data-panel]"),
+  logTitle: document.getElementById("log-title"),
+  logBody: document.getElementById("log-body"),
+  logErrorsOnly: document.getElementById("log-errors-only"),
+  logFollow: document.getElementById("log-follow"),
   available: document.getElementById("available"),
   ladders: document.getElementById("ladders"),
   statusText: document.getElementById("status-text"),
@@ -49,10 +64,39 @@ els.themeToggle.addEventListener("click", () => {
 applyTheme("light");
 
 window.setInterval(() => {
-  if (strategies.size > 0) {
+  if (strategies.size > 0 && activeTab === "strategies") {
     renderStrategyPanel();
   }
 }, 1000);
+
+for (const tab of els.tabs) {
+  tab.addEventListener("click", () => selectTab(tab.dataset.tab));
+}
+
+els.logErrorsOnly.addEventListener("change", () => renderLog());
+els.logFollow.addEventListener("change", () => {
+  if (els.logFollow.checked) scrollLogToEnd();
+});
+
+function selectTab(tab, { sync = true } = {}) {
+  activeTab = TABS.includes(tab) ? tab : TABS[0];
+  document.body.dataset.tab = activeTab;
+  for (const button of els.tabs) {
+    const selected = button.dataset.tab === activeTab;
+    button.classList.toggle("selected", selected);
+    button.setAttribute("aria-selected", String(selected));
+  }
+  for (const panel of els.panels) {
+    panel.hidden = panel.dataset.panel !== activeTab;
+  }
+  if (sync) syncUrlParams();
+  render();
+}
+
+function initialTab() {
+  const tab = new URLSearchParams(window.location.search).get(URL_PARAM_TAB);
+  return TABS.includes(tab) ? tab : TABS[0];
+}
 
 els.levelsInput.value = String(maxLevels);
 
@@ -107,24 +151,26 @@ els.strategyPanel.addEventListener("change", event => {
 });
 
 els.strategyPanel.addEventListener("pointerdown", event => {
-  if (event.target.closest("[data-strategy-control], button[data-strategy-action], .strategy-details summary")) {
+  if (event.target.closest("[data-strategy-control], button[data-strategy-action]")) {
     markStrategyPanelInteraction();
   }
 });
 
-els.strategyPanel.addEventListener("toggle", event => {
-  const details = event.target.closest(".strategy-details");
-  if (!details) return;
-  strategyDetailsOpen.set(details.dataset.strategyId, details.open);
-  markStrategyPanelInteraction();
-}, true);
-
 els.strategyPanel.addEventListener("click", event => {
   const button = event.target.closest("button[data-strategy-action]");
   if (!button) return;
-  markStrategyPanelInteraction();
   const strategyId = button.dataset.strategyId;
   const action = button.dataset.strategyAction;
+  if (action === "log") {
+    selectLogStrategy(strategyId);
+    return;
+  }
+  if (action === "details") {
+    strategyDetailsOpen.set(strategyId, !strategyDetailsOpen.get(strategyId));
+    renderStrategyPanel({ force: true });
+    return;
+  }
+  markStrategyPanelInteraction();
   const draft = draftForStrategy(strategyId);
   if (action === "set-drawdown") {
     sendStrategyControl(strategyId, {
@@ -197,19 +243,25 @@ function shouldApplyStrategyStatus(existing, incoming) {
 
 function render() {
   renderStatus();
-  renderStrategyPanel();
-  renderAvailable();
-  renderLadders();
+  els.strategyCount.textContent = strategies.size > 0 ? String(strategies.size) : "";
+  if (activeTab === "strategies") {
+    renderStrategyPanel();
+  } else {
+    renderAvailable();
+    renderLadders();
+  }
 }
 
-function renderStrategyPanel() {
-  if (strategyPanelHasActiveControl()) {
+function renderStrategyPanel({ force = false } = {}) {
+  if (!force && strategyPanelHasActiveControl()) {
     strategyPanelRenderDeferred = true;
     return;
   }
   strategyPanelRenderDeferred = false;
   const items = Array.from(strategies.values()).sort((a, b) => a.strategy_id.localeCompare(b.strategy_id));
-  els.strategyPanel.innerHTML = items.map(renderStrategyCard).join("");
+  els.strategyPanel.innerHTML = items.length > 0
+    ? items.map(renderStrategyRow).join("")
+    : `<tr class="empty-row"><td colspan="${STRATEGY_GRID_COLUMNS}">No strategy has published status yet</td></tr>`;
 }
 
 function strategyPanelHasActiveControl() {
@@ -222,69 +274,166 @@ function markStrategyPanelInteraction() {
   strategyPanelInteractionUntil = Date.now() + 1000;
 }
 
-function renderStrategyCard(strategy) {
+const STRATEGY_GRID_COLUMNS = 10;
+
+function renderStrategyRow(strategy) {
+  const id = escapeHtml(strategy.strategy_id);
   const draft = draftForStrategy(strategy.strategy_id);
   const telemetry = strategyTelemetryStatus(strategy);
-  const pnlValid = strategy.pnl_valuation_valid ? "valid" : "invalid";
-  const openOrders = (strategy.active_orders || []).length;
-  const submitActionsSent = strategy.submit_actions_sent ?? 0;
-  const cancelActionsSent = strategy.cancel_actions_sent ?? 0;
-  const detailsOpen = strategyDetailsOpen.get(strategy.strategy_id) ? " open" : "";
+  const busy = strategyControlBusy.has(strategy.strategy_id) ? " disabled" : "";
+  const detailsOpen = Boolean(strategyDetailsOpen.get(strategy.strategy_id));
+  const logSelected = strategy.strategy_id === logStrategyId;
+  const pnl = Number(strategy.pnl);
+  const pnlClass = !Number.isFinite(pnl) || pnl === 0 ? "" : pnl > 0 ? " pnl-positive" : " pnl-negative";
+  const fairValue = strategy.pnl_valuation_valid
+    ? escapeHtml(formatMaybeNumber(strategy.fair_value))
+    : `<span class="muted" title="PnL valuation invalid">invalid</span>`;
+  const row = `<tr class="strategy-row${logSelected ? " selected-log" : ""}">
+    <td class="col-strategy">
+      <div class="strategy-identity">
+        <span class="strategy-title">${id}</span>
+        <span class="mode-badge">${escapeHtml(strategy.mode)}</span>
+      </div>
+    </td>
+    <td><span class="telemetry-badge ${telemetry.className}" title="${escapeHtml(telemetry.title)}">${escapeHtml(telemetry.label)}</span></td>
+    <td class="num${pnlClass}">${escapeHtml(formatMaybeNumber(strategy.pnl))}</td>
+    <td class="num">${escapeHtml(formatMaybeNumber(strategy.position))}</td>
+    <td class="num">${fairValue}</td>
+    <td class="num">${(strategy.active_orders || []).length}</td>
+    <td class="num">${escapeHtml(formatInteger(strategy.submit_actions_sent ?? 0))}</td>
+    <td class="num">${escapeHtml(formatInteger(strategy.cancel_actions_sent ?? 0))}</td>
+    <td class="col-controls">
+      <div class="strategy-row-controls">
+        <select data-strategy-id="${id}" data-strategy-control="mode" aria-label="Mode"${busy}>
+          ${["Normal", "ReducePosition", "Stopped"].map(mode => `<option value="${mode}"${draft.mode === mode ? " selected" : ""}>${mode}</option>`).join("")}
+        </select>
+        <button type="button" class="${detailsOpen ? "active" : ""}" data-strategy-id="${id}" data-strategy-action="details" aria-expanded="${detailsOpen}">Risk</button>
+      </div>
+    </td>
+    <td class="col-log">
+      <button type="button" class="${logSelected ? "active" : ""}" data-strategy-id="${id}" data-strategy-action="log">Log</button>
+    </td>
+  </tr>`;
+  return detailsOpen ? row + renderStrategyDetailRow(strategy, draft, telemetry, busy) : row;
+}
+
+function renderStrategyDetailRow(strategy, draft, telemetry, busy) {
+  const id = escapeHtml(strategy.strategy_id);
   const actors = (strategy.actors || []).map(actor => `<tr>
     <td>${escapeHtml(actor.actor_id)}</td>
     <td>${escapeHtml(actor.instrument)}</td>
     <td>${escapeHtml(actor.valuation)}</td>
     <td>${actor.fair_value_is_valid ? formatMaybeNumber(actor.fair_value_number) : "invalid"}</td>
   </tr>`).join("");
-  return `<section class="strategy-card">
-    <div class="strategy-header">
-      <div class="strategy-identity">
-        <span class="strategy-title">${escapeHtml(strategy.strategy_id)}</span>
-        <span class="mode-badge">${escapeHtml(strategy.mode)}</span>
-        <span class="telemetry-badge ${telemetry.className}" title="${escapeHtml(telemetry.title)}">${escapeHtml(telemetry.label)}</span>
+  return `<tr class="strategy-detail-row">
+    <td colspan="${STRATEGY_GRID_COLUMNS}">
+      <div class="strategy-metrics">
+        ${metric("Seq", formatInteger(strategy.sequence))}
+        ${metric("Last Seen", telemetry.ageLabel)}
+        ${metric("High Water", formatMaybeNumber(strategy.high_water_mark))}
+        ${metric("Drawdown", formatMaybeNumber(strategy.drawdown))}
       </div>
-      <div class="strategy-control strategy-mode-control">
-        <select data-strategy-id="${escapeHtml(strategy.strategy_id)}" data-strategy-control="mode"${strategyControlBusy.has(strategy.strategy_id) ? " disabled" : ""}>
-          ${["Normal", "ReducePosition", "Stopped"].map(mode => `<option value="${mode}"${draft.mode === mode ? " selected" : ""}>${mode}</option>`).join("")}
-        </select>
-      </div>
-    </div>
-    <div class="strategy-metrics">
-      ${metric("PnL", formatMaybeNumber(strategy.pnl))}
-      ${metric("Position", formatMaybeNumber(strategy.position))}
-      ${metric("Fair Value", `${pnlValid} ${formatMaybeNumber(strategy.fair_value)}`)}
-      ${metric("Open Orders", String(openOrders))}
-      ${metric("Submits", formatInteger(submitActionsSent))}
-      ${metric("Cancels", formatInteger(cancelActionsSent))}
-    </div>
-    <details class="strategy-details" data-strategy-id="${escapeHtml(strategy.strategy_id)}"${detailsOpen}>
-      <summary>Risk and details</summary>
-      <div class="strategy-details-body">
-        <div class="strategy-metrics strategy-secondary-metrics">
-          ${metric("Seq", formatInteger(strategy.sequence))}
-          ${metric("Last Seen", telemetry.ageLabel)}
-          ${metric("High Water", formatMaybeNumber(strategy.high_water_mark))}
-          ${metric("Drawdown", formatMaybeNumber(strategy.drawdown))}
+      <div class="strategy-controls">
+        <div class="strategy-control">
+          <label>Drawdown Reduce</label>
+          <input type="number" step="any" inputmode="decimal" value="${escapeHtml(draft.drawdown_reduce)}" data-strategy-id="${id}" data-strategy-control="drawdown_reduce">
         </div>
-        <div class="strategy-controls strategy-risk-controls">
-          <div class="strategy-control">
-            <label>Drawdown Reduce</label>
-            <input type="number" step="any" inputmode="decimal" value="${escapeHtml(draft.drawdown_reduce)}" data-strategy-id="${escapeHtml(strategy.strategy_id)}" data-strategy-control="drawdown_reduce">
-          </div>
-          <div class="strategy-control">
-            <label>Drawdown Shutdown</label>
-            <input type="number" step="any" inputmode="decimal" value="${escapeHtml(draft.drawdown_shutdown)}" data-strategy-id="${escapeHtml(strategy.strategy_id)}" data-strategy-control="drawdown_shutdown">
-          </div>
-          <button type="button" data-strategy-id="${escapeHtml(strategy.strategy_id)}" data-strategy-action="set-drawdown"${strategyControlBusy.has(strategy.strategy_id) ? " disabled" : ""}>Apply</button>
-          <button type="button" data-strategy-id="${escapeHtml(strategy.strategy_id)}" data-strategy-action="reset-hwm"${strategyControlBusy.has(strategy.strategy_id) ? " disabled" : ""}>Reset HWM</button>
+        <div class="strategy-control">
+          <label>Drawdown Shutdown</label>
+          <input type="number" step="any" inputmode="decimal" value="${escapeHtml(draft.drawdown_shutdown)}" data-strategy-id="${id}" data-strategy-control="drawdown_shutdown">
         </div>
-        ${actors ? `<table class="actor-table">
-          <thead><tr><th>Actor</th><th>Instrument</th><th>Valuation</th><th>Fair Value</th></tr></thead>
-          <tbody>${actors}</tbody>
-        </table>` : ""}
+        <button type="button" data-strategy-id="${id}" data-strategy-action="set-drawdown"${busy}>Apply</button>
+        <button type="button" data-strategy-id="${id}" data-strategy-action="reset-hwm"${busy}>Reset HWM</button>
       </div>
-    </details>
-  </section>`;
+      ${actors ? `<table class="actor-table">
+        <thead><tr><th>Actor</th><th>Instrument</th><th>Valuation</th><th>Fair Value</th></tr></thead>
+        <tbody>${actors}</tbody>
+      </table>` : ""}
+    </td>
+  </tr>`;
+}
+
+async function selectLogStrategy(strategyId) {
+  logStrategyId = strategyId;
+  logLines = [];
+  syncUrlParams();
+  renderStrategyPanel({ force: true });
+  renderLog();
+  await loadLogHistory();
+}
+
+async function loadLogHistory() {
+  if (!logStrategyId) return;
+  const strategyId = logStrategyId;
+  const token = ++logRequestToken;
+  try {
+    const response = await fetch(`/strategy-log?strategy_id=${encodeURIComponent(strategyId)}`);
+    if (!response.ok) throw new Error(`HTTP ${response.status}`);
+    const body = await response.json();
+    if (token !== logRequestToken || strategyId !== logStrategyId) return;
+    // Lines that streamed in while the request was out are newer than its last line.
+    const history = body.lines || [];
+    const lastId = history.length > 0 ? history[history.length - 1].id : 0;
+    logLines = history.concat(logLines.filter(line => line.id > lastId)).slice(-LOG_LINE_LIMIT);
+    renderLog();
+  } catch (error) {
+    if (token !== logRequestToken) return;
+    els.logBody.innerHTML = `<div class="log-empty">Failed to load log: ${escapeHtml(String(error))}</div>`;
+  }
+}
+
+function applyStrategyLog(update) {
+  if (!logStrategyId || update.strategy_id !== logStrategyId) return;
+  const lines = update.lines || [];
+  logLines = logLines.concat(lines).slice(-LOG_LINE_LIMIT);
+  const shown = lines.filter(logLineVisible);
+  if (shown.length === 0) return;
+  els.logBody.querySelector(".log-empty")?.remove();
+  els.logBody.insertAdjacentHTML("beforeend", shown.map(renderLogLine).join(""));
+  while (els.logBody.childElementCount > LOG_LINE_LIMIT) {
+    els.logBody.firstElementChild.remove();
+  }
+  if (els.logFollow.checked) scrollLogToEnd();
+}
+
+function renderLog() {
+  els.logTitle.textContent = logStrategyId ? `Log · ${logStrategyId}` : "Log";
+  if (!logStrategyId) {
+    els.logBody.innerHTML = `<div class="log-empty">Press Log on a strategy to see its orders, fills, and errors.</div>`;
+    return;
+  }
+  const shown = logLines.filter(logLineVisible);
+  els.logBody.innerHTML = shown.length > 0
+    ? shown.map(renderLogLine).join("")
+    : `<div class="log-empty">No ${els.logErrorsOnly.checked ? "errors" : "log lines"} yet for ${escapeHtml(logStrategyId)}</div>`;
+  if (els.logFollow.checked) scrollLogToEnd();
+}
+
+function logLineVisible(line) {
+  return !els.logErrorsOnly.checked || line.level === "error" || line.level === "warn";
+}
+
+function renderLogLine(line) {
+  const kindClass = line.kind === "submit" ? " log-sub" : line.kind === "fill" ? " log-fill" : "";
+  const title = [
+    line.client_order_id ? `order ${line.client_order_id}` : "",
+    line.transaction_hash ? `tx ${line.transaction_hash}` : "",
+  ].filter(Boolean).join("\n");
+  return `<div class="log-line log-${escapeHtml(line.level)}${kindClass}"${title ? ` title="${escapeHtml(title)}"` : ""}>
+    <span class="log-time">${escapeHtml(formatLogTime(line.timestamp_ns))}</span><span class="log-text">${escapeHtml(line.text)}</span>
+  </div>`;
+}
+
+function formatLogTime(timestampNs) {
+  const ms = Number(timestampNs) / 1e6;
+  if (!Number.isFinite(ms) || ms <= 0) return "";
+  const date = new Date(ms);
+  const pad = (value, width = 2) => String(value).padStart(width, "0");
+  return `${pad(date.getHours())}:${pad(date.getMinutes())}:${pad(date.getSeconds())}.${pad(date.getMilliseconds(), 3)}`;
+}
+
+function scrollLogToEnd() {
+  els.logBody.scrollTop = els.logBody.scrollHeight;
 }
 
 function metric(label, value) {
@@ -302,7 +451,7 @@ function strategyTelemetryStatus(strategy) {
     };
   }
   const ageMs = Math.max(0, currentViewerUnixMs() - received);
-  const ageLabel = `${formatDuration(ageMs)} ago`;
+  const ageLabel = ageMs < 1000 ? "just now" : `${formatDuration(ageMs)} ago`;
   if (ageMs <= STRATEGY_STALE_MS) {
     return {
       label: "Live",
@@ -715,6 +864,12 @@ function syncUrlParams() {
   if (levels) {
     url.searchParams.set(URL_PARAM_LEVELS, String(levels));
   }
+  url.searchParams.set(URL_PARAM_TAB, activeTab);
+  if (logStrategyId) {
+    url.searchParams.set(URL_PARAM_LOG, logStrategyId);
+  } else {
+    url.searchParams.delete(URL_PARAM_LOG);
+  }
   const markets = Array.from(ladders);
   if (markets.length > 0) {
     url.searchParams.set(URL_PARAM_MARKETS, markets.join(","));
@@ -746,6 +901,11 @@ events.addEventListener("snapshot", event => applySnapshot(JSON.parse(event.data
 events.addEventListener("books", event => applySnapshot(JSON.parse(event.data)));
 events.addEventListener("status", event => applySnapshot(JSON.parse(event.data)));
 events.addEventListener("strategies", event => applySnapshot(JSON.parse(event.data)));
+events.addEventListener("strategy_log", event => applyStrategyLog(JSON.parse(event.data)));
+events.addEventListener("open", () => loadLogHistory());
+
+selectTab(activeTab, { sync: false });
+renderLog();
 events.onerror = () => {
   latestStatus = { connection: "disconnected", message: "event stream reconnecting" };
   renderStatus();

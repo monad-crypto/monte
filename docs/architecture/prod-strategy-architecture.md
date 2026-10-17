@@ -179,11 +179,15 @@ config rewrite.
 The market data viewer is the primary operator UI for live strategy inspection
 and control. It is a separate process from the strategy runner. It subscribes to
 the same live market-data bus for order-book state and also subscribes to
-strategy status subjects, by default:
+strategy status and log subjects, by default:
 
 ```text
 strategy.*.status
+strategy.*.log
 ```
+
+The log subject carries batches of order actions, fills, rejects (with decoded
+venue reasons), and runtime errors, shown in the Strategies tab's log viewer.
 
 The viewer backend maintains its own `MarketDataEngine` state for ladders and
 serves the browser UI over HTTP/SSE. Strategy telemetry is merged into that same

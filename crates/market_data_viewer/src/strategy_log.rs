@@ -1,0 +1,337 @@
+//! Per-strategy order logs. The bot publishes batches of structured entries on
+//! `strategy.<id>.log`; the viewer keeps the most recent `LOG_CAPACITY` lines
+//! per strategy, formatted for display, and notes session restarts and dropped
+//! batches inline.
+
+use serde::{Deserialize, Serialize};
+use std::collections::{BTreeMap, VecDeque};
+
+const LOG_CAPACITY: usize = 2000;
+/// Longest suffix first, so `AUSD` is not read as `A` + `USD`.
+const QUOTE_SYMBOLS: &[&str] = &["AUSD", "USDC", "USDT", "USD"];
+
+#[derive(Clone, Debug, Deserialize)]
+pub(crate) struct StrategyLogBatch {
+    pub(crate) strategy_id: String,
+    pub(crate) session_id: String,
+    pub(crate) sequence: u64,
+    #[serde(default)]
+    pub(crate) entries: Vec<StrategyLogEntry>,
+}
+
+#[derive(Clone, Debug, Deserialize)]
+pub(crate) struct StrategyLogEntry {
+    pub(crate) timestamp_ns: u64,
+    pub(crate) kind: String,
+    pub(crate) client_order_id: Option<String>,
+    pub(crate) instrument: Option<String>,
+    pub(crate) side: Option<String>,
+    pub(crate) price: Option<f64>,
+    pub(crate) quantity: Option<f64>,
+    pub(crate) message: Option<String>,
+    pub(crate) transaction_hash: Option<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub(crate) struct ViewerLogLine {
+    /// Increases across all strategies, so a client can resume after any line.
+    pub(crate) id: u64,
+    pub(crate) timestamp_ns: u64,
+    pub(crate) level: &'static str,
+    pub(crate) kind: String,
+    pub(crate) text: String,
+    pub(crate) client_order_id: Option<String>,
+    pub(crate) transaction_hash: Option<String>,
+}
+
+#[derive(Default)]
+pub(crate) struct StrategyLogs {
+    by_strategy: BTreeMap<String, StrategyLogState>,
+    next_id: u64,
+}
+
+struct StrategyLogState {
+    session_id: String,
+    last_sequence: u64,
+    lines: VecDeque<ViewerLogLine>,
+}
+
+impl StrategyLogs {
+    /// Store a batch and return the lines it added; empty for a replayed batch.
+    pub(crate) fn apply(&mut self, batch: StrategyLogBatch) -> Vec<ViewerLogLine> {
+        let first_ts = batch.entries.first().map_or(0, |entry| entry.timestamp_ns);
+        let mut notes = Vec::new();
+        match self.by_strategy.get(&batch.strategy_id) {
+            Some(state) if state.session_id == batch.session_id => {
+                if batch.sequence <= state.last_sequence {
+                    return Vec::new();
+                }
+                let dropped = batch.sequence - state.last_sequence - 1;
+                if dropped > 0 {
+                    notes.push(("warn", format!("{dropped} log batch(es) dropped")));
+                }
+            }
+            Some(_) => notes.push(("info", format!("new session {}", batch.session_id))),
+            None => {}
+        }
+
+        let mut added = Vec::with_capacity(notes.len() + batch.entries.len());
+        for (level, text) in notes {
+            added.push(self.line(first_ts, level, "note", text, None, None));
+        }
+        for entry in batch.entries {
+            let text = format_entry(&entry);
+            added.push(self.line(
+                entry.timestamp_ns,
+                entry_level(&entry.kind),
+                entry.kind,
+                text,
+                entry.client_order_id,
+                entry.transaction_hash,
+            ));
+        }
+
+        let state = self
+            .by_strategy
+            .entry(batch.strategy_id)
+            .or_insert_with(|| StrategyLogState {
+                session_id: String::new(),
+                last_sequence: 0,
+                lines: VecDeque::new(),
+            });
+        state.session_id = batch.session_id;
+        state.last_sequence = batch.sequence;
+        state.lines.extend(added.iter().cloned());
+        let excess = state.lines.len().saturating_sub(LOG_CAPACITY);
+        state.lines.drain(..excess);
+        added
+    }
+
+    pub(crate) fn lines(&self, strategy_id: &str) -> Vec<ViewerLogLine> {
+        self.by_strategy
+            .get(strategy_id)
+            .map(|state| state.lines.iter().cloned().collect())
+            .unwrap_or_default()
+    }
+
+    fn line(
+        &mut self,
+        timestamp_ns: u64,
+        level: &'static str,
+        kind: impl Into<String>,
+        text: String,
+        client_order_id: Option<String>,
+        transaction_hash: Option<String>,
+    ) -> ViewerLogLine {
+        self.next_id += 1;
+        ViewerLogLine {
+            id: self.next_id,
+            timestamp_ns,
+            level,
+            kind: kind.into(),
+            text,
+            client_order_id,
+            transaction_hash,
+        }
+    }
+}
+
+fn entry_level(kind: &str) -> &'static str {
+    match kind {
+        "reject" | "cancel_reject" | "modify_reject" | "error" => "error",
+        _ => "info",
+    }
+}
+
+/// `SUB Bid 120 MON @ 0.0341 USDC`; rejects prefix `REJ` and append the reason.
+pub(crate) fn format_entry(entry: &StrategyLogEntry) -> String {
+    let (action, rejected) = match entry.kind.as_str() {
+        "submit" => ("SUB", false),
+        "cancel" => ("CXL", false),
+        "modify" => ("MOD", false),
+        "fill" => ("FILL", false),
+        "reject" => ("SUB", true),
+        "cancel_reject" => ("CXL", true),
+        "modify_reject" => ("MOD", true),
+        "error" => {
+            return format!("ERROR {}", entry.message.as_deref().unwrap_or("unknown"));
+        }
+        other => {
+            return format!(
+                "{} {}",
+                other.to_ascii_uppercase(),
+                entry.message.as_deref().unwrap_or_default()
+            );
+        }
+    };
+    let order = match entry.instrument.as_deref() {
+        Some(instrument) => {
+            let (base, quote) = split_symbol(instrument);
+            let side = match entry.side.as_deref() {
+                Some("buy") => "Bid",
+                Some("sell") => "Ask",
+                _ => "?",
+            };
+            format!(
+                "{action} {side} {} {base} @ {} {quote}",
+                format_number(entry.quantity),
+                format_number(entry.price),
+            )
+            .trim_end()
+            .to_owned()
+        }
+        // An order the bot no longer knows: name it by id instead.
+        None => format!(
+            "{action} {}",
+            entry.client_order_id.as_deref().unwrap_or("unknown order")
+        ),
+    };
+    if rejected {
+        format!(
+            "REJ {order}: {}",
+            entry.message.as_deref().unwrap_or("no reason")
+        )
+    } else {
+        order
+    }
+}
+
+/// `KURU.MONUSDC` -> (`MON`, `USDC`); perpetuals drop their trailing `P`.
+pub(crate) fn split_symbol(instrument: &str) -> (String, String) {
+    let symbol = instrument.rsplit('.').next().unwrap_or(instrument);
+    for candidate in [symbol, symbol.strip_suffix('P').unwrap_or(symbol)] {
+        for quote in QUOTE_SYMBOLS {
+            if let Some(base) = candidate.strip_suffix(quote)
+                && !base.is_empty()
+            {
+                return (base.to_owned(), (*quote).to_owned());
+            }
+        }
+    }
+    (symbol.to_owned(), String::new())
+}
+
+fn format_number(value: Option<f64>) -> String {
+    let Some(value) = value.filter(|value| value.is_finite()) else {
+        return "?".to_owned();
+    };
+    let text = format!("{value:.8}");
+    let text = text.trim_end_matches('0').trim_end_matches('.');
+    if text == "-0" { "0" } else { text }.to_owned()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn entry(kind: &str, side: &str, price: f64, quantity: f64) -> StrategyLogEntry {
+        StrategyLogEntry {
+            timestamp_ns: 1,
+            kind: kind.to_owned(),
+            client_order_id: Some("Strategy:test|Quoter:q1|buy|1".to_owned()),
+            instrument: Some("KURU.MONUSDC".to_owned()),
+            side: Some(side.to_owned()),
+            price: Some(price),
+            quantity: Some(quantity),
+            message: None,
+            transaction_hash: None,
+        }
+    }
+
+    fn batch(session: &str, sequence: u64, entries: Vec<StrategyLogEntry>) -> StrategyLogBatch {
+        StrategyLogBatch {
+            strategy_id: "Strategy:test".to_owned(),
+            session_id: session.to_owned(),
+            sequence,
+            entries,
+        }
+    }
+
+    #[test]
+    fn formats_orders_with_base_and_quote() {
+        assert_eq!(
+            format_entry(&entry("submit", "buy", 0.0341, 120.0)),
+            "SUB Bid 120 MON @ 0.0341 USDC"
+        );
+        assert_eq!(
+            format_entry(&entry("cancel", "sell", 0.0345000000001, 12.5)),
+            "CXL Ask 12.5 MON @ 0.0345 USDC"
+        );
+        assert_eq!(
+            format_entry(&entry("fill", "sell", 0.0345, 3.0)),
+            "FILL Ask 3 MON @ 0.0345 USDC"
+        );
+    }
+
+    #[test]
+    fn formats_rejects_with_reason() {
+        let mut reject = entry("reject", "buy", 0.0341, 120.0);
+        reject.message = Some("transaction reverted: PostOnlyError()".to_owned());
+        assert_eq!(
+            format_entry(&reject),
+            "REJ SUB Bid 120 MON @ 0.0341 USDC: transaction reverted: PostOnlyError()"
+        );
+        let mut unknown = entry("cancel_reject", "buy", 0.0, 0.0);
+        unknown.instrument = None;
+        unknown.message = Some("order already filled".to_owned());
+        assert_eq!(
+            format_entry(&unknown),
+            "REJ CXL Strategy:test|Quoter:q1|buy|1: order already filled"
+        );
+        let error = StrategyLogEntry {
+            kind: "error".to_owned(),
+            message: Some("fatal venue_error: nonce too low".to_owned()),
+            ..entry("error", "", 0.0, 0.0)
+        };
+        assert_eq!(
+            format_entry(&error),
+            "ERROR fatal venue_error: nonce too low"
+        );
+    }
+
+    #[test]
+    fn splits_spot_and_perp_symbols() {
+        let split = |instrument| split_symbol(instrument);
+        assert_eq!(split("KURU.MONUSDC"), ("MON".into(), "USDC".into()));
+        assert_eq!(split("KURU.AUSDUSDC"), ("AUSD".into(), "USDC".into()));
+        assert_eq!(split("KURU.XAUT0USDC"), ("XAUT0".into(), "USDC".into()));
+        assert_eq!(split("PERPL.BTCAUSDP"), ("BTC".into(), "AUSD".into()));
+        assert_eq!(split("BINANCE.ETHUSDTP"), ("ETH".into(), "USDT".into()));
+        assert_eq!(split("COINBASE.BTCUSD"), ("BTC".into(), "USD".into()));
+        assert_eq!(split("DATABENTO.SPY"), ("SPY".into(), String::new()));
+    }
+
+    #[test]
+    fn notes_dropped_batches_and_new_sessions_and_skips_replays() {
+        let mut logs = StrategyLogs::default();
+        let submit = || vec![entry("submit", "buy", 1.0, 1.0)];
+        assert_eq!(logs.apply(batch("s1", 1, submit())).len(), 1);
+        assert!(logs.apply(batch("s1", 1, submit())).is_empty());
+
+        let gap = logs.apply(batch("s1", 4, submit()));
+        assert_eq!(gap[0].text, "2 log batch(es) dropped");
+        assert_eq!(gap[0].level, "warn");
+
+        let restart = logs.apply(batch("s2", 1, submit()));
+        assert_eq!(restart[0].text, "new session s2");
+
+        let lines = logs.lines("Strategy:test");
+        assert_eq!(lines.len(), 5);
+        assert!(lines.windows(2).all(|pair| pair[0].id < pair[1].id));
+    }
+
+    #[test]
+    fn keeps_only_the_most_recent_lines() {
+        let mut logs = StrategyLogs::default();
+        for sequence in 1..=(LOG_CAPACITY as u64 + 5) {
+            logs.apply(batch(
+                "s1",
+                sequence,
+                vec![entry("submit", "buy", 1.0, 1.0)],
+            ));
+        }
+        let lines = logs.lines("Strategy:test");
+        assert_eq!(lines.len(), LOG_CAPACITY);
+        assert_eq!(lines[0].id, 6);
+    }
+}

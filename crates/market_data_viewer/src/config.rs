@@ -4,7 +4,7 @@ use std::env;
 const DEFAULT_BIND_ADDR: &str = "127.0.0.1:8787";
 const DEFAULT_NATS_ADDR: &str = "127.0.0.1:4222";
 const DEFAULT_SUBJECT: &str = "md.*.*.*";
-const DEFAULT_STRATEGY_SUBJECT: &str = "strategy.*.status";
+const DEFAULT_STRATEGY_SUBJECTS: &[&str] = &["strategy.*.status", "strategy.*.log"];
 const DEFAULT_BOOK_DEPTH: usize = 50;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -29,8 +29,12 @@ impl ViewerConfig {
                 .unwrap_or_else(|_| DEFAULT_NATS_ADDR.to_owned()),
             nats_addr: String::new(),
             subjects: parse_subjects_env().unwrap_or_else(|| vec![DEFAULT_SUBJECT.to_owned()]),
-            strategy_subjects: parse_strategy_subjects_env()
-                .unwrap_or_else(|| vec![DEFAULT_STRATEGY_SUBJECT.to_owned()]),
+            strategy_subjects: parse_strategy_subjects_env().unwrap_or_else(|| {
+                DEFAULT_STRATEGY_SUBJECTS
+                    .iter()
+                    .map(|subject| (*subject).to_owned())
+                    .collect()
+            }),
             book_depth: env::var("MARKET_DATA_VIEWER_BOOK_DEPTH")
                 .ok()
                 .map(|value| parse_book_depth(&value))

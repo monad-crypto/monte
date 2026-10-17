@@ -1,6 +1,6 @@
 use crate::config::ViewerConfig;
 use crate::control::send_strategy_control;
-use crate::state::{SharedState, sse_event};
+use crate::state::{SharedState, SseEvent, sse_event};
 use crate::ui::INDEX_HTML;
 use anyhow::{Context, Result, bail};
 use std::io::{BufRead, BufReader, Write};
@@ -119,6 +119,17 @@ fn handle_http_client(
                 &cors_headers,
             )
         }
+        "/strategy-log" => {
+            let strategy_id = query_param(&request.query, "strategy_id").unwrap_or_default();
+            let body = serde_json::to_vec(&shared.strategy_log(&strategy_id))?;
+            send_response_with_headers(
+                &mut stream,
+                "200 OK",
+                "application/json; charset=utf-8",
+                &body,
+                &cors_headers,
+            )
+        }
         "/events" => send_sse(stream, shared, &cors_headers),
         "/healthz" => send_response(&mut stream, "200 OK", "text/plain; charset=utf-8", b"ok\n"),
         _ => send_response(
@@ -133,6 +144,7 @@ fn handle_http_client(
 struct HttpRequest {
     method: String,
     path: String,
+    query: String,
     host: Option<String>,
     origin: Option<String>,
     body: Vec<u8>,
@@ -153,7 +165,8 @@ impl HttpRequest {
             bail!("invalid HTTP request line {}", first_line.trim_end());
         }
         let method = parts[0].to_owned();
-        let path = parts[1].split('?').next().unwrap_or(parts[1]).to_owned();
+        let (path, query) = parts[1].split_once('?').unwrap_or((parts[1], ""));
+        let (path, query) = (path.to_owned(), query.to_owned());
         let mut host = None;
         let mut origin = None;
         let mut content_length = 0_usize;
@@ -191,6 +204,7 @@ impl HttpRequest {
         Ok(Self {
             method,
             path,
+            query,
             host,
             origin,
             body,
@@ -264,6 +278,37 @@ fn origin_authority(origin: &str) -> Option<&str> {
     }
 }
 
+/// The first value of `name` in a query string, percent-decoded.
+pub(crate) fn query_param(query: &str, name: &str) -> Option<String> {
+    query.split('&').find_map(|pair| {
+        let (key, value) = pair.split_once('=').unwrap_or((pair, ""));
+        (percent_decode(key) == name).then(|| percent_decode(value))
+    })
+}
+
+fn percent_decode(value: &str) -> String {
+    let hex = |byte: u8| (byte as char).to_digit(16).map(|digit| digit as u8);
+    let bytes = value.as_bytes();
+    let mut decoded = Vec::with_capacity(bytes.len());
+    let mut index = 0;
+    while index < bytes.len() {
+        let escaped = (bytes[index] == b'%')
+            .then(|| Some(hex(*bytes.get(index + 1)?)? << 4 | hex(*bytes.get(index + 2)?)?))
+            .flatten();
+        match (escaped, bytes[index]) {
+            (Some(byte), _) => {
+                decoded.push(byte);
+                index += 3;
+                continue;
+            }
+            (None, b'+') => decoded.push(b' '),
+            (None, byte) => decoded.push(byte),
+        }
+        index += 1;
+    }
+    String::from_utf8_lossy(&decoded).into_owned()
+}
+
 fn send_sse(mut stream: TcpStream, shared: SharedState, cors_headers: &str) -> Result<()> {
     stream
         .set_nodelay(true)
@@ -282,6 +327,7 @@ fn send_sse(mut stream: TcpStream, shared: SharedState, cors_headers: &str) -> R
 
     let rx = shared.subscribe();
     let mut pending_event: Option<String> = None;
+    let mut immediate: Vec<String> = Vec::new();
     let mut last_send = Instant::now()
         .checked_sub(SSE_UPDATE_INTERVAL)
         .unwrap_or_else(Instant::now);
@@ -294,13 +340,30 @@ fn send_sse(mut stream: TcpStream, shared: SharedState, cors_headers: &str) -> R
         };
         match rx.recv_timeout(timeout) {
             Ok(event) => {
-                pending_event = Some(event);
+                let mut queue = |event: SseEvent| {
+                    if event.coalesce {
+                        pending_event = Some(event.payload);
+                    } else {
+                        immediate.push(event.payload);
+                    }
+                };
+                queue(event);
                 while let Ok(event) = rx.try_recv() {
-                    pending_event = Some(event);
+                    queue(event);
                 }
             }
             Err(mpsc::RecvTimeoutError::Timeout) => {}
             Err(mpsc::RecvTimeoutError::Disconnected) => break,
+        }
+
+        if !immediate.is_empty() {
+            for event in immediate.drain(..) {
+                stream
+                    .write_all(event.as_bytes())
+                    .context("failed to write SSE event")?;
+            }
+            stream.flush().context("failed to flush SSE event")?;
+            last_keepalive = Instant::now();
         }
 
         if pending_event.is_some() && last_send.elapsed() >= SSE_UPDATE_INTERVAL {

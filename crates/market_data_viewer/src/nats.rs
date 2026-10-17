@@ -1,6 +1,7 @@
 use crate::apply::apply_envelope;
 use crate::config::ViewerConfig;
 use crate::state::{SharedState, ViewerStrategy};
+use crate::strategy_log::StrategyLogBatch;
 use algo_mm_core::InstrumentId;
 use algo_mm_engine::MarketDataEngine;
 use algo_mm_market_data::live_consume::{NatsClient, parse_market_data_envelope};
@@ -101,16 +102,36 @@ fn run_strategy_nats_once(config: &ViewerConfig, shared: &SharedState) -> Result
 
     loop {
         let message = client.next_message()?;
-        match parse_strategy_status(&message.payload) {
-            Ok(Some(strategy)) => shared.apply_strategy(strategy),
+        match parse_strategy_message(&message.payload) {
+            Ok(Some(StrategyMessage::Status(strategy))) => shared.apply_strategy(*strategy),
+            Ok(Some(StrategyMessage::Log(batch))) => shared.apply_strategy_log(batch),
             Ok(None) => {}
             Err(error) => {
                 eprintln!(
-                    "failed to parse strategy status on {}: {error:#}",
+                    "failed to parse strategy message on {}: {error:#}",
                     message.subject
                 );
             }
         }
+    }
+}
+
+enum StrategyMessage {
+    Status(Box<ViewerStrategy>),
+    Log(StrategyLogBatch),
+}
+
+fn parse_strategy_message(payload: &[u8]) -> Result<Option<StrategyMessage>> {
+    let value: serde_json::Value = serde_json::from_slice(payload)?;
+    match value
+        .get("message_type")
+        .and_then(serde_json::Value::as_str)
+    {
+        Some("strategy_status") => Ok(Some(StrategyMessage::Status(Box::new(
+            serde_json::from_value(value)?,
+        )))),
+        Some("strategy_log") => Ok(Some(StrategyMessage::Log(serde_json::from_value(value)?))),
+        _ => Ok(None),
     }
 }
 
