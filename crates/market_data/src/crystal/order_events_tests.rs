@@ -96,14 +96,24 @@ fn decoded_order_events_aggregate_to_event_book() {
 }
 
 #[test]
-fn fill_carries_maker_order_id_and_remaining() {
+fn fill_carries_maker_order_id_remaining_and_received() {
     let f = fixture();
+    let scale: u128 = f["config"]["markets"][0]["scale_factor"]
+        .as_str()
+        .unwrap()
+        .parse()
+        .unwrap();
     let mut saw_fill = false;
     for block in f["blocks"].as_array().unwrap() {
         for log in block["logs"].as_array().unwrap() {
             for event in decode_log(log).unwrap() {
                 if let CrystalOrderEvent::Fill {
-                    order_id, fill_raw, ..
+                    maker_side,
+                    price_raw,
+                    order_id,
+                    fill_raw,
+                    received_raw,
+                    ..
                 } = event
                 {
                     saw_fill = true;
@@ -111,6 +121,24 @@ fn fill_carries_maker_order_id_and_remaining() {
                     // real (nonzero) id drawn from the 56-bit id field.
                     assert!(fill_raw > 0);
                     assert!(order_id > 0);
+                    // Both sides of the fill, valued in raw quote units, so the
+                    // comparison is exact. A maker that received nothing would
+                    // read as a fee of the entire notional, which is how an
+                    // unpopulated high word in this fixture would show up.
+                    let received = received_raw.expect("captured fills record what was received");
+                    let (paid_value, received_value) = match maker_side {
+                        Side::Buy => (fill_raw * scale, received * price_raw),
+                        Side::Sell => (fill_raw * price_raw, received * scale),
+                    };
+                    assert!(
+                        received_value >= paid_value,
+                        "Crystal pays a maker rebate, so {received_value} should not be below \
+                         {paid_value}"
+                    );
+                    assert!(
+                        received_value <= paid_value / 100 * 101,
+                        "a maker rebate over 1% means the received amount is misread"
+                    );
                 }
             }
         }
