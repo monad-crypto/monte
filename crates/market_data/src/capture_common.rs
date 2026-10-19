@@ -5,11 +5,48 @@
 //! argument, so a fix to one (an alias, a bound) reaches every venue.
 
 use algo_mm_core::Side;
-use anyhow::{Context, Result, anyhow, bail};
+use anyhow::{Context, Result, anyhow, bail, ensure};
 use apache_avro::{Codec, types::Value};
 use chrono::Utc;
 use serde_json::Value as JsonValue;
-use std::{env, time::Duration};
+use std::{collections::HashSet, env, time::Duration};
+
+/// One market in an on-chain venue's market-data config.
+pub(crate) trait ConfiguredMarket {
+    fn symbol(&self) -> &str;
+    fn address(&self) -> &str;
+    /// Whatever else the venue requires of this market.
+    fn validate(&self) -> Result<()>;
+}
+
+/// Every market validates, and no two share a symbol or an address. A
+/// duplicate would quietly give two markets one archive partition.
+pub(crate) fn validate_markets<M: ConfiguredMarket>(venue: &str, markets: &[M]) -> Result<()> {
+    ensure!(!markets.is_empty(), "no {venue} markets configured");
+    let mut symbols = HashSet::new();
+    let mut addresses = HashSet::new();
+    for market in markets {
+        market.validate()?;
+        ensure!(
+            symbols.insert(market.symbol()),
+            "duplicate {venue} symbol {}",
+            market.symbol()
+        );
+        ensure!(
+            addresses.insert(market.address().to_ascii_lowercase()),
+            "duplicate {venue} market address {}",
+            market.address()
+        );
+    }
+    Ok(())
+}
+
+/// A contract address a config names, named by venue when it is wrong.
+pub(crate) fn validate_market_address(venue: &str, address: &str) -> Result<()> {
+    algo_mm_venues::evm::hex::parse_contract_address(address)
+        .with_context(|| format!("invalid {venue} address {address}"))?;
+    Ok(())
+}
 
 /// The first of `keys` that is set.
 pub fn env_var_any(keys: &[&str]) -> Option<String> {

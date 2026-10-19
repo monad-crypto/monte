@@ -21,6 +21,7 @@ mod venue;
 
 pub use archive::run_from_env;
 
+use crate::capture_common::{ConfiguredMarket, validate_market_address, validate_markets};
 use algo_mm_venues::kuru2::quote::QuoteScales;
 use anyhow::{Context, Result, ensure};
 use serde::{Deserialize, Serialize};
@@ -86,7 +87,7 @@ impl Kuru2Market {
                     .all(|c| c.is_ascii_uppercase() || c.is_ascii_digit()),
             "KURU2 symbol must contain uppercase letters or digits"
         );
-        validate_address(&self.address)?;
+        validate_market_address("KURU2", &self.address)?;
         ensure!(
             self.base_decimals <= 38 && self.quote_decimals <= 38,
             "KURU2 decimals exceed 38"
@@ -124,25 +125,22 @@ impl Kuru2Config {
     }
 
     pub fn validate(&self) -> Result<()> {
-        ensure!(!self.markets.is_empty(), "no KURU2 markets configured");
-        let mut symbols = std::collections::HashSet::new();
-        let mut addresses = std::collections::HashSet::new();
-        for market in &self.markets {
-            market.validate()?;
-            ensure!(symbols.insert(&market.symbol), "duplicate KURU2 symbol");
-            ensure!(
-                addresses.insert(market.address.to_ascii_lowercase()),
-                "duplicate KURU2 market address"
-            );
-        }
-        Ok(())
+        validate_markets("KURU2", &self.markets)
     }
 }
 
-fn validate_address(address: &str) -> Result<()> {
-    algo_mm_venues::evm::hex::parse_contract_address(address)
-        .with_context(|| format!("invalid KURU2 address {address}"))?;
-    Ok(())
+impl ConfiguredMarket for Kuru2Market {
+    fn symbol(&self) -> &str {
+        &self.symbol
+    }
+
+    fn address(&self) -> &str {
+        &self.address
+    }
+
+    fn validate(&self) -> Result<()> {
+        Kuru2Market::validate(self)
+    }
 }
 
 #[cfg(test)]

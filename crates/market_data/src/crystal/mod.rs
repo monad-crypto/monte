@@ -19,6 +19,7 @@ mod venue;
 pub use archive::run_from_env;
 pub use decode::{decode_snapshot, decode_trade, snapshot_call};
 
+use crate::capture_common::{ConfiguredMarket, validate_market_address, validate_markets};
 use anyhow::{Context, Result, ensure};
 use serde::{Deserialize, Serialize};
 use std::path::Path;
@@ -51,7 +52,7 @@ impl CrystalMarket {
                     .all(|c| c.is_ascii_uppercase() || c.is_ascii_digit()),
             "Crystal symbol must contain uppercase letters or digits"
         );
-        validate_address(&self.address)?;
+        validate_market_address("Crystal", &self.address)?;
         ensure!(
             self.base_decimals <= 38 && self.quote_decimals <= 38,
             "Crystal decimals exceed 38"
@@ -93,26 +94,23 @@ impl CrystalConfig {
     }
 
     pub fn validate(&self) -> Result<()> {
-        validate_address(&self.router_address)?;
-        ensure!(!self.markets.is_empty(), "no Crystal markets configured");
-        let mut symbols = std::collections::HashSet::new();
-        let mut addresses = std::collections::HashSet::new();
-        for market in &self.markets {
-            market.validate()?;
-            ensure!(symbols.insert(&market.symbol), "duplicate Crystal symbol");
-            ensure!(
-                addresses.insert(market.address.to_ascii_lowercase()),
-                "duplicate Crystal market address"
-            );
-        }
-        Ok(())
+        validate_market_address("Crystal", &self.router_address)?;
+        validate_markets("Crystal", &self.markets)
     }
 }
 
-fn validate_address(address: &str) -> Result<()> {
-    algo_mm_venues::evm::hex::parse_contract_address(address)
-        .with_context(|| format!("invalid Crystal address {address}"))?;
-    Ok(())
+impl ConfiguredMarket for CrystalMarket {
+    fn symbol(&self) -> &str {
+        &self.symbol
+    }
+
+    fn address(&self) -> &str {
+        &self.address
+    }
+
+    fn validate(&self) -> Result<()> {
+        CrystalMarket::validate(self)
+    }
 }
 
 #[cfg(test)]
