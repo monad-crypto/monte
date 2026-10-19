@@ -6,7 +6,7 @@ Signals and production infrastructure are written in Rust. Research workflows
 are driven from Python, which builds configs, launches Rust binaries, and reads
 the resulting datasets.
 
-## Quickstart
+## Introduction
 
 Start with [the quickstart guide](quickstart.md): set up a server, capture data,
 check coverage, fit a model, and build a production strategy.
@@ -14,7 +14,10 @@ check coverage, fit a model, and build a production strategy.
 For the Python research workflow, see
 [examples/build_strategy.ipynb](../examples/build_strategy.ipynb).
 
-## Core Principles
+Read [Execution Flow](concepts/execution-flow.md) next. It is the shortest path
+to understanding how the pieces fit together.
+
+### Core Principles
 
 - Modularity: keep components small, explicit, and easy to compose.
 - Minimize differences between research and production.
@@ -28,17 +31,33 @@ For the Python research workflow, see
 - Prefer many simple Signals that compose into complex behavior. Write a new
   Signal when complex stateful behavior is needed.
 
-## Core Concepts
+## Market Data
 
-- [Execution Flow](concepts/execution-flow.md)
+The layer below Signals and Actors: how exchange data is normalized, how a
+consumer builds a book from it, and how instruments are identified.
+
 - [Market Data](concepts/market-data.md)
 - [Market Updates And Packets](concepts/market-updates-and-packets.md)
+- [Market Data Feeds](architecture/market-data-feeds.md): how a feed is seeded,
+  maintained, and recovered.
+- [Market Update Types](architecture/market-update-types.md)
+- [Instruments](reference/instruments.md)
+- [Instrument Metadata](reference/instrument-metadata.md)
+
+## Objects
+
+The runtime components a strategy is built from, and the callbacks that drive
+them.
+
 - [Callback Structure](concepts/callback-structure.md)
+- [Packet Lifecycle](architecture/packet-lifecycle.md)
 - [Signals](concepts/signals.md)
 - [Actors](concepts/actors.md)
 - [Strategies](concepts/strategies/README.md)
-- [Execution And Simulator Semantics](concepts/execution-and-simulator-semantics.md)
-- [Replay vs Live](concepts/replay-vs-live.md)
+  - [Position Model And Objective](concepts/strategies/position_model.md)
+  - [PnL Monitor](concepts/strategies/pnl_monitor.md)
+  - [Two-Instrument Strategy Example](concepts/strategies/two_instrument_strategy.md)
+- [Object Configuration](architecture/object-configuration.md)
 
 ## Core Workflow
 
@@ -52,38 +71,36 @@ For the Python research workflow, see
 - [Conduct Post-Trade Analysis](core-workflow/post-trade-analysis.md)
 - [Summary: Quant Workflow](quant-workflow.md)
 
-## Architecture Detail
+## Execution And Simulation
 
-- [Packet Lifecycle](architecture/packet-lifecycle.md)
-- [Market Update Types](architecture/market-update-types.md)
-- [Market Data Feeds](architecture/market-data-feeds.md)
-- [Object Configuration](architecture/object-configuration.md)
+How orders behave once a strategy sends them, and where replay and live differ.
+
+- [Execution And Simulator Semantics](concepts/execution-and-simulator-semantics.md)
+- [Replay vs Live](concepts/replay-vs-live.md)
+
+## Architecture
+
 - [System Layout](architecture/system-layout.md)
 - [Rust Architecture](architecture/rust-architecture.md)
 - [Prod Strategy Architecture](architecture/prod-strategy-architecture.md)
-- [ADR 0001: Market Data Metadata Catalog](architecture/decisions/0001-market-data-metadata-catalog.md)
-
-## Infrastructure
-
 - [Live Deployment Design](architecture/live-deployment-design.md)
-
-## Config
-
-- [Config Schema](reference/config-schema.md)
-- [Instruments](reference/instruments.md)
-- [Instrument Metadata](reference/instrument-metadata.md)
+- [ADR 0001: Market Data Metadata Catalog](architecture/decisions/0001-market-data-metadata-catalog.md)
 
 ## Operations
 
-- [Market Data Capture Dashboard](operations/dashboard.md)
-- [Market Stats](core-workflow/market-stats.md)
-- [Market Data Correctness](core-workflow/market-data-correctness.md)
-- [Data Backfill](operations/data-backfill.md)
 - [Deployment](operations/deployment.md)
 - [Running Live Strategies](operations/live-strategies.md)
+- [Market Data Capture Dashboard](operations/dashboard.md)
+- [Market Data Correctness](core-workflow/market-data-correctness.md)
+- [Market Stats](core-workflow/market-stats.md)
+- [Data Backfill](operations/data-backfill.md)
+
+## Reference
+
+- [Config Schema](reference/config-schema.md)
+- [CLI Commands](reference/cli-commands.md)
 
 ## Tools
 
-- [CLI Commands](reference/cli-commands.md)
 - [Profiling](core-workflow/profiling.md)
 - [Feed Replay](core-workflow/feed-replay.md): inspect normalized updates in the terminal.
