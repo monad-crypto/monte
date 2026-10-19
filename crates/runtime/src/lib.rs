@@ -24,6 +24,7 @@ use algo_mm_venues::kuru::{
     KuruTradeSideMode, KuruTradeStreamUpdate,
 };
 pub mod crystal;
+pub mod wallet_lock;
 
 use std::fmt;
 use std::fs::{File, OpenOptions};

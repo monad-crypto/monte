@@ -5,7 +5,7 @@
 //! send -> receipt -> `CancelRejected` path a live Quoter uses.
 //!
 //! ```sh
-//! KURU_RPC_URL=... KURU_PRIVATE_KEY=0x... \
+//! KURU_RPC_URL=... STRATEGY_PRIVATE_KEY=0x... \
 //!   cargo run --release -p algo-mm-venues --example kuru_tx_latency -- \
 //!   --rounds 60 --burst 2 --interval-ms 1000
 //! ```

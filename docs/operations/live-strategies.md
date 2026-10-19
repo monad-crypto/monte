@@ -119,10 +119,18 @@ with restrictive permissions, for example `0600`. It should contain the private
 execution settings for that strategy:
 
 ```text
-KURU_PRIVATE_KEY=...
+STRATEGY_PRIVATE_KEY=...
 KURU_RPC_URL=https://...
 KURU_CHAIN_ID=...
 ```
+
+Every strategy trades with its own wallet. `STRATEGY_PRIVATE_KEY` has the same
+name on every venue and has no fallback to a shared key. Two strategies on one
+wallet race for nonces and net their positions into one balance, so neither
+knows what it holds. Live startup takes an exclusive lock on the signer address
+under `/run/lock/algo-mm-wallets` (override with `ALGO_MM_WALLET_LOCK_DIR`).
+A second strategy started with the same key, or a startup check run while that
+wallet's strategy is live, refuses to start and names the holder.
 
 Run live mode with the strategy secret file explicitly:
 
@@ -190,15 +198,14 @@ as described in [Kuru Live](#kuru-live). It starts stopped unless
 
 ```text
 CRYSTAL_RPC_URL=https://...
-CRYSTAL_PRIVATE_KEY=...
+STRATEGY_PRIVATE_KEY=...
 CRYSTAL_MAX_FEE_PER_GAS_WEI=...
 CRYSTAL_MAX_PRIORITY_FEE_PER_GAS_WEI=...
 ```
 
-`RPC_URL` is accepted in place of `CRYSTAL_RPC_URL`. There is deliberately no
-fallback to a shared key such as `PK_1`. Give the strategy its own wallet: the
-venue stops if the account nonce moves under it, so a manual transaction from
-the same wallet ends the run.
+`RPC_URL` is accepted in place of `CRYSTAL_RPC_URL`. As on Kuru, the strategy
+needs its own wallet. The venue also stops if the account nonce moves under it,
+so a manual transaction from the same wallet ends the run.
 
 Before trading, check the setup offline and then against the chain:
 

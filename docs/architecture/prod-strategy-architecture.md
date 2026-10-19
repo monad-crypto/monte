@@ -40,7 +40,7 @@ Production deployment uses three separate artifact classes:
 | --- | --- | --- |
 | `strategy.json` | Behavior-only strategy definition: feeds, signals, actors, PnL valuation, and drawdown defaults. | Shared by simulation, shadow live, and prod live. |
 | `runtime.json` | Venue wiring, strategy id, post-trade output paths, and runtime limits. | Does not embed the strategy JSON and should not contain `strategy_path`. |
-| `secrets.env` | RPC URLs, private key material, chain settings, and fee overrides. | Lives beside the deployed runtime artifacts on the host and is not a repo artifact. |
+| `secrets.env` | RPC URLs, the strategy's own `STRATEGY_PRIVATE_KEY`, chain settings, and fee overrides. | Lives beside the deployed runtime artifacts on the host and is not a repo artifact. |
 
 The bot CLI receives runtime and strategy files separately:
 

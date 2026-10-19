@@ -4,8 +4,9 @@
 //! cannot say. Secrets come from the environment (the `--secrets-env` file):
 //!
 //! - `CRYSTAL_RPC_URL`, else `RPC_URL`
-//! - `CRYSTAL_PRIVATE_KEY`: deliberately no fallback to a shared key. The venue
-//!   stops if the account's nonce moves under it, so give it its own wallet.
+//! - `STRATEGY_PRIVATE_KEY`: this strategy's own key. The venue stops if the
+//!   account's nonce moves under it, and startup refuses a wallet another live
+//!   strategy holds.
 //! - `CRYSTAL_MAX_FEE_PER_GAS_WEI` and `CRYSTAL_MAX_PRIORITY_FEE_PER_GAS_WEI`
 
 use crate::RuntimeBuildError;
@@ -15,6 +16,7 @@ use algo_mm_venues::crystal::{
     CrystalExecutionVenue, CrystalLiveSettings, CrystalLiveVenue, CrystalMarketParams,
     CrystalRpcConfig, DEFAULT_ROUTER,
 };
+use algo_mm_venues::strategy_key;
 use std::env;
 use std::time::Duration;
 
@@ -79,6 +81,9 @@ pub fn build_crystal_live_venue(
         .clone()
         .unwrap_or_else(|| DEFAULT_ROUTER.to_owned());
     let secrets = CrystalSecrets::from_env()?;
+    let address = strategy_key::address(&secrets.private_key_hex)
+        .map_err(|error| RuntimeBuildError::Venue(format!("Crystal: {error}")))?;
+    crate::wallet_lock::claim(&address)?;
 
     let params = CrystalMarketParams::fetch(
         &secrets.rpc_url,
@@ -144,7 +149,8 @@ impl CrystalSecrets {
     fn from_env() -> Result<Self, RuntimeBuildError> {
         Ok(Self {
             rpc_url: env_any(&["CRYSTAL_RPC_URL", "RPC_URL"])?,
-            private_key_hex: env_any(&["CRYSTAL_PRIVATE_KEY"])?,
+            private_key_hex: strategy_key::from_env()
+                .map_err(|error| RuntimeBuildError::Venue(format!("Crystal: {error}")))?,
             max_fee_per_gas: env_wei("CRYSTAL_MAX_FEE_PER_GAS_WEI")?,
             max_priority_fee_per_gas: env_wei("CRYSTAL_MAX_PRIORITY_FEE_PER_GAS_WEI")?,
         })

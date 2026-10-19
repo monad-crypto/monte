@@ -1567,9 +1567,7 @@ impl KuruRpcTransactionClientConfig {
         let rpc_url = env::var("KURU_RPC_URL")
             .or_else(|_| env::var("RPC_URL"))
             .map_err(|_| KuruClientError::new("missing KURU_RPC_URL or RPC_URL"))?;
-        let private_key_hex = env::var("KURU_PRIVATE_KEY")
-            .or_else(|_| env::var("PK_1"))
-            .map_err(|_| KuruClientError::new("missing KURU_PRIVATE_KEY or PK_1"))?;
+        let private_key_hex = crate::strategy_key::from_env().map_err(KuruClientError::new)?;
         let mut config = Self::new(rpc_url, private_key_hex);
         config.chain_id = optional_env_u64("KURU_CHAIN_ID")?;
         config.gas_limit = optional_env_u64("KURU_GAS_LIMIT")?;

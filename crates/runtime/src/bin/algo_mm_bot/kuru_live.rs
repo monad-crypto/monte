@@ -19,6 +19,7 @@ pub(super) fn kuru_live_runtime(
     let signal_registry = SignalRegistry::with_builtins();
     let market = build_kuru_market(&config.venue)?;
     let tx_client = KuruRpcTransactionClient::from_env()?;
+    algo_mm_runtime::wallet_lock::claim(&tx_client.address_hex())?;
     let params = tx_client.fetch_orderbook_params(&market.market_address)?;
     let onchain_client = KuruAsyncExecutionClient::new(tx_client, params);
     let runner = build_guarded_kuru_runner_with_prod_strategy_id(

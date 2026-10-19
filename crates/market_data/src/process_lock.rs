@@ -27,15 +27,31 @@ pub enum LockError {
 
 /// Lock `path`, creating it if needed, and record this process as the holder.
 /// The lock lasts as long as the returned file stays open.
+///
+/// A lock file another user created may not be writable here. flock works on
+/// a read-only descriptor, so the lock still holds; only the holder record is
+/// left as the previous holder wrote it.
 pub fn try_exclusive(path: &Path) -> Result<File, LockError> {
-    let mut file = OpenOptions::new()
+    let (mut file, writable) = match OpenOptions::new()
         .read(true)
         .write(true)
         .create(true)
         .truncate(false)
         .open(path)
-        .with_context(|| format!("failed to open {}", path.display()))
-        .map_err(LockError::Other)?;
+    {
+        Ok(file) => (file, true),
+        Err(error) if error.kind() == std::io::ErrorKind::PermissionDenied => {
+            let file = File::open(path)
+                .with_context(|| format!("failed to open {}", path.display()))
+                .map_err(LockError::Other)?;
+            (file, false)
+        }
+        Err(error) => {
+            return Err(LockError::Other(
+                anyhow::Error::from(error).context(format!("failed to open {}", path.display())),
+            ));
+        }
+    };
 
     // SAFETY: `file` owns the descriptor for the duration of the call.
     if unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } != 0 {
@@ -54,9 +70,11 @@ pub fn try_exclusive(path: &Path) -> Result<File, LockError> {
         return Err(LockError::Held { holder });
     }
 
-    record_holder(&mut file)
-        .with_context(|| format!("failed to write {}", path.display()))
-        .map_err(LockError::Other)?;
+    if writable {
+        record_holder(&mut file)
+            .with_context(|| format!("failed to write {}", path.display()))
+            .map_err(LockError::Other)?;
+    }
     Ok(file)
 }
 
