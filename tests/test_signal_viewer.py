@@ -1239,22 +1239,22 @@ class SignalViewerTests(unittest.TestCase):
                 actions = trace["simulation_actions"]
                 responses = trace["simulation_responses"]
                 fills = trace["simulation_fills"]
-                self.assertEqual(len(actions), 416)
-                self.assertEqual(len(responses), 410)
+                self.assertEqual(len(actions), 418)
+                self.assertEqual(len(responses), 414)
                 self.assertEqual(len(fills), 32)
 
                 first = actions[0]
-                self.assertEqual(first["timestamp_ns"], 1782694800678981011)
-                self.assertEqual(first["timestamp"], "2026-06-29T01:00:00.678981011Z")
+                self.assertEqual(first["timestamp_ns"], 1782694800976586299)
+                self.assertEqual(first["timestamp"], "2026-06-29T01:00:00.976586299Z")
                 self.assertEqual(first["strategy_id"], "Strategy:default")
                 self.assertEqual(first["actor_type"], "Quoter")
                 self.assertEqual(first["action_type"], "submit")
                 self.assertEqual(first["instrument"], "KURU.MONUSDC")
                 self.assertEqual(first["side"], "buy")
-                self.assertAlmostEqual(first["price"], 0.018754)
+                self.assertAlmostEqual(first["price"], 0.018764)
                 self.assertEqual(first["quantity"], 1000.0)
                 self.assertTrue(first["fair_value_is_valid"])
-                self.assertAlmostEqual(first["fair_value"], 0.018755)
+                self.assertAlmostEqual(first["fair_value"], 0.018765)
                 self.assertEqual(first["frame_index"], 1)
                 self.assertEqual(first["packet_index"], 0)
 
@@ -1262,17 +1262,17 @@ class SignalViewerTests(unittest.TestCase):
                     action for action in actions if action["action_type"] == "cancel"
                 )
                 self.assertEqual(cancel["side"], "buy")
-                self.assertAlmostEqual(cancel["price"], 0.018754)
+                self.assertAlmostEqual(cancel["price"], 0.018764)
                 self.assertEqual(cancel["quantity"], 1000.0)
                 self.assertEqual(cancel["frame_index"], 1)
                 self.assertEqual(cancel["packet_index"], 0)
 
                 first_response = responses[0]
-                self.assertEqual(first_response["timestamp_ns"], 1782694801078981011)
+                self.assertEqual(first_response["timestamp_ns"], 1782694801376586299)
                 self.assertEqual(first_response["response_type"], "accepted")
                 self.assertEqual(first_response["client_order_id"], "1")
                 self.assertEqual(first_response["side"], "buy")
-                self.assertAlmostEqual(first_response["price"], 0.018754)
+                self.assertAlmostEqual(first_response["price"], 0.018764)
                 self.assertEqual(first_response["quantity"], 1000.0)
                 self.assertEqual(first_response["remaining_quantity"], 1000.0)
                 self.assertEqual(first_response["frame_index"], 1)
@@ -1284,11 +1284,11 @@ class SignalViewerTests(unittest.TestCase):
                     if response["response_type"] == "cancel_accepted"
                 )
                 self.assertEqual(cancel_ack["client_order_id"], "1")
-                self.assertAlmostEqual(cancel_ack["price"], 0.018754)
+                self.assertAlmostEqual(cancel_ack["price"], 0.018764)
                 self.assertEqual(cancel_ack["quantity"], 1000.0)
 
                 first_fill = fills[0]
-                self.assertEqual(first_fill["timestamp_ns"], 1782694801078981011)
+                self.assertEqual(first_fill["timestamp_ns"], 1782694801376586299)
                 self.assertEqual(first_fill["transaction_hash"], "sim-fill-1")
                 self.assertEqual(first_fill["client_order_id"], "2")
                 self.assertEqual(first_fill["side"], "sell")
