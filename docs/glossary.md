@@ -1,0 +1,297 @@
+# Glossary
+
+The canonical vocabulary for this repo. Use these terms in code, docs, config,
+and commit messages. Each entry lists the names it replaces; much of the code
+still uses those names, so the "Replaces" lines double as a migration map.
+
+Names that are persisted outside the repo (on-disk archive paths, Postgres
+columns, NATS subjects, CSV headers, systemd units) are renamed only with a
+migration. Until then, docs should use the canonical term and note the
+persisted name once.
+
+## Contents
+
+- [Market Data Recording](#market-data-recording)
+- [Venues And Instruments](#venues-and-instruments)
+- [The Engine](#the-engine)
+- [Replay, Signal Replay, And Simulation](#replay-signal-replay-and-simulation)
+- [Strategies And Actors](#strategies-and-actors)
+- [Strategy Status](#strategy-status)
+- [Orders](#orders)
+- [Tools And UIs](#tools-and-uis)
+- [Tests](#tests)
+- [Naming Conventions](#naming-conventions)
+
+## Market Data Recording
+
+**Recorder**: the long-running process, one per venue, that subscribes to a
+venue, writes segments, and publishes the live stream. **Recording** is what
+it does.
+Replaces: listener, capture writer, capture service, market data writer,
+feed writer, `*_market_data_writer`, and, for Kuru, Perpl, and Drake,
+`kuru_historical_market_data_writer`, `perpl_backfill`, `drake_backfill`
+(production runs these as recorders). Retire "capture" entirely; it also
+named the research tool now called [signal replay](#replay-signal-replay-and-simulation).
+
+**Backfill**: a bounded run that records a past time range. A backfill
+writes the same segments a recorder would. Never use it for a process that
+follows the chain head.
+Replaces: backpopulate, historical writer.
+
+**Follow**: a recorder keeps tailing new data instead of stopping at an end
+block or time.
+Replaces: "live mode" in the on-chain recorders (`END_BLOCK` omitted,
+`FOLLOW=true`).
+
+**Segment**: one archive file for one instrument and one stream, covering
+one window.
+Replaces: archive file, Avro file, window file, partition (for a file).
+
+**Window**: the UTC-aligned time range a segment covers, `SEGMENT_SECONDS`
+long (900 in production). Fields are `segment_start_ns` and
+`segment_end_ns`.
+Replaces: `window_start_ns`/`window_end_ns`, `start_ns`/`stop_ns` for
+segment bounds.
+
+**Partition**: a catalog day: venue, symbol, and UTC date. Use it for
+nothing else.
+
+**Stream**: one kind of data a recorder writes for an instrument. Each venue
+has an **event stream** (order or level changes, trades) and, for
+order-by-order venues, a **snapshot stream** (a book snapshot every minute).
+On-disk directory names differ by venue (`incremental`, `order_events`,
+`events`; `snapshot`, `orderbook_snapshots`) and are not renamed.
+Replaces: dataset, `DatasetSpec`, `dataset_kind`, `source_stream`, channel.
+`channel` in the catalog and NATS subjects is always `default` and carries
+no meaning.
+
+**Book snapshot**: a full book image, written by a recorder to its snapshot
+stream. **Venue snapshot**: a full book image the venue sends. Always
+qualify "snapshot"; never use it for test outputs.
+
+**Segment spool**: the directory where recorders announce finalized
+segments (`MARKET_DATA_SEGMENT_SPOOL`).
+
+**Segment index**: the Postgres table `market_data_segments`, filled from the
+spool by `algo-mm-spool-ingest`.
+Replaces: metadata catalog, Postgres index, segment database.
+
+**Catalog**: the local manifest tree (`catalog.py`, `/data/algo-mm-catalog`).
+Not the segment index.
+
+**Upload**: copying segments to object storage. The unit is currently
+`algo-mm-catalog-upload`; it uploads segments, not the catalog.
+
+**Live stream**: normalized market data a recorder publishes on NATS.
+Replaces: live feed, live publication, feed publisher.
+
+**Checkpoint**: a recorder's resume state on disk. Not a book snapshot.
+
+## Venues And Instruments
+
+**Venue**: a place that lists instruments and accepts orders: Kuru, Crystal,
+Coinbase, and so on.
+Replaces: exchange (in new code and prose), source (for a venue). Persisted
+names keep `exchange` (Postgres, NATS, catalog paths).
+
+**Instrument**: one tradable book on one venue. Its **instrument ID** is
+`VENUE.SYMBOL`, for example `KURU.MONUSDC`.
+Replaces: market (as a synonym), pair, product.
+
+**Symbol**: the canonical part of an instrument ID after the dot, for
+example `MONUSDC`. Never the full instrument ID, and never the venue's own
+spelling.
+
+**Native ID**: the venue's own identifier for an instrument: a contract
+address (Kuru, Crystal), `market_id` (Perpl, Drake), `product_id`
+(Coinbase), `coin` (Hyperliquid), `inst_id` (OKX), and so on.
+Replaces: `symbol` when it holds `MON_USDC` or `MON/USDC`; `venue_symbol`
+when it holds the canonical symbol.
+
+## The Engine
+
+**Engine**: `MarketDataEngine`. It owns one Feed per instrument and the
+signal graph, and runs the packet callbacks. Signal replay, simulation, and
+live trading all drive the same Engine. A bare "engine" means this and
+nothing else; say `StrategyEngine` in full, and the on-chain recorder core
+is not an engine.
+
+**Feed**: the Engine's book state for one instrument (`crates/feed`). Use
+"feed" for nothing else.
+Replaces: "feed" for venue websocket streams (say **venue stream**), the
+live stream, and parsers (say **venue parser**). Config lists of
+instruments are `instruments`, not `feeds`.
+
+**Packet**: `MarketDataPacket`, the updates that share one source
+timestamp. **End of packet (EOP)**: the callbacks that run after every
+update in a packet is applied.
+
+**Update**: one normalized market-data change: a level change, an order
+change, or a trade.
+Replaces: delta (`BookDelta` on the live stream), event (for market data).
+
+**Event**: an order or execution event (`OrderEvent`). Not market data.
+
+**Signal**: a computed value in the signal graph. The crate is currently
+`valuation` and the graph is `ValuationRuntime`.
+Replaces: valuation.
+
+**Signal graph**: the set of signals the Engine evaluates, with their
+dependencies.
+Replaces: `ValuationRuntime`, signal engine, signal runtime.
+
+**Fair value signal**: the signal an actor quotes around.
+Replaces: the actor config key `valuation`.
+
+**PnL mark signal**: the signal used to mark positions for PnL.
+Replaces: `pnl_valuation`.
+
+**Clock**: time-driven callbacks and signals (`TimeClock`, `ClockSampler`).
+**Tick** means a price increment only.
+Replaces: "tick" for time (`ClockTick`, `on_clock_tick`).
+
+## Replay, Signal Replay, And Simulation
+
+Each step builds on the one before it.
+
+**Replay**: reading segments back as an ordered packet stream
+(`market_data::replay`).
+
+**Feed replay**: replay into the Engine's Feeds only, printing book state
+(`feed_replay`).
+
+**Signal replay**: replay through the Engine and signal graph, emitting a
+row whenever a sampler fires, with lookahead columns appended. Its output is
+a **signal table**. Signal replay tests, market stats, and model fitting are
+all built on it.
+Replaces: SignalDump, `signal_dump`, data capture, `DataCaptureSpec`,
+`DataCaptureConfig`, `capture_data()`, capture mode, `capture.csv`,
+`SIGNAL_CAPTURE_ROOT`, the `algo_trading.capture` package.
+
+**Sampler**: decides when signal replay emits a row (`TradeSampler`,
+`ClockSampler`, `EOPSignalSampler`, ...). Not a "trigger".
+
+**Lookahead**: a column holding a signal's value at a later time, used as a
+fitting target.
+
+**Strategy simulation**: replay through the Engine, signal graph, and
+actors, with orders filled by the **exchange simulator**
+(`OrderBookExchangeSimulator`). Outputs actions, responses, states, and a
+result.
+Replaces: backtest, historical strategy replay,
+`strategy_simulation_replay`.
+
+## Strategies And Actors
+
+**Strategy**: one configured trading unit: a set of actors sharing one
+position, PnL monitor, and wallet. Configured by `StrategyConfig`; run by
+one strategy process.
+
+**Actor**: a component inside a strategy that turns signals into order
+intents for one instrument (`Quoter`, `Aggressor`).
+
+**Instrument position**: a strategy's position in one instrument.
+Replaces: `ActorContext.strategy_position` (which holds the instrument
+position), `position_instr`.
+
+**Strategy position**: a strategy's total position across instruments.
+`strategy_position` in action records already means this.
+
+**Strategy process**: the `algo_mm_bot` process running one strategy.
+Replaces: bot, live runner.
+
+## Strategy Status
+
+A live strategy has three independent properties. Never collapse them into
+"running" or "stopped".
+
+**Execution mode** (CLI, fixed for the process): `--validate-only`,
+`--dry-run`, `--shadow-live`, or `--live`. Only `--live` sends real orders.
+
+**Strategy mode** (`StrategyMode`, changes at runtime): `Normal`,
+`ReducePosition`, their `*Paused` variants (entered automatically while the
+fair value is invalid, left when it recovers), and `Stopped` (cancels orders
+and sends no new ones until an operator sets a mode; entered on startup by
+default, by operator command, on shutdown, or by the submit-reject policy).
+Say "in `Stopped` mode", never just "stopped".
+
+**Process health** (from telemetry freshness): **online**, **stale**, or
+**offline**.
+Replaces: "running" for the process; the viewer's `Live` telemetry label.
+
+**Trading**: a strategy in `--live` execution mode whose strategy mode is
+`Normal` or `ReducePosition`. This is the only state in which it sends new
+orders.
+Replaces: "running" in the sense of placing orders, `--start-running`
+(which sets the initial strategy mode to `Normal`; use
+`--initial-strategy-mode`).
+
+Do not use **running** or **stopped** without one of these qualifiers. An
+online strategy in `Stopped` mode is common: it is connected, publishing
+telemetry, and accepting control commands, but not trading.
+
+**Live**: real-time, as opposed to replay. `--live` is the execution mode
+that sends real orders. Do not use "live" for an order state or for
+telemetry freshness.
+
+## Orders
+
+**Order intent**: what an actor asks for (`OrderIntent`).
+
+**Action**: an order request the strategy sends, as recorded in post-trade
+output. **Response**: the venue's reply, as recorded in post-trade output.
+
+**Resting**: an order on the book.
+Replaces: the `Live` variant of `OrderStatus` and `ActorOrderStatus`.
+
+**Fill**: an execution of one of our orders. **Trade**: a market trade
+print, ours or anyone's.
+
+**Quote**: the quote currency only (`quote_pnl`, `fee_quote`). Resting
+orders are orders.
+
+**Wallet**: the on-chain account a strategy trades from. **Private key**:
+the key that signs for it (`STRATEGY_PRIVATE_KEY`). One live strategy per
+wallet.
+
+## Tools And UIs
+
+**Market Data Viewer**: the live ladder and strategy telemetry UI. It has
+two parts: the **viewer server** (`crates/market_data_viewer`, unit
+`algo-mm-market-data-viewer`) and the **viewer web app**
+(`apps/market-data-viewer`).
+
+**Data Dashboard**: `data-dashboard`: segment availability and market
+stats. "The dashboard" means this.
+Replaces: availability dashboard, capture dashboard.
+
+**Signal Viewer**: the browser view of a signal replay trace
+(`--trace-json`).
+
+**Market stats**: the hourly job that runs signal replay over recent
+segments and feeds the Data Dashboard stats page.
+
+## Tests
+
+**Fixture**: a checked-in expected output that a test compares against:
+signal tables, simulation actions/responses/states/results.
+
+**Test data**: checked-in inputs a test reads, such as
+`tests/fixtures/market_data`. Not a fixture, even though it currently lives
+under `tests/fixtures/`.
+
+**Signal replay test**: a test that runs signal replay and compares the
+signal table to a fixture.
+Replaces: capture test, data capture test.
+
+**Simulation test**: a test that runs strategy simulation and compares its
+outputs to a fixture.
+
+## Naming Conventions
+
+- Timestamps are integer nanoseconds with an `_ns` suffix: `init_ns`,
+  `start_ns`, `end_ns`. Replaces `init_ts`/`start_ts`/`end_ts` and `stop_ns`.
+- The same object has the same name in Python and Rust. Use `*Config` for
+  configuration objects and `*Params` for tunables inside a config. Replaces
+  `*Spec` (where it means config) and `*Settings`.
+- Use "venue", not "exchange", in new code, except in persisted names.

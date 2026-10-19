@@ -97,6 +97,7 @@ How orders behave once a strategy sends them, and where replay and live differ.
 
 ## Reference
 
+- [Glossary](glossary.md): canonical terms and the names they replace.
 - [Config Schema](reference/config-schema.md)
 - [CLI Commands](reference/cli-commands.md)
 

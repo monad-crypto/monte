@@ -10,6 +10,13 @@
 - Explain both what changed and why when the context is not obvious.
 - Bias toward brevity. Less-important changes should be more brief.
 
+## Terminology
+
+- Use the terms in `docs/glossary.md` in code, docs, config, and commit
+  messages. Do not introduce a synonym for a term it defines; when touching
+  code that uses a name the glossary lists as replaced, prefer the canonical
+  term in new code.
+
 ## Python And Rust Module Size
 
 - Try to avoid creating long Python or Rust files (>800 LOC). If a file grows
