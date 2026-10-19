@@ -1606,7 +1606,6 @@ pub struct KuruRpcTransactionClient {
     rpc_url: String,
     signer: EvmLocalSigner,
     chain_id: u64,
-    next_nonce: Option<u64>,
     gas_limit: Option<u64>,
     max_fee_per_gas_wei: Option<u128>,
     max_priority_fee_per_gas_wei: Option<u128>,
@@ -1624,7 +1623,6 @@ impl KuruRpcTransactionClient {
             rpc_url: config.rpc_url,
             signer,
             chain_id: config.chain_id.unwrap_or(0),
-            next_nonce: None,
             gas_limit: config.gas_limit,
             max_fee_per_gas_wei: config.max_fee_per_gas_wei,
             max_priority_fee_per_gas_wei: config.max_priority_fee_per_gas_wei,
@@ -1696,16 +1694,6 @@ impl KuruRpcTransactionClient {
         })
     }
 
-    fn next_nonce(&mut self) -> Result<u64, KuruClientError> {
-        if let Some(nonce) = self.next_nonce {
-            self.next_nonce = Some(nonce + 1);
-            return Ok(nonce);
-        }
-
-        let nonce = self.fetch_pending_nonce()?;
-        self.next_nonce = Some(nonce + 1);
-        Ok(nonce)
-    }
     fn fetch_pending_nonce(&self) -> Result<u64, KuruClientError> {
         self.rpc_hex_u64(
             "eth_getTransactionCount",
@@ -1823,12 +1811,7 @@ struct SignedKuruTransaction {
 /// reusable nonces are worthless; only a refetch recovers. Every other rejection
 /// leaves the nonce unused and reusable.
 fn is_nonce_error(error: &KuruClientError) -> bool {
-    let message = error.message().to_ascii_lowercase();
-    message.contains("nonce too low")
-        || message.contains("nonce too high")
-        || message.contains("invalid nonce")
-        || message.contains("incorrect nonce")
-        || message.contains("nonce has already been used")
+    crate::evm_nonce::is_nonce_error(error.message())
 }
 
 struct KuruRpcReceiptClient {

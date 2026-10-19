@@ -17,12 +17,12 @@
 //! out the live ones a second time. A nonce error means the chain disagrees with
 //! the whole sequence, so that alone forces a refetch.
 
-use std::collections::BTreeSet;
 use std::sync::atomic::{AtomicBool, AtomicUsize};
 use std::sync::{Mutex, Weak};
 use std::time::Instant;
 
 use super::*;
+use crate::evm_nonce::NonceSequence;
 
 const SYNC_SEND_TIMEOUT: Duration = Duration::from_secs(10);
 /// EIP-7966 "no receipt before the node's timeout" (5 s on Monad): may still land.
@@ -64,7 +64,7 @@ pub(super) fn spawn(
         action_timing_tx,
         fatal_tx,
         nonce_stale: Arc::new(AtomicBool::new(false)),
-        free_nonces: Arc::new(Mutex::new(BTreeSet::new())),
+        nonces: Arc::new(Mutex::new(NonceSequence::default())),
         in_flight: Arc::new(AtomicUsize::new(0)),
     };
     thread::Builder::new()
@@ -111,9 +111,9 @@ struct SyncSender {
     fatal_tx: mpsc::Sender<KuruClientError>,
     /// Set after a nonce error; the signer then re-fetches the nonce.
     nonce_stale: Arc<AtomicBool>,
-    /// Nonces that were allocated but never reached the chain. Reused before any
-    /// new nonce, so the gap they leave cannot strand live higher-nonce sends.
-    free_nonces: Arc<Mutex<BTreeSet<u64>>>,
+    /// The local sequence, shared with send threads that release a nonce whose
+    /// transaction never reached the chain.
+    nonces: Arc<Mutex<NonceSequence>>,
     /// Sends that have been signed but have not finished. The signer drains this
     /// before refreshing the nonce so a refresh cannot reissue a live nonce.
     in_flight: Arc<AtomicUsize>,
@@ -138,35 +138,17 @@ impl SyncSender {
         if self.nonce_stale.swap(false, Ordering::Relaxed) {
             // A refetch must not race sends that have not reached the node yet.
             self.await_quiesced();
-            // A refetched sequence supersedes anything held for reuse.
-            self.clear_free_nonces();
-            client.next_nonce = None;
+            self.nonces().reset();
         }
-        if let Some(nonce) = self.take_free_nonce() {
-            return Ok(nonce);
-        }
-        client.next_nonce()
+        self.nonces().allocate(|| client.fetch_pending_nonce())
     }
 
-    fn clear_free_nonces(&self) {
-        self.free_nonces
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .clear();
-    }
-
-    fn take_free_nonce(&self) -> Option<u64> {
-        self.free_nonces
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .pop_first()
+    fn nonces(&self) -> std::sync::MutexGuard<'_, NonceSequence> {
+        self.nonces.lock().unwrap_or_else(|e| e.into_inner())
     }
 
     fn release_nonce(&self, nonce: u64) {
-        self.free_nonces
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .insert(nonce);
+        self.nonces().release(nonce);
     }
 
     /// Start a send on its own thread. Refuses once `MAX_IN_FLIGHT_SENDS` are
@@ -432,7 +414,7 @@ mod tests {
             action_timing_tx: mpsc::channel().0,
             fatal_tx,
             nonce_stale: Arc::new(AtomicBool::new(false)),
-            free_nonces: Arc::new(Mutex::new(BTreeSet::new())),
+            nonces: Arc::new(Mutex::new(NonceSequence::default())),
             in_flight: Arc::new(AtomicUsize::new(0)),
         }
     }
