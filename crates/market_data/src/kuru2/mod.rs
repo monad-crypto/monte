@@ -21,6 +21,7 @@ mod venue;
 
 pub use archive::run_from_env;
 
+use algo_mm_venues::kuru2::quote::QuoteScales;
 use anyhow::{Context, Result, ensure};
 use serde::{Deserialize, Serialize};
 use std::path::Path;
@@ -60,6 +61,15 @@ impl Kuru2Market {
 
     pub(crate) fn size(&self, raw: u128) -> f64 {
         raw as f64 / self.size_precision() as f64
+    }
+
+    /// The market's quote conversion, shared with order entry.
+    pub(crate) fn quote_scales(&self) -> QuoteScales {
+        QuoteScales::new(
+            self.price_precision,
+            self.size_precision(),
+            u32::from(self.quote_decimals),
+        )
     }
 
     /// Raw base atoms per raw order-size unit.

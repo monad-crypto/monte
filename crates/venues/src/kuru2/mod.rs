@@ -5,3 +5,4 @@
 //! The orderbook reports book changes and fills as packed events, decoded by
 //! [`packed`]; capture and order entry both read them.
 pub mod packed;
+pub mod quote;

@@ -14,19 +14,6 @@ struct OperationResult {
     fills: Vec<(TradeRecord, f64)>,
 }
 
-/// Raw quote atoms of one fill: a bid maker's floors both stages, an ask
-/// maker's ceils (the contract's match-wide ceiling, to within an atom).
-fn fill_quote_atoms(params: &KuruOrderBookParams, record: &TradeRecord) -> u128 {
-    let scale = 10u128.pow(params.quote_asset_decimals);
-    let price = u128::from(record.price);
-    if record.maker_is_buy {
-        quote_atoms(params, record.price, record.fill_size)
-    } else {
-        let numerator = price.saturating_mul(record.fill_size).saturating_mul(scale);
-        numerator.div_ceil(params.size_precision * u128::from(params.price_precision))
-    }
-}
-
 /// Group the receipt's records by operation, and apply what they say about
 /// our own orders to the slot book.
 fn read_receipt(
@@ -85,7 +72,11 @@ fn read_receipt(
                     continue;
                 }
                 // One match ends here: its taker fee is ceiled once.
-                let quotes: Vec<u128> = run.iter().map(|r| fill_quote_atoms(params, r)).collect();
+                let scales = quote_scales(params);
+                let quotes: Vec<u128> = run
+                    .iter()
+                    .map(|r| scales.fill(r.maker_is_buy, u64::from(r.price), r.fill_size))
+                    .collect();
                 let total: u128 = quotes.iter().sum();
                 let fee_atoms =
                     (total * u128::from(trades.effective_taker_fee_pps)).div_ceil(PPS_DENOMINATOR);

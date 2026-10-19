@@ -21,6 +21,8 @@ pub(crate) struct PassiveDepth {
     pub ask_size: u128,
 }
 
+/// The inverse of the shared quote conversion: what a quote amount buys. Only
+/// a band needs it, so unlike the forward conversion it is not shared.
 struct Scales {
     size_precision: BigUint,
     price_precision: BigUint,
@@ -36,21 +38,16 @@ impl Scales {
         }
     }
 
-    /// Raw quote atoms for `size` at `price`, floored at both stages.
-    fn quote_amount(&self, price: u64, size: u128) -> BigUint {
-        let units = BigUint::from(price) * BigUint::from(size) / &self.size_precision;
-        units * &self.quote_scale / &self.price_precision
-    }
-
     /// Raw order size `quote` atoms buy at `price`, floored at both stages.
-    fn base_from_quote(&self, price: u64, quote: &BigUint) -> BigUint {
-        let units = quote * &self.price_precision / &self.quote_scale;
+    fn base_from_quote(&self, price: u64, quote: u128) -> BigUint {
+        let units = BigUint::from(quote) * &self.price_precision / &self.quote_scale;
         units * &self.size_precision / BigUint::from(price)
     }
 }
 
 pub(crate) fn passive_depth(market: &Kuru2Market, band: &PassiveBand) -> PassiveDepth {
     let scales = Scales::new(market);
+    let quote = market.quote_scales();
     let bid_price = u64::from(band.low_price);
     let ask_price = bid_price + market.passive_spread_ticks * market.tick_size;
     let ref_price = (bid_price + ask_price) / 2;
@@ -58,12 +55,12 @@ pub(crate) fn passive_depth(market: &Kuru2Market, band: &PassiveBand) -> Passive
     let bid_size = if band.quote_at_low == 0 || bid_price == 0 {
         0
     } else {
-        let raw = scales.base_from_quote(bid_price, &BigUint::from(band.quote_at_low));
+        let raw = scales.base_from_quote(bid_price, band.quote_at_low);
         let cap = u128::MAX / market.base_size_multiplier().max(1);
         let size = raw.to_u128().unwrap_or(u128::MAX).min(cap).min(U96_MAX);
-        let edge_quote = scales.quote_amount(bid_price, size);
-        let principal_base = scales.base_from_quote(ref_price, &edge_quote);
-        if edge_quote.is_zero() || principal_base.is_zero() {
+        let edge_quote = quote.floor(bid_price, size);
+        let principal_base = scales.base_from_quote(ref_price, edge_quote);
+        if edge_quote == 0 || principal_base.is_zero() {
             0
         } else {
             size
@@ -74,7 +71,7 @@ pub(crate) fn passive_depth(market: &Kuru2Market, band: &PassiveBand) -> Passive
         0
     } else {
         let size = band.base_at_high.min(U96_MAX);
-        if scales.quote_amount(ref_price, size).is_zero() {
+        if quote.floor(ref_price, size) == 0 {
             0
         } else {
             size

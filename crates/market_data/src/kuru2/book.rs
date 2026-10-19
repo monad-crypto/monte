@@ -22,8 +22,6 @@ use algo_mm_venues::kuru2::packed::{
     BookRecord, BookRecordKind, PPS_DENOMINATOR, PassiveBand, TradeRecord,
 };
 use anyhow::{Context, Result};
-use num_bigint::BigUint;
-use num_traits::ToPrimitive;
 use std::collections::{BTreeMap, HashMap};
 
 /// Raw `(price, size)` levels, best first.
@@ -260,26 +258,6 @@ impl Kuru2Book {
         )]
     }
 
-    /// Raw quote atoms one maker fill settles. Bids floor both conversion
-    /// stages. An active ask's credit is the change in a match-wide ceiling,
-    /// which this approximates per record to within one quote atom.
-    fn fill_quote(&self, maker_side: Side, price_raw: u64, fill_raw: u128) -> u128 {
-        let market = &self.market;
-        let price = BigUint::from(price_raw);
-        let fill = BigUint::from(fill_raw);
-        let size_precision = BigUint::from(market.size_precision());
-        let price_precision = BigUint::from(market.price_precision);
-        let quote_scale = BigUint::from(10u32).pow(u32::from(market.quote_decimals));
-        let quote = match maker_side {
-            Side::Buy => price * fill / size_precision * quote_scale / price_precision,
-            Side::Sell => {
-                let denominator = size_precision * price_precision;
-                (price * fill * quote_scale + &denominator - 1u32) / denominator
-            }
-        };
-        quote.to_u128().unwrap_or(u128::MAX)
-    }
-
     fn apply_trade(
         &mut self,
         ctx: &LogContext,
@@ -328,7 +306,10 @@ impl Kuru2Book {
             remaining,
         );
         let quote_scale = 10f64.powi(i32::from(self.market.quote_decimals));
-        let fill_quote = self.fill_quote(maker_side, price_raw, record.fill_size);
+        let fill_quote =
+            self.market
+                .quote_scales()
+                .fill(record.maker_is_buy, price_raw, record.fill_size);
         let maker_fee_atoms = fill_quote * u128::from(record.maker_fee_pps) / PPS_DENOMINATOR;
         vec![MarketDataUpdate::kuru2_trade_order(
             self.instrument.clone(),

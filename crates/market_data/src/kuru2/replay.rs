@@ -7,12 +7,10 @@
 use super::Kuru2Config;
 use super::book::Kuru2Book;
 use super::store::{
-    StoredSnapshot, from_stored_event, incremental_partition_root, read_incremental_file,
-    read_snapshot_file, snapshot_partition_root,
+    from_stored_event, incremental_partition_root, newest_snapshot_at_or_before,
+    read_incremental_file,
 };
-use crate::avro_files::{
-    discover_avro_files, discover_avro_files_at_or_before, ensure_avro_files_cover_end,
-};
+use crate::avro_files::{discover_avro_files, ensure_avro_files_cover_end};
 use crate::replay::continuation::ReplayContinuation;
 use crate::replay::{canonical_market_data_config_path, collect_packets};
 use algo_mm_core::{InstrumentId, Timestamp};
@@ -83,7 +81,7 @@ impl Kuru2HistoricalSource {
 
         let mut incremental_start = start;
         if !continuing {
-            match latest_snapshot(root, &address, start)? {
+            match newest_snapshot_at_or_before(root, &address, start)? {
                 Some(snapshot) => {
                     let book = Kuru2Book::from_snapshot(market.clone(), &snapshot)?;
                     packets.push(MarketDataPacket::new(vec![
@@ -168,19 +166,4 @@ impl Kuru2HistoricalSource {
         }
         Ok(packets)
     }
-}
-
-fn latest_snapshot(root: &Path, address: &str, target_ns: i64) -> Result<Option<StoredSnapshot>> {
-    for path in
-        discover_avro_files_at_or_before(&snapshot_partition_root(root, address), target_ns)?
-    {
-        let best = read_snapshot_file(&path)?
-            .into_iter()
-            .filter(|snapshot| snapshot.snapshot_timestamp_ns <= target_ns)
-            .max_by_key(|snapshot| snapshot.snapshot_timestamp_ns);
-        if best.is_some() {
-            return Ok(best);
-        }
-    }
-    Ok(None)
 }

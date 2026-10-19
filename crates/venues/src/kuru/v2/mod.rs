@@ -27,6 +27,7 @@ use crate::kuru2::packed::{
     BOOK_UPDATES_PACKED_TOPIC0, BookRecord, BookRecordKind, Outcome, PPS_DENOMINATOR,
     TRADES_PACKED_TOPIC0, TradeRecord, decode_book_updates, decode_trades,
 };
+use crate::kuru2::quote::QuoteScales;
 use algo_mm_execution::CANCEL_BATCH_ROLLBACK_REASON;
 use slots::SlotBook;
 use std::sync::Mutex;
@@ -290,11 +291,14 @@ fn raw_size(params: &KuruOrderBookParams, size: f64) -> Result<u128, KuruClientE
     Ok(raw)
 }
 
-/// Raw quote atoms `size` is worth at `price`, floored as the contract does.
-fn quote_atoms(params: &KuruOrderBookParams, price: u32, size: u128) -> u128 {
-    let units = u128::from(price).saturating_mul(size) / params.size_precision;
-    units.saturating_mul(10u128.pow(params.quote_asset_decimals))
-        / u128::from(params.price_precision)
+/// The market's quote conversion, shared with capture so both round the way
+/// the contract does.
+pub(super) fn quote_scales(params: &KuruOrderBookParams) -> QuoteScales {
+    QuoteScales::new(
+        params.price_precision,
+        params.size_precision,
+        params.quote_asset_decimals,
+    )
 }
 
 fn ensure_min_notional(
@@ -303,7 +307,7 @@ fn ensure_min_notional(
     price: u32,
     size: u128,
 ) -> Result<(), KuruClientError> {
-    let quote = quote_atoms(params, price, size);
+    let quote = quote_scales(params).floor(u64::from(price), size);
     if quote < ctx.min_quote_notional {
         return Err(KuruClientError::new(format!(
             "order is worth {quote} quote atoms, below the KURU2 minimum of {}",

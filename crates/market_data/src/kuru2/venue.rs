@@ -8,11 +8,9 @@ use super::book::Kuru2Book;
 use super::chain::l2_book;
 use super::events::{MARKET_TOPIC0S, decode_log};
 use super::store::{
-    INCREMENTAL, ROOT_DIR, SNAPSHOT, StoredSnapshot, read_snapshot_file, snapshot_partition_root,
-    to_stored_event,
+    INCREMENTAL, ROOT_DIR, SNAPSHOT, StoredSnapshot, newest_snapshot_at_or_before, to_stored_event,
 };
 use super::{Kuru2Config, Kuru2Market};
-use crate::avro_files::discover_avro_files_at_or_before;
 use crate::evm_rpc::{EvmRpcClient, RpcLog};
 use crate::onchain::{
     BlockOutput, BlockRef, DatasetSpec, Datasets, MarketKey, OnchainVenue, Seed, SeedBlock,
@@ -69,25 +67,6 @@ impl Kuru2Venue {
     }
 }
 
-/// `market`'s newest archived snapshot at or before `target_ns`.
-fn newest_snapshot(
-    root: &Path,
-    market: &Kuru2Market,
-    target_ns: i64,
-) -> Result<Option<StoredSnapshot>> {
-    let partition = snapshot_partition_root(root, &market.address.to_ascii_lowercase());
-    for path in discover_avro_files_at_or_before(&partition, target_ns)? {
-        let newest = read_snapshot_file(&path)?
-            .into_iter()
-            .filter(|snapshot| snapshot.snapshot_timestamp_ns <= target_ns)
-            .max_by_key(|snapshot| snapshot.snapshot_timestamp_ns);
-        if newest.is_some() {
-            return Ok(newest);
-        }
-    }
-    Ok(None)
-}
-
 /// Every market's book from one archived snapshot boundary at or before
 /// `target_ns`, and the block it is valid as of. `None` when nothing is
 /// archived.
@@ -96,6 +75,15 @@ fn newest_snapshot(
 /// leaves some markets a window ahead of others. Every book must be valid as
 /// of the same block, since capture resumes after it, so all are read at the
 /// newest boundary that every archived market reached.
+/// `market`'s newest archived snapshot at or before `target_ns`.
+fn newest_snapshot(
+    root: &Path,
+    market: &Kuru2Market,
+    target_ns: i64,
+) -> Result<Option<StoredSnapshot>> {
+    newest_snapshot_at_or_before(root, &market.address.to_ascii_lowercase(), target_ns)
+}
+
 pub(crate) fn recover(
     root: &Path,
     markets: &[Kuru2Market],
