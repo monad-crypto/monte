@@ -106,8 +106,8 @@ An Actor config has these fields:
 - `type`: `Quoter` or `Aggressor`.
 - `instrument`: the instrument the Actor trades.
 - `quantity`: order size in base units.
-- `max_position`: maximum intended long or short Strategy position, in base
-  units.
+- `max_position`: maximum intended long or short position in the Actor's
+  instrument, in base units.
 - `baseline_edge_bps`: edge required when the Strategy is flat.
 - `prop_skew_entry`: skew applied to trades that increase position.
 - `prop_skew_exit`: skew applied to trades that reduce position.

@@ -40,7 +40,6 @@ const ACTIONS_CSV_HEADER: &[&str] = &[
     "order_type",
     "time_in_force",
     "position_instr",
-    "strategy_position",
     "fair_value_signal_id",
     "fair_value",
     "fair_value_is_valid",
@@ -73,7 +72,6 @@ const RESPONSES_CSV_HEADER: &[&str] = &[
     "remaining_quantity",
     "fee_quote",
     "position_instr_after_fill",
-    "strategy_position_after_fill",
     "fair_value_signal_id",
     "fair_value",
     "fair_value_is_valid",
@@ -650,7 +648,6 @@ fn write_action_csv_row(
     row.field_option_str(record.order_type.map(order_type_text))?;
     row.field_option_str(record.time_in_force.map(time_in_force_text))?;
     row.field_display(record.position_instr)?;
-    row.field_display(record.strategy_position)?;
     row.field_display_escaped(&record.fair_value_signal_id)?;
     row.field_display(record.fair_value)?;
     row.field_display(record.fair_value_is_valid)?;
@@ -867,7 +864,6 @@ fn write_response_csv_row(
             row.field_display(record.remaining_quantity)?;
             row.field_display(record.fee_quote)?;
             row.field_display(record.position_instr_after_fill)?;
-            row.field_display(record.strategy_position_after_fill)?;
             row.field_display_escaped(&record.fair_value_signal_id)?;
             row.field_display(record.fair_value)?;
             row.field_display(record.fair_value_is_valid)?;
@@ -913,7 +909,6 @@ fn write_response_event_csv_row(
         write_response_event_remaining_quantity(row, response_type, action)?;
         row.field_str("0")?;
         row.field_display(action.position_instr)?;
-        row.field_display(action.strategy_position)?;
         row.field_display_escaped(&action.fair_value_signal_id)?;
         row.field_display(action.fair_value)?;
         row.field_display(action.fair_value_is_valid)?;
@@ -1197,7 +1192,6 @@ mod tests {
             order_type: Some(OrderType::Limit),
             time_in_force: Some(TimeInForce::Gtc),
             position_instr: 0.0,
-            strategy_position: 0.0,
             fair_value_signal_id: SignalId::from("Midpoint:fair"),
             fair_value: 100.0,
             fair_value_is_valid: true,
@@ -1291,7 +1285,7 @@ mod tests {
                 .contains("101,,,,,,accepted,,Strategy:s,42,Quoter:q,Quoter,1,venue-1,0xsubmit")
         );
         assert!(responses.contains(
-            "101,,,,,,accepted,,Strategy:s,42,Quoter:q,Quoter,1,venue-1,0xsubmit,KURU.MONUSDC,buy,99.98,1000,1000,0,0,0,Midpoint:fair,100,true,,,,"
+            "101,,,,,,accepted,,Strategy:s,42,Quoter:q,Quoter,1,venue-1,0xsubmit,KURU.MONUSDC,buy,99.98,1000,1000,0,0,Midpoint:fair,100,true,,,,"
         ));
         assert!(responses.contains(
             "103,,,,,,rejected,post_only_would_cross_resting_liquidity,Strategy:s,42,Quoter:q,Quoter,2,,0xrejected"
@@ -1326,7 +1320,6 @@ mod tests {
             order_type: Some(OrderType::Limit),
             time_in_force: Some(TimeInForce::Gtc),
             position_instr: 0.0,
-            strategy_position: 0.0,
             fair_value_signal_id: SignalId::from("Midpoint:fair"),
             fair_value: 100.0,
             fair_value_is_valid: true,
@@ -1361,7 +1354,7 @@ mod tests {
 
         let (_actions, responses) = writer.into_strings();
         assert!(responses.contains(
-            "101,,,,,,accepted,,Strategy:s,42,Quoter:q,Quoter,1,venue-1,0xsubmit,KURU.MONUSDC,buy,99.98,1000,1000,0,0,0,Midpoint:fair,100,true,,98.5,9,100.5,19"
+            "101,,,,,,accepted,,Strategy:s,42,Quoter:q,Quoter,1,venue-1,0xsubmit,KURU.MONUSDC,buy,99.98,1000,1000,0,0,Midpoint:fair,100,true,,98.5,9,100.5,19"
         ));
         assert!(!responses.contains("99,10,101,20"));
     }
@@ -1398,7 +1391,6 @@ mod tests {
             order_type: Some(OrderType::Limit),
             time_in_force: Some(TimeInForce::Gtc),
             position_instr: 0.0,
-            strategy_position: 0.0,
             fair_value_signal_id: SignalId::from("Midpoint:fair"),
             fair_value: 100.0,
             fair_value_is_valid: true,

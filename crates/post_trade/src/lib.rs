@@ -125,7 +125,6 @@ pub struct DecisionContextRecord {
     pub prod_strategy_id: u64,
     pub actor_type: String,
     pub strategy_mode: RecordStrategyMode,
-    pub strategy_position: f64,
     pub position_instr: f64,
     pub fair_value_signal_id: SignalId,
     pub fair_value: f64,
@@ -140,7 +139,6 @@ impl DecisionContextRecord {
         prod_strategy_id: u64,
         actor_type: impl Into<String>,
         strategy_mode: StrategyMode,
-        strategy_position: f64,
         position_instr: f64,
         fair_value_signal_id: impl Into<SignalId>,
         fair_value: &SignalSnapshot,
@@ -151,7 +149,6 @@ impl DecisionContextRecord {
             prod_strategy_id,
             actor_type: actor_type.into(),
             strategy_mode: strategy_mode.into(),
-            strategy_position,
             position_instr,
             fair_value_signal_id: fair_value_signal_id.into(),
             fair_value: fair_value.value.as_f64().unwrap_or(0.0),
@@ -187,7 +184,6 @@ pub struct ActionRecord {
     pub quantity: Option<f64>,
     pub order_type: Option<OrderType>,
     pub time_in_force: Option<TimeInForce>,
-    pub strategy_position: f64,
     pub position_instr: f64,
     pub fair_value_signal_id: SignalId,
     pub fair_value: f64,
@@ -251,7 +247,6 @@ impl ActionRecord {
                 quantity: Some(request.quantity),
                 order_type: Some(request.order_type),
                 time_in_force: Some(request.time_in_force),
-                strategy_position: context.strategy_position,
                 position_instr: context.position_instr,
                 fair_value_signal_id: context.fair_value_signal_id,
                 fair_value: context.fair_value,
@@ -282,7 +277,6 @@ impl ActionRecord {
                     quantity: order_quantity,
                     order_type,
                     time_in_force,
-                    strategy_position: context.strategy_position,
                     position_instr: context.position_instr,
                     fair_value_signal_id: context.fair_value_signal_id,
                     fair_value: context.fair_value,
@@ -309,7 +303,6 @@ impl ActionRecord {
                 quantity: Some(request.quantity),
                 order_type: Some(OrderType::Limit),
                 time_in_force: Some(TimeInForce::Gtc),
-                strategy_position: context.strategy_position,
                 position_instr: context.position_instr,
                 fair_value_signal_id: context.fair_value_signal_id,
                 fair_value: context.fair_value,
@@ -340,7 +333,6 @@ pub struct FillRecord {
     pub remaining_quantity: f64,
     pub fee_quote: f64,
     pub position_instr_after_fill: f64,
-    pub strategy_position_after_fill: f64,
     pub fair_value_signal_id: SignalId,
     pub fair_value: f64,
     pub fair_value_is_valid: bool,
@@ -386,7 +378,6 @@ impl FillRecord {
             remaining_quantity: order.remaining_quantity,
             fee_quote: *fee_quote,
             position_instr_after_fill: context.position_instr,
-            strategy_position_after_fill: context.strategy_position,
             fair_value_signal_id: context.fair_value_signal_id,
             fair_value: context.fair_value,
             fair_value_is_valid: context.fair_value_is_valid,
@@ -579,7 +570,6 @@ mod tests {
         assert_eq!(record.prod_strategy_id, 42);
         assert_eq!(record.remaining_quantity, 900.0);
         assert_eq!(record.position_instr_after_fill, 50.0);
-        assert_eq!(record.strategy_position_after_fill, 50.0);
         assert_close(
             record.fill_edge_bps.unwrap(),
             (100.0 / 99.0 - 1.0) * 10_000.0,
@@ -783,7 +773,6 @@ mod tests {
             42,
             "Quoter",
             StrategyMode::Normal,
-            50.0,
             50.0,
             "Midpoint:fair",
             &SignalSnapshot {

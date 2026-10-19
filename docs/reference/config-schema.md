@@ -45,7 +45,7 @@ config and by historical simulation.
 | `signals` | no | Signal graph definitions used by Actors, PnL valuation, and any composed Signals. |
 | `feeds` | no | Feed subscriptions. Python `Strategy` normally infers these from Actors and Signals. |
 | `global_position_projectors` | no | Projectors that convert instrument positions into equivalent positions for actors. |
-| `starting_position` | no | Legacy single-instrument starting position. |
+| `starting_position` | no | Legacy single-instrument starting position. Rejected when actors trade more than one instrument or when `starting_positions` is set. |
 | `starting_positions` | no | Instrument-keyed starting positions. Prefer this for multi-instrument strategies. |
 | `max_short_position` | no | Optional risk parameter for total short exposure. |
 | `pnl_valuation` | no | Signal ID or instrument-to-Signal-ID map used to mark inventory for PnL monitoring. |
@@ -206,7 +206,9 @@ The summary JSON printed by the runner has top-level `pnl`, `closed_usd`, and
 `ending_position`, `num_fills`, `volume`, `pass_volume`, `aggr_volume`,
 `num_submit_attempts`, `num_submit_rejects`, `num_submit_successes`,
 `num_cancel_attempts`, `num_cancel_rejects`, `num_cancel_successes`,
-`min_position`, `max_position`, and `ending_mark_price`.
+`min_position`, `max_position`, and `ending_mark_price`. Positions in
+`instr_stats` are that instrument's own position; they are never summed
+across instruments, which can trade in different units.
 
 ## Validation Notes
 

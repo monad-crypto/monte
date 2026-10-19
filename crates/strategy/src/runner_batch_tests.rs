@@ -142,7 +142,6 @@ fn partial_batch_failure_preserves_both_legs_until_timing_arrives() {
                     prod_strategy_id: 0,
                     actor_type: "Quoter".into(),
                     strategy_mode: RecordStrategyMode::Normal,
-                    strategy_position: 0.0,
                     position_instr: 0.0,
                     fair_value_signal_id: "Midpoint:fair".into(),
                     fair_value: 100.0,

@@ -177,8 +177,9 @@ Historical simulation writes three main CSV streams:
 - `responses.csv`: simulated `accepted`, `rejected`, `cancel_accepted`,
   `cancel_rejected`, `modify_accepted`, `modify_rejected`, `expired`, and
   `fill` rows.
-- `states.csv`: Strategy mode, position, PnL, drawdown, and fair-value validity
-  snapshots.
+- `states.csv`: Strategy mode, PnL, drawdown, and fair-value validity
+  snapshots. Positions are per instrument, so they are in `actions.csv`
+  (`position_instr`) and `responses.csv` (`position_instr_after_fill`).
 
 Response rows preserve the action-response model: a venue-facing action should
 have a venue or simulator response row even when the response is stale and does

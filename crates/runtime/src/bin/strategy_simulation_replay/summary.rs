@@ -136,7 +136,7 @@ impl SimulationSummaryBuilder {
             .entry(record.instrument.clone())
             .or_insert_with(|| InstrumentStatsBuilder::new(0.0));
         builder.observe_fill(&record.actor_type, record.liquidity, record.quantity);
-        builder.observe_position(record.strategy_position_after_fill);
+        builder.observe_position(record.position_instr_after_fill);
     }
 
     pub(crate) fn record_response(&mut self, response: &SimulationResponseRecord) -> Result<()> {

@@ -38,30 +38,32 @@ fn seed_feeds(engine: &mut StrategyEngine) {
 }
 
 #[test]
-fn computes_position_and_pnl_from_process_launch() {
-    let state = StrategyState::new(-50_000.0, 5.0, DrawdownParams::new(500.0, 1500.0));
+fn pnl_is_measured_from_the_launch_position_value() {
+    let state = StrategyState::new(5.0, -50_000.0 * 5.0, DrawdownParams::new(500.0, 1500.0));
 
-    assert_eq!(state.position(), -50_000.0);
-    assert_eq!(state.pnl(5.0), 0.0);
-    assert_eq!(state.pnl(5.50), -25_000.0);
+    assert_eq!(state.pnl_from_position_value(-50_000.0 * 5.0), 0.0);
+    assert_eq!(state.pnl_from_position_value(-50_000.0 * 5.50), -25_000.0);
 }
 
 #[test]
 fn first_valid_fair_value_initializes_launch_mark() {
-    let mut state =
-        StrategyState::waiting_for_initial_fair_value(-50_000.0, DrawdownParams::new(0.0, 0.0));
+    let mut state = StrategyState::waiting_for_initial_fair_value(DrawdownParams::new(0.0, 0.0));
+    let position = -50_000.0;
 
     assert!(!state.launch_fair_value_initialized);
-    assert_eq!(state.mark_to_fair_value(&fair_value(5.0, false)), None);
+    assert_eq!(
+        mark_at(&mut state, position, position, fair_value(5.0, false), 0),
+        None
+    );
     assert_eq!(state.mode, StrategyMode::NormalPaused);
 
-    let initial = state.mark_to_fair_value(&fair_value(5.0, true)).unwrap();
+    let initial = mark_at(&mut state, position, position, fair_value(5.0, true), 0).unwrap();
     assert!(state.launch_fair_value_initialized);
     assert_eq!(state.starting_position_fair_value, 5.0);
     assert_eq!(initial.pnl, 0.0);
     assert_eq!(initial.mode, StrategyMode::Normal);
 
-    let repriced = state.mark_to_fair_value(&fair_value(5.50, true)).unwrap();
+    let repriced = mark_at(&mut state, position, position, fair_value(5.50, true), 0).unwrap();
     assert_eq!(repriced.pnl, -25_000.0);
 }
 
@@ -70,12 +72,12 @@ fn pnl_monitor_enters_reduce_and_shutdown_modes() {
     let mut state = flat_state(DrawdownParams::new(500.0, 1500.0));
     state.quote_pnl = -600.0;
 
-    let reduce = state.mark_to_fair_value(&fair_value(100.0, true)).unwrap();
+    let reduce = mark(&mut state, fair_value(100.0, true)).unwrap();
     assert_eq!(reduce.mode, StrategyMode::ReducePosition);
     assert_eq!(reduce.drawdown, 600.0);
 
     state.quote_pnl = -1600.0;
-    let shutdown = state.mark_to_fair_value(&fair_value(100.0, true)).unwrap();
+    let shutdown = mark(&mut state, fair_value(100.0, true)).unwrap();
     assert_eq!(shutdown.mode, StrategyMode::Stopped);
     assert_eq!(shutdown.drawdown, 1600.0);
 }
@@ -84,26 +86,26 @@ fn pnl_monitor_enters_reduce_and_shutdown_modes() {
 fn invalid_fair_value_pauses_and_valid_fair_value_resumes_strategy() {
     let mut state = flat_state(DrawdownParams::new(500.0, 1500.0));
 
-    assert_eq!(state.mark_to_fair_value(&fair_value(100.0, false)), None);
+    assert_eq!(mark(&mut state, fair_value(100.0, false)), None);
     assert_eq!(state.mode, StrategyMode::NormalPaused);
 
-    let resumed = state.mark_to_fair_value(&fair_value(100.0, true)).unwrap();
+    let resumed = mark(&mut state, fair_value(100.0, true)).unwrap();
     assert_eq!(resumed.mode, StrategyMode::Normal);
     assert_eq!(state.mode, StrategyMode::Normal);
 
     state.quote_pnl = -600.0;
-    let reduce = state.mark_to_fair_value(&fair_value(100.0, true)).unwrap();
+    let reduce = mark(&mut state, fair_value(100.0, true)).unwrap();
     assert_eq!(reduce.mode, StrategyMode::ReducePosition);
 
-    assert_eq!(state.mark_to_fair_value(&fair_value(100.0, false)), None);
+    assert_eq!(mark(&mut state, fair_value(100.0, false)), None);
     assert_eq!(state.mode, StrategyMode::ReducePositionPaused);
 
-    let reduce_resumed = state.mark_to_fair_value(&fair_value(100.0, true)).unwrap();
+    let reduce_resumed = mark(&mut state, fair_value(100.0, true)).unwrap();
     assert_eq!(reduce_resumed.mode, StrategyMode::ReducePosition);
     assert_eq!(state.mode, StrategyMode::ReducePosition);
 
     state.mode = StrategyMode::Stopped;
-    assert_eq!(state.mark_to_fair_value(&fair_value(100.0, false)), None);
+    assert_eq!(mark(&mut state, fair_value(100.0, false)), None);
     assert_eq!(state.mode, StrategyMode::Stopped);
 }
 
@@ -114,27 +116,48 @@ fn valid_fair_value_waits_resume_delay_before_unpausing_strategy() {
     );
 
     assert_eq!(
-        state.mark_to_fair_value_at(&fair_value(100.0, false), 90_000_000_000),
+        mark_at(
+            &mut state,
+            0.0,
+            0.0,
+            fair_value(100.0, false),
+            90_000_000_000
+        ),
         None
     );
     assert_eq!(state.mode, StrategyMode::NormalPaused);
 
-    let valid_at_start = state
-        .mark_to_fair_value_at(&fair_value(100.0, true), 100_000_000_000)
-        .unwrap();
+    let valid_at_start = mark_at(
+        &mut state,
+        0.0,
+        0.0,
+        fair_value(100.0, true),
+        100_000_000_000,
+    )
+    .unwrap();
     assert_eq!(valid_at_start.mode, StrategyMode::NormalPaused);
     assert_eq!(state.mode, StrategyMode::NormalPaused);
     assert_eq!(state.pnl_valuation_valid_since, Some(100_000_000_000));
 
-    let valid_before_delay = state
-        .mark_to_fair_value_at(&fair_value(100.0, true), 109_999_999_999)
-        .unwrap();
+    let valid_before_delay = mark_at(
+        &mut state,
+        0.0,
+        0.0,
+        fair_value(100.0, true),
+        109_999_999_999,
+    )
+    .unwrap();
     assert_eq!(valid_before_delay.mode, StrategyMode::NormalPaused);
     assert_eq!(state.mode, StrategyMode::NormalPaused);
 
-    let valid_after_delay = state
-        .mark_to_fair_value_at(&fair_value(100.0, true), 110_000_000_000)
-        .unwrap();
+    let valid_after_delay = mark_at(
+        &mut state,
+        0.0,
+        0.0,
+        fair_value(100.0, true),
+        110_000_000_000,
+    )
+    .unwrap();
     assert_eq!(valid_after_delay.mode, StrategyMode::Normal);
     assert_eq!(state.mode, StrategyMode::Normal);
 }
@@ -147,59 +170,48 @@ fn resume_delay_preserves_paused_reduce_mode_until_elapsed() {
     state.quote_pnl = -600.0;
 
     assert_eq!(
-        state.mark_to_fair_value_at(&fair_value(100.0, false), 90_000_000_000),
+        mark_at(
+            &mut state,
+            0.0,
+            0.0,
+            fair_value(100.0, false),
+            90_000_000_000
+        ),
         None
     );
 
-    let reduce_before_delay = state
-        .mark_to_fair_value_at(&fair_value(100.0, true), 100_000_000_000)
-        .unwrap();
+    let reduce_before_delay = mark_at(
+        &mut state,
+        0.0,
+        0.0,
+        fair_value(100.0, true),
+        100_000_000_000,
+    )
+    .unwrap();
     assert_eq!(reduce_before_delay.mode, StrategyMode::ReducePositionPaused);
     assert_eq!(state.mode, StrategyMode::ReducePositionPaused);
 
-    let reduce_after_delay = state
-        .mark_to_fair_value_at(&fair_value(100.0, true), 110_000_000_000)
-        .unwrap();
+    let reduce_after_delay = mark_at(
+        &mut state,
+        0.0,
+        0.0,
+        fair_value(100.0, true),
+        110_000_000_000,
+    )
+    .unwrap();
     assert_eq!(reduce_after_delay.mode, StrategyMode::ReducePosition);
     assert_eq!(state.mode, StrategyMode::ReducePosition);
 }
 
 #[test]
-fn reset_high_water_mark_uses_current_pnl() {
-    let mut state = flat_state(DrawdownParams::new(500.0, 1500.0));
-    state.quote_pnl = 750.0;
-    state.mark_to_fair_value(&fair_value(100.0, true));
-    assert_eq!(state.high_water_mark, 750.0);
-
-    state.quote_pnl = 250.0;
-    state.reset_high_water_mark(100.0);
-    assert_eq!(state.high_water_mark, 250.0);
-}
-
-#[test]
-fn fills_update_quote_pnl_and_position() {
+fn fills_update_quote_pnl() {
     let mut state = flat_state(DrawdownParams::new(500.0, 1500.0));
 
     state.apply_fill(Fill::new(Side::Buy, 5.0, 10.0, 0.10));
-    assert_eq!(state.position(), 10.0);
     assert_eq!(state.quote_pnl, -50.10);
 
     state.apply_fill(Fill::new(Side::Sell, 6.0, 5.0, 0.05));
-    assert_eq!(state.position(), 5.0);
     assert_close(state.quote_pnl, -20.15);
-}
-
-#[test]
-fn short_exposure_accounts_for_position_and_working_sells() {
-    let mut state = flat_state(DrawdownParams::new(500.0, 1500.0));
-
-    state.position = 500.0;
-    assert_eq!(state.short_exposure(400.0), 0.0);
-    assert_eq!(state.short_exposure(700.0), 200.0);
-
-    state.position = -600.0;
-    assert_eq!(state.short_exposure(0.0), 600.0);
-    assert_eq!(state.short_exposure(300.0), 900.0);
 }
 
 #[test]
@@ -234,9 +246,9 @@ fn runtime_collects_actor_intents_from_context() {
 #[test]
 fn runtime_global_gating_blocks_risk_increasing_intents_in_reduce_only() {
     let mut state = flat_state(DrawdownParams::new(500.0, 1500.0));
-    state.position = 500.0;
     state.mode = StrategyMode::ReducePosition;
-    let runtime = StrategyRuntime::new(state);
+    let mut runtime = StrategyRuntime::new(state);
+    runtime.set_position_for_instrument("KURU.MONUSDC", 500.0);
 
     assert_eq!(runtime.gate_intent(submit_ioc(Side::Buy)), None,);
     assert_eq!(
@@ -271,10 +283,10 @@ fn runtime_allows_only_cancels_when_stopped_or_paused() {
 #[test]
 fn runtime_collects_reduce_only_aggressor_sell_after_drawdown() {
     let mut state = flat_state(DrawdownParams::new(500.0, 1500.0));
-    state.position = 500.0;
     state.mode = StrategyMode::ReducePosition;
 
     let mut runtime = StrategyRuntime::new(state);
+    runtime.set_position_for_instrument("KURU.MONUSDC", 500.0);
     runtime.add_actor(ActorSlot::new(
         Box::new(sample_aggressor()),
         "Midpoint:fair",
@@ -306,10 +318,10 @@ fn runtime_collects_reduce_only_aggressor_sell_after_drawdown() {
 
 #[test]
 fn runtime_blocks_sell_intents_that_would_exceed_max_short_position() {
-    let mut state = flat_state(DrawdownParams::new(500.0, 1500.0)).with_max_short_position(1000.0);
-    state.position = -600.0;
+    let state = flat_state(DrawdownParams::new(500.0, 1500.0)).with_max_short_position(1000.0);
 
     let mut runtime = StrategyRuntime::new(state);
+    runtime.set_position_for_instrument("KURU.MONUSDC", -600.0);
     runtime.add_actor(ActorSlot::new(
         Box::new(sample_aggressor()),
         "Midpoint:fair",
@@ -335,10 +347,10 @@ fn runtime_blocks_sell_intents_that_would_exceed_max_short_position() {
 
 #[test]
 fn runtime_treats_cancel_and_replacement_sell_as_repricing_for_short_limits() {
-    let mut state = flat_state(DrawdownParams::new(500.0, 1500.0)).with_max_short_position(1000.0);
-    state.position = -900.0;
+    let state = flat_state(DrawdownParams::new(500.0, 1500.0)).with_max_short_position(1000.0);
 
     let mut runtime = StrategyRuntime::new(state);
+    runtime.set_position_for_instrument("KURU.MONUSDC", -900.0);
     runtime.add_actor(
         ActorSlot::new(
             Box::new(StaticIntentActor::new(
@@ -394,10 +406,10 @@ fn runtime_treats_cancel_and_replacement_sell_as_repricing_for_short_limits() {
 
 #[test]
 fn runtime_short_limit_for_modify_counts_only_added_sell_quantity() {
-    let mut state = flat_state(DrawdownParams::new(500.0, 1500.0)).with_max_short_position(1000.0);
-    state.position = -880.0;
+    let state = flat_state(DrawdownParams::new(500.0, 1500.0)).with_max_short_position(1000.0);
 
     let mut runtime = StrategyRuntime::new(state);
+    runtime.set_position_for_instrument("KURU.MONUSDC", -880.0);
     runtime.add_actor(
         ActorSlot::new(
             Box::new(StaticIntentActor::new(
@@ -949,6 +961,98 @@ fn market_data_packet_rejects_mixed_timestamps() {
     ]);
 }
 
+fn quoter_config_json(id: &str, instrument: &str) -> String {
+    format!(
+        r#"{{
+          "id": "{id}",
+          "type": "Quoter",
+          "valuation": "Midpoint:fair",
+          "instrument": "{instrument}",
+          "quantity": 1000,
+          "max_position": 100000,
+          "baseline_edge_bps": 2,
+          "prop_skew_entry": 0.5,
+          "prop_skew_exit": 0.25,
+          "prop_maintain": 0.3
+        }}"#
+    )
+}
+
+fn starting_position_config(actors: &[String], starting_positions: &str) -> StrategyConfig {
+    StrategyConfig::from_json(&format!(
+        r#"{{
+          "actors": [{}],
+          "signals": [{{"id": "Midpoint:fair", "type": "Midpoint", "instrument": "KURU.MONUSDC"}}],
+          "feeds": [{{"instrument": "KURU.MONUSDC"}}, {{"instrument": "PERPL.MONAUSDP"}}],
+          {starting_positions},
+          "pnl_monitor_params": {{"drawdown_reduce": 500, "drawdown_shutdown": 1500}}
+        }}"#,
+        actors.join(",")
+    ))
+    .unwrap()
+}
+
+#[test]
+fn scalar_starting_position_seeds_the_only_traded_instrument() {
+    let config = starting_position_config(
+        &[
+            quoter_config_json("Quoter:a", "KURU.MONUSDC"),
+            quoter_config_json("Quoter:b", "KURU.MONUSDC"),
+        ],
+        r#""starting_position": -500"#,
+    );
+
+    let runtime = StrategyRuntime::from_config(&config, &RuntimeBuildOptions::new(0.01)).unwrap();
+
+    assert_eq!(
+        runtime.positions_by_instrument(),
+        &BTreeMap::from([(InstrumentId::from("KURU.MONUSDC"), -500.0)])
+    );
+}
+
+#[test]
+fn scalar_starting_position_is_rejected_when_actors_trade_several_instruments() {
+    let config = starting_position_config(
+        &[
+            quoter_config_json("Quoter:kuru", "KURU.MONUSDC"),
+            quoter_config_json("Quoter:perpl", "PERPL.MONAUSDP"),
+        ],
+        r#""starting_position": -500"#,
+    );
+
+    let error = StrategyRuntime::from_config(&config, &RuntimeBuildOptions::new(0.01))
+        .err()
+        .unwrap();
+
+    assert!(matches!(
+        error,
+        StrategyBuildError::InvalidField {
+            field: "starting_position",
+            ..
+        }
+    ));
+}
+
+#[test]
+fn scalar_starting_position_is_rejected_alongside_starting_positions() {
+    let config = starting_position_config(
+        &[quoter_config_json("Quoter:kuru", "KURU.MONUSDC")],
+        r#""starting_position": -500, "starting_positions": {"KURU.MONUSDC": -500}"#,
+    );
+
+    let error = StrategyRuntime::from_config(&config, &RuntimeBuildOptions::new(0.01))
+        .err()
+        .unwrap();
+
+    assert!(matches!(
+        error,
+        StrategyBuildError::InvalidField {
+            field: "starting_position",
+            ..
+        }
+    ));
+}
+
 #[test]
 fn from_config_builds_runtime_with_actor_valuations() {
     let config = StrategyConfig::from_json(
@@ -1006,7 +1110,7 @@ fn from_config_builds_runtime_with_actor_valuations() {
     .unwrap();
 
     let runtime = StrategyRuntime::from_config(&config, &RuntimeBuildOptions::new(0.01)).unwrap();
-    assert_eq!(runtime.state.position(), 0.0);
+    assert!(runtime.positions_by_instrument().is_empty());
     assert_eq!(runtime.state.max_short_position, Some(10_000.0));
     assert_eq!(
         runtime.state.drawdown_params.pnl_valuation_resume_delay_ns,
@@ -1819,7 +1923,7 @@ fn engine_submit_reject_policy_suppresses_immediate_matching_resubmit() {
 }
 
 #[test]
-fn engine_action_records_capture_instrument_position_separately_from_strategy_position() {
+fn engine_action_records_carry_only_the_actors_instrument_position() {
     let config = StrategyConfig::from_json(
         r#"
         {
@@ -1910,17 +2014,21 @@ fn engine_action_records_capture_instrument_position_separately_from_strategy_po
         )
         .unwrap();
 
-    assert_eq!(engine.strategy.state.position(), 1000.0);
     assert_eq!(
         engine
             .strategy
             .position_for_instrument(&InstrumentId::from("KURU.MONUSDC")),
         -1000.0
     );
+    assert_eq!(
+        engine
+            .strategy
+            .position_for_instrument(&InstrumentId::from("PERPL.MONAUSDP")),
+        2000.0
+    );
     assert!(!quote_cycle.action_records.is_empty());
     for record in &quote_cycle.action_records {
         assert_eq!(record.instrument, InstrumentId::from("KURU.MONUSDC"));
-        assert_eq!(record.strategy_position, 1000.0);
         assert_eq!(record.position_instr, -1000.0);
     }
 }
@@ -2407,7 +2515,12 @@ fn engine_applies_order_events_to_execution_and_strategy_state() {
         fill_record.fill_edge_bps.unwrap(),
         (100.5 / buy_price - 1.0) * 10_000.0,
     );
-    assert_eq!(engine.strategy.state.position(), 100.0);
+    assert_eq!(
+        engine
+            .strategy
+            .position_for_instrument(&InstrumentId::from("KURU.MONUSDC")),
+        100.0
+    );
     assert_close(engine.strategy.state.quote_pnl, -(buy_price * 100.0 + 0.10));
     assert_close(
         fill_cycle.metrics.unwrap().pnl,
@@ -2431,7 +2544,12 @@ fn engine_applies_order_events_to_execution_and_strategy_state() {
     assert!(duplicate_fill_cycle.order_intents.is_empty());
     assert!(duplicate_fill_cycle.order_requests.is_empty());
     assert!(duplicate_fill_cycle.fill_record.is_none());
-    assert_eq!(engine.strategy.state.position(), 100.0);
+    assert_eq!(
+        engine
+            .strategy
+            .position_for_instrument(&InstrumentId::from("KURU.MONUSDC")),
+        100.0
+    );
     assert_close(engine.strategy.state.quote_pnl, -(buy_price * 100.0 + 0.10));
 
     let stale_cancel_reject_cycle = engine
@@ -2580,7 +2698,13 @@ fn runner_dispatches_requests_and_writes_post_trade_records() {
         runner.post_trade_sink.records()[2],
         PostTradeRecord::Fill(_)
     ));
-    assert_eq!(runner.engine.strategy.state.position(), 100.0);
+    assert_eq!(
+        runner
+            .engine
+            .strategy
+            .position_for_instrument(&InstrumentId::from("KURU.MONUSDC")),
+        100.0
+    );
 }
 
 #[test]
@@ -2763,7 +2887,33 @@ fn runner_with_two_pending_quotes(
 }
 
 fn flat_state(drawdown_params: DrawdownParams) -> StrategyState {
-    StrategyState::new(0.0, 100.0, drawdown_params)
+    StrategyState::new(100.0, 0.0, drawdown_params)
+}
+
+/// Mark a flat one-instrument strategy's PnL monitor the way the engine does.
+fn mark(state: &mut StrategyState, fair_value: SignalSnapshot) -> Option<StrategyMetrics> {
+    mark_at(state, 0.0, 0.0, fair_value, 0)
+}
+
+/// Mark a one-instrument strategy's PnL monitor the way the engine does: an
+/// invalid fair value pauses it, and a valid one values the position.
+fn mark_at(
+    state: &mut StrategyState,
+    position: f64,
+    starting_position: f64,
+    fair_value: SignalSnapshot,
+    timestamp: algo_mm_core::Timestamp,
+) -> Option<StrategyMetrics> {
+    let Some(value) = fair_value.value.as_f64().filter(|_| fair_value.is_valid) else {
+        state.mark_invalid_pnl_valuation();
+        return None;
+    };
+    state.mark_to_position_value_at(
+        value,
+        position * value,
+        starting_position * value,
+        timestamp,
+    )
 }
 
 fn fair_value(value: f64, is_valid: bool) -> SignalSnapshot {

@@ -305,7 +305,7 @@ function renderStrategyRow(strategy) {
     </td>
     <td><span class="telemetry-badge ${telemetry.className}" title="${escapeHtml(telemetry.title)}">${escapeHtml(telemetry.label)}</span></td>
     <td class="num${pnlClass}">${escapeHtml(formatMaybeNumber(strategy.pnl))}</td>
-    <td class="num">${escapeHtml(formatMaybeNumber(strategy.position))}</td>
+    <td class="num">${renderStrategyPositions(strategy.positions)}</td>
     <td class="num">${fairValue}</td>
     <td class="num">${(strategy.active_orders || []).length}</td>
     <td class="num">${escapeHtml(formatInteger(strategy.submit_actions_sent ?? 0))}</td>
@@ -323,6 +323,14 @@ function renderStrategyRow(strategy) {
     </td>
   </tr>`;
   return detailsOpen ? row + renderStrategyDetailRow(strategy, draft, telemetry, busy) : row;
+}
+
+// Instruments trade in different units, so each position is shown on its own
+// rather than summed.
+function renderStrategyPositions(positions) {
+  return (positions || [])
+    .map(position => `<div>${escapeHtml(position.instrument)} ${escapeHtml(formatMaybeNumber(position.position))}</div>`)
+    .join("");
 }
 
 function renderStrategyDetailRow(strategy, draft, telemetry, busy) {

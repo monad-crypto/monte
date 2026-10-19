@@ -237,10 +237,9 @@ impl StrategyRuntime {
         config: &StrategyConfig,
         options: &RuntimeBuildOptions,
     ) -> Result<Self, StrategyBuildError> {
-        let mut state = StrategyState::waiting_for_initial_fair_value(
-            config.starting_position.unwrap_or(0.0),
-            drawdown_params_from_config(&config.pnl_monitor_params),
-        );
+        let mut state = StrategyState::waiting_for_initial_fair_value(drawdown_params_from_config(
+            &config.pnl_monitor_params,
+        ));
         if let Some(max_short_position) = config.max_short_position {
             state = state.with_max_short_position(max_short_position);
         }
@@ -264,7 +263,7 @@ impl StrategyRuntime {
                 options,
             )?);
         }
-        runtime.positions_by_instrument = initial_positions_by_instrument(config, &runtime.actors);
+        runtime.positions_by_instrument = initial_positions_by_instrument(config, &runtime.actors)?;
         runtime.starting_positions_by_instrument = runtime.positions_by_instrument.clone();
         Ok(runtime)
     }
@@ -306,13 +305,17 @@ impl StrategyRuntime {
         self.positions_by_instrument
             .get(instrument)
             .copied()
-            .unwrap_or_else(|| {
-                if self.positions_by_instrument.is_empty() {
-                    self.state.position()
-                } else {
-                    0.0
-                }
-            })
+            .unwrap_or(0.0)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn set_position_for_instrument(
+        &mut self,
+        instrument: impl Into<InstrumentId>,
+        position: f64,
+    ) {
+        self.positions_by_instrument
+            .insert(instrument.into(), position);
     }
 
     pub fn apply_fill(&mut self, instrument: &InstrumentId, fill: crate::Fill) {
@@ -791,23 +794,33 @@ fn build_linear_projector(
     })
 }
 
+/// Positions are per instrument because instruments trade in different units.
+/// The legacy scalar `starting_position` is accepted only when it names one
+/// instrument unambiguously.
 fn initial_positions_by_instrument(
     config: &StrategyConfig,
     actors: &[ActorSlot],
-) -> BTreeMap<InstrumentId, f64> {
-    let mut positions = config.starting_positions.clone();
-    if !positions.is_empty() {
-        return positions;
-    }
-
+) -> Result<BTreeMap<InstrumentId, f64>, StrategyBuildError> {
     let starting_position = config.starting_position.unwrap_or(0.0);
     if starting_position == 0.0 {
-        return positions;
+        return Ok(config.starting_positions.clone());
     }
-    if let Some(instrument) = single_actor_instrument(actors) {
-        positions.insert(instrument.clone(), starting_position);
+    if !config.starting_positions.is_empty() {
+        return Err(StrategyBuildError::InvalidField {
+            owner: "strategy".to_owned(),
+            field: "starting_position",
+            message: "cannot be combined with starting_positions".to_owned(),
+        });
     }
-    positions
+    let Some(instrument) = single_actor_instrument(actors) else {
+        return Err(StrategyBuildError::InvalidField {
+            owner: "strategy".to_owned(),
+            field: "starting_position",
+            message: "requires every actor to trade one instrument; use starting_positions"
+                .to_owned(),
+        });
+    };
+    Ok(BTreeMap::from([(instrument.clone(), starting_position)]))
 }
 
 fn build_actor_slot(

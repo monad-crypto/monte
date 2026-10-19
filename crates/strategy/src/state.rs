@@ -1,6 +1,5 @@
 use algo_mm_actors::StrategyMode;
 use algo_mm_core::{Side, Timestamp};
-use algo_mm_valuation::SignalSnapshot;
 
 pub const DEFAULT_PNL_VALUATION_RESUME_DELAY_SECONDS: f64 = 10.0;
 const NS_PER_SECOND: f64 = 1_000_000_000.0;
@@ -30,7 +29,6 @@ impl DrawdownParams {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct StrategyMetrics {
     pub fair_value: f64,
-    pub position: f64,
     pub pnl: f64,
     pub high_water_mark: f64,
     pub drawdown: f64,
@@ -39,9 +37,7 @@ pub struct StrategyMetrics {
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct StrategyState {
-    pub position: f64,
     pub quote_pnl: f64,
-    pub starting_position: f64,
     pub starting_position_fair_value: f64,
     pub starting_position_value: f64,
     pub launch_fair_value_initialized: bool,
@@ -54,16 +50,14 @@ pub struct StrategyState {
 
 impl StrategyState {
     pub fn new(
-        starting_position: f64,
         initial_fair_value: f64,
+        starting_position_value: f64,
         drawdown_params: DrawdownParams,
     ) -> Self {
         Self {
-            position: starting_position,
             quote_pnl: 0.0,
-            starting_position,
             starting_position_fair_value: initial_fair_value,
-            starting_position_value: starting_position * initial_fair_value,
+            starting_position_value,
             launch_fair_value_initialized: true,
             high_water_mark: 0.0,
             mode: StrategyMode::Normal,
@@ -73,14 +67,9 @@ impl StrategyState {
         }
     }
 
-    pub fn waiting_for_initial_fair_value(
-        starting_position: f64,
-        drawdown_params: DrawdownParams,
-    ) -> Self {
+    pub fn waiting_for_initial_fair_value(drawdown_params: DrawdownParams) -> Self {
         Self {
-            position: starting_position,
             quote_pnl: 0.0,
-            starting_position,
             starting_position_fair_value: 0.0,
             starting_position_value: 0.0,
             launch_fair_value_initialized: false,
@@ -97,81 +86,11 @@ impl StrategyState {
         self
     }
 
-    pub fn position(&self) -> f64 {
-        self.position
-    }
-
-    pub fn pnl(&self, fair_value: f64) -> f64 {
-        self.pnl_from_position_value(self.position * fair_value)
-    }
-
     pub fn pnl_from_position_value(&self, position_value: f64) -> f64 {
         if !self.launch_fair_value_initialized {
             return 0.0;
         }
         self.quote_pnl + position_value - self.starting_position_value
-    }
-
-    pub fn short_exposure(&self, working_sell_quantity: f64) -> f64 {
-        (working_sell_quantity - self.position).max(0.0)
-    }
-
-    pub fn reset_high_water_mark(&mut self, fair_value: f64) {
-        self.high_water_mark = self.pnl(fair_value);
-    }
-
-    pub fn mark_to_fair_value(&mut self, fair_value: &SignalSnapshot) -> Option<StrategyMetrics> {
-        self.mark_to_fair_value_at(fair_value, 0)
-    }
-
-    pub fn mark_to_fair_value_at(
-        &mut self,
-        fair_value: &SignalSnapshot,
-        timestamp: Timestamp,
-    ) -> Option<StrategyMetrics> {
-        if !fair_value.is_valid {
-            self.mark_invalid_pnl_valuation();
-            return None;
-        }
-
-        let Some(fair_value) = fair_value.value.as_f64() else {
-            self.mode = StrategyMode::Stopped;
-            return None;
-        };
-        if self.pnl_valuation_resume_delay_elapsed(timestamp) {
-            self.resume_after_valid_fair_value();
-        }
-        if !self.launch_fair_value_initialized {
-            self.starting_position_fair_value = fair_value;
-            self.starting_position_value = self.starting_position * fair_value;
-            self.launch_fair_value_initialized = true;
-            self.high_water_mark = 0.0;
-        }
-        let pnl = self.pnl(fair_value);
-        if pnl > self.high_water_mark {
-            self.high_water_mark = pnl;
-        }
-
-        let drawdown = self.high_water_mark - pnl;
-        if threshold_enabled(self.drawdown_params.drawdown_shutdown)
-            && drawdown >= self.drawdown_params.drawdown_shutdown
-        {
-            self.mode = StrategyMode::Stopped;
-        } else if self.mode != StrategyMode::Stopped
-            && threshold_enabled(self.drawdown_params.drawdown_reduce)
-            && drawdown >= self.drawdown_params.drawdown_reduce
-        {
-            self.enter_reduce_position();
-        }
-
-        Some(StrategyMetrics {
-            fair_value,
-            position: self.position(),
-            pnl,
-            high_water_mark: self.high_water_mark,
-            drawdown,
-            mode: self.mode,
-        })
     }
 
     pub fn mark_to_position_value_at(
@@ -209,7 +128,6 @@ impl StrategyState {
 
         Some(StrategyMetrics {
             fair_value: representative_fair_value,
-            position: self.position(),
             pnl,
             high_water_mark: self.high_water_mark,
             drawdown,
@@ -225,11 +143,9 @@ impl StrategyState {
     pub fn apply_fill(&mut self, fill: Fill) {
         match fill.side {
             Side::Buy => {
-                self.position += fill.quantity;
                 self.quote_pnl -= fill.price * fill.quantity + fill.fee_quote;
             }
             Side::Sell => {
-                self.position -= fill.quantity;
                 self.quote_pnl += fill.price * fill.quantity - fill.fee_quote;
             }
         }

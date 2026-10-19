@@ -42,7 +42,7 @@ selection is represented by an empty parameter; absent parameters also start emp
 
 The **Markets** tab holds the ladders above. The **Strategies** tab shows one row
 per strategy that has published `strategy_status`: telemetry freshness, PnL,
-position, fair value, open orders, submits, cancels, a mode control, and a
+position per instrument, fair value, open orders, submits, cancels, a mode control, and a
 **Risk** toggle for drawdown limits, high-water mark reset, and per-actor fair
 values. Strategies that stop publishing stay listed as Stale, then Offline.
 

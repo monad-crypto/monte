@@ -28,7 +28,6 @@ pub(crate) type SimulationResponseRecord = PostTradeResponseRecord;
 pub(crate) struct SimulationStateRecord {
     pub(crate) timestamp: Timestamp,
     pub(crate) mode: StrategyMode,
-    pub(crate) position: f64,
     pub(crate) pnl: Option<f64>,
     pub(crate) high_water_mark: f64,
     pub(crate) drawdown: Option<f64>,
@@ -41,7 +40,6 @@ impl SimulationStateRecord {
         Self {
             timestamp,
             mode: state.mode,
-            position: metrics.map_or_else(|| state.position(), |metrics| metrics.position),
             pnl: metrics.map(|metrics| metrics.pnl),
             high_water_mark: metrics
                 .map_or(state.high_water_mark, |metrics| metrics.high_water_mark),

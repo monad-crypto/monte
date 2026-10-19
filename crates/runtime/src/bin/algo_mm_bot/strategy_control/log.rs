@@ -233,7 +233,6 @@ mod tests {
             prod_strategy_id: 1,
             actor_type: "Quoter".to_owned(),
             strategy_mode: StrategyMode::Normal.into(),
-            strategy_position: 0.0,
             position_instr: 0.0,
             fair_value_signal_id: "fv".into(),
             fair_value: 0.0342,

@@ -988,7 +988,6 @@ class SignalViewerTests(unittest.TestCase):
                   action_type: "cancel",
                   instrument: "KURU.MONUSDC",
                   position_instr: -1000,
-                  strategy_position: 3000,
                 },
               ],
               simulation_responses: [],
@@ -999,7 +998,6 @@ class SignalViewerTests(unittest.TestCase):
                   record_index: 0,
                   instrument: "KURU.MONUSDC",
                   position_instr_after_fill: -2000,
-                  strategy_position_after_fill: 10000,
                 },
                 {
                   timestamp_ns: 201,
@@ -1007,7 +1005,6 @@ class SignalViewerTests(unittest.TestCase):
                   record_index: 1,
                   instrument: "PERPL.MONAUSDP",
                   position_instr_after_fill: 12000,
-                  strategy_position_after_fill: 10000,
                 },
               ],
             };
@@ -1320,7 +1317,7 @@ class SignalViewerTests(unittest.TestCase):
                 self.assertIn("Cancel Ack", html)
                 self.assertIn("No simulation events for this packet", html)
                 self.assertIn("position_instr_after_fill", html)
-                self.assertIn("strategy_position_after_fill", html)
+                self.assertNotIn("strategy_position", html)
                 self.assertNotIn("Orders/cancels</span>", html)
                 self.assertNotIn("Fills</span>", html)
 

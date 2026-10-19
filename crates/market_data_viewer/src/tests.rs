@@ -292,7 +292,6 @@ fn strategy_status(session_id: &str, sequence: u64, mode: &str) -> ViewerStrateg
         "timestamp_ns": 1780000000000000000_u64 + sequence,
         "sequence": sequence,
         "mode": mode,
-        "position": 0.0,
         "positions": [],
         "pnl": null,
         "high_water_mark": 0.0,

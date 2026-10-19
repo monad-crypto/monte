@@ -135,8 +135,8 @@ Simulation writes:
   context.
 - `responses.csv`: simulated order acceptances, rejections,
   cancel/modify acceptances and rejections, expiries, and fills.
-- `states.csv`: strategy mode, position, PnL, drawdown, and valuation state.
-- summary JSON containing aggregate counts, PnL, and ending position.
+- `states.csv`: strategy mode, PnL, drawdown, and valuation state.
+- summary JSON containing aggregate counts, PnL, and per-instrument positions.
 
 See [`crates/simulator/README.md`](../../crates/simulator/README.md) for lower
 level simulator queue and fill assumptions.

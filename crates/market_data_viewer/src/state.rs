@@ -246,7 +246,6 @@ pub(crate) struct ViewerStrategy {
     #[serde(default)]
     pub(crate) received_unix_ms: u128,
     pub(crate) mode: String,
-    pub(crate) position: f64,
     #[serde(default)]
     pub(crate) positions: Vec<ViewerStrategyPosition>,
     pub(crate) pnl: Option<f64>,

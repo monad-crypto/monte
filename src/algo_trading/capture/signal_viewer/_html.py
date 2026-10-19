@@ -1758,9 +1758,9 @@ function simulationEventsThroughFrame(frame) {{
 function simulationPositionValue(event) {{
   const record = event.record || {{}};
   if (event.kind === "fill") {{
-    return finiteNumber(record.position_instr_after_fill ?? record.strategy_position_after_fill);
+    return finiteNumber(record.position_instr_after_fill);
   }}
-  return finiteNumber(record.position_instr ?? record.strategy_position);
+  return finiteNumber(record.position_instr);
 }}
 
 function simulationPositionsThroughFrame(frame) {{

@@ -161,7 +161,8 @@ whether the strategy process is currently running and updating.
 Status includes:
 
 - Strategy mode, including internal paused modes.
-- Position, PnL, drawdown, high-water mark, and drawdown parameters.
+- Per-instrument positions, PnL, drawdown, high-water mark, and drawdown
+  parameters.
 - PnL valuation validity and current fair value.
 - Per-actor valuation name, fair value, and validity.
 - Active strategy orders with client order id, venue order id, actor id,
@@ -202,7 +203,7 @@ venue reasons), and runtime errors, shown in the Strategies tab's log viewer.
 The viewer backend maintains its own `MarketDataEngine` state for ladders and
 serves the browser UI over HTTP/SSE. Strategy telemetry is merged into that same
 browser state so the operator can see market ladders, strategy mode, PnL,
-position, drawdown, fair-value validity, active orders, status sequence, and
+per-instrument positions, drawdown, fair-value validity, active orders, status sequence, and
 last-seen freshness in one place.
 
 Controls from the browser are sent to the viewer backend through

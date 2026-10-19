@@ -1094,7 +1094,6 @@ impl StrategyEngine {
                 self.prod_strategy_id,
                 slot.actor_type.clone(),
                 self.strategy.state.mode,
-                self.strategy.state.position(),
                 self.strategy.position_for_instrument(instrument),
                 slot.valuation.clone(),
                 fair_value,

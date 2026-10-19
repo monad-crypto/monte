@@ -23,7 +23,6 @@ _SIMULATION_ACTION_NUMERIC_COLUMNS = {
     "position_instr",
     "price",
     "quantity",
-    "strategy_position",
 }
 _SIMULATION_ACTION_BOOL_COLUMNS = {"fair_value_is_valid"}
 _SIMULATION_FILL_REQUIRED_COLUMNS = {
@@ -46,7 +45,6 @@ _SIMULATION_FILL_NUMERIC_COLUMNS = {
     "position_instr_after_fill",
     "quantity",
     "remaining_quantity",
-    "strategy_position_after_fill",
 }
 _SIMULATION_FILL_BOOL_COLUMNS = {"fair_value_is_valid"}
 _SIMULATION_RESPONSE_TYPES = {"accepted", "cancel_accepted"}

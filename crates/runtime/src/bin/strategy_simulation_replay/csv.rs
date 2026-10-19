@@ -17,7 +17,6 @@ pub(crate) fn write_state_csv_log(
         &[
             "timestamp",
             "state",
-            "position",
             "pnl",
             "high_water_mark",
             "drawdown",
@@ -37,7 +36,6 @@ fn write_state_csv_row(
 ) -> io::Result<()> {
     row.field_display(record.timestamp)?;
     row.field_str(strategy_mode_text(record.mode.into()))?;
-    row.field_display(record.position)?;
     row.field_option_display(record.pnl)?;
     row.field_display(record.high_water_mark)?;
     row.field_option_display(record.drawdown)?;
