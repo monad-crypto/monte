@@ -1,6 +1,7 @@
 //! What a KURU2 venue reads from chain before it trades.
 use super::*;
 use crate::evm::abi::{encode_call, uint_word};
+use crate::kuru2::views::{self, MarketParams};
 
 /// Read what a KURU2 market and account need before trading: the market's
 /// scales and minimum, which account to trade, that the signer may trade it,
@@ -22,16 +23,25 @@ pub fn fetch_kuru2_params(
             .and_then(word_to_u128)
             .ok_or_else(|| KuruClientError::new(format!("KURU2 {field} is missing or too large")))
     };
-    let market = call("getMarketParams()", &[])?;
-    let price_precision = u64::try_from(word(&market, 0, "pricePrecision")?)
+    let data = call(views::GET_MARKET_PARAMS, &[])?;
+    let market = MarketParams::decode(|index| word(&data, index, "getMarketParams"))?;
+    let price_precision = u64::try_from(market.price_precision)
         .map_err(|_| KuruClientError::new("KURU2 pricePrecision exceeds u64"))?;
-    let size_precision = word(&market, 1, "sizePrecision")?;
-    let tick_size = u64::try_from(word(&market, 2, "tickSize")?)
+    let size_precision = market.size_precision;
+    let tick_size = u64::try_from(market.tick_size)
         .map_err(|_| KuruClientError::new("KURU2 tickSize exceeds u64"))?;
-    let min_quote_notional = word(&market, 3, "minQuoteNotional")?;
-    let quote_decimals = word(&call("quoteTokenDecimals()", &[])?, 0, "quoteTokenDecimals")?;
-    let base_size_multiplier = word(&call("baseSizeMultiplier()", &[])?, 0, "baseSizeMultiplier")?;
-    let market_state = word(&call("marketState()", &[])?, 0, "marketState")?;
+    let min_quote_notional = market.min_quote_notional;
+    let quote_decimals = word(
+        &call(views::QUOTE_TOKEN_DECIMALS, &[])?,
+        0,
+        "quoteTokenDecimals",
+    )?;
+    let base_size_multiplier = word(
+        &call(views::BASE_SIZE_MULTIPLIER, &[])?,
+        0,
+        "baseSizeMultiplier",
+    )?;
+    let market_state = word(&call(views::MARKET_STATE, &[])?, 0, "marketState")?;
     if market_state != 0 {
         return Err(KuruClientError::new(format!(
             "KURU2 market {market_address} is not active (marketState {market_state})"
@@ -42,7 +52,7 @@ pub fn fetch_kuru2_params(
     let account_core =
         format!(
             "0x{}",
-            hex::encode(call("accountCore()", &[])?.get(12..32).ok_or_else(|| {
+            hex::encode(call(views::ACCOUNT_CORE, &[])?.get(12..32).ok_or_else(|| {
                 KuruClientError::new("KURU2 accountCore() returned no address")
             })?)
         );
@@ -96,7 +106,7 @@ pub fn fetch_kuru2_params(
     for slot in 0..slots::MAX_SLOTS {
         let order_id = word(
             &call(
-                "getOrderId(uint40,uint8)",
+                views::GET_ORDER_ID,
                 &[u128::from(account_id), u128::from(slot)],
             )?,
             0,

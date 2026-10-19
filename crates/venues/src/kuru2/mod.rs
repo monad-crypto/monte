@@ -6,3 +6,4 @@
 //! [`packed`]; capture and order entry both read them.
 pub mod packed;
 pub mod quote;
+pub mod views;
