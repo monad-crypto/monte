@@ -56,12 +56,12 @@ For the Python research workflow, see
 
 - [Packet Lifecycle](architecture/packet-lifecycle.md)
 - [Market Update Types](architecture/market-update-types.md)
+- [Market Data Feeds](architecture/market-data-feeds.md)
 - [Object Configuration](architecture/object-configuration.md)
 - [System Layout](architecture/system-layout.md)
 - [Rust Architecture](architecture/rust-architecture.md)
 - [Prod Strategy Architecture](architecture/prod-strategy-architecture.md)
 - [ADR 0001: Market Data Metadata Catalog](architecture/decisions/0001-market-data-metadata-catalog.md)
-- [ADR 0002: Live Book Validity And Recovery](architecture/decisions/0002-live-book-validity.md)
 
 ## Infrastructure
 
