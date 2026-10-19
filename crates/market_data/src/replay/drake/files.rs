@@ -4,6 +4,7 @@ use crate::avro_files::{
 use crate::replay::avro_cursor::read_records;
 use algo_mm_core::Side;
 use algo_mm_engine::DrakeSourceEventType;
+use algo_mm_venues::evm::hex::hex_data;
 use anyhow::{Context, Result, bail};
 use apache_avro::{Reader, types::Value as AvroValue};
 use std::{
@@ -285,10 +286,10 @@ fn optional_fixed_hex_field(fields: &[(String, AvroValue)], name: &str) -> Resul
     };
     match value {
         AvroValue::Null => Ok(None),
-        AvroValue::Fixed(_, bytes) => Ok(Some(format!("0x{}", hex::encode(bytes)))),
+        AvroValue::Fixed(_, bytes) => Ok(Some(hex_data(bytes))),
         AvroValue::Union(_, value) if matches!(value.as_ref(), AvroValue::Null) => Ok(None),
         AvroValue::Union(_, value) => match value.as_ref() {
-            AvroValue::Fixed(_, bytes) => Ok(Some(format!("0x{}", hex::encode(bytes)))),
+            AvroValue::Fixed(_, bytes) => Ok(Some(hex_data(bytes))),
             other => bail!("field {name} expected optional fixed bytes, got {other:?}"),
         },
         other => bail!("field {name} expected optional fixed bytes, got {other:?}"),

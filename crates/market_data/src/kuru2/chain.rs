@@ -3,22 +3,22 @@
 use super::Kuru2Market;
 use super::book::Levels;
 use crate::evm_rpc::EvmRpcClient;
+use algo_mm_venues::evm::{
+    abi::function_selector,
+    hex::{decode_hex_data, hex_data},
+};
 use anyhow::{Context, Result, bail, ensure};
 use serde_json::json;
-use sha3::{Digest, Keccak256};
 
 fn selector(signature: &str) -> String {
-    format!(
-        "0x{}",
-        hex::encode(&Keccak256::digest(signature.as_bytes())[..4])
-    )
+    hex_data(function_selector(signature))
 }
 
 async fn call(rpc: &EvmRpcClient, to: &str, data: String, block: &str) -> Result<Vec<u8>> {
     let result: String = rpc
         .rpc("eth_call", json!([{"to": to, "data": data}, block]))
         .await?;
-    hex::decode(result.trim_start_matches("0x")).context("invalid eth_call result")
+    decode_hex_data(&result).context("invalid eth_call result")
 }
 
 fn word(data: &[u8], index: usize) -> Result<u128> {

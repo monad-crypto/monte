@@ -7,6 +7,7 @@ use super::*;
 use crate::avro_files::discover_avro_files_at_or_before;
 use crate::onchain::files::newest_event_block_before;
 use crate::onchain::{Seed, SeedBlock};
+use algo_mm_venues::evm::hex::hex_data;
 use apache_avro::{Reader, types::Value as AvroValue};
 use std::fs::File;
 use std::path::{Path, PathBuf};
@@ -118,7 +119,7 @@ pub(super) fn snapshot_position(fields: &[(String, AvroValue)]) -> Result<Persis
         // publishes parses it back, so dropping it here made the
         // first write after a resume fail.
         transaction_hash_hex: optional_fixed(fields, "lastTransactionHash")
-            .map(|bytes| format!("0x{}", hex::encode(bytes)))
+            .map(hex_data)
             .unwrap_or_default(),
     })
 }

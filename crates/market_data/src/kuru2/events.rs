@@ -1,6 +1,7 @@
 //! One chain log as the records the book applies, in record order.
 use crate::evm_abi::parse_hex_bytes;
 use crate::evm_rpc::{RpcLog, hex_seconds_to_ns, parse_hex_u64};
+use algo_mm_venues::evm::hex::hex_data;
 use algo_mm_venues::kuru2::packed::{
     BOOK_UPDATES_PACKED_TOPIC0, BookRecord, PASSIVE_BAND_UPDATED_TOPIC0, PassiveBand,
     TRADES_PACKED_TOPIC0, TradeRecord, decode_book_updates, decode_passive_band, decode_trades,
@@ -73,7 +74,7 @@ fn topic_address(log: &RpcLog, index: usize) -> Result<String> {
         .get(index)
         .with_context(|| format!("KURU2 log is missing topic {index}"))?;
     let word: [u8; 32] = parse_hex_bytes(topic)?;
-    Ok(format!("0x{}", hex::encode(&word[12..])))
+    Ok(hex_data(&word[12..]))
 }
 
 /// Decode one market log into its records, stamped with the block's time
@@ -84,7 +85,8 @@ pub(crate) fn decode_log(log: &RpcLog, block_timestamp_ns: i64) -> Result<Vec<De
         .first()
         .map(|topic| topic.to_ascii_lowercase())
         .ok_or_else(|| anyhow!("KURU2 log is missing topic0"))?;
-    let data = hex::decode(log.data.trim_start_matches("0x")).context("invalid KURU2 log data")?;
+    let data =
+        algo_mm_venues::evm::hex::decode_hex_data(&log.data).context("invalid KURU2 log data")?;
     let mut ctx = LogContext {
         timestamp_ns: match log.block_timestamp.as_deref() {
             Some(seconds) => hex_seconds_to_ns(seconds)?,
@@ -102,16 +104,16 @@ pub(crate) fn decode_log(log: &RpcLog, block_timestamp_ns: i64) -> Result<Vec<De
         let updates = decode_book_updates(&data).map_err(|error| anyhow!(error))?;
         ctx.account_id = Some(topic_u64(log, 1)?);
         ctx.executor = Some(topic_address(log, 2)?);
-        ctx.client_order_id = Some(format!("0x{}", hex::encode(updates.client_order_id)));
+        ctx.client_order_id = Some(hex_data(updates.client_order_id));
         updates.records.into_iter().map(Kuru2Event::Book).collect()
     } else if topic0 == TRADES_PACKED_TOPIC0 {
         let trades = decode_trades(&data).map_err(|error| anyhow!(error))?;
         ctx.account_id = Some(topic_u64(log, 1)?);
         ctx.executor = Some(topic_address(log, 2)?);
-        ctx.client_order_id = Some(format!("0x{}", hex::encode(trades.client_order_id)));
+        ctx.client_order_id = Some(hex_data(trades.client_order_id));
         let fees = TradeFees {
             effective_taker_fee_pps: trades.effective_taker_fee_pps,
-            builder: format!("0x{}", hex::encode(trades.builder)),
+            builder: hex_data(trades.builder),
             builder_fee_pps: trades.builder_fee_pps,
         };
         trades

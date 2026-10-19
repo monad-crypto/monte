@@ -1,5 +1,6 @@
 //! What a KURU2 venue reads from chain before it trades.
 use super::*;
+use crate::evm::abi::{encode_call, uint_word};
 
 /// Read what a KURU2 market and account need before trading: the market's
 /// scales and minimum, which account to trade, that the signer may trade it,
@@ -11,11 +12,10 @@ pub fn fetch_kuru2_params(
     gas: Kuru2Gas,
 ) -> Result<KuruOrderBookParams, KuruClientError> {
     let call = |signature: &str, args: &[u128]| -> Result<Vec<u8>, KuruClientError> {
-        let mut data = function_selector(signature).to_vec();
-        for arg in args {
-            push_word_u128(&mut data, *arg);
-        }
-        Ok(client.rpc.eth_call(market_address, &data)?)
+        let words: Vec<_> = args.iter().map(|arg| uint_word(*arg)).collect();
+        Ok(client
+            .rpc
+            .eth_call(market_address, &encode_call(signature, &words))?)
     };
     let word = |data: &[u8], index: usize, field: &str| -> Result<u128, KuruClientError> {
         data.get(index * 32..index * 32 + 32)
@@ -48,16 +48,9 @@ pub fn fetch_kuru2_params(
         );
     // AccountCore views take an address argument, so encode by hand.
     let core_call = |signature: &str, words: &[[u8; 32]]| -> Result<Vec<u8>, KuruClientError> {
-        let mut data = function_selector(signature).to_vec();
-        for word in words {
-            data.extend_from_slice(word);
-        }
-        Ok(client.rpc.eth_call(&account_core, &data)?)
-    };
-    let uint_word = |value: u128| {
-        let mut word = [0u8; 32];
-        word[16..].copy_from_slice(&value.to_be_bytes());
-        word
+        Ok(client
+            .rpc
+            .eth_call(&account_core, &encode_call(signature, words))?)
     };
     let mut signer = [0u8; 32];
     signer[12..].copy_from_slice(&parse_evm_address("signer", &client.address_hex())?);

@@ -2,12 +2,8 @@ use super::CrystalMarket;
 use algo_mm_core::Side;
 use algo_mm_engine::BookSnapshot;
 use algo_mm_feed::{FeedBookLevel, TradeUpdate};
+pub(crate) use algo_mm_venues::evm::abi::event_topic_hex as topic;
 use anyhow::{Context, Result, ensure};
-use sha3::{Digest, Keccak256};
-
-pub(crate) fn topic(signature: &str) -> String {
-    format!("0x{}", hex::encode(Keccak256::digest(signature.as_bytes())))
-}
 
 pub fn snapshot_call(market: &CrystalMarket) -> Result<String> {
     market.validate()?;
@@ -22,10 +18,7 @@ pub fn snapshot_call(market: &CrystalMarket) -> Result<String> {
     ))
 }
 
-pub(crate) fn bytes(raw: &str) -> Result<Vec<u8>> {
-    hex::decode(raw.strip_prefix("0x").context("ABI data needs 0x prefix")?)
-        .context("invalid ABI hex")
-}
+pub(crate) use algo_mm_venues::evm::hex::decode_hex_data as bytes;
 
 /// An address left-padded to an indexed log topic.
 pub(crate) fn address_topic(address: &str) -> String {

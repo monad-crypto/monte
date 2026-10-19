@@ -140,15 +140,8 @@ impl Kuru2Config {
 }
 
 fn validate_address(address: &str) -> Result<()> {
-    let bytes = hex::decode(
-        address
-            .strip_prefix("0x")
-            .context("address needs 0x prefix")?,
-    )?;
-    ensure!(
-        bytes.len() == 20 && bytes.iter().any(|b| *b != 0),
-        "expected nonzero 20-byte KURU2 address"
-    );
+    algo_mm_venues::evm::hex::parse_contract_address(address)
+        .with_context(|| format!("invalid KURU2 address {address}"))?;
     Ok(())
 }
 

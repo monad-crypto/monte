@@ -431,12 +431,9 @@ fn market_data_partition_root(
 }
 
 fn normalize_address(value: &str) -> Result<String> {
-    let raw = value.trim_start_matches("0x");
-    let bytes = hex::decode(raw).with_context(|| format!("invalid hex address {value}"))?;
-    if bytes.len() != 20 {
-        bail!("expected 20 byte address, got {} for {value}", bytes.len());
-    }
-    Ok(format!("0x{}", hex::encode(bytes)))
+    use algo_mm_venues::evm::hex::{address_hex, parse_address};
+    let address = parse_address(value).with_context(|| format!("invalid address {value}"))?;
+    Ok(address_hex(&address))
 }
 
 #[cfg(test)]

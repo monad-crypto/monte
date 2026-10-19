@@ -1937,7 +1937,7 @@ impl KuruRpcTransactionClient {
             data: request.data.clone(),
         };
         let raw = self.signer.sign_eip1559(&transaction)?;
-        let tx_hash = hex_data(&Keccak256::digest(&raw));
+        let tx_hash = hex_data(Keccak256::digest(&raw));
         Ok(SignedKuruTransaction {
             raw,
             tx_hash,

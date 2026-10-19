@@ -8,6 +8,7 @@ use super::*;
 use crate::avro_files::discover_avro_files_at_or_before;
 use crate::onchain::files::newest_event_block_before;
 use crate::onchain::{Seed, SeedBlock};
+use algo_mm_venues::evm::hex::hex_data;
 use apache_avro::{Reader, types::Value as AvroValue};
 use std::fs::File;
 
@@ -133,7 +134,7 @@ fn newest_snapshot(
                     block_number: u64::try_from(block_number)?,
                     log_index: u64::try_from(optional_long(&fields, "lastLogIndex").unwrap_or(0))?,
                     transaction_hash_hex: optional_fixed(&fields, "lastTransactionHash")
-                        .map(|bytes| format!("0x{}", hex::encode(bytes)))
+                        .map(hex_data)
                         .unwrap_or_default(),
                 });
             }

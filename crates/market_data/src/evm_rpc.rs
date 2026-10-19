@@ -199,7 +199,7 @@ impl EvmRpcClient {
 
     pub async fn block_number(&self) -> Result<u64> {
         let result: String = self.rpc("eth_blockNumber", json!([])).await?;
-        parse_hex_u64(&result)
+        Ok(parse_hex_u64(&result)?)
     }
 
     pub async fn logs(
@@ -383,13 +383,10 @@ pub fn parse_new_head_message(message: Message, subscription_id: &str) -> Result
     }
 }
 
+pub use algo_mm_venues::evm::hex::parse_hex_u64;
+
 pub fn to_hex_quantity(value: u64) -> String {
     format!("0x{value:x}")
-}
-
-pub fn parse_hex_u64(value: &str) -> Result<u64> {
-    let trimmed = value.trim_start_matches("0x");
-    u64::from_str_radix(trimmed, 16).with_context(|| format!("invalid hex quantity {value}"))
 }
 
 pub fn hex_seconds_to_ns(value: &str) -> Result<i64> {

@@ -1,47 +1,16 @@
 //! Hex and ABI-word decoding the EVM log venues (Drake, Kuru, Perpl) share.
+//! The hex and word parsing is `algo_mm_venues::evm`, the same code order
+//! entry uses; what remains here is capture-only.
 //!
 //! Integer word decoders stay with each venue: they differ on purpose, for
 //! example Perpl saturates caller-chosen fields rather than halting capture.
 
-use anyhow::{Context, Result, bail};
+pub(crate) use algo_mm_venues::evm::abi::abi_words;
+pub(crate) use algo_mm_venues::evm::hex::{
+    address_hex, hash_hex, parse_address, parse_hash32, parse_hex_bytes,
+};
+use anyhow::{Result, bail};
 use num_bigint::BigUint;
-
-pub(crate) fn parse_address(value: &str) -> Result<[u8; 20]> {
-    parse_hex_bytes::<20>(value)
-}
-
-pub(crate) fn parse_hash32(value: &str) -> Result<[u8; 32]> {
-    parse_hex_bytes::<32>(value)
-}
-
-pub(crate) fn parse_hex_bytes<const N: usize>(value: &str) -> Result<[u8; N]> {
-    let bytes = hex::decode(value.trim_start_matches("0x"))
-        .with_context(|| format!("invalid hex {value}"))?;
-    if bytes.len() != N {
-        bail!("expected {N} bytes, got {} for {value}", bytes.len());
-    }
-    let mut out = [0u8; N];
-    out.copy_from_slice(&bytes);
-    Ok(out)
-}
-
-pub(crate) fn address_hex(address: &[u8; 20]) -> String {
-    format!("0x{}", hex::encode(address))
-}
-
-pub(crate) fn hash_hex(hash: &[u8; 32]) -> String {
-    format!("0x{}", hex::encode(hash))
-}
-
-/// A log's `data` as its 32-byte ABI words.
-pub(crate) fn abi_words(data: &str) -> Result<Vec<Vec<u8>>> {
-    let bytes = hex::decode(data.trim_start_matches("0x"))
-        .with_context(|| format!("invalid ABI hex {data}"))?;
-    if bytes.len() % 32 != 0 {
-        bail!("ABI payload length {} is not a multiple of 32", bytes.len());
-    }
-    Ok(bytes.chunks(32).map(|chunk| chunk.to_vec()).collect())
-}
 
 pub(crate) fn ensure_words(words: &[Vec<u8>], expected: usize, label: &str) -> Result<()> {
     if words.len() < expected {

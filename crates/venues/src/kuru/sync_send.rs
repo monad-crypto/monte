@@ -591,7 +591,7 @@ mod tests {
         let params = server.join().unwrap();
         assert_eq!(params[2], params[1], "resends the same signed bytes");
         let raw = decode_hex_data(params[1][0].as_str().unwrap()).unwrap();
-        assert_eq!(params[3][0], hex_data(&Keccak256::digest(raw)));
+        assert_eq!(params[3][0], hex_data(Keccak256::digest(raw)));
     }
 
     fn wait_for_fatal(client: &mut KuruAsyncExecutionClient) -> KuruClientError {

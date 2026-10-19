@@ -1,8 +1,9 @@
 //! EVM plumbing shared by the on-chain venues: JSON-RPC, hex and ABI encoding,
-//! transaction signing, and nonce allocation.
+//! transaction signing, and nonce allocation. Hex and ABI decoding are public
+//! so market-data capture uses the same code.
 
-pub(crate) mod abi;
-pub(crate) mod hex;
+pub mod abi;
+pub mod hex;
 pub(crate) mod nonce;
 pub(crate) mod rpc;
 pub(crate) mod signer;
@@ -12,7 +13,9 @@ use algo_mm_execution::ExecutionError;
 /// An EVM encoding, signing, or RPC failure, converted into each venue's own
 /// error type at the boundary.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct EvmError(pub(crate) String);
+pub struct EvmError(pub(crate) String);
+
+impl std::error::Error for EvmError {}
 
 impl EvmError {
     pub(crate) fn new(message: impl Into<String>) -> Self {

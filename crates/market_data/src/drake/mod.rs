@@ -190,15 +190,8 @@ fn topic_word(topics: &[String], index: usize, label: &str) -> Result<Vec<u8>> {
     let topic = topics
         .get(index)
         .ok_or_else(|| anyhow!("{label} missing topic {index}"))?;
-    let bytes = hex::decode(topic.trim_start_matches("0x"))
-        .with_context(|| format!("invalid topic {topic}"))?;
-    if bytes.len() != 32 {
-        bail!(
-            "{label} topic {index} expected 32 bytes, got {}",
-            bytes.len()
-        );
-    }
-    Ok(bytes)
+    let word = parse_hash32(topic).with_context(|| format!("{label} topic {index}"))?;
+    Ok(word.to_vec())
 }
 
 fn topic_to_u64(topics: &[String], index: usize, label: &str) -> Result<u64> {

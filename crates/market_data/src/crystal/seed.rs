@@ -15,13 +15,14 @@
 //! aggregate level from `getPriceLevels`, which this module asserts per level.
 use super::CrystalConfig;
 use super::CrystalMarket;
-use super::decode::{bytes as abi_bytes, topic};
+use super::decode::bytes as abi_bytes;
 use super::event_book::integer;
 use super::event_seed;
 use crate::evm_rpc::EvmRpcClient;
 use algo_mm_core::Side;
 use algo_mm_engine::BookSnapshot;
 use algo_mm_feed::{BookOrder, FeedBookLevel};
+use algo_mm_venues::evm::{abi::function_selector, hex::hex_data};
 use anyhow::{Context, Result, ensure};
 use serde_json::json;
 
@@ -40,7 +41,7 @@ pub(super) struct SeedOrder {
 }
 
 fn selector(signature: &str) -> String {
-    topic(signature)[..10].to_owned()
+    hex_data(function_selector(signature))
 }
 
 fn enc_address(address: &str) -> String {
@@ -66,7 +67,7 @@ async fn eth_call(
             {"blockHash": hash, "requireCanonical": true}]),
         )
         .await?;
-    abi_bytes(&raw)
+    Ok(abi_bytes(&raw)?)
 }
 
 fn word(data: &[u8], index: usize) -> Result<u128> {

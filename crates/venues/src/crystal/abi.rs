@@ -3,7 +3,7 @@ use crate::evm::abi::word_to_u128;
 pub(crate) use crate::evm::abi::{
     Word, encode_call as call, keccak_signature as signature, uint_word as uint,
 };
-use crate::evm::hex::parse_evm_address;
+use crate::evm::hex::parse_contract_address;
 use algo_mm_core::{InstrumentId, Side};
 use num_bigint::BigUint;
 use num_traits::{ToPrimitive, Zero};
@@ -11,13 +11,7 @@ use num_traits::{ToPrimitive, Zero};
 /// An address as an ABI word. Crystal never addresses the zero account, so it
 /// is refused here rather than sent.
 pub(crate) fn address(value: &str) -> Result<Word> {
-    if !value.starts_with("0x") {
-        return Err(error("address needs 0x prefix"));
-    }
-    let raw = parse_evm_address("address", value)?;
-    if raw.iter().all(|b| *b == 0) {
-        return Err(error("expected nonzero 20-byte address"));
-    }
+    let raw = parse_contract_address(value)?;
     let mut word = [0; 32];
     word[12..].copy_from_slice(&raw);
     Ok(word)

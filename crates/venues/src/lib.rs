@@ -1,5 +1,5 @@
 pub mod crystal;
-mod evm;
+pub mod evm;
 pub mod kuru;
 pub mod kuru2;
 pub mod strategy_key;

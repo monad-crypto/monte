@@ -26,6 +26,7 @@ use algo_mm_engine::{MarketDataPacket, MarketDataUpdate};
 use algo_mm_feed::BlockchainAttrs;
 #[cfg(feature = "profiling")]
 use algo_mm_valuation::TimedCounter;
+use algo_mm_venues::evm::hex::hex_data;
 use anyhow::{Context, Result, anyhow, bail};
 use apache_avro::types::Value as AvroValue;
 use binance::BinanceHistoricalSource;
@@ -992,7 +993,7 @@ fn long_field_at(fields: &[(String, AvroValue)], index: usize, name: &str) -> Re
 
 fn fixed_hex_field(fields: &[(String, AvroValue)], name: &str) -> Result<String> {
     match field(fields, name)? {
-        AvroValue::Fixed(_, bytes) => Ok(format!("0x{}", hex::encode(bytes))),
+        AvroValue::Fixed(_, bytes) => Ok(hex_data(bytes)),
         other => bail!("field {name} expected fixed bytes, got {other:?}"),
     }
 }
