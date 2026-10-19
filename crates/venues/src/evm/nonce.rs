@@ -69,3 +69,36 @@ pub(crate) fn is_nonce_error(message: &str) -> bool {
         || message.contains("incorrect nonce")
         || message.contains("nonce has already been used")
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn send_error(message: &str) -> String {
+        // The shape `post_json_rpc` produces for a node-reported send failure.
+        format!("rpc eth_sendRawTransactionSync returned error -32000: {message}")
+    }
+
+    /// A false negative here reuses a nonce the chain has moved past; a false
+    /// positive throws away a sequence that was still good.
+    #[test]
+    fn nonce_error_detector_matches_common_rpc_nonce_errors() {
+        for message in [
+            "nonce too low",
+            "nonce too high",
+            "invalid nonce",
+            "incorrect nonce",
+            "nonce has already been used",
+            "Nonce Too Low: next nonce 42, tx nonce 41",
+        ] {
+            assert!(is_nonce_error(&send_error(message)), "{message}");
+        }
+        for message in [
+            "execution reverted",
+            "insufficient funds for gas * price + value",
+            "already known",
+        ] {
+            assert!(!is_nonce_error(&send_error(message)), "{message}");
+        }
+    }
+}

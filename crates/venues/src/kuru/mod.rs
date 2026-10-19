@@ -1,3 +1,11 @@
+use crate::evm::EvmError;
+use crate::evm::abi::{
+    abi_words_from_bytes, event_topic_hex, function_selector, push_word_bool, push_word_u128,
+    word_to_u64, word_to_u128,
+};
+use crate::evm::hex::{decode_hex_data, hex_data, parse_evm_address, parse_hex_u64};
+use crate::evm::rpc::{JsonRpc, RpcCallError};
+pub(crate) use crate::evm::signer::{Eip1559Transaction, EvmLocalSigner};
 use algo_mm_core::{
     ActionLifecycleTimestamps, ClientOrderId, InstrumentId, OrderType, ResponseLifecycleTimestamps,
     Side, TimeInForce, Timestamp, VenueOrderId,
@@ -9,7 +17,6 @@ use algo_mm_execution::{
 };
 use algo_mm_feed::{BookUpdate, Feed, FeedBookLevel, TradeUpdate};
 use futures_util::{SinkExt, StreamExt};
-use k256::ecdsa::SigningKey;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use sha3::{Digest, Keccak256};
@@ -806,6 +813,18 @@ pub struct KuruClientError {
     message: String,
 }
 
+impl From<EvmError> for KuruClientError {
+    fn from(error: EvmError) -> Self {
+        KuruClientError::new(error.0)
+    }
+}
+
+impl From<RpcCallError> for KuruClientError {
+    fn from(error: RpcCallError) -> Self {
+        KuruClientError::new(error.message)
+    }
+}
+
 impl KuruClientError {
     pub fn new(message: impl Into<String>) -> Self {
         Self {
@@ -1335,8 +1354,7 @@ fn run_kuru_receipt_worker(
                         let events = revert::annotate_reverted_events(
                             events_for_kuru_receipt(&pending.pending, &receipt, &params),
                             &receipt,
-                            &client.http,
-                            &client.rpc_url,
+                            &client.rpc,
                         );
                         for event in events {
                             if event_tx
@@ -1602,8 +1620,7 @@ impl KuruRpcTransactionClientConfig {
 }
 
 pub struct KuruRpcTransactionClient {
-    http: reqwest::blocking::Client,
-    rpc_url: String,
+    rpc: JsonRpc,
     signer: EvmLocalSigner,
     chain_id: u64,
     gas_limit: Option<u64>,
@@ -1616,11 +1633,9 @@ pub struct KuruRpcTransactionClient {
 
 impl KuruRpcTransactionClient {
     pub fn try_new(config: KuruRpcTransactionClientConfig) -> Result<Self, KuruClientError> {
-        let http = reqwest::blocking::Client::new();
         let signer = EvmLocalSigner::from_private_key_hex(&config.private_key_hex)?;
         let mut client = Self {
-            http,
-            rpc_url: config.rpc_url,
+            rpc: JsonRpc::new(config.rpc_url, None)?,
             signer,
             chain_id: config.chain_id.unwrap_or(0),
             gas_limit: config.gas_limit,
@@ -1630,7 +1645,7 @@ impl KuruRpcTransactionClient {
             gas_price_wei: None,
         };
         if client.chain_id == 0 {
-            client.chain_id = client.rpc_hex_u64("eth_chainId", json!([]))?;
+            client.chain_id = client.rpc.hex_u64("eth_chainId", json!([]))?;
         }
         if client.max_fee_per_gas_wei.is_none() {
             client.gas_price_wei = Some(sync_send::gas_price_cache(&client)?);
@@ -1651,7 +1666,7 @@ impl KuruRpcTransactionClient {
     }
 
     fn receipt_client(&self) -> KuruRpcReceiptClient {
-        KuruRpcReceiptClient::new(self.rpc_url.clone(), self.poll_limit)
+        KuruRpcReceiptClient::new(self.rpc.clone(), self.poll_limit)
     }
 
     pub fn fetch_orderbook_params(
@@ -1659,14 +1674,7 @@ impl KuruRpcTransactionClient {
         market_address: &str,
     ) -> Result<KuruOrderBookParams, KuruClientError> {
         let data = function_selector("getMarketParams()");
-        let result = self.rpc::<String>(
-            "eth_call",
-            json!([{
-                "to": market_address,
-                "data": hex_data(&data),
-            }, "latest"]),
-        )?;
-        let bytes = decode_hex_data(&result)?;
+        let bytes = self.rpc.eth_call(market_address, &data)?;
         let words = abi_words_from_bytes(&bytes)?;
         let price_precision = words
             .first()
@@ -1695,10 +1703,10 @@ impl KuruRpcTransactionClient {
     }
 
     fn fetch_pending_nonce(&self) -> Result<u64, KuruClientError> {
-        self.rpc_hex_u64(
+        Ok(self.rpc.hex_u64(
             "eth_getTransactionCount",
             json!([self.signer.address_hex(), "pending"]),
-        )
+        )?)
     }
 
     fn fees(&self) -> Result<(u128, u128), KuruClientError> {
@@ -1719,7 +1727,7 @@ impl KuruRpcTransactionClient {
     fn gas_price(&self) -> Result<u128, KuruClientError> {
         match &self.gas_price_wei {
             Some(wei) => Ok(u128::from(wei.load(Ordering::Relaxed))),
-            None => self.rpc_hex_u128("eth_gasPrice", json!([])),
+            None => Ok(self.rpc.hex_u128("eth_gasPrice", json!([]))?),
         }
     }
 
@@ -1735,35 +1743,6 @@ impl KuruRpcTransactionClient {
             }
             (KuruOnchainAction::Cancel, None) => KURU_CANCEL_GAS_LIMIT,
         })
-    }
-
-    fn rpc_hex_u64(&self, method: &str, params: serde_json::Value) -> Result<u64, KuruClientError> {
-        parse_hex_u64(&self.rpc::<String>(method, params)?)
-    }
-
-    fn rpc_hex_u128(
-        &self,
-        method: &str,
-        params: serde_json::Value,
-    ) -> Result<u128, KuruClientError> {
-        parse_hex_u128(&self.rpc::<String>(method, params)?)
-    }
-
-    fn rpc<T: for<'de> Deserialize<'de>>(
-        &self,
-        method: &str,
-        params: serde_json::Value,
-    ) -> Result<T, KuruClientError> {
-        self.rpc_nullable(method, params)?
-            .ok_or_else(|| KuruClientError::new(format!("rpc {method} returned no result")))
-    }
-
-    fn rpc_nullable<T: for<'de> Deserialize<'de>>(
-        &self,
-        method: &str,
-        params: serde_json::Value,
-    ) -> Result<Option<T>, KuruClientError> {
-        post_json_rpc(&self.http, &self.rpc_url, method, params).map_err(KuruClientError::from)
     }
 
     /// Sign at `nonce`; no RPC unless fees are unknown. The caller allocates the
@@ -1811,20 +1790,18 @@ struct SignedKuruTransaction {
 /// reusable nonces are worthless; only a refetch recovers. Every other rejection
 /// leaves the nonce unused and reusable.
 fn is_nonce_error(error: &KuruClientError) -> bool {
-    crate::evm_nonce::is_nonce_error(error.message())
+    crate::evm::nonce::is_nonce_error(error.message())
 }
 
 struct KuruRpcReceiptClient {
-    http: reqwest::blocking::Client,
-    rpc_url: String,
+    rpc: JsonRpc,
     poll_limit: usize,
 }
 
 impl KuruRpcReceiptClient {
-    fn new(rpc_url: String, poll_limit: usize) -> Self {
+    fn new(rpc: JsonRpc, poll_limit: usize) -> Self {
         Self {
-            http: reqwest::blocking::Client::new(),
-            rpc_url,
+            rpc,
             poll_limit: poll_limit.max(1),
         }
     }
@@ -1838,10 +1815,9 @@ impl KuruRpcReceiptClient {
         tx_hash: &str,
         receipt_poll_start_ts: Timestamp,
     ) -> Result<Option<KuruTransactionReceipt>, KuruClientError> {
-        let receipt = self.rpc_nullable::<KuruRpcTransactionReceipt>(
-            "eth_getTransactionReceipt",
-            json!([tx_hash]),
-        )?;
+        let receipt = self
+            .rpc
+            .nullable::<KuruRpcTransactionReceipt>("eth_getTransactionReceipt", json!([tx_hash]))?;
         let Some(receipt) = receipt else {
             return Ok(None);
         };
@@ -1862,96 +1838,14 @@ impl KuruRpcReceiptClient {
             return Ok(None);
         };
         let Some(block) = self
-            .rpc_nullable::<KuruRpcBlock>("eth_getBlockByNumber", json!([block_number, false]))?
+            .rpc
+            .nullable::<KuruRpcBlock>("eth_getBlockByNumber", json!([block_number, false]))?
         else {
             return Ok(None);
         };
         let seconds = parse_hex_u64(&block.timestamp)?;
         Ok(seconds.checked_mul(1_000_000_000))
     }
-
-    fn rpc_nullable<T: for<'de> Deserialize<'de>>(
-        &self,
-        method: &str,
-        params: serde_json::Value,
-    ) -> Result<Option<T>, KuruClientError> {
-        post_json_rpc(&self.http, &self.rpc_url, method, params).map_err(KuruClientError::from)
-    }
-}
-
-/// A failed JSON-RPC call. `may_be_live` is set when the request may have reached
-/// the node without a usable answer, so a sent transaction must still be polled.
-/// `code` is the JSON-RPC error code when the node answered with an error.
-#[derive(Debug)]
-struct RpcCallError {
-    message: String,
-    may_be_live: bool,
-    code: Option<i64>,
-}
-
-impl From<RpcCallError> for KuruClientError {
-    fn from(error: RpcCallError) -> Self {
-        KuruClientError::new(error.message)
-    }
-}
-
-fn post_json_rpc<T: for<'de> Deserialize<'de>>(
-    http: &reqwest::blocking::Client,
-    rpc_url: &str,
-    method: &str,
-    params: serde_json::Value,
-) -> Result<Option<T>, RpcCallError> {
-    let error = |message: String, may_be_live: bool| RpcCallError {
-        message,
-        may_be_live,
-        code: None,
-    };
-    let payload = json!({
-        "jsonrpc": "2.0",
-        "id": 1,
-        "method": method,
-        "params": params,
-    });
-    let response = http
-        .post(rpc_url)
-        .json(&payload)
-        .send()
-        .map_err(|e| error(format!("rpc {method} send failed: {e}"), !e.is_connect()))?;
-    let status = response.status();
-    let body = response
-        .text()
-        .map_err(|e| error(format!("rpc {method} body read failed: {e}"), true))?;
-    if !status.is_success() {
-        return Err(error(
-            format!("rpc {method} failed with HTTP {status}: {body}"),
-            status.is_server_error(),
-        ));
-    }
-    let envelope: KuruRpcEnvelope<T> = serde_json::from_str(&body)
-        .map_err(|e| error(format!("rpc {method} decode failed: {e}: {body}"), true))?;
-    if let Some(rpc_error) = envelope.error {
-        return Err(RpcCallError {
-            message: format!(
-                "rpc {method} returned error {}: {}",
-                rpc_error.code, rpc_error.message
-            ),
-            may_be_live: false,
-            code: Some(rpc_error.code),
-        });
-    }
-    Ok(envelope.result)
-}
-
-#[derive(Deserialize)]
-struct KuruRpcEnvelope<T> {
-    result: Option<T>,
-    error: Option<KuruRpcError>,
-}
-
-#[derive(Deserialize)]
-struct KuruRpcError {
-    code: i64,
-    message: String,
 }
 
 #[derive(Deserialize)]
@@ -2003,107 +1897,6 @@ struct KuruRpcLog {
     data: String,
     #[serde(rename = "logIndex")]
     log_index: Option<String>,
-}
-
-#[derive(Clone)]
-pub(crate) struct EvmLocalSigner {
-    signing_key: SigningKey,
-    address: [u8; 20],
-}
-
-impl EvmLocalSigner {
-    pub(crate) fn from_private_key_hex(private_key_hex: &str) -> Result<Self, KuruClientError> {
-        let private_key = decode_hex_data(private_key_hex)?;
-        let signing_key = SigningKey::from_slice(&private_key)
-            .map_err(|error| KuruClientError::new(format!("invalid Kuru private key: {error}")))?;
-        let verifying_key = signing_key.verifying_key();
-        let encoded = verifying_key.to_encoded_point(false);
-        let point = encoded.as_bytes();
-        if point.len() != 65 || point[0] != 4 {
-            return Err(KuruClientError::new("invalid uncompressed public key"));
-        }
-        let hash = Keccak256::digest(&point[1..]);
-        let mut address = [0u8; 20];
-        address.copy_from_slice(&hash[12..]);
-        Ok(Self {
-            signing_key,
-            address,
-        })
-    }
-
-    pub(crate) fn address_hex(&self) -> String {
-        format!("0x{}", hex::encode(self.address))
-    }
-
-    pub(crate) fn sign_eip1559(
-        &self,
-        transaction: &Eip1559Transaction,
-    ) -> Result<Vec<u8>, KuruClientError> {
-        let unsigned_payload = transaction.rlp_unsigned();
-        let mut signing_payload = Vec::with_capacity(1 + unsigned_payload.len());
-        signing_payload.push(0x02);
-        signing_payload.extend_from_slice(&unsigned_payload);
-        let digest = Keccak256::digest(&signing_payload);
-        let (signature, recovery_id) =
-            self.signing_key
-                .sign_prehash_recoverable(&digest)
-                .map_err(|error| {
-                    KuruClientError::new(format!("failed to sign transaction: {error}"))
-                })?;
-        let mut signed = Vec::new();
-        signed.push(0x02);
-        signed.extend_from_slice(&transaction.rlp_signed(
-            recovery_id.is_y_odd() as u8,
-            signature.r().to_bytes().as_slice(),
-            signature.s().to_bytes().as_slice(),
-        ));
-        Ok(signed)
-    }
-}
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct Eip1559Transaction {
-    pub(crate) chain_id: u64,
-    pub(crate) nonce: u64,
-    pub(crate) max_priority_fee_per_gas: u128,
-    pub(crate) max_fee_per_gas: u128,
-    pub(crate) gas_limit: u64,
-    pub(crate) to: [u8; 20],
-    pub(crate) value: u128,
-    pub(crate) data: Vec<u8>,
-}
-
-impl Eip1559Transaction {
-    fn rlp_unsigned(&self) -> Vec<u8> {
-        rlp_list(&[
-            rlp_u128(u128::from(self.chain_id)),
-            rlp_u128(u128::from(self.nonce)),
-            rlp_u128(self.max_priority_fee_per_gas),
-            rlp_u128(self.max_fee_per_gas),
-            rlp_u128(u128::from(self.gas_limit)),
-            rlp_bytes(&self.to),
-            rlp_u128(self.value),
-            rlp_bytes(&self.data),
-            rlp_list(&[]),
-        ])
-    }
-
-    fn rlp_signed(&self, y_parity: u8, r: &[u8], s: &[u8]) -> Vec<u8> {
-        rlp_list(&[
-            rlp_u128(u128::from(self.chain_id)),
-            rlp_u128(u128::from(self.nonce)),
-            rlp_u128(self.max_priority_fee_per_gas),
-            rlp_u128(self.max_fee_per_gas),
-            rlp_u128(u128::from(self.gas_limit)),
-            rlp_bytes(&self.to),
-            rlp_u128(self.value),
-            rlp_bytes(&self.data),
-            rlp_list(&[]),
-            rlp_u128(u128::from(y_parity)),
-            rlp_bytes_trimmed(r),
-            rlp_bytes_trimmed(s),
-        ])
-    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -2355,53 +2148,6 @@ fn encode_cancel_call(order_id: u64) -> Result<Vec<u8>, KuruClientError> {
     Ok(data)
 }
 
-fn function_selector(signature: &str) -> [u8; 4] {
-    let hash = Keccak256::digest(signature.as_bytes());
-    [hash[0], hash[1], hash[2], hash[3]]
-}
-
-fn event_topic_hex(signature: &str) -> String {
-    format!("0x{}", hex::encode(Keccak256::digest(signature.as_bytes())))
-}
-
-fn push_word_bool(output: &mut Vec<u8>, value: bool) {
-    push_word_u128(output, u128::from(value));
-}
-
-fn push_word_u128(output: &mut Vec<u8>, value: u128) {
-    let mut word = [0u8; 32];
-    word[16..].copy_from_slice(&value.to_be_bytes());
-    output.extend_from_slice(&word);
-}
-
-fn abi_words_from_bytes(data: &[u8]) -> Result<Vec<&[u8]>, KuruClientError> {
-    if !data.len().is_multiple_of(32) {
-        return Err(KuruClientError::new(format!(
-            "ABI data length must be a multiple of 32, got {}",
-            data.len()
-        )));
-    }
-    Ok(data.chunks_exact(32).collect())
-}
-
-fn word_to_u64(word: &[u8]) -> Option<u64> {
-    if word.len() != 32 || word[..24].iter().any(|byte| *byte != 0) {
-        return None;
-    }
-    let mut bytes = [0u8; 8];
-    bytes.copy_from_slice(&word[24..]);
-    Some(u64::from_be_bytes(bytes))
-}
-
-fn word_to_u128(word: &[u8]) -> Option<u128> {
-    if word.len() != 32 || word[..16].iter().any(|byte| *byte != 0) {
-        return None;
-    }
-    let mut bytes = [0u8; 16];
-    bytes.copy_from_slice(&word[16..]);
-    Some(u128::from_be_bytes(bytes))
-}
-
 fn scale_to_raw_u32(field: &str, value: f64, precision: u128) -> Result<u32, KuruClientError> {
     let value = scale_to_raw_u128(field, value, precision)?;
     u32::try_from(value)
@@ -2502,109 +2248,11 @@ fn optional_env_parse<T>(
     }
 }
 
-fn parse_hex_u64(value: &str) -> Result<u64, KuruClientError> {
-    u64::from_str_radix(hex_body(value), 16)
-        .map_err(|error| KuruClientError::new(format!("invalid hex u64 {value}: {error}")))
-}
-
-fn parse_hex_u128(value: &str) -> Result<u128, KuruClientError> {
-    u128::from_str_radix(hex_body(value), 16)
-        .map_err(|error| KuruClientError::new(format!("invalid hex u128 {value}: {error}")))
-}
-
-fn parse_evm_address(field: &str, value: &str) -> Result<[u8; 20], KuruClientError> {
-    let bytes = decode_hex_data(value)?;
-    <[u8; 20]>::try_from(bytes.as_slice()).map_err(|_| {
-        KuruClientError::new(format!(
-            "{field} must be a 20-byte EVM address, got {} bytes",
-            bytes.len()
-        ))
-    })
-}
-
-fn decode_hex_data(value: &str) -> Result<Vec<u8>, KuruClientError> {
-    let body = hex_body(value);
-    if !body.len().is_multiple_of(2) {
-        return Err(KuruClientError::new(format!(
-            "hex data must have an even number of digits: {value}"
-        )));
-    }
-    hex::decode(body).map_err(|error| KuruClientError::new(format!("invalid hex data: {error}")))
-}
-
-fn hex_body(value: &str) -> &str {
-    value
-        .strip_prefix("0x")
-        .or_else(|| value.strip_prefix("0X"))
-        .unwrap_or(value)
-}
-
-fn hex_data(bytes: &[u8]) -> String {
-    format!("0x{}", hex::encode(bytes))
-}
-
 fn now_timestamp_ns() -> Timestamp {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map(|duration| duration.as_nanos().min(u64::MAX as u128) as u64)
         .unwrap_or(0)
-}
-
-fn rlp_u128(value: u128) -> Vec<u8> {
-    if value == 0 {
-        return vec![0x80];
-    }
-    let bytes = value.to_be_bytes();
-    let first_nonzero = bytes
-        .iter()
-        .position(|byte| *byte != 0)
-        .unwrap_or(bytes.len() - 1);
-    rlp_bytes(&bytes[first_nonzero..])
-}
-
-fn rlp_bytes(bytes: &[u8]) -> Vec<u8> {
-    if bytes.len() == 1 && bytes[0] < 0x80 {
-        return vec![bytes[0]];
-    }
-    let mut output = rlp_prefix(0x80, bytes.len());
-    output.extend_from_slice(bytes);
-    output
-}
-
-fn rlp_bytes_trimmed(bytes: &[u8]) -> Vec<u8> {
-    let first_nonzero = bytes.iter().position(|byte| *byte != 0);
-    match first_nonzero {
-        Some(index) => rlp_bytes(&bytes[index..]),
-        None => rlp_u128(0),
-    }
-}
-
-fn rlp_list(items: &[Vec<u8>]) -> Vec<u8> {
-    let payload_len = items.iter().map(Vec::len).sum();
-    let mut output = rlp_prefix(0xc0, payload_len);
-    for item in items {
-        output.extend_from_slice(item);
-    }
-    output
-}
-
-fn rlp_prefix(offset: u8, payload_len: usize) -> Vec<u8> {
-    if payload_len < 56 {
-        return vec![offset + payload_len as u8];
-    }
-    let len_bytes = usize_to_minimal_be_bytes(payload_len);
-    let mut output = vec![offset + 55 + len_bytes.len() as u8];
-    output.extend_from_slice(&len_bytes);
-    output
-}
-
-fn usize_to_minimal_be_bytes(value: usize) -> Vec<u8> {
-    let bytes = value.to_be_bytes();
-    let first_nonzero = bytes
-        .iter()
-        .position(|byte| *byte != 0)
-        .unwrap_or(bytes.len() - 1);
-    bytes[first_nonzero..].to_vec()
 }
 
 pub trait KuruMarketDataClient {
@@ -3909,36 +3557,6 @@ mod tests {
         );
     }
 
-    fn send_error(message: &str) -> KuruClientError {
-        // The shape `post_json_rpc` produces for a node-reported send failure.
-        KuruClientError::new(format!(
-            "rpc eth_sendRawTransactionSync returned error -32000: {message}"
-        ))
-    }
-
-    /// A false negative here reuses a nonce the chain has moved past; a false
-    /// positive throws away a sequence that was still good.
-    #[test]
-    fn nonce_error_detector_matches_common_rpc_nonce_errors() {
-        for message in [
-            "nonce too low",
-            "nonce too high",
-            "invalid nonce",
-            "incorrect nonce",
-            "nonce has already been used",
-            "Nonce Too Low: next nonce 42, tx nonce 41",
-        ] {
-            assert!(is_nonce_error(&send_error(message)), "{message}");
-        }
-        for message in [
-            "execution reverted",
-            "insufficient funds for gas * price + value",
-            "already known",
-        ] {
-            assert!(!is_nonce_error(&send_error(message)), "{message}");
-        }
-    }
-
     #[test]
     fn async_client_rejects_modify_requests() {
         let transaction_client =
@@ -4049,53 +3667,6 @@ mod tests {
                 reason: "transaction reverted".to_owned(),
                 transaction_hash: Some("0xtx1".to_owned()),
             }]
-        );
-    }
-
-    #[test]
-    fn evm_signer_derives_address_from_private_key() {
-        let signer = EvmLocalSigner::from_private_key_hex(
-            "0x0000000000000000000000000000000000000000000000000000000000000001",
-        )
-        .unwrap();
-
-        assert_eq!(
-            signer.address_hex(),
-            "0x7e5f4552091a69125d5dfcb7b8c2659029395bdf"
-        );
-    }
-
-    #[test]
-    fn evm_signer_builds_typed_eip1559_transaction() {
-        let signer = EvmLocalSigner::from_private_key_hex(
-            "0x0000000000000000000000000000000000000000000000000000000000000001",
-        )
-        .unwrap();
-        let transaction = Eip1559Transaction {
-            chain_id: 10_143,
-            nonce: 7,
-            max_priority_fee_per_gas: 1_000_000_000,
-            max_fee_per_gas: 1_000_000_000,
-            gas_limit: 250_000,
-            to: [0x11; 20],
-            value: 0,
-            data: vec![0xab, 0xcd],
-        };
-
-        let raw = signer.sign_eip1559(&transaction).unwrap();
-
-        assert_eq!(raw[0], 0x02);
-        assert!(raw.len() > transaction.rlp_unsigned().len());
-    }
-
-    #[test]
-    fn rlp_encoder_matches_small_known_values() {
-        assert_eq!(rlp_u128(0), vec![0x80]);
-        assert_eq!(rlp_u128(15), vec![0x0f]);
-        assert_eq!(rlp_bytes(b"dog"), vec![0x83, b'd', b'o', b'g']);
-        assert_eq!(
-            rlp_list(&[rlp_bytes(b"cat"), rlp_bytes(b"dog")]),
-            vec![0xc8, 0x83, b'c', b'a', b't', 0x83, b'd', b'o', b'g']
         );
     }
 

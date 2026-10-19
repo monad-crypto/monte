@@ -5,7 +5,7 @@ fn client(url: String) -> CrystalRpcTransport {
     // Public test key, used only against the in-process mock RPC server.
     let key = format!("{:064x}", 1);
     CrystalRpcTransport {
-        rpc: JsonRpc::new(&url).unwrap(),
+        rpc: JsonRpc::new(url.clone(), None).unwrap(),
         config: CrystalRpcConfig {
             rpc_url: url,
             private_key_hex: String::new(),

@@ -1,44 +1,29 @@
 use super::{Result, error};
+use crate::evm::abi::word_to_u128;
+pub(crate) use crate::evm::abi::{
+    Word, encode_call as call, keccak_signature as signature, uint_word as uint,
+};
+use crate::evm::hex::parse_evm_address;
 use algo_mm_core::{InstrumentId, Side};
 use num_bigint::BigUint;
 use num_traits::{ToPrimitive, Zero};
-use sha3::{Digest, Keccak256};
 
-pub(crate) type Word = [u8; 32];
-pub(crate) fn uint(value: u128) -> Word {
-    let mut word = [0; 32];
-    word[16..].copy_from_slice(&value.to_be_bytes());
-    word
-}
+/// An address as an ABI word. Crystal never addresses the zero account, so it
+/// is refused here rather than sent.
 pub(crate) fn address(value: &str) -> Result<Word> {
-    let raw = hex::decode(
-        value
-            .strip_prefix("0x")
-            .ok_or_else(|| error("address needs 0x prefix"))?,
-    )
-    .map_err(|_| error("invalid address hex"))?;
-    if raw.len() != 20 || raw.iter().all(|b| *b == 0) {
+    if !value.starts_with("0x") {
+        return Err(error("address needs 0x prefix"));
+    }
+    let raw = parse_evm_address("address", value)?;
+    if raw.iter().all(|b| *b == 0) {
         return Err(error("expected nonzero 20-byte address"));
     }
     let mut word = [0; 32];
     word[12..].copy_from_slice(&raw);
     Ok(word)
 }
-pub(crate) fn signature(value: &str) -> Word {
-    Keccak256::digest(value.as_bytes()).into()
-}
-pub(crate) fn call(signature_text: &str, words: &[Word]) -> Vec<u8> {
-    let mut output = signature(signature_text)[..4].to_vec();
-    for word in words {
-        output.extend_from_slice(word);
-    }
-    output
-}
 pub(crate) fn read_uint(word: &[u8]) -> Result<u128> {
-    if word.len() != 32 || word[..16].iter().any(|v| *v != 0) {
-        return Err(error("ABI integer exceeds u128"));
-    }
-    Ok(u128::from_be_bytes(word[16..].try_into().unwrap()))
+    word_to_u128(word).ok_or_else(|| error("ABI integer exceeds u128"))
 }
 
 #[derive(Clone, Debug)]

@@ -22,7 +22,7 @@ use std::sync::{Mutex, Weak};
 use std::time::Instant;
 
 use super::*;
-use crate::evm_nonce::NonceSequence;
+use crate::evm::nonce::NonceSequence;
 
 const SYNC_SEND_TIMEOUT: Duration = Duration::from_secs(10);
 /// EIP-7966 "no receipt before the node's timeout" (5 s on Monad): may still land.
@@ -53,11 +53,8 @@ pub(super) fn spawn(
     fatal_tx: mpsc::Sender<KuruClientError>,
 ) -> JoinHandle<()> {
     let sender = SyncSender {
-        http: reqwest::blocking::Client::builder()
-            .timeout(SYNC_SEND_TIMEOUT)
-            .build()
+        rpc: JsonRpc::new(client.rpc.url(), Some(SYNC_SEND_TIMEOUT))
             .expect("failed to build Kuru sync send HTTP client"),
-        rpc_url: client.rpc_url.clone(),
         params,
         submitted_tx,
         event_tx,
@@ -102,8 +99,8 @@ pub(super) fn spawn(
 
 #[derive(Clone)]
 struct SyncSender {
-    http: reqwest::blocking::Client,
-    rpc_url: String,
+    /// Its own client: sync sends carry their own timeout.
+    rpc: JsonRpc,
     params: KuruOrderBookParams,
     submitted_tx: mpsc::Sender<SubmittedKuruTransaction>,
     event_tx: mpsc::Sender<TimedKuruOrderEvent>,
@@ -201,9 +198,7 @@ impl SyncSender {
     fn send(self, signed: SignedKuruTransaction, request: PendingKuruTransactionRequest) {
         let _in_flight = InFlightGuard(self.in_flight.clone());
         let rpc_submit_start_ts = now_timestamp_ns();
-        let result = post_json_rpc::<KuruRpcTransactionReceipt>(
-            &self.http,
-            &self.rpc_url,
+        let result = self.rpc.nullable::<KuruRpcTransactionReceipt>(
             "eth_sendRawTransactionSync",
             json!([hex_data(&signed.raw)]),
         );
@@ -230,8 +225,7 @@ impl SyncSender {
                 let events = revert::annotate_reverted_events(
                     events_for_kuru_receipt(&request.pending, &receipt, &self.params),
                     &receipt,
-                    &self.http,
-                    &self.rpc_url,
+                    &self.rpc,
                 );
                 for event in events {
                     let _ = self.event_tx.send(TimedKuruOrderEvent::new(event, timing));
@@ -241,12 +235,9 @@ impl SyncSender {
             Err(error) if error.may_be_live || error.code == Some(SYNC_SEND_TIMEOUT_CODE) => {
                 // A gateway error may mean the node never saw the transaction.
                 // Resending the same bytes is harmless if it did ("already known").
-                let resend = post_json_rpc::<String>(
-                    &self.http,
-                    &self.rpc_url,
-                    "eth_sendRawTransaction",
-                    json!([hex_data(&signed.raw)]),
-                );
+                let resend = self
+                    .rpc
+                    .nullable::<String>("eth_sendRawTransaction", json!([hex_data(&signed.raw)]));
                 // Not fatal on its own: the original send may still be live, and
                 // the receipt poller decides. Worth seeing when an endpoint is down.
                 if let Err(resend_error) = resend {
@@ -302,40 +293,28 @@ impl SyncSender {
 pub(super) fn gas_price_cache(
     client: &KuruRpcTransactionClient,
 ) -> Result<Arc<AtomicU64>, KuruClientError> {
-    let wei = Arc::new(AtomicU64::new(fetch_gas_price(
-        &client.http,
-        &client.rpc_url,
-    )?));
-    let (http, rpc_url, cache) = (
-        client.http.clone(),
-        client.rpc_url.clone(),
-        Arc::downgrade(&wei),
-    );
-    thread::spawn(move || refresh_gas_price(&http, &rpc_url, cache));
+    let wei = Arc::new(AtomicU64::new(fetch_gas_price(&client.rpc)?));
+    let (rpc, cache) = (client.rpc.clone(), Arc::downgrade(&wei));
+    thread::spawn(move || refresh_gas_price(&rpc, cache));
     Ok(wei)
 }
 
-fn refresh_gas_price(http: &reqwest::blocking::Client, rpc_url: &str, cache: Weak<AtomicU64>) {
+fn refresh_gas_price(rpc: &JsonRpc, cache: Weak<AtomicU64>) {
     loop {
         thread::sleep(GAS_PRICE_REFRESH);
         let Some(cache) = cache.upgrade() else {
             return;
         };
-        match fetch_gas_price(http, rpc_url) {
+        match fetch_gas_price(rpc) {
             Ok(wei) => cache.store(wei, Ordering::Relaxed),
             Err(error) => eprintln!("Kuru gas price refresh failed; keeping last value: {error}"),
         }
     }
 }
 
-fn fetch_gas_price(
-    http: &reqwest::blocking::Client,
-    rpc_url: &str,
-) -> Result<u64, KuruClientError> {
-    let hex = post_json_rpc::<String>(http, rpc_url, "eth_gasPrice", json!([]))?
-        .ok_or_else(|| KuruClientError::new("rpc eth_gasPrice returned no result"))?;
-    u64::try_from(parse_hex_u128(&hex)?)
-        .map_err(|_| KuruClientError::new(format!("gas price {hex} exceeds u64")))
+fn fetch_gas_price(rpc: &JsonRpc) -> Result<u64, KuruClientError> {
+    let wei = rpc.hex_u128("eth_gasPrice", json!([]))?;
+    u64::try_from(wei).map_err(|_| KuruClientError::new(format!("gas price {wei} exceeds u64")))
 }
 
 #[cfg(test)]
@@ -406,8 +385,7 @@ mod tests {
         fatal_tx: mpsc::Sender<KuruClientError>,
     ) -> SyncSender {
         SyncSender {
-            http: reqwest::blocking::Client::new(),
-            rpc_url: "http://127.0.0.1:1".to_owned(),
+            rpc: JsonRpc::new("http://127.0.0.1:1", None).unwrap(),
             params: KuruOrderBookParams::new(1_000_000, 1_000_000, 6, 6),
             submitted_tx,
             event_tx: mpsc::channel().0,

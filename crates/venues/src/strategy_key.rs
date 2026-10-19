@@ -5,7 +5,7 @@
 //! two strategies on one wallet race for nonces and net their positions into
 //! one balance, so neither knows what it holds.
 
-use crate::kuru::EvmLocalSigner;
+use crate::evm::signer::EvmLocalSigner;
 use std::env;
 
 pub const STRATEGY_PRIVATE_KEY: &str = "STRATEGY_PRIVATE_KEY";

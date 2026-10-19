@@ -4,7 +4,9 @@ use super::{
     CrystalLog, CrystalMarketParams, CrystalReceipt, CrystalTransport, MONAD_CHAIN_ID, Result,
     error,
 };
-use crate::evm_nonce::{NonceSequence, is_nonce_error};
+use crate::evm::hex::parse_hex_u64;
+use crate::evm::nonce::{NonceSequence, is_nonce_error};
+pub(super) use crate::evm::rpc::JsonRpc;
 use crate::kuru::{Eip1559Transaction, EvmLocalSigner};
 use algo_mm_core::InstrumentId;
 use algo_mm_execution::ExecutionError;
@@ -14,6 +16,7 @@ use std::collections::{BTreeMap, HashMap};
 use std::time::{Duration, Instant};
 
 /// How often polling checks the account's confirmed nonce for another sender.
+const RPC_TIMEOUT: Duration = Duration::from_secs(20);
 const OUTSIDE_SENDER_CHECK: Duration = Duration::from_secs(5);
 const OUTSIDE_SENDER: &str = "Crystal account nonce used outside this transport";
 
@@ -32,64 +35,6 @@ pub struct CrystalRpcConfig {
 #[derive(Clone)]
 struct Pending {
     submitted: Instant,
-}
-
-/// Blocking JSON-RPC over HTTP, with errors that never echo the URL (it may
-/// embed an API key).
-pub(super) struct JsonRpc {
-    http: reqwest::blocking::Client,
-    url: String,
-}
-
-impl JsonRpc {
-    pub(super) fn new(url: &str) -> Result<Self> {
-        let http = reqwest::blocking::Client::builder()
-            .timeout(Duration::from_secs(20))
-            .build()
-            .map_err(|_| error("cannot build Crystal RPC client"))?;
-        Ok(Self {
-            http,
-            url: url.to_owned(),
-        })
-    }
-
-    pub(super) fn request(&self, method: &str, params: Value) -> Result<Value> {
-        let response = self
-            .http
-            .post(&self.url)
-            .json(&json!({"jsonrpc":"2.0","id":1,"method":method,"params":params}))
-            .send()
-            .map_err(|_| error(format!("Crystal RPC {method} request failed")))?;
-        if !response.status().is_success() {
-            return Err(error(format!(
-                "Crystal RPC {method} HTTP {}",
-                response.status()
-            )));
-        }
-        let value: Value = response
-            .json()
-            .map_err(|_| error("invalid Crystal RPC response"))?;
-        if !value["error"].is_null() {
-            return Err(error(format!("Crystal RPC {method}: {}", value["error"])));
-        }
-        value
-            .get("result")
-            .cloned()
-            .ok_or_else(|| error("Crystal RPC result missing"))
-    }
-
-    /// `eth_call` against `to` at the latest block.
-    fn eth_call(&self, to: &str, data: &[u8]) -> Result<Vec<u8>> {
-        let result = self.request(
-            "eth_call",
-            json!([{"to": to, "data": format!("0x{}", hex::encode(data))}, "latest"]),
-        )?;
-        hex_data(
-            result
-                .as_str()
-                .ok_or_else(|| error("invalid eth_call result"))?,
-        )
-    }
 }
 
 /// What the router reports for a market, decoded from `getMarket` and the two
@@ -150,7 +95,7 @@ impl CrystalMarketParams {
         instrument: InstrumentId,
     ) -> Result<Self> {
         address(router_address)?;
-        let rpc = JsonRpc::new(rpc_url)?;
+        let rpc = JsonRpc::new(rpc_url, Some(RPC_TIMEOUT))?;
         let market = ChainMarket::read(&rpc, router_address, market_address)?;
         let params = Self {
             instrument,
@@ -199,7 +144,7 @@ impl CrystalRpcTransport {
         }
         let signer = EvmLocalSigner::from_private_key_hex(&config.private_key_hex)
             .map_err(|_| error("invalid EVM signing key"))?;
-        let rpc = JsonRpc::new(&config.rpc_url)?;
+        let rpc = JsonRpc::new(config.rpc_url.clone(), Some(RPC_TIMEOUT))?;
         let mut client = Self {
             rpc,
             config,
@@ -309,17 +254,18 @@ impl CrystalRpcTransport {
         Ok(())
     }
     fn eth_call(&self, data: Vec<u8>) -> Result<Vec<u8>> {
-        self.rpc.eth_call(&self.config.router_address, &data)
+        Ok(self.rpc.eth_call(&self.config.router_address, &data)?)
     }
     fn number(&self, method: &str, params: Value) -> Result<u64> {
-        parse_u64(
-            self.rpc(method, params)?
-                .as_str()
-                .ok_or_else(|| error("invalid RPC number"))?,
-        )
+        Ok(self.rpc.hex_u64(method, params)?)
     }
+    /// A JSON result, with a null result (such as a receipt not yet mined) as
+    /// `Value::Null`.
     fn rpc(&self, method: &str, params: Value) -> Result<Value> {
-        self.rpc.request(method, params)
+        Ok(self
+            .rpc
+            .nullable::<Value>(method, params)?
+            .unwrap_or(Value::Null))
     }
 }
 
@@ -350,16 +296,12 @@ impl CrystalTransport for CrystalRpcTransport {
         }
         let word = address(&self.config.router_address)?;
         // The sequence is local: a node's pending count can omit a transaction
-        // this transport broadcast moments earlier (see `evm_nonce`).
+        // this transport broadcast moments earlier (see `evm::nonce`).
         let owner = self.address();
         let rpc = &self.rpc;
-        let nonce = self.nonces.allocate(|| {
-            parse_u64(
-                rpc.request("eth_getTransactionCount", json!([owner, "pending"]))?
-                    .as_str()
-                    .ok_or_else(|| error("invalid RPC number"))?,
-            )
-        })?;
+        let nonce = self
+            .nonces
+            .allocate(|| rpc.hex_u64("eth_getTransactionCount", json!([owner, "pending"])))?;
         let transaction = Eip1559Transaction {
             chain_id: MONAD_CHAIN_ID,
             nonce,
@@ -440,7 +382,7 @@ impl CrystalTransport for CrystalRpcTransport {
                 if !string(&receipt, "transactionHash")?.eq_ignore_ascii_case(hash) {
                     return Err(error("Crystal receipt transaction hash mismatch"));
                 }
-                let block = parse_u64(string(&receipt, "blockNumber")?)?;
+                let block = parse_hex_u64(string(&receipt, "blockNumber")?)?;
                 if block < self.next_block {
                     return Err(error(
                         "late Crystal receipt behind event cursor; reconciliation required",
@@ -463,7 +405,7 @@ impl CrystalTransport for CrystalRpcTransport {
                     return Err(error("Crystal block parent mismatch"));
                 }
             }
-            let timestamp = parse_u64(string(&header, "timestamp")?)?
+            let timestamp = parse_hex_u64(string(&header, "timestamp")?)?
                 .checked_mul(1_000_000_000)
                 .ok_or_else(|| error("timestamp overflow"))?;
             let topics: Vec<_> = [ORDERS, FILL, TRADE]
@@ -480,7 +422,7 @@ impl CrystalTransport for CrystalRpcTransport {
                 if string(log, "blockHash")? != hash {
                     return Err(error("Crystal log block mismatch"));
                 }
-                let position = parse_u64(string(log, "transactionIndex")?)?;
+                let position = parse_hex_u64(string(log, "transactionIndex")?)?;
                 let tx = string(log, "transactionHash")?.to_owned();
                 let entry = transactions
                     .entry(position)
@@ -502,8 +444,8 @@ impl CrystalTransport for CrystalRpcTransport {
                 if string(&receipt, "blockHash")? != hash {
                     return Err(error("Crystal receipt block mismatch"));
                 }
-                let position = parse_u64(string(&receipt, "transactionIndex")?)?;
-                let status = parse_u64(string(&receipt, "status")?)?;
+                let position = parse_hex_u64(string(&receipt, "transactionIndex")?)?;
+                let status = parse_hex_u64(string(&receipt, "status")?)?;
                 if status > 1 {
                     return Err(error("invalid Crystal receipt status"));
                 }
@@ -522,7 +464,7 @@ impl CrystalTransport for CrystalRpcTransport {
             for (_, mut receipt) in transactions {
                 receipt
                     .logs
-                    .sort_by_key(|l| parse_u64(&l.log_index).unwrap_or(u64::MAX));
+                    .sort_by_key(|l| parse_hex_u64(&l.log_index).unwrap_or(u64::MAX));
                 output.push(receipt);
             }
             anchor = Some((block, hash.to_owned()));
@@ -548,23 +490,5 @@ fn string<'a>(value: &'a Value, key: &str) -> Result<&'a str> {
         .as_str()
         .ok_or_else(|| error(format!("RPC field {key} missing")))
 }
-fn parse_u64(value: &str) -> Result<u64> {
-    u64::from_str_radix(
-        value
-            .strip_prefix("0x")
-            .ok_or_else(|| error("RPC integer needs 0x"))?,
-        16,
-    )
-    .map_err(|_| error("invalid RPC integer"))
-}
-fn hex_data(value: &str) -> Result<Vec<u8>> {
-    hex::decode(
-        value
-            .strip_prefix("0x")
-            .ok_or_else(|| error("RPC data needs 0x"))?,
-    )
-    .map_err(|_| error("invalid RPC hex"))
-}
-
 #[cfg(test)]
 mod tests;

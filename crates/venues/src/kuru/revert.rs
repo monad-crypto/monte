@@ -57,13 +57,12 @@ const KURU_ERRORS: &[&str] = &[
 pub(super) fn annotate_reverted_events(
     events: Vec<KuruOrderEvent>,
     receipt: &KuruTransactionReceipt,
-    http: &reqwest::blocking::Client,
-    rpc_url: &str,
+    rpc: &JsonRpc,
 ) -> Vec<KuruOrderEvent> {
     if receipt.success {
         return events;
     }
-    match trace_revert_reason(http, rpc_url, &receipt.tx_hash) {
+    match trace_revert_reason(rpc, &receipt.tx_hash) {
         Ok(reason) => with_revert_reason(events, &reason),
         Err(error) => {
             eprintln!(
@@ -100,37 +99,15 @@ struct CallFrame {
     revert_reason: Option<String>,
 }
 
-fn trace_revert_reason(
-    http: &reqwest::blocking::Client,
-    rpc_url: &str,
-    tx_hash: &str,
-) -> Result<String, KuruClientError> {
-    let payload = json!({
-        "jsonrpc": "2.0",
-        "id": 1,
-        "method": "debug_traceTransaction",
-        "params": [tx_hash, {"tracer": "callTracer", "tracerConfig": {"onlyTopCall": true}}],
-    });
-    let body = http
-        .post(rpc_url)
-        .timeout(TRACE_TIMEOUT)
-        .json(&payload)
-        .send()
-        .and_then(|response| response.error_for_status())
-        .and_then(|response| response.text())
-        .map_err(|error| KuruClientError::new(format!("debug_traceTransaction failed: {error}")))?;
-    let envelope: KuruRpcEnvelope<CallFrame> = serde_json::from_str(&body).map_err(|error| {
-        KuruClientError::new(format!("debug_traceTransaction decode failed: {error}"))
-    })?;
-    if let Some(error) = envelope.error {
-        return Err(KuruClientError::new(format!(
-            "debug_traceTransaction returned error {}: {}",
-            error.code, error.message
-        )));
-    }
-    let frame = envelope
-        .result
-        .ok_or_else(|| KuruClientError::new("debug_traceTransaction returned no result"))?;
+fn trace_revert_reason(rpc: &JsonRpc, tx_hash: &str) -> Result<String, KuruClientError> {
+    let frame: CallFrame = crate::evm::rpc::post_json_rpc_with_timeout(
+        rpc.http(),
+        rpc.url(),
+        "debug_traceTransaction",
+        json!([tx_hash, {"tracer": "callTracer", "tracerConfig": {"onlyTopCall": true}}]),
+        Some(TRACE_TIMEOUT),
+    )?
+    .ok_or_else(|| KuruClientError::new("debug_traceTransaction returned no result"))?;
     Ok(describe_frame(&frame))
 }
 

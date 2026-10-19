@@ -1,0 +1,33 @@
+//! EVM plumbing shared by the on-chain venues: JSON-RPC, hex and ABI encoding,
+//! transaction signing, and nonce allocation.
+
+pub(crate) mod abi;
+pub(crate) mod hex;
+pub(crate) mod nonce;
+pub(crate) mod rpc;
+pub(crate) mod signer;
+
+use algo_mm_execution::ExecutionError;
+
+/// An EVM encoding, signing, or RPC failure, converted into each venue's own
+/// error type at the boundary.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct EvmError(pub(crate) String);
+
+impl EvmError {
+    pub(crate) fn new(message: impl Into<String>) -> Self {
+        Self(message.into())
+    }
+}
+
+impl std::fmt::Display for EvmError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+impl From<EvmError> for ExecutionError {
+    fn from(error: EvmError) -> Self {
+        ExecutionError::new(error.0)
+    }
+}
