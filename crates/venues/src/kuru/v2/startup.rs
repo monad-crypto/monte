@@ -15,11 +15,7 @@ pub fn fetch_kuru2_params(
         for arg in args {
             push_word_u128(&mut data, *arg);
         }
-        let result: String = client.rpc(
-            "eth_call",
-            json!([{"to": market_address, "data": hex_data(&data)}, "latest"]),
-        )?;
-        decode_hex_data(&result)
+        Ok(client.rpc.eth_call(market_address, &data)?)
     };
     let word = |data: &[u8], index: usize, field: &str| -> Result<u128, KuruClientError> {
         data.get(index * 32..index * 32 + 32)
@@ -56,11 +52,7 @@ pub fn fetch_kuru2_params(
         for word in words {
             data.extend_from_slice(word);
         }
-        let result: String = client.rpc(
-            "eth_call",
-            json!([{"to": account_core, "data": hex_data(&data)}, "latest"]),
-        )?;
-        decode_hex_data(&result)
+        Ok(client.rpc.eth_call(&account_core, &data)?)
     };
     let uint_word = |value: u128| {
         let mut word = [0u8; 32];
