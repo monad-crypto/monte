@@ -4,12 +4,18 @@ use super::{
     CrystalLog, CrystalMarketParams, CrystalReceipt, CrystalTransport, MONAD_CHAIN_ID, Result,
     error,
 };
+use crate::evm_nonce::{NonceSequence, is_nonce_error};
 use crate::kuru::{Eip1559Transaction, EvmLocalSigner};
 use algo_mm_core::InstrumentId;
+use algo_mm_execution::ExecutionError;
 use serde_json::{Value, json};
 use sha3::{Digest, Keccak256};
 use std::collections::{BTreeMap, HashMap};
 use std::time::{Duration, Instant};
+
+/// How often polling checks the account's confirmed nonce for another sender.
+const OUTSIDE_SENDER_CHECK: Duration = Duration::from_secs(5);
+const OUTSIDE_SENDER: &str = "Crystal account nonce used outside this transport";
 
 /// Private keys are supplied explicitly; this type deliberately has no Debug.
 pub struct CrystalRpcConfig {
@@ -167,11 +173,14 @@ pub struct CrystalRpcTransport {
     config: CrystalRpcConfig,
     signer: EvmLocalSigner,
     market: String,
-    next_nonce: u64,
+    nonces: NonceSequence,
     next_block: u64,
     anchor: Option<(u64, String)>,
     pending: HashMap<String, Pending>,
     uncertain_send: Option<String>,
+    /// Set when another sender used this account; the venue then stops.
+    fault: Option<ExecutionError>,
+    last_outside_sender_check: Option<Instant>,
 }
 
 impl CrystalRpcTransport {
@@ -196,11 +205,13 @@ impl CrystalRpcTransport {
             config,
             signer,
             market: params.market_address.clone(),
-            next_nonce: 0,
+            nonces: NonceSequence::default(),
             next_block: 0,
             anchor: None,
             pending: HashMap::new(),
             uncertain_send: None,
+            fault: None,
+            last_outside_sender_check: None,
         };
         if client.number("eth_chainId", json!([]))? != MONAD_CHAIN_ID {
             return Err(error("Crystal RPC is not Monad mainnet (143)"));
@@ -233,8 +244,8 @@ impl CrystalRpcTransport {
                 ));
             }
         }
-        client.next_nonce = client.number("eth_getTransactionCount", json!([owner, "pending"]))?;
-        if client.next_nonce
+        let next_nonce = client.number("eth_getTransactionCount", json!([owner, "pending"]))?;
+        if next_nonce
             != client.number(
                 "eth_getTransactionCount",
                 json!([client.address(), "latest"]),
@@ -244,6 +255,7 @@ impl CrystalRpcTransport {
                 "Crystal account has pending transactions; reconcile them before starting",
             ));
         }
+        client.nonces = NonceSequence::starting_at(next_nonce);
         let head = client.number("eth_blockNumber", json!([]))?;
         // Start after the startup head. Replaying older fills could collide with
         // newly allocated cloIds even though those old orders are now closed.
@@ -260,6 +272,33 @@ impl CrystalRpcTransport {
     }
     pub fn address(&self) -> String {
         self.signer.address_hex()
+    }
+
+    /// The confirmed count can only pass our sequence's end if another sender
+    /// used the account; RPC lag can only make it smaller, so this cannot
+    /// false-alarm. Throttled to `OUTSIDE_SENDER_CHECK`.
+    fn check_outside_sender(&mut self) -> Result<()> {
+        if self
+            .last_outside_sender_check
+            .is_some_and(|checked| checked.elapsed() < OUTSIDE_SENDER_CHECK)
+        {
+            return Ok(());
+        }
+        let Some(issued_end) = self.nonces.issued_end() else {
+            return Ok(());
+        };
+        let confirmed =
+            self.number("eth_getTransactionCount", json!([self.address(), "latest"]))?;
+        self.last_outside_sender_check = Some(Instant::now());
+        if confirmed > issued_end {
+            let fault = error(format!(
+                "{OUTSIDE_SENDER}: confirmed nonce {confirmed}, this transport issued up to {}",
+                issued_end.saturating_sub(1)
+            ));
+            self.fault = Some(fault.clone());
+            return Err(fault);
+        }
+        Ok(())
     }
 
     fn validate_market(&self, params: &CrystalMarketParams) -> Result<()> {
@@ -285,24 +324,19 @@ impl CrystalRpcTransport {
 }
 
 impl CrystalTransport for CrystalRpcTransport {
+    fn fault(&self) -> Option<ExecutionError> {
+        self.fault.clone()
+    }
+
     fn send(&mut self, data: Vec<u8>) -> Result<String> {
         if self.uncertain_send.is_some() {
             return Err(error(
                 "previous Crystal broadcast is uncertain; reconcile before sending again",
             ));
         }
-        let nonce = self.number(
-            "eth_getTransactionCount",
-            json!([self.address(), "pending"]),
-        )?;
-        if nonce != self.next_nonce {
-            return Err(error(
-                "Crystal account nonce changed outside this transport",
-            ));
+        if let Some(fault) = &self.fault {
+            return Err(fault.clone());
         }
-        let next_nonce = nonce
-            .checked_add(1)
-            .ok_or_else(|| error("nonce overflow"))?;
         let gas = self.number("eth_estimateGas",json!([{
             "from":self.address(),"to":self.config.router_address,"data":format!("0x{}",hex::encode(&data)),
             "value":"0x0","maxFeePerGas":format!("0x{:x}",self.config.max_fee_per_gas),
@@ -315,6 +349,17 @@ impl CrystalTransport for CrystalRpcTransport {
             return Err(error("Crystal estimated gas exceeds configured cap"));
         }
         let word = address(&self.config.router_address)?;
+        // The sequence is local: a node's pending count can omit a transaction
+        // this transport broadcast moments earlier (see `evm_nonce`).
+        let owner = self.address();
+        let rpc = &self.rpc;
+        let nonce = self.nonces.allocate(|| {
+            parse_u64(
+                rpc.request("eth_getTransactionCount", json!([owner, "pending"]))?
+                    .as_str()
+                    .ok_or_else(|| error("invalid RPC number"))?,
+            )
+        })?;
         let transaction = Eip1559Transaction {
             chain_id: MONAD_CHAIN_ID,
             nonce,
@@ -325,14 +370,16 @@ impl CrystalTransport for CrystalRpcTransport {
             value: 0,
             data,
         };
-        let signed = self
-            .signer
-            .sign_eip1559(&transaction)
-            .map_err(|_| error("Crystal transaction signing failed"))?;
+        let signed = match self.signer.sign_eip1559(&transaction) {
+            Ok(signed) => signed,
+            Err(_) => {
+                self.nonces.release(nonce);
+                return Err(error("Crystal transaction signing failed"));
+            }
+        };
         let hash = format!("0x{}", hex::encode(Keccak256::digest(&signed)));
-        // Once broadcast starts, failure is ambiguous. Reserve the nonce and
-        // keep the local hash instead of issuing a false order rejection.
-        self.next_nonce = next_nonce;
+        // Once broadcast starts, failure is ambiguous. Keep the nonce and the
+        // local hash instead of issuing a false order rejection.
         self.pending.insert(
             hash.clone(),
             Pending {
@@ -343,6 +390,16 @@ impl CrystalTransport for CrystalRpcTransport {
             "eth_sendRawTransaction",
             json!([format!("0x{}", hex::encode(signed))]),
         );
+        // A nonce error is the node's definite refusal: nothing was broadcast,
+        // and this account's sequence no longer matches the chain.
+        if let Err(refusal) = &result
+            && is_nonce_error(&refusal.to_string())
+        {
+            self.pending.remove(&hash);
+            let fault = error(format!("{OUTSIDE_SENDER}: {refusal}"));
+            self.fault = Some(fault.clone());
+            return Err(fault);
+        }
         if !result.as_ref().is_ok_and(|value| {
             value
                 .as_str()
@@ -354,6 +411,7 @@ impl CrystalTransport for CrystalRpcTransport {
     }
 
     fn poll(&mut self) -> Result<Vec<CrystalReceipt>> {
+        self.check_outside_sender()?;
         if let Some((block, hash)) = &self.anchor {
             let header = self.rpc(
                 "eth_getBlockByNumber",

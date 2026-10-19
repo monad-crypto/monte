@@ -289,6 +289,9 @@ impl<T: CrystalTransport> ExecutionVenue for CrystalExecutionVenue<T> {
         }
     }
     fn check_health(&mut self) -> Result<()> {
+        if self.health.is_none() {
+            self.health = self.transport.fault();
+        }
         self.health.clone().map_or(Ok(()), Err)
     }
 }

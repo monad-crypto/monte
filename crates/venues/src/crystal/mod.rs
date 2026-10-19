@@ -38,6 +38,11 @@ pub struct CrystalReceipt {
 pub trait CrystalTransport {
     fn send(&mut self, data: Vec<u8>) -> Result<String>;
     fn poll(&mut self) -> Result<Vec<CrystalReceipt>>;
+    /// A condition that must stop the venue, such as another sender on this
+    /// account, rather than count as a retryable poll failure.
+    fn fault(&self) -> Option<ExecutionError> {
+        None
+    }
 }
 
 impl CrystalExecutionVenue<CrystalRpcTransport> {
