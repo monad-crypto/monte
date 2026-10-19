@@ -135,6 +135,8 @@ fn accept(venue: &mut CrystalExecutionVenue<Mock>, side: Side) {
 fn price_and_quantity_scaling_rejects_loss_and_overflow() {
     let p = params();
     assert_eq!(p.raw_price(0.02).unwrap(), PRICE);
+    // 20,854 ticks of 0.000001, as `(price / tick).floor() * tick` computes it.
+    assert_eq!(p.raw_price(0.020853999999999998).unwrap(), 20_854_000);
     assert_eq!(p.raw_base(300.0).unwrap(), BASE);
     assert_eq!(p.resting_size(Side::Buy, PRICE, BASE).unwrap(), QUOTE);
     assert_eq!(p.resting_size(Side::Sell, PRICE, BASE).unwrap(), BASE);

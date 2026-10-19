@@ -137,13 +137,17 @@ fn ten(decimals: u8) -> BigUint {
     BigUint::from(10u8).pow(decimals as u32)
 }
 
-// Convert the shortest decimal representation, not a rounded f64 product.
-// Reject fractional raw units instead of silently changing order intent.
+// Convert the decimal at 15 significant digits, not a rounded f64 product.
+// Arithmetic such as rounding to a tick leaves noise past that point
+// (0.020854 arrives as 0.020853999999999998), which the shortest decimal
+// representation keeps; 15 digits drops it without changing any value an f64
+// can carry exactly. Reject fractional raw units instead of silently changing
+// order intent.
 fn scaled(value: f64, numerator: BigUint, denominator: BigUint) -> Result<u128> {
     if !value.is_finite() || value <= 0.0 {
         return Err(error("price and quantity must be positive and finite"));
     }
-    let text = value.to_string();
+    let text = format!("{value:.14e}");
     let (mantissa, exponent) = text
         .split_once(['e', 'E'])
         .map_or((text.as_str(), 0), |(m, e)| (m, e.parse::<i32>().unwrap()));
