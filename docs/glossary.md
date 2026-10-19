@@ -183,19 +183,34 @@ Replaces: backtest, historical strategy replay,
 
 ## Strategies And Actors
 
-**Strategy**: one configured trading unit: a set of actors sharing one
-position, PnL monitor, and wallet. Configured by `StrategyConfig`; run by
-one strategy process.
+**Strategy**: one configured trading unit: a set of actors sharing a PnL
+monitor and a wallet, with one position per instrument they trade.
+Configured by `StrategyConfig`; run by one strategy process.
 
 **Actor**: a component inside a strategy that turns signals into order
 intents for one instrument (`Quoter`, `Aggressor`).
 
-**Instrument position**: a strategy's position in one instrument.
-Replaces: `ActorContext.strategy_position` (which holds the instrument
-position), `position_instr`.
+**Position**: a strategy's signed position in one instrument, in that
+instrument's base units. Say **instrument position** where it could be
+misread. Positions are never summed across instruments, which can trade in
+different units; to combine them, use a **global position** or a
+**position value**. There is no strategy-wide position.
+In code: `ActorContext.instrument_position`,
+`StrategyRuntime::position_for_instrument`, and per-instrument
+`instr_stats` in simulation results. Post-trade CSVs still call it
+`position_instr` and `position_instr_after_fill`.
+Replaces: "strategy position" and `strategy_position`.
 
-**Strategy position**: a strategy's total position across instruments.
-`strategy_position` in action records already means this.
+**Starting positions**: configured per instrument with `starting_positions`.
+The legacy scalar `starting_position` is accepted only when every actor
+trades one instrument.
+
+**Global position**: positions in several instruments converted into an
+equivalent position by a global position projector, which states the
+conversion explicitly.
+
+**Position value**: positions marked to their PnL mark signals and summed in
+the quote currency. This is what PnL uses.
 
 **Strategy process**: the `algo_mm_bot` process running one strategy.
 Replaces: bot, live runner.
