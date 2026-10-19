@@ -5,33 +5,86 @@
 //! For windowed (continuation) replay the seeded book and last-applied chain
 //! position carry across calls, so each window returns only its new packets.
 use super::CrystalConfig;
+use super::CrystalMarket;
 use super::normalize::CrystalBookState;
 use super::seed::{SeedOrder, seed_snapshot};
 use super::store::{
-    StoredSnapshot, from_stored_event, incremental_partition_root, read_incremental_file,
-    read_snapshot_file, snapshot_partition_root,
+    StoredEvent, StoredSnapshot, from_stored_event, incremental_partition_root,
+    read_incremental_file, read_snapshot_file, snapshot_partition_root,
 };
-use crate::avro_files::{
-    discover_avro_files, discover_avro_files_at_or_before, ensure_avro_files_cover_end,
-};
+use crate::avro_files::discover_avro_files_at_or_before;
+use crate::replay::canonical_market_data_config_path;
 use crate::replay::continuation::ReplayContinuation;
-use crate::replay::{canonical_market_data_config_path, collect_packets};
+use crate::replay::onchain::{OnchainReplay, Seeded, load_packets};
 use algo_mm_core::{InstrumentId, Side, Timestamp};
 use algo_mm_engine::{MarketDataPacket, MarketDataUpdate};
-use anyhow::{Context, Result, ensure};
-use std::collections::HashSet;
+use anyhow::{Context, Result};
 use std::path::{Path, PathBuf};
 
 #[cfg(feature = "profiling")]
 use crate::replay::HistoricalReplayProfile;
 
-/// Carried parser state for continuous (windowed) Crystal replay.
-#[derive(Default)]
-pub(crate) struct CrystalReplayState {
-    book: Option<CrystalBookState>,
-    /// Highest `(block_number, log_index)` already applied, to dedupe across
-    /// windows and to skip events already reflected in the seed snapshot.
-    last_position: Option<(u64, u64)>,
+/// One configured market, ready to replay.
+struct CrystalReplay {
+    market: CrystalMarket,
+    address: String,
+}
+
+impl OnchainReplay for CrystalReplay {
+    type Row = StoredEvent;
+    type Snapshot = StoredSnapshot;
+    type Book = CrystalBookState;
+    /// Block, then the log's index within it.
+    type Position = (u64, u64);
+    type Log = (i64, i64);
+
+    const VENUE: &'static str = "Crystal";
+
+    fn incremental_root(&self, root: &Path) -> PathBuf {
+        incremental_partition_root(root, &self.address)
+    }
+
+    fn read_rows(&self, path: &Path) -> Result<Vec<StoredEvent>> {
+        read_incremental_file(path)
+    }
+
+    fn newest_snapshot(&self, root: &Path, target_ns: i64) -> Result<Option<StoredSnapshot>> {
+        latest_snapshot(root, &self.address, target_ns)
+    }
+
+    fn seed(&self, snapshot: StoredSnapshot) -> Result<Seeded<CrystalBookState, Self::Position>> {
+        let orders = stored_orders(&snapshot)?;
+        let seed = seed_snapshot(&self.market, snapshot.snapshot_timestamp_ns as u64, &orders);
+        Ok(Seeded {
+            book: CrystalBookState::from_orders(self.market.clone(), &orders),
+            snapshot: MarketDataUpdate::crystal_order_book_snapshot(seed),
+            timestamp_ns: snapshot.snapshot_timestamp_ns,
+            // The snapshot already reflects every event through its block.
+            position: (snapshot.block_number as u64, u64::MAX),
+        })
+    }
+
+    fn empty_book(&self) -> CrystalBookState {
+        CrystalBookState::new(self.market.clone())
+    }
+
+    fn row_timestamp_ns(row: &StoredEvent) -> i64 {
+        row.timestamp_ns
+    }
+
+    fn row_position(row: &StoredEvent) -> Self::Position {
+        (row.block_number as u64, row.log_index as u64)
+    }
+
+    /// A batched `OrdersUpdated` writes several rows for one log.
+    fn row_log(row: &StoredEvent) -> Self::Log {
+        (row.block_number, row.log_index)
+    }
+
+    fn apply(book: &mut CrystalBookState, row: StoredEvent) -> Result<Vec<MarketDataUpdate>> {
+        let (decoded, ctx, maker) = from_stored_event(&row)?;
+        Ok(book.apply_decoded(decoded, &ctx, &maker))
+    }
 }
 
 pub(crate) struct CrystalHistoricalSource {
@@ -66,101 +119,19 @@ impl CrystalHistoricalSource {
             .iter()
             .find(|m| m.instrument() == instrument.as_str())
             .context("Crystal instrument is not configured")?;
-        let address = market.address.to_ascii_lowercase();
-        let start = i64::try_from(start_ns)?;
-        let end = i64::try_from(end_ns)?;
-        let continuing = continuation.as_ref().is_some_and(|state| state.initialized);
-
-        let mut packets = Vec::new();
-
-        // Local state used when this replay is not continuous; otherwise the
-        // seeded book and chain position carry across windows.
-        let mut local = CrystalReplayState::default();
-        let mut continuation = continuation;
-        let state: &mut CrystalReplayState = match continuation.as_deref_mut() {
-            Some(cont) => cont.book::<CrystalReplayState>(),
-            None => &mut local,
+        let venue = CrystalReplay {
+            market: market.clone(),
+            address: market.address.to_ascii_lowercase(),
         };
-
-        // Seed from the latest snapshot at or before start (first call only).
-        let mut incremental_start = start;
-        if !continuing {
-            if let Some(snapshot) = latest_snapshot(root, &address, start)? {
-                let orders = stored_orders(&snapshot)?;
-                let timestamp_ns = snapshot.snapshot_timestamp_ns as u64;
-                let seed = seed_snapshot(market, timestamp_ns, &orders);
-                packets.push(MarketDataPacket::new(vec![
-                    MarketDataUpdate::crystal_order_book_snapshot(seed),
-                ]));
-                state.book = Some(CrystalBookState::from_orders(market.clone(), &orders));
-                // The snapshot already reflects every event through its block, so
-                // skip anything at or before it.
-                state.last_position = Some((snapshot.block_number as u64, u64::MAX));
-                incremental_start = incremental_start.min(snapshot.snapshot_timestamp_ns);
-            } else {
-                state.book = Some(CrystalBookState::new(market.clone()));
-            }
-        }
-        let book = state
-            .book
-            .as_mut()
-            .context("Crystal replay state was not seeded")?;
-
-        // Discover and read incremental events covering the window.
-        let partition_root = incremental_partition_root(root, &address);
-        let files = discover_avro_files(&partition_root, incremental_start, end)?;
-        if require_end_coverage && !continuing {
-            ensure_avro_files_cover_end(&files, end, instrument.as_str())?;
-        }
-        ensure!(
-            continuing || !files.is_empty() || state.last_position.is_some(),
-            "no Crystal archive files for {instrument}"
-        );
-        // A restart before the checkpoint can re-cut a batch from the same block,
-        // so two files may hold the same logs. A log's entries (several for a
-        // batched OrdersUpdated) are always published together, so keep each
-        // `(block_number, log_index)` from the first file that has it.
-        let mut events = Vec::new();
-        let mut published_logs = HashSet::new();
-        for path in &files {
-            let file_events = read_incremental_file(path)?;
-            let file_logs: HashSet<_> = file_events
-                .iter()
-                .map(|event| (event.block_number, event.log_index))
-                .collect();
-            events.extend(
-                file_events.into_iter().filter(|event| {
-                    !published_logs.contains(&(event.block_number, event.log_index))
-                }),
-            );
-            published_logs.extend(file_logs);
-        }
-        let floor = state.last_position;
-        events.retain(|event| {
-            let position = (event.block_number as u64, event.log_index as u64);
-            floor.is_none_or(|floor| position > floor) && event.timestamp_ns < end
-        });
-        events.sort_by_key(|event| (event.block_number, event.log_index));
-        if let Some(last) = events.last() {
-            state.last_position = Some((last.block_number as u64, last.log_index as u64));
-        }
-
-        packets.extend(collect_packets(
-            events,
-            |event| event.timestamp_ns,
-            i64::MAX,
-            |event| {
-                let (decoded, ctx, maker) = from_stored_event(&event)?;
-                Ok(book.apply_decoded(decoded, &ctx, &maker))
-            },
-            #[cfg(feature = "profiling")]
-            None,
-        )?);
-
-        if let Some(state) = continuation {
-            state.initialized = true;
-        }
-        Ok(packets)
+        load_packets(
+            &venue,
+            root,
+            instrument,
+            start_ns,
+            end_ns,
+            require_end_coverage,
+            continuation,
+        )
     }
 }
 

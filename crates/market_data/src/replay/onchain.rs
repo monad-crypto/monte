@@ -1,0 +1,176 @@
+//! The replay half every order-by-order on-chain venue shares.
+//!
+//! They all replay the same way: seed the book from the newest archived
+//! snapshot at or before the requested start, then apply the archived records
+//! after it in chain order. What differs is the record and snapshot types and
+//! what applying one does. What does not differ is the bookkeeping, and that
+//! is the part worth having once:
+//!
+//! - a record the seed snapshot already reflects must not be applied again,
+//! - a restart can re-cut a window from the same block, so two files can hold
+//!   the same log, and a log's records always publish together,
+//! - a windowed (continuation) replay carries the book and the newest applied
+//!   position across calls, so each window returns only its new packets.
+use super::collect_packets;
+use super::continuation::ReplayContinuation;
+use crate::avro_files::{discover_avro_files, ensure_avro_files_cover_end};
+use algo_mm_core::{InstrumentId, Timestamp};
+use algo_mm_engine::{MarketDataPacket, MarketDataUpdate};
+use anyhow::{Context, Result, ensure};
+use std::collections::HashSet;
+use std::hash::Hash;
+use std::path::{Path, PathBuf};
+
+/// A book seeded from a snapshot, and what that means for the records after it.
+pub(crate) struct Seeded<B, P> {
+    pub book: B,
+    /// Publishes the seeded book before any record is applied.
+    pub snapshot: MarketDataUpdate,
+    /// When the snapshot is as of. Archive files are read from here, which can
+    /// be before the requested start.
+    pub timestamp_ns: i64,
+    /// Everything at or before this position is already in `book`.
+    pub position: P,
+}
+
+/// Carried parser state for a windowed replay. One per instrument.
+pub(crate) struct OnchainReplayState<B, P> {
+    book: Option<B>,
+    last_position: Option<P>,
+}
+
+impl<B, P> Default for OnchainReplayState<B, P> {
+    fn default() -> Self {
+        Self {
+            book: None,
+            last_position: None,
+        }
+    }
+}
+
+/// One venue's market, as replay sees it.
+pub(crate) trait OnchainReplay {
+    /// One archived incremental record.
+    type Row;
+    /// One archived book snapshot.
+    type Snapshot;
+    type Book: Send + 'static;
+    /// A record's place in the chain. Records apply in this order, and the
+    /// seed names the position it already covers.
+    ///
+    /// It need not be unique per record: Crystal writes several rows for one
+    /// batched `OrdersUpdated` and has no per-entry index to tell them apart,
+    /// so they all share a position and keep their archived order through a
+    /// stable sort. KURU2 carries a record index and so is unique.
+    type Position: Copy + Ord + Send + 'static;
+    /// Identifies the log a record came from, for dropping a window's repeats.
+    type Log: Eq + Hash;
+
+    /// Named when an instrument has no archive.
+    const VENUE: &'static str;
+
+    fn incremental_root(&self, root: &Path) -> PathBuf;
+    fn read_rows(&self, path: &Path) -> Result<Vec<Self::Row>>;
+    fn newest_snapshot(&self, root: &Path, target_ns: i64) -> Result<Option<Self::Snapshot>>;
+
+    fn seed(&self, snapshot: Self::Snapshot) -> Result<Seeded<Self::Book, Self::Position>>;
+    fn empty_book(&self) -> Self::Book;
+
+    fn row_timestamp_ns(row: &Self::Row) -> i64;
+    fn row_position(row: &Self::Row) -> Self::Position;
+    fn row_log(row: &Self::Row) -> Self::Log;
+    fn apply(book: &mut Self::Book, row: Self::Row) -> Result<Vec<MarketDataUpdate>>;
+}
+
+/// The packets `venue` replays over `start_ns..end_ns`.
+pub(crate) fn load_packets<V: OnchainReplay>(
+    venue: &V,
+    root: &Path,
+    instrument: &InstrumentId,
+    start_ns: Timestamp,
+    end_ns: Timestamp,
+    require_end_coverage: bool,
+    continuation: Option<&mut ReplayContinuation>,
+) -> Result<Vec<MarketDataPacket>> {
+    let start = i64::try_from(start_ns)?;
+    let end = i64::try_from(end_ns)?;
+    let continuing = continuation.as_ref().is_some_and(|state| state.initialized);
+
+    let mut packets = Vec::new();
+    // Used when this replay is not continuous; otherwise the seeded book and
+    // chain position carry across windows.
+    let mut local = OnchainReplayState::default();
+    let mut continuation = continuation;
+    let state: &mut OnchainReplayState<V::Book, V::Position> = match continuation.as_deref_mut() {
+        Some(carried) => carried.book(),
+        None => &mut local,
+    };
+
+    let mut incremental_start = start;
+    if !continuing {
+        match venue.newest_snapshot(root, start)? {
+            Some(snapshot) => {
+                let seeded = venue.seed(snapshot)?;
+                packets.push(MarketDataPacket::new(vec![seeded.snapshot]));
+                state.book = Some(seeded.book);
+                state.last_position = Some(seeded.position);
+                incremental_start = incremental_start.min(seeded.timestamp_ns);
+            }
+            None => state.book = Some(venue.empty_book()),
+        }
+    }
+    let book = state
+        .book
+        .as_mut()
+        .with_context(|| format!("{} replay state was not seeded", V::VENUE))?;
+
+    let files = discover_avro_files(&venue.incremental_root(root), incremental_start, end)?;
+    if require_end_coverage && !continuing {
+        ensure_avro_files_cover_end(&files, end, instrument.as_str())?;
+    }
+    ensure!(
+        continuing || !files.is_empty() || state.last_position.is_some(),
+        "no {} archive files for {instrument}",
+        V::VENUE
+    );
+
+    // A restart can re-cut a window from the same block, so two files may hold
+    // the same log. A log's records are always published together, so keep
+    // each log from the first file that has it.
+    let mut rows = Vec::new();
+    let mut published = HashSet::new();
+    for path in &files {
+        let file_rows = venue.read_rows(path)?;
+        let file_logs: HashSet<V::Log> = file_rows.iter().map(V::row_log).collect();
+        rows.extend(
+            file_rows
+                .into_iter()
+                .filter(|row| !published.contains(&V::row_log(row))),
+        );
+        published.extend(file_logs);
+    }
+    let floor = state.last_position;
+    rows.retain(|row| {
+        floor.is_none_or(|floor| V::row_position(row) > floor) && V::row_timestamp_ns(row) < end
+    });
+    // Stable, and that matters: a venue whose position is not unique per
+    // record relies on this to keep one log's records in archived order.
+    rows.sort_by_key(V::row_position);
+    if let Some(last) = rows.last() {
+        state.last_position = Some(V::row_position(last));
+    }
+
+    packets.extend(collect_packets(
+        rows,
+        V::row_timestamp_ns,
+        i64::MAX,
+        |row| V::apply(book, row),
+        #[cfg(feature = "profiling")]
+        None,
+    )?);
+
+    if let Some(state) = continuation {
+        state.initialized = true;
+    }
+    Ok(packets)
+}

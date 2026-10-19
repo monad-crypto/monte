@@ -16,6 +16,7 @@ mod hyperliquid;
 mod kuru;
 mod lighter;
 mod okx;
+pub(crate) mod onchain;
 mod perpl;
 
 use crate::capture_common::env_var_any;
