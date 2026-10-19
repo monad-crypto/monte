@@ -121,8 +121,31 @@ During that window the book contains only orders created since the consumer
 started: too thin, and usually too wide, because the levels nearest the touch
 are the ones that were already resting.
 
-Level feeds seed much faster, because their normal updates are snapshots or are
-preceded by one on subscribe.
+### How each venue seeds
+
+How quickly a feed reaches a complete book, and whether it ever does, depends
+on which stream the capture service reads. There are three cases.
+
+| | Exchange publishes | Replay | Prod strategy |
+| --- | --- | --- | --- |
+| **Order-keyed on-chain**<br>Kuru, Perpl, Drake, Crystal | Per-order events carrying order ids. Capture derives the book and archives a **snapshot stream, one file per window, one snapshot per minute** | Seeds from the **last archived snapshot at or before the replay start**, then applies events after that snapshot's chain position. The book is complete from the first packet. Fails open if the snapshot stream is missing for the window: the book then starts empty with no signal that it did | A complete book **within 60 seconds**. Capture publishes an internal snapshot at startup, when a market joins, and on every minute boundary, and each replaces the feed wholesale |
+| **Level, incremental**<br>Coinbase, Bybit, OKX, Lighter | Absolute level replacements — `(side, price, new_size)`, where `0` removes the level. No order ids and no before-quantity. **One snapshot, sent on subscribe only** | **Nothing to seed from.** The book accumulates by attrition from the replay start: a level appears only when something happens to it, so resting depth that nobody touches is never described. `qty_before` and the level index are synthesized by the replay reader, not sent by the venue | **Never reaches a complete book** unless the capture service happened to connect after the strategy did. Otherwise the strategy runs for its whole life on a book built from deltas alone |
+| **Level, snapshot stream**<br>Binance, Hyperliquid, Databento | A full top-N book on **every** book message — Binance `<symbol>@depth<N>@<interval>`, Hyperliquid `l2Book`, Databento MBP-10 | Every book message replays as a `BookSnapshot`, so the book is complete from the first book packet. No seeding step is needed | A complete book **within milliseconds**. There is nothing to wait for |
+
+Measured over the 45 minutes covered by the simulation fixtures, which is what
+the second and third rows look like in practice:
+
+| Feed | Book updates | Of which snapshots |
+| --- | ---: | ---: |
+| `COINBASE.MONUSD` | 5,676 | 0 |
+| `BYBIT.MONUSDT` | 36,277 | 0 |
+| `BYBIT.MONUSDTP` | 11,158 | 0 |
+| `BINANCE.MONUSDTP` | 5,315 | 5,315 |
+
+Nothing acts on any of this today. A feed has no notion of validity, so a book
+that has applied a snapshot is indistinguishable from one assembled out of a
+handful of deltas, and a strategy quotes as soon as its Signals are valid
+either way. See [Not implemented yet](#not-implemented-yet).
 
 ## Maintaining a feed
 
@@ -166,7 +189,20 @@ should start invalid and become valid when it applies a snapshot. A strategy
 should not run until all of its feeds are valid, and per-feed validity should
 appear in the strategy status payload so an operator can see which feed is
 holding a start. The viewer should render an unseeded ladder as invalid rather
-than as a thin book.
+than as a thin book. The three rows of
+[How each venue seeds](#how-each-venue-seeds) do not all admit the same rule:
+the first reaches a complete book within a minute and the third within
+milliseconds, but the second may never reach one, so waiting on it would hold a
+strategy for as long as its capture service stays connected.
+
+**Level venues never re-seed.** Coinbase, Bybit, OKX and Lighter publish a
+snapshot only when their capture service subscribes, so a consumer that joins
+later holds a book built from deltas alone for as long as that connection
+lasts, and an archive has none to seed a replay from at an arbitrary start.
+Either those capture services republish a snapshot on a timer, as the
+order-keyed ones do once a minute, or they move to a stream that is itself a
+snapshot, as Binance's partial-book depth stream is. This is a prerequisite for
+feed validity covering every feed.
 
 **No gap detection.** Nothing compares `publisher_sequence` to the previous
 value, or reacts to a `publisher_session_id` change when a capture service
