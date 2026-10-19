@@ -15,14 +15,13 @@
 //! aggregate level from `getPriceLevels`, which this module asserts per level.
 use super::CrystalConfig;
 use super::CrystalMarket;
-use super::decode::bytes as abi_bytes;
-use super::event_book::integer;
 use super::event_seed;
+use crate::evm_abi::word_u128 as word;
 use crate::evm_rpc::EvmRpcClient;
 use algo_mm_core::Side;
 use algo_mm_engine::BookSnapshot;
 use algo_mm_feed::{BookOrder, FeedBookLevel};
-use algo_mm_venues::evm::{abi::function_selector, hex::hex_data};
+use algo_mm_venues::evm::abi::function_selector_hex as selector;
 use anyhow::{Context, Result, ensure};
 use serde_json::json;
 
@@ -38,10 +37,6 @@ pub(super) struct SeedOrder {
     pub price_raw: u128,
     pub order_id: u128,
     pub size_raw: u128,
-}
-
-fn selector(signature: &str) -> String {
-    hex_data(function_selector(signature))
 }
 
 fn enc_address(address: &str) -> String {
@@ -60,19 +55,12 @@ async fn eth_call(
 ) -> Result<Vec<u8>> {
     // The FIFO walk bursts many sequential eth_calls; EvmRpcClient::rpc retries
     // 429s with backoff.
-    let raw: String = rpc
-        .rpc(
-            "eth_call",
-            json!([{"to": config.router_address, "data": data},
-            {"blockHash": hash, "requireCanonical": true}]),
-        )
-        .await?;
-    Ok(abi_bytes(&raw)?)
-}
-
-fn word(data: &[u8], index: usize) -> Result<u128> {
-    let start = index * 32;
-    integer(data.get(start..start + 32).context("truncated ABI word")?)
+    rpc.eth_call(
+        &config.router_address,
+        &data,
+        json!({"blockHash": hash, "requireCanonical": true}),
+    )
+    .await
 }
 
 /// FIFO head pointer for a price level (`PriceLevel.fillNext`).

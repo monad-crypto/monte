@@ -197,6 +197,16 @@ impl EvmRpcClient {
         Ok((status, body))
     }
 
+    /// `eth_call` to `to` at `block`, as the raw return data. `block` is
+    /// whatever the second parameter takes: a tag, a block number, or a
+    /// `{"blockHash": ...}` object.
+    pub async fn eth_call(&self, to: &str, data: &str, block: JsonValue) -> Result<Vec<u8>> {
+        let raw: String = self
+            .rpc("eth_call", json!([{"to": to, "data": data}, block]))
+            .await?;
+        Ok(algo_mm_venues::evm::hex::decode_hex_data(&raw).context("invalid eth_call result")?)
+    }
+
     pub async fn block_number(&self) -> Result<u64> {
         let result: String = self.rpc("eth_blockNumber", json!([])).await?;
         Ok(parse_hex_u64(&result)?)

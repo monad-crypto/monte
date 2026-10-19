@@ -2,39 +2,19 @@
 //! `getL2Book`, to check the book.
 use super::Kuru2Market;
 use super::book::Levels;
+use crate::evm_abi::word_u128 as word;
 use crate::evm_rpc::EvmRpcClient;
-use algo_mm_venues::evm::{
-    abi::function_selector,
-    hex::{decode_hex_data, hex_data},
-};
-use anyhow::{Context, Result, bail, ensure};
-use serde_json::json;
+use algo_mm_venues::evm::abi::function_selector_hex as selector;
+use anyhow::{Result, bail};
+use serde_json::{Value as JsonValue, json};
 
-fn selector(signature: &str) -> String {
-    hex_data(function_selector(signature))
-}
-
-async fn call(rpc: &EvmRpcClient, to: &str, data: String, block: &str) -> Result<Vec<u8>> {
-    let result: String = rpc
-        .rpc("eth_call", json!([{"to": to, "data": data}, block]))
-        .await?;
-    decode_hex_data(&result).context("invalid eth_call result")
-}
-
-fn word(data: &[u8], index: usize) -> Result<u128> {
-    let word = data
-        .get(index * 32..index * 32 + 32)
-        .with_context(|| format!("eth_call result has no word {index}"))?;
-    ensure!(
-        word[..16].iter().all(|byte| *byte == 0),
-        "eth_call word {index} exceeds u128"
-    );
-    Ok(u128::from_be_bytes(word[16..].try_into()?))
+async fn call(rpc: &EvmRpcClient, to: &str, data: &str, block: JsonValue) -> Result<Vec<u8>> {
+    rpc.eth_call(to, data, block).await
 }
 
 async fn view(rpc: &EvmRpcClient, market: &Kuru2Market, signature: &str) -> Result<u128> {
     word(
-        &call(rpc, &market.address, selector(signature), "latest").await?,
+        &call(rpc, &market.address, &selector(signature), json!("latest")).await?,
         0,
     )
 }
@@ -45,8 +25,8 @@ pub(crate) async fn check_market(rpc: &EvmRpcClient, market: &Kuru2Market) -> Re
     let params = call(
         rpc,
         &market.address,
-        selector("getMarketParams()"),
-        "latest",
+        &selector("getMarketParams()"),
+        json!("latest"),
     )
     .await?;
     let chain = [
@@ -93,7 +73,7 @@ pub(crate) async fn l2_book(
     block: u64,
 ) -> Result<(Levels, Levels)> {
     let data = format!("{}{:064x}", selector("getL2Book(uint256)"), levels);
-    let result = call(rpc, &market.address, data, &format!("0x{block:x}")).await?;
+    let result = call(rpc, &market.address, &data, json!(format!("0x{block:x}"))).await?;
     let array = |head: usize| -> Result<Vec<u128>> {
         let offset = usize::try_from(word(&result, head)?)? / 32;
         let length = usize::try_from(word(&result, offset)?)?;

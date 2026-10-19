@@ -19,6 +19,11 @@ pub fn event_topic_hex(signature: &str) -> String {
     super::hex::hex_data(keccak_signature(signature))
 }
 
+/// A selector as the hex head of call data.
+pub fn function_selector_hex(signature: &str) -> String {
+    super::hex::hex_data(function_selector(signature))
+}
+
 pub fn uint_word(value: u128) -> Word {
     let mut word = [0; 32];
     word[16..].copy_from_slice(&value.to_be_bytes());

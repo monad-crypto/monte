@@ -9,8 +9,18 @@ pub(crate) use algo_mm_venues::evm::abi::abi_words;
 pub(crate) use algo_mm_venues::evm::hex::{
     address_hex, hash_hex, parse_address, parse_hash32, parse_hex_bytes,
 };
-use anyhow::{Result, bail};
+use anyhow::{Context, Result, bail};
 use num_bigint::BigUint;
+
+/// ABI return word `index` as a `u128`, refusing one that does not fit rather
+/// than truncating it.
+pub(crate) fn word_u128(data: &[u8], index: usize) -> Result<u128> {
+    let word = data
+        .get(index * 32..index * 32 + 32)
+        .with_context(|| format!("ABI data has no word {index}"))?;
+    algo_mm_venues::evm::abi::word_to_u128(word)
+        .with_context(|| format!("ABI word {index} exceeds u128"))
+}
 
 pub(crate) fn ensure_words(words: &[Vec<u8>], expected: usize, label: &str) -> Result<()> {
     if words.len() < expected {

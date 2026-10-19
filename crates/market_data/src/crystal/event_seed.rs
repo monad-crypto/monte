@@ -3,6 +3,7 @@ use super::decode::{bytes as abi_bytes, topic};
 use super::event_book::{Rules, integer};
 use super::{CrystalConfig, CrystalMarket, snapshot_call};
 use crate::evm_rpc::EvmRpcClient;
+use algo_mm_venues::evm::abi::function_selector_hex;
 use anyhow::{Context, Result, ensure};
 use serde_json::json;
 use std::collections::BTreeMap;
@@ -89,7 +90,7 @@ pub(super) async fn levels(
     };
     let data = format!(
         "{}{:0>64}{:064x}{start:064x}{distance:064x}{:064x}{:064x}",
-        &topic("getPriceLevels(address,bool,uint256,uint256,uint256,uint256)")[..10],
+        function_selector_hex("getPriceLevels(address,bool,uint256,uint256,uint256,uint256)"),
         &market.address[2..],
         u8::from(ascending),
         1,
