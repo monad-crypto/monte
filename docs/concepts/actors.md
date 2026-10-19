@@ -26,7 +26,8 @@ reads shared Strategy-level state and decides whether to place orders.
 
 Each Actor reads:
 
-- Strategy position.
+- Instrument position: the Strategy's position in the Actor's instrument
+  (`instrument_position`).
 - Strategy state.
 - Fair value and fair value validity.
 - PnL and drawdown state.
@@ -37,7 +38,7 @@ There are two kinds of Actors:
 - A `Quoter` sends limit orders, typically passive.
 - An `Aggressor` sends IOC orders.
 
-Actors on the same instrument share its Strategy position.
+Actors on the same instrument share its instrument position.
 A fill updates that position and any global position projectors.
 The Strategy then wakes all actors.
 Actors on other instruments use their own local positions and optional projected positions.
@@ -115,9 +116,9 @@ Parameter meanings:
 - `quantity` is the passive order size in base units.
 - `baseline_edge_bps` is the edge the Quoter asks for when the Strategy is flat.
 - `max_position` is the inventory scale over which skew reaches its maximum
-  effect. It is also a hard side limit: once `strategy_position >= max_position`,
+  effect. It is also a hard side limit: once `instrument_position >= max_position`,
   the Actor will not submit or maintain bids/buys; once
-  `strategy_position <= -max_position`, it will not submit or maintain
+  `instrument_position <= -max_position`, it will not submit or maintain
   asks/sells.
 - `prop_skew_entry` controls how much the Quoter widens the side that would
   increase position.
@@ -174,7 +175,7 @@ Assume `prop_skew_entry` and `prop_skew_exit` are each between 0 and 1. For exam
 For each Quoter:
 
 ```text
-prop_of_max_position = clamp(strategy_position / max_position, -1, 1)
+prop_of_max_position = clamp(instrument_position / max_position, -1, 1)
 abs_prop_of_max_position = abs(prop_of_max_position)
 ```
 
@@ -183,7 +184,7 @@ reduce it. Accordingly, we should increase the bid edge and decrease the ask
 edge:
 
 ```text
-if strategy_position > 0:
+if instrument_position > 0:
     prop_skew_bid = prop_skew_entry
     prop_skew_ask = -prop_skew_exit
 ```
@@ -191,7 +192,7 @@ if strategy_position > 0:
 When the Strategy is short, asks increase the position and bids reduce it, so we should decrease the bid edge and increase the ask edge:
 
 ```
-elif strategy_position < 0:
+elif instrument_position < 0:
     prop_skew_bid = -prop_skew_exit
     prop_skew_ask = prop_skew_entry
 ```
@@ -231,9 +232,9 @@ intended. An ask rounded downward sells cheaper than intended.
 
 `max_position` gates the side that would increase inventory. In `Normal` mode:
 
-- If `strategy_position >= max_position`, a Quoter cancels any existing bid and
+- If `instrument_position >= max_position`, a Quoter cancels any existing bid and
   will not submit a new bid. It may still submit or maintain an ask.
-- If `strategy_position <= -max_position`, a Quoter cancels any existing ask and
+- If `instrument_position <= -max_position`, a Quoter cancels any existing ask and
   will not submit a new ask. It may still submit or maintain a bid.
 
 This limit applies before the maintenance-edge check. A passive order on the
@@ -296,9 +297,9 @@ It does not use passive-order controls such as `prop_maintain`, `prop_improve`,
 - `quantity` is the maximum IOC size in base units.
 - `baseline_edge_bps` is the edge required when the Strategy is flat.
 - `max_position` is the inventory scale over which skew reaches its maximum
-  effect. It is also a hard side limit: once `strategy_position >= max_position`,
+  effect. It is also a hard side limit: once `instrument_position >= max_position`,
   the Aggressor will not submit IOC buys; once
-  `strategy_position <= -max_position`, it will not submit IOC sells.
+  `instrument_position <= -max_position`, it will not submit IOC sells.
 - `prop_skew_entry` controls how much the Aggressor widens the requirement for
   trades that increase position.
 - `prop_skew_exit` controls how much the Aggressor tightens the requirement for
@@ -355,7 +356,7 @@ Aggressors must respect Strategy state:
 - In `Normal`, an Aggressor may buy or sell if the edge requirement is met and
   the side would not increase an already-at-limit position.
 - In `ReducePosition`, an Aggressor may only trade in the direction that reduces
-  absolute `strategy_position`.
+  absolute `instrument_position`.
 - In `Stopped` or a paused mode, an Aggressor sends no new orders.
 
 ## Global Position
@@ -367,7 +368,7 @@ Strategy and summarizes them as equivalent positions in the configured
 instrument set.
 
 Global position adjustment is optional. If an Actor does not set
-`global_position_projector`, it uses only its local `strategy_position`. If an
+`global_position_projector`, it uses only its local `instrument_position`. If an
 Actor sets any global-position parameter, it must also set
 `global_position_projector`; config validation should raise an error otherwise.
 
@@ -588,8 +589,10 @@ position skew.
 
 ## Inventory And Risk
 
-Actors share strategy position and state. A fill from one actor affects the
-skew and risk limits seen by all other actors.
+Actors share strategy state, and Actors on the same instrument share its
+instrument position. A fill from one Actor affects the skew and risk limits
+seen by the other Actors on that instrument, and by any Actor that uses a
+global position projector.
 
 The [`Strategy`](strategies/README.md) helper derives top-level `signals` and
 `feeds` from the Actor dependencies for the Rust runtime config:

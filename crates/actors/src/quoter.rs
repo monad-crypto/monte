@@ -91,13 +91,13 @@ impl Actor for Quoter {
         };
 
         let mut intents = Vec::new();
-        let edges = skewed_edges(&self.params, ctx.strategy_position, ctx.global_position);
+        let edges = skewed_edges(&self.params, ctx.instrument_position, ctx.global_position);
 
         if side_allowed(
             Side::Buy,
             &self.params,
             ctx.mode,
-            ctx.strategy_position,
+            ctx.instrument_position,
             ctx.global_position,
         ) {
             let price = round_down_to_tick(
@@ -108,7 +108,7 @@ impl Actor for Quoter {
                 Side::Buy,
                 self.params.quantity,
                 ctx.mode,
-                ctx.strategy_position,
+                ctx.instrument_position,
             );
             self.sync_limit_side(
                 ctx,
@@ -126,7 +126,7 @@ impl Actor for Quoter {
             Side::Sell,
             &self.params,
             ctx.mode,
-            ctx.strategy_position,
+            ctx.instrument_position,
             ctx.global_position,
         ) {
             let price = round_up_to_tick(
@@ -137,7 +137,7 @@ impl Actor for Quoter {
                 Side::Sell,
                 self.params.quantity,
                 ctx.mode,
-                ctx.strategy_position,
+                ctx.instrument_position,
             );
             self.sync_limit_side(
                 ctx,

@@ -51,7 +51,7 @@ pub struct RestingOrder {
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct ActorContext {
-    pub strategy_position: f64,
+    pub instrument_position: f64,
     pub global_position: Option<f64>,
     pub mode: StrategyMode,
     pub fair_value: SignalSnapshot,
@@ -1057,7 +1057,7 @@ mod tests {
             }]
         );
 
-        context.strategy_position = -100_000.0;
+        context.instrument_position = -100_000.0;
         assert_eq!(
             aggressor.on_signal_update(&context),
             vec![OrderIntent::SubmitIoc {
@@ -1173,13 +1173,13 @@ mod tests {
     }
 
     fn ctx(
-        strategy_position: f64,
+        instrument_position: f64,
         mode: StrategyMode,
         fair_value_valid: bool,
         resting_orders: Vec<RestingOrder>,
     ) -> ActorContext {
         ActorContext {
-            strategy_position,
+            instrument_position,
             global_position: None,
             mode,
             fair_value: SignalSnapshot {

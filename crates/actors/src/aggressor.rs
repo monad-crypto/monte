@@ -30,7 +30,7 @@ impl Actor for Aggressor {
             return Vec::new();
         };
 
-        let edges = skewed_edges(&self.params, ctx.strategy_position, ctx.global_position);
+        let edges = skewed_edges(&self.params, ctx.instrument_position, ctx.global_position);
         let buy_limit = fair_value * (1.0 - edges.buy_edge_bps / 10_000.0);
         let sell_limit = fair_value * (1.0 + edges.sell_edge_bps / 10_000.0);
         let mut intents = Vec::new();
@@ -39,7 +39,7 @@ impl Actor for Aggressor {
             Side::Buy,
             &self.params,
             ctx.mode,
-            ctx.strategy_position,
+            ctx.instrument_position,
             ctx.global_position,
         ) && let Some((price, quantity)) =
             executable_buy(&ctx.book.asks, buy_limit, self.params.quantity)
@@ -49,7 +49,7 @@ impl Actor for Aggressor {
                 instrument: self.params.instrument.clone(),
                 side: Side::Buy,
                 limit_price: price,
-                quantity: clipped_quantity(Side::Buy, quantity, ctx.mode, ctx.strategy_position),
+                quantity: clipped_quantity(Side::Buy, quantity, ctx.mode, ctx.instrument_position),
             });
         }
 
@@ -57,7 +57,7 @@ impl Actor for Aggressor {
             Side::Sell,
             &self.params,
             ctx.mode,
-            ctx.strategy_position,
+            ctx.instrument_position,
             ctx.global_position,
         ) && let Some((price, quantity)) =
             executable_sell(&ctx.book.bids, sell_limit, self.params.quantity)
@@ -67,7 +67,7 @@ impl Actor for Aggressor {
                 instrument: self.params.instrument.clone(),
                 side: Side::Sell,
                 limit_price: price,
-                quantity: clipped_quantity(Side::Sell, quantity, ctx.mode, ctx.strategy_position),
+                quantity: clipped_quantity(Side::Sell, quantity, ctx.mode, ctx.instrument_position),
             });
         }
 

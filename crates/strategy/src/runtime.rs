@@ -520,7 +520,7 @@ impl StrategyRuntime {
                 continue;
             };
             let ctx = ActorContext {
-                strategy_position: self.position_for_instrument(&slot.instrument),
+                instrument_position: self.position_for_instrument(&slot.instrument),
                 global_position: self.global_position_for_slot(slot),
                 mode: self.state.mode,
                 fair_value,
