@@ -215,8 +215,11 @@ resting Crystal client-ID orders or pending transactions.
 At run time the venue's blocking RPC runs on its own thread. A request Crystal
 refuses before broadcast, for example off tick, below the minimum size, or a
 preflight revert, becomes a rejection for the strategy rather than a fatal
-error, because nothing was sent. Orders are reported only after `confirmations`
-blocks, so they stay pending longer than on Kuru. A failed poll is retried; 20
+error, because nothing was sent. These rejections count toward the
+[submit-reject policy](../architecture/prod-strategy-architecture.md#submit-rejects):
+six for one actor and instrument within 10 s stop the strategy. Orders are
+reported only after `confirmations` blocks, so they stay pending longer than on
+Kuru. A failed poll is retried; 20
 consecutive failures stop the runner.
 
 Maker fills come from the venue's own log polling, filtered to this account.

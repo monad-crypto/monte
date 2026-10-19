@@ -417,8 +417,8 @@ constraint from causing a tight reject/resubmit loop:
 | Rejects | Within | Effect |
 | --- | --- | --- |
 | 1 | — | The identical intent (actor, instrument, side, order type, price, quantity) is blocked for 5 s. |
-| 3 for one actor, instrument, and side | 30 s | That side is blocked for 60 s. |
-| 6 for one actor and instrument | 60 s | The strategy moves to `Stopped`. |
+| 3 for one actor, instrument, and side | 10 s | That side is blocked for 30 s. |
+| 6 for one actor and instrument | 10 s | The strategy moves to `Stopped`. |
 
 Submit rejects never end the process. After the policy stops the strategy, it
 keeps running and cancels its orders until an operator sets a mode. Submit legs

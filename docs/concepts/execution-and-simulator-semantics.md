@@ -126,7 +126,10 @@ Submits support GTC limit orders and IOC orders.
 - A submit request is scheduled at `request.timestamp +
   submit_latency_to_md_ms`.
 - The simulator rejects duplicate local order IDs.
-- It rejects post-only orders that would cross real resting liquidity.
+- It rejects post-only orders that would cross real resting liquidity. These
+  rejects feed the same submit-reject policy as live trading, so repeated
+  rejects can block a side or stop the strategy mid-replay; see
+  [Submit Rejects](../architecture/prod-strategy-architecture.md#submit-rejects).
 - Otherwise, it emits `Accepted` at visibility time.
 - A newly accepted order is attached behind the last real order currently known
   at the same price level.

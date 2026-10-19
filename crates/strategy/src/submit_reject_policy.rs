@@ -22,10 +22,10 @@ impl SubmitRejectPolicyConfig {
         Self {
             same_intent_cooldown_ns: 5 * NANOS_PER_SECOND,
             side_reject_threshold: 3,
-            side_reject_window_ns: 30 * NANOS_PER_SECOND,
-            side_cooldown_ns: 60 * NANOS_PER_SECOND,
+            side_reject_window_ns: 10 * NANOS_PER_SECOND,
+            side_cooldown_ns: 30 * NANOS_PER_SECOND,
             actor_reject_threshold: 6,
-            actor_reject_window_ns: 60 * NANOS_PER_SECOND,
+            actor_reject_window_ns: 10 * NANOS_PER_SECOND,
             stop_strategy_on_actor_threshold: true,
         }
     }
@@ -325,7 +325,19 @@ mod tests {
 
         assert!(!policy.allows_intent(&submit(Side::Buy, 100.03, 1.0), 3));
         assert!(policy.allows_intent(&submit(Side::Sell, 100.03, 1.0), 3));
-        assert!(policy.allows_intent(&submit(Side::Buy, 100.03, 1.0), 60 * NANOS_PER_SECOND + 3));
+        assert!(!policy.allows_intent(&submit(Side::Buy, 100.03, 1.0), 30 * NANOS_PER_SECOND + 1));
+        assert!(policy.allows_intent(&submit(Side::Buy, 100.03, 1.0), 30 * NANOS_PER_SECOND + 2));
+    }
+
+    #[test]
+    fn same_side_rejects_spread_past_the_window_do_not_trip_side_cooldown() {
+        let mut policy = policy();
+        for (idx, price) in [100.0, 100.01, 100.02].into_iter().enumerate() {
+            let timestamp = idx as Timestamp * 6 * NANOS_PER_SECOND + 1;
+            policy.record_rejected_order(&live_order(Side::Buy, price, 1.0), timestamp);
+        }
+
+        assert!(policy.allows_intent(&submit(Side::Buy, 100.03, 1.0), 12 * NANOS_PER_SECOND + 2));
     }
 
     #[test]
@@ -338,6 +350,21 @@ mod tests {
         }
 
         assert!(action.stop_strategy);
+    }
+
+    #[test]
+    fn actor_rejects_spread_past_the_window_do_not_stop_strategy() {
+        let mut policy = policy();
+        let mut action = SubmitRejectPolicyAction::default();
+        for idx in 0..6 {
+            let side = if idx % 2 == 0 { Side::Buy } else { Side::Sell };
+            action = policy.record_rejected_order(
+                &live_order(side, 100.0 + idx as f64, 1.0),
+                idx * 3 * NANOS_PER_SECOND + 1,
+            );
+        }
+
+        assert!(!action.stop_strategy);
     }
 
     fn policy() -> SubmitRejectPolicy {
