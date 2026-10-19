@@ -140,6 +140,19 @@ fn append_source_leaf_fields(fields: &mut Vec<(&'static str, String)>, update: &
             fields.push(("remaining_size", format_quantity(update.remaining_size)));
             fields.push(("notional", format_quantity(update.notional)));
         }
+        MarketDataUpdatePayload::TradeOrder(TradeOrderUpdate::Kuru2(update)) => {
+            fields.push(("trade_id", update.trade_id.to_string()));
+            fields.push(("maker_account_id", update.maker_account_id.to_string()));
+            fields.push(("taker_account_id", update.taker_account_id.to_string()));
+            fields.push(("maker_side", side_label(update.maker_side).to_owned()));
+            fields.push(("taker_side", side_label(update.taker_side).to_owned()));
+            fields.push(("price_raw", update.price_raw.to_string()));
+            fields.push(("filled_size_raw", update.filled_size_raw.to_string()));
+            fields.push(("remaining_size_raw", update.remaining_size_raw.to_string()));
+            fields.push(("remaining_size", format_quantity(update.remaining_size)));
+            fields.push(("notional", format_quantity(update.notional)));
+            fields.push(("maker_fee_quote", format_quantity(update.maker_fee_quote)));
+        }
         MarketDataUpdatePayload::TradeOrder(TradeOrderUpdate::Perpl(update)) => {
             fields.push(("account_id", update.account_id.to_string()));
             fields.push(("maker_side", side_label(update.maker_side).to_owned()));

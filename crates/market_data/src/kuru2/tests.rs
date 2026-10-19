@@ -1,0 +1,249 @@
+use super::events::{DecodedRecord, Kuru2Event, LogContext, TradeFees};
+use super::store::{
+    INCREMENTAL, SNAPSHOT, StoredBand, StoredSide, StoredSnapshot, StoredSnapshotOrder,
+    from_stored_event, read_incremental_file, read_snapshot_file, to_stored_event, write_test_file,
+};
+use super::*;
+use algo_mm_venues::kuru2::packed::{
+    BookRecord, BookRecordKind, Outcome, PassiveBand, TradeRecord,
+};
+
+fn checked_in_config() -> Kuru2Config {
+    Kuru2Config::load(
+        &std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("config/kuru2-market-data.json"),
+    )
+    .unwrap()
+}
+
+#[test]
+fn the_checked_in_config_is_valid_and_names_kuru2_instruments() {
+    let config = checked_in_config();
+    assert_eq!(config.markets.len(), 9);
+    let mon = &config.markets[0];
+    assert_eq!(mon.instrument(), "KURU2.MONUSDC");
+    assert_eq!(mon.base_size_multiplier(), 100_000_000);
+    assert_eq!(mon.price(2_061_500), 0.020615);
+    assert_eq!(mon.size(25_000_000_000), 2.5);
+}
+
+#[test]
+fn config_rejects_a_size_precision_that_does_not_divide_the_base_unit() {
+    let mut market = checked_in_config().markets[0].clone();
+    market.size_precision = "3".to_owned();
+    assert!(market.validate().is_err());
+    market.size_precision = "10000000000".to_owned();
+    market.symbol = "MON/USDC".to_owned();
+    assert!(market.validate().is_err());
+}
+
+fn scratch(name: &str) -> std::path::PathBuf {
+    let dir = std::env::temp_dir().join(format!("kuru2-{name}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    dir
+}
+
+fn ctx() -> LogContext {
+    LogContext {
+        timestamp_ns: 1_760_000_000_000_000_000,
+        block_number: 113_639_500,
+        transaction_index: 4,
+        log_index: 9,
+        transaction_hash: "0xabcd".to_owned(),
+        account_id: Some(4),
+        executor: Some("0x59e6538f278a9ca33533cf64d7c63ecd59a3d556".to_owned()),
+        client_order_id: Some(format!("0x{}", "11".repeat(32))),
+    }
+}
+
+fn records() -> Vec<DecodedRecord> {
+    let book = |kind, outcome| BookRecord {
+        user_id: 4,
+        slot_idx: 55,
+        is_buy: false,
+        kind,
+        outcome,
+        price: 2_061_600,
+        size: 9_701_202_949_166,
+        order_id: 396_558,
+        operation_index: 6,
+        min_size_after_block: 0,
+        maker_fee_pps: 1_000,
+    };
+    let events = vec![
+        Kuru2Event::Book(book(BookRecordKind::Live, Outcome::Rested)),
+        Kuru2Event::Book(book(BookRecordKind::Delete, Outcome::Cancelled)),
+        Kuru2Event::Book(book(BookRecordKind::Sentinel, Outcome::PostOnlyNotPlaced)),
+        Kuru2Event::Trade(
+            TradeRecord {
+                user_id: 4,
+                slot_idx: 61,
+                maker_is_buy: true,
+                passive: false,
+                match_end: true,
+                outcome: Outcome::Filled,
+                price: 2_081_500,
+                fill_size: 197_841_228_949,
+                order_id: 309_457,
+                operation_index: 0,
+                updated_size: 9_410_614_211_839,
+                maker_fee_pps: 1_000,
+                replacement_slot: 0xff,
+                trade_id: 2_082,
+            },
+            TradeFees {
+                effective_taker_fee_pps: 2_000,
+                builder: format!("0x{}", "00".repeat(20)),
+                builder_fee_pps: 0,
+            },
+        ),
+    ];
+    let mut records: Vec<DecodedRecord> = events
+        .into_iter()
+        .enumerate()
+        .map(|(index, event)| DecodedRecord {
+            ctx: ctx(),
+            record_index: index as u32,
+            event,
+        })
+        .collect();
+    records.push(DecodedRecord {
+        ctx: LogContext {
+            account_id: None,
+            executor: None,
+            client_order_id: None,
+            ..ctx()
+        },
+        record_index: 0,
+        event: Kuru2Event::PassiveBand(PassiveBand {
+            low_price: 2_000_000,
+            base_at_high: 5,
+            quote_at_low: 7,
+            total_shares: u128::from(u64::MAX) + 1,
+        }),
+    });
+    records
+}
+
+/// Every record kind survives an Avro file and comes back as it was decoded,
+/// so replay sees exactly what capture applied.
+#[test]
+fn every_record_kind_round_trips_through_an_archive_file() {
+    let dir = scratch("records");
+    let rows: Vec<_> = records().iter().map(to_stored_event).collect();
+    let path = write_test_file(&dir, "incremental", "0xmarket", &rows, (0, 900_000_000_000));
+    let read = read_incremental_file(&path).unwrap();
+    assert_eq!(read, rows);
+    let decoded: Vec<DecodedRecord> = read
+        .iter()
+        .map(|row| from_stored_event(row).unwrap())
+        .collect();
+    assert_eq!(decoded, records());
+    // The writer validates against the schema, so these resolve too.
+    for row in &rows {
+        apache_avro::to_value(row)
+            .unwrap()
+            .resolve(&INCREMENTAL)
+            .unwrap();
+    }
+}
+
+#[test]
+fn a_snapshot_round_trips_through_an_archive_file() {
+    let dir = scratch("snapshot");
+    let snapshot = StoredSnapshot {
+        snapshot_timestamp_ns: 60_000_000_000,
+        block_number: 113_639_600,
+        block_hash: "0xfeed".to_owned(),
+        orders: vec![StoredSnapshotOrder {
+            side: StoredSide::Sell,
+            price_raw: 2_061_600,
+            order_id: "396558".to_owned(),
+            user_id: 4,
+            slot_idx: 55,
+            size_raw: "9701202949166".to_owned(),
+            min_size_after_block: 0,
+            maker_fee_pps: 1_000,
+        }],
+        passive_bands: vec![StoredBand {
+            low_price: 2_000_000,
+            base_at_high: "5".to_owned(),
+            quote_at_low: "7".to_owned(),
+            total_shares: "11".to_owned(),
+        }],
+    };
+    apache_avro::to_value(&snapshot)
+        .unwrap()
+        .resolve(&SNAPSHOT)
+        .unwrap();
+    let path = write_test_file(
+        &dir,
+        "snapshot",
+        "0xmarket",
+        std::slice::from_ref(&snapshot),
+        (0, 900_000_000_000),
+    );
+    assert_eq!(read_snapshot_file(&path).unwrap(), vec![snapshot]);
+}
+
+/// A writer stopped while publishing a window leaves one market a window ahead
+/// of another. Both books must come from the same block, or replaying after it
+/// would re-apply what the leading market's snapshot already holds.
+#[test]
+fn recovery_reads_every_market_at_the_newest_boundary_all_of_them_reached() {
+    use super::venue::recover;
+    use crate::onchain::SeedBlock;
+
+    let dir = scratch("recover");
+    let markets = checked_in_config().markets[..2].to_vec();
+    let snapshot = |ts: i64, block: i64, order_id: &str| StoredSnapshot {
+        snapshot_timestamp_ns: ts,
+        block_number: block,
+        block_hash: format!("0x{block:x}"),
+        orders: vec![StoredSnapshotOrder {
+            side: StoredSide::Buy,
+            price_raw: 100,
+            order_id: order_id.to_owned(),
+            user_id: 4,
+            slot_idx: 0,
+            size_raw: "1".to_owned(),
+            min_size_after_block: 0,
+            maker_fee_pps: 0,
+        }],
+        passive_bands: Vec::new(),
+    };
+    let window = |n: i64| (n * 900_000_000_000, (n + 1) * 900_000_000_000);
+    let leader = markets[0].address.to_ascii_lowercase();
+    let laggard = markets[1].address.to_ascii_lowercase();
+    write_test_file(
+        &dir,
+        "snapshot",
+        &leader,
+        &[snapshot(window(0).0, 10, "11")],
+        window(0),
+    );
+    write_test_file(
+        &dir,
+        "snapshot",
+        &leader,
+        &[snapshot(window(1).0, 20, "12")],
+        window(1),
+    );
+    write_test_file(
+        &dir,
+        "snapshot",
+        &laggard,
+        &[snapshot(window(0).0, 10, "21")],
+        window(0),
+    );
+
+    let seed = recover(&dir, &markets, i64::MAX).unwrap().unwrap();
+    assert_eq!(seed.at, SeedBlock::At(10));
+    let order_ids: Vec<String> = seed
+        .state
+        .books
+        .iter()
+        .map(|book| book.stored_snapshot(0, 10, "").orders[0].order_id.clone())
+        .collect();
+    assert_eq!(order_ids, ["11", "21"]);
+    let _ = std::fs::remove_dir_all(&dir);
+}

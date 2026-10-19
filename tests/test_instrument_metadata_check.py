@@ -33,7 +33,7 @@ class MetadataCheckTests(unittest.TestCase):
     def test_real_catalog_covers_all_configured_markets(self):
         markets = checker.configured_markets(checker.CONFIG)
         expected = checker.catalog_multipliers(checker.CONFIG / 'instrument-metadata.json')
-        self.assertEqual(len(markets), 91)
+        self.assertEqual(len(markets), 100)
         self.assertTrue({m.instrument for m in markets} <= expected.keys())
         self.assertEqual(expected['OKX.XAUUSDTP'], Decimal('0.001'))
         self.assertTrue({m.exchange for m in markets} <= checker.FETCHERS.keys())

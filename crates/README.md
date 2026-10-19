@@ -79,8 +79,9 @@ small and dependency-light.
 ### `config`
 
 JSON-facing configuration types and validation. Runtime configuration is exposed
-as `RuntimeConfig`; venue settings are typed as `VenueConfig` variants such as
-`VenueConfig::Kuru(KuruVenueConfig)`.
+as `RuntimeConfig`; venue settings are typed as `VenueConfig` variants:
+`Kuru` and `Kuru2` (both `KuruVenueConfig`) and `Crystal`
+(`CrystalVenueConfig`).
 
 ### `feed`
 
@@ -162,9 +163,11 @@ own packet ordering rules itself.
 ### `venues`
 
 Live venue adapters. Venue modules translate between external exchange APIs and
-the workspace's normalized execution/feed traits and types. Kuru currently lives
-at `venues::kuru`. Crystal lives at `venues::crystal`.
-The bot JSON currently selects only Kuru.
+the workspace's normalized execution/feed traits and types. Kuru lives at
+`venues::kuru`, and KURU2 order entry at `venues::kuru::v2`, which reuses Kuru's
+transport. `venues::kuru2::packed` is the KURU2 packed-event codec, shared with
+the KURU2 market data writer. Crystal lives at `venues::crystal`.
+The bot JSON selects one of them through `venue.type`.
 Other live adapters should use modules in this crate.
 
 ### `market_data`

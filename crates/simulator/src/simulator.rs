@@ -540,6 +540,14 @@ impl OrderBookExchangeSimulator {
                 );
                 true
             }
+            MarketDataUpdatePayload::TradeOrder(TradeOrderUpdate::Kuru2(update)) => {
+                self.on_order_trade_update(
+                    &update.order_book_update,
+                    &update.trade_update,
+                    Some(&update.order_book_update.order_id),
+                );
+                true
+            }
             MarketDataUpdatePayload::TradeOrder(TradeOrderUpdate::Perpl(update)) => {
                 self.on_order_trade_update(
                     &update.order_book_update,

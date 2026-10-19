@@ -116,6 +116,17 @@
       }
     },
     {
+      "name": "kuru2",
+      "binary": "kuru2_market_data_writer",
+      "config_env": "KURU2_MARKET_DATA_CONFIG",
+      "config_path": "/srv/algo-mm/crates/market_data/config/kuru2-market-data.json",
+      "extra_env": {
+        "START_BLOCK": "113639000",
+        "BATCH_BLOCKS": "100",
+        "SEGMENT_SECONDS": "900"
+      }
+    },
+    {
       "name": "perpl",
       "binary": "perpl_backfill",
       "config_env": "PERPL_MARKET_DATA_CONFIG",

@@ -187,6 +187,33 @@
     "KURU.XAUT0USDC": {
       "quantity_multiplier": 1
     },
+    "KURU2.CBBTCUSDC": {
+      "quantity_multiplier": 1
+    },
+    "KURU2.EWYXUSDC": {
+      "quantity_multiplier": 1
+    },
+    "KURU2.MONUSDC": {
+      "quantity_multiplier": 1
+    },
+    "KURU2.NVDAXUSDC": {
+      "quantity_multiplier": 1
+    },
+    "KURU2.QQQXUSDC": {
+      "quantity_multiplier": 1
+    },
+    "KURU2.SPYXUSDC": {
+      "quantity_multiplier": 1
+    },
+    "KURU2.TSLAXUSDC": {
+      "quantity_multiplier": 1
+    },
+    "KURU2.WETHUSDC": {
+      "quantity_multiplier": 1
+    },
+    "KURU2.XAUT0USDC": {
+      "quantity_multiplier": 1
+    },
     "LIGHTER.BTCUSDCP": {
       "quantity_multiplier": 1
     },

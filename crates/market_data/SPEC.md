@@ -63,6 +63,13 @@ Related documents:
   - [Persistence and Resume](#persistence-and-resume-2)
   - [Configuration](#configuration-2)
   - [Consumer Contract](#consumer-contract-1)
+- [KURU2 Market Data Writer Behavior](#kuru2-market-data-writer-behavior)
+  - [Purpose](#purpose-3)
+  - [Event Source](#event-source-3)
+  - [Avro Files](#avro-files-3)
+  - [Seeding and Verification](#seeding-and-verification-1)
+  - [Configuration](#configuration-3)
+  - [Consumer Contract](#consumer-contract-2)
 
 ## Hyperliquid Public Market Data
 
@@ -187,7 +194,7 @@ authoritative order of events inside a feed.
 Replay stamps every market-data row with the time the data was received, and
 live stamps it the same way, so a strategy sees one ordering in production and
 in research. There is one exception: **on-chain venues** (Crystal, Kuru,
-Perpl, Drake) use the timestamp of the block that contains the event.
+KURU2, Perpl, Drake) use the timestamp of the block that contains the event.
 
 The exception is per venue, not per mode: it holds in live as well as replay.
 On-chain history is mostly back-generated from the chain rather than captured
@@ -208,7 +215,7 @@ packet whenever it arrives, which is that same clock.
 | Binance, Bybit, Coinbase, Hyperliquid, Lighter, OKX | `receivedTimestampNs` | `timestampNs`, the exchange's event time |
 | Databento | `tsRecvNs` | `tsEventNs` |
 | HelloTrade | `timestampNs` | `sourceTimestampNs` |
-| Crystal, Kuru, Perpl, Drake | `timestampNs`, the block time | — |
+| Crystal, Kuru, KURU2, Perpl, Drake | `timestampNs`, the block time | — |
 | On-chain snapshot streams | `snapshotTimestampNs`, the block time | — |
 
 Two things the field names do not say. Receive time is the capture writer's
@@ -664,7 +671,7 @@ and reads the finalized head over RPC, so missed notifications only delay
 capture. Without a websocket URL, or on an endpoint without `monadNewHeads`, it
 polls `eth_getBlockByNumber("finalized")`. The tracker also reports proposals
 that a competing block replaced at the same height, which are logged as
-abandoned. The Kuru and Crystal writers use it.
+abandoned. The Kuru, Crystal, and KURU2 writers use it.
 
 After a chain reorganization, inspect affected files and checkpoint state.
 Rebuild affected history from a verified boundary in an isolated data root.
@@ -988,7 +995,7 @@ On-chain venues share one capture loop
 ([src/onchain/engine.rs](src/onchain/engine.rs)); each venue implements
 `OnchainVenue` (log filters, applying a block's logs to its book, snapshots, an
 optional chain seed and verification, and an optional market-list poll).
-Crystal, Kuru, Perpl, and Drake all use it.
+Crystal, Kuru, KURU2, Perpl, and Drake all use it.
 
 - **Markets**: a venue may change its market list at runtime, for example from
   a config watcher, through `poll_markets`. Kuru and Drake do, so markets can
@@ -1031,6 +1038,7 @@ Crystal, Kuru, Perpl, and Drake all use it.
   and not rewritten. Crystal and Drake can also walk the chain when the archive
   has nothing for a market; Perpl cannot, and keeps only its expired-order
   metadata (`perpl/checkpoint/expired_orders.json`), which no snapshot carries.
+  KURU2 cannot either, so its first run must start at market deployment.
 - **Spool**: every published file is announced to `MARKET_DATA_SEGMENT_SPOOL`.
 - **Live feed**: follow mode publishes normalized updates on
   `md.<exchange>.<symbol>.default` (subject tokens are lowercased, as for every
@@ -1167,3 +1175,160 @@ Crystal replays as `SourceExchange::Crystal`. `OrdersUpdated` entries become ord
 add/cancel/decrease updates (generic `OrderBookUpdate`), and each `Fill` becomes a
 combined trade-and-order update (`TradeOrderUpdate::Crystal`). Only CLOB orders are
 event tracked, so any AMM depth is not represented.
+
+## KURU2 Market Data Writer Behavior
+
+### Purpose
+
+The KURU2 writer behavior is implemented by the `kuru2_market_data_writer`
+entrypoint, a plugin for the shared on-chain capture engine (see
+[On-chain Capture Engine](#on-chain-capture-engine)). KURU2 is Kuru's
+second-generation spot protocol on Monad mainnet (chain 143): separate
+contracts, events, and archive from Kuru. The writer:
+
+1. Reads each market's packed book and trade events from Monad JSON-RPC logs.
+2. Keeps a per-order book with raw on-chain sizes, plus passive-band depth,
+   which feeds both the archive and the live feed.
+3. Writes one incremental file and one snapshot file per market per UTC-aligned
+   `SEGMENT_SECONDS` window, with a book snapshot every minute.
+4. Rebuilds the book from events alone, seeding from the archive's newest
+   snapshot, and checks it against `getL2Book` once per window.
+
+There are two modes. If `END_BLOCK` is set, the writer performs a bounded
+historical backfill and exits after that block. Without it the writer seeds
+from the archive, catches up to the latest finalized block, captures each block
+as soon as it is finalized, and publishes the live feed.
+
+### Event Source
+
+Market selection belongs in the KURU2 market data config
+(`KURU2_MARKET_DATA_CONFIG`): per market, the `symbol`, OrderBook proxy
+`address`, `base_decimals`, `quote_decimals`, `price_precision`,
+`size_precision` (a decimal string, since it is a `uint96`), `tick_size`, and
+`passive_spread_ticks`. At startup the writer checks every market's scales
+against the chain (`getMarketParams`, `quoteTokenDecimals`,
+`baseSizeMultiplier`, `passiveSpreadTicks`) and refuses to start on a mismatch,
+because a wrong scale would archive every price and size wrongly without any
+other symptom.
+
+The writer fetches logs for each market address and decodes three events. The
+packed codec in `algo_mm_venues::kuru2::packed` is shared with order entry.
+
+- `BookUpdatesPacked` — one record per order that rests (`BookLive`) or leaves
+  the book without trading (`BookDelete`: cancel, replace, self-match cleanup),
+  plus `OperationSentinel` records that only report an operation's outcome.
+- `TradesPacked` — one record per maker fill, with the maker order's remaining
+  size. An active record is the only record of a fill's depth change; a passive
+  record is a fill against a passive band.
+- `PassiveBandUpdated` — a passive band's new inventory, from which its
+  displayed bid at `lowPrice` and ask `passiveSpreadTicks * tickSize` above it
+  are recomputed as the contract does.
+
+Records are processed in chain order (`block_number`, `transaction_index`,
+`log_index`, then the record's index within its log). A bounded backfill reads
+logs from the ClickHouse mirror when `CLICKHOUSE_URL` is set, which has no
+`eth_getLogs` range cap.
+
+### Avro Files
+
+Implemented path layout:
+
+```text
+data/
+  kuru2/
+    incremental/
+      <market_address>/
+        YYYY/MM/DD/
+          <window_start_ns>_<window_end_ns>.avro
+    snapshot/
+      <market_address>/
+        YYYY/MM/DD/
+          <window_start_ns>_<window_end_ns>.avro
+```
+
+Where:
+
+- `<market_address>` is the lowercase hex OrderBook proxy address.
+- Files follow the engine's window and naming rules: one file per dataset per
+  window, consecutive names without gaps, and an empty incremental file for a
+  window without events.
+- Each incremental row is one decoded record, sentinels included, with its
+  `recordIndex` within the log. Values are raw contract units, so a row
+  round-trips to the record exactly.
+- Each snapshot holds every resting order, listed by side, price, and queue
+  position, and every passive band, after the last block before each minute
+  boundary, stamped on the minute.
+
+The authoritative Avro schemas are:
+
+- [schemas/kuru2_market_event.avsc](schemas/kuru2_market_event.avsc)
+- [schemas/kuru2_orderbook_snapshot.avsc](schemas/kuru2_orderbook_snapshot.avsc)
+
+### Seeding and Verification
+
+The contract has no per-order book view, so the book cannot be read from the
+chain. A fresh archive must start at or before the markets' deployment, where
+an empty book is correct: the markets were created at blocks
+113639072–113639202 on 15 October 2026, and the production service uses
+`START_BLOCK` 113639000. Every later run seeds from the newest archived
+snapshot (for a bounded backfill, the newest at or before `START_BLOCK`) and
+replays the blocks after it. A market with no snapshot in an otherwise seeded
+archive starts empty, with a warning. With no snapshot at all, the writer
+refuses a `START_BLOCK` after deployment (or none, which means the head),
+since an empty book there would silently miss every resting order; set
+`ALLOW_EMPTY_BOOK_START=true` to start empty on purpose. A replay of every event from deployment has matched `getL2Book`'s top
+five levels exactly on MON, XAUt0, and EWYx.
+
+Once per window, for blocks under ten minutes old, the top ten levels per side
+are compared with `getL2Book` at that block. A difference is logged but cannot
+be repaired from an aggregate view; a failed check never stops capture. The
+book does not model `minSizeAfterBlock` stale-size caps, which the contract
+applies without an event, so an order using one can overstate depth; the first
+such order in each market is logged.
+
+Replay seeds from the latest snapshot at or before the requested start, then
+applies records after that snapshot's block, reading each
+`(block_number, transaction_index, log_index)` log from only the first file
+that contains it.
+
+### Configuration
+
+The market data config path is read from `KURU2_MARKET_DATA_CONFIG`, falling
+back to `MARKET_DATA_CONFIG`. The checked-in
+[config/kuru2-market-data.json](config/kuru2-market-data.json) holds the nine
+USDC markets (MON, WETH, cbBTC, XAUt0, NVDAx, SPYx, QQQx, TSLAx, EWYx); replay
+and the segment catalog fall back to it, mapping `<market_address>` to
+`KURU2.<symbol>`, for example `KURU2.MONUSDC`. KURU2 data is stored under
+`MARKET_DATA_ROOT/kuru2`.
+
+Runtime controls, beyond the engine's (`START_BLOCK`, `END_BLOCK`, `FOLLOW`,
+`SEGMENT_SECONDS`, `BATCH_BLOCKS`, `AVRO_CODEC`, `MARKET_DATA_SEGMENT_SPOOL`
+(required; `none` to run unregistered on purpose),
+`NATS_URL`):
+
+- `KURU2_RPC_HTTP_URL` / `RPC_URL`: HTTP JSON-RPC endpoint; defaults to
+  `https://rpc.monad.xyz`.
+- `KURU2_RPC_WS_URL` / `RPC_WEBSOCKET_URL`: websocket endpoint for
+  `monadNewHeads`.
+- `CLICKHOUSE_URL`: optional log source for bounded backfills; empty opts out.
+
+Keep `BATCH_BLOCKS` at or below 4096, the engine's block-header cache; a larger
+batch skips the header prefetch. 2000 suits a backfill; production follows with
+100.
+
+The live feed publishes on `md.kuru2.<symbol>.default`, for example
+`md.kuru2.monusdc.default`.
+
+### Consumer Contract
+
+KURU2 replays as `SourceExchange::Kuru2`. A live book record becomes an order
+add and a non-live one an order removal (generic `OrderBookUpdate`, as for
+Crystal). Each active trade record becomes a combined trade-and-order update
+(`TradeOrderUpdate::Kuru2`) carrying the trade id, maker and taker account ids,
+and the maker fee; a zero remainder removes the whole order, including any dust
+the fill did not cover. A passive trade record is a public trade only, since
+its band update already moved the book. Passive depth appears as synthetic
+orders `passive-bid-<lowPrice>` and `passive-ask-<lowPrice>`, listed after the
+active orders at their level in a snapshot. On the live feed the combined update
+is a `Kuru2TradeOrder`, with raw sizes as decimal strings because a `uint96`
+can exceed what a JSON number holds exactly.

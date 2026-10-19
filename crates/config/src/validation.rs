@@ -839,6 +839,7 @@ pub(crate) fn validate_strategy_id(
 pub(crate) fn validate_venue(venue: &VenueConfig, errors: &mut Vec<ValidationError>) {
     match venue {
         VenueConfig::Kuru(config) => validate_kuru_venue(config, errors),
+        VenueConfig::Kuru2(config) => validate_kuru2_venue(config, errors),
         VenueConfig::Crystal(config) => validate_crystal_venue(config, errors),
     }
 }
@@ -919,6 +920,60 @@ fn validate_kuru_venue(venue: &KuruVenueConfig, errors: &mut Vec<ValidationError
         errors,
     );
     validate_required_string_option(venue.symbol.as_deref(), "venue.symbol", errors);
+    validate_kuru_order_params(venue, errors);
+}
+
+const KURU2_PARAMS: [&str; 3] = [
+    "account_id",
+    "max_order_quantity",
+    "max_order_quote_notional",
+];
+
+/// KURU2 takes Kuru's fields, but its own instruments and an optional
+/// AccountCore `account_id` (a `uint40`); `symbol` is not needed.
+fn validate_kuru2_venue(venue: &KuruVenueConfig, errors: &mut Vec<ValidationError>) {
+    match &venue.instrument {
+        None => errors.push(ValidationError::new(
+            "venue.instrument",
+            "missing instrument",
+        )),
+        Some(instrument) if !instrument.as_str().starts_with("KURU2.") => errors.push(
+            ValidationError::new("venue.instrument", "Kuru2 instruments start with KURU2."),
+        ),
+        Some(_) => {}
+    }
+    validate_positive_option(venue.tick_size, "venue.tick_size", errors);
+    validate_required_string_option(
+        venue.market_address.as_deref(),
+        "venue.market_address",
+        errors,
+    );
+    // A misspelt safety limit must fail loudly, not fall back to no limit.
+    for key in venue.params.keys() {
+        if !KURU2_PARAMS.contains(&key.as_str()) {
+            errors.push(ValidationError::new(
+                format!("venue.{key}"),
+                format!(
+                    "unknown Kuru2 field; expected one of {}",
+                    KURU2_PARAMS.join(", ")
+                ),
+            ));
+        }
+    }
+    if let Some(account_id) = venue.params.get("account_id")
+        && !account_id
+            .as_u64()
+            .is_some_and(|id| id > 0 && id < (1 << 40))
+    {
+        errors.push(ValidationError::new(
+            "venue.account_id",
+            "must be a positive integer below 2^40",
+        ));
+    }
+    validate_kuru_order_params(venue, errors);
+}
+
+fn validate_kuru_order_params(venue: &KuruVenueConfig, errors: &mut Vec<ValidationError>) {
     if venue.params.contains_key("limit_post_only") {
         errors.push(ValidationError::new(
             "venue.limit_post_only",
@@ -996,6 +1051,18 @@ pub(crate) fn validate_strategy_venue_compatibility(
     let Some(venue_instrument) = venue.instrument() else {
         return;
     };
+    // KURU2 learns of maker fills, and frees order slots, only from its own
+    // market's feed; without it the venue runs out of slots.
+    if matches!(venue, VenueConfig::Kuru2(_))
+        && !strategy.feeds.iter().any(|feed| {
+            feed.params.get("instrument").and_then(Value::as_str) == Some(venue_instrument.as_str())
+        })
+    {
+        errors.push(ValidationError::new(
+            "strategy.feeds",
+            format!("must include the Kuru2 venue instrument {venue_instrument}"),
+        ));
+    }
     for (index, actor) in strategy.actors.iter().enumerate() {
         if let Some(actor_instrument) = &actor.instrument
             && actor_instrument != venue_instrument

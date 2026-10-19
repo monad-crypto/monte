@@ -16,18 +16,20 @@ use algo_mm_market_data::live_publish::nats_addr_from_url;
 use algo_mm_post_trade::{ActionRecord, ActionType};
 use algo_mm_runtime::{
     RuntimeBuildError, RuntimePostTradeSink, build_guarded_kuru_runner_with_prod_strategy_id,
-    build_kuru_market, build_strategy_engine_with_prod_strategy_id, open_post_trade_sink,
-    process_kuru_market_data_order_fills,
+    build_kuru_market, build_strategy_engine_with_prod_strategy_id, kuru2_account_id,
+    open_post_trade_sink, process_kuru_market_data_order_fills,
 };
 use algo_mm_strategy::{
     StrategyEngine, StrategyEngineCycle, StrategyEngineOrderEventCycle, StrategyMetrics,
     StrategyMode, StrategyRunner, StrategyRunnerError,
 };
 use algo_mm_valuation::SignalRegistry;
+use algo_mm_venues::kuru::v2::{Kuru2Gas, fetch_kuru2_params};
 use algo_mm_venues::kuru::{
     GuardedKuruExecutionClient, KuruAsyncExecutionClient, KuruCancelOrderRequest, KuruClientError,
     KuruExecutionClient, KuruExecutionVenue, KuruIocOrderRequest, KuruLimitOrderRequest,
-    KuruModifyOrderRequest, KuruOrderEvent, KuruRpcTransactionClient,
+    KuruMarket, KuruModifyOrderRequest, KuruOrderBookParams, KuruOrderEvent, KuruProtocol,
+    KuruRpcTransactionClient,
 };
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
@@ -53,7 +55,7 @@ mod strategy_control;
 use crystal_live::crystal_live_runtime;
 #[cfg(test)]
 use kuru_live::KuruLiveSafetyVenue;
-use kuru_live::kuru_live_runtime;
+use kuru_live::{kuru_live_runtime, kuru2_live_runtime};
 use live::run_live;
 #[cfg(test)]
 use live::{CancelRejectPolicy, live_error_after_shutdown_result};
@@ -114,7 +116,9 @@ fn run(args: impl IntoIterator<Item = String>) -> Result<String, CliError> {
         CliMode::DryRun => {
             let sink = open_post_trade_sink(&config)?;
             match &config.venue {
-                VenueConfig::Kuru(_) => {
+                // KURU2's market, account, and slots are read from chain, which
+                // a dry run does not need; the order mapping is Kuru's either way.
+                VenueConfig::Kuru(_) | VenueConfig::Kuru2(_) => {
                     let _runner = build_guarded_kuru_runner_with_prod_strategy_id(
                         &config,
                         NoopKuruClient,
@@ -150,6 +154,13 @@ fn run(args: impl IntoIterator<Item = String>) -> Result<String, CliError> {
                 args.prod_strategy_id,
                 settings,
                 |sink| kuru_live_runtime(&config, sink, args.prod_strategy_id),
+            ),
+            VenueConfig::Kuru2(_) => run_live(
+                &config,
+                &args.config_path,
+                args.prod_strategy_id,
+                settings,
+                |sink| kuru2_live_runtime(&config, sink, args.prod_strategy_id),
             ),
             VenueConfig::Crystal(_) => run_live(
                 &config,
@@ -1615,6 +1626,7 @@ mod tests {
     struct RecordingKuruClient {
         cancels: Vec<KuruCancelOrderRequest>,
         events: VecDeque<KuruOrderEvent>,
+        gone: Vec<VenueOrderId>,
     }
 
     impl KuruExecutionClient for RecordingKuruClient {
@@ -1641,6 +1653,45 @@ mod tests {
         fn poll_events(&mut self) -> Vec<KuruOrderEvent> {
             self.events.drain(..).collect()
         }
+
+        fn on_venue_orders_gone(&mut self, venue_order_ids: &[VenueOrderId]) {
+            self.gone.extend_from_slice(venue_order_ids);
+        }
+    }
+
+    /// KURU2 frees an order's slot only on an explicit removal: a snapshot
+    /// can predate an order a receipt has already confirmed.
+    #[test]
+    fn kuru_live_safety_venue_reports_removed_orders_to_the_client_but_not_snapshots() {
+        let inner = KuruExecutionVenue::new(
+            RecordingKuruClient::default(),
+            KuruMarket::new("KURU2.TEST", "0xmarket"),
+        );
+        let mut venue = KuruLiveSafetyVenue::new(inner);
+        let update = |order_id: &str, qty_after: f64| {
+            algo_mm_engine::MarketDataUpdate::kuru2_order_update(
+                "KURU2.TEST",
+                algo_mm_engine::Kuru2SourceEventType::OrderRemoved,
+                algo_mm_feed::OrderBookUpdate::new(
+                    algo_mm_feed::BookUpdate::new(11, algo_mm_core::Side::Buy, 1.0, 2.0, 1.0),
+                    order_id,
+                    qty_after,
+                ),
+            )
+        };
+        venue.apply_market_data_packet(&MarketDataPacket::new(vec![
+            update("41", 0.0),
+            update("42", 1.0),
+            algo_mm_engine::MarketDataUpdate::kuru2_order_book_snapshot(
+                algo_mm_engine::BookSnapshot::new(
+                    11,
+                    "KURU2.TEST",
+                    Vec::<algo_mm_feed::FeedBookLevel>::new(),
+                    Vec::<algo_mm_feed::FeedBookLevel>::new(),
+                ),
+            ),
+        ]));
+        assert_eq!(venue.inner.client().gone, vec![VenueOrderId::from("41")]);
     }
 
     #[test]

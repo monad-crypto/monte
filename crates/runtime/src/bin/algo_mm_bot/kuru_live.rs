@@ -16,11 +16,68 @@ pub(super) fn kuru_live_runtime(
     sink: RuntimePostTradeSink,
     prod_strategy_id: u64,
 ) -> Result<LiveRuntime<KuruLiveVenue>, CliError> {
+    kuru_protocol_live_runtime(config, sink, prod_strategy_id, |tx_client, market| {
+        Ok(tx_client.fetch_orderbook_params(&market.market_address)?)
+    })
+}
+
+/// Build the KURU2 runtime: Kuru's runtime, sending KURU2 calls. Startup
+/// reads the market's scales, resolves and checks the trading account, and
+/// finds the slots that already hold orders.
+pub(super) fn kuru2_live_runtime(
+    config: &RuntimeConfig,
+    sink: RuntimePostTradeSink,
+    prod_strategy_id: u64,
+) -> Result<LiveRuntime<KuruLiveVenue>, CliError> {
+    let account_id = kuru2_account_id(&config.venue)?;
+    let tick_size = config.venue.tick_size();
+    kuru_protocol_live_runtime(config, sink, prod_strategy_id, |tx_client, market| {
+        let params = fetch_kuru2_params(
+            tx_client,
+            &market.market_address,
+            account_id,
+            Kuru2Gas::from_env()?,
+        )?;
+        check_kuru2_tick_size(&params, tick_size)?;
+        Ok(params)
+    })
+}
+
+/// The strategy's tick must be a whole number of chain ticks, or quotes it
+/// rounds to would be refused by the contract.
+fn check_kuru2_tick_size(
+    params: &KuruOrderBookParams,
+    tick_size: Option<f64>,
+) -> Result<(), CliError> {
+    let KuruProtocol::V2(context) = &params.protocol else {
+        return Ok(());
+    };
+    let tick_size =
+        tick_size.ok_or_else(|| CliError::Live("venue.tick_size is required".into()))?;
+    let raw = tick_size * params.price_precision as f64;
+    let ticks = raw / context.tick_size as f64;
+    if (ticks - ticks.round()).abs() > 1e-9 || ticks.round() < 1.0 {
+        return Err(CliError::Live(format!(
+            "venue.tick_size {tick_size} is not a multiple of the KURU2 tick {}",
+            context.tick_size as f64 / params.price_precision as f64
+        )));
+    }
+    Ok(())
+}
+
+fn kuru_protocol_live_runtime(
+    config: &RuntimeConfig,
+    sink: RuntimePostTradeSink,
+    prod_strategy_id: u64,
+    params: impl FnOnce(&KuruRpcTransactionClient, &KuruMarket) -> Result<KuruOrderBookParams, CliError>,
+) -> Result<LiveRuntime<KuruLiveVenue>, CliError> {
     let signal_registry = SignalRegistry::with_builtins();
     let market = build_kuru_market(&config.venue)?;
     let tx_client = KuruRpcTransactionClient::from_env()?;
+    // Both protocols trade from the signer's wallet, so both claim it before
+    // reading anything from chain.
     algo_mm_runtime::wallet_lock::claim(&tx_client.address_hex())?;
-    let params = tx_client.fetch_orderbook_params(&market.market_address)?;
+    let params = params(&tx_client, &market)?;
     let onchain_client = KuruAsyncExecutionClient::new(tx_client, params);
     let runner = build_guarded_kuru_runner_with_prod_strategy_id(
         config,
@@ -72,7 +129,11 @@ impl<C> KuruLiveSafetyVenue<C> {
         }
     }
 
-    pub(super) fn apply_market_data_packet(&mut self, packet: &MarketDataPacket) {
+    pub(super) fn apply_market_data_packet(&mut self, packet: &MarketDataPacket)
+    where
+        C: KuruExecutionClient,
+    {
+        let mut gone = Vec::new();
         for update in packet.updates() {
             if update.instrument() != &self.inner.market().instrument {
                 continue;
@@ -86,8 +147,14 @@ impl<C> KuruLiveSafetyVenue<C> {
                     self.live_venue_order_ids.insert(venue_order_id);
                 } else {
                     self.live_venue_order_ids.remove(&venue_order_id);
+                    gone.push(venue_order_id);
                 }
             }
+        }
+        // Only an explicit removal frees a slot. A snapshot is no evidence: it
+        // can predate an order a receipt has already confirmed.
+        if !gone.is_empty() {
+            self.inner.client_mut().on_venue_orders_gone(&gone);
         }
     }
 

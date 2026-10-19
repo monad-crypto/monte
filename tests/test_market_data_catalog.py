@@ -8,7 +8,13 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
 
-from algo_trading.market_data.catalog import build_catalog, main
+from algo_trading.market_data.catalog import (
+    MarketConfigIndex,
+    UnresolvedMarketError,
+    build_catalog,
+    classify_partition,
+    main,
+)
 
 
 class MarketDataCatalogTests(unittest.TestCase):
@@ -262,6 +268,40 @@ class MarketDataCatalogTests(unittest.TestCase):
                     / "manifest.json"
                 ).exists()
             )
+
+    def test_kuru2_partitions_resolve_through_their_own_config(self) -> None:
+        # "kuru2-market-data.json" also contains "kuru"; its markets must not
+        # land in the KURU index, nor KURU's in KURU2's.
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            paths = self._write_configs(root)
+            kuru2 = root / "kuru2-market-data.json"
+            kuru2.write_text(
+                json.dumps(
+                    {
+                        "markets": [
+                            {
+                                "symbol": "MONUSDC",
+                                "address": "0xc9dE998e272d59a19CEA3783C8dd44f87A86405D",
+                            }
+                        ]
+                    }
+                ),
+                encoding="utf-8",
+            )
+            index = MarketConfigIndex.from_paths([*paths, kuru2])
+            key, stream = classify_partition(
+                ("kuru2", "snapshot", "0xc9de998e272d59a19cea3783c8dd44f87a86405d"), index
+            )
+            self.assertEqual((key.exchange, key.instrument, stream), ("KURU2", "MONUSDC", "snapshot"))
+            key, _ = classify_partition(
+                ("kuru", "incremental", "0x065c9d28e428a0db40191a54d33d5b7c71a9c394"), index
+            )
+            self.assertEqual((key.exchange, key.instrument), ("KURU", "MONUSDC"))
+            with self.assertRaises(UnresolvedMarketError):
+                classify_partition(
+                    ("kuru2", "incremental", "0x065c9d28e428a0db40191a54d33d5b7c71a9c394"), index
+                )
 
     @staticmethod
     def _write_avro(path: Path, body: bytes) -> Path:

@@ -24,6 +24,7 @@ pub mod hellotrade;
 pub mod hyperliquid;
 pub mod instrument_metadata;
 pub mod kuru;
+pub mod kuru2;
 pub mod lighter;
 pub mod live_consume;
 pub mod live_publish;

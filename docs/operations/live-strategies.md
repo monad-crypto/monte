@@ -9,7 +9,8 @@ modes:
 | Live | `--live` | Signed and sent on chain to the venue `runtime.json` names. |
 
 There is no per-exchange flag. `--live` reads `venue.type` from `runtime.json`
-(`Kuru` or `Crystal`) and sets up that exchange's order entry and fill handling.
+(`Kuru`, `Kuru2`, or `Crystal`) and sets up that exchange's order entry and fill
+handling.
 
 Both modes use the same runtime config, signal graph, actor logic, post-trade
 action records, and `VenueEventLoop::process_live_packet` path. Only the
@@ -27,6 +28,7 @@ order sending, order events, rejects, and shutdown, see
   - [Smoke Test](#smoke-test)
   - [Records](#records)
 - [Kuru Live](#kuru-live)
+- [Kuru2 Live](#kuru2-live)
 - [Crystal Live](#crystal-live)
 - [Strategy Log File](#strategy-log-file)
 
@@ -152,6 +154,87 @@ After any stop other than a clean graceful shutdown, check the account's resting
 orders on the book and cancel any the bot does not know about. A new process
 does not learn about orders from an earlier run. See
 [Risk And Shutdown Behavior](../architecture/prod-strategy-architecture.md#9-risk-and-shutdown-behavior).
+
+## Kuru2 Live
+
+`--live` trades KURU2, Kuru's second-generation spot protocol on Monad, when
+`runtime.json` names a `Kuru2` venue. It is the Kuru runtime with a different
+order encoding: the same live loop, transport, secrets, guardrails, and
+shutdown as [Kuru Live](#kuru-live), and it starts stopped unless
+`--start-running` is passed.
+
+```json
+{
+  "strategy_id": "Strategy:kuru2_monusdc",
+  "venue": {
+    "type": "Kuru2",
+    "instrument": "KURU2.MONUSDC",
+    "tick_size": 0.000001,
+    "market_address": "0xc9dE998e272d59a19CEA3783C8dd44f87A86405D",
+    "max_order_quantity": 2000,
+    "max_order_quote_notional": 50
+  },
+  "post_trade": {"jsonl_path": "/data/post_trade/kuru2_monusdc/events.jsonl"}
+}
+```
+
+- Market addresses for the nine USDC markets are in
+  `crates/market_data/config/kuru2-market-data.json`. `symbol` is not needed.
+- Optional: `account_id`, the AccountCore account to trade. It defaults to the
+  signer's own root account. `max_order_quantity` and
+  `max_order_quote_notional` are optional caps. Unknown fields are rejected, so
+  a misspelt cap fails validation rather than disabling the limit.
+- `tick_size` must be a whole multiple of the chain tick, for example
+  `0.000001` on MON/USDC.
+
+`secrets.env` uses Kuru's variables:
+
+```text
+STRATEGY_PRIVATE_KEY=...
+KURU_RPC_URL=https://...
+KURU_MAX_FEE_PER_GAS_WEI=...
+```
+
+As on Kuru, the strategy needs its own wallet and live startup takes an
+exclusive lock on the signer address. `RPC_URL` is accepted in place of
+`KURU_RPC_URL`. Gas limits are set per call rather than from `KURU_GAS_LIMIT`:
+`KURU2_PACKED_BASE_GAS` (default 420,000) plus `KURU2_PACKED_OP_GAS` (100,000)
+per order in a packed call, and `KURU2_IOC_GAS` (600,000) for an IOC. Monad
+charges the limit, not gas used.
+
+Funds live in AccountCore (`0x264123a9B96Cc1193944cC25C188f1bD3dFa670e`), not
+in the wallet. Deposit through AccountCore before the first run; the bot never
+deposits. The signer must be authorized to trade the account: AccountCore's
+`isAuthorizedAccountSignerById` with the trade permission.
+
+At startup the venue reads the market's scales and minimum notional, resolves
+the account, and refuses to start if the signer may not trade it, the market is
+not active, or `tick_size` is off the chain tick. It also reads which of the
+account's 62 order slots in the market already hold orders. It does not cancel
+those orders or manage them, and their slots stay unused until market data
+shows them leaving the book. `--dry-run` checks the config offline;
+`--live --max-messages 0` also runs these startup checks, without sending a
+transaction or connecting to NATS.
+
+Resting orders and cancels go out as one `replaceBySlotPacked` call per batch,
+on slots the venue picks. A slot is reused only after its order has left the
+book and no sent transaction naming it is still unsettled. IOC orders use the
+market's native `batch` with `tif = IOC`. A cancel of an order that has already
+left the book is rejected with `order already filled`, without a send when the
+venue already knows it is gone. A post-only order that would cross is rejected
+with `post-only order would cross` rather than reverting the batch.
+
+A price off the chain tick, an order worth less than the market's minimum
+(10 USDC on every market), or a placement with no free slot is rejected before
+sending, with the reason, like any venue reject; the rest of the batch is
+still sent.
+
+Taker fills come from the transaction receipt, with the fill's share of the
+taker fee. Maker fills come from the `KURU2` market-data feed, with the maker
+fee, so the strategy's `feeds` must include its own `KURU2` instrument;
+validation refuses a config without it. That feed is also how slots of filled
+orders are freed. Fill ids are
+`kuru2:<tradeId>` from either source.
 
 ## Crystal Live
 

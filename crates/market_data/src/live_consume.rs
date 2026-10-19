@@ -3,9 +3,10 @@ use algo_mm_core::{InstrumentId, Side, Timestamp};
 use algo_mm_engine::{
     BookSnapshot, ChangeOrderUpdate, DrakeAddOrderUpdate, DrakeCancelOrderUpdate,
     DrakeChangeOrderUpdate, DrakeSourceEventType, DrakeTradeOrderUpdate, GenericSourceEventType,
-    KuruAddOrderUpdate, KuruCancelOrderUpdate, KuruSourceEventType, KuruTradeOrderUpdate,
-    MarketDataPacket, MarketDataUpdate, MarketDataUpdatePayload, MarketUpdateHeader, OrderUpdate,
-    PerplMakerOrderFilledUpdate, PerplSourceEventType, SourceEventType, SourceExchange,
+    Kuru2TradeOrderUpdate, KuruAddOrderUpdate, KuruCancelOrderUpdate, KuruSourceEventType,
+    KuruTradeOrderUpdate, MarketDataPacket, MarketDataUpdate, MarketDataUpdatePayload,
+    MarketUpdateHeader, OrderUpdate, PerplMakerOrderFilledUpdate, PerplSourceEventType,
+    SourceEventType, SourceExchange,
 };
 use algo_mm_feed::{
     BlockchainAttrs, BookUpdate, FeedBookLevel, MultiLevelBookUpdate, OrderBookUpdate, TradeUpdate,
@@ -438,6 +439,41 @@ fn parse_normalized_update(
                 },
             )])
         }
+        "kuru2tradeorder" => {
+            let order_book_update = order_book_update_from_value(value, timestamp_ns)?;
+            let taker_side = side_from_value(value, &["taker_side", "takerSide"])?;
+            let price = required_f64(value, &["price"])?;
+            let filled_size = required_f64(value, &["filled_size", "filledSize"])?;
+            Ok(vec![MarketDataUpdate::kuru2_trade_order(
+                instrument,
+                Kuru2TradeOrderUpdate {
+                    order_book_update,
+                    trade_update: TradeUpdate::new(timestamp_ns, taker_side, price, filled_size),
+                    trade_id: required_u64(value, &["trade_id", "tradeId"])?,
+                    order_id: required_u64(value, &["maker_order_id", "makerOrderId"])?,
+                    maker_account_id: required_u64(value, &["maker_account_id", "makerAccountId"])?,
+                    taker_account_id: required_u64(value, &["taker_account_id", "takerAccountId"])?,
+                    maker_side: side_from_value(value, &["maker_side", "makerSide"])?,
+                    taker_side,
+                    price_raw: required_u64(value, &["price_raw", "priceRaw"])?,
+                    price,
+                    filled_size_raw: required_u128(value, &["filled_size_raw", "filledSizeRaw"])?,
+                    filled_size,
+                    remaining_size_raw: required_u128(
+                        value,
+                        &["remaining_size_raw", "remainingSizeRaw"],
+                    )?,
+                    remaining_size: required_f64(value, &["remaining_size", "remainingSize"])?,
+                    notional: required_f64(value, &["notional"])?,
+                    maker_fee_pps: u32::try_from(required_u64(
+                        value,
+                        &["maker_fee_pps", "makerFeePps"],
+                    )?)
+                    .context("maker_fee_pps exceeds u32")?,
+                    maker_fee_quote: required_f64(value, &["maker_fee_quote", "makerFeeQuote"])?,
+                },
+            )])
+        }
         "perplorderupdate" => {
             let order_book_update = order_book_update_from_value(value, timestamp_ns)?;
             let source_event_type = perpl_source_event_type_from_value(value)?;
@@ -682,6 +718,14 @@ fn required_i64(value: &JsonValue, keys: &[&str]) -> Result<i64> {
 fn required_u64(value: &JsonValue, keys: &[&str]) -> Result<u64> {
     optional_u64(value, keys)?
         .ok_or_else(|| anyhow!("missing unsigned integer field {}", keys.join("/")))
+}
+
+/// A raw on-chain quantity, sent as a decimal string because it can exceed
+/// what a JSON number holds exactly.
+fn required_u128(value: &JsonValue, keys: &[&str]) -> Result<u128> {
+    let raw = required_string(value, keys)?;
+    raw.parse::<u128>()
+        .with_context(|| format!("invalid u128 field {}={raw}", keys.join("/")))
 }
 
 fn optional_i64(value: &JsonValue, keys: &[&str]) -> Result<Option<i64>> {

@@ -1,7 +1,7 @@
 //! Why a Kuru transaction reverted. A receipt only says that it did, so a
 //! reverted send is traced with `debug_traceTransaction` and its revert data is
-//! decoded against the OrderBook and MarginAccount errors, `Error(string)`, and
-//! `Panic(uint256)`. Without revert data the tracer's own error is used (for
+//! decoded against the OrderBook and MarginAccount errors, KURU2's OrderBook and
+//! AccountCore errors, `Error(string)`, and `Panic(uint256)`. Without revert data the tracer's own error is used (for
 //! example `out of gas`). Tracing is best effort: when it fails the reason stays
 //! the bare `transaction reverted`.
 
@@ -50,6 +50,66 @@ const KURU_ERRORS: &[&str] = &[
     "UpgradeFailed()",
     "WrongOrderTypeCancel()",
     "ZeroAddressNotAllowed()",
+];
+
+/// Custom errors KURU2's OrderBook and AccountCore add (SDK 0.2.0 ABI).
+const KURU2_ERRORS: &[&str] = &[
+    "AccountNotFound()",
+    "AssetNotEnabled()",
+    "BuilderApprovalExpired()",
+    "BuilderApprovalNotFound()",
+    "BuilderFeeTooHigh()",
+    "BuilderReferralNotFound()",
+    "BuilderReferralNotImproved()",
+    "BuilderReferralTierMismatch()",
+    "CannotAuthorizeOwner()",
+    "DuplicatePackedReplaceSlot()",
+    "InexactAssetTransfer()",
+    "InvalidAuthority()",
+    "InvalidBuilder()",
+    "InvalidCollateral()",
+    "InvalidExpireTime()",
+    "InvalidMarketConfig()",
+    "InvalidOwner()",
+    "InvalidPackedReplaceOp()",
+    "InvalidPostFillAction()",
+    "InvalidPostFillQuote()",
+    "InvalidPostFillReplacementSlot()",
+    "InvalidPostFillReplacementWord()",
+    "InvalidPostFillReplenishWord()",
+    "InvalidReserveBatch()",
+    "InvalidSignature()",
+    "InvalidWithdrawalConfig()",
+    "InvalidWithdrawalNonce()",
+    "InvalidWithdrawalRecipient()",
+    "MarketSizeError()",
+    "OnlySpotRouter()",
+    "OnlyVerifiedSpotOrderBook()",
+    "OrderSideMismatch()",
+    "OrderSlotOccupied()",
+    "OwnershipTransferNotPending()",
+    "PassiveLiquidityCrossesBook()",
+    "PassiveShareRounding()",
+    "PassiveZeroConversion()",
+    "PositionNotFound()",
+    "PostFillHookAccessDenied()",
+    "Reentrancy()",
+    "RootAccountRequired()",
+    "SameAccount()",
+    "SameRootRequired()",
+    "SelfTrade()",
+    "SpotFeesExceedProceeds()",
+    "SpotMatchLifecycleError()",
+    "SpotTokenNotEnabled()",
+    "SubaccountLimitReached()",
+    "TransientStorageCollision()",
+    "Uint128Overflow()",
+    "Uint96Overflow()",
+    "WithdrawalLimiterAlreadyBound()",
+    "WithdrawalNotConfigured()",
+    "WithdrawalsFrozen()",
+    "ZeroAddress()",
+    "ZeroAmount()",
 ];
 
 /// Replace the bare revert reason on each event with the traced one. Batch
@@ -165,6 +225,7 @@ pub(super) fn decode_revert_data(data: &[u8]) -> String {
         }
     } else if let Some(name) = KURU_ERRORS
         .iter()
+        .chain(KURU2_ERRORS)
         .find(|signature| selector == function_selector(signature))
     {
         return (*name).to_owned();

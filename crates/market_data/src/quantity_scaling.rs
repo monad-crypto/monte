@@ -80,6 +80,14 @@ pub(crate) fn scale_update(update: &mut MarketDataUpdate, multiplier: f64) {
             update.remaining_size *= multiplier;
             update.notional *= multiplier;
         }
+        MarketDataUpdatePayload::TradeOrder(TradeOrderUpdate::Kuru2(update)) => {
+            scale_order(&mut update.order_book_update, multiplier);
+            update.trade_update.size *= multiplier;
+            update.filled_size *= multiplier;
+            update.remaining_size *= multiplier;
+            update.notional *= multiplier;
+            update.maker_fee_quote *= multiplier;
+        }
         MarketDataUpdatePayload::TradeOrder(TradeOrderUpdate::Perpl(update)) => {
             scale_order(&mut update.order_book_update, multiplier);
             update.trade_update.size *= multiplier;

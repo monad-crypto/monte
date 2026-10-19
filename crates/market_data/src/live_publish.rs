@@ -2,9 +2,10 @@ use algo_mm_core::Side;
 use algo_mm_engine::{
     AddOrderUpdate, CancelOrderUpdate, ChangeOrderUpdate, DrakeAddOrderUpdate,
     DrakeCancelOrderUpdate, DrakeChangeOrderUpdate, DrakeSourceEventType, DrakeTradeOrderUpdate,
-    KuruAddOrderUpdate, KuruCancelOrderUpdate, KuruSourceEventType, KuruTradeOrderUpdate,
-    MarketDataUpdate, MarketDataUpdatePayload, OrderUpdate, PerplMakerOrderFilledUpdate,
-    PerplSourceEventType, PublicTradeUpdate, SnapshotUpdate, SourceEventType, TradeOrderUpdate,
+    Kuru2TradeOrderUpdate, KuruAddOrderUpdate, KuruCancelOrderUpdate, KuruSourceEventType,
+    KuruTradeOrderUpdate, MarketDataUpdate, MarketDataUpdatePayload, OrderUpdate,
+    PerplMakerOrderFilledUpdate, PerplSourceEventType, PublicTradeUpdate, SnapshotUpdate,
+    SourceEventType, TradeOrderUpdate,
 };
 use algo_mm_feed::{BlockchainAttrs, FeedBookLevel, OrderBookUpdate};
 use serde_json::{Value as JsonValue, json};
@@ -186,6 +187,9 @@ pub enum LiveMarketDataUpdate {
     KuruTradeOrder {
         update: KuruTradeOrderUpdate,
     },
+    Kuru2TradeOrder {
+        update: Kuru2TradeOrderUpdate,
+    },
     PerplOrderUpdate {
         source_event_type: PerplSourceEventType,
         update: OrderBookUpdate,
@@ -289,6 +293,9 @@ fn live_update_from_market_data_update(update: MarketDataUpdate) -> Option<LiveM
         }
         MarketDataUpdatePayload::TradeOrder(TradeOrderUpdate::Kuru(kuru)) => {
             Some(LiveMarketDataUpdate::KuruTradeOrder { update: kuru })
+        }
+        MarketDataUpdatePayload::TradeOrder(TradeOrderUpdate::Kuru2(kuru2)) => {
+            Some(LiveMarketDataUpdate::Kuru2TradeOrder { update: kuru2 })
         }
         MarketDataUpdatePayload::TradeOrder(TradeOrderUpdate::Perpl(perpl)) => {
             Some(LiveMarketDataUpdate::PerplMakerOrderFilled { update: perpl })
@@ -635,6 +642,44 @@ fn update_json(update: LiveMarketDataUpdate) -> JsonValue {
             value.insert("notional".to_string(), json!(update.notional));
             JsonValue::Object(value)
         }
+        LiveMarketDataUpdate::Kuru2TradeOrder { update } => {
+            let mut value = typed_order_update_json("Kuru2TradeOrder", &update.order_book_update);
+            value.insert("trade_id".to_string(), json!(update.trade_id));
+            value.insert("maker_order_id".to_string(), json!(update.order_id));
+            value.insert(
+                "maker_account_id".to_string(),
+                json!(update.maker_account_id),
+            );
+            value.insert(
+                "taker_account_id".to_string(),
+                json!(update.taker_account_id),
+            );
+            value.insert(
+                "maker_side".to_string(),
+                json!(LiveSide::from(update.maker_side).as_str()),
+            );
+            value.insert(
+                "taker_side".to_string(),
+                json!(LiveSide::from(update.taker_side).as_str()),
+            );
+            value.insert("price_raw".to_string(), json!(update.price_raw));
+            value.insert("price".to_string(), json!(update.price));
+            // Raw sizes are uint96 on chain, past what a JSON number holds.
+            value.insert(
+                "filled_size_raw".to_string(),
+                json!(update.filled_size_raw.to_string()),
+            );
+            value.insert("filled_size".to_string(), json!(update.filled_size));
+            value.insert(
+                "remaining_size_raw".to_string(),
+                json!(update.remaining_size_raw.to_string()),
+            );
+            value.insert("remaining_size".to_string(), json!(update.remaining_size));
+            value.insert("notional".to_string(), json!(update.notional));
+            value.insert("maker_fee_pps".to_string(), json!(update.maker_fee_pps));
+            value.insert("maker_fee_quote".to_string(), json!(update.maker_fee_quote));
+            JsonValue::Object(value)
+        }
         LiveMarketDataUpdate::PerplOrderUpdate {
             source_event_type,
             update,
@@ -938,9 +983,9 @@ mod tests {
     use algo_mm_core::InstrumentId;
     use algo_mm_engine::BookSnapshot;
     use algo_mm_engine::{
-        CancelOrderUpdate, DrakeTradeOrderUpdate, KuruTradeOrderUpdate, MarketDataUpdate,
-        MarketDataUpdatePayload, OrderUpdate, PerplSourceEventType, SourceEventType,
-        TradeOrderUpdate,
+        CancelOrderUpdate, DrakeTradeOrderUpdate, Kuru2TradeOrderUpdate, KuruTradeOrderUpdate,
+        MarketDataUpdate, MarketDataUpdatePayload, OrderUpdate, PerplSourceEventType,
+        SourceEventType, TradeOrderUpdate,
     };
     use algo_mm_feed::{
         BlockchainAttrs, BookOrder, BookUpdate, FeedBookLevel, OrderBookUpdate, TradeUpdate,
@@ -1174,6 +1219,60 @@ mod tests {
                 .and_then(|attrs| attrs.transaction_hash.as_deref()),
             Some("0xeac96a43b7465026e9f33a95fa7203d05e1fa479fd76d93ee71db721ecefaf0c")
         );
+    }
+
+    #[test]
+    fn kuru2_trade_order_round_trips_with_exact_raw_sizes() {
+        let timestamp = 1_784_180_413_000_000_000_u64;
+        let timestamp_i64 = i64::try_from(timestamp).unwrap();
+        // Past 2^53, so a JSON number would round it.
+        let filled_size_raw = 9_007_199_254_740_993_u128;
+        let order_book_update = OrderBookUpdate::new(
+            BookUpdate::new(timestamp, Side::Sell, 0.020615, 2.0, 1.0)
+                .with_blockchain_attrs(BlockchainAttrs::new(114_838_521, 3, 7)),
+            "1213374",
+            1.0,
+        );
+        let update = MarketDataUpdate::kuru2_trade_order(
+            "KURU2.MONUSDC",
+            Kuru2TradeOrderUpdate {
+                order_book_update,
+                trade_update: TradeUpdate::new(timestamp, Side::Buy, 0.020615, 1.0),
+                trade_id: 412,
+                order_id: 1_213_374,
+                maker_account_id: 31,
+                taker_account_id: 7,
+                maker_side: Side::Sell,
+                taker_side: Side::Buy,
+                price_raw: 2_061_500,
+                price: 0.020615,
+                filled_size_raw,
+                filled_size: 1.0,
+                remaining_size_raw: 10_000_000_000,
+                remaining_size: 1.0,
+                notional: 0.020615,
+                maker_fee_pps: 1_000,
+                maker_fee_quote: 0.000002,
+            },
+        );
+        let envelope = market_data_envelope(
+            LiveEnvelopeMeta::new(
+                "kuru2",
+                "MONUSDC",
+                1,
+                "session-1",
+                timestamp_i64,
+                timestamp_i64,
+            ),
+            live_updates_from_market_data_updates(vec![update.clone()]),
+        );
+
+        assert_eq!(envelope["updates"][0]["type"], json!("Kuru2TradeOrder"));
+        let parsed = parse_market_data_envelope(envelope.to_string().as_bytes())
+            .unwrap()
+            .unwrap();
+        let packet = parsed.packet.unwrap();
+        assert_eq!(packet.updates(), std::slice::from_ref(&update));
     }
 
     #[test]

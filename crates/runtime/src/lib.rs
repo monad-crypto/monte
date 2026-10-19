@@ -301,6 +301,11 @@ fn kuru_market_data_order_fill_events(
 ) -> Vec<OrderEvent> {
     let mut events = Vec::new();
     for update in packet.updates() {
+        if let MarketDataUpdatePayload::TradeOrder(TradeOrderUpdate::Kuru2(trade)) = &update.payload
+        {
+            events.extend(kuru2_market_data_order_fill(update, trade, &orders));
+            continue;
+        }
         let MarketDataUpdatePayload::TradeOrder(TradeOrderUpdate::Kuru(trade)) = &update.payload
         else {
             continue;
@@ -328,6 +333,35 @@ fn kuru_market_data_order_fill_events(
         });
     }
     events
+}
+
+/// A KURU2 maker fill against one of our resting orders. Order ids are
+/// unique within a market, and the fill id is the market's trade id, which a
+/// receipt names the same way.
+fn kuru2_market_data_order_fill(
+    update: &algo_mm_engine::MarketDataUpdate,
+    trade: &algo_mm_engine::Kuru2TradeOrderUpdate,
+    orders: &[&LiveOrder],
+) -> Option<OrderEvent> {
+    let venue_order_id = trade.order_id.to_string();
+    let order = orders.iter().copied().find(|order| {
+        order.is_open()
+            && &order.instrument == update.instrument()
+            && order
+                .venue_order_id
+                .as_ref()
+                .is_some_and(|id| id.as_str() == venue_order_id)
+    })?;
+    Some(OrderEvent::Filled {
+        timestamp: trade.trade_update.timestamp,
+        client_order_id: order.client_order_id.clone(),
+        fill_id: algo_mm_venues::kuru::v2::fill_id(trade.trade_id),
+        liquidity: FillLiquidity::Passive,
+        side: trade.maker_side,
+        price: trade.price,
+        quantity: trade.filled_size,
+        fee_quote: trade.maker_fee_quote,
+    })
 }
 
 fn kuru_market_data_order_fill_id(trade: &algo_mm_engine::KuruTradeOrderUpdate) -> String {
@@ -438,26 +472,59 @@ pub fn build_runtime_options_with_prod_strategy_id(
 fn cancel_identifier_for_venue(venue: &VenueConfig) -> CancelOrderIdentifier {
     match venue {
         // Crystal reports the cloid as the venue order id, so both cancel by it.
-        VenueConfig::Kuru(_) | VenueConfig::Crystal(_) => CancelOrderIdentifier::VenueOrderId,
+        VenueConfig::Kuru(_) | VenueConfig::Kuru2(_) | VenueConfig::Crystal(_) => {
+            CancelOrderIdentifier::VenueOrderId
+        }
     }
 }
 
-pub fn build_kuru_market(venue: &VenueConfig) -> Result<KuruMarket, RuntimeBuildError> {
-    let venue = ensure_kuru_venue(venue)?;
+pub fn build_kuru_market(venue_config: &VenueConfig) -> Result<KuruMarket, RuntimeBuildError> {
+    let venue = ensure_kuru_venue(venue_config)?;
+    let instrument = venue
+        .instrument
+        .clone()
+        .ok_or(RuntimeBuildError::MissingField("venue.instrument"))?;
+    // KURU2 trades on chain only, so it needs no exchange symbol; name the
+    // market after its instrument.
+    let symbol = match (venue_config, &venue.symbol) {
+        (_, Some(symbol)) => symbol.clone(),
+        (VenueConfig::Kuru2(_), None) => instrument
+            .as_str()
+            .split_once('.')
+            .map_or(instrument.as_str(), |(_, symbol)| symbol)
+            .to_owned(),
+        (_, None) => return Err(RuntimeBuildError::MissingField("venue.symbol")),
+    };
     Ok(KuruMarket::with_symbol(
-        venue
-            .instrument
-            .clone()
-            .ok_or(RuntimeBuildError::MissingField("venue.instrument"))?,
+        instrument,
         venue
             .market_address
             .clone()
             .ok_or(RuntimeBuildError::MissingField("venue.market_address"))?,
-        venue
-            .symbol
-            .clone()
-            .ok_or(RuntimeBuildError::MissingField("venue.symbol"))?,
+        symbol,
     ))
+}
+
+/// The AccountCore account a KURU2 venue trades, if configured; otherwise the
+/// signer's own root account is used.
+pub fn kuru2_account_id(venue: &VenueConfig) -> Result<Option<u64>, RuntimeBuildError> {
+    let VenueConfig::Kuru2(venue) = venue else {
+        return Err(RuntimeBuildError::UnsupportedVenue(
+            venue.venue_type().to_owned(),
+        ));
+    };
+    venue
+        .params
+        .get("account_id")
+        .map(|value| {
+            value
+                .as_u64()
+                .ok_or_else(|| RuntimeBuildError::InvalidField {
+                    field: "account_id",
+                    message: "must be a positive integer".to_owned(),
+                })
+        })
+        .transpose()
 }
 
 pub fn build_kuru_execution_limits(
@@ -670,7 +737,7 @@ pub fn open_jsonl_post_trade_sink(
 
 fn ensure_kuru_venue(venue: &VenueConfig) -> Result<&KuruVenueConfig, RuntimeBuildError> {
     match venue {
-        VenueConfig::Kuru(config) => Ok(config),
+        VenueConfig::Kuru(config) | VenueConfig::Kuru2(config) => Ok(config),
         other => Err(RuntimeBuildError::UnsupportedVenue(
             other.venue_type().to_owned(),
         )),
@@ -1106,6 +1173,85 @@ mod tests {
                 .position_for_instrument(&InstrumentId::from("KURU.MONUSDC")),
             0.002
         );
+    }
+
+    #[test]
+    fn kuru2_market_data_trade_order_is_a_passive_fill_with_its_maker_fee() {
+        let config = valid_config();
+        let mut bot = KuruRuntime::from_config(
+            &config,
+            FakeKuruClient::default(),
+            InMemoryPostTradeSink::new(),
+            &SignalRegistry::with_builtins(),
+            KuruTradeSideMode::Taker,
+        )
+        .unwrap();
+        bot.on_depth_snapshot(&depth_snapshot()).unwrap();
+        let buy_client_order_id = match &bot.runner.venue.client().calls[0] {
+            KuruCall::SubmitLimit(request) => request.client_order_id.clone(),
+            call => panic!("expected first call to submit a limit order, got {call:?}"),
+        };
+        bot.runner
+            .venue
+            .client_mut()
+            .events
+            .push_back(KuruOrderEvent::Accepted {
+                timestamp: 1_711_000_000_000_000_000,
+                client_order_id: buy_client_order_id.clone(),
+                venue_order_id: VenueOrderId::from("396558"),
+                transaction_hash: Some("0xsubmit".to_owned()),
+            });
+        bot.poll_venue().unwrap();
+
+        let timestamp = 1_711_000_000_100_000_000;
+        // A fill of another order at the same price is not ours.
+        let fill = |order_id: u64, trade_id: u64| {
+            MarketDataUpdate::kuru2_trade_order(
+                "KURU.MONUSDC",
+                algo_mm_engine::Kuru2TradeOrderUpdate {
+                    order_book_update: OrderBookUpdate::new(
+                        BookUpdate::new(timestamp, Side::Buy, 99.0, 1000.0, 999.998),
+                        order_id.to_string(),
+                        999.998,
+                    ),
+                    trade_update: TradeUpdate::new(timestamp, Side::Sell, 99.0, 0.002),
+                    trade_id,
+                    order_id,
+                    maker_account_id: 4,
+                    taker_account_id: 9,
+                    maker_side: Side::Buy,
+                    taker_side: Side::Sell,
+                    price_raw: 990_000,
+                    price: 99.0,
+                    filled_size_raw: 20_000_000,
+                    filled_size: 0.002,
+                    remaining_size_raw: 9_999_980_000_000,
+                    remaining_size: 999.998,
+                    notional: 0.198,
+                    maker_fee_pps: 1_000,
+                    maker_fee_quote: 0.000019,
+                },
+            )
+        };
+        bot.on_market_data_packet(MarketDataPacket::new(vec![fill(1, 7), fill(396_558, 8)]))
+            .unwrap();
+
+        let order = bot
+            .runner
+            .engine
+            .order_manager
+            .live_order(&buy_client_order_id)
+            .unwrap();
+        assert_eq!(order.filled_quantity, 0.002);
+        let fills = kuru_market_data_order_fill_events(
+            &MarketDataPacket::single(fill(396_558, 8)),
+            vec![order],
+        );
+        assert!(matches!(
+            &fills[..],
+            [OrderEvent::Filled { fill_id, fee_quote, liquidity: FillLiquidity::Passive, .. }]
+                if fill_id == "kuru2:8" && *fee_quote == 0.000019
+        ));
     }
 
     fn valid_config() -> RuntimeConfig {

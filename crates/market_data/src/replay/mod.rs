@@ -20,6 +20,7 @@ mod perpl;
 
 use crate::capture_common::env_var_any;
 use crate::crystal::replay::CrystalHistoricalSource;
+use crate::kuru2::replay::Kuru2HistoricalSource;
 use algo_mm_core::{InstrumentId, Side, Timestamp};
 use algo_mm_engine::{MarketDataPacket, MarketDataUpdate};
 use algo_mm_feed::BlockchainAttrs;
@@ -637,6 +638,16 @@ impl HistoricalMarketDataReader {
                     #[cfg(feature = "profiling")]
                     profile.as_deref_mut(),
                 ),
+            "KURU2" => Kuru2HistoricalSource::new(self.market_data_config.clone())?.load_packets(
+                &self.market_data_root,
+                instrument,
+                start_ns,
+                end_ns,
+                require_end_coverage,
+                continuation,
+                #[cfg(feature = "profiling")]
+                profile.as_deref_mut(),
+            ),
             other => bail!("unsupported historical market data exchange {other}"),
         }?;
         // Archives hold decoded venue quantities; convert once per instrument load.

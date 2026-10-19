@@ -52,7 +52,7 @@ The update a venue sends determines how its book is maintained.
 
 | Model | Venues | Maintained by |
 | --- | --- | --- |
-| Order keyed | Kuru, Perpl, Drake, Crystal | `set_order_quantity(price, order_id, qty)` |
+| Order keyed | Kuru, KURU2, Perpl, Drake, Crystal | `set_order_quantity(price, order_id, qty)` |
 | Level | Binance, Bybit, OKX, Lighter, Coinbase, Hyperliquid, Databento, Hellotrade | `set_level_quantity(price, qty)` |
 
 Order-keyed venues are the on-chain ones, built on the shared `OnchainVenue`
@@ -128,7 +128,7 @@ on which stream the capture service reads. There are three cases.
 
 | | Exchange publishes | Replay | Prod strategy |
 | --- | --- | --- | --- |
-| **Order-keyed on-chain**<br>Kuru, Perpl, Drake, Crystal | Per-order events carrying order ids. Capture derives the book and archives a **snapshot stream, one file per window, one snapshot per minute** | Seeds from the **last archived snapshot at or before the replay start**, then applies events after that snapshot's chain position. The book is complete from the first packet. Fails open if the snapshot stream is missing for the window: the book then starts empty with no signal that it did | A complete book **within 60 seconds**. Capture publishes an internal snapshot at startup, when a market joins, and on every minute boundary, and each replaces the feed wholesale |
+| **Order-keyed on-chain**<br>Kuru, KURU2, Perpl, Drake, Crystal | Per-order events carrying order ids. Capture derives the book and archives a **snapshot stream, one file per window, one snapshot per minute** | Seeds from the **last archived snapshot at or before the replay start**, then applies events after that snapshot's chain position. The book is complete from the first packet. Fails open if the snapshot stream is missing for the window: the book then starts empty with no signal that it did | A complete book **within 60 seconds**. Capture publishes an internal snapshot at startup, when a market joins, and on every minute boundary, and each replaces the feed wholesale |
 | **Level, incremental**<br>Coinbase, Bybit, OKX, Lighter | Absolute level replacements — `(side, price, new_size)`, where `0` removes the level. No order ids and no before-quantity. **One snapshot, sent on subscribe only** | No snapshot to seed from, so the book accumulates by attrition and is valid after `LEVEL_UPDATES_TO_SEED` level updates. `qty_before` and the level index are synthesized by the replay reader, not sent by the venue | Valid after the same count. On the fixture feeds that is **under a second**; a quiet market takes longer, and arrives with less depth |
 | **Level, snapshot stream**<br>Binance, Hyperliquid, Databento | A full top-N book on **every** book message — Binance `<symbol>@depth<N>@<interval>`, Hyperliquid `l2Book`, Databento MBP-10 | Every book message replays as a `BookSnapshot`, so the book is complete from the first book packet. No seeding step is needed | A complete book **within milliseconds**. There is nothing to wait for |
 
@@ -144,6 +144,16 @@ the second and third rows look like in practice:
 
 Only the first and third rows ever hold a book that is known to be complete.
 The second settles for a proxy; see [Feed validity](#feed-validity) below.
+
+The first row assumes capture's own book is complete. Crystal and Drake can
+walk the chain for one when the archive has nothing. KURU2 cannot: its
+contracts have no per-order view, so capture rebuilds the book from events
+alone. A fresh KURU2 archive must therefore start at or before the markets'
+deployment (production `START_BLOCK` 113639000), where an empty book is the
+truth, and every later run seeds from the archive's newest snapshot. The writer
+refuses to start empty anywhere later unless `ALLOW_EMPTY_BOOK_START=true`. Once per
+window, on recent blocks, capture compares its top ten levels with the chain's
+aggregate `getL2Book` and logs any difference, which it cannot repair.
 
 ## Feed validity
 

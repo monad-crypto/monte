@@ -61,6 +61,10 @@ impl RuntimeConfig {
 #[derive(Clone, Debug, PartialEq)]
 pub enum VenueConfig {
     Kuru(KuruVenueConfig),
+    /// Kuru's second-generation spot protocol. Same fields as Kuru, plus an
+    /// optional `account_id`: the AccountCore account to trade, which
+    /// defaults to the signer's own root account.
+    Kuru2(KuruVenueConfig),
     Crystal(CrystalVenueConfig),
 }
 
@@ -85,6 +89,11 @@ impl<'de> Deserialize<'de> for VenueConfig {
                     .map_err(de::Error::custom)?;
                 Ok(Self::Kuru(config))
             }
+            "Kuru2" => {
+                let config = serde_json::from_value(Value::Object(object.clone()))
+                    .map_err(de::Error::custom)?;
+                Ok(Self::Kuru2(config))
+            }
             "Crystal" => {
                 let config = serde_json::from_value(Value::Object(object.clone()))
                     .map_err(de::Error::custom)?;
@@ -99,13 +108,14 @@ impl VenueConfig {
     pub fn venue_type(&self) -> &'static str {
         match self {
             Self::Kuru(_) => "Kuru",
+            Self::Kuru2(_) => "Kuru2",
             Self::Crystal(_) => "Crystal",
         }
     }
 
     pub fn instrument(&self) -> Option<&InstrumentId> {
         match self {
-            Self::Kuru(config) => config.instrument.as_ref(),
+            Self::Kuru(config) | Self::Kuru2(config) => config.instrument.as_ref(),
             Self::Crystal(config) => config.instrument.as_ref(),
         }
     }
@@ -113,7 +123,7 @@ impl VenueConfig {
     /// The price tick the strategy engine rounds quotes to.
     pub fn tick_size(&self) -> Option<f64> {
         match self {
-            Self::Kuru(config) => config.tick_size,
+            Self::Kuru(config) | Self::Kuru2(config) => config.tick_size,
             Self::Crystal(config) => config.tick_size,
         }
     }
@@ -121,14 +131,21 @@ impl VenueConfig {
     pub fn as_kuru(&self) -> Option<&KuruVenueConfig> {
         match self {
             Self::Kuru(config) => Some(config),
-            Self::Crystal(_) => None,
+            Self::Kuru2(_) | Self::Crystal(_) => None,
+        }
+    }
+
+    pub fn as_kuru2(&self) -> Option<&KuruVenueConfig> {
+        match self {
+            Self::Kuru2(config) => Some(config),
+            Self::Kuru(_) | Self::Crystal(_) => None,
         }
     }
 
     pub fn as_crystal(&self) -> Option<&CrystalVenueConfig> {
         match self {
             Self::Crystal(config) => Some(config),
-            Self::Kuru(_) => None,
+            Self::Kuru(_) | Self::Kuru2(_) => None,
         }
     }
 }

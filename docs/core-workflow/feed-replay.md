@@ -116,9 +116,10 @@ Important details:
 - Aggregate venues usually show only price and total quantity. Order-book
   venues can also show `orders=[order_id:quantity, ...]` for real order ids.
 
-For Kuru and Perpl order updates, the update block also includes venue-specific
-fields such as owner/account ids, raw prices, raw sizes, block metadata, and
-transaction hashes when those attributes exist in the normalized event.
+For Kuru and Perpl order updates, and KURU2 trades, the update block also
+includes venue-specific fields such as owner/account ids, raw prices, raw sizes,
+block metadata, and transaction hashes when those attributes exist in the
+normalized event. KURU2 trades also print `trade_id` and `maker_fee_quote`.
 
 ## Data And Config
 

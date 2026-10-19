@@ -1210,6 +1210,68 @@ fn crystal_venue_rejects_unknown_fields() {
     );
 }
 
+/// The valid runtime JSON trading KURU2, with `venue` as the venue body.
+fn kuru2_runtime_json(venue: &str) -> String {
+    valid_runtime_json()
+        .replace(
+            KURU_VENUE,
+            &format!("\"venue\": {{\n    \"type\": \"Kuru2\",\n{venue}\n  }}"),
+        )
+        .replace("KURU.MONUSDC", "KURU2.MONUSDC")
+}
+
+const KURU2_VENUE: &str = r#"    "instrument": "KURU2.MONUSDC",
+    "tick_size": 0.00001,
+    "market_address": "0xc9dE998e272d59a19CEA3783C8dd44f87A86405D",
+    "account_id": 42,
+    "max_order_quantity": 5000"#;
+
+#[test]
+fn parses_kuru2_venue() {
+    let config = RuntimeConfig::from_json(&kuru2_runtime_json(KURU2_VENUE)).unwrap();
+
+    assert_eq!(config.venue.venue_type(), "Kuru2");
+    assert!(config.venue.as_kuru().is_none());
+    assert_eq!(
+        config.venue.instrument(),
+        Some(&InstrumentId::from("KURU2.MONUSDC"))
+    );
+    assert_eq!(config.venue.tick_size(), Some(0.00001));
+    let venue = config.venue.as_kuru2().unwrap();
+    assert_eq!(
+        venue.params.get("account_id").and_then(Value::as_u64),
+        Some(42)
+    );
+    assert_eq!(venue.symbol, None);
+}
+
+#[test]
+fn kuru2_venue_rejects_foreign_instruments_bad_accounts_and_unknown_fields() {
+    let venue = KURU2_VENUE.replace("KURU2.MONUSDC", "OTHER.MONUSDC");
+    assert_validation_message_contains(
+        RuntimeConfig::from_json(&kuru2_runtime_json(&venue)),
+        "venue.instrument: Kuru2 instruments start with KURU2.",
+    );
+    let venue = KURU2_VENUE.replace("\"account_id\": 42", "\"account_id\": 1099511627776");
+    assert_validation_message_contains(
+        RuntimeConfig::from_json(&kuru2_runtime_json(&venue)),
+        "venue.account_id: must be a positive integer below 2^40",
+    );
+    let json = kuru2_runtime_json(KURU2_VENUE).replace(
+        "{\n          \"instrument\": \"KURU2.MONUSDC\"\n        },",
+        "",
+    );
+    assert_validation_message_contains(
+        RuntimeConfig::from_json(&json),
+        "strategy.feeds: must include the Kuru2 venue instrument KURU2.MONUSDC",
+    );
+    let venue = format!("{KURU2_VENUE},\n    \"max_order_qty\": 1");
+    assert_validation_message_contains(
+        RuntimeConfig::from_json(&kuru2_runtime_json(&venue)),
+        "venue.max_order_qty: unknown Kuru2 field",
+    );
+}
+
 fn assert_validation_message_contains<T>(result: Result<T, ConfigError>, expected: &str) {
     let Err(ConfigError::Validation(errors)) = result else {
         panic!("expected validation error");

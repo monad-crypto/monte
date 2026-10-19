@@ -1,0 +1,529 @@
+//! KURU2 order entry: Kuru's second-generation spot OrderBook.
+//!
+//! The transport is v1's (signer, nonces, sync sends, receipt polling); this
+//! module only changes what is sent and how a receipt reads:
+//!
+//! - Resting orders and cancels go through `replaceBySlotPacked`, one 32-byte
+//!   op per order, on a slot this venue chooses ([`slots`]). A cancel of an
+//!   empty slot is a no-op rather than a revert, and so is a post-only order
+//!   that would cross, so one stale leg cannot fail a batch.
+//! - IOC orders go through the native `batch` with `tif = IOC`, which takes a
+//!   limit price and a base quantity directly.
+//! - Each operation's result is the tagged record its `operationIndex` names
+//!   in `BookUpdatesPacked` / `TradesPacked`, so legs map to results exactly.
+//!
+//! Account funds sit in AccountCore; the account (`userId`) is configured, or
+//! is the signer's own root account.
+mod receipt;
+pub mod slots;
+mod startup;
+
+pub(super) use receipt::events_from_receipt;
+pub use receipt::fill_id;
+pub use startup::fetch_kuru2_params;
+
+use super::*;
+use crate::kuru2::packed::{
+    BOOK_UPDATES_PACKED_TOPIC0, BookRecord, BookRecordKind, Outcome, PPS_DENOMINATOR,
+    TRADES_PACKED_TOPIC0, TradeRecord, decode_book_updates, decode_trades,
+};
+use algo_mm_execution::CANCEL_BATCH_ROLLBACK_REASON;
+use slots::SlotBook;
+use std::sync::Mutex;
+
+const REPLACE_SIGNATURE: &str = "replaceBySlotPacked(uint40,bytes,bytes32)";
+const BATCH_SIGNATURE: &str =
+    "batch(uint40,(uint8,uint96,uint32,uint8,uint8,uint32)[],uint8[],bytes32)";
+const PACKED_FLAG_BUY: u128 = 1;
+const PACKED_FLAG_ALO: u128 = 8;
+const NATIVE_SIDE_BUY: u128 = 0;
+const NATIVE_SIDE_SELL: u128 = 1;
+const NATIVE_TIF_IOC: u128 = 1;
+
+/// Monad charges the gas limit, not gas used, so these track `eth_estimateGas`
+/// on MON/USDC (October 2026) with about 30% headroom: a packed call is ~320k
+/// plus ~76k per op at a cold price level, ~37k at a warm one; a one-level IOC
+/// is ~285k. Each is overridable from the environment.
+const DEFAULT_PACKED_BASE_GAS: u64 = 420_000;
+const DEFAULT_PACKED_OP_GAS: u64 = 100_000;
+const DEFAULT_IOC_GAS: u64 = 600_000;
+
+pub(super) const POST_ONLY_CROSS_REASON: &str = "post-only order would cross";
+pub(super) const NOT_LIVE_REASON: &str = "order already filled";
+
+/// What each leg of a KURU2 transaction asked for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Kuru2Leg {
+    /// Rest an order in `slot`, as op `operation_index`.
+    Place { slot: u8, operation_index: u8 },
+    /// Cancel `order_id` from `slot`, as op `operation_index`.
+    Cancel {
+        slot: u8,
+        operation_index: u8,
+        order_id: u64,
+    },
+    /// The native IOC order, op 0 of a `batch`.
+    Ioc,
+}
+
+impl Kuru2Leg {
+    fn slot(self) -> Option<u8> {
+        match self {
+            Self::Place { slot, .. } | Self::Cancel { slot, .. } => Some(slot),
+            Self::Ioc => None,
+        }
+    }
+
+    fn operation_index(self) -> u8 {
+        match self {
+            Self::Place {
+                operation_index, ..
+            }
+            | Self::Cancel {
+                operation_index, ..
+            } => operation_index,
+            Self::Ioc => 0,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Kuru2Gas {
+    pub packed_base: u64,
+    pub packed_per_op: u64,
+    pub ioc: u64,
+}
+
+impl Default for Kuru2Gas {
+    fn default() -> Self {
+        Self {
+            packed_base: DEFAULT_PACKED_BASE_GAS,
+            packed_per_op: DEFAULT_PACKED_OP_GAS,
+            ioc: DEFAULT_IOC_GAS,
+        }
+    }
+}
+
+impl Kuru2Gas {
+    /// `KURU2_PACKED_BASE_GAS`, `KURU2_PACKED_OP_GAS`, `KURU2_IOC_GAS`.
+    pub fn from_env() -> Result<Self, KuruClientError> {
+        let defaults = Self::default();
+        Ok(Self {
+            packed_base: optional_env_u64("KURU2_PACKED_BASE_GAS")?.unwrap_or(defaults.packed_base),
+            packed_per_op: optional_env_u64("KURU2_PACKED_OP_GAS")?
+                .unwrap_or(defaults.packed_per_op),
+            ioc: optional_env_u64("KURU2_IOC_GAS")?.unwrap_or(defaults.ioc),
+        })
+    }
+
+    fn packed(&self, ops: usize) -> u64 {
+        self.packed_base + self.packed_per_op * ops as u64
+    }
+}
+
+/// One KURU2 market as this process trades it. Shared between the strategy
+/// thread, which encodes and reserves slots, and the send threads, which
+/// settle them from receipts.
+pub struct Kuru2Context {
+    pub account_id: u64,
+    /// Lowercase market address; receipt logs from elsewhere are ignored.
+    pub market_address: String,
+    /// Raw price units an order price must be a multiple of.
+    pub tick_size: u64,
+    /// Raw quote atoms an order must be worth at least.
+    pub min_quote_notional: u128,
+    pub gas: Kuru2Gas,
+    slots: Mutex<SlotBook>,
+}
+
+impl Kuru2Context {
+    pub fn new(
+        account_id: u64,
+        market_address: &str,
+        tick_size: u64,
+        min_quote_notional: u128,
+        gas: Kuru2Gas,
+        slots: SlotBook,
+    ) -> Self {
+        Self {
+            account_id,
+            market_address: market_address.to_ascii_lowercase(),
+            tick_size,
+            min_quote_notional,
+            gas,
+            slots: Mutex::new(slots),
+        }
+    }
+
+    fn slots(&self) -> std::sync::MutexGuard<'_, SlotBook> {
+        self.slots.lock().unwrap_or_else(|error| error.into_inner())
+    }
+
+    /// Orders seen leaving the book in market data free their slots.
+    pub fn orders_gone(&self, order_ids: impl IntoIterator<Item = u64>) {
+        let mut slots = self.slots();
+        for order_id in order_ids {
+            slots.gone(order_id);
+        }
+    }
+
+    pub fn free_slots(&self) -> usize {
+        self.slots().free_count()
+    }
+}
+
+impl fmt::Debug for Kuru2Context {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Kuru2Context")
+            .field("account_id", &self.account_id)
+            .field("market_address", &self.market_address)
+            .field("tick_size", &self.tick_size)
+            .field("min_quote_notional", &self.min_quote_notional)
+            .finish_non_exhaustive()
+    }
+}
+
+fn push_bytes32(output: &mut Vec<u8>, bytes: &[u8; 32]) {
+    output.extend_from_slice(bytes);
+}
+
+/// A nonzero correlation id per call, so a log-only indexer can key the action.
+fn client_order_id_word(ids: &[&ClientOrderId]) -> [u8; 32] {
+    let mut hasher = Keccak256::new();
+    for id in ids {
+        hasher.update(id.as_str().as_bytes());
+        hasher.update([0]);
+    }
+    hasher.finalize().into()
+}
+
+/// One packed replace op: `slot | flags << 8 | price << 16 | size << 48`,
+/// big-endian. A zero price and size is a cancel.
+fn packed_op(slot: u8, flags: u128, price: u32, size: u128) -> [u8; 32] {
+    let mut word = [0u8; 32];
+    // Bits 0..144 hold slot, flags, price, size; minSizeAfterBlock (144..176)
+    // stays zero. They span bytes 14..32 of the big-endian word.
+    let low =
+        u128::from(slot) | flags << 8 | u128::from(price) << 16 | (size & ((1 << 80) - 1)) << 48;
+    word[16..].copy_from_slice(&low.to_be_bytes());
+    let high = size >> 80;
+    word[14..16].copy_from_slice(&(high as u16).to_be_bytes());
+    word
+}
+
+fn encode_replace(account_id: u64, ops: &[[u8; 32]], client_order_id: &[u8; 32]) -> Vec<u8> {
+    let mut data = function_selector(REPLACE_SIGNATURE).to_vec();
+    push_word_u128(&mut data, u128::from(account_id));
+    push_word_u128(&mut data, 0x60);
+    push_bytes32(&mut data, client_order_id);
+    push_word_u128(&mut data, (ops.len() * 32) as u128);
+    for op in ops {
+        data.extend_from_slice(op);
+    }
+    data
+}
+
+fn encode_ioc_batch(
+    account_id: u64,
+    is_buy: bool,
+    quantity: u128,
+    price: u32,
+    client_order_id: &[u8; 32],
+) -> Vec<u8> {
+    let mut data = function_selector(BATCH_SIGNATURE).to_vec();
+    push_word_u128(&mut data, u128::from(account_id));
+    // Heads: orders at 0x80, the empty cancel list after its one order.
+    push_word_u128(&mut data, 0x80);
+    push_word_u128(&mut data, 0x80 + 32 + 6 * 32);
+    push_bytes32(&mut data, client_order_id);
+    push_word_u128(&mut data, 1);
+    let side = if is_buy {
+        NATIVE_SIDE_BUY
+    } else {
+        NATIVE_SIDE_SELL
+    };
+    for value in [side, quantity, u128::from(price), NATIVE_TIF_IOC, 0, 0] {
+        push_word_u128(&mut data, value);
+    }
+    push_word_u128(&mut data, 0);
+    data
+}
+
+/// A price as raw units, refusing one that is not on the market's tick
+/// rather than rounding an order to a price the strategy did not choose.
+fn raw_price(
+    params: &KuruOrderBookParams,
+    ctx: &Kuru2Context,
+    price: f64,
+) -> Result<u32, KuruClientError> {
+    if !price.is_finite() || price <= 0.0 {
+        return Err(KuruClientError::new(format!(
+            "price must be positive and finite; got {price}"
+        )));
+    }
+    let scaled = price * params.price_precision as f64;
+    let raw = scaled.round();
+    if (scaled - raw).abs() > 1e-6 * raw.max(1.0) || raw > f64::from(u32::MAX) {
+        return Err(KuruClientError::new(format!(
+            "price {price} is not representable in {} price units",
+            params.price_precision
+        )));
+    }
+    let raw = raw as u32;
+    if u64::from(raw) % ctx.tick_size != 0 {
+        return Err(KuruClientError::new(format!(
+            "price {price} is not on the KURU2 tick of {} price units",
+            ctx.tick_size
+        )));
+    }
+    Ok(raw)
+}
+
+fn raw_size(params: &KuruOrderBookParams, size: f64) -> Result<u128, KuruClientError> {
+    let raw = scale_to_raw_u128("size", size, params.size_precision)?;
+    ensure_u96("size", raw)?;
+    if raw == 0 {
+        return Err(KuruClientError::new(format!(
+            "size {size} is below one size unit"
+        )));
+    }
+    Ok(raw)
+}
+
+/// Raw quote atoms `size` is worth at `price`, floored as the contract does.
+fn quote_atoms(params: &KuruOrderBookParams, price: u32, size: u128) -> u128 {
+    let units = u128::from(price).saturating_mul(size) / params.size_precision;
+    units.saturating_mul(10u128.pow(params.quote_asset_decimals))
+        / u128::from(params.price_precision)
+}
+
+fn ensure_min_notional(
+    params: &KuruOrderBookParams,
+    ctx: &Kuru2Context,
+    price: u32,
+    size: u128,
+) -> Result<(), KuruClientError> {
+    let quote = quote_atoms(params, price, size);
+    if quote < ctx.min_quote_notional {
+        return Err(KuruClientError::new(format!(
+            "order is worth {quote} quote atoms, below the KURU2 minimum of {}",
+            ctx.min_quote_notional
+        )));
+    }
+    Ok(())
+}
+
+fn pending_leg(
+    client_order_id: ClientOrderId,
+    action: KuruOnchainAction,
+    side: Option<Side>,
+    leg: Kuru2Leg,
+) -> PendingKuruTransaction {
+    PendingKuruTransaction {
+        client_order_id,
+        action,
+        side,
+        batch: Vec::new(),
+        kuru2: Some(leg),
+    }
+}
+
+/// A validated placement op, before its slot is chosen.
+struct PlaceOp {
+    flags: u128,
+    price: u32,
+    size: u128,
+}
+
+fn place_op(
+    params: &KuruOrderBookParams,
+    ctx: &Kuru2Context,
+    request: &KuruLimitOrderRequest,
+) -> Result<PlaceOp, KuruClientError> {
+    let price = raw_price(params, ctx, request.price)?;
+    let size = raw_size(params, request.size)?;
+    ensure_min_notional(params, ctx, price, size)?;
+    let mut flags = 0;
+    if request.is_buy {
+        flags |= PACKED_FLAG_BUY;
+    }
+    if request.post_only {
+        flags |= PACKED_FLAG_ALO;
+    }
+    Ok(PlaceOp { flags, price, size })
+}
+
+/// Cancels and placements as one `replaceBySlotPacked`: cancels first, in
+/// request order, then placements. A cancel of an order no slot holds is
+/// answered locally, since that order has already left the book. `None` when
+/// nothing is left to send.
+pub(super) fn packed_transaction(
+    params: &KuruOrderBookParams,
+    ctx: &Kuru2Context,
+    cancels: &[KuruCancelOrderRequest],
+    submits: &[KuruLimitOrderRequest],
+    local_events: &mut Vec<KuruOrderEvent>,
+) -> Result<Option<PendingKuruTransactionRequest>, KuruClientError> {
+    // An order the contract would refuse, or that has no slot, is rejected
+    // here like any venue reject rather than failing the whole send; the
+    // strategy simply quotes again.
+    let reject = |submit: &KuruLimitOrderRequest, reason: String| KuruOrderEvent::Rejected {
+        timestamp: submit.timestamp,
+        client_order_id: submit.client_order_id.clone(),
+        reason,
+        transaction_hash: None,
+    };
+    let cancel_ids = cancels
+        .iter()
+        .map(|cancel| parse_kuru_order_id(&cancel.venue_order_id))
+        .collect::<Result<Vec<_>, _>>()?;
+    if cancels.len() + submits.len() > usize::from(slots::MAX_SLOTS) {
+        return Err(KuruClientError::new(format!(
+            "a KURU2 packed call takes at most {} orders",
+            slots::MAX_SLOTS
+        )));
+    }
+    let mut placements = Vec::new();
+    for submit in submits {
+        match place_op(params, ctx, submit) {
+            Ok(op) => placements.push((submit, op)),
+            Err(error) => local_events.push(reject(submit, error.to_string())),
+        }
+    }
+
+    let mut slots = ctx.slots();
+    let free = slots.free_count();
+    if free < placements.len() {
+        for (submit, _) in placements.drain(free..) {
+            local_events.push(reject(
+                submit,
+                format!(
+                    "KURU2 account {} has no free order slot ({} in use)",
+                    ctx.account_id,
+                    slots::MAX_SLOTS
+                ),
+            ));
+        }
+    }
+    let mut ops = Vec::new();
+    let mut legs = Vec::new();
+    for (cancel, order_id) in cancels.iter().zip(cancel_ids) {
+        match slots.reserve_for_cancel(order_id) {
+            Some(slot) => {
+                legs.push(pending_leg(
+                    cancel.client_order_id.clone(),
+                    KuruOnchainAction::Cancel,
+                    Some(cancel.side),
+                    Kuru2Leg::Cancel {
+                        slot,
+                        operation_index: ops.len() as u8,
+                        order_id,
+                    },
+                ));
+                ops.push(packed_op(slot, 0, 0, 0));
+            }
+            None => local_events.push(KuruOrderEvent::CancelRejected {
+                timestamp: cancel.timestamp,
+                client_order_id: cancel.client_order_id.clone(),
+                reason: NOT_LIVE_REASON.to_owned(),
+                transaction_hash: None,
+            }),
+        }
+    }
+    for (submit, op) in placements {
+        let slot = slots
+            .reserve_for_place()
+            .expect("free slots were counted above");
+        legs.push(pending_leg(
+            submit.client_order_id.clone(),
+            KuruOnchainAction::SubmitLimit,
+            Some(submit.side),
+            Kuru2Leg::Place {
+                slot,
+                operation_index: ops.len() as u8,
+            },
+        ));
+        ops.push(packed_op(slot, op.flags, op.price, op.size));
+    }
+    drop(slots);
+
+    let Some(first) = legs.first() else {
+        return Ok(None);
+    };
+    let (timestamp, market_address) = match (cancels.first(), submits.first()) {
+        (Some(cancel), _) => (cancel.timestamp, cancel.market_address.clone()),
+        (None, Some(submit)) => (submit.timestamp, submit.market_address.clone()),
+        (None, None) => unreachable!("a leg exists"),
+    };
+    let ids: Vec<&ClientOrderId> = legs.iter().map(|leg| &leg.client_order_id).collect();
+    let data = encode_replace(ctx.account_id, &ops, &client_order_id_word(&ids));
+    let pending = if legs.len() == 1 {
+        legs.pop().expect("one leg")
+    } else {
+        let cancels = legs
+            .iter()
+            .filter(|leg| leg.action == KuruOnchainAction::Cancel)
+            .count();
+        PendingKuruTransaction {
+            client_order_id: first.client_order_id.clone(),
+            action: KuruOnchainAction::BatchUpdate {
+                cancels,
+                submits: legs.len() - cancels,
+            },
+            side: None,
+            batch: legs,
+            kuru2: None,
+        }
+    };
+    Ok(Some(PendingKuruTransactionRequest {
+        request: KuruTransactionRequest {
+            timestamp,
+            client_order_id: pending.client_order_id.clone(),
+            action: pending.action,
+            to: market_address,
+            data,
+            value: 0,
+            gas_limit: Some(ctx.gas.packed(ops.len())),
+        },
+        pending,
+    }))
+}
+
+/// A native IOC order: a limit price and a base quantity, no slot.
+pub(super) fn ioc_transaction(
+    params: &KuruOrderBookParams,
+    ctx: &Kuru2Context,
+    request: KuruIocOrderRequest,
+) -> Result<PendingKuruTransactionRequest, KuruClientError> {
+    let price = raw_price(params, ctx, request.limit_price)?;
+    let quantity = raw_size(params, request.base_quantity)?;
+    ensure_min_notional(params, ctx, price, quantity)?;
+    let data = encode_ioc_batch(
+        ctx.account_id,
+        request.is_buy,
+        quantity,
+        price,
+        &client_order_id_word(&[&request.client_order_id]),
+    );
+    Ok(PendingKuruTransactionRequest {
+        request: KuruTransactionRequest {
+            timestamp: request.timestamp,
+            client_order_id: request.client_order_id.clone(),
+            action: KuruOnchainAction::SubmitIoc,
+            to: request.market_address,
+            data,
+            value: 0,
+            gas_limit: Some(ctx.gas.ioc),
+        },
+        pending: pending_leg(
+            request.client_order_id,
+            KuruOnchainAction::SubmitIoc,
+            Some(request.side),
+            Kuru2Leg::Ioc,
+        ),
+    })
+}
+
+#[cfg(test)]
+#[path = "tests.rs"]
+mod tests;

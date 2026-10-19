@@ -81,6 +81,7 @@ class MarketConfigIndex:
     def __init__(self) -> None:
         self.config_paths: list[Path] = []
         self.kuru_by_address: dict[str, str] = {}
+        self.kuru2_by_address: dict[str, str] = {}
         self.crystal_by_address: dict[str, str] = {}
         self.hyperliquid_by_coin: dict[str, str] = {}
         self.coinbase_by_product: dict[str, str] = {}
@@ -114,7 +115,10 @@ class MarketConfigIndex:
         with path.open(encoding="utf-8") as handle:
             data = json.load(handle)
         name = path.name.lower()
-        if "kuru" in name:
+        # Before "kuru", which "kuru2" also contains.
+        if "kuru2" in name:
+            self.kuru2_by_address.update(_symbols_by_address(data))
+        elif "kuru" in name:
             self._load_kuru(data)
         elif "crystal" in name:
             self.crystal_by_address.update(_symbols_by_address(data))
@@ -340,6 +344,11 @@ def classify_partition(
             "okx", (category, inst_id), config_index.okx_by_category_inst_id.get((category, inst_id))
         )
         return _key("OKX", instrument), "events"
+
+    if exchange == "kuru2" and len(prefix) >= 3 and prefix[1] in {"incremental", "snapshot"}:
+        address = _normalize_address(prefix[2])
+        instrument = config_index.resolve("kuru2", address, config_index.kuru2_by_address.get(address))
+        return _key("KURU2", instrument), prefix[1]
 
     if exchange == "kuru" and len(prefix) >= 3 and prefix[1] in {"incremental", "snapshot"}:
         address = _normalize_address(prefix[2])

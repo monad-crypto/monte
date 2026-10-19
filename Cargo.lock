@@ -72,6 +72,7 @@ dependencies = [
  "algo-mm-simulator",
  "algo-mm-strategy",
  "algo-mm-valuation",
+ "algo-mm-venues",
  "anyhow",
  "apache-avro",
  "chrono",

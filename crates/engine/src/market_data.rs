@@ -38,6 +38,10 @@ pub enum SourceExchange {
     Coinbase,
     Hyperliquid,
     Kuru,
+    /// Kuru's second-generation spot protocol (AccountCore custody, packed
+    /// book and trade events). Separate from [`Self::Kuru`]: different
+    /// contracts, events, and archive.
+    Kuru2,
     Lighter,
     Okx,
     Perpl,
@@ -58,6 +62,7 @@ impl SourceExchange {
             Some("COINBASE") => Self::Coinbase,
             Some("HYPERLIQUID") => Self::Hyperliquid,
             Some("KURU") => Self::Kuru,
+            Some("KURU2") => Self::Kuru2,
             Some("LIGHTER") => Self::Lighter,
             Some("OKX") => Self::Okx,
             Some("PERPL") => Self::Perpl,
@@ -72,7 +77,10 @@ impl SourceExchange {
     /// the block that contains them; everywhere else the honest clock is when
     /// the feed was received, which is what a live strategy actually had.
     pub fn is_onchain(&self) -> bool {
-        matches!(self, Self::Kuru | Self::Perpl | Self::Drake | Self::Crystal)
+        matches!(
+            self,
+            Self::Kuru | Self::Kuru2 | Self::Perpl | Self::Drake | Self::Crystal
+        )
     }
 }
 
@@ -91,6 +99,21 @@ pub enum KuruSourceEventType {
     FlippedOrderCreated,
     OrderCanceled,
     Trade,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Kuru2SourceEventType {
+    OrderBookSnapshot,
+    /// A live `BookUpdatesPacked` record: an order now rests on the book.
+    OrderPlaced,
+    /// A non-live `BookUpdatesPacked` record: an order's remaining size left
+    /// the book without trading (cancel, replace, self-match cleanup, protocol
+    /// cancel).
+    OrderRemoved,
+    /// An active `TradesPacked` record: a resting order was filled.
+    Trade,
+    /// A passive band's inventory changed, so its displayed depth did.
+    PassiveBandUpdated,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -141,6 +164,7 @@ pub enum DrakeSourceEventType {
 pub enum SourceEventType {
     Generic(GenericSourceEventType),
     Kuru(KuruSourceEventType),
+    Kuru2(Kuru2SourceEventType),
     Perpl(PerplSourceEventType),
     Drake(DrakeSourceEventType),
     Crystal(CrystalSourceEventType),
@@ -230,6 +254,7 @@ pub enum CancelOrderUpdate {
 #[derive(Clone, Debug, PartialEq)]
 pub enum TradeOrderUpdate {
     Kuru(KuruTradeOrderUpdate),
+    Kuru2(Kuru2TradeOrderUpdate),
     Perpl(PerplMakerOrderFilledUpdate),
     Drake(DrakeTradeOrderUpdate),
     Crystal(CrystalTradeOrderUpdate),
@@ -291,6 +316,40 @@ pub struct KuruTradeOrderUpdate {
     pub remaining_size_raw: String,
     pub remaining_size: f64,
     pub notional: f64,
+}
+
+/// One active `TradesPacked` record: a resting KURU2 order filled by a taker.
+///
+/// Carries the maker order's book reduction and the public trade print, so one
+/// record mutates the book and prints a trade atomically. A taker that sweeps
+/// several resting orders produces one of these per maker order. Passive-band
+/// fills are not maker orders and print as plain trades instead.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Kuru2TradeOrderUpdate {
+    pub order_book_update: OrderBookUpdate,
+    pub trade_update: TradeUpdate,
+    /// Market-local fill id, monotonic and unique within the market.
+    pub trade_id: u64,
+    /// Maker order id, unique within the market.
+    pub order_id: u64,
+    pub maker_account_id: u64,
+    /// The account the taker action ran for.
+    pub taker_account_id: u64,
+    pub maker_side: Side,
+    pub taker_side: Side,
+    pub price_raw: u64,
+    pub price: f64,
+    pub filled_size_raw: u128,
+    pub filled_size: f64,
+    /// Maker order size remaining after the fill. Zero when the order left the
+    /// book, including a dust remainder it could not execute.
+    pub remaining_size_raw: u128,
+    pub remaining_size: f64,
+    pub notional: f64,
+    /// The maker's fee rate snapshotted on the order, in units of 1e-7.
+    pub maker_fee_pps: u32,
+    /// The maker fee for this fill in quote units, as the contract floors it.
+    pub maker_fee_quote: f64,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -656,6 +715,63 @@ impl MarketDataUpdate {
         Self::new(header, payload)
     }
 
+    pub fn kuru2_order_book_snapshot(snapshot: BookSnapshot) -> Self {
+        let header = MarketUpdateHeader::new(
+            snapshot.timestamp,
+            snapshot.instrument.clone(),
+            SourceEventType::Kuru2(Kuru2SourceEventType::OrderBookSnapshot),
+        );
+        Self::new(
+            header,
+            MarketDataUpdatePayload::Snapshot(SnapshotUpdate::BookSnapshot(snapshot)),
+        )
+    }
+
+    /// Build an order add/remove/change from a KURU2 book record or passive
+    /// band update. Reuses the generic `BookUpdate` order variants; the source
+    /// event type records what produced it. An update that leaves the order
+    /// with nothing is a removal, whatever produced it.
+    pub fn kuru2_order_update(
+        instrument: impl Into<InstrumentId>,
+        source_event_type: Kuru2SourceEventType,
+        update: OrderBookUpdate,
+    ) -> Self {
+        let instrument = instrument.into();
+        let header = MarketUpdateHeader::new(
+            update.book_update.timestamp,
+            instrument,
+            SourceEventType::Kuru2(source_event_type),
+        );
+        let payload = match source_event_type {
+            Kuru2SourceEventType::OrderPlaced => {
+                MarketDataUpdatePayload::Order(OrderUpdate::Add(AddOrderUpdate::BookUpdate(update)))
+            }
+            _ if update.order_qty_after <= 0.0 => MarketDataUpdatePayload::Order(
+                OrderUpdate::Cancel(CancelOrderUpdate::BookUpdate(update)),
+            ),
+            _ => MarketDataUpdatePayload::Order(OrderUpdate::Change(
+                ChangeOrderUpdate::BookUpdate(update),
+            )),
+        };
+        Self::new(header, payload)
+    }
+
+    pub fn kuru2_trade_order(
+        instrument: impl Into<InstrumentId>,
+        update: Kuru2TradeOrderUpdate,
+    ) -> Self {
+        let instrument = instrument.into();
+        let header = MarketUpdateHeader::new(
+            update.order_book_update.book_update.timestamp,
+            instrument,
+            SourceEventType::Kuru2(Kuru2SourceEventType::Trade),
+        );
+        Self::new(
+            header,
+            MarketDataUpdatePayload::TradeOrder(TradeOrderUpdate::Kuru2(update)),
+        )
+    }
+
     pub fn crystal_order_book_snapshot(snapshot: BookSnapshot) -> Self {
         let header = MarketUpdateHeader::new(
             snapshot.timestamp,
@@ -759,6 +875,9 @@ impl MarketDataUpdate {
             MarketDataUpdatePayload::TradeOrder(TradeOrderUpdate::Kuru(update)) => {
                 Some(&update.order_book_update.book_update)
             }
+            MarketDataUpdatePayload::TradeOrder(TradeOrderUpdate::Kuru2(update)) => {
+                Some(&update.order_book_update.book_update)
+            }
             MarketDataUpdatePayload::TradeOrder(TradeOrderUpdate::Perpl(update)) => {
                 Some(&update.order_book_update.book_update)
             }
@@ -810,6 +929,9 @@ impl MarketDataUpdate {
             MarketDataUpdatePayload::TradeOrder(TradeOrderUpdate::Kuru(update)) => {
                 Some(&update.order_book_update)
             }
+            MarketDataUpdatePayload::TradeOrder(TradeOrderUpdate::Kuru2(update)) => {
+                Some(&update.order_book_update)
+            }
             MarketDataUpdatePayload::TradeOrder(TradeOrderUpdate::Perpl(update)) => {
                 Some(&update.order_book_update)
             }
@@ -832,6 +954,9 @@ impl MarketDataUpdate {
                 Some(update)
             }
             MarketDataUpdatePayload::TradeOrder(TradeOrderUpdate::Kuru(update)) => {
+                Some(&update.trade_update)
+            }
+            MarketDataUpdatePayload::TradeOrder(TradeOrderUpdate::Kuru2(update)) => {
                 Some(&update.trade_update)
             }
             MarketDataUpdatePayload::TradeOrder(TradeOrderUpdate::Perpl(update)) => {

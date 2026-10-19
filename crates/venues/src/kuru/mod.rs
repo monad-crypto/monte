@@ -28,6 +28,7 @@ mod batch;
 mod batch_send_tests;
 mod revert;
 mod sync_send;
+pub mod v2;
 
 pub const DEFAULT_KURU_REST_BASE_URL: &str = "https://exchange.kuru.io";
 pub const DEFAULT_KURU_WEBSOCKET_URL: &str = "wss://ws.kuru.io/ws";
@@ -313,6 +314,38 @@ pub enum KuruOrderEvent {
         client_order_id: ClientOrderId,
         transaction_hash: Option<String>,
     },
+}
+
+impl KuruOrderEvent {
+    /// The action this event answers.
+    pub fn client_order_id(&self) -> &ClientOrderId {
+        match self {
+            Self::Accepted {
+                client_order_id, ..
+            }
+            | Self::Rejected {
+                client_order_id, ..
+            }
+            | Self::CancelAccepted {
+                client_order_id, ..
+            }
+            | Self::CancelRejected {
+                client_order_id, ..
+            }
+            | Self::ModifyAccepted {
+                client_order_id, ..
+            }
+            | Self::ModifyRejected {
+                client_order_id, ..
+            }
+            | Self::Filled {
+                client_order_id, ..
+            }
+            | Self::Expired {
+                client_order_id, ..
+            } => client_order_id,
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -873,6 +906,8 @@ pub trait KuruExecutionClient {
     fn check_health(&mut self) -> Result<(), KuruClientError> {
         Ok(())
     }
+    /// Orders market data saw leave the book. KURU2 frees their slots.
+    fn on_venue_orders_gone(&mut self, _venue_order_ids: &[VenueOrderId]) {}
 }
 
 /// Kuru's per-order caps; the check itself is shared with every live venue.
@@ -987,6 +1022,10 @@ impl<C: KuruExecutionClient> KuruExecutionClient for GuardedKuruExecutionClient<
     fn check_health(&mut self) -> Result<(), KuruClientError> {
         self.inner.check_health()
     }
+
+    fn on_venue_orders_gone(&mut self, venue_order_ids: &[VenueOrderId]) {
+        self.inner.on_venue_orders_gone(venue_order_ids)
+    }
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -995,6 +1034,35 @@ pub struct KuruOrderBookParams {
     pub size_precision: u128,
     pub base_asset_decimals: u32,
     pub quote_asset_decimals: u32,
+    pub protocol: KuruProtocol,
+}
+
+/// Which Kuru contracts the market is: v1, or KURU2 with its account and
+/// slot state.
+#[derive(Clone, Default)]
+pub enum KuruProtocol {
+    #[default]
+    V1,
+    V2(Arc<v2::Kuru2Context>),
+}
+
+impl PartialEq for KuruProtocol {
+    fn eq(&self, other: &Self) -> bool {
+        match (self, other) {
+            (Self::V1, Self::V1) => true,
+            (Self::V2(a), Self::V2(b)) => Arc::ptr_eq(a, b),
+            _ => false,
+        }
+    }
+}
+
+impl fmt::Debug for KuruProtocol {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::V1 => f.write_str("V1"),
+            Self::V2(context) => f.debug_tuple("V2").field(context).finish(),
+        }
+    }
 }
 
 impl KuruOrderBookParams {
@@ -1009,6 +1077,14 @@ impl KuruOrderBookParams {
             size_precision,
             base_asset_decimals,
             quote_asset_decimals,
+            protocol: KuruProtocol::V1,
+        }
+    }
+
+    fn kuru2(&self) -> Option<&v2::Kuru2Context> {
+        match &self.protocol {
+            KuruProtocol::V1 => None,
+            KuruProtocol::V2(context) => Some(context),
         }
     }
 }
@@ -1035,6 +1111,8 @@ pub struct KuruTransactionRequest {
     pub to: String,
     pub data: Vec<u8>,
     pub value: u128,
+    /// Overrides the limit derived from `action`, for calls priced per op.
+    pub gas_limit: Option<u64>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -1086,12 +1164,19 @@ struct PendingSubmittedKuruTransaction {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum KuruAsyncSendCommand {
-    Send(PendingKuruTransactionRequest),
+    Send(Box<PendingKuruTransactionRequest>),
     Shutdown,
 }
 
 pub struct KuruAsyncExecutionClient {
     params: KuruOrderBookParams,
+    /// Events answered without a send, such as a KURU2 cancel of an order
+    /// that has already left the book.
+    local_events: VecDeque<TimedKuruOrderEvent>,
+    /// One timing per locally answered event. A venue that defers action
+    /// records releases a record only when its action is timed, so an answer
+    /// that never reaches a send thread has to time itself.
+    local_action_timings: VecDeque<TimedActionLifecycle>,
     command_tx: mpsc::SyncSender<KuruAsyncSendCommand>,
     event_rx: mpsc::Receiver<TimedKuruOrderEvent>,
     action_timing_rx: mpsc::Receiver<TimedActionLifecycle>,
@@ -1136,6 +1221,8 @@ impl KuruAsyncExecutionClient {
 
         Self {
             params,
+            local_events: VecDeque::new(),
+            local_action_timings: VecDeque::new(),
             command_tx,
             event_rx,
             action_timing_rx,
@@ -1146,7 +1233,7 @@ impl KuruAsyncExecutionClient {
     }
 
     fn enqueue(&self, request: PendingKuruTransactionRequest) -> Result<(), KuruClientError> {
-        let command = KuruAsyncSendCommand::Send(request);
+        let command = KuruAsyncSendCommand::Send(Box::new(request));
         self.command_tx
             .try_send(command)
             .map_err(|error| match error {
@@ -1166,12 +1253,63 @@ impl Drop for KuruAsyncExecutionClient {
     }
 }
 
+impl KuruAsyncExecutionClient {
+    /// Answer an action without sending it, timing it so the caller does not
+    /// keep holding its action record for a send that never happens.
+    fn answer_locally(&mut self, event: KuruOrderEvent) {
+        self.local_action_timings
+            .push_back(TimedActionLifecycle::new(
+                event.client_order_id().clone(),
+                ActionLifecycleTimestamps::default(),
+            ));
+        self.local_events
+            .push_back(TimedKuruOrderEvent::untimed(event));
+    }
+
+    /// Send a KURU2 packed call, answering locally whatever needs no send.
+    fn enqueue_kuru2_packed(
+        &mut self,
+        cancels: &[KuruCancelOrderRequest],
+        submits: &[KuruLimitOrderRequest],
+    ) -> Result<(), KuruClientError> {
+        let context = self.params.kuru2().expect("KURU2 params");
+        let mut local = Vec::new();
+        let request = v2::packed_transaction(&self.params, context, cancels, submits, &mut local)?;
+        for event in local {
+            self.answer_locally(event);
+        }
+        match request {
+            Some(request) => self.enqueue(request),
+            None => Ok(()),
+        }
+    }
+}
+
 impl KuruExecutionClient for KuruAsyncExecutionClient {
     fn submit_limit(&mut self, request: KuruLimitOrderRequest) -> Result<(), KuruClientError> {
+        if self.params.kuru2().is_some() {
+            return self.enqueue_kuru2_packed(&[], std::slice::from_ref(&request));
+        }
         self.enqueue(limit_order_transaction(&self.params, request)?)
     }
 
     fn submit_ioc(&mut self, request: KuruIocOrderRequest) -> Result<(), KuruClientError> {
+        if let Some(context) = self.params.kuru2() {
+            // An order the contract would refuse is a reject, not a failed send.
+            let (timestamp, client_order_id) = (request.timestamp, request.client_order_id.clone());
+            return match v2::ioc_transaction(&self.params, context, request) {
+                Ok(request) => self.enqueue(request),
+                Err(error) => {
+                    self.answer_locally(KuruOrderEvent::Rejected {
+                        timestamp,
+                        client_order_id,
+                        reason: error.to_string(),
+                        transaction_hash: None,
+                    });
+                    Ok(())
+                }
+            };
+        }
         self.enqueue(ioc_order_transaction(&self.params, request)?)
     }
 
@@ -1183,6 +1321,9 @@ impl KuruExecutionClient for KuruAsyncExecutionClient {
     }
 
     fn cancel_order(&mut self, request: KuruCancelOrderRequest) -> Result<(), KuruClientError> {
+        if self.params.kuru2().is_some() {
+            return self.enqueue_kuru2_packed(std::slice::from_ref(&request), &[]);
+        }
         self.enqueue(cancel_transaction(request)?)
     }
 
@@ -1191,6 +1332,11 @@ impl KuruExecutionClient for KuruAsyncExecutionClient {
         cancels: Vec<KuruCancelOrderRequest>,
         submits: Vec<KuruLimitOrderRequest>,
     ) -> Result<(), BatchSendError<KuruClientError>> {
+        if self.params.kuru2().is_some() {
+            return self
+                .enqueue_kuru2_packed(&cancels, &submits)
+                .map_err(Into::into);
+        }
         let (timestamp, market_address) = match (cancels.first(), submits.first()) {
             (Some(cancel), _) => (cancel.timestamp, cancel.market_address.clone()),
             (None, Some(submit)) => (submit.timestamp, submit.market_address.clone()),
@@ -1206,6 +1352,7 @@ impl KuruExecutionClient for KuruAsyncExecutionClient {
                 to: market_address,
                 data,
                 value: 0,
+                gas_limit: None,
             },
             pending,
         })
@@ -1220,7 +1367,7 @@ impl KuruExecutionClient for KuruAsyncExecutionClient {
     }
 
     fn poll_events_with_timing(&mut self) -> Vec<TimedKuruOrderEvent> {
-        let mut events = Vec::new();
+        let mut events: Vec<TimedKuruOrderEvent> = self.local_events.drain(..).collect();
         loop {
             match self.event_rx.try_recv() {
                 Ok(event) => events.push(event),
@@ -1236,7 +1383,7 @@ impl KuruExecutionClient for KuruAsyncExecutionClient {
     }
 
     fn poll_action_lifecycle_timestamps(&mut self) -> Vec<TimedActionLifecycle> {
-        let mut actions = Vec::new();
+        let mut actions: Vec<TimedActionLifecycle> = self.local_action_timings.drain(..).collect();
         loop {
             match self.action_timing_rx.try_recv() {
                 Ok(action) => actions.push(action),
@@ -1245,6 +1392,16 @@ impl KuruExecutionClient for KuruAsyncExecutionClient {
             }
         }
         actions
+    }
+
+    fn on_venue_orders_gone(&mut self, venue_order_ids: &[VenueOrderId]) {
+        if let Some(context) = self.params.kuru2() {
+            context.orders_gone(
+                venue_order_ids
+                    .iter()
+                    .filter_map(|id| id.as_str().parse::<u64>().ok()),
+            );
+        }
     }
 
     fn check_health(&mut self) -> Result<(), KuruClientError> {
@@ -1448,6 +1605,7 @@ fn limit_order_transaction(
             to: request.market_address,
             data: encode_add_order_call(selector, price, size, request.post_only)?,
             value: 0,
+            gas_limit: None,
         },
         pending: PendingKuruTransaction::submit_limit(request.client_order_id, request.side),
     })
@@ -1500,6 +1658,7 @@ fn ioc_order_transaction(
             to: request.market_address,
             data,
             value: 0,
+            gas_limit: None,
         },
         pending: PendingKuruTransaction::submit_ioc(request.client_order_id, request.side),
     })
@@ -1518,6 +1677,7 @@ fn cancel_transaction(
             to: request.market_address,
             data: encode_cancel_call(order_id)?,
             value: 0,
+            gas_limit: None,
         },
         pending: PendingKuruTransaction::cancel(request.client_order_id),
     })
@@ -1528,6 +1688,9 @@ fn events_for_kuru_receipt(
     receipt: &KuruTransactionReceipt,
     params: &KuruOrderBookParams,
 ) -> Vec<KuruOrderEvent> {
+    if let Some(context) = params.kuru2() {
+        return v2::events_from_receipt(pending, receipt, params, context);
+    }
     // A reverted batch rejects each of its legs in `events_from_receipt`.
     if !receipt.success && pending.batch.is_empty() {
         return vec![pending.rejected(
@@ -1688,12 +1851,12 @@ impl KuruRpcTransactionClient {
             .and_then(|word| word_to_u64(word))
             .and_then(|value| u32::try_from(value).ok())
             .ok_or_else(|| KuruClientError::new("getMarketParams missing quoteAssetDecimals"))?;
-        Ok(KuruOrderBookParams {
+        Ok(KuruOrderBookParams::new(
             price_precision,
             size_precision,
             base_asset_decimals,
             quote_asset_decimals,
-        })
+        ))
     }
 
     fn next_nonce(&mut self) -> Result<u64, KuruClientError> {
@@ -1736,6 +1899,9 @@ impl KuruRpcTransactionClient {
     }
 
     fn gas_limit(&self, request: &KuruTransactionRequest) -> Result<u64, KuruClientError> {
+        if let Some(gas_limit) = request.gas_limit {
+            return Ok(gas_limit);
+        }
         // `KURU_GAS_LIMIT` is sized for one order, so batches keep their own limit.
         Ok(match (request.action, self.gas_limit) {
             (KuruOnchainAction::BatchUpdate { cancels, submits }, _) => {
@@ -2130,6 +2296,8 @@ struct PendingKuruTransaction {
     side: Option<Side>,
     /// The cancel and submit legs of a `BatchUpdate`; empty otherwise.
     batch: Vec<PendingKuruTransaction>,
+    /// What a KURU2 leg asked of its slot; `None` on v1.
+    kuru2: Option<v2::Kuru2Leg>,
 }
 
 impl PendingKuruTransaction {
@@ -2146,6 +2314,7 @@ impl PendingKuruTransaction {
             },
             side: None,
             batch: legs,
+            kuru2: None,
         }
     }
 
@@ -2166,6 +2335,7 @@ impl PendingKuruTransaction {
             action: KuruOnchainAction::SubmitLimit,
             side: Some(side),
             batch: Vec::new(),
+            kuru2: None,
         }
     }
 
@@ -2175,6 +2345,7 @@ impl PendingKuruTransaction {
             action: KuruOnchainAction::SubmitIoc,
             side: Some(side),
             batch: Vec::new(),
+            kuru2: None,
         }
     }
 
@@ -2184,6 +2355,7 @@ impl PendingKuruTransaction {
             action: KuruOnchainAction::Cancel,
             side: None,
             batch: Vec::new(),
+            kuru2: None,
         }
     }
 
@@ -3861,6 +4033,7 @@ mod tests {
             to: "0x0000000000000000000000000000000000000001".to_owned(),
             data: vec![0xab, 0xcd],
             value: 0,
+            gas_limit: None,
         }
     }
 

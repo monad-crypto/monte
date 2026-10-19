@@ -20,11 +20,12 @@ MarketDataUpdatePayload
     BookUpdate
     MultiLevelBookUpdate
   Order
-    Add: Kuru, Drake, or generic OrderBookUpdate (Crystal uses generic)
-    Change: Drake or generic OrderBookUpdate (Crystal uses generic)
-    Cancel: Kuru, Drake, or generic OrderBookUpdate (Crystal uses generic)
+    Add: Kuru, Drake, or generic OrderBookUpdate (Crystal and KURU2 use generic)
+    Change: Drake or generic OrderBookUpdate (Crystal and KURU2 use generic)
+    Cancel: Kuru, Drake, or generic OrderBookUpdate (Crystal and KURU2 use generic)
   TradeOrder
     Kuru
+    Kuru2
     Perpl
     Drake
     Crystal
@@ -69,7 +70,7 @@ HelloTrade and unknown-side Databento records require direction inference.
 See [Live capture setup](../../crates/market_data/LIVE_CAPTURE_SETUP.md).
 
 A `TradeOrderUpdate` carries both a book mutation and a trade.
-Kuru, Perpl, and Drake use typed variants for these combined events.
+Kuru, KURU2, Perpl, Drake, and Crystal use typed variants for these combined events.
 Consumers can inspect the shared book or trade view without duplicating the event.
 
 ## Source fields
@@ -97,11 +98,23 @@ See [Storage and replay specification](../../crates/market_data/SPEC.md).
 | Drake order events | Apply typed order mutations and combined fills. |
 | Crystal `OrdersUpdated` entry | Apply an order place, cancel, or decrease. |
 | Crystal `Fill` | Apply a combined order and trade update. |
+| KURU2 live or non-live book record | Apply an order place or removal. |
+| KURU2 active trade record | Apply a combined order and trade update. |
+| KURU2 passive trade record | Apply a public trade only. |
+| KURU2 `PassiveBandUpdated` | Apply an order place, change, or removal on a synthetic passive order. |
 
 Crystal decodes order-by-order events from `OrdersUpdated` and `Fill` logs
 (each carries the maker order id) and seeds replay from per-order snapshots built
 by walking the contract's FIFO order queues; the aggregate `Trade` log is dropped
 in favor of per-`Fill` trades.
+KURU2 decodes the packed `BookUpdatesPacked` and `TradesPacked` records and
+`PassiveBandUpdated` logs. An active trade record carries the maker order's
+remaining size, so it reduces that order; a zero remainder removes the whole
+order, dust included. Its `TradeOrderUpdate::Kuru2` also carries the trade id,
+maker and taker account ids, and the maker fee. Passive-band depth is shown as
+one synthetic order per band and side, `passive-bid-<lowPrice>` and
+`passive-ask-<lowPrice>`, recomputed from each band update, so a passive fill
+only prints the trade. `minSizeAfterBlock` stale-size caps are not modelled.
 Perpl lifecycle records can provide reconstruction context without becoming public trades.
 
 ## Removal of stale Kuru orders

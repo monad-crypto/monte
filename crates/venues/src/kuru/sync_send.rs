@@ -84,7 +84,7 @@ pub(super) fn spawn(
                         // One thread per in-flight send; each ends within SYNC_SEND_TIMEOUT.
                         // Failing to start one must not kill the signer: it would take
                         // graceful-shutdown cancels down with every later send.
-                        if let Err(error) = sender.spawn_send(signed, request) {
+                        if let Err(error) = sender.spawn_send(signed, *request) {
                             sender.release_nonce(nonce);
                             let _ = sender.fatal_tx.send(error);
                         }
@@ -446,6 +446,7 @@ mod tests {
                 to: MARKET.to_owned(),
                 data: Vec::new(),
                 value: 0,
+                gas_limit: None,
             },
             pending: PendingKuruTransaction::submit_limit(ClientOrderId::from("c1"), Side::Buy),
         }
