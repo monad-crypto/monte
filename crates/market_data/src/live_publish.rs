@@ -315,8 +315,17 @@ fn live_update_from_market_data_update(update: MarketDataUpdate) -> Option<LiveM
     }
 }
 
+/// Carry per-order detail into the live snapshot. An order-keyed consumer
+/// rebuilds its book by `(price, order_id)`, so a level published as one
+/// anonymous quantity cannot be maintained: the first delta at that price
+/// discards it. Levels whose orders have no id stay aggregate, because the
+/// consumer requires an id on every entry it parses.
 fn live_book_level_from_feed_level(level: &FeedBookLevel) -> LiveBookLevel {
-    LiveBookLevel::new(level.price, level.quantity())
+    let mut live = LiveBookLevel::new(level.price, level.quantity());
+    if !level.orders.is_empty() && level.orders.iter().all(|order| order.order_id.is_some()) {
+        live.orders = level.orders.clone();
+    }
+    live
 }
 
 fn live_order_book_delta_from_update(
@@ -926,12 +935,16 @@ fn env_var_any(names: &[&str]) -> Option<String> {
 mod tests {
     use super::*;
     use crate::live_consume::parse_market_data_envelope;
+    use algo_mm_core::InstrumentId;
+    use algo_mm_engine::BookSnapshot;
     use algo_mm_engine::{
         CancelOrderUpdate, DrakeTradeOrderUpdate, KuruTradeOrderUpdate, MarketDataUpdate,
         MarketDataUpdatePayload, OrderUpdate, PerplSourceEventType, SourceEventType,
         TradeOrderUpdate,
     };
-    use algo_mm_feed::{BlockchainAttrs, BookUpdate, OrderBookUpdate, TradeUpdate};
+    use algo_mm_feed::{
+        BlockchainAttrs, BookOrder, BookUpdate, FeedBookLevel, OrderBookUpdate, TradeUpdate,
+    };
 
     #[test]
     fn parses_nats_addresses() {
@@ -982,6 +995,95 @@ mod tests {
         assert_eq!(envelope["updates"][0]["type"], json!("BookDelta"));
         assert_eq!(envelope["updates"][0]["qty_after"], json!(4.56));
         assert_eq!(envelope["updates"][1]["quantity"], json!(3.0));
+    }
+
+    /// An order-keyed consumer rebuilds its book by `(price, order_id)`, so a
+    /// snapshot has to name the orders it is seeding.
+    #[test]
+    fn snapshot_levels_keep_their_order_ids() {
+        let snapshot = BookSnapshot::new(
+            7,
+            InstrumentId::from("KURU.MONUSDC"),
+            vec![FeedBookLevel::new(
+                1.0,
+                vec![BookOrder::new("11", 2.0), BookOrder::new("12", 3.0)],
+            )],
+            vec![FeedBookLevel::new(1.1, vec![BookOrder::new("13", 4.0)])],
+        );
+        let updates =
+            live_updates_from_market_data_updates(vec![MarketDataUpdate::book_snapshot(snapshot)]);
+        let envelope = market_data_envelope(
+            LiveEnvelopeMeta::new("kuru", "MONUSDC", 1, "session-1", 11, 12),
+            updates,
+        );
+
+        let bid = &envelope["updates"][0]["bids"][0];
+        assert_eq!(bid["price"], json!(1.0));
+        assert_eq!(bid["quantity"], json!(5.0));
+        assert_eq!(bid["orders"][0]["order_id"], json!("11"));
+        assert_eq!(bid["orders"][0]["quantity"], json!(2.0));
+        assert_eq!(bid["orders"][1]["order_id"], json!("12"));
+        assert_eq!(
+            envelope["updates"][0]["asks"][0]["orders"][0]["order_id"],
+            json!("13")
+        );
+    }
+
+    /// A venue whose levels are genuinely aggregate keeps the old shape. The
+    /// consumer rejects an entry without an id, so a null would fail the parse.
+    #[test]
+    fn aggregate_snapshot_levels_stay_aggregate() {
+        let snapshot = BookSnapshot::new(
+            7,
+            InstrumentId::from("BINANCE.BTCUSDT"),
+            vec![FeedBookLevel::aggregate(1.0, 5.0)],
+            vec![FeedBookLevel::aggregate(1.1, 4.0)],
+        );
+        let updates =
+            live_updates_from_market_data_updates(vec![MarketDataUpdate::book_snapshot(snapshot)]);
+        let envelope = market_data_envelope(
+            LiveEnvelopeMeta::new("binance", "BTCUSDT", 1, "session-1", 11, 12),
+            updates,
+        );
+
+        let bid = &envelope["updates"][0]["bids"][0];
+        assert_eq!(bid["quantity"], json!(5.0));
+        assert_eq!(bid.get("orders"), None);
+    }
+
+    #[test]
+    fn snapshot_order_ids_survive_a_publish_and_consume_round_trip() {
+        let snapshot = BookSnapshot::new(
+            7,
+            InstrumentId::from("KURU.MONUSDC"),
+            vec![FeedBookLevel::new(
+                1.0,
+                vec![BookOrder::new("11", 2.0), BookOrder::new("12", 3.0)],
+            )],
+            vec![FeedBookLevel::new(1.1, vec![BookOrder::new("13", 4.0)])],
+        );
+        let envelope = market_data_envelope(
+            LiveEnvelopeMeta::new("kuru", "MONUSDC", 1, "session-1", 11, 12),
+            live_updates_from_market_data_updates(vec![MarketDataUpdate::book_snapshot(snapshot)]),
+        );
+
+        let parsed = parse_market_data_envelope(envelope.to_string().as_bytes())
+            .unwrap()
+            .unwrap();
+        let packet = parsed.packet.unwrap();
+        let bids = &packet.updates()[0].as_book_snapshot().unwrap().bids;
+        assert_eq!(bids[0].quantity(), 5.0);
+        assert_eq!(
+            bids[0]
+                .orders
+                .iter()
+                .map(|order| (
+                    order.order_id.as_ref().map(ToString::to_string),
+                    order.quantity
+                ))
+                .collect::<Vec<_>>(),
+            vec![(Some("11".to_owned()), 2.0), (Some("12".to_owned()), 3.0),]
+        );
     }
 
     #[test]

@@ -102,7 +102,12 @@ Incremental updates only describe *changes*. An order resting before a consumer
 connected is never described: its add was missed, and its later cancel is a
 no-op against a book that never held it.
 
-So an order-keyed feed is only correct once it has applied a snapshot.
+So an order-keyed feed is only correct once it has applied a snapshot. An
+internal snapshot carries each level's orders, not just its total, because a
+consumer that rebuilds by `(price, order_id)` cannot maintain a level it only
+knows the size of. A venue whose levels are genuinely aggregate publishes them
+as before.
+
 `on_book_snapshot` replaces the whole feed rather than merging into it:
 
 ```rust
@@ -154,24 +159,6 @@ signal that it happened.
 ## Not implemented yet
 
 These are known gaps, in the order they are planned.
-
-**Internal snapshots lose their order ids.** The live publisher collapses each
-level to price and quantity, dropping the per-order list that the order-keyed
-consumer needs:
-
-```rust
-fn live_book_level_from_feed_level(level: &FeedBookLevel) -> LiveBookLevel {
-    LiveBookLevel::new(level.price, level.quantity())   // orders dropped
-}
-```
-
-The consumer rebuilds the level as one anonymous order, and the first
-order-keyed update at that price discards it. Measured against the real
-`BuyBook`, a seeded level of `10.0` becomes `2` after one add and `0` after one
-cancel. Activity concentrates near the touch, so the seeded depth is lost first
-where it matters most. The archive path is unaffected; it keeps order ids all
-the way into Avro. Until this is fixed, an internal snapshot only partly seeds
-a consumer.
 
 **No feed validity.** `Feed::has_book_data` returns true as soon as either side
 has one level, so a partial book is indistinguishable from a seeded one. A feed

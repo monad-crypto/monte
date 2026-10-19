@@ -842,6 +842,28 @@ mod tests {
         assert_eq!(feed.buy_book().quantity_at(100.0), 7.0);
     }
 
+    /// What a snapshot carrying order ids buys: the depth it seeds stays on the
+    /// book while the orders behind it are cancelled one at a time. Seeded as
+    /// one anonymous quantity, the first order-keyed update at the price
+    /// discards all of it.
+    #[test]
+    fn seeded_order_level_survives_a_cancel_of_one_of_its_orders() {
+        let mut named = BuyBook::new(vec![FeedBookLevel::new(
+            100.0,
+            vec![BookOrder::new("a", 6.0), BookOrder::new("b", 4.0)],
+        )]);
+        assert_eq!(named.quantity_at(100.0), 10.0);
+
+        named.set_order_quantity(100.0, &OrderId::from("b"), 0.0);
+        assert_eq!(named.quantity_at(100.0), 6.0);
+        named.set_order_quantity(100.0, &OrderId::from("c"), 2.0);
+        assert_eq!(named.quantity_at(100.0), 8.0);
+
+        let mut anonymous = BuyBook::new(vec![FeedBookLevel::aggregate(100.0, 10.0)]);
+        anonymous.set_order_quantity(100.0, &OrderId::from("b"), 0.0);
+        assert_eq!(anonymous.quantity_at(100.0), 0.0);
+    }
+
     #[test]
     fn cloned_feeds_keep_independent_book_snapshots() {
         let mut feed = Feed::from_levels(
