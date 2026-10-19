@@ -50,7 +50,7 @@ target/release/algo_mm_bot \
   --strategy /data/runtime/<strategy_slug>/strategy.json \
   --secrets-env /data/runtime/<strategy_slug>/secrets.env \
   --prod-strategy-id <id> \
-  --kuru-live
+  --live
 ```
 
 Keeping `strategy.json` separate from `runtime.json` lets the same strategy
@@ -62,7 +62,7 @@ and secrets in the runtime layer.
 Production startup begins in stopped mode by default:
 
 ```sh
-target/release/algo_mm_bot ... --kuru-live
+target/release/algo_mm_bot ... --live
 ```
 
 In stopped mode the process still connects to the live market-data bus, builds

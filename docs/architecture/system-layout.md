@@ -78,9 +78,8 @@ A missing or slow NATS server does not stop archive capture.
 Publication does not prove that an Avro record has reached durable storage.
 A consumer must not treat Core NATS as an archive or replay service.
 
-The current bot supports Kuru live execution and Kuru shadow execution.
-The Crystal execution adapter is available as a library.
-The bot's venue JSON does not select Crystal.
+The bot supports shadow execution and live execution on Kuru and Crystal.
+`--live` trades whichever venue the runtime config names.
 See [Running live strategies](../operations/live-strategies.md).
 
 ## Research and storage

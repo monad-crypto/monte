@@ -1,13 +1,15 @@
 # Running Live Strategies
 
-`algo_mm_bot` runs a strategy against the live market-data bus in one of three
+`algo_mm_bot` runs a strategy against the live market-data bus in one of two
 modes:
 
 | Mode | Flag | Orders |
 | --- | --- | --- |
 | Shadow | `--shadow-live` | Never sent. A local client acknowledges them. |
-| Kuru live | `--kuru-live` | Signed and sent to Kuru on chain. |
-| Crystal live | `--crystal-live` | Signed and sent to Crystal on chain. |
+| Live | `--live` | Signed and sent on chain to the venue `runtime.json` names. |
+
+There is no per-exchange flag. `--live` reads `venue.type` from `runtime.json`
+(`Kuru` or `Crystal`) and sets up that exchange's order entry and fill handling.
 
 Both modes use the same runtime config, signal graph, actor logic, post-trade
 action records, and `VenueEventLoop::process_live_packet` path. Only the
@@ -130,11 +132,11 @@ target/release/algo_mm_bot \
   --strategy /data/runtime/kuru_xaut0usdc/qty_0p002_edge_2bps/strategy.json \
   --secrets-env /data/runtime/kuru_xaut0usdc/qty_0p002_edge_2bps/secrets.env \
   --prod-strategy-id 0 \
-  --kuru-live \
+  --live \
   --nats-url nats://127.0.0.1:4222
 ```
 
-Use `--max-messages 0` as a no-NATS assembly check. In Kuru live mode this still
+Use `--max-messages 0` as a no-NATS assembly check. With a Kuru venue this still
 loads the secret file, connects to RPC, and fetches Kuru market parameters, so it
 is a useful credentials/config smoke test before sending orders.
 
@@ -145,11 +147,11 @@ does not learn about orders from an earlier run. See
 
 ## Crystal Live
 
-`--crystal-live` shares the Kuru live loop: NATS market data, strategy control
-and status subjects, post-trade records, the cancel-reject policy, and graceful
-shutdown all behave as described in [Kuru Live](#kuru-live). It starts stopped
-unless `--start-running` is passed. Use the same directory layout, with a
-Crystal venue in `runtime.json`:
+`--live` trades Crystal when `runtime.json` names a Crystal venue. It shares the
+Kuru live loop: NATS market data, strategy control and status subjects,
+post-trade records, the cancel-reject policy, and graceful shutdown all behave
+as described in [Kuru Live](#kuru-live). It starts stopped unless
+`--start-running` is passed. Use the same directory layout:
 
 ```json
 {
@@ -203,7 +205,7 @@ Before trading, check the setup offline and then against the chain:
 ```sh
 algo_mm_bot --config runtime.json --strategy strategy.json --dry-run
 algo_mm_bot --config runtime.json --strategy strategy.json \
-  --secrets-env secrets.env --crystal-live --max-messages 0
+  --secrets-env secrets.env --live --max-messages 0
 ```
 
 The second command reads market parameters and runs every startup check without

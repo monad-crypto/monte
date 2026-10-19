@@ -173,7 +173,7 @@ class KuruXaut0RuntimeConfigTests(unittest.TestCase):
                 "/data/runtime/kuru_xaut0usdc/qty_0p002_edge_2bps/secrets.env",
                 "--prod-strategy-id",
                 "17",
-                "--kuru-live",
+                "--live",
                 "--nats-url",
                 "nats://127.0.0.1:4222",
                 "--max-messages",

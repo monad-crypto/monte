@@ -141,20 +141,24 @@ fn run(args: impl IntoIterator<Item = String>) -> Result<String, CliError> {
         CliMode::ShadowLive(settings) => {
             run_shadow_live(&config, &args.config_path, args.prod_strategy_id, settings)
         }
-        CliMode::KuruLive(settings) => run_live(
-            &config,
-            &args.config_path,
-            args.prod_strategy_id,
-            settings,
-            |sink| kuru_live_runtime(&config, sink, args.prod_strategy_id),
-        ),
-        CliMode::CrystalLive(settings) => run_live(
-            &config,
-            &args.config_path,
-            args.prod_strategy_id,
-            settings,
-            |sink| crystal_live_runtime(&config, sink, args.prod_strategy_id),
-        ),
+        // The config names the venue, so it alone picks order entry and fill
+        // handling; the command line only says "trade".
+        CliMode::Live(settings) => match &config.venue {
+            VenueConfig::Kuru(_) => run_live(
+                &config,
+                &args.config_path,
+                args.prod_strategy_id,
+                settings,
+                |sink| kuru_live_runtime(&config, sink, args.prod_strategy_id),
+            ),
+            VenueConfig::Crystal(_) => run_live(
+                &config,
+                &args.config_path,
+                args.prod_strategy_id,
+                settings,
+                |sink| crystal_live_runtime(&config, sink, args.prod_strategy_id),
+            ),
+        },
     }
 }
 
@@ -317,13 +321,12 @@ impl CliArgs {
                     &mut mode,
                     CliMode::ShadowLive(ShadowLiveSettings::default()),
                 )?,
-                "--kuru-live" => {
-                    set_mode(&mut mode, CliMode::KuruLive(ShadowLiveSettings::default()))?
+                "--live" => set_mode(&mut mode, CliMode::Live(ShadowLiveSettings::default()))?,
+                "--kuru-live" | "--crystal-live" => {
+                    return Err(CliError::Usage(format!(
+                        "{arg} was removed; use --live, which trades the venue the runtime config names"
+                    )));
                 }
-                "--crystal-live" => set_mode(
-                    &mut mode,
-                    CliMode::CrystalLive(ShadowLiveSettings::default()),
-                )?,
                 "--help" | "-h" => return Err(CliError::Usage(usage().to_owned())),
                 unknown => {
                     return Err(CliError::Usage(format!(
@@ -334,10 +337,7 @@ impl CliArgs {
             }
         }
 
-        if matches!(
-            mode,
-            Some(CliMode::ShadowLive(_) | CliMode::KuruLive(_) | CliMode::CrystalLive(_))
-        ) {
+        if matches!(mode, Some(CliMode::ShadowLive(_) | CliMode::Live(_))) {
             let nats_addr = nats_addr_from_url(&nats_label).map_err(|error| {
                 CliError::Usage(format!("invalid NATS address {nats_label}: {error}"))
             })?;
@@ -354,8 +354,7 @@ impl CliArgs {
             };
             mode = Some(match mode {
                 Some(CliMode::ShadowLive(_)) => CliMode::ShadowLive(settings),
-                Some(CliMode::KuruLive(_)) => CliMode::KuruLive(settings),
-                Some(CliMode::CrystalLive(_)) => CliMode::CrystalLive(settings),
+                Some(CliMode::Live(_)) => CliMode::Live(settings),
                 other => other.expect("live mode checked above"),
             });
         }
@@ -369,7 +368,7 @@ impl CliArgs {
             secrets_env_path,
             mode: mode.ok_or_else(|| {
                 CliError::Usage(format!(
-                    "choose exactly one mode: --validate-only, --dry-run, --shadow-live, --kuru-live, or --crystal-live\n{}",
+                    "choose exactly one mode: --validate-only, --dry-run, --shadow-live, or --live\n{}",
                     usage()
                 ))
             })?,
@@ -383,8 +382,7 @@ enum CliMode {
     ValidateOnly,
     DryRun,
     ShadowLive(ShadowLiveSettings),
-    KuruLive(ShadowLiveSettings),
-    CrystalLive(ShadowLiveSettings),
+    Live(ShadowLiveSettings),
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -405,8 +403,7 @@ struct ShadowLiveSettings {
 fn set_mode(mode: &mut Option<CliMode>, next: CliMode) -> Result<(), CliError> {
     if mode.replace(next).is_some() {
         return Err(CliError::Usage(
-            "choose only one mode: --validate-only, --dry-run, --shadow-live, --kuru-live, or --crystal-live"
-                .to_owned(),
+            "choose only one mode: --validate-only, --dry-run, --shadow-live, or --live".to_owned(),
         ));
     }
     Ok(())
@@ -431,7 +428,7 @@ fn parse_initial_strategy_mode(value: &str) -> Result<StrategyMode, CliError> {
 }
 
 fn usage() -> &'static str {
-    "usage: algo_mm_bot --config <RUNTIME_JSON> --strategy <STRATEGY_JSON> [--secrets-env PATH] [--prod-strategy-id ID] (--validate-only | --dry-run | --shadow-live | --kuru-live | --crystal-live [--nats-url URL] [--subject SUBJECT]... [--max-messages N] [--start-running] [--initial-strategy-mode MODE] [--strategy-status-subject SUBJECT] [--strategy-control-subject SUBJECT] [--strategy-log-dir DIR|none])"
+    "usage: algo_mm_bot --config <RUNTIME_JSON> --strategy <STRATEGY_JSON> [--secrets-env PATH] [--prod-strategy-id ID] (--validate-only | --dry-run | --shadow-live | --live [--nats-url URL] [--subject SUBJECT]... [--max-messages N] [--start-running] [--initial-strategy-mode MODE] [--strategy-status-subject SUBJECT] [--strategy-control-subject SUBJECT] [--strategy-log-dir DIR|none])"
 }
 
 #[derive(Debug)]
@@ -1284,14 +1281,14 @@ mod tests {
     }
 
     #[test]
-    fn parses_kuru_live_args_after_mode_flag() {
+    fn parses_live_args_after_mode_flag() {
         assert_eq!(
             CliArgs::parse([
                 "--config".to_owned(),
                 "bot.json".to_owned(),
                 "--strategy".to_owned(),
                 "strategy.json".to_owned(),
-                "--kuru-live".to_owned(),
+                "--live".to_owned(),
                 "--nats-url".to_owned(),
                 "nats://localhost:4223".to_owned(),
                 "--max-messages".to_owned(),
@@ -1302,7 +1299,7 @@ mod tests {
                 config_path: PathBuf::from("bot.json"),
                 strategy_path: PathBuf::from("strategy.json"),
                 secrets_env_path: None,
-                mode: CliMode::KuruLive(ShadowLiveSettings {
+                mode: CliMode::Live(ShadowLiveSettings {
                     nats_label: "nats://localhost:4223".to_owned(),
                     nats_addr: "localhost:4223".to_owned(),
                     subjects: Vec::new(),
@@ -1326,7 +1323,7 @@ mod tests {
                 "bot.json".to_owned(),
                 "--strategy".to_owned(),
                 "strategy.json".to_owned(),
-                "--kuru-live".to_owned(),
+                "--live".to_owned(),
                 "--start-running".to_owned(),
             ])
             .unwrap(),
@@ -1334,7 +1331,7 @@ mod tests {
                 config_path: PathBuf::from("bot.json"),
                 strategy_path: PathBuf::from("strategy.json"),
                 secrets_env_path: None,
-                mode: CliMode::KuruLive(ShadowLiveSettings {
+                mode: CliMode::Live(ShadowLiveSettings {
                     nats_label: "nats://127.0.0.1:4222".to_owned(),
                     nats_addr: "127.0.0.1:4222".to_owned(),
                     subjects: Vec::new(),
@@ -1393,7 +1390,7 @@ mod tests {
                 "strategy.json".to_owned(),
                 "--secrets-env".to_owned(),
                 "/data/runtime/kuru_xaut0usdc/qty_0p05_edge_2bps/secrets.env".to_owned(),
-                "--kuru-live".to_owned(),
+                "--live".to_owned(),
             ])
             .unwrap(),
             CliArgs {
@@ -1402,7 +1399,7 @@ mod tests {
                 secrets_env_path: Some(PathBuf::from(
                     "/data/runtime/kuru_xaut0usdc/qty_0p05_edge_2bps/secrets.env"
                 )),
-                mode: CliMode::KuruLive(ShadowLiveSettings {
+                mode: CliMode::Live(ShadowLiveSettings {
                     nats_label: "nats://127.0.0.1:4222".to_owned(),
                     nats_addr: "127.0.0.1:4222".to_owned(),
                     subjects: Vec::new(),
@@ -1484,14 +1481,14 @@ mod tests {
             "bot.json".to_owned(),
             "--strategy".to_owned(),
             "strategy.json".to_owned(),
-            "--kuru-live".to_owned(),
+            "--live".to_owned(),
             "--strategy-log-dir".to_owned(),
             "/data/logs/kuru".to_owned(),
         ])
         .unwrap();
 
-        let CliMode::KuruLive(settings) = args.mode else {
-            panic!("expected kuru-live mode");
+        let CliMode::Live(settings) = args.mode else {
+            panic!("expected live mode");
         };
         assert_eq!(
             settings.strategy_log_dir,
@@ -1861,23 +1858,18 @@ mod tests {
     }
 
     #[test]
-    fn parses_crystal_live_args() {
-        let args = CliArgs::parse([
-            "--config".to_owned(),
-            "bot.json".to_owned(),
-            "--strategy".to_owned(),
-            "strategy.json".to_owned(),
-            "--crystal-live".to_owned(),
-            "--max-messages".to_owned(),
-            "0".to_owned(),
-        ])
-        .unwrap();
-        let CliMode::CrystalLive(settings) = args.mode else {
-            panic!("expected crystal-live, got {:?}", args.mode);
-        };
-        assert_eq!(settings.max_messages, Some(0));
-        // Like Kuru, a live Crystal run starts stopped until told otherwise.
-        assert_eq!(settings.initial_strategy_mode, Some(StrategyMode::Stopped));
+    fn rejects_removed_venue_live_flags() {
+        for flag in ["--kuru-live", "--crystal-live"] {
+            let error = CliArgs::parse([
+                "--config".to_owned(),
+                "bot.json".to_owned(),
+                "--strategy".to_owned(),
+                "strategy.json".to_owned(),
+                flag.to_owned(),
+            ])
+            .unwrap_err();
+            assert!(error.to_string().contains("use --live"), "{flag}: {error}");
+        }
     }
 
     /// Validation and a dry run must not need RPC, keys, or funding.
@@ -1952,7 +1944,7 @@ mod tests {
             "bot.json".to_owned(),
             "--strategy".to_owned(),
             "strategy.json".to_owned(),
-            "--kuru-live".to_owned(),
+            "--live".to_owned(),
             "--start-stopped".to_owned(),
         ])
         .unwrap_err();

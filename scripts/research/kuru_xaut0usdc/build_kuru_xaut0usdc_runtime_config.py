@@ -222,7 +222,7 @@ def live_command(
         str(secrets_env),
         "--prod-strategy-id",
         str(prod_strategy_id),
-        "--kuru-live",
+        "--live",
         "--nats-url",
         nats_url,
     ]
