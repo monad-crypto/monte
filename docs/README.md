@@ -61,6 +61,7 @@ For the Python research workflow, see
 - [Rust Architecture](architecture/rust-architecture.md)
 - [Prod Strategy Architecture](architecture/prod-strategy-architecture.md)
 - [ADR 0001: Market Data Metadata Catalog](architecture/decisions/0001-market-data-metadata-catalog.md)
+- [ADR 0002: Live Book Validity And Recovery](architecture/decisions/0002-live-book-validity.md)
 
 ## Infrastructure
 
