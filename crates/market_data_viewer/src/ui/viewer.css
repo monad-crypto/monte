@@ -238,6 +238,11 @@ main {
   font-weight: 750;
   padding: 3px 8px;
 }
+.mode-badge.warn {
+  background: transparent;
+  border-color: var(--warn);
+  color: var(--warn);
+}
 .telemetry-badge {
   border: 1px solid var(--line);
   border-radius: 999px;
@@ -489,6 +494,17 @@ button.active {
   flex-wrap: wrap;
   gap: 8px;
   grid-column: 1 / -1;
+}
+/* A book built from incremental updates alone, with no snapshot behind it. */
+.ladder.unseeded {
+  border-color: var(--warn);
+}
+.unseeded-note {
+  border-bottom: 1px solid var(--line);
+  color: var(--warn);
+  font-size: 11px;
+  padding: 6px 10px;
+  text-align: center;
 }
 .remove {
   height: 26px;

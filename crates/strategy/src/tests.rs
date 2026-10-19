@@ -19,6 +19,24 @@ use algo_mm_valuation::{
 use serde_json::{Map, Value};
 use std::collections::BTreeMap;
 
+/// Seed every configured feed with an empty book snapshot.
+///
+/// A strategy evaluates no Actor until each of its feeds has applied one, so a
+/// test that builds its book out of incremental updates has to say where the
+/// book started. Starting empty keeps the updates below the only source of
+/// depth.
+fn seed_feeds(engine: &mut StrategyEngine) {
+    let instruments = engine.market_data.feeds.keys().cloned().collect::<Vec<_>>();
+    for instrument in instruments {
+        engine.market_data.on_book_snapshot(BookSnapshot::new(
+            0,
+            instrument,
+            Vec::<FeedBookLevel>::new(),
+            Vec::<FeedBookLevel>::new(),
+        ));
+    }
+}
+
 #[test]
 fn computes_position_and_pnl_from_process_launch() {
     let state = StrategyState::new(-50_000.0, 5.0, DrawdownParams::new(500.0, 1500.0));
@@ -1538,6 +1556,7 @@ fn engine_processes_book_events_through_valuation_and_strategy() {
         &SignalRegistry::with_builtins(),
     )
     .unwrap();
+    seed_feeds(&mut engine);
 
     let empty_fair_cycle = engine
         .on_book_update(
@@ -1715,6 +1734,7 @@ fn engine_submit_reject_policy_suppresses_immediate_matching_resubmit() {
         &SignalRegistry::with_builtins(),
     )
     .unwrap();
+    seed_feeds(&mut engine);
 
     engine
         .on_book_update(
@@ -1847,6 +1867,7 @@ fn engine_action_records_capture_instrument_position_separately_from_strategy_po
         &SignalRegistry::with_builtins(),
     )
     .unwrap();
+    seed_feeds(&mut engine);
 
     engine
         .on_book_update(
@@ -1974,6 +1995,7 @@ fn engine_routes_end_of_packet_actor_decisions_before_impulse_reset() {
         pnl_valuation: fair_signal.clone(),
         pnl_valuations: BTreeMap::from([(InstrumentId::from("KURU.MONUSDC"), fair_signal.clone())]),
         resting_orders_dirty: true,
+        held_for_unseeded_feeds: false,
         submit_reject_policy: None,
         cancel_recovery: Default::default(),
         #[cfg(feature = "profiling")]
@@ -2063,6 +2085,7 @@ fn engine_warmup_updates_market_data_without_trading() {
         &SignalRegistry::with_builtins(),
     )
     .unwrap();
+    seed_feeds(&mut engine);
 
     for packet in [
         MarketDataPacket::book_update(
@@ -2191,6 +2214,7 @@ fn engine_time_clock_updates_clocked_valuation_and_trades_after_start() {
         &SignalRegistry::with_builtins(),
     )
     .unwrap();
+    seed_feeds(&mut engine);
     let start_ns = 1_000_000_000;
 
     for packet in [
@@ -2301,6 +2325,7 @@ fn engine_applies_order_events_to_execution_and_strategy_state() {
         &SignalRegistry::with_builtins(),
     )
     .unwrap();
+    seed_feeds(&mut engine);
 
     engine
         .on_book_update(
@@ -2482,6 +2507,7 @@ fn runner_dispatches_requests_and_writes_post_trade_records() {
         RecordingExecutionVenue::new(),
         InMemoryPostTradeSink::new(),
     );
+    seed_feeds(&mut runner.engine);
 
     runner
         .on_book_update(
@@ -2700,6 +2726,7 @@ fn runner_with_two_pending_quotes(
         RecordingExecutionVenue::new(),
         InMemoryPostTradeSink::new(),
     );
+    seed_feeds(&mut runner.engine);
 
     runner
         .on_book_update(
@@ -2985,5 +3012,153 @@ fn assert_close(actual: f64, expected: f64) {
     assert!(
         (actual - expected).abs() < 1e-9,
         "expected {expected}, got {actual}"
+    );
+}
+
+#[test]
+fn strategy_quotes_only_once_every_feed_has_applied_a_snapshot() {
+    let config = StrategyConfig::from_json(
+        r#"
+        {
+          "actors": [
+            {
+              "id": "Quoter:engine",
+              "type": "Quoter",
+              "valuation": "Midpoint:fair",
+              "instrument": "KURU.MONUSDC",
+              "quantity": 1000,
+              "max_position": 100000,
+              "baseline_edge_bps": 2,
+              "prop_skew_entry": 0.5,
+              "prop_skew_exit": 0.25,
+              "prop_maintain": 0.3
+            }
+          ],
+          "signals": [
+            {
+              "id": "Midpoint:fair",
+              "type": "Midpoint",
+              "instrument": "REF.MONUSDC"
+            }
+          ],
+          "feeds": [
+            {
+              "instrument": "KURU.MONUSDC"
+            },
+            {
+              "instrument": "REF.MONUSDC"
+            }
+          ],
+          "starting_position": 0,
+          "pnl_monitor_params": {
+            "drawdown_reduce": 500,
+            "drawdown_shutdown": 1500,
+            "pnl_valuation_resume_delay_seconds": 0
+          }
+        }
+        "#,
+    )
+    .unwrap();
+    let mut engine = StrategyEngine::from_config(
+        &config,
+        &RuntimeBuildOptions::new(0.01),
+        &SignalRegistry::with_builtins(),
+    )
+    .unwrap();
+
+    // Neither feed has had a snapshot, so each holds only what these updates
+    // add.
+    for update in [
+        (
+            "REF.MONUSDC",
+            BookUpdate::new(1, Side::Buy, 98.0, 0.0, 10_000.0),
+        ),
+        (
+            "REF.MONUSDC",
+            BookUpdate::new(2, Side::Sell, 100.0, 0.0, 10_000.0),
+        ),
+        (
+            "KURU.MONUSDC",
+            BookUpdate::new(3, Side::Buy, 99.0, 0.0, 10_000.0),
+        ),
+        (
+            "KURU.MONUSDC",
+            BookUpdate::new(4, Side::Sell, 101.0, 0.0, 10_000.0),
+        ),
+    ] {
+        engine.on_book_update(update.0, update.1).unwrap();
+    }
+
+    let unseeded = engine
+        .on_book_update(
+            "REF.MONUSDC",
+            BookUpdate::new(5, Side::Buy, 100.0, 0.0, 10_000.0),
+        )
+        .unwrap();
+    assert!(!engine.feeds_valid());
+    assert_eq!(
+        engine.unseeded_feeds(),
+        vec![
+            &InstrumentId::from("KURU.MONUSDC"),
+            &InstrumentId::from("REF.MONUSDC"),
+        ]
+    );
+    // A fair value is available and the book looks quotable, but the depth the
+    // Quoter would price against is only what arrived after launch.
+    assert_eq!(unseeded.metrics.unwrap().pnl, 0.0);
+    assert!(unseeded.order_intents.is_empty());
+    assert!(unseeded.order_requests.is_empty());
+
+    engine.market_data.on_book_snapshot(BookSnapshot::new(
+        6,
+        InstrumentId::from("KURU.MONUSDC"),
+        vec![FeedBookLevel::aggregate(99.0, 10_000.0)],
+        vec![FeedBookLevel::aggregate(101.0, 10_000.0)],
+    ));
+    // The quoted feed is seeded, but a reference feed counts too: a fair value
+    // read off a book that is missing its resting depth is the same hazard.
+    assert!(!engine.feeds_valid());
+    let still_held = engine
+        .on_book_update(
+            "REF.MONUSDC",
+            BookUpdate::new(7, Side::Sell, 100.5, 0.0, 10_000.0),
+        )
+        .unwrap();
+    assert!(still_held.order_intents.is_empty());
+
+    engine.market_data.on_book_snapshot(BookSnapshot::new(
+        8,
+        InstrumentId::from("REF.MONUSDC"),
+        vec![FeedBookLevel::aggregate(99.0, 10_000.0)],
+        vec![FeedBookLevel::aggregate(101.0, 10_000.0)],
+    ));
+    assert!(engine.feeds_valid());
+    assert!(engine.unseeded_feeds().is_empty());
+
+    // Releasing the hold evaluates every Actor: this update is on the quoted
+    // feed and moves no Signal, so without it the strategy would wait for the
+    // reference feed to move.
+    let seeded = engine
+        .on_book_update(
+            "KURU.MONUSDC",
+            BookUpdate::new(9, Side::Buy, 99.5, 0.0, 1_000.0),
+        )
+        .unwrap();
+    assert_eq!(seeded.order_intents.len(), 2);
+    assert_submit_intent(
+        &seeded.order_intents[0],
+        "Quoter:engine",
+        "KURU.MONUSDC",
+        Side::Buy,
+        99.98,
+        1000.0,
+    );
+    assert_submit_intent(
+        &seeded.order_intents[1],
+        "Quoter:engine",
+        "KURU.MONUSDC",
+        Side::Sell,
+        100.02,
+        1000.0,
     );
 }

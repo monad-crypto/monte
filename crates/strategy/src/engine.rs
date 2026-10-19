@@ -30,6 +30,9 @@ pub struct StrategyEngine {
     pub pnl_valuation: SignalId,
     pub pnl_valuations: BTreeMap<InstrumentId, SignalId>,
     pub(crate) resting_orders_dirty: bool,
+    /// Set while an unseeded feed holds the strategy back, so the cycle that
+    /// releases it evaluates every Actor.
+    pub(crate) held_for_unseeded_feeds: bool,
     pub(crate) submit_reject_policy: Option<SubmitRejectPolicy>,
     pub(crate) cancel_recovery: crate::cancel_recovery::CancelRecovery,
     #[cfg(feature = "profiling")]
@@ -161,6 +164,7 @@ impl StrategyEngine {
             pnl_valuation,
             pnl_valuations,
             resting_orders_dirty: true,
+            held_for_unseeded_feeds: false,
             cancel_recovery: Default::default(),
             submit_reject_policy: options.submit_reject_policy.clone().map(|config| {
                 SubmitRejectPolicy::new(
@@ -172,6 +176,43 @@ impl StrategyEngine {
             #[cfg(feature = "profiling")]
             profile: StrategyEngineProfile::default(),
         })
+    }
+
+    /// Whether every feed in this strategy's config has been seeded by a
+    /// snapshot. A book built from incremental updates alone is missing
+    /// whatever was already resting when the consumer connected, which is the
+    /// depth nearest the touch, so it is too thin and usually too wide.
+    pub fn feeds_valid(&self) -> bool {
+        self.feeds_valid_with(&self.market_data)
+    }
+
+    /// The same question against a market data engine shared with other
+    /// strategies, which is the one actually applying the updates. Only this
+    /// strategy's own feeds are considered.
+    pub fn feeds_valid_in(&self, shared: &MarketDataEngine) -> bool {
+        self.feeds_valid_with(shared)
+    }
+
+    fn feeds_valid_with(&self, market_data: &MarketDataEngine) -> bool {
+        self.market_data
+            .feeds
+            .keys()
+            .all(|instrument| market_data.feed_is_valid(instrument))
+    }
+
+    /// The feeds still waiting for their first snapshot, which is what an
+    /// operator sees when a strategy has not started.
+    pub fn unseeded_feeds(&self) -> Vec<&InstrumentId> {
+        self.unseeded_feeds_in(&self.market_data)
+    }
+
+    /// The same, against a market data engine shared with other strategies.
+    pub fn unseeded_feeds_in(&self, shared: &MarketDataEngine) -> Vec<&InstrumentId> {
+        self.market_data
+            .feeds
+            .keys()
+            .filter(|instrument| !shared.feed_is_valid(instrument))
+            .collect()
     }
 
     #[cfg(feature = "profiling")]
@@ -318,6 +359,7 @@ impl StrategyEngine {
         signal_notifications: &[SignalNotification],
         fair_values: &BTreeMap<SignalId, SignalSnapshot>,
         books: &BTreeMap<InstrumentId, BookEvent>,
+        feeds_valid: bool,
     ) -> Result<StrategyEngineCycle, OrderManagerError> {
         if timestamp < start_ns {
             return Ok(StrategyEngineCycle {
@@ -339,6 +381,7 @@ impl StrategyEngine {
             ActionTriggerType::MarketData,
             fair_values,
             CycleBooks::Borrowed(books),
+            feeds_valid,
         )
     }
 
@@ -349,6 +392,7 @@ impl StrategyEngine {
         signal_notifications: &[SignalNotification],
         fair_values: &BTreeMap<SignalId, SignalSnapshot>,
         books: &BTreeMap<InstrumentId, BookEvent>,
+        feeds_valid: bool,
     ) -> Result<StrategyEngineCycle, OrderManagerError> {
         if timestamp < start_ns {
             return Ok(StrategyEngineCycle {
@@ -370,6 +414,7 @@ impl StrategyEngine {
             ActionTriggerType::TimeClock,
             fair_values,
             CycleBooks::Borrowed(books),
+            feeds_valid,
         )
     }
 
@@ -382,6 +427,7 @@ impl StrategyEngine {
         trigger_type: ActionTriggerType,
         fair_values: &BTreeMap<SignalId, SignalSnapshot>,
         books: &BTreeMap<InstrumentId, BookEvent>,
+        feeds_valid: bool,
     ) -> Result<(), OrderManagerError> {
         if timestamp < start_ns {
             cycle.end_of_packet_signal_notifications = Vec::new();
@@ -394,6 +440,7 @@ impl StrategyEngine {
             trigger_type,
             fair_values,
             books,
+            feeds_valid,
         )
     }
 
@@ -555,6 +602,7 @@ impl StrategyEngine {
         trigger_type: ActionTriggerType,
     ) -> Result<StrategyEngineCycle, OrderManagerError> {
         let fair_values = self.signal_snapshots();
+        let feeds_valid = self.feeds_valid();
         self.collect_cycle_from(
             CycleNotifications::Store(signal_notifications),
             timestamp,
@@ -562,9 +610,11 @@ impl StrategyEngine {
             trigger_type,
             &fair_values,
             CycleBooks::Deferred,
+            feeds_valid,
         )
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn collect_cycle_from(
         &mut self,
         signal_notifications: CycleNotifications<'_>,
@@ -573,18 +623,29 @@ impl StrategyEngine {
         trigger_type: ActionTriggerType,
         fair_values: &BTreeMap<SignalId, SignalSnapshot>,
         books: CycleBooks<'_>,
+        feeds_valid: bool,
     ) -> Result<StrategyEngineCycle, OrderManagerError> {
         #[cfg(feature = "profiling")]
         let cycle_start = profile_start(self.profile.enabled());
         let prior_mode = self.strategy.state.mode;
         let metrics = self.mark_to_fair_value_from(fair_values, timestamp);
         let pnl_valuation_values = self.pnl_valuation_values_from(fair_values);
-        let force_all = force_actor_evaluation || self.strategy.state.mode != prior_mode;
         let notifications = signal_notifications.as_slice();
-        if !force_all
-            && !self
-                .strategy
-                .actor_valuation_notifications_changed(notifications)
+        // PnL is still marked above so an operator sees a position carried in
+        // from a previous run, but an unseeded book must not price an order.
+        if !feeds_valid {
+            self.held_for_unseeded_feeds = true;
+        }
+        // Releasing the hold evaluates every Actor rather than waiting for a
+        // Signal to move, which a quiet reference feed need not do soon.
+        let force_all = force_actor_evaluation
+            || self.strategy.state.mode != prior_mode
+            || (feeds_valid && std::mem::take(&mut self.held_for_unseeded_feeds));
+        if !feeds_valid
+            || (!force_all
+                && !self
+                    .strategy
+                    .actor_valuation_notifications_changed(notifications))
         {
             let cycle = StrategyEngineCycle {
                 signal_notifications: signal_notifications.into_stored(),
@@ -700,7 +761,7 @@ impl StrategyEngine {
             if pnl_values_changed {
                 cycle.pnl_valuation_values = self.pnl_valuation_values_from(&fair_values);
             }
-            if actor_values_changed {
+            if actor_values_changed && self.feeds_valid() {
                 let books = self.aggregate_books();
                 self.collect_signal_tail_actions_from(
                     timestamp,
@@ -724,6 +785,7 @@ impl StrategyEngine {
         Ok(())
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn collect_signal_tail_from(
         &mut self,
         timestamp: Timestamp,
@@ -732,18 +794,21 @@ impl StrategyEngine {
         trigger_type: ActionTriggerType,
         fair_values: &BTreeMap<SignalId, SignalSnapshot>,
         books: &BTreeMap<InstrumentId, BookEvent>,
+        feeds_valid: bool,
     ) -> Result<(), OrderManagerError> {
         #[cfg(feature = "profiling")]
         let cycle_start = profile_start(self.profile.enabled());
         let notifications = signal_notifications.as_slice();
-        self.collect_signal_tail_actions_from(
-            timestamp,
-            cycle,
-            notifications,
-            trigger_type,
-            fair_values,
-            books,
-        )?;
+        if feeds_valid {
+            self.collect_signal_tail_actions_from(
+                timestamp,
+                cycle,
+                notifications,
+                trigger_type,
+                fair_values,
+                books,
+            )?;
+        }
 
         cycle.pnl_valuation_values = self.pnl_valuation_values_from(fair_values);
         cycle.end_of_packet_signal_notifications = signal_notifications.into_stored();

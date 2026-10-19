@@ -18,7 +18,7 @@ use crate::{
     },
 };
 use algo_mm_config::SignalConfig;
-use algo_mm_core::{SignalId, Timestamp};
+use algo_mm_core::{InstrumentId, SignalId, Timestamp};
 use algo_mm_engine::{EventLoopClockConfig, MarketDataEngine, VenueEventLoop};
 use algo_mm_market_data::replay::{HistoricalMarketDataReader, HistoricalReplayRun};
 use algo_mm_simulator::{
@@ -173,6 +173,7 @@ fn run_single_simulation(
     if handler.packets_in_window == 0 {
         bail!("historical replay loaded no packets in the requested simulation window");
     }
+    ensure_feeds_seeded("the strategy", handler.runner.engine.unseeded_feeds())?;
 
     #[cfg(feature = "profiling")]
     let summary = summarize_single_case(&mut handler, &case.output, &mut profile)?;
@@ -342,6 +343,11 @@ fn run_multi_simulation(
     }
     if handler.packets_in_window == 0 {
         bail!("historical replay loaded no packets in the requested simulation window");
+    }
+
+    for case in &handler.cases {
+        let unseeded = case.runner.engine.unseeded_feeds_in(&handler.market_data);
+        ensure_feeds_seeded(&format!("strategy case {}", case.name), unseeded)?;
     }
 
     let final_fair_values = handler.market_data.signal_snapshots();
@@ -520,6 +526,24 @@ fn validate_case_counts(
         );
     }
     Ok(())
+}
+
+/// A feed that never seeded holds the strategy for the whole run, so the
+/// result would be flat and empty rather than a failure. Either the window is
+/// too quiet to reach `LEVEL_UPDATES_TO_SEED`, or an order-keyed feed's
+/// archived snapshot stream does not cover it.
+fn ensure_feeds_seeded(owner: &str, unseeded: Vec<&InstrumentId>) -> Result<()> {
+    if unseeded.is_empty() {
+        return Ok(());
+    }
+    bail!(
+        "historical replay never seeded {} for {owner}: no snapshot before the window, and too few level updates in it",
+        unseeded
+            .iter()
+            .map(ToString::to_string)
+            .collect::<Vec<_>>()
+            .join(", ")
+    );
 }
 
 fn init_ns(spec: &SimulationSpec) -> Timestamp {

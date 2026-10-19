@@ -129,6 +129,7 @@ where
         signal_notifications: &[SignalNotification],
         fair_values: &BTreeMap<SignalId, SignalSnapshot>,
         books: &BTreeMap<InstrumentId, BookEvent>,
+        feeds_valid: bool,
     ) -> Result<StrategyEngineCycle, StrategyRunnerError<S::Error>> {
         let cycle = self.engine.on_shared_market_data_cycle(
             timestamp,
@@ -136,6 +137,7 @@ where
             signal_notifications,
             fair_values,
             books,
+            feeds_valid,
         )?;
         self.handle_market_data_cycle_outputs(&cycle)?;
         Ok(cycle)
@@ -178,6 +180,7 @@ where
         signal_notifications: &[SignalNotification],
         fair_values: &BTreeMap<SignalId, SignalSnapshot>,
         books: &BTreeMap<InstrumentId, BookEvent>,
+        feeds_valid: bool,
     ) -> Result<StrategyEngineCycle, StrategyRunnerError<S::Error>> {
         let cycle = self.engine.on_shared_time_clock_cycle(
             timestamp,
@@ -185,6 +188,7 @@ where
             signal_notifications,
             fair_values,
             books,
+            feeds_valid,
         )?;
         self.handle_market_data_cycle_outputs(&cycle)?;
         Ok(cycle)
@@ -199,6 +203,7 @@ where
         trigger_type: ActionTriggerType,
         fair_values: &BTreeMap<SignalId, SignalSnapshot>,
         books: &BTreeMap<InstrumentId, BookEvent>,
+        feeds_valid: bool,
     ) -> Result<(), StrategyRunnerError<S::Error>> {
         let prior_order_request_count = cycle.order_requests.len();
         let prior_action_record_count = cycle.action_records.len();
@@ -210,6 +215,7 @@ where
             trigger_type,
             fair_values,
             books,
+            feeds_valid,
         )?;
         self.send_requests_and_write_action_records(
             &cycle.order_requests[prior_order_request_count..],

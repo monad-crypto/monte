@@ -43,8 +43,18 @@ pub(crate) struct StrategyStatusSnapshot {
     pub(crate) fair_value: Option<f64>,
     pub(crate) submit_actions_sent: u64,
     pub(crate) cancel_actions_sent: u64,
+    /// False while a feed is still waiting for its first snapshot, which is
+    /// also why the strategy is submitting nothing.
+    pub(crate) feeds_valid: bool,
+    pub(crate) feeds: Vec<StrategyFeedSnapshot>,
     pub(crate) actors: Vec<StrategyActorSnapshot>,
     pub(crate) active_orders: Vec<StrategyOrderSnapshot>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub(crate) struct StrategyFeedSnapshot {
+    pub(crate) instrument: String,
+    pub(crate) valid: bool,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -115,6 +125,8 @@ pub(crate) fn build_status_snapshot(
         fair_value: last_metrics.map(|metrics| metrics.fair_value),
         submit_actions_sent: action_diagnostics.submit_actions_sent,
         cancel_actions_sent: action_diagnostics.cancel_actions_sent,
+        feeds_valid: engine.feeds_valid(),
+        feeds: feed_snapshots(engine),
         actors: actor_snapshots(engine),
         active_orders: engine
             .order_manager
@@ -140,6 +152,18 @@ fn positions(engine: &StrategyEngine) -> Vec<StrategyPositionSnapshot> {
                 .unwrap_or(0.0),
             position: engine.strategy.position_for_instrument(&instrument),
             instrument: instrument.to_string(),
+        })
+        .collect()
+}
+
+fn feed_snapshots(engine: &StrategyEngine) -> Vec<StrategyFeedSnapshot> {
+    engine
+        .market_data
+        .feeds
+        .iter()
+        .map(|(instrument, feed)| StrategyFeedSnapshot {
+            instrument: instrument.to_string(),
+            valid: feed.is_valid(),
         })
         .collect()
 }

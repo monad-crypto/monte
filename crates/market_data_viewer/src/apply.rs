@@ -34,7 +34,14 @@ pub(crate) fn apply_envelope(
     let books = affected
         .iter()
         .filter_map(|instrument| books_by_instrument.get(instrument))
-        .map(|book| viewer_book(book, &envelope.meta, book_depth))
+        .map(|book| {
+            viewer_book(
+                book,
+                &envelope.meta,
+                book_depth,
+                engine.feed_is_valid(&book.instrument),
+            )
+        })
         .collect::<Vec<_>>();
     Ok(Some(AppliedEnvelope {
         feeds: vec![viewer_feed(envelope.meta)],
@@ -57,7 +64,7 @@ fn viewer_feed(meta: EnvelopeMeta) -> ViewerFeed {
     }
 }
 
-fn viewer_book(book: &BookEvent, meta: &EnvelopeMeta, depth: usize) -> ViewerBook {
+fn viewer_book(book: &BookEvent, meta: &EnvelopeMeta, depth: usize, valid: bool) -> ViewerBook {
     let bids = book
         .bids
         .iter()
@@ -86,6 +93,7 @@ fn viewer_book(book: &BookEvent, meta: &EnvelopeMeta, depth: usize) -> ViewerBoo
     };
     ViewerBook {
         instrument: book.instrument.to_string(),
+        valid,
         bids,
         asks,
         best_bid,

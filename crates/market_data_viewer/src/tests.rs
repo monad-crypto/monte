@@ -70,6 +70,35 @@ fn applies_delta_through_market_data_engine() {
     assert_eq!(applied.books[0].instrument, "COINBASE.MONUSD");
     assert_eq!(applied.books[0].bids[0].price, 1.25);
     assert_eq!(applied.books[0].bids[0].quantity, 3.0);
+    // One delta is not a book: the ladder renders as unseeded until a
+    // snapshot arrives.
+    assert!(!applied.books[0].valid);
+}
+
+#[test]
+fn a_snapshot_marks_the_ladder_seeded() {
+    let registry = SignalRegistry::with_builtins();
+    let valuation = ValuationRuntime::from_configs(&[], &registry).unwrap();
+    let mut engine = MarketDataEngine::new(valuation, Vec::<InstrumentId>::new());
+    let payload = json!({
+        "schema_version": 1,
+        "feed_id": "COINBASE.MONUSD.default",
+        "exchange": "COINBASE",
+        "instrument": "MONUSD",
+        "channel": "default",
+        "event_ts_ns": 1780000000000000000_u64,
+        "updates": [{
+            "type": "BookSnapshot",
+            "bids": [{"price": 1.25, "quantity": 3.0}],
+            "asks": [{"price": 1.26, "quantity": 4.0}]
+        }]
+    });
+    let envelope = parse_market_data_envelope(payload.to_string().as_bytes())
+        .unwrap()
+        .unwrap();
+    let applied = apply_envelope(envelope, &mut engine, 10).unwrap().unwrap();
+
+    assert!(applied.books[0].valid);
 }
 
 #[test]

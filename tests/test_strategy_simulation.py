@@ -59,10 +59,15 @@ class StrategySimulationTests(unittest.TestCase):
     @staticmethod
     def write_json_fixture(path: Path, produced: dict) -> None:
         """Rewrite only when the content moved, so reformatting never shows up
-        in a diff as if it were a behavior change."""
+        in a diff as if it were a behavior change.
+
+        Keys are sorted, which is the order the committed fixtures are in: the
+        binary emits them in struct order, and regenerating in that order would
+        reshuffle every fixture it touches and bury the values that moved.
+        """
         if path.exists() and json.loads(path.read_text()) == produced:
             return
-        path.write_text(json.dumps(produced, indent=2) + "\n")
+        path.write_text(json.dumps(produced, indent=2, sort_keys=True) + "\n")
 
     def assert_matches_json(self, produced_stdout: str, expected_path: Path) -> None:
         produced = json.loads(produced_stdout)
@@ -339,25 +344,25 @@ class StrategySimulationTests(unittest.TestCase):
                     stats["num_submit_attempts"]
                     for stats in expected_result["instr_stats"].values()
                 ),
-                77,
+                73,
             )
             self.assertEqual(
                 sum(
                     stats["num_cancel_successes"]
                     for stats in expected_result["instr_stats"].values()
                 ),
-                35,
+                33,
             )
             self.assertEqual(
                 sum(stats["num_fills"] for stats in expected_result["instr_stats"].values()),
-                40,
+                38,
             )
             self.assertEqual(
                 {
                     instrument: stats["ending_position"]
                     for instrument, stats in expected_result["instr_stats"].items()
                 },
-                {"KURU.MONUSDC": -25000.0, "PERPL.MONAUSDP": 15000.0},
+                {"KURU.MONUSDC": -24000.0, "PERPL.MONAUSDP": 14000.0},
             )
             self.assertEqual(
                 {
@@ -366,7 +371,7 @@ class StrategySimulationTests(unittest.TestCase):
                 },
                 {"KURU.MONUSDC": 0.018755, "PERPL.MONAUSDP": 0.018755},
             )
-            self.assertAlmostEqual(expected_result["pnl"], 1.6899999999999693)
+            self.assertAlmostEqual(expected_result["pnl"], 1.5959999999999184)
             self.assert_matches_fixture(tmp_path, expected_dir, "actions.csv")
             self.assert_matches_fixture(tmp_path, expected_dir, "responses.csv")
             self.assert_matches_fixture(tmp_path, expected_dir, "states.csv")
@@ -534,7 +539,7 @@ class StrategySimulationTests(unittest.TestCase):
             self.assertEqual(stats["num_fills"], 32)
             self.assertEqual(stats["ending_position"], -3_000.0)
             self.assertEqual(stats["ending_mark_price"], 0.018755)
-            self.assertAlmostEqual(result.summary["pnl"], 0.009000000000007446)
+            self.assertAlmostEqual(result.summary["pnl"], 0.006000000000007333)
             self.assert_matches_path(output.actions_csv, expected_dir / "actions.csv")
             self.assert_matches_path(output.responses_csv, expected_dir / "responses.csv")
             self.assert_matches_path(output.states_csv_path, expected_dir / "states.csv")
@@ -697,12 +702,12 @@ class StrategySimulationTests(unittest.TestCase):
             )
             self.assert_summary_pnl_identity(result.summary)
             stats = result.summary["instr_stats"]["KURU.MONUSDC"]
-            self.assertEqual(stats["num_submit_attempts"], 41)
+            self.assertEqual(stats["num_submit_attempts"], 40)
             self.assertEqual(stats["num_cancel_successes"], 0)
             self.assertEqual(stats["num_fills"], 34)
             self.assertEqual(stats["ending_position"], -10_000.0)
             self.assertEqual(stats["ending_mark_price"], 0.018755)
-            self.assertAlmostEqual(result.summary["pnl"], 0.04100000000008208)
+            self.assertAlmostEqual(result.summary["pnl"], 0.11100000000004684)
             self.assert_matches_path(output.actions_csv, expected_dir / "actions.csv")
             self.assert_matches_path(output.responses_csv, expected_dir / "responses.csv")
             self.assert_matches_path(output.states_csv_path, expected_dir / "states.csv")
@@ -728,9 +733,9 @@ class StrategySimulationTests(unittest.TestCase):
             with output.responses_csv.open() as handle:
                 response_rows = list(csv.DictReader(handle))
             response_types = [row["response_type"] for row in response_rows]
-            self.assertEqual(response_types.count("accepted"), 41)
+            self.assertEqual(response_types.count("accepted"), 40)
             self.assertEqual(response_types.count("fill"), 34)
-            self.assertEqual(response_types.count("expired"), 7)
+            self.assertEqual(response_types.count("expired"), 6)
             self.assertEqual({row["prod_strategy_id"] for row in response_rows}, {"0"})
             response_deltas_ns = {
                 int(row["timestamp"]) - action_timestamps[row["client_order_id"]]

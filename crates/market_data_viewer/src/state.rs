@@ -213,6 +213,9 @@ pub(crate) struct ViewerFeed {
 #[derive(Clone, Serialize)]
 pub(crate) struct ViewerBook {
     pub(crate) instrument: String,
+    /// False until the feed has applied a snapshot. The ladder below is then
+    /// only what arrived since the viewer connected, not the resting book.
+    pub(crate) valid: bool,
     pub(crate) bids: Vec<ViewerLevel>,
     pub(crate) asks: Vec<ViewerLevel>,
     pub(crate) best_bid: Option<ViewerLevel>,
@@ -257,10 +260,26 @@ pub(crate) struct ViewerStrategy {
     pub(crate) submit_actions_sent: u64,
     #[serde(default)]
     pub(crate) cancel_actions_sent: u64,
+    /// A publisher that predates feed validity reports nothing here, and a
+    /// strategy it runs is not being held back, so the default is valid.
+    #[serde(default = "feeds_valid_default")]
+    pub(crate) feeds_valid: bool,
+    #[serde(default)]
+    pub(crate) feeds: Vec<ViewerStrategyFeed>,
     #[serde(default)]
     pub(crate) actors: Vec<ViewerStrategyActor>,
     #[serde(default)]
     pub(crate) active_orders: Vec<ViewerStrategyOrder>,
+}
+
+fn feeds_valid_default() -> bool {
+    true
+}
+
+#[derive(Clone, Serialize, Deserialize)]
+pub(crate) struct ViewerStrategyFeed {
+    pub(crate) instrument: String,
+    pub(crate) valid: bool,
 }
 
 #[derive(Clone, Serialize, Deserialize)]

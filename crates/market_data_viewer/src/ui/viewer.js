@@ -289,11 +289,18 @@ function renderStrategyRow(strategy) {
   const fairValue = strategy.pnl_valuation_valid
     ? escapeHtml(formatMaybeNumber(strategy.fair_value))
     : `<span class="muted" title="PnL valuation invalid">invalid</span>`;
+  // A strategy holds every Actor until each of its feeds has applied a
+  // snapshot, so name the feeds it is still waiting on.
+  const unseededFeeds = (strategy.feeds || []).filter(feed => feed.valid === false).map(feed => feed.instrument);
+  const feedsBadge = strategy.feeds_valid === false
+    ? `<span class="mode-badge warn" title="Waiting for a snapshot on ${escapeHtml(unseededFeeds.join(", ") || "a feed")}">unseeded</span>`
+    : "";
   const row = `<tr class="strategy-row${logSelected ? " selected-log" : ""}">
     <td class="col-strategy">
       <div class="strategy-identity">
         <span class="strategy-title">${id}</span>
         <span class="mode-badge">${escapeHtml(strategy.mode)}</span>
+        ${feedsBadge}
       </div>
     </td>
     <td><span class="telemetry-badge ${telemetry.className}" title="${escapeHtml(telemetry.title)}">${escapeHtml(telemetry.label)}</span></td>
@@ -659,13 +666,17 @@ function renderLadder(instrument) {
     book?.spread_bps != null ? `${formatNumber(book.spread_bps, 2)} bps` : null,
     book?.mid != null ? `mid ${formatPrice(book.mid)}` : null,
   ].filter(Boolean).join(" · ");
+  // Until a snapshot arrives the ladder holds only what was published since
+  // this viewer connected, so it reads as a thin book rather than the market.
+  const unseeded = book != null && book.valid === false;
   const body = book ? renderBookRows(book) : `<div class="waiting">waiting for data</div>`;
-  return `<section class="ladder">
+  return `<section class="ladder${unseeded ? " unseeded" : ""}">
     <div class="ladder-header">
       <div class="instrument">${escapeHtml(instrument)}</div>
       <button class="remove" type="button" data-instrument="${escapeHtml(instrument)}" title="Remove ladder" aria-label="Remove ladder">×</button>
       <div class="ladder-meta">${escapeHtml(meta || feed.feed_id || "")}</div>
     </div>
+    ${unseeded ? `<div class="unseeded-note">not seeded &middot; waiting for a snapshot</div>` : ""}
     ${body}
   </section>`;
 }

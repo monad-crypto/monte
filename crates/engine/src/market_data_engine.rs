@@ -962,6 +962,14 @@ impl MarketDataEngine {
             .collect()
     }
 
+    /// Whether `instrument`'s feed has been seeded by a snapshot. An unknown
+    /// instrument has no feed to seed, so it is not valid.
+    pub fn feed_is_valid(&self, instrument: &InstrumentId) -> bool {
+        self.feeds
+            .get(instrument)
+            .is_some_and(|feed| feed.is_valid())
+    }
+
     fn feed_mut(&mut self, instrument: InstrumentId) -> &mut Feed {
         self.feeds.get_mut(&instrument).unwrap_or_else(|| {
             panic!("market data feed {instrument} must be constructed at startup")

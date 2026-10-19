@@ -135,7 +135,11 @@ pub(super) fn run_live<V: LiveVenue>(
                 .messages
                 .is_multiple_of(settings.status_every_messages)
         {
-            println!("{}", stats.status_line(runtime.post_trade_metrics()));
+            println!(
+                "{}{}",
+                stats.status_line(runtime.post_trade_metrics()),
+                runtime.waiting_for_feeds_suffix()
+            );
         }
 
         if settings
@@ -379,6 +383,8 @@ pub(super) struct LiveRuntime<V: LiveVenue> {
     action_diagnostics: strategy_control::StrategyActionDiagnostics,
     cancel_reject_policy: CancelRejectPolicy,
     shutdown_grace: Duration,
+    /// Validity as of the last packet, so the seeded transition is logged once.
+    feeds_valid: bool,
     pub(super) strategy_log: strategy_control::StrategyLog,
 }
 
@@ -405,8 +411,40 @@ impl<V: LiveVenue> LiveRuntime<V> {
             action_diagnostics: strategy_control::StrategyActionDiagnostics::default(),
             cancel_reject_policy: CancelRejectPolicy::default(),
             shutdown_grace,
+            feeds_valid: false,
             strategy_log: strategy_control::StrategyLog::disabled(),
         })
+    }
+
+    /// Report the feeds still waiting for their first snapshot, and the point
+    /// at which the last one arrives. The strategy quotes nothing until then,
+    /// so an operator watching a silent bot can see what is holding it.
+    fn report_feed_validity(&mut self) {
+        if self.feeds_valid {
+            return;
+        }
+        if self.runner.engine.feeds_valid() {
+            self.feeds_valid = true;
+            self.status_dirty = true;
+            println!("live feeds seeded: every feed has applied a snapshot");
+        }
+    }
+
+    /// Appended to the periodic status line while the strategy is held back,
+    /// and empty once every feed is seeded.
+    fn waiting_for_feeds_suffix(&self) -> String {
+        let waiting = self
+            .runner
+            .engine
+            .unseeded_feeds()
+            .iter()
+            .map(ToString::to_string)
+            .collect::<Vec<_>>();
+        if waiting.is_empty() {
+            String::new()
+        } else {
+            format!(" waiting_for_feeds=[{}]", waiting.join(","))
+        }
     }
 
     fn shutdown_grace(&self) -> Duration {
@@ -534,6 +572,7 @@ impl<V: LiveVenue> LiveRuntime<V> {
     }
 
     fn record_market_cycles(&mut self, cycles: &[StrategyEngineCycle]) {
+        self.report_feed_validity();
         if market_cycles_change_order_state(cycles) {
             self.status_dirty = true;
         }

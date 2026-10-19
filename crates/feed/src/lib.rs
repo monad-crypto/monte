@@ -6,6 +6,10 @@ use std::sync::Arc;
 
 const TRADE_IMPACT_QTY_EPSILON: f64 = 1e-9;
 
+/// Level updates a feed applies before it counts as seeded, for venues that
+/// send a snapshot only on subscribe. See `Feed::is_valid`.
+pub const LEVEL_UPDATES_TO_SEED: u32 = 30;
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct BookOrder {
     pub order_id: Option<OrderId>,
@@ -238,6 +242,8 @@ pub struct Feed {
     sell_book: SellBook,
     blockchain_attrs: Option<BlockchainAttrs>,
     subscriptions: FeedSubscriptions,
+    valid: bool,
+    level_updates: u32,
 }
 
 impl Feed {
@@ -248,9 +254,13 @@ impl Feed {
             sell_book: SellBook::default(),
             blockchain_attrs: None,
             subscriptions: FeedSubscriptions::default(),
+            valid: false,
+            level_updates: 0,
         }
     }
 
+    /// A feed holding a whole book, which is what a snapshot carries, so the
+    /// result is valid.
     pub fn from_levels(
         instrument: impl Into<InstrumentId>,
         buy_levels: impl Into<Vec<FeedBookLevel>>,
@@ -262,6 +272,8 @@ impl Feed {
             sell_book: SellBook::new(sell_levels),
             blockchain_attrs: None,
             subscriptions: FeedSubscriptions::default(),
+            valid: true,
+            level_updates: 0,
         }
     }
 
@@ -371,6 +383,10 @@ impl Feed {
     }
 
     pub fn apply_book_update(&mut self, update: &BookUpdate) {
+        self.level_updates = self.level_updates.saturating_add(1);
+        if self.level_updates >= LEVEL_UPDATES_TO_SEED {
+            self.valid = true;
+        }
         match update.side {
             Side::Buy => {
                 self.buy_book
@@ -488,6 +504,24 @@ impl Feed {
 
     pub fn has_book_data(&self) -> bool {
         !self.buy_book.levels().is_empty() || !self.sell_book.levels().is_empty()
+    }
+
+    /// Whether the book is complete enough to price against.
+    ///
+    /// A snapshot settles it outright: it carries the whole book. Failing
+    /// that, `LEVEL_UPDATES_TO_SEED` level updates do, which is how a feed
+    /// from a venue that snapshots only on subscribe becomes valid at all. A
+    /// level update names an absolute quantity at a price, so applying enough
+    /// of them fills in the book around the touch, where they land. That is a
+    /// measure of activity rather than of completeness: a quiet market takes
+    /// longer to get there and arrives with less depth.
+    ///
+    /// An order-keyed feed is not covered, because its updates are keyed by
+    /// order rather than by level and go through `apply_order_book_update`.
+    /// Those venues publish an internal snapshot every minute, so they have
+    /// one to wait for.
+    pub fn is_valid(&self) -> bool {
+        self.valid
     }
 }
 
@@ -991,6 +1025,65 @@ mod tests {
         );
 
         assert_eq!(level.quantity(), 5.0);
+    }
+
+    /// Depth is not the same as a seeded book: a handful of incremental
+    /// updates describe only what changed since the consumer connected.
+    #[test]
+    fn a_feed_stays_invalid_until_it_holds_a_whole_book() {
+        let mut feed = Feed::new("KURU.MONUSDC");
+        assert!(!feed.is_valid());
+
+        feed.apply_book_update(&BookUpdate::new(1, Side::Buy, 100.0, 0.0, 5.0));
+        assert!(feed.has_book_data());
+        assert!(!feed.is_valid());
+
+        let seeded = Feed::from_levels(
+            "KURU.MONUSDC",
+            vec![FeedBookLevel::aggregate(100.0, 5.0)],
+            Vec::new(),
+        );
+        assert!(seeded.is_valid());
+    }
+
+    /// A venue that snapshots only on subscribe leaves a consumer nothing to
+    /// wait for, so enough level updates seed the feed instead.
+    #[test]
+    fn level_updates_seed_a_feed_that_gets_no_snapshot() {
+        let mut feed = Feed::new("COINBASE.MONUSD");
+        for index in 0..LEVEL_UPDATES_TO_SEED - 1 {
+            feed.apply_book_update(&BookUpdate::new(
+                index as u64 + 1,
+                Side::Buy,
+                100.0 - index as f64,
+                0.0,
+                5.0,
+            ));
+            assert!(!feed.is_valid(), "{} updates is not a book", index + 1);
+        }
+
+        feed.apply_book_update(&BookUpdate::new(99, Side::Sell, 101.0, 0.0, 5.0));
+        assert!(feed.is_valid());
+    }
+
+    /// An order-keyed feed is not covered: its updates go through
+    /// `apply_order_book_update`, and its venue publishes a snapshot every
+    /// minute for it to wait for.
+    #[test]
+    fn order_updates_do_not_seed_a_feed() {
+        let mut feed = Feed::new("KURU.MONUSDC");
+        for index in 0..LEVEL_UPDATES_TO_SEED * 2 {
+            feed.update_order_quantity(
+                index as u64 + 1,
+                Side::Buy,
+                100.0,
+                format!("order-{index}"),
+                5.0,
+            );
+        }
+
+        assert!(feed.has_book_data());
+        assert!(!feed.is_valid());
     }
 }
 

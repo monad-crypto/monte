@@ -1,8 +1,8 @@
 use algo_mm_config::{ConfigError, KuruVenueConfig, RuntimeConfig, VenueConfig};
 use algo_mm_core::InstrumentId;
 use algo_mm_engine::{
-    ClockTick, EventLoopClockConfig, EventLoopConfigError, EventLoopHandler, MarketDataPacket,
-    MarketDataUpdate, MarketDataUpdatePayload, TradeOrderUpdate, VenueEventLoop,
+    BookSnapshot, ClockTick, EventLoopClockConfig, EventLoopConfigError, EventLoopHandler,
+    MarketDataPacket, MarketDataUpdate, MarketDataUpdatePayload, TradeOrderUpdate, VenueEventLoop,
 };
 use algo_mm_execution::{
     CancelOrderIdentifier, ExecutionVenue, FillLiquidity, LiveOrder, OrderEvent,
@@ -150,13 +150,23 @@ where
         self.runner.venue.market()
     }
 
+    /// A depth snapshot is a whole book, so it reaches the engine as a
+    /// snapshot rather than as the level updates it implies. That is what
+    /// seeds the engine's feed; a strategy quotes nothing until every feed it
+    /// trades on has applied one.
     pub fn on_depth_snapshot(
         &mut self,
         snapshot: &KuruDepthSnapshot,
     ) -> Result<Vec<StrategyEngineCycle>, KuruRuntimeError<S::Error>> {
         let market = self.market().clone();
-        let updates = snapshot.apply_to_feed(&market, &mut self.feed)?;
-        self.apply_book_updates(updates)
+        snapshot.apply_to_feed(&market, &mut self.feed)?;
+        let packet = MarketDataPacket::book_snapshot(BookSnapshot::new(
+            snapshot.timestamp(),
+            market.instrument.clone(),
+            self.feed.buy_book().levels().to_vec(),
+            self.feed.sell_book().levels().to_vec(),
+        ));
+        self.on_market_data_packet(packet)
     }
 
     pub fn load_depth_snapshot<M>(
