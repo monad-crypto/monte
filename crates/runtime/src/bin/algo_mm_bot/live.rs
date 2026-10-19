@@ -7,8 +7,8 @@ use super::*;
 
 /// What the live loop needs from a venue beyond [`ExecutionVenue`].
 pub(super) trait LiveVenue: ExecutionVenue + Sized {
-    /// Names the mode in logs and the NATS client, e.g. `kuru-live`.
-    const LABEL: &'static str;
+    /// Names the venue in startup logs, e.g. `kuru`.
+    const VENUE: &'static str;
 
     /// Venue bookkeeping a market-data packet implies, applied before the
     /// strategy sees it. Returns the order-event cycles of any fills it
@@ -37,25 +37,21 @@ pub(super) fn run_live<V: LiveVenue>(
 
     if settings.max_messages == Some(0) {
         return Ok(format!(
-            "{} runtime assembled: {} subjects={}",
-            V::LABEL,
+            "live runtime assembled: {} venue={} subjects={}",
             config_path.to_string_lossy(),
+            V::VENUE,
             subjects.join(",")
         ));
     }
 
     println!(
-        "{} connecting to {} subscribed to {}",
-        V::LABEL,
+        "live venue={} connecting to {} subscribed to {}",
+        V::VENUE,
         settings.nats_label,
         subjects.join(",")
     );
-    let mut client = NatsClient::connect(
-        &settings.nats_addr,
-        &format!("algo-mm-{}-bot", V::LABEL),
-        &subjects,
-    )
-    .map_err(|error| CliError::Live(format!("{error:#}")))?;
+    let mut client = NatsClient::connect(&settings.nats_addr, "algo-mm-live-bot", &subjects)
+        .map_err(|error| CliError::Live(format!("{error:#}")))?;
     let mut stats = ShadowLiveStats::default();
     let comms = start_strategy_comms(config, prod_strategy_id, &settings)?;
     runtime.strategy_log.attach(&comms);
@@ -162,10 +158,7 @@ fn stop_after_error<V: LiveVenue>(
     reason: &str,
     error: CliError,
 ) -> CliError {
-    eprintln!(
-        "{} fatal error ({reason}): {error}; attempting graceful shutdown",
-        V::LABEL
-    );
+    eprintln!("live fatal error ({reason}): {error}; attempting graceful shutdown");
     runtime
         .strategy_log
         .error(now_timestamp_ns(), format!("fatal {reason}: {error}"));
@@ -207,8 +200,7 @@ fn cancel_open_orders_for_shutdown<V: LiveVenue>(
 ) -> Result<String, CliError> {
     let grace = runtime.shutdown_grace();
     eprintln!(
-        "{} graceful shutdown requested ({reason}); canceling open orders for up to {}s",
-        V::LABEL,
+        "live graceful shutdown requested ({reason}); canceling open orders for up to {}s",
         grace.as_secs()
     );
     let deadline = Instant::now() + grace;
@@ -226,8 +218,7 @@ fn cancel_open_orders_for_shutdown<V: LiveVenue>(
         let open_orders = runtime.open_order_count();
         if open_orders == 0 || Instant::now() >= deadline {
             return Ok(format!(
-                "{} graceful shutdown reason={reason} open_orders={open_orders} {}",
-                V::LABEL,
+                "live graceful shutdown reason={reason} open_orders={open_orders} {}",
                 stats.status_line(runtime.post_trade_metrics())
             ));
         }
@@ -302,29 +293,14 @@ fn drain_controls<V: LiveVenue>(
 
 /// Escalate an order whose cancel keeps being rejected: graceful shutdown at 3
 /// rejects, an immediate stop at 6. Batch rollbacks do not count.
+#[derive(Default)]
 pub(super) struct CancelRejectPolicy {
-    label: &'static str,
     pub(super) counts: BTreeMap<ClientOrderId, usize>,
     shutdown_client_order_id: Option<ClientOrderId>,
     stop_client_order_id: Option<ClientOrderId>,
 }
 
-impl Default for CancelRejectPolicy {
-    fn default() -> Self {
-        Self::new("live")
-    }
-}
-
 impl CancelRejectPolicy {
-    fn new(label: &'static str) -> Self {
-        Self {
-            label,
-            counts: BTreeMap::new(),
-            shutdown_client_order_id: None,
-            stop_client_order_id: None,
-        }
-    }
-
     pub(super) fn record_cycles(&mut self, cycles: &[StrategyEngineOrderEventCycle]) {
         for cycle in cycles {
             if let Some(event) = cycle.applied_order_event.as_ref() {
@@ -344,15 +320,13 @@ impl CancelRejectPolicy {
                 *count += 1;
                 if *count == 3 && self.shutdown_client_order_id.is_none() {
                     eprintln!(
-                        "{} cancel rejected 3 times for {}; requesting graceful shutdown",
-                        self.label, client_order_id
+                        "live cancel rejected 3 times for {client_order_id}; requesting graceful shutdown"
                     );
                     self.shutdown_client_order_id = Some(client_order_id.clone());
                 }
                 if *count >= 6 && self.stop_client_order_id.is_none() {
                     eprintln!(
-                        "{} cancel rejected 6 times for {}; stopping immediately",
-                        self.label, client_order_id
+                        "live cancel rejected 6 times for {client_order_id}; stopping immediately"
                     );
                     self.stop_client_order_id = Some(client_order_id.clone());
                 }
@@ -429,7 +403,7 @@ impl<V: LiveVenue> LiveRuntime<V> {
             last_status_publish: None,
             status_dirty: false,
             action_diagnostics: strategy_control::StrategyActionDiagnostics::default(),
-            cancel_reject_policy: CancelRejectPolicy::new(V::LABEL),
+            cancel_reject_policy: CancelRejectPolicy::default(),
             shutdown_grace,
             strategy_log: strategy_control::StrategyLog::disabled(),
         })

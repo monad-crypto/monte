@@ -37,7 +37,7 @@ pub(super) fn kuru_live_runtime(
 }
 
 impl LiveVenue for KuruLiveVenue {
-    const LABEL: &'static str = "kuru-live";
+    const VENUE: &'static str = "kuru";
 
     /// Track which orders the book shows, so cancels of vanished orders are
     /// expired locally; and turn trades against our orders into passive fills,
@@ -136,7 +136,7 @@ impl<C> KuruLiveSafetyVenue<C> {
             return false;
         }
         eprintln!(
-            "kuru-live suppressing cancel for {} venue_order_id={} because it is absent from the local order book",
+            "kuru suppressing cancel for {} venue_order_id={} because it is absent from the local order book",
             request.client_order_id, venue_order_id
         );
         self.forget_client_order(&request.client_order_id);

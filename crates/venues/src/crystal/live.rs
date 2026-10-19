@@ -208,7 +208,7 @@ impl<T: CrystalTransport> Worker<T> {
             Err(failure) => {
                 self.poll_failures += 1;
                 eprintln!(
-                    "crystal-live poll failed ({} in a row): {failure}",
+                    "crystal poll failed ({} in a row): {failure}",
                     self.poll_failures
                 );
                 if self.poll_failures >= self.settings.max_consecutive_poll_failures {

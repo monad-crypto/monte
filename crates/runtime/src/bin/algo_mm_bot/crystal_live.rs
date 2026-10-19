@@ -25,7 +25,7 @@ pub(super) fn crystal_live_runtime(
 }
 
 impl LiveVenue for CrystalLiveExecutionVenue {
-    const LABEL: &'static str = "crystal-live";
+    const VENUE: &'static str = "crystal";
 
     /// Nothing to do. Crystal's venue reports maker fills from its own log
     /// polling, filtered to our account, so deriving fills from market data as

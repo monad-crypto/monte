@@ -1540,12 +1540,12 @@ mod tests {
     fn fatal_live_error_includes_successful_shutdown_summary() {
         let error = live_error_after_shutdown_result(
             CliError::Live("rpc send failed".to_owned()),
-            Ok("kuru-live graceful shutdown reason=venue_error open_orders=0".to_owned()),
+            Ok("live graceful shutdown reason=venue_error open_orders=0".to_owned()),
         );
 
         assert_eq!(
             error.to_string(),
-            "fatal live error: rpc send failed; graceful shutdown completed: kuru-live graceful shutdown reason=venue_error open_orders=0"
+            "fatal live error: rpc send failed; graceful shutdown completed: live graceful shutdown reason=venue_error open_orders=0"
         );
     }
 
