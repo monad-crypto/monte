@@ -16,6 +16,12 @@
   messages. Do not introduce a synonym for a term it defines; when touching
   code that uses a name the glossary lists as replaced, prefer the canonical
   term in new code.
+- Until the code is renamed, the terms below map to these names:
+  - Signal replay: the `signal_dump` binary and `DataCaptureSpec`. Signal
+    replay tests are `tests/test_*capture*.py`.
+  - Recorders: the `*_market_data_writer` binaries, plus
+    `kuru_historical_market_data_writer`, `perpl_backfill`, and
+    `drake_backfill`, which production also runs as recorders.
 
 ## Python And Rust Module Size
 
@@ -30,60 +36,66 @@
 
 ## New Signals
 
-- When adding a new signal, add a capture test with reasonable sampling that
-  exercises interesting points in time. Prefer `TradeSampler` when trade-time
-  behavior matters, or `EOPSignalSampler` around the new signal when
+- When adding a new signal, add a signal replay test with reasonable sampling
+  that exercises interesting points in time. Prefer `TradeSampler` when
+  trade-time behavior matters, or `EOPSignalSampler` around the new signal when
   end-of-packet behavior matters. An `Expression` such as `signal > X` can be a
   useful way to sample only meaningful changes.
-- The capture test should always also capture enough context to understand the
-  market state: best bid price, best bid quantity, best ask quantity, best ask
-  price (`BP`, `BQ`, `AQ`, `AP`), `TradeAttrImpulse(signed_quantity)`, and
+- The signal replay test should always also include enough context to
+  understand the market state: best bid price, best bid quantity, best ask
+  quantity, and best ask price (`BookField(instrument, side, field, 0)`, which
+  writes `best_bid_price_0`, `best_bid_quantity_0`, `best_ask_quantity_0`, and
+  `best_ask_price_0`), `TradeAttrImpulse(signed_quantity)`, and
   `TradeAttrImpulse(price)`.
 - The fixture should contain at least 200 rows so there is enough data to reason
   about the signal behavior.
 
 ## New Market Data Sources
 
-- Every capture writer, and every backfill path for it, must write one file per
+- Every recorder, and every backfill path for it, must write one segment per
   instrument and stream per UTC-aligned 15-minute window (`SEGMENT_SECONDS=900`,
   the production setting for every service). Request batching, polling
-  intervals, catch-up, and restarts must not change file boundaries: buffer or
-  append until the window closes, and never let a file span two windows. Only
-  the first window of a capture or backfill may be partial. A restart mid-window
-  must resume into that window's single file (reopen it, or re-fetch the window
-  from a checkpoint) rather than leave a second file for the same window.
-- Order-by-order sources must also write a full book snapshot every minute,
-  in their own snapshot stream (so also one file per window), so replay can
+  intervals, catch-up, and restarts must not change segment boundaries: buffer
+  or append until the window closes, and never let a segment span two windows.
+  Only the first window of a recording or backfill may be partial. A restart
+  mid-window must resume into that window's single segment (reopen it, or
+  re-fetch the window from a checkpoint) rather than leave a second segment for
+  the same window.
+- Order-by-order venues must also write a full book snapshot every minute,
+  in their own snapshot stream (so also one segment per window), so replay can
   seed close to any start time.
-- New on-chain (EVM log) sources should implement `OnchainVenue` on the shared
-  engine in `crates/market_data/src/onchain/` rather than a new capture loop;
-  it already provides finality, windows, snapshots, checkpoints, the spool, and
-  the live feed.
-- Every capture writer must announce each finalized archive file to the segment
-  spool (`MARKET_DATA_SEGMENT_SPOOL`). The variable is required: resolve it with
-  `avro_files::require_segment_spool` at startup so a misconfigured writer fails
-  immediately instead of capturing into a tree nothing registers. A run that
-  means to go unregistered sets `none`. Rotating writers get this from
-  `avro_files::finalize_avro_file`; writers that publish complete files directly
-  must call `avro_files::write_segment_spool_event`. Without it, files stay on
-  the capture host: they are never registered in `market_data_segments`, never
-  uploaded, and never shown on the dashboard.
+- New on-chain (EVM log) venues should implement `OnchainVenue` on the shared
+  on-chain recorder in `crates/market_data/src/onchain/` rather than a new
+  recording loop; it already provides finality, windows, snapshots,
+  checkpoints, the spool, and the live stream.
+- Every recorder must announce each finalized segment to the segment spool
+  (`MARKET_DATA_SEGMENT_SPOOL`). The variable is required: resolve it with
+  `avro_files::require_segment_spool` at startup so a misconfigured recorder
+  fails immediately instead of recording into a tree nothing registers. A run
+  that means to go unregistered, including a test, sets `none`. Rotating
+  recorders get this from `avro_files::finalize_avro_file`; recorders that
+  publish complete segments directly must call
+  `avro_files::write_segment_spool_event`. Without it, segments stay on the
+  recording host: they are never registered in the segment index
+  (`market_data_segments`), never uploaded, and never shown on the Data
+  Dashboard.
 - Make `classify_partition` in `src/algo_trading/market_data/catalog.py` map the
-  writer's on-disk path layout to an instrument. Spool ingestion leaves
+  recorder's on-disk path layout to an instrument. Spool ingestion leaves
   unmapped events queued. Check in the market config the mapping needs under
   `crates/market_data/config/`.
-- Run the writer as a capture service that sets `MARKET_DATA_SEGMENT_SPOOL`,
-  for example one generated from the production services config. Then confirm
+- Run the recorder as a service that sets `MARKET_DATA_SEGMENT_SPOOL`, for
+  example one generated from the production services config (currently under
+  `capture_services`, as `algo-mm-capture-<name>.service`). Then confirm
   its rows appear in `market_data_segments` with status `uploaded`.
 
-## Signal And Feed Parser Changes
+## Signal And Venue Parser Changes
 
-- Before modifying a signal or feed parser, check whether the repo already has
-  sufficient capture tests that show the current behavior.
-- If coverage is not sufficient, add the missing capture tests and commit them
-  in an earlier commit before changing the signal or parser.
-- After making the signal or parser change, inspect the capture test diffs and
-  ensure the behavior change is reflected in a way that makes sense.
+- Before modifying a signal or venue parser, check whether the repo already has
+  sufficient signal replay tests that show the current behavior.
+- If coverage is not sufficient, add the missing signal replay tests and commit
+  them in an earlier commit before changing the signal or parser.
+- After making the signal or parser change, inspect the signal replay test
+  diffs and ensure the behavior change is reflected in a way that makes sense.
 
 ## Actor And Strategy Logic Changes
 
@@ -99,21 +111,22 @@
 ## Performance Optimization Workflow
 
 - When optimizing code performance, the user will usually name one or more
-  target capture or simulation fixtures.
+  target signal replay or simulation fixtures.
 - Profile the named target fixtures before changing code and record the
   baseline timing/profile numbers.
 - Make the optimization, then rerun profiling on the same target fixtures with
   the same command, data, and build mode.
-- If the change improves performance, run all capture and simulation fixture
+- If the change improves performance, run all signal replay and simulation
   tests and ensure none broke before committing:
-  `PYTHONPATH=src python3 -m unittest tests.test_data_capture tests.test_strategy_simulation`.
+  `PYTHONPATH=src python3 -m unittest discover -s tests -p 'test_*capture*.py'`
+  and `PYTHONPATH=src python3 -m unittest tests.test_strategy_simulation`.
 - Commit the optimization only after the profile comparison is positive and the
   fixture suites pass.
 
-## Capture Test Diffs
+## Signal Replay Test Diffs
 
-- When changing or regenerating capture tests, review the fixture and snapshot
-  diffs from the perspective of an independent reviewer.
+- When changing or regenerating signal replay tests, review the fixture diffs
+  from the perspective of an independent reviewer.
 - Confirm that every changed row, column, timestamp, and value is explained by
   the intended code or spec change.
 - Treat unrelated fixture churn, suspicious missing rows, unexpected extra rows,
