@@ -1,5 +1,5 @@
 use super::*;
-use std::process::Command;
+use std::process::{self, Command};
 
 fn temp_dir(name: &str) -> std::path::PathBuf {
     let dir = std::env::temp_dir().join(format!("archive_lock_{name}_{}", process::id()));

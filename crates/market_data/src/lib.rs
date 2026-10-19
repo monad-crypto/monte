@@ -31,6 +31,7 @@ pub mod monad_blocks;
 pub mod okx;
 mod onchain;
 pub mod perpl;
+pub mod process_lock;
 mod quantity_scaling;
 pub mod replay;
 mod rotating_writer;
