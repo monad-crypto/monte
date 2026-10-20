@@ -18,6 +18,18 @@
   term in new code.
 - Signal sampling tests are `tests/test_*signal_sampling*.py`.
 
+## Running Tests
+
+- Before opening a PR, run the full Rust and Python suites, whatever the
+  change touches:
+  `cargo test --workspace` and
+  `PYTHONPATH=src python3 -m unittest discover -s tests`.
+  The Python signal replay tests build and run the recorder and
+  `signal_sampling` binaries, so a Rust-only change can break them.
+- The Python suite needs Python 3.10 or newer. Where `python3` is older, use a
+  newer interpreter such as `python3.12`.
+- CI runs both suites on every PR (`.github/workflows/tests.yml`).
+
 ## Python And Rust Module Size
 
 - Try to avoid creating long Python or Rust files (>800 LOC). If a file grows
