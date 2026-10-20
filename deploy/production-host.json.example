@@ -14,5 +14,5 @@
   "rust_toolchain": "1.95.0",
   "bootstrap": true,
   "build_release": true,
-  "enable_capture_services": true
+  "enable_recorders": true
 }

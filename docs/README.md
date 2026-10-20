@@ -8,7 +8,7 @@ the resulting datasets.
 
 ## Introduction
 
-Start with [the quickstart guide](quickstart.md): set up a server, capture data,
+Start with [the quickstart guide](quickstart.md): set up a server, record data,
 check coverage, fit a model, and build a production strategy.
 
 For the Python research workflow, see
@@ -90,7 +90,7 @@ How orders behave once a strategy sends them, and where replay and live differ.
 
 - [Deployment](operations/deployment.md)
 - [Running Live Strategies](operations/live-strategies.md)
-- [Market Data Capture Dashboard](operations/dashboard.md)
+- [Data Dashboard](operations/dashboard.md)
 - [Market Data Correctness](core-workflow/market-data-correctness.md)
 - [Market Stats](core-workflow/market-stats.md)
 - [Data Backfill](operations/data-backfill.md)

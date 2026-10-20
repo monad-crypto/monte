@@ -1,4 +1,4 @@
-//! Drake as an [`OnchainVenue`] for the shared capture engine.
+//! Drake as an [`OnchainVenue`] for the shared recorder engine.
 //!
 //! Drake spreads one market's events across two contracts: order placement
 //! and cancellation come from the shared trading contract, matching from the

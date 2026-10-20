@@ -74,7 +74,7 @@ impl RunConfig {
         for ignored in ["CONFIRMATIONS", "CRYSTAL_SNAPSHOT_INTERVAL_BLOCKS"] {
             if env::var_os(ignored).is_some() {
                 eprintln!(
-                    "{ignored} is ignored: capture follows finalized blocks and snapshots every minute"
+                    "{ignored} is ignored: recording follows finalized blocks and snapshots every minute"
                 );
             }
         }
@@ -112,7 +112,7 @@ impl RunConfig {
     }
 }
 
-/// Run `venue` as configured: a bounded backfill, or follow-mode capture that
+/// Run `venue` as configured: a bounded backfill, or follow-mode recording that
 /// publishes to the live feed as `publisher`.
 pub(crate) async fn run<V: OnchainVenue>(
     venue: V,
@@ -168,7 +168,7 @@ pub(crate) async fn run_with_source<V: OnchainVenue>(
             let mut engine = Engine::open(venue, source, &settings, start).await?;
             let mut no_live = NoLive;
             engine
-                .capture_to(source, &settings, &mut no_live, end)
+                .record_to(source, &settings, &mut no_live, end)
                 .await?;
             engine.finish(source, &settings).await
         }
@@ -197,7 +197,7 @@ pub(crate) async fn run_with_source<V: OnchainVenue>(
     }
 }
 
-/// Capture each block once it is finalized. Live publishing starts after the
+/// Record each block once it is finalized. Live publishing starts after the
 /// first catch-up, so a restart's re-fetch of the open window stays silent.
 async fn follow<V: OnchainVenue>(
     venue: V,
@@ -209,13 +209,16 @@ async fn follow<V: OnchainVenue>(
 ) -> Result<()> {
     let label = venue.exchange();
     let mut engine = Engine::open(venue, source, settings, start).await?;
-    eprintln!("{label} capture starting at block {}", engine.next_block());
+    eprintln!(
+        "{label} recording starting at block {}",
+        engine.next_block()
+    );
     let mut live = false;
     loop {
         let finalized = tracker
             .finalized_after(engine.next_block().saturating_sub(1))
             .await?;
-        engine.capture_to(source, settings, sink, finalized).await?;
+        engine.record_to(source, settings, sink, finalized).await?;
         if !live {
             engine.start_live(sink);
             live = true;
@@ -243,7 +246,7 @@ mod tests {
 
     use crate::test_env::with_env;
 
-    /// A writer with no spool captures into a tree nothing ever registers or
+    /// A recorder with no spool records into a tree nothing ever registers or
     /// uploads, which looks identical to working. Refuse it rather than warn.
     #[test]
     fn an_unset_segment_spool_is_refused() {

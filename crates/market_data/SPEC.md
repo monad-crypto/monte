@@ -3,9 +3,9 @@
 This document is the durable implementation contract for the
 `algo-mm-market-data` crate: Avro storage layouts, replay semantics, and the
 exchange parser/normalization behavior used by the
-`algo-mm-market-data-archive` and `algo-mm-market-data-backfill` binaries.
-Operational setup for live-only websocket capture is kept in
-[LIVE_CAPTURE_SETUP.md](LIVE_CAPTURE_SETUP.md).
+`algo-mm-market-data-recorder` and `algo-mm-market-data-backfill` binaries.
+Operational setup for live-only websocket recording is kept in
+[RECORDER_SETUP.md](RECORDER_SETUP.md).
 
 Quantity conversion is controlled by
 [`config/instrument-metadata.json`](config/instrument-metadata.json), keyed by
@@ -18,11 +18,11 @@ override configuration, contract values, and stats backfills.
 
 Related documents:
 
-- Live-only writer setup and output path summaries for Binance, Bybit, Lighter,
+- Live-only recorder setup and output path summaries for Binance, Bybit, Lighter,
   OKX, Hyperliquid, and Coinbase live in
-  [LIVE_CAPTURE_SETUP.md](LIVE_CAPTURE_SETUP.md).
-- Kuru and Perpl sections below describe the chain/RPC writer behavior
-  implemented by `algo-mm-market-data-backfill` binaries using schemas and
+  [RECORDER_SETUP.md](RECORDER_SETUP.md).
+- Kuru and Perpl sections below describe the chain/RPC recorder behavior
+  implemented by `algo-mm-market-data-recorder` binaries using schemas and
   helpers from this crate.
 
 ## Contents
@@ -32,7 +32,7 @@ Related documents:
 - [Replay Contract](#replay-contract)
 - [Timestamp Basis](#timestamp-basis)
   - [Clock field per venue](#clock-field-per-venue)
-- [Kuru Market Data Writer Behavior](#kuru-market-data-writer-behavior)
+- [Kuru Recorder Behavior](#kuru-recorder-behavior)
   - [Purpose](#purpose)
   - [Scope](#scope)
   - [Event Source](#event-source)
@@ -46,7 +46,7 @@ Related documents:
   - [Reorg Handling](#reorg-handling)
   - [Configuration](#configuration)
   - [Consumer Contract](#consumer-contract)
-- [Perpl Market Data Writer Behavior](#perpl-market-data-writer-behavior)
+- [Perpl Recorder Behavior](#perpl-recorder-behavior)
   - [Purpose](#purpose-1)
   - [Event Source](#event-source-1)
   - [Avro Files](#avro-files-1)
@@ -55,7 +55,7 @@ Related documents:
   - [File Rotation](#file-rotation-1)
   - [Persistence and Resume](#persistence-and-resume-1)
   - [Configuration](#configuration-1)
-- [Crystal Market Data Writer Behavior](#crystal-market-data-writer-behavior)
+- [Crystal Recorder Behavior](#crystal-recorder-behavior)
   - [Purpose](#purpose-2)
   - [Event Source](#event-source-2)
   - [Avro Files](#avro-files-2)
@@ -63,7 +63,7 @@ Related documents:
   - [Persistence and Resume](#persistence-and-resume-2)
   - [Configuration](#configuration-2)
   - [Consumer Contract](#consumer-contract-1)
-- [KURU2 Market Data Writer Behavior](#kuru2-market-data-writer-behavior)
+- [KURU2 Recorder Behavior](#kuru2-recorder-behavior)
   - [Purpose](#purpose-3)
   - [Event Source](#event-source-3)
   - [Avro Files](#avro-files-3)
@@ -73,8 +73,8 @@ Related documents:
 
 ## Hyperliquid Public Market Data
 
-Hyperliquid support captures public websocket market data for aggregate L2
-books and trades. The writer subscribes to all three public feeds for each
+Hyperliquid support records public websocket market data for aggregate L2
+books and trades. The recorder subscribes to all three public feeds for each
 configured coin:
 
 - `l2Book`
@@ -98,13 +98,13 @@ data/
 The authoritative schema is
 [schemas/hyperliquid_market_event.avsc](schemas/hyperliquid_market_event.avsc).
 
-Live websocket capture opens the first file with `<segment_start_ns>` equal to
-the capture start timestamp. The writer cuts over at even `SEGMENT_SECONDS`
+Live websocket recording opens the first file with `<segment_start_ns>` equal to
+the recording start timestamp. The recorder cuts over at even `SEGMENT_SECONDS`
 boundaries (default 900) measured from the Unix epoch, such as `:00`, `:15`,
 `:30`, while keeping the websocket connection open. The first file after
 process start can therefore be shorter than the interval. Files are created as
-`<segment_start_ns>.avro`; when a file is closed, the writer reads the Avro
-rows and renames it to `<segment_start_ns>_<segment_end_ns>.avro`, clipped at the writer's stop for
+`<segment_start_ns>.avro`; when a file is closed, the recorder reads the Avro
+rows and renames it to `<segment_start_ns>_<segment_end_ns>.avro`, clipped at the recorder's stop for
 the last file of a run.
 
 `l2Book` rows are full aggregate book snapshots for the levels Hyperliquid
@@ -121,9 +121,9 @@ side codes are normalized as `B`/`Buy` -> `Buy` and `A`/`Sell` -> `Sell`.
 
 ## Coinbase Advanced Trade Public Market Data
 
-Coinbase capture uses the Advanced Trade Market Data endpoint.
-This is the endpoint selected by the checked-in writer.
-The writer subscribes to:
+Coinbase recording uses the Advanced Trade Market Data endpoint.
+This is the endpoint selected by the checked-in recorder.
+The recorder subscribes to:
 
 - `level2`
 - `market_trades`
@@ -146,8 +146,8 @@ data/
 The authoritative schema is
 [schemas/coinbase_market_event.avsc](schemas/coinbase_market_event.avsc).
 
-Live websocket capture follows the same segment naming contract as Hyperliquid:
-the first segment starts at capture start, configured `SEGMENT_SECONDS` segments
+Live websocket recording follows the same segment naming contract as Hyperliquid:
+the first segment starts at recording start, configured `SEGMENT_SECONDS` segments
 close on even interval boundaries, and closed files are finalized from
 `START.avro` to `START_STOP.avro` naming the interval the file covers (see
 [Timestamp Basis](#timestamp-basis)).
@@ -195,7 +195,7 @@ in research. There is one exception: **on-chain venues** (Crystal, Kuru,
 KURU2, Perpl, Drake) use the timestamp of the block that contains the event.
 
 The exception is per venue, not per mode: it holds in live as well as replay.
-On-chain history is mostly back-generated from the chain rather than captured
+On-chain history is mostly back-generated from the chain rather than recorded
 live, so for most of it there is no meaningful receive time at all, only
 whenever the backfill happened to run. The block is the ordering the chain
 itself gives, and it is the only clock a backfilled range and a live feed can
@@ -216,7 +216,7 @@ packet whenever it arrives, which is that same clock.
 | Crystal, Kuru, KURU2, Perpl, Drake | `timestampNs`, the block time | — |
 | On-chain snapshot streams | `snapshotTimestampNs`, the block time | — |
 
-Two things the field names do not say. Receive time is the capture writer's
+Two things the field names do not say. Receive time is the recorder's
 own clock for the websocket venues, but for Databento it is `ts_recv` as the
 DBN message carries it, which is Databento's gateway rather than our host.
 And HelloTrade is off-chain and stores receive time, but under `timestampNs`
@@ -233,7 +233,7 @@ That basis decides three things together, and they have to agree:
 
 Archive files are named for the interval they cover, not for the rows in
 them: `<window_start_ns>_<window_end_ns>`, clipped at the run's start for its
-first file and at the writer's stop for its last. A file never claims coverage
+first file and at the recorder's stop for its last. A file never claims coverage
 it does not have, and consecutive files leave no gap.
 
 Archives written before that was true are named from their last row, and
@@ -244,13 +244,13 @@ and leaves it to each reader's own row filter to decide what is in range.
 A second is far wider than the worst gap observed in practice, which is
 around 200ms.
 
-## Kuru Market Data Writer Behavior
+## Kuru Recorder Behavior
 
 ### Purpose
 
-The Kuru writer behavior is implemented by `algo-mm-market-data-backfill`
-entrypoints, as a plugin for the shared on-chain capture engine (see
-[On-chain Capture Engine](#on-chain-capture-engine)). It:
+The Kuru recorder behavior is implemented by `algo-mm-market-data-recorder`
+entrypoints, as a plugin for the shared on-chain recorder engine (see
+[On-chain Recording Engine](#on-chain-recording-engine)). It:
 
 1. Reads Kuru order book events from Monad JSON-RPC logs.
 2. Writes an append-only order-by-order market event feed to disk.
@@ -276,9 +276,9 @@ The Rust program is responsible for:
 - Persisting a complete derived book snapshot once per minute in Avro OCF.
 - Resuming from the last processed position without duplicating output.
 
-The writer has two modes. If `END_BLOCK` is set, it is a bounded historical
+The recorder has two modes. If `END_BLOCK` is set, it is a bounded historical
 backfill run and exits after finalizing files through that block. If
-`END_BLOCK` is not set, it is a live capture process: it resumes from its
+`END_BLOCK` is not set, it is a live recording process: it resumes from its
 checkpoint, catches up to the latest finalized block, follows `monadNewHeads`
 (see [Finalized Block Tracking](#finalized-block-tracking)), and keeps running.
 `START_BLOCK` is only valid together with `END_BLOCK`.
@@ -356,10 +356,10 @@ Where:
 - `YYYY/MM/DD` is derived from the window start in UTC
 - `<window_start_ns>` is the inclusive window start in Unix epoch nanoseconds
 - Files are created as `<window_start_ns>.avro`; when a file stops being
-  written, the writer reads the Avro rows and renames it to
-  `<window_start_ns>_<window_end_ns>.avro`, clipped at the writer's stop for
+  written, the recorder reads the Avro rows and renames it to
+  `<window_start_ns>_<window_end_ns>.avro`, clipped at the recorder's stop for
   the last file of a run
-- `<writer_run_id>` identifies the writer run or configured market set
+- `<writer_run_id>` identifies the recorder run or configured market set
 
 The authoritative Avro schemas are:
 
@@ -595,7 +595,7 @@ Assignment rules:
 - snapshot rows are written to the file whose window contains
   `snapshotTimestampNs`
 
-Writers must close the current file and open the next window file when the
+Recorders must close the current file and open the next window file when the
 window changes. File creation must be idempotent, and appends must preserve
 valid Avro OCF output.
 
@@ -631,18 +631,18 @@ mutation rules as live ingestion.
 Checkpoint writes should be atomic: write to a temporary file, flush it, then
 rename it into place.
 
-The checkpoint is a writer-level resume file, not a market data partition. A
-single writer process may be responsible for multiple markets, so one
+The checkpoint is a recorder-level resume file, not a market data partition. A
+single recorder process may be responsible for multiple markets, so one
 `checkpoint_path` should contain the global ingestion cursor plus the per-market
 state needed to resume every configured market. Do not put a market address in
-the checkpoint path unless the writer run is intentionally scoped to that one
+the checkpoint path unless the recorder run is intentionally scoped to that one
 market.
 
 ### Reorg Handling
 
-The writer processes only finalized blocks, so archived and published events
+The recorder processes only finalized blocks, so archived and published events
 cannot be reorganized away; `CONFIRMATIONS` is ignored.
-The writer can retain source block hashes in checkpoint position metadata.
+The recorder can retain source block hashes in checkpoint position metadata.
 It does not implement automatic checkpoint-hash validation and rewind.
 
 ### Finalized Block Tracking
@@ -650,13 +650,13 @@ It does not implement automatic checkpoint-hash validation and rewind.
 Monad announces each block as `Proposed`, `Voted`, `Finalized` (about 0.65s
 after proposal), and `Verified`. The shared tracker
 ([src/monad_blocks.rs](src/monad_blocks.rs)) subscribes to `monadNewHeads`, and
-each `Finalized` notification lets a writer capture through that block with its
+each `Finalized` notification lets a recorder record through that block with its
 usual `eth_getLogs` requests. After a websocket drop it reconnects with backoff
 and reads the finalized head over RPC, so missed notifications only delay
-capture. Without a websocket URL, or on an endpoint without `monadNewHeads`, it
+recording. Without a websocket URL, or on an endpoint without `monadNewHeads`, it
 polls `eth_getBlockByNumber("finalized")`. The tracker also reports proposals
 that a competing block replaced at the same height, which are logged as
-abandoned. The Kuru, Crystal, and KURU2 writers use it.
+abandoned. The Kuru, Crystal, and KURU2 recorders use it.
 
 After a chain reorganization, inspect affected files and checkpoint state.
 Rebuild affected history from a verified boundary in an isolated data root.
@@ -688,8 +688,8 @@ Historical replay reads the checked-in canonical config file directly.
 
 The market data config path is read from `MARKET_DATA_CONFIG` or
 `KURU_MARKET_DATA_CONFIG`. Because `MARKET_DATA_CONFIG` is checked first,
-supervised multi-writer deployments should avoid setting the generic variable
-globally for Kuru. If no config path is set, the writer falls back to
+supervised multi-recorder deployments should avoid setting the generic variable
+globally for Kuru. If no config path is set, the recorder falls back to
 `MARKET_SYMBOL` / `MARKET_ADDRESS`, then to the built-in MON/USDC default.
 
 The environment variable name for the root market data folder is
@@ -703,17 +703,17 @@ from the checked-in market data config:
 - `RPC_WEBSOCKET_URL` / `WS_RPC_URL`: websocket endpoint for `monadNewHeads`.
 - `START_BLOCK`: first block for a bounded backfill, required with `END_BLOCK`.
   In live mode it is only the fallback when there is no checkpoint; omit it and
-  capture starts at the finalized head.
+  recording starts at the finalized head.
 - `END_BLOCK`: final block for a bounded backfill, and must already be
-  finalized. When omitted, the writer runs in live mode from its checkpoint.
+  finalized. When omitted, the recorder runs in live mode from its checkpoint.
 - `WRITE_START_NS`: optional inclusive persisted timestamp lower bound.
 - `WRITE_END_NS`: optional exclusive persisted timestamp upper bound.
 - `SEGMENT_SECONDS`: UTC-aligned window for incremental files and snapshots
-  (default 900, as for every writer on the engine).
+  (default 900, as for every recorder on the engine).
 - `MARKET_DATA_CONFIG_REFRESH_SECONDS` / `CONFIG_REFRESH_SECONDS`: optional
   live-mode config-file mtime check interval. Defaults to 60 seconds; set to
   `0` to disable. Changed configs are parsed in a background task, and refresh
-  adds newly configured markets to the running writer.
+  adds newly configured markets to the running recorder.
 - `AVRO_CODEC`: Avro OCF codec.
 - `CHECKPOINT_PATH`: override for the checkpoint path. The default is
   `MARKET_DATA_ROOT/kuru/checkpoints/kuru-market-data.checkpoint.json`.
@@ -738,11 +738,11 @@ position.
 The snapshot feed is derived from the same in-memory book as the incremental
 feed, so both feeds must agree at every snapshot boundary.
 
-## Perpl Market Data Writer Behavior
+## Perpl Recorder Behavior
 
 ### Purpose
 
-The Perpl writer behavior is implemented by `algo-mm-market-data-backfill`
+The Perpl recorder behavior is implemented by `algo-mm-market-data-recorder`
 entrypoints. It:
 
 1. Reads Perpl exchange events from Monad JSON-RPC logs.
@@ -751,7 +751,7 @@ entrypoints. It:
 4. Writes full order-by-order book snapshots at one-minute granularity.
 5. Resumes from the last processed position without duplicating output.
 
-Like Kuru, Perpl has two modes. If `END_BLOCK` is set, the writer performs a
+Like Kuru, Perpl has two modes. If `END_BLOCK` is set, the recorder performs a
 bounded historical backfill and exits after finalizing files through that block.
 If `END_BLOCK` is omitted, it resumes from its checkpoint, catches up to the
 finalized head, subscribes to websocket `newHeads`, and keeps running.
@@ -769,7 +769,7 @@ Perpl market selection belongs in
 contains the chain id, the exchange instance address, and the configured market
 ids, symbols, price decimals, and size decimals.
 
-The writer fetches logs for the configured exchange instance address and decodes
+The recorder fetches logs for the configured exchange instance address and decodes
 the Perpl exchange events needed to reconstruct the book and persisted event
 feed:
 
@@ -827,8 +827,8 @@ Where:
 - `YYYY/MM/DD` is derived from the window start in UTC.
 - `<window_start_ns>` is the inclusive window start in Unix epoch nanoseconds.
 - Files are created as `<window_start_ns>.avro`; when a file stops being
-  written, the writer reads the Avro rows and renames it to
-  `<window_start_ns>_<window_end_ns>.avro`, clipped at the writer's stop for
+  written, the recorder reads the Avro rows and renames it to
+  `<window_start_ns>_<window_end_ns>.avro`, clipped at the recorder's stop for
   the last file of a run.
 
 The authoritative Avro schemas are:
@@ -869,20 +869,20 @@ preceding `OrderRequest` context in the same transaction. Auxiliary events still
 advance the replay block clock. Old files without explicit expiry records remove
 expired depth at the next known block; exact empty-block timing requires rebuilding.
 
-The writer emits synthetic `OrderExpired` records after all real events in the
+The recorder emits synthetic `OrderExpired` records after all real events in the
 expiry block, including blocks with no market logs. Their transaction/log indices
 are `i64::MAX`. Orders remain executable during their expiry block. Snapshots
 before that block retain the order. Expired metadata is excluded from displayed
 depth but retained in checkpoints so a later change can recover its side.
 
 Every path reports an expiry as the `OrderExpired` source event type: live
-capture, replay of a recorded `OrderExpired` row, and replay pruning of an old
+recording, replay of a recorded `OrderExpired` row, and replay pruning of an old
 file that has none. The label therefore does not depend on file vintage or on
 whether a run is live or historical. Like the other removal types it carries
 `order_qty_after` of zero, so consumers that only track depth need no change.
 Note that `OrderExpired` is a new live `source_event_type` token, and the live
 consumer rejects tokens it does not know: consumers must be rebuilt against this
-schema before a writer that emits it is deployed.
+schema before a recorder that emits it is deployed.
 
 Same-price quantity reductions retain FIFO priority; increases and price changes
 lose priority. Snapshot, replay, live transport, and simulation preserve this queue
@@ -937,7 +937,7 @@ Market selection belongs in the checked-in canonical market data config file:
 [config/perpl-market-data.json](config/perpl-market-data.json).
 
 The market data config path is read from `PERPL_MARKET_DATA_CONFIG` or
-`MARKET_DATA_CONFIG`. If no config path is set, the writer uses the built-in
+`MARKET_DATA_CONFIG`. If no config path is set, the recorder uses the built-in
 default instance address and market list. The configured `instance_address` may
 be overridden with `PERPL_INSTANCE_ADDRESS` or `INSTANCE_ADDRESS`.
 
@@ -951,11 +951,11 @@ from the checked-in market data config:
 - `RPC_URL` / `HTTP_RPC_URL`: HTTP JSON-RPC endpoint override.
 - `RPC_WEBSOCKET_URL` / `WS_RPC_URL`: websocket endpoint override for live
   wakeups.
-- `CONFIRMATIONS`: ignored, and logged as ignored; the writer follows
+- `CONFIRMATIONS`: ignored, and logged as ignored; the recorder follows
   finalized blocks.
 - `START_BLOCK`: first block for a bounded backfill; valid only with
   `END_BLOCK`.
-- `END_BLOCK`: final block for a bounded backfill. When omitted, the writer
+- `END_BLOCK`: final block for a bounded backfill. When omitted, the recorder
   runs in live mode from its checkpoint.
 - `WRITE_START_NS`: optional inclusive persisted timestamp lower bound.
 - `WRITE_END_NS`: optional exclusive persisted timestamp upper bound.
@@ -963,7 +963,7 @@ from the checked-in market data config:
 - `MARKET_DATA_CONFIG_REFRESH_SECONDS` / `CONFIG_REFRESH_SECONDS`: optional
   live-mode config-file mtime check interval. Defaults to 60 seconds; set to
   `0` to disable. Changed configs are parsed in a background task, and refresh
-  adds newly configured markets to the running writer.
+  adds newly configured markets to the running recorder.
 - `AVRO_CODEC`: Avro OCF codec.
 - `CHECKPOINT_PATH`: override for the checkpoint path.
 - `RPC_TIMEOUT_SECS`: HTTP/websocket RPC timeout.
@@ -972,9 +972,9 @@ from the checked-in market data config:
 
 All timestamps are UTC.
 
-## On-chain Capture Engine
+## On-chain Recording Engine
 
-On-chain venues share one capture loop
+On-chain venues share one recording loop
 ([src/onchain/engine.rs](src/onchain/engine.rs)); each venue implements
 `OnchainVenue` (log filters, applying a block's logs to its book, snapshots, an
 optional chain seed and verification, and an optional market-list poll).
@@ -982,7 +982,7 @@ Crystal, Kuru, KURU2, Perpl, and Drake all use it.
 
 - **Markets**: a venue may change its market list at runtime, for example from
   a config watcher, through `poll_markets`. Kuru and Drake do, so markets can
-  be added or removed without restarting the writer. The engine asks between blocks,
+  be added or removed without restarting the recorder. The engine asks between blocks,
   never inside one, and keys its per-market buffers by the market's archive
   directory rather than by position, so a list that grows or is reordered
   neither loses rows nor misfiles them. A market that joins partway through a
@@ -990,14 +990,14 @@ Crystal, Kuru, KURU2, Perpl, and Drake all use it.
   window of a run; it is announced on the live feed with a book snapshot. A
   market that leaves keeps its buffered rows until that window is published,
   then drops out.
-- **Blocks**: follow mode captures through each finalized block (see
+- **Blocks**: follow mode records through each finalized block (see
   [Finalized Block Tracking](#finalized-block-tracking)); bounded runs cover
   `[START_BLOCK, END_BLOCK]`, and `END_BLOCK` must be finalized. `END_BLOCK`
   alone decides the mode, the same for every venue: setting it makes the run a
   bounded backfill, omitting it follows. `FOLLOW` is accepted but only has to
   agree, so a value contradicting `END_BLOCK` is rejected rather than silently
   winning. `START_BLOCK` is required with `END_BLOCK`; in follow mode it is
-  only the fallback for a first run with nothing archived, and capture starts at
+  only the fallback for a first run with nothing archived, and recording starts at
   the finalized head when unset. Each run logs the mode it resolved to. Logs are
   fetched in `BATCH_BLOCKS` requests (default 100) and applied in chain order.
 - **Windows**: one file per market per dataset per UTC-aligned
@@ -1014,9 +1014,9 @@ Crystal, Kuru, KURU2, Perpl, and Drake all use it.
   opens each run. A venue that bounds which timestamps it persists, through
   `WRITE_START_NS` and `WRITE_END_NS`, may decline a snapshot outside them.
 - **Resume**: there is no checkpoint file. A restart recovers the book from
-  the archive the writer already wrote, through `OnchainVenue::seed`: the
+  the archive the recorder already wrote, through `OnchainVenue::seed`: the
   newest snapshot at or before the target, with at most the minute of blocks
-  after it re-captured. The publish frontier comes from the window file names
+  after it re-recorded. The publish frontier comes from the window file names
   on disk, so a replayed window that was already published is rebuilt in memory
   and not rewritten. Crystal and Drake can also walk the chain when the archive
   has nothing for a market; Perpl cannot, and keeps only its expired-order
@@ -1025,19 +1025,19 @@ Crystal, Kuru, KURU2, Perpl, and Drake all use it.
 - **Spool**: every published file is announced to `MARKET_DATA_SEGMENT_SPOOL`.
 - **Live feed**: follow mode publishes normalized updates on
   `md.<exchange>.<symbol>.default` (subject tokens are lowercased, as for every
-  writer; the envelope payload still carries them uppercased) once it has
+  recorder; the envelope payload still carries them uppercased) once it has
   caught up, starting with a full
   book snapshot of every market, then per-block updates and a book snapshot
   every minute. Bounded runs never publish, and a restart's re-fetch of the open
   window is not republished.
 
-## Crystal Market Data Writer Behavior
+## Crystal Recorder Behavior
 
 ### Purpose
 
-The Crystal writer behavior is implemented by the `crystal_market_data_writer`
-entrypoint, a plugin for the shared on-chain capture engine (see
-[On-chain Capture Engine](#on-chain-capture-engine)). It:
+The Crystal recorder behavior is implemented by the `crystal_recorder`
+entrypoint, a plugin for the shared on-chain recorder engine (see
+[On-chain Recording Engine](#on-chain-recording-engine)). It:
 
 1. Reads Crystal exchange events from Monad JSON-RPC logs.
 2. Keeps a per-order book with raw on-chain sizes, which feeds both the archive
@@ -1048,9 +1048,9 @@ entrypoint, a plugin for the shared on-chain capture engine (see
    checks it against a walk once per window.
 5. Resumes from a checkpoint without losing or duplicating events.
 
-There are two modes. If `END_BLOCK` is set, the writer performs a bounded
-historical backfill and exits after that block. Without it the writer resumes
-from the checkpoint, catches up to the latest finalized block, captures each
+There are two modes. If `END_BLOCK` is set, the recorder performs a bounded
+historical backfill and exits after that block. Without it the recorder resumes
+from the checkpoint, catches up to the latest finalized block, records each
 block as soon as it is finalized, and publishes the live feed.
 
 ### Event Source
@@ -1060,7 +1060,7 @@ Market selection belongs in the Crystal market data config
 `symbol`, contract `address`, `base_decimals`, `quote_decimals`, `scale_factor`,
 `distance`, and `max_levels`.
 
-The writer fetches logs for the router address, filtered to each market, and
+The recorder fetches logs for the router address, filtered to each market, and
 decodes the two order-by-order events (each carries the affected maker order id):
 
 - `OrdersUpdated` — batched per transaction; each entry is an order place,
@@ -1159,15 +1159,15 @@ add/cancel/decrease updates (generic `OrderBookUpdate`), and each `Fill` becomes
 combined trade-and-order update (`TradeOrderUpdate::Crystal`). Only CLOB orders are
 event tracked, so any AMM depth is not represented.
 
-## KURU2 Market Data Writer Behavior
+## KURU2 Recorder Behavior
 
 ### Purpose
 
-The KURU2 writer behavior is implemented by the `kuru2_market_data_writer`
-entrypoint, a plugin for the shared on-chain capture engine (see
-[On-chain Capture Engine](#on-chain-capture-engine)). KURU2 is Kuru's
+The KURU2 recorder behavior is implemented by the `kuru2_recorder`
+entrypoint, a plugin for the shared on-chain recorder engine (see
+[On-chain Recording Engine](#on-chain-recording-engine)). KURU2 is Kuru's
 second-generation spot protocol on Monad mainnet (chain 143): separate
-contracts, events, and archive from Kuru. The writer:
+contracts, events, and archive from Kuru. The recorder:
 
 1. Reads each market's packed book and trade events from Monad JSON-RPC logs.
 2. Keeps a per-order book with raw on-chain sizes, plus passive-band depth,
@@ -1177,9 +1177,9 @@ contracts, events, and archive from Kuru. The writer:
 4. Rebuilds the book from events alone, seeding from the archive's newest
    snapshot, and checks it against `getL2Book` once per window.
 
-There are two modes. If `END_BLOCK` is set, the writer performs a bounded
-historical backfill and exits after that block. Without it the writer seeds
-from the archive, catches up to the latest finalized block, captures each block
+There are two modes. If `END_BLOCK` is set, the recorder performs a bounded
+historical backfill and exits after that block. Without it the recorder seeds
+from the archive, catches up to the latest finalized block, records each block
 as soon as it is finalized, and publishes the live feed.
 
 ### Event Source
@@ -1188,13 +1188,13 @@ Market selection belongs in the KURU2 market data config
 (`KURU2_MARKET_DATA_CONFIG`): per market, the `symbol`, OrderBook proxy
 `address`, `base_decimals`, `quote_decimals`, `price_precision`,
 `size_precision` (a decimal string, since it is a `uint96`), `tick_size`, and
-`passive_spread_ticks`. At startup the writer checks every market's scales
+`passive_spread_ticks`. At startup the recorder checks every market's scales
 against the chain (`getMarketParams`, `quoteTokenDecimals`,
 `baseSizeMultiplier`, `passiveSpreadTicks`) and refuses to start on a mismatch,
 because a wrong scale would archive every price and size wrongly without any
 other symptom.
 
-The writer fetches logs for each market address and decodes three events. The
+The recorder fetches logs for each market address and decodes three events. The
 packed codec in `algo_mm_venues::kuru2::packed` is shared with order entry.
 
 - `BookUpdatesPacked` — one record per order that rests (`BookLive`) or leaves
@@ -1256,7 +1256,7 @@ an empty book is correct: the markets were created at blocks
 `START_BLOCK` 113639000. Every later run seeds from the newest archived
 snapshot (for a bounded backfill, the newest at or before `START_BLOCK`) and
 replays the blocks after it. A market with no snapshot in an otherwise seeded
-archive starts empty, with a warning. With no snapshot at all, the writer
+archive starts empty, with a warning. With no snapshot at all, the recorder
 refuses a `START_BLOCK` after deployment (or none, which means the head),
 since an empty book there would silently miss every resting order; set
 `ALLOW_EMPTY_BOOK_START=true` to start empty on purpose. A replay of every event from deployment has matched `getL2Book`'s top
@@ -1264,7 +1264,7 @@ five levels exactly on MON, XAUt0, and EWYx.
 
 Once per window, for blocks under ten minutes old, the top ten levels per side
 are compared with `getL2Book` at that block. A difference is logged but cannot
-be repaired from an aggregate view; a failed check never stops capture. The
+be repaired from an aggregate view; a failed check never stops recording. The
 book does not model `minSizeAfterBlock` stale-size caps, which the contract
 applies without an event, so an order using one can overstate depth; the first
 such order in each market is logged.

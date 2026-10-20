@@ -23,6 +23,10 @@ Runner = Callable[[list[str]], subprocess.CompletedProcess[str]]
 NS_PER_SECOND = 1_000_000_000
 
 
+RECORDER_PACKAGE = "algo-mm-market-data-recorder"
+BACKFILL_PACKAGE = "algo-mm-market-data-backfill"
+
+
 @dataclass(frozen=True)
 class ExchangeBackfillDefinition:
     exchange: str
@@ -33,6 +37,9 @@ class ExchangeBackfillDefinition:
     extra_env: dict[str, str]
     block_based: bool = True
     writer_finalizes_segments: bool = False
+    # Cargo package that builds `binary`: on-chain venues backfill with their
+    # recorder; Databento has a separate historical-API binary.
+    package: str = RECORDER_PACKAGE
 
 
 EXCHANGES: dict[str, ExchangeBackfillDefinition] = {
@@ -45,10 +52,11 @@ EXCHANGES: dict[str, ExchangeBackfillDefinition] = {
         extra_env={},
         block_based=False,
         writer_finalizes_segments=True,
+        package=BACKFILL_PACKAGE,
     ),
     "kuru": ExchangeBackfillDefinition(
         exchange="kuru",
-        binary="kuru_historical_market_data_writer",
+        binary="kuru_recorder",
         config_env="KURU_MARKET_DATA_CONFIG",
         default_config_path="crates/market_data/config/kuru-market-data.json",
         data_subdir="kuru",
@@ -56,7 +64,7 @@ EXCHANGES: dict[str, ExchangeBackfillDefinition] = {
     ),
     "perpl": ExchangeBackfillDefinition(
         exchange="perpl",
-        binary="perpl_backfill",
+        binary="perpl_recorder",
         config_env="PERPL_MARKET_DATA_CONFIG",
         default_config_path="crates/market_data/config/perpl-market-data.json",
         data_subdir="perpl",
@@ -64,7 +72,7 @@ EXCHANGES: dict[str, ExchangeBackfillDefinition] = {
     ),
     "drake": ExchangeBackfillDefinition(
         exchange="drake",
-        binary="drake_backfill",
+        binary="drake_recorder",
         config_env="DRAKE_MARKET_DATA_CONFIG",
         default_config_path="crates/market_data/config/drake-market-data.json",
         data_subdir="drake",
@@ -340,11 +348,13 @@ def build_backfill_plan(
         end_block=end_block,
         writer_command=_rust_command(
             binary=definition.binary,
+            package=definition.package,
             repo_root=repo_root,
             binary_dir=request.binary_dir,
         ),
         finalize_command=_rust_command(
             binary="finalize_market_data_files",
+            package=BACKFILL_PACKAGE,
             repo_root=repo_root,
             binary_dir=request.binary_dir,
             args=["--root", str(staging_market_data_root), "--apply"],
@@ -587,6 +597,7 @@ def _resolve_config_path(
 def _rust_command(
     *,
     binary: str,
+    package: str,
     repo_root: Path,
     binary_dir: Path | None,
     args: list[str] | None = None,
@@ -599,7 +610,7 @@ def _rust_command(
         "run",
         "-q",
         "-p",
-        "algo-mm-market-data-backfill",
+        package,
         "--bin",
         binary,
     ]

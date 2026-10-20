@@ -49,7 +49,7 @@ class HostDeployConfig:
     rust_toolchain: str = DEFAULT_RUST_TOOLCHAIN
     bootstrap: bool = True
     build_release: bool = True
-    enable_capture_services: bool = True
+    enable_recorders: bool = True
     package_names: tuple[str, ...] = DEFAULT_PACKAGES
 
     @classmethod
@@ -69,6 +69,8 @@ class HostDeployConfig:
         host = data.get("host")
         if not isinstance(host, str) or not host:
             raise ValueError("host is required")
+        if "enable_capture_services" in data:
+            raise ValueError("enable_capture_services was renamed to enable_recorders")
 
         base_dir = base_dir or Path.cwd()
         return cls(
@@ -99,7 +101,7 @@ class HostDeployConfig:
             rust_toolchain=str(data.get("rust_toolchain", DEFAULT_RUST_TOOLCHAIN)),
             bootstrap=bool(data.get("bootstrap", True)),
             build_release=bool(data.get("build_release", True)),
-            enable_capture_services=bool(data.get("enable_capture_services", True)),
+            enable_recorders=bool(data.get("enable_recorders", True)),
             package_names=tuple(
                 str(package)
                 for package in data.get("package_names", list(DEFAULT_PACKAGES))
@@ -359,7 +361,7 @@ def _build_release_command(repo_path: str, rust_toolchain: str) -> str:
             f"$HOME/.cargo/bin/rustup default {toolchain}",
             (
                 "$HOME/.cargo/bin/cargo build --release "
-                "-p algo-mm-market-data -p algo-mm-market-data-archive "
+                "-p algo-mm-market-data -p algo-mm-market-data-recorder "
                 "-p algo-mm-market-data-backfill -p algo-mm-signal-sampling "
                 "-p algo-mm-runtime -p algo-mm-market-data-viewer --bins"
             ),
@@ -384,11 +386,21 @@ def _install_services_command(
     config_path = shlex.quote(host_config.remote_services_config_path)
     service_units = " ".join(
         shlex.quote(service.unit_name)
-        for service in services_config.capture_services
+        for service in services_config.recorders
     )
-    enable_capture = (
+    # Recorder units were named algo-mm-capture-<venue>.service. Stop and
+    # remove those first: a renamed unit started beside its old twin would
+    # fail on the archive lock the old one still holds.
+    retire_legacy_units = (
+        "for unit in /etc/systemd/system/algo-mm-capture-*.service; do "
+        '[ -e "$unit" ] || continue; '
+        f'{become}systemctl disable --now "$(basename "$unit")" && {become}rm -f "$unit"; '
+        f"done && {become}systemctl daemon-reload"
+    )
+    enable_recording = (
+        f"{retire_legacy_units} && "
         f"{become}systemctl enable {service_units} && {become}systemctl restart {service_units}"
-        if host_config.enable_capture_services and service_units
+        if host_config.enable_recorders and service_units
         else "true"
     )
     commands = [
@@ -420,7 +432,7 @@ def _install_services_command(
             if services_config.market_stats_job.enabled
             else []
         ),
-        enable_capture,
+        enable_recording,
     ]
     return _join_remote_commands_in_dir(repo_path_q, commands)
 

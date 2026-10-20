@@ -310,7 +310,7 @@
               <li>Run the same Strategy live and learn from post-trade data.</li>
             </ul>
           </div>
-          <div class="pipeline" aria-label="shared live replay data capture path">
+          <div class="pipeline" aria-label="shared live replay data recording path">
             <div>Signals</div>
             <span></span>
             <div>Feature Matrix</div>
@@ -475,7 +475,7 @@ spec = SignalSamplingSpec(
     init_ts=&quot;2026-06-03T00:00:00 GMT&quot;,
     start_ts=&quot;2026-06-03T09:00:00 GMT&quot;,
     end_ts=&quot;2026-06-03T10:00:00 GMT&quot;,
-    output_path=&quot;captures/kuru_features.csv&quot;,
+    output_path=&quot;samples/kuru_features.csv&quot;,
     output_format=&quot;csv&quot;,
 )</code></pre>
 
@@ -649,7 +649,7 @@ strategy = Strategy(
         <div class="arch">
           <div>
             <h3>Data Writers</h3>
-            <p>Capture exchange market data into replayable files.</p>
+            <p>Record exchange market data into replayable files.</p>
           </div>
           <div>
             <h3>MarketDataEngine</h3>

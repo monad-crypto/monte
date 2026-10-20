@@ -130,11 +130,11 @@ Live NATS publishing from the feed publishers is opt-in:
 MARKET_DATA_NATS_URL=nats://127.0.0.1:4222
 ```
 
-Writers enqueue archive rows before live publication.
+Recorders enqueue archive rows before live publication.
 Background Avro writes can still be pending when a live message is published.
 Rotation and clean shutdown wait for queued archive work.
 NATS publication uses a separate bounded, best-effort NATS queue.
-An unavailable or slow NATS server does not stop archive capture.
+An unavailable or slow NATS server does not stop recording.
 
 ## Hetzner Shape
 

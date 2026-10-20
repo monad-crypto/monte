@@ -1,4 +1,4 @@
-# HelloTrade public-feed capture
+# HelloTrade public-feed recording
 
 `messages.jsonl` records a one-minute unauthenticated production WebSocket session
 from `wss://marketdata.app.hello.trade/ws` on 2026-09-21. Each line preserves the
@@ -23,13 +23,13 @@ wire fixture through the production HelloTrade writer. It samples every book
 snapshot and normalized live trade, with BP, BQ, AQ, AP, signed trade quantity,
 and trade price. Initial trade history and snapshot-end markers produce no
 trade signals. Each instrument's last event is the exclusive replay end.
-Every captured book value, trade price, and trade quantity magnitude has been
+Every recorded book value, trade price, and trade quantity magnitude has been
 checked against the original wire message with the same receive timestamp.
 
 ## Run
 
 ```sh
-cargo build --release -p algo-mm-market-data-archive --bin hellotrade_market_data_writer -p algo-mm-signal-sampling --bin signal_sampling
+cargo build --release -p algo-mm-market-data-recorder --bin hellotrade_recorder -p algo-mm-signal-sampling --bin signal_sampling
 PYTHONPATH=src python3.12 -m unittest tests.test_hellotrade_signal_sampling
 ```
 

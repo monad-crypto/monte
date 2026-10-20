@@ -14,7 +14,7 @@ use std::{
 /// Avro OCF codec from `AVRO_CODEC`, matching the other writers (default
 /// `zstandard`).
 pub(crate) fn codec_from_env() -> Result<Codec> {
-    Ok(crate::capture_common::AvroCodecChoice::from_env()?.codec())
+    Ok(crate::recorder_common::AvroCodecChoice::from_env()?.codec())
 }
 
 /// One file to publish: `<market_dir>/YYYY/MM/DD/<start_ns>_<end_ns>.avro`.
@@ -41,7 +41,7 @@ impl WindowFile<'_> {
 /// Publish `file` complete and immutable, then announce it to `spool`.
 ///
 /// A file that already exists (a restart republishing the same window) is kept
-/// only if it holds exactly the same rows; anything else stops capture rather
+/// only if it holds exactly the same rows; anything else stops recording rather
 /// than silently dropping or replacing data.
 pub(crate) fn publish(
     file: &WindowFile<'_>,

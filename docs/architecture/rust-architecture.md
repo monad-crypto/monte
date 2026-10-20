@@ -22,7 +22,7 @@ See [Crate layout](../../crates/README.md) for all workspace members.
 | `post_trade` | Action and fill records and output sinks |
 | `venues` | Kuru and Crystal execution adapters |
 | `market_data` | Venue schemas, parsers, replay readers, and live envelopes |
-| `market_data_archive` | Live capture entry points |
+| `market_data_recorder` | Live recording entry points |
 | `market_data_backfill` | Backfill and file-finalization entry points |
 | `signal_sampling` | Sampling, lookaheads, CSV output, and trace output |
 | `market_data_viewer` | Live browser viewer and strategy controls |

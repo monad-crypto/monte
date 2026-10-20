@@ -1,4 +1,4 @@
-//! The shared capture loop.
+//! The shared recording loop.
 //!
 //! Blocks are processed in order. Every `SNAPSHOT_SECONDS` boundary (one
 //! minute) each market's book is snapshotted as it stood after the last block
@@ -79,7 +79,7 @@ impl MarketWindow {
     }
 }
 
-/// Opt-in to starting capture from an empty book away from genesis.
+/// Opt-in to starting recording from an empty book away from genesis.
 const ALLOW_EMPTY_BOOK_START: &str = "ALLOW_EMPTY_BOOK_START";
 
 fn empty_book_start_allowed() -> bool {
@@ -94,8 +94,8 @@ impl<V: OnchainVenue> Engine<V> {
     /// Recover the book and resume after the block it is valid as of.
     ///
     /// In follow mode that is as late as the venue's archive reaches, so a
-    /// restart continues where capture stopped. A bounded backfill recovers as
-    /// of the block before `start`. With nothing to recover, capture begins at
+    /// restart continues where recording stopped. A bounded backfill recovers as
+    /// of the block before `start`. With nothing to recover, recording begins at
     /// `start` from an empty book.
     pub(crate) async fn open(
         venue: V,
@@ -106,7 +106,7 @@ impl<V: OnchainVenue> Engine<V> {
         ensure!(start > 0, "START_BLOCK must be positive");
         let before = source.block(start - 1).await?;
         let target = match settings.follow {
-            // Live capture resumes as late as the archive allows.
+            // Live recording resumes as late as the archive allows.
             true => None,
             false => Some(&before),
         };
@@ -119,7 +119,7 @@ impl<V: OnchainVenue> Engine<V> {
             // reports orders resting on chain as absent. Replaying from the
             // snapshot re-derives the gap, and `published_through_ns` keeps
             // windows already on disk from being written twice, so blocks
-            // that were never captured get captured now.
+            // that were never recorded get recorded now.
             Some(Seed {
                 at: SeedBlock::At(at),
                 state,
@@ -134,7 +134,7 @@ impl<V: OnchainVenue> Engine<V> {
                 (state, source.block(at).await?)
             }
             // The snapshot cannot say which block it is valid as of, so there
-            // is no point to replay from. Guessing is what handed capture an
+            // is no point to replay from. Guessing is what handed record an
             // empty book in the first place.
             Some(Seed {
                 at: SeedBlock::Unknown,
@@ -258,8 +258,8 @@ impl<V: OnchainVenue> Engine<V> {
         self.publish_live_snapshots(sink, at);
     }
 
-    /// Capture through block `end` (inclusive).
-    pub(crate) async fn capture_to(
+    /// Record through block `end` (inclusive).
+    pub(crate) async fn record_to(
         &mut self,
         source: &impl LogSource,
         settings: &EngineSettings<'_>,

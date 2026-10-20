@@ -1,4 +1,4 @@
-//! The archive Drake capture produces, pinned row by row.
+//! The archive Drake recording produces, pinned row by row.
 //!
 //! A change that alters the stored rows, their order, or the windows they
 //! land in shows up here and nowhere else. Both paths into a book are pinned:
@@ -24,7 +24,7 @@ struct Fixture {
     last_offset: u64,
     start_timestamp_s: i64,
     logs: Vec<RpcLog>,
-    /// Depth resting from before the captured range, by market id, as the
+    /// Depth resting from before the recorded range, by market id, as the
     /// chain walk would read it: price levels of `(order id, size)`.
     resting: HashMap<String, RestingBook>,
 }
@@ -221,9 +221,9 @@ fn hex(bytes: &[u8]) -> String {
     bytes.iter().map(|byte| format!("{byte:02x}")).collect()
 }
 
-/// Capture the recorded chain with the given walk depth and compare the
+/// Record the recorded chain with the given walk depth and compare the
 /// archive against `baseline`.
-async fn capture_and_compare(snapshot_depth: u64, baseline: &str, regenerate_key: &str) {
+async fn recording_and_compare(snapshot_depth: u64, baseline: &str, regenerate_key: &str) {
     let raw = fs::read(fixture_path("logs.json")).expect("recorded chain");
     let fixture: Fixture = serde_json::from_slice(&raw).expect("valid recorded chain");
     let root = std::env::temp_dir().join(format!(
@@ -261,9 +261,9 @@ async fn capture_and_compare(snapshot_depth: u64, baseline: &str, regenerate_key
         .await
         .expect("open");
     engine
-        .capture_to(&source, &settings, &mut NoLive, last)
+        .record_to(&source, &settings, &mut NoLive, last)
         .await
-        .expect("capture");
+        .expect("recording");
     engine.finish(&source, &settings).await.expect("finish");
 
     let produced = serde_json::to_string_pretty(&archive(&root)).unwrap();
@@ -281,11 +281,11 @@ async fn capture_and_compare(snapshot_depth: u64, baseline: &str, regenerate_key
 }
 
 #[tokio::test]
-async fn capture_writes_the_expected_archive() {
-    capture_and_compare(0, "archive.json", "REGENERATE_DRAKE_ARCHIVE").await;
+async fn recording_writes_the_expected_archive() {
+    recording_and_compare(0, "archive.json", "REGENERATE_DRAKE_ARCHIVE").await;
 }
 
 #[tokio::test]
-async fn capture_seeded_from_the_chain_writes_the_expected_archive() {
-    capture_and_compare(5, "archive_seeded.json", "REGENERATE_DRAKE_ARCHIVE").await;
+async fn recording_seeded_from_the_chain_writes_the_expected_archive() {
+    recording_and_compare(5, "archive_seeded.json", "REGENERATE_DRAKE_ARCHIVE").await;
 }

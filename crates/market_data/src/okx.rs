@@ -1,12 +1,12 @@
 use crate::background_avro_writer::BackgroundAvroWriter;
-use crate::capture_common::{
-    AvroCodecChoice, env_var_any, now_timestamp_ns, optional_long_value, parse_decimal_f64,
-    parse_segment_duration_env, side_avro_enum,
-};
 use crate::config_refresh::{recv_refresh, spawn_config_watcher};
 use crate::live_publish::{
     BestEffortNatsPublisher, LiveBookLevel, LiveEnvelopeMeta, LiveMarketDataUpdate,
     new_publisher_session_id,
+};
+use crate::recorder_common::{
+    AvroCodecChoice, env_var_any, now_timestamp_ns, optional_long_value, parse_decimal_f64,
+    parse_segment_duration_env, side_avro_enum,
 };
 use crate::rotating_writer::{RotatingAvroWriter, RotatingWriterSpec};
 use algo_mm_core::Side;
@@ -66,8 +66,8 @@ struct CategoryApp {
 impl CategoryApp {
     fn from_config(config: Config, schema: &'static Schema) -> Result<Vec<Self>> {
         let lookback_ns = config.initial_lookback.as_nanos().min(i64::MAX as u128) as i64;
-        let capture_start_ns = now_timestamp_ns()?;
-        let min_event_timestamp_ns = capture_start_ns.saturating_sub(lookback_ns);
+        let recording_start_ns = now_timestamp_ns()?;
+        let min_event_timestamp_ns = recording_start_ns.saturating_sub(lookback_ns);
         let publisher = BestEffortNatsPublisher::from_env("okx-market-data-writer");
         let publisher_session_id = new_publisher_session_id("okx");
         let mut apps = Vec::new();
@@ -88,7 +88,7 @@ impl CategoryApp {
                                 config.avro_codec.codec(),
                                 config.data_dir.clone(),
                                 market,
-                                capture_start_ns,
+                                recording_start_ns,
                                 config.segment_duration,
                             )?,
                             sequence_number: 0,
@@ -259,7 +259,7 @@ impl CategoryApp {
     }
 
     fn add_market(&mut self, config: &Config, market: MarketConfig) -> Result<()> {
-        let capture_start_ns = now_timestamp_ns()?;
+        let recording_start_ns = now_timestamp_ns()?;
         self.markets.insert(
             market.inst_id.clone(),
             MarketRuntime {
@@ -271,7 +271,7 @@ impl CategoryApp {
                     config.avro_codec.codec(),
                     config.data_dir.clone(),
                     &market,
-                    capture_start_ns,
+                    recording_start_ns,
                     config.segment_duration,
                 )?,
                 sequence_number: 0,
@@ -865,7 +865,7 @@ fn new_background(
     codec: Codec,
     data_dir: PathBuf,
     market: &MarketConfig,
-    capture_start_ns: i64,
+    recording_start_ns: i64,
     segment_duration: Option<Duration>,
 ) -> Result<BackgroundAvroWriter> {
     RotatingAvroWriter::spawn(
@@ -887,7 +887,7 @@ fn new_background(
                 ),
                 ("schema_version".to_string(), "v1".to_string()),
             ],
-            capture_start_ns,
+            recording_start_ns,
             segment_duration,
             label: "OKX",
         },

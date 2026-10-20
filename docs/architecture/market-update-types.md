@@ -67,7 +67,7 @@ Coinbase archives preserve the source maker side.
 Its replay normalizer converts that side to aggressor side.
 The live publisher uses the same convention.
 HelloTrade and unknown-side Databento records require direction inference.
-See [Live capture setup](../../crates/market_data/LIVE_CAPTURE_SETUP.md).
+See [Live recording setup](../../crates/market_data/RECORDER_SETUP.md).
 
 A `TradeOrderUpdate` carries both a book mutation and a trade.
 Kuru, KURU2, Perpl, Drake, and Crystal use typed variants for these combined events.

@@ -1,4 +1,4 @@
-//! The archive Perpl capture produces, pinned row by row.
+//! The archive Perpl recording produces, pinned row by row.
 //!
 //! The replay baseline in `tests/fixtures/perpl_book` pins what a consumer
 //! makes of the archive; this pins the archive itself. A change that leaves
@@ -147,7 +147,7 @@ fn hex(bytes: &[u8]) -> String {
 }
 
 #[tokio::test]
-async fn capture_writes_the_expected_archive() {
+async fn recording_writes_the_expected_archive() {
     let raw = fs::read(fixture_path("logs.json")).expect("recorded logs");
     let fixture: Fixture = serde_json::from_slice(&raw).expect("valid recorded logs");
     let root = std::env::temp_dir().join(format!("perpl-archive-{}", std::process::id()));
@@ -189,9 +189,9 @@ async fn capture_writes_the_expected_archive() {
         .await
         .expect("open");
     engine
-        .capture_to(&source, &settings, &mut NoLive, last)
+        .record_to(&source, &settings, &mut NoLive, last)
         .await
-        .expect("capture");
+        .expect("recording");
     engine.finish(&source, &settings).await.expect("finish");
 
     let produced = serde_json::to_string_pretty(&archive(&root)).unwrap();

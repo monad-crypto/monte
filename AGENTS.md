@@ -16,9 +16,6 @@
   messages. Do not introduce a synonym for a term it defines; when touching
   code that uses a name the glossary lists as replaced, prefer the canonical
   term in new code.
-- Until the code is renamed, recorders are the `*_market_data_writer`
-  binaries, plus `kuru_historical_market_data_writer`, `perpl_backfill`, and
-  `drake_backfill`, which production also runs as recorders.
 - Signal sampling tests are `tests/test_*signal_sampling*.py`.
 
 ## Python And Rust Module Size
@@ -83,7 +80,7 @@
   `crates/market_data/config/`.
 - Run the recorder as a service that sets `MARKET_DATA_SEGMENT_SPOOL`, for
   example one generated from the production services config (currently under
-  `capture_services`, as `algo-mm-capture-<name>.service`). Then confirm
+  `recorders`, as `algo-mm-recorder-<name>.service`). Then confirm
   its rows appear in `market_data_segments` with status `uploaded`.
 
 ## Signal And Venue Parser Changes

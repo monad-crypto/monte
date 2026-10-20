@@ -13,7 +13,7 @@ Pages:
 
 Both APIs use Postgres/Neon through `DATABASE_URL`. Availability reads
 `market_data_segments`; Stats reads `hourly_market_stats`. The availability API
-has no object-storage fallback. Capture ingestion populates the segment index;
+has no object-storage fallback. Spool ingestion populates the segment index;
 the separate market stats job populates the hourly table.
 
 ## Environment
@@ -27,7 +27,7 @@ MARKET_DATA_SEGMENTS_TABLE=market_data_segments
 MARKET_STATS_TABLE=hourly_market_stats
 ```
 
-The dashboard does not need S3 credentials. Capture and upload services keep
+The dashboard does not need S3 credentials. Recording and upload services keep
 their own environment settings. Use the same database for those services and
 the dashboard. For Vercel, set the Root Directory to `data-dashboard` and
 redeploy after changing environment variables.

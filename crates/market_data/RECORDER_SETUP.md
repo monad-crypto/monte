@@ -1,6 +1,6 @@
-# Live Market Data Capture Setup
+# Live Market Data Recording Setup
 
-This page describes the implemented live capture writers.
+This page describes the implemented live recorders.
 The exchange sections list repository defaults and overrides.
 They do not guarantee that a public endpoint remains available.
 
@@ -16,14 +16,14 @@ Live-only exchanges:
 
 Kuru and Perpl have chain/RPC backfill paths.
 Their storage contracts are in [SPEC.md](SPEC.md).
-Drake, Databento, and Crystal also support historical capture.
+Drake, Databento, and Crystal also support historical recording.
 See [Data backfill](../../docs/operations/data-backfill.md).
-For live-only feeds, stopped capture leaves a gap.
-An independent capture can supply the missing data.
+For live-only feeds, stopped recording leaves a gap.
+An independent recording can supply the missing data.
 
 ## Contents
 
-- [Capture Contract](#capture-contract)
+- [Recording Contract](#recording-contract)
 - [Shared Environment](#shared-environment)
 - [Exchange Configs](#exchange-configs)
   - [Databento](#databento)
@@ -39,9 +39,9 @@ An independent capture can supply the missing data.
 - [Finalizer And Repair](#finalizer-and-repair)
 - [Replay Readiness](#replay-readiness)
 
-## Capture Contract
+## Recording Contract
 
-The rotating WebSocket writers use this contract.
+The rotating WebSocket recorders use this contract.
 Crystal has a separate batch layout described in [Data backfill](../../docs/operations/data-backfill.md#crystal).
 
 Each rotating writer:
@@ -54,23 +54,23 @@ Each rotating writer:
   publication; rotation, shutdown, and clean exits wait for queued rows before
   finalizing files.
 - Creates active files as `STARTNS.avro`.
-- Starts the first CEX websocket file at the capture start timestamp.
+- Starts the first CEX websocket file at the recording start timestamp.
 - Rotates at even `SEGMENT_SECONDS` boundaries (default 900). For example,
   `SEGMENT_SECONDS=900` rotates at `:00`, `:15`, `:30`, and `:45`, so the first
   file after process start can be shorter than 15 minutes.
 - Finalizes closed files as `STARTNS_STOPNS.avro`, where `STOPNS` is the last
   event timestamp in the file.
 
-The finalizer binary is not part of the normal capture path. A healthy writer
+The finalizer binary is not part of the normal recording path. A healthy recorder
 renames files itself whenever it rotates or exits cleanly. During an active
-capture, the only expected `STARTNS.avro` files are the files currently open for
+recording, the only expected `STARTNS.avro` files are the files currently open for
 writing.
 
 All timestamps are UTC epoch nanoseconds.
 
 ## Shared Environment
 
-Export these values in the shell that starts the capture process:
+Export these values in the shell that starts the recording process:
 
 ```sh
 export MARKET_DATA_ROOT=/data/market_data
@@ -82,7 +82,6 @@ Optional shared controls:
 ```sh
 SEGMENT_SECONDS=900
 RUN_SECONDS=60
-CAPTURE_SECONDS=60
 INITIAL_LOOKBACK_SECONDS=5
 MARKET_DATA_CONFIG_REFRESH_SECONDS=60
 ```
@@ -91,53 +90,53 @@ Notes:
 
 - `SEGMENT_SECONDS` defaults to 900, the production setting, aligned to even
   15-minute UTC boundaries. Production services still set it explicitly.
-- Omit `RUN_SECONDS` and `CAPTURE_SECONDS` for persistent captures.
-- `RUN_SECONDS`/`CAPTURE_SECONDS` are useful for smoke tests.
-- Writers with config-refresh support check the file mtime every 60 seconds and
+- Omit `RUN_SECONDS` for persistent recordings.
+- `RUN_SECONDS` is useful for smoke tests.
+- Recorders with config-refresh support check the file mtime every 60 seconds and
   parse changed configs in a background task. Set
   `MARKET_DATA_CONFIG_REFRESH_SECONDS` or `CONFIG_REFRESH_SECONDS` to tune that
   check interval, or set it to `0` to disable refresh. Refresh adds newly
   configured markets to the running websocket subscription and opens matching
-  writers. Removing markets or changing websocket/depth settings still requires
+  recorders. Removing markets or changing websocket/depth settings still requires
   a restart.
-- `AVRO_CODEC` defaults to `zstandard`. Codec support depends on the writer.
-  The shared writers accept `zstandard`, `zstd`, `deflate`, and `null`.
+- `AVRO_CODEC` defaults to `zstandard`. Codec support depends on the recorder.
+  The shared recorders accept `zstandard`, `zstd`, `deflate`, and `null`.
   HelloTrade accepts `zstandard` and `null`.
 - Prefer exchange-specific config variables such as
   `BINANCE_MARKET_DATA_CONFIG` over the generic `MARKET_DATA_CONFIG` when more
-  than one writer is supervised from the same environment.
+  than one recorder is supervised from the same environment.
 
 ## Exchange Configs
 
 Checked-in canonical configs live under
-[config](config/). Use these as the starting point for production captures.
+[config](config/). Use these as the starting point for production recordings.
 
 | Exchange | Binary | Config env var | Checked-in config |
 | --- | --- | --- | --- |
-| Binance | `binance_market_data_writer` | `BINANCE_MARKET_DATA_CONFIG` | [config/binance-market-data.json](config/binance-market-data.json) |
-| Bybit | `bybit_market_data_writer` | `BYBIT_MARKET_DATA_CONFIG` | [config/bybit-market-data.json](config/bybit-market-data.json) |
-| Coinbase | `coinbase_market_data_writer` | `COINBASE_MARKET_DATA_CONFIG` | [config/coinbase-market-data.json](config/coinbase-market-data.json) |
-| Databento | `databento_market_data_writer` | `DATABENTO_MARKET_DATA_CONFIG` | [config/databento-market-data.json](config/databento-market-data.json) |
-| Drake | `drake_backfill` | `DRAKE_MARKET_DATA_CONFIG` | [config/drake-market-data.json](config/drake-market-data.json) |
-| HelloTrade | `hellotrade_market_data_writer` | `HELLOTRADE_MARKET_DATA_CONFIG` | [config/hellotrade-market-data.json](config/hellotrade-market-data.json) |
-| Hyperliquid | `hyperliquid_market_data_writer` | `HYPERLIQUID_MARKET_DATA_CONFIG` | [config/hyperliquid-market-data.json](config/hyperliquid-market-data.json) |
-| Lighter | `lighter_market_data_writer` | `LIGHTER_MARKET_DATA_CONFIG` | [config/lighter-market-data.json](config/lighter-market-data.json) |
-| OKX | `okx_market_data_writer` | `OKX_MARKET_DATA_CONFIG` | [config/okx-market-data.json](config/okx-market-data.json) |
+| Binance | `binance_recorder` | `BINANCE_MARKET_DATA_CONFIG` | [config/binance-market-data.json](config/binance-market-data.json) |
+| Bybit | `bybit_recorder` | `BYBIT_MARKET_DATA_CONFIG` | [config/bybit-market-data.json](config/bybit-market-data.json) |
+| Coinbase | `coinbase_recorder` | `COINBASE_MARKET_DATA_CONFIG` | [config/coinbase-market-data.json](config/coinbase-market-data.json) |
+| Databento | `databento_recorder` | `DATABENTO_MARKET_DATA_CONFIG` | [config/databento-market-data.json](config/databento-market-data.json) |
+| Drake | `drake_recorder` | `DRAKE_MARKET_DATA_CONFIG` | [config/drake-market-data.json](config/drake-market-data.json) |
+| HelloTrade | `hellotrade_recorder` | `HELLOTRADE_MARKET_DATA_CONFIG` | [config/hellotrade-market-data.json](config/hellotrade-market-data.json) |
+| Hyperliquid | `hyperliquid_recorder` | `HYPERLIQUID_MARKET_DATA_CONFIG` | [config/hyperliquid-market-data.json](config/hyperliquid-market-data.json) |
+| Lighter | `lighter_recorder` | `LIGHTER_MARKET_DATA_CONFIG` | [config/lighter-market-data.json](config/lighter-market-data.json) |
+| OKX | `okx_recorder` | `OKX_MARKET_DATA_CONFIG` | [config/okx-market-data.json](config/okx-market-data.json) |
 
 ### Databento
 
-Databento support captures US equity data from `EQUS.MINI`. Set
-`DATABENTO_API_KEY` in the writer environment, and use
-`DATABENTO_MARKET_DATA_CONFIG` to point at the checked-in equities config. The writer
+Databento support records US equity data from `EQUS.MINI`. Set
+`DATABENTO_API_KEY` in the recorder environment, and use
+`DATABENTO_MARKET_DATA_CONFIG` to point at the checked-in equities config. The recorder
 subscribes to Databento `MBP-1` for top-of-book updates and `Trades` for public
 trade prints.
 
 Databento also supports timestamp-range historical backfill through the
 `databento_backfill` binary in `algo-mm-market-data-backfill`. The backfill
-writer uses `WRITE_START_NS` and `WRITE_END_NS`, writes the same Avro event files
-as live capture, and does not use block, RPC, or checkpoint settings.
+recorder uses `WRITE_START_NS` and `WRITE_END_NS`, writes the same Avro event files
+as live recording, and does not use block, RPC, or checkpoint settings.
 
-Some Databento equity trade rows can report side `N`. The writer stores that raw
+Some Databento equity trade rows can report side `N`. The recorder stores that raw
 unknown side in Avro. Live publish and historical replay infer a buy or sell side
 from the current BBO, and then from the tick rule, so the shared trade signal
 model can still emit signed trade signals.
@@ -242,7 +241,7 @@ Notes:
 - Market indexes can be looked up at `https://explorer.elliot.ai/api/markets`
   or the documented Lighter endpoint at
   `https://apidocs.lighter.xyz/reference/get_markets`.
-- The writer subscribes to `order_book/{market_index}` and
+- The recorder subscribes to `order_book/{market_index}` and
   `trade/{market_index}`. The order book channel sends an initial full snapshot
   followed by changed aggregate levels.
 
@@ -322,7 +321,7 @@ Default websocket:
 
 - `wss://advanced-trade-ws.coinbase.com`
 
-The writer subscribes to:
+The recorder subscribes to:
 
 - `level2`
 - `market_trades`
@@ -336,20 +335,20 @@ MARKET_DATA_ROOT/coinbase/events/<product_id>/YYYY/MM/DD/START_STOP.avro
 
 ### HelloTrade
 
-HelloTrade capture uses the unauthenticated public WebSocket at
+HelloTrade recording uses the unauthenticated public WebSocket at
 `wss://marketdata.app.hello.trade/ws`. Configure explicit raw/canonical symbol
 pairs in [config/hellotrade-market-data.json](config/hellotrade-market-data.json).
 The default 11 perpetual markets use USDC-quoted instrument IDs such as
 `HELLOTRADE.BTCUSDCP` and `HELLOTRADE.NVDAUSDCP`.
 
-Run `hellotrade_market_data_writer` with `HELLOTRADE_MARKET_DATA_CONFIG`,
+Run `hellotrade_recorder` with `HELLOTRADE_MARKET_DATA_CONFIG`,
 `MARKET_DATA_ROOT`, and `SEGMENT_SECONDS=900`. No API key is required.
 `RUN_SECONDS` bounds a diagnostic run. `AVRO_CODEC` supports `zstandard` and
 `null`. The production service restarts on disconnect or stale feed, and SIGINT
 flushes and finalizes files. Reconnection skips the initial recent-trade snapshot
 until each symbol's zero-quantity boundary arrives, avoiding duplicate prints.
 
-The writer captures 20-level order-book snapshots at the documented 100 ms
+The recorder records 20-level order-book snapshots at the documented 100 ms
 interval, live trades, snapshot boundaries, corrections, and instrument metadata.
 Depth can be 1/5/10/20/100 and interval 100/1000/2000 ms in the JSON config.
 Avro files are stored under `hellotrade/events/<raw_symbol>/YYYY/MM/DD/` and use
@@ -408,7 +407,7 @@ Default websocket:
 
 - `wss://api.hyperliquid.xyz/ws`
 
-The writer subscribes to:
+The recorder subscribes to:
 
 - `l2Book`
 - `bbo`
@@ -462,21 +461,21 @@ MARKET_DATA_ROOT/okx/<category>/events/<inst_id>/YYYY/MM/DD/START_STOP.avro
 
 ## Build And Smoke Test
 
-Build the writer binaries:
+Build the recorder binaries:
 
 ```sh
-cargo build -p algo-mm-market-data-archive --release --bins
+cargo build -p algo-mm-market-data-recorder --release --bins
 cargo build -p algo-mm-market-data-backfill --release --bin finalize_market_data_files
 ```
 
-Smoke-test one exchange with a short capture:
+Smoke-test one exchange with a short recording:
 
 ```sh
 MARKET_DATA_ROOT=/tmp/market_data-smoke \
 AVRO_CODEC=null \
 RUN_SECONDS=60 \
 HYPERLIQUID_MARKET_DATA_CONFIG=crates/market_data/config/hyperliquid-market-data.json \
-cargo run -q -p algo-mm-market-data-archive --bin hyperliquid_market_data_writer
+cargo run -q -p algo-mm-market-data-recorder --bin hyperliquid_recorder
 ```
 
 Then confirm files were written and finalized:
@@ -489,15 +488,15 @@ cargo run -q -p algo-mm-market-data-backfill --bin finalize_market_data_files --
 ```
 
 The `--dry-run` finalizer command is only an audit step here. It should report
-no required renames after a normal `RUN_SECONDS` smoke test, because the writer
+no required renames after a normal `RUN_SECONDS` smoke test, because the recorder
 should have finalized its own files before exiting.
 
 ## Supervision Checklist
 
 For each live-only exchange:
 
-1. Decide the exact markets to capture and update the exchange JSON config.
-2. Build or deploy the corresponding writer binary.
+1. Decide the exact markets to record and update the exchange JSON config.
+2. Build or deploy the corresponding recorder binary.
 3. Configure a persistent process with:
    - `MARKET_DATA_ROOT`
    - `AVRO_CODEC`
@@ -506,30 +505,30 @@ For each live-only exchange:
    - any exchange-specific websocket/depth overrides
 4. Send stdout/stderr to durable logs.
 5. Use a restart policy for crashes only; monitor restarts as data-gap events.
-6. Make sure only one writer owns a given exchange/category/market path.
+6. Make sure only one recorder owns a given exchange/category/market path.
 7. Alert when no Avro file has grown recently for an expected live market.
 8. Alert on active `STARTNS.avro` files that are older than the current UTC day
-   unless a writer still has them open.
+   unless a recorder still has them open.
 
-For Kuru, Perpl, and Drake, see [SPEC.md](SPEC.md). Live capture is selected by
+For Kuru, Perpl, and Drake, see [SPEC.md](SPEC.md). Live recording is selected by
 omitting `END_BLOCK`. A bounded historical backfill sets `START_BLOCK` and
 `END_BLOCK` and exits after finalizing the requested range; `START_BLOCK`
-without `END_BLOCK` is rejected. In live mode, these writers subscribe to
+without `END_BLOCK` is rejected. In live mode, these recorders subscribe to
 websocket `newHeads` as the wakeup signal, then fetch confirmed logs through
 HTTP RPC before applying updates.
 
 ## Finalizer And Repair
 
-New market data captures do not need a separate finalizer job. On normal
-writer-controlled rotation or exit, including a `RUN_SECONDS` smoke test, the
-writer closes and finalizes its active Avro files itself.
+New market data recordings do not need a separate finalizer job. On normal
+recorder-controlled rotation or exit, including a `RUN_SECONDS` smoke test, the
+recorder closes and finalizes its active Avro files itself.
 
 Use `finalize_market_data_files` only as a maintenance tool:
 
-- to audit a capture tree with `--dry-run`
+- to audit a recording tree with `--dry-run`
 - to repair files left open by a crash, host restart, or external kill
 - to migrate older live files whose start timestamp did not come from the first
-  captured event
+  recorded event
 
 If a process is externally killed, crashes, or the host restarts, active files
 can be left as `STARTNS.avro`. Repair closed files with:
@@ -540,11 +539,11 @@ cargo run -q -p algo-mm-market-data-backfill --bin finalize_market_data_files --
   --root "$MARKET_DATA_ROOT/<exchange>"
 ```
 
-If some writers are still running, build a skip list of open Avro files and pass
+If some recorders are still running, build a skip list of open Avro files and pass
 it to the finalizer:
 
 ```sh
-lsof -Fn -c hyperliquid_market_data_writer \
+lsof -Fn -c hyperliquid_recorder \
   | awk '/^n.*\.avro$/ {print substr($0,2)}' \
   > /tmp/open-avro.txt
 
@@ -566,12 +565,12 @@ cargo run -q -p algo-mm-market-data-backfill --bin finalize_market_data_files --
 
 ## Replay Readiness
 
-Before relying on a live-only capture for research or replay:
+Before relying on a live-only recording for research or replay:
 
 - Verify every expected market has at least one finalized Avro file.
 - Verify active `STARTNS.avro` files are either currently open or intentionally
-  being captured.
+  being recorded.
 - Optionally run the finalizer in `--dry-run` mode and confirm it reports no
-  unexpected renames. This is an audit, not a required step for normal captures.
+  unexpected renames. This is an audit, not a required step for normal recordings.
 - Confirm the strategy/replay config uses the same canonical symbols as the
   exchange market-data config.

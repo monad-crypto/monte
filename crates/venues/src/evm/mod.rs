@@ -1,6 +1,6 @@
 //! EVM plumbing shared by the on-chain venues: JSON-RPC, hex and ABI encoding,
 //! transaction signing, and nonce allocation. Hex and ABI decoding are public
-//! so market-data capture uses the same code.
+//! so market-data recording uses the same code.
 
 pub mod abi;
 pub mod hex;

@@ -21,14 +21,14 @@ mod venue;
 
 pub use archive::run_from_env;
 
-use crate::capture_common::{ConfiguredMarket, validate_market_address, validate_markets};
+use crate::recorder_common::{ConfiguredMarket, validate_market_address, validate_markets};
 use algo_mm_venues::kuru2::quote::QuoteScales;
 use anyhow::{Context, Result, ensure};
 use serde::{Deserialize, Serialize};
 use std::path::Path;
 
 /// One configured market. The scales are the contract's, checked against the
-/// chain when capture starts, so replay can convert without an RPC.
+/// chain when recording starts, so replay can convert without an RPC.
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 pub struct Kuru2Market {

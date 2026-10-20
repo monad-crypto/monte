@@ -1,6 +1,6 @@
 //! One writer per archive tree.
 //!
-//! Capture and a backfill that both point `MARKET_DATA_ROOT` at the same venue
+//! Recording and a backfill that both point `MARKET_DATA_ROOT` at the same venue
 //! race: they publish the same windows, and the loser reports "the existing
 //! file has different rows" long after the real mistake, which reads like
 //! corrupted data rather than a second process. The sanctioned backfill path
@@ -9,7 +9,7 @@
 //! there.
 //!
 //! An exclusive `flock` on the venue directory makes the discipline binding.
-//! It also covers what staging cannot: a duplicate capture of one venue, which
+//! It also covers what staging cannot: a duplicate recording of one venue, which
 //! shares the live tree by definition.
 use crate::process_lock::{self, LockError};
 use anyhow::{Context, Result, bail};

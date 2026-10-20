@@ -1,4 +1,3 @@
-use crate::capture_common::env_var_any;
 use crate::clickhouse::ClickHouseClient;
 use crate::diagnostics::{DiagnosticSummary, SummarizedDiagnostics, spool_diagnostic_summary};
 use crate::evm_abi::{
@@ -6,6 +5,7 @@ use crate::evm_abi::{
     should_write_timestamp, word_to_biguint,
 };
 use crate::evm_rpc::{EvmRpcClient, RpcLog, hex_seconds_to_ns, parse_hex_u64};
+use crate::recorder_common::env_var_any;
 use anyhow::{Context, Result, anyhow, bail};
 use apache_avro::{Decimal, Schema, types::Value};
 use dotenvy::dotenv;
@@ -159,12 +159,12 @@ pub fn explain_seed_from_env() -> Result<()> {
              a START_BLOCK above {} starts from an empty book",
             block + 1
         ),
-        None => println!("resume point: none, capture would start from an empty book"),
+        None => println!("resume point: none, recording would start from an empty book"),
     }
     Ok(())
 }
 
-/// Capture Perpl through the shared on-chain engine: a bounded backfill with
+/// Record Perpl through the shared on-chain engine: a bounded backfill with
 /// `END_BLOCK`, or finalized-block follow mode when it is omitted.
 pub async fn run_from_env() -> Result<()> {
     dotenv().ok();
@@ -255,7 +255,7 @@ fn word_to_u64(word: &[u8]) -> Result<u64> {
 /// verbatim: the exchange emits the request log before validating it, and
 /// submitting orders is permissionless, so a rejected order is still mined.
 /// `lastExecutionBlock`, `maxMatches` and `leverageHdths` are not bounded
-/// above at all. Failing here would let anyone halt Perpl capture for the
+/// above at all. Failing here would let anyone halt Perpl recording for the
 /// price of one transaction, which is what stopped it on 2026-09-23, so this
 /// saturates the way the Perpl SDK's own decoder does.
 fn caller_word_to_u64(word: &[u8]) -> Result<u64> {

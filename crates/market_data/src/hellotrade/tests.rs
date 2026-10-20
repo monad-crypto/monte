@@ -149,8 +149,8 @@ fn archive_rotation_has_book_checkpoint_and_replay_matches() {
         now_ns()
     ));
     let config = Config::load(None).unwrap();
-    let mut capture = Capture::new(&config, root.clone(), 1, true).unwrap();
-    capture
+    let mut recording = Recording::new(&config, root.clone(), 1, true).unwrap();
+    recording
         .on_message(
             book(
                 json!([{"price":"99","quantity":"2"}]),
@@ -159,9 +159,9 @@ fn archive_rotation_has_book_checkpoint_and_replay_matches() {
             1_100_000_000,
         )
         .unwrap();
-    capture.on_message(trade("0"), 1_200_000_000).unwrap();
-    capture.on_message(trade("1"), 2_100_000_000).unwrap();
-    capture.close().unwrap();
+    recording.on_message(trade("0"), 1_200_000_000).unwrap();
+    recording.on_message(trade("1"), 2_100_000_000).unwrap();
+    recording.close().unwrap();
     let source = HelloTradeHistoricalSource::new(None).unwrap();
     let packets = source
         .load_packets(
@@ -250,9 +250,9 @@ fn replay_cancellations_respect_interval_and_preserve_book_seed() {
         now_ns()
     ));
     let config = Config::load(None).unwrap();
-    let mut capture = Capture::new(&config, root.clone(), 900, true).unwrap();
-    capture.on_message(trade("-1"), 1_000_000_000).unwrap();
-    capture
+    let mut recording = Recording::new(&config, root.clone(), 900, true).unwrap();
+    recording.on_message(trade("-1"), 1_000_000_000).unwrap();
+    recording
         .on_message(
             book(
                 json!([{"price":"99","quantity":"2"}]),
@@ -261,13 +261,13 @@ fn replay_cancellations_respect_interval_and_preserve_book_seed() {
             2_000_000_000,
         )
         .unwrap();
-    capture.on_message(trade("0"), 2_100_000_000).unwrap();
-    capture.on_message(trade("-1"), 3_000_000_000).unwrap();
-    capture.on_message(trade("1"), 4_000_000_000).unwrap();
+    recording.on_message(trade("0"), 2_100_000_000).unwrap();
+    recording.on_message(trade("-1"), 3_000_000_000).unwrap();
+    recording.on_message(trade("1"), 4_000_000_000).unwrap();
     // A correction in the same packet must not remove the positive print.
-    capture.on_message(trade("-1"), 4_000_000_000).unwrap();
-    capture.on_message(trade("-1"), 5_000_000_000).unwrap();
-    capture.close().unwrap();
+    recording.on_message(trade("-1"), 4_000_000_000).unwrap();
+    recording.on_message(trade("-1"), 5_000_000_000).unwrap();
+    recording.close().unwrap();
     let source = HelloTradeHistoricalSource::new(None).unwrap();
     for (start, end, timestamps) in [
         (1_000_000_000, 2_000_000_000, vec![]),

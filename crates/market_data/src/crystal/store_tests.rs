@@ -88,7 +88,7 @@ struct LegacyStoredEvent {
 }
 
 #[test]
-fn a_fill_captured_before_the_field_reads_back_with_no_received_amount() {
+fn a_fill_recorded_before_the_field_reads_back_with_no_received_amount() {
     let dir = std::env::temp_dir().join(format!("crystal_legacy_{}", std::process::id()));
     let _ = fs::remove_dir_all(&dir);
     fs::create_dir_all(&dir).unwrap();

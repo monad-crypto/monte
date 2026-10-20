@@ -5,7 +5,7 @@ description: Design, fit, and evaluate a fair-value predictor in algo-trading, c
 
 # Building a fair value
 
-Building a fair value means assembling signals that provide information about what will happen in the market, capturing them over a historical period alongside the current market state and near-future outcomes, and fitting a forward predictor from a subset of those signals. Linear regression is a simple starting point; other statistical methods can be used when appropriate.
+Building a fair value means assembling signals that provide information about what will happen in the market, sampling them over a historical period alongside the current market state and near-future outcomes, and fitting a forward predictor from a subset of those signals. Linear regression is a simple starting point; other statistical methods can be used when appropriate.
 
 Treat the choices below as part of the model. Explain the rationale for them, preserve the user's specified choices, and record enough configuration to reproduce the experiment.
 
@@ -13,7 +13,7 @@ Treat the choices below as part of the model. Explain the rationale for them, pr
 
 Choose indicators with a plausible relationship to future market behavior. Candidates include book imbalance and depth, trade activity and trade-price averages, and prices or relative-price signals from related markets. Vary parameters such as depth, size, and smoothing length where they represent useful differences in information.
 
-Distinguish the candidate set captured for research from the subset ultimately used by the predictor. Inspect coverage, missing values, variation, and redundancy before fitting. Keep the market context needed to interpret the signals and their failures.
+Distinguish the candidate set sampled for research from the subset ultimately used by the predictor. Inspect coverage, missing values, variation, and redundancy before fitting. Keep the market context needed to interpret the signals and their failures.
 
 The signal ideas and builders listed here are only a tiny fraction of reasonable possibilities. Treat them as starting points, not an exhaustive menu or a restriction to existing families. Let the market hypothesis guide the search, including other existing signals, combinations and transformations, or new indicators when justified.
 
@@ -108,7 +108,7 @@ Record the trials and compare candidates on consistent data and execution assump
 
 ## Reconstruct an executable valuation
 
-Convert the selected fit into a runtime predictor that preserves the training feature definitions, baseline subtractions, coefficient units, and any intercept. Retain the mappings between captured columns and source signals so reconstruction does not depend on column names alone.
+Convert the selected fit into a runtime predictor that preserves the training feature definitions, baseline subtractions, coefficient units, and any intercept. Retain the mappings between sample table columns and source signals so reconstruction does not depend on column names alone.
 
 For a supported linear fit, use `fitted_delta_signal` to reconstruct the predicted change, then add the baseline with `LinearCombination`. Merge duplicate signal terms by summing their weights and remove zero-weight terms. A zero predicted change should leave the baseline valuation intact. For other fitting methods, use a compatible runtime representation rather than forcing the model into a linear combination.
 
@@ -128,4 +128,4 @@ Use the repository's existing components where they match the experiment:
 - `SignalSamplingSpec` with the chosen samplers and lookaheads from `algo_trading.signal_sampling` for historical signal sampling.
 - `read_labeled_sample_table`, target-building helpers, and `build_regression_features` from `algo_trading.fitting` for preparation. `fit_target_horizons` provides zero-intercept NNLS with standard-deviation scaling and raw-unit coefficients.
 
-Deliver the predictor artifact, reproducible configuration, rationale for the modeling decisions, and fit and evaluation results. Follow repository capture and simulation test requirements when introducing signals or changing signal, parser, actor, or strategy logic.
+Deliver the predictor artifact, reproducible configuration, rationale for the modeling decisions, and fit and evaluation results. Follow repository signal sampling and simulation test requirements when introducing signals or changing signal, parser, actor, or strategy logic.

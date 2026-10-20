@@ -26,16 +26,21 @@ persisted name once.
 
 **Recorder**: the long-running process, one per venue, that subscribes to a
 venue, writes segments, and publishes the live stream. **Recording** is what
-it does.
+it does. In code: the `<venue>_recorder` binaries in `market_data_recorder`,
+run as `algo-mm-recorder-<venue>.service` units listed under `recorders` in
+the deployment config.
 Replaces: listener, capture writer, capture service, market data writer,
 feed writer, `*_market_data_writer`, and, for Kuru, Perpl, and Drake,
 `kuru_historical_market_data_writer`, `perpl_backfill`, `drake_backfill`
-(production runs these as recorders). Retire "capture" entirely; it also
+(production runs these as recorders), the `market_data_archive` crate, the
+`capture_services` deployment key, and `algo-mm-capture-<venue>` units. Retire "capture" entirely; it also
 named the research tool now called [signal sampling](#activities-replay-vs-live).
 
 **Backfill**: a bounded run that records a past time range. A backfill
 writes the same segments a recorder would. Never use it for a process that
-follows the chain head.
+follows the chain head. On-chain venues backfill by running their recorder
+with `END_BLOCK`; Databento has a separate `databento_backfill` for its
+historical API.
 Replaces: backpopulate, historical writer.
 
 **Follow**: a recorder keeps tailing new data instead of stopping at an end

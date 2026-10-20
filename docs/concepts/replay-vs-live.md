@@ -38,7 +38,7 @@ producing strategy orders.
 ## Live Trading
 
 The live bot consumes normalized envelopes from Core NATS.
-Capture writers publish those envelopes when live publication is enabled.
+Recorders publish those envelopes when live publication is enabled.
 The consumer converts envelopes into `MarketDataPacket`s.
 It passes packets through `VenueEventLoop::process_live_packet`.
 

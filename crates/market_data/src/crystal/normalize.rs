@@ -200,7 +200,7 @@ impl CrystalBookState {
     }
 
     /// Normalize every order-by-order update carried by one raw chain log.
-    /// Capture decodes+stores events and replay re-normalizes from stored rows,
+    /// Recording decodes+stores events and replay re-normalizes from stored rows,
     /// so this whole-log path is exercised only by tests.
     #[allow(dead_code)]
     pub(crate) fn apply_log(

@@ -14,7 +14,7 @@ The suffix is part of the symbol.
 
 This list comes from the checked-in venue configurations.
 It includes the Crystal example configuration.
-It does not prove live capture, data availability, or current venue listing status.
+It does not prove live recording, data availability, or current venue listing status.
 
 ### BINANCE
 

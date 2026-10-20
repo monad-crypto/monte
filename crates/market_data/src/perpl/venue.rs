@@ -1,4 +1,4 @@
-//! Perpl as an [`OnchainVenue`] for the shared capture engine.
+//! Perpl as an [`OnchainVenue`] for the shared recorder engine.
 //!
 //! Two things make Perpl unlike the other venues. Its orders carry an expiry
 //! block, so the engine must apply blocks it has no logs in
@@ -218,7 +218,7 @@ impl OnchainVenue for PerplVenue {
 
     /// Perpl has no on-chain book to read, so the archive is the authority:
     /// the newest snapshot at or before the target, with the engine
-    /// re-capturing the at most one minute of blocks after it.
+    /// re-recording the at most one minute of blocks after it.
     async fn seed(&self, root: &Path, at: Option<&BlockRef>) -> Result<Option<Seed<PerplState>>> {
         let target_ns = at.map_or(i64::MAX, |at| at.timestamp_ns);
         let mut seed = recover(root, &self.configs, target_ns)?;

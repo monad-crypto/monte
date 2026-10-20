@@ -9,13 +9,13 @@ FIXTURE = Path(__file__).parent / 'fixtures' / 'hellotrade' / 'messages.jsonl'
 
 
 def build_binaries():
-    subprocess.run(['cargo', 'build', '-q', '-p', 'algo-mm-market-data-archive',
-                    '--bin', 'hellotrade_market_data_writer', '-p', 'algo-mm-signal-sampling',
+    subprocess.run(['cargo', 'build', '-q', '-p', 'algo-mm-market-data-recorder',
+                    '--bin', 'hellotrade_recorder', '-p', 'algo-mm-signal-sampling',
                     '--bin', 'signal_sampling'],
                    cwd=REPO, check=True)
 
 
-class HelloTradeWireCaptureTests(unittest.TestCase):
+class HelloTradeWireRecordingTests(unittest.TestCase):
     def test_recorded_book_and_trade_contract(self):
         rows = [json.loads(line) for line in FIXTURE.read_text().splitlines()]
         self.assertGreaterEqual(len(rows), 200)
@@ -98,7 +98,7 @@ class HelloTradeSamplingTests(unittest.TestCase):
             env.update(HELLOTRADE_INPUT_JSONL=str(FIXTURE.resolve()),MARKET_DATA_ROOT=str(root/'data'),
                        HELLOTRADE_MARKET_DATA_CONFIG=str(repo/'crates/market_data/config/hellotrade-market-data.json'),
                        AVRO_CODEC='null',SEGMENT_SECONDS='900',MARKET_DATA_SEGMENT_SPOOL='none')
-            subprocess.run([str(repo/'target/debug/hellotrade_market_data_writer')],cwd=root,env=env,check=True,capture_output=True,text=True)
+            subprocess.run([str(repo/'target/debug/hellotrade_recorder')],cwd=root,env=env,check=True,capture_output=True,text=True)
             rows=sample_recorded_data(root/'data',root)
         self.assertGreaterEqual(len(rows),200)
         self.assertTrue(any(float(r['trade_signed_quantity'])>0 for r in rows))
@@ -108,13 +108,13 @@ class HelloTradeSamplingTests(unittest.TestCase):
         if os.environ.get('UPDATE_HELLOTRADE_FIXTURE')=='1': expected.write_text(output.getvalue())
         self.assertEqual(output.getvalue().splitlines(),expected.read_text().splitlines())
 
-    def test_archived_cancellations_preserve_observed_capture(self):
+    def test_archived_cancellations_preserve_observed_recording(self):
         import copy
         import os
         from tempfile import TemporaryDirectory
 
         # Add synthetic cancellations after positive prints in the recorded
-        # capture, including initial history and live trades across symbols.
+        # recording, including initial history and live trades across symbols.
         messages = []
         corrections = 0
         for line in FIXTURE.read_text().splitlines():
@@ -145,7 +145,7 @@ class HelloTradeSamplingTests(unittest.TestCase):
                 MARKET_DATA_SEGMENT_SPOOL='none',
             )
             writer = subprocess.run(
-                [str(REPO / 'target/debug/hellotrade_market_data_writer')],
+                [str(REPO / 'target/debug/hellotrade_recorder')],
                 cwd=root, env=env, check=True, capture_output=True, text=True,
             )
             self.assertIn('trade cancellation', writer.stderr)

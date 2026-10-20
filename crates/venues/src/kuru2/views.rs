@@ -1,7 +1,7 @@
 //! The OrderBook views both halves of KURU2 read, and what their return data
 //! means.
 //!
-//! Capture reads them to check its configured scales against the chain; order
+//! Recording reads them to check its configured scales against the chain; order
 //! entry reads them to learn the scales in the first place. The two use
 //! different RPC clients (one async, one blocking), so the call itself cannot
 //! be shared — but the signatures and the word layout they return can, and

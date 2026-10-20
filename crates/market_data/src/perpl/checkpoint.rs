@@ -1,5 +1,5 @@
 //! The chain position a snapshot row records, and the side and order type an
-//! expired order leaves behind. The engine owns the capture checkpoint itself.
+//! expired order leaves behind. The engine owns the recording checkpoint itself.
 use super::*;
 
 #[derive(Clone)]

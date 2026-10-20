@@ -7,10 +7,11 @@
 - [Shadow Live](#shadow-live)
 - [Generated Bundle](#generated-bundle)
   - [Segment ingestion and uploads](#segment-ingestion-and-uploads)
-  - [Capture diagnostics](#capture-diagnostics)
+  - [Recorder diagnostics](#recorder-diagnostics)
   - [Missing segment files](#missing-segment-files)
   - [Unresolved markets](#unresolved-markets)
 - [Host Deployment](#host-deployment)
+  - [Recorder unit rename](#recorder-unit-rename)
 - [Architecture Reference](#architecture-reference)
 
 ## Generate Services
@@ -43,7 +44,7 @@ host as NATS and the feed publishers. See
 
 The generated bundle can include:
 
-- capture services.
+- recorders.
 - independent spool ingestion timer (one minute after each completed run).
 - catalog/upload timer.
 - hourly market stats timer.
@@ -55,7 +56,7 @@ The generated bundle can include:
 
 Set `viewer_service.enabled` to generate `algo-mm-market-data-viewer.service`.
 The viewer only reads NATS and serves HTTP, so it can be restarted on its own
-without affecting capture or a running strategy:
+without affecting recording or a running strategy:
 
 ```sh
 systemctl restart algo-mm-market-data-viewer
@@ -102,11 +103,11 @@ batch does not include newly ingested rows; subsequent upload runs pick them up.
 The daily object-store manifest export remains separate and normally exports only
 yesterday. New PostgreSQL records do not immediately update those manifests.
 
-### Capture diagnostics
+### Recorder diagnostics
 
-Writers with diagnostic-spool support report skipped unconfigured-market events.
-They continue capture for configured markets.
-Other errors can still stop a writer.
+Recorders with diagnostic-spool support report skipped unconfigured-market events.
+They continue recording for configured markets.
+Other errors can still stop a recorder.
 `MARKET_DATA_DIAGNOSTIC_SPOOL` selects the diagnostic spool.
 Ingestion writes its summaries to `market_data_diagnostics` in Postgres:
 
@@ -117,7 +118,7 @@ WHERE kind = 'unconfigured_market'
 ORDER BY observed_at DESC;
 ```
 
-The spool exists so a database outage can never stall capture: events accumulate
+The spool exists so a database outage can never stall recording: events accumulate
 as files and the ingest job drains them on its next run. Diagnostic ingestion
 runs after segment ingestion in `algo-mm-spool-ingest.service` and cannot fail
 it, since segments are already committed by then. An event that cannot be parsed
@@ -159,6 +160,24 @@ queued. Local catalog scans and manifest imports reject unresolved markets.
 
 For host bootstrapping and installation, see the deployment host helpers in
 `src/algo_trading/deployment/hosts.py`.
+
+### Recorder unit rename
+
+Recorder units used to be `algo-mm-capture-<venue>.service`, configured under
+`capture_services` and running `*_market_data_writer`, `perpl_backfill`,
+`drake_backfill`, or `kuru_historical_market_data_writer`. Before deploying a
+version with recorders:
+
+1. In the services config on the host, rename `capture_services` to
+   `recorders` and each `binary` to `<venue>_recorder`. In the host config,
+   rename `enable_capture_services` to `enable_recorders`. The loaders reject
+   the old names with an error naming the new one.
+2. Deploy as usual. The deploy builds the recorder binaries, then its install
+   step stops, disables, and removes every `algo-mm-capture-*.service` unit
+   before it enables and starts the `algo-mm-recorder-*.service` units.
+   Recording pauses
+   for the seconds between the two; on-chain recorders resume from their
+   checkpoints, and live-only venues lose those seconds as on any restart.
 
 ## Architecture Reference
 

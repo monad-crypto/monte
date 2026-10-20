@@ -88,7 +88,7 @@ class MarketDataBackfillTests(unittest.TestCase):
 
             self.assertEqual(
                 plan.writer_command,
-                ("/repo/target/release/kuru_historical_market_data_writer",),
+                ("/repo/target/release/kuru_recorder",),
             )
             self.assertEqual(
                 plan.finalize_command,
@@ -132,9 +132,9 @@ class MarketDataBackfillTests(unittest.TestCase):
                     "run",
                     "-q",
                     "-p",
-                    "algo-mm-market-data-backfill",
+                    "algo-mm-market-data-recorder",
                     "--bin",
-                    "perpl_backfill",
+                    "perpl_recorder",
                 ),
             )
             self.assertEqual(plan.writer_env["PERPL_MARKET_DATA_CONFIG"], "/repo/crates/market_data/config/perpl-market-data.json")
@@ -164,9 +164,9 @@ class MarketDataBackfillTests(unittest.TestCase):
                     "run",
                     "-q",
                     "-p",
-                    "algo-mm-market-data-backfill",
+                    "algo-mm-market-data-recorder",
                     "--bin",
-                    "drake_backfill",
+                    "drake_recorder",
                 ),
             )
             self.assertEqual(plan.writer_env["DRAKE_MARKET_DATA_CONFIG"], "/repo/crates/market_data/config/drake-market-data.json")
@@ -292,7 +292,7 @@ class MarketDataBackfillTests(unittest.TestCase):
             plan = build_backfill_plan(request)
 
             def fake_runner(argv: list[str]) -> subprocess.CompletedProcess[str]:
-                if "kuru_historical_market_data_writer" in argv:
+                if "kuru_recorder" in argv:
                     path = (
                         plan.staging_market_data_root
                         / "kuru"

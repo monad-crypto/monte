@@ -6,7 +6,7 @@ use std::{fs::File, io::BufReader, path::Path};
 /// Scan `path` in file order and hand every record to `consume`.
 ///
 /// Window membership is the caller's decision, made from each record's own
-/// timestamp. Archives are not guaranteed to be sorted -- live captures
+/// timestamp. Archives are not guaranteed to be sorted -- live recordings
 /// interleave streams keyed by exchange event time -- so a reader must never
 /// infer a record's window from its position in the file.
 pub(crate) fn read_records(

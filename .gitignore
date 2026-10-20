@@ -30,7 +30,7 @@ target/
 
 # Local profiling artifacts
 examples/profile_data/
-examples/*_capture*.csv
+examples/*_sampling*.csv
 
 .DS_Store
 *.swp

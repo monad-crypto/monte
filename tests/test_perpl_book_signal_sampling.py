@@ -16,8 +16,8 @@ FIXTURE = REPO / 'tests/fixtures/perpl_book'
 
 
 def build_binaries():
-    subprocess.run(['cargo', 'build', '-q', '-p', 'algo-mm-market-data-backfill',
-                    '--bin', 'perpl_backfill', '-p', 'algo-mm-signal-sampling', '--bin', 'signal_sampling'],
+    subprocess.run(['cargo', 'build', '-q', '-p', 'algo-mm-market-data-recorder',
+                    '--bin', 'perpl_recorder', '-p', 'algo-mm-signal-sampling', '--bin', 'signal_sampling'],
                    cwd=REPO, check=True)
 
 
@@ -32,7 +32,7 @@ def write_fixture(root, span=241, end_offset=LAST_OFFSET):
                    END_BLOCK=str(FIRST_BLOCK+end_offset),
                    BATCH_BLOCKS=str(span), AVRO_CODEC='null',
                    MARKET_DATA_SEGMENT_SPOOL='none')
-        subprocess.run([str(REPO/'target/debug/perpl_backfill')], cwd=root, env=env,
+        subprocess.run([str(REPO/'target/debug/perpl_recorder')], cwd=root, env=env,
                        check=True, capture_output=True, text=True)
 
 

@@ -2,29 +2,29 @@
 
 This page separates the implemented deployment from proposed extensions.
 Use [Deployment](../operations/deployment.md) for service commands.
-Use [Live capture setup](../../crates/market_data/LIVE_CAPTURE_SETUP.md) for writer settings.
+Use [Live recording setup](../../crates/market_data/RECORDER_SETUP.md) for recorder settings.
 
 ## Implemented services
 
 | Service | Current behavior |
 | --- | --- |
-| Capture writer | Reads an exchange feed and writes Avro files. Can also publish live NATS messages. |
+| Recorder | Reads an exchange feed and writes Avro files. Can also publish live NATS messages. |
 | Live strategy | Reads NATS messages and runs signals and actors. Kuru mode sends real orders. |
 | Market data viewer | Reads NATS market data and strategy status. Sends operator controls. |
 | Spool ingestion | Registers finalized local segments in Postgres. |
 | Upload | Copies pending segments to object storage. Records progress per file. |
 | Manifest export | Exports uploaded or verified segment rows for historical fetch. |
 | Hourly statistics | Replays archives and loads aggregate statistics into Postgres. |
-| Historical research | Fetches archive partitions and runs capture or simulation jobs. |
+| Historical research | Fetches archive partitions and runs signal sampling or simulation jobs. |
 
-The writer currently owns archive capture and live publication.
+The recorder currently owns recording and live publication.
 A separate archiver that consumes a durable stream is not implemented.
 
 ```mermaid
 flowchart LR
-    Exchange[Exchange feed] --> Writer[Capture writer]
-    Writer --> Avro[Local Avro files]
-    Writer --> NATS[Best-effort Core NATS]
+    Exchange[Exchange feed] --> Writer[Recorder]
+    Recorder --> Avro[Local Avro files]
+    Recorder --> NATS[Best-effort Core NATS]
     NATS --> Strategy[Live strategy]
     NATS --> Viewer[Market data viewer]
     Avro --> Spool[Segment spool]
@@ -38,7 +38,7 @@ flowchart LR
 
 ## Live transport
 
-Set `MARKET_DATA_NATS_URL` in the writer environment to enable publication.
+Set `MARKET_DATA_NATS_URL` in the recorder environment to enable publication.
 `NATS_URL` and `NATS_ADDR` are fallback variables.
 
 ```sh
@@ -63,9 +63,9 @@ The publisher uses a bounded queue.
 Its default capacity is 8192 messages.
 `MARKET_DATA_NATS_QUEUE_CAPACITY` overrides that capacity.
 A slow or unavailable NATS server can lose the live copy.
-Archive capture continues.
+Recording continues.
 
-Writers can queue Avro appends on background threads before publication.
+Recorders can queue Avro appends on background threads before publication.
 A successful live publish does not confirm a durable disk write.
 Rotation and clean shutdown wait for pending archive work.
 
@@ -101,7 +101,7 @@ A newly started consumer depends on subsequent snapshots and updates.
 
 ## Strategy lifecycle
 
-A strategy process can start independently of capture writers.
+A strategy process can start independently of recorders.
 The bot derives subjects from `strategy.feeds` unless the operator supplies subjects.
 Live modes start stopped by default.
 The process still receives data and publishes status while stopped.
@@ -115,8 +115,8 @@ See [Running live strategies](../operations/live-strategies.md) for commands.
 
 ## Archive and metadata lifecycle
 
-1. The writer finalizes a segment.
-2. The writer writes a segment event to the local spool.
+1. The recorder finalizes a segment.
+2. The recorder writes a segment event to the local spool.
 3. The ingestion service registers the segment in Postgres.
 4. The upload service copies the file to object storage.
 5. The upload service updates the row after that file completes.
@@ -151,9 +151,9 @@ See [Data backfill](../operations/data-backfill.md).
 
 ## Host layout
 
-A single host can run capture, strategies, and research.
+A single host can run recording, strategies, and research.
 Those workloads then compete for CPU, memory, disk, and network capacity.
-Separate historical hosts when research disrupts capture or execution.
+Separate historical hosts when research disrupts recording or execution.
 
 The host installer targets Debian/Ubuntu systems.
 The service generator writes systemd units and helper scripts.
@@ -166,7 +166,7 @@ See [Deployment](../operations/deployment.md) for configuration and installation
 
 These items remain design goals:
 
-- A durable stream between capture and a separate archiver.
+- A durable stream between recording and a separate archiver.
 - A publisher snapshot request API with a sequence boundary.
 - Consumer buffering during snapshot bootstrap.
 - Automatic sequence-gap detection, invalidation, and resynchronization.

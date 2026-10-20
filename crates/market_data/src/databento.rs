@@ -1,10 +1,10 @@
 use crate::background_avro_writer::BackgroundAvroWriter;
-use crate::capture_common::{
-    AvroCodecChoice, env_var_any, now_timestamp_ns, optional_long_value, parse_segment_duration_env,
-};
 use crate::live_publish::{
     BestEffortNatsPublisher, LiveBookLevel, LiveEnvelopeMeta, LiveMarketDataUpdate,
     new_publisher_session_id,
+};
+use crate::recorder_common::{
+    AvroCodecChoice, env_var_any, now_timestamp_ns, optional_long_value, parse_segment_duration_env,
 };
 use crate::rotating_writer::{RotatingAvroWriter, RotatingWriterSpec};
 use algo_mm_core::Side;
@@ -68,7 +68,7 @@ struct App {
 
 impl App {
     fn new(config: Config, schema: &'static AvroSchema) -> Result<Self> {
-        let capture_start_ns = now_timestamp_ns()?;
+        let recording_start_ns = now_timestamp_ns()?;
         let publisher = BestEffortNatsPublisher::from_env("databento-market-data-writer");
         let publisher_session_id = new_publisher_session_id("databento");
         let markets = config
@@ -86,7 +86,7 @@ impl App {
                             config.avro_codec.codec(),
                             config.data_dir.clone(),
                             market,
-                            capture_start_ns,
+                            recording_start_ns,
                             config.segment_duration,
                         )?,
                         sequence_number: 0,
@@ -773,7 +773,7 @@ fn writer_spec(
     codec: Codec,
     data_dir: PathBuf,
     market: &MarketConfig,
-    capture_start_ns: i64,
+    recording_start_ns: i64,
     segment_duration: Option<Duration>,
 ) -> RotatingWriterSpec {
     RotatingWriterSpec {
@@ -788,7 +788,7 @@ fn writer_spec(
             ("market_symbol".to_string(), market.symbol.clone()),
             ("schema_version".to_string(), "v1".to_string()),
         ],
-        capture_start_ns,
+        recording_start_ns,
         segment_duration,
         label: "Databento",
     }
@@ -800,7 +800,7 @@ fn new_background(
     codec: Codec,
     data_dir: PathBuf,
     market: &MarketConfig,
-    capture_start_ns: i64,
+    recording_start_ns: i64,
     segment_duration: Option<Duration>,
 ) -> Result<BackgroundAvroWriter> {
     RotatingAvroWriter::spawn(
@@ -810,7 +810,7 @@ fn new_background(
             codec,
             data_dir,
             market,
-            capture_start_ns,
+            recording_start_ns,
             segment_duration,
         ),
     )

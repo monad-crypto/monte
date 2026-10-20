@@ -6,7 +6,7 @@ Decision date: 2026-09-12.
 
 ## Problem
 
-Capture writers store Avro segments on local disk.
+Recorders store Avro segments on local disk.
 Research hosts fetch these files from object storage.
 Operators need to distinguish local coverage from uploaded coverage.
 
@@ -17,11 +17,11 @@ A filesystem scan also became expensive as the archive grew.
 ## Decision
 
 Use Postgres as the live segment index.
-Use a local spool between capture writers and Postgres.
-Keep archive capture independent of database availability.
+Use a local spool between recorders and Postgres.
+Keep recording independent of database availability.
 
 ```text
-writer finalizes segment
+recorder finalizes segment
   -> local segment spool
   -> Postgres ingestion
   -> upload pending segments
@@ -65,7 +65,7 @@ Export repaired older dates explicitly.
 
 The dashboard can show new local coverage during an upload backlog.
 Upload progress survives completion of each file.
-Writers do not need a working database connection.
+Recorders do not need a working database connection.
 
 Operators must monitor the spool, ingestion timer, upload timer, and database.
 They must reconcile replacement files with metadata and object storage.
@@ -76,8 +76,8 @@ A complete automated reconciliation and alerting service remains future work.
 | Alternative | Reason not selected |
 | --- | --- |
 | Use manifests as the live index | Upload delays can make coverage stale. |
-| Export only once per day | Intraday capture health needs fresher metadata. |
-| Write to Postgres from each writer | Database failure would affect capture. |
+| Export only once per day | Intraday recording health needs fresher metadata. |
+| Write to Postgres from each recorder | Database failure would affect recording. |
 | List object storage for each query | Listings do not describe local-only files or upload progress. |
 
 See [Deployment](../../operations/deployment.md) for operation and repair.

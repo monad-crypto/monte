@@ -31,7 +31,7 @@ def generate_spool_ingest(config: DeploymentConfig, output_dir: Path) -> list[Pa
         '  --spool-root "$SEGMENT_SPOOL_ROOT" \\',
         f"  --data-prefix {shlex.quote(config.data_prefix)} \\",
         "  --table-name market_data_segments",
-        "# Capture diagnostics are advisory: never fail the segment run for them.",
+        "# Recorder diagnostics are advisory: never fail the segment run for them.",
         f"DIAGNOSTIC_SPOOL_ROOT={shlex.quote(config.diagnostic_spool_root)}",
         'mkdir -p "$DIAGNOSTIC_SPOOL_ROOT"',
         f"{shlex.quote(config.python_bin)} scripts/market_data/metadata_db.py ingest-diagnostics \\",

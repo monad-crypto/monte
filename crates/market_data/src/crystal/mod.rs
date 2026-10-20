@@ -19,7 +19,7 @@ mod venue;
 pub use archive::run_from_env;
 pub use decode::{decode_snapshot, decode_trade, snapshot_call};
 
-use crate::capture_common::{ConfiguredMarket, validate_market_address, validate_markets};
+use crate::recorder_common::{ConfiguredMarket, validate_market_address, validate_markets};
 use anyhow::{Context, Result, ensure};
 use serde::{Deserialize, Serialize};
 use std::path::Path;

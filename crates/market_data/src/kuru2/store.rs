@@ -342,7 +342,7 @@ fn read_rows<T: for<'de> Deserialize<'de>>(path: &Path, label: &str) -> Result<V
 }
 
 /// `market_address`'s newest archived snapshot at or before `target_ns`, which
-/// is where both capture and replay resume the book from. Files come back
+/// is where both recording and replay resume the book from. Files come back
 /// newest first, so the first one holding a snapshot in range has the answer.
 pub(crate) fn newest_snapshot_at_or_before(
     root: &Path,
@@ -370,7 +370,7 @@ pub(crate) fn read_snapshot_file(path: &Path) -> Result<Vec<StoredSnapshot>> {
     read_rows(path, "Kuru2OrderBookSnapshot")
 }
 
-/// Write `rows` as one `dataset` file for tests, the way capture publishes it.
+/// Write `rows` as one `dataset` file for tests, the way recording publishes it.
 #[cfg(test)]
 pub(crate) fn write_test_file<T: Serialize>(
     root: &Path,

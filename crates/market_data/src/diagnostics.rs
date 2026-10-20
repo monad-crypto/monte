@@ -225,7 +225,7 @@ mod tests {
 
 /// Spool a diagnostic summary for ingestion into Postgres.
 ///
-/// Capture must survive a database outage, so this writes a file the way
+/// Recording must survive a database outage, so this writes a file the way
 /// finalized segments do and lets the ingest job pick it up later. Every
 /// failure here is reported and swallowed: a diagnostic that cannot be spooled
 /// must never take down the writer it is describing.

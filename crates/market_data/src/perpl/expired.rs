@@ -1,7 +1,7 @@
 //! The one piece of writer state the archive cannot rebuild.
 //!
 //! A change request names an order that may have expired long ago and carries
-//! neither a side nor an order type of its own, so capture has to remember
+//! neither a side nor an order type of its own, so recording has to remember
 //! both to interpret it. Nothing downstream needs them: by the time a row is
 //! written the side and type are recorded in it, so the archive and its
 //! snapshots are complete without this file.

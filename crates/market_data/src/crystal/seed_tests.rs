@@ -63,13 +63,13 @@ async fn seed_walk_reconstructs_book_from_chain() {
     );
 }
 
-/// Full pipeline against live chain: capture a small block range to a temp
+/// Full pipeline against live chain: record a small block range to a temp
 /// archive, replay it through the normalizer into a Feed, and confirm the
 /// reconstructed order-by-order book matches the contract's aggregate levels at
 /// the final block. Run with --ignored.
 #[tokio::test]
 #[ignore]
-async fn capture_then_replay_matches_chain() {
+async fn recording_then_replay_matches_chain() {
     use crate::crystal::{decode_snapshot, replay, snapshot_call};
     use algo_mm_core::InstrumentId;
     use algo_mm_feed::Feed;
@@ -117,7 +117,7 @@ async fn capture_then_replay_matches_chain() {
         .await
         .unwrap();
     engine
-        .capture_to(&source, &settings, &mut NoLive, end)
+        .record_to(&source, &settings, &mut NoLive, end)
         .await
         .unwrap();
     engine.finish(&source, &settings).await.unwrap();
@@ -175,7 +175,7 @@ async fn capture_then_replay_matches_chain() {
     check("bid", &expected.bids, &|p| feed.buy_book().quantity_at(p));
     check("ask", &expected.asks, &|p| feed.sell_book().quantity_at(p));
     eprintln!(
-        "captured+replayed blocks {start}..={end}: {} packets, {} bid / {} ask levels matched chain",
+        "recorded+replayed blocks {start}..={end}: {} packets, {} bid / {} ask levels matched chain",
         packets.len(),
         expected.bids.len(),
         expected.asks.len()

@@ -1,4 +1,4 @@
-//! KURU2 as an [`OnchainVenue`] for the shared capture engine.
+//! KURU2 as an [`OnchainVenue`] for the shared recorder engine.
 //!
 //! One book per market feeds the archive (a row per record, a snapshot every
 //! minute) and the live feed. The chain has no per-order book to read, so a
@@ -73,7 +73,7 @@ impl Kuru2Venue {
 ///
 /// Markets snapshot together, but a writer stopped while publishing a window
 /// leaves some markets a window ahead of others. Every book must be valid as
-/// of the same block, since capture resumes after it, so all are read at the
+/// of the same block, since recording resumes after it, so all are read at the
 /// newest boundary that every archived market reached.
 /// `market`'s newest archived snapshot at or before `target_ns`.
 fn newest_snapshot(
@@ -266,7 +266,7 @@ impl OnchainVenue for Kuru2Venue {
 
     /// Compare the top of each book with `getL2Book`. The book cannot be
     /// repaired from an aggregate view, so a difference is reported, loudly,
-    /// rather than fixed; a failed check never stops capture.
+    /// rather than fixed; a failed check never stops recording.
     async fn verify(&self, state: &mut Kuru2State, at: &BlockRef) -> Result<()> {
         if now_ns() - at.timestamp_ns > VERIFY_MAX_AGE_NS {
             return Ok(());

@@ -23,7 +23,7 @@ PYTHONPATH=src python3 -m unittest tests.test_perpl_book_signal_sampling
 ```
 
 Regenerate deliberately with `REGENERATE_PERPL_SIGNAL_SAMPLING=1`; review every CSV diff
-before committing. The test compiles `perpl_backfill` and `signal_sampling` in debug
+before committing. The test compiles `perpl_recorder` and `signal_sampling` in debug
 mode and isolates their environment so it never uses production publishers.
 
 After the fix the sample table has 481 rows, including all four expected trades.

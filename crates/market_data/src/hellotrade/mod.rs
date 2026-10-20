@@ -34,14 +34,14 @@ struct MarketRuntime {
     archive: Archive,
     sequence: i64,
 }
-struct Capture {
+struct Recording {
     markets: HashMap<String, MarketRuntime>,
     publisher: BestEffortNatsPublisher,
     session: String,
     last_receive_ns: i64,
     messages: u64,
 }
-impl Capture {
+impl Recording {
     fn new(config: &Config, root: PathBuf, segment_seconds: i64, offline: bool) -> Result<Self> {
         let schema = Box::leak(Box::new(Schema::parse_str(include_str!(
             "../../schemas/hellotrade_market_event.avsc"
@@ -182,7 +182,7 @@ pub async fn run_from_env() -> Result<()> {
     let segment_seconds = env::var("SEGMENT_SECONDS")
         .unwrap_or_else(|_| "900".into())
         .parse::<i64>()?;
-    let mut capture = Capture::new(&config, root, segment_seconds, input.is_some())?;
+    let mut recording = Recording::new(&config, root, segment_seconds, input.is_some())?;
     let result = if let Some(input) = input {
         (|| -> Result<()> {
             for line in BufReader::new(File::open(input)?).lines() {
@@ -191,18 +191,18 @@ pub async fn run_from_env() -> Result<()> {
                     .as_str()
                     .context("fixture received_ns missing")?
                     .parse()?;
-                capture.on_message(row["message"].clone(), received)?;
+                recording.on_message(row["message"].clone(), received)?;
             }
             Ok(())
         })()
     } else {
-        run_live(&config, &mut capture).await
+        run_live(&config, &mut recording).await
     };
-    let close_result = capture.close();
-    eprintln!("HelloTrade archived {} messages", capture.messages);
+    let close_result = recording.close();
+    eprintln!("HelloTrade archived {} messages", recording.messages);
     result.and(close_result)
 }
-async fn run_live(config: &Config, capture: &mut Capture) -> Result<()> {
+async fn run_live(config: &Config, recording: &mut Recording) -> Result<()> {
     let (mut ws, _) =
         tokio::time::timeout(Duration::from_secs(15), connect_async(&config.ws_url)).await??;
     let symbols = config
@@ -240,19 +240,19 @@ async fn run_live(config: &Config, capture: &mut Capture) -> Result<()> {
             _=tick.tick()=>{
                 ensure!(last_message.elapsed()<Duration::from_secs(45),"HelloTrade connection idle for 45 seconds; reconnect required");
                 ws.send(Message::Ping(Vec::new().into())).await?;
-                capture.flush(now_ns())?;
+                recording.flush(now_ns())?;
                 if last_report.elapsed()>=Duration::from_secs(60) {
                     // A socket can pong while the market-data subscription is stuck.
-                    ensure!(capture.messages>last_count,"HelloTrade feed has produced no data in 60 seconds");
-                    eprintln!("HelloTrade healthy: {} archived messages",capture.messages);
-                    last_count=capture.messages;last_report=Instant::now();
+                    ensure!(recording.messages>last_count,"HelloTrade feed has produced no data in 60 seconds");
+                    eprintln!("HelloTrade healthy: {} archived messages",recording.messages);
+                    last_count=recording.messages;last_report=Instant::now();
                 }
             },
             frame=ws.next()=>{
                 let frame=frame.context("HelloTrade websocket closed")??;
                 last_message=Instant::now();
                 match frame {
-                    Message::Text(text)=>capture.on_message(serde_json::from_str(&text)?,now_ns())?,
+                    Message::Text(text)=>recording.on_message(serde_json::from_str(&text)?,now_ns())?,
                     Message::Ping(payload)=>ws.send(Message::Pong(payload)).await?,
                     Message::Close(_)=>bail!("HelloTrade websocket closed; reconnect required"),
                     _=>{},

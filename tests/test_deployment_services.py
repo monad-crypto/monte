@@ -41,10 +41,10 @@ class DeploymentServicesTests(unittest.TestCase):
                     "database_table": "analytics.hourly_market_stats",
                     "psql_bin": "/usr/bin/psql",
                 },
-                "capture_services": [
+                "recorders": [
                     {
                         "name": "coinbase",
-                        "binary": "coinbase_market_data_writer",
+                        "binary": "coinbase_recorder",
                         "config_env": "COINBASE_MARKET_DATA_CONFIG",
                         "config_path": "/srv/algo-mm/config/coinbase.json",
                         "extra_env": {"RUN_SECONDS": "60"},
@@ -56,11 +56,11 @@ class DeploymentServicesTests(unittest.TestCase):
             written = generate_deployment(config, tmp)
             root = Path(tmp)
 
-            self.assertIn(root / "systemd" / "algo-mm-capture-coinbase.service", written)
-            unit = (root / "systemd" / "algo-mm-capture-coinbase.service").read_text(
+            self.assertIn(root / "systemd" / "algo-mm-recorder-coinbase.service", written)
+            unit = (root / "systemd" / "algo-mm-recorder-coinbase.service").read_text(
                 encoding="utf-8"
             )
-            self.assertIn("ExecStart=/srv/algo-mm/target/release/coinbase_market_data_writer", unit)
+            self.assertIn("ExecStart=/srv/algo-mm/target/release/coinbase_recorder", unit)
             self.assertIn("Environment=COINBASE_MARKET_DATA_CONFIG=/srv/algo-mm/config/coinbase.json", unit)
             self.assertIn("Environment=MARKET_DATA_SEGMENT_SPOOL=/data/algo-mm-segment-spool", unit)
             self.assertIn("Environment=RUN_SECONDS=60", unit)
@@ -164,10 +164,10 @@ class DeploymentServicesTests(unittest.TestCase):
                 json.dumps(
                     {
                         "repo_path": "/srv/algo-mm",
-                        "capture_services": [
+                        "recorders": [
                             {
                                 "name": "okx",
-                                "binary": "okx_market_data_writer",
+                                "binary": "okx_recorder",
                                 "config_env": "OKX_MARKET_DATA_CONFIG",
                                 "config_path": "/srv/algo-mm/config/okx.json",
                             }
@@ -183,7 +183,7 @@ class DeploymentServicesTests(unittest.TestCase):
 
             self.assertEqual(rc, 0)
             payload = json.loads(stdout.getvalue())
-            self.assertTrue(any(path.endswith("algo-mm-capture-okx.service") for path in payload["written"]))
+            self.assertTrue(any(path.endswith("algo-mm-recorder-okx.service") for path in payload["written"]))
             self.assertTrue((output_dir / "README.md").exists())
 
     def test_validate_deployment_accepts_checked_in_writer_configs(self) -> None:
@@ -192,6 +192,21 @@ class DeploymentServicesTests(unittest.TestCase):
         errors = validate_deployment(config, repo_root=".")
 
         self.assertEqual(errors, [])
+
+    def test_config_rejects_the_renamed_capture_services_key(self) -> None:
+        with self.assertRaisesRegex(ValueError, "capture_services was renamed to recorders"):
+            DeploymentConfig.from_dict({"repo_path": "/srv/algo-mm", "capture_services": []})
+
+    def test_config_rejects_recorder_binaries_by_their_old_names(self) -> None:
+        for old, new in (
+            ("coinbase_market_data_writer", "coinbase_recorder"),
+            ("perpl_backfill", "perpl_recorder"),
+            ("kuru_historical_market_data_writer", "kuru_recorder"),
+        ):
+            with self.assertRaisesRegex(ValueError, f"{old} was renamed to {new}"):
+                DeploymentConfig.from_dict(
+                    {"repo_path": "/srv/algo-mm", "recorders": [{"name": "x", "binary": old}]}
+                )
 
     def test_stats_job_rejects_the_renamed_signal_dump_binary_key(self) -> None:
         with self.assertRaisesRegex(ValueError, "renamed to signal_sampling_binary"):
@@ -319,7 +334,7 @@ class DeploymentServicesTests(unittest.TestCase):
                     "database_upload": True,
                     "database_table": "bad-table",
                 },
-                "capture_services": [
+                "recorders": [
                     {
                         "name": "bad",
                         "binary": "missing_writer",
@@ -328,7 +343,7 @@ class DeploymentServicesTests(unittest.TestCase):
                     },
                     {
                         "name": "bad",
-                        "binary": "coinbase_market_data_writer",
+                        "binary": "coinbase_recorder",
                     },
                 ],
             }
@@ -340,7 +355,7 @@ class DeploymentServicesTests(unittest.TestCase):
         self.assertTrue(any("rclone_config_path" in error for error in errors))
         self.assertTrue(any("missing Rust writer binary source" in error for error in errors))
         self.assertTrue(any("missing market-data config" in error for error in errors))
-        self.assertTrue(any("duplicate capture service unit" in error for error in errors))
+        self.assertTrue(any("duplicate recorder unit" in error for error in errors))
         self.assertTrue(any("output_format" in error for error in errors))
         self.assertTrue(any("database_upload" in error for error in errors))
         self.assertTrue(any("database_table" in error for error in errors))
@@ -474,7 +489,7 @@ WantedBy=multi-user.target
 
         for package in (
             "algo-mm-market-data",
-            "algo-mm-market-data-archive",
+            "algo-mm-market-data-recorder",
             "algo-mm-market-data-backfill",
             "algo-mm-signal-sampling",
             "algo-mm-runtime",

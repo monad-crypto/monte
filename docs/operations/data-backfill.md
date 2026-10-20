@@ -1,7 +1,7 @@
 # Data Backfill
 
 Backfill writes normalized historical market data so replay, signal sampling, and
-strategy simulation can consume the same format as live capture.
+strategy simulation can consume the same format as live recording.
 
 ## Contents
 
@@ -16,7 +16,7 @@ strategy simulation can consume the same format as live capture.
   - [Perpl V1/V2, expiry, and queue repair](#perpl-v1v2-expiry-and-queue-repair)
 - [Crystal](#crystal)
   - [Configuration](#configuration)
-  - [Capture](#capture)
+  - [Recording](#recording)
   - [Archive layout and resuming](#archive-layout-and-resuming)
   - [Replay and limits](#replay-and-limits)
   - [Implementation and validation](#implementation-and-validation)
@@ -27,13 +27,13 @@ strategy simulation can consume the same format as live capture.
 | Task | Entry point |
 | --- | --- |
 | Backfill Databento, Kuru, Perpl, or Drake | `scripts/market_data/backfill.py` |
-| Backfill or capture Crystal | `crystal_market_data_writer`; see [Crystal](#crystal) |
+| Backfill or recording Crystal | `crystal_recorder`; see [Crystal](#crystal) |
 | Generate checked-in fixtures | `scripts/market_data/fixture.py` |
 | Refresh the catalog | `scripts/market_data/catalog.py` |
 | Sync data to object storage | `scripts/market_data/sync.py` |
 
-Writer binaries live under `crates/market_data_archive/src/bin` and
-`crates/market_data_backfill/src/bin`. Crystal uses its dedicated writer;
+Recorder binaries live under `crates/market_data_recorder/src/bin` and
+`crates/market_data_backfill/src/bin`. Crystal uses its dedicated recorder;
 `backfill.py` does not accept `--exchange crystal`.
 
 ## Common Flow
@@ -41,7 +41,7 @@ Writer binaries live under `crates/market_data_archive/src/bin` and
 1. Write backfill data to an isolated staging root.
 2. Use a separate checkpoint for chain backfills.
 3. Finalize the output files.
-4. Inspect replay and capture output.
+4. Inspect replay and recording output.
 5. Promote the verified files into `MARKET_DATA_ROOT`.
 6. Update metadata and upload the finalized files.
 
@@ -85,13 +85,13 @@ snapshot is written. Fixture generation writes from `seed_snapshot_ns` minus
 `--start-padding-seconds`, which defaults to 10 seconds so order-book replay has
 the incremental tail needed to position the snapshot in the event stream. The
 command reports the requested start/end separately from the persisted
-`seed_snapshot_ns`, `WRITE_START_NS`, and `WRITE_END_NS` passed to the writer.
+`seed_snapshot_ns`, `WRITE_START_NS`, and `WRITE_END_NS` passed to the recorder.
 
 ## Databento
 
 Databento backfill is timestamp-based. It does not use block, RPC, or checkpoint
-options. The writer pulls historical `MBP-1` and `Trades` for the configured
-symbols, writes the same Avro event schema as live capture, and then uses the
+options. The recorder pulls historical `MBP-1` and `Trades` for the configured
+symbols, writes the same Avro event schema as live recording, and then uses the
 shared finalize, promote, catalog, and upload flow.
 
 Example:
@@ -106,7 +106,7 @@ PYTHONPATH=src python3 scripts/market_data/backfill.py run \
   --segment-seconds 900
 ```
 
-The Databento writer requires `DATABENTO_API_KEY`. It also accepts
+The Databento recorder requires `DATABENTO_API_KEY`. It also accepts
 `DATABENTO_BACKFILL_CHUNK_SECONDS` to bound one API request window and
 `DATABENTO_BACKFILL_REQUEST_PAD_SECONDS` to pad API requests before filtering
 events back to the exact requested event-time window.
@@ -133,19 +133,19 @@ Perpl repair procedures depend on which events or state were lost:
 
 ### Perpl closing-order repair
 
-Perpl capture must request both `PositionClosed` and `OrderBatchCompleted` logs.
+Perpl recording must request both `PositionClosed` and `OrderBatchCompleted` logs.
 For a closing maker order, a `PositionClosed` log one or two log positions before
 `MakerOrderFilled` means that the full order is removed. The gap allows a fee
 recycle log. Keep the actual trade quantity; set the remaining order quantity to
 zero. This matches the [Perpl SDK](https://github.com/PerplFoundation/dex-sdk/blob/5b5be46a3349d719fbb59a08cf3955194bc8dfd8/crates/sdk/src/state/exchange.rs#L2167).
 
-Older capture filters omitted these context logs. Their event files, snapshots,
+Older recording filters omitted these context logs. Their event files, snapshots,
 and checkpoints can retain stale closing orders and produce negative spreads.
-A writer update prevents new instances but does not repair stored state.
+A recorder update prevents new instances but does not repair stored state.
 
 To repair that history:
 
-1. Run the corrected writer in a separate root with a separate checkpoint.
+1. Run the corrected recorder in a separate root with a separate checkpoint.
    Replay from the first contract logs, or from a verified clean checkpoint.
    Use `WRITE_START_NS` to omit output before the required date, while keeping
    the earlier events for book initialization.
@@ -157,8 +157,8 @@ To repair that history:
 4. Back up the old files. Replace affected event and snapshot segments together.
    Remove superseded segment references and update object storage and Postgres
    metadata to match the replacement files.
-5. Bring the repaired checkpoint up to the live capture boundary, then switch
-   the writer to that state. Do not restart from the old, contaminated state.
+5. Bring the repaired checkpoint up to the live recording boundary, then switch
+   the recorder to that state. Do not restart from the old, contaminated state.
 6. Recompute hourly statistics from the repaired files. Check spread values and
    trade totals before treating the dashboard data as repaired.
 
@@ -170,7 +170,7 @@ block range.
 
 The acquisition filter and decoder accept both V1 and V2 request/maker/taker
 logs, without a date switch. Historical ranges can cross the upgrade. Recorded
-mainnet logs of both formats and an offline RPC-to-Avro-to-replay capture cover
+mainnet logs of both formats and an offline RPC-to-Avro-to-replay recording cover
 this compatibility (`tests.test_perpl_book_signal_sampling`).
 
 Existing Avro files remain readable. Legacy placement expiry is recovered from
@@ -189,7 +189,7 @@ metadata; old checkpoints deserialize with an empty expired-order map.
 
 ## Crystal
 
-Crystal support is experimental. It provides read-only RPC capture and historical
+Crystal support is experimental. It provides read-only RPC recording and historical
 replay for `CRYSTAL.<symbol>`.
 
 ### Configuration
@@ -205,14 +205,14 @@ contract subtracts distance from the bid tick without an overflow check. Keep
 distance below the current bid tick index. The decoder rejects a nonzero best
 bid with no bid levels.
 
-### Capture
+### Recording
 
 Use an RPC service with historical `eth_call` pinned by block hash (EIP-1898) and
 `eth_getLogs`. The router receives all calls and log filters. Snapshots walk the
 on-chain order queues, so backfills need state for historical blocks.
 
 Crystal runs on the shared
-[on-chain capture engine](../../crates/market_data/SPEC.md#on-chain-capture-engine):
+[on-chain recorder engine](../../crates/market_data/SPEC.md#on-chain-recording-engine):
 one incremental and one snapshot file per market per UTC-aligned
 `SEGMENT_SECONDS` window (default 900) in both modes, with a book snapshot every
 minute. `BATCH_BLOCKS` (default 100; the RPC rejects much larger `eth_getLogs`
@@ -225,7 +225,7 @@ CRYSTAL_MARKET_DATA_CONFIG=crates/market_data/config/crystal-market-data.json \
 RPC_URL=https://your-monad-rpc \
 MARKET_DATA_ROOT=/absolute/path/market_data \
 START_BLOCK=100000 END_BLOCK=199999 \
-cargo run --release -p algo-mm-market-data-archive --bin crystal_market_data_writer
+cargo run --release -p algo-mm-market-data-recorder --bin crystal_recorder
 ```
 
 The RPC client retries what a provider recovers from on its own: HTTP 429 and
@@ -245,20 +245,20 @@ a run says it means to go unregistered; leaving it unset is an error. To split a
 whose files join without gaps, start each run at the first block of a window and
 end it at the last block of a window.
 
-Live capture: omit `END_BLOCK`, and set `RPC_WEBSOCKET_URL`
-(or `CRYSTAL_RPC_WS_URL`) so each block is captured as soon as it is finalized
-(about 0.65s after proposal). Capture resumes from `crystal/checkpoint/engine.json`,
+Live recording: omit `END_BLOCK`, and set `RPC_WEBSOCKET_URL`
+(or `CRYSTAL_RPC_WS_URL`) so each block is recorded as soon as it is finalized
+(about 0.65s after proposal). Recording resumes from `crystal/checkpoint/engine.json`,
 keeps the current window in memory, and publishes it when the window closes;
 the live feed (`md.crystal.<symbol>.default`, for example
 `md.crystal.monusdc.default`) starts once it has caught up.
 `START_BLOCK` applies only when there is no checkpoint, or when it is later than
-the checkpoint, in which case capture restarts there with a new seed.
+the checkpoint, in which case recording restarts there with a new seed.
 
 ### Archive layout and resuming
 
 Files are stored under `crystal/incremental/<market_address>/YYYY/MM/DD/` and
 `crystal/snapshot/<market_address>/YYYY/MM/DD/`; see the
-[Crystal writer spec](../../crates/market_data/SPEC.md#crystal-market-data-writer-behavior).
+[Crystal recorder spec](../../crates/market_data/SPEC.md#crystal-recorder-behavior).
 Publication does not overwrite existing files. A failed write can leave a hidden
 `.partial` file. Inspect that file before removing it and retrying.
 

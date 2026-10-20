@@ -36,7 +36,7 @@ fn set(key: &str, value: Option<&str>) {
 /// Startup claims the venue's archive, then the config watcher reloads through
 /// `from_env`. That reload must not claim again: a second `flock` from this
 /// process opens a second descriptor, conflicts with our own lock, and every
-/// refresh fails, so added markets are never captured.
+/// refresh fails, so added markets are never recorded.
 pub(crate) fn assert_reload_keeps_the_archive(
     venue: &str,
     config_keys: &[&str],

@@ -468,7 +468,7 @@ def run_writer(
         "-p",
         "algo-mm-market-data",
         "--bin",
-        "kuru_historical_market_data_writer",
+        "kuru_recorder",
     ]
     subprocess.run(command, cwd=PROJECT_ROOT, env=env, check=True)
 

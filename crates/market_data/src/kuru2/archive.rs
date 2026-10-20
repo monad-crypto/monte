@@ -36,7 +36,7 @@ fn has_snapshot(dir: &Path) -> Result<bool> {
 }
 
 /// The chain has no per-order book to read, so with nothing archived to seed
-/// from, a book is only right if capture starts before the markets existed.
+/// from, a book is only right if recording starts before the markets existed.
 /// Anywhere later it would silently report resting orders as absent.
 fn ensure_seedable(run_config: &RunConfig) -> Result<()> {
     let snapshots = run_config.root.join(ROOT_DIR).join("snapshot");
@@ -62,7 +62,7 @@ fn ensure_seedable(run_config: &RunConfig) -> Result<()> {
     )
 }
 
-/// Capture KURU2 through the shared on-chain engine: a bounded backfill with
+/// Record KURU2 through the shared on-chain engine: a bounded backfill with
 /// `END_BLOCK`, or finalized-block follow mode without it.
 ///
 /// A fresh archive has no snapshot to seed from, and the chain has no

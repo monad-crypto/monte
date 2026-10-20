@@ -8,7 +8,7 @@ simulation, and live strategies. Updates are either level-based or order-based,
 with additional exchange-specific specialization where the source feed exposes
 more detail.
 
-Market-data writers capture exchange packets and write Avro historical files.
+Recorders record exchange packets and write Avro historical files.
 Historical parsers restore those files into Rust structs before replay,
 Signal sampling, simulation, or diagnostics consume them. Each exchange has its own
 parser in [`crates/market_data`](../../crates/market_data).

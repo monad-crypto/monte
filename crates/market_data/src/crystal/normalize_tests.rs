@@ -265,7 +265,7 @@ fn maker_fee_comes_from_what_the_maker_received() {
     }
 }
 
-/// Rows captured before `receivedRaw` existed carry no fee at all. Reporting
+/// Rows recorded before `receivedRaw` existed carry no fee at all. Reporting
 /// zero would quietly book a rebate venue as fee-free.
 #[test]
 fn a_fill_without_a_received_amount_has_no_fee() {

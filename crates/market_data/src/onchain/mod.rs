@@ -1,4 +1,4 @@
-//! Shared capture pipeline for on-chain venues.
+//! Shared recording pipeline for on-chain venues.
 //!
 //! The [`engine`] owns everything that is the same for every venue: following
 //! finalized blocks, fetching and ordering logs, one immutable file per market
@@ -71,7 +71,7 @@ pub(crate) enum SeedBlock {
     /// The snapshot predates `snapshotBlockNumber`, so the book is readable
     /// but there is no honest way to say where to resume it from. Guessing
     /// from the newest event each market happened to see is what let a quiet
-    /// market drag the resume point back and hand capture an empty book.
+    /// market drag the resume point back and hand record an empty book.
     Unknown,
 }
 
@@ -101,11 +101,11 @@ pub(crate) trait OnchainVenue {
     /// Recover the book, and say which block it is valid as of.
     ///
     /// `at` is the block to recover as of, for a bounded backfill; `None` asks
-    /// for the latest the venue can reach, which is how live capture resumes.
+    /// for the latest the venue can reach, which is how live recording resumes.
     /// A venue recovers from the chain if it can read its book there, else
     /// from its own archive under `root`: the newest snapshot at or before the
     /// target, with the archived increments after it replayed forward.
-    /// `None` when there is nothing to recover, and capture starts empty.
+    /// `None` when there is nothing to recover, and recording starts empty.
     async fn seed(&self, root: &Path, at: Option<&BlockRef>) -> Result<Option<Seed<Self::State>>>;
 
     /// Apply one block's logs, in chain order, to the book.

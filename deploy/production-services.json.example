@@ -33,10 +33,10 @@
       "md.*.*.*"
     ]
   },
-  "capture_services": [
+  "recorders": [
     {
       "name": "coinbase",
-      "binary": "coinbase_market_data_writer",
+      "binary": "coinbase_recorder",
       "config_env": "COINBASE_MARKET_DATA_CONFIG",
       "config_path": "/srv/algo-mm/crates/market_data/config/coinbase-market-data.json",
       "extra_env": {
@@ -45,7 +45,7 @@
     },
     {
       "name": "databento",
-      "binary": "databento_market_data_writer",
+      "binary": "databento_recorder",
       "config_env": "DATABENTO_MARKET_DATA_CONFIG",
       "config_path": "/srv/algo-mm/crates/market_data/config/databento-market-data.json",
       "extra_env": {
@@ -54,7 +54,7 @@
     },
     {
       "name": "hellotrade",
-      "binary": "hellotrade_market_data_writer",
+      "binary": "hellotrade_recorder",
       "config_env": "HELLOTRADE_MARKET_DATA_CONFIG",
       "config_path": "/srv/algo-mm/crates/market_data/config/hellotrade-market-data.json",
       "extra_env": {
@@ -63,7 +63,7 @@
     },
     {
       "name": "hyperliquid",
-      "binary": "hyperliquid_market_data_writer",
+      "binary": "hyperliquid_recorder",
       "config_env": "HYPERLIQUID_MARKET_DATA_CONFIG",
       "config_path": "/srv/algo-mm/crates/market_data/config/hyperliquid-market-data.json",
       "extra_env": {
@@ -72,7 +72,7 @@
     },
     {
       "name": "lighter",
-      "binary": "lighter_market_data_writer",
+      "binary": "lighter_recorder",
       "config_env": "LIGHTER_MARKET_DATA_CONFIG",
       "config_path": "/srv/algo-mm/crates/market_data/config/lighter-market-data.json",
       "extra_env": {
@@ -81,7 +81,7 @@
     },
     {
       "name": "binance",
-      "binary": "binance_market_data_writer",
+      "binary": "binance_recorder",
       "config_env": "BINANCE_MARKET_DATA_CONFIG",
       "config_path": "/srv/algo-mm/crates/market_data/config/binance-market-data.json",
       "extra_env": {
@@ -90,7 +90,7 @@
     },
     {
       "name": "bybit",
-      "binary": "bybit_market_data_writer",
+      "binary": "bybit_recorder",
       "config_env": "BYBIT_MARKET_DATA_CONFIG",
       "config_path": "/srv/algo-mm/crates/market_data/config/bybit-market-data.json",
       "extra_env": {
@@ -99,7 +99,7 @@
     },
     {
       "name": "okx",
-      "binary": "okx_market_data_writer",
+      "binary": "okx_recorder",
       "config_env": "OKX_MARKET_DATA_CONFIG",
       "config_path": "/srv/algo-mm/crates/market_data/config/okx-market-data.json",
       "extra_env": {
@@ -108,7 +108,7 @@
     },
     {
       "name": "kuru",
-      "binary": "kuru_historical_market_data_writer",
+      "binary": "kuru_recorder",
       "config_env": "KURU_MARKET_DATA_CONFIG",
       "config_path": "/srv/algo-mm/crates/market_data/config/kuru-market-data.json",
       "extra_env": {
@@ -117,7 +117,7 @@
     },
     {
       "name": "kuru2",
-      "binary": "kuru2_market_data_writer",
+      "binary": "kuru2_recorder",
       "config_env": "KURU2_MARKET_DATA_CONFIG",
       "config_path": "/srv/algo-mm/crates/market_data/config/kuru2-market-data.json",
       "extra_env": {
@@ -128,7 +128,7 @@
     },
     {
       "name": "perpl",
-      "binary": "perpl_backfill",
+      "binary": "perpl_recorder",
       "config_env": "PERPL_MARKET_DATA_CONFIG",
       "config_path": "/srv/algo-mm/crates/market_data/config/perpl-market-data.json",
       "extra_env": {
@@ -137,7 +137,7 @@
     },
     {
       "name": "drake",
-      "binary": "drake_backfill",
+      "binary": "drake_recorder",
       "config_env": "DRAKE_MARKET_DATA_CONFIG",
       "config_path": "/srv/algo-mm/crates/market_data/config/drake-market-data.json",
       "extra_env": {
@@ -146,7 +146,7 @@
     },
     {
       "name": "crystal",
-      "binary": "crystal_market_data_writer",
+      "binary": "crystal_recorder",
       "config_env": "CRYSTAL_MARKET_DATA_CONFIG",
       "config_path": "/srv/algo-mm/crates/market_data/config/crystal-market-data.json",
       "extra_env": {

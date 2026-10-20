@@ -264,7 +264,7 @@ pub(crate) fn read_snapshot_file(path: &Path) -> Result<Vec<StoredSnapshot>> {
     Ok(snapshots)
 }
 
-/// Write `rows` as one `dataset` file for tests, the way capture publishes it.
+/// Write `rows` as one `dataset` file for tests, the way recording publishes it.
 #[cfg(test)]
 pub(crate) fn write_test_file<T: Serialize>(
     root: &Path,

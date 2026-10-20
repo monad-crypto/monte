@@ -43,7 +43,7 @@ pub enum Outcome {
     CancelNoop,
     DustRemainderDiscarded,
     /// A code this decoder does not know. Kept rather than rejected, so a new
-    /// outcome cannot stop capture; the book effect never depends on it.
+    /// outcome cannot stop recording; the book effect never depends on it.
     Unknown(u8),
 }
 

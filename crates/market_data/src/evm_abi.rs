@@ -1,9 +1,9 @@
 //! Hex and ABI-word decoding the EVM log venues (Drake, Kuru, Perpl) share.
 //! The hex and word parsing is `algo_mm_venues::evm`, the same code order
-//! entry uses; what remains here is capture-only.
+//! entry uses; what remains here is recording-only.
 //!
 //! Integer word decoders stay with each venue: they differ on purpose, for
-//! example Perpl saturates caller-chosen fields rather than halting capture.
+//! example Perpl saturates caller-chosen fields rather than halting recording.
 
 pub(crate) use algo_mm_venues::evm::abi::abi_words;
 pub(crate) use algo_mm_venues::evm::hex::{

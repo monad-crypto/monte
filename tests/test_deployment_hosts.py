@@ -32,10 +32,10 @@ class DeploymentHostsTests(unittest.TestCase):
                     "enabled": True,
                     "output_root": "/data/hourly-market-stats",
                 },
-                "capture_services": [
+                "recorders": [
                     {
                         "name": "coinbase",
-                        "binary": "coinbase_market_data_writer",
+                        "binary": "coinbase_recorder",
                         "config_env": "COINBASE_MARKET_DATA_CONFIG",
                         "config_path": "/srv/algo-mm/crates/market_data/config/coinbase-market-data.json",
                     }
@@ -98,7 +98,7 @@ class DeploymentHostsTests(unittest.TestCase):
         self.assertIn("cd /srv/algo-mm &&", build)
         self.assertIn(
             "$HOME/.cargo/bin/cargo build --release -p algo-mm-market-data "
-            "-p algo-mm-market-data-archive -p algo-mm-market-data-backfill "
+            "-p algo-mm-market-data-recorder -p algo-mm-market-data-backfill "
             "-p algo-mm-signal-sampling -p algo-mm-runtime "
             "-p algo-mm-market-data-viewer --bins",
             build,
@@ -120,8 +120,19 @@ class DeploymentHostsTests(unittest.TestCase):
         self.assertIn("systemctl enable --now algo-mm-catalog-upload.timer", install)
         self.assertIn("systemctl enable --now algo-mm-manifest-export.timer", install)
         self.assertIn("systemctl enable --now algo-mm-hourly-market-stats.timer", install)
-        self.assertIn("systemctl enable algo-mm-capture-coinbase.service", install)
-        self.assertIn("systemctl restart algo-mm-capture-coinbase.service", install)
+        self.assertIn("systemctl enable algo-mm-recorder-coinbase.service", install)
+        self.assertIn("systemctl restart algo-mm-recorder-coinbase.service", install)
+        # Units from before the recorder rename are stopped and removed before
+        # their replacements start, so the two never contend for the archive.
+        retire = install.index("/etc/systemd/system/algo-mm-capture-*.service")
+        self.assertLess(retire, install.index("systemctl enable algo-mm-recorder-coinbase.service"))
+        self.assertIn('systemctl disable --now "$(basename "$unit")"', install)
+
+    def test_host_config_rejects_the_renamed_enable_capture_services_key(self) -> None:
+        with self.assertRaisesRegex(ValueError, "renamed to enable_recorders"):
+            HostDeployConfig.from_dict(
+                {"host": "host.example.com", "enable_capture_services": False}
+            )
 
     def test_non_root_user_uses_sudo_and_custom_port(self) -> None:
         services = DeploymentConfig.from_dict({"repo_path": "/srv/algo-mm"})
@@ -132,7 +143,7 @@ class DeploymentHostsTests(unittest.TestCase):
                 "ssh_port": 2222,
                 "bootstrap": False,
                 "build_release": False,
-                "enable_capture_services": False,
+                "enable_recorders": False,
             }
         )
 

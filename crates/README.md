@@ -24,7 +24,7 @@ middle, and runtime assembly at the top.
 - [Integration Crates](#integration-crates)
   - [`venues`](#venues)
   - [`market_data`](#market_data)
-  - [`market_data_archive`](#market_data_archive)
+  - [`market_data_recorder`](#market_data_recorder)
   - [`market_data_backfill`](#market_data_backfill)
   - [`market_data_viewer`](#market_data_viewer)
   - [`signal_sampling`](#signal_sampling)
@@ -37,7 +37,7 @@ core, config, feed
   -> valuation, engine, actors, execution, post_trade
   -> strategy, simulator
   -> venues, market_data
-  -> market_data_archive, market_data_backfill, signal_sampling
+  -> market_data_recorder, market_data_backfill, signal_sampling
   -> runtime
 ```
 
@@ -50,7 +50,7 @@ These are the boundaries this workspace should move toward as it grows:
 
 - `market_data` contains venue parsers, persisted schemas, replay readers,
   and live envelope publication and consumption.
-- `market_data_archive` contains live archive writer binaries that subscribe to
+- `market_data_recorder` contains recorder binaries that subscribe to
   exchange feeds and persist raw market data.
 - `market_data_backfill` contains bounded historical backfill and market-data
   file maintenance binaries.
@@ -166,7 +166,7 @@ Live venue adapters. Venue modules translate between external exchange APIs and
 the workspace's normalized execution/feed traits and types. Kuru lives at
 `venues::kuru`, and KURU2 order entry at `venues::kuru::v2`, which reuses Kuru's
 transport. `venues::kuru2::packed` is the KURU2 packed-event codec, shared with
-the KURU2 market data writer. Crystal lives at `venues::crystal`.
+the KURU2 market data recorder. Crystal lives at `venues::crystal`.
 The bot JSON selects one of them through `venue.type`.
 Other live adapters should use modules in this crate.
 
@@ -177,18 +177,18 @@ Avro schemas and files, replay readers, and replay inspection tooling. It should
 remain the reusable library layer for market-data formats rather than the home
 for operator-facing archive/backfill binaries.
 
-### `market_data_archive`
+### `market_data_recorder`
 
 Live market-data archive entrypoints. This crate owns binaries such as
-`coinbase_market_data_writer`, `hyperliquid_market_data_writer`, and the other
+`coinbase_recorder`, `hyperliquid_recorder`, and the other
 websocket/feed subscribers that run continuously and persist raw exchange data
 through `market_data`.
 
 ### `market_data_backfill`
 
 Historical market-data backfill and repair entrypoints. This crate owns bounded
-backfill binaries such as `kuru_historical_market_data_writer` and
-`perpl_backfill`, plus maintenance tools such as `finalize_market_data_files`.
+backfill binaries such as `kuru_recorder` and
+`perpl_recorder`, plus maintenance tools such as `finalize_market_data_files`.
 The exchange parsers and Avro helpers still live in `market_data`.
 
 ### `market_data_viewer`
@@ -211,8 +211,8 @@ lives here.
 - Put packet/clock event-loop ordering in `engine::VenueEventLoop`.
 - Put live exchange protocol adapters in `venues`.
 - Put persisted market-data formats and replay readers in `market_data`.
-- Put continuously running market-data capture binaries in
-  `market_data_archive`.
+- Put continuously running market-data recording binaries in
+  `market_data_recorder`.
 - Put bounded historical backfills and market-data file maintenance binaries in
   `market_data_backfill`.
 - Put signal sampling and lookahead logic in `signal_sampling`.
@@ -223,4 +223,4 @@ lives here.
   `runtime`.
 - Avoid adding new top-level venue-specific crates; add venue modules under
   `venues` or `market_data` depending on whether the code is for trading or data
-  capture/replay.
+  recording/replay.

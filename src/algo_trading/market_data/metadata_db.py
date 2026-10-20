@@ -1100,7 +1100,7 @@ def arg_parser() -> argparse.ArgumentParser:
     )
     diagnostics = subparsers.add_parser(
         "ingest-diagnostics",
-        help="upsert capture diagnostics (e.g. unconfigured markets) from a local spool",
+        help="upsert recorder diagnostics (e.g. unconfigured markets) from a local spool",
     )
     diagnostics.add_argument("--spool-root", required=True)
     diagnostics.add_argument("--database-url-env", default=DEFAULT_DATABASE_URL_ENV)

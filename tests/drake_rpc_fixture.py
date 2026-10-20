@@ -3,10 +3,10 @@
 The writer talks to a contract per market, discovered by calling
 `getOrderBookByInstId` on the common helper, and reads order events from both
 that order book and the shared trading contract. This serves all of it from
-synthetic logs so capture can be exercised without an endpoint.
+synthetic logs so recording can be exercised without an endpoint.
 
 `DRAKE_SNAPSHOT_DEPTH=0` keeps `getTopNBuyOrders` out of the picture, so the
-book is built purely from events, which is the path live capture takes.
+book is built purely from events, which is the path live recording takes.
 """
 from contextlib import contextmanager
 from datetime import datetime, timezone
@@ -28,7 +28,7 @@ def order_book(market_id: int) -> str:
 
 
 # The markets this chain actually trades on; the rest stay empty, as they do
-# in a real capture where only some markets see activity.
+# in a real recording where only some markets see activity.
 ACTIVE_MARKETS = (1, 2)
 
 GET_ORDER_BOOK_BY_INST_ID = '0xde4a872c'
@@ -131,7 +131,7 @@ def logs() -> list:
 def resting_book(market_id: int, side: int):
     """The orders a chain walk finds, as (price, [(order_id, size)]) levels.
 
-    These rest from before the captured range and no event touches them, which
+    These rest from before the recorded range and no event touches them, which
     is what a seed is for: depth that exists but was never seen placed. A
     seeded run should therefore be the event-only run plus these.
     """

@@ -125,7 +125,7 @@ fn records() -> Vec<DecodedRecord> {
 }
 
 /// Every record kind survives an Avro file and comes back as it was decoded,
-/// so replay sees exactly what capture applied.
+/// so replay sees exactly what recording applied.
 #[test]
 fn every_record_kind_round_trips_through_an_archive_file() {
     let dir = scratch("records");

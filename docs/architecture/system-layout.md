@@ -7,8 +7,8 @@ Python builds JSON configurations, starts jobs, and fits models.
 
 | Process | Input | Output |
 | --- | --- | --- |
-| Capture writer | Exchange WebSocket, RPC, or feed API | Avro files and optional live NATS messages |
-| Backfill writer | Historical API or chain logs | Avro files for replay |
+| Recorder | Exchange WebSocket, RPC, or feed API | Avro files and optional live NATS messages |
+| Backfill | Historical API or chain logs | Avro files for replay |
 | `signal_sampling` | Historical files and a signal sampling spec | Sampled signal CSV or a viewer trace |
 | `strategy_simulation_replay` | Historical files, strategy JSON, and simulation JSON | Actions, responses, states, and summary JSON |
 | `algo_mm_bot` | Live NATS messages, runtime JSON, and strategy JSON | Order requests, post-trade records, and strategy status |
@@ -17,7 +17,7 @@ Python builds JSON configurations, starts jobs, and fits models.
 | Upload job | Local segments and catalog state | Object-store segments |
 | Availability dashboard | Postgres segment and hourly-stat tables | Coverage and statistics pages |
 
-Capture and live publication currently run in the same writer process.
+Recording and live publication currently run in the same recorder process.
 A separate durable-stream archiver is proposed work.
 See [Live deployment design](live-deployment-design.md).
 
@@ -63,18 +63,18 @@ CSV signal sampling loads input in one-minute windows.
 Window boundaries can affect replay order when an archive has timestamp regressions.
 See [Signal sampling input memory](../core-workflow/profiling.md#signal-sampling-input-memory).
 
-Live capture and backfill use the same venue archive schemas.
-Replay does not select strategy behavior from the capture source.
+Live recording and backfill use the same venue archive schemas.
+Replay does not select strategy behavior from the recording source.
 Book initialization still depends on the snapshots and history available.
 
 ## Live data
 
-Writers can publish to `md.<exchange>.<instrument>.<channel>`.
+Recorders can publish to `md.<exchange>.<instrument>.<channel>`.
 The default channel is `default`.
 `algo_mm_bot` derives subscriptions from the strategy feeds unless subjects are supplied.
 
 Live publication uses a bounded, best-effort queue.
-A missing or slow NATS server does not stop archive capture.
+A missing or slow NATS server does not stop recording.
 Publication does not prove that an Avro record has reached durable storage.
 A consumer must not treat Core NATS as an archive or replay service.
 

@@ -1,4 +1,4 @@
-//! The OrderBook views capture reads: market scales, to check the config, and
+//! The OrderBook views recording reads: market scales, to check the config, and
 //! `getL2Book`, to check the book.
 use super::Kuru2Market;
 use super::book::Levels;

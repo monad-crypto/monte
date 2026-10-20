@@ -99,7 +99,7 @@ PYTHONPATH=src python3 scripts/market_data/hourly_market_stats.py \
 
 If no `--instrument` is provided, the job discovers all instruments with catalog
 manifests for the requested UTC date under `--catalog-root`. This is the default
-for the production service template, so newly captured instruments are included
+for the production service template, so newly recorded instruments are included
 once their daily manifests are available. Instruments without a manifest for
 that date are not selected.
 

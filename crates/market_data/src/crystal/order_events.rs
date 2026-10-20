@@ -62,7 +62,7 @@ pub(crate) enum CrystalOrderEvent {
         fill_raw: u128,
         remaining_raw: u128,
         /// What the maker received, in the opposite denomination to
-        /// `fill_raw`. `None` for rows captured before the field existed, so a
+        /// `fill_raw`. `None` for rows recorded before the field existed, so a
         /// consumer can tell "no fee charged" from "fee not recorded".
         received_raw: Option<u128>,
     },

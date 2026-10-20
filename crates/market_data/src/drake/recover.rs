@@ -1,9 +1,9 @@
-//! Recovering the capture book from the archive.
+//! Recovering the recorder's book from the archive.
 //!
 //! The chain only exposes the top levels of a Drake book, so a restart
 //! prefers the newest archived snapshot, which holds every resting order.
 //! Snapshots are written every minute, so at most a minute of blocks has to
-//! be re-captured after one.
+//! be re-recorded after one.
 use super::*;
 use crate::avro_files::discover_avro_files_at_or_before;
 use crate::onchain::files::newest_event_block_before;

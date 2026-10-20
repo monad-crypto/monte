@@ -1,10 +1,10 @@
-use crate::capture_common::env_var_any;
 use crate::config_refresh::spawn_config_watcher;
 use crate::evm_abi::{
     abi_words, address_hex, ensure_words, hash_hex, parse_address, parse_hash32, pow10_biguint,
     should_write_timestamp, word_to_biguint,
 };
 use crate::evm_rpc::{EvmRpcClient, RpcLog, hex_seconds_to_ns, parse_hex_u64};
+use crate::recorder_common::env_var_any;
 use anyhow::{Context, Result, anyhow, bail};
 use apache_avro::{Decimal, Schema, types::Value};
 use dotenvy::dotenv;
@@ -55,7 +55,7 @@ const KURU_MARKET_EVENT_TOPIC0S: &[&str] = &[
 type Address20 = [u8; 20];
 type Hash32 = [u8; 32];
 
-/// Capture Kuru through the shared on-chain engine: a bounded backfill with
+/// Record Kuru through the shared on-chain engine: a bounded backfill with
 /// `END_BLOCK`, or finalized-block follow mode when it is omitted.
 pub async fn run_from_env() -> Result<()> {
     dotenv().ok();

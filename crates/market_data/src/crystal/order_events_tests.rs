@@ -125,7 +125,7 @@ fn fill_carries_maker_order_id_remaining_and_received() {
                     // comparison is exact. A maker that received nothing would
                     // read as a fee of the entire notional, which is how an
                     // unpopulated high word in this fixture would show up.
-                    let received = received_raw.expect("captured fills record what was received");
+                    let received = received_raw.expect("recorded fills record what was received");
                     let (paid_value, received_value) = match maker_side {
                         Side::Buy => (fill_raw * scale, received * price_raw),
                         Side::Sell => (fill_raw * price_raw, received * scale),
@@ -146,22 +146,22 @@ fn fill_carries_maker_order_id_remaining_and_received() {
     assert!(saw_fill, "fixture should exercise at least one Fill event");
 }
 
-/// Pin the `fillAmount` split against a real captured MON/USDC fill. The high
+/// Pin the `fillAmount` split against a real recorded MON/USDC fill. The high
 /// half is the only record of what the maker got back, and so the only way to
 /// recover the fee; reading the wrong 16 bytes would silently invent one.
 #[test]
-fn fill_decodes_what_the_maker_received_from_a_captured_log() {
-    let capture: serde_json::Value = serde_json::from_str(include_str!(
+fn fill_decodes_what_the_maker_received_from_a_recorded_log() {
+    let recording: serde_json::Value = serde_json::from_str(include_str!(
         "../../../../tests/fixtures/crystal_monusdc_2026-09-20_061250_062250.json"
     ))
     .unwrap();
     let topic = fill_topic();
-    let log = capture["logs"]
+    let log = recording["logs"]
         .as_array()
         .unwrap()
         .iter()
         .find(|log| log["topics"][0].as_str() == Some(topic.as_str()))
-        .expect("the captured window contains a Fill log");
+        .expect("the recorded window contains a Fill log");
 
     let events = decode_log(log).unwrap();
     let [

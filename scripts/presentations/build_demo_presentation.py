@@ -57,7 +57,7 @@ trade_price_ema = EMA(
 )"""
 
 
-FEATURE_CAPTURE_SNIPPET = """from algo_trading.signal_sampling import SignalSamplingSpec, BookSampler, TradeSampler
+FEATURE_SAMPLING_SNIPPET = """from algo_trading.signal_sampling import SignalSamplingSpec, BookSampler, TradeSampler
 from algo_trading.signals import Constant, EMA, Expression, PriceForSize, TradeAttrImpulse
 
 kuru = "KURU.MONUSDC"
@@ -80,7 +80,7 @@ spec = SignalSamplingSpec(
     init_ts="2026-06-03T00:00:00 GMT",
     start_ts="2026-06-03T09:00:00 GMT",
     end_ts="2026-06-03T10:00:00 GMT",
-    output_path="captures/kuru_features.csv",
+    output_path="samples/kuru_features.csv",
     output_format="csv",
 )"""
 
@@ -194,7 +194,7 @@ SLIDES = [
               <li>Run the same Strategy live and learn from post-trade data.</li>
             </ul>
           </div>
-          <div class="pipeline" aria-label="shared live replay data capture path">
+          <div class="pipeline" aria-label="shared live replay data recording path">
             <div>Signals</div>
             <span></span>
             <div>Feature Matrix</div>
@@ -253,7 +253,7 @@ SLIDES = [
         "Grab Signal Data",
         f"""
         <p class="lede">Use signal sampling to record many Signals over many reasonable moments in time: BBO changes, trades, and clock ticks.</p>
-        <pre><code>{html.escape(FEATURE_CAPTURE_SNIPPET)}</code></pre>
+        <pre><code>{html.escape(FEATURE_SAMPLING_SNIPPET)}</code></pre>
         """,
     ),
     Slide(
@@ -312,7 +312,7 @@ SLIDES = [
         <div class="arch">
           <div>
             <h3>Data Writers</h3>
-            <p>Capture exchange market data into replayable files.</p>
+            <p>Record exchange market data into replayable files.</p>
           </div>
           <div>
             <h3>MarketDataEngine</h3>

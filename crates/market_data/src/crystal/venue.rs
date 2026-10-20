@@ -1,4 +1,4 @@
-//! Crystal as an [`OnchainVenue`] for the shared capture engine.
+//! Crystal as an [`OnchainVenue`] for the shared recorder engine.
 //!
 //! One book per market, keyed by order with raw on-chain sizes, feeds both the
 //! archive (incremental events and exact snapshots) and the live feed. The book
@@ -80,7 +80,7 @@ impl CrystalVenue {
     }
 
     /// The block the newest archived snapshot was taken at, which is how far
-    /// capture got. Snapshot rows carry the block's hash, so the walk can pin
+    /// recording got. Snapshot rows carry the block's hash, so the walk can pin
     /// to it without another lookup.
     fn archived_frontier(&self, root: &Path) -> Result<Option<(u64, String)>> {
         let mut newest: Option<(u64, String)> = None;
@@ -180,8 +180,8 @@ impl OnchainVenue for CrystalVenue {
     }
 
     /// Crystal keeps its book on chain, so recovery is a walk rather than a
-    /// read of the archive. Resuming live capture walks at the block the
-    /// newest archived snapshot names, which is where capture stopped.
+    /// read of the archive. Resuming live recording walks at the block the
+    /// newest archived snapshot names, which is where recording stopped.
     async fn seed(&self, root: &Path, at: Option<&BlockRef>) -> Result<Option<Seed<CrystalState>>> {
         let (number, hash) = match at {
             Some(at) => (at.number, at.hash.clone()),

@@ -163,7 +163,7 @@ impl LogSource for RpcLogSource {
                     .rpc_batch::<JsonValue>("eth_getBlockByNumber", &params)
             };
             // Only ever an optimisation: a provider that cannot answer a
-            // batch must not stop capture, because `block` still works.
+            // batch must not stop recording, because `block` still works.
             let headers = match retry_state_lag(request, &STATE_LAG_DELAYS).await {
                 Ok(headers) => headers,
                 Err(error) => {

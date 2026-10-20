@@ -191,7 +191,7 @@ async fn engine_row_throughput() {
 
     let started = std::time::Instant::now();
     engine
-        .capture_to(&source, &settings, &mut NoLive, 1_000 + BLOCKS - 1)
+        .record_to(&source, &settings, &mut NoLive, 1_000 + BLOCKS - 1)
         .await
         .unwrap();
     engine.finish(&source, &settings).await.unwrap();
@@ -308,7 +308,7 @@ async fn round_trips(expiry_every: Option<u64>) -> (usize, usize) {
         .await
         .unwrap();
     engine
-        .capture_to(&source, &settings, &mut NoLive, 1_000 + RT_BLOCKS - 1)
+        .record_to(&source, &settings, &mut NoLive, 1_000 + RT_BLOCKS - 1)
         .await
         .unwrap();
     engine.finish(&source, &settings).await.unwrap();

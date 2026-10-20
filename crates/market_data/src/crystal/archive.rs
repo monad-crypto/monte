@@ -9,7 +9,7 @@ use std::{env, path::Path};
 
 const RPC_TIMEOUT_SECS: u64 = 30;
 
-/// Capture Crystal through the shared on-chain engine: a bounded backfill with
+/// Recording Crystal through the shared on-chain engine: a bounded backfill with
 /// `END_BLOCK`, or finalized-block follow mode with `FOLLOW=true`.
 pub async fn run_from_env() -> Result<()> {
     dotenvy::dotenv().ok();

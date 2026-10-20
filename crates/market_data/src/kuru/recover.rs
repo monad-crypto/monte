@@ -1,8 +1,8 @@
-//! Recovering the capture book from the archive.
+//! Recovering the recorder's book from the archive.
 //!
 //! Kuru's book is not readable from the chain, so a restart rebuilds it from
 //! the newest archived snapshot. Snapshots are written every minute, so the
-//! engine only has to re-capture at most a minute of blocks after it.
+//! engine only has to re-record at most a minute of blocks after it.
 use super::*;
 use crate::avro_files::discover_avro_files_at_or_before;
 use crate::onchain::files::newest_event_block_before;

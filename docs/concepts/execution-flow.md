@@ -1,6 +1,6 @@
 # Execution Flow
 
-This page traces how market data becomes strategy actions or captured research
+This page traces how market data becomes strategy actions or recorded research
 data, from the top-level processes down to the work `MarketDataEngine` does for a
 single packet. It is a high-level map; for the exact callback order see
 [Packet Lifecycle](../architecture/packet-lifecycle.md), and for the full
@@ -17,16 +17,16 @@ production process layout see [System Layout](../architecture/system-layout.md).
 ## System Components
 
 The system is several processes that share one normalized market-data
-representation and one event-loop ordering. Live capture, historical backfill,
+representation and one event-loop ordering. Live recording, historical backfill,
 live strategy execution, historical simulation, and signal research all funnel
 through the same packet path, so behavior is consistent across them.
 
 ```mermaid
 flowchart TD
-    LiveEx[Live exchange feeds] --> Capture[Capture writer / publisher]
-    HistEx[Historical APIs, chain logs] --> Backfill[Backfill writer]
-    Capture --> Files[(Avro files)]
-    Capture --> NATS[(Core NATS)]
+    LiveEx[Live exchange feeds] --> Recording[Recorder / publisher]
+    HistEx[Historical APIs, chain logs] --> Backfill[Backfill]
+    Recording --> Files[(Avro files)]
+    Recording --> NATS[(Core NATS)]
     Backfill --> Files
 
     Files --> Reader[HistoricalMarketDataReader / HistoricalReplayRun]
@@ -49,11 +49,11 @@ flowchart TD
 
 The major components, roughly in flow order:
 
-- **Capture writer / Market Data Publisher** connects to live exchange feeds,
+- **Recorder / Market Data Publisher** connects to live exchange feeds,
   normalizes them, writes Avro files for replay, and optionally publishes to Core
   NATS for live strategies.
-- **Backfill writer** turns historical APIs and chain logs into the same Avro
-  file format so historical runs are indistinguishable from live-captured replay.
+- **Backfill** turns historical APIs and chain logs into the same Avro
+  file format so historical runs are indistinguishable from live-recorded replay.
 - **Data source layer** produces `MarketDataPacket`s. Historical runs use
   `HistoricalMarketDataReader` and `HistoricalReplayRun`; live runs use a NATS
   consumer. Both decode into the same packet types and convert venue quantities

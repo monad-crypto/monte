@@ -6,7 +6,7 @@ operator workflow.
 
 ## Layout
 
-- `market_data/` - capture metadata, backfill, sync, and statistics commands.
+- `market_data/` - recording metadata, backfill, sync, and statistics commands.
   Most entry points delegate to `src/algo_trading`.
 - `signal_sampling/` - historical replay, signal sampling research, and
   signal-viewer helpers.

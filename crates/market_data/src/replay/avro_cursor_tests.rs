@@ -32,7 +32,7 @@ fn windowing_an_unsorted_archive_keeps_every_record_the_full_range_keeps() -> Re
     ));
     let schema = Schema::Long;
     let mut writer = Writer::with_codec(&schema, File::create(&path)?, Codec::Deflate);
-    // Live captures key records on exchange event time, so a later record can
+    // Live recordings key records on exchange event time, so a later record can
     // carry an earlier timestamp. 10 trails 11 and 12 here.
     for value in [1, 11, 12, 10, 15, 17] {
         writer.append(Value::Long(value))?;

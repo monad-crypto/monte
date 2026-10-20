@@ -1,4 +1,3 @@
-use crate::capture_common::env_var_any;
 use crate::clickhouse::ClickHouseClient;
 use crate::config_refresh::spawn_config_watcher;
 use crate::evm_abi::{
@@ -6,6 +5,7 @@ use crate::evm_abi::{
     should_write_timestamp,
 };
 use crate::evm_rpc::{EvmRpcClient, RpcLog, hex_seconds_to_ns, parse_hex_u64, to_hex_quantity};
+use crate::recorder_common::env_var_any;
 use anyhow::{Context, Result, anyhow, bail};
 use apache_avro::{Decimal, Schema, types::Value};
 use dotenvy::dotenv;
@@ -85,7 +85,7 @@ const DRAKE_ORDER_BOOK_TOPIC0S: &[&str] = &[
 type Address20 = [u8; 20];
 type Hash32 = [u8; 32];
 
-/// Capture Drake through the shared on-chain engine: a bounded backfill with
+/// Record Drake through the shared on-chain engine: a bounded backfill with
 /// `END_BLOCK`, or finalized-block follow mode when it is omitted.
 pub async fn run_from_env() -> Result<()> {
     dotenv().ok();

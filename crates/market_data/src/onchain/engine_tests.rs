@@ -346,7 +346,7 @@ async fn bounded(root: &Path, quiet: std::ops::Range<u64>, end: u64) {
         .await
         .unwrap();
     engine
-        .capture_to(&source, &settings, &mut RecordingSink::default(), end)
+        .record_to(&source, &settings, &mut RecordingSink::default(), end)
         .await
         .unwrap();
     engine.finish(&source, &settings).await.unwrap();
@@ -412,7 +412,7 @@ async fn follow_polls_and_restarts_publish_the_bounded_files_exactly_once() {
     while engine.next_block() <= last + 7 {
         let end = engine.next_block() + 6;
         engine
-            .capture_to(&source, &settings, &mut sink, end)
+            .record_to(&source, &settings, &mut sink, end)
             .await
             .unwrap();
         let crash = (!crashed_mid_window && end >= 2_000)
@@ -455,13 +455,13 @@ async fn live_updates_start_after_catch_up_and_never_repeat_across_restarts() {
         .await
         .unwrap();
     engine
-        .capture_to(&source, &settings, &mut sink, 1_500)
+        .record_to(&source, &settings, &mut sink, 1_500)
         .await
         .unwrap();
     assert!(sink.packets.is_empty(), "catch-up is not published");
     engine.start_live(&mut sink);
     engine
-        .capture_to(&source, &settings, &mut sink, 3_400)
+        .record_to(&source, &settings, &mut sink, 3_400)
         .await
         .unwrap();
     // Restart: the open window is re-fetched silently, then live resumes.
@@ -469,12 +469,12 @@ async fn live_updates_start_after_catch_up_and_never_repeat_across_restarts() {
         .await
         .unwrap();
     engine
-        .capture_to(&source, &settings, &mut sink, 3_500)
+        .record_to(&source, &settings, &mut sink, 3_500)
         .await
         .unwrap();
     engine.start_live(&mut sink);
     engine
-        .capture_to(&source, &settings, &mut sink, 3_600)
+        .record_to(&source, &settings, &mut sink, 3_600)
         .await
         .unwrap();
 
@@ -506,7 +506,7 @@ async fn verify_repairs_reach_the_checkpoint_that_carries_them() {
         .await
         .unwrap();
     engine
-        .capture_to(&source, &settings, &mut sink, 1_000 + WINDOW_BLOCKS + 49)
+        .record_to(&source, &settings, &mut sink, 1_000 + WINDOW_BLOCKS + 49)
         .await
         .unwrap();
 
@@ -516,7 +516,7 @@ async fn verify_repairs_reach_the_checkpoint_that_carries_them() {
         .await
         .unwrap();
     engine
-        .capture_to(&source, &settings, &mut sink, 1_000 + 3 * WINDOW_BLOCKS - 1)
+        .record_to(&source, &settings, &mut sink, 1_000 + 3 * WINDOW_BLOCKS - 1)
         .await
         .unwrap();
 
@@ -561,13 +561,13 @@ async fn a_market_added_mid_window_gets_a_partial_first_file() {
     // Part way through window 0, the config gains a second market.
     let joined_at = 1_000 + WINDOW_BLOCKS / 2;
     engine
-        .capture_to(&source, &settings, &mut sink, joined_at)
+        .record_to(&source, &settings, &mut sink, joined_at)
         .await
         .unwrap();
     *desired.borrow_mut() = vec!["m".to_string(), "n".to_string()];
     // Run past the end of window 0 so it is published.
     engine
-        .capture_to(&source, &settings, &mut sink, 1_000 + WINDOW_BLOCKS + 10)
+        .record_to(&source, &settings, &mut sink, 1_000 + WINDOW_BLOCKS + 10)
         .await
         .unwrap();
 
@@ -593,14 +593,14 @@ async fn a_market_removed_mid_window_still_publishes_that_window_then_stops() {
     let (source, settings, mut engine) = dynamic_engine(&root, &desired).await;
     let mut sink = RecordingSink::default();
 
-    // Both markets capture into window 0, then one leaves the config.
+    // Both markets record into window 0, then one leaves the config.
     engine
-        .capture_to(&source, &settings, &mut sink, 1_000 + WINDOW_BLOCKS / 2)
+        .record_to(&source, &settings, &mut sink, 1_000 + WINDOW_BLOCKS / 2)
         .await
         .unwrap();
     *desired.borrow_mut() = vec!["m".to_string()];
     engine
-        .capture_to(&source, &settings, &mut sink, 1_000 + WINDOW_BLOCKS + 10)
+        .record_to(&source, &settings, &mut sink, 1_000 + WINDOW_BLOCKS + 10)
         .await
         .unwrap();
     assert_eq!(
@@ -611,7 +611,7 @@ async fn a_market_removed_mid_window_still_publishes_that_window_then_stops() {
 
     // Run past the end of window 1; the retired market gets no second file.
     engine
-        .capture_to(
+        .record_to(
             &source,
             &settings,
             &mut sink,
@@ -636,14 +636,14 @@ async fn a_market_added_while_live_is_announced_with_a_snapshot() {
     let mut sink = RecordingSink::default();
 
     engine
-        .capture_to(&source, &settings, &mut sink, 1_100)
+        .record_to(&source, &settings, &mut sink, 1_100)
         .await
         .unwrap();
     engine.start_live(&mut sink);
     let before = sink.packets.len();
     *desired.borrow_mut() = vec!["m".to_string(), "n".to_string()];
     engine
-        .capture_to(&source, &settings, &mut sink, 1_110)
+        .record_to(&source, &settings, &mut sink, 1_110)
         .await
         .unwrap();
 
@@ -676,7 +676,7 @@ async fn a_venue_is_applied_at_blocks_it_schedules_even_with_no_logs() {
         .await
         .unwrap();
     engine
-        .capture_to(&source, &settings, &mut RecordingSink::default(), 1_020)
+        .record_to(&source, &settings, &mut RecordingSink::default(), 1_020)
         .await
         .unwrap();
 
@@ -695,7 +695,7 @@ async fn a_venue_is_applied_at_blocks_it_schedules_even_with_no_logs() {
 
 /// A book that stops short of `START_BLOCK` is carried forward by replaying
 /// the gap, not by starting at `START_BLOCK` from a stale or empty one. The
-/// blocks between were never captured, so capture them now.
+/// blocks between were never recorded, so record them now.
 #[tokio::test]
 async fn an_archive_behind_the_start_is_replayed_forward() {
     let root = temp_root("seed-behind");
@@ -712,7 +712,7 @@ async fn an_archive_behind_the_start_is_replayed_forward() {
         .await
         .expect("a seed behind START_BLOCK is replayed, not refused");
     engine
-        .capture_to(&source, &settings, &mut RecordingSink::default(), 1_010)
+        .record_to(&source, &settings, &mut RecordingSink::default(), 1_010)
         .await
         .unwrap();
 
@@ -726,7 +726,7 @@ async fn an_archive_behind_the_start_is_replayed_forward() {
     );
     assert!(
         applied.contains(&1_000),
-        "the gap is captured through START_BLOCK: {applied:?}"
+        "the gap is recorded through START_BLOCK: {applied:?}"
     );
     let _ = std::fs::remove_dir_all(&root);
 }
@@ -808,13 +808,13 @@ async fn prefetched_headers_archive_exactly_what_fetching_them_one_at_a_time_doe
             .unwrap();
         if prefetched {
             engine
-                .capture_to(&source, &settings, &mut RecordingSink::default(), last)
+                .record_to(&source, &settings, &mut RecordingSink::default(), last)
                 .await
                 .unwrap();
         } else {
             // Drive the same run with the prefetch suppressed.
             engine
-                .capture_to(
+                .record_to(
                     &SinglyFetched(&source),
                     &settings,
                     &mut RecordingSink::default(),

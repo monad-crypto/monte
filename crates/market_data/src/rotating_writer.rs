@@ -1,4 +1,4 @@
-//! The rotating Avro writer every websocket capture writer shares.
+//! The rotating Avro writer every websocket recorder shares.
 //!
 //! One file per market per UTC-aligned `SEGMENT_SECONDS` window. Venues differ
 //! only in where their files live and what metadata they carry, so both arrive
@@ -35,7 +35,7 @@ pub(crate) struct RotatingWriterSpec {
     pub market_dir: String,
     /// Avro user metadata, written to every file this writer opens.
     pub metadata: Vec<(String, String)>,
-    pub capture_start_ns: i64,
+    pub recording_start_ns: i64,
     pub segment_duration: Option<Duration>,
     /// Names the writer in errors, for example `Binance`.
     pub label: &'static str,
@@ -194,7 +194,7 @@ impl RotatingAvroWriter {
         }
         live_segment_start_for(
             timestamp_ns,
-            self.spec.capture_start_ns,
+            self.spec.recording_start_ns,
             self.segment_duration_ns,
         )
     }
@@ -229,14 +229,14 @@ mod tests {
         .expect("test schema")
     });
 
-    fn writer(root: &Path, capture_start_ns: i64) -> RotatingAvroWriter {
+    fn writer(root: &Path, recording_start_ns: i64) -> RotatingAvroWriter {
         RotatingAvroWriter::new(RotatingWriterSpec {
             schema: &SCHEMA,
             codec: Codec::Null,
             dataset_dir: root.to_path_buf(),
             market_dir: "TEST".to_string(),
             metadata: Vec::new(),
-            capture_start_ns,
+            recording_start_ns,
             segment_duration: Some(Duration::from_secs(60)),
             label: "Test",
         })
@@ -318,10 +318,10 @@ mod tests {
     #[test]
     fn the_first_file_of_a_run_starts_where_the_run_did() {
         let root = temp_root("first");
-        let capture_start = 10 * MINUTE_NS + 30_000_000_000;
-        let mut writer = writer(&root, capture_start);
+        let recording_start = 10 * MINUTE_NS + 30_000_000_000;
+        let mut writer = writer(&root, recording_start);
         writer
-            .append(capture_start + 1, row(capture_start + 1))
+            .append(recording_start + 1, row(recording_start + 1))
             .expect("append");
         let window_end = 11 * MINUTE_NS;
         writer.append(window_end, row(window_end)).expect("append");
@@ -329,7 +329,7 @@ mod tests {
         assert_eq!(
             file_names(&root),
             vec![
-                format!("{capture_start}_{window_end}.avro"),
+                format!("{recording_start}_{window_end}.avro"),
                 format!("{window_end}.avro"),
             ]
         );

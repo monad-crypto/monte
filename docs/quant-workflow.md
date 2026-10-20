@@ -1,6 +1,6 @@
 # Quant Workflow
 
-This system is built around one idea: research, replay, data capture, and live
+This system is built around one idea: research, replay, data recording, and live
 trading should share the same market-data and signal path. A signal that works
 in signal sampling should be the same signal a live actor reads.
 

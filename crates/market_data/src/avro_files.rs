@@ -41,20 +41,20 @@ pub fn live_segment_end_for(segment_start_ns: i64, segment_duration_ns: Option<i
 
 pub fn live_segment_start_for(
     timestamp_ns: i64,
-    capture_start_ns: i64,
+    recording_start_ns: i64,
     segment_duration_ns: Option<i64>,
 ) -> i64 {
     let Some(segment_duration_ns) = segment_duration_ns.filter(|duration_ns| *duration_ns > 0)
     else {
-        let first_segment_end_ns = next_utc_day_start(capture_start_ns);
+        let first_segment_end_ns = next_utc_day_start(recording_start_ns);
         if timestamp_ns < first_segment_end_ns {
-            return capture_start_ns;
+            return recording_start_ns;
         }
         return floor_to_utc_day_start(timestamp_ns);
     };
-    let first_segment_end_ns = live_segment_end_for(capture_start_ns, Some(segment_duration_ns));
+    let first_segment_end_ns = live_segment_end_for(recording_start_ns, Some(segment_duration_ns));
     if timestamp_ns < first_segment_end_ns {
-        return capture_start_ns;
+        return recording_start_ns;
     }
     timestamp_ns.div_euclid(segment_duration_ns) * segment_duration_ns
 }
@@ -117,7 +117,7 @@ pub const NO_SEGMENT_SPOOL: &str = "none";
 /// [`NO_SEGMENT_SPOOL`].
 ///
 /// Unset is an error rather than a quiet `None`. A writer without a spool
-/// keeps capturing while every file it finalizes goes unannounced: never
+/// keeps recording while every file it finalizes goes unannounced: never
 /// registered in `market_data_segments`, never uploaded, never on the
 /// dashboard. From the outside that is indistinguishable from working, so it
 /// has to be said out loud either way. A backfill that registers its files
@@ -127,14 +127,14 @@ pub fn require_segment_spool() -> Result<Option<PathBuf>> {
         anyhow!(
             "MARKET_DATA_SEGMENT_SPOOL is required: without it finalized files are never \
              registered for upload. Set it to the spool directory, or to `{NO_SEGMENT_SPOOL}` \
-             to capture without one on purpose."
+             to record without one on purpose."
         )
     })?;
     let spool_root = spool_root.trim();
     ensure!(
         !spool_root.is_empty(),
         "MARKET_DATA_SEGMENT_SPOOL is blank: set it to the spool directory, or to \
-         `{NO_SEGMENT_SPOOL}` to capture without one on purpose."
+         `{NO_SEGMENT_SPOOL}` to record without one on purpose."
     );
     Ok((!spool_root.eq_ignore_ascii_case(NO_SEGMENT_SPOOL)).then(|| PathBuf::from(spool_root)))
 }
@@ -517,7 +517,7 @@ mod tests {
     }
 
     /// Unset and blank both mean "nobody said", which is the case that
-    /// stranded archives on a capture host. Only the sentinel opts out.
+    /// stranded archives on a recording host. Only the sentinel opts out.
     #[test]
     fn only_the_sentinel_opts_out_of_the_segment_spool() {
         for missing in [None, Some(""), Some("   ")] {
@@ -721,18 +721,30 @@ mod tests {
 
     #[test]
     fn live_segment_start_keeps_first_short_segment_then_aligns() {
-        let capture_start_ns = 7 * 60 * 1_000_000_000 + 37 * 1_000_000_000;
+        let recording_start_ns = 7 * 60 * 1_000_000_000 + 37 * 1_000_000_000;
 
         assert_eq!(
-            live_segment_start_for(8 * 60 * 1_000_000_000, capture_start_ns, Some(FIVE_MIN_NS)),
-            capture_start_ns
+            live_segment_start_for(
+                8 * 60 * 1_000_000_000,
+                recording_start_ns,
+                Some(FIVE_MIN_NS)
+            ),
+            recording_start_ns
         );
         assert_eq!(
-            live_segment_start_for(10 * 60 * 1_000_000_000, capture_start_ns, Some(FIVE_MIN_NS)),
+            live_segment_start_for(
+                10 * 60 * 1_000_000_000,
+                recording_start_ns,
+                Some(FIVE_MIN_NS)
+            ),
             10 * 60 * 1_000_000_000
         );
         assert_eq!(
-            live_segment_start_for(14 * 60 * 1_000_000_000, capture_start_ns, Some(FIVE_MIN_NS)),
+            live_segment_start_for(
+                14 * 60 * 1_000_000_000,
+                recording_start_ns,
+                Some(FIVE_MIN_NS)
+            ),
             10 * 60 * 1_000_000_000
         );
     }

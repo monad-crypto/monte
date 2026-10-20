@@ -196,7 +196,7 @@ in [Callback Structure](../../docs/concepts/callback-structure.md).
 
 An impulse signal has a value that is meaningful only within the market data
 packet that produced it. It typically sets a nonzero value from a feed callback,
-lets downstream signals, actors, or capture logic observe it, then resets itself
+lets downstream signals, actors, or signal sampling observe it, then resets itself
 in `on_after_packet` before the next packet.
 
 `TradeAttrImpulse` and `TradePacketAccumulatorImpulse` are the current impulse

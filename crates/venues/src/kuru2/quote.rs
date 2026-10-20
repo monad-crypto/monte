@@ -3,11 +3,11 @@
 //!
 //! The contract floors a bid maker's credit in two stages and ceils an ask
 //! maker's over the whole product, and it measures an order's notional with
-//! the floored form. Capture and order entry both have to agree with it: the
+//! the floored form. Recording and order entry both have to agree with it: the
 //! archive records the notional and maker fee of every fill, order entry
 //! refuses an order under the market's minimum, and a receipt splits a match's
 //! taker fee by each fill's share. They read the scales from different places
-//! (capture from its config, order entry from the chain) but must round
+//! (recording from its config, order entry from the chain) but must round
 //! identically, so the arithmetic lives here with the packed codec rather than
 //! once per caller.
 //!

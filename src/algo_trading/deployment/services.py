@@ -36,7 +36,7 @@ DEFAULT_VIEWER_SUBJECTS = ("md.*.*.*",)
 
 
 @dataclass(frozen=True)
-class CaptureService:
+class RecorderService:
     name: str
     binary: str
     config_env: str | None = None
@@ -45,7 +45,7 @@ class CaptureService:
 
     @property
     def unit_name(self) -> str:
-        return f"algo-mm-capture-{self.name}.service"
+        return f"algo-mm-recorder-{self.name}.service"
 
 
 @dataclass(frozen=True)
@@ -107,7 +107,7 @@ class DeploymentConfig:
     manifest_export_on_calendar: str = DEFAULT_MANIFEST_EXPORT_ON_CALENDAR
     python_bin: str = "python3"
     rclone_bin: str = "rclone"
-    capture_services: tuple[CaptureService, ...] = ()
+    recorders: tuple[RecorderService, ...] = ()
     market_stats_job: MarketStatsJob = MarketStatsJob()
     viewer_service: ViewerService = ViewerService()
 
@@ -123,6 +123,8 @@ class DeploymentConfig:
         repo_path = data.get("repo_path")
         if not isinstance(repo_path, str) or not repo_path:
             raise ValueError("repo_path is required")
+        if "capture_services" in data:
+            raise ValueError("capture_services was renamed to recorders")
         return cls(
             repo_path=repo_path,
             user=str(data.get("user", DEFAULT_USER)),
@@ -150,9 +152,9 @@ class DeploymentConfig:
             ),
             python_bin=str(data.get("python_bin", "python3")),
             rclone_bin=str(data.get("rclone_bin", "rclone")),
-            capture_services=tuple(
-                _capture_service_from_dict(item)
-                for item in data.get("capture_services", [])
+            recorders=tuple(
+                _recorder_service_from_dict(item)
+                for item in data.get("recorders", [])
             ),
             market_stats_job=_market_stats_job_from_dict(data.get("market_stats_job")),
             viewer_service=_viewer_service_from_dict(data.get("viewer_service")),
@@ -169,9 +171,9 @@ def generate_deployment(config: DeploymentConfig, output_dir: str | Path) -> lis
     env_dir.mkdir(parents=True, exist_ok=True)
 
     written: list[Path] = []
-    for service in config.capture_services:
+    for service in config.recorders:
         path = systemd_dir / service.unit_name
-        path.write_text(capture_unit(config, service), encoding="utf-8")
+        path.write_text(recorder_unit(config, service), encoding="utf-8")
         written.append(path)
 
     written.extend(generate_spool_ingest(config, output_dir))
@@ -278,9 +280,9 @@ def validate_deployment(
             errors.append("viewer_service.book_depth must be positive")
 
     seen_units: set[str] = set()
-    for service in config.capture_services:
+    for service in config.recorders:
         if service.unit_name in seen_units:
-            errors.append(f"duplicate capture service unit {service.unit_name}")
+            errors.append(f"duplicate recorder unit {service.unit_name}")
         seen_units.add(service.unit_name)
 
         bin_paths = [
@@ -290,7 +292,7 @@ def validate_deployment(
             / "src"
             / "bin"
             / f"{service.binary}.rs"
-            for crate in ("market_data_archive", "market_data_backfill")
+            for crate in ("market_data_recorder", "market_data_backfill")
         ]
         if not any(path.exists() for path in bin_paths):
             errors.append(
@@ -315,10 +317,10 @@ def validate_deployment(
     return errors
 
 
-def capture_unit(config: DeploymentConfig, service: CaptureService) -> str:
+def recorder_unit(config: DeploymentConfig, service: RecorderService) -> str:
     lines = [
         "[Unit]",
-        f"Description=algo-mm market data capture ({service.name})",
+        f"Description=algo-mm market data recording ({service.name})",
         "Wants=network-online.target",
         "After=network-online.target",
         "",
@@ -722,12 +724,12 @@ def env_example(config: DeploymentConfig) -> str:
         "# ALGO_MM_STATS_DATE=2026-06-21",
         "# Optional: set to YYYY-MM-DD when rerunning the daily manifest export job.",
         "# ALGO_MM_MANIFEST_DATE=2026-06-21",
-        "# Databento live client key. Required only for Databento capture services.",
+        "# Databento live client key. Required only for Databento recorders.",
         "# DATABENTO_API_KEY=replace-me",
     ]
     if config.rclone_config_path:
         lines.append(f"RCLONE_CONFIG={config.rclone_config_path}")
-    for service in config.capture_services:
+    for service in config.recorders:
         if service.config_env and service.config_path:
             lines.append(f"{service.config_env}={service.config_path}")
         for key, value in sorted((service.extra_env or {}).items()):
@@ -736,7 +738,7 @@ def env_example(config: DeploymentConfig) -> str:
 
 
 def bundle_readme(config: DeploymentConfig) -> str:
-    unit_names = "\n".join(f"- `{service.unit_name}`" for service in config.capture_services)
+    unit_names = "\n".join(f"- `{service.unit_name}`" for service in config.recorders)
     stats_timer = (
         "\nEnable `algo-mm-hourly-market-stats.timer` to compute yesterday's "
         f"hourly statistics daily into `{config.market_stats_job.output_root}`.\n"
@@ -746,13 +748,13 @@ def bundle_readme(config: DeploymentConfig) -> str:
     viewer_note = (
         f"\nEnable `{config.viewer_service.unit_name}` to serve the browser viewer "
         f"on `{config.viewer_service.bind}`. It only reads NATS and serves HTTP, so "
-        "it can be restarted without affecting capture or trading.\n"
+        "it can be restarted without affecting recording or trading.\n"
         if config.viewer_service.enabled
         else ""
     )
     return f"""# algo-mm Deployment Bundle
 
-Generated files for installing algo-mm capture services on a host.
+Generated files for installing algo-mm recorders on a host.
 
 ## Install Sketch
 
@@ -767,11 +769,11 @@ sudo systemctl enable --now algo-mm-catalog-upload.timer
 sudo systemctl enable --now algo-mm-manifest-export.timer
 ```
 
-Enable capture units after reviewing `{config.env_file}` and building release binaries in
+Enable recorder units after reviewing `{config.env_file}` and building release binaries in
 `{config.repo_path}/target/release`.
 {stats_timer}{viewer_note}
 
-## Capture Units
+## Recorder Units
 
 {unit_names if unit_names else "- none configured"}
 """
@@ -794,19 +796,33 @@ def main(argv: list[str] | None = None) -> int:
     return 2
 
 
-def _capture_service_from_dict(data: JsonObject) -> CaptureService:
+_RENAMED_RECORDER_BINARIES = {
+    "kuru_historical_market_data_writer": "kuru_recorder",
+    "perpl_backfill": "perpl_recorder",
+    "drake_backfill": "drake_recorder",
+}
+
+
+def _recorder_service_from_dict(data: JsonObject) -> RecorderService:
     if not isinstance(data, dict):
-        raise ValueError("capture_services entries must be JSON objects")
+        raise ValueError("recorders entries must be JSON objects")
     name = data.get("name")
     binary = data.get("binary")
     if not isinstance(name, str) or not name:
-        raise ValueError("capture service name is required")
+        raise ValueError("recorder name is required")
     if not isinstance(binary, str) or not binary:
-        raise ValueError("capture service binary is required")
+        raise ValueError("recorder binary is required")
+    renamed = _RENAMED_RECORDER_BINARIES.get(binary)
+    if renamed is None and binary.endswith("_market_data_writer"):
+        renamed = binary.removesuffix("_market_data_writer") + "_recorder"
+    if renamed is not None:
+        # A stale build of the old name can still sit in target/release, so
+        # running it would not fail; it would run old code.
+        raise ValueError(f"recorder {name}: binary {binary} was renamed to {renamed}")
     extra_env = data.get("extra_env")
     if extra_env is not None and not isinstance(extra_env, dict):
-        raise ValueError("capture service extra_env must be an object")
-    return CaptureService(
+        raise ValueError("recorder extra_env must be an object")
+    return RecorderService(
         name=name,
         binary=binary,
         config_env=_optional_str(data.get("config_env")),

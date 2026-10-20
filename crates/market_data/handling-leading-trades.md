@@ -32,7 +32,7 @@ level-book exchange, excluding Kuru and Perpl. Coinbase uses 50 trades from
 2026-06-22 and 50 trades from 2026-06-23; the other venues use MON perp data
 from 2026-06-23.
 
-These numbers are observations from the captured fixtures, not exchange
+These numbers are observations from the recorded fixtures, not exchange
 guarantees. They are useful for deciding whether local trade impact should be
 applied before the next book update arrives.
 
@@ -135,7 +135,7 @@ these examples are based on successive printed-book diffs.
 
 ### OKX Exact-Batch Examples
 
-`OKX.MONUSDTP` examples from 2026-06-23. These were captured before the OKX
+`OKX.MONUSDTP` examples from 2026-06-23. These were recorded before the OKX
 integration moved from `books5` snapshots to the `books` snapshot-plus-delta
 channel, so the examples use successive printed-book differences.
 The quantities below are archived contract units.

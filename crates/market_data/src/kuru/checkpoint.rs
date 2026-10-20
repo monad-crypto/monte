@@ -1,4 +1,4 @@
-//! The chain position a snapshot row records. The engine owns the capture
+//! The chain position a snapshot row records. The engine owns the recording
 //! checkpoint itself.
 use super::*;
 

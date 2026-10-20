@@ -1,4 +1,4 @@
-//! Helpers every capture writer shares.
+//! Helpers every recorder shares.
 //!
 //! Each websocket writer used to carry its own copy of these. They were
 //! identical apart from the venue named in error text, which is now an
@@ -140,7 +140,7 @@ pub(crate) fn json_scalar_to_string(value: &JsonValue) -> String {
     }
 }
 
-/// A nullable `long`, as every capture schema declares it: `["null", "long"]`.
+/// A nullable `long`, as every recording schema declares it: `["null", "long"]`.
 pub(crate) fn optional_long_value(value: Option<i64>) -> Value {
     match value {
         Some(value) => Value::Union(1, Box::new(Value::Long(value))),
@@ -148,7 +148,7 @@ pub(crate) fn optional_long_value(value: Option<i64>) -> Value {
     }
 }
 
-/// The capture schemas' side enums, whose symbols are `[Reserved0, Buy, Sell]`.
+/// The recording schemas' side enums, whose symbols are `[Reserved0, Buy, Sell]`.
 pub(crate) fn side_avro_enum(side: Side) -> Value {
     match side {
         Side::Buy => Value::Enum(1, "Buy".to_string()),

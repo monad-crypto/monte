@@ -32,7 +32,7 @@ MARKET_STATS_TABLE=hourly_market_stats
 
 The dashboard does not require S3 credentials, `MARKET_DATA_COVERAGE_SOURCE`,
 `MARKET_DATA_SEGMENTS_DATABASE_URL`, `MARKET_STATS_DATABASE_URL`, or `POSTGRES_URL`.
-Capture and upload services retain their separate configuration.
+Recorders and upload services retain their separate configuration.
 
 ## Local Test
 

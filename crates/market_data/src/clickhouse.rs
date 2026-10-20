@@ -150,7 +150,7 @@ LIMIT 1 BY number
             .collect()
     }
 
-    /// Canonical identities and timestamps for block-pinned historical capture.
+    /// Canonical identities and timestamps for block-pinned historical recording.
     pub async fn block_headers(
         &self,
         from_block: u64,

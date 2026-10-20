@@ -1,5 +1,5 @@
 use algo_mm_market_data::avro_files::finalize_avro_file;
-use algo_mm_market_data::capture_common::env_var_any;
+use algo_mm_market_data::recorder_common::env_var_any;
 use anyhow::{Context, Result, bail};
 use apache_avro::{Reader, types::Value as AvroValue};
 use dotenvy::dotenv;

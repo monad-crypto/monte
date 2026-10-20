@@ -1,4 +1,4 @@
-//! Market data capture, persistence, and replay.
+//! Market data recording, persistence, and replay.
 //!
 //! Exchange-specific writers live in their own modules. Shared on-disk
 //! contracts should stay exchange-agnostic at the crate boundary so additional
@@ -10,7 +10,6 @@ pub mod avro_files;
 mod background_avro_writer;
 pub mod binance;
 pub mod bybit;
-pub mod capture_common;
 pub mod clickhouse;
 pub mod coinbase;
 pub mod config_refresh;
@@ -34,6 +33,7 @@ mod onchain;
 pub mod perpl;
 pub mod process_lock;
 mod quantity_scaling;
+pub mod recorder_common;
 pub mod replay;
 mod rotating_writer;
 #[cfg(test)]

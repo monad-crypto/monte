@@ -251,7 +251,7 @@ Run Drake directly from the Rust writer:
 
 ```sh
 DRAKE_MARKET_DATA_CONFIG=crates/market_data/config/drake-market-data.json \
-cargo run -q -p algo-mm-market-data-backfill --bin drake_backfill
+cargo run -q -p algo-mm-market-data-recorder --bin drake_recorder
 ```
 
 Build local catalog manifests:

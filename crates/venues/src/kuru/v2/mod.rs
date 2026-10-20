@@ -291,7 +291,7 @@ fn raw_size(params: &KuruOrderBookParams, size: f64) -> Result<u128, KuruClientE
     Ok(raw)
 }
 
-/// The market's quote conversion, shared with capture so both round the way
+/// The market's quote conversion, shared with recording so both round the way
 /// the contract does.
 pub(super) fn quote_scales(params: &KuruOrderBookParams) -> QuoteScales {
     QuoteScales::new(

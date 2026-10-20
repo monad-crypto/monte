@@ -1,7 +1,7 @@
 # Quickstart: from a fresh checkout to a trading strategy
 
 This guide uses your local machine for Python research and a cloud server for
-Rust data capture, replay, and production trading. The example trades
+Rust data recording, replay, and production trading. The example trades
 `KURU.MONUSDC` and uses `COINBASE.MONUSD` as a reference market.
 
 ## 1. Check out the repo
@@ -30,7 +30,7 @@ export PYTHONPATH="$PWD/src"
 These packages support the research workflow.
 The repository does not provide a pinned Python dependency lockfile.
 
-## 2. Prepare a capture server
+## 2. Prepare a recording server
 
 Use a server with enough CPU, memory, and disk for the selected feeds.
 The host installer targets Debian/Ubuntu.
@@ -70,7 +70,7 @@ setup.
 
 ## 4. Create a Postgres database
 
-Capture files live on the server's disk. Postgres stores the capture index:
+Recorded files live on the server's disk. Postgres stores the segment index:
 which instrument each file contains, its time range, and its storage status.
 The dashboard reads that index.
 
@@ -78,7 +78,7 @@ Create a Postgres database and copy its connection URL.
 The dashboard supports a Neon connection through `DATABASE_URL`.
 Choose database capacity from the expected index size and query load.
 
-Use the same database for the capture index and dashboard. You can also host
+Use the same database for the segment index and dashboard. You can also host
 Postgres elsewhere.
 
 ## 5. Configure `.env`
@@ -96,7 +96,7 @@ connection URL:
 # Local dashboard:
 DATABASE_URL=postgresql://user:password@host/db?sslmode=require
 
-# Capture index and hourly stats services: use the SAME database URL.
+# Segment index and hourly stats services: use the SAME database URL.
 MARKET_DATA_SEGMENTS_DATABASE_URL=postgresql://user:password@host/db?sslmode=require
 MARKET_STATS_DATABASE_URL=postgresql://user:password@host/db?sslmode=require
 
@@ -115,25 +115,25 @@ local output paths when Python writes files on your own machine.
 
 `CLICKHOUSE_URL` is needed only for backfills that use that historical source.
 Add exchange-specific API credentials when a selected feed or execution venue
-requires them. Object-storage credentials are needed if you enable capture
+requires them. Object-storage credentials are needed if you enable recording
 uploads; the dashboard itself needs only `DATABASE_URL`. Keep secrets out of Git.
 
-## 6. Ask your AI to capture market data
+## 6. Ask your AI to record market data
 
-Capture both the market you want to trade and the markets used by the model:
+Record both the market you want to trade and the markets used by the model:
 
-> Set up persistent market-data capture on prod for KURU.MONUSDC and
+> Set up persistent market-data recording on prod for KURU.MONUSDC and
 > COINBASE.MONUSD. Use the exchange configs under `crates/market_data/config`.
-> Write captures to `/data/market_data`. Configure the segment spool and the
+> Write recordings to `/data/market_data`. Configure the segment spool and the
 > Postgres ingestion timer, including the metadata tables. Verify that finalized
 > files appear on disk and that their time ranges appear in Postgres. Show me
 > the service names and how to read their logs.
 
-Start from `deploy/production-services.json.example`, and select the capture
+Start from `deploy/production-services.json.example`, and select the recording
 services you need. The [deployment guide](operations/deployment.md) explains
 service generation and the separate ingestion and upload jobs.
 
-A running writer alone is not enough: verify that the database index advances.
+A running recorder alone is not enough: verify that the database index advances.
 Coverage appears after files are finalized and the ingestion job runs. Uploads
 to object storage are separate from registration of local files in Postgres.
 
@@ -150,7 +150,7 @@ npm run dev
 Open [http://127.0.0.1:8789](http://127.0.0.1:8789). Select the exchanges, instrument
 families, and UTC dates you want to inspect. Confirm overlapping coverage for
 all model inputs. The dashboard queries Postgres directly; local copies of the
-capture files are not needed. Use Ctrl-C to stop the server.
+recorded files are not needed. Use Ctrl-C to stop the server.
 
 For a persistent dashboard, import the repo into Vercel, set the Root Directory
 to `data-dashboard`, and set `DATABASE_URL` to the same database URL. Deploy the
@@ -165,7 +165,7 @@ MON, but their quote currencies and venue price differences still need to be
 handled by the valuation.
 
 > Fit a valuation for a strategy that trades KURU.MONUSDC. Use COINBASE.MONUSD
-> as the prediction target and the captured markets as candidate inputs. Use
+> as the prediction target and the recorded markets as candidate inputs. Use
 > Rust signal sampling on prod to replay the data and produce the feature matrix.
 > Fit in Python locally and save the valuation as JSON. Choose explicit training
 > dates and separate out-of-sample dates. Backtest KURU.MONUSDC on the held-out
@@ -202,9 +202,9 @@ venue. See [Running Live Strategies](operations/live-strategies.md) and
 | Component | Usual location | Job |
 | --- | --- | --- |
 | Python research | Your local machine | Build signal sampling specs, orchestrate remote replay, fit models, and produce valuation and strategy JSON. |
-| Rust capture | Prod | Record market data to disk for replay. |
+| Rust recording | Prod | Record market data to disk for replay. |
 | Rust signal sampling and simulation | Prod | Replay recorded data with a signal sampling spec to produce a fitting matrix, or with a strategy config to backtest. |
-| Postgres | Managed database | Store capture metadata and computed hourly statistics. |
+| Postgres | Managed database | Store recording metadata and computed hourly statistics. |
 | Dashboard | Local machine or Vercel | Read Postgres to show coverage and statistics. |
 | Rust production strategy | Prod | Load JSON, subscribe to live feeds, and submit orders. |
 

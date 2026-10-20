@@ -174,7 +174,7 @@ but keeps offers at 100 and above.
 
 The parser sends inferred order removals before the incoming event, so replay
 and live consumers receive the same book corrections. These removals do not
-create trades or source cancellation events. The writer also removes these
+create trades or source cancellation events. The recorder also removes these
 orders from the state used for new snapshots and checkpoints, so later
 snapshots do not restore them.
 

@@ -18,7 +18,7 @@ impl Config {
         let ws_rpc_url = env_var_any(&["RPC_WEBSOCKET_URL", "WS_RPC_URL", "ws_rpc_url"])
             .unwrap_or_else(|| "wss://rpc.monad.xyz".to_string());
         if env::var_os("CONFIRMATIONS").is_some() {
-            eprintln!("CONFIRMATIONS is ignored; Kuru captures only finalized blocks");
+            eprintln!("CONFIRMATIONS is ignored; Kuru records only finalized blocks");
         }
         let write_start_ns = env::var("WRITE_START_NS")
             .ok()

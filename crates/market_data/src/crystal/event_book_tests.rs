@@ -35,7 +35,7 @@ fn book() -> EventBook {
 }
 
 #[test]
-fn order_events_match_prechange_capture_oracle() {
+fn order_events_match_prechange_recording_oracle() {
     let f = fixture();
     let market: CrystalMarket = serde_json::from_value(f["config"]["markets"][0].clone()).unwrap();
     let mut book = book();

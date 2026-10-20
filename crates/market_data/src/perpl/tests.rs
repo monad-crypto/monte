@@ -135,12 +135,12 @@ fn decodes_order_request_words() {
 }
 
 /// Block 107367756 log 176: an `orderDescId` of 458286222108640476672, 25x
-/// wider than `u64`, halted Perpl capture from 2026-09-23. Every
+/// wider than `u64`, halted Perpl recording from 2026-09-23. Every
 /// `OrderRequest` field is the caller's own `OrderDesc` echoed before the
-/// exchange validates it, so refusing to decode one lets anyone stop capture
+/// exchange validates it, so refusing to decode one lets anyone stop recording
 /// with a single transaction. Clamp it the way the Perpl SDK does.
 #[test]
-fn an_over_wide_caller_chosen_order_desc_id_does_not_stop_capture() {
+fn an_over_wide_caller_chosen_order_desc_id_does_not_stop_recording() {
     let mut words = vec![
         word(30),
         word(25),
@@ -184,7 +184,7 @@ fn an_over_wide_caller_chosen_order_desc_id_does_not_stop_capture() {
 
 /// A book recovered from a snapshot that recorded no transaction hash still
 /// has to be writable. `parse_hash32("")` refused, so the first snapshot
-/// published after any such resume failed and took capture with it.
+/// published after any such resume failed and took recording with it.
 #[test]
 fn a_recovered_book_without_a_transaction_hash_still_writes() {
     let mut market = PerplMarketState::default();
@@ -788,7 +788,7 @@ mod regressions;
 fn default_markets_match_the_checked_in_config() {
     // The hardcoded fallback and the shipped JSON are two copies of the same
     // market list. They silently drifted once already, and a market missing
-    // from either is dropped from capture with only a log line to show for it.
+    // from either is dropped from recording with only a log line to show for it.
     let path =
         std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("config/perpl-market-data.json");
     let file: PerplMarketDataConfigFile =

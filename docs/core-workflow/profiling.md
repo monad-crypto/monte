@@ -163,7 +163,7 @@ Use the built-in profiler and wall-clock timing together.
 2. Build the profiling binary before measuring.
 3. Run the command once to warm filesystem and OS caches if you care about
    steady-state CPU time.
-4. Capture stdout and stderr separately. The useful profile text is on stderr;
+4. Recording stdout and stderr separately. The useful profile text is on stderr;
    simulation result JSON is on stdout.
 5. Record wall time and the profile totals before changing code.
 6. Make one optimization at a time.
@@ -230,7 +230,7 @@ incremental serialization during replay as well as the final drain.
 
 Each window rescans the archive files it overlaps and keeps a record only when
 that record's own timestamp falls in the window. Archives are not sorted -- live
-captures interleave streams keyed by exchange event time -- so a record's window
+recordings interleave streams keyed by exchange event time -- so a record's window
 can never be inferred from its position in the file. The cost of that guarantee
 is rereading a segment once per window it spans; with one-minute windows and
 fifteen-minute segments that is fifteen decodes of each segment.

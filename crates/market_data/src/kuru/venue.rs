@@ -1,4 +1,4 @@
-//! Kuru as an [`OnchainVenue`] for the shared capture engine.
+//! Kuru as an [`OnchainVenue`] for the shared recorder engine.
 //!
 //! One book per market, keyed by order with raw on-chain sizes, feeds both the
 //! archive (incremental events and per-minute snapshots) and the live feed.
@@ -78,7 +78,7 @@ impl KuruVenue {
         }
     }
 
-    /// Load `getMarketParams` for every market, which capture needs to scale
+    /// Load `getMarketParams` for every market, which recording needs to scale
     /// prices and sizes.
     pub(super) async fn load_params(
         rpc: &RpcClient,
@@ -174,7 +174,7 @@ impl OnchainVenue for KuruVenue {
     }
 
     /// Kuru has no on-chain book to walk, so the archive is the authority: the
-    /// newest snapshot at or before the target, with the engine re-capturing
+    /// newest snapshot at or before the target, with the engine re-recording
     /// the at most one minute of blocks after it.
     async fn seed(&self, root: &Path, at: Option<&BlockRef>) -> Result<Option<Seed<KuruState>>> {
         let target_ns = at.map_or(i64::MAX, |at| at.timestamp_ns);
