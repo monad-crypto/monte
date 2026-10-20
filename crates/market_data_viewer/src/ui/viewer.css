@@ -169,6 +169,29 @@ select {
 main {
   padding: 12px;
 }
+/* Markets and, when a strategy's log is open, the log beside it. On the
+   Strategies tab only the log shows here, below the grid. */
+.lower-box {
+  align-items: start;
+  display: flex;
+  gap: 12px;
+}
+.lower-box > .markets-panel { flex: 2 1 0; min-width: 0; }
+.lower-box > .log-viewer { flex: 1 1 0; min-width: 0; }
+body[data-tab="combined"] .markets-panel {
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  box-shadow: 0 1px 2px var(--shadow);
+  padding: 12px;
+}
+/* Beside the markets the log keeps to the viewport, so it stays in view while
+   the ladders scroll. */
+body[data-tab="combined"] .lower-box > .log-viewer {
+  position: sticky;
+  top: 12px;
+}
+body[data-tab="combined"] .log-body { height: 70vh; }
 .available {
   display: grid;
   gap: 6px;
@@ -623,6 +646,7 @@ button.active {
   text-align: center;
 }
 @media (max-width: 720px) {
+  .lower-box { flex-direction: column; align-items: stretch; }
   .status {
     justify-content: flex-start;
     margin-left: 0;

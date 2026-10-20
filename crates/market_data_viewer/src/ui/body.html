@@ -4,6 +4,7 @@
   <nav class="tabs" role="tablist" aria-label="View">
     <button type="button" class="tab" role="tab" data-tab="markets">Markets</button>
     <button type="button" class="tab" role="tab" data-tab="strategies">Strategies <span class="tab-count" id="strategy-count"></span></button>
+    <button type="button" class="tab" role="tab" data-tab="combined">Combined</button>
   </nav>
   <form class="add-form market-only" id="add-form">
     <input id="instrument-input" list="feed-options" autocomplete="off" placeholder="KURU.MONUSDC">
@@ -21,11 +22,9 @@
   </div>
 </header>
 <main>
-  <section class="tab-panel" id="markets-panel" data-panel="markets">
-    <div class="available" id="available"></div>
-    <div class="ladders" id="ladders"></div>
-  </section>
-  <section class="tab-panel" id="strategies-panel" data-panel="strategies" hidden>
+  <!-- Each panel lists the tabs it shows in. Combined puts the strategy grid on
+       top and the lower box below it: markets, with the log on the right. -->
+  <section class="tab-panel" id="strategies-panel" data-tabs="strategies combined" hidden>
     <div class="strategy-grid-scroll">
       <table class="strategy-grid">
         <thead>
@@ -45,7 +44,13 @@
         <tbody id="strategy-panel"></tbody>
       </table>
     </div>
-    <section class="log-viewer" id="log-viewer" hidden>
+  </section>
+  <div class="lower-box">
+    <section class="tab-panel markets-panel" id="markets-panel" data-tabs="markets combined">
+      <div class="available" id="available"></div>
+      <div class="ladders" id="ladders"></div>
+    </section>
+    <section class="tab-panel log-viewer" id="log-viewer" data-tabs="strategies combined" hidden>
       <div class="log-header">
         <span class="log-title" id="log-title">Log</span>
         <label class="log-option"><input type="checkbox" id="log-errors-only"> Errors only</label>
@@ -53,5 +58,5 @@
       </div>
       <div class="log-body" id="log-body"></div>
     </section>
-  </section>
+  </div>
 </main>

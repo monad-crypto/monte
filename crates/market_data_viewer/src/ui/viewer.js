@@ -2,7 +2,7 @@ const URL_PARAM_LEVELS = "levels";
 const URL_PARAM_MARKETS = "markets";
 const URL_PARAM_TAB = "tab";
 const URL_PARAM_LOG = "log";
-const TABS = ["markets", "strategies"];
+const TABS = ["markets", "strategies", "combined"];
 const LOG_LINE_LIMIT = 2000;
 const books = new Map();
 const feeds = new Map();
@@ -39,7 +39,7 @@ const els = {
   strategyPanel: document.getElementById("strategy-panel"),
   strategyCount: document.getElementById("strategy-count"),
   tabs: document.querySelectorAll(".tab[data-tab]"),
-  panels: document.querySelectorAll(".tab-panel[data-panel]"),
+  panels: document.querySelectorAll(".tab-panel[data-tabs]"),
   logViewer: document.getElementById("log-viewer"),
   logTitle: document.getElementById("log-title"),
   logBody: document.getElementById("log-body"),
@@ -65,7 +65,7 @@ els.themeToggle.addEventListener("click", () => {
 applyTheme("light");
 
 window.setInterval(() => {
-  if (strategies.size > 0 && activeTab === "strategies") {
+  if (strategies.size > 0 && showsStrategies()) {
     renderStrategyPanel();
   }
 }, 1000);
@@ -87,11 +87,26 @@ function selectTab(tab, { sync = true } = {}) {
     button.classList.toggle("selected", selected);
     button.setAttribute("aria-selected", String(selected));
   }
-  for (const panel of els.panels) {
-    panel.hidden = panel.dataset.panel !== activeTab;
-  }
+  updatePanelVisibility();
   if (sync) syncUrlParams();
   render();
+}
+
+function showsStrategies() {
+  return activeTab === "strategies" || activeTab === "combined";
+}
+
+function showsMarkets() {
+  return activeTab === "markets" || activeTab === "combined";
+}
+
+/// A panel shows on the tabs it lists; the log viewer also needs a strategy
+/// whose log is selected.
+function updatePanelVisibility() {
+  for (const panel of els.panels) {
+    const onTab = panel.dataset.tabs.split(" ").includes(activeTab);
+    panel.hidden = !onTab || (panel === els.logViewer && !logStrategyId);
+  }
 }
 
 function initialTab() {
@@ -245,9 +260,10 @@ function shouldApplyStrategyStatus(existing, incoming) {
 function render() {
   renderStatus();
   els.strategyCount.textContent = strategies.size > 0 ? String(strategies.size) : "";
-  if (activeTab === "strategies") {
+  if (showsStrategies()) {
     renderStrategyPanel();
-  } else {
+  }
+  if (showsMarkets()) {
     renderAvailable();
     renderLadders();
   }
@@ -419,7 +435,7 @@ function applyStrategyLog(update) {
 }
 
 function renderLog() {
-  els.logViewer.hidden = !logStrategyId;
+  updatePanelVisibility();
   if (!logStrategyId) {
     els.logTitle.textContent = "Log";
     els.logBody.innerHTML = "";
