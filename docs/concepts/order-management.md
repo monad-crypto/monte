@@ -1,0 +1,158 @@
+# Order Management
+
+The order manager (`OrderManager`, in `crates/execution`) owns every order a
+strategy sends. It turns Actor intents that pass the risk gates into
+venue-facing requests and applies the venue's answers to its own book of
+orders. Live trading, shadow trading, and simulation all use it.
+
+```text
+Actor --OrderIntent--> risk gates --> OrderManager --OrderRequest--> ExecutionVenue
+Actor <--ActorOrderEvent-- OrderManager <--OrderEvent-- ExecutionVenue
+```
+
+## Contents
+
+- [Order IDs](#order-ids)
+- [Order States](#order-states)
+- [One Action In Flight](#one-action-in-flight)
+- [Modifies](#modifies)
+- [What Actors See](#what-actors-see)
+- [Rejects](#rejects)
+- [Code](#code)
+
+## Order IDs
+
+| Name | Whose ID | Example |
+| --- | --- | --- |
+| Internal order ID (`internal_order_id`) | Ours, assigned by the order manager. Venues never see it. | `Strategy:s\|Quoter:q\|buy\|2` |
+| Venue order ID (`venue_order_id`) | The venue's ID for one of our orders, from its ack. | A Kuru order ID, a Crystal cloid, `sim-3` |
+| Order ID (`order_id`) | Any order in market data, ours or anyone's. | A book order in a Kuru update |
+
+Every order has its own internal order ID, including the new order a modify
+creates. A venue field named client order ID, such as KURU2's
+`bytes32 clientOrderId`, keeps the venue's name; it is not our internal order
+ID.
+
+## Order States
+
+| Status | Meaning |
+| --- | --- |
+| `PendingSubmit` | Sent; the venue has not acknowledged it. |
+| `Resting` | On the book. A partial fill leaves it resting with less remaining. |
+| `PendingCancel` | A cancel is in flight for a resting order. |
+| `PendingSubmitAndCancel` | A cancel was sent before the submit's ack. |
+| `Filled`, `Canceled`, `Rejected`, `Expired` | Terminal. |
+
+| From | Event | To |
+| --- | --- | --- |
+| `PendingSubmit` | Accepted | `Resting` |
+| `PendingSubmit` | Rejected | `Rejected` |
+| `PendingSubmit` | Cancel sent, if the venue allows it | `PendingSubmitAndCancel` |
+| `PendingSubmitAndCancel` | Accepted | `PendingCancel` |
+| `PendingSubmitAndCancel` | Rejected | `Rejected` |
+| `PendingSubmitAndCancel` | Cancel accepted | `Canceled` |
+| `PendingSubmitAndCancel` | Cancel rejected | `PendingSubmit` |
+| `Resting` | Cancel or modify sent | `PendingCancel` |
+| `PendingCancel` | Cancel accepted | `Canceled` |
+| `PendingCancel` | Cancel rejected | `Resting` |
+| Any open status | Fill | Same status, or `Filled` if nothing remains. A fill before the ack moves a pending submit to `Resting` and a pending submit-and-cancel to `PendingCancel`. |
+| Any open status | Expired | `Expired` |
+
+Late answers for an order that has already left the book, such as a cancel
+reject after a fill, are still written to post-trade responses, but they do not
+change the order or wake its Actor.
+
+## One Action In Flight
+
+An order has at most one action in flight: once a cancel or modify is sent, the
+order manager does not send another for that order until the venue answers.
+Nothing is queued. When the answer arrives, the Actor decides again what it
+wants.
+
+Whether a `PendingSubmit` order can be cancelled depends on how the venue
+cancels. Kuru, KURU2, and Crystal cancel by venue order ID, which only the ack
+provides, so their Actors see `can_cancel_pending_submit = false`, leave pending
+orders alone, and reconsider once the ack arrives. The simulator cancels by
+internal order ID and can cancel an order before it is acknowledged.
+
+## Modifies
+
+A modify (`OrderIntent::ModifyLimit`, sent by a Quoter in
+`price_change_mode: modify`) is a cancel of the old order plus a submit of a
+new order. The order manager sends both as one `ReplaceOrderRequest`:
+
+- The old order, the **parent**, goes to `PendingCancel`.
+- The new order gets its own internal order ID, names its parent
+  (`parent_internal_order_id`), and goes to `PendingSubmit`.
+
+Only a `Resting` order the venue can cancel can be modified. The order manager
+has no modify state: until the venue answers, neither order can be cancelled or
+modified again, as for any other action in flight. Only the two ends know about
+modifies: the Actor asks for one, and the venue decides how to send it.
+
+| Venue | Sends a replace as |
+| --- | --- |
+| Simulator | One modify, visible after `modify_latency_to_md_ms`. |
+| Crystal | One `replaceOrder` transaction. The new order keeps the parent's cloid and takes it over when the replace confirms: fills confirmed before then are the parent's, fills after are the new order's. |
+| Kuru, KURU2 | The cancel and the submit, in one atomic batch when the new order is post-only. |
+| Shadow | Local cancel and submit acknowledgements. |
+
+A venue with a native modify reports the outcome as one event per order
+(`Replacement` in `crates/execution/src/replace.rs`):
+
+| Outcome | Parent | New order |
+| --- | --- | --- |
+| Accepted | `CancelAccepted` | `Accepted` |
+| Nothing changed | `CancelRejected` (`atomic cancel/replace batch reverted`) | `Rejected` |
+| Parent canceled, new order did not rest | `CancelAccepted` | `Rejected` |
+| Parent already left the book | none | `Rejected` (`replaced order already left the book`) |
+
+A failed modify is a submit reject for the new order and a cancel reject for
+the parent, which is resting again. The parent is not then cancelled on its
+own: the strategy asked to move it, not to remove it, so its Actor decides
+again whether to keep or reprice it.
+
+## What Actors See
+
+Each Actor gets its open orders as `RestingOrder`s: internal order ID, side,
+price, remaining quantity, status, and `parent_internal_order_id` for the new
+order of a modify. Actors see `PendingSubmitAndCancel` as `PendingCancel`.
+
+While a modify is in flight, an Actor sees both orders: the parent in
+`PendingCancel` and the new order in `PendingSubmit`. A Quoter treats the new
+order as its quote. Short-position limits count the pair once, as the larger of
+the two, since at most one ends up resting.
+
+An Actor is woken by the events applied to its orders. A Quoter requotes when an
+order is accepted, and in `cancel_then_submit` and `submit_then_cancel` modes
+when a cancel is accepted.
+
+## Rejects
+
+| Reject | Effect |
+| --- | --- |
+| Submit, including the new order of a failed modify | Counts toward the submit-reject policy: the identical submit or modify is held back for 5 s, three on one side in 10 s block that side for 30 s, and six for one Actor and instrument in 10 s stop the strategy. |
+| New order of a modify whose parent had already left the book | Not counted. Nothing was wrong with the order. |
+| Cancel | Live only: three for one order start a graceful shutdown, six stop the process. |
+| Cancel rolled back with a batch, including a failed modify's parent | Not counted as a cancel reject. |
+
+After a reverted Kuru cancel-and-submit batch, the order whose cancel rolled
+back is cancelled on its own, and new limit orders on that side wait until it
+has left the book. A failed modify's parent is the exception: it stays resting
+for its Actor to decide on.
+
+See [Prod Strategy Architecture](../architecture/prod-strategy-architecture.md#9-risk-and-shutdown-behavior)
+for the live policies and how each venue reports rejects.
+
+## Code
+
+| File | Contents |
+| --- | --- |
+| `crates/execution/src/manager.rs` | `OrderManager`: intents to requests, events to order state, the Actor view. |
+| `crates/execution/src/transitions.rs` | The state transitions above. |
+| `crates/execution/src/order.rs` | `LiveOrder`, `OrderStatus`, and which orders can be cancelled or modified. |
+| `crates/execution/src/request.rs` | `OrderRequest`, including `ReplaceOrderRequest`. |
+| `crates/execution/src/replace.rs` | `Replacement`: a native modify's outcome as events. |
+| `crates/execution/src/venue.rs` | `ExecutionVenue`, with the default cancel-then-submit replace. |
+| `crates/strategy/src/cancel_recovery.rs` | Standalone cancels after a reverted batch. |
+| `crates/strategy/src/submit_reject_policy.rs` | The submit-reject policy. |

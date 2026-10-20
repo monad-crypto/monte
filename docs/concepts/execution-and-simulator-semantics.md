@@ -26,6 +26,9 @@ Execution uses three layers of objects:
   cancel accepted, fill, expiry, or rejection. A modify is answered as a cancel
   of the old order and an accept or reject of its replacement.
 
+See [Order Management](order-management.md) for order IDs, order states, and
+how a modify becomes a cancel and a new order.
+
 `actions.csv` records venue-facing `OrderRequest`s and their decision context.
 `responses.csv` records simulated exchange responses and fills. The Strategy
 consumes `OrderEvent`s from the simulator in the same shape as it consumes live

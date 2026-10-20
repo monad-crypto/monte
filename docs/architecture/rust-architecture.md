@@ -87,54 +87,8 @@ An applied fill updates positions before actors reevaluate orders.
 All actors can react to the resulting local and projected position changes.
 A stale response can remain in the response log without changing order state.
 
-### Order states and modifies
-
-| Status | Meaning |
-| --- | --- |
-| `PendingSubmit` | Sent; the venue has not acknowledged it. |
-| `Resting`, `PartiallyFilled` | On the book. |
-| `PendingCancel` | A cancel is in flight for a resting order. |
-| `PendingSubmitAndCancel` | A cancel was sent before the submit's ack. |
-| `Filled`, `Canceled`, `Rejected`, `Expired` | Terminal. |
-
-An order has at most one action in flight. A venue that cancels by venue order
-ID (Kuru, KURU2, Crystal) cannot cancel a `PendingSubmit` order, so actors see
-`can_cancel_pending_submit = false` and decide again once the ack arrives;
-nothing is queued.
-
-A modify is a cancel of the parent plus a submit of a new order that names
-it: the parent goes to `PendingCancel` and the new order to `PendingSubmit`.
-The order manager has no modify state, so a cancel or another modify of either
-order waits for the venue's answer like any other. Only the two ends know about
-modifies: the Quoter asks for one (`price_change_mode: modify`) and the venue
-decides how to send the resulting `ReplaceOrderRequest`.
-
-| Venue | Replace sent as |
-| --- | --- |
-| Simulator | One modify at `modify_latency_to_md_ms`. |
-| Crystal | One `replaceOrder` transaction; the new order keeps the parent's cloid. |
-| Kuru, KURU2 | The cancel and the submit, in one atomic batch when the new order is post-only. |
-| Shadow | Local cancel and submit acknowledgements. |
-
-A venue with a native modify reports its outcome with `Replacement`, one
-event per order:
-
-| Outcome | Parent | New order |
-| --- | --- | --- |
-| Accepted | `CancelAccepted` | `Accepted` |
-| Nothing changed | `CancelRejected` (`atomic cancel/replace batch reverted`) | `Rejected` |
-| Parent canceled, new order did not rest | `CancelAccepted` | `Rejected` |
-| Parent already left the book | none | `Rejected` (`replaced order already left the book`) |
-
-A failed modify is a submit reject for the new order and a cancel reject for
-the parent, which is resting again. The parent is not then cancelled on its
-own, as a reverted Kuru cancel-and-submit batch's would be: the strategy asked
-to move it, so its actor decides again whether to keep it. The parent's
-rolled-back cancel does not count toward cancel-reject escalation, and a parent
-that had already left the book does not count as a submit reject.
-
-While a modify is in flight, both orders are listed, but short-position limits
-count the pair as the larger of the two, since at most one ends up resting.
+Order states, modifies, and reject handling are described in
+[Order Management](../concepts/order-management.md).
 
 The strategy tracks positions by instrument.
 Global position projectors convert those positions into actor-specific units.

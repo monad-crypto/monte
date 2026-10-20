@@ -46,6 +46,21 @@ consumer builds a book from it, and how instruments are identified.
 - [Instruments](reference/instruments.md)
 - [Instrument Metadata](reference/instrument-metadata.md)
 
+## Order Entry
+
+How a strategy's orders reach a venue and how the venue's answers come back:
+order state, modifies, rejects, and how each venue and the simulator send
+orders.
+
+- [Order Management](concepts/order-management.md): order IDs, order states,
+  modifies, and reject handling.
+- [Execution And Simulator Semantics](concepts/execution-and-simulator-semantics.md):
+  how the simulator answers orders and models latency.
+- [Order Submission And Order Events](architecture/prod-strategy-architecture.md#8-order-submission-and-order-events):
+  how live Kuru orders are sent, batched, and answered.
+- [Risk And Shutdown Behavior](architecture/prod-strategy-architecture.md#9-risk-and-shutdown-behavior):
+  live submit-reject and cancel-reject policies.
+
 ## Objects
 
 The runtime components a strategy is built from, and the callbacks that drive
@@ -73,18 +88,13 @@ them.
 - [Conduct Post-Trade Analysis](core-workflow/post-trade-analysis.md)
 - [Summary: Quant Workflow](quant-workflow.md)
 
-## Execution And Simulation
-
-How orders behave once a strategy sends them, and where replay and live differ.
-
-- [Execution And Simulator Semantics](concepts/execution-and-simulator-semantics.md)
-- [Replay vs Live](concepts/replay-vs-live.md)
-
 ## Architecture
 
 - [System Layout](architecture/system-layout.md)
 - [Rust Architecture](architecture/rust-architecture.md)
 - [Prod Strategy Architecture](architecture/prod-strategy-architecture.md)
+- [Replay vs Live](concepts/replay-vs-live.md): where replay and live share the
+  event loop and where they differ.
 - [Live Deployment Design](architecture/live-deployment-design.md)
 - [ADR 0001: Market Data Metadata Catalog](architecture/decisions/0001-market-data-metadata-catalog.md)
 

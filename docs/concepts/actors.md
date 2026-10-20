@@ -137,7 +137,7 @@ Parameter meanings:
   submits the new price and size as a new order. Crystal and the simulator send
   it as one native modify; Kuru and KURU2 send the cancel and submit as one
   batch. The new order cannot be modified or cancelled again until the venue
-  acknowledges it.
+  acknowledges it. See [Order Management](order-management.md#modifies).
 - `post_only` defaults to `False`. When set to `True`, submitted limit orders
   are marked post-only at venues that support it.
 

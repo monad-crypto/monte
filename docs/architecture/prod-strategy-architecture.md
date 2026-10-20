@@ -325,7 +325,8 @@ without blocking after every market-data packet and every control command.
 
 ### Actions In Flight
 
-Many actions can be in flight at once, across orders and sides. For one order:
+Many actions can be in flight at once, across orders and sides. For one order
+(see [Order Management](../concepts/order-management.md)):
 
 - Kuru cancels by venue order id, so an order cannot be cancelled until its
   submit receipt has arrived. Actors see `can_cancel_pending_submit = false`
