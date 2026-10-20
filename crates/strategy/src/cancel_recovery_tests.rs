@@ -265,3 +265,66 @@ fn failed_modify_leaves_the_old_order_to_its_actor() {
         matches!(requests.as_slice(), [OrderRequest::Replace(replace)] if replace.cancel.internal_order_id == parent)
     );
 }
+
+/// The new order of a failed modify stays in the order manager for good, so it
+/// must not shield the old order from recovery once the modify is done: a
+/// later rollback of a standalone cancel still gets its own retry.
+#[test]
+fn a_rollback_after_a_failed_modify_still_recovers_the_old_order() {
+    let mut engine = engine();
+    let requests = engine
+        .apply_order_intents(vec![submit(Side::Buy, 99.0)], 1)
+        .unwrap();
+    let parent = requests[0].internal_order_id().clone();
+    engine
+        .on_order_event(OrderEvent::Accepted {
+            timestamp: 2,
+            internal_order_id: parent.clone(),
+            venue_order_id: "42".into(),
+            transaction_hash: None,
+        })
+        .unwrap();
+    let requests = engine
+        .apply_order_intents(vec![modify_bid(100.0)], 3)
+        .unwrap();
+    let [OrderRequest::Replace(replace)] = requests.as_slice() else {
+        panic!("expected a replace, got {requests:?}");
+    };
+    for event in replace
+        .replacement()
+        .rejected(4, "transaction reverted", Some("0xreplace".into()))
+    {
+        engine.on_order_event(event).unwrap();
+    }
+
+    let requests = engine
+        .apply_order_intents(
+            vec![OrderIntent::CancelOrder {
+                actor_id: "Quoter:runner".into(),
+                instrument: "KURU.MONUSDC".into(),
+                internal_order_id: parent.clone(),
+            }],
+            5,
+        )
+        .unwrap();
+    assert!(matches!(requests.as_slice(), [OrderRequest::Cancel(_)]));
+    let cycle = engine
+        .on_order_event(OrderEvent::CancelRejected {
+            timestamp: 6,
+            internal_order_id: parent.clone(),
+            reason: CANCEL_BATCH_ROLLBACK_REASON.into(),
+            transaction_hash: Some("0xbatch".into()),
+        })
+        .unwrap();
+
+    assert!(
+        matches!(cycle.order_requests.as_slice(), [OrderRequest::Cancel(cancel)] if cancel.internal_order_id == parent)
+    );
+    // The side stays quiet until that cancel is acknowledged.
+    assert!(
+        engine
+            .apply_order_intents(vec![submit(Side::Buy, 101.0)], 7)
+            .unwrap()
+            .is_empty()
+    );
+}
