@@ -148,16 +148,17 @@ impl OnchainVenue for KuruVenue {
         &self.markets
     }
 
+    /// One filter for every market, so each fetch is a single `eth_getLogs`
+    /// however many markets there are. None at all without markets: an empty
+    /// address list would match every contract on the chain.
     fn log_filters(&self) -> Vec<JsonValue> {
-        self.addresses
-            .iter()
-            .map(|address| {
-                json!({
-                    "address": address,
-                    "topics": [KURU_MARKET_EVENT_TOPIC0S],
-                })
-            })
-            .collect()
+        if self.addresses.is_empty() {
+            return Vec::new();
+        }
+        vec![json!({
+            "address": self.addresses,
+            "topics": [KURU_MARKET_EVENT_TOPIC0S],
+        })]
     }
 
     fn empty_state(&self) -> KuruState {

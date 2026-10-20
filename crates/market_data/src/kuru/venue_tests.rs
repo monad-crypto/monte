@@ -84,3 +84,26 @@ fn write_bounds_decide_which_snapshots_are_persisted() {
         "WRITE_END_NS is exclusive"
     );
 }
+
+/// Every market is fetched in one `eth_getLogs`, so a pass costs one request
+/// however many markets there are.
+#[test]
+fn every_market_is_fetched_in_one_log_filter() {
+    let filters = venue(vec![market("A", 1), market("B", 2)], (None, None)).log_filters();
+    assert_eq!(filters.len(), 1);
+    assert_eq!(
+        filters[0]["address"],
+        serde_json::json!([address_hex(&[1; 20]), address_hex(&[2; 20])])
+    );
+    assert_eq!(
+        filters[0]["topics"],
+        serde_json::json!([KURU_MARKET_EVENT_TOPIC0S])
+    );
+}
+
+/// An empty address list matches every contract on the chain, so a venue
+/// with no markets must fetch nothing rather than everything.
+#[test]
+fn no_markets_means_no_log_filter() {
+    assert!(venue(Vec::new(), (None, None)).log_filters().is_empty());
+}

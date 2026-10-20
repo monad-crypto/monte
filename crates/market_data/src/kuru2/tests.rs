@@ -247,3 +247,21 @@ fn recovery_reads_every_market_at_the_newest_boundary_all_of_them_reached() {
     assert_eq!(order_ids, ["11", "21"]);
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// Every market is fetched in one `eth_getLogs`, so a pass costs one request
+/// however many markets there are.
+#[test]
+fn every_market_is_fetched_in_one_log_filter() {
+    use crate::onchain::OnchainVenue;
+    let config = checked_in_config();
+    let expected: Vec<String> = config
+        .markets
+        .iter()
+        .map(|market| market.address.to_ascii_lowercase())
+        .collect();
+    let rpc = crate::evm_rpc::EvmRpcClient::new("http://127.0.0.1:1".to_owned(), None, 1).unwrap();
+    let filters = venue::Kuru2Venue::new(config, rpc).log_filters();
+    assert_eq!(filters.len(), 1);
+    assert_eq!(filters[0]["address"], serde_json::json!(expected));
+    assert_eq!(expected.len(), 9);
+}

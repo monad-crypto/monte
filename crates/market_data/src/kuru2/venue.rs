@@ -180,12 +180,14 @@ impl OnchainVenue for Kuru2Venue {
         &self.markets
     }
 
-    /// One filter per market: the ClickHouse source takes a single address.
+    /// One filter for every market, so each fetch is a single `eth_getLogs`
+    /// however many markets there are. None at all without markets: an empty
+    /// address list would match every contract on the chain.
     fn log_filters(&self) -> Vec<JsonValue> {
-        self.addresses
-            .iter()
-            .map(|address| json!({"address": address, "topics": [MARKET_TOPIC0S]}))
-            .collect()
+        if self.addresses.is_empty() {
+            return Vec::new();
+        }
+        vec![json!({"address": self.addresses, "topics": [MARKET_TOPIC0S]})]
     }
 
     fn empty_state(&self) -> Kuru2State {

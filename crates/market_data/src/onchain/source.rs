@@ -210,19 +210,32 @@ impl ClickHouseLogSource {
     }
 }
 
-/// The address and topic0 list an `eth_getLogs` filter selects, which is all
-/// ClickHouse indexes by. A filter it cannot express is an error rather than a
-/// silently wider query.
+/// The addresses and topic0 list an `eth_getLogs` filter selects, which is all
+/// ClickHouse indexes by. A filter may name one address or several, as JSON-RPC
+/// allows. A filter it cannot express is an error rather than a silently wider
+/// query, and that includes one with no address at all.
 ///
 /// Hex is lowercased to match how the mirror stores it. JSON-RPC treats an
 /// address as case-insensitive, so a config written in EIP-55 checksum case
 /// works against a node; against ClickHouse it is a string compare that would
 /// match nothing and quietly yield a log-free archive.
-fn filter_address_and_topics(filter: &JsonValue) -> Result<(String, Vec<String>)> {
-    let address = filter["address"]
-        .as_str()
-        .context("ClickHouse log source needs a single address per filter")?
-        .to_ascii_lowercase();
+fn filter_addresses_and_topics(filter: &JsonValue) -> Result<(Vec<String>, Vec<String>)> {
+    let addresses = match &filter["address"] {
+        JsonValue::String(address) => vec![address.to_ascii_lowercase()],
+        JsonValue::Array(addresses) => addresses
+            .iter()
+            .map(|address| {
+                address
+                    .as_str()
+                    .map(str::to_ascii_lowercase)
+                    .context("address must be a string")
+            })
+            .collect::<Result<Vec<_>>>()?,
+        other => bail!("ClickHouse log source needs an address filter, got {other}"),
+    };
+    if addresses.is_empty() {
+        bail!("ClickHouse log source needs at least one address per filter");
+    }
     let topics = match &filter["topics"][0] {
         JsonValue::Array(topics) => topics
             .iter()
@@ -237,23 +250,27 @@ fn filter_address_and_topics(filter: &JsonValue) -> Result<(String, Vec<String>)
         JsonValue::Null => Vec::new(),
         other => bail!("unsupported topic0 filter {other}"),
     };
-    Ok((address, topics))
+    Ok((addresses, topics))
 }
 
 impl LogSource for ClickHouseLogSource {
     async fn logs(&self, filters: &[JsonValue], from: u64, to: u64) -> Result<Vec<RpcLog>> {
         let mut logs = Vec::new();
         for filter in filters {
-            let (address, topics) = filter_address_and_topics(filter)?;
+            let (addresses, topics) = filter_addresses_and_topics(filter)?;
             let topics: Vec<&str> = topics.iter().map(String::as_str).collect();
-            logs.extend(
-                self.clickhouse
-                    .logs_by_address(&address, &topics, from, to)
-                    .await
-                    .with_context(|| {
-                        format!("failed to fetch ClickHouse logs in blocks {from}..{to}")
-                    })?,
-            );
+            // The mirror is queried one address at a time; a backfill is not
+            // latency bound, so one query per market costs nothing that matters.
+            for address in &addresses {
+                logs.extend(
+                    self.clickhouse
+                        .logs_by_address(address, &topics, from, to)
+                        .await
+                        .with_context(|| {
+                            format!("failed to fetch ClickHouse logs in blocks {from}..{to}")
+                        })?,
+                );
+            }
         }
         logs.retain(|log| log.removed != Some(true));
         logs.sort_by_key(log_position);
@@ -279,8 +296,8 @@ mod tests {
             "address": "0xabc",
             "topics": [["0x11", "0x22"], ["0x33"]],
         });
-        let (address, topics) = filter_address_and_topics(&filter).unwrap();
-        assert_eq!(address, "0xabc");
+        let (addresses, topics) = filter_addresses_and_topics(&filter).unwrap();
+        assert_eq!(addresses, ["0xabc"]);
         assert_eq!(topics, ["0x11", "0x22"], "only topic0 is indexed");
     }
 
@@ -293,16 +310,31 @@ mod tests {
             "address": "0x508254c838B2e936B0631440c5C6E3AB3a4a98BD",
             "topics": [["0xAB", "0xCd"], ["0xEF"]],
         });
-        let (address, topics) = filter_address_and_topics(&filter).unwrap();
-        assert_eq!(address, "0x508254c838b2e936b0631440c5c6e3ab3a4a98bd");
+        let (addresses, topics) = filter_addresses_and_topics(&filter).unwrap();
+        assert_eq!(addresses, ["0x508254c838b2e936b0631440c5c6e3ab3a4a98bd"]);
         assert_eq!(topics, ["0xab", "0xcd"]);
+    }
+
+    /// Venues fetch every market in one filter; the mirror is then queried
+    /// once per address, each lowercased.
+    #[test]
+    fn a_filter_naming_several_addresses_yields_each_of_them() {
+        let filter = json!({"address": ["0xABC", "0xdef"], "topics": [["0x11"]]});
+        let (addresses, topics) = filter_addresses_and_topics(&filter).unwrap();
+        assert_eq!(addresses, ["0xabc", "0xdef"]);
+        assert_eq!(topics, ["0x11"]);
     }
 
     #[test]
     fn a_filter_clickhouse_cannot_express_is_an_error_not_a_wider_query() {
-        // Several addresses would silently widen into "every address".
-        let filter = json!({"address": ["0xabc", "0xdef"], "topics": [["0x11"]]});
-        let error = filter_address_and_topics(&filter).unwrap_err().to_string();
-        assert!(error.contains("single address"), "{error}");
+        // No address, or an empty list, would silently widen into "every
+        // address".
+        for address in [JsonValue::Null, json!([])] {
+            let filter = json!({"address": address, "topics": [["0x11"]]});
+            let error = filter_addresses_and_topics(&filter)
+                .unwrap_err()
+                .to_string();
+            assert!(error.contains("address"), "{error}");
+        }
     }
 }
