@@ -67,6 +67,9 @@ class MarketStatsJob:
     catalog_root: str = DEFAULT_MARKET_STATS_CATALOG_ROOT
 
 
+VIEWER_MEMORY_MAX = "2G"
+
+
 @dataclass(frozen=True)
 class ViewerService:
     """The browser viewer. Reads NATS and serves HTTP; it never trades, so it
@@ -392,6 +395,10 @@ def viewer_unit(config: DeploymentConfig) -> str:
             "KillSignal=SIGINT",
             "TimeoutStopSec=30",
             "LimitNOFILE=1048576",
+            # The viewer shares a host with the recorders. Past this it is
+            # restarted on its own rather than pushing the host into a global
+            # OOM that could kill a recorder.
+            f"MemoryMax={VIEWER_MEMORY_MAX}",
             "",
             "[Install]",
             "WantedBy=multi-user.target",

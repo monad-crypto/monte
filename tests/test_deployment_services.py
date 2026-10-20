@@ -363,7 +363,8 @@ class DeploymentServicesTests(unittest.TestCase):
 
     def test_viewer_unit_matches_the_unit_running_in_production(self) -> None:
         """The generated unit is meant to replace a hand-installed one, so
-        adopting it must not change how the viewer runs."""
+        adopting it must not change how the viewer runs, apart from the
+        memory limit added on top."""
         config = DeploymentConfig.from_dict(
             {
                 "repo_path": "/srv/algo-mm",
@@ -395,6 +396,7 @@ RestartSec=5
 KillSignal=SIGINT
 TimeoutStopSec=30
 LimitNOFILE=1048576
+MemoryMax=2G
 
 [Install]
 WantedBy=multi-user.target

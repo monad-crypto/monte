@@ -62,6 +62,10 @@ systemctl restart algo-mm-market-data-viewer
 curl -s http://127.0.0.1:8787/healthz
 ```
 
+The unit caps the viewer at `MemoryMax=2G`. It shares the host with the
+recorders, so if it ever exceeds that, systemd kills and restarts the viewer
+alone instead of the host running out of memory.
+
 `subjects`, `bind`, `nats_url`, `book_depth`, and `allowed_origins` map to the
 matching `MARKET_DATA_VIEWER_*` variables. Leave `strategy_subjects` unset
 unless you mean to override the binary's defaults: the variable replaces them
