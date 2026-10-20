@@ -83,7 +83,9 @@ class FittingHelperTests(unittest.TestCase):
                 "datetime_utc": pd.date_range("2026-01-01", periods=3),
                 "target": [0.1, 0.2, 0.3],
                 "cbs_midpoint": [10.0, 11.0, 12.0],
-                "cbs_pfn_1000": [10.5, 11.5, 12.5],
+                # Not a constant offset from the midpoint, which would leave a
+                # constant feature that the regression drops.
+                "cbs_pfn_1000": [10.5, 11.25, 12.75],
             }
         )
 
