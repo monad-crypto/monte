@@ -114,15 +114,17 @@ impl SimulationSummaryBuilder {
             self.instruments_by_internal_order_id
                 .insert(internal_order_id.to_string(), record.instrument.clone());
         }
+        // A modify cancels its parent and submits a new order.
         if matches!(
             record.action_type,
-            ActionType::Submit | ActionType::IocSubmit
+            ActionType::Submit | ActionType::IocSubmit | ActionType::Modify
         ) {
             self.stats
                 .entry(record.instrument.clone())
                 .or_insert_with(|| InstrumentStatsBuilder::new(0.0))
                 .num_submit_attempts += 1;
-        } else if matches!(record.action_type, ActionType::Cancel) {
+        }
+        if matches!(record.action_type, ActionType::Cancel | ActionType::Modify) {
             self.stats
                 .entry(record.instrument.clone())
                 .or_insert_with(|| InstrumentStatsBuilder::new(0.0))

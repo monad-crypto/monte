@@ -587,6 +587,114 @@ class StrategySimulationTests(unittest.TestCase):
                 ["normal_paused", "normal"],
             )
 
+    def test_kuru_coinbase_modify_quoter_simulation_matches_fixtures(self) -> None:
+        cargo = shutil.which("cargo")
+        if cargo is None:
+            self.skipTest("cargo is required to run the Rust simulation backend")
+
+        expected_dir = (
+            self.FIXTURES / "simulations/kuru_coinbase_modify_2026-06-29_010000_011457"
+        )
+        with TemporaryDirectory() as tmp:
+            output = SimulationOutput(
+                actions_csv=Path(tmp) / "actions.csv",
+                responses_csv=Path(tmp) / "responses.csv",
+            )
+
+            result = self._modify_simulation(output).run(self.REPO_ROOT, cargo=cargo)
+
+            strategy_json = json.loads((Path(tmp) / "strategy.json").read_text())
+            self.assertEqual(
+                strategy_json["actors"][0]["price_change_mode"],
+                "modify",
+            )
+            simulation_json = json.loads((Path(tmp) / "simulation.json").read_text())
+            self.assertEqual(
+                simulation_json["simulator"]["modify_latency_to_md_ms"],
+                800,
+            )
+            expected_result = self.load_result_fixture(
+                expected_dir, json.dumps(result.summary)
+            )
+            self.assert_summary_pnl_identity(result.summary)
+            stats = result.summary["instr_stats"]["KURU.MONUSDC"]
+            # A modify is a submit attempt and a cancel attempt: 18 plain
+            # submits and 7 plain cancels alongside 160 modifies.
+            self.assertEqual(stats["num_submit_attempts"], 178)
+            self.assertEqual(stats["num_cancel_attempts"], 167)
+            # Nine rejected new orders: seven post-only crossings and two
+            # whose parent had already left the book. Only the first seven
+            # count toward the submit-reject policy, but the summary counts
+            # every rejected response.
+            self.assertEqual(stats["num_submit_rejects"], 9)
+            self.assertEqual(stats["num_cancel_rejects"], 4)
+            self.assertEqual(stats["num_fills"], 7)
+            self.assertEqual(stats["aggr_volume"], 0.0)
+            self.assertEqual(stats["ending_position"], -3_000.0)
+            self.assert_matches_path(output.actions_csv, expected_dir / "actions.csv")
+            self.assert_matches_path(output.responses_csv, expected_dir / "responses.csv")
+            self.assert_matches_path(output.states_csv_path, expected_dir / "states.csv")
+
+            with output.actions_csv.open() as handle:
+                action_rows = list(csv.DictReader(handle))
+            self.assertEqual(
+                {row["action_type"] for row in action_rows},
+                {"submit", "modify", "cancel"},
+            )
+            modifies = [row for row in action_rows if row["action_type"] == "modify"]
+            self.assertEqual(len(modifies), 160)
+            self.assertEqual(
+                {(row["order_type"], row["time_in_force"]) for row in modifies},
+                {("limit", "gtc")},
+            )
+            # Every modify creates a new order, so submits and modifies share
+            # one run of order IDs.
+            new_order_ids = [
+                row["internal_order_id"]
+                for row in action_rows
+                if row["action_type"] in ("submit", "modify")
+            ]
+            self.assertEqual(
+                new_order_ids,
+                [str(index) for index in range(1, len(new_order_ids) + 1)],
+            )
+            with output.responses_csv.open() as handle:
+                response_rows = list(csv.DictReader(handle))
+            reject_details = [
+                row["response_detail"]
+                for row in response_rows
+                if row["response_type"] in ("rejected", "cancel_rejected")
+            ]
+            # Each replace outcome the simulator can report: the new order
+            # rests, the whole replace rolls back and leaves the parent, and
+            # the parent had already left the book.
+            self.assertEqual(
+                {
+                    detail: reject_details.count(detail)
+                    for detail in set(reject_details)
+                },
+                {
+                    "post_only_would_cross_resting_liquidity": 3,
+                    "post_only_would_cross_simulated_liquidity": 4,
+                    "atomic cancel/replace batch reverted": 4,
+                    "replaced order already left the book": 2,
+                },
+            )
+            # Each modify cancels its parent, so almost every cancel
+            # acknowledgement belongs to an order no cancel action named.
+            cancel_action_ids = {
+                row["internal_order_id"]
+                for row in action_rows
+                if row["action_type"] == "cancel"
+            }
+            cancel_accepted_ids = {
+                row["internal_order_id"]
+                for row in response_rows
+                if row["response_type"] == "cancel_accepted"
+            }
+            self.assertEqual(len(cancel_action_ids), 7)
+            self.assertEqual(len(cancel_accepted_ids - cancel_action_ids), 154)
+
     def test_kuru_coinbase_multi_strategy_simulation_keeps_liquidity_separate(self) -> None:
         cargo = shutil.which("cargo")
         if cargo is None:
@@ -1168,6 +1276,53 @@ class StrategySimulationTests(unittest.TestCase):
                 submit_latency_to_md_ms=submit_latency_to_md_ms,
                 cancel_latency_to_md_ms=cancel_latency_to_md_ms,
                 fill_delta_vs_md_ms=fill_delta_vs_md_ms,
+            ),
+            instruments=["KURU.MONUSDC", "COINBASE.MONUSD"],
+            tick_sizes={"KURU.MONUSDC": 0.000001},
+        )
+
+    def _modify_simulation(self, output: SimulationOutput) -> StrategySimulation:
+        """A Quoter that reprices with modifies rather than cancel-and-submit.
+
+        The edge, the post-only flag, and the modify latency are picked so the
+        run reaches every replace outcome the simulator reports: the new order
+        resting in the parent's place, the whole replace rolling back and
+        leaving the parent, and the parent having already left the book.
+        """
+        valuation = Midpoint("COINBASE.MONUSD")
+        quoter = Quoter(
+            valuation=valuation,
+            instrument="KURU.MONUSDC",
+            quantity=1000,
+            max_position=3000,
+            baseline_edge_bps=3,
+            prop_skew_entry=0,
+            prop_skew_exit=0,
+            prop_maintain=0,
+            price_change_mode="modify",
+            post_only=True,
+        )
+        strategy = Strategy(
+            actors=[quoter],
+            pnl_mark_signal=valuation,
+            pnl_monitor_params={
+                "drawdown_reduce": 500,
+                "drawdown_shutdown": 1000,
+                "pnl_mark_resume_delay_seconds": 0,
+            },
+            max_short_position=10_000,
+        )
+        return StrategySimulation(
+            strategy=strategy,
+            market_data_root=self.FIXTURES / "market_data",
+            start_ns=self.START_NS,
+            end_ns=self.END_NS,
+            output=output,
+            simulator=SimulatorConfig(
+                "KURU.MONUSDC",
+                submit_latency_to_md_ms=400,
+                cancel_latency_to_md_ms=400,
+                modify_latency_to_md_ms=800,
             ),
             instruments=["KURU.MONUSDC", "COINBASE.MONUSD"],
             tick_sizes={"KURU.MONUSDC": 0.000001},

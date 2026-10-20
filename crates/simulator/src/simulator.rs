@@ -374,6 +374,8 @@ impl OrderBookExchangeSimulator {
     ) -> Result<SimulatedReplaceRequest, ExecutionError> {
         validate_positive_finite("price", replace.order.price)?;
         validate_positive_finite("size", replace.order.size)?;
+        // A replace submits a new order, so it counts like any other submit.
+        self.submitted_order_count += 1;
         let visible_timestamp = timestamp.saturating_add(self.config.modify_latency_ns());
         let request = SimulatedReplaceRequest {
             timestamp,
