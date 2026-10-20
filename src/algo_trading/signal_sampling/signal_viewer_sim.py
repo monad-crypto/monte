@@ -677,12 +677,12 @@ def _arg_parser() -> argparse.ArgumentParser:
     )
     focus.add_argument(
         "--around-action",
-        metavar="CLIENT_ORDER_ID",
+        metavar="INTERNAL_ORDER_ID",
         help="center the visible window on the first matching simulation action",
     )
     focus.add_argument(
         "--around-fill",
-        metavar="CLIENT_ORDER_ID",
+        metavar="INTERNAL_ORDER_ID",
         help=(
             "center the visible window on the first matching simulation fill; "
             "matches internal_order_id, transaction_hash, or venue_order_id"
