@@ -89,7 +89,6 @@ class BackfillRequest:
     avro_codec: str | None = None
     segment_seconds: int | None = None
     rpc_url: str | None = None
-    confirmations: int = 3
     rpc_timeout_secs: int = 30
     no_warmup: bool = False
     overwrite: bool = False
@@ -109,8 +108,6 @@ class BackfillRequest:
             raise ValueError(f"unsupported exchange: {self.exchange}")
         if self.write_start_ns >= self.write_end_ns:
             raise ValueError("start must be before end")
-        if self.confirmations < 0:
-            raise ValueError("confirmations must be non-negative")
         if self.rpc_timeout_secs <= 0:
             raise ValueError("rpc_timeout_secs must be positive")
         if self.segment_seconds is not None and self.segment_seconds <= 0:
@@ -253,8 +250,13 @@ class RpcClient:
             raise RuntimeError(f"rpc {method} returned no result")
         return envelope["result"]
 
-    def block_number(self) -> int:
-        return parse_hex_quantity(self.call("eth_blockNumber", []))
+    def finalized_block_number(self) -> int:
+        # The recorders process only finalized blocks, so a backfill can end no
+        # later than the finalized head.
+        block = self.call("eth_getBlockByNumber", ["finalized", False])
+        if block is None:
+            raise RuntimeError("rpc returned no finalized block")
+        return parse_hex_quantity(block["number"])
 
     def block_timestamp_ns(self, block_number: int) -> int:
         cached = self._block_timestamps.get(block_number)
@@ -267,13 +269,13 @@ class RpcClient:
         self._block_timestamps[block_number] = timestamp_ns
         return timestamp_ns
 
-    def first_block_at_or_after(self, target_ns: int, confirmed_head: int) -> int:
-        if self.block_timestamp_ns(confirmed_head) < target_ns:
-            return confirmed_head
+    def first_block_at_or_after(self, target_ns: int, finalized_head: int) -> int:
+        if self.block_timestamp_ns(finalized_head) < target_ns:
+            return finalized_head
 
         lo = 0
-        hi = confirmed_head
-        answer = confirmed_head
+        hi = finalized_head
+        answer = finalized_head
         while lo <= hi:
             mid = (lo + hi) // 2
             if self.block_timestamp_ns(mid) >= target_ns:
@@ -307,16 +309,16 @@ def build_backfill_plan(
             if not request.no_warmup:
                 raise ValueError("unreachable missing warmup validation")
             rpc = rpc or _default_rpc_client(request)
-            confirmed_head = _confirmed_head(rpc, request.confirmations)
-            replay_start_block = rpc.first_block_at_or_after(request.write_start_ns, confirmed_head)
+            finalized_head = rpc.finalized_block_number()
+            replay_start_block = rpc.first_block_at_or_after(request.write_start_ns, finalized_head)
             warmup_warning = (
                 "this plan starts replay at the write start; resting orders created "
                 "before that point will be absent"
             )
         if end_block is None:
             rpc = rpc or _default_rpc_client(request)
-            confirmed_head = _confirmed_head(rpc, request.confirmations)
-            end_block = rpc.first_block_at_or_after(request.write_end_ns, confirmed_head)
+            finalized_head = rpc.finalized_block_number()
+            end_block = rpc.first_block_at_or_after(request.write_end_ns, finalized_head)
 
     writer_env = _writer_env(
         request=request,
@@ -506,7 +508,6 @@ def request_from_args(args: argparse.Namespace) -> BackfillRequest:
         avro_codec=args.avro_codec,
         segment_seconds=args.segment_seconds,
         rpc_url=args.rpc_url,
-        confirmations=args.confirmations,
         rpc_timeout_secs=args.rpc_timeout_secs,
         no_warmup=args.no_warmup,
         overwrite=args.overwrite,
@@ -560,7 +561,6 @@ def _writer_env(
             raise ValueError("block-based backfill requires end_block")
         env["CHECKPOINT_PATH"] = str(checkpoint_path)
         env["END_BLOCK"] = str(end_block)
-        env["CONFIRMATIONS"] = str(request.confirmations)
         if replay_start_block is not None:
             env["START_BLOCK"] = str(replay_start_block)
     if request.avro_codec is not None:
@@ -615,10 +615,6 @@ def _default_rpc_client(request: BackfillRequest) -> RpcClient:
     )
 
 
-def _confirmed_head(rpc: RpcClient, confirmations: int) -> int:
-    return max(0, rpc.block_number() - confirmations)
-
-
 def _is_closed_segment(path: Path) -> bool:
     stem = path.stem
     if "_" not in stem:
@@ -662,7 +658,6 @@ def _add_common_args(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--avro-codec")
     parser.add_argument("--segment-seconds", type=int)
     parser.add_argument("--rpc-url")
-    parser.add_argument("--confirmations", type=int, default=3)
     parser.add_argument("--rpc-timeout-secs", type=int, default=30)
     parser.add_argument("--catalog-root")
     parser.add_argument("--remote")

@@ -754,7 +754,7 @@ entrypoints. It:
 Like Kuru, Perpl has two modes. If `END_BLOCK` is set, the writer performs a
 bounded historical backfill and exits after finalizing files through that block.
 If `END_BLOCK` is omitted, it resumes from its checkpoint, catches up to the
-confirmed head, subscribes to websocket `newHeads`, and keeps running.
+finalized head, subscribes to websocket `newHeads`, and keeps running.
 `START_BLOCK` is only valid together with `END_BLOCK`.
 
 In live mode, Avro row appends are queued onto bounded background writer
@@ -951,7 +951,8 @@ from the checked-in market data config:
 - `RPC_URL` / `HTTP_RPC_URL`: HTTP JSON-RPC endpoint override.
 - `RPC_WEBSOCKET_URL` / `WS_RPC_URL`: websocket endpoint override for live
   wakeups.
-- `CONFIRMATIONS`: confirmation depth before logs are processed.
+- `CONFIRMATIONS`: ignored, and logged as ignored; the writer follows
+  finalized blocks.
 - `START_BLOCK`: first block for a bounded backfill; valid only with
   `END_BLOCK`.
 - `END_BLOCK`: final block for a bounded backfill. When omitted, the writer

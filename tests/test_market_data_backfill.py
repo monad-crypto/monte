@@ -10,6 +10,7 @@ import unittest
 
 from algo_trading.market_data.backfill import (
     BackfillRequest,
+    RpcClient,
     build_backfill_plan,
     execute_backfill_plan,
     main,
@@ -32,6 +33,38 @@ class MarketDataBackfillTests(unittest.TestCase):
 
             with self.assertRaisesRegex(ValueError, "seed-checkpoint or --replay-start-block"):
                 build_backfill_plan(request)
+
+    def test_plan_without_end_block_stops_at_the_finalized_head(self) -> None:
+        class FakeRpc(RpcClient):
+            """One block per second; latest is 90, finalized is 80."""
+
+            def __init__(self) -> None:
+                super().__init__("http://unused")
+
+            def call(self, method: str, params: list[object]) -> object:
+                assert method == "eth_getBlockByNumber", method
+                tag = params[0]
+                block = 80 if tag == "finalized" else int(str(tag), 16)
+                assert block <= 90, block
+                return {"number": hex(block), "timestamp": hex(block)}
+
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            request = BackfillRequest(
+                exchange="kuru",
+                write_start_ns=10 * 1_000_000_000,
+                write_end_ns=85 * 1_000_000_000,
+                market_data_root=root / "market_data",
+                staging_root=root / "staging",
+                repo_root=Path("/repo"),
+                replay_start_block=10,
+                skip_catalog=True,
+            )
+
+            plan = build_backfill_plan(request, rpc=FakeRpc())
+
+            self.assertEqual(plan.end_block, 80)
+            self.assertNotIn("CONFIRMATIONS", plan.writer_env)
 
     def test_kuru_plan_uses_shared_backfill_shape_with_exchange_env(self) -> None:
         with TemporaryDirectory() as tmp:

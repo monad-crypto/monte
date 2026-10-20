@@ -41,7 +41,6 @@ class FixtureRequest:
     start_padding_seconds: int = DEFAULT_START_PADDING_SECONDS
     end_padding_seconds: int = DEFAULT_END_PADDING_SECONDS
     rpc_url: str | None = None
-    confirmations: int = 3
     rpc_timeout_secs: int = 30
     overwrite: bool = False
     skip_finalize: bool = False
@@ -98,7 +97,6 @@ class FixtureRequest:
             avro_codec=self.avro_codec,
             segment_seconds=self.segment_seconds,
             rpc_url=self.rpc_url,
-            confirmations=self.confirmations,
             rpc_timeout_secs=self.rpc_timeout_secs,
             no_warmup=False,
             overwrite=self.overwrite,
@@ -186,7 +184,6 @@ def request_from_args(args: argparse.Namespace) -> FixtureRequest:
         start_padding_seconds=args.start_padding_seconds,
         end_padding_seconds=args.end_padding_seconds,
         rpc_url=args.rpc_url,
-        confirmations=args.confirmations,
         rpc_timeout_secs=args.rpc_timeout_secs,
         overwrite=args.overwrite,
         skip_finalize=args.skip_finalize,
@@ -268,7 +265,6 @@ def _add_common_args(parser: argparse.ArgumentParser) -> None:
         help="extra persisted seconds after --end",
     )
     parser.add_argument("--rpc-url")
-    parser.add_argument("--confirmations", type=int, default=3)
     parser.add_argument("--rpc-timeout-secs", type=int, default=30)
     parser.add_argument("--catalog-root")
     parser.add_argument("--remote")
