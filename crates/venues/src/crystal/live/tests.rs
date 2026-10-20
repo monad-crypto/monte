@@ -96,7 +96,7 @@ fn a_request_refused_before_broadcast_is_rejected_not_fatal() {
     venue
         .cancel(CancelOrderRequest {
             timestamp: 2,
-            client_order_id: request.client_order_id,
+            internal_order_id: request.internal_order_id,
             venue_order_id: None,
             actor_id: request.actor_id,
             instrument: request.instrument,
@@ -122,12 +122,12 @@ fn a_replace_refused_before_broadcast_rejects_the_new_order() {
         matches!(
             events.as_slice(),
             [
-                OrderEvent::CancelRejected { client_order_id: parent, reason: rollback, .. },
-                OrderEvent::Rejected { client_order_id: child, reason, .. },
+                OrderEvent::CancelRejected { internal_order_id: parent, reason: rollback, .. },
+                OrderEvent::Rejected { internal_order_id: child, reason, .. },
             ] if parent.as_str() == "test-order"
                 && rollback == CANCEL_BATCH_ROLLBACK_REASON
                 && child.as_str() == "test-order-2"
-                && reason == "unknown Crystal client order ID"
+                && reason == "unknown internal order ID"
         ),
         "{events:?}"
     );
@@ -156,8 +156,8 @@ fn a_replace_of_a_filled_parent_reports_the_parent_gone() {
     assert!(
         matches!(
             events.as_slice(),
-            [OrderEvent::Rejected { client_order_id, reason, .. }]
-                if client_order_id.as_str() == "test-order-2"
+            [OrderEvent::Rejected { internal_order_id, reason, .. }]
+                if internal_order_id.as_str() == "test-order-2"
                     && reason == algo_mm_execution::REPLACED_ORDER_GONE_REASON
         ),
         "{events:?}"

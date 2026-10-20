@@ -45,7 +45,7 @@ _DURATION_UNITS_NS = {
 _ACTION_LIST_FIELDS = (
     "timestamp_ns",
     "timestamp_iso",
-    "client_order_id",
+    "internal_order_id",
     "action_type",
     "trigger_type",
     "side",
@@ -55,7 +55,7 @@ _ACTION_LIST_FIELDS = (
 _FILL_LIST_FIELDS = (
     "timestamp_ns",
     "timestamp_iso",
-    "client_order_id",
+    "internal_order_id",
     "transaction_hash",
     "venue_order_id",
     "side",
@@ -71,7 +71,7 @@ _ACTION_ROW_FIELDS = (
     "strategy_mode",
     "action_type",
     "trigger_type",
-    "client_order_id",
+    "internal_order_id",
     "instrument",
     "side",
     "price",
@@ -93,7 +93,7 @@ _FILL_ROW_FIELDS = (
     "prod_strategy_id",
     "actor_id",
     "actor_type",
-    "client_order_id",
+    "internal_order_id",
     "venue_order_id",
     "transaction_hash",
     "instrument",
@@ -685,7 +685,7 @@ def _arg_parser() -> argparse.ArgumentParser:
         metavar="CLIENT_ORDER_ID",
         help=(
             "center the visible window on the first matching simulation fill; "
-            "matches client_order_id, transaction_hash, or venue_order_id"
+            "matches internal_order_id, transaction_hash, or venue_order_id"
         ),
     )
     parser.add_argument(
@@ -764,14 +764,14 @@ def _arg_parser() -> argparse.ArgumentParser:
     return parser
 
 
-def _action_timestamp_ns(request: SimulationViewerRequest, client_order_id: str) -> int:
+def _action_timestamp_ns(request: SimulationViewerRequest, internal_order_id: str) -> int:
     if request.actions_csv is None:
         raise ValueError("--around-action requires an actions CSV")
     return _matching_csv_timestamp_ns(
         request.actions_csv,
-        match_fields=("client_order_id",),
-        match_value=client_order_id,
-        description=f"action {client_order_id}",
+        match_fields=("internal_order_id",),
+        match_value=internal_order_id,
+        description=f"action {internal_order_id}",
     )
 
 
@@ -781,7 +781,7 @@ def _fill_timestamp_ns(request: SimulationViewerRequest, fill_id: str) -> int:
         raise ValueError("--around-fill requires a fills/responses CSV")
     return _matching_csv_timestamp_ns(
         fills_csv,
-        match_fields=("client_order_id", "transaction_hash", "venue_order_id"),
+        match_fields=("internal_order_id", "transaction_hash", "venue_order_id"),
         match_value=fill_id,
         description=f"fill {fill_id}",
         require_fill=True,

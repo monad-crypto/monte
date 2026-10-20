@@ -188,8 +188,9 @@ fn push_bytes32(output: &mut Vec<u8>, bytes: &[u8; 32]) {
     output.extend_from_slice(bytes);
 }
 
-/// A nonzero correlation id per call, so a log-only indexer can key the action.
-fn client_order_id_word(ids: &[&ClientOrderId]) -> [u8; 32] {
+/// KURU2's `bytes32 clientOrderId`: a nonzero correlation id per call, derived
+/// from our internal order IDs, so a log-only indexer can key the action.
+fn client_order_id_word(ids: &[&InternalOrderId]) -> [u8; 32] {
     let mut hasher = Keccak256::new();
     for id in ids {
         hasher.update(id.as_str().as_bytes());
@@ -318,13 +319,13 @@ fn ensure_min_notional(
 }
 
 fn pending_leg(
-    client_order_id: ClientOrderId,
+    internal_order_id: InternalOrderId,
     action: KuruOnchainAction,
     side: Option<Side>,
     leg: Kuru2Leg,
 ) -> PendingKuruTransaction {
     PendingKuruTransaction {
-        client_order_id,
+        internal_order_id,
         action,
         side,
         batch: Vec::new(),
@@ -373,7 +374,7 @@ pub(super) fn packed_transaction(
     // strategy simply quotes again.
     let reject = |submit: &KuruLimitOrderRequest, reason: String| KuruOrderEvent::Rejected {
         timestamp: submit.timestamp,
-        client_order_id: submit.client_order_id.clone(),
+        internal_order_id: submit.internal_order_id.clone(),
         reason,
         transaction_hash: None,
     };
@@ -415,7 +416,7 @@ pub(super) fn packed_transaction(
         match slots.reserve_for_cancel(order_id) {
             Some(slot) => {
                 legs.push(pending_leg(
-                    cancel.client_order_id.clone(),
+                    cancel.internal_order_id.clone(),
                     KuruOnchainAction::Cancel,
                     Some(cancel.side),
                     Kuru2Leg::Cancel {
@@ -428,7 +429,7 @@ pub(super) fn packed_transaction(
             }
             None => local_events.push(KuruOrderEvent::CancelRejected {
                 timestamp: cancel.timestamp,
-                client_order_id: cancel.client_order_id.clone(),
+                internal_order_id: cancel.internal_order_id.clone(),
                 reason: NOT_LIVE_REASON.to_owned(),
                 transaction_hash: None,
             }),
@@ -439,7 +440,7 @@ pub(super) fn packed_transaction(
             .reserve_for_place()
             .expect("free slots were counted above");
         legs.push(pending_leg(
-            submit.client_order_id.clone(),
+            submit.internal_order_id.clone(),
             KuruOnchainAction::SubmitLimit,
             Some(submit.side),
             Kuru2Leg::Place {
@@ -459,7 +460,7 @@ pub(super) fn packed_transaction(
         (None, Some(submit)) => (submit.timestamp, submit.market_address.clone()),
         (None, None) => unreachable!("a leg exists"),
     };
-    let ids: Vec<&ClientOrderId> = legs.iter().map(|leg| &leg.client_order_id).collect();
+    let ids: Vec<&InternalOrderId> = legs.iter().map(|leg| &leg.internal_order_id).collect();
     let data = encode_replace(ctx.account_id, &ops, &client_order_id_word(&ids));
     let pending = if legs.len() == 1 {
         legs.pop().expect("one leg")
@@ -469,7 +470,7 @@ pub(super) fn packed_transaction(
             .filter(|leg| leg.action == KuruOnchainAction::Cancel)
             .count();
         PendingKuruTransaction {
-            client_order_id: first.client_order_id.clone(),
+            internal_order_id: first.internal_order_id.clone(),
             action: KuruOnchainAction::BatchUpdate {
                 cancels,
                 submits: legs.len() - cancels,
@@ -482,7 +483,7 @@ pub(super) fn packed_transaction(
     Ok(Some(PendingKuruTransactionRequest {
         request: KuruTransactionRequest {
             timestamp,
-            client_order_id: pending.client_order_id.clone(),
+            internal_order_id: pending.internal_order_id.clone(),
             action: pending.action,
             to: market_address,
             data,
@@ -507,12 +508,12 @@ pub(super) fn ioc_transaction(
         request.is_buy,
         quantity,
         price,
-        &client_order_id_word(&[&request.client_order_id]),
+        &client_order_id_word(&[&request.internal_order_id]),
     );
     Ok(PendingKuruTransactionRequest {
         request: KuruTransactionRequest {
             timestamp: request.timestamp,
-            client_order_id: request.client_order_id.clone(),
+            internal_order_id: request.internal_order_id.clone(),
             action: KuruOnchainAction::SubmitIoc,
             to: request.market_address,
             data,
@@ -520,7 +521,7 @@ pub(super) fn ioc_transaction(
             gas_limit: Some(ctx.gas.ioc),
         },
         pending: pending_leg(
-            request.client_order_id,
+            request.internal_order_id,
             KuruOnchainAction::SubmitIoc,
             Some(request.side),
             Kuru2Leg::Ioc,

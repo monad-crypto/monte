@@ -157,10 +157,10 @@ impl SyncSender {
         signed: SignedKuruTransaction,
         request: PendingKuruTransactionRequest,
     ) -> Result<(), KuruClientError> {
-        let client_order_id = request.request.client_order_id.clone();
+        let internal_order_id = request.request.internal_order_id.clone();
         if self.in_flight.load(Ordering::SeqCst) >= MAX_IN_FLIGHT_SENDS {
             return Err(KuruClientError::new(format!(
-                "{MAX_IN_FLIGHT_SENDS} Kuru sends already in flight; not sending {client_order_id}"
+                "{MAX_IN_FLIGHT_SENDS} Kuru sends already in flight; not sending {internal_order_id}"
             )));
         }
         self.in_flight.fetch_add(1, Ordering::SeqCst);
@@ -175,7 +175,7 @@ impl SyncSender {
                 // every later nonce refetch wait out QUIESCE_TIMEOUT.
                 self.in_flight.fetch_sub(1, Ordering::SeqCst);
                 KuruClientError::new(format!(
-                    "failed to spawn Kuru tx sync send for {client_order_id}: {error}"
+                    "failed to spawn Kuru tx sync send for {internal_order_id}: {error}"
                 ))
             })
     }
@@ -211,10 +211,10 @@ impl SyncSender {
         };
         match result {
             Ok(Some(receipt)) => {
-                for client_order_id in request.pending.client_order_ids() {
+                for internal_order_id in request.pending.internal_order_ids() {
                     let _ = self
                         .action_timing_tx
-                        .send(TimedActionLifecycle::new(client_order_id, action_timing));
+                        .send(TimedActionLifecycle::new(internal_order_id, action_timing));
                 }
                 let receipt =
                     receipt.into_kuru_receipt(rpc_submit_start_ts, rpc_submit_done_ts, None);
@@ -243,7 +243,7 @@ impl SyncSender {
                 if let Err(resend_error) = resend {
                     eprintln!(
                         "Kuru resend for {} failed: {}",
-                        request.request.client_order_id, resend_error.message
+                        request.request.internal_order_id, resend_error.message
                     );
                 }
                 self.poll(signed, request, action_timing, error.message);
@@ -271,7 +271,7 @@ impl SyncSender {
     ) {
         eprintln!(
             "Kuru sync send for {} ({}) unconfirmed, polling receipt: {reason}",
-            request.request.client_order_id, signed.tx_hash
+            request.request.internal_order_id, signed.tx_hash
         );
         if self
             .submitted_tx
@@ -351,7 +351,7 @@ mod tests {
         client
             .cancel_order(KuruCancelOrderRequest {
                 timestamp: 1,
-                client_order_id: ClientOrderId::from("c1"),
+                internal_order_id: InternalOrderId::from("c1"),
                 venue_order_id: VenueOrderId::from("7"),
                 instrument: InstrumentId::from("KURU.XAUT0USDC"),
                 market_address: MARKET.to_owned(),
@@ -401,14 +401,14 @@ mod tests {
         PendingKuruTransactionRequest {
             request: KuruTransactionRequest {
                 timestamp: 1,
-                client_order_id: ClientOrderId::from("c1"),
+                internal_order_id: InternalOrderId::from("c1"),
                 action: KuruOnchainAction::Cancel,
                 to: MARKET.to_owned(),
                 data: Vec::new(),
                 value: 0,
                 gas_limit: None,
             },
-            pending: PendingKuruTransaction::submit_limit(ClientOrderId::from("c1"), Side::Buy),
+            pending: PendingKuruTransaction::submit_limit(InternalOrderId::from("c1"), Side::Buy),
         }
     }
 
@@ -700,7 +700,7 @@ mod tests {
         let mut client = client(&url);
         let old = KuruCancelOrderRequest {
             timestamp: 1,
-            client_order_id: ClientOrderId::from("old"),
+            internal_order_id: InternalOrderId::from("old"),
             venue_order_id: VenueOrderId::from("7"),
             instrument: InstrumentId::from("KURU.XAUT0USDC"),
             market_address: MARKET.to_owned(),
@@ -709,7 +709,7 @@ mod tests {
         };
         let new = KuruLimitOrderRequest {
             timestamp: 1,
-            client_order_id: ClientOrderId::from("new"),
+            internal_order_id: InternalOrderId::from("new"),
             instrument: InstrumentId::from("KURU.XAUT0USDC"),
             market_address: MARKET.to_owned(),
             side: Side::Buy,
@@ -727,12 +727,12 @@ mod tests {
 
         assert!(events.iter().any(|event| matches!(
             event,
-            KuruOrderEvent::CancelAccepted { client_order_id, .. } if client_order_id.as_str() == "old"
+            KuruOrderEvent::CancelAccepted { internal_order_id, .. } if internal_order_id.as_str() == "old"
         )));
         assert!(events.iter().any(|event| matches!(
             event,
-            KuruOrderEvent::Accepted { client_order_id, venue_order_id, .. }
-                if client_order_id.as_str() == "new" && venue_order_id.as_str() == "42"
+            KuruOrderEvent::Accepted { internal_order_id, venue_order_id, .. }
+                if internal_order_id.as_str() == "new" && venue_order_id.as_str() == "42"
         )));
         assert_eq!(client.poll_action_lifecycle_timestamps().len(), 2);
         server.join().unwrap();

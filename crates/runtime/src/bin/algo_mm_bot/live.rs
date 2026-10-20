@@ -299,9 +299,9 @@ fn drain_controls<V: LiveVenue>(
 /// rejects, an immediate stop at 6. Batch rollbacks do not count.
 #[derive(Default)]
 pub(super) struct CancelRejectPolicy {
-    pub(super) counts: BTreeMap<ClientOrderId, usize>,
-    shutdown_client_order_id: Option<ClientOrderId>,
-    stop_client_order_id: Option<ClientOrderId>,
+    pub(super) counts: BTreeMap<InternalOrderId, usize>,
+    shutdown_internal_order_id: Option<InternalOrderId>,
+    stop_internal_order_id: Option<InternalOrderId>,
 }
 
 impl CancelRejectPolicy {
@@ -318,54 +318,58 @@ impl CancelRejectPolicy {
             OrderEvent::CancelRejected { reason, .. } if reason == CANCEL_BATCH_ROLLBACK_REASON => {
             }
             OrderEvent::CancelRejected {
-                client_order_id, ..
+                internal_order_id, ..
             } => {
-                let count = self.counts.entry(client_order_id.clone()).or_default();
+                let count = self.counts.entry(internal_order_id.clone()).or_default();
                 *count += 1;
-                if *count == 3 && self.shutdown_client_order_id.is_none() {
+                if *count == 3 && self.shutdown_internal_order_id.is_none() {
                     eprintln!(
-                        "live cancel rejected 3 times for {client_order_id}; requesting graceful shutdown"
+                        "live cancel rejected 3 times for {internal_order_id}; requesting graceful shutdown"
                     );
-                    self.shutdown_client_order_id = Some(client_order_id.clone());
+                    self.shutdown_internal_order_id = Some(internal_order_id.clone());
                 }
-                if *count >= 6 && self.stop_client_order_id.is_none() {
+                if *count >= 6 && self.stop_internal_order_id.is_none() {
                     eprintln!(
-                        "live cancel rejected 6 times for {client_order_id}; stopping immediately"
+                        "live cancel rejected 6 times for {internal_order_id}; stopping immediately"
                     );
-                    self.stop_client_order_id = Some(client_order_id.clone());
+                    self.stop_internal_order_id = Some(internal_order_id.clone());
                 }
             }
             OrderEvent::CancelAccepted {
-                client_order_id, ..
+                internal_order_id, ..
             }
             | OrderEvent::Expired {
-                client_order_id, ..
+                internal_order_id, ..
             }
             | OrderEvent::Rejected {
-                client_order_id, ..
+                internal_order_id, ..
             } => {
-                self.counts.remove(client_order_id);
+                self.counts.remove(internal_order_id);
             }
             _ => {}
         }
     }
 
     pub(super) fn take_shutdown_reason(&mut self) -> Option<String> {
-        self.shutdown_client_order_id.take().map(|client_order_id| {
-            format!(
-                "cancel_rejected_threshold client_order_id={} rejects=3",
-                client_order_id
-            )
-        })
+        self.shutdown_internal_order_id
+            .take()
+            .map(|internal_order_id| {
+                format!(
+                    "cancel_rejected_threshold internal_order_id={} rejects=3",
+                    internal_order_id
+                )
+            })
     }
 
     pub(super) fn stop_reason(&self) -> Option<String> {
-        self.stop_client_order_id.as_ref().map(|client_order_id| {
-            format!(
-                "cancel_rejected_limit client_order_id={} rejects=6",
-                client_order_id
-            )
-        })
+        self.stop_internal_order_id
+            .as_ref()
+            .map(|internal_order_id| {
+                format!(
+                    "cancel_rejected_limit internal_order_id={} rejects=6",
+                    internal_order_id
+                )
+            })
     }
 }
 

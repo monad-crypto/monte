@@ -1,10 +1,10 @@
-use algo_mm_core::{ClientOrderId, OrderId, Side, Timestamp, VenueOrderId};
+use algo_mm_core::{InternalOrderId, OrderId, Side, Timestamp, VenueOrderId};
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct SimulatedExchangeOrder {
     pub timestamp: Timestamp,
     pub visible_timestamp: Timestamp,
-    pub local_order_id: ClientOrderId,
+    pub local_order_id: InternalOrderId,
     pub side: Side,
     pub price: f64,
     pub size: f64,
@@ -14,7 +14,7 @@ pub struct SimulatedExchangeOrder {
 pub struct SimulatedCancelRequest {
     pub timestamp: Timestamp,
     pub visible_timestamp: Timestamp,
-    pub local_order_id: ClientOrderId,
+    pub local_order_id: InternalOrderId,
     pub exchange_order_id: Option<VenueOrderId>,
 }
 
@@ -22,9 +22,9 @@ pub struct SimulatedCancelRequest {
 pub struct SimulatedReplaceRequest {
     pub timestamp: Timestamp,
     pub visible_timestamp: Timestamp,
-    pub parent_local_order_id: ClientOrderId,
+    pub parent_local_order_id: InternalOrderId,
     pub parent_exchange_order_id: Option<VenueOrderId>,
-    pub local_order_id: ClientOrderId,
+    pub local_order_id: InternalOrderId,
     pub side: Side,
     pub price: f64,
     pub size: f64,
@@ -32,7 +32,7 @@ pub struct SimulatedReplaceRequest {
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct SimulatedOrder {
-    pub local_order_id: ClientOrderId,
+    pub local_order_id: InternalOrderId,
     pub exchange_order_id: VenueOrderId,
     pub side: Side,
     pub price: f64,

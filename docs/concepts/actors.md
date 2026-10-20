@@ -279,7 +279,7 @@ and put a new, higher bid.
 `submit_then_cancel` mode, the Quoter submits the replacement first. While that
 replacement is pending, it keeps the stale order live and does not send another
 replacement. Once the replacement is accepted, it cancels stale same-side orders
-by client order id.
+by internal order ID.
 
 The maintenance range reduces cancel and replacement requests.
 

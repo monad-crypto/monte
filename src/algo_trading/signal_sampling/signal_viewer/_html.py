@@ -1549,9 +1549,9 @@ function actionOrderStyle(action) {{
 
 function actionMetaText(action) {{
   const pieces = [];
-  const clientOrderId = clientOrderText(action);
+  const internalOrderId = internalOrderText(action);
   const fairValue = formatActionNumber(action.fair_value);
-  if (clientOrderId) pieces.push(clientOrderId);
+  if (internalOrderId) pieces.push(internalOrderId);
   if (fairValue) pieces.push(`fv ${{fairValue}}`);
   return pieces.join(" | ");
 }}
@@ -1573,10 +1573,10 @@ function responseMainText(response) {{
 
 function responseMetaText(response) {{
   const pieces = [];
-  const clientOrderId = clientOrderText(response);
+  const internalOrderId = internalOrderText(response);
   const remaining = formatActionNumber(response.remaining_quantity);
   const fairValue = formatActionNumber(response.fair_value);
-  if (clientOrderId) pieces.push(clientOrderId);
+  if (internalOrderId) pieces.push(internalOrderId);
   if (remaining) pieces.push(`rem ${{remaining}}`);
   if (fairValue) pieces.push(`fv ${{fairValue}}`);
   return pieces.join(" | ");
@@ -1609,29 +1609,29 @@ function fillLiquidityText(fill) {{
 
 function fillMetaText(fill) {{
   const pieces = [];
-  const clientOrderId = clientOrderText(fill);
+  const internalOrderId = internalOrderText(fill);
   const orderPrice = formatActionNumber(originalOrderPrice(fill));
   const edge = formatActionNumber(fill.fill_edge_bps);
-  if (clientOrderId) pieces.push(clientOrderId);
+  if (internalOrderId) pieces.push(internalOrderId);
   if (orderPrice) pieces.push(`order @ ${{orderPrice}}`);
   if (edge) pieces.push(`edge ${{edge}} bps`);
   return pieces.join(" | ");
 }}
 
-function clientOrderText(record) {{
-  const clientOrderId = record?.client_order_id;
-  return clientOrderId === null || clientOrderId === undefined || clientOrderId === ""
+function internalOrderText(record) {{
+  const internalOrderId = record?.internal_order_id;
+  return internalOrderId === null || internalOrderId === undefined || internalOrderId === ""
     ? ""
-    : String(clientOrderId);
+    : String(internalOrderId);
 }}
 
 function originalOrderForFill(fill) {{
-  const clientOrderId = clientOrderText(fill);
-  if (!clientOrderId) return null;
+  const internalOrderId = internalOrderText(fill);
+  if (!internalOrderId) return null;
   const fillTimestamp = finiteNumber(fill.timestamp_ns);
   return simulationActions()
     .filter(action => (
-      clientOrderText(action) === clientOrderId
+      internalOrderText(action) === internalOrderId
       && (!fill.instrument || action.instrument === fill.instrument)
       && ["submit", "ioc_submit"].includes(String(action.action_type || ""))
       && (
@@ -1774,14 +1774,14 @@ function simulationPositionsThroughFrame(frame) {{
 }}
 
 function orderFromAction(action) {{
-  const clientOrderId = action.client_order_id || null;
+  const internalOrderId = action.internal_order_id || null;
   const price = finiteNumber(action.price);
   const quantity = finiteNumber(action.quantity);
-  if (!clientOrderId || price === null || quantity === null || quantity <= 0) return null;
+  if (!internalOrderId || price === null || quantity === null || quantity <= 0) return null;
   return {{
     actor_id: action.actor_id || null,
     actor_type: action.actor_type || null,
-    client_order_id: clientOrderId,
+    internal_order_id: internalOrderId,
     instrument: action.instrument || null,
     order_type: action.order_type || null,
     price,
@@ -1797,14 +1797,14 @@ function orderFromAction(action) {{
 }}
 
 function orderFromResponse(response, acknowledged = true) {{
-  const clientOrderId = response.client_order_id || null;
+  const internalOrderId = response.internal_order_id || null;
   const price = finiteNumber(response.price);
   const quantity = finiteNumber(response.quantity ?? response.remaining_quantity);
-  if (!clientOrderId || price === null || quantity === null || quantity <= 0) return null;
+  if (!internalOrderId || price === null || quantity === null || quantity <= 0) return null;
   return {{
     actor_id: response.actor_id || null,
     actor_type: response.actor_type || null,
-    client_order_id: clientOrderId,
+    internal_order_id: internalOrderId,
     instrument: response.instrument || null,
     order_type: response.order_type || null,
     price,
@@ -1833,13 +1833,13 @@ function applyOrderRecord(order, record) {{
 }}
 
 function applyAcceptedToOrder(activeOrders, response) {{
-  const clientOrderId = clientOrderText(response);
-  if (!clientOrderId) return;
-  let order = activeOrders.get(clientOrderId);
+  const internalOrderId = internalOrderText(response);
+  if (!internalOrderId) return;
+  let order = activeOrders.get(internalOrderId);
   if (!order) {{
     order = orderFromResponse(response, true);
     if (!order) return;
-    activeOrders.set(clientOrderId, order);
+    activeOrders.set(internalOrderId, order);
   }} else {{
     applyOrderRecord(order, response);
   }}
@@ -1848,13 +1848,13 @@ function applyAcceptedToOrder(activeOrders, response) {{
 }}
 
 function markOrderPendingCancel(activeOrders, action) {{
-  const clientOrderId = clientOrderText(action);
-  if (!clientOrderId) return;
-  let order = activeOrders.get(clientOrderId);
+  const internalOrderId = internalOrderText(action);
+  if (!internalOrderId) return;
+  let order = activeOrders.get(internalOrderId);
   if (!order) {{
     order = orderFromAction(action);
     if (!order) return;
-    activeOrders.set(clientOrderId, order);
+    activeOrders.set(internalOrderId, order);
   }} else {{
     applyOrderRecord(order, action);
   }}
@@ -1886,20 +1886,20 @@ function simulationOrderState(frame) {{
       if (responseType === "accepted") {{
         applyAcceptedToOrder(activeOrders, record);
       }} else if (responseType === "cancel_accepted") {{
-        const clientOrderId = clientOrderText(record);
-        if (clientOrderId) activeOrders.delete(clientOrderId);
+        const internalOrderId = internalOrderText(record);
+        if (internalOrderId) activeOrders.delete(internalOrderId);
       }}
       continue;
     }}
 
     if (event.kind === "fill") {{
       if (isCurrentPacket) packetFills.push(record);
-      const clientOrderId = clientOrderText(record);
-      const order = clientOrderId ? activeOrders.get(clientOrderId) : null;
+      const internalOrderId = internalOrderText(record);
+      const order = internalOrderId ? activeOrders.get(internalOrderId) : null;
       if (order) {{
         applyFillToOrder(order, record);
         if ((finiteNumber(order.remaining_quantity) ?? 0) <= 0) {{
-          activeOrders.delete(clientOrderId);
+          activeOrders.delete(internalOrderId);
         }}
       }}
       continue;
@@ -1907,11 +1907,11 @@ function simulationOrderState(frame) {{
 
     const actionType = String(record.action_type || "");
     if (actionType === "submit" || actionType === "ioc_submit") {{
-      const clientOrderId = clientOrderText(record);
-      if (isCurrentPacket && clientOrderId) packetSubmits.add(clientOrderId);
+      const internalOrderId = internalOrderText(record);
+      if (isCurrentPacket && internalOrderId) packetSubmits.add(internalOrderId);
       const order = orderFromAction(record);
       if (order && actionType !== "ioc_submit" && record.time_in_force !== "ioc") {{
-        activeOrders.set(order.client_order_id, order);
+        activeOrders.set(order.internal_order_id, order);
       }}
       continue;
     }}
@@ -1935,7 +1935,7 @@ function orderCellEntryFromOrder(order, frame = null) {{
   const framePacketIndex = frame ? finiteNumber(frame.packet_index) : null;
   return {{
     acknowledged: Boolean(order.acknowledged),
-    client_order_id: clientOrderText(order),
+    internal_order_id: internalOrderText(order),
     fillQuantity: 0,
     pendingCancel: Boolean(order.pending_cancel),
     price,
@@ -1963,35 +1963,35 @@ function bookOrderCellsByPrice(frame, instrument) {{
     if (order.instrument !== instrument) continue;
     const entry = orderCellEntryFromOrder(order, frame);
     if (!entry) continue;
-    entriesByOrder.set(entry.client_order_id, entry);
+    entriesByOrder.set(entry.internal_order_id, entry);
   }}
   for (const fill of state.fills) {{
     if (fill.instrument !== instrument) continue;
-    const clientOrderId = clientOrderText(fill);
-    if (!clientOrderId) continue;
+    const internalOrderId = internalOrderText(fill);
+    if (!internalOrderId) continue;
     const fillQuantity = finiteNumber(fill.quantity) ?? 0;
     const fillPrice = finiteNumber(fill.price);
     const fillRemaining = finiteNumber(fill.remaining_quantity);
-    let entry = entriesByOrder.get(clientOrderId);
+    let entry = entriesByOrder.get(internalOrderId);
     if (!entry) {{
       if (fillPrice === null) continue;
       entry = {{
         acknowledged: true,
-        client_order_id: clientOrderId,
+        internal_order_id: internalOrderId,
         fillQuantity: 0,
         pendingCancel: false,
         price: fillPrice,
         remainingQuantity: fillRemaining ?? 0,
         side: fill.side || null,
         status: "filled",
-        submittedThisPacket: state.submittedOrderIds.has(clientOrderId),
+        submittedThisPacket: state.submittedOrderIds.has(internalOrderId),
       }};
-      entriesByOrder.set(clientOrderId, entry);
+      entriesByOrder.set(internalOrderId, entry);
     }} else {{
       if (fillPrice !== null) entry.price = fillPrice;
       if (fillRemaining !== null) entry.remainingQuantity = Math.max(0, fillRemaining);
       if (!entry.side && fill.side) entry.side = fill.side;
-      entry.submittedThisPacket = entry.submittedThisPacket || state.submittedOrderIds.has(clientOrderId);
+      entry.submittedThisPacket = entry.submittedThisPacket || state.submittedOrderIds.has(internalOrderId);
     }}
     entry.fillQuantity += Math.max(0, fillQuantity);
   }}
@@ -2016,13 +2016,13 @@ function renderBookOrderEntry(entry) {{
     : entry.acknowledged
       ? "resting"
       : "pending submit";
-  const title = [entry.client_order_id ? `client order ${{entry.client_order_id}}` : "", stateText].filter(Boolean).join(" | ");
+  const title = [entry.internal_order_id ? `order ${{entry.internal_order_id}}` : "", stateText].filter(Boolean).join(" | ");
   const classes = [
     "order-entry",
     entry.acknowledged ? "" : "pending-submit",
     entry.pendingCancel ? "pending-cancel" : "",
   ].filter(Boolean).join(" ");
-  const orderIdHtml = entry.client_order_id ? `<span class="order-id-box">#${{escapeHtml(entry.client_order_id)}}</span>` : "";
+  const orderIdHtml = entry.internal_order_id ? `<span class="order-id-box">#${{escapeHtml(entry.internal_order_id)}}</span>` : "";
   const submitHtml = entry.submittedThisPacket ? `<span class="order-submit-box">S</span>` : "";
   const cancelHtml = entry.pendingCancel ? `<span class="order-cancel-box">C</span>` : "";
   const sizeHtml = sizeText ? `<span class="order-size-box">${{escapeHtml(sizeText)}}</span>` : "";

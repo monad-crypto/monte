@@ -5,13 +5,13 @@
 //! replace as one native request reports its outcome as one event for each.
 
 use crate::{CANCEL_BATCH_ROLLBACK_REASON, OrderEvent, REPLACED_ORDER_GONE_REASON};
-use algo_mm_core::{ClientOrderId, Timestamp, VenueOrderId};
+use algo_mm_core::{InternalOrderId, Timestamp, VenueOrderId};
 
 /// The two orders of one replace: the parent it cancels and the child it rests.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Replacement {
-    pub parent: ClientOrderId,
-    pub child: ClientOrderId,
+    pub parent: InternalOrderId,
+    pub child: InternalOrderId,
 }
 
 impl Replacement {
@@ -25,12 +25,12 @@ impl Replacement {
         [
             OrderEvent::CancelAccepted {
                 timestamp,
-                client_order_id: self.parent.clone(),
+                internal_order_id: self.parent.clone(),
                 transaction_hash: transaction_hash.clone(),
             },
             OrderEvent::Accepted {
                 timestamp,
-                client_order_id: self.child.clone(),
+                internal_order_id: self.child.clone(),
                 venue_order_id,
                 transaction_hash,
             },
@@ -49,13 +49,13 @@ impl Replacement {
         [
             OrderEvent::CancelRejected {
                 timestamp,
-                client_order_id: self.parent.clone(),
+                internal_order_id: self.parent.clone(),
                 reason: CANCEL_BATCH_ROLLBACK_REASON.to_owned(),
                 transaction_hash: transaction_hash.clone(),
             },
             OrderEvent::Rejected {
                 timestamp,
-                client_order_id: self.child.clone(),
+                internal_order_id: self.child.clone(),
                 reason: reason.into(),
                 transaction_hash,
             },
@@ -73,12 +73,12 @@ impl Replacement {
         [
             OrderEvent::CancelAccepted {
                 timestamp,
-                client_order_id: self.parent.clone(),
+                internal_order_id: self.parent.clone(),
                 transaction_hash: transaction_hash.clone(),
             },
             OrderEvent::Rejected {
                 timestamp,
-                client_order_id: self.child.clone(),
+                internal_order_id: self.child.clone(),
                 reason: reason.into(),
                 transaction_hash,
             },
@@ -94,7 +94,7 @@ impl Replacement {
     ) -> OrderEvent {
         OrderEvent::Rejected {
             timestamp,
-            client_order_id: self.child.clone(),
+            internal_order_id: self.child.clone(),
             reason: REPLACED_ORDER_GONE_REASON.to_owned(),
             transaction_hash,
         }

@@ -1,6 +1,6 @@
 use crate::Replacement;
 use algo_mm_core::{
-    ActorId, ClientOrderId, InstrumentId, OrderType, Side, TimeInForce, Timestamp, VenueOrderId,
+    ActorId, InstrumentId, InternalOrderId, OrderType, Side, TimeInForce, Timestamp, VenueOrderId,
 };
 
 #[derive(Clone, Debug, PartialEq)]
@@ -12,11 +12,11 @@ pub enum OrderRequest {
 
 impl OrderRequest {
     /// The order the request creates or cancels; for a replace, the new order.
-    pub fn client_order_id(&self) -> &ClientOrderId {
+    pub fn internal_order_id(&self) -> &InternalOrderId {
         match self {
-            Self::Submit(request) => &request.client_order_id,
-            Self::Replace(request) => &request.submit.client_order_id,
-            Self::Cancel(request) => &request.client_order_id,
+            Self::Submit(request) => &request.internal_order_id,
+            Self::Replace(request) => &request.submit.internal_order_id,
+            Self::Cancel(request) => &request.internal_order_id,
         }
     }
 
@@ -48,7 +48,7 @@ pub fn split_replaces(requests: &[OrderRequest]) -> Vec<OrderRequest> {
 #[derive(Clone, Debug, PartialEq)]
 pub struct SubmitOrderRequest {
     pub timestamp: Timestamp,
-    pub client_order_id: ClientOrderId,
+    pub internal_order_id: InternalOrderId,
     pub actor_id: ActorId,
     pub instrument: InstrumentId,
     pub side: Side,
@@ -71,8 +71,8 @@ pub struct ReplaceOrderRequest {
 impl ReplaceOrderRequest {
     pub fn replacement(&self) -> Replacement {
         Replacement {
-            parent: self.cancel.client_order_id.clone(),
-            child: self.submit.client_order_id.clone(),
+            parent: self.cancel.internal_order_id.clone(),
+            child: self.submit.internal_order_id.clone(),
         }
     }
 }
@@ -80,7 +80,7 @@ impl ReplaceOrderRequest {
 #[derive(Clone, Debug, PartialEq)]
 pub struct CancelOrderRequest {
     pub timestamp: Timestamp,
-    pub client_order_id: ClientOrderId,
+    pub internal_order_id: InternalOrderId,
     pub venue_order_id: Option<VenueOrderId>,
     pub actor_id: ActorId,
     pub instrument: InstrumentId,
@@ -89,7 +89,7 @@ pub struct CancelOrderRequest {
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct GenericOrder {
-    pub local_order_id: ClientOrderId,
+    pub local_order_id: InternalOrderId,
     pub side: Side,
     pub price: f64,
     pub size: f64,
@@ -97,7 +97,7 @@ pub struct GenericOrder {
 
 impl GenericOrder {
     pub fn new(
-        local_order_id: impl Into<ClientOrderId>,
+        local_order_id: impl Into<InternalOrderId>,
         side: Side,
         price: f64,
         size: f64,
@@ -114,7 +114,7 @@ impl GenericOrder {
 impl From<&SubmitOrderRequest> for GenericOrder {
     fn from(request: &SubmitOrderRequest) -> Self {
         Self::new(
-            request.client_order_id.clone(),
+            request.internal_order_id.clone(),
             request.side,
             request.price,
             request.quantity,
@@ -154,13 +154,13 @@ impl From<&ReplaceOrderRequest> for GenericReplace {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct GenericCancel {
-    pub local_order_id: ClientOrderId,
+    pub local_order_id: InternalOrderId,
     pub exchange_order_id: Option<VenueOrderId>,
 }
 
 impl GenericCancel {
     pub fn new(
-        local_order_id: impl Into<ClientOrderId>,
+        local_order_id: impl Into<InternalOrderId>,
         exchange_order_id: Option<VenueOrderId>,
     ) -> Self {
         Self {
@@ -173,7 +173,7 @@ impl GenericCancel {
 impl From<&CancelOrderRequest> for GenericCancel {
     fn from(request: &CancelOrderRequest) -> Self {
         Self::new(
-            request.client_order_id.clone(),
+            request.internal_order_id.clone(),
             request.venue_order_id.clone(),
         )
     }

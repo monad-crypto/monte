@@ -327,7 +327,7 @@ impl Quoter {
             intents.push(OrderIntent::CancelOrder {
                 actor_id: self.params.id.clone(),
                 instrument: self.params.instrument.clone(),
-                client_order_id: order.client_order_id.clone(),
+                internal_order_id: order.internal_order_id.clone(),
             });
         }
     }
@@ -341,13 +341,13 @@ impl Quoter {
             .iter()
             .filter(|order| {
                 order.side == event.side
-                    && order.client_order_id != event.client_order_id
+                    && order.internal_order_id != event.internal_order_id
                     && cancelable_resting_status(order.status, ctx.can_cancel_pending_submit)
             })
             .map(|order| OrderIntent::CancelOrder {
                 actor_id: self.params.id.clone(),
                 instrument: self.params.instrument.clone(),
-                client_order_id: order.client_order_id.clone(),
+                internal_order_id: order.internal_order_id.clone(),
             })
             .collect()
     }

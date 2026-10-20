@@ -3,14 +3,14 @@ use crate::{
     reject_reason::RejectReason,
     util::{option_to_string, side_text},
 };
-use algo_mm_core::{ClientOrderId, OrderId, Side, Timestamp, VenueOrderId};
+use algo_mm_core::{InternalOrderId, OrderId, Side, Timestamp, VenueOrderId};
 use algo_mm_execution::{GenericCancel, GenericOrder, GenericReplace};
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct SimulatedOrderLogRecord {
     pub timestamp: Timestamp,
     pub event: String,
-    pub local_order_id: ClientOrderId,
+    pub local_order_id: InternalOrderId,
     pub exchange_order_id: Option<VenueOrderId>,
     pub side: Option<Side>,
     pub price: Option<f64>,
@@ -121,7 +121,7 @@ impl SimulatedOrderLogRecord {
 
     pub(crate) fn cancel_accepted(
         timestamp: Timestamp,
-        local_order_id: ClientOrderId,
+        local_order_id: InternalOrderId,
         order: Option<&SimulatedOrder>,
     ) -> Self {
         Self {
@@ -194,7 +194,7 @@ impl SimulatedOrderLogRecord {
 
     pub(crate) fn cancel_rejected(
         timestamp: Timestamp,
-        local_order_id: ClientOrderId,
+        local_order_id: InternalOrderId,
         exchange_order_id: Option<VenueOrderId>,
         reject_reason: RejectReason,
     ) -> Self {
@@ -235,7 +235,7 @@ impl SimulatedOrderLogRecord {
 
     pub(crate) fn filled(
         timestamp: Timestamp,
-        local_order_id: ClientOrderId,
+        local_order_id: InternalOrderId,
         side: Side,
         price: f64,
         fill_quantity: f64,
@@ -277,7 +277,7 @@ impl SimulatedOrderLogRecord {
 pub struct SimulatedFillLogRecord {
     pub timestamp: Timestamp,
     pub fill_id: String,
-    pub local_order_id: ClientOrderId,
+    pub local_order_id: InternalOrderId,
     pub side: Side,
     pub price: f64,
     pub quantity: f64,

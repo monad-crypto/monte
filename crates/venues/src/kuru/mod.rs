@@ -7,8 +7,8 @@ use crate::evm::hex::{decode_hex_data, hex_data, parse_evm_address, parse_hex_u6
 use crate::evm::rpc::{JsonRpc, RpcCallError};
 pub(crate) use crate::evm::signer::{Eip1559Transaction, EvmLocalSigner};
 use algo_mm_core::{
-    ActionLifecycleTimestamps, ClientOrderId, InstrumentId, OrderType, ResponseLifecycleTimestamps,
-    Side, TimeInForce, Timestamp, VenueOrderId,
+    ActionLifecycleTimestamps, InstrumentId, InternalOrderId, OrderType,
+    ResponseLifecycleTimestamps, Side, TimeInForce, Timestamp, VenueOrderId,
 };
 use algo_mm_execution::{
     BatchSendError, CancelOrderRequest, ExecutionError, ExecutionVenue, FillLiquidity, OrderEvent,
@@ -218,7 +218,7 @@ impl KuruWebSocketControlMessage {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct KuruLimitOrderRequest {
     pub timestamp: Timestamp,
-    pub client_order_id: ClientOrderId,
+    pub internal_order_id: InternalOrderId,
     pub instrument: InstrumentId,
     pub market_address: String,
     pub side: Side,
@@ -231,7 +231,7 @@ pub struct KuruLimitOrderRequest {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct KuruIocOrderRequest {
     pub timestamp: Timestamp,
-    pub client_order_id: ClientOrderId,
+    pub internal_order_id: InternalOrderId,
     pub instrument: InstrumentId,
     pub market_address: String,
     pub side: Side,
@@ -247,7 +247,7 @@ pub struct KuruIocOrderRequest {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct KuruCancelOrderRequest {
     pub timestamp: Timestamp,
-    pub client_order_id: ClientOrderId,
+    pub internal_order_id: InternalOrderId,
     pub venue_order_id: VenueOrderId,
     pub instrument: InstrumentId,
     pub market_address: String,
@@ -259,30 +259,30 @@ pub struct KuruCancelOrderRequest {
 pub enum KuruOrderEvent {
     Accepted {
         timestamp: Timestamp,
-        client_order_id: ClientOrderId,
+        internal_order_id: InternalOrderId,
         venue_order_id: VenueOrderId,
         transaction_hash: Option<String>,
     },
     Rejected {
         timestamp: Timestamp,
-        client_order_id: ClientOrderId,
+        internal_order_id: InternalOrderId,
         reason: String,
         transaction_hash: Option<String>,
     },
     CancelAccepted {
         timestamp: Timestamp,
-        client_order_id: ClientOrderId,
+        internal_order_id: InternalOrderId,
         transaction_hash: Option<String>,
     },
     CancelRejected {
         timestamp: Timestamp,
-        client_order_id: ClientOrderId,
+        internal_order_id: InternalOrderId,
         reason: String,
         transaction_hash: Option<String>,
     },
     Filled {
         timestamp: Timestamp,
-        client_order_id: ClientOrderId,
+        internal_order_id: InternalOrderId,
         fill_id: String,
         side: Side,
         price: f64,
@@ -291,33 +291,33 @@ pub enum KuruOrderEvent {
     },
     Expired {
         timestamp: Timestamp,
-        client_order_id: ClientOrderId,
+        internal_order_id: InternalOrderId,
         transaction_hash: Option<String>,
     },
 }
 
 impl KuruOrderEvent {
     /// The action this event answers.
-    pub fn client_order_id(&self) -> &ClientOrderId {
+    pub fn internal_order_id(&self) -> &InternalOrderId {
         match self {
             Self::Accepted {
-                client_order_id, ..
+                internal_order_id, ..
             }
             | Self::Rejected {
-                client_order_id, ..
+                internal_order_id, ..
             }
             | Self::CancelAccepted {
-                client_order_id, ..
+                internal_order_id, ..
             }
             | Self::CancelRejected {
-                client_order_id, ..
+                internal_order_id, ..
             }
             | Self::Filled {
-                client_order_id, ..
+                internal_order_id, ..
             }
             | Self::Expired {
-                client_order_id, ..
-            } => client_order_id,
+                internal_order_id, ..
+            } => internal_order_id,
         }
     }
 }
@@ -551,49 +551,49 @@ impl From<KuruOrderEvent> for OrderEvent {
         match event {
             KuruOrderEvent::Accepted {
                 timestamp,
-                client_order_id,
+                internal_order_id,
                 venue_order_id,
                 transaction_hash,
             } => Self::Accepted {
                 timestamp,
-                client_order_id,
+                internal_order_id,
                 venue_order_id,
                 transaction_hash,
             },
             KuruOrderEvent::Rejected {
                 timestamp,
-                client_order_id,
+                internal_order_id,
                 reason,
                 transaction_hash,
             } => Self::Rejected {
                 timestamp,
-                client_order_id,
+                internal_order_id,
                 reason,
                 transaction_hash,
             },
             KuruOrderEvent::CancelAccepted {
                 timestamp,
-                client_order_id,
+                internal_order_id,
                 transaction_hash,
             } => Self::CancelAccepted {
                 timestamp,
-                client_order_id,
+                internal_order_id,
                 transaction_hash,
             },
             KuruOrderEvent::CancelRejected {
                 timestamp,
-                client_order_id,
+                internal_order_id,
                 reason,
                 transaction_hash,
             } => Self::CancelRejected {
                 timestamp,
-                client_order_id,
+                internal_order_id,
                 reason,
                 transaction_hash,
             },
             KuruOrderEvent::Filled {
                 timestamp,
-                client_order_id,
+                internal_order_id,
                 fill_id,
                 side,
                 price,
@@ -601,7 +601,7 @@ impl From<KuruOrderEvent> for OrderEvent {
                 fee_quote,
             } => Self::Filled {
                 timestamp,
-                client_order_id,
+                internal_order_id,
                 fill_id,
                 // Every Kuru order event comes from a receipt for a transaction
                 // this client sent, so its Trade logs are our own taking.
@@ -615,11 +615,11 @@ impl From<KuruOrderEvent> for OrderEvent {
             },
             KuruOrderEvent::Expired {
                 timestamp,
-                client_order_id,
+                internal_order_id,
                 transaction_hash,
             } => Self::Expired {
                 timestamp,
-                client_order_id,
+                internal_order_id,
                 transaction_hash,
             },
         }
@@ -637,7 +637,7 @@ pub enum KuruRequestError {
         time_in_force: TimeInForce,
     },
     MissingVenueOrderId {
-        client_order_id: ClientOrderId,
+        internal_order_id: InternalOrderId,
     },
     InvalidQuantity {
         field: &'static str,
@@ -769,10 +769,10 @@ impl fmt::Display for KuruRequestError {
                     "unsupported Kuru submit shape: order_type={order_type:?}, time_in_force={time_in_force:?}"
                 )
             }
-            Self::MissingVenueOrderId { client_order_id } => {
+            Self::MissingVenueOrderId { internal_order_id } => {
                 write!(
                     f,
-                    "cannot cancel Kuru order {client_order_id} without a venue order id"
+                    "cannot cancel Kuru order {internal_order_id} without a venue order id"
                 )
             }
             Self::InvalidQuantity { field, value } => {
@@ -832,23 +832,23 @@ pub trait KuruExecutionClient {
         cancels: Vec<KuruCancelOrderRequest>,
         submits: Vec<KuruLimitOrderRequest>,
     ) -> Result<(), BatchSendError<KuruClientError>> {
-        let mut sent_client_order_ids = Vec::new();
+        let mut sent_internal_order_ids = Vec::new();
         let result = (|| {
             for cancel in cancels {
-                let id = cancel.client_order_id.clone();
+                let id = cancel.internal_order_id.clone();
                 self.cancel_order(cancel)?;
-                sent_client_order_ids.push(id);
+                sent_internal_order_ids.push(id);
             }
             for submit in submits {
-                let id = submit.client_order_id.clone();
+                let id = submit.internal_order_id.clone();
                 self.submit_limit(submit)?;
-                sent_client_order_ids.push(id);
+                sent_internal_order_ids.push(id);
             }
             Ok(())
         })();
         result.map_err(|error| BatchSendError {
             error,
-            sent_client_order_ids,
+            sent_internal_order_ids,
         })
     }
     fn poll_events(&mut self) -> Vec<KuruOrderEvent>;
@@ -903,12 +903,12 @@ impl<C> GuardedKuruExecutionClient<C> {
     fn check_order(
         &self,
         action: &str,
-        client_order_id: &ClientOrderId,
+        internal_order_id: &InternalOrderId,
         price: f64,
         base_quantity: f64,
     ) -> Result<(), KuruClientError> {
         self.limits
-            .check("Kuru", action, client_order_id, price, base_quantity)
+            .check("Kuru", action, internal_order_id, price, base_quantity)
             .map_err(KuruClientError::new)
     }
 }
@@ -917,7 +917,7 @@ impl<C: KuruExecutionClient> KuruExecutionClient for GuardedKuruExecutionClient<
     fn submit_limit(&mut self, request: KuruLimitOrderRequest) -> Result<(), KuruClientError> {
         self.check_order(
             "limit submit",
-            &request.client_order_id,
+            &request.internal_order_id,
             request.price,
             request.size,
         )?;
@@ -927,7 +927,7 @@ impl<C: KuruExecutionClient> KuruExecutionClient for GuardedKuruExecutionClient<
     fn submit_ioc(&mut self, request: KuruIocOrderRequest) -> Result<(), KuruClientError> {
         self.check_order(
             "IOC submit",
-            &request.client_order_id,
+            &request.internal_order_id,
             request.limit_price,
             request.base_quantity,
         )?;
@@ -946,7 +946,7 @@ impl<C: KuruExecutionClient> KuruExecutionClient for GuardedKuruExecutionClient<
         for submit in &submits {
             self.check_order(
                 "limit submit",
-                &submit.client_order_id,
+                &submit.internal_order_id,
                 submit.price,
                 submit.size,
             )?;
@@ -1057,7 +1057,7 @@ const KURU_TRADE_PRICE_PRECISION: f64 = 1_000_000_000_000_000_000.0;
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct KuruTransactionRequest {
     pub timestamp: Timestamp,
-    pub client_order_id: ClientOrderId,
+    pub internal_order_id: InternalOrderId,
     pub action: KuruOnchainAction,
     pub to: String,
     pub data: Vec<u8>,
@@ -1210,7 +1210,7 @@ impl KuruAsyncExecutionClient {
     fn answer_locally(&mut self, event: KuruOrderEvent) {
         self.local_action_timings
             .push_back(TimedActionLifecycle::new(
-                event.client_order_id().clone(),
+                event.internal_order_id().clone(),
                 ActionLifecycleTimestamps::default(),
             ));
         self.local_events
@@ -1247,13 +1247,14 @@ impl KuruExecutionClient for KuruAsyncExecutionClient {
     fn submit_ioc(&mut self, request: KuruIocOrderRequest) -> Result<(), KuruClientError> {
         if let Some(context) = self.params.kuru2() {
             // An order the contract would refuse is a reject, not a failed send.
-            let (timestamp, client_order_id) = (request.timestamp, request.client_order_id.clone());
+            let (timestamp, internal_order_id) =
+                (request.timestamp, request.internal_order_id.clone());
             return match v2::ioc_transaction(&self.params, context, request) {
                 Ok(request) => self.enqueue(request),
                 Err(error) => {
                     self.answer_locally(KuruOrderEvent::Rejected {
                         timestamp,
-                        client_order_id,
+                        internal_order_id,
                         reason: error.to_string(),
                         transaction_hash: None,
                     });
@@ -1291,7 +1292,7 @@ impl KuruExecutionClient for KuruAsyncExecutionClient {
         self.enqueue(PendingKuruTransactionRequest {
             request: KuruTransactionRequest {
                 timestamp,
-                client_order_id: pending.client_order_id.clone(),
+                internal_order_id: pending.internal_order_id.clone(),
                 action: pending.action,
                 to: market_address,
                 data,
@@ -1415,9 +1416,9 @@ fn run_kuru_receipt_worker(
             {
                 let mut action_timing = pending.action_timing;
                 action_timing.receipt_poll_start_ts = Some(receipt_poll_start_ts);
-                for client_order_id in pending.pending.client_order_ids() {
+                for internal_order_id in pending.pending.internal_order_ids() {
                     if action_timing_tx
-                        .send(TimedActionLifecycle::new(client_order_id, action_timing))
+                        .send(TimedActionLifecycle::new(internal_order_id, action_timing))
                         .is_err()
                     {
                         return;
@@ -1488,13 +1489,13 @@ fn retry_or_expire(
         pending_hashes.push_back(tx_hash);
         return;
     }
-    let client_order_id = pending_by_hash
+    let internal_order_id = pending_by_hash
         .remove(&tx_hash)
-        .map(|pending| pending.pending.client_order_id.to_string())
+        .map(|pending| pending.pending.internal_order_id.to_string())
         .unwrap_or_else(|| "unknown order".to_owned());
     let detail = error.map_or_else(|| "no receipt".to_owned(), |error| error.to_string());
     let _ = fatal_tx.send(KuruClientError::new(format!(
-        "Kuru transaction {tx_hash} for {client_order_id} unconfirmed after \
+        "Kuru transaction {tx_hash} for {internal_order_id} unconfirmed after \
          {KURU_RECEIPT_POLL_TIMEOUT:?}: {detail}"
     )));
 }
@@ -1543,14 +1544,14 @@ fn limit_order_transaction(
     Ok(PendingKuruTransactionRequest {
         request: KuruTransactionRequest {
             timestamp: request.timestamp,
-            client_order_id: request.client_order_id.clone(),
+            internal_order_id: request.internal_order_id.clone(),
             action: KuruOnchainAction::SubmitLimit,
             to: request.market_address,
             data: encode_add_order_call(selector, price, size, request.post_only)?,
             value: 0,
             gas_limit: None,
         },
-        pending: PendingKuruTransaction::submit_limit(request.client_order_id, request.side),
+        pending: PendingKuruTransaction::submit_limit(request.internal_order_id, request.side),
     })
 }
 
@@ -1596,14 +1597,14 @@ fn ioc_order_transaction(
     Ok(PendingKuruTransactionRequest {
         request: KuruTransactionRequest {
             timestamp: request.timestamp,
-            client_order_id: request.client_order_id.clone(),
+            internal_order_id: request.internal_order_id.clone(),
             action: KuruOnchainAction::SubmitIoc,
             to: request.market_address,
             data,
             value: 0,
             gas_limit: None,
         },
-        pending: PendingKuruTransaction::submit_ioc(request.client_order_id, request.side),
+        pending: PendingKuruTransaction::submit_ioc(request.internal_order_id, request.side),
     })
 }
 
@@ -1615,14 +1616,14 @@ fn cancel_transaction(
     Ok(PendingKuruTransactionRequest {
         request: KuruTransactionRequest {
             timestamp: request.timestamp,
-            client_order_id: request.client_order_id.clone(),
+            internal_order_id: request.internal_order_id.clone(),
             action: KuruOnchainAction::Cancel,
             to: request.market_address,
             data: encode_cancel_call(order_id)?,
             value: 0,
             gas_limit: None,
         },
-        pending: PendingKuruTransaction::cancel(request.client_order_id),
+        pending: PendingKuruTransaction::cancel(request.internal_order_id),
     })
 }
 
@@ -1992,7 +1993,7 @@ struct KuruRpcLog {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct PendingKuruTransaction {
-    client_order_id: ClientOrderId,
+    internal_order_id: InternalOrderId,
     action: KuruOnchainAction,
     side: Option<Side>,
     /// The cancel and submit legs of a `BatchUpdate`; empty otherwise.
@@ -2008,7 +2009,7 @@ impl PendingKuruTransaction {
             .filter(|leg| leg.action == KuruOnchainAction::Cancel)
             .count();
         Self {
-            client_order_id: legs[0].client_order_id.clone(),
+            internal_order_id: legs[0].internal_order_id.clone(),
             action: KuruOnchainAction::BatchUpdate {
                 cancels,
                 submits: legs.len() - cancels,
@@ -2020,19 +2021,19 @@ impl PendingKuruTransaction {
     }
 
     /// Every order this transaction acts on.
-    fn client_order_ids(&self) -> Vec<ClientOrderId> {
+    fn internal_order_ids(&self) -> Vec<InternalOrderId> {
         if self.batch.is_empty() {
-            return vec![self.client_order_id.clone()];
+            return vec![self.internal_order_id.clone()];
         }
         self.batch
             .iter()
-            .map(|leg| leg.client_order_id.clone())
+            .map(|leg| leg.internal_order_id.clone())
             .collect()
     }
 
-    fn submit_limit(client_order_id: ClientOrderId, side: Side) -> Self {
+    fn submit_limit(internal_order_id: InternalOrderId, side: Side) -> Self {
         Self {
-            client_order_id,
+            internal_order_id,
             action: KuruOnchainAction::SubmitLimit,
             side: Some(side),
             batch: Vec::new(),
@@ -2040,9 +2041,9 @@ impl PendingKuruTransaction {
         }
     }
 
-    fn submit_ioc(client_order_id: ClientOrderId, side: Side) -> Self {
+    fn submit_ioc(internal_order_id: InternalOrderId, side: Side) -> Self {
         Self {
-            client_order_id,
+            internal_order_id,
             action: KuruOnchainAction::SubmitIoc,
             side: Some(side),
             batch: Vec::new(),
@@ -2050,9 +2051,9 @@ impl PendingKuruTransaction {
         }
     }
 
-    fn cancel(client_order_id: ClientOrderId) -> Self {
+    fn cancel(internal_order_id: InternalOrderId) -> Self {
         Self {
-            client_order_id,
+            internal_order_id,
             action: KuruOnchainAction::Cancel,
             side: None,
             batch: Vec::new(),
@@ -2069,7 +2070,7 @@ impl PendingKuruTransaction {
         match self.action {
             KuruOnchainAction::Cancel => KuruOrderEvent::CancelRejected {
                 timestamp,
-                client_order_id: self.client_order_id.clone(),
+                internal_order_id: self.internal_order_id.clone(),
                 reason: reason.into(),
                 transaction_hash: Some(transaction_hash),
             },
@@ -2077,7 +2078,7 @@ impl PendingKuruTransaction {
             | KuruOnchainAction::SubmitIoc
             | KuruOnchainAction::BatchUpdate { .. } => KuruOrderEvent::Rejected {
                 timestamp,
-                client_order_id: self.client_order_id.clone(),
+                internal_order_id: self.internal_order_id.clone(),
                 reason: reason.into(),
                 transaction_hash: Some(transaction_hash),
             },
@@ -2100,7 +2101,7 @@ fn events_from_receipt(
         }
         KuruOnchainAction::Cancel => vec![KuruOrderEvent::CancelAccepted {
             timestamp: receipt.timestamp,
-            client_order_id: pending.client_order_id.clone(),
+            internal_order_id: pending.internal_order_id.clone(),
             transaction_hash: Some(receipt.tx_hash.clone()),
         }],
     }
@@ -2120,7 +2121,7 @@ fn submit_limit_events_from_receipt(
         {
             events.push(KuruOrderEvent::Accepted {
                 timestamp: receipt.timestamp,
-                client_order_id: pending.client_order_id.clone(),
+                internal_order_id: pending.internal_order_id.clone(),
                 venue_order_id: VenueOrderId::from(order_id.to_string()),
                 transaction_hash: Some(receipt.tx_hash.clone()),
             });
@@ -2133,7 +2134,7 @@ fn submit_limit_events_from_receipt(
     if events.is_empty() {
         events.push(KuruOrderEvent::Rejected {
             timestamp: receipt.timestamp,
-            client_order_id: pending.client_order_id.clone(),
+            internal_order_id: pending.internal_order_id.clone(),
             reason: "transaction succeeded without OrderCreated event".to_owned(),
             transaction_hash: Some(receipt.tx_hash.clone()),
         });
@@ -2148,7 +2149,7 @@ fn submit_ioc_events_from_receipt(
 ) -> Vec<KuruOrderEvent> {
     let mut events = vec![KuruOrderEvent::Accepted {
         timestamp: receipt.timestamp,
-        client_order_id: pending.client_order_id.clone(),
+        internal_order_id: pending.internal_order_id.clone(),
         venue_order_id: VenueOrderId::from(receipt.tx_hash.clone()),
         transaction_hash: Some(receipt.tx_hash.clone()),
     }];
@@ -2161,7 +2162,7 @@ fn submit_ioc_events_from_receipt(
     }
     events.push(KuruOrderEvent::Expired {
         timestamp: receipt.timestamp,
-        client_order_id: pending.client_order_id.clone(),
+        internal_order_id: pending.internal_order_id.clone(),
         transaction_hash: Some(receipt.tx_hash.clone()),
     });
     events
@@ -2178,7 +2179,7 @@ fn fill_event_from_trade_log(
     let filled_raw = words.get(7).and_then(|word| word_to_u128(word))?;
     Some(KuruOrderEvent::Filled {
         timestamp: receipt.timestamp,
-        client_order_id: pending.client_order_id.clone(),
+        internal_order_id: pending.internal_order_id.clone(),
         fill_id: format!(
             "{}:{}",
             receipt.tx_hash,
@@ -2542,13 +2543,13 @@ impl<C: KuruExecutionClient> ExecutionVenue for KuruExecutionVenue<C> {
     /// batched into one `batchUpdate` when both can be.
     fn send_batch(&mut self, requests: &[OrderRequest]) -> Result<(), BatchSendError> {
         let requests = &split_replaces(requests);
-        let mut sent_client_order_ids = Vec::new();
+        let mut sent_internal_order_ids = Vec::new();
         let result = (|| {
             // Cycles that can trade must retain the strategy's exact order.
             if !requests.iter().all(batch::can_batch) {
                 for request in requests {
                     self.send(request.clone())?;
-                    sent_client_order_ids.push(request.client_order_id().clone());
+                    sent_internal_order_ids.push(request.internal_order_id().clone());
                 }
                 return Ok(());
             }
@@ -2567,20 +2568,20 @@ impl<C: KuruExecutionClient> ExecutionVenue for KuruExecutionVenue<C> {
                 match batch::batchable(&side_requests, &self.market).map_err(request_error)? {
                     Some((cancels, submits)) => {
                         if let Err(error) = self.client.batch_update(cancels, submits) {
-                            sent_client_order_ids.extend(error.sent_client_order_ids);
+                            sent_internal_order_ids.extend(error.sent_internal_order_ids);
                             return Err(client_error(error.error));
                         }
-                        sent_client_order_ids.extend(
+                        sent_internal_order_ids.extend(
                             side_requests
                                 .iter()
-                                .map(|request| request.client_order_id().clone()),
+                                .map(|request| request.internal_order_id().clone()),
                         );
                     }
                     None => {
                         for request in side_requests {
-                            let id = request.client_order_id().clone();
+                            let id = request.internal_order_id().clone();
                             self.send(request)?;
-                            sent_client_order_ids.push(id);
+                            sent_internal_order_ids.push(id);
                         }
                     }
                 }
@@ -2589,7 +2590,7 @@ impl<C: KuruExecutionClient> ExecutionVenue for KuruExecutionVenue<C> {
         })();
         result.map_err(|error| BatchSendError {
             error,
-            sent_client_order_ids,
+            sent_internal_order_ids,
         })
     }
 
@@ -2642,7 +2643,7 @@ pub fn to_kuru_limit_order(
 
     Ok(KuruLimitOrderRequest {
         timestamp: request.timestamp,
-        client_order_id: request.client_order_id.clone(),
+        internal_order_id: request.internal_order_id.clone(),
         instrument: request.instrument.clone(),
         market_address: market.market_address.clone(),
         side: request.side,
@@ -2675,7 +2676,7 @@ pub fn to_kuru_ioc_order(
 
     Ok(KuruIocOrderRequest {
         timestamp: request.timestamp,
-        client_order_id: request.client_order_id.clone(),
+        internal_order_id: request.internal_order_id.clone(),
         instrument: request.instrument.clone(),
         market_address: market.market_address.clone(),
         side: request.side,
@@ -2699,12 +2700,12 @@ pub fn to_kuru_cancel_order(
             .venue_order_id
             .clone()
             .ok_or_else(|| KuruRequestError::MissingVenueOrderId {
-                client_order_id: request.client_order_id.clone(),
+                internal_order_id: request.internal_order_id.clone(),
             })?;
 
     Ok(KuruCancelOrderRequest {
         timestamp: request.timestamp,
-        client_order_id: request.client_order_id.clone(),
+        internal_order_id: request.internal_order_id.clone(),
         venue_order_id,
         instrument: request.instrument.clone(),
         market_address: market.market_address.clone(),
@@ -2900,7 +2901,7 @@ mod tests {
 
     fn expiring_pending(deadline: Instant) -> PendingSubmittedKuruTransaction {
         PendingSubmittedKuruTransaction {
-            pending: PendingKuruTransaction::submit_limit(ClientOrderId::from("c1"), Side::Buy),
+            pending: PendingKuruTransaction::submit_limit(InternalOrderId::from("c1"), Side::Buy),
             action_timing: ActionLifecycleTimestamps::default(),
             action_timing_sent: false,
             poll_deadline: deadline,
@@ -3005,7 +3006,7 @@ mod tests {
             venue.client().calls,
             vec![KuruCall::SubmitLimit(KuruLimitOrderRequest {
                 timestamp: 100,
-                client_order_id: ClientOrderId::from("Strategy:s|Quoter:q|buy|1"),
+                internal_order_id: InternalOrderId::from("Strategy:s|Quoter:q|buy|1"),
                 instrument: InstrumentId::from("KURU.MONUSDC"),
                 market_address: "0xmarket".to_owned(),
                 side: Side::Buy,
@@ -3030,7 +3031,7 @@ mod tests {
             venue.client().calls,
             vec![KuruCall::SubmitLimit(KuruLimitOrderRequest {
                 timestamp: 100,
-                client_order_id: ClientOrderId::from("Strategy:s|Quoter:q|buy|1"),
+                internal_order_id: InternalOrderId::from("Strategy:s|Quoter:q|buy|1"),
                 instrument: InstrumentId::from("KURU.MONUSDC"),
                 market_address: "0xmarket".to_owned(),
                 side: Side::Buy,
@@ -3047,7 +3048,7 @@ mod tests {
         let market = market();
         let request = SubmitOrderRequest {
             timestamp: 100,
-            client_order_id: ClientOrderId::from("Strategy:s|Aggressor:a|buy|1"),
+            internal_order_id: InternalOrderId::from("Strategy:s|Aggressor:a|buy|1"),
             actor_id: algo_mm_core::ActorId::from("Aggressor:a"),
             instrument: InstrumentId::from("KURU.MONUSDC"),
             side: Side::Buy,
@@ -3073,7 +3074,7 @@ mod tests {
         let market = market();
         let request = SubmitOrderRequest {
             timestamp: 100,
-            client_order_id: ClientOrderId::from("Strategy:s|Aggressor:a|sell|1"),
+            internal_order_id: InternalOrderId::from("Strategy:s|Aggressor:a|sell|1"),
             actor_id: algo_mm_core::ActorId::from("Aggressor:a"),
             instrument: InstrumentId::from("KURU.MONUSDC"),
             side: Side::Sell,
@@ -3099,7 +3100,7 @@ mod tests {
         let market = market();
         let request = CancelOrderRequest {
             timestamp: 200,
-            client_order_id: ClientOrderId::from("Strategy:s|Quoter:q|buy|1"),
+            internal_order_id: InternalOrderId::from("Strategy:s|Quoter:q|buy|1"),
             venue_order_id: None,
             actor_id: algo_mm_core::ActorId::from("Quoter:q"),
             instrument: InstrumentId::from("KURU.MONUSDC"),
@@ -3109,7 +3110,7 @@ mod tests {
         assert_eq!(
             to_kuru_cancel_order(&request, &market).unwrap_err(),
             KuruRequestError::MissingVenueOrderId {
-                client_order_id: ClientOrderId::from("Strategy:s|Quoter:q|buy|1")
+                internal_order_id: InternalOrderId::from("Strategy:s|Quoter:q|buy|1")
             }
         );
     }
@@ -3122,7 +3123,7 @@ mod tests {
         venue
             .cancel(CancelOrderRequest {
                 timestamp: 200,
-                client_order_id: ClientOrderId::from("Strategy:s|Quoter:q|sell|1"),
+                internal_order_id: InternalOrderId::from("Strategy:s|Quoter:q|sell|1"),
                 venue_order_id: Some(VenueOrderId::from("11560335")),
                 actor_id: algo_mm_core::ActorId::from("Quoter:q"),
                 instrument: InstrumentId::from("KURU.MONUSDC"),
@@ -3134,7 +3135,7 @@ mod tests {
             venue.client().calls,
             vec![KuruCall::Cancel(KuruCancelOrderRequest {
                 timestamp: 200,
-                client_order_id: ClientOrderId::from("Strategy:s|Quoter:q|sell|1"),
+                internal_order_id: InternalOrderId::from("Strategy:s|Quoter:q|sell|1"),
                 venue_order_id: VenueOrderId::from("11560335"),
                 instrument: InstrumentId::from("KURU.MONUSDC"),
                 market_address: "0xmarket".to_owned(),
@@ -3148,7 +3149,7 @@ mod tests {
         vec![
             OrderRequest::Cancel(CancelOrderRequest {
                 timestamp: 200,
-                client_order_id: ClientOrderId::from("Strategy:s|Quoter:q|old|1"),
+                internal_order_id: InternalOrderId::from("Strategy:s|Quoter:q|old|1"),
                 venue_order_id: Some(VenueOrderId::from("11560335")),
                 actor_id: algo_mm_core::ActorId::from("Quoter:q"),
                 instrument: InstrumentId::from("KURU.MONUSDC"),
@@ -3201,10 +3202,10 @@ mod tests {
         for (index, request) in cycle.iter_mut().enumerate() {
             match request {
                 OrderRequest::Cancel(cancel) => {
-                    cancel.client_order_id = format!("order-{index}").into()
+                    cancel.internal_order_id = format!("order-{index}").into()
                 }
                 OrderRequest::Submit(submit) => {
-                    submit.client_order_id = format!("order-{index}").into();
+                    submit.internal_order_id = format!("order-{index}").into();
                     submit.quantity = if submit.side == Side::Buy { 1.0 } else { 20.0 };
                 }
                 _ => unreachable!(),
@@ -3213,10 +3214,10 @@ mod tests {
         cycle.swap(1, 2);
         let error = venue.send_batch(&cycle).unwrap_err();
         assert_eq!(
-            error.sent_client_order_ids,
+            error.sent_internal_order_ids,
             vec![
-                ClientOrderId::from("order-0"),
-                ClientOrderId::from("order-1")
+                InternalOrderId::from("order-0"),
+                InternalOrderId::from("order-1")
             ]
         );
         assert!(matches!(
@@ -3278,7 +3279,7 @@ mod tests {
         let error = client.batch_update(Vec::new(), vec![submit]).unwrap_err();
 
         assert!(error.error.message().contains("exceeds max_base_quantity"));
-        assert!(error.sent_client_order_ids.is_empty());
+        assert!(error.sent_internal_order_ids.is_empty());
         assert!(client.inner().calls.is_empty());
     }
 
@@ -3304,8 +3305,8 @@ mod tests {
         };
         assert_eq!(cancels[0].venue_order_id, VenueOrderId::from("11560335"));
         assert_eq!(
-            submits[0].client_order_id,
-            limit_submit(Side::Sell).client_order_id
+            submits[0].internal_order_id,
+            limit_submit(Side::Sell).internal_order_id
         );
     }
 
@@ -3327,13 +3328,13 @@ mod tests {
         let mut venue = KuruExecutionVenue::new(FakeKuruClient::default(), market);
         venue.client_mut().push_event(KuruOrderEvent::Accepted {
             timestamp: 101,
-            client_order_id: ClientOrderId::from("Strategy:s|Quoter:q|buy|1"),
+            internal_order_id: InternalOrderId::from("Strategy:s|Quoter:q|buy|1"),
             venue_order_id: VenueOrderId::from("11560335"),
             transaction_hash: None,
         });
         venue.client_mut().push_event(KuruOrderEvent::Filled {
             timestamp: 102,
-            client_order_id: ClientOrderId::from("Strategy:s|Quoter:q|buy|1"),
+            internal_order_id: InternalOrderId::from("Strategy:s|Quoter:q|buy|1"),
             fill_id: "tx-1:0".to_owned(),
             side: Side::Buy,
             price: 99.0,
@@ -3346,13 +3347,13 @@ mod tests {
             vec![
                 OrderEvent::Accepted {
                     timestamp: 101,
-                    client_order_id: ClientOrderId::from("Strategy:s|Quoter:q|buy|1"),
+                    internal_order_id: InternalOrderId::from("Strategy:s|Quoter:q|buy|1"),
                     venue_order_id: VenueOrderId::from("11560335"),
                     transaction_hash: None,
                 },
                 OrderEvent::Filled {
                     timestamp: 102,
-                    client_order_id: ClientOrderId::from("Strategy:s|Quoter:q|buy|1"),
+                    internal_order_id: InternalOrderId::from("Strategy:s|Quoter:q|buy|1"),
                     fill_id: "tx-1:0".to_owned(),
                     liquidity: FillLiquidity::Aggressive,
                     side: Side::Buy,
@@ -3418,7 +3419,7 @@ mod tests {
         let market = market();
         let request = SubmitOrderRequest {
             timestamp: 100,
-            client_order_id: ClientOrderId::from("Strategy:s|Aggressor:a|buy|1"),
+            internal_order_id: InternalOrderId::from("Strategy:s|Aggressor:a|buy|1"),
             actor_id: algo_mm_core::ActorId::from("Aggressor:a"),
             instrument: InstrumentId::from("KURU.MONUSDC"),
             side: Side::Buy,
@@ -3447,7 +3448,7 @@ mod tests {
     fn guarded_client_delegates_cancels() {
         let request = KuruCancelOrderRequest {
             timestamp: 200,
-            client_order_id: ClientOrderId::from("Strategy:s|Quoter:q|sell|1"),
+            internal_order_id: InternalOrderId::from("Strategy:s|Quoter:q|sell|1"),
             venue_order_id: VenueOrderId::from("11560335"),
             instrument: InstrumentId::from("KURU.MONUSDC"),
             market_address: "0xmarket".to_owned(),
@@ -3503,7 +3504,7 @@ mod tests {
     fn cancel_transaction_encodes_batch_cancel_orders() {
         let request = KuruCancelOrderRequest {
             timestamp: 200,
-            client_order_id: ClientOrderId::from("Strategy:s|Quoter:q|sell|1"),
+            internal_order_id: InternalOrderId::from("Strategy:s|Quoter:q|sell|1"),
             venue_order_id: VenueOrderId::from("11560335"),
             instrument: InstrumentId::from("KURU.MONUSDC"),
             market_address: "0xmarket".to_owned(),
@@ -3526,7 +3527,7 @@ mod tests {
     fn transaction_request(action: KuruOnchainAction) -> KuruTransactionRequest {
         KuruTransactionRequest {
             timestamp: 1,
-            client_order_id: ClientOrderId::from("Strategy:s|Quoter:q|buy|1"),
+            internal_order_id: InternalOrderId::from("Strategy:s|Quoter:q|buy|1"),
             action,
             to: "0x0000000000000000000000000000000000000001".to_owned(),
             data: vec![0xab, 0xcd],
@@ -3627,7 +3628,7 @@ mod tests {
             events,
             vec![KuruOrderEvent::Accepted {
                 timestamp: 300,
-                client_order_id: ClientOrderId::from("Strategy:s|Quoter:q|buy|1"),
+                internal_order_id: InternalOrderId::from("Strategy:s|Quoter:q|buy|1"),
                 venue_order_id: VenueOrderId::from("42"),
                 transaction_hash: Some("0xtx1".to_owned()),
             }]
@@ -3652,13 +3653,13 @@ mod tests {
             vec![
                 KuruOrderEvent::Accepted {
                     timestamp: 300,
-                    client_order_id: ClientOrderId::from("Strategy:s|Quoter:q|buy|1"),
+                    internal_order_id: InternalOrderId::from("Strategy:s|Quoter:q|buy|1"),
                     venue_order_id: VenueOrderId::from("42"),
                     transaction_hash: Some("0xtx1".to_owned()),
                 },
                 KuruOrderEvent::Filled {
                     timestamp: 300,
-                    client_order_id: ClientOrderId::from("Strategy:s|Quoter:q|buy|1"),
+                    internal_order_id: InternalOrderId::from("Strategy:s|Quoter:q|buy|1"),
                     fill_id: "0xtx1:7".to_owned(),
                     side: Side::Buy,
                     price: 99.5,
@@ -3680,7 +3681,7 @@ mod tests {
             events,
             vec![KuruOrderEvent::Rejected {
                 timestamp: 300,
-                client_order_id: ClientOrderId::from("Strategy:s|Quoter:q|buy|1"),
+                internal_order_id: InternalOrderId::from("Strategy:s|Quoter:q|buy|1"),
                 reason: "transaction reverted".to_owned(),
                 transaction_hash: Some("0xtx1".to_owned()),
             }]
@@ -3951,7 +3952,7 @@ mod tests {
     fn limit_submit(side: Side) -> SubmitOrderRequest {
         SubmitOrderRequest {
             timestamp: 100,
-            client_order_id: ClientOrderId::from(format!(
+            internal_order_id: InternalOrderId::from(format!(
                 "Strategy:s|Quoter:q|{}|1",
                 if side == Side::Buy { "buy" } else { "sell" }
             )),

@@ -32,7 +32,7 @@ const ACTIONS_CSV_HEADER: &[&str] = &[
     "strategy_mode",
     "action_type",
     "trigger_type",
-    "client_order_id",
+    "internal_order_id",
     "instrument",
     "side",
     "price",
@@ -62,7 +62,7 @@ const RESPONSES_CSV_HEADER: &[&str] = &[
     "prod_strategy_id",
     "actor_id",
     "actor_type",
-    "client_order_id",
+    "internal_order_id",
     "venue_order_id",
     "transaction_hash",
     "instrument",
@@ -87,7 +87,7 @@ pub enum PostTradeResponseRecord {
     Accepted {
         timestamp: Timestamp,
         prod_strategy_id: u64,
-        client_order_id: String,
+        internal_order_id: String,
         venue_order_id: String,
         transaction_hash: Option<String>,
         bbo: Option<BboRecord>,
@@ -96,7 +96,7 @@ pub enum PostTradeResponseRecord {
     Rejected {
         timestamp: Timestamp,
         prod_strategy_id: u64,
-        client_order_id: String,
+        internal_order_id: String,
         reject_reason: String,
         transaction_hash: Option<String>,
         bbo: Option<BboRecord>,
@@ -105,7 +105,7 @@ pub enum PostTradeResponseRecord {
     CancelAccepted {
         timestamp: Timestamp,
         prod_strategy_id: u64,
-        client_order_id: String,
+        internal_order_id: String,
         transaction_hash: Option<String>,
         bbo: Option<BboRecord>,
         timing: ResponseLifecycleTimestamps,
@@ -113,7 +113,7 @@ pub enum PostTradeResponseRecord {
     CancelRejected {
         timestamp: Timestamp,
         prod_strategy_id: u64,
-        client_order_id: String,
+        internal_order_id: String,
         reject_reason: String,
         transaction_hash: Option<String>,
         bbo: Option<BboRecord>,
@@ -122,7 +122,7 @@ pub enum PostTradeResponseRecord {
     Expired {
         timestamp: Timestamp,
         prod_strategy_id: u64,
-        client_order_id: String,
+        internal_order_id: String,
         transaction_hash: Option<String>,
         bbo: Option<BboRecord>,
         timing: ResponseLifecycleTimestamps,
@@ -164,13 +164,13 @@ impl PostTradeResponseRecord {
         match event {
             OrderEvent::Accepted {
                 timestamp,
-                client_order_id,
+                internal_order_id,
                 venue_order_id,
                 transaction_hash,
             } => Some(Self::Accepted {
                 timestamp: *timestamp,
                 prod_strategy_id,
-                client_order_id: client_order_id.to_string(),
+                internal_order_id: internal_order_id.to_string(),
                 venue_order_id: venue_order_id.to_string(),
                 transaction_hash: transaction_hash.clone(),
                 bbo,
@@ -178,13 +178,13 @@ impl PostTradeResponseRecord {
             }),
             OrderEvent::Rejected {
                 timestamp,
-                client_order_id,
+                internal_order_id,
                 reason,
                 transaction_hash,
             } => Some(Self::Rejected {
                 timestamp: *timestamp,
                 prod_strategy_id,
-                client_order_id: client_order_id.to_string(),
+                internal_order_id: internal_order_id.to_string(),
                 reject_reason: reason.clone(),
                 transaction_hash: transaction_hash.clone(),
                 bbo,
@@ -192,25 +192,25 @@ impl PostTradeResponseRecord {
             }),
             OrderEvent::CancelAccepted {
                 timestamp,
-                client_order_id,
+                internal_order_id,
                 transaction_hash,
             } => Some(Self::CancelAccepted {
                 timestamp: *timestamp,
                 prod_strategy_id,
-                client_order_id: client_order_id.to_string(),
+                internal_order_id: internal_order_id.to_string(),
                 transaction_hash: transaction_hash.clone(),
                 bbo,
                 timing,
             }),
             OrderEvent::CancelRejected {
                 timestamp,
-                client_order_id,
+                internal_order_id,
                 reason,
                 transaction_hash,
             } => Some(Self::CancelRejected {
                 timestamp: *timestamp,
                 prod_strategy_id,
-                client_order_id: client_order_id.to_string(),
+                internal_order_id: internal_order_id.to_string(),
                 reject_reason: reason.clone(),
                 transaction_hash: transaction_hash.clone(),
                 bbo,
@@ -218,12 +218,12 @@ impl PostTradeResponseRecord {
             }),
             OrderEvent::Expired {
                 timestamp,
-                client_order_id,
+                internal_order_id,
                 transaction_hash,
             } => Some(Self::Expired {
                 timestamp: *timestamp,
                 prod_strategy_id,
-                client_order_id: client_order_id.to_string(),
+                internal_order_id: internal_order_id.to_string(),
                 transaction_hash: transaction_hash.clone(),
                 bbo,
                 timing,
@@ -459,8 +459,8 @@ pub fn derived_csv_paths_from_jsonl(jsonl_path: &Path) -> (PathBuf, PathBuf) {
 
 #[derive(Default)]
 struct PostTradeCsvContext {
-    display_client_order_ids: BTreeMap<String, usize>,
-    next_display_client_order_id: usize,
+    display_internal_order_ids: BTreeMap<String, usize>,
+    next_display_internal_order_id: usize,
     submit_actions: BTreeMap<String, ActionRecord>,
     cancel_actions: BTreeMap<String, ActionRecord>,
     submits: usize,
@@ -490,17 +490,17 @@ impl PostTradeCsvContext {
                 self.cancels += 1;
             }
         }
-        let Some(client_order_id) = action.client_order_id.as_ref() else {
+        let Some(internal_order_id) = action.internal_order_id.as_ref() else {
             return;
         };
-        let raw_id = client_order_id.to_string();
+        let raw_id = internal_order_id.to_string();
         match action.action_type {
             ActionType::Submit | ActionType::IocSubmit => self.record_submit(raw_id, action),
             ActionType::Cancel => {
                 self.cancel_actions.insert(raw_id, action.clone());
             }
             ActionType::Modify => {
-                if let Some(parent) = action.parent_client_order_id.as_ref() {
+                if let Some(parent) = action.parent_internal_order_id.as_ref() {
                     self.record_replaced_parent(parent.to_string(), action);
                 }
                 self.record_submit(raw_id, action);
@@ -509,10 +509,10 @@ impl PostTradeCsvContext {
     }
 
     fn record_submit(&mut self, raw_id: String, action: &ActionRecord) {
-        if !self.display_client_order_ids.contains_key(&raw_id) {
-            self.next_display_client_order_id += 1;
-            self.display_client_order_ids
-                .insert(raw_id.clone(), self.next_display_client_order_id);
+        if !self.display_internal_order_ids.contains_key(&raw_id) {
+            self.next_display_internal_order_id += 1;
+            self.display_internal_order_ids
+                .insert(raw_id.clone(), self.next_display_internal_order_id);
         }
         self.submit_actions.entry(raw_id).or_insert(action.clone());
     }
@@ -531,53 +531,55 @@ impl PostTradeCsvContext {
         self.cancel_actions.insert(raw_parent_id, cancel);
     }
 
-    fn write_display_client_order_id<W: Write>(
+    fn write_display_internal_order_id<W: Write>(
         &self,
         row: &mut CsvRow<'_, W>,
-        client_order_id: &str,
+        internal_order_id: &str,
     ) -> io::Result<()> {
-        if let Some(display_id) = self.display_client_order_ids.get(client_order_id) {
+        if let Some(display_id) = self.display_internal_order_ids.get(internal_order_id) {
             row.field_display(*display_id)
         } else {
-            row.field_str(client_order_id)
+            row.field_str(internal_order_id)
         }
     }
 
-    fn submit_action(&self, client_order_id: &str) -> Option<&ActionRecord> {
-        self.submit_actions.get(client_order_id)
+    fn submit_action(&self, internal_order_id: &str) -> Option<&ActionRecord> {
+        self.submit_actions.get(internal_order_id)
     }
 
-    fn cancel_action(&self, client_order_id: &str) -> Option<&ActionRecord> {
-        self.cancel_actions.get(client_order_id)
+    fn cancel_action(&self, internal_order_id: &str) -> Option<&ActionRecord> {
+        self.cancel_actions.get(internal_order_id)
     }
 
     fn finish_response(&mut self, record: &PostTradeResponseRecord) {
         match record {
             PostTradeResponseRecord::Accepted {
-                client_order_id: _, ..
+                internal_order_id: _,
+                ..
             } => {}
             PostTradeResponseRecord::Rejected {
-                client_order_id, ..
+                internal_order_id, ..
             }
             | PostTradeResponseRecord::Expired {
-                client_order_id, ..
+                internal_order_id, ..
             } => {
-                self.submit_actions.remove(client_order_id);
+                self.submit_actions.remove(internal_order_id);
             }
             PostTradeResponseRecord::CancelAccepted {
-                client_order_id, ..
+                internal_order_id, ..
             } => {
-                self.cancel_actions.remove(client_order_id);
-                self.submit_actions.remove(client_order_id);
+                self.cancel_actions.remove(internal_order_id);
+                self.submit_actions.remove(internal_order_id);
             }
             PostTradeResponseRecord::CancelRejected {
-                client_order_id, ..
+                internal_order_id, ..
             } => {
-                self.cancel_actions.remove(client_order_id);
+                self.cancel_actions.remove(internal_order_id);
             }
             PostTradeResponseRecord::Fill(record) => {
                 if record.remaining_quantity <= 0.0 {
-                    self.submit_actions.remove(record.client_order_id.as_str());
+                    self.submit_actions
+                        .remove(record.internal_order_id.as_str());
                 }
             }
         }
@@ -602,8 +604,8 @@ fn write_action_csv_row(
     row.field_str(strategy_mode_text(record.strategy_mode))?;
     row.field_str(action_type_text(record.action_type))?;
     row.field_str(trigger_type_text(record.trigger_type))?;
-    if let Some(client_order_id) = record.client_order_id.as_ref() {
-        context.write_display_client_order_id(row, client_order_id.as_str())?;
+    if let Some(internal_order_id) = record.internal_order_id.as_ref() {
+        context.write_display_internal_order_id(row, internal_order_id.as_str())?;
     } else {
         row.empty_field()?;
     }
@@ -659,7 +661,7 @@ fn write_response_csv_row(
         PostTradeResponseRecord::Accepted {
             timestamp,
             prod_strategy_id,
-            client_order_id,
+            internal_order_id,
             venue_order_id,
             transaction_hash,
             bbo,
@@ -670,18 +672,18 @@ fn write_response_csv_row(
             *timing,
             "accepted",
             *prod_strategy_id,
-            client_order_id,
+            internal_order_id,
             Some(venue_order_id.as_str()),
             None,
             transaction_hash.as_deref(),
-            context.submit_action(client_order_id),
+            context.submit_action(internal_order_id),
             bbo.as_ref(),
             context,
         ),
         PostTradeResponseRecord::Rejected {
             timestamp,
             prod_strategy_id,
-            client_order_id,
+            internal_order_id,
             reject_reason,
             transaction_hash,
             bbo,
@@ -692,23 +694,23 @@ fn write_response_csv_row(
             *timing,
             "rejected",
             *prod_strategy_id,
-            client_order_id,
+            internal_order_id,
             None,
             Some(reject_reason.as_str()),
             transaction_hash.as_deref(),
-            context.submit_action(client_order_id),
+            context.submit_action(internal_order_id),
             bbo.as_ref(),
             context,
         ),
         PostTradeResponseRecord::CancelAccepted {
             timestamp,
             prod_strategy_id,
-            client_order_id,
+            internal_order_id,
             transaction_hash,
             bbo,
             timing,
         } => {
-            let action = context.cancel_action(client_order_id);
+            let action = context.cancel_action(internal_order_id);
             let venue_order_id = action.and_then(|action| action.venue_order_id.as_ref());
             write_response_event_csv_row(
                 row,
@@ -716,7 +718,7 @@ fn write_response_csv_row(
                 *timing,
                 "cancel_accepted",
                 *prod_strategy_id,
-                client_order_id,
+                internal_order_id,
                 venue_order_id.map(|venue_order_id| venue_order_id.as_str()),
                 None,
                 transaction_hash.as_deref(),
@@ -728,7 +730,7 @@ fn write_response_csv_row(
         PostTradeResponseRecord::CancelRejected {
             timestamp,
             prod_strategy_id,
-            client_order_id,
+            internal_order_id,
             reject_reason,
             transaction_hash,
             bbo,
@@ -739,18 +741,18 @@ fn write_response_csv_row(
             *timing,
             "cancel_rejected",
             *prod_strategy_id,
-            client_order_id,
+            internal_order_id,
             None,
             Some(reject_reason.as_str()),
             transaction_hash.as_deref(),
-            context.cancel_action(client_order_id),
+            context.cancel_action(internal_order_id),
             bbo.as_ref(),
             context,
         ),
         PostTradeResponseRecord::Expired {
             timestamp,
             prod_strategy_id,
-            client_order_id,
+            internal_order_id,
             transaction_hash,
             bbo,
             timing,
@@ -760,11 +762,11 @@ fn write_response_csv_row(
             *timing,
             "expired",
             *prod_strategy_id,
-            client_order_id,
+            internal_order_id,
             None,
             None,
             transaction_hash.as_deref(),
-            context.submit_action(client_order_id),
+            context.submit_action(internal_order_id),
             bbo.as_ref(),
             context,
         ),
@@ -777,7 +779,7 @@ fn write_response_csv_row(
             row.field_display(record.prod_strategy_id)?;
             row.field_display_escaped(&record.actor_id)?;
             row.field_str(&record.actor_type)?;
-            context.write_display_client_order_id(row, record.client_order_id.as_str())?;
+            context.write_display_internal_order_id(row, record.internal_order_id.as_str())?;
             row.empty_field()?;
             row.field_str(&record.transaction_hash)?;
             row.field_display_escaped(&record.instrument)?;
@@ -805,7 +807,7 @@ fn write_response_event_csv_row(
     timing: ResponseLifecycleTimestamps,
     response_type: &str,
     prod_strategy_id: u64,
-    client_order_id: &str,
+    internal_order_id: &str,
     venue_order_id: Option<&str>,
     reject_reason: Option<&str>,
     transaction_hash: Option<&str>,
@@ -822,7 +824,7 @@ fn write_response_event_csv_row(
         row.field_display(action.prod_strategy_id)?;
         row.field_display_escaped(&action.actor_id)?;
         row.field_str(&action.actor_type)?;
-        context.write_display_client_order_id(row, client_order_id)?;
+        context.write_display_internal_order_id(row, internal_order_id)?;
         row.field_option_str(venue_order_id)?;
         row.field_option_str(transaction_hash)?;
         row.field_display_escaped(&action.instrument)?;
@@ -850,7 +852,7 @@ fn write_response_event_csv_row(
     row.field_display(prod_strategy_id)?;
     row.empty_field()?;
     row.empty_field()?;
-    context.write_display_client_order_id(row, client_order_id)?;
+    context.write_display_internal_order_id(row, internal_order_id)?;
     row.field_option_str(venue_order_id)?;
     row.field_option_str(transaction_hash)?;
     for _ in 0..12 {
@@ -1088,7 +1090,7 @@ mod tests {
     use super::*;
     use crate::{BboRecord, PostTradeRecord};
     use algo_mm_core::{
-        ActionLifecycleTimestamps, ActorId, ClientOrderId, InstrumentId,
+        ActionLifecycleTimestamps, ActorId, InstrumentId, InternalOrderId,
         ResponseLifecycleTimestamps, SignalId, StrategyId, VenueOrderId,
     };
     use algo_mm_execution::SubmitOrderRequest;
@@ -1106,9 +1108,9 @@ mod tests {
             strategy_mode: RecordStrategyMode::Normal,
             action_type: ActionType::Submit,
             trigger_type: ActionTriggerType::MarketData,
-            client_order_id: Some(ClientOrderId::from("Strategy:s|Quoter:q|buy|1")),
+            internal_order_id: Some(InternalOrderId::from("Strategy:s|Quoter:q|buy|1")),
             venue_order_id: None,
-            parent_client_order_id: None,
+            parent_internal_order_id: None,
             instrument: InstrumentId::from("KURU.MONUSDC"),
             side: Side::Buy,
             price: Some(99.98),
@@ -1135,7 +1137,7 @@ mod tests {
             .write_order_response(
                 &OrderEvent::Accepted {
                     timestamp: 101,
-                    client_order_id: action.client_order_id.clone().unwrap(),
+                    internal_order_id: action.internal_order_id.clone().unwrap(),
                     venue_order_id: VenueOrderId::from("venue-1"),
                     transaction_hash: Some("0xsubmit".to_owned()),
                 },
@@ -1145,7 +1147,8 @@ mod tests {
             .unwrap();
         let mut rejected_action = action.clone();
         rejected_action.timestamp = 102;
-        rejected_action.client_order_id = Some(ClientOrderId::from("Strategy:s|Quoter:q|sell|2"));
+        rejected_action.internal_order_id =
+            Some(InternalOrderId::from("Strategy:s|Quoter:q|sell|2"));
         rejected_action.side = Side::Sell;
         writer
             .write_record(PostTradeRecord::Action(rejected_action.clone()))
@@ -1154,7 +1157,7 @@ mod tests {
             .write_order_response(
                 &OrderEvent::Rejected {
                     timestamp: 103,
-                    client_order_id: rejected_action.client_order_id.clone().unwrap(),
+                    internal_order_id: rejected_action.internal_order_id.clone().unwrap(),
                     reason: "post_only_would_cross_resting_liquidity".to_owned(),
                     transaction_hash: Some("0xrejected".to_owned()),
                 },
@@ -1174,7 +1177,7 @@ mod tests {
             .write_order_response(
                 &OrderEvent::CancelRejected {
                     timestamp: 105,
-                    client_order_id: cancel_action.client_order_id.clone().unwrap(),
+                    internal_order_id: cancel_action.internal_order_id.clone().unwrap(),
                     reason: "unknown_simulated_order".to_owned(),
                     transaction_hash: Some("0xcancel-rejected".to_owned()),
                 },
@@ -1190,7 +1193,7 @@ mod tests {
             .write_order_response(
                 &OrderEvent::CancelAccepted {
                     timestamp: 106,
-                    client_order_id: cancel_action.client_order_id.clone().unwrap(),
+                    internal_order_id: cancel_action.internal_order_id.clone().unwrap(),
                     transaction_hash: Some("0xcancel".to_owned()),
                 },
                 None,
@@ -1235,9 +1238,9 @@ mod tests {
             strategy_mode: RecordStrategyMode::Normal,
             action_type: ActionType::Submit,
             trigger_type: ActionTriggerType::MarketData,
-            client_order_id: Some(ClientOrderId::from("Strategy:s|Quoter:q|buy|1")),
+            internal_order_id: Some(InternalOrderId::from("Strategy:s|Quoter:q|buy|1")),
             venue_order_id: None,
-            parent_client_order_id: None,
+            parent_internal_order_id: None,
             instrument: InstrumentId::from("KURU.MONUSDC"),
             side: Side::Buy,
             price: Some(99.98),
@@ -1264,7 +1267,7 @@ mod tests {
             .write_response(&PostTradeResponseRecord::Accepted {
                 timestamp: 101,
                 prod_strategy_id: 42,
-                client_order_id: action.client_order_id.unwrap().to_string(),
+                internal_order_id: action.internal_order_id.unwrap().to_string(),
                 venue_order_id: "venue-1".to_owned(),
                 transaction_hash: Some("0xsubmit".to_owned()),
                 bbo: Some(BboRecord {
@@ -1307,9 +1310,9 @@ mod tests {
             strategy_mode: RecordStrategyMode::Normal,
             action_type: ActionType::Submit,
             trigger_type: ActionTriggerType::MarketData,
-            client_order_id: Some(ClientOrderId::from("Strategy:s|Quoter:q|buy|1")),
+            internal_order_id: Some(InternalOrderId::from("Strategy:s|Quoter:q|buy|1")),
             venue_order_id: None,
-            parent_client_order_id: None,
+            parent_internal_order_id: None,
             instrument: InstrumentId::from("KURU.MONUSDC"),
             side: Side::Buy,
             price: Some(99.98),
@@ -1328,7 +1331,7 @@ mod tests {
             },
             top_level_signals: Vec::new(),
         };
-        let client_order_id = action.client_order_id.clone().unwrap().to_string();
+        let internal_order_id = action.internal_order_id.clone().unwrap().to_string();
         writer
             .write_record(PostTradeRecord::Action(action.clone()))
             .unwrap();
@@ -1336,7 +1339,7 @@ mod tests {
             .write_response(&PostTradeResponseRecord::Accepted {
                 timestamp: 101,
                 prod_strategy_id: 42,
-                client_order_id,
+                internal_order_id,
                 venue_order_id: "venue-1".to_owned(),
                 transaction_hash: Some("0xsubmit".to_owned()),
                 bbo: None,
@@ -1390,7 +1393,7 @@ mod tests {
     fn submit_request() -> SubmitOrderRequest {
         SubmitOrderRequest {
             timestamp: 100,
-            client_order_id: ClientOrderId::from("Strategy:s|Quoter:q|buy|1"),
+            internal_order_id: InternalOrderId::from("Strategy:s|Quoter:q|buy|1"),
             actor_id: ActorId::from("Quoter:q"),
             instrument: InstrumentId::from("KURU.MONUSDC"),
             side: Side::Buy,

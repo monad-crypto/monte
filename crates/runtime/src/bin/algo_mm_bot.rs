@@ -1,5 +1,5 @@
 use algo_mm_config::{RuntimeConfig, VenueConfig};
-use algo_mm_core::{ActionLifecycleTimestamps, ClientOrderId, InstrumentId, VenueOrderId};
+use algo_mm_core::{ActionLifecycleTimestamps, InstrumentId, InternalOrderId, VenueOrderId};
 use algo_mm_engine::{
     ClockTick, EventLoopClockConfig, EventLoopHandler, MarketDataEngine, MarketDataPacket,
     VenueEventLoop,
@@ -1329,18 +1329,18 @@ impl ExecutionVenue for ShadowExecutionVenue {
     fn submit(&mut self, request: SubmitOrderRequest) -> Result<(), ExecutionError> {
         let venue_order_id = self.next_venue_order_id();
         let timestamp = request.timestamp;
-        let client_order_id = request.client_order_id;
+        let internal_order_id = request.internal_order_id;
         let time_in_force = request.time_in_force;
         self.events.push_back(OrderEvent::Accepted {
             timestamp,
-            client_order_id: client_order_id.clone(),
+            internal_order_id: internal_order_id.clone(),
             venue_order_id,
             transaction_hash: None,
         });
         if time_in_force == algo_mm_core::TimeInForce::Ioc {
             self.events.push_back(OrderEvent::Expired {
                 timestamp,
-                client_order_id,
+                internal_order_id,
                 transaction_hash: None,
             });
         }
@@ -1350,7 +1350,7 @@ impl ExecutionVenue for ShadowExecutionVenue {
     fn cancel(&mut self, request: CancelOrderRequest) -> Result<(), ExecutionError> {
         self.events.push_back(OrderEvent::CancelAccepted {
             timestamp: request.timestamp,
-            client_order_id: request.client_order_id,
+            internal_order_id: request.internal_order_id,
             transaction_hash: None,
         });
         Ok(())
@@ -2063,7 +2063,7 @@ mod tests {
         venue
             .submit(SubmitOrderRequest {
                 timestamp: 10,
-                client_order_id: "client-1".into(),
+                internal_order_id: "client-1".into(),
                 actor_id: "Quoter:q".into(),
                 instrument: "KURU.XAUT0USDC".into(),
                 side: algo_mm_core::Side::Buy,
@@ -2079,7 +2079,7 @@ mod tests {
             venue.poll(),
             vec![OrderEvent::Accepted {
                 timestamp: 10,
-                client_order_id: "client-1".into(),
+                internal_order_id: "client-1".into(),
                 venue_order_id: "shadow-1".into(),
                 transaction_hash: None,
             }]
@@ -2088,7 +2088,7 @@ mod tests {
         venue
             .cancel(CancelOrderRequest {
                 timestamp: 11,
-                client_order_id: "client-1".into(),
+                internal_order_id: "client-1".into(),
                 venue_order_id: None,
                 actor_id: "Quoter:q".into(),
                 instrument: "KURU.XAUT0USDC".into(),
@@ -2100,7 +2100,7 @@ mod tests {
             venue.poll(),
             vec![OrderEvent::CancelAccepted {
                 timestamp: 11,
-                client_order_id: "client-1".into(),
+                internal_order_id: "client-1".into(),
                 transaction_hash: None,
             }]
         );
@@ -2268,7 +2268,7 @@ mod tests {
             .events
             .push_back(KuruOrderEvent::Accepted {
                 timestamp: 9,
-                client_order_id: "client-1".into(),
+                internal_order_id: "client-1".into(),
                 venue_order_id: "443452".into(),
                 transaction_hash: Some("0xsubmit".to_owned()),
             });
@@ -2313,7 +2313,7 @@ mod tests {
             venue.poll(),
             vec![OrderEvent::Expired {
                 timestamp: 10,
-                client_order_id: "client-1".into(),
+                internal_order_id: "client-1".into(),
                 transaction_hash: None,
             }]
         );
@@ -2336,8 +2336,8 @@ mod tests {
             ])
             .unwrap_err();
         assert_eq!(
-            error.sent_client_order_ids,
-            vec![ClientOrderId::from("client-1")]
+            error.sent_internal_order_ids,
+            vec![InternalOrderId::from("client-1")]
         );
         assert!(matches!(
             venue.poll().as_slice(),
@@ -2345,7 +2345,7 @@ mod tests {
         ));
         let timing = venue.poll_action_lifecycle_timestamps();
         assert_eq!(timing.len(), 1);
-        assert_eq!(timing[0].client_order_id.as_str(), "client-1");
+        assert_eq!(timing[0].internal_order_id.as_str(), "client-1");
     }
 
     #[test]
@@ -2361,7 +2361,7 @@ mod tests {
             .events
             .push_back(KuruOrderEvent::Accepted {
                 timestamp: 9,
-                client_order_id: "client-1".into(),
+                internal_order_id: "client-1".into(),
                 venue_order_id: "venue-1".into(),
                 transaction_hash: Some("0xsubmit".to_owned()),
             });
@@ -2370,7 +2370,7 @@ mod tests {
             venue.poll(),
             vec![OrderEvent::Accepted {
                 timestamp: 9,
-                client_order_id: "client-1".into(),
+                internal_order_id: "client-1".into(),
                 venue_order_id: "venue-1".into(),
                 transaction_hash: Some("0xsubmit".to_owned()),
             }]
@@ -2397,7 +2397,7 @@ mod tests {
             .events
             .push_back(KuruOrderEvent::Accepted {
                 timestamp: 9,
-                client_order_id: "client-1".into(),
+                internal_order_id: "client-1".into(),
                 venue_order_id: "venue-1".into(),
                 transaction_hash: None,
             });
@@ -2430,7 +2430,7 @@ mod tests {
             venue.poll(),
             vec![OrderEvent::Expired {
                 timestamp: 10,
-                client_order_id: "client-1".into(),
+                internal_order_id: "client-1".into(),
                 transaction_hash: None,
             }]
         );
@@ -2449,7 +2449,7 @@ mod tests {
         }
         assert!(policy.take_shutdown_reason().is_none());
         assert!(policy.stop_reason().is_none());
-        assert_eq!(policy.counts.get(&ClientOrderId::from("old")), Some(&1));
+        assert_eq!(policy.counts.get(&InternalOrderId::from("old")), Some(&1));
         policy.record_applied_order_event(&cancel_rejected("old"));
         policy.record_applied_order_event(&cancel_rejected("old"));
         assert!(policy.take_shutdown_reason().is_some());
@@ -2472,7 +2472,7 @@ mod tests {
         policy.record_cycles(&[order_event_cycle(Some(cancel_rejected("client-1")))]);
         assert_eq!(
             policy.take_shutdown_reason(),
-            Some("cancel_rejected_threshold client_order_id=client-1 rejects=3".to_owned())
+            Some("cancel_rejected_threshold internal_order_id=client-1 rejects=3".to_owned())
         );
         assert!(policy.stop_reason().is_none());
 
@@ -2483,7 +2483,7 @@ mod tests {
         ]);
         assert_eq!(
             policy.stop_reason(),
-            Some("cancel_rejected_limit client_order_id=client-1 rejects=6".to_owned())
+            Some("cancel_rejected_limit internal_order_id=client-1 rejects=6".to_owned())
         );
     }
 
@@ -2630,12 +2630,12 @@ mod tests {
     }
 
     fn cancel_request(
-        client_order_id: impl Into<ClientOrderId>,
+        internal_order_id: impl Into<InternalOrderId>,
         venue_order_id: impl Into<VenueOrderId>,
     ) -> CancelOrderRequest {
         CancelOrderRequest {
             timestamp: 10,
-            client_order_id: client_order_id.into(),
+            internal_order_id: internal_order_id.into(),
             venue_order_id: Some(venue_order_id.into()),
             actor_id: "Quoter:q".into(),
             instrument: "KURU.TEST".into(),
@@ -2643,10 +2643,10 @@ mod tests {
         }
     }
 
-    fn cancel_rejected(client_order_id: impl Into<ClientOrderId>) -> OrderEvent {
+    fn cancel_rejected(internal_order_id: impl Into<InternalOrderId>) -> OrderEvent {
         OrderEvent::CancelRejected {
             timestamp: 10,
-            client_order_id: client_order_id.into(),
+            internal_order_id: internal_order_id.into(),
             reason: "execution reverted".to_owned(),
             transaction_hash: Some("0xcancel".to_owned()),
         }

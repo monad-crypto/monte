@@ -23,7 +23,7 @@ pub(crate) struct StrategyLogBatch {
 pub(crate) struct StrategyLogEntry {
     pub(crate) timestamp_ns: u64,
     pub(crate) kind: String,
-    pub(crate) client_order_id: Option<String>,
+    pub(crate) internal_order_id: Option<String>,
     pub(crate) instrument: Option<String>,
     pub(crate) side: Option<String>,
     pub(crate) price: Option<f64>,
@@ -43,7 +43,7 @@ pub(crate) struct ViewerLogLine {
     /// Carried through so the client can colour a line by side without
     /// re-parsing `text`.
     pub(crate) side: Option<String>,
-    pub(crate) client_order_id: Option<String>,
+    pub(crate) internal_order_id: Option<String>,
     pub(crate) transaction_hash: Option<String>,
 }
 
@@ -87,7 +87,7 @@ impl StrategyLogs {
                 kind: "note".to_owned(),
                 text,
                 side: None,
-                client_order_id: None,
+                internal_order_id: None,
                 transaction_hash: None,
             });
         }
@@ -99,7 +99,7 @@ impl StrategyLogs {
                 text: format_entry(&entry),
                 kind: entry.kind,
                 side: entry.side,
-                client_order_id: entry.client_order_id,
+                internal_order_id: entry.internal_order_id,
                 transaction_hash: entry.transaction_hash,
             });
         }
@@ -181,7 +181,10 @@ pub(crate) fn format_entry(entry: &StrategyLogEntry) -> String {
         // An order the bot no longer knows: name it by id instead.
         None => format!(
             "{action} {}",
-            entry.client_order_id.as_deref().unwrap_or("unknown order")
+            entry
+                .internal_order_id
+                .as_deref()
+                .unwrap_or("unknown order")
         ),
     };
     if rejected {
@@ -226,7 +229,7 @@ mod tests {
         StrategyLogEntry {
             timestamp_ns: 1,
             kind: kind.to_owned(),
-            client_order_id: Some("Strategy:test|Quoter:q1|buy|1".to_owned()),
+            internal_order_id: Some("Strategy:test|Quoter:q1|buy|1".to_owned()),
             instrument: Some("KURU.MONUSDC".to_owned()),
             side: Some(side.to_owned()),
             price: Some(price),

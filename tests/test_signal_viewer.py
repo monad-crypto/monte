@@ -684,7 +684,7 @@ class SignalViewerTests(unittest.TestCase):
                   record_index: 0,
                   action_type: "submit",
                   actor_id: "Quoter:abc",
-                  client_order_id: "42",
+                  internal_order_id: "42",
                   instrument: "KURU.MONUSDC",
                   price: 1.23,
                   fair_value: 1.25,
@@ -696,7 +696,7 @@ class SignalViewerTests(unittest.TestCase):
               action: actionMetaText(trace.simulation_actions[0]),
               fill: fillMetaText({
                 timestamp_ns: 11,
-                client_order_id: "42",
+                internal_order_id: "42",
                 instrument: "KURU.MONUSDC",
                 price: 1.24,
                 fill_edge_bps: 3.4,
@@ -718,7 +718,7 @@ class SignalViewerTests(unittest.TestCase):
                   timestamp_ns: 100,
                   packet_index: 0,
                   action_type: "submit",
-                  client_order_id: "1",
+                  internal_order_id: "1",
                   instrument: "KURU.MONUSDC",
                   side: "buy",
                   price: 1.23,
@@ -729,7 +729,7 @@ class SignalViewerTests(unittest.TestCase):
                   timestamp_ns: 120,
                   packet_index: 2,
                   action_type: "cancel",
-                  client_order_id: "1",
+                  internal_order_id: "1",
                   instrument: "KURU.MONUSDC",
                   side: "buy",
                   price: 1.23,
@@ -739,7 +739,7 @@ class SignalViewerTests(unittest.TestCase):
                   timestamp_ns: 101,
                   packet_index: 0,
                   action_type: "submit",
-                  client_order_id: "3",
+                  internal_order_id: "3",
                   instrument: "KURU.MONUSDC",
                   side: "sell",
                   price: 1.24,
@@ -750,7 +750,7 @@ class SignalViewerTests(unittest.TestCase):
                   timestamp_ns: 130,
                   packet_index: 2,
                   action_type: "submit",
-                  client_order_id: "2",
+                  internal_order_id: "2",
                   instrument: "KURU.MONUSDC",
                   side: "sell",
                   price: 1.25,
@@ -761,7 +761,7 @@ class SignalViewerTests(unittest.TestCase):
                   timestamp_ns: 135,
                   packet_index: 2,
                   action_type: "cancel",
-                  client_order_id: "2",
+                  internal_order_id: "2",
                   instrument: "KURU.MONUSDC",
                   side: "sell",
                   price: 1.25,
@@ -773,7 +773,7 @@ class SignalViewerTests(unittest.TestCase):
                   timestamp_ns: 115,
                   packet_index: 1,
                   response_type: "accepted",
-                  client_order_id: "1",
+                  internal_order_id: "1",
                   instrument: "KURU.MONUSDC",
                   side: "buy",
                   price: 1.23,
@@ -784,7 +784,7 @@ class SignalViewerTests(unittest.TestCase):
                   timestamp_ns: 116,
                   packet_index: 1,
                   response_type: "accepted",
-                  client_order_id: "3",
+                  internal_order_id: "3",
                   instrument: "KURU.MONUSDC",
                   side: "sell",
                   price: 1.24,
@@ -795,7 +795,7 @@ class SignalViewerTests(unittest.TestCase):
                   timestamp_ns: 140,
                   packet_index: 3,
                   response_type: "cancel_accepted",
-                  client_order_id: "1",
+                  internal_order_id: "1",
                   instrument: "KURU.MONUSDC",
                   side: "buy",
                   price: 1.23,
@@ -807,7 +807,7 @@ class SignalViewerTests(unittest.TestCase):
                 {
                   timestamp_ns: 117,
                   packet_index: 1,
-                  client_order_id: "3",
+                  internal_order_id: "3",
                   instrument: "KURU.MONUSDC",
                   side: "sell",
                   price: 1.24,
@@ -834,11 +834,11 @@ class SignalViewerTests(unittest.TestCase):
             );
             const pendingCancelOrders = simulationOrderState(pendingCancelFrame).activeOrders;
             const pendingCancelAcked = orderCellEntryFromOrder(
-              pendingCancelOrders.find(order => order.client_order_id === "1"),
+              pendingCancelOrders.find(order => order.internal_order_id === "1"),
               pendingCancelFrame
             );
             const pendingCancelUnacked = orderCellEntryFromOrder(
-              pendingCancelOrders.find(order => order.client_order_id === "2"),
+              pendingCancelOrders.find(order => order.internal_order_id === "2"),
               pendingCancelFrame
             );
             const fillEntries = Array.from(
@@ -846,7 +846,7 @@ class SignalViewerTests(unittest.TestCase):
             ).flat();
             const fillHtml = fillEntries.map(renderBookOrderEntry).join("");
             const afterCancelAckIds = simulationOrderState({ timestamp_ns: 145, packet_index: 3 })
-              .activeOrders.map(order => order.client_order_id);
+              .activeOrders.map(order => order.internal_order_id);
             this.__result = {
               ackRow: renderResponseRow(trace.simulation_responses[0]),
               cancelAckRow: renderResponseRow(
@@ -920,7 +920,7 @@ class SignalViewerTests(unittest.TestCase):
             """
             const filledOnly = {
               acknowledged: true,
-              client_order_id: "2",
+              internal_order_id: "2",
               fillQuantity: 1000,
               pendingCancel: false,
               price: 0.018766,
@@ -953,7 +953,7 @@ class SignalViewerTests(unittest.TestCase):
                   frame_index: 20,
                   packet_index: 10,
                   action_type: "submit",
-                  client_order_id: "future-low-packet",
+                  internal_order_id: "future-low-packet",
                   instrument: "KURU.MONUSDC",
                   side: "buy",
                   price: 1.23,
@@ -966,9 +966,9 @@ class SignalViewerTests(unittest.TestCase):
             };
             this.__result = {
               early: simulationOrderState({ index: 5, timestamp_ns: 1_000, packet_index: 100 })
-                .activeOrders.map(order => order.client_order_id),
+                .activeOrders.map(order => order.internal_order_id),
               late: simulationOrderState({ index: 25, timestamp_ns: 2_500, packet_index: 110 })
-                .activeOrders.map(order => order.client_order_id),
+                .activeOrders.map(order => order.internal_order_id),
             };
             """
         )
@@ -1270,7 +1270,7 @@ class SignalViewerTests(unittest.TestCase):
                 first_response = responses[0]
                 self.assertEqual(first_response["timestamp_ns"], 1782694801376586299)
                 self.assertEqual(first_response["response_type"], "accepted")
-                self.assertEqual(first_response["client_order_id"], "1")
+                self.assertEqual(first_response["internal_order_id"], "1")
                 self.assertEqual(first_response["side"], "buy")
                 self.assertAlmostEqual(first_response["price"], 0.018764)
                 self.assertEqual(first_response["quantity"], 1000.0)
@@ -1283,14 +1283,14 @@ class SignalViewerTests(unittest.TestCase):
                     for response in responses
                     if response["response_type"] == "cancel_accepted"
                 )
-                self.assertEqual(cancel_ack["client_order_id"], "1")
+                self.assertEqual(cancel_ack["internal_order_id"], "1")
                 self.assertAlmostEqual(cancel_ack["price"], 0.018764)
                 self.assertEqual(cancel_ack["quantity"], 1000.0)
 
                 first_fill = fills[0]
                 self.assertEqual(first_fill["timestamp_ns"], 1782694801376586299)
                 self.assertEqual(first_fill["transaction_hash"], "sim-fill-1")
-                self.assertEqual(first_fill["client_order_id"], "2")
+                self.assertEqual(first_fill["internal_order_id"], "2")
                 self.assertEqual(first_fill["side"], "sell")
                 self.assertAlmostEqual(first_fill["price"], 0.018766)
                 self.assertEqual(first_fill["quantity"], 1000.0)
@@ -1324,7 +1324,7 @@ class SignalViewerTests(unittest.TestCase):
                 with urlopen(f"{server.url}trace.json", timeout=2) as response:
                     served_trace = json.loads(response.read())
                 self.assertEqual(
-                    served_trace["simulation_actions"][0]["client_order_id"],
+                    served_trace["simulation_actions"][0]["internal_order_id"],
                     "1",
                 )
                 self.assertEqual(

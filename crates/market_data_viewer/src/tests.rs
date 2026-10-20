@@ -309,7 +309,7 @@ fn strategy_log_batch(sequence: u64) -> StrategyLogBatch {
         "entries": [{
             "timestamp_ns": 1780000000000000000_u64,
             "kind": "submit",
-            "client_order_id": "c1",
+            "internal_order_id": "c1",
             "instrument": "KURU.MONUSDC",
             "side": "buy",
             "price": 0.0341,

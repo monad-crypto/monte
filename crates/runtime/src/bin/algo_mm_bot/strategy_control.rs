@@ -467,7 +467,7 @@ mod tests {
             entries: vec![StrategyLogEntry {
                 timestamp_ns: 200,
                 kind,
-                client_order_id: Some("Strategy:test|Quoter:q1|buy|1".to_owned()),
+                internal_order_id: Some("Strategy:test|Quoter:q1|buy|1".to_owned()),
                 instrument: Some("KURU.MONUSDC".to_owned()),
                 side: Some("buy"),
                 price: Some(0.0341),

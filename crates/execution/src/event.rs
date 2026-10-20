@@ -7,7 +7,7 @@ pub const CANCEL_BATCH_ROLLBACK_REASON: &str = "atomic cancel/replace batch reve
 /// problem with the order itself and does not count as a submit reject.
 pub const REPLACED_ORDER_GONE_REASON: &str = "replaced order already left the book";
 
-use algo_mm_core::{ClientOrderId, Side, Timestamp, VenueOrderId};
+use algo_mm_core::{InternalOrderId, Side, Timestamp, VenueOrderId};
 use serde::{Deserialize, Serialize};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -22,30 +22,30 @@ pub enum FillLiquidity {
 pub enum OrderEvent {
     Accepted {
         timestamp: Timestamp,
-        client_order_id: ClientOrderId,
+        internal_order_id: InternalOrderId,
         venue_order_id: VenueOrderId,
         transaction_hash: Option<String>,
     },
     Rejected {
         timestamp: Timestamp,
-        client_order_id: ClientOrderId,
+        internal_order_id: InternalOrderId,
         reason: String,
         transaction_hash: Option<String>,
     },
     CancelAccepted {
         timestamp: Timestamp,
-        client_order_id: ClientOrderId,
+        internal_order_id: InternalOrderId,
         transaction_hash: Option<String>,
     },
     CancelRejected {
         timestamp: Timestamp,
-        client_order_id: ClientOrderId,
+        internal_order_id: InternalOrderId,
         reason: String,
         transaction_hash: Option<String>,
     },
     Filled {
         timestamp: Timestamp,
-        client_order_id: ClientOrderId,
+        internal_order_id: InternalOrderId,
         fill_id: String,
         liquidity: FillLiquidity,
         side: Side,
@@ -55,32 +55,32 @@ pub enum OrderEvent {
     },
     Expired {
         timestamp: Timestamp,
-        client_order_id: ClientOrderId,
+        internal_order_id: InternalOrderId,
         transaction_hash: Option<String>,
     },
 }
 
 impl OrderEvent {
-    pub fn client_order_id(&self) -> &ClientOrderId {
+    pub fn internal_order_id(&self) -> &InternalOrderId {
         match self {
             Self::Accepted {
-                client_order_id, ..
+                internal_order_id, ..
             }
             | Self::Rejected {
-                client_order_id, ..
+                internal_order_id, ..
             }
             | Self::CancelAccepted {
-                client_order_id, ..
+                internal_order_id, ..
             }
             | Self::CancelRejected {
-                client_order_id, ..
+                internal_order_id, ..
             }
             | Self::Filled {
-                client_order_id, ..
+                internal_order_id, ..
             }
             | Self::Expired {
-                client_order_id, ..
-            } => client_order_id,
+                internal_order_id, ..
+            } => internal_order_id,
         }
     }
 

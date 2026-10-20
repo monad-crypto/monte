@@ -550,7 +550,7 @@ class StrategySimulationTests(unittest.TestCase):
                 {"market_data", "fill"},
             )
             submit_ids = [
-                row["client_order_id"]
+                row["internal_order_id"]
                 for row in action_rows
                 if row["action_type"] == "submit"
             ]
@@ -573,7 +573,7 @@ class StrategySimulationTests(unittest.TestCase):
             accepted = next(
                 row for row in response_rows if row["response_type"] == "accepted"
             )
-            self.assertEqual(accepted["client_order_id"], "1")
+            self.assertEqual(accepted["internal_order_id"], "1")
             self.assertEqual(accepted["actor_type"], "Quoter")
             self.assertEqual(accepted["instrument"], "KURU.MONUSDC")
             self.assertEqual(accepted["side"], "buy")
@@ -723,11 +723,11 @@ class StrategySimulationTests(unittest.TestCase):
             )
             self.assertEqual({row["time_in_force"] for row in action_rows}, {"ioc"})
             self.assertEqual(
-                [row["client_order_id"] for row in action_rows],
+                [row["internal_order_id"] for row in action_rows],
                 [str(index) for index in range(1, len(action_rows) + 1)],
             )
             action_timestamps = {
-                row["client_order_id"]: int(row["timestamp"]) for row in action_rows
+                row["internal_order_id"]: int(row["timestamp"]) for row in action_rows
             }
 
             with output.responses_csv.open() as handle:
@@ -738,7 +738,7 @@ class StrategySimulationTests(unittest.TestCase):
             self.assertEqual(response_types.count("expired"), 6)
             self.assertEqual({row["prod_strategy_id"] for row in response_rows}, {"0"})
             response_deltas_ns = {
-                int(row["timestamp"]) - action_timestamps[row["client_order_id"]]
+                int(row["timestamp"]) - action_timestamps[row["internal_order_id"]]
                 for row in response_rows
             }
             self.assertEqual(response_deltas_ns, {400_000_000})
@@ -791,7 +791,7 @@ class StrategySimulationTests(unittest.TestCase):
             )
             self.assertEqual(
                 [
-                    row["client_order_id"]
+                    row["internal_order_id"]
                     for row in action_rows
                     if row["action_type"] == "submit"
                 ],
@@ -821,7 +821,7 @@ class StrategySimulationTests(unittest.TestCase):
             accepted = next(
                 row for row in response_rows if row["response_type"] == "accepted"
             )
-            self.assertEqual(accepted["client_order_id"], "1")
+            self.assertEqual(accepted["internal_order_id"], "1")
             self.assertEqual(accepted["actor_type"], "Quoter")
             self.assertEqual(accepted["instrument"], "PERPL.MONAUSDP")
             self.assertEqual(accepted["side"], "buy")

@@ -12,7 +12,7 @@
 //! is fatal, and so is a run of consecutive poll failures.
 
 use super::{CrystalExecutionVenue, CrystalTransport, Result, error};
-use algo_mm_core::{ClientOrderId, Timestamp};
+use algo_mm_core::{InternalOrderId, Timestamp};
 use algo_mm_execution::{
     CancelOrderRequest, ExecutionError, ExecutionVenue, OrderEvent, ReplaceOrderRequest,
     Replacement, SubmitOrderRequest,
@@ -165,9 +165,9 @@ impl<T: CrystalTransport> Worker<T> {
         if self.stopped {
             return;
         }
-        let (action, client_order_id, result) = match command {
+        let (action, internal_order_id, result) = match command {
             Command::Submit(request) => {
-                let id = request.client_order_id.clone();
+                let id = request.internal_order_id.clone();
                 (Action::Submit, id, self.venue.submit(request))
             }
             Command::Replace(request) => {
@@ -188,7 +188,7 @@ impl<T: CrystalTransport> Worker<T> {
                 )
             }
             Command::Cancel(request) => {
-                let id = request.client_order_id.clone();
+                let id = request.internal_order_id.clone();
                 (Action::Cancel, id, self.venue.cancel(request))
             }
             Command::Shutdown => return,
@@ -202,7 +202,7 @@ impl<T: CrystalTransport> Worker<T> {
         }
         for event in action.rejected(
             now_timestamp_ns(),
-            client_order_id,
+            internal_order_id,
             reason.message().to_owned(),
         ) {
             let _ = self.events.send(event);
@@ -258,20 +258,20 @@ impl Action {
     fn rejected(
         self,
         timestamp: Timestamp,
-        client_order_id: ClientOrderId,
+        internal_order_id: InternalOrderId,
         reason: String,
     ) -> Vec<OrderEvent> {
         match self {
             Self::Submit => vec![OrderEvent::Rejected {
                 timestamp,
-                client_order_id,
+                internal_order_id,
                 reason,
                 transaction_hash: None,
             }],
             Self::Replace(replacement) => replacement.rejected(timestamp, reason, None).into(),
             Self::Cancel => vec![OrderEvent::CancelRejected {
                 timestamp,
-                client_order_id,
+                internal_order_id,
                 reason,
                 transaction_hash: None,
             }],

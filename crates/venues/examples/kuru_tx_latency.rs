@@ -19,7 +19,7 @@ use std::env;
 use std::thread;
 use std::time::{Duration, Instant};
 
-use algo_mm_core::{ClientOrderId, InstrumentId, Side, VenueOrderId, wall_timestamp_ns};
+use algo_mm_core::{InstrumentId, InternalOrderId, Side, VenueOrderId, wall_timestamp_ns};
 use algo_mm_venues::kuru::{
     KuruAsyncExecutionClient, KuruCancelOrderRequest, KuruExecutionClient, KuruRpcTransactionClient,
 };
@@ -94,7 +94,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 let enqueue_ts = wall_timestamp_ns();
                 client.cancel_order(KuruCancelOrderRequest {
                     timestamp: enqueue_ts,
-                    client_order_id: ClientOrderId::from(id.clone()),
+                    internal_order_id: InternalOrderId::from(id.clone()),
                     venue_order_id: VenueOrderId::from(venue_order_id.to_string()),
                     instrument: InstrumentId::from("KURU.XAUT0USDC"),
                     market_address: args.market.clone(),
@@ -117,7 +117,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
         client.check_health()?;
         for timed in client.poll_events_with_timing() {
-            let id = event_client_order_id(&timed.event);
+            let id = event_internal_order_id(&timed.event);
             if let Some(sample) = id.and_then(|id| samples.get_mut(id)) {
                 sample.event_ms = sample.sent_at.map(|at| at.elapsed().as_secs_f64() * 1000.0);
                 sample.receipt_observed_ts = timed.timing.receipt_observed_ts;
@@ -125,7 +125,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             }
         }
         for action in client.poll_action_lifecycle_timestamps() {
-            if let Some(sample) = samples.get_mut(action.client_order_id.as_str()) {
+            if let Some(sample) = samples.get_mut(action.internal_order_id.as_str()) {
                 sample.rpc_start_ts = action.timing.rpc_submit_start_ts;
                 sample.rpc_done_ts = action.timing.rpc_submit_done_ts;
                 sample.receipt_poll_start_ts = action.timing.receipt_poll_start_ts;
@@ -143,21 +143,21 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     Ok(())
 }
 
-fn event_client_order_id(event: &algo_mm_venues::kuru::KuruOrderEvent) -> Option<&str> {
+fn event_internal_order_id(event: &algo_mm_venues::kuru::KuruOrderEvent) -> Option<&str> {
     use algo_mm_venues::kuru::KuruOrderEvent::*;
     match event {
         Accepted {
-            client_order_id, ..
+            internal_order_id, ..
         }
         | Rejected {
-            client_order_id, ..
+            internal_order_id, ..
         }
         | CancelAccepted {
-            client_order_id, ..
+            internal_order_id, ..
         }
         | CancelRejected {
-            client_order_id, ..
-        } => Some(client_order_id.as_str()),
+            internal_order_id, ..
+        } => Some(internal_order_id.as_str()),
         _ => None,
     }
 }

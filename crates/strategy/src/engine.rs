@@ -624,15 +624,15 @@ impl StrategyEngine {
         let mut fill_record = None;
         let response_bbo = self
             .order_manager
-            .live_order(response_order_event.client_order_id())
+            .live_order(response_order_event.internal_order_id())
             .and_then(|order| books.get(&order.instrument).map(BboRecord::from_book));
         if let Some(applied_order_event) = &applied_order_event {
             self.cancel_recovery
                 .record_event(applied_order_event, &self.order_manager);
             self.mark_resting_orders_dirty();
-            let client_order_id = applied_order_event.client_order_id();
-            let Some(order) = self.order_manager.live_order(client_order_id) else {
-                return Err(OrderManagerError::UnknownOrder(client_order_id.clone()));
+            let internal_order_id = applied_order_event.internal_order_id();
+            let Some(order) = self.order_manager.live_order(internal_order_id) else {
+                return Err(OrderManagerError::UnknownOrder(internal_order_id.clone()));
             };
             let order = order.clone();
             // A replace whose parent had already left the book is not a
@@ -1133,7 +1133,7 @@ impl StrategyEngine {
                         ActionRecord::from_order_request_with_live_order_and_trigger(
                             request,
                             context,
-                            self.order_manager.live_order(request.client_order_id()),
+                            self.order_manager.live_order(request.internal_order_id()),
                             trigger_type,
                         )
                     })
@@ -1291,7 +1291,7 @@ fn pnl_mark_instruments(config: &StrategyConfig) -> BTreeSet<InstrumentId> {
 fn actor_order_event_from_execution(event: &OrderEvent, order: &LiveOrder) -> ActorOrderEvent {
     ActorOrderEvent {
         timestamp: event.timestamp(),
-        client_order_id: event.client_order_id().clone(),
+        internal_order_id: event.internal_order_id().clone(),
         actor_id: order.actor_id.clone(),
         instrument: order.instrument.clone(),
         side: order.side,

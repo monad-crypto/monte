@@ -84,7 +84,7 @@ pub(crate) struct StrategyActorSnapshot {
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub(crate) struct StrategyOrderSnapshot {
-    pub(crate) client_order_id: String,
+    pub(crate) internal_order_id: String,
     pub(crate) venue_order_id: Option<String>,
     pub(crate) actor_id: String,
     pub(crate) instrument: String,
@@ -208,7 +208,7 @@ fn signal_snapshot_value(snapshot: &SignalSnapshot) -> JsonValue {
 
 fn order_snapshot(order: &LiveOrder) -> StrategyOrderSnapshot {
     StrategyOrderSnapshot {
-        client_order_id: order.client_order_id.to_string(),
+        internal_order_id: order.internal_order_id.to_string(),
         venue_order_id: order.venue_order_id.as_ref().map(ToString::to_string),
         actor_id: order.actor_id.to_string(),
         instrument: order.instrument.to_string(),

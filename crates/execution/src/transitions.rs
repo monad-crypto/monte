@@ -188,7 +188,7 @@ pub(crate) fn apply_expired(
 
 fn invalid_transition(order: &LiveOrder, event: &'static str) -> OrderManagerError {
     OrderManagerError::InvalidTransition {
-        client_order_id: order.client_order_id.clone(),
+        internal_order_id: order.internal_order_id.clone(),
         status: order.status,
         event,
     }

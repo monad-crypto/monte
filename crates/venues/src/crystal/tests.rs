@@ -2,7 +2,7 @@ use super::abi::{address, read_uint, signature, uint};
 use super::events::{FILL, ORDERS, TRADE};
 use super::*;
 use algo_mm_core::{
-    ActorId, ClientOrderId, InstrumentId, OrderType, Side, TimeInForce, VenueOrderId,
+    ActorId, InstrumentId, InternalOrderId, OrderType, Side, TimeInForce, VenueOrderId,
 };
 use algo_mm_execution::{
     CANCEL_BATCH_ROLLBACK_REASON, CancelOrderRequest, ExecutionVenue, OrderEvent,
@@ -63,7 +63,7 @@ fn venue() -> CrystalExecutionVenue<Mock> {
 pub(super) fn submit(side: Side) -> SubmitOrderRequest {
     SubmitOrderRequest {
         timestamp: 1,
-        client_order_id: ClientOrderId::from("test-order"),
+        internal_order_id: InternalOrderId::from("test-order"),
         actor_id: ActorId::from("test"),
         instrument: params().instrument,
         side,
@@ -119,11 +119,11 @@ const CHILD: &str = "test-order-2";
 const CHILD_PRICE: u128 = 21_000_000;
 const CHILD_QUOTE: u128 = 6_300_000;
 
-pub(super) fn cancel(client_order_id: &str) -> CancelOrderRequest {
+pub(super) fn cancel(internal_order_id: &str) -> CancelOrderRequest {
     let request = submit(Side::Buy);
     CancelOrderRequest {
         timestamp: 2,
-        client_order_id: ClientOrderId::from(client_order_id),
+        internal_order_id: InternalOrderId::from(internal_order_id),
         venue_order_id: Some(VenueOrderId::from("1")),
         actor_id: request.actor_id,
         instrument: request.instrument,
@@ -136,7 +136,7 @@ pub(super) fn replace(price: f64, quantity: f64) -> ReplaceOrderRequest {
         cancel: cancel("test-order"),
         submit: SubmitOrderRequest {
             timestamp: 2,
-            client_order_id: ClientOrderId::from(CHILD),
+            internal_order_id: InternalOrderId::from(CHILD),
             price,
             quantity,
             ..submit(Side::Buy)
@@ -172,7 +172,7 @@ fn ids(events: &[OrderEvent]) -> Vec<(&'static str, &str)> {
                 OrderEvent::Filled { .. } => "filled",
                 OrderEvent::Expired { .. } => "expired",
             };
-            (kind, event.client_order_id().as_str())
+            (kind, event.internal_order_id().as_str())
         })
         .collect()
 }
@@ -614,7 +614,7 @@ fn client_ids_wrap_only_after_terminal_confirmation() {
     let mut v = venue();
     for i in 1..=1023 {
         let mut request = submit(Side::Buy);
-        request.client_order_id = ClientOrderId::from(format!("rejected-{i}"));
+        request.internal_order_id = InternalOrderId::from(format!("rejected-{i}"));
         v.submit(request).unwrap();
         let mut reverted = receipt(i, vec![]);
         reverted.success = false;
@@ -629,6 +629,6 @@ fn client_ids_wrap_only_after_terminal_confirmation() {
         .push_back(receipt(1024, vec![order_log(2, PRICE, QUOTE, 0)]));
     let events = v.poll();
     assert!(
-        matches!(events.as_slice(),[OrderEvent::Accepted { client_order_id,.. }] if client_order_id.as_str()=="test-order")
+        matches!(events.as_slice(),[OrderEvent::Accepted { internal_order_id,.. }] if internal_order_id.as_str()=="test-order")
     );
 }

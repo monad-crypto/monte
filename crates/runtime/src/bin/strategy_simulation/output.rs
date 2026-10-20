@@ -33,7 +33,7 @@ pub(crate) struct SimulationPostTradeSink {
     writer: SimulationCsvWriter,
     summary: SimulationSummaryBuilder,
     counts: SimulationOutputCounts,
-    instruments_by_client_order_id: BTreeMap<String, InstrumentId>,
+    instruments_by_internal_order_id: BTreeMap<String, InstrumentId>,
 }
 
 impl SimulationPostTradeSink {
@@ -45,7 +45,7 @@ impl SimulationPostTradeSink {
             )?,
             summary: SimulationSummaryBuilder::from_engine(engine),
             counts: SimulationOutputCounts::default(),
-            instruments_by_client_order_id: BTreeMap::new(),
+            instruments_by_internal_order_id: BTreeMap::new(),
         })
     }
 
@@ -100,9 +100,9 @@ impl SimulationPostTradeSink {
                 self.counts.action_cancels += 1;
             }
         }
-        if let Some(client_order_id) = record.client_order_id.as_ref() {
-            self.instruments_by_client_order_id
-                .insert(client_order_id.to_string(), record.instrument.clone());
+        if let Some(internal_order_id) = record.internal_order_id.as_ref() {
+            self.instruments_by_internal_order_id
+                .insert(internal_order_id.to_string(), record.instrument.clone());
         }
         self.summary.record_action(record);
     }
@@ -126,10 +126,10 @@ impl SimulationPostTradeSink {
         event: &OrderEvent,
         books: &BTreeMap<InstrumentId, BookEvent>,
     ) -> Option<BboRecord> {
-        let client_order_id = event.client_order_id();
+        let internal_order_id = event.internal_order_id();
         let instrument = self
-            .instruments_by_client_order_id
-            .get(client_order_id.as_str())?;
+            .instruments_by_internal_order_id
+            .get(internal_order_id.as_str())?;
         books.get(instrument).map(BboRecord::from_book)
     }
 }

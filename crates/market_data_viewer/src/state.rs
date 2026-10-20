@@ -338,7 +338,7 @@ pub(crate) struct ViewerStrategyActor {
 
 #[derive(Clone, Serialize, Deserialize)]
 pub(crate) struct ViewerStrategyOrder {
-    pub(crate) client_order_id: String,
+    pub(crate) internal_order_id: String,
     pub(crate) venue_order_id: Option<String>,
     pub(crate) actor_id: String,
     pub(crate) instrument: String,

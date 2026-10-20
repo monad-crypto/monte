@@ -1,7 +1,7 @@
 use crate::{MarketDataPacket, StrategyEngine, StrategyEngineCycle, StrategyEngineOrderEventCycle};
 use algo_mm_core::{
-    ActionLifecycleTimestamps, BookEvent, ClientOrderId, InstrumentId, ResponseLifecycleTimestamps,
-    SignalId, Timestamp, wall_timestamp_ns,
+    ActionLifecycleTimestamps, BookEvent, InstrumentId, InternalOrderId,
+    ResponseLifecycleTimestamps, SignalId, Timestamp, wall_timestamp_ns,
 };
 use algo_mm_execution::{
     ExecutionError, ExecutionVenue, OrderEvent, OrderManagerError, OrderRequest, TimedOrderEvent,
@@ -19,7 +19,7 @@ pub struct StrategyRunner<V, S> {
     current_action_lifecycle_timestamps: ActionLifecycleTimestamps,
     latest_market_data_source_ts_seen: Option<Timestamp>,
     latest_market_data_receive_ts_seen: Option<Timestamp>,
-    pending_action_records: BTreeMap<ClientOrderId, ActionRecord>,
+    pending_action_records: BTreeMap<InternalOrderId, ActionRecord>,
 }
 
 #[derive(Debug)]
@@ -385,17 +385,16 @@ where
         }
         let defer_action_records = self.venue.defers_action_records_until_timing();
         for request in requests {
-            if let Some(record) = records
-                .iter_mut()
-                .find(|record| record.client_order_id.as_ref() == Some(request.client_order_id()))
-            {
+            if let Some(record) = records.iter_mut().find(|record| {
+                record.internal_order_id.as_ref() == Some(request.internal_order_id())
+            }) {
                 if self.wall_clock_lifecycle_timestamps {
                     record.lifecycle_timestamps.action_enqueue_ts = Some(wall_timestamp_ns());
                 }
                 if defer_action_records {
-                    if let Some(client_order_id) = record.client_order_id.clone() {
+                    if let Some(internal_order_id) = record.internal_order_id.clone() {
                         self.pending_action_records
-                            .insert(client_order_id, record.clone());
+                            .insert(internal_order_id, record.clone());
                     }
                 }
             }
@@ -403,11 +402,11 @@ where
         if let Err(error) = self.venue.send_batch(requests) {
             for request in requests {
                 if !error
-                    .sent_client_order_ids
-                    .contains(request.client_order_id())
+                    .sent_internal_order_ids
+                    .contains(request.internal_order_id())
                 {
                     self.pending_action_records
-                        .remove(request.client_order_id());
+                        .remove(request.internal_order_id());
                 }
             }
             return Err(error.error.into());
@@ -425,7 +424,7 @@ where
         for timed_action in self.venue.poll_action_lifecycle_timestamps() {
             let Some(mut record) = self
                 .pending_action_records
-                .remove(&timed_action.client_order_id)
+                .remove(&timed_action.internal_order_id)
             else {
                 continue;
             };

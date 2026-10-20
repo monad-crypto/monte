@@ -462,15 +462,15 @@ mod tests {
             )
             .unwrap()
             .remove(0);
-        let client_order_id = request.client_order_id().clone();
+        let internal_order_id = request.internal_order_id().clone();
         manager
             .apply_order_event(OrderEvent::Rejected {
                 timestamp: 1,
-                client_order_id: client_order_id.clone(),
+                internal_order_id: internal_order_id.clone(),
                 reason: "transaction reverted".to_owned(),
                 transaction_hash: None,
             })
             .unwrap();
-        manager.live_order(&client_order_id).unwrap().clone()
+        manager.live_order(&internal_order_id).unwrap().clone()
     }
 }

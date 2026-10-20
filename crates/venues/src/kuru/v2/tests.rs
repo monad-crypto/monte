@@ -25,7 +25,7 @@ fn params(context: &Arc<Kuru2Context>) -> KuruOrderBookParams {
 fn limit(id: &str, side: Side, price: f64, size: f64) -> KuruLimitOrderRequest {
     KuruLimitOrderRequest {
         timestamp: 1,
-        client_order_id: ClientOrderId::from(id),
+        internal_order_id: InternalOrderId::from(id),
         instrument: InstrumentId::from("KURU2.MONUSDC"),
         market_address: MARKET.to_owned(),
         side,
@@ -39,7 +39,7 @@ fn limit(id: &str, side: Side, price: f64, size: f64) -> KuruLimitOrderRequest {
 fn cancel(id: &str, order_id: u64) -> KuruCancelOrderRequest {
     KuruCancelOrderRequest {
         timestamp: 1,
-        client_order_id: ClientOrderId::from(id),
+        internal_order_id: InternalOrderId::from(id),
         venue_order_id: VenueOrderId::from(order_id.to_string()),
         instrument: InstrumentId::from("KURU2.MONUSDC"),
         market_address: MARKET.to_owned(),
@@ -51,7 +51,7 @@ fn cancel(id: &str, order_id: u64) -> KuruCancelOrderRequest {
 fn ioc(id: &str, side: Side, price: f64, quantity: f64) -> KuruIocOrderRequest {
     KuruIocOrderRequest {
         timestamp: 1,
-        client_order_id: ClientOrderId::from(id),
+        internal_order_id: InternalOrderId::from(id),
         instrument: InstrumentId::from("KURU2.MONUSDC"),
         market_address: MARKET.to_owned(),
         side,
@@ -189,10 +189,10 @@ fn orders_off_tick_below_the_minimum_or_without_a_slot_are_rejected_without_a_se
         .iter()
         .map(|event| match event {
             KuruOrderEvent::Rejected {
-                client_order_id,
+                internal_order_id,
                 reason,
                 ..
-            } => (client_order_id.as_str(), reason.as_str()),
+            } => (internal_order_id.as_str(), reason.as_str()),
             other => panic!("unexpected {other:?}"),
         })
         .collect();
@@ -236,13 +236,13 @@ fn a_locally_answered_leg_times_its_own_action() {
     let answered: Vec<String> = client
         .poll_events_with_timing()
         .into_iter()
-        .map(|timed| timed.event.client_order_id().to_string())
+        .map(|timed| timed.event.internal_order_id().to_string())
         .collect();
     assert_eq!(answered, ["gone", "small"]);
     let timed: Vec<String> = client
         .poll_action_lifecycle_timestamps()
         .into_iter()
-        .map(|action| action.client_order_id.to_string())
+        .map(|action| action.internal_order_id.to_string())
         .collect();
     assert_eq!(timed, ["gone", "small"]);
 }
@@ -439,9 +439,9 @@ fn receipt_outcomes_map_to_each_leg_by_operation_index() {
     assert!(matches!(
         &events[..],
         [
-            KuruOrderEvent::CancelAccepted { client_order_id: c, .. },
-            KuruOrderEvent::Accepted { client_order_id: r, venue_order_id, .. },
-            KuruOrderEvent::Rejected { client_order_id: x, reason, .. },
+            KuruOrderEvent::CancelAccepted { internal_order_id: c, .. },
+            KuruOrderEvent::Accepted { internal_order_id: r, venue_order_id, .. },
+            KuruOrderEvent::Rejected { internal_order_id: x, reason, .. },
         ] if c.as_str() == "cancel"
             && r.as_str() == "rests"
             && venue_order_id.as_str() == "300"

@@ -27,7 +27,7 @@ _SIMULATION_ACTION_NUMERIC_COLUMNS = {
 _SIMULATION_ACTION_BOOL_COLUMNS = {"fair_value_is_valid"}
 _SIMULATION_FILL_REQUIRED_COLUMNS = {
     "timestamp",
-    "client_order_id",
+    "internal_order_id",
     "instrument",
     "side",
     "price",

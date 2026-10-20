@@ -165,7 +165,7 @@ Status includes:
   parameters.
 - PnL mark validity and current fair value.
 - Per-actor valuation name, fair value, and validity.
-- Active strategy orders with client order id, venue order id, actor id,
+- Active strategy orders with internal order ID, venue order ID, actor id,
   instrument, side, price, quantity, remaining quantity, filled quantity, fee,
   and status.
 

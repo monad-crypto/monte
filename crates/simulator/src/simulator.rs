@@ -12,7 +12,7 @@ use crate::{
     },
 };
 use algo_mm_core::{
-    ClientOrderId, InstrumentId, OrderId, OrderType, Side, TimeInForce, Timestamp, VenueOrderId,
+    InstrumentId, InternalOrderId, OrderId, OrderType, Side, TimeInForce, Timestamp, VenueOrderId,
 };
 use algo_mm_engine::{
     BookSnapshot, MarketDataPacket, MarketDataUpdate, MarketDataUpdatePayload, TradeOrderUpdate,
@@ -104,7 +104,7 @@ struct RealOrderState {
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum QueueEntry {
     Real(OrderId),
-    Simulated(ClientOrderId),
+    Simulated(InternalOrderId),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -123,7 +123,7 @@ pub struct OrderBookExchangeSimulator {
     pending_cancels: Vec<PendingCancel>,
     pending_replaces: Vec<PendingReplace>,
     pending_order_events: Vec<PendingOrderEvent>,
-    live_orders: BTreeMap<ClientOrderId, SimulatedOrder>,
+    live_orders: BTreeMap<InternalOrderId, SimulatedOrder>,
     real_queues: BTreeMap<LevelKey, VecDeque<OrderId>>,
     real_order_locations: BTreeMap<OrderId, LevelKey>,
     real_orders: BTreeMap<OrderId, RealOrderState>,
@@ -176,7 +176,7 @@ impl OrderBookExchangeSimulator {
         self.config
     }
 
-    pub fn live_order(&self, local_order_id: &ClientOrderId) -> Option<&SimulatedOrder> {
+    pub fn live_order(&self, local_order_id: &InternalOrderId) -> Option<&SimulatedOrder> {
         self.live_orders.get(local_order_id)
     }
 
@@ -355,7 +355,7 @@ impl OrderBookExchangeSimulator {
             }
             self.events.push_back(OrderEvent::CancelRejected {
                 timestamp,
-                client_order_id: cancel.local_order_id,
+                internal_order_id: cancel.local_order_id,
                 reason: reject_reason.id().to_owned(),
                 transaction_hash: None,
             });
@@ -878,7 +878,7 @@ impl OrderBookExchangeSimulator {
     fn fill_simulated_order(
         &mut self,
         timestamp: Timestamp,
-        local_order_id: &ClientOrderId,
+        local_order_id: &InternalOrderId,
         price: f64,
         quantity: f64,
         liquidity: FillLiquidity,
@@ -938,7 +938,7 @@ impl OrderBookExchangeSimulator {
             .max(accepted_timestamp);
         let fill_event = OrderEvent::Filled {
             timestamp: visible_timestamp,
-            client_order_id: local_order_id.clone(),
+            internal_order_id: local_order_id.clone(),
             fill_id,
             liquidity,
             side,
@@ -1039,7 +1039,7 @@ impl OrderBookExchangeSimulator {
         &self,
         key: LevelKey,
         attached_behind_order_id: Option<&OrderId>,
-    ) -> Vec<ClientOrderId> {
+    ) -> Vec<InternalOrderId> {
         let mut orders = self
             .live_orders
             .iter()
@@ -1069,7 +1069,7 @@ impl OrderBookExchangeSimulator {
             }
             self.events.push_back(OrderEvent::Rejected {
                 timestamp: pending.visible_timestamp,
-                client_order_id: pending.order.local_order_id,
+                internal_order_id: pending.order.local_order_id,
                 reason: reject_reason.id().to_owned(),
                 transaction_hash: None,
             });
@@ -1090,7 +1090,7 @@ impl OrderBookExchangeSimulator {
             }
             self.events.push_back(OrderEvent::Rejected {
                 timestamp: pending.visible_timestamp,
-                client_order_id: local_order_id.clone(),
+                internal_order_id: local_order_id.clone(),
                 reason: reject_reason.id().to_owned(),
                 transaction_hash: None,
             });
@@ -1125,7 +1125,7 @@ impl OrderBookExchangeSimulator {
             .insert(pending.order.local_order_id.clone(), order);
         self.events.push_back(OrderEvent::Accepted {
             timestamp: pending.visible_timestamp,
-            client_order_id: pending.order.local_order_id.clone(),
+            internal_order_id: pending.order.local_order_id.clone(),
             venue_order_id: exchange_order_id,
             transaction_hash: None,
         });
@@ -1135,7 +1135,7 @@ impl OrderBookExchangeSimulator {
         }
     }
 
-    fn match_crossing_order(&mut self, timestamp: Timestamp, local_order_id: &ClientOrderId) {
+    fn match_crossing_order(&mut self, timestamp: Timestamp, local_order_id: &InternalOrderId) {
         loop {
             let Some((side, limit_price, remaining_size)) = self
                 .live_orders
@@ -1166,7 +1166,7 @@ impl OrderBookExchangeSimulator {
         }
     }
 
-    fn expire_ioc_remainder(&mut self, timestamp: Timestamp, local_order_id: &ClientOrderId) {
+    fn expire_ioc_remainder(&mut self, timestamp: Timestamp, local_order_id: &InternalOrderId) {
         let Some(order) = self.live_orders.remove(local_order_id) else {
             return;
         };
@@ -1190,7 +1190,7 @@ impl OrderBookExchangeSimulator {
         };
         let event = OrderEvent::Expired {
             timestamp: visible_timestamp,
-            client_order_id: local_order_id.clone(),
+            internal_order_id: local_order_id.clone(),
             transaction_hash: None,
         };
         if visible_timestamp <= timestamp {
@@ -1316,7 +1316,7 @@ impl OrderBookExchangeSimulator {
             }
             self.events.push_back(OrderEvent::CancelAccepted {
                 timestamp: pending.visible_timestamp,
-                client_order_id: pending.cancel.local_order_id,
+                internal_order_id: pending.cancel.local_order_id,
                 transaction_hash: None,
             });
             return;
@@ -1333,7 +1333,7 @@ impl OrderBookExchangeSimulator {
             }
             self.events.push_back(OrderEvent::CancelAccepted {
                 timestamp: pending.visible_timestamp,
-                client_order_id: pending.cancel.local_order_id,
+                internal_order_id: pending.cancel.local_order_id,
                 transaction_hash: None,
             });
         } else {
@@ -1349,7 +1349,7 @@ impl OrderBookExchangeSimulator {
             }
             self.events.push_back(OrderEvent::CancelRejected {
                 timestamp: pending.visible_timestamp,
-                client_order_id: pending.cancel.local_order_id,
+                internal_order_id: pending.cancel.local_order_id,
                 reason: reject_reason.id().to_owned(),
                 transaction_hash: None,
             });
@@ -1438,7 +1438,7 @@ impl OrderBookExchangeSimulator {
             }
             self.events.push_back(OrderEvent::CancelAccepted {
                 timestamp,
-                client_order_id: replacement.parent.clone(),
+                internal_order_id: replacement.parent.clone(),
                 transaction_hash: None,
             });
         }
@@ -1451,7 +1451,7 @@ impl OrderBookExchangeSimulator {
         }
         self.events.push_back(OrderEvent::CancelAccepted {
             timestamp,
-            client_order_id: replacement.child,
+            internal_order_id: replacement.child,
             transaction_hash: None,
         });
     }
@@ -1492,7 +1492,7 @@ impl OrderBookExchangeSimulator {
             .min_by_key(|(_, key)| *key)
     }
 
-    fn can_cancel(&self, local_order_id: &ClientOrderId) -> bool {
+    fn can_cancel(&self, local_order_id: &InternalOrderId) -> bool {
         self.live_orders.contains_key(local_order_id)
             || self
                 .pending_submissions
@@ -1506,7 +1506,7 @@ impl OrderBookExchangeSimulator {
 
     fn remove_pending_submission(
         &mut self,
-        local_order_id: &ClientOrderId,
+        local_order_id: &InternalOrderId,
     ) -> Option<PendingSubmission> {
         let index = self
             .pending_submissions
@@ -1515,14 +1515,14 @@ impl OrderBookExchangeSimulator {
         Some(self.pending_submissions.remove(index))
     }
 
-    fn remove_pending_cancels_for(&mut self, local_order_id: &ClientOrderId) {
+    fn remove_pending_cancels_for(&mut self, local_order_id: &InternalOrderId) {
         self.pending_cancels
             .retain(|pending| &pending.cancel.local_order_id != local_order_id);
     }
 
     fn remove_pending_replace_for(
         &mut self,
-        local_order_id: &ClientOrderId,
+        local_order_id: &InternalOrderId,
     ) -> Option<PendingReplace> {
         let index = self
             .pending_replaces

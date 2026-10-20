@@ -4,7 +4,7 @@ use crate::{
     BatchSendError, CancelOrderRequest, ExecutionError, ExecutionVenue, OrderEvent, OrderRequest,
     ReplaceOrderRequest, SubmitOrderRequest, TimedActionLifecycle, TimedOrderEvent,
 };
-use algo_mm_core::ClientOrderId;
+use algo_mm_core::InternalOrderId;
 use serde::{Deserialize, Serialize};
 
 /// Caps on a single order; `None` leaves that dimension unchecked.
@@ -21,18 +21,18 @@ impl ExecutionLimits {
         &self,
         venue: &str,
         action: &str,
-        client_order_id: &ClientOrderId,
+        internal_order_id: &InternalOrderId,
         price: f64,
         base_quantity: f64,
     ) -> Result<(), String> {
         if !price.is_finite() || price <= 0.0 {
             return Err(format!(
-                "{venue} {action} for {client_order_id} has invalid price {price}"
+                "{venue} {action} for {internal_order_id} has invalid price {price}"
             ));
         }
         if !base_quantity.is_finite() || base_quantity <= 0.0 {
             return Err(format!(
-                "{venue} {action} for {client_order_id} has invalid base quantity {base_quantity}"
+                "{venue} {action} for {internal_order_id} has invalid base quantity {base_quantity}"
             ));
         }
 
@@ -44,7 +44,7 @@ impl ExecutionLimits {
             }
             if base_quantity > max_base_quantity {
                 return Err(format!(
-                    "{venue} {action} for {client_order_id} exceeds max_base_quantity: {base_quantity} > {max_base_quantity}"
+                    "{venue} {action} for {internal_order_id} exceeds max_base_quantity: {base_quantity} > {max_base_quantity}"
                 ));
             }
         }
@@ -52,7 +52,7 @@ impl ExecutionLimits {
         let quote_notional = price * base_quantity;
         if !quote_notional.is_finite() || quote_notional <= 0.0 {
             return Err(format!(
-                "{venue} {action} for {client_order_id} has invalid quote notional {quote_notional}"
+                "{venue} {action} for {internal_order_id} has invalid quote notional {quote_notional}"
             ));
         }
         if let Some(max_quote_notional) = self.max_quote_notional {
@@ -63,7 +63,7 @@ impl ExecutionLimits {
             }
             if quote_notional > max_quote_notional {
                 return Err(format!(
-                    "{venue} {action} for {client_order_id} exceeds max_quote_notional: {quote_notional} > {max_quote_notional}"
+                    "{venue} {action} for {internal_order_id} exceeds max_quote_notional: {quote_notional} > {max_quote_notional}"
                 ));
             }
         }
@@ -105,12 +105,12 @@ impl<V> GuardedExecutionVenue<V> {
     fn check(
         &self,
         action: &str,
-        client_order_id: &ClientOrderId,
+        internal_order_id: &InternalOrderId,
         price: f64,
         quantity: f64,
     ) -> Result<(), ExecutionError> {
         self.limits
-            .check(self.venue, action, client_order_id, price, quantity)
+            .check(self.venue, action, internal_order_id, price, quantity)
             .map_err(ExecutionError::new)
     }
 }
@@ -119,7 +119,7 @@ impl<V: ExecutionVenue> ExecutionVenue for GuardedExecutionVenue<V> {
     fn submit(&mut self, request: SubmitOrderRequest) -> Result<(), ExecutionError> {
         self.check(
             "submit",
-            &request.client_order_id,
+            &request.internal_order_id,
             request.price,
             request.quantity,
         )?;
@@ -129,7 +129,7 @@ impl<V: ExecutionVenue> ExecutionVenue for GuardedExecutionVenue<V> {
     fn replace(&mut self, request: ReplaceOrderRequest) -> Result<(), ExecutionError> {
         self.check(
             "replace",
-            &request.submit.client_order_id,
+            &request.submit.internal_order_id,
             request.submit.price,
             request.submit.quantity,
         )?;
@@ -167,7 +167,7 @@ impl<V: ExecutionVenue> ExecutionVenue for GuardedExecutionVenue<V> {
                 OrderRequest::Submit(submit) => self
                     .check(
                         "submit",
-                        &submit.client_order_id,
+                        &submit.internal_order_id,
                         submit.price,
                         submit.quantity,
                     )
@@ -175,7 +175,7 @@ impl<V: ExecutionVenue> ExecutionVenue for GuardedExecutionVenue<V> {
                 OrderRequest::Replace(replace) => self
                     .check(
                         "replace",
-                        &replace.submit.client_order_id,
+                        &replace.submit.internal_order_id,
                         replace.submit.price,
                         replace.submit.quantity,
                     )
@@ -191,8 +191,8 @@ impl<V: ExecutionVenue> ExecutionVenue for GuardedExecutionVenue<V> {
 mod tests {
     use super::*;
 
-    fn id() -> ClientOrderId {
-        ClientOrderId::from("a|b|buy|1")
+    fn id() -> InternalOrderId {
+        InternalOrderId::from("a|b|buy|1")
     }
 
     #[test]

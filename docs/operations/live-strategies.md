@@ -301,7 +301,7 @@ algo_mm_bot --config runtime.json --strategy strategy.json \
 
 The second command reads market parameters and runs every startup check without
 sending a transaction or connecting to NATS. Startup refuses an account with
-resting Crystal client-ID orders or pending transactions.
+resting Crystal cloid orders or pending transactions.
 
 A Quoter in `modify` mode reprices with one `replaceOrder` transaction, which
 cancels the old order and rests the new one under the same cloid. Both are
@@ -351,7 +351,7 @@ elsewhere, or `--strategy-log-dir none` to write none.
 Each line is one entry, tagged with the sequence of the batch it arrived in:
 
 ```json
-{"sequence":2,"timestamp_ns":1792269268122029568,"kind":"cancel","client_order_id":"Strategy:test|Quoter:q|buy|1","instrument":"KURU.XAUT0USDC","side":"buy","price":3300.84,"quantity":0.05,"message":null,"transaction_hash":null}
+{"sequence":2,"timestamp_ns":1792269268122029568,"kind":"cancel","internal_order_id":"Strategy:test|Quoter:q|buy|1","instrument":"KURU.XAUT0USDC","side":"buy","price":3300.84,"quantity":0.05,"message":null,"transaction_hash":null}
 ```
 
 A full telemetry queue drops a whole batch, from the file as well as the bus, so

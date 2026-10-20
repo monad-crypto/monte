@@ -323,7 +323,7 @@ fn kuru_market_data_order_fill_events(
         };
         events.push(OrderEvent::Filled {
             timestamp: trade.trade_update.timestamp,
-            client_order_id: order.client_order_id.clone(),
+            internal_order_id: order.internal_order_id.clone(),
             fill_id: kuru_market_data_order_fill_id(trade),
             liquidity: FillLiquidity::Passive,
             side: trade.maker_side,
@@ -354,7 +354,7 @@ fn kuru2_market_data_order_fill(
     })?;
     Some(OrderEvent::Filled {
         timestamp: trade.trade_update.timestamp,
-        client_order_id: order.client_order_id.clone(),
+        internal_order_id: order.internal_order_id.clone(),
         fill_id: algo_mm_venues::kuru::v2::fill_id(trade.trade_id),
         liquidity: FillLiquidity::Passive,
         side: trade.maker_side,
@@ -747,7 +747,7 @@ fn ensure_kuru_venue(venue: &VenueConfig) -> Result<&KuruVenueConfig, RuntimeBui
 #[cfg(test)]
 mod tests {
     use super::*;
-    use algo_mm_core::{ClientOrderId, Side, VenueOrderId};
+    use algo_mm_core::{InternalOrderId, Side, VenueOrderId};
     use algo_mm_engine::KuruTradeOrderUpdate;
     use algo_mm_feed::{BlockchainAttrs, BookUpdate, OrderBookUpdate, TradeUpdate};
     use algo_mm_post_trade::InMemoryPostTradeSink;
@@ -977,7 +977,7 @@ mod tests {
         let mut client = FakeKuruClient::default();
         client.events.push_back(KuruOrderEvent::Accepted {
             timestamp: 101,
-            client_order_id: ClientOrderId::from("Strategy:test|Quoter:q1|buy|1"),
+            internal_order_id: InternalOrderId::from("Strategy:test|Quoter:q1|buy|1"),
             venue_order_id: VenueOrderId::from("11560335"),
             transaction_hash: None,
         });
@@ -1105,8 +1105,8 @@ mod tests {
         .unwrap();
 
         bot.on_depth_snapshot(&depth_snapshot()).unwrap();
-        let buy_client_order_id = match &bot.runner.venue.client().calls[0] {
-            KuruCall::SubmitLimit(request) => request.client_order_id.clone(),
+        let buy_internal_order_id = match &bot.runner.venue.client().calls[0] {
+            KuruCall::SubmitLimit(request) => request.internal_order_id.clone(),
             call => panic!("expected first call to submit a limit order, got {call:?}"),
         };
         bot.runner
@@ -1115,7 +1115,7 @@ mod tests {
             .events
             .push_back(KuruOrderEvent::Accepted {
                 timestamp: 1_711_000_000_000_000_000,
-                client_order_id: buy_client_order_id.clone(),
+                internal_order_id: buy_internal_order_id.clone(),
                 venue_order_id: VenueOrderId::from("12066455"),
                 transaction_hash: Some("0xsubmit".to_owned()),
             });
@@ -1157,7 +1157,7 @@ mod tests {
             .runner
             .engine
             .order_manager
-            .live_order(&buy_client_order_id)
+            .live_order(&buy_internal_order_id)
             .unwrap();
         assert_eq!(order.filled_quantity, 0.002);
         assert_eq!(
@@ -1181,8 +1181,8 @@ mod tests {
         )
         .unwrap();
         bot.on_depth_snapshot(&depth_snapshot()).unwrap();
-        let buy_client_order_id = match &bot.runner.venue.client().calls[0] {
-            KuruCall::SubmitLimit(request) => request.client_order_id.clone(),
+        let buy_internal_order_id = match &bot.runner.venue.client().calls[0] {
+            KuruCall::SubmitLimit(request) => request.internal_order_id.clone(),
             call => panic!("expected first call to submit a limit order, got {call:?}"),
         };
         bot.runner
@@ -1191,7 +1191,7 @@ mod tests {
             .events
             .push_back(KuruOrderEvent::Accepted {
                 timestamp: 1_711_000_000_000_000_000,
-                client_order_id: buy_client_order_id.clone(),
+                internal_order_id: buy_internal_order_id.clone(),
                 venue_order_id: VenueOrderId::from("396558"),
                 transaction_hash: Some("0xsubmit".to_owned()),
             });
@@ -1234,7 +1234,7 @@ mod tests {
             .runner
             .engine
             .order_manager
-            .live_order(&buy_client_order_id)
+            .live_order(&buy_internal_order_id)
             .unwrap();
         assert_eq!(order.filled_quantity, 0.002);
         let fills = kuru_market_data_order_fill_events(

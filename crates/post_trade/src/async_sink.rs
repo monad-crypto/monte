@@ -209,8 +209,8 @@ mod tests {
     use super::*;
     use crate::{ActionRecord, ActionTriggerType, ActionType, BboRecord, RecordStrategyMode};
     use algo_mm_core::{
-        ActionLifecycleTimestamps, ActorId, ClientOrderId, InstrumentId, OrderType, Side, SignalId,
-        StrategyId, TimeInForce,
+        ActionLifecycleTimestamps, ActorId, InstrumentId, InternalOrderId, OrderType, Side,
+        SignalId, StrategyId, TimeInForce,
     };
     use std::sync::{Arc, Condvar, Mutex};
 
@@ -233,9 +233,9 @@ mod tests {
                 strategy_mode: RecordStrategyMode::Normal,
                 action_type: ActionType::Submit,
                 trigger_type: ActionTriggerType::MarketData,
-                client_order_id: Some(ClientOrderId::from("Strategy:s|Quoter:q|buy|1")),
+                internal_order_id: Some(InternalOrderId::from("Strategy:s|Quoter:q|buy|1")),
                 venue_order_id: None,
-                parent_client_order_id: None,
+                parent_internal_order_id: None,
                 instrument: InstrumentId::from("KURU.MONUSDC"),
                 side: Side::Buy,
                 price: Some(99.98),
@@ -356,9 +356,9 @@ mod tests {
             strategy_mode: RecordStrategyMode::Normal,
             action_type: ActionType::Submit,
             trigger_type: ActionTriggerType::MarketData,
-            client_order_id: Some(ClientOrderId::from("Strategy:s|Quoter:q|buy|1")),
+            internal_order_id: Some(InternalOrderId::from("Strategy:s|Quoter:q|buy|1")),
             venue_order_id: None,
-            parent_client_order_id: None,
+            parent_internal_order_id: None,
             instrument: InstrumentId::from("KURU.MONUSDC"),
             side: Side::Buy,
             price: Some(99.98),

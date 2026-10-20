@@ -3,7 +3,7 @@ use crate::{
     GenericReplace, OrderEvent, OrderRequest, ReplaceOrderRequest, SubmitOrderRequest,
 };
 use algo_mm_core::{
-    ActionLifecycleTimestamps, ClientOrderId, ResponseLifecycleTimestamps, Timestamp,
+    ActionLifecycleTimestamps, InternalOrderId, ResponseLifecycleTimestamps, Timestamp,
 };
 use std::collections::VecDeque;
 
@@ -15,14 +15,14 @@ pub struct TimedOrderEvent {
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct TimedActionLifecycle {
-    pub client_order_id: ClientOrderId,
+    pub internal_order_id: InternalOrderId,
     pub timing: ActionLifecycleTimestamps,
 }
 
 impl TimedActionLifecycle {
-    pub fn new(client_order_id: ClientOrderId, timing: ActionLifecycleTimestamps) -> Self {
+    pub fn new(internal_order_id: InternalOrderId, timing: ActionLifecycleTimestamps) -> Self {
         Self {
-            client_order_id,
+            internal_order_id,
             timing,
         }
     }
@@ -81,15 +81,15 @@ pub trait ExecutionVenue {
     /// example into one on-chain transaction, override this. On failure, report
     /// every request already queued or completed locally in `BatchSendError`.
     fn send_batch(&mut self, requests: &[OrderRequest]) -> Result<(), BatchSendError> {
-        let mut sent_client_order_ids = Vec::new();
+        let mut sent_internal_order_ids = Vec::new();
         for request in requests {
             if let Err(error) = self.send(request.clone()) {
                 return Err(BatchSendError {
                     error,
-                    sent_client_order_ids,
+                    sent_internal_order_ids,
                 });
             }
-            sent_client_order_ids.push(request.client_order_id().clone());
+            sent_internal_order_ids.push(request.internal_order_id().clone());
         }
         Ok(())
     }

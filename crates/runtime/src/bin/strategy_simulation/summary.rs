@@ -97,7 +97,7 @@ impl InstrumentStatsBuilder {
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct SimulationSummaryBuilder {
     stats: BTreeMap<InstrumentId, InstrumentStatsBuilder>,
-    instruments_by_client_order_id: BTreeMap<String, InstrumentId>,
+    instruments_by_internal_order_id: BTreeMap<String, InstrumentId>,
 }
 
 impl SimulationSummaryBuilder {
@@ -105,14 +105,14 @@ impl SimulationSummaryBuilder {
         let ending_positions = ending_positions(engine);
         Self {
             stats: initial_instrument_stats(engine, &ending_positions),
-            instruments_by_client_order_id: BTreeMap::new(),
+            instruments_by_internal_order_id: BTreeMap::new(),
         }
     }
 
     pub(crate) fn record_action(&mut self, record: &ActionRecord) {
-        if let Some(client_order_id) = record.client_order_id.as_ref() {
-            self.instruments_by_client_order_id
-                .insert(client_order_id.to_string(), record.instrument.clone());
+        if let Some(internal_order_id) = record.internal_order_id.as_ref() {
+            self.instruments_by_internal_order_id
+                .insert(internal_order_id.to_string(), record.instrument.clone());
         }
         if matches!(
             record.action_type,
@@ -140,13 +140,15 @@ impl SimulationSummaryBuilder {
     }
 
     pub(crate) fn record_response(&mut self, response: &SimulationResponseRecord) -> Result<()> {
-        let Some((client_order_id, update)) = response_stats_update(response) else {
+        let Some((internal_order_id, update)) = response_stats_update(response) else {
             return Ok(());
         };
         let instrument = self
-            .instruments_by_client_order_id
-            .get(client_order_id)
-            .with_context(|| format!("response for unknown client order id {client_order_id}"))?;
+            .instruments_by_internal_order_id
+            .get(internal_order_id)
+            .with_context(|| {
+                format!("response for unknown internal order ID {internal_order_id}")
+            })?;
         let builder = self
             .stats
             .entry(instrument.clone())
@@ -215,23 +217,23 @@ type StatsUpdate = fn(&mut InstrumentStatsBuilder);
 fn response_stats_update(response: &SimulationResponseRecord) -> Option<(&str, StatsUpdate)> {
     match response {
         SimulationResponseRecord::Accepted {
-            client_order_id, ..
-        } => Some((client_order_id.as_str(), |builder| {
+            internal_order_id, ..
+        } => Some((internal_order_id.as_str(), |builder| {
             builder.num_submit_successes += 1;
         })),
         SimulationResponseRecord::Rejected {
-            client_order_id, ..
-        } => Some((client_order_id.as_str(), |builder| {
+            internal_order_id, ..
+        } => Some((internal_order_id.as_str(), |builder| {
             builder.num_submit_rejects += 1;
         })),
         SimulationResponseRecord::CancelAccepted {
-            client_order_id, ..
-        } => Some((client_order_id.as_str(), |builder| {
+            internal_order_id, ..
+        } => Some((internal_order_id.as_str(), |builder| {
             builder.num_cancel_successes += 1;
         })),
         SimulationResponseRecord::CancelRejected {
-            client_order_id, ..
-        } => Some((client_order_id.as_str(), |builder| {
+            internal_order_id, ..
+        } => Some((internal_order_id.as_str(), |builder| {
             builder.num_cancel_rejects += 1;
         })),
         SimulationResponseRecord::Expired { .. } | SimulationResponseRecord::Fill(_) => None,

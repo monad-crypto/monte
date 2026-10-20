@@ -75,7 +75,7 @@ pub(super) fn encode(
     for cancel in cancels {
         cancel_ids.push(u128::from(parse_kuru_order_id(&cancel.venue_order_id)?));
         legs.push(PendingKuruTransaction::cancel(
-            cancel.client_order_id.clone(),
+            cancel.internal_order_id.clone(),
         ));
     }
     let (mut buy_prices, mut buy_sizes, mut buy_legs) = (Vec::new(), Vec::new(), Vec::new());
@@ -84,7 +84,8 @@ pub(super) fn encode(
         let price = scale_to_raw_u32("price", submit.price, u128::from(params.price_precision))?;
         let size = scale_to_raw_u128("size", submit.size, params.size_precision)?;
         ensure_u96("size", size)?;
-        let leg = PendingKuruTransaction::submit_limit(submit.client_order_id.clone(), submit.side);
+        let leg =
+            PendingKuruTransaction::submit_limit(submit.internal_order_id.clone(), submit.side);
         if submit.is_buy {
             buy_prices.push(u128::from(price));
             buy_sizes.push(size);
@@ -161,7 +162,7 @@ pub(super) fn events_from_receipt(
                 if canceled {
                     KuruOrderEvent::CancelAccepted {
                         timestamp,
-                        client_order_id: leg.client_order_id.clone(),
+                        internal_order_id: leg.internal_order_id.clone(),
                         transaction_hash: Some(tx_hash.clone()),
                     }
                 } else {
@@ -176,7 +177,7 @@ pub(super) fn events_from_receipt(
                 {
                     Some(index) => KuruOrderEvent::Accepted {
                         timestamp,
-                        client_order_id: leg.client_order_id.clone(),
+                        internal_order_id: leg.internal_order_id.clone(),
                         venue_order_id: VenueOrderId::from(created.remove(index).1.to_string()),
                         transaction_hash: Some(tx_hash.clone()),
                     },
@@ -226,7 +227,7 @@ mod tests {
     fn cancel(id: &str, venue_order_id: u64) -> KuruCancelOrderRequest {
         KuruCancelOrderRequest {
             timestamp: 1,
-            client_order_id: ClientOrderId::from(id),
+            internal_order_id: InternalOrderId::from(id),
             venue_order_id: VenueOrderId::from(venue_order_id.to_string()),
             instrument: InstrumentId::from("KURU.MONUSDC"),
             market_address: MARKET.to_owned(),
@@ -238,7 +239,7 @@ mod tests {
     fn limit(id: &str, side: Side, price: f64, size: f64) -> KuruLimitOrderRequest {
         KuruLimitOrderRequest {
             timestamp: 1,
-            client_order_id: ClientOrderId::from(id),
+            internal_order_id: InternalOrderId::from(id),
             instrument: InstrumentId::from("KURU.MONUSDC"),
             market_address: MARKET.to_owned(),
             side,
@@ -288,7 +289,7 @@ mod tests {
         assert_eq!(hex::encode(&data), expected);
         let ids: Vec<&str> = legs
             .iter()
-            .map(|leg| leg.client_order_id.as_str())
+            .map(|leg| leg.internal_order_id.as_str())
             .collect();
         assert_eq!(ids, ["c1", "c2", "b1", "s1"]);
     }
@@ -319,10 +320,10 @@ mod tests {
 
     fn legs() -> Vec<PendingKuruTransaction> {
         vec![
-            PendingKuruTransaction::cancel(ClientOrderId::from("c1")),
-            PendingKuruTransaction::cancel(ClientOrderId::from("c2")),
-            PendingKuruTransaction::submit_limit(ClientOrderId::from("b1"), Side::Buy),
-            PendingKuruTransaction::submit_limit(ClientOrderId::from("s1"), Side::Sell),
+            PendingKuruTransaction::cancel(InternalOrderId::from("c1")),
+            PendingKuruTransaction::cancel(InternalOrderId::from("c2")),
+            PendingKuruTransaction::submit_limit(InternalOrderId::from("b1"), Side::Buy),
+            PendingKuruTransaction::submit_limit(InternalOrderId::from("s1"), Side::Sell),
         ]
     }
 
@@ -347,23 +348,23 @@ mod tests {
             .iter()
             .map(|event| match event {
                 KuruOrderEvent::CancelAccepted {
-                    client_order_id, ..
+                    internal_order_id, ..
                 } => {
-                    format!("{client_order_id} canceled")
+                    format!("{internal_order_id} canceled")
                 }
                 KuruOrderEvent::CancelRejected {
-                    client_order_id,
+                    internal_order_id,
                     reason,
                     ..
                 } => {
-                    format!("{client_order_id} cancel rejected: {reason}")
+                    format!("{internal_order_id} cancel rejected: {reason}")
                 }
                 KuruOrderEvent::Accepted {
-                    client_order_id,
+                    internal_order_id,
                     venue_order_id,
                     ..
                 } => {
-                    format!("{client_order_id} accepted as {venue_order_id}")
+                    format!("{internal_order_id} accepted as {venue_order_id}")
                 }
                 other => format!("{other:?}"),
             })
@@ -399,7 +400,7 @@ mod tests {
         let submit = |post_only| {
             OrderRequest::Submit(SubmitOrderRequest {
                 timestamp: 1,
-                client_order_id: ClientOrderId::from("new"),
+                internal_order_id: InternalOrderId::from("new"),
                 actor_id: ActorId::from("Quoter:q"),
                 instrument: InstrumentId::from("KURU.MONUSDC"),
                 side: Side::Sell,
@@ -412,7 +413,7 @@ mod tests {
         };
         let cancel = OrderRequest::Cancel(CancelOrderRequest {
             timestamp: 1,
-            client_order_id: ClientOrderId::from("old"),
+            internal_order_id: InternalOrderId::from("old"),
             venue_order_id: Some(VenueOrderId::from("42")),
             actor_id: ActorId::from("Quoter:q"),
             instrument: InstrumentId::from("KURU.MONUSDC"),
@@ -423,7 +424,7 @@ mod tests {
             .unwrap()
             .unwrap();
         assert_eq!(cancels[0].venue_order_id.as_str(), "42");
-        assert_eq!(submits[0].client_order_id.as_str(), "new");
+        assert_eq!(submits[0].internal_order_id.as_str(), "new");
         assert_eq!(batchable(&[submit(true)], &market).unwrap(), None);
         assert_eq!(
             batchable(&[cancel.clone(), submit(false)], &market).unwrap(),

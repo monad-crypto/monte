@@ -107,7 +107,7 @@ fn filled_event(
 ) -> KuruOrderEvent {
     KuruOrderEvent::Filled {
         timestamp: receipt.timestamp,
-        client_order_id: leg.client_order_id.clone(),
+        internal_order_id: leg.internal_order_id.clone(),
         fill_id: fill_id(fill.trade_id),
         side: leg.side.unwrap_or(if fill.maker_is_buy {
             Side::Sell
@@ -147,13 +147,13 @@ fn leg_events(
         .map(|(fill, fee)| filled_event(params, receipt, leg, fill, *fee));
     let accepted = |venue_order_id: String| KuruOrderEvent::Accepted {
         timestamp,
-        client_order_id: leg.client_order_id.clone(),
+        internal_order_id: leg.internal_order_id.clone(),
         venue_order_id: VenueOrderId::from(venue_order_id),
         transaction_hash: Some(tx_hash.clone()),
     };
     let expired = KuruOrderEvent::Expired {
         timestamp,
-        client_order_id: leg.client_order_id.clone(),
+        internal_order_id: leg.internal_order_id.clone(),
         transaction_hash: Some(tx_hash.clone()),
     };
     match kind {
@@ -161,14 +161,14 @@ fn leg_events(
             (Some(Outcome::Cancelled), Some(removed)) if removed.order_id == order_id => {
                 vec![KuruOrderEvent::CancelAccepted {
                     timestamp,
-                    client_order_id: leg.client_order_id.clone(),
+                    internal_order_id: leg.internal_order_id.clone(),
                     transaction_hash: Some(tx_hash),
                 }]
             }
             (Some(Outcome::Cancelled), Some(removed)) => {
                 eprintln!(
                     "KURU2 cancel {} for order {order_id} removed order {} instead",
-                    leg.client_order_id, removed.order_id
+                    leg.internal_order_id, removed.order_id
                 );
                 vec![leg.rejected(timestamp, NOT_LIVE_REASON, tx_hash)]
             }

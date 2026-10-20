@@ -1,5 +1,5 @@
 use crate::OrderStatus;
-use algo_mm_core::ClientOrderId;
+use algo_mm_core::InternalOrderId;
 use std::fmt;
 
 #[derive(Clone, Debug, PartialEq)]
@@ -8,9 +8,9 @@ pub enum OrderManagerError {
         field: &'static str,
         message: String,
     },
-    UnknownOrder(ClientOrderId),
+    UnknownOrder(InternalOrderId),
     InvalidTransition {
-        client_order_id: ClientOrderId,
+        internal_order_id: InternalOrderId,
         status: OrderStatus,
         event: &'static str,
     },
@@ -22,17 +22,17 @@ impl fmt::Display for OrderManagerError {
             Self::InvalidOrder { field, message } => {
                 write!(f, "invalid order field {field}: {message}")
             }
-            Self::UnknownOrder(client_order_id) => {
-                write!(f, "unknown order {client_order_id}")
+            Self::UnknownOrder(internal_order_id) => {
+                write!(f, "unknown order {internal_order_id}")
             }
             Self::InvalidTransition {
-                client_order_id,
+                internal_order_id,
                 status,
                 event,
             } => {
                 write!(
                     f,
-                    "cannot apply {event} to order {client_order_id} in status {status:?}"
+                    "cannot apply {event} to order {internal_order_id} in status {status:?}"
                 )
             }
         }
@@ -68,18 +68,18 @@ impl std::error::Error for ExecutionError {}
 
 /// A failed batch may already have queued some requests. Keep their action
 /// records until timing arrives. Locally completed requests (such as suppressed
-/// cancels) also belong in `sent_client_order_ids`.
+/// cancels) also belong in `sent_internal_order_ids`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct BatchSendError<E = ExecutionError> {
     pub error: E,
-    pub sent_client_order_ids: Vec<ClientOrderId>,
+    pub sent_internal_order_ids: Vec<InternalOrderId>,
 }
 
 impl<E> From<E> for BatchSendError<E> {
     fn from(error: E) -> Self {
         Self {
             error,
-            sent_client_order_ids: Vec::new(),
+            sent_internal_order_ids: Vec::new(),
         }
     }
 }

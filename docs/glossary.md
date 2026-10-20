@@ -273,14 +273,23 @@ telemetry freshness.
 **Action**: an order request the strategy sends, as recorded in post-trade
 output. **Response**: the venue's reply, as recorded in post-trade output.
 
+**Internal order ID**: our ID for one of our orders (`InternalOrderId`,
+`internal_order_id`), assigned by the order manager, such as
+`Strategy:s|Quoter:q|buy|2`. Venues never see it.
+Replaces: client order ID, `ClientOrderId`, `client_order_id`. A venue's own
+ID for our order is a **venue order ID** (`venue_order_id`), including
+Crystal's cloid. A venue field named client order ID, such as KURU2's
+`bytes32 clientOrderId`, keeps the venue's name. `order_id` (`OrderId`) is any
+order in market data.
+
 **Resting**: an order on the book.
 Replaces: the `Live` variant of `OrderStatus` and `ActorOrderStatus`.
 
 **Modify**: an actor's request to move a resting order to a new price or
 size (`ModifyLimit`). The order manager carries it out as a **replace**
 (`ReplaceOrderRequest`): it cancels the **parent** order and submits a new
-order that names it (`parent_client_order_id`). The new order has its own
-client order ID; on a venue with a native modify both go out as one request.
+order that names it (`parent_internal_order_id`). The new order has its own
+internal order ID; on a venue with a native modify both go out as one request.
 Replaces: `ModifyOrderRequest`, `PendingModify`, `ModifyAccepted`, and
 `ModifyRejected`.
 

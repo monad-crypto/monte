@@ -5,7 +5,7 @@ mod quoter;
 pub use aggressor::Aggressor;
 pub use quoter::{Quoter, QuoterPriceChangeMode};
 
-use algo_mm_core::{ActorId, BookEvent, ClientOrderId, InstrumentId, Side, Timestamp};
+use algo_mm_core::{ActorId, BookEvent, InstrumentId, InternalOrderId, Side, Timestamp};
 use algo_mm_signals::SignalSnapshot;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -42,14 +42,14 @@ impl StrategyMode {
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct RestingOrder {
-    pub client_order_id: ClientOrderId,
+    pub internal_order_id: InternalOrderId,
     pub side: Side,
     pub price: f64,
     pub quantity: f64,
     pub status: ActorOrderStatus,
     /// For the new order of a modify, the order it replaces. Until the venue
     /// answers, both are listed, but at most one of them can end up resting.
-    pub parent_client_order_id: Option<ClientOrderId>,
+    pub parent_internal_order_id: Option<InternalOrderId>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -98,7 +98,7 @@ pub enum OrderIntent {
     CancelOrder {
         actor_id: ActorId,
         instrument: InstrumentId,
-        client_order_id: ClientOrderId,
+        internal_order_id: InternalOrderId,
     },
     SubmitIoc {
         actor_id: ActorId,
@@ -135,7 +135,7 @@ pub enum ActorOrderEventKind {
 #[derive(Clone, Debug, PartialEq)]
 pub struct ActorOrderEvent {
     pub timestamp: Timestamp,
-    pub client_order_id: ClientOrderId,
+    pub internal_order_id: InternalOrderId,
     pub actor_id: ActorId,
     pub instrument: InstrumentId,
     pub side: Side,
@@ -549,20 +549,20 @@ mod tests {
         let quoter = Quoter::new(sample_actor_params("Quoter:q1"), 0.75);
         let resting = vec![
             RestingOrder {
-                client_order_id: ClientOrderId::from("resting-buy"),
+                internal_order_id: InternalOrderId::from("resting-buy"),
                 side: Side::Buy,
                 price: 99.99,
                 quantity: 1000.0,
                 status: ActorOrderStatus::Resting,
-                parent_client_order_id: None,
+                parent_internal_order_id: None,
             },
             RestingOrder {
-                client_order_id: ClientOrderId::from("resting-sell"),
+                internal_order_id: InternalOrderId::from("resting-sell"),
                 side: Side::Sell,
                 price: 100.01,
                 quantity: 1000.0,
                 status: ActorOrderStatus::Resting,
-                parent_client_order_id: None,
+                parent_internal_order_id: None,
             },
         ];
 
@@ -654,12 +654,12 @@ mod tests {
     fn quoter_waits_for_pending_submit_before_repricing() {
         let quoter = sample_quoter();
         let pending_buy = RestingOrder {
-            client_order_id: ClientOrderId::from("pending-buy"),
+            internal_order_id: InternalOrderId::from("pending-buy"),
             side: Side::Buy,
             price: 100.0,
             quantity: 1000.0,
             status: ActorOrderStatus::PendingSubmit,
-            parent_client_order_id: None,
+            parent_internal_order_id: None,
         };
 
         let mut context = ctx(
@@ -675,15 +675,15 @@ mod tests {
     }
 
     #[test]
-    fn quoter_can_reprice_pending_submit_when_venue_can_cancel_by_client_order_id() {
+    fn quoter_can_reprice_pending_submit_when_venue_can_cancel_by_internal_order_id() {
         let quoter = sample_quoter();
         let pending_buy = RestingOrder {
-            client_order_id: ClientOrderId::from("pending-buy"),
+            internal_order_id: InternalOrderId::from("pending-buy"),
             side: Side::Buy,
             price: 100.0,
             quantity: 1000.0,
             status: ActorOrderStatus::PendingSubmit,
-            parent_client_order_id: None,
+            parent_internal_order_id: None,
         };
 
         let intents = quoter.on_signal_update(&ctx(
@@ -727,7 +727,7 @@ mod tests {
             ),
             &ActorOrderEvent {
                 timestamp: 10,
-                client_order_id: ClientOrderId::from("accepted-buy"),
+                internal_order_id: InternalOrderId::from("accepted-buy"),
                 actor_id: ActorId::from("Quoter:q1"),
                 instrument: InstrumentId::from("KURU.MONUSDC"),
                 side: Side::Buy,
@@ -893,7 +893,7 @@ mod tests {
             ),
             &ActorOrderEvent {
                 timestamp: 10,
-                client_order_id: ClientOrderId::from("old-buy"),
+                internal_order_id: InternalOrderId::from("old-buy"),
                 actor_id: ActorId::from("Quoter:q1"),
                 instrument: InstrumentId::from("KURU.MONUSDC"),
                 side: Side::Buy,
@@ -925,20 +925,20 @@ mod tests {
             QuoterPriceChangeMode::SubmitThenCancel,
         );
         let old_buy = RestingOrder {
-            client_order_id: ClientOrderId::from("old-buy"),
+            internal_order_id: InternalOrderId::from("old-buy"),
             side: Side::Buy,
             price: 100.0,
             quantity: 1000.0,
             status: ActorOrderStatus::Resting,
-            parent_client_order_id: None,
+            parent_internal_order_id: None,
         };
         let desired_buy = RestingOrder {
-            client_order_id: ClientOrderId::from("new-buy"),
+            internal_order_id: InternalOrderId::from("new-buy"),
             side: Side::Buy,
             price: 99.98,
             quantity: 1000.0,
             status: ActorOrderStatus::PendingSubmit,
-            parent_client_order_id: None,
+            parent_internal_order_id: None,
         };
 
         assert_eq!(
@@ -988,7 +988,7 @@ mod tests {
             ),
             &ActorOrderEvent {
                 timestamp: 10,
-                client_order_id: ClientOrderId::from("new-buy"),
+                internal_order_id: InternalOrderId::from("new-buy"),
                 actor_id: ActorId::from("Quoter:q1"),
                 instrument: InstrumentId::from("KURU.MONUSDC"),
                 side: Side::Buy,
@@ -1004,7 +1004,7 @@ mod tests {
             vec![OrderIntent::CancelOrder {
                 actor_id: ActorId::from("Quoter:q1"),
                 instrument: InstrumentId::from("KURU.MONUSDC"),
-                client_order_id: ClientOrderId::from("old-buy"),
+                internal_order_id: InternalOrderId::from("old-buy"),
             }]
         );
     }
@@ -1158,12 +1158,12 @@ mod tests {
 
     fn resting_order(side: Side, price: f64, quantity: f64) -> RestingOrder {
         RestingOrder {
-            client_order_id: ClientOrderId::from(format!("resting-{side:?}-{price}")),
+            internal_order_id: InternalOrderId::from(format!("resting-{side:?}-{price}")),
             side,
             price,
             quantity,
             status: ActorOrderStatus::Resting,
-            parent_client_order_id: None,
+            parent_internal_order_id: None,
         }
     }
 

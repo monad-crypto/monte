@@ -58,7 +58,7 @@ pub(super) fn apply(
             order.live = true;
             events.push(OrderEvent::Accepted {
                 timestamp,
-                client_order_id: id.clone(),
+                internal_order_id: id.clone(),
                 venue_order_id: VenueOrderId::from(receipt.transaction_hash.clone()),
                 transaction_hash: tx.clone(),
             });
@@ -125,7 +125,7 @@ pub(super) fn apply(
                         order.live = true;
                         events.push(OrderEvent::Accepted {
                             timestamp,
-                            client_order_id: id,
+                            internal_order_id: id,
                             venue_order_id: VenueOrderId::from(cloid.to_string()),
                             transaction_hash: tx.clone(),
                         });
@@ -138,7 +138,7 @@ pub(super) fn apply(
                         order.live = false;
                         events.push(OrderEvent::CancelAccepted {
                             timestamp,
-                            client_order_id: id,
+                            internal_order_id: id,
                             transaction_hash: tx.clone(),
                         });
                     }
@@ -146,7 +146,7 @@ pub(super) fn apply(
                         order.live = false;
                         events.push(OrderEvent::Expired {
                             timestamp,
-                            client_order_id: id,
+                            internal_order_id: id,
                             transaction_hash: tx.clone(),
                         });
                     }
@@ -196,7 +196,7 @@ pub(super) fn apply(
                 order.live = remaining != 0;
                 events.push(OrderEvent::Filled {
                     timestamp,
-                    client_order_id: id,
+                    internal_order_id: id,
                     fill_id: format!("{}:{index}", receipt.transaction_hash),
                     liquidity: FillLiquidity::Passive,
                     side,
@@ -229,7 +229,7 @@ pub(super) fn apply(
                 order.remaining -= quantity;
                 events.push(OrderEvent::Filled {
                     timestamp,
-                    client_order_id: id.clone(),
+                    internal_order_id: id.clone(),
                     fill_id: format!("{}:{index}", receipt.transaction_hash),
                     liquidity: FillLiquidity::Aggressive,
                     side,
@@ -259,7 +259,7 @@ pub(super) fn apply(
             if order.remaining > 0.0 {
                 events.push(OrderEvent::Expired {
                     timestamp,
-                    client_order_id: id,
+                    internal_order_id: id,
                     transaction_hash: tx,
                 });
             }
@@ -272,7 +272,7 @@ pub(super) fn apply(
             if matches!(action, Action::Cancel) && !order.live {
                 events.push(OrderEvent::CancelAccepted {
                     timestamp,
-                    client_order_id: id,
+                    internal_order_id: id,
                     transaction_hash: tx,
                 });
             } else {
@@ -295,8 +295,8 @@ pub(super) fn apply(
 fn cloid_owner(
     state: &State,
     cloid: u16,
-    pending_id: Option<&ClientOrderId>,
-) -> Result<Option<ClientOrderId>> {
+    pending_id: Option<&InternalOrderId>,
+) -> Result<Option<InternalOrderId>> {
     if cloid == 0 {
         return Ok(None);
     }
@@ -386,7 +386,7 @@ fn unmatched_replace(
 }
 
 fn rejected(
-    id: ClientOrderId,
+    id: InternalOrderId,
     action: &Action,
     timestamp: u64,
     transaction_hash: Option<String>,
@@ -396,13 +396,13 @@ fn rejected(
     match action {
         Action::Submit | Action::Replace { .. } => OrderEvent::Rejected {
             timestamp,
-            client_order_id: id,
+            internal_order_id: id,
             reason,
             transaction_hash,
         },
         Action::Cancel => OrderEvent::CancelRejected {
             timestamp,
-            client_order_id: id,
+            internal_order_id: id,
             reason,
             transaction_hash,
         },

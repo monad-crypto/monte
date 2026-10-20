@@ -668,11 +668,11 @@ fn project_cancelled_sell_quantity(
             side: Side::Sell, ..
         } => preferred_resting_quantity(slot, Side::Sell).unwrap_or(0.0),
         OrderIntent::CancelOrder {
-            client_order_id, ..
+            internal_order_id, ..
         } => slot
             .resting_orders
             .iter()
-            .find(|order| order.client_order_id == *client_order_id && order.side == Side::Sell)
+            .find(|order| order.internal_order_id == *internal_order_id && order.side == Side::Sell)
             .map(|order| order.quantity)
             .unwrap_or(0.0),
         OrderIntent::CancelAllForActor { .. } => slot
@@ -699,8 +699,8 @@ fn working_sell_quantity_of(orders: &[RestingOrder]) -> f64 {
     let total: f64 = sells().map(|order| order.quantity).sum();
     let overlap: f64 = sells()
         .filter_map(|child| {
-            let parent_id = child.parent_client_order_id.as_ref()?;
-            let parent = sells().find(|order| &order.client_order_id == parent_id)?;
+            let parent_id = child.parent_internal_order_id.as_ref()?;
+            let parent = sells().find(|order| &order.internal_order_id == parent_id)?;
             Some(parent.quantity.min(child.quantity))
         })
         .sum();

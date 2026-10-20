@@ -150,8 +150,8 @@ Cancels are also scheduled:
 - If the order disappears before the scheduled cancel arrives, the simulator
   emits `CancelRejected` at cancel visibility time.
 
-A modify replaces the old order with a new one, which has its own client order
-ID and the old order's exchange order ID:
+A modify replaces the old order with a new one, which has its own internal
+order ID and the old order's exchange order ID:
 
 - The default modify latency is the cancel latency.
 - At visibility time, the old order leaves the book (`CancelAccepted`) and the

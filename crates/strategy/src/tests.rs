@@ -5,7 +5,7 @@ use algo_mm_actors::{
 };
 use algo_mm_config::{SignalConfig, StrategyConfig};
 use algo_mm_core::{
-    ActorId, BookEvent, BookLevel, ClientOrderId, OrderType, Side, TimeInForce, VenueOrderId,
+    ActorId, BookEvent, BookLevel, InternalOrderId, OrderType, Side, TimeInForce, VenueOrderId,
 };
 use algo_mm_execution::{
     CancelOrderIdentifier, FillLiquidity, OrderEvent, OrderManager, OrderRequest,
@@ -374,12 +374,12 @@ fn runtime_treats_cancel_and_replacement_sell_as_repricing_for_short_limits() {
             0.01,
         )
         .with_resting_orders(vec![RestingOrder {
-            client_order_id: ClientOrderId::from("resting-sell"),
+            internal_order_id: InternalOrderId::from("resting-sell"),
             side: Side::Sell,
             price: 100.0,
             quantity: 100.0,
             status: ActorOrderStatus::Resting,
-            parent_client_order_id: None,
+            parent_internal_order_id: None,
         }]),
     );
 
@@ -428,20 +428,20 @@ fn runtime_short_limit_counts_a_modify_in_flight_once() {
         )
         .with_resting_orders(vec![
             RestingOrder {
-                client_order_id: ClientOrderId::from("old-sell"),
+                internal_order_id: InternalOrderId::from("old-sell"),
                 side: Side::Sell,
                 price: 100.0,
                 quantity: 100.0,
                 status: ActorOrderStatus::PendingCancel,
-                parent_client_order_id: None,
+                parent_internal_order_id: None,
             },
             RestingOrder {
-                client_order_id: ClientOrderId::from("new-sell"),
+                internal_order_id: InternalOrderId::from("new-sell"),
                 side: Side::Sell,
                 price: 101.0,
                 quantity: 120.0,
                 status: ActorOrderStatus::PendingSubmit,
-                parent_client_order_id: Some(ClientOrderId::from("old-sell")),
+                parent_internal_order_id: Some(InternalOrderId::from("old-sell")),
             },
         ]),
     );
@@ -477,12 +477,12 @@ fn runtime_short_limit_for_modify_counts_only_added_sell_quantity() {
             0.01,
         )
         .with_resting_orders(vec![RestingOrder {
-            client_order_id: ClientOrderId::from("resting-sell"),
+            internal_order_id: InternalOrderId::from("resting-sell"),
             side: Side::Sell,
             price: 100.0,
             quantity: 100.0,
             status: ActorOrderStatus::Resting,
-            parent_client_order_id: None,
+            parent_internal_order_id: None,
         }]),
     );
 
@@ -611,7 +611,7 @@ fn runtime_routes_order_events_to_owner_actor() {
     let fair_values = BTreeMap::from([(SignalId::from("Midpoint:fair"), fair_value(100.0, true))]);
     let event = ActorOrderEvent {
         timestamp: 42,
-        client_order_id: ClientOrderId::from("Strategy:test|Actor:probe|buy|1"),
+        internal_order_id: InternalOrderId::from("Strategy:test|Actor:probe|buy|1"),
         actor_id: ActorId::from("Actor:probe"),
         instrument: InstrumentId::from("KURU.MONUSDC"),
         side: Side::Buy,
@@ -691,7 +691,7 @@ fn runtime_wakes_all_actors_after_fill_order_event() {
     ]);
     let event = ActorOrderEvent {
         timestamp: 42,
-        client_order_id: ClientOrderId::from("Strategy:test|Actor:kuru|buy|1"),
+        internal_order_id: InternalOrderId::from("Strategy:test|Actor:kuru|buy|1"),
         actor_id: ActorId::from("Actor:kuru"),
         instrument: InstrumentId::from("KURU.MONUSDC"),
         side: Side::Buy,
@@ -738,18 +738,18 @@ fn quoter_replenishes_fully_filled_side_on_fill_wakeup() {
             0.01,
         )
         .with_resting_orders(vec![RestingOrder {
-            client_order_id: ClientOrderId::from("resting-sell"),
+            internal_order_id: InternalOrderId::from("resting-sell"),
             side: Side::Sell,
             price: 100.02,
             quantity: 1000.0,
             status: ActorOrderStatus::Resting,
-            parent_client_order_id: None,
+            parent_internal_order_id: None,
         }]),
     );
     let fair_values = BTreeMap::from([(SignalId::from("Midpoint:fair"), fair_value(100.0, true))]);
     let event = ActorOrderEvent {
         timestamp: 42,
-        client_order_id: ClientOrderId::from("Strategy:test|Quoter:q1|buy|1"),
+        internal_order_id: InternalOrderId::from("Strategy:test|Quoter:q1|buy|1"),
         actor_id: ActorId::from("Quoter:q1"),
         instrument: InstrumentId::from("KURU.MONUSDC"),
         side: Side::Buy,
@@ -2172,13 +2172,13 @@ fn requote_after_buy_reject(reason: &str) -> (StrategyEngine, StrategyEngineCycl
             _ => None,
         })
         .unwrap();
-    let buy_order_id = buy_request.client_order_id.clone();
+    let buy_order_id = buy_request.internal_order_id.clone();
     let buy_price = buy_request.price;
 
     let reject_cycle = engine
         .on_order_event(OrderEvent::Rejected {
             timestamp: 6,
-            client_order_id: buy_order_id,
+            internal_order_id: buy_order_id,
             reason: reason.to_owned(),
             transaction_hash: None,
         })
@@ -2749,20 +2749,20 @@ fn engine_applies_order_events_to_execution_and_strategy_state() {
         OrderRequest::Submit(request) => {
             assert_eq!(request.order_type, OrderType::Limit);
             assert_eq!(request.time_in_force, TimeInForce::Gtc);
-            (request.client_order_id.clone(), request.price)
+            (request.internal_order_id.clone(), request.price)
         }
         OrderRequest::Replace(_) => panic!("expected submit request"),
         OrderRequest::Cancel(_) => panic!("expected submit request"),
     };
     assert_eq!(
         buy_order_id,
-        ClientOrderId::from("Strategy:engine|Quoter:engine|buy|1")
+        InternalOrderId::from("Strategy:engine|Quoter:engine|buy|1")
     );
 
     engine
         .on_order_event(OrderEvent::Accepted {
             timestamp: 6,
-            client_order_id: buy_order_id.clone(),
+            internal_order_id: buy_order_id.clone(),
             venue_order_id: VenueOrderId::from("venue-buy-1"),
             transaction_hash: None,
         })
@@ -2770,7 +2770,7 @@ fn engine_applies_order_events_to_execution_and_strategy_state() {
     let fill_cycle = engine
         .on_order_event(OrderEvent::Filled {
             timestamp: 7,
-            client_order_id: buy_order_id.clone(),
+            internal_order_id: buy_order_id.clone(),
             fill_id: "fill-1".to_owned(),
             liquidity: FillLiquidity::Unknown,
             side: Side::Buy,
@@ -2809,7 +2809,7 @@ fn engine_applies_order_events_to_execution_and_strategy_state() {
     let duplicate_fill_cycle = engine
         .on_order_event(OrderEvent::Filled {
             timestamp: 8,
-            client_order_id: buy_order_id.clone(),
+            internal_order_id: buy_order_id.clone(),
             fill_id: "fill-1".to_owned(),
             liquidity: FillLiquidity::Unknown,
             side: Side::Buy,
@@ -2834,7 +2834,7 @@ fn engine_applies_order_events_to_execution_and_strategy_state() {
     let stale_cancel_reject_cycle = engine
         .on_order_event(OrderEvent::CancelRejected {
             timestamp: 9,
-            client_order_id: buy_order_id,
+            internal_order_id: buy_order_id,
             reason: "already filled".to_owned(),
             transaction_hash: Some("0xcancel".to_owned()),
         })
@@ -2952,13 +2952,13 @@ fn runner_dispatches_requests_and_writes_post_trade_records() {
     };
     runner.venue.push_event(OrderEvent::Accepted {
         timestamp: 6,
-        client_order_id: buy_request.client_order_id.clone(),
+        internal_order_id: buy_request.internal_order_id.clone(),
         venue_order_id: VenueOrderId::from("venue-buy-1"),
         transaction_hash: None,
     });
     runner.venue.push_event(OrderEvent::Filled {
         timestamp: 7,
-        client_order_id: buy_request.client_order_id,
+        internal_order_id: buy_request.internal_order_id,
         fill_id: "fill-1".to_owned(),
         liquidity: FillLiquidity::Unknown,
         side: Side::Buy,
@@ -3004,7 +3004,7 @@ fn runner_shutdown_cancels_open_orders_and_records_shutdown_actions() {
     for (index, request) in submit_requests.iter().enumerate() {
         runner.venue.push_event(OrderEvent::Accepted {
             timestamp: 6 + index as u64,
-            client_order_id: request.client_order_id.clone(),
+            internal_order_id: request.internal_order_id.clone(),
             venue_order_id: VenueOrderId::from(format!("venue-{index}")),
             transaction_hash: None,
         });
@@ -3052,7 +3052,7 @@ fn stopped_runner_cancels_late_accepted_venue_order_id_submit() {
 
     runner.venue.push_event(OrderEvent::Accepted {
         timestamp: 7,
-        client_order_id: submit_request.client_order_id,
+        internal_order_id: submit_request.internal_order_id,
         venue_order_id: VenueOrderId::from("late-venue-order"),
         transaction_hash: None,
     });
@@ -3094,7 +3094,7 @@ fn a_crossed_book_cancels_each_quote_as_it_is_acknowledged() {
         .venue
         .requests()
         .iter()
-        .map(|request| request.client_order_id().clone())
+        .map(|request| request.internal_order_id().clone())
         .collect::<Vec<_>>();
 
     // A bid above the 101 ask crosses the traded book.
@@ -3122,7 +3122,7 @@ fn a_crossed_book_cancels_each_quote_as_it_is_acknowledged() {
     for (index, id) in submits.iter().enumerate() {
         runner.venue.push_event(OrderEvent::Accepted {
             timestamp: 7,
-            client_order_id: id.clone(),
+            internal_order_id: id.clone(),
             venue_order_id: VenueOrderId::from(format!("venue-{index}")),
             transaction_hash: None,
         });
@@ -3133,7 +3133,7 @@ fn a_crossed_book_cancels_each_quote_as_it_is_acknowledged() {
         .into_iter()
         .flat_map(|cycle| cycle.order_requests)
         .map(|request| match request {
-            OrderRequest::Cancel(cancel) => cancel.client_order_id,
+            OrderRequest::Cancel(cancel) => cancel.internal_order_id,
             other => panic!("expected only cancels while crossed, got {other:?}"),
         })
         .collect::<Vec<_>>();
@@ -3149,7 +3149,7 @@ fn a_crossed_book_cancels_each_quote_as_it_is_acknowledged() {
     for id in &submits {
         runner.venue.push_event(OrderEvent::CancelAccepted {
             timestamp: 9,
-            client_order_id: id.clone(),
+            internal_order_id: id.clone(),
             transaction_hash: None,
         });
     }
@@ -3188,12 +3188,12 @@ fn shutdown_during_modifies_cancels_the_new_orders_once_acknowledged() {
         .venue
         .requests()
         .iter()
-        .map(|request| request.client_order_id().clone())
+        .map(|request| request.internal_order_id().clone())
         .collect::<Vec<_>>();
     for (index, parent) in parents.iter().enumerate() {
         runner.venue.push_event(OrderEvent::Accepted {
             timestamp: 6,
-            client_order_id: parent.clone(),
+            internal_order_id: parent.clone(),
             venue_order_id: VenueOrderId::from(format!("venue-{index}")),
             transaction_hash: None,
         });
@@ -3216,7 +3216,7 @@ fn shutdown_during_modifies_cancels_the_new_orders_once_acknowledged() {
         .collect::<Vec<_>>();
     assert_eq!(replacements.len(), 2);
     assert!(reprice.action_records.iter().all(|record| {
-        record.action_type == ActionType::Modify && record.parent_client_order_id.is_some()
+        record.action_type == ActionType::Modify && record.parent_internal_order_id.is_some()
     }));
 
     let shutdown_cycle = runner.request_shutdown_cancels(8).unwrap();
@@ -3232,7 +3232,7 @@ fn shutdown_during_modifies_cancels_the_new_orders_once_acknowledged() {
         .iter()
         .flat_map(|cycle| &cycle.order_requests)
         .map(|request| match request {
-            OrderRequest::Cancel(cancel) => cancel.client_order_id.clone(),
+            OrderRequest::Cancel(cancel) => cancel.internal_order_id.clone(),
             other => panic!("expected a cancel, got {other:?}"),
         })
         .collect::<Vec<_>>();
