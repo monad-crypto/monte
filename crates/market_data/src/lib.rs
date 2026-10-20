@@ -2,7 +2,7 @@
 //!
 //! Exchange-specific writers live in their own modules. Shared on-disk
 //! contracts should stay exchange-agnostic at the crate boundary so additional
-//! exchanges can be added without changing Strategy Runner or Signal Dump
+//! exchanges can be added without changing Strategy Runner or Signal Sampling
 //! consumers.
 
 pub mod archive_lock;

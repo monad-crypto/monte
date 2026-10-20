@@ -21,8 +21,8 @@ Keep these direct entrypoints working:
 
 - `scripts/deployment/hosts.py`
 - `scripts/deployment/services.py`
-- `scripts/capture/historical_dispatch.py`
-- `scripts/capture/historical_research.py`
+- `scripts/signal_sampling/historical_dispatch.py`
+- `scripts/signal_sampling/historical_research.py`
 - `scripts/market_data/backfill.py`
 - `scripts/market_data/catalog.py`
 - `scripts/market_data/metadata_db.py`
@@ -39,4 +39,4 @@ Keep these direct entrypoints working:
 - `scripts/research/kuru_xaut0usdc/build_kuru_xaut0usdc_runtime_config.py`
 - `scripts/research/kuru_xaut0usdc/fit_kuru_xaut0usdc_valuation.py`
 - `scripts/research/kuru_xaut0usdc/run_kuru_xaut0usdc_sims.py`
-- `scripts/capture/signal_viewer_sim.py`
+- `scripts/signal_sampling/signal_viewer_sim.py`

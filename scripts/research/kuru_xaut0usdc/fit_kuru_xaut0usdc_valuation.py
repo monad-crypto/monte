@@ -13,7 +13,7 @@ import time
 def find_repo_root(start: Path) -> Path:
     current = start.resolve()
     for candidate in [current, *current.parents]:
-        if (candidate / "src" / "algo_trading" / "capture" / "data_capture.py").exists():
+        if (candidate / "src" / "algo_trading" / "signal_sampling" / "sampling.py").exists():
             return candidate
     raise RuntimeError("Run this script from inside the algo-mm repo.")
 
@@ -25,15 +25,15 @@ if str(SRC_DIR) not in sys.path:
 
 import pandas as pd
 
-from algo_trading.capture import (
+from algo_trading.signal_sampling import (
     BookSampler,
     ClockSampler,
-    Capturer,
-    DataCaptureSpec,
+    SignalSampling,
+    SignalSamplingSpec,
     TimeLookahead,
     TradeSampler,
 )
-from algo_trading.capture.historical_research import (
+from algo_trading.signal_sampling.historical_research import (
     RemoteHistoricalResearchClient,
     RemoteHistoricalResearchConfig,
 )
@@ -51,10 +51,10 @@ from algo_trading.fitting import (
     fit_results_summary_frame,
     fit_target_horizons,
     fitted_delta_signal,
-    read_labeled_capture,
+    read_labeled_sample_table,
     save_signal,
     short_family_label,
-    signal_dump_timestamp,
+    signal_sampling_timestamp,
 )
 from algo_trading.signal_families.book import get_midpoint_signal, get_pfn_signals, get_pfrq_signals
 from algo_trading.signal_families.relative_price import get_relative_price_signals_static_ratio
@@ -178,26 +178,26 @@ def build_reference_signals(
     )
 
     fit_signals = [fit_signal for family in signal_families for fit_signal in family]
-    capture_signals = [fit_signal.get_signal() for fit_signal in fit_signals]
+    output_signals = [fit_signal.get_signal() for fit_signal in fit_signals]
     labels = {
         signal.id: short_family_label(name, fit_signal.name, instrument)
-        for fit_signal, signal in zip(fit_signals, capture_signals, strict=True)
+        for fit_signal, signal in zip(fit_signals, output_signals, strict=True)
     }
     if include_midpoint:
-        labels[capture_signals[0].id] = f"{name}_midpoint"
+        labels[output_signals[0].id] = f"{name}_midpoint"
     fit_signals_by_label = {
         labels[signal.id]: fit_signal
-        for fit_signal, signal in zip(fit_signals, capture_signals, strict=True)
+        for fit_signal, signal in zip(fit_signals, output_signals, strict=True)
     }
-    return capture_signals, capture_signals, labels, fit_signals_by_label
+    return output_signals, output_signals, labels, fit_signals_by_label
 
 
-def build_capture_spec(
+def build_sampling_spec(
     *,
     fit_start: pd.Timestamp,
     fit_end: pd.Timestamp,
     output_path: Path,
-) -> tuple[DataCaptureSpec, dict[str, str], dict[str, Signal], dict[str, FitSignal]]:
+) -> tuple[SignalSamplingSpec, dict[str, str], dict[str, Signal], dict[str, FitSignal]]:
     baseline_fit_signal = SpreadFilteredMidpointFitSignal(TARGET_INSTRUMENT)
     baseline_signal = baseline_fit_signal.get_signal()
     baseline_label = f"{FIT_INSTRUMENT_NAME}_midpoint"
@@ -211,7 +211,7 @@ def build_capture_spec(
         lookahead_column_labels[lookahead.id] = f"{baseline_label}_lookahead_{label}"
 
     signals = [baseline_signal]
-    capture_signals = [baseline_signal]
+    output_signals = [baseline_signal]
     labels = {baseline_signal.id: baseline_label, **lookahead_column_labels}
     signals_by_label = {baseline_label: baseline_signal}
     fit_signals_by_label = {baseline_label: baseline_fit_signal}
@@ -219,7 +219,7 @@ def build_capture_spec(
     for ref_name, instrument in REFERENCE_INSTRUMENTS.items():
         (
             instrument_signals,
-            instrument_capture_signals,
+            instrument_output_signals,
             instrument_labels,
             instrument_fit_signals_by_label,
         ) = build_reference_signals(
@@ -229,11 +229,11 @@ def build_capture_spec(
             include_midpoint=True,
         )
         signals.extend(instrument_signals)
-        capture_signals.extend(instrument_capture_signals)
+        output_signals.extend(instrument_output_signals)
         labels.update(instrument_labels)
         fit_signals_by_label.update(instrument_fit_signals_by_label)
         signals_by_label.update(
-            {instrument_labels[signal.id]: signal for signal in instrument_capture_signals}
+            {instrument_labels[signal.id]: signal for signal in instrument_output_signals}
         )
 
     samplers = [BookSampler(instrument=TARGET_INSTRUMENT, bbo_price_only=True)]
@@ -245,14 +245,14 @@ def build_capture_spec(
             ]
         )
 
-    spec = DataCaptureSpec(
+    spec = SignalSamplingSpec(
         name="kuru_xaut0usdc_valuation_fit",
         signals=signals,
-        capture_signals=capture_signals,
+        output_signals=output_signals,
         lookaheads=lookaheads,
         samplers=samplers,
-        start_ts=signal_dump_timestamp(fit_start),
-        end_ts=signal_dump_timestamp(fit_end),
+        start_ts=signal_sampling_timestamp(fit_start),
+        end_ts=signal_sampling_timestamp(fit_end),
         output_path=output_path,
         output_format="csv",
     )
@@ -313,35 +313,35 @@ def build_valuation_invalidity_spec(
     fit_start: pd.Timestamp,
     fit_end: pd.Timestamp,
     output_path: Path,
-) -> DataCaptureSpec:
+) -> SignalSamplingSpec:
     valuations = unique_signals(list(valuations_by_seconds.values()))
-    return DataCaptureSpec(
+    return SignalSamplingSpec(
         name="kuru_xaut0usdc_valuation_invalidity",
         signals=valuations,
-        capture_signals=valuations,
+        output_signals=valuations,
         samplers=[ClockSampler(interval_ms=VALUATION_INVALIDITY_CLOCK_MS)],
-        start_ts=signal_dump_timestamp(fit_start),
-        end_ts=signal_dump_timestamp(fit_end),
+        start_ts=signal_sampling_timestamp(fit_start),
+        end_ts=signal_sampling_timestamp(fit_end),
         output_path=output_path,
         output_format="csv",
     )
 
 
 def summarize_valuation_invalidity(
-    capture_path: Path,
+    sampling_path: Path,
     valuations_by_seconds: Mapping[float, Signal],
     labels_by_seconds: Mapping[float, str],
 ) -> pd.DataFrame:
-    frame = pd.read_csv(capture_path)
+    frame = pd.read_csv(sampling_path)
     if frame.empty:
-        raise RuntimeError(f"valuation invalidity capture produced no rows: {capture_path}")
+        raise RuntimeError(f"valuation invalidity sampling produced no rows: {sampling_path}")
 
     rows = []
     for seconds in FIT_LOOKAHEAD_SECONDS:
         valuation = valuations_by_seconds[seconds]
         if valuation.id not in frame.columns:
             raise RuntimeError(
-                "valuation invalidity capture is missing column "
+                "valuation invalidity sampling is missing column "
                 f"{valuation.id!r} for lookahead {labels_by_seconds[seconds]}"
             )
         invalid_rows = int(frame[valuation.id].isna().sum())
@@ -396,17 +396,17 @@ def select_data_available_fit_window(
         )
     else:
         deploy_dir = find_deploy_dir(REPO_ROOT)
-        remote_capture = RemoteHistoricalResearchClient(
+        remote_sampling = RemoteHistoricalResearchClient(
             RemoteHistoricalResearchConfig.from_deployment_files(
                 deploy_dir / "production-host.json",
                 deploy_dir / "production-services.json",
             )
         )
         catalog_root = copy_remote_manifests_to_local_catalog(
-            remote_config=remote_capture.config,
+            remote_config=remote_sampling.config,
             instruments=instruments,
-            start=signal_dump_timestamp(requested_start),
-            end=signal_dump_timestamp(requested_end),
+            start=signal_sampling_timestamp(requested_start),
+            end=signal_sampling_timestamp(requested_end),
             output_dir=output_dir,
             refresh_manifests=not args.no_refresh_manifest and not args.no_prefetch,
         )
@@ -421,43 +421,43 @@ def select_data_available_fit_window(
     )
 
 
-def run_capture(
+def run_sampling(
     args: argparse.Namespace,
-    spec: DataCaptureSpec,
+    spec: SignalSamplingSpec,
     *,
     output_path: Path,
-    allow_skip_capture: bool = True,
+    allow_skip_sampling: bool = True,
     force_refresh: bool = False,
 ) -> None:
-    if allow_skip_capture and args.skip_capture:
+    if allow_skip_sampling and args.skip_sampling:
         if force_refresh:
-            raise RuntimeError("--skip-capture requested but the capture spec changed")
+            raise RuntimeError("--skip-sampling requested but the sampling spec changed")
         if not output_path.exists():
-            raise FileNotFoundError(f"--skip-capture requested but {output_path} does not exist")
-        print(f"using_existing_capture={output_path}")
+            raise FileNotFoundError(f"--skip-sampling requested but {output_path} does not exist")
+        print(f"using_existing_sampling={output_path}")
         return
-    if output_path.exists() and not (args.refresh_capture or force_refresh):
-        print(f"using_existing_capture={output_path}")
+    if output_path.exists() and not (args.refresh_sampling or force_refresh):
+        print(f"using_existing_sampling={output_path}")
         return
 
     if args.local_market_data_root:
         print(f"local_market_data_root={args.local_market_data_root}")
-        Capturer.capture_data(
+        SignalSampling.run(
             spec,
             env={"MARKET_DATA_ROOT": args.local_market_data_root},
         )
         return
 
     deploy_dir = find_deploy_dir(REPO_ROOT)
-    remote_capture = RemoteHistoricalResearchClient(
+    remote_sampling = RemoteHistoricalResearchClient(
         RemoteHistoricalResearchConfig.from_deployment_files(
             deploy_dir / "production-host.json",
             deploy_dir / "production-services.json",
         )
     )
-    print(f"remote_host={remote_capture.config.ssh_target}")
-    print(f"remote_market_data_root={remote_capture.config.market_data_root}")
-    remote_capture.capture_data(
+    print(f"remote_host={remote_sampling.config.ssh_target}")
+    print(f"remote_market_data_root={remote_sampling.config.market_data_root}")
+    remote_sampling.sample_signals(
         spec,
         output_path=output_path,
         prefetch=not args.no_prefetch,
@@ -500,10 +500,10 @@ def parse_args() -> argparse.Namespace:
         type=Path,
         default=REPO_ROOT / "target" / "valuations" / "kuru_xaut0usdc",
     )
-    parser.add_argument("--capture-path", type=Path)
+    parser.add_argument("--sampling-path", type=Path)
     parser.add_argument("--valuation-path", type=Path)
-    parser.add_argument("--refresh-capture", action="store_true")
-    parser.add_argument("--skip-capture", action="store_true")
+    parser.add_argument("--refresh-sampling", action="store_true")
+    parser.add_argument("--skip-sampling", action="store_true")
     parser.add_argument("--skip-availability-check", action="store_true")
     parser.add_argument(
         "--availability-catalog-root",
@@ -519,7 +519,7 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument(
         "--local-market-data-root",
         type=Path,
-        help="Run signal_dump locally against this market-data root instead of remote capture.",
+        help="Run signal_sampling locally against this market-data root instead of remote sampling.",
     )
     parser.add_argument("--no-prefetch", action="store_true")
     parser.add_argument("--no-refresh-manifest", action="store_true")
@@ -533,13 +533,13 @@ def main() -> int:
 
     reference_time_arg = args.reference_time or args.today
     t_ref, fit_start, fit_end = fit_window(reference_time_arg)
-    capture_path = (args.capture_path or output_dir / "fit_capture.csv").expanduser()
+    sampling_path = (args.sampling_path or output_dir / "fit_sampling.csv").expanduser()
     valuation_path = (
         args.valuation_path or output_dir / "kuru_xaut0usdc_valuation.json"
     ).expanduser()
-    spec_path = output_dir / "capture_spec.json"
+    spec_path = output_dir / "sampling_spec.json"
     labels_path = output_dir / "column_labels.json"
-    invalidity_capture_path = output_dir / "valuation_invalidity_capture.csv"
+    invalidity_sampling_path = output_dir / "valuation_invalidity_sampling.csv"
     invalidity_spec_path = output_dir / "valuation_invalidity_spec.json"
     invalidity_summary_path = output_dir / "valuation_invalidity.csv"
     availability_path = output_dir / "availability_window.json"
@@ -556,13 +556,13 @@ def main() -> int:
     fit_start = timestamp_from_ns(availability_window.start_ns)
     fit_end = timestamp_from_ns(availability_window.end_ns)
 
-    spec, column_labels, signals_by_label, fit_signals_by_label = build_capture_spec(
+    spec, column_labels, signals_by_label, fit_signals_by_label = build_sampling_spec(
         fit_start=fit_start,
         fit_end=fit_end,
-        output_path=capture_path,
+        output_path=sampling_path,
     )
     spec_payload = spec.to_dict()
-    capture_spec_changed = existing_json(spec_path) != spec_payload
+    sampling_spec_changed = existing_json(spec_path) != spec_payload
     write_json(spec_path, spec_payload)
     write_json(labels_path, column_labels)
 
@@ -574,21 +574,21 @@ def main() -> int:
     print(f"fit_window_adjusted_for_availability={availability_window.adjusted}")
     print(f"target_instrument={TARGET_INSTRUMENT}")
     print(f"reference_instruments={REFERENCE_INSTRUMENTS}")
-    print(f"capture_path={capture_path}")
+    print(f"sampling_path={sampling_path}")
     print(f"valuation_path={valuation_path}")
     print(f"spec_path={spec_path}")
     print(f"availability_path={availability_path}")
 
     before = time.perf_counter()
-    run_capture(
+    run_sampling(
         args,
         spec,
-        output_path=capture_path,
-        force_refresh=capture_spec_changed,
+        output_path=sampling_path,
+        force_refresh=sampling_spec_changed,
     )
-    print(f"capture_elapsed_seconds={time.perf_counter() - before:.3f}")
+    print(f"sampling_elapsed_seconds={time.perf_counter() - before:.3f}")
 
-    raw_df = read_labeled_capture(capture_path, column_labels)
+    raw_df = read_labeled_sample_table(sampling_path, column_labels)
     signal_columns = [col for col in signals_by_label if col in raw_df.columns]
     signal_quality = (
         raw_df[signal_columns]
@@ -666,22 +666,22 @@ def main() -> int:
         valuations_by_seconds,
         fit_start=fit_start,
         fit_end=fit_end,
-        output_path=invalidity_capture_path,
+        output_path=invalidity_sampling_path,
     )
     write_json(invalidity_spec_path, invalidity_spec.to_dict())
-    print(f"valuation_invalidity_capture_path={invalidity_capture_path}")
+    print(f"valuation_invalidity_sampling_path={invalidity_sampling_path}")
     print(f"valuation_invalidity_spec_path={invalidity_spec_path}")
     before = time.perf_counter()
-    run_capture(
+    run_sampling(
         args,
         invalidity_spec,
-        output_path=invalidity_capture_path,
-        allow_skip_capture=False,
+        output_path=invalidity_sampling_path,
+        allow_skip_sampling=False,
         force_refresh=True,
     )
-    print(f"valuation_invalidity_capture_elapsed_seconds={time.perf_counter() - before:.3f}")
+    print(f"valuation_invalidity_sampling_elapsed_seconds={time.perf_counter() - before:.3f}")
     invalidity_summary = summarize_valuation_invalidity(
-        invalidity_capture_path,
+        invalidity_sampling_path,
         valuations_by_seconds,
         labels_by_seconds,
     )

@@ -451,8 +451,8 @@ trade_price_ema = EMA(
         <div class="count">06 / 11</div>
       </header>
       <div class="content">
-        <p class="lede">Use SignalDump to record many Signals over many reasonable moments in time: BBO changes, trades, and clock ticks.</p>
-        <pre><code>from data_capture import DataCaptureSpec, BookSampler, TradeSampler
+        <p class="lede">Use signal sampling to record many Signals over many reasonable moments in time: BBO changes, trades, and clock ticks.</p>
+        <pre><code>from signal_sampling import SignalSamplingSpec, BookSampler, TradeSampler
 from signals import Constant, EMA, Expression, PriceForSize, TradeAttrImpulse
 
 kuru = &quot;KURU.MONUSDC&quot;
@@ -465,9 +465,9 @@ clock = Expression(&quot;!(s0 == 0)&quot;, [trade_size])
 ema_depth = [EMA(input=s, clock=clock, length=Constant(60.0)) for s in depth]
 features = depth + ema_depth + [trade_price, trade_size]
 
-spec = DataCaptureSpec(
+spec = SignalSamplingSpec(
     signals=features,
-    capture_signals=features,
+    output_signals=features,
     samplers=[
         BookSampler(kuru, bbo_price_only=True),
         TradeSampler(kuru),
@@ -582,7 +582,7 @@ kuru = &quot;KURU.MONUSDC&quot;
 sizes = [1_000, 5_000, 10_000]
 features = [PriceForSize(&quot;COINBASE.MONUSD&quot;, target_qty=s) for s in sizes]
 
-# Learned by fitting the SignalDump matrix against the future-price target.
+# Learned by fitting the sample table against the future-price target.
 fair_value = LinearCombination(weights=weights.tolist(), signals=features)
 
 strategy = Strategy(
@@ -656,7 +656,7 @@ strategy = Strategy(
             <p>Drives the Signal graph, where Signals are visited in topologically-sorted order.</p>
           </div>
           <div>
-            <h3>SignalDump</h3>
+            <h3>SignalSampling</h3>
             <p>Runs Signals over historical files and writes training matrices.</p>
           </div>
           <div>

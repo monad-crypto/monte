@@ -12,8 +12,8 @@ import sys
 import tempfile
 from typing import Any, Mapping, Sequence
 
-from algo_trading.capture import BookSampler, ClockSampler, DataCaptureSpec, TradeSampler
-from algo_trading.capture.historical_research import HistoricalResearchClient, HistoricalResearchConfig
+from algo_trading.signal_sampling import BookSampler, ClockSampler, SignalSamplingSpec, TradeSampler
+from algo_trading.signal_sampling.historical_research import HistoricalResearchClient, HistoricalResearchConfig
 from algo_trading.market_stats.hourly_volume import (
     DAY_HOURS,
     DEFAULT_CHANNEL,
@@ -45,7 +45,7 @@ MIDPOINT_EXPRESSION = "(s0+s1)/2"
 TRADE_SIDE_COLUMN = "trade_side"
 TRADE_QUANTITY_COLUMN = "trade_quantity"
 TRADE_PRICE_COLUMN = "trade_price"
-# Enough of signal_dump's stderr to show the error and the file it names.
+# Enough of signal_sampling's stderr to show the error and the file it names.
 FAILURE_DETAIL_CHARS = 2_000
 
 
@@ -187,7 +187,7 @@ class MarketStatsSignals:
         ]
 
     @property
-    def capture_signals(self) -> list[Signal]:
+    def output_signals(self) -> list[Signal]:
         return [
             self.trade_side,
             self.trade_quantity,
@@ -232,7 +232,7 @@ def compute_daily_hourly_market_stats(
     data_prefix: str = "market-data/v1",
     catalog_prefix: str = "catalog/v1",
     market_data_config_path: str | Path | None = None,
-    signal_dump_binary_path: str | Path | Sequence[str | Path] | None = None,
+    signal_sampling_binary_path: str | Path | Sequence[str | Path] | None = None,
     fetch: bool = False,
     refresh_manifest: bool = False,
     fetch_runner: Runner | None = None,
@@ -266,7 +266,7 @@ def compute_daily_hourly_market_stats(
             data_prefix=data_prefix,
             catalog_prefix=catalog_prefix,
             market_data_config_path=market_data_config_path,
-            signal_dump_binary_path=signal_dump_binary_path,
+            signal_sampling_binary_path=signal_sampling_binary_path,
         )
     )
 
@@ -282,7 +282,7 @@ def compute_daily_hourly_market_stats(
                 trade=TradeSampler(instrument, intra_packet=True),
                 clock=ClockSampler(sample_interval_ms),
             )
-            spec = market_stats_signal_dump_spec(
+            spec = market_stats_signal_sampling_spec(
                 start_ns=start_ns,
                 end_ns=end_ns,
                 output_path=output_path,
@@ -290,14 +290,14 @@ def compute_daily_hourly_market_stats(
                 samplers=samplers,
             )
             try:
-                client.signal_dump(
+                client.sample_signals(
                     spec,
                     output_path=output_path,
                     fetch=fetch,
                     refresh_manifest=refresh_manifest,
                     fetch_runner=fetch_runner,
                 )
-                instrument_rows = aggregate_capture_csv(
+                instrument_rows = aggregate_sampling_csv(
                     output_path,
                     instrument=instrument,
                     day=day,
@@ -324,7 +324,7 @@ def compute_daily_hourly_market_stats(
 
 
 def failure_detail(error: BaseException) -> str:
-    """The error with signal_dump's stderr, which names the file it rejected.
+    """The error with signal_sampling's stderr, which names the file it rejected.
 
     `check=True` keeps that output on the exception but out of its message,
     so a traceback alone does not say why the replay failed.
@@ -385,17 +385,17 @@ def market_stats_signals(*, instrument: str) -> MarketStatsSignals:
     )
 
 
-def market_stats_signal_dump_spec(
+def market_stats_signal_sampling_spec(
     *,
     start_ns: int,
     end_ns: int,
     output_path: str | Path,
     signals: MarketStatsSignals,
     samplers: MarketStatsSamplers,
-) -> DataCaptureSpec:
-    return DataCaptureSpec(
+) -> SignalSamplingSpec:
+    return SignalSamplingSpec(
         signals=signals.all_signals,
-        capture_signals=signals.capture_signals,
+        output_signals=signals.output_signals,
         samplers=samplers.all_samplers,
         init_ts=start_ns,
         start_ts=start_ns,
@@ -426,7 +426,7 @@ def market_stats_columns(
     )
 
 
-def aggregate_capture_csv(
+def aggregate_sampling_csv(
     path: str | Path,
     *,
     instrument: str,
@@ -706,7 +706,7 @@ def main(argv: list[str] | None = None) -> int:
             data_prefix=args.data_prefix,
             catalog_prefix=args.catalog_prefix,
             market_data_config_path=args.market_data_config,
-            signal_dump_binary_path=args.signal_dump_binary,
+            signal_sampling_binary_path=args.signal_sampling_binary,
             fetch=args.fetch,
             refresh_manifest=args.refresh_manifest,
             sample_interval_ms=args.sample_interval_ms,
@@ -742,7 +742,7 @@ def arg_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="hourly-market-stats",
         description=(
-            "Compute hourly market statistics by running one SignalDump per "
+            "Compute hourly market statistics by running one signal sampling job per "
             "instrument over trades, spreads, and market-data counters."
         ),
     )
@@ -767,7 +767,7 @@ def arg_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--market-data-root",
         default=default_market_data_root(),
-        help="local market data root used by signal_dump",
+        help="local market data root used by signal_sampling",
     )
     parser.add_argument(
         "--catalog-root",
@@ -779,16 +779,16 @@ def arg_parser() -> argparse.ArgumentParser:
     parser.add_argument("--catalog-prefix", default="catalog/v1")
     parser.add_argument(
         "--market-data-config",
-        help="optional market data config path passed through to signal_dump",
+        help="optional market data config path passed through to signal_sampling",
     )
     parser.add_argument(
-        "--signal-dump-binary",
-        help="optional signal_dump binary path; defaults to the repo build path",
+        "--signal-sampling-binary",
+        help="optional signal_sampling binary path; defaults to the repo build path",
     )
     parser.add_argument(
         "--fetch",
         action="store_true",
-        help="prefetch required market-data partitions before running signal_dump",
+        help="prefetch required market-data partitions before running signal_sampling",
     )
     parser.add_argument(
         "--refresh-manifest",
@@ -828,9 +828,9 @@ def arg_parser() -> argparse.ArgumentParser:
         help="Python executable to use on the remote host",
     )
     parser.add_argument(
-        "--remote-signal-dump-binary",
-        default="target/release/signal_dump",
-        help="signal_dump command/path to use on the remote host",
+        "--remote-signal-sampling-binary",
+        default="target/release/signal_sampling",
+        help="signal_sampling command/path to use on the remote host",
     )
     parser.add_argument(
         "--remote-market-data-root",
@@ -883,8 +883,8 @@ def remote_hourly_market_stats_command(args: argparse.Namespace, day: date) -> l
         str(args.remote_market_data_root or args.market_data_root),
         "--catalog-root",
         str(args.remote_catalog_root or args.catalog_root),
-        "--signal-dump-binary",
-        str(args.remote_signal_dump_binary),
+        "--signal-sampling-binary",
+        str(args.remote_signal_sampling_binary),
         "--format",
         str(args.format),
         "--sample-interval-ms",

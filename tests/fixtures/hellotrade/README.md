@@ -18,7 +18,7 @@ Sources:
 
 ## Expected output
 
-`signals.csv` is the 258-row end-to-end SignalDump snapshot generated from this
+`signals.csv` is the 258-row end-to-end signal sampling snapshot generated from this
 wire fixture through the production HelloTrade writer. It samples every book
 snapshot and normalized live trade, with BP, BQ, AQ, AP, signed trade quantity,
 and trade price. Initial trade history and snapshot-end markers produce no
@@ -29,8 +29,8 @@ checked against the original wire message with the same receive timestamp.
 ## Run
 
 ```sh
-cargo build --release -p algo-mm-market-data-archive --bin hellotrade_market_data_writer -p algo-mm-signal-dump --bin signal_dump
-PYTHONPATH=src python3.12 -m unittest tests.test_hellotrade_capture
+cargo build --release -p algo-mm-market-data-archive --bin hellotrade_market_data_writer -p algo-mm-signal-sampling --bin signal_sampling
+PYTHONPATH=src python3.12 -m unittest tests.test_hellotrade_signal_sampling
 ```
 
 Set `UPDATE_HELLOTRADE_FIXTURE=1` to regenerate the CSV. Review every changed row

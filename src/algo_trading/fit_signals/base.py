@@ -7,7 +7,7 @@ from algo_trading.signals import Signal
 
 
 class FitSignal:
-    """A model feature concept that can produce the concrete Signal to capture."""
+    """A model feature concept that can produce the concrete Signal to sample."""
 
     price_centered: ClassVar[bool] = True
 
@@ -29,5 +29,5 @@ class FitSignal:
         return {field.name: getattr(self, field.name) for field in fields(self)}
 
     def get_signal(self) -> Signal:
-        """Build the concrete Signal object used by capture and simulation specs."""
+        """Build the concrete Signal object used by signal sampling and simulation specs."""
         raise NotImplementedError

@@ -99,7 +99,7 @@ class DeploymentHostsTests(unittest.TestCase):
         self.assertIn(
             "$HOME/.cargo/bin/cargo build --release -p algo-mm-market-data "
             "-p algo-mm-market-data-archive -p algo-mm-market-data-backfill "
-            "-p algo-mm-signal-dump -p algo-mm-runtime "
+            "-p algo-mm-signal-sampling -p algo-mm-runtime "
             "-p algo-mm-market-data-viewer --bins",
             build,
         )

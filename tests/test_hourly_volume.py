@@ -7,7 +7,7 @@ from tempfile import TemporaryDirectory
 import unittest
 
 from algo_trading.market_stats.hourly_volume import (
-    aggregate_capture_csv,
+    aggregate_sampling_csv,
     arg_parser,
     compute_daily_hourly_volume,
     discover_instruments,
@@ -17,12 +17,12 @@ from algo_trading.market_stats.hourly_volume import (
 
 
 class HourlyVolumeTests(unittest.TestCase):
-    def test_compute_daily_hourly_volume_runs_signal_dump_and_aggregates_rows(self) -> None:
+    def test_compute_daily_hourly_volume_runs_signal_sampling_and_aggregates_rows(self) -> None:
         with TemporaryDirectory() as tmp:
             root = Path(tmp)
-            fake_signal_dump = root / "fake_signal_dump.py"
-            captured_spec = root / "captured_spec.json"
-            fake_signal_dump.write_text(
+            fake_signal_sampling = root / "fake_signal_sampling.py"
+            sampled_spec = root / "sampled_spec.json"
+            fake_signal_sampling.write_text(
                 "\n".join(
                     [
                         "#!/usr/bin/env python3",
@@ -30,7 +30,7 @@ class HourlyVolumeTests(unittest.TestCase):
                         "import pathlib",
                         "import sys",
                         "spec = json.loads(sys.stdin.read())",
-                        f"pathlib.Path({str(captured_spec)!r}).write_text(json.dumps(spec), encoding='utf-8')",
+                        f"pathlib.Path({str(sampled_spec)!r}).write_text(json.dumps(spec), encoding='utf-8')",
                         "out = pathlib.Path(spec['output_path'])",
                         "out.write_text('\\n'.join([",
                         "  'timestamp,TradeSampler:any,trade_quantity,trade_price',",
@@ -42,18 +42,18 @@ class HourlyVolumeTests(unittest.TestCase):
                 ),
                 encoding="utf-8",
             )
-            fake_signal_dump.chmod(0o755)
+            fake_signal_sampling.chmod(0o755)
 
             result = compute_daily_hourly_volume(
                 day=date(2026, 6, 21),
                 instruments=["COINBASE.MONUSD"],
                 market_data_root=root / "market_data",
                 catalog_root=root / "catalog",
-                signal_dump_binary_path=fake_signal_dump,
+                signal_sampling_binary_path=fake_signal_sampling,
             )
 
-            spec = json.loads(captured_spec.read_text(encoding="utf-8"))
-            # Every trade must be captured, including trades sharing a packet.
+            spec = json.loads(sampled_spec.read_text(encoding="utf-8"))
+            # Every trade must be sampled, including trades sharing a packet.
             trade_sampler = next(
                 s for s in spec["samplers"] if s["type"] == "TradeSampler"
             )
@@ -99,15 +99,15 @@ class HourlyVolumeTests(unittest.TestCase):
                 ["COINBASE.MONUSD"],
             )
 
-    def test_aggregate_capture_csv_includes_zero_rows_for_empty_hours(self) -> None:
+    def test_aggregate_sampling_csv_includes_zero_rows_for_empty_hours(self) -> None:
         with TemporaryDirectory() as tmp:
-            path = Path(tmp) / "capture.csv"
+            path = Path(tmp) / "samples.csv"
             path.write_text(
                 "timestamp,TradeSampler:any,trade_quantity,trade_price\n",
                 encoding="utf-8",
             )
 
-            rows = aggregate_capture_csv(
+            rows = aggregate_sampling_csv(
                 path,
                 instrument="KURU.MONUSDC",
                 day=date(2026, 6, 21),
@@ -121,8 +121,8 @@ class HourlyVolumeTests(unittest.TestCase):
     def test_rendering_rounds_volume_fields_by_default(self) -> None:
         with TemporaryDirectory() as tmp:
             root = Path(tmp)
-            fake_signal_dump = root / "fake_signal_dump.py"
-            fake_signal_dump.write_text(
+            fake_signal_sampling = root / "fake_signal_sampling.py"
+            fake_signal_sampling.write_text(
                 "\n".join(
                     [
                         "#!/usr/bin/env python3",
@@ -139,13 +139,13 @@ class HourlyVolumeTests(unittest.TestCase):
                 ),
                 encoding="utf-8",
             )
-            fake_signal_dump.chmod(0o755)
+            fake_signal_sampling.chmod(0o755)
 
             result = compute_daily_hourly_volume(
                 day=date(2026, 6, 21),
                 instruments=["COINBASE.MONUSD"],
                 market_data_root=root / "market_data",
-                signal_dump_binary_path=fake_signal_dump,
+                signal_sampling_binary_path=fake_signal_sampling,
             )
 
             self.assertEqual(result.to_dict(volume_decimals=0)["daily"][0]["base_volume"], 2)
@@ -180,7 +180,7 @@ class HourlyVolumeTests(unittest.TestCase):
         self.assertIn("PYTHONPATH=src python3 scripts/market_data/hourly_volume.py", remote)
         self.assertIn("--market-data-root /data/market_data", remote)
         self.assertIn("--catalog-root /data/algo-mm-catalog", remote)
-        self.assertIn("--signal-dump-binary target/release/signal_dump", remote)
+        self.assertIn("--signal-sampling-binary target/release/signal_sampling", remote)
         self.assertIn("--instrument PERPL.MONAUSDP", remote)
         self.assertIn("--format csv", remote)
         self.assertIn("--volume-decimals 0", remote)

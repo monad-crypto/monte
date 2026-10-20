@@ -12,19 +12,19 @@ from tempfile import TemporaryDirectory
 import unittest
 from urllib.request import urlopen
 
-from algo_trading.capture import build_signal_viewer
-from algo_trading.capture.signal_viewer._html import _viewer_html
-from algo_trading.capture.signal_viewer._server import (
+from algo_trading.signal_sampling import build_signal_viewer
+from algo_trading.signal_sampling.signal_viewer._html import _viewer_html
+from algo_trading.signal_sampling.signal_viewer._server import (
     _IndexedTrace,
     copy_signal_viewer_trace_index,
     _trace_index_path,
     serve_signal_viewer_trace,
 )
-from algo_trading.capture.signal_viewer._simulation import (
+from algo_trading.signal_sampling.signal_viewer._simulation import (
     _annotate_viewer_trace,
     _enrich_viewer_trace_signal_tree_from_strategy,
 )
-from algo_trading.capture.signal_viewer_sim import (
+from algo_trading.signal_sampling.signal_viewer_sim import (
     build_simulation_viewer_request,
     request_summary,
     serve_simulation_viewer,
@@ -37,9 +37,9 @@ class SignalViewerTests(unittest.TestCase):
 
     def test_build_signal_viewer_writes_trace_and_serves_ui(self) -> None:
         with TemporaryDirectory() as root:
-            fake_signal_dump = Path(root) / "fake_signal_dump.py"
-            fake_signal_dump.write_text(_FAKE_SIGNAL_DUMP, encoding="utf-8")
-            fake_signal_dump.chmod(0o755)
+            fake_signal_sampling = Path(root) / "fake_signal_sampling.py"
+            fake_signal_sampling.write_text(_FAKE_SIGNAL_SAMPLING, encoding="utf-8")
+            fake_signal_sampling.chmod(0o755)
 
             signal = PriceForSize("KURU.MONUSDC", target_qty=10000, metric="mean")
             stdout = io.StringIO()
@@ -49,7 +49,7 @@ class SignalViewerTests(unittest.TestCase):
                     [signal],
                     "2026-06-29 01:00:00Z",
                     "2026-06-29 01:01:00Z",
-                    binary_path=[sys.executable, fake_signal_dump],
+                    binary_path=[sys.executable, fake_signal_sampling],
                     book_depth=2,
                     open_browser=False,
                     block=False,
@@ -1205,9 +1205,9 @@ class SignalViewerTests(unittest.TestCase):
 
     def test_build_signal_viewer_loads_simulation_actions_from_fixture(self) -> None:
         with TemporaryDirectory() as root:
-            fake_signal_dump = Path(root) / "fake_signal_dump.py"
-            fake_signal_dump.write_text(_FAKE_SIGNAL_DUMP, encoding="utf-8")
-            fake_signal_dump.chmod(0o755)
+            fake_signal_sampling = Path(root) / "fake_signal_sampling.py"
+            fake_signal_sampling.write_text(_FAKE_SIGNAL_SAMPLING, encoding="utf-8")
+            fake_signal_sampling.chmod(0o755)
 
             actions_csv = (
                 self.FIXTURES
@@ -1219,7 +1219,7 @@ class SignalViewerTests(unittest.TestCase):
                 [signal],
                 "2026-06-29 01:00:00Z",
                 "2026-06-29 01:01:00Z",
-                binary_path=[sys.executable, fake_signal_dump],
+                binary_path=[sys.executable, fake_signal_sampling],
                 book_depth=2,
                 actions_csv=actions_csv,
                 open_browser=False,
@@ -1340,9 +1340,9 @@ class SignalViewerTests(unittest.TestCase):
 
     def test_build_signal_viewer_captures_constituent_signal_tree(self) -> None:
         with TemporaryDirectory() as root:
-            fake_signal_dump = Path(root) / "fake_signal_dump.py"
-            fake_signal_dump.write_text(_FAKE_SIGNAL_DUMP, encoding="utf-8")
-            fake_signal_dump.chmod(0o755)
+            fake_signal_sampling = Path(root) / "fake_signal_sampling.py"
+            fake_signal_sampling.write_text(_FAKE_SIGNAL_SAMPLING, encoding="utf-8")
+            fake_signal_sampling.chmod(0o755)
 
             left = Constant(1)
             right = Constant(2)
@@ -1352,14 +1352,14 @@ class SignalViewerTests(unittest.TestCase):
                 [signal],
                 "2026-06-29 01:00:00Z",
                 "2026-06-29 01:01:00Z",
-                binary_path=[sys.executable, fake_signal_dump],
+                binary_path=[sys.executable, fake_signal_sampling],
                 book_depth=2,
                 open_browser=False,
                 block=False,
             )
             try:
                 spec = json.loads(server.trace_path.with_name("spec.json").read_text())
-                self.assertEqual(spec["capture_signals"], [left.id, right.id, signal.id])
+                self.assertEqual(spec["output_signals"], [left.id, right.id, signal.id])
 
                 trace = json.loads(server.trace_path.read_text())
                 self.assertEqual(
@@ -1402,9 +1402,9 @@ class SignalViewerTests(unittest.TestCase):
 
     def test_build_signal_viewer_accepts_multiple_viewer_instruments(self) -> None:
         with TemporaryDirectory() as root:
-            fake_signal_dump = Path(root) / "fake_signal_dump.py"
-            fake_signal_dump.write_text(_FAKE_SIGNAL_DUMP, encoding="utf-8")
-            fake_signal_dump.chmod(0o755)
+            fake_signal_sampling = Path(root) / "fake_signal_sampling.py"
+            fake_signal_sampling.write_text(_FAKE_SIGNAL_SAMPLING, encoding="utf-8")
+            fake_signal_sampling.chmod(0o755)
 
             signal = PriceForSize("KURU.MONUSDC", target_qty=10000, metric="mean")
             server = build_signal_viewer(
@@ -1412,7 +1412,7 @@ class SignalViewerTests(unittest.TestCase):
                 [signal],
                 "2026-06-29 01:00:00Z",
                 "2026-06-29 01:01:00Z",
-                binary_path=[sys.executable, fake_signal_dump],
+                binary_path=[sys.executable, fake_signal_sampling],
                 book_depth=2,
                 open_browser=False,
                 block=False,
@@ -1438,9 +1438,9 @@ class SignalViewerTests(unittest.TestCase):
     def test_build_signal_viewer_defaults_to_mixed_book_depths(self) -> None:
         with TemporaryDirectory() as root:
             root_path = Path(root)
-            fake_signal_dump = root_path / "fake_signal_dump.py"
-            fake_signal_dump.write_text(_FAKE_SIGNAL_DUMP, encoding="utf-8")
-            fake_signal_dump.chmod(0o755)
+            fake_signal_sampling = root_path / "fake_signal_sampling.py"
+            fake_signal_sampling.write_text(_FAKE_SIGNAL_SAMPLING, encoding="utf-8")
+            fake_signal_sampling.chmod(0o755)
             actions_csv = root_path / "actions.csv"
             actions_csv.write_text(
                 "\n".join(
@@ -1459,7 +1459,7 @@ class SignalViewerTests(unittest.TestCase):
                 [signal],
                 "2026-06-29 01:00:00Z",
                 "2026-06-29 01:01:00Z",
-                binary_path=[sys.executable, fake_signal_dump],
+                binary_path=[sys.executable, fake_signal_sampling],
                 actions_csv=actions_csv,
                 open_browser=False,
                 block=False,
@@ -1517,14 +1517,14 @@ class SignalViewerTests(unittest.TestCase):
         )
         with TemporaryDirectory() as root:
             root_path = Path(root)
-            fake_signal_dump = root_path / "fake_signal_dump.py"
-            fake_signal_dump.write_text(_FAKE_SIGNAL_DUMP, encoding="utf-8")
-            fake_signal_dump.chmod(0o755)
+            fake_signal_sampling = root_path / "fake_signal_sampling.py"
+            fake_signal_sampling.write_text(_FAKE_SIGNAL_SAMPLING, encoding="utf-8")
+            fake_signal_sampling.chmod(0o755)
 
             request = build_simulation_viewer_request(
                 fixture,
                 repo_root=self.FIXTURES.parent.parent,
-                binary_path=[sys.executable, fake_signal_dump],
+                binary_path=[sys.executable, fake_signal_sampling],
                 prefer_prebuilt_binary=False,
             )
             server = serve_simulation_viewer(
@@ -1577,9 +1577,9 @@ class SignalViewerTests(unittest.TestCase):
     def test_build_signal_viewer_can_prefetch_from_cloud_storage(self) -> None:
         with TemporaryDirectory() as root:
             root_path = Path(root)
-            fake_signal_dump = root_path / "fake_signal_dump.py"
-            fake_signal_dump.write_text(_FAKE_SIGNAL_DUMP, encoding="utf-8")
-            fake_signal_dump.chmod(0o755)
+            fake_signal_sampling = root_path / "fake_signal_sampling.py"
+            fake_signal_sampling.write_text(_FAKE_SIGNAL_SAMPLING, encoding="utf-8")
+            fake_signal_sampling.chmod(0o755)
 
             market_data_root = root_path / "market_data"
             catalog_root = root_path / "catalog"
@@ -1635,7 +1635,7 @@ class SignalViewerTests(unittest.TestCase):
                 "2026-06-29 01:00:00Z",
                 "2026-06-29 01:01:00Z",
                 market_data_root=market_data_root,
-                binary_path=[sys.executable, fake_signal_dump],
+                binary_path=[sys.executable, fake_signal_sampling],
                 source_from_cloud=True,
                 remote="hetzner:team-bucket",
                 catalog_root=catalog_root,
@@ -1707,7 +1707,7 @@ def _run_order_book_js(script: str) -> dict[str, object]:
 
     asset_path = (
         Path(__file__).resolve().parents[1]
-        / "src/algo_trading/capture/signal_viewer/assets/order_book.js"
+        / "src/algo_trading/signal_sampling/signal_viewer/assets/order_book.js"
     )
     wrapper = f"""
 const fs = require("fs");
@@ -1764,7 +1764,7 @@ console.log(JSON.stringify(context.__result));
     return json.loads(result.stdout)
 
 
-_FAKE_SIGNAL_DUMP = """\
+_FAKE_SIGNAL_SAMPLING = """\
 from __future__ import annotations
 
 import argparse
@@ -1781,7 +1781,7 @@ parser.add_argument("--output-path", required=True)
 args = parser.parse_args()
 
 spec = json.loads(Path(args.spec).read_text())
-signal_ids = spec["capture_signals"]
+signal_ids = spec["output_signals"]
 viewer_instrument = args.viewer_instrument[0]
 book_depths = {instrument: args.book_depth for instrument in args.viewer_instrument}
 for item in args.viewer_instrument_depth:

@@ -1,7 +1,7 @@
 # Market Data Correctness
 
 This document defines what it means for a normalized market-data feed to be
-correct enough for SignalDump, simulation, and live strategy replay. It is also
+correct enough for signal sampling, simulation, and live strategy replay. It is also
 a checklist for automatic validation when adding a new feed.
 
 Correctness here does not mean the exchange feed is perfect or that every
@@ -157,9 +157,9 @@ at least one non-trivial state transition such as a snapshot, resubscription, or
 sequence reset if the venue supports it.
 
 The fixture should be large enough to make the checks meaningful. As a rule of
-thumb, use at least 200 captured rows or validation events per instrument.
+thumb, use at least 200 sample rows or validation events per instrument.
 
-For capture-based inspection, include enough context to understand each trade
+For sampling-based inspection, include enough context to understand each trade
 and book state:
 
 - best bid price.
@@ -176,7 +176,7 @@ around an expression such as `abs(signed_quantity) > X`, `spread <= 0`, or
 ## Suggested Automated Validator
 
 A feed correctness validator should replay historical packets through the same
-normalization and `MarketDataEngine` path used by SignalDump and simulation.
+normalization and `MarketDataEngine` path used by signal sampling and simulation.
 For each instrument and window, it should emit:
 
 - source coverage: packet count, update count, trade count, book update count,
@@ -211,7 +211,7 @@ Before accepting a new feed:
 - inspect trade-direction mismatch examples against the pre-trade book.
 - compare basic volume and update-rate statistics with source expectations.
 - verify replay determinism.
-- add or update capture tests that make the feed behavior reviewable.
+- add or update signal sampling tests that make the feed behavior reviewable.
 
 See [Market Data](../concepts/market-data.md),
 [Market Updates And Packets](../concepts/market-updates-and-packets.md), and

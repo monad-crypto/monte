@@ -7,7 +7,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
 
-from algo_trading.capture.signal_viewer_sim import (
+from algo_trading.signal_sampling.signal_viewer_sim import (
     DEFAULT_CACHE_ROOT,
     build_simulation_viewer_request,
     focus_simulation_viewer_request,
@@ -112,11 +112,11 @@ class SignalViewerSimTests(unittest.TestCase):
 
         json.dumps(request_summary(request), sort_keys=True)
 
-    def test_build_request_prefers_release_signal_dump_over_debug(self) -> None:
+    def test_build_request_prefers_release_signal_sampling_over_debug(self) -> None:
         with TemporaryDirectory() as root:
             repo_root = Path(root)
-            release = repo_root / "target/release/signal_dump"
-            debug = repo_root / "target/debug/signal_dump"
+            release = repo_root / "target/release/signal_sampling"
+            debug = repo_root / "target/debug/signal_sampling"
             release.parent.mkdir(parents=True)
             debug.parent.mkdir(parents=True)
             release.write_text("#!/bin/sh\n", encoding="utf-8")

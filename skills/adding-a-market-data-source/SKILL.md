@@ -13,7 +13,7 @@ Identify the instruments, source identifiers, price and quantity units, precisio
 
 For contract changes, identify the chain, addresses, ABI versions, activation block or time, and any changes to event meanings or token decimals. Define how old and new historical data will be distinguished. Preserve historical decoding unless an intentional compatibility change is part of the task. Consider block/transaction/log ordering, finality and reorg handling where relevant.
 
-Before modifying an existing parser, inspect its capture coverage. If it does not sufficiently show current behavior, add the missing capture tests and commit them before changing the parser, as required by `AGENTS.md`. Include pre-upgrade data and fixtures that exercise the changed format or transition where available.
+Before modifying an existing parser, inspect its signal sampling test coverage. If it does not sufficiently show current behavior, add the missing signal sampling tests and commit them before changing the parser, as required by `AGENTS.md`. Include pre-upgrade data and fixtures that exercise the changed format or transition where available.
 
 Inspect nearby implementations in `crates/market_data/src`, replay adapters in `crates/market_data/src/replay`, and the relevant configuration and archive schemas. Read [market-data correctness](../../docs/core-workflow/market-data-correctness.md) for the repository's normalization contract and [live capture setup](../../crates/market_data/LIVE_CAPTURE_SETUP.md) when wiring a collector.
 
@@ -45,7 +45,7 @@ Announce every finalized file to the segment spool (`MARKET_DATA_SEGMENT_SPOOL`)
 
 Record a representative active window from the source, including the seed snapshot and incremental history needed to replay it correctly. Preserve original messages or logs as well as replayable archives; a derived CSV alone cannot establish whether the decoder interpreted the source correctly.
 
-Record the instrument, UTC window, source configuration, contract/schema version, and sequence or block boundaries. Include trades, book changes, and meaningful state transitions. For upgrades, cover both versions and the transition when possible. Use enough data to produce at least 200 useful validation events or captured rows per instrument; a quiet window with hundreds of redundant rows is not sufficient evidence.
+Record the instrument, UTC window, source configuration, contract/schema version, and sequence or block boundaries. Include trades, book changes, and meaningful state transitions. For upgrades, cover both versions and the transition when possible. Use enough data to produce at least 200 useful validation events or sample rows per instrument; a quiet window with hundreds of redundant rows is not sufficient evidence.
 
 Run the following two checks against the same recorded data. If source access or a required snapshot is unavailable, report the unverified stage rather than claiming the integration is validated.
 
@@ -67,7 +67,7 @@ Replay the recorded window twice and compare counts and final state to verify de
 
 ## Check 2: capture standard signals and verify invariants
 
-Build a `DataCaptureSpec` and inspect the resulting rows, not just whether capture succeeds. Include at least:
+Build a `SignalSamplingSpec` and inspect the resulting rows, not just whether capture succeeds. Include at least:
 
 - `BookField` values for best bid price and quantity and best ask quantity and price, labeled `BP`, `BQ`, `AQ`, `AP`.
 - `TradeAttrImpulse` for `signed_quantity` and `price`; add `quantity` and `side` to check normalization independently.
@@ -77,7 +77,7 @@ Build a `DataCaptureSpec` and inspect the resulting rows, not just whether captu
 
 Choose sampling to expose the source's behavior: `BookSampler` for book changes, `TradeSampler` for trades, and `ClockSampler` for quiet or stale periods. `EOPSignalSampler` can focus on changes in suspicious conditions. Book and trade samplers default to packet-end sampling; use `intra_packet=True` when individual updates or trades must be examined. Preserve both useful routine context and failure examples.
 
-Define invariants for every captured signal using its actual semantics, validity, and sampling phase. Examples include:
+Define invariants for every output signal using its actual semantics, validity, and sampling phase. Examples include:
 
 - For a valid, uncrossed two-sided book, `BP < AP`, midpoint equals `(BP + AP) / 2`, and spread equals `AP - BP`. Check basis-point spread against its stated denominator.
 - Top quantities match the reconstructed book. Signals become invalid when required book state is unavailable rather than silently retaining a plausible-looking value.
@@ -85,11 +85,11 @@ Define invariants for every captured signal using its actual semantics, validity
 - With adequate depth and the same pricing metric, bid execution prices do not improve as requested size increases, and ask execution prices do not improve as size increases. Insufficient-depth values follow the configured invalid/clamping policy; do not treat invalid values as zero spreads.
 - Counters advance according to their documented packet/update semantics, without unexpected resets or synthetic-event inflation.
 
-Use numeric tolerances appropriate to tick/lot precision. Compare suspicious rows back to feed replay at the same observation phase. A correct raw book with incorrect captured values points toward callback timing, validity propagation, sampling, or signal behavior. Keep a reproducible capture fixture with at least 200 meaningful rows and review every changed row, column, timestamp, and value when regenerating expectations. Unexplained fixture churn blocks acceptance.
+Use numeric tolerances appropriate to tick/lot precision. Compare suspicious rows back to feed replay at the same observation phase. A correct raw book with incorrect output values points toward callback timing, validity propagation, sampling, or signal behavior. Keep a reproducible capture fixture with at least 200 meaningful rows and review every changed row, column, timestamp, and value when regenerating expectations. Unexplained fixture churn blocks acceptance.
 
 ## Final validation: run an hourly-stats-style capture
 
-Run the actual hourly stats job on the recorded data when practical, or a capture with the same signals, samplers, and aggregation rules. Reuse `market_stats_signals` and `market_stats_signal_dump_spec` in `src/algo_trading/market_stats/hourly_market_stats.py`. The CLI is `scripts/market_data/hourly_market_stats.py`; [market stats](../../docs/core-workflow/market-stats.md) documents its options.
+Run the actual hourly stats job on the recorded data when practical, or a capture with the same signals, samplers, and aggregation rules. Reuse `market_stats_signals` and `market_stats_signal_sampling_spec` in `src/algo_trading/market_stats/hourly_market_stats.py`. The CLI is `scripts/market_data/hourly_market_stats.py`; [market stats](../../docs/core-workflow/market-stats.md) documents its options.
 
 Cover multiple hour boundaries when available, including active and quiet periods. The standard capture combines book, trade, and clock sampling, trade side/quantity/price, midpoint and BBO spread, packet/update counters, and depth spreads at quote notionals of 100, 1,000, 10,000, 25,000, 50,000, and 100,000. Default spread sampling is every 60 seconds.
 
@@ -105,6 +105,6 @@ Generating CSVs does not establish correctness: explain unexpected distributions
 
 ## Verification and handoff
 
-Run the relevant Rust parser/replay tests and capture fixtures. Run `PYTHONPATH=src python3 -m unittest tests.test_data_capture` for capture regression coverage, and the hourly-stats tests when its integration or aggregation changes. If actor or strategy logic changes, also follow the repository's simulation-test requirements.
+Run the relevant Rust parser/replay tests and signal sampling fixtures. Run `PYTHONPATH=src python3 -m unittest tests.test_signal_sampling` for signal sampling regression coverage, and the hourly-stats tests when its integration or aggregation changes. If actor or strategy logic changes, also follow the repository's simulation-test requirements.
 
 Report source/version support, raw-data and fixture locations, reproduction commands, snapshot comparisons, book and signal invariant results, hourly-stat findings, and any remaining limitations. Accept the integration only when failures are resolved or explicitly explained by supported source semantics.

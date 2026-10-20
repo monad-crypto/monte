@@ -31,7 +31,7 @@ about than a named reusable component.
 ## Validity As A First-Class Output
 
 Do not treat invalidity as only a pandas cleaning step. Actors, PnL valuation,
-SignalDump, and simulation all see Signal validity.
+Signal sampling, and simulation all see Signal validity.
 
 Useful patterns:
 

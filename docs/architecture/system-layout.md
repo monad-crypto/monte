@@ -9,7 +9,7 @@ Python builds JSON configurations, starts jobs, and fits models.
 | --- | --- | --- |
 | Capture writer | Exchange WebSocket, RPC, or feed API | Avro files and optional live NATS messages |
 | Backfill writer | Historical API or chain logs | Avro files for replay |
-| `signal_dump` | Historical files and a capture specification | Sampled signal CSV or a viewer trace |
+| `signal_sampling` | Historical files and a signal sampling spec | Sampled signal CSV or a viewer trace |
 | `strategy_simulation_replay` | Historical files, strategy JSON, and simulation JSON | Actions, responses, states, and summary JSON |
 | `algo_mm_bot` | Live NATS messages, runtime JSON, and strategy JSON | Order requests, post-trade records, and strategy status |
 | `market_data_viewer` | Live market data and strategy status from NATS | Browser order books and strategy controls |
@@ -37,7 +37,7 @@ flowchart TD
     Loop --> Engine[MarketDataEngine]
     Engine --> Feed[Feed state]
     Engine --> Signals[Signal graph]
-    Signals --> Capture[SignalDump]
+    Signals --> SignalSampling[Signal sampling]
     Signals --> Strategy[Strategy engine]
     Strategy --> Simulator[Exchange simulator]
     Strategy --> Venue[Live execution adapter]
@@ -45,7 +45,7 @@ flowchart TD
 
 `VenueEventLoop` orders packets and scheduled clocks.
 `MarketDataEngine` updates feeds and signals.
-SignalDump samples the signal graph without running actors.
+Signal sampling samples the signal graph without running actors.
 The strategy engine runs actors and applies risk limits.
 The runner sends accepted requests to an execution venue or simulator.
 
@@ -59,9 +59,9 @@ See [Rust architecture](rust-architecture.md) for code ownership.
 Configured feed order resolves equal timestamps.
 The merge preserves the packet order within each input stream.
 
-CSV SignalDump loads input in one-minute windows.
+CSV signal sampling loads input in one-minute windows.
 Window boundaries can affect replay order when an archive has timestamp regressions.
-See [Capture input memory](../core-workflow/profiling.md#capture-input-memory).
+See [Signal sampling input memory](../core-workflow/profiling.md#signal-sampling-input-memory).
 
 Live capture and backfill use the same venue archive schemas.
 Replay does not select strategy behavior from the capture source.

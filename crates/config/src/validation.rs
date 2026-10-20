@@ -240,23 +240,23 @@ pub(crate) fn validate_signals(
     graph
 }
 
-pub(crate) fn validate_capture_signals(
-    capture_signals: &[SignalId],
+pub(crate) fn validate_output_signals(
+    output_signals: &[SignalId],
     signal_ids: &BTreeSet<SignalId>,
     errors: &mut Vec<ValidationError>,
 ) {
     let mut seen = BTreeSet::new();
-    for (index, signal_id) in capture_signals.iter().enumerate() {
+    for (index, signal_id) in output_signals.iter().enumerate() {
         if !signal_ids.contains(signal_id) {
             errors.push(ValidationError::new(
-                format!("capture_signals[{index}]"),
-                format!("unknown capture signal {signal_id}"),
+                format!("output_signals[{index}]"),
+                format!("unknown output signal {signal_id}"),
             ));
         }
         if !seen.insert(signal_id.clone()) {
             errors.push(ValidationError::new(
-                format!("capture_signals[{index}]"),
-                format!("duplicate capture signal {signal_id}"),
+                format!("output_signals[{index}]"),
+                format!("duplicate output signal {signal_id}"),
             ));
         }
     }

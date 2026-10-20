@@ -102,7 +102,7 @@ MARKET_STATS_DATABASE_URL=postgresql://user:password@host/db?sslmode=require
 
 # Paths on prod, used when Rust runs there:
 MARKET_DATA_ROOT=/data/market_data
-SIGNAL_CAPTURE_ROOT=/data/captures
+SIGNAL_SAMPLING_ROOT=/data/samples
 
 # Required for the on-chain markets in this example:
 RPC_URL=https://your-monad-rpc-endpoint
@@ -166,7 +166,7 @@ handled by the valuation.
 
 > Fit a valuation for a strategy that trades KURU.MONUSDC. Use COINBASE.MONUSD
 > as the prediction target and the captured markets as candidate inputs. Use
-> Rust SignalDump on prod to replay the data and produce the feature matrix.
+> Rust signal sampling on prod to replay the data and produce the feature matrix.
 > Fit in Python locally and save the valuation as JSON. Choose explicit training
 > dates and separate out-of-sample dates. Backtest KURU.MONUSDC on the held-out
 > dates with a reasonable quoting configuration: quote size, edge, inventory
@@ -201,9 +201,9 @@ venue. See [Running Live Strategies](operations/live-strategies.md) and
 
 | Component | Usual location | Job |
 | --- | --- | --- |
-| Python research | Your local machine | Build capture configs, orchestrate remote replay, fit models, and produce valuation and strategy JSON. |
+| Python research | Your local machine | Build signal sampling specs, orchestrate remote replay, fit models, and produce valuation and strategy JSON. |
 | Rust capture | Prod | Record market data to disk for replay. |
-| Rust SignalDump and simulation | Prod | Replay recorded data with a capture config to produce a fitting matrix, or with a strategy config to backtest. |
+| Rust signal sampling and simulation | Prod | Replay recorded data with a signal sampling spec to produce a fitting matrix, or with a strategy config to backtest. |
 | Postgres | Managed database | Store capture metadata and computed hourly statistics. |
 | Dashboard | Local machine or Vercel | Read Postgres to show coverage and statistics. |
 | Rust production strategy | Prod | Load JSON, subscribe to live feeds, and submit orders. |

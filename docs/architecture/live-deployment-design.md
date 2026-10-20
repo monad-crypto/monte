@@ -137,8 +137,8 @@ See [CLI commands](../reference/cli-commands.md#market-data-maintenance) for upl
 
 Object storage supplies archive partitions to historical hosts.
 Local catalogs and caches support repeated replay.
-`scripts/capture/historical_research.py` fetches partitions and runs SignalDump.
-`scripts/capture/historical_dispatch.py` builds SSH plans for day-based jobs.
+`scripts/signal_sampling/historical_research.py` fetches partitions and runs signal sampling.
+`scripts/signal_sampling/historical_dispatch.py` builds SSH plans for day-based jobs.
 The dispatcher launches jobs only with `--execute`.
 
 Start with [deploy/historical-dispatch.json.example](../../deploy/historical-dispatch.json.example).

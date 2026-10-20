@@ -6,11 +6,11 @@ use std::collections::BTreeMap;
 mod validation;
 
 use validation::{
-    AllowNegative, finish_validation, validate_actors, validate_capture_signals, validate_feeds,
+    AllowNegative, finish_validation, validate_actors, validate_feeds,
     validate_global_position_projectors, validate_lookaheads, validate_optional_number,
-    validate_output_format, validate_pnl_monitor_params, validate_pnl_valuation,
-    validate_post_trade, validate_samplers, validate_signals, validate_strategy_id,
-    validate_strategy_venue_compatibility, validate_venue,
+    validate_output_format, validate_output_signals, validate_pnl_monitor_params,
+    validate_pnl_valuation, validate_post_trade, validate_samplers, validate_signals,
+    validate_strategy_id, validate_strategy_venue_compatibility, validate_venue,
 };
 pub use validation::{ConfigError, ValidationError, ValidationRegistry};
 
@@ -374,12 +374,12 @@ impl StrategyRunConfig {
 }
 
 #[derive(Clone, Debug, PartialEq, Deserialize)]
-pub struct DataCaptureConfig {
+pub struct SignalSamplingConfig {
     #[serde(default)]
     pub samplers: Vec<SamplerConfig>,
     #[serde(default)]
     pub signals: Vec<SignalConfig>,
-    pub capture_signals: Vec<SignalId>,
+    pub output_signals: Vec<SignalId>,
     #[serde(default)]
     pub lookaheads: Vec<LookaheadConfig>,
     #[serde(default)]
@@ -398,7 +398,7 @@ pub struct DataCaptureConfig {
     pub output_format: Option<String>,
 }
 
-impl DataCaptureConfig {
+impl SignalSamplingConfig {
     pub fn from_json(input: &str) -> Result<Self, ConfigError> {
         let config = serde_json::from_str(input)?;
         Self::validate_and_return(config, &ValidationRegistry::default())
@@ -411,7 +411,7 @@ impl DataCaptureConfig {
     pub fn validate_with_registry(&self, registry: &ValidationRegistry) -> Result<(), ConfigError> {
         let mut errors = Vec::new();
         let signal_graph = validate_signals(&self.signals, registry, &mut errors);
-        validate_capture_signals(&self.capture_signals, &signal_graph.signal_ids, &mut errors);
+        validate_output_signals(&self.output_signals, &signal_graph.signal_ids, &mut errors);
         validate_lookaheads(&self.lookaheads, &signal_graph.signal_ids, &mut errors);
         validate_samplers(
             &self.samplers,

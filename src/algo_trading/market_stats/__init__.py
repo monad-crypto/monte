@@ -1,2 +1,2 @@
-"""Market-statistics jobs built on top of signal dumps."""
+"""Market-statistics jobs built on top of signal sampling."""
 

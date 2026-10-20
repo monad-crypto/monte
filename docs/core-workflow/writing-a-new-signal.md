@@ -189,13 +189,13 @@ When adding a Signal:
 5. Return precise `SignalUpdate` flags whenever value or validity changes.
 6. Add a Python wrapper that emits deterministic config and ids.
 7. Add tests for value updates, validity changes, and callback timing.
-8. Add a capture test with at least 200 rows.
-9. Capture `BP`, `BQ`, `AQ`, `AP`, and trade signed quantity and price.
+8. Add a signal sampling test with at least 200 rows.
+9. Include `BP`, `BQ`, `AQ`, `AP`, and trade signed quantity and price.
 10. Review every fixture difference.
 
 Use `TradeSampler(intra_packet=True)` to inspect individual trades.
 Use `EOPSignalSampler` to inspect packet-final behavior.
-Before changing an existing signal or parser, check capture coverage.
+Before changing an existing signal or parser, check signal sampling test coverage.
 If coverage is missing, add it and commit it before the behavior change.
 See [AGENTS.md](../../AGENTS.md).
 

@@ -39,12 +39,12 @@ flowchart TD
     Engine --> Signals[ValuationRuntime: signal graph]
 
     Signals --> Strategy[StrategyEngine: actors, risk, OrderManager]
-    Signals --> Capture2[DataCaptureProcess: SignalDump]
+    Signals --> SignalSampling[SignalSamplingProcess: signal sampling]
 
     Strategy --> Venue[ExecutionVenue]
     Venue --> Sim[Exchange simulator]
     Venue --> Live[Live venue adapter]
-    Capture2 --> CSV[(CSV / viewer trace)]
+    SignalSampling --> CSV[(CSV / viewer trace)]
 ```
 
 The major components, roughly in flow order:
@@ -70,7 +70,7 @@ The major components, roughly in flow order:
     intents through `OrderManager` to an `ExecutionVenue`. That venue is either a
     live adapter (Kuru, Crystal, shadow) or the exchange **simulator** in
     historical runs.
-  - **`DataCaptureProcess`** (SignalDump) samples the signal graph and writes CSV
+  - **`SignalSamplingProcess`** (signal sampling) samples the signal graph and writes CSV
     rows or a viewer trace. It runs no actors and sends no orders.
 
 The processes and their inputs and outputs are enumerated in
@@ -144,12 +144,12 @@ signal processing, the engine runs the packet-tail phases:
      mode and risk limits, and accepted intents flow through `OrderManager` into
      venue-facing `OrderRequest`s sent to the `ExecutionVenue`. So this is where
      the engine **maybe sends orders**.
-   - **Capture mode (SignalDump):** end-of-packet samplers fire, and if any
-     sampler matches inside the capture window, the engine **maybe writes CSV
+   - **Signal sampling:** end-of-packet samplers fire, and if any
+     sampler matches inside the sampling window, the engine **maybe writes CSV
      row(s)**.
 3. `on_after_packet` resets impulse-style signals (for example `TradeAttrImpulse`)
    after consumers have observed the packet's values, and propagates those cleanup
-   changes. Actors do not run here and SignalDump writes no rows here.
+   changes. Actors do not run here and signal sampling writes no rows here.
 
 For the exact ordering, including the market-update sampler pass that can also
 write rows before the packet tail, see
@@ -159,7 +159,7 @@ write rows before the packet tail, see
 
 Between market-data packets, `VenueEventLoop` emits synthetic clock ticks. These
 come from `TimeClock` signal intervals and from caller-registered timer clocks
-(SignalDump uses timer-clock tokens for its `ClockSampler`s).
+(signal sampling uses timer-clock tokens for its `ClockSampler`s).
 
 A clock tick carries no market-data update, but it still runs the packet-tail
 shape so time-driven signals and consumers get a well-defined observation point:
@@ -169,7 +169,7 @@ shape so time-driven signals and consumers get a well-defined observation point:
 2. **End-of-packet processing runs.** `on_before_end_of_packet` fires so
    packet-final signals (such as an `Accumulator` counting the tick) react.
 3. Terminal consumers observe: strategy actors are evaluated from clock-driven
-   signal changes and can send orders; SignalDump samples a clock row.
+   signal changes and can send orders; signal sampling samples a clock row.
 4. `on_time_clock_cleanup` resets the clock signals (the extra step the
    market-data path does not have), then `on_after_packet` runs normal
    after-packet cleanup.

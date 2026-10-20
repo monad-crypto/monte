@@ -88,7 +88,7 @@ recompute from the final Feed state, not one recompute per touched level.
 
 Synthetic book callbacks can be emitted after trade cleaning. They refresh
 book-derived Signals from the locally cleaned Feed, but they are not source
-exchange book messages. SignalDump `BookSampler`s ignore synthetic callbacks;
+exchange book messages. Signal sampling `BookSampler`s ignore synthetic callbacks;
 custom Signals should decide explicitly whether synthetic callbacks should
 count as market events.
 
@@ -144,7 +144,7 @@ observe state. Use it for cleanup.
 Impulse Signals usually follow this pattern:
 
 1. A feed callback emits an event value and returns `value_dirty = true`.
-2. Downstream Signals, Actors, and SignalDump can observe that event inside the
+2. Downstream Signals, Actors, and signal sampling can observe that event inside the
    packet.
 3. `on_after_packet` resets the value to the neutral value before the next
    packet.
@@ -156,7 +156,7 @@ looking like a new source market-data event.
 ## Time-Clock Callbacks
 
 `VenueEventLoop` can emit synthetic clock ticks between real market-data
-packets. These are used by `TimeClock`, SignalDump clock samplers, historical
+packets. These are used by `TimeClock`, signal sampling clock samplers, historical
 simulation, and live runtime clock-driven Signals.
 
 A time-clock tick has no exchange update, but it still runs the packet-tail
@@ -166,7 +166,7 @@ shape:
 2. Normal dependency propagation runs from those clock changes.
 3. `on_before_end_of_packet` runs so packet-final Signals can react to the
    clock pulse.
-4. Consumers such as SignalDump samplers or strategy Actors can observe the
+4. Consumers such as samplers or strategy Actors can observe the
    packet-final values.
 5. `on_time_clock_cleanup` resets clock Signals.
 6. Cleanup-driven dependents run through `on_after_packet_signal_changed`.
@@ -308,13 +308,13 @@ same packet.
 
 ## Where Consumers Fit
 
-Signals are the shared valuation graph. Strategy Actors and SignalDump are
+Signals are the shared valuation graph. Strategy Actors and signal sampling are
 terminal consumers of that graph.
 
 - Strategy Actors run after market-update Signal propagation, then again at the
   end-of-packet path when applicable. Actors can react to valuation Signal value
   or validity changes, but Actor outputs do not feed back into Signals.
-- SignalDump samples rows from the same Signal graph. Intra-packet samplers see
+- Signal sampling samples rows from the same Signal graph. Intra-packet samplers see
   market-update values. End-of-packet samplers see pre-reset packet-final
   values. After-packet cleanup prepares the graph for the next packet.
 
@@ -324,7 +324,7 @@ flowchart TD
     Feed --> Source["Subscribed source Signals"]
     Source --> Derived["Derived Signals via dependencies"]
     Derived --> BeforeEOP["Before-end-of-packet Signals"]
-    BeforeEOP --> Consumers["Actors and SignalDump sampling"]
+    BeforeEOP --> Consumers["Actors and signal sampling"]
     Consumers --> Cleanup["After-packet cleanup"]
     Cleanup --> NextPacket["Next packet"]
 ```

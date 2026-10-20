@@ -15,13 +15,13 @@ The difference between modes is the packet source and terminal consumer. The
 packet ordering and clock scheduling rules live in one place:
 `algo_mm_engine::VenueEventLoop`.
 
-## SignalDump
+## Signal Sampling
 
-SignalDump reads historical files, runs them through `VenueEventLoop`, applies
+Signal sampling reads historical files, runs them through `VenueEventLoop`, applies
 packets to `MarketDataEngine`, and writes sampled signal rows. It does not run
 actors or order logic.
 
-SignalDump adds sampler timer clocks to the loop for `ClockSampler`s. Signal
+Signal sampling adds sampler timer clocks to the loop for `ClockSampler`s. Signal
 `TimeClock`s come from the shared signal config parser, so fixed-time signal
 ticks follow the same ordering rules as strategy replay.
 
@@ -49,7 +49,7 @@ requests to the live execution venue instead of the simulator.
 ## Shared Event Loop
 
 `VenueEventLoop` is intentionally venue-neutral. It does not know about Kuru,
-Perpl, SignalDump, actors, or exchange simulation. It only owns:
+Perpl, signal sampling, actors, or exchange simulation. It only owns:
 
 - replay packet iteration or live single-packet processing
 - absolute `TimeClock` scheduling derived from signal configs
@@ -61,8 +61,8 @@ Perpl, SignalDump, actors, or exchange simulation. It only owns:
 
 Mode-specific behavior lives in handlers:
 
-- SignalDump's handler applies packets to `MarketDataEngine`, advances
-  lookaheads, and writes capture rows.
+- Signal sampling's handler applies packets to `MarketDataEngine`, advances
+  lookaheads, and writes sample rows.
 - Simulation's handler applies packets to the simulator and strategy runner,
   polls simulated order events, and records actions/responses.
 - Live runtime's handler sends packet and clock cycles into `StrategyRunner`

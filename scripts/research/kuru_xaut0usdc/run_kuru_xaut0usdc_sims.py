@@ -16,7 +16,7 @@ from strategy_recipe import (  # noqa: E402
     TARGET_INSTRUMENT,
     build_strategy,
 )
-from algo_trading.capture.historical_research import (  # noqa: E402
+from algo_trading.signal_sampling.historical_research import (  # noqa: E402
     RemoteHistoricalResearchClient,
     RemoteHistoricalResearchConfig,
 )

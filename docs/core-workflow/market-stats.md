@@ -58,7 +58,7 @@ instrument,date,hour,trade_count,base_volume,notional,buy_notional,sell_notional
 
 ## How It Works
 
-For each instrument, `hourly_market_stats.py` builds a SignalDump spec with:
+For each instrument, `hourly_market_stats.py` builds a signal sampling spec with:
 
 - trade impulse signals for side, quantity, and price.
 - book-field signals for best bid and best ask.
@@ -73,8 +73,8 @@ contains only the latest trade. Sampling at packet end would omit earlier
 trades, understating counts and volumes and potentially missing price extrema.
 Historical rows generated with packet-end trade sampling require regeneration.
 
-SignalDump writes a temporary capture CSV for the full day. The Python job then
-aggregates that capture into 24 hourly rows.
+Signal sampling writes a temporary sample table for the full day. The Python job then
+aggregates that sample table into 24 hourly rows.
 
 Each depth spread requires enough displayed notional on both sides. Invalid
 samples are omitted from the average; an hour with no valid samples is NULL.
@@ -130,7 +130,7 @@ PYTHONPATH=src python3 scripts/market_data/hourly_market_stats.py \
   --remote-repo-path /srv/algo-mm \
   --remote-market-data-root /data/market_data \
   --remote-catalog-root /data/algo-mm-catalog \
-  --remote-signal-dump-binary target/release/signal_dump \
+  --remote-signal-sampling-binary target/release/signal_sampling \
   --format csv \
   --output /tmp/hourly-market-stats-2026-06-22.csv
 ```
@@ -173,7 +173,7 @@ Configure `market_stats_job` in `deploy/production-services.json`:
     "on_calendar": "*-*-* 01:15:00 UTC",
     "sample_interval_ms": 60000,
     "output_format": "csv",
-    "signal_dump_binary": "target/release/signal_dump",
+    "signal_sampling_binary": "target/release/signal_sampling",
     "database_upload": true,
     "database_url_env": "MARKET_STATS_DATABASE_URL",
     "database_table": "hourly_market_stats",
@@ -207,7 +207,7 @@ would otherwise drop instruments whose data is on disk. The export needs
 shared catalog.
 
 The job passes `--keep-going`. If one instrument's replay fails, it is skipped,
-and the error, including `signal_dump`'s stderr, goes to the journal. The other
+and the error, including `signal_sampling`'s stderr, goes to the journal. The other
 instruments' rows are still written and loaded. The service then exits nonzero
 so the day shows as incomplete. To rerun a date:
 
@@ -220,7 +220,7 @@ sudo systemctl unset-environment ALGO_MM_STATS_DATE
 Rerunning the whole date is safe because rows upsert by
 `(instrument, date, hour)`.
 
-Leave `signal_dump_binary` at `target/release/signal_dump`, which the deploy
+Leave `signal_sampling_binary` at `target/release/signal_sampling`, which the deploy
 builds from the same checkout. A binary pinned to an older commit loses later
 replay fixes. Before 2026-09-23 (#50), replay loaded a whole day of input at
 once, and Crystal replay needs #66 or later.
@@ -243,10 +243,10 @@ MARKET_STATS_TABLE=hourly_market_stats
 
 - If the job finds no instruments, pass `--instrument` explicitly or ensure the
   catalog manifests exist under `--catalog-root`.
-- If SignalDump cannot find data, prefetch with `--fetch --refresh-manifest` or
+- If signal sampling cannot find data, prefetch with `--fetch --refresh-manifest` or
   run on a host with local market data.
 - If the service fails, look for `hourly-market-stats: skipped` lines in its
-  journal. Each one names the instrument and quotes `signal_dump`'s error, which
+  journal. Each one names the instrument and quotes `signal_sampling`'s error, which
   usually names the file it rejected.
 - If database upload fails, rerun `hourly_market_stats_db.py upsert` against the
   CSV left in the configured `output_root`.

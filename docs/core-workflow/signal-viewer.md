@@ -1,6 +1,6 @@
 # Signal Viewer
 
-Signal Viewer displays a SignalDump trace in a local browser.
+Signal Viewer displays a signal sampling trace in a local browser.
 Use it to inspect unexpected signal values.
 Step through market updates, book state, packet-end frames, and signal notifications.
 
@@ -24,10 +24,10 @@ The example builds a `PriceForSize` signal for `KURU.MONUSDC`, replays one
 minute of historical data, prints a local URL, and opens the browser. The
 server blocks the Python process; press Ctrl-C to stop it when you are done.
 
-The default command runs the Rust `signal_dump` binary through Cargo:
+The default command runs the Rust `signal_sampling` binary through Cargo:
 
 ```sh
-cargo run -q -p algo-mm-signal-dump --bin signal_dump -- \
+cargo run -q -p algo-mm-signal-sampling --bin signal_sampling -- \
   --trace-json \
   --viewer-instrument KURU.MONUSDC \
   --book-depth 50 \
@@ -42,7 +42,7 @@ instrument; the CLI form repeats `--viewer-instrument` once per book.
 ## Python Usage
 
 ```python
-from algo_trading.capture import build_signal_viewer
+from algo_trading.signal_sampling import build_signal_viewer
 from algo_trading.signals import PriceForSize
 
 instrument = "KURU.MONUSDC"
@@ -71,10 +71,10 @@ build_signal_viewer(
 )
 ```
 
-The equivalent direct `signal_dump` invocation repeats `--viewer-instrument`:
+The equivalent direct `signal_sampling` invocation repeats `--viewer-instrument`:
 
 ```sh
-cargo run -q -p algo-mm-signal-dump --bin signal_dump -- \
+cargo run -q -p algo-mm-signal-sampling --bin signal_sampling -- \
   --trace-json \
   --viewer-instrument COINBASE.MONUSD \
   --viewer-instrument BINANCE.MONUSDTP \
@@ -88,7 +88,7 @@ Useful options:
 - `init_time`: warm up signals before the displayed start time.
 - `market_data_root`: override `MARKET_DATA_ROOT` for this run.
 - `market_data_config_path`: override `MARKET_DATA_CONFIG` for this run.
-- `binary_path`: use a prebuilt `signal_dump` binary or command.
+- `binary_path`: use a prebuilt `signal_sampling` binary or command.
 - `book_depth`: choose how many book levels the trace records.
 - `actions_csv`: overlay a strategy simulation's `actions.csv` on the trace.
   If a sibling `responses.csv` exists, the viewer loads its fill rows
@@ -112,7 +112,7 @@ Useful options:
 For faster repeated local runs, prebuild the binary once:
 
 ```sh
-cargo build -p algo-mm-signal-dump --bin signal_dump
+cargo build -p algo-mm-signal-sampling --bin signal_sampling
 ```
 
 Then pass it to the helper:
@@ -123,7 +123,7 @@ build_signal_viewer(
     [signal],
     starttime,
     endtime,
-    binary_path="target/debug/signal_dump",
+    binary_path="target/debug/signal_sampling",
 )
 ```
 
@@ -150,13 +150,13 @@ infer the strategy, time window, traded instrument, market-data root, and
 simulation CSV overlays:
 
 ```sh
-PYTHONPATH=src python3 scripts/capture/signal_viewer_sim.py kuru_monusdc_20260628 --port 8765
+PYTHONPATH=src python3 scripts/signal_sampling/signal_viewer_sim.py kuru_monusdc_20260628 --port 8765
 ```
 
 The script accepts either a fixture name under `tests/fixtures/simulations` or
 a path to a simulation directory. It serves the traded book first, followed by
-reference books from `simulation.json`, auto-uses `target/release/signal_dump`
-or `target/debug/signal_dump` when available, preferring release over debug,
+reference books from `simulation.json`, auto-uses `target/release/signal_sampling`
+or `target/debug/signal_sampling` when available, preferring release over debug,
 and caches generated traces under `target/signal-viewer-traces`.
 Use `--refresh-cache` after changing market data, strategy JSON, or viewer
 options.
@@ -165,10 +165,10 @@ Before opening a focused trace, list the simulation events to find the relevant
 IDs:
 
 ```sh
-PYTHONPATH=src python3 scripts/capture/signal_viewer_sim.py kuru_monusdc_20260628 \
+PYTHONPATH=src python3 scripts/signal_sampling/signal_viewer_sim.py kuru_monusdc_20260628 \
   --list-actions --list-limit 20
 
-PYTHONPATH=src python3 scripts/capture/signal_viewer_sim.py kuru_monusdc_20260628 \
+PYTHONPATH=src python3 scripts/signal_sampling/signal_viewer_sim.py kuru_monusdc_20260628 \
   --list-fills --list-limit 20
 ```
 
@@ -181,7 +181,7 @@ timestamp. The script keeps the original simulation start as `init` so stateful
 signals warm up before the focused window:
 
 ```sh
-PYTHONPATH=src python3 scripts/capture/signal_viewer_sim.py kuru_monusdc_20260628 \
+PYTHONPATH=src python3 scripts/signal_sampling/signal_viewer_sim.py kuru_monusdc_20260628 \
   --around-fill 50 --before 1s --after 250ms --port 8765
 ```
 
@@ -197,7 +197,7 @@ and book context beside the packet that produced them.
 The viewer shows one frame at a time:
 
 - `market_update` frames appear after each normalized market-data update.
-- `end_of_packet` frames appear after SignalDump runs the before-end-of-packet
+- `end_of_packet` frames appear after signal sampling runs the before-end-of-packet
   signal phase for a packet.
 - Each order book panel shows bid quantity, price, and ask quantity. Multiple
   panels are shown side by side in a horizontal strip. When dense ladders for
@@ -272,5 +272,5 @@ running.
 - Keep windows short while debugging. The viewer materializes every market
   update and end-of-packet frame into one JSON trace.
 
-See [SignalDump](../core-workflow/signal-dump.md) and
-[Signals](../concepts/signals.md) for the capture model behind the viewer.
+See [SignalSampling](../core-workflow/signal-sampling.md) and
+[Signals](../concepts/signals.md) for the sampling model behind the viewer.

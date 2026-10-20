@@ -1,8 +1,8 @@
-# Perpl V1/V2 and expiry capture
+# Perpl V1/V2 and expiry signal sampling
 
 `tests.perpl_rpc_fixture` serves deterministic, ABI-encoded logs to the actual
 Perpl writer. The mock respects the writer's topic allowlist. The resulting
-Avro files are replayed by `signal_dump`; no network or credentials are needed.
+Avro files are replayed by `signal_sampling`; no network or credentials are needed.
 These are synthetic protocol scenarios, not historical chain transactions.
 
 The 240-second scenario uses V1 before second 121 and V2 afterwards. It includes
@@ -10,26 +10,26 @@ same-price size increases, expiry with no market event, renewal of an expired
 order, a newly placed expiring order, partial fills, implicit removal of a
 closing order, explicit cancellation, and an unconfigured market request.
 
-The capture samples BP, BQ, AQ, AP and signed trade size/price every 500 ms and
-on every trade. There are at least 200 samples. The original pre-change capture recorded stale quotes, a lost renewal fill,
+The signal sampling run samples BP, BQ, AQ, AP and signed trade size/price every 500 ms and
+on every trade. There are at least 200 samples. The original pre-change sample table recorded stale quotes, a lost renewal fill,
 and missing V2 updates.
-The current capture records the corrected behavior.
+The current sample table records the corrected behavior.
 Explain later fixture changes against the named scenario transitions.
 
 Run:
 
 ```
-PYTHONPATH=src python3 -m unittest tests.test_perpl_book_capture
+PYTHONPATH=src python3 -m unittest tests.test_perpl_book_signal_sampling
 ```
 
-Regenerate deliberately with `REGENERATE_PERPL_CAPTURE=1`; review every CSV diff
-before committing. The test compiles `perpl_backfill` and `signal_dump` in debug
+Regenerate deliberately with `REGENERATE_PERPL_SIGNAL_SAMPLING=1`; review every CSV diff
+before committing. The test compiles `perpl_backfill` and `signal_sampling` in debug
 mode and isolates their environment so it never uses production publishers.
 
-After the fix the capture has 481 rows, including all four expected trades.
+After the fix the sample table has 481 rows, including all four expected trades.
 Every row's top of book is independently checked against the scenario's expected
 transitions. Small RPC ranges and a checkpoint restart after expiry must produce
-identical captures. Rust tests additionally cover FIFO ordering through replay,
+identical sample tables. Rust tests additionally cover FIFO ordering through replay,
 live transport and simulation, checkpoint renewal, malformed V2 payloads, legacy
 placement expiry, snapshot boundaries, and incompatible Avro resume.
 
@@ -41,7 +41,7 @@ SDK reviewed was PerplFoundation/dex-sdk commit
 
 Reviewed changes to existing fixtures:
 
-- June 23 MON capture: 49 of 67 rows change only best bid price/quantity and the
+- June 23 MON sample table: 49 of 67 rows change only best bid price/quantity and the
   derived linear combination. Every old bid was traced to an expired order;
   timestamps, trade values, asks and sampling are unchanged.
 - June 29 global post-only simulation: 14 action rows and 16 response rows change

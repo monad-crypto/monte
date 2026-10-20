@@ -16,12 +16,10 @@
   messages. Do not introduce a synonym for a term it defines; when touching
   code that uses a name the glossary lists as replaced, prefer the canonical
   term in new code.
-- Until the code is renamed, the terms below map to these names:
-  - Signal replay: the `signal_dump` binary and `DataCaptureSpec`. Signal
-    replay tests are `tests/test_*capture*.py`.
-  - Recorders: the `*_market_data_writer` binaries, plus
-    `kuru_historical_market_data_writer`, `perpl_backfill`, and
-    `drake_backfill`, which production also runs as recorders.
+- Until the code is renamed, recorders are the `*_market_data_writer`
+  binaries, plus `kuru_historical_market_data_writer`, `perpl_backfill`, and
+  `drake_backfill`, which production also runs as recorders.
+- Signal sampling tests are `tests/test_*signal_sampling*.py`.
 
 ## Python And Rust Module Size
 
@@ -36,12 +34,12 @@
 
 ## New Signals
 
-- When adding a new signal, add a signal replay test with reasonable sampling
+- When adding a new signal, add a signal sampling test with reasonable sampling
   that exercises interesting points in time. Prefer `TradeSampler` when
   trade-time behavior matters, or `EOPSignalSampler` around the new signal when
   end-of-packet behavior matters. An `Expression` such as `signal > X` can be a
   useful way to sample only meaningful changes.
-- The signal replay test should always also include enough context to
+- The signal sampling test should always also include enough context to
   understand the market state: best bid price, best bid quantity, best ask
   quantity, and best ask price (`BookField(instrument, side, field, 0)`, which
   writes `best_bid_price_0`, `best_bid_quantity_0`, `best_ask_quantity_0`, and
@@ -91,10 +89,10 @@
 ## Signal And Venue Parser Changes
 
 - Before modifying a signal or venue parser, check whether the repo already has
-  sufficient signal replay tests that show the current behavior.
-- If coverage is not sufficient, add the missing signal replay tests and commit
+  sufficient signal sampling tests that show the current behavior.
+- If coverage is not sufficient, add the missing signal sampling tests and commit
   them in an earlier commit before changing the signal or parser.
-- After making the signal or parser change, inspect the signal replay test
+- After making the signal or parser change, inspect the signal sampling test
   diffs and ensure the behavior change is reflected in a way that makes sense.
 
 ## Actor And Strategy Logic Changes
@@ -111,21 +109,21 @@
 ## Performance Optimization Workflow
 
 - When optimizing code performance, the user will usually name one or more
-  target signal replay or simulation fixtures.
+  target signal sampling or simulation fixtures.
 - Profile the named target fixtures before changing code and record the
   baseline timing/profile numbers.
 - Make the optimization, then rerun profiling on the same target fixtures with
   the same command, data, and build mode.
-- If the change improves performance, run all signal replay and simulation
+- If the change improves performance, run all signal sampling and simulation
   tests and ensure none broke before committing:
-  `PYTHONPATH=src python3 -m unittest discover -s tests -p 'test_*capture*.py'`
+  `PYTHONPATH=src python3 -m unittest discover -s tests -p 'test_*signal_sampling*.py'`
   and `PYTHONPATH=src python3 -m unittest tests.test_strategy_simulation`.
 - Commit the optimization only after the profile comparison is positive and the
   fixture suites pass.
 
-## Signal Replay Test Diffs
+## Signal Sampling Test Diffs
 
-- When changing or regenerating signal replay tests, review the fixture diffs
+- When changing or regenerating signal sampling tests, review the fixture diffs
   from the perspective of an independent reviewer.
 - Confirm that every changed row, column, timestamp, and value is explained by
   the intended code or spec change.

@@ -35,7 +35,7 @@ Choose samplers based on when the candidate signals should have predictive power
 
 Distinguish holding the last valuation between events from recomputing it on new inputs. Neither is automatically justified by a fit on selected events. Evaluate predictions on the intended usage population and use simulation to assess the resulting order-update policy. If the policy remains undecided, compare the alternatives explicitly.
 
-Available samplers from `algo_trading.capture` are:
+Available samplers from `algo_trading.signal_sampling` are:
 
 | Sampler | When to use it |
 | --- | --- |
@@ -53,7 +53,7 @@ Choose a horizon long enough for the information arriving at a sampled event to 
 
 Decide whether elapsed time or an event clock better matches the hypothesis. A constant-time lookahead measures what happens after a fixed duration. An event-clock lookahead measures what happens after a defined number of relevant events; define which events and which market advance that clock.
 
-Available lookaheads from `algo_trading.capture` are:
+Available lookaheads from `algo_trading.signal_sampling` are:
 
 | Lookahead | Future observation point |
 | --- | --- |
@@ -80,7 +80,7 @@ Choose midpoint or another central price measure based on what the model is inte
 
 ## Check historical coverage and data quality
 
-Choose explicit training and evaluation periods and verify coverage for every required feed. Run capture where those data are available. Capture current market context alongside features and future outcomes; keep future observations exclusively in labels.
+Choose explicit training and evaluation periods and verify coverage for every required feed. Run signal sampling where those data are available. Capture current market context alongside features and future outcomes; keep future observations exclusively in labels.
 
 Measure invalid-value fractions for each candidate signal and choose an explicit exclusion threshold. For example, exclude features with more than 5% missing values, then remove rows missing any retained input. Treat the threshold as an experiment choice. Confirm that the baseline remains usable, and report excluded features and sample counts before and after filtering. Missing-data filtering changes the population the model learns from; inspect whether it disproportionately removes particular periods or event types.
 
@@ -125,7 +125,7 @@ Use a separate market-based valuation for marking PnL, such as `SpreadFilteredMi
 Use the repository's existing components where they match the experiment:
 
 - `algo_trading.signal_families` for candidate signals; retain mappings to `Signal` and `FitSignal` objects.
-- `DataCaptureSpec` with the chosen samplers and lookaheads from `algo_trading.capture` for historical capture.
-- `read_labeled_capture`, target-building helpers, and `build_regression_features` from `algo_trading.fitting` for preparation. `fit_target_horizons` provides zero-intercept NNLS with standard-deviation scaling and raw-unit coefficients.
+- `SignalSamplingSpec` with the chosen samplers and lookaheads from `algo_trading.signal_sampling` for historical signal sampling.
+- `read_labeled_sample_table`, target-building helpers, and `build_regression_features` from `algo_trading.fitting` for preparation. `fit_target_horizons` provides zero-intercept NNLS with standard-deviation scaling and raw-unit coefficients.
 
 Deliver the predictor artifact, reproducible configuration, rationale for the modeling decisions, and fit and evaluation results. Follow repository capture and simulation test requirements when introducing signals or changing signal, parser, actor, or strategy logic.

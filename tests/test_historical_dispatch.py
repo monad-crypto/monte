@@ -7,9 +7,9 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
 
-from algo_trading.capture.historical_dispatch import (
+from algo_trading.signal_sampling.historical_dispatch import (
     DispatchConfig,
-    build_signal_dump_plan,
+    build_signal_sampling_plan,
     main,
     parse_timestamp_ns,
 )
@@ -22,7 +22,7 @@ class HistoricalDispatchTests(unittest.TestCase):
             123_456_789,
         )
 
-    def test_signal_dump_plan_splits_by_day_and_prefers_cached_servers(self) -> None:
+    def test_signal_sampling_plan_splits_by_day_and_prefers_cached_servers(self) -> None:
         with TemporaryDirectory() as tmp:
             root = Path(tmp)
             self._write_manifest(root, "KURU", "MONUSDC", "default", "2026-06-01")
@@ -57,14 +57,14 @@ class HistoricalDispatchTests(unittest.TestCase):
             spec = {
                 "samplers": [],
                 "signals": [],
-                "capture_signals": [],
+                "output_signals": [],
                 "feeds": [{"instrument": "KURU.MONUSDC"}],
                 "init_ts": "2026-06-01T11:00:00Z",
                 "start_ts": "2026-06-01T12:00:00Z",
                 "end_ts": "2026-06-03T00:30:00Z",
             }
 
-            plan = build_signal_dump_plan(
+            plan = build_signal_sampling_plan(
                 config=config,
                 spec=spec,
                 init_lookback_seconds=3600,
@@ -99,6 +99,17 @@ class HistoricalDispatchTests(unittest.TestCase):
                 plan.shards[0].argv[-1],
             )
 
+    def test_config_rejects_the_renamed_signal_dump_command_key(self) -> None:
+        server = {"name": "historical-1", "market_data_root": "/data/market_data"}
+        with self.assertRaisesRegex(ValueError, "renamed to signal_sampling_command"):
+            DispatchConfig.from_dict(
+                {"servers": [server], "signal_dump_command": "target/release/signal_dump"}
+            )
+        with self.assertRaisesRegex(ValueError, "renamed to signal_sampling_command"):
+            DispatchConfig.from_dict(
+                {"servers": [{**server, "signal_dump_command": "target/release/signal_dump"}]}
+            )
+
     def test_missing_manifest_fails_unless_allowed(self) -> None:
         with TemporaryDirectory() as tmp:
             config = DispatchConfig.from_dict(
@@ -115,16 +126,16 @@ class HistoricalDispatchTests(unittest.TestCase):
             spec = {
                 "samplers": [],
                 "signals": [],
-                "capture_signals": [],
+                "output_signals": [],
                 "feeds": [{"instrument": "KURU.MONUSDC"}],
                 "start_ts": "2026-06-01T00:00:00Z",
                 "end_ts": "2026-06-01T00:01:00Z",
             }
 
             with self.assertRaises(FileNotFoundError):
-                build_signal_dump_plan(config=config, spec=spec)
+                build_signal_sampling_plan(config=config, spec=spec)
 
-            plan = build_signal_dump_plan(
+            plan = build_signal_sampling_plan(
                 config=config,
                 spec=spec,
                 allow_missing_manifests=True,
@@ -157,17 +168,17 @@ class HistoricalDispatchTests(unittest.TestCase):
             spec = {
                 "samplers": [],
                 "signals": [],
-                "capture_signals": [],
+                "output_signals": [],
                 "feeds": [{"instrument": "KURU.MONUSDC"}],
                 "start_ts": "2026-06-01T00:00:00Z",
                 "end_ts": "2026-06-01T00:01:00Z",
             }
 
-            plan = build_signal_dump_plan(config=config, spec=spec)
+            plan = build_signal_sampling_plan(config=config, spec=spec)
 
             self.assertEqual(len(plan.shards), 1)
 
-    def test_cli_signal_dump_dry_run_outputs_json_plan(self) -> None:
+    def test_cli_signal_sampling_dry_run_outputs_json_plan(self) -> None:
         with TemporaryDirectory() as tmp:
             root = Path(tmp)
             self._write_manifest(root, "COINBASE", "MONUSD", "default", "2026-06-03")
@@ -193,7 +204,7 @@ class HistoricalDispatchTests(unittest.TestCase):
                     {
                         "samplers": [],
                         "signals": [],
-                        "capture_signals": [],
+                        "output_signals": [],
                         "feeds": [{"instrument": "COINBASE.MONUSD"}],
                         "start_ts": "2026-06-03T09:49:48Z",
                         "end_ts": "2026-06-03T09:49:54Z",
@@ -206,7 +217,7 @@ class HistoricalDispatchTests(unittest.TestCase):
             with contextlib.redirect_stdout(stdout):
                 rc = main(
                     [
-                        "signal-dump",
+                        "signal-sampling",
                         "--config",
                         str(config_path),
                         "--spec",
@@ -218,7 +229,7 @@ class HistoricalDispatchTests(unittest.TestCase):
 
             self.assertEqual(rc, 0)
             payload = json.loads(stdout.getvalue())
-            self.assertEqual(payload["kind"], "signal_dump")
+            self.assertEqual(payload["kind"], "signal_sampling")
             self.assertEqual(payload["job_id"], "coinbase-test")
             self.assertEqual(payload["shards"][0]["server"], "local-historical")
             self.assertEqual(payload["shards"][0]["partition"]["exchange"], "COINBASE")

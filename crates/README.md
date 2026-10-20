@@ -27,7 +27,7 @@ middle, and runtime assembly at the top.
   - [`market_data_archive`](#market_data_archive)
   - [`market_data_backfill`](#market_data_backfill)
   - [`market_data_viewer`](#market_data_viewer)
-  - [`signal_dump`](#signal_dump)
+  - [`signal_sampling`](#signal_sampling)
 - [Boundary Rules](#boundary-rules)
 
 ## Dependency Shape
@@ -37,7 +37,7 @@ core, config, feed
   -> valuation, engine, actors, execution, post_trade
   -> strategy, simulator
   -> venues, market_data
-  -> market_data_archive, market_data_backfill, signal_dump
+  -> market_data_archive, market_data_backfill, signal_sampling
   -> runtime
 ```
 
@@ -54,10 +54,10 @@ These are the boundaries this workspace should move toward as it grows:
   exchange feeds and persist raw market data.
 - `market_data_backfill` contains bounded historical backfill and market-data
   file maintenance binaries.
-- `signal_dump` contains sampling and lookahead logic for turning market-data
+- `signal_sampling` contains sampling and lookahead logic for turning market-data
   packets plus signals into research rows.
 - `engine` owns normalized market-data packets, subscriptions, callbacks, and
-  the venue-neutral event loop shared by historical replay, signal dumping,
+  the venue-neutral event loop shared by historical replay, signal sampling,
   simulation, and live trading.
 - `actors` and `strategy` contain trading behavior: actor definitions, strategy
   logic, risk gates, PnL, and drawdown controls.
@@ -101,10 +101,10 @@ match what this crate now does.
 Central market-data packet processing. It defines normalized market-data
 updates/packets, owns feed and signal callback dispatch, applies packet updates
 to feed state, and exposes signal snapshots/notifications to consumers such as
-strategy runtime, replay tools, or `signal_dump`.
+strategy runtime, replay tools, or `signal_sampling`.
 
 It also owns `VenueEventLoop`, the shared venue-neutral event loop used by
-SignalDump, historical simulation, and live runtime. The loop orders packets
+Signal sampling, historical simulation, and live runtime. The loop orders packets
 against scheduled `TimeClock` ticks and caller-defined timer clocks, while
 mode-specific handlers own sampling, strategy, execution, or logging behavior.
 
@@ -196,10 +196,10 @@ The exchange parsers and Avro helpers still live in `market_data`.
 Live browser viewer and strategy controls.
 It reads NATS envelopes and maintains its own engine book state.
 
-### `signal_dump`
+### `signal_sampling`
 
 Research row generation over historical market data. This crate owns sampler and
-lookahead evaluation and the `signal_dump` binary. It reads packets through
+lookahead evaluation and the `signal_sampling` binary. It reads packets through
 `market_data::replay` and the shared `engine::VenueEventLoop`, then evaluates
 signals through the current market-data engine. The sampling/lookahead policy
 lives here.
@@ -215,7 +215,7 @@ lives here.
   `market_data_archive`.
 - Put bounded historical backfills and market-data file maintenance binaries in
   `market_data_backfill`.
-- Put signal sampling and lookahead logic in `signal_dump`.
+- Put signal sampling and lookahead logic in `signal_sampling`.
 - Put strategy decision logic in `actors` and `strategy`, not in `runtime`.
 - Put exchange simulation and queue-position models in `simulator`, not in
   `venues`, `strategy`, or `runtime`.

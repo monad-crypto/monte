@@ -58,7 +58,7 @@ class MarketStatsJob:
     fetch: bool = False
     refresh_manifest: bool = False
     output_format: str = "csv"
-    signal_dump_binary: str = "target/release/signal_dump"
+    signal_sampling_binary: str = "target/release/signal_sampling"
     database_upload: bool = False
     database_url_env: str = DEFAULT_MARKET_STATS_DATABASE_URL_ENV
     database_table: str = DEFAULT_MARKET_STATS_TABLE
@@ -616,7 +616,7 @@ def hourly_market_stats_script(config: DeploymentConfig) -> str:
         '  --date "$DATE" \\',
         '  --market-data-root "$MARKET_DATA_ROOT" \\',
         f"  --catalog-root {discovery_root} \\",
-        f"  --signal-dump-binary {shlex.quote(job.signal_dump_binary)} \\",
+        f"  --signal-sampling-binary {shlex.quote(job.signal_sampling_binary)} \\",
         f"  --format {shlex.quote(job.output_format)} \\",
         f"  --sample-interval-ms {job.sample_interval_ms} \\",
         "  --keep-going \\",
@@ -823,6 +823,8 @@ def _market_stats_job_from_dict(data: Any) -> MarketStatsJob:
     instruments = data.get("instruments", [])
     if not isinstance(instruments, list):
         raise ValueError("market_stats_job.instruments must be an array")
+    if "signal_dump_binary" in data:
+        raise ValueError("market_stats_job.signal_dump_binary was renamed to signal_sampling_binary")
     return MarketStatsJob(
         enabled=bool(data.get("enabled", False)),
         output_root=str(data.get("output_root", DEFAULT_MARKET_STATS_OUTPUT_ROOT)),
@@ -832,8 +834,8 @@ def _market_stats_job_from_dict(data: Any) -> MarketStatsJob:
         fetch=bool(data.get("fetch", False)),
         refresh_manifest=bool(data.get("refresh_manifest", False)),
         output_format=str(data.get("output_format", "csv")),
-        signal_dump_binary=str(
-            data.get("signal_dump_binary", "target/release/signal_dump")
+        signal_sampling_binary=str(
+            data.get("signal_sampling_binary", "target/release/signal_sampling")
         ),
         database_upload=bool(data.get("database_upload", False)),
         database_url_env=str(

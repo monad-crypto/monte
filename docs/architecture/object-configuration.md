@@ -1,6 +1,6 @@
 # Object Configuration
 
-Signals, actors, strategies, and capture jobs use JSON object graphs.
+Signals, actors, strategies, and signal sampling jobs use JSON object graphs.
 Python builds immutable configuration objects.
 It derives IDs from their parameters and serializes their dependencies.
 Rust validates the JSON and constructs runtime components.
@@ -60,15 +60,15 @@ references, duplicate IDs, and dependency cycles.
 
 ## Python Construction
 
-The Python library prepares JSON for SignalDump jobs and Strategies. Python
+The Python library prepares JSON for signal sampling jobs and Strategies. Python
 objects should be immutable, and deterministic hashes or IDs should be a
 function of their parameters. Constructing the same object with the same
 parameters should produce the same key.
 
-Example SignalDump construction:
+Example signal sampling construction:
 
 ```python
-from algo_trading.capture import BookSampler, TradeSampler, DataCaptureSpec, Capturer
+from algo_trading.signal_sampling import BookSampler, TradeSampler, SignalSamplingSpec, SignalSampling
 from algo_trading.signals import PriceForSize
 
 sizes = [1000, 5000, 10000]
@@ -79,32 +79,32 @@ samplers = [
     TradeSampler("COINBASE.MONUSD", min_quantity=1000),
 ]
 
-dc = DataCaptureSpec(
+dc = SignalSamplingSpec(
     signals=pfss,
-    capture_signals=pfss,
+    output_signals=pfss,
     samplers=samplers,
     init_ts="2026-06-29T01:00:00Z",
     start_ts="2026-06-29T01:00:10Z",
     end_ts="2026-06-29T01:01:00Z",
-    output_path="target/captures/depth.csv",
+    output_path="target/samples/depth.csv",
 )
-process = Capturer.capture_data(dc)  # invokes the Rust binary
+process = SignalSampling.run(dc)  # invokes the Rust binary
 print(process.returncode)
-# Read target/captures/depth.csv to load the captured values.
+# Read target/samples/depth.csv to load the output values.
 ```
 
 `init_ts` is the first requested replay timestamp. `start_ts` is the first
 timestamp eligible for CSV output, so the dump can warm feeds and Signals before
 writing rows.
 
-DataCapture specs may also include `lookaheads`. A lookahead creates one pending
+Signal sampling specs may also include `lookaheads`. A lookahead creates one pending
 future snapshot each time a sampler fires, then fills an extra output column for
 the original row when its condition is satisfied. Supported conditions are:
 fixed elapsed time (`TimeLookahead`), instrument-scoped event clocks
 (`TradeCountLookahead`, `BBOPriceChangeLookahead`, and
 `BBOQuantityChangeLookahead`), cumulative trade volume (`VolumeLookahead`), and
 a monotonic signal threshold (`SignalLookahead`). If the condition is not met
-before the capture ends, or the snapshotted signal is invalid, the output cell
+before the sampling ends, or the snapshotted signal is invalid, the output cell
 is blank.
 
 Example Strategy construction:

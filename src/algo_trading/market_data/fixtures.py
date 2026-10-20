@@ -5,7 +5,7 @@ from dataclasses import dataclass
 import json
 from pathlib import Path
 
-from algo_trading.capture.historical_dispatch import parse_timestamp_ns
+from algo_trading.signal_sampling.historical_dispatch import parse_timestamp_ns
 from algo_trading.market_data.backfill import (
     BackfillPlan,
     BackfillRequest,

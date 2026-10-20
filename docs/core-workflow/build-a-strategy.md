@@ -109,7 +109,7 @@ A simulation spec includes:
 
 The simulation runner reads historical market-data files, sends replay packets
 through the shared `VenueEventLoop`, applies each packet or `TimeClock` tick to
-the same `MarketDataEngine` path used by SignalDump and live strategy code, and
+the same `MarketDataEngine` path used by signal sampling and live strategy code, and
 lets the Strategy generate orders from updated Signals and Actors.
 
 If `init_ns` is earlier than `start_ns`, replay packets and clock ticks before

@@ -8,7 +8,7 @@ book, they may briefly see stale displayed liquidity immediately after a trade.
 The motivation for this analysis was to decide whether `MarketDataEngine`
 should apply public trade impact to the local `Feed` book before dispatching the
 trade callback. That local correction is useful when trades reliably lead the
-corresponding book update, because it lets research, replay, SignalDump, and
+corresponding book update, because it lets research, replay, signal sampling, and
 strategy logic observe a feed view closer to the tradable state.
 
 The conclusion from the sampled MON data is:

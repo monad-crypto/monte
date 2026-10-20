@@ -4,7 +4,7 @@ This page describes what happens after a live or historical market-data source
 has already normalized exchange data into `MarketDataPacket` and
 `MarketDataUpdate` values. It is the canonical reference for callback ordering
 inside `MarketDataEngine`, `ValuationRuntime`, `StrategyEngine`, and
-SignalDump/DataCapture.
+Signal sampling.
 
 ## Contents
 
@@ -13,7 +13,7 @@ SignalDump/DataCapture.
 - [Packet Boundary](#packet-boundary)
 - [Market Update Processing](#market-update-processing)
 - [Strategy Consumer](#strategy-consumer)
-- [DataCapture Consumer](#datacapture-consumer)
+- [Signal Sampling Consumer](#signal-sampling-consumer)
 - [End-Of-Packet](#end-of-packet)
 - [After-Packet](#after-packet)
 - [Summary](#summary)
@@ -36,13 +36,13 @@ SignalDump/DataCapture.
   Signal callback order.
 - `StrategyEngine`: terminal Strategy consumer. It owns Actors, Strategy state,
   PnL/risk state, and the `OrderManager`.
-- `DataCaptureProcess`: terminal SignalDump consumer. It owns samplers,
-  capture columns, lookaheads, and output rows.
+- `SignalSamplingProcess`: terminal signal sampling consumer. It owns samplers,
+  output columns, lookaheads, and output rows.
 
 ## Event Loop Boundary
 
 `VenueEventLoop` sits immediately above terminal consumers. It is shared by
-SignalDump, historical strategy simulation, and live runtime.
+Signal sampling, historical strategy simulation, and live runtime.
 
 Historical runs call `VenueEventLoop::run_replay` with packets produced by
 `HistoricalReplayRun`. Live runtime calls `VenueEventLoop::process_live_packet`
@@ -51,7 +51,7 @@ with one normalized live packet at a time.
 The loop owns clock scheduling, not domain behavior:
 
 1. Signal `TimeClock` intervals are parsed from signal configs.
-2. Optional timer clocks can be added by a caller. SignalDump uses timer-clock
+2. Optional timer clocks can be added by a caller. Signal sampling uses timer-clock
    tokens for `ClockSampler`s.
 3. Before a packet at timestamp `t`, the loop emits all clock ticks strictly
    before `t`.
@@ -76,7 +76,7 @@ Each packet has three runtime regions:
    Actors and `EOPSignalSampler`s observe this state before impulse reset.
 3. After-packet cleanup: `MarketDataEngine::on_after_packet` resets
    impulse-style Signals and recomputes Signals that depend on those resets.
-   Actors do not run here, and SignalDump does not write sampler rows here.
+   Actors do not run here, and signal sampling does not write sampler rows here.
 
 `VenueEventLoop` can also emit synthetic clock ticks from `TimeClock` signals.
 These ticks have no market-data update region, but handlers that feed them into
@@ -162,14 +162,14 @@ changes, then runs the same end-of-packet Actor callback path used after real
 market-data packets. In historical simulation, clock ticks before `start_ns`
 warm up market-data and Signal state without sending orders.
 
-## DataCapture Consumer
+## Signal Sampling Consumer
 
-In SignalDump mode, `HistoricalSignalDumpRun` receives packets and clock ticks
+In signal sampling mode, `HistoricalSignalSamplingRun` receives packets and clock ticks
 from `VenueEventLoop`. For market-data packets, it applies each normalized
 update to `MarketDataEngine` and immediately gives the returned cycles to
-`DataCaptureProcess::on_market_data_update`.
+`SignalSamplingProcess::on_market_data_update`.
 
-During market update processing, DataCapture does this:
+During market update processing, signal sampling does this:
 
 1. Record Signal notifications from the cycles so lookaheads and impulse
    samplers can see dirty Signals.
@@ -184,8 +184,8 @@ During market update processing, DataCapture does this:
    batches, `BookSampler(intra_packet = true)` emits at most once per source
    batch, not once per touched level.
 4. Deliver each cycle's Signal notifications to `ImpulseSampler`.
-5. If any market-update sampler fires and the timestamp is inside the capture window,
-   snapshot configured capture Signals and append a row.
+5. If any market-update sampler fires and the timestamp is inside the sampling window,
+   snapshot the configured output Signals and append a row.
 
 These rows are market-update rows. They are written before pre-reset
 end-of-packet callbacks, so they do not include changes produced by
@@ -195,7 +195,7 @@ callbacks.
 
 Clock samples are timer-clock tokens in `VenueEventLoop`. A clock row can be
 emitted even when no market-data packet arrived at that timestamp. If the
-capture spec includes `TimeClock` signals, the same event-loop tick also
+Signal sampling spec includes `TimeClock` signals, the same event-loop tick also
 advances those clocks on their configured absolute intervals. A synthetic
 time-clock packet runs in this order:
 
@@ -204,13 +204,13 @@ time-clock packet runs in this order:
 2. `MarketDataEngine::on_before_end_of_packet` runs pre-reset packet-tail
    Signals, so `Accumulator(input_signal=TimeClock, snap_signal=TimeClock)`
    can count the tick.
-3. DataCapture runs end-of-packet samplers and appends a row if any sampler
+3. Signal sampling runs end-of-packet samplers and appends a row if any sampler
    fired. If a `ClockSampler` and an end-of-packet sampler fire at the same
    timestamp, they are represented in one row with both sampler columns set.
 4. `MarketDataEngine::on_time_clock_cleanup` resets the `TimeClock` signals to
    `0.0`.
 5. `MarketDataEngine::on_after_packet` runs normal after-packet cleanup and
-   DataCapture clears its per-packet dirty Signal set.
+   signal sampling clears its per-packet dirty Signal set.
 
 Rows written on the clock timestamp see the pre-cleanup clock state. For
 example, `Expression(TimeClock)` sees `1.0`, while packet-tail Signals updated
@@ -226,7 +226,7 @@ timestamp.
 
 After a packet's market updates have been processed, the caller invokes
 `MarketDataEngine::on_before_end_of_packet`. For a synthetic time-clock packet,
-SignalDump invokes the same method after `MarketDataEngine::on_time_clock` and
+Signal sampling invokes the same method after `MarketDataEngine::on_time_clock` and
 before sampling the clock row.
 
 Inside `ValuationRuntime`, this phase runs as follows:
@@ -242,15 +242,15 @@ This phase exists so Signals can observe packet-final impulse values before
 after-packet cleanup. `Accumulator` is the main example: it can add an impulse
 value into a rolling total or reset itself at the packet boundary.
 
-Strategy and DataCapture consume this pre-reset state differently:
+Strategy and signal sampling consume this pre-reset state differently:
 
 - Strategy mode calls `StrategyRuntime::collect_actor_intents_from_end_of_packet_updates`.
   Actors whose valuation Signals changed during the pre-reset phase receive
   `on_end_of_packet_signal_changed`. Returned intents are gated and sent through
   the same `OrderManager` path as normal market-update intents.
-- SignalDump mode calls `DataCaptureProcess::on_market_data_before_end_of_packet`
+- Signal sampling mode calls `SignalSamplingProcess::on_market_data_before_end_of_packet`
   to record dirty Signals and wake `SignalLookahead`s, then calls
-  `DataCaptureProcess::on_end_of_packet`. Default `BookSampler`s and
+  `SignalSamplingProcess::on_end_of_packet`. Default `BookSampler`s and
   `TradeSampler`s write one packet-end row for packets with matching updates in
   this pass.
   `EOPSignalSampler`s also run here and can write rows that see packet-final
@@ -260,7 +260,7 @@ Strategy and DataCapture consume this pre-reset state differently:
 
 After terminal EOP consumers have had a chance to read packet-final values, the
 caller invokes `MarketDataEngine::on_after_packet`. For synthetic time-clock
-packets, SignalDump first calls `MarketDataEngine::on_time_clock_cleanup`, then
+packets, signal sampling first calls `MarketDataEngine::on_time_clock_cleanup`, then
 runs normal after-packet cleanup.
 
 Inside `ValuationRuntime`, after-packet cleanup runs as follows:
@@ -276,7 +276,7 @@ Impulse Signals reset here. For example, `TradeAttrImpulse` and
 `TradePacketAccumulatorImpulse` reset to `0.0` after downstream consumers have
 already observed the packet's trade values.
 
-Strategy Actors are not called from after-packet cleanup. DataCapture records
+Strategy Actors are not called from after-packet cleanup. Signal sampling records
 after-packet Signal notifications for lookahead bookkeeping and then clears its
 per-packet dirty Signal set, but it does not write sampler rows during
 after-packet cleanup.

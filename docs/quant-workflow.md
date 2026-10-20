@@ -2,7 +2,7 @@
 
 This system is built around one idea: research, replay, data capture, and live
 trading should share the same market-data and signal path. A signal that works
-in SignalDump should be the same signal a live actor reads.
+in signal sampling should be the same signal a live actor reads.
 
 ## Contents
 
@@ -53,23 +53,23 @@ A model matrix needs rows. Rows are produced by samplers:
 - `ClockSampler`: sample on absolute time intervals.
 - `ImpulseSampler`: sample when an impulse-style Signal emits a notification.
 - `EOPSignalSampler`: sample at packet end using a magnitude or change threshold.
-  See [SignalDump](core-workflow/signal-dump.md#samplers) for the exact conditions.
+  See [SignalSampling](core-workflow/signal-sampling.md#samplers) for the exact conditions.
 
 Sampling chooses the rows used for fitting. The fitted valuation Signal still
 evaluates over every packet in simulation and live runtime when its inputs
 change, so choose samplers that emphasize informative market moments.
 
-See [SignalDump](core-workflow/signal-dump.md).
+See [SignalSampling](core-workflow/signal-sampling.md).
 
 ## 4. Build A Matrix
 
-SignalDump replays normalized market data and writes sampled signal values to a
+Signal sampling replays normalized market data and writes sampled signal values to a
 CSV. This is the feature matrix for research.
 
-The important point is that SignalDump uses `MarketDataEngine`, feeds, and
+The important point is that signal sampling uses `MarketDataEngine`, feeds, and
 signals from the same path used by strategy replay and live trading.
 
-See [SignalDump](core-workflow/signal-dump.md).
+See [SignalSampling](core-workflow/signal-sampling.md).
 
 ## 5. Define A Target
 
@@ -123,5 +123,5 @@ Operational stats and post-trade data close the loop:
 - [Profiling](core-workflow/profiling.md) shows where engine and signal time is
   spent.
 - [CLI Commands](reference/cli-commands.md) gives command examples for
-  fixtures, SignalDump, simulation, viewer, market data, and stats workflows.
+  fixtures, signal sampling, simulation, viewer, market data, and stats workflows.
 - Post-trade records capture action and fill context for later analysis.

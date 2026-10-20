@@ -1,7 +1,7 @@
 # Signals
 
 Signals are deterministic values computed from market data or other signals.
-They are the core feature layer used by SignalDump, replay, and live actors.
+They are the core feature layer used by signal sampling, replay, and live actors.
 
 The detailed signal reference lives in
 [Valuation Signals](../../crates/valuation/SIGNALS.md). Python wrappers live in
@@ -13,7 +13,7 @@ existing Signal library cannot express the behavior you need.
 ## Python Construction
 
 Signals are ordinary Python objects until they are serialized into a Strategy or
-DataCapture spec. Nested Signals serialize as deterministic ID references, while
+Signal sampling spec. Nested Signals serialize as deterministic ID references, while
 the top-level spec includes the full Signal definitions.
 
 ```python
@@ -49,7 +49,7 @@ kuru_spread_bps = Expression(
 ## Validity
 
 Signals carry a value and a validity flag. Actors must check signal validity.
-SignalDump writes a blank capture cell for an invalid signal. Examples:
+Signal sampling writes a blank sample table cell for an invalid signal. Examples:
 
 - a book field is invalid when the requested level is missing.
 - fixed-notional depth can be invalid when displayed depth is insufficient.
@@ -62,6 +62,6 @@ update during a packet, let downstream consumers observe the packet value, then
 reset during after-packet cleanup after the pre-reset end-of-packet phase.
 
 Signals that need packet-final impulse values, such as `Accumulator`, use the
-pre-reset end-of-packet phase. SignalDump `EOPSignalSampler` rows and Strategy
+pre-reset end-of-packet phase. Signal sampling `EOPSignalSampler` rows and Strategy
 Actor `on_end_of_packet_signal_changed` decisions observe this phase before
 after-packet impulse cleanup.

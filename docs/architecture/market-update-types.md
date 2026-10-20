@@ -141,8 +141,8 @@ The writer uses the same rule for new snapshots and checkpoints.
 Existing archives and statistics do not change automatically.
 The rule limits stale depth but does not recover missing source events.
 
-`tests/test_kuru_stale_orders_capture.py` covers the known regression.
-The recorded change removed 149 crossed rows from a 420-row capture.
+`tests/test_kuru_stale_orders_signal_sampling.py` covers the known regression.
+The recorded change removed 149 crossed rows from a 420-row sample table.
 Its timestamps and 225 trade records stayed unchanged.
 
 ## Consumer callbacks

@@ -2,7 +2,7 @@
 
 `feed_replay` is the quickest way to inspect normalized historical market data
 for one instrument at the book-update level. It replays the same historical
-packet stream used by SignalDump and historical simulation, applies every
+packet stream used by signal sampling and historical simulation, applies every
 update to `MarketDataEngine`, and prints the feed-owned book after selected
 updates.
 
@@ -11,7 +11,7 @@ Use it when you want to answer questions like:
 - did the normalized file contain this packet, update, trade, or order id?
 - did a book update move the best bid or ask the way the signal saw it?
 - did an exchange parser produce a locked, crossed, or stale-looking book?
-- is a surprising SignalDump or simulation value already visible in raw feed
+- is a surprising signal sampling or simulation value already visible in raw feed
   state?
 
 ## Quick Start
@@ -150,7 +150,7 @@ header.
 Use `feed_replay` when you want to inspect normalized feed events and the
 resulting book state directly.
 
-Use [SignalDump](signal-dump.md) when you need a matrix of sampled signal
+Use [SignalSampling](signal-sampling.md) when you need a matrix of sampled signal
 values, lookaheads, or model-fitting data.
 
 Use [Signal Viewer](signal-viewer.md) when you want to step through a signal
@@ -168,6 +168,6 @@ for example `KURU.MONUSDC` or `OKX.XAUUSDTP`.
 If the output is too noisy, start with `--type bbo_price`, then broaden to
 `--type bbo` or `--type all` around the suspicious timestamp.
 
-If a SignalDump row looks wrong but feed replay looks right, inspect the same
+If a signal sampling row looks wrong but feed replay looks right, inspect the same
 window in Signal Viewer. The issue is more likely in signal callback timing,
 validity propagation, sampling, or lookahead behavior than in raw feed parsing.

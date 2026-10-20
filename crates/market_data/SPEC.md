@@ -180,8 +180,8 @@ Historical replay is split into two layers:
   per-feed packet streams before handing packets to `MarketDataEngine`.
 
 Readers preserve record order within each loaded feed window.
-CSV SignalDump loads one-minute windows, which can change order across window boundaries.
-See [Capture input memory](../../docs/core-workflow/profiling.md#capture-input-memory). When a run includes multiple feeds,
+CSV signal sampling loads one-minute windows, which can change order across window boundaries.
+See [Signal sampling input memory](../../docs/core-workflow/profiling.md#signal-sampling-input-memory). When a run includes multiple feeds,
 `HistoricalReplayRun` performs the only cross-feed merge: it repeatedly selects
 the lowest-timestamp stream head, using the configured feed order to break ties.
 This keeps multi-feed historical runs deterministic without changing the
@@ -1127,7 +1127,7 @@ carries it is written. On resume each configured market is matched to its
 checkpointed book by address, so reordering markets is harmless and only a
 market the checkpoint has no book for is walked; a market dropped from the
 config has its book discarded. Replay seeds from the
-latest snapshot at or before the requested start (for signal dumps, `init_ts`),
+latest snapshot at or before the requested start (for signal sampling, `init_ts`),
 then applies incremental events after that snapshot's block, reading each
 `(block_number, log_index)` log from only the first file that contains it.
 

@@ -24,7 +24,7 @@ See [Crate layout](../../crates/README.md) for all workspace members.
 | `market_data` | Venue schemas, parsers, replay readers, and live envelopes |
 | `market_data_archive` | Live capture entry points |
 | `market_data_backfill` | Backfill and file-finalization entry points |
-| `signal_dump` | Sampling, lookaheads, CSV output, and trace output |
+| `signal_sampling` | Sampling, lookaheads, CSV output, and trace output |
 | `market_data_viewer` | Live browser viewer and strategy controls |
 | `runtime` | Bot and simulation process assembly |
 
@@ -55,7 +55,7 @@ See [Config schema](../reference/config-schema.md).
 ## Market-data processing
 
 `VenueEventLoop` orders packets against signal clocks and caller timer clocks.
-Handlers define the work for capture, simulation, or live execution.
+Handlers define the work for signal sampling, simulation, or live execution.
 `MarketDataEngine` owns persistent feeds and a `ValuationRuntime`.
 
 A source update first changes feed state.
@@ -70,7 +70,7 @@ The packet has three phases:
 3. Reset impulses and propagate cleanup changes.
 
 Actors do not run during cleanup.
-SignalDump does not write sampler rows during cleanup.
+Signal sampling does not write sampler rows during cleanup.
 See [Packet lifecycle](packet-lifecycle.md) for the exact order.
 See [Callback structure](../concepts/callback-structure.md) when adding signals.
 
@@ -96,7 +96,7 @@ See [Strategies](../concepts/strategies/README.md).
 
 | Mode | Data source | Execution |
 | --- | --- | --- |
-| SignalDump | Historical files | No actors or orders |
+| Signal sampling | Historical files | No actors or orders |
 | Simulation | Historical files | Exchange simulator |
 | Shadow live | Core NATS | Local acknowledgements without fills |
 | Live | Core NATS | Signed transactions to the configured venue (Kuru or Crystal) |
@@ -130,8 +130,8 @@ See [PnL monitor](../concepts/strategies/pnl_monitor.md).
 
 ## Outputs and checks
 
-SignalDump writes CSV or a JSON viewer trace.
-CSV cells are blank when a captured signal is invalid.
+Signal sampling writes CSV or a JSON viewer trace.
+CSV cells are blank when a output signal is invalid.
 There is no separate validity column for each signal.
 HDF5 output is not implemented.
 

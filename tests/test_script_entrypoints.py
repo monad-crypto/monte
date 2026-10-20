@@ -26,7 +26,7 @@ class ScriptEntrypointTests(unittest.TestCase):
     def test_historical_research_entrypoint_prefers_src_module(self) -> None:
         result = self._run(
             [
-                "scripts/capture/historical_research.py",
+                "scripts/signal_sampling/historical_research.py",
                 "partitions",
                 "--instrument",
                 "COINBASE.MONUSD",
@@ -123,7 +123,7 @@ class ScriptEntrypointTests(unittest.TestCase):
         self.assertLess(payload["write_start_ns"], payload["requested_start_ns"])
 
     def test_signal_viewer_sim_entrypoint_prefers_src_module(self) -> None:
-        result = self._run(["scripts/capture/signal_viewer_sim.py", "--help"])
+        result = self._run(["scripts/signal_sampling/signal_viewer_sim.py", "--help"])
 
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("Serve signal_viewer for a strategy simulation run", result.stdout)

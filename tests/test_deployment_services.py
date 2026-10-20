@@ -193,6 +193,17 @@ class DeploymentServicesTests(unittest.TestCase):
 
         self.assertEqual(errors, [])
 
+    def test_stats_job_rejects_the_renamed_signal_dump_binary_key(self) -> None:
+        with self.assertRaisesRegex(ValueError, "renamed to signal_sampling_binary"):
+            DeploymentConfig.from_dict(
+                {
+                    "repo_path": "/srv/algo-mm",
+                    "market_data_root": "/data/market_data",
+                    "catalog_root": "/data/catalog",
+                    "market_stats_job": {"signal_dump_binary": "target/release/signal_dump"},
+                }
+            )
+
     def test_stats_job_discovers_instruments_with_local_segments(self) -> None:
         config = DeploymentConfig.from_dict(
             {
@@ -465,7 +476,7 @@ WantedBy=multi-user.target
             "algo-mm-market-data",
             "algo-mm-market-data-archive",
             "algo-mm-market-data-backfill",
-            "algo-mm-signal-dump",
+            "algo-mm-signal-sampling",
             "algo-mm-runtime",
             "algo-mm-market-data-viewer",
         ):

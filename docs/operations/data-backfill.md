@@ -1,6 +1,6 @@
 # Data Backfill
 
-Backfill writes normalized historical market data so replay, SignalDump, and
+Backfill writes normalized historical market data so replay, signal sampling, and
 strategy simulation can consume the same format as live capture.
 
 ## Contents
@@ -153,7 +153,7 @@ To repair that history:
    `NATS_URL`, and `NATS_ADDR` for the repair. Do not publish the test run as
    live data.
 3. Compare the closing fills, trade quantities, snapshots, and replay output.
-   Use `tests.test_perpl_position_closed_capture` for the known regression cases.
+   Use `tests.test_perpl_position_closed_signal_sampling` for the known regression cases.
 4. Back up the old files. Replace affected event and snapshot segments together.
    Remove superseded segment references and update object storage and Postgres
    metadata to match the replacement files.
@@ -171,7 +171,7 @@ block range.
 The acquisition filter and decoder accept both V1 and V2 request/maker/taker
 logs, without a date switch. Historical ranges can cross the upgrade. Recorded
 mainnet logs of both formats and an offline RPC-to-Avro-to-replay capture cover
-this compatibility (`tests.test_perpl_book_capture`).
+this compatibility (`tests.test_perpl_book_signal_sampling`).
 
 Existing Avro files remain readable. Legacy placement expiry is recovered from
 request context where available, but missing V2 events, previously discarded
@@ -270,7 +270,7 @@ for upload.
 ### Replay and limits
 
 Use `CRYSTAL.MONUSDC` (or another configured symbol) with the existing historical
-reader, signal dump, or simulator. Replay uses `market_data_config`, then
+reader, signal sampling, or simulator. Replay uses `market_data_config`, then
 `CRYSTAL_MARKET_DATA_CONFIG`, then the checked-in config.
 
 Replay checks the archived router, market, decimals, scale, and depth settings
@@ -310,9 +310,9 @@ The test coverage includes:
 - A recorded mainnet empty-book response in
   `tests/fixtures/crystal_monusdc_live_block.json`.
 - A 2,085-block mainnet archive around the first MON/USDC trade, sampled into
-  601 rows by `tests.test_crystal_data_capture`.
+  601 rows by `tests.test_crystal_signal_sampling`.
 - A busy ten-minute mainnet archive (1,954 placements, 1,951 cancellations, and
-  51 fills) sampled into 809 rows by `tests.test_crystal_event_capture`.
+  51 fills) sampled into 809 rows by `tests.test_crystal_event_signal_sampling`.
 - A synthetic event fixture, `tests/fixtures/crystal_event_book.json`, covering
   decreases, replacements, deferred order updates, and deep liquidity moving
   into view. It is the oracle for the event decoder's Rust tests.

@@ -1,9 +1,9 @@
 """Helpers for building and fitting notebook research signals."""
 
-from .capture import (
-    read_labeled_capture,
+from .sample_table import (
+    read_labeled_sample_table,
     short_family_label,
-    signal_dump_timestamp,
+    signal_sampling_timestamp,
 )
 from .regression import (
     RegressionFeatureData,
@@ -38,10 +38,10 @@ __all__ = [
     "fit_target_horizons",
     "fitted_delta_signal",
     "load_signal",
-    "read_labeled_capture",
+    "read_labeled_sample_table",
     "save_signal",
     "short_family_label",
-    "signal_dump_timestamp",
+    "signal_sampling_timestamp",
     "signal_from_dict",
     "signal_to_dict",
 ]

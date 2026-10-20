@@ -8,22 +8,22 @@ import unittest
 
 from algo_trading.market_stats.hourly_spread import (
     SPREAD_EXPRESSION,
-    aggregate_capture_csv,
+    aggregate_sampling_csv,
     arg_parser,
     compute_daily_hourly_spread,
     render_csv,
     remote_hourly_spread_command,
-    spread_signal_dump_spec,
+    spread_signal_sampling_spec,
 )
 
 
 class HourlySpreadTests(unittest.TestCase):
-    def test_compute_daily_hourly_spread_runs_signal_dump_and_aggregates_rows(self) -> None:
+    def test_compute_daily_hourly_spread_runs_signal_sampling_and_aggregates_rows(self) -> None:
         with TemporaryDirectory() as tmp:
             root = Path(tmp)
-            fake_signal_dump = root / "fake_signal_dump.py"
-            captured_spec = root / "captured_spec.json"
-            fake_signal_dump.write_text(
+            fake_signal_sampling = root / "fake_signal_sampling.py"
+            sampled_spec = root / "sampled_spec.json"
+            fake_signal_sampling.write_text(
                 "\n".join(
                     [
                         "#!/usr/bin/env python3",
@@ -31,10 +31,10 @@ class HourlySpreadTests(unittest.TestCase):
                         "import pathlib",
                         "import sys",
                         "spec = json.loads(sys.stdin.read())",
-                        f"pathlib.Path({str(captured_spec)!r}).write_text(json.dumps(spec), encoding='utf-8')",
+                        f"pathlib.Path({str(sampled_spec)!r}).write_text(json.dumps(spec), encoding='utf-8')",
                         "out = pathlib.Path(spec['output_path'])",
                         "sampler = spec['samplers'][0]['id']",
-                        "spread = spec['capture_signals'][0]",
+                        "spread = spec['output_signals'][0]",
                         "out.write_text('\\n'.join([",
                         "  f'timestamp,{sampler},{spread}',",
                         "  '1782000001000000000,1,0.01',",
@@ -45,17 +45,17 @@ class HourlySpreadTests(unittest.TestCase):
                 ),
                 encoding="utf-8",
             )
-            fake_signal_dump.chmod(0o755)
+            fake_signal_sampling.chmod(0o755)
 
             result = compute_daily_hourly_spread(
                 day=date(2026, 6, 21),
                 instruments=["COINBASE.MONUSD"],
                 market_data_root=root / "market_data",
                 catalog_root=root / "catalog",
-                signal_dump_binary_path=fake_signal_dump,
+                signal_sampling_binary_path=fake_signal_sampling,
             )
 
-            spec = json.loads(captured_spec.read_text(encoding="utf-8"))
+            spec = json.loads(sampled_spec.read_text(encoding="utf-8"))
             self.assertEqual(spec["start_ts"], 1782000000000000000)
             self.assertEqual(spec["end_ts"], 1782086400000000000)
             self.assertEqual(spec["feeds"], [{"instrument": "COINBASE.MONUSD"}])
@@ -74,7 +74,7 @@ class HourlySpreadTests(unittest.TestCase):
             self.assertEqual(expression["expression"], SPREAD_EXPRESSION)
             self.assertEqual(spec["samplers"][0]["type"], "ClockSampler")
             self.assertEqual(spec["samplers"][0]["interval_ms"], 60000)
-            self.assertEqual(spec["capture_signals"], [expression["id"]])
+            self.assertEqual(spec["output_signals"], [expression["id"]])
 
             self.assertEqual(len(result.rows), 24)
             self.assertEqual(result.rows[0].sample_count, 2)
@@ -84,8 +84,8 @@ class HourlySpreadTests(unittest.TestCase):
             self.assertEqual(result.daily[0].sample_count, 3)
             self.assertAlmostEqual(result.daily[0].average_spread or 0.0, 0.02)
 
-    def test_spread_signal_dump_spec_captures_only_expression(self) -> None:
-        spec = spread_signal_dump_spec(
+    def test_spread_signal_sampling_spec_samples_only_expression(self) -> None:
+        spec = spread_signal_sampling_spec(
             instrument="PERPL.MONAUSDP",
             start_ns=1,
             end_ns=2,
@@ -96,8 +96,8 @@ class HourlySpreadTests(unittest.TestCase):
 
         self.assertEqual(spec["samplers"][0]["type"], "ClockSampler")
         self.assertEqual(spec["samplers"][0]["interval_ms"], 30_000)
-        self.assertEqual(len(spec["capture_signals"]), 1)
-        expression_id = spec["capture_signals"][0]
+        self.assertEqual(len(spec["output_signals"]), 1)
+        expression_id = spec["output_signals"][0]
         expression = next(
             signal for signal in spec["signals"] if signal["id"] == expression_id
         )
@@ -112,9 +112,9 @@ class HourlySpreadTests(unittest.TestCase):
             ["bid", "ask"],
         )
 
-    def test_aggregate_capture_csv_skips_invalid_spread_samples(self) -> None:
+    def test_aggregate_sampling_csv_skips_invalid_spread_samples(self) -> None:
         with TemporaryDirectory() as tmp:
-            path = Path(tmp) / "capture.csv"
+            path = Path(tmp) / "samples.csv"
             path.write_text(
                 "\n".join(
                     [
@@ -128,7 +128,7 @@ class HourlySpreadTests(unittest.TestCase):
                 encoding="utf-8",
             )
 
-            rows = aggregate_capture_csv(
+            rows = aggregate_sampling_csv(
                 path,
                 instrument="KURU.MONUSDC",
                 day=date(2026, 6, 21),
@@ -146,8 +146,8 @@ class HourlySpreadTests(unittest.TestCase):
     def test_rendering_rounds_spread_fields_by_default(self) -> None:
         with TemporaryDirectory() as tmp:
             root = Path(tmp)
-            fake_signal_dump = root / "fake_signal_dump.py"
-            fake_signal_dump.write_text(
+            fake_signal_sampling = root / "fake_signal_sampling.py"
+            fake_signal_sampling.write_text(
                 "\n".join(
                     [
                         "#!/usr/bin/env python3",
@@ -157,7 +157,7 @@ class HourlySpreadTests(unittest.TestCase):
                         "spec = json.loads(sys.stdin.read())",
                         "out = pathlib.Path(spec['output_path'])",
                         "sampler = spec['samplers'][0]['id']",
-                        "spread = spec['capture_signals'][0]",
+                        "spread = spec['output_signals'][0]",
                         "out.write_text('\\n'.join([",
                         "  f'timestamp,{sampler},{spread}',",
                         "  '1782000001000000000,1,0.0123456789',",
@@ -166,13 +166,13 @@ class HourlySpreadTests(unittest.TestCase):
                 ),
                 encoding="utf-8",
             )
-            fake_signal_dump.chmod(0o755)
+            fake_signal_sampling.chmod(0o755)
 
             result = compute_daily_hourly_spread(
                 day=date(2026, 6, 21),
                 instruments=["COINBASE.MONUSD"],
                 market_data_root=root / "market_data",
-                signal_dump_binary_path=fake_signal_dump,
+                signal_sampling_binary_path=fake_signal_sampling,
             )
 
             self.assertEqual(
@@ -206,7 +206,7 @@ class HourlySpreadTests(unittest.TestCase):
         self.assertIn("PYTHONPATH=src python3 scripts/market_data/hourly_spread.py", remote)
         self.assertIn("--market-data-root /data/market_data", remote)
         self.assertIn("--catalog-root /data/algo-mm-catalog", remote)
-        self.assertIn("--signal-dump-binary target/release/signal_dump", remote)
+        self.assertIn("--signal-sampling-binary target/release/signal_sampling", remote)
         self.assertIn("--instrument PERPL.MONAUSDP", remote)
         self.assertIn("--format csv", remote)
         self.assertIn("--lot-size 10000", remote)

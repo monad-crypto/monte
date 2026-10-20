@@ -10,7 +10,7 @@ import subprocess
 import tarfile
 from typing import Any, Sequence
 
-from algo_trading.capture.cloud_prefetch import partitions_for_range
+from algo_trading.signal_sampling.cloud_prefetch import partitions_for_range
 from algo_trading.market_data.sync import ObjectStore
 
 JsonObject = dict[str, Any]

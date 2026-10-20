@@ -63,7 +63,7 @@ them.
 
 - [Write a New Signal](core-workflow/writing-a-new-signal.md)
 - [Use the Signal Library](core-workflow/signal-library.md)
-- [Capture Data with SignalDump](core-workflow/signal-dump.md)
+- [Sample Signals](core-workflow/signal-sampling.md)
 - [Use Signal Viewer](core-workflow/signal-viewer.md)
 - [Use Market Data Viewer](core-workflow/market-data-viewer.md)
 - [Fit a Model](core-workflow/fitting-a-model.md)

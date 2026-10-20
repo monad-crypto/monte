@@ -1,7 +1,7 @@
 //! Historical market data replay readers.
 //!
 //! This module turns persisted exchange Avro files into `MarketDataPacket`s.
-//! Signal dump and historical strategy simulations should use this shared path
+//! Signal sampling and historical strategy simulations should use this shared path
 //! so exchange parsing and book reconstruction stay consistent.
 
 pub(crate) mod avro_cursor;

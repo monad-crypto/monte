@@ -9,7 +9,7 @@ from algo_trading.fitting import (
     build_regression_features,
     build_target_columns,
     fitted_delta_signal,
-    signal_dump_timestamp,
+    signal_sampling_timestamp,
 )
 from algo_trading.fit_signals import (
     MidpointFitSignal,
@@ -29,9 +29,9 @@ from algo_trading.signals import (
 
 
 class FittingHelperTests(unittest.TestCase):
-    def test_signal_dump_timestamp_formats_utc_without_pandas_requirement(self) -> None:
+    def test_signal_sampling_timestamp_formats_utc_without_pandas_requirement(self) -> None:
         self.assertEqual(
-            signal_dump_timestamp(datetime(2026, 6, 24, 13, 15, tzinfo=timezone.utc)),
+            signal_sampling_timestamp(datetime(2026, 6, 24, 13, 15, tzinfo=timezone.utc)),
             "2026-06-24T13:15:00 GMT",
         )
 

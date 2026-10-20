@@ -353,7 +353,7 @@ fn format_ns(ns: u128) -> String {
 /// Historical and live readers sit outside this type. They parse exchange-specific input and emit
 /// `MarketDataPacket`s; `MarketDataEngine` applies every `MarketDataUpdate` in a packet to the
 /// relevant `Feed`, dispatches feed callbacks to subscribed signals, and exposes the resulting
-/// signal notifications to the mode-specific consumer such as a strategy runner or signal dump.
+/// signal notifications to the mode-specific consumer such as a strategy runner or signal sampling.
 pub struct MarketDataEngine {
     pub valuation: ValuationRuntime,
     pub feeds: BTreeMap<InstrumentId, Feed>,

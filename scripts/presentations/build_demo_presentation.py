@@ -57,7 +57,7 @@ trade_price_ema = EMA(
 )"""
 
 
-FEATURE_CAPTURE_SNIPPET = """from algo_trading.capture import DataCaptureSpec, BookSampler, TradeSampler
+FEATURE_CAPTURE_SNIPPET = """from algo_trading.signal_sampling import SignalSamplingSpec, BookSampler, TradeSampler
 from algo_trading.signals import Constant, EMA, Expression, PriceForSize, TradeAttrImpulse
 
 kuru = "KURU.MONUSDC"
@@ -70,9 +70,9 @@ clock = Expression("!(s0 == 0)", [trade_size])
 ema_depth = [EMA(input=s, clock=clock, length=Constant(60.0)) for s in depth]
 features = depth + ema_depth + [trade_price, trade_size]
 
-spec = DataCaptureSpec(
+spec = SignalSamplingSpec(
     signals=features,
-    capture_signals=features,
+    output_signals=features,
     samplers=[
         BookSampler(kuru, bbo_price_only=True),
         TradeSampler(kuru),
@@ -122,7 +122,7 @@ kuru = "KURU.MONUSDC"
 sizes = [1_000, 5_000, 10_000]
 features = [PriceForSize("COINBASE.MONUSD", target_qty=s) for s in sizes]
 
-# Learned by fitting the SignalDump matrix against the future-price target.
+# Learned by fitting the sample table against the future-price target.
 fair_value = LinearCombination(weights=weights.tolist(), signals=features)
 
 strategy = Strategy(
@@ -252,7 +252,7 @@ SLIDES = [
         "06",
         "Grab Signal Data",
         f"""
-        <p class="lede">Use SignalDump to record many Signals over many reasonable moments in time: BBO changes, trades, and clock ticks.</p>
+        <p class="lede">Use signal sampling to record many Signals over many reasonable moments in time: BBO changes, trades, and clock ticks.</p>
         <pre><code>{html.escape(FEATURE_CAPTURE_SNIPPET)}</code></pre>
         """,
     ),
@@ -319,7 +319,7 @@ SLIDES = [
             <p>Drives the Signal graph, where Signals are visited in topologically-sorted order.</p>
           </div>
           <div>
-            <h3>SignalDump</h3>
+            <h3>SignalSampling</h3>
             <p>Runs Signals over historical files and writes training matrices.</p>
           </div>
           <div>

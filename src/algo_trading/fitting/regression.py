@@ -53,7 +53,7 @@ class TargetColumns:
 
 @dataclass(frozen=True)
 class RegressionFeatureSpec:
-    """Describe how one regression feature maps back to captured signal labels."""
+    """Describe how one regression feature maps back to sample table column labels."""
 
     source_signal: str
     subtracted_signal: str | None
@@ -97,19 +97,19 @@ def build_target_columns(
 
 
 def add_price_change_targets(df: Any, target_columns: TargetColumns) -> tuple[Any, Any]:
-    """Copy a capture frame and add future-minus-current price-change targets."""
+    """Copy a sample table frame and add future-minus-current price-change targets."""
     import pandas as pd
 
     if df.empty:
         raise ValueError(
             "No rows remain after filtering out invalid signal moments. "
-            "Use a capture window where all selected reference signals become valid, "
+            "Use a sampling window where all selected reference signals become valid, "
             "or remove signals that should not be required for this fit."
         )
     missing_target_cols = [col for col in target_columns.future_cols if col not in df.columns]
     if missing_target_cols:
         raise ValueError(
-            "Missing fit-instrument midpoint TimeLookahead columns; rebuild the DataCapture spec: "
+            "Missing fit-instrument midpoint TimeLookahead columns; rebuild the signal sampling spec: "
             + ", ".join(missing_target_cols)
         )
 
@@ -145,7 +145,7 @@ def build_regression_features(
     signals_by_label: Mapping[str, Signal],
     fit_signals_by_label: Mapping[str, FitSignal],
 ) -> RegressionFeatureData:
-    """Build regression inputs and feature metadata from a labeled capture frame."""
+    """Build regression inputs and feature metadata from a labeled sample table frame."""
     import pandas as pd
 
     regression_base_df = model_df[["timestamp", "datetime_utc", *target_cols]].copy()

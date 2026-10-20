@@ -10,8 +10,8 @@ import tarfile
 from tempfile import TemporaryDirectory
 import unittest
 
-from algo_trading.capture import BookSampler, DataCaptureSpec
-from algo_trading.capture.historical_research import (
+from algo_trading.signal_sampling import BookSampler, SignalSamplingSpec
+from algo_trading.signal_sampling.historical_research import (
     HistoricalResearchClient,
     HistoricalResearchConfig,
     RemoteHistoricalResearchClient,
@@ -127,11 +127,21 @@ class HistoricalResearchTests(unittest.TestCase):
             self.assertEqual([command[1] for command in commands], ["copyto", "copyto"])
             self.assertTrue((market_data_root / relative).exists())
 
-    def test_signal_dump_invokes_capture_binary_with_market_data_env(self) -> None:
+    def test_config_rejects_the_renamed_signal_dump_binary_path_key(self) -> None:
+        with self.assertRaisesRegex(ValueError, "renamed to signal_sampling_binary_path"):
+            HistoricalResearchConfig.from_dict(
+                {
+                    "market_data_root": "/data/market_data",
+                    "catalog_root": "/data/catalog",
+                    "signal_dump_binary_path": "target/release/signal_dump",
+                }
+            )
+
+    def test_signal_sampling_invokes_sampling_binary_with_market_data_env(self) -> None:
         with TemporaryDirectory() as tmp:
             root = Path(tmp)
-            binary = root / "fake_signal_dump.py"
-            output_path = root / "capture.csv"
+            binary = root / "fake_signal_sampling.py"
+            output_path = root / "samples.csv"
             binary.write_text(
                 "\n".join(
                     [
@@ -152,9 +162,9 @@ class HistoricalResearchTests(unittest.TestCase):
 
             instrument = "COINBASE.MONUSD"
             mid = Midpoint(instrument)
-            spec = DataCaptureSpec(
+            spec = SignalSamplingSpec(
                 signals=[mid],
-                capture_signals=[mid],
+                output_signals=[mid],
                 samplers=[BookSampler(instrument, bbo_price_only=True)],
                 start_ts="2026-06-20T00:00:00Z",
                 end_ts="2026-06-20T00:01:00Z",
@@ -163,11 +173,11 @@ class HistoricalResearchTests(unittest.TestCase):
                 HistoricalResearchConfig(
                     market_data_root=root / "market_data",
                     catalog_root=root / "catalog",
-                    signal_dump_binary_path=binary,
+                    signal_sampling_binary_path=binary,
                 )
             )
 
-            result = client.signal_dump(spec, output_path=output_path, fetch=False)
+            result = client.sample_signals(spec, output_path=output_path, fetch=False)
 
             self.assertEqual(result.stdout.strip(), str(root / "market_data"))
             self.assertEqual(
@@ -175,16 +185,16 @@ class HistoricalResearchTests(unittest.TestCase):
                 "timestamp,mid\n1,2\n",
             )
 
-    def test_remote_capture_prefetches_on_host_and_copies_result_back(self) -> None:
+    def test_remote_sampling_prefetches_on_host_and_copies_result_back(self) -> None:
         with TemporaryDirectory() as tmp:
             root = Path(tmp)
-            output_path = root / "capture.csv"
+            output_path = root / "samples.csv"
             instrument = "COINBASE.MONUSD"
             mid = Midpoint(instrument)
-            spec = DataCaptureSpec(
+            spec = SignalSamplingSpec(
                 name="coinbase_demo",
                 signals=[mid],
-                capture_signals=[mid],
+                output_signals=[mid],
                 samplers=[BookSampler(instrument, bbo_price_only=True)],
                 start_ts="2026-06-21T05:45:00Z",
                 end_ts="2026-06-21T05:49:00Z",
@@ -215,7 +225,7 @@ class HistoricalResearchTests(unittest.TestCase):
 
             stdout = io.StringIO()
             with contextlib.redirect_stdout(stdout):
-                result = client.capture_data(
+                result = client.sample_signals(
                     spec,
                     output_path=output_path,
                     runner=fake_runner,
@@ -225,11 +235,11 @@ class HistoricalResearchTests(unittest.TestCase):
             progress = stdout.getvalue()
             self.assertRegex(
                 progress,
-                r"remote capture completed at .+ in \d+\.\d{3}s",
+                r"remote sampling completed at .+ in \d+\.\d{3}s",
             )
             self.assertRegex(
                 progress,
-                rf"remote capture copied back to {output_path} in \d+\.\d{{3}}s",
+                rf"remote sampling copied back to {output_path} in \d+\.\d{{3}}s",
             )
             self.assertEqual(
                 output_path.read_text(encoding="utf-8"),
@@ -239,7 +249,7 @@ class HistoricalResearchTests(unittest.TestCase):
             assert uploaded_spec is not None
             self.assertEqual(
                 uploaded_spec["output_path"],
-                "/data/historical_outputs/coinbase_demo/capture.csv",
+                "/data/historical_outputs/coinbase_demo/samples.csv",
             )
 
             ssh_commands = [command[-1] for command in commands if command[0] == "ssh"]
@@ -247,30 +257,30 @@ class HistoricalResearchTests(unittest.TestCase):
             prefetch_run = next(
                 command
                 for command in ssh_commands
-                if "scripts/capture/historical_research.py prefetch" in command
+                if "scripts/signal_sampling/historical_research.py prefetch" in command
             )
             self.assertIn("--market-data-root /data/market_data", prefetch_run)
             self.assertIn("--catalog-root /data/algo-mm-catalog", prefetch_run)
             self.assertIn("--remote hetzner:algo-trading", prefetch_run)
             self.assertIn("RCLONE_CONFIG=/etc/algo-mm/rclone.conf", prefetch_run)
             self.assertIn("--instrument COINBASE.MONUSD", prefetch_run)
-            remote_run = next(command for command in ssh_commands if "signal_dump" in command)
-            self.assertNotIn("scripts/capture/historical_research.py prefetch", remote_run)
+            remote_run = next(command for command in ssh_commands if "target/release/signal_sampling" in command)
+            self.assertNotIn("scripts/signal_sampling/historical_research.py prefetch", remote_run)
             self.assertIn(
-                "MARKET_DATA_ROOT=/data/market_data target/release/signal_dump --spec /data/historical_outputs/coinbase_demo/spec.json",
+                "MARKET_DATA_ROOT=/data/market_data target/release/signal_sampling --spec /data/historical_outputs/coinbase_demo/spec.json",
                 remote_run,
             )
 
-    def test_remote_capture_can_skip_prefetch(self) -> None:
+    def test_remote_sampling_can_skip_prefetch(self) -> None:
         with TemporaryDirectory() as tmp:
             root = Path(tmp)
-            output_path = root / "capture.csv"
+            output_path = root / "samples.csv"
             instrument = "COINBASE.MONUSD"
             mid = Midpoint(instrument)
-            spec = DataCaptureSpec(
+            spec = SignalSamplingSpec(
                 name="coinbase_demo",
                 signals=[mid],
-                capture_signals=[mid],
+                output_signals=[mid],
                 samplers=[BookSampler(instrument, bbo_price_only=True)],
                 start_ts="2026-06-21T05:45:00Z",
                 end_ts="2026-06-21T05:49:00Z",
@@ -297,7 +307,7 @@ class HistoricalResearchTests(unittest.TestCase):
 
             stdout = io.StringIO()
             with contextlib.redirect_stdout(stdout):
-                result = client.capture_data(
+                result = client.sample_signals(
                     spec,
                     output_path=output_path,
                     prefetch=False,
@@ -305,26 +315,26 @@ class HistoricalResearchTests(unittest.TestCase):
                 )
 
             self.assertEqual(result.returncode, 0)
-            self.assertIn("remote capture completed at ", stdout.getvalue())
-            self.assertIn("remote capture copied back to ", stdout.getvalue())
+            self.assertIn("remote sampling completed at ", stdout.getvalue())
+            self.assertIn("remote sampling copied back to ", stdout.getvalue())
             ssh_commands = [command[-1] for command in commands if command[0] == "ssh"]
-            remote_run = next(command for command in ssh_commands if "signal_dump" in command)
-            self.assertNotIn("scripts/capture/historical_research.py prefetch", remote_run)
+            remote_run = next(command for command in ssh_commands if "target/release/signal_sampling" in command)
+            self.assertNotIn("scripts/signal_sampling/historical_research.py prefetch", remote_run)
             self.assertIn(
-                "MARKET_DATA_ROOT=/data/market_data target/release/signal_dump --spec /data/historical_outputs/coinbase_demo/spec.json",
+                "MARKET_DATA_ROOT=/data/market_data target/release/signal_sampling --spec /data/historical_outputs/coinbase_demo/spec.json",
                 remote_run,
             )
 
-    def test_remote_capture_sharded_trims_overlaps_and_concatenates_csv(self) -> None:
+    def test_remote_sampling_sharded_trims_overlaps_and_concatenates_csv(self) -> None:
         with TemporaryDirectory() as tmp:
             root = Path(tmp)
-            output_path = root / "capture.csv"
+            output_path = root / "samples.csv"
             instrument = "COINBASE.MONUSD"
             mid = Midpoint(instrument)
-            spec = DataCaptureSpec(
+            spec = SignalSamplingSpec(
                 name="coinbase_demo",
                 signals=[mid],
-                capture_signals=[mid],
+                output_signals=[mid],
                 samplers=[BookSampler(instrument, bbo_price_only=True)],
                 start_ts=0,
                 end_ts=10_000_000_000,
@@ -358,7 +368,7 @@ class HistoricalResearchTests(unittest.TestCase):
 
             stdout = io.StringIO()
             with contextlib.redirect_stdout(stdout):
-                result = client.capture_data_sharded(
+                result = client.sample_signals_sharded(
                     spec,
                     output_path=output_path,
                     shard_duration_seconds=4,
@@ -379,7 +389,7 @@ class HistoricalResearchTests(unittest.TestCase):
                 "8000000000,38\n"
                 "9000000000,39\n",
             )
-            self.assertIn("remote sharded capture wrote 6 rows", stdout.getvalue())
+            self.assertIn("remote sharded sampling wrote 6 rows", stdout.getvalue())
             self.assertEqual(
                 [
                     (
@@ -588,7 +598,7 @@ class HistoricalResearchTests(unittest.TestCase):
             prefetch_run = next(
                 command
                 for command in ssh_commands
-                if "scripts/capture/historical_research.py prefetch" in command
+                if "scripts/signal_sampling/historical_research.py prefetch" in command
             )
             self.assertIn("--instrument KURU.MONUSDC", prefetch_run)
             self.assertIn("--instrument COINBASE.MONUSD", prefetch_run)

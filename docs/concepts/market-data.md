@@ -2,7 +2,7 @@
 
 Market data enters the strategy layer as normalized `MarketDataPacket` values.
 Exchange-specific parsing happens before this point. Once a packet reaches
-`MarketDataEngine`, replay, simulation, SignalDump, and live trading should use
+`MarketDataEngine`, replay, simulation, signal sampling, and live trading should use
 the same feed and signal path.
 
 ## Contents
@@ -108,7 +108,7 @@ Relevant public documentation:
 book state and subscriptions. Signals subscribe to book and trade callbacks from
 the feed.
 
-This lets SignalDump and strategy replay see the same book state that actors
+This lets signal sampling and strategy replay see the same book state that actors
 would see live.
 
 ## Adjusting Books for Trades
@@ -118,7 +118,7 @@ separate streams. A trade print is effectively real time, but the book that
 reflects it is only published on the next throttled update. In the gap between
 them, signals that read the last published book see stale displayed liquidity at
 a level that a trade has already consumed. Applying the trade's impact to the
-local book closes that gap so research, replay, SignalDump, and strategy logic
+local book closes that gap so research, replay, signal sampling, and strategy logic
 observe a book closer to the tradable state.
 
 **Behavior.** `MarketDataEngine` applies public trade impact directly to the
@@ -130,7 +130,7 @@ dispatches the trade callback first, then a synthetic book callback so signals
 subscribed to book updates can refresh from the cleaned `Feed`. The synthetic
 `FeedBookUpdate` has `is_synthetic = true` and `update = None`; consumers that
 need source update fields must skip synthetic updates before reading `update`.
-SignalDump `BookSampler`s ignore synthetic callbacks, so these callbacks refresh
+Signal sampling `BookSampler`s ignore synthetic callbacks, so these callbacks refresh
 book-derived signal values without firing book-sampler indicators by themselves.
 The next exchange book message remains the next source-of-truth book update.
 
@@ -193,7 +193,7 @@ Stored hourly statistics must be regenerated with the updated parser to reflect
 the corrections.
 
 See [Removal of stale Kuru orders](../architecture/market-update-types.md#removal-of-stale-kuru-orders)
-for update types and regression capture results.
+for update types and regression signal sampling results.
 
 ## Historical Files
 

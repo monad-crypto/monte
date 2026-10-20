@@ -5,7 +5,7 @@ binaries. It is a practical map, not the source of truth.
 
 The authoritative config structs and validation logic live in Rust:
 
-- general runtime, Strategy, SignalDump, sampler, lookahead, and Signal config:
+- general runtime, Strategy, signal sampling, sampler, lookahead, and Signal config:
   [`crates/config/src/lib.rs`](../../crates/config/src/lib.rs)
 - historical simulation replay specs:
   [`crates/runtime/src/bin/strategy_simulation_replay/spec.rs`](../../crates/runtime/src/bin/strategy_simulation_replay/spec.rs)
@@ -88,24 +88,24 @@ The bot injects the separately supplied strategy JSON in memory before schema
 validation and runner construction. Runtime JSON files should not contain
 `strategy` or `strategy_path`.
 
-## DataCapture Config
+## Signal Sampling Config
 
-`DataCaptureConfig` is consumed by the Rust `signal_dump` binary. Python
-`DataCaptureSpec` emits this shape.
+`SignalSamplingConfig` is consumed by the Rust `signal_sampling` binary. Python
+`SignalSamplingSpec` emits this shape.
 
 | Field | Required | Meaning |
 | --- | --- | --- |
-| `signals` | no | Signal definitions available to capture columns, samplers, and lookaheads. |
-| `capture_signals` | yes | Signal IDs to write as columns. |
+| `signals` | no | Signal definitions available to output columns, samplers, and lookaheads. |
+| `output_signals` | yes | Signal IDs to write as columns. |
 | `samplers` | no | Row triggers such as `BookSampler`, `TradeSampler`, `ClockSampler`, `EOPSignalSampler`, and `ImpulseSampler`. |
 | `lookaheads` | no | Future snapshots attached to sampled rows. |
 | `feeds` | no | Feed instruments. Python helpers infer these from Signals, samplers, and lookaheads. |
 | `init_ts` | no | Warmup start timestamp. Market data before `start_ts` updates Signals but does not write rows. |
-| `start_ts` | no | Capture start timestamp. |
-| `end_ts` | no | Capture end timestamp. |
-| `name` | no | Stable capture name used by helper-managed output paths. |
+| `start_ts` | no | Sampling start timestamp. |
+| `end_ts` | no | Sampling end timestamp. |
+| `name` | no | Stable sampling run name used by helper-managed output paths. |
 | `output_path` | no | Direct output CSV path. |
-| `output_format` | no | Currently only `csv` is supported. Omitted defaults to CSV in SignalDump. |
+| `output_format` | no | Currently only `csv` is supported. Omitted defaults to CSV. |
 
 Sampler and lookahead objects also use `id` and `type`. Common sampler fields:
 
@@ -228,7 +228,7 @@ across instruments, which can trade in different units.
 ## Related Docs
 
 - [Object Configuration](../architecture/object-configuration.md)
-- [SignalDump](../core-workflow/signal-dump.md)
+- [SignalSampling](../core-workflow/signal-sampling.md)
 - [Build A Strategy](../core-workflow/build-a-strategy.md)
 - [Strategies](../concepts/strategies/README.md)
 - [Simulator README](../../crates/simulator/README.md)

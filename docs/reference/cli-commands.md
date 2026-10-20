@@ -11,9 +11,9 @@ Common environment variables:
 | Variable | Used by | Meaning |
 | --- | --- | --- |
 | `PYTHONPATH=src` | Python scripts/tests | Makes the local `algo_trading` package importable without installing it. |
-| `MARKET_DATA_ROOT` | replay, SignalDump, viewer, stats | Local root containing normalized historical market-data files. |
-| `MARKET_DATA_CONFIG` | replay, SignalDump, viewer | Optional market-data config override. |
-| `SIGNAL_CAPTURE_ROOT` | `DataCaptureSpec(name=...)` | Root for named captures when `output_path` is omitted. |
+| `MARKET_DATA_ROOT` | replay, signal sampling, viewer, stats | Local root containing normalized historical market-data files. |
+| `MARKET_DATA_CONFIG` | replay, signal sampling, viewer | Optional market-data config override. |
+| `SIGNAL_SAMPLING_ROOT` | `SignalSamplingSpec(name=...)` | Root for named sampling runs when `output_path` is omitted. |
 | `ALGO_MM_PROFILE=1` | profiling builds | Enables runtime profile output when the binary was built with the `profiling` feature. |
 | `RUST_LOG` | Rust binaries using logging | Optional log filtering. |
 | `ALGO_DEPLOY_DIR` | research/deployment helpers | Override deploy config discovery. |
@@ -22,7 +22,7 @@ Most commands can be run through Cargo while developing. For repeated work,
 build release binaries once and call `target/release/<binary>` directly:
 
 ```sh
-cargo build --release -p algo-mm-signal-dump --bin signal_dump
+cargo build --release -p algo-mm-signal-sampling --bin signal_sampling
 cargo build --release -p algo-mm-runtime --bin strategy_simulation_replay
 ```
 
@@ -34,10 +34,10 @@ Run all simulation fixture tests:
 PYTHONPATH=src python3 -m unittest tests.test_strategy_simulation
 ```
 
-Run all capture fixture tests:
+Run all signal sampling tests:
 
 ```sh
-PYTHONPATH=src python3 -m unittest tests.test_data_capture
+PYTHONPATH=src python3 -m unittest tests.test_signal_sampling
 ```
 
 Run both fixture suites:
@@ -45,7 +45,7 @@ Run both fixture suites:
 ```sh
 PYTHONPATH=src python3 -m unittest \
   tests.test_strategy_simulation \
-  tests.test_data_capture
+  tests.test_signal_sampling
 ```
 
 Run one simulation fixture test:
@@ -55,11 +55,11 @@ PYTHONPATH=src python3 -m unittest \
   tests.test_strategy_simulation.StrategySimulationTests.test_kuru_monusdc_20260628_simulation_matches_fixtures
 ```
 
-Run one capture fixture test:
+Run one signal sampling test:
 
 ```sh
 PYTHONPATH=src python3 -m unittest \
-  tests.test_data_capture.DataCaptureSpecTests.test_kuru_monusdc_bbo_csv_signal_dump_uses_rust_engine
+  tests.test_signal_sampling.SignalSamplingSpecTests.test_kuru_monusdc_bbo_csv_signal_sampling_uses_rust_engine
 ```
 
 When intentionally regenerating a simulation fixture, run the replay binary
@@ -76,26 +76,26 @@ cargo run -q -p algo-mm-runtime --bin strategy_simulation_replay -- \
 
 Batch fixtures use `summary.json` instead of `result.json`.
 
-## SignalDump
+## Signal Sampling
 
-Run SignalDump from a JSON spec:
+Run signal sampling from a JSON spec:
 
 ```sh
 MARKET_DATA_ROOT=tests/fixtures/market_data \
-cargo run -q -p algo-mm-signal-dump --bin signal_dump -- \
+cargo run -q -p algo-mm-signal-sampling --bin signal_sampling -- \
   --spec /path/to/spec.json \
-  --output-path target/captures/capture.csv
+  --output-path target/samples/samples.csv
 ```
 
-If `--spec` is omitted, `signal_dump` reads the spec JSON from stdin. If
+If `--spec` is omitted, `signal_sampling` reads the spec JSON from stdin. If
 `--output-path` is omitted, the spec must contain `output_path` or a `name`
-that can be resolved under `SIGNAL_CAPTURE_ROOT`.
+that can be resolved under `SIGNAL_SAMPLING_ROOT`.
 
 Build a trace JSON for Signal Viewer:
 
 ```sh
 MARKET_DATA_ROOT=tests/fixtures/market_data \
-cargo run -q -p algo-mm-signal-dump --bin signal_dump -- \
+cargo run -q -p algo-mm-signal-sampling --bin signal_sampling -- \
   --trace-json \
   --viewer-instrument KURU.MONUSDC \
   --book-depth 50 \
@@ -106,15 +106,15 @@ cargo run -q -p algo-mm-signal-dump --bin signal_dump -- \
 Use more than one displayed book by repeating `--viewer-instrument`. Override
 depth for one book with `--viewer-instrument-depth INSTRUMENT=DEPTH`.
 
-Run SignalDump with profiling:
+Run signal sampling with profiling:
 
 ```sh
 ALGO_MM_PROFILE=1 cargo run -q \
-  -p algo-mm-signal-dump \
+  -p algo-mm-signal-sampling \
   --features profiling \
-  --bin signal_dump -- \
+  --bin signal_sampling -- \
   --spec /path/to/spec.json \
-  --output-path target/captures/profiled.csv
+  --output-path target/samples/profiled.csv
 ```
 
 The profile summary prints to stderr; the CSV output is unchanged.
@@ -159,7 +159,7 @@ better for constructing configs programmatically. See
 Open a checked-in simulation fixture or an output directory:
 
 ```sh
-PYTHONPATH=src python3 scripts/capture/signal_viewer_sim.py \
+PYTHONPATH=src python3 scripts/signal_sampling/signal_viewer_sim.py \
   kuru_monusdc_20260628 \
   --port 8765
 ```
@@ -167,12 +167,12 @@ PYTHONPATH=src python3 scripts/capture/signal_viewer_sim.py \
 List actions or fills before opening a focused trace:
 
 ```sh
-PYTHONPATH=src python3 scripts/capture/signal_viewer_sim.py \
+PYTHONPATH=src python3 scripts/signal_sampling/signal_viewer_sim.py \
   kuru_monusdc_20260628 \
   --list-actions \
   --list-limit 20
 
-PYTHONPATH=src python3 scripts/capture/signal_viewer_sim.py \
+PYTHONPATH=src python3 scripts/signal_sampling/signal_viewer_sim.py \
   kuru_monusdc_20260628 \
   --list-fills \
   --list-limit 20
@@ -181,7 +181,7 @@ PYTHONPATH=src python3 scripts/capture/signal_viewer_sim.py \
 Focus around a fill:
 
 ```sh
-PYTHONPATH=src python3 scripts/capture/signal_viewer_sim.py \
+PYTHONPATH=src python3 scripts/signal_sampling/signal_viewer_sim.py \
   kuru_monusdc_20260628 \
   --around-fill 50 \
   --before 1s \
@@ -396,7 +396,7 @@ cargo run -q -p algo-mm-runtime --bin algo_mm_bot -- \
 ## Related Docs
 
 - [Config Schema](config-schema.md)
-- [SignalDump](../core-workflow/signal-dump.md)
+- [SignalSampling](../core-workflow/signal-sampling.md)
 - [Signal Viewer](../core-workflow/signal-viewer.md)
 - [Build A Strategy](../core-workflow/build-a-strategy.md)
 - [Market Stats](../core-workflow/market-stats.md)

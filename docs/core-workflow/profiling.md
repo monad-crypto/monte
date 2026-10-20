@@ -1,7 +1,7 @@
 # Profiling
 
 Profiling answers a narrower question than "why is this command slow?": where
-inside replay, market-data application, Signal evaluation, capture, simulation,
+inside replay, market-data application, Signal evaluation, signal sampling, simulation,
 or strategy processing did this run spend time?
 
 The built-in profiler is compile-time gated. Binaries built without the
@@ -9,15 +9,15 @@ The built-in profiler is compile-time gated. Binaries built without the
 
 ## Quick Start
 
-Run SignalDump with profiling:
+Run signal sampling with profiling:
 
 ```sh
 ALGO_MM_PROFILE=1 cargo run -q \
-  -p algo-mm-signal-dump \
+  -p algo-mm-signal-sampling \
   --features profiling \
-  --bin signal_dump -- \
+  --bin signal_sampling -- \
   --spec /path/to/spec.json \
-  --output-path target/captures/profiled.csv
+  --output-path target/samples/profiled.csv
 ```
 
 Run strategy simulation with profiling:
@@ -31,13 +31,13 @@ cargo run -q \
   --profile
 ```
 
-The summary prints to stderr. SignalDump CSV output and simulation result JSON
+The summary prints to stderr. Signal sampling CSV output and simulation result JSON
 are unchanged.
 
 For repeated timing work, build the profiling binary once and call it directly:
 
 ```sh
-cargo build --release -p algo-mm-signal-dump --features profiling --bin signal_dump
+cargo build --release -p algo-mm-signal-sampling --features profiling --bin signal_sampling
 cargo build --release -p algo-mm-runtime --features profiling --bin strategy_simulation_replay
 ```
 
@@ -46,7 +46,7 @@ startup or incremental compilation.
 
 ## Enabling Profiling
 
-SignalDump enables runtime profiling from `ALGO_MM_PROFILE`:
+Signal sampling enables runtime profiling from `ALGO_MM_PROFILE`:
 
 ```text
 ALGO_MM_PROFILE=1
@@ -90,11 +90,11 @@ Counters are often nested. Do not add every line together and expect wall-clock
 time. Use the profile to find where time concentrates, and use external wall
 timing to measure end-to-end impact.
 
-## SignalDump Sections
+## Signal Sampling Sections
 
-SignalDump profiling emits these high-level blocks:
+Signal sampling profiling emits these high-level blocks:
 
-- `signal_dump`: capture-specific work, including packet application,
+- `signal_sampling`: sampling-specific work, including packet application,
   sampler/lookahead processing, row construction, and CSV writing.
 - `historical_replay`: loading normalized historical data into packet streams.
 - `profile`: shared `MarketDataEngine` work, including feed mutation and
@@ -113,9 +113,9 @@ Start with the large top-level totals:
   maintenance or feed copying is dominating.
 - `valuation_book`, `valuation_trade`, `feed_callbacks`, `signal_updates`, or
   `signal_valid_updates`: Signal graph computation is dominating.
-- `capture_update`, `sampler_cycle`, `sampler_end_of_packet`,
+- `sampling_update`, `sampler_cycle`, `sampler_end_of_packet`,
   `event_clock_lookaheads`, `signal_lookaheads`, or `lookahead_instantiate`:
-  capture sampling or lookahead work is dominating.
+  sampling or lookahead work is dominating.
 - `append_rows`, `row_signal_snapshots`, `csv_total`, or `csv_rows`: row
   materialization or output writing is dominating.
 
@@ -136,7 +136,7 @@ plus simulation-specific blocks:
   book aggregation, PnL marking, resting-order sync, actor callbacks, order
   manager updates, and post-trade records.
 - `profile`, `valuation`, `valuation_*_phases`, and `signals`: the same shared
-  market-data and Signal counters used by SignalDump.
+  market-data and Signal counters used by signal sampling.
 
 Good first reads:
 
@@ -174,7 +174,7 @@ Use the built-in profiler and wall-clock timing together.
 The repository requires both suites after a successful optimization:
 
 ```sh
-PYTHONPATH=src python3 -m unittest tests.test_data_capture tests.test_strategy_simulation
+PYTHONPATH=src python3 -m unittest tests.test_signal_sampling tests.test_strategy_simulation
 ```
 
 Commit only after the comparison improves and both suites pass.
@@ -198,27 +198,27 @@ when you need to decide which repo subsystem deserves that deeper inspection.
   non-profiling-release timings are not interchangeable.
 - Measuring Cargo. `cargo run` is convenient, but release binaries are better
   for repeated timing.
-- Ignoring output equality. A faster run that changes capture rows, actions,
+- Ignoring output equality. A faster run that changes sample rows, actions,
   responses, or PnL is not an optimization.
 - Treating nested counters as additive. Use the large totals to locate a
   bottleneck, then drill down into the relevant section.
 
-## Capture input memory
+## Signal sampling input memory
 
-CSV signal captures read historical input in one-minute windows through
+CSV signal sampling runs read historical input in one-minute windows through
 `HistoricalReplayRun::load_continuous_packet_stream`. The initial window also
 loads any bootstrap data needed to reconstruct the book. Each feed retains its
-parser/book state between windows, and the capture retains its signal, sampler,
+parser/book state between windows, and the sampling run retains its signal, sampler,
 and lookahead state; later windows do not reapply seed snapshots. Consumed input
 packets are released as replay proceeds.
 
 CSV output is also incremental: after each packet or clock tick, completed rows
-are written in capture order through the buffered writer and released. Without
+are written in row order through the buffered writer and released. Without
 lookaheads, output memory covers only rows from the current callback. With time
 lookaheads, rows are retained until their lookahead targets are fulfilled;
-lookaheads beyond the capture end remain blank and do not delay writing.
+lookaheads beyond the sampling end remain blank and do not delay writing.
 
-This is not a hard bound on total capture memory. An unresolved trade-count,
+This is not a hard bound on total signal sampling memory. An unresolved trade-count,
 BBO-change, volume, or signal lookahead can hold up the front of the output queue,
 retaining later rows and pending lookahead state until completion. At completion,
 unfulfilled lookahead cells remain blank. Strategy simulation continues to use
@@ -240,7 +240,7 @@ of order the window size is observable: a record whose timestamp sits just
 before a boundary replays ahead of the later-timestamped records it trails in
 the file, instead of behind them. Only the websocket feeds are affected --
 binance, bybit, coinbase, databento, hyperliquid and lighter archives interleave
-streams, while the chain feeds are block ordered. Compare captures at one chunk
+streams, while the chain feeds are block ordered. Compare sample tables at one chunk
 size, not across sizes.
 
 When profiling, `replay_load_total` includes the lazy iterator reads, and

@@ -583,7 +583,7 @@ fn rejects_invalid_quoter_post_only() {
 }
 
 #[test]
-fn parses_valid_data_capture_json() {
+fn parses_valid_signal_sampling_json() {
     let json = r#"
         {
           "samplers": [
@@ -641,17 +641,17 @@ fn parses_valid_data_capture_json() {
               "instrument": "COINBASE.MONUSD"
             }
           ],
-          "capture_signals": ["BookField:kuru_best_bid_price"],
+          "output_signals": ["BookField:kuru_best_bid_price"],
           "init_ts": 1699999900,
           "start_ts": 1700000000,
           "end_ts": 1700003600,
           "name": "coinbase_mon",
-          "output_path": "capture.csv",
+          "output_path": "samples.csv",
           "output_format": "csv"
         }
         "#;
 
-    let config = DataCaptureConfig::from_json(json).unwrap();
+    let config = SignalSamplingConfig::from_json(json).unwrap();
 
     assert_eq!(config.samplers.len(), 4);
     assert_eq!(
@@ -664,7 +664,7 @@ fn parses_valid_data_capture_json() {
     );
     assert_eq!(config.signals.len(), 3);
     assert_eq!(
-        config.capture_signals,
+        config.output_signals,
         vec![SignalId::from("BookField:kuru_best_bid_price")]
     );
     assert_eq!(
@@ -672,12 +672,12 @@ fn parses_valid_data_capture_json() {
         Some(1699999900)
     );
     assert_eq!(config.name.as_deref(), Some("coinbase_mon"));
-    assert_eq!(config.output_path.as_deref(), Some("capture.csv"));
+    assert_eq!(config.output_path.as_deref(), Some("samples.csv"));
     assert_eq!(config.output_format.as_deref(), Some("csv"));
 }
 
 #[test]
-fn parses_valid_data_capture_lookahead_json() {
+fn parses_valid_signal_sampling_lookahead_json() {
     let json = r#"
         {
           "samplers": [
@@ -748,7 +748,7 @@ fn parses_valid_data_capture_lookahead_json() {
               "threshold_signal": "Constant:threshold"
             }
           ],
-          "capture_signals": ["Midpoint:coinbase"],
+          "output_signals": ["Midpoint:coinbase"],
           "feeds": [
             {
               "instrument": "COINBASE.MONUSD"
@@ -757,7 +757,7 @@ fn parses_valid_data_capture_lookahead_json() {
         }
         "#;
 
-    let config = DataCaptureConfig::from_json(json).unwrap();
+    let config = SignalSamplingConfig::from_json(json).unwrap();
 
     assert_eq!(config.lookaheads.len(), 6);
     assert_eq!(
@@ -792,7 +792,7 @@ fn rejects_event_clock_lookahead_without_instrument() {
               "length": 5
             }
           ],
-          "capture_signals": ["Midpoint:coinbase"],
+          "output_signals": ["Midpoint:coinbase"],
           "feeds": [
             {
               "instrument": "COINBASE.MONUSD"
@@ -802,7 +802,7 @@ fn rejects_event_clock_lookahead_without_instrument() {
         "#;
 
     assert_validation_message_contains(
-        DataCaptureConfig::from_json(json),
+        SignalSamplingConfig::from_json(json),
         "lookaheads[0].instrument: missing string field",
     );
 }
@@ -831,13 +831,13 @@ fn rejects_invalid_eop_signal_sampler_mode() {
               "value": 0.01
             }
           ],
-          "capture_signals": [],
+          "output_signals": [],
           "feeds": []
         }
         "#;
 
     assert_validation_message_contains(
-        DataCaptureConfig::from_json(json),
+        SignalSamplingConfig::from_json(json),
         "samplers[0].mode: must be absolute or relative, got delta",
     );
 }
@@ -861,13 +861,13 @@ fn rejects_unknown_eop_signal_sampler_signal_refs() {
               "value": 0.01
             }
           ],
-          "capture_signals": [],
+          "output_signals": [],
           "feeds": []
         }
         "#;
 
     assert_validation_message_contains(
-        DataCaptureConfig::from_json(json),
+        SignalSamplingConfig::from_json(json),
         "samplers[0].input_signal: unknown signal Midpoint:missing",
     );
 }
@@ -883,37 +883,37 @@ fn rejects_unknown_impulse_sampler_signal_ref() {
             }
           ],
           "signals": [],
-          "capture_signals": [],
+          "output_signals": [],
           "feeds": []
         }
         "#;
 
     assert_validation_message_contains(
-        DataCaptureConfig::from_json(json),
+        SignalSamplingConfig::from_json(json),
         "samplers[0].input_signal: unknown signal TradeAttrImpulse:missing",
     );
 }
 
 #[test]
-fn rejects_unknown_data_capture_output_format() {
+fn rejects_unknown_signal_sampling_output_format() {
     let json = r#"
         {
           "samplers": [],
           "signals": [],
-          "capture_signals": [],
+          "output_signals": [],
           "feeds": [],
           "output_format": "parquet"
         }
         "#;
 
     assert_validation_message_contains(
-        DataCaptureConfig::from_json(json),
+        SignalSamplingConfig::from_json(json),
         "unknown output format parquet",
     );
 }
 
 #[test]
-fn rejects_missing_data_capture_signal_outputs() {
+fn rejects_missing_signal_sampling_signal_outputs() {
     let json = r#"
         {
           "samplers": [],
@@ -922,30 +922,26 @@ fn rejects_missing_data_capture_signal_outputs() {
         }
         "#;
 
-    let Err(ConfigError::Json(error)) = DataCaptureConfig::from_json(json) else {
+    let Err(ConfigError::Json(error)) = SignalSamplingConfig::from_json(json) else {
         panic!("expected JSON parse error");
     };
-    assert!(
-        error
-            .to_string()
-            .contains("missing field `capture_signals`")
-    );
+    assert!(error.to_string().contains("missing field `output_signals`"));
 }
 
 #[test]
-fn rejects_unknown_data_capture_signal_output() {
+fn rejects_unknown_signal_sampling_signal_output() {
     let json = r#"
         {
           "samplers": [],
           "signals": [],
           "feeds": [],
-          "capture_signals": ["Midpoint:missing"]
+          "output_signals": ["Midpoint:missing"]
         }
         "#;
 
     assert_validation_message_contains(
-        DataCaptureConfig::from_json(json),
-        "capture_signals[0]: unknown capture signal Midpoint:missing",
+        SignalSamplingConfig::from_json(json),
+        "output_signals[0]: unknown output signal Midpoint:missing",
     );
 }
 
@@ -960,13 +956,13 @@ fn rejects_invalid_clock_sampler_interval() {
             }
           ],
           "signals": [],
-          "capture_signals": [],
+          "output_signals": [],
           "feeds": []
         }
         "#;
 
     assert_validation_message_contains(
-        DataCaptureConfig::from_json(json),
+        SignalSamplingConfig::from_json(json),
         "samplers[0].interval_ms: must be positive",
     );
 }
@@ -983,13 +979,13 @@ fn rejects_legacy_trade_sampler_end_of_packet() {
             }
           ],
           "signals": [],
-          "capture_signals": [],
+          "output_signals": [],
           "feeds": []
         }
         "#;
 
     assert_validation_message_contains(
-        DataCaptureConfig::from_json(json),
+        SignalSamplingConfig::from_json(json),
         "samplers[0].end_of_packet: use intra_packet",
     );
 }
@@ -1006,13 +1002,13 @@ fn rejects_invalid_trade_sampler_intra_packet() {
             }
           ],
           "signals": [],
-          "capture_signals": [],
+          "output_signals": [],
           "feeds": []
         }
         "#;
 
     assert_validation_message_contains(
-        DataCaptureConfig::from_json(json),
+        SignalSamplingConfig::from_json(json),
         "samplers[0].intra_packet: must be a boolean",
     );
 }
@@ -1029,13 +1025,13 @@ fn rejects_invalid_book_sampler_intra_packet() {
             }
           ],
           "signals": [],
-          "capture_signals": [],
+          "output_signals": [],
           "feeds": []
         }
         "#;
 
     assert_validation_message_contains(
-        DataCaptureConfig::from_json(json),
+        SignalSamplingConfig::from_json(json),
         "samplers[0].intra_packet: must be a boolean",
     );
 }
@@ -1053,13 +1049,13 @@ fn rejects_legacy_book_sampler_bbo_only_param() {
             }
           ],
           "signals": [],
-          "capture_signals": [],
+          "output_signals": [],
           "feeds": []
         }
         "#;
 
     assert_validation_message_contains(
-        DataCaptureConfig::from_json(json),
+        SignalSamplingConfig::from_json(json),
         "samplers[0].bbo_only: use bbo_price_only or bbo_quantity_only",
     );
 }
@@ -1081,13 +1077,13 @@ fn rejects_duplicate_sampler_ids() {
             }
           ],
           "signals": [],
-          "capture_signals": [],
+          "output_signals": [],
           "feeds": []
         }
         "#;
 
     assert_validation_message_contains(
-        DataCaptureConfig::from_json(json),
+        SignalSamplingConfig::from_json(json),
         "samplers[1].id: duplicate sampler id BookSampler:duplicate",
     );
 }
@@ -1098,7 +1094,7 @@ fn rejects_feed_without_instrument() {
         {
           "samplers": [],
           "signals": [],
-          "capture_signals": [],
+          "output_signals": [],
           "feeds": [
             {
               "exchange": "COINBASE"
@@ -1108,7 +1104,7 @@ fn rejects_feed_without_instrument() {
         "#;
 
     assert_validation_message_contains(
-        DataCaptureConfig::from_json(json),
+        SignalSamplingConfig::from_json(json),
         "feeds[0].instrument: missing string field",
     );
 }

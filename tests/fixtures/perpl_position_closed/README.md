@@ -2,7 +2,7 @@
 
 ## Cases
 
-These captures use `PERPL.MONAUSDP` and two confirmed chain transactions:
+These sample tables use `PERPL.MONAUSDP` and two confirmed chain transactions:
 
 | Case | Block / log | Account / order | Filled | Incorrect residual |
 | --- | --- | --- | --- | --- |
@@ -12,9 +12,9 @@ These captures use `PERPL.MONAUSDP` and two confirmed chain transactions:
 Each fill follows a `PositionClosed` log. The full closing order must be removed,
 although the trade quantity is smaller than the resting order quantity.
 
-## Capture provenance
+## Sample table provenance
 
-Commit `1c88c335` contains the original capture before the filter fix. The fixed
+Commit `1c88c335` contains the original sample table before the filter fix. The fixed
 files were generated from ClickHouse chain logs with the Perpl writer. Each run
 starts from the last snapshot before the test: July 14 at 23:59 UTC, or August 4
 at 19:03 UTC. The block ranges are 87803099–87803400 and 93139100–93139300.
@@ -27,7 +27,7 @@ payloads change: the specified fills now have `remainingLotRaw = 0`.
 
 ## Expected output
 
-The bid capture has 533 samples and no BBO change, because another stale bid is
-above this order. The ask capture has 402 samples. Starting at 19:03:40 UTC,
+The bid sample table has 533 samples and no BBO change, because another stale bid is
+above this order. The ask sample table has 402 samples. Starting at 19:03:40 UTC,
 201 samples change from ask 0.020810 / 2818 to ask 0.020816 / 173. All trade
-quantities, trade prices, timestamps, and other captured fields stay the same.
+quantities, trade prices, timestamps, and other output fields stay the same.

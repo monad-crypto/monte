@@ -1,7 +1,7 @@
 # Fitting A Model
 
 This page explains how to fit a valuation signal.
-SignalDump, simulation, and live strategies can use the resulting signal graph.
+Signal sampling, simulation, and live strategies can use the resulting signal graph.
 
 The core rule is simple: fit on values produced by the same Signal graph that
 will run in simulation or live trading. Research code may decide which columns
@@ -14,7 +14,7 @@ and book/trade source Signals.
 1. Choose the traded instrument and reference instruments.
 2. Build candidate Signals with `algo_trading.fit_signals` or
    `algo_trading.signals`.
-3. Capture a feature matrix with SignalDump.
+3. Build a feature matrix with signal sampling.
 4. Build future-price targets from lookahead columns.
 5. Fit and validate the model.
 6. Convert the selected fit back into a runtime Signal.
@@ -63,10 +63,10 @@ When no recipe fits, compose lower-level Signals directly. See
 [Use the Signal Library](signal-library.md) and
 [Valuation Signals](../../crates/valuation/SIGNALS.md).
 
-## Capture A Matrix
+## Build A Matrix
 
-SignalDump captures sampled rows from historical market data. A typical fit
-capture contains:
+Signal sampling writes sampled rows from historical market data. A typical fit
+sample table contains:
 
 - candidate feature Signals.
 - a baseline current price for the fit instrument, usually a spread-filtered
@@ -82,13 +82,13 @@ change. Choose samplers that emphasize moments where the label is likely to be
 informative: trades, BBO changes, clock ticks at a useful cadence, or
 end-of-packet Signal moves that mark interesting market states.
 
-The Python `DataCaptureSpec` helper infers feed instruments from the Signals,
+The Python `SignalSamplingSpec` helper infers feed instruments from the Signals,
 samplers, and lookaheads:
 
 ```python
-from algo_trading.capture import (
+from algo_trading.signal_sampling import (
     ClockSampler,
-    DataCaptureSpec,
+    SignalSamplingSpec,
     TimeLookahead,
 )
 from algo_trading.fit_signals import SpreadFilteredMidpointFitSignal
@@ -99,9 +99,9 @@ features = [
     # FitSignal.get_signal() outputs or ordinary Signal objects.
 ]
 
-spec = DataCaptureSpec(
+spec = SignalSamplingSpec(
     signals=[baseline, *features],
-    capture_signals=[baseline, *features],
+    output_signals=[baseline, *features],
     samplers=[ClockSampler(500)],
     lookaheads=[
         TimeLookahead(baseline, 1.0),
@@ -111,13 +111,13 @@ spec = DataCaptureSpec(
     init_ts="2026-06-20T00:00:00Z",
     start_ts="2026-06-20T00:05:00Z",
     end_ts="2026-06-21T00:00:00Z",
-    output_path="target/captures/fit_capture.csv",
+    output_path="target/samples/fit_samples.csv",
     output_format="csv",
 )
 ```
 
 Use an `init_ts` before `start_ts` when Signals need warmup. EMA, Hold,
-relative-price, and clocked Signals can otherwise start the capture invalid or
+relative-price, and clocked Signals can otherwise start the sampling run invalid or
 underinitialized.
 
 ## Define Targets
@@ -135,7 +135,7 @@ target_bps = 10000 * (future_fit_midpoint - current_fit_midpoint)
              / current_fit_midpoint
 ```
 
-Target columns usually come from SignalDump lookaheads. Keep the live Signal
+Target columns usually come from signal sampling lookaheads. Keep the live Signal
 graph causal: lookaheads are labels for fitting and must not appear in the
 valuation Signal used by an Actor.
 
@@ -144,7 +144,7 @@ valuation Signal used by an Actor.
 Before fitting, inspect row quality:
 
 - missing feature values.
-- missing lookahead targets near the end of the capture range.
+- missing lookahead targets near the end of the sampling range.
 - invalid or stale reference books.
 - rows from market regimes the Strategy should not trade.
 - duplicate or overly dense sampling around the same market event.
@@ -183,11 +183,11 @@ Persist valuation artifacts with `algo_trading.fitting.save_signal`. The saved
 JSON should include metadata that explains:
 
 - fit window.
-- feature capture path or job id.
+- feature sample table path or job id.
 - selected target horizon.
 - row count after cleaning.
 - selected coefficients or feature summary.
-- instruments and market-data root used to produce the capture.
+- instruments and market-data root used to produce the sample table.
 
 ## Analyze Valuation Quality
 
@@ -227,8 +227,8 @@ PnL valuation resume delay is documented in
 
 Before treating a fit as usable:
 
-- the capture spec can be regenerated from code.
-- captured Signals are the same Signals used by the Strategy.
+- the signal sampling spec can be regenerated from code.
+- output Signals are the same Signals used by the Strategy.
 - feature invalidity is understood and documented.
 - valuation outliers and invalid-time percentage have been reviewed.
 - the selected target horizon has enough fulfilled lookaheads.
@@ -239,7 +239,7 @@ Before treating a fit as usable:
 ## Related Docs
 
 - [Quant Workflow](../quant-workflow.md)
-- [SignalDump](signal-dump.md)
+- [SignalSampling](signal-sampling.md)
 - [Use the Signal Library](signal-library.md)
 - [Build A Strategy](build-a-strategy.md)
 - [Config Schema](../reference/config-schema.md)

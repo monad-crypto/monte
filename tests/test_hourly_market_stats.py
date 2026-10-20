@@ -14,25 +14,25 @@ from algo_trading.market_stats.hourly_market_stats import (
     SPREAD_EXPRESSION,
     MarketStatsColumns,
     MarketStatsSamplers,
-    aggregate_capture_csv,
+    aggregate_sampling_csv,
     arg_parser,
     compute_daily_hourly_market_stats,
     main,
-    market_stats_signal_dump_spec,
+    market_stats_signal_sampling_spec,
     market_stats_signals,
     remote_hourly_market_stats_command,
     render_csv,
 )
-from algo_trading.capture import BookSampler, ClockSampler, TradeSampler
+from algo_trading.signal_sampling import BookSampler, ClockSampler, TradeSampler
 
 
 class HourlyMarketStatsTests(unittest.TestCase):
-    def test_compute_daily_hourly_market_stats_runs_signal_dump_and_aggregates_table(self) -> None:
+    def test_compute_daily_hourly_market_stats_runs_signal_sampling_and_aggregates_table(self) -> None:
         with TemporaryDirectory() as tmp:
             root = Path(tmp)
-            fake_signal_dump = root / "fake_signal_dump.py"
-            captured_spec = root / "captured_spec.json"
-            fake_signal_dump.write_text(
+            fake_signal_sampling = root / "fake_signal_sampling.py"
+            sampled_spec = root / "sampled_spec.json"
+            fake_signal_sampling.write_text(
                 "\n".join(
                     [
                         "#!/usr/bin/env python3",
@@ -40,11 +40,11 @@ class HourlyMarketStatsTests(unittest.TestCase):
                         "import pathlib",
                         "import sys",
                         "spec = json.loads(sys.stdin.read())",
-                        f"pathlib.Path({str(captured_spec)!r}).write_text(json.dumps(spec), encoding='utf-8')",
+                        f"pathlib.Path({str(sampled_spec)!r}).write_text(json.dumps(spec), encoding='utf-8')",
                         "out = pathlib.Path(spec['output_path'])",
                         "samplers = {s['type']: s['id'] for s in spec['samplers']}",
-                        "capture = spec['capture_signals']",
-                        "mid, bbo, s100, s1000, s10000, s25000, s50000, s100000, packets, updates = capture[3:13]",
+                        "sampling = spec['output_signals']",
+                        "mid, bbo, s100, s1000, s10000, s25000, s50000, s100000, packets, updates = sampling[3:13]",
                         "header = f\"timestamp,{samplers['BookSampler']},{samplers['TradeSampler']},{samplers['ClockSampler']},trade_side,trade_quantity,trade_price,{mid},{bbo},{s100},{s1000},{s10000},{s25000},{s50000},{s100000},{packets},{updates}\"",
                         "out.write_text('\\n'.join([",
                         "  header,",
@@ -57,18 +57,18 @@ class HourlyMarketStatsTests(unittest.TestCase):
                 ),
                 encoding="utf-8",
             )
-            fake_signal_dump.chmod(0o755)
+            fake_signal_sampling.chmod(0o755)
 
             result = compute_daily_hourly_market_stats(
                 day=date(2026, 6, 21),
                 instruments=["KURU.MONUSDC"],
                 market_data_root=root / "market_data",
                 catalog_root=root / "catalog",
-                signal_dump_binary_path=fake_signal_dump,
+                signal_sampling_binary_path=fake_signal_sampling,
             )
 
-            spec = json.loads(captured_spec.read_text(encoding="utf-8"))
-            # Every trade must be captured, including trades sharing a packet.
+            spec = json.loads(sampled_spec.read_text(encoding="utf-8"))
+            # Every trade must be sampled, including trades sharing a packet.
             trade_sampler = next(
                 s for s in spec["samplers"] if s["type"] == "TradeSampler"
             )
@@ -149,9 +149,9 @@ class HourlyMarketStatsTests(unittest.TestCase):
             self.assertEqual(second.packet_count, 2)
             self.assertEqual(second.update_count, 2)
 
-    def _write_signal_dump_failing_for(self, root: Path, failing: str) -> Path:
-        """A fake signal_dump that rejects `failing` and writes one hour otherwise."""
-        fake = root / "fake_signal_dump.py"
+    def _write_signal_sampling_failing_for(self, root: Path, failing: str) -> Path:
+        """A fake signal_sampling that rejects `failing` and writes one hour otherwise."""
+        fake = root / "fake_signal_sampling.py"
         fake.write_text(
             "\n".join(
                 [
@@ -164,8 +164,8 @@ class HourlyMarketStatsTests(unittest.TestCase):
                     "    sys.exit(1)",
                     "out = pathlib.Path(spec['output_path'])",
                     "samplers = {s['type']: s['id'] for s in spec['samplers']}",
-                    "capture = spec['capture_signals']",
-                    "packets, updates = capture[11:13]",
+                    "sampling = spec['output_signals']",
+                    "packets, updates = sampling[11:13]",
                     "header = f\"timestamp,{samplers['TradeSampler']},trade_side,trade_quantity,trade_price,{packets},{updates}\"",
                     "out.write_text(header + '\\n1782000061000000000,1,1,2,3,1,1\\n', encoding='utf-8')",
                 ]
@@ -178,14 +178,14 @@ class HourlyMarketStatsTests(unittest.TestCase):
     def test_keep_going_skips_a_failed_instrument_and_keeps_the_rest(self) -> None:
         with TemporaryDirectory() as tmp:
             root = Path(tmp)
-            fake = self._write_signal_dump_failing_for(root, "BYBIT.BTCUSDT")
+            fake = self._write_signal_sampling_failing_for(root, "BYBIT.BTCUSDT")
 
             result = compute_daily_hourly_market_stats(
                 day=date(2026, 6, 21),
                 instruments=["BYBIT.BTCUSDT", "KURU.MONUSDC"],
                 market_data_root=root / "market_data",
                 catalog_root=root / "catalog",
-                signal_dump_binary_path=fake,
+                signal_sampling_binary_path=fake,
                 keep_going=True,
             )
 
@@ -200,7 +200,7 @@ class HourlyMarketStatsTests(unittest.TestCase):
     def test_without_keep_going_a_failed_instrument_aborts_the_day(self) -> None:
         with TemporaryDirectory() as tmp:
             root = Path(tmp)
-            fake = self._write_signal_dump_failing_for(root, "BYBIT.BTCUSDT")
+            fake = self._write_signal_sampling_failing_for(root, "BYBIT.BTCUSDT")
 
             with self.assertRaises(subprocess.CalledProcessError):
                 compute_daily_hourly_market_stats(
@@ -208,13 +208,13 @@ class HourlyMarketStatsTests(unittest.TestCase):
                     instruments=["BYBIT.BTCUSDT", "KURU.MONUSDC"],
                     market_data_root=root / "market_data",
                     catalog_root=root / "catalog",
-                    signal_dump_binary_path=fake,
+                    signal_sampling_binary_path=fake,
                 )
 
     def test_main_writes_computed_rows_and_exits_nonzero_on_a_skip(self) -> None:
         with TemporaryDirectory() as tmp:
             root = Path(tmp)
-            fake = self._write_signal_dump_failing_for(root, "BYBIT.BTCUSDT")
+            fake = self._write_signal_sampling_failing_for(root, "BYBIT.BTCUSDT")
             output = root / "stats.csv"
             stderr = io.StringIO()
 
@@ -231,7 +231,7 @@ class HourlyMarketStatsTests(unittest.TestCase):
                         str(root / "market_data"),
                         "--catalog-root",
                         str(root / "catalog"),
-                        "--signal-dump-binary",
+                        "--signal-sampling-binary",
                         str(fake),
                         "--format",
                         "csv",
@@ -248,10 +248,10 @@ class HourlyMarketStatsTests(unittest.TestCase):
             self.assertIn("skipped BYBIT.BTCUSDT", stderr.getvalue())
             self.assertIn("Failed to read header", stderr.getvalue())
 
-    def test_main_reports_signal_dump_stderr_when_it_aborts(self) -> None:
+    def test_main_reports_signal_sampling_stderr_when_it_aborts(self) -> None:
         with TemporaryDirectory() as tmp:
             root = Path(tmp)
-            fake = self._write_signal_dump_failing_for(root, "BYBIT.BTCUSDT")
+            fake = self._write_signal_sampling_failing_for(root, "BYBIT.BTCUSDT")
             stderr = io.StringIO()
 
             with contextlib.redirect_stderr(stderr):
@@ -265,7 +265,7 @@ class HourlyMarketStatsTests(unittest.TestCase):
                         str(root / "market_data"),
                         "--catalog-root",
                         str(root / "catalog"),
-                        "--signal-dump-binary",
+                        "--signal-sampling-binary",
                         str(fake),
                         "--output",
                         str(root / "stats.json"),
@@ -276,9 +276,9 @@ class HourlyMarketStatsTests(unittest.TestCase):
             self.assertFalse((root / "stats.json").exists())
             self.assertIn("Failed to read header", stderr.getvalue())
 
-    def test_market_stats_signal_dump_spec_includes_capture_signals(self) -> None:
+    def test_market_stats_signal_sampling_spec_includes_output_signals(self) -> None:
         signals = market_stats_signals(instrument="KURU.MONUSDC")
-        spec = market_stats_signal_dump_spec(
+        spec = market_stats_signal_sampling_spec(
             start_ns=1,
             end_ns=2,
             output_path="/tmp/stats.csv",
@@ -290,16 +290,16 @@ class HourlyMarketStatsTests(unittest.TestCase):
             ),
         ).to_dict()
 
-        self.assertEqual(spec["capture_signals"][3], signals.bbo_midpoint.id)
-        self.assertEqual(spec["capture_signals"][4], signals.bbo_spread.id)
-        self.assertEqual(spec["capture_signals"][5:11], [s.id for s in signals.notional_spreads])
-        self.assertEqual(spec["capture_signals"][11], signals.packet_counter.id)
-        self.assertEqual(spec["capture_signals"][12], signals.update_counter.id)
+        self.assertEqual(spec["output_signals"][3], signals.bbo_midpoint.id)
+        self.assertEqual(spec["output_signals"][4], signals.bbo_spread.id)
+        self.assertEqual(spec["output_signals"][5:11], [s.id for s in signals.notional_spreads])
+        self.assertEqual(spec["output_signals"][11], signals.packet_counter.id)
+        self.assertEqual(spec["output_signals"][12], signals.update_counter.id)
         self.assertEqual(spec["feeds"], [{"instrument": "KURU.MONUSDC"}])
 
-    def test_aggregate_capture_csv_handles_empty_hours_and_invalid_samples(self) -> None:
+    def test_aggregate_sampling_csv_handles_empty_hours_and_invalid_samples(self) -> None:
         with TemporaryDirectory() as tmp:
-            path = Path(tmp) / "capture.csv"
+            path = Path(tmp) / "samples.csv"
             columns = MarketStatsColumns(
                 trade_sampler="TradeSampler:any",
                 clock_sampler="ClockSampler:any",
@@ -329,7 +329,7 @@ class HourlyMarketStatsTests(unittest.TestCase):
                 encoding="utf-8",
             )
 
-            rows = aggregate_capture_csv(
+            rows = aggregate_sampling_csv(
                 path,
                 instrument="KURU.MONUSDC",
                 day=date(2026, 6, 21),
@@ -362,8 +362,8 @@ class HourlyMarketStatsTests(unittest.TestCase):
     def test_rendering_uses_requested_columns_and_rounding(self) -> None:
         with TemporaryDirectory() as tmp:
             root = Path(tmp)
-            fake_signal_dump = root / "fake_signal_dump.py"
-            fake_signal_dump.write_text(
+            fake_signal_sampling = root / "fake_signal_sampling.py"
+            fake_signal_sampling.write_text(
                 "\n".join(
                     [
                         "#!/usr/bin/env python3",
@@ -373,8 +373,8 @@ class HourlyMarketStatsTests(unittest.TestCase):
                         "spec = json.loads(sys.stdin.read())",
                         "out = pathlib.Path(spec['output_path'])",
                         "samplers = {s['type']: s['id'] for s in spec['samplers']}",
-                        "capture = spec['capture_signals']",
-                        "header = f\"timestamp,{samplers['BookSampler']},{samplers['TradeSampler']},{samplers['ClockSampler']},trade_side,trade_quantity,trade_price,{capture[3]},{capture[4]},{capture[5]},{capture[6]},{capture[7]},{capture[8]},{capture[9]},{capture[10]},{capture[11]},{capture[12]}\"",
+                        "sampling = spec['output_signals']",
+                        "header = f\"timestamp,{samplers['BookSampler']},{samplers['TradeSampler']},{samplers['ClockSampler']},trade_side,trade_quantity,trade_price,{sampling[3]},{sampling[4]},{sampling[5]},{sampling[6]},{sampling[7]},{sampling[8]},{sampling[9]},{sampling[10]},{sampling[11]},{sampling[12]}\"",
                         "out.write_text('\\n'.join([",
                         "  header,",
                         "  '1782000001000000000,1,1,1,1,2.4,3.51,0.020,0.001234567,0.002345678,0.003456789,0.004567891,0.004987654,0.005432198,0.005678912,1,2',",
@@ -383,13 +383,13 @@ class HourlyMarketStatsTests(unittest.TestCase):
                 ),
                 encoding="utf-8",
             )
-            fake_signal_dump.chmod(0o755)
+            fake_signal_sampling.chmod(0o755)
 
             result = compute_daily_hourly_market_stats(
                 day=date(2026, 6, 21),
                 instruments=["COINBASE.MONUSD"],
                 market_data_root=root / "market_data",
-                signal_dump_binary_path=fake_signal_dump,
+                signal_sampling_binary_path=fake_signal_sampling,
             )
 
             text = render_csv(
@@ -431,7 +431,7 @@ class HourlyMarketStatsTests(unittest.TestCase):
         self.assertIn("PYTHONPATH=src python3 scripts/market_data/hourly_market_stats.py", remote)
         self.assertIn("--market-data-root /data/market_data", remote)
         self.assertIn("--catalog-root /data/algo-mm-catalog", remote)
-        self.assertIn("--signal-dump-binary target/release/signal_dump", remote)
+        self.assertIn("--signal-sampling-binary target/release/signal_sampling", remote)
         self.assertIn("--instrument KURU.MONUSDC", remote)
         self.assertIn("--format csv", remote)
         self.assertNotIn("--keep-going", remote)

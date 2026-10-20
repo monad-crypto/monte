@@ -62,7 +62,7 @@ Fair value may come from:
 
 - a manual constant for tests.
 - a midpoint signal.
-- a fitted model over SignalDump features.
+- a fitted model over signal sampling features.
 - a cross-venue blend.
 
 The fair value signal must also be valid. If fair value is invalid, actors should

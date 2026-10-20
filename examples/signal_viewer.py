@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from algo_trading.capture import build_signal_viewer
+from algo_trading.signal_sampling import build_signal_viewer
 from algo_trading.signals import PriceForSize
 
 
