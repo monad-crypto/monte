@@ -11,9 +11,9 @@ use algo_mm_signals::SignalSnapshot;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ActorOrderStatus {
     PendingSubmit,
-    /// On the book: accepted, not yet filled, canceled, or expired.
+    /// On the book: accepted, and not yet fully filled, canceled, or expired.
+    /// A partial fill leaves the order resting with less remaining.
     Resting,
-    PartiallyFilled,
     Filled,
     PendingCancel,
     Canceled,

@@ -721,9 +721,7 @@ fn preferred_resting_quantity(slot: &ActorSlot, side: Side) -> Option<f64> {
 
 fn resting_order_priority(status: ActorOrderStatus) -> u8 {
     match status {
-        ActorOrderStatus::PendingSubmit
-        | ActorOrderStatus::Resting
-        | ActorOrderStatus::PartiallyFilled => 0,
+        ActorOrderStatus::PendingSubmit | ActorOrderStatus::Resting => 0,
         ActorOrderStatus::PendingCancel => 1,
         ActorOrderStatus::Filled
         | ActorOrderStatus::Canceled

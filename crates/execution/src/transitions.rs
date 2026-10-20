@@ -21,7 +21,7 @@ pub(crate) fn apply_accepted(
             order.updated_timestamp = timestamp;
             Ok(true)
         }
-        OrderStatus::Resting | OrderStatus::PartiallyFilled | OrderStatus::PendingCancel => {
+        OrderStatus::Resting | OrderStatus::PendingCancel => {
             if order.venue_order_id.is_some() {
                 return Ok(false);
             }
@@ -75,11 +75,7 @@ pub(crate) fn apply_cancel_rejected(
 ) -> Result<bool, OrderManagerError> {
     match order.status {
         OrderStatus::PendingCancel => {
-            order.status = if order.filled_quantity > 0.0 {
-                OrderStatus::PartiallyFilled
-            } else {
-                OrderStatus::Resting
-            };
+            order.status = OrderStatus::Resting;
             order.updated_timestamp = timestamp;
             Ok(true)
         }
@@ -89,7 +85,6 @@ pub(crate) fn apply_cancel_rejected(
             Ok(true)
         }
         OrderStatus::Resting
-        | OrderStatus::PartiallyFilled
         | OrderStatus::Filled
         | OrderStatus::Canceled
         | OrderStatus::Rejected
@@ -125,7 +120,6 @@ pub(crate) fn apply_fill(
         order.status,
         OrderStatus::PendingSubmit
             | OrderStatus::Resting
-            | OrderStatus::PartiallyFilled
             | OrderStatus::PendingCancel
             | OrderStatus::PendingSubmitAndCancel
     ) {
@@ -160,7 +154,7 @@ pub(crate) fn apply_fill(
     } else if was_pending_cancel {
         OrderStatus::PendingCancel
     } else {
-        OrderStatus::PartiallyFilled
+        OrderStatus::Resting
     };
     order.updated_timestamp = timestamp;
     Ok(true)
@@ -173,7 +167,6 @@ pub(crate) fn apply_expired(
     match order.status {
         OrderStatus::PendingSubmit
         | OrderStatus::Resting
-        | OrderStatus::PartiallyFilled
         | OrderStatus::PendingCancel
         | OrderStatus::PendingSubmitAndCancel => {
             order.status = OrderStatus::Expired;

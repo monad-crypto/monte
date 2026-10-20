@@ -240,7 +240,6 @@ fn order_status_text(status: OrderStatus) -> &'static str {
     match status {
         OrderStatus::PendingSubmit => "pending_submit",
         OrderStatus::Resting => "resting",
-        OrderStatus::PartiallyFilled => "partially_filled",
         OrderStatus::Filled => "filled",
         OrderStatus::PendingCancel => "pending_cancel",
         OrderStatus::PendingSubmitAndCancel => "pending_submit_and_cancel",

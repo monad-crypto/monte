@@ -618,7 +618,6 @@ pub fn actor_order_status(status: OrderStatus) -> ActorOrderStatus {
     match status {
         OrderStatus::PendingSubmit => ActorOrderStatus::PendingSubmit,
         OrderStatus::Resting => ActorOrderStatus::Resting,
-        OrderStatus::PartiallyFilled => ActorOrderStatus::PartiallyFilled,
         OrderStatus::Filled => ActorOrderStatus::Filled,
         OrderStatus::PendingCancel | OrderStatus::PendingSubmitAndCancel => {
             ActorOrderStatus::PendingCancel

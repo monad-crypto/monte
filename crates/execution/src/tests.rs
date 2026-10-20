@@ -361,7 +361,7 @@ fn modify_waits_for_the_venue_order_id_the_cancel_needs() {
             fee_quote: 0.0,
         })
         .unwrap();
-    assert_eq!(status(&manager, &parent), OrderStatus::PartiallyFilled);
+    assert_eq!(status(&manager, &parent), OrderStatus::Resting);
     assert!(
         manager
             .apply_intents([modify_bid(99.25, 6.0)], 110)
@@ -889,7 +889,7 @@ fn ioc_submit_can_fill_partially_and_expire_remaining_quantity() {
         .unwrap();
 
     let order = manager.live_order(&internal_order_id).unwrap();
-    assert_eq!(order.status, OrderStatus::PartiallyFilled);
+    assert_eq!(order.status, OrderStatus::Resting);
     assert_eq!(order.filled_quantity, 5.0);
     assert_eq!(order.remaining_quantity, 7.0);
 

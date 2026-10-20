@@ -7,9 +7,9 @@ use std::collections::BTreeSet;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum OrderStatus {
     PendingSubmit,
-    /// On the book: accepted, not yet filled, canceled, or expired.
+    /// On the book: accepted, and not yet fully filled, canceled, or expired.
+    /// A partial fill leaves the order resting with less remaining.
     Resting,
-    PartiallyFilled,
     Filled,
     /// A cancel sent for an order that was resting.
     PendingCancel,
@@ -64,7 +64,6 @@ impl LiveOrder {
             self.status,
             OrderStatus::PendingSubmit
                 | OrderStatus::Resting
-                | OrderStatus::PartiallyFilled
                 | OrderStatus::PendingCancel
                 | OrderStatus::PendingSubmitAndCancel
         )
@@ -82,22 +81,17 @@ impl LiveOrder {
         match cancel_identifier {
             CancelOrderIdentifier::InternalOrderId => matches!(
                 self.status,
-                OrderStatus::PendingSubmit | OrderStatus::Resting | OrderStatus::PartiallyFilled
+                OrderStatus::PendingSubmit | OrderStatus::Resting
             ),
             CancelOrderIdentifier::VenueOrderId => {
-                matches!(
-                    self.status,
-                    OrderStatus::Resting | OrderStatus::PartiallyFilled
-                ) && self.venue_order_id.is_some()
+                self.status == OrderStatus::Resting && self.venue_order_id.is_some()
             }
         }
     }
 
     pub fn is_modifiable(&self) -> bool {
-        matches!(
-            self.status,
-            OrderStatus::Resting | OrderStatus::PartiallyFilled
-        ) && self.order_type == OrderType::Limit
+        self.status == OrderStatus::Resting
+            && self.order_type == OrderType::Limit
             && self.time_in_force == TimeInForce::Gtc
     }
 
