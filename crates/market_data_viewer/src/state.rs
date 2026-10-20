@@ -2,9 +2,13 @@ use crate::config::ViewerConfig;
 use crate::strategy_log::{StrategyLogBatch, StrategyLogs, ViewerLogLine};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
-use std::sync::mpsc::{self, Receiver, Sender};
+use std::sync::mpsc::{self, Receiver, SyncSender, TrySendError};
 use std::sync::{Arc, Mutex};
 use std::time::{SystemTime, UNIX_EPOCH};
+
+/// Log events a client may have queued before it is dropped. It reconnects and
+/// reloads history, so a stalled client never holds more than this.
+pub(crate) const LOG_EVENT_BACKLOG: usize = 1024;
 
 #[derive(Clone)]
 pub(crate) struct SharedState {
@@ -22,8 +26,10 @@ impl SharedState {
         self.inner.lock().expect("viewer state poisoned").snapshot()
     }
 
-    pub(crate) fn subscribe(&self) -> Receiver<SseEvent> {
-        let (tx, rx) = mpsc::channel();
+    /// Subscribe to strategy log events. Snapshots are not queued: clients poll
+    /// `snapshot_event_since` instead.
+    pub(crate) fn subscribe(&self) -> Receiver<String> {
+        let (tx, rx) = mpsc::sync_channel(LOG_EVENT_BACKLOG);
         self.inner
             .lock()
             .expect("viewer state poisoned")
@@ -32,66 +38,85 @@ impl SharedState {
         rx
     }
 
+    /// The latest snapshot event and its version, if anything changed after
+    /// version `seen`. It is serialized once per change however many clients
+    /// ask, and a market data message only marks the state changed, so a slow
+    /// client skips intermediate snapshots instead of queueing them.
+    pub(crate) fn snapshot_event_since(&self, seen: u64) -> Option<(u64, Arc<str>)> {
+        let mut state = self.inner.lock().expect("viewer state poisoned");
+        if state.version == seen {
+            return None;
+        }
+        let version = state.version;
+        if let Some((cached_version, event)) = &state.snapshot_event
+            && *cached_version == version
+        {
+            return Some((version, event.clone()));
+        }
+        let event: Arc<str> = sse_event(state.last_change, &state.snapshot()).into();
+        state.snapshot_event = Some((version, event.clone()));
+        Some((version, event))
+    }
+
+    /// The current version, for a client about to send its initial snapshot.
+    pub(crate) fn version(&self) -> u64 {
+        self.inner.lock().expect("viewer state poisoned").version
+    }
+
     pub(crate) fn set_connection(&self, connection: impl Into<String>, message: impl Into<String>) {
-        let event = {
-            let mut state = self.inner.lock().expect("viewer state poisoned");
-            state.status.connection = connection.into();
-            state.status.message = message.into();
-            state.status.updated_unix_ms = unix_time_ms();
-            SseEvent::snapshot(sse_event("status", &state.snapshot()))
-        };
-        self.broadcast(event);
+        let mut state = self.inner.lock().expect("viewer state poisoned");
+        state.status.connection = connection.into();
+        state.status.message = message.into();
+        state.status.updated_unix_ms = unix_time_ms();
+        state.changed("status");
     }
 
     pub(crate) fn apply_books(&self, update: AppliedEnvelope) {
-        let event = {
-            let mut state = self.inner.lock().expect("viewer state poisoned");
-            state.status.connection = "connected".to_owned();
-            state.status.message = "receiving market data".to_owned();
-            state.status.updated_unix_ms = unix_time_ms();
-            for book in update.books {
-                state.books.insert(book.instrument.clone(), book);
-            }
-            for feed in update.feeds {
-                state.feeds.insert(feed.instrument.clone(), feed);
-            }
-            state.snapshot_sequence = state.snapshot_sequence.saturating_add(1);
-            SseEvent::snapshot(sse_event("books", &state.snapshot()))
-        };
-        self.broadcast(event);
+        let mut state = self.inner.lock().expect("viewer state poisoned");
+        state.status.connection = "connected".to_owned();
+        state.status.message = "receiving market data".to_owned();
+        state.status.updated_unix_ms = unix_time_ms();
+        for book in update.books {
+            state.books.insert(book.instrument.clone(), book);
+        }
+        for feed in update.feeds {
+            state.feeds.insert(feed.instrument.clone(), feed);
+        }
+        state.snapshot_sequence = state.snapshot_sequence.saturating_add(1);
+        state.changed("books");
     }
 
     pub(crate) fn apply_strategy(&self, mut strategy: ViewerStrategy) {
-        let event = {
-            let mut state = self.inner.lock().expect("viewer state poisoned");
-            if !should_apply_strategy_status(state.strategies.get(&strategy.strategy_id), &strategy)
-            {
-                return;
-            }
-            strategy.received_unix_ms = unix_time_ms();
-            state
-                .strategies
-                .insert(strategy.strategy_id.clone(), strategy);
-            state.snapshot_sequence = state.snapshot_sequence.saturating_add(1);
-            SseEvent::snapshot(sse_event("strategies", &state.snapshot()))
-        };
-        self.broadcast(event);
+        let mut state = self.inner.lock().expect("viewer state poisoned");
+        if !should_apply_strategy_status(state.strategies.get(&strategy.strategy_id), &strategy) {
+            return;
+        }
+        strategy.received_unix_ms = unix_time_ms();
+        state
+            .strategies
+            .insert(strategy.strategy_id.clone(), strategy);
+        state.snapshot_sequence = state.snapshot_sequence.saturating_add(1);
+        state.changed("strategies");
     }
 
     pub(crate) fn apply_strategy_log(&self, batch: StrategyLogBatch) {
-        let event = {
-            let mut state = self.inner.lock().expect("viewer state poisoned");
-            let strategy_id = batch.strategy_id.clone();
-            let lines = state.logs.apply(batch);
-            if lines.is_empty() {
-                return;
-            }
-            SseEvent::log(sse_json(
-                "strategy_log",
-                &StrategyLogUpdate { strategy_id, lines },
-            ))
-        };
-        self.broadcast(event);
+        let mut state = self.inner.lock().expect("viewer state poisoned");
+        let strategy_id = batch.strategy_id.clone();
+        let lines = state.logs.apply(batch);
+        if lines.is_empty() {
+            return;
+        }
+        let event = sse_json("strategy_log", &StrategyLogUpdate { strategy_id, lines });
+        state
+            .clients
+            .retain(|client| match client.try_send(event.clone()) {
+                Ok(()) => true,
+                Err(TrySendError::Full(_)) => {
+                    eprintln!("market data viewer dropped an SSE client with a full log backlog");
+                    false
+                }
+                Err(TrySendError::Disconnected(_)) => false,
+            });
     }
 
     pub(crate) fn strategy_log(&self, strategy_id: &str) -> StrategyLogUpdate {
@@ -109,13 +134,6 @@ impl SharedState {
             .strategies
             .get(strategy_id)
             .map(|strategy| strategy.control_subject.clone())
-    }
-
-    fn broadcast(&self, event: SseEvent) {
-        let mut state = self.inner.lock().expect("viewer state poisoned");
-        state
-            .clients
-            .retain(|client| client.send(event.clone()).is_ok());
     }
 }
 
@@ -139,8 +157,13 @@ struct ViewerState {
     pub(crate) feeds: BTreeMap<String, ViewerFeed>,
     pub(crate) strategies: BTreeMap<String, ViewerStrategy>,
     logs: StrategyLogs,
-    clients: Vec<Sender<SseEvent>>,
+    clients: Vec<SyncSender<String>>,
     snapshot_sequence: u64,
+    /// Bumped by every change a snapshot shows, including status.
+    version: u64,
+    /// The SSE event name for the most recent change.
+    last_change: &'static str,
+    snapshot_event: Option<(u64, Arc<str>)>,
 }
 
 impl ViewerState {
@@ -160,7 +183,15 @@ impl ViewerState {
             logs: StrategyLogs::default(),
             clients: Vec::new(),
             snapshot_sequence: 0,
+            version: 0,
+            last_change: "status",
+            snapshot_event: None,
         }
+    }
+
+    fn changed(&mut self, event: &'static str) {
+        self.version = self.version.wrapping_add(1);
+        self.last_change = event;
     }
 
     pub(crate) fn snapshot(&self) -> ViewerSnapshot {
@@ -322,30 +353,6 @@ pub(crate) struct ViewerStrategyOrder {
 pub(crate) struct StrategyLogUpdate {
     pub(crate) strategy_id: String,
     pub(crate) lines: Vec<ViewerLogLine>,
-}
-
-/// One server-sent event. Snapshots supersede each other, so a slow client only
-/// needs the latest; log events each carry new lines and must all be sent.
-#[derive(Clone)]
-pub(crate) struct SseEvent {
-    pub(crate) payload: String,
-    pub(crate) coalesce: bool,
-}
-
-impl SseEvent {
-    fn snapshot(payload: String) -> Self {
-        Self {
-            payload,
-            coalesce: true,
-        }
-    }
-
-    fn log(payload: String) -> Self {
-        Self {
-            payload,
-            coalesce: false,
-        }
-    }
 }
 
 pub(crate) struct AppliedEnvelope {

@@ -1,6 +1,6 @@
 use crate::config::ViewerConfig;
 use crate::control::send_strategy_control;
-use crate::state::{SharedState, SseEvent, sse_event};
+use crate::state::{SharedState, sse_event};
 use crate::ui::INDEX_HTML;
 use anyhow::{Context, Result, bail};
 use std::io::{BufRead, BufReader, Write};
@@ -11,6 +11,9 @@ use std::time::{Duration, Instant};
 
 const SSE_KEEPALIVE_INTERVAL: Duration = Duration::from_secs(15);
 const SSE_UPDATE_INTERVAL: Duration = Duration::from_millis(50);
+/// A client that cannot take a write for this long is dropped. It reconnects
+/// and starts from a fresh snapshot.
+const SSE_WRITE_TIMEOUT: Duration = Duration::from_secs(10);
 
 pub(crate) fn serve_http(config: ViewerConfig, shared: SharedState) -> Result<()> {
     let listener = TcpListener::bind(&config.bind_addr)
@@ -313,11 +316,17 @@ fn send_sse(mut stream: TcpStream, shared: SharedState, cors_headers: &str) -> R
     stream
         .set_nodelay(true)
         .context("failed to disable SSE TCP delay")?;
+    stream
+        .set_write_timeout(Some(SSE_WRITE_TIMEOUT))
+        .context("failed to set SSE write timeout")?;
     write!(
         stream,
         "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream; charset=utf-8\r\nCache-Control: no-store\r\nConnection: keep-alive\r\nX-Accel-Buffering: no\r\n{cors_headers}\r\n",
     )
     .context("failed to write SSE headers")?;
+    let rx = shared.subscribe();
+    // Read before the snapshot so a change in between is sent again, not missed.
+    let mut seen = shared.version();
     stream
         .write_all(sse_event("snapshot", &shared.snapshot()).as_bytes())
         .context("failed to write initial SSE snapshot")?;
@@ -325,57 +334,40 @@ fn send_sse(mut stream: TcpStream, shared: SharedState, cors_headers: &str) -> R
         .flush()
         .context("failed to flush initial SSE snapshot")?;
 
-    let rx = shared.subscribe();
-    let mut pending_event: Option<String> = None;
-    let mut immediate: Vec<String> = Vec::new();
-    let mut last_send = Instant::now()
-        .checked_sub(SSE_UPDATE_INTERVAL)
-        .unwrap_or_else(Instant::now);
+    let mut next_snapshot = Instant::now() + SSE_UPDATE_INTERVAL;
     let mut last_keepalive = Instant::now();
     loop {
-        let timeout = if pending_event.is_some() {
-            SSE_UPDATE_INTERVAL.saturating_sub(last_send.elapsed())
-        } else {
-            SSE_KEEPALIVE_INTERVAL.saturating_sub(last_keepalive.elapsed())
-        };
-        match rx.recv_timeout(timeout) {
+        match rx.recv_timeout(next_snapshot.saturating_duration_since(Instant::now())) {
             Ok(event) => {
-                let mut queue = |event: SseEvent| {
-                    if event.coalesce {
-                        pending_event = Some(event.payload);
-                    } else {
-                        immediate.push(event.payload);
-                    }
-                };
-                queue(event);
+                stream
+                    .write_all(event.as_bytes())
+                    .context("failed to write SSE event")?;
                 while let Ok(event) = rx.try_recv() {
-                    queue(event);
+                    stream
+                        .write_all(event.as_bytes())
+                        .context("failed to write SSE event")?;
                 }
+                stream.flush().context("failed to flush SSE event")?;
+                last_keepalive = Instant::now();
             }
             Err(mpsc::RecvTimeoutError::Timeout) => {}
             Err(mpsc::RecvTimeoutError::Disconnected) => break,
         }
 
-        if !immediate.is_empty() {
-            for event in immediate.drain(..) {
+        let now = Instant::now();
+        if now >= next_snapshot {
+            next_snapshot = now + SSE_UPDATE_INTERVAL;
+            if let Some((version, event)) = shared.snapshot_event_since(seen) {
                 stream
                     .write_all(event.as_bytes())
                     .context("failed to write SSE event")?;
+                stream.flush().context("failed to flush SSE event")?;
+                seen = version;
+                last_keepalive = Instant::now();
+                continue;
             }
-            stream.flush().context("failed to flush SSE event")?;
-            last_keepalive = Instant::now();
         }
-
-        if pending_event.is_some() && last_send.elapsed() >= SSE_UPDATE_INTERVAL {
-            let event = pending_event.take().expect("pending event disappeared");
-            stream
-                .write_all(event.as_bytes())
-                .context("failed to write SSE event")?;
-            stream.flush().context("failed to flush SSE event")?;
-            let now = Instant::now();
-            last_send = now;
-            last_keepalive = now;
-        } else if pending_event.is_none() && last_keepalive.elapsed() >= SSE_KEEPALIVE_INTERVAL {
+        if last_keepalive.elapsed() >= SSE_KEEPALIVE_INTERVAL {
             stream
                 .write_all(b": keepalive\n\n")
                 .context("failed to write SSE keepalive")?;

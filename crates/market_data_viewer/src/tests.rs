@@ -2,12 +2,15 @@ use crate::apply::apply_envelope;
 use crate::config::ViewerConfig;
 use crate::control::apply_control_response_status;
 use crate::http::{cors_headers, query_param};
-use crate::state::{SharedState, ViewerStrategy};
+use crate::state::{LOG_EVENT_BACKLOG, SharedState, ViewerStrategy};
+use crate::strategy_log::StrategyLogBatch;
 use algo_mm_core::InstrumentId;
 use algo_mm_engine::MarketDataEngine;
 use algo_mm_market_data::live_consume::parse_market_data_envelope;
 use algo_mm_valuation::{SignalRegistry, ValuationRuntime};
 use serde_json::json;
+use std::sync::Arc;
+use std::sync::mpsc::TryRecvError;
 
 #[test]
 fn parses_book_snapshot_envelope() {
@@ -237,12 +240,58 @@ fn reads_percent_encoded_query_params() {
 fn keeps_strategy_log_lines_for_history_requests() {
     let shared = SharedState::new(test_config());
     let rx = shared.subscribe();
-    let batch = serde_json::from_value(json!({
+    shared.apply_strategy_log(strategy_log_batch(1));
+
+    let event = rx.try_recv().unwrap();
+    assert!(event.starts_with("event: strategy_log\n"));
+    let history = shared.strategy_log("Strategy:test");
+    assert_eq!(history.lines.len(), 1);
+    assert_eq!(history.lines[0].text, "SUB Bid 120 MON @ 0.0341 USDC");
+    assert!(shared.strategy_log("Strategy:other").lines.is_empty());
+}
+
+#[test]
+fn coalesces_snapshots_into_one_event_per_version() {
+    let shared = SharedState::new(test_config());
+    let seen = shared.version();
+    assert!(shared.snapshot_event_since(seen).is_none());
+
+    for index in 0..100 {
+        shared.set_connection("connected", format!("message {index}"));
+    }
+    let (version, event) = shared.snapshot_event_since(seen).unwrap();
+    assert!(event.starts_with("event: status\n"));
+    assert!(event.contains("message 99"));
+    assert!(!event.contains("message 98"));
+    // A second client at the same version shares the serialized event.
+    let (_, again) = shared.snapshot_event_since(seen).unwrap();
+    assert!(Arc::ptr_eq(&event, &again));
+    assert!(shared.snapshot_event_since(version).is_none());
+
+    shared.apply_strategy(strategy_status("session-1", 1, "normal"));
+    let (_, event) = shared.snapshot_event_since(version).unwrap();
+    assert!(event.starts_with("event: strategies\n"));
+}
+
+#[test]
+fn drops_a_log_client_that_stops_reading() {
+    let shared = SharedState::new(test_config());
+    let rx = shared.subscribe();
+    for sequence in 1..=LOG_EVENT_BACKLOG as u64 + 10 {
+        shared.apply_strategy_log(strategy_log_batch(sequence));
+    }
+
+    assert_eq!(rx.try_iter().count(), LOG_EVENT_BACKLOG);
+    assert_eq!(rx.try_recv(), Err(TryRecvError::Disconnected));
+}
+
+fn strategy_log_batch(sequence: u64) -> StrategyLogBatch {
+    serde_json::from_value(json!({
         "schema_version": 1,
         "message_type": "strategy_log",
         "strategy_id": "Strategy:test",
         "session_id": "session-1",
-        "sequence": 1,
+        "sequence": sequence,
         "entries": [{
             "timestamp_ns": 1780000000000000000_u64,
             "kind": "submit",
@@ -255,16 +304,7 @@ fn keeps_strategy_log_lines_for_history_requests() {
             "transaction_hash": null
         }]
     }))
-    .unwrap();
-    shared.apply_strategy_log(batch);
-
-    let event = rx.try_recv().unwrap();
-    assert!(!event.coalesce);
-    assert!(event.payload.starts_with("event: strategy_log\n"));
-    let history = shared.strategy_log("Strategy:test");
-    assert_eq!(history.lines.len(), 1);
-    assert_eq!(history.lines[0].text, "SUB Bid 120 MON @ 0.0341 USDC");
-    assert!(shared.strategy_log("Strategy:other").lines.is_empty());
+    .unwrap()
 }
 
 fn test_config() -> ViewerConfig {
