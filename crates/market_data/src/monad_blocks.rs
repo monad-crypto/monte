@@ -9,7 +9,7 @@
 //! speculative consumers can act on proposals and undo abandoned ones.
 use crate::evm_rpc::{EvmRpcClient, NewHeadsWebSocket, parse_hex_u64};
 use anyhow::{Context, Result, anyhow};
-use futures_util::StreamExt;
+use futures_util::{FutureExt, StreamExt};
 use serde::Deserialize;
 use serde_json::{Value as JsonValue, json};
 use std::{collections::BTreeMap, time::Duration};
@@ -198,15 +198,23 @@ impl MonadBlockTracker {
         self.lifecycle.finalized()
     }
 
-    /// Wait for the finalized height to pass `after` and return it. Returns
-    /// immediately if it already has.
+    /// Wait for the finalized height to pass `after` and return the newest
+    /// finalized height known, having first taken every notification already
+    /// waiting. The caller then fetches through that height in one go.
+    ///
+    /// Without the drain this returned on the first notification past `after`,
+    /// so a caller that spends longer per call than a block takes learned of
+    /// one block per call while notifications piled up unread, falling ever
+    /// further behind the chain.
     pub async fn finalized_after(&mut self, after: u64) -> Result<u64> {
         loop {
-            if let Some(head) = self
+            if self
                 .lifecycle
                 .finalized()
-                .filter(|head| head.number > after)
+                .is_some_and(|head| head.number > after)
             {
+                while self.take_ready_event()?.is_some() {}
+                let head = self.lifecycle.finalized().expect("finalized above");
                 return Ok(head.number);
             }
             self.next_event().await?;
@@ -217,14 +225,7 @@ impl MonadBlockTracker {
     /// it can sit in a `tokio::select!` beside timers.
     pub async fn next_event(&mut self) -> Result<BlockEvent> {
         loop {
-            if let Some(event) = self.pending.pop_front() {
-                if let BlockEvent::Abandoned { number, block_id } = &event {
-                    self.abandoned += 1;
-                    eprintln!(
-                        "{}: proposed block {number} ({block_id}) was abandoned ({} so far)",
-                        self.label, self.abandoned
-                    );
-                }
+            if let Some(event) = self.pop_pending() {
                 return Ok(event);
             }
             match &mut self.source {
@@ -233,30 +234,70 @@ impl MonadBlockTracker {
                     tokio::time::sleep(POLL_INTERVAL).await;
                     self.catch_up_finalized().await?;
                 }
-                Source::Subscribed {
-                    socket,
-                    subscription,
-                } => {
-                    let lost = match socket.next().await {
-                        Some(Ok(Message::Text(text))) => {
-                            if let Some(head) = parse_monad_head(&text, subscription)? {
-                                self.reconnect_delay = Duration::from_secs(1);
-                                self.pending.extend(self.lifecycle.observe(head));
-                            }
-                            None
-                        }
-                        Some(Ok(Message::Close(frame))) => Some(anyhow!("closed: {frame:?}")),
-                        Some(Ok(_)) => None,
-                        Some(Err(error)) => Some(error.into()),
-                        None => Some(anyhow!("stream ended")),
-                    };
-                    if let Some(error) = lost {
-                        eprintln!("{}: monadNewHeads websocket lost: {error:#}", self.label);
-                        self.source = Source::Disconnected;
-                    }
+                Source::Subscribed { socket, .. } => {
+                    let message = socket.next().await;
+                    self.apply_message(message)?;
                 }
             }
         }
+    }
+
+    /// The next event without waiting: a queued one, else one from a
+    /// notification the websocket already holds. `None` once neither is ready.
+    fn take_ready_event(&mut self) -> Result<Option<BlockEvent>> {
+        loop {
+            if let Some(event) = self.pop_pending() {
+                return Ok(Some(event));
+            }
+            let Source::Subscribed { socket, .. } = &mut self.source else {
+                return Ok(None);
+            };
+            let Some(message) = socket.next().now_or_never() else {
+                return Ok(None);
+            };
+            self.apply_message(message)?;
+        }
+    }
+
+    fn pop_pending(&mut self) -> Option<BlockEvent> {
+        let event = self.pending.pop_front()?;
+        if let BlockEvent::Abandoned { number, block_id } = &event {
+            self.abandoned += 1;
+            eprintln!(
+                "{}: proposed block {number} ({block_id}) was abandoned ({} so far)",
+                self.label, self.abandoned
+            );
+        }
+        Some(event)
+    }
+
+    /// Fold one websocket read into the lifecycle, or drop to reconnecting
+    /// if the socket is gone.
+    fn apply_message(
+        &mut self,
+        message: Option<Result<Message, tokio_tungstenite::tungstenite::Error>>,
+    ) -> Result<()> {
+        let Source::Subscribed { subscription, .. } = &self.source else {
+            return Ok(());
+        };
+        let lost = match message {
+            Some(Ok(Message::Text(text))) => {
+                if let Some(head) = parse_monad_head(&text, subscription)? {
+                    self.reconnect_delay = Duration::from_secs(1);
+                    self.pending.extend(self.lifecycle.observe(head));
+                }
+                None
+            }
+            Some(Ok(Message::Close(frame))) => Some(anyhow!("closed: {frame:?}")),
+            Some(Ok(_)) => None,
+            Some(Err(error)) => Some(error.into()),
+            None => Some(anyhow!("stream ended")),
+        };
+        if let Some(error) = lost {
+            eprintln!("{}: monadNewHeads websocket lost: {error:#}", self.label);
+            self.source = Source::Disconnected;
+        }
+        Ok(())
     }
 
     async fn connect(&mut self) -> Result<()> {

@@ -132,6 +132,102 @@ fn stale_and_skipped_notifications_produce_no_events() {
     ));
 }
 
+/// A notification for `number` in `state`, as the node sends it.
+fn notification(number: u64, state: &str) -> String {
+    json!({
+        "jsonrpc": "2.0",
+        "method": "eth_subscription",
+        "params": {"subscription": "0xsub", "result": {
+            "number": format!("{number:#x}"),
+            "blockId": format!("0xid{number}"),
+            "commitState": state,
+            "hash": format!("0xhash{number}"),
+            "parentHash": format!("0xhash{}", number.saturating_sub(1)),
+            "timestamp": format!("{number:#x}"),
+        }},
+    })
+    .to_string()
+}
+
+/// A node that answers `eth_getBlockByNumber("finalized")` with block 0 over
+/// HTTP, and on its websocket confirms the subscription and then sends
+/// Proposed and Finalized for blocks 1..=`blocks` in one burst. The HTTP answer
+/// waits for the burst, so it is waiting on the socket by the time the tracker
+/// has connected.
+async fn bursting_node(blocks: u64) -> (String, String) {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let burst_sent = std::sync::Arc::new(tokio::sync::Notify::new());
+
+    let ws = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let ws_url = format!("ws://{}", ws.local_addr().unwrap());
+    let sent = burst_sent.clone();
+    tokio::spawn(async move {
+        let (stream, _) = ws.accept().await.unwrap();
+        let mut socket = tokio_tungstenite::accept_async(stream).await.unwrap();
+        socket.next().await.unwrap().unwrap();
+        let reply = json!({"jsonrpc": "2.0", "id": 1, "result": "0xsub"}).to_string();
+        futures_util::SinkExt::send(&mut socket, Message::Text(reply.into()))
+            .await
+            .unwrap();
+        for number in 1..=blocks {
+            for state in ["Proposed", "Finalized"] {
+                let text = notification(number, state);
+                futures_util::SinkExt::send(&mut socket, Message::Text(text.into()))
+                    .await
+                    .unwrap();
+            }
+        }
+        sent.notify_one();
+        // Hold the socket open until the test ends.
+        std::future::pending::<()>().await;
+    });
+
+    let http = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let http_url = format!("http://{}", http.local_addr().unwrap());
+    tokio::spawn(async move {
+        let mut first = true;
+        loop {
+            let (mut stream, _) = http.accept().await.unwrap();
+            let mut request = vec![0u8; 4096];
+            let _ = stream.read(&mut request).await.unwrap();
+            if std::mem::take(&mut first) {
+                burst_sent.notified().await;
+                tokio::time::sleep(Duration::from_millis(100)).await;
+            }
+            let body =
+                json!({"jsonrpc": "2.0", "id": 1, "result": {"number": "0x0", "hash": "0xhash0"}})
+                    .to_string();
+            let response = format!(
+                "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
+                body.len()
+            );
+            stream.write_all(response.as_bytes()).await.unwrap();
+        }
+    });
+    (http_url, ws_url)
+}
+
+/// Notifications pile up while the recorder fetches. Returning on the first
+/// one past the last recorded block let it learn of one block per fetch and
+/// fall ever further behind; it must take every one already waiting.
+#[tokio::test]
+async fn finalized_after_takes_every_notification_already_waiting() {
+    let (http_url, ws_url) = bursting_node(20).await;
+    let mut tracker = MonadBlockTracker::new(
+        EvmRpcClient::new(http_url, Some(ws_url), 5).unwrap(),
+        "test",
+    );
+    let finalized = tokio::time::timeout(Duration::from_secs(10), tracker.finalized_after(0))
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(finalized, 20);
+    assert!(
+        tracker.pending.is_empty(),
+        "drained events must not pile up"
+    );
+}
+
 /// Live check against `RPC_URL` and `RPC_WEBSOCKET_URL`:
 /// `cargo test -p algo-mm-market-data live_tracker -- --ignored`.
 #[tokio::test]
