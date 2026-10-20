@@ -28,6 +28,9 @@ pub(crate) enum StrategyLogKind {
     CancelReject,
     ModifyReject,
     Error,
+    /// A runtime event worth an operator's eye that is not a failure, such as
+    /// a stale feed becoming fresh again.
+    Info,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
@@ -95,9 +98,22 @@ impl StrategyLog {
     }
 
     pub(crate) fn error(&mut self, timestamp_ns: Timestamp, message: impl Into<String>) {
+        self.message(timestamp_ns, StrategyLogKind::Error, message);
+    }
+
+    pub(crate) fn info(&mut self, timestamp_ns: Timestamp, message: impl Into<String>) {
+        self.message(timestamp_ns, StrategyLogKind::Info, message);
+    }
+
+    fn message(
+        &mut self,
+        timestamp_ns: Timestamp,
+        kind: StrategyLogKind,
+        message: impl Into<String>,
+    ) {
         self.publish(vec![StrategyLogEntry {
             timestamp_ns,
-            kind: StrategyLogKind::Error,
+            kind,
             client_order_id: None,
             instrument: None,
             side: None,
@@ -206,6 +222,20 @@ mod tests {
     use algo_mm_execution::{CancelOrderRequest, OrderRequest};
     use algo_mm_post_trade::{BboRecord, DecisionContextRecord};
     use algo_mm_strategy::StrategyMode;
+
+    /// The viewer keys a line's level and text on `kind`, so the wire names
+    /// are a contract: a stale feed is an error, its recovery is info.
+    #[test]
+    fn message_kinds_serialize_as_the_viewer_expects() {
+        assert_eq!(
+            serde_json::to_value(StrategyLogKind::Error).unwrap(),
+            serde_json::json!("error")
+        );
+        assert_eq!(
+            serde_json::to_value(StrategyLogKind::Info).unwrap(),
+            serde_json::json!("info")
+        );
+    }
 
     const BID: &str = "Strategy:test|Quoter:q1|buy|1";
 

@@ -847,7 +847,9 @@ impl ShadowRuntime {
         if let Some(change) = update_feed_age(&mut self.runner.engine.market_data, &packet, now) {
             println!("shadow-live {}", change.message());
             self.status_dirty = true;
-            if matches!(change, FeedAgeChange::Stale { .. }) {
+            if matches!(change, FeedAgeChange::Fresh { .. }) {
+                self.strategy_log.info(now, change.message());
+            } else {
                 self.strategy_log.error(now, change.message());
                 cycles.push(
                     self.runner

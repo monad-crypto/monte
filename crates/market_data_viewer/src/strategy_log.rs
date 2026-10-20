@@ -284,6 +284,17 @@ mod tests {
             format_entry(&error),
             "ERROR fatal venue_error: nonce too low"
         );
+        // A stale feed recovering is news, not a failure: neutral level.
+        let info = StrategyLogEntry {
+            message: Some("feed KURU2.WETHUSDC fresh again: data arrived 1.4s old".to_owned()),
+            ..entry("info", "", 0.0, 0.0)
+        };
+        assert_eq!(
+            format_entry(&info),
+            "INFO feed KURU2.WETHUSDC fresh again: data arrived 1.4s old"
+        );
+        assert_eq!(entry_level("info"), "info");
+        assert_eq!(entry_level("error"), "error");
     }
 
     #[test]

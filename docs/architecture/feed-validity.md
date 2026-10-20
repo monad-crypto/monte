@@ -86,8 +86,9 @@ When a feed goes stale, the live runtime:
    the same as an error to the strategy log.
 
 The stale update is still applied to the book, so the book keeps catching up.
-The feed is valid again as soon as an update arrives 30 seconds old or less,
-which logs `feed <instrument> fresh again`, and the strategy requotes in the
+The feed is valid again as soon as an update arrives 30 seconds old or less.
+That logs `live feed <instrument> fresh again: data arrived <age>s old` and
+writes the same as info to the strategy log, and the strategy requotes in the
 mode it was in.
 
 Only arriving data is measured. A market with no activity sends nothing, so it
@@ -104,9 +105,12 @@ rule.
 - **Viewer**: a held strategy is badged `stale` (naming the stale feeds) or
   `unseeded` (naming the feeds still waiting); an unseeded ladder is marked
   rather than shown as a thin book.
-- **Live loop**: the status line names every invalid feed in
-  `waiting_for_feeds`; the first full seeding, going stale, and becoming fresh
-  are logged.
+- **Strategy log** (the viewer's log pane and the strategy log file): going
+  stale is an `ERROR` line, becoming fresh an `INFO` line. "Errors only"
+  hides the `INFO` line.
+- **Live loop** (stdout, so journald): the status line names every invalid feed
+  in `waiting_for_feeds`; the first full seeding, going stale, and becoming
+  fresh are logged.
 
 ## What does not make a feed invalid
 
