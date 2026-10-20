@@ -1,8 +1,8 @@
 use algo_mm_core::{InstrumentId, SignalId};
 use algo_mm_execution::FillLiquidity;
 use algo_mm_post_trade::{ActionRecord, ActionType, FillRecord};
+use algo_mm_signals::SignalSnapshot;
 use algo_mm_strategy::{StrategyEngine, StrategyMetrics, StrategyRuntime};
-use algo_mm_valuation::SignalSnapshot;
 use anyhow::{Context, Result, anyhow};
 use serde::Serialize;
 use std::collections::BTreeMap;
@@ -241,29 +241,29 @@ fn response_stats_update(response: &SimulationResponseRecord) -> Option<(&str, S
     }
 }
 
-pub(crate) fn final_pnl_valuations(
+pub(crate) fn final_pnl_marks(
     engine: &StrategyEngine,
-    last_pnl_valuations: Option<&BTreeMap<InstrumentId, f64>>,
+    last_pnl_marks: Option<&BTreeMap<InstrumentId, f64>>,
     last_metrics: Option<StrategyMetrics>,
 ) -> Result<BTreeMap<InstrumentId, f64>> {
     engine
-        .pnl_valuation_values()
-        .or_else(|| last_pnl_valuations.cloned())
+        .pnl_mark_values()
+        .or_else(|| last_pnl_marks.cloned())
         .or_else(|| last_metrics.map(|metrics| fallback_valuations(engine, metrics.fair_value)))
-        .ok_or_else(|| anyhow!("strategy produced no valid PnL valuation during simulation"))
+        .ok_or_else(|| anyhow!("strategy produced no valid PnL mark during simulation"))
 }
 
-pub(crate) fn final_pnl_valuations_from_snapshots(
+pub(crate) fn final_pnl_marks_from_snapshots(
     engine: &StrategyEngine,
     fair_values: &BTreeMap<SignalId, SignalSnapshot>,
-    last_pnl_valuations: Option<&BTreeMap<InstrumentId, f64>>,
+    last_pnl_marks: Option<&BTreeMap<InstrumentId, f64>>,
     last_metrics: Option<StrategyMetrics>,
 ) -> Result<BTreeMap<InstrumentId, f64>> {
     engine
-        .pnl_valuation_values_from(fair_values)
-        .or_else(|| last_pnl_valuations.cloned())
+        .pnl_mark_values_from(fair_values)
+        .or_else(|| last_pnl_marks.cloned())
         .or_else(|| last_metrics.map(|metrics| fallback_valuations(engine, metrics.fair_value)))
-        .ok_or_else(|| anyhow!("strategy produced no valid PnL valuation during simulation"))
+        .ok_or_else(|| anyhow!("strategy produced no valid PnL mark during simulation"))
 }
 
 pub(crate) fn ending_positions(engine: &StrategyEngine) -> BTreeMap<InstrumentId, f64> {
@@ -283,7 +283,7 @@ fn pnl_from_valuations(
 ) -> Result<f64> {
     let position_value = strategy
         .position_value(valuations)
-        .ok_or_else(|| anyhow!("strategy has no PnL valuation for an open position"))?;
+        .ok_or_else(|| anyhow!("strategy has no PnL mark for an open position"))?;
     Ok(strategy.state.pnl_from_position_value(position_value))
 }
 
@@ -319,7 +319,7 @@ fn initial_instrument_stats(
 
 fn fallback_valuations(engine: &StrategyEngine, fair_value: f64) -> BTreeMap<InstrumentId, f64> {
     engine
-        .pnl_valuations
+        .pnl_mark_signals
         .keys()
         .map(|instrument| (instrument.clone(), fair_value))
         .collect()

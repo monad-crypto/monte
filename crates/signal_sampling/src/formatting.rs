@@ -1,7 +1,7 @@
 use algo_mm_config::{SignalConfig, SignalSamplingConfig};
 use algo_mm_core::{Side, SignalId, Timestamp};
 use algo_mm_engine::MarketDataEngine;
-use algo_mm_valuation::{SignalSnapshot, SignalValue};
+use algo_mm_signals::{SignalSnapshot, SignalValue};
 use chrono::{DateTime, SecondsFormat, Utc};
 use serde_json::Value as JsonValue;
 use std::collections::BTreeMap;

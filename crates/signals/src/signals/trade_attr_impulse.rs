@@ -142,7 +142,7 @@ fn side_sign(side: Side) -> f64 {
 mod tests {
     use super::*;
     use crate::{
-        SignalRegistry, ValuationRuntime,
+        SignalGraph, SignalRegistry,
         test_support::{assert_notification, signal_config},
     };
     use algo_mm_feed::{Feed, FeedTradeUpdate, TradeUpdate};
@@ -150,7 +150,7 @@ mod tests {
 
     #[test]
     fn trade_attr_impulse_reads_trade_update_attrs() {
-        let mut runtime = ValuationRuntime::from_configs(
+        let mut runtime = SignalGraph::from_configs(
             &[
                 signal_config(
                     "TradeAttrImpulse:side",
@@ -249,7 +249,7 @@ mod tests {
 
     #[test]
     fn trade_attr_impulse_resets_after_packet_and_updates_dependencies() {
-        let mut runtime = ValuationRuntime::from_configs(
+        let mut runtime = SignalGraph::from_configs(
             &[
                 signal_config(
                     "TradeAttrImpulse:signed_quantity",
@@ -323,7 +323,7 @@ mod tests {
 
     #[test]
     fn trade_attr_impulse_notifies_on_repeated_values() {
-        let mut runtime = ValuationRuntime::from_configs(
+        let mut runtime = SignalGraph::from_configs(
             &[signal_config(
                 "TradeAttrImpulse:signed_quantity",
                 "TradeAttrImpulse",

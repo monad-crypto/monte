@@ -7,7 +7,7 @@ use crate::{
 use algo_mm_actors::{
     ActorOrderEvent, ActorOrderEventKind, ActorOrderStatus, OrderIntent, StrategyMode,
 };
-use algo_mm_config::{PnlValuationConfig, StrategyConfig};
+use algo_mm_config::{PnlMarkSignalConfig, StrategyConfig};
 use algo_mm_core::{ActorId, BookEvent, InstrumentId, SignalId, Timestamp};
 use algo_mm_execution::{
     LiveOrder, OrderEvent, OrderManager, OrderManagerError, OrderRequest, OrderStatus,
@@ -16,8 +16,8 @@ use algo_mm_feed::{BookUpdate, TradeUpdate};
 use algo_mm_post_trade::{
     ActionRecord, ActionTriggerType, BboRecord, DecisionContextRecord, FillRecord, SignalRecord,
 };
-use algo_mm_valuation::{
-    BuildError as ValuationBuildError, SignalNotification, SignalRegistry, SignalSnapshot,
+use algo_mm_signals::{
+    BuildError as SignalGraphBuildError, SignalNotification, SignalRegistry, SignalSnapshot,
 };
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
@@ -27,8 +27,8 @@ pub struct StrategyEngine {
     pub strategy: StrategyRuntime,
     pub order_manager: OrderManager,
     pub prod_strategy_id: u64,
-    pub pnl_valuation: SignalId,
-    pub pnl_valuations: BTreeMap<InstrumentId, SignalId>,
+    pub pnl_mark_signal: SignalId,
+    pub pnl_mark_signals: BTreeMap<InstrumentId, SignalId>,
     pub(crate) resting_orders_dirty: bool,
     /// Set while an unseeded feed holds the strategy back, so the cycle that
     /// releases it evaluates every Actor.
@@ -44,7 +44,7 @@ pub struct StrategyEngineCycle {
     pub signal_notifications: Vec<SignalNotification>,
     pub end_of_packet_signal_notifications: Vec<SignalNotification>,
     pub metrics: Option<StrategyMetrics>,
-    pub pnl_valuation_values: Option<BTreeMap<InstrumentId, f64>>,
+    pub pnl_mark_values: Option<BTreeMap<InstrumentId, f64>>,
     pub order_intents: Vec<OrderIntent>,
     pub order_requests: Vec<OrderRequest>,
     pub action_records: Vec<ActionRecord>,
@@ -91,26 +91,26 @@ impl<'a> CycleNotifications<'a> {
 #[derive(Clone, Debug, PartialEq)]
 pub enum StrategyEngineBuildError {
     Strategy(StrategyBuildError),
-    Valuation(ValuationBuildError),
-    MissingPnlValuation,
-    MissingPnlValuationForInstrument(InstrumentId),
-    UnknownPnlValuation(SignalId),
+    SignalGraph(SignalGraphBuildError),
+    MissingPnlMarkSignal,
+    MissingPnlMarkSignalForInstrument(InstrumentId),
+    UnknownPnlMarkSignal(SignalId),
 }
 
 impl fmt::Display for StrategyEngineBuildError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::Strategy(error) => error.fmt(f),
-            Self::Valuation(error) => error.fmt(f),
-            Self::MissingPnlValuation => write!(
+            Self::SignalGraph(error) => error.fmt(f),
+            Self::MissingPnlMarkSignal => write!(
                 f,
-                "missing PnL valuation: set strategy.pnl_valuation or configure at least one Actor valuation"
+                "missing PnL mark: set strategy.pnl_mark_signal or configure at least one Actor valuation"
             ),
-            Self::MissingPnlValuationForInstrument(instrument) => {
-                write!(f, "missing PnL valuation for instrument {instrument}")
+            Self::MissingPnlMarkSignalForInstrument(instrument) => {
+                write!(f, "missing PnL mark for instrument {instrument}")
             }
-            Self::UnknownPnlValuation(signal) => {
-                write!(f, "unknown PnL valuation signal {signal}")
+            Self::UnknownPnlMarkSignal(signal) => {
+                write!(f, "unknown PnL mark signal {signal}")
             }
         }
     }
@@ -124,9 +124,9 @@ impl From<StrategyBuildError> for StrategyEngineBuildError {
     }
 }
 
-impl From<ValuationBuildError> for StrategyEngineBuildError {
-    fn from(error: ValuationBuildError) -> Self {
-        Self::Valuation(error)
+impl From<SignalGraphBuildError> for StrategyEngineBuildError {
+    fn from(error: SignalGraphBuildError) -> Self {
+        Self::SignalGraph(error)
     }
 }
 
@@ -142,15 +142,15 @@ impl StrategyEngine {
             signal_registry,
         )?;
         let strategy = StrategyRuntime::from_config(config, options)?;
-        let pnl_valuations = pnl_valuations_for_config(config)?;
-        let pnl_valuation = pnl_valuations
+        let pnl_mark_signals = pnl_mark_signals_for_config(config)?;
+        let pnl_mark_signal = pnl_mark_signals
             .values()
             .next()
             .cloned()
-            .ok_or(StrategyEngineBuildError::MissingPnlValuation)?;
-        for signal_id in pnl_valuations.values() {
+            .ok_or(StrategyEngineBuildError::MissingPnlMarkSignal)?;
+        for signal_id in pnl_mark_signals.values() {
             if market_data.signal_snapshot(signal_id).is_none() {
-                return Err(StrategyEngineBuildError::UnknownPnlValuation(
+                return Err(StrategyEngineBuildError::UnknownPnlMarkSignal(
                     signal_id.clone(),
                 ));
             }
@@ -161,8 +161,8 @@ impl StrategyEngine {
             strategy,
             order_manager: order_manager_from_options(options),
             prod_strategy_id: options.prod_strategy_id,
-            pnl_valuation,
-            pnl_valuations,
+            pnl_mark_signal,
+            pnl_mark_signals,
             resting_orders_dirty: true,
             held_for_unseeded_feeds: false,
             cancel_recovery: Default::default(),
@@ -266,7 +266,7 @@ impl StrategyEngine {
             signal_notifications,
             end_of_packet_signal_notifications,
             metrics: None,
-            pnl_valuation_values: None,
+            pnl_mark_values: None,
             order_intents: Vec::new(),
             order_requests: Vec::new(),
             action_records: Vec::new(),
@@ -310,7 +310,7 @@ impl StrategyEngine {
             signal_notifications,
             end_of_packet_signal_notifications,
             metrics: None,
-            pnl_valuation_values: None,
+            pnl_mark_values: None,
             order_intents: Vec::new(),
             order_requests: Vec::new(),
             action_records: Vec::new(),
@@ -366,7 +366,7 @@ impl StrategyEngine {
                 signal_notifications: Vec::new(),
                 end_of_packet_signal_notifications: Vec::new(),
                 metrics: None,
-                pnl_valuation_values: None,
+                pnl_mark_values: None,
                 order_intents: Vec::new(),
                 order_requests: Vec::new(),
                 action_records: Vec::new(),
@@ -399,7 +399,7 @@ impl StrategyEngine {
                 signal_notifications: Vec::new(),
                 end_of_packet_signal_notifications: Vec::new(),
                 metrics: None,
-                pnl_valuation_values: None,
+                pnl_mark_values: None,
                 order_intents: Vec::new(),
                 order_requests: Vec::new(),
                 action_records: Vec::new(),
@@ -481,7 +481,7 @@ impl StrategyEngine {
         let fair_values = self.signal_snapshots();
         let books = self.aggregate_books();
         let metrics = self.mark_to_fair_value_from(&fair_values, timestamp);
-        let pnl_valuation_values = self.pnl_valuation_values_from(&fair_values);
+        let pnl_mark_values = self.pnl_mark_values_from(&fair_values);
         let order_requests = self.apply_order_intents(order_intents.clone(), timestamp)?;
         let action_records = self.action_records_for_requests_from(
             &order_requests,
@@ -495,7 +495,7 @@ impl StrategyEngine {
             signal_notifications: Vec::new(),
             end_of_packet_signal_notifications: Vec::new(),
             metrics,
-            pnl_valuation_values,
+            pnl_mark_values,
             order_intents,
             order_requests,
             action_records,
@@ -629,7 +629,7 @@ impl StrategyEngine {
         let cycle_start = profile_start(self.profile.enabled());
         let prior_mode = self.strategy.state.mode;
         let metrics = self.mark_to_fair_value_from(fair_values, timestamp);
-        let pnl_valuation_values = self.pnl_valuation_values_from(fair_values);
+        let pnl_mark_values = self.pnl_mark_values_from(fair_values);
         let notifications = signal_notifications.as_slice();
         // PnL is still marked above so an operator sees a position carried in
         // from a previous run, but an unseeded book must not price an order.
@@ -651,7 +651,7 @@ impl StrategyEngine {
                 signal_notifications: signal_notifications.into_stored(),
                 end_of_packet_signal_notifications: Vec::new(),
                 metrics,
-                pnl_valuation_values,
+                pnl_mark_values,
                 order_intents: Vec::new(),
                 order_requests: Vec::new(),
                 action_records: Vec::new(),
@@ -699,7 +699,7 @@ impl StrategyEngine {
             signal_notifications: signal_notifications.into_stored(),
             end_of_packet_signal_notifications: Vec::new(),
             metrics,
-            pnl_valuation_values,
+            pnl_mark_values,
             order_intents,
             order_requests,
             action_records,
@@ -755,11 +755,11 @@ impl StrategyEngine {
         let actor_values_changed = self
             .strategy
             .actor_valuation_notifications_changed(notifications);
-        let pnl_values_changed = self.pnl_valuation_notifications_changed(notifications);
+        let pnl_values_changed = self.pnl_mark_signal_notifications_changed(notifications);
         if actor_values_changed || pnl_values_changed {
             let fair_values = self.signal_snapshots();
             if pnl_values_changed {
-                cycle.pnl_valuation_values = self.pnl_valuation_values_from(&fair_values);
+                cycle.pnl_mark_values = self.pnl_mark_values_from(&fair_values);
             }
             if actor_values_changed && self.feeds_valid() {
                 let books = self.aggregate_books();
@@ -810,7 +810,7 @@ impl StrategyEngine {
             )?;
         }
 
-        cycle.pnl_valuation_values = self.pnl_valuation_values_from(fair_values);
+        cycle.pnl_mark_values = self.pnl_mark_values_from(fair_values);
         cycle.end_of_packet_signal_notifications = signal_notifications.into_stored();
         #[cfg(feature = "profiling")]
         match trigger_type {
@@ -871,10 +871,10 @@ impl StrategyEngine {
     ) -> Option<StrategyMetrics> {
         #[cfg(feature = "profiling")]
         let mark_start = profile_start(self.profile.enabled());
-        let metrics = if let Some(valuations) = self.pnl_valuation_values_from(fair_values) {
+        let metrics = if let Some(valuations) = self.pnl_mark_values_from(fair_values) {
             let position_value = self.strategy.position_value(&valuations)?;
             let starting_position_value = self.strategy.starting_position_value(&valuations)?;
-            let representative_fair_value = self.representative_pnl_valuation(&valuations)?;
+            let representative_fair_value = self.representative_pnl_mark(&valuations)?;
             self.strategy.state.mark_to_position_value_at(
                 representative_fair_value,
                 position_value,
@@ -882,7 +882,7 @@ impl StrategyEngine {
                 timestamp,
             )
         } else {
-            self.strategy.state.mark_invalid_pnl_valuation();
+            self.strategy.state.mark_invalid_pnl_marks();
             None
         };
         #[cfg(feature = "profiling")]
@@ -890,17 +890,17 @@ impl StrategyEngine {
         metrics
     }
 
-    pub fn pnl_valuation_values(&self) -> Option<BTreeMap<InstrumentId, f64>> {
+    pub fn pnl_mark_values(&self) -> Option<BTreeMap<InstrumentId, f64>> {
         let snapshots = self.market_data.signal_snapshots();
-        self.pnl_valuation_values_from(&snapshots)
+        self.pnl_mark_values_from(&snapshots)
     }
 
-    pub fn pnl_valuation_values_from(
+    pub fn pnl_mark_values_from(
         &self,
         fair_values: &BTreeMap<SignalId, SignalSnapshot>,
     ) -> Option<BTreeMap<InstrumentId, f64>> {
         let mut valuations = BTreeMap::new();
-        for (instrument, signal_id) in &self.pnl_valuations {
+        for (instrument, signal_id) in &self.pnl_mark_signals {
             let snapshot = fair_values.get(signal_id)?;
             if !snapshot.is_valid {
                 return None;
@@ -910,10 +910,7 @@ impl StrategyEngine {
         Some(valuations)
     }
 
-    fn representative_pnl_valuation(
-        &self,
-        valuations: &BTreeMap<InstrumentId, f64>,
-    ) -> Option<f64> {
+    fn representative_pnl_mark(&self, valuations: &BTreeMap<InstrumentId, f64>) -> Option<f64> {
         valuations
             .keys()
             .next()
@@ -929,14 +926,14 @@ impl StrategyEngine {
         snapshots
     }
 
-    fn pnl_valuation_notifications_changed(
+    fn pnl_mark_signal_notifications_changed(
         &self,
         signal_notifications: &[SignalNotification],
     ) -> bool {
         signal_notifications.iter().any(|notification| {
             notification.update.has_changes()
                 && self
-                    .pnl_valuations
+                    .pnl_mark_signals
                     .values()
                     .any(|signal_id| signal_id == &notification.id)
         })
@@ -1107,11 +1104,11 @@ impl StrategyEngine {
     }
 }
 
-fn pnl_valuations_for_config(
+fn pnl_mark_signals_for_config(
     config: &StrategyConfig,
 ) -> Result<BTreeMap<InstrumentId, SignalId>, StrategyEngineBuildError> {
-    if let Some(pnl_valuation) = &config.pnl_valuation {
-        return normalize_pnl_valuation(pnl_valuation, config, "strategy");
+    if let Some(pnl_mark_signal) = &config.pnl_mark_signal {
+        return normalize_pnl_mark_signal(pnl_mark_signal, config, "strategy");
     }
 
     let mut valuations = BTreeMap::new();
@@ -1123,34 +1120,34 @@ fn pnl_valuations_for_config(
         }
     }
     if valuations.is_empty() {
-        return Err(StrategyEngineBuildError::MissingPnlValuation);
+        return Err(StrategyEngineBuildError::MissingPnlMarkSignal);
     }
     Ok(valuations)
 }
 
-fn normalize_pnl_valuation(
-    pnl_valuation: &PnlValuationConfig,
+fn normalize_pnl_mark_signal(
+    pnl_mark_signal: &PnlMarkSignalConfig,
     config: &StrategyConfig,
     _owner: &str,
 ) -> Result<BTreeMap<InstrumentId, SignalId>, StrategyEngineBuildError> {
-    match pnl_valuation {
-        PnlValuationConfig::Single(signal_id) => {
-            let instruments = pnl_valuation_instruments(config);
+    match pnl_mark_signal {
+        PnlMarkSignalConfig::Single(signal_id) => {
+            let instruments = pnl_mark_instruments(config);
             if instruments.is_empty() {
-                return Err(StrategyEngineBuildError::MissingPnlValuation);
+                return Err(StrategyEngineBuildError::MissingPnlMarkSignal);
             }
             Ok(instruments
                 .into_iter()
                 .map(|instrument| (instrument, signal_id.clone()))
                 .collect())
         }
-        PnlValuationConfig::ByInstrument(valuations) => {
+        PnlMarkSignalConfig::ByInstrument(valuations) => {
             if valuations.is_empty() {
-                return Err(StrategyEngineBuildError::MissingPnlValuation);
+                return Err(StrategyEngineBuildError::MissingPnlMarkSignal);
             }
-            for instrument in pnl_valuation_instruments(config) {
+            for instrument in pnl_mark_instruments(config) {
                 if !valuations.contains_key(&instrument) {
-                    return Err(StrategyEngineBuildError::MissingPnlValuationForInstrument(
+                    return Err(StrategyEngineBuildError::MissingPnlMarkSignalForInstrument(
                         instrument,
                     ));
                 }
@@ -1160,7 +1157,7 @@ fn normalize_pnl_valuation(
     }
 }
 
-fn pnl_valuation_instruments(config: &StrategyConfig) -> BTreeSet<InstrumentId> {
+fn pnl_mark_instruments(config: &StrategyConfig) -> BTreeSet<InstrumentId> {
     config
         .actors
         .iter()

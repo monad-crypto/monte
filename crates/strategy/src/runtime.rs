@@ -11,7 +11,7 @@ use algo_mm_config::{
 };
 use algo_mm_core::{ActorId, BookEvent, InstrumentId, Side, SignalId, StrategyId};
 use algo_mm_execution::{CancelOrderIdentifier, OrderManager};
-use algo_mm_valuation::{SignalNotification, SignalSnapshot};
+use algo_mm_signals::{SignalNotification, SignalSnapshot};
 use serde_json::{Map, Value};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -733,9 +733,9 @@ fn drawdown_params_from_config(config: &PnlMonitorParams) -> DrawdownParams {
         config.drawdown_reduce.unwrap_or(0.0),
         config.drawdown_shutdown.unwrap_or(0.0),
     )
-    .with_pnl_valuation_resume_delay_seconds(
+    .with_pnl_mark_resume_delay_seconds(
         config
-            .pnl_valuation_resume_delay_seconds
+            .pnl_mark_resume_delay_seconds
             .unwrap_or(DEFAULT_PNL_VALUATION_RESUME_DELAY_SECONDS),
     )
 }

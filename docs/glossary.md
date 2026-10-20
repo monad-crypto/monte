@@ -137,19 +137,23 @@ Replaces: delta (`BookDelta` on the live stream), event (for market data).
 
 **Event**: an order or execution event (`OrderEvent`). Not market data.
 
-**Signal**: a computed value in the signal graph. The crate is currently
-`valuation` and the graph is `ValuationRuntime`.
-Replaces: valuation.
+**Signal**: a computed value in the signal graph, defined in the `signals`
+crate.
+Replaces: the `valuation` crate.
 
 **Signal graph**: the set of signals the Engine evaluates, with their
-dependencies.
+dependencies (`SignalGraph`).
 Replaces: `ValuationRuntime`, signal engine, signal runtime.
 
-**Fair value signal**: the signal an actor quotes around.
-Replaces: the actor config key `valuation`.
+**Valuation**: the signal an actor quotes around, set by the actor's
+`valuation` key; its current value is the actor's **fair value**. A fitted
+model that produces it is also a valuation. Use the word for nothing else.
+Replaces: fair value signal (as a name for the signal itself).
 
-**PnL mark signal**: the signal used to mark positions for PnL.
-Replaces: `pnl_valuation`.
+**PnL mark signal**: the signal used to mark positions for PnL: a strategy's
+`pnl_mark_signal`.
+Replaces: `pnl_valuation` and `pnl_valuation_resume_delay_seconds`, still read
+from older strategy files.
 
 **Clock**: time-driven callbacks and signals (`TimeClock`, `ClockSampler`).
 **Tick** means a price increment only.

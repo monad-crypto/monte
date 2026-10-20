@@ -57,7 +57,7 @@ quoter = Quoter(
     prop_maintain=0.3,
 )
 
-pnl_valuation = SpreadFilteredMidpointFitSignal(
+pnl_mark_signal = SpreadFilteredMidpointFitSignal(
     instrument,
     max_relative_spread=0.01,
 ).get_signal()
@@ -65,11 +65,11 @@ pnl_valuation = SpreadFilteredMidpointFitSignal(
 strategy = Strategy(
     actors=[quoter],
     starting_position=0,
-    pnl_valuation=pnl_valuation,
+    pnl_mark_signal=pnl_mark_signal,
     pnl_monitor_params={
         "drawdown_reduce": 500,
         "drawdown_shutdown": 1_500,
-        "pnl_valuation_resume_delay_seconds": 10,
+        "pnl_mark_resume_delay_seconds": 10,
     },
 )
 ```
@@ -103,7 +103,7 @@ A simulation spec includes:
 - tick sizes and simulator timing parameters for submits, cancels, and fill
   notifications.
 - output paths for action, response, and state CSVs.
-- the Signal ID used for PnL valuation.
+- the Signal ID used for PnL mark.
 
 ### Runtime Path
 
@@ -135,7 +135,7 @@ Simulation writes:
   context.
 - `responses.csv`: simulated order acceptances, rejections,
   cancel/modify acceptances and rejections, expiries, and fills.
-- `states.csv`: strategy mode, PnL, drawdown, and valuation state.
+- `states.csv`: strategy mode, PnL, drawdown, and PnL mark state.
 - summary JSON containing aggregate counts, PnL, and per-instrument positions.
 
 See [`crates/simulator/README.md`](../../crates/simulator/README.md) for lower
@@ -175,7 +175,7 @@ quoter = Quoter(
 
 strategy = Strategy(
     actors=[quoter],
-    pnl_valuation=valuation,
+    pnl_mark_signal=valuation,
     pnl_monitor_params={
         "drawdown_reduce": 500,
         "drawdown_shutdown": 1_000,
@@ -247,7 +247,7 @@ for edge_bps in [1, 2, 4, 8]:
                 prop_maintain=0,
             )
         ],
-        pnl_valuation=valuation,
+        pnl_mark_signal=valuation,
         pnl_monitor_params={
             "drawdown_reduce": 500,
             "drawdown_shutdown": 1_000,

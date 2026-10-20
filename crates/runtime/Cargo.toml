@@ -10,7 +10,7 @@ profiling = [
     "algo-mm-engine/profiling",
     "algo-mm-market-data/profiling",
     "algo-mm-strategy/profiling",
-    "algo-mm-valuation/profiling",
+    "algo-mm-signals/profiling",
 ]
 
 [dependencies]
@@ -24,7 +24,7 @@ algo-mm-post-trade.workspace = true
 algo-mm-simulator.workspace = true
 algo-mm-strategy.workspace = true
 algo-mm-venues.workspace = true
-algo-mm-valuation.workspace = true
+algo-mm-signals.workspace = true
 anyhow.workspace = true
 dotenvy.workspace = true
 serde.workspace = true

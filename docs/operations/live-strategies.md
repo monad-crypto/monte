@@ -107,7 +107,7 @@ dedicated host-local directory:
 ```
 
 `strategy.json` is the behavior-only strategy definition shared by simulation
-and prod. It contains Actors, Signals, feeds, PnL valuation, and PnL monitor
+and prod. It contains Actors, Signals, feeds, PnL mark, and PnL monitor
 parameters. Its canonical JSON hash is the strategy identity to compare across
 simulation and live runs.
 

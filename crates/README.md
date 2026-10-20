@@ -12,7 +12,7 @@ middle, and runtime assembly at the top.
   - [`core`](#core)
   - [`config`](#config)
   - [`feed`](#feed)
-  - [`valuation`](#valuation)
+  - [`signals`](#signals)
   - [`engine`](#engine)
   - [`actors`](#actors)
   - [`execution`](#execution)
@@ -34,7 +34,7 @@ middle, and runtime assembly at the top.
 
 ```text
 core, config, feed
-  -> valuation, engine, actors, execution, post_trade
+  -> signals, engine, actors, execution, post_trade
   -> strategy, simulator
   -> venues, market_data
   -> market_data_recorder, market_data_backfill, signal_sampling
@@ -89,12 +89,11 @@ Normalized live book/feed state. It owns local book levels, order-level book
 state, book updates, trade updates, and blockchain attributes attached to feed
 events.
 
-### `valuation`
+### `signals`
 
-Signal runtime and signal implementations. Despite the crate name, this is the
-home for computed market signals, signal dependency management, signal
-registries, and signal profiling. A future rename to `signals` would better
-match what this crate now does.
+Signal implementations and the signal graph (`SignalGraph`): computed market
+signals, signal dependency management, signal registries, and signal
+profiling.
 
 ### `engine`
 
@@ -128,7 +127,7 @@ actions, fills, BBO context, signal snapshots, and JSONL output.
 
 ### `strategy`
 
-The strategy engine and runner. This crate wires valuation, actors, execution,
+The strategy engine and runner. This crate wires the signal graph, actors, execution,
 market-data updates, risk gates, order events, and post-trade records into the
 venue-agnostic strategy loop. The generic market-data packet/callback engine
 lives in `engine`; this crate owns strategy-specific state, PnL/drawdown

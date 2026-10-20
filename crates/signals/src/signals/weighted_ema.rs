@@ -171,7 +171,7 @@ fn valid_finite_number(ctx: &SignalContext, id: &SignalId) -> Option<f64> {
 #[cfg(test)]
 mod tests {
     use crate::{
-        SignalRegistry, ValuationRuntime,
+        SignalGraph, SignalRegistry,
         test_support::{assert_signal_number_close, signal_config},
     };
     use algo_mm_core::Side;
@@ -180,7 +180,7 @@ mod tests {
 
     #[test]
     fn weighted_ema_matches_ema_notional_over_ema_quantity_for_uneven_trades() {
-        let mut runtime = ValuationRuntime::from_configs(
+        let mut runtime = SignalGraph::from_configs(
             &[
                 signal_config(
                     "TradeAttrImpulse:price",
@@ -295,7 +295,7 @@ mod tests {
         assert_weighted_matches_composition(&runtime, 65.0 / 3.0);
     }
 
-    fn apply_trade(runtime: &mut ValuationRuntime, timestamp_ns: u64, price: f64, size: f64) {
+    fn apply_trade(runtime: &mut SignalGraph, timestamp_ns: u64, price: f64, size: f64) {
         let mut feed = Feed::new("EX.A");
         runtime.apply_feed_subscriptions(&mut feed);
         runtime.on_trade_update(&FeedTradeUpdate::new(
@@ -304,7 +304,7 @@ mod tests {
         ));
     }
 
-    fn assert_weighted_matches_composition(runtime: &ValuationRuntime, expected: f64) {
+    fn assert_weighted_matches_composition(runtime: &SignalGraph, expected: f64) {
         assert_signal_number_close(runtime, "WeightedEMA:trade_price", expected);
         assert_signal_number_close(runtime, "Expression:ratio", expected);
     }

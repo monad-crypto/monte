@@ -98,9 +98,9 @@ Signal sampling profiling emits these high-level blocks:
   sampler/lookahead processing, row construction, and CSV writing.
 - `historical_replay`: loading normalized historical data into packet streams.
 - `profile`: shared `MarketDataEngine` work, including feed mutation and
-  valuation dispatch.
-- `valuation`: Signal callback and dependency propagation totals.
-- `valuation_book_phases` and `valuation_trade_phases`: lower-level callback
+  signal graph dispatch.
+- `signal_graph`: Signal callback and dependency propagation totals.
+- `signal_graph_book_phases` and `signal_graph_trade_phases`: lower-level callback
   dispatch costs inside book and trade event processing.
 - `signals`: per-Signal totals sorted by cumulative time.
 
@@ -111,7 +111,7 @@ Start with the large top-level totals:
   dominating.
 - `market_data_update`, `feed_apply`, `feed_mutate`, or `feed_clone`: book
   maintenance or feed copying is dominating.
-- `valuation_book`, `valuation_trade`, `feed_callbacks`, `signal_updates`, or
+- `signal_graph_book`, `signal_graph_trade`, `feed_callbacks`, `signal_updates`, or
   `signal_valid_updates`: Signal graph computation is dominating.
 - `sampling_update`, `sampler_cycle`, `sampler_end_of_packet`,
   `event_clock_lookaheads`, `signal_lookaheads`, or `lookahead_instantiate`:
@@ -125,7 +125,7 @@ callbacks, dependency updates, validity updates, and after-packet callbacks.
 
 ## Simulation Sections
 
-Simulation profiling emits the shared replay and market-data/valuation blocks,
+Simulation profiling emits the shared replay and market-data/signal-graph blocks,
 plus simulation-specific blocks:
 
 - `simulation`: whole-run totals, replay load, event-loop time, final venue
@@ -135,7 +135,7 @@ plus simulation-specific blocks:
 - `strategy_engine`: strategy-side work, including signal snapshots, shared
   book aggregation, PnL marking, resting-order sync, actor callbacks, order
   manager updates, and post-trade records.
-- `profile`, `valuation`, `valuation_*_phases`, and `signals`: the same shared
+- `profile`, `signal_graph`, `signal_graph_*_phases`, and `signals`: the same shared
   market-data and Signal counters used by signal sampling.
 
 Good first reads:

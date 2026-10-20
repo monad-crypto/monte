@@ -36,7 +36,7 @@ flowchart TD
 
     Loop --> Engine[MarketDataEngine]
     Engine --> Feeds[Feed state]
-    Engine --> Signals[ValuationRuntime: signal graph]
+    Engine --> Signals[SignalGraph: signal graph]
 
     Signals --> Strategy[StrategyEngine: actors, risk, OrderManager]
     Signals --> SignalSampling[SignalSamplingProcess: signal sampling]
@@ -61,7 +61,7 @@ The major components, roughly in flow order:
 - **`VenueEventLoop`** is the boundary above the terminal consumers. It orders
   market-data packets against scheduled clock ticks and calls a mode-specific
   handler. It owns scheduling, not domain logic.
-- **`MarketDataEngine`** owns the persistent `Feed`s and a `ValuationRuntime`
+- **`MarketDataEngine`** owns the persistent `Feed`s and a `SignalGraph`
   (the signal graph). It applies packets and clock ticks to feeds and runs the
   topologically sorted signals.
 - **Terminal consumers** sit at the end of the signal graph and never feed back
@@ -85,9 +85,9 @@ config. This happens once at startup (see also the startup list in
 1. **Construct objects.** Feeds and signals are built from the parsed config.
    `MarketDataEngine::from_signal_configs_and_feeds` creates one empty `Feed` per
    declared instrument and builds the signal graph through
-   `ValuationRuntime::from_configs`, which instantiates each signal via
+   `SignalGraph::from_configs`, which instantiates each signal via
    `SignalRegistry`. IDs are the deterministic keys Python generated.
-2. **Topologically sort the dependency graph.** `ValuationRuntime::from_configs`
+2. **Topologically sort the dependency graph.** `SignalGraph::from_configs`
    calls `topological_order` over the signal dependency edges. If `B` depends on
    `A`, then `A` is always visited before `B`. Missing references and dependency
    cycles are startup errors.

@@ -38,7 +38,7 @@ Production deployment uses three separate artifact classes:
 
 | Artifact | Contents | Notes |
 | --- | --- | --- |
-| `strategy.json` | Behavior-only strategy definition: feeds, signals, actors, PnL valuation, and drawdown defaults. | Shared by simulation, shadow live, and prod live. |
+| `strategy.json` | Behavior-only strategy definition: feeds, signals, actors, PnL mark, and drawdown defaults. | Shared by simulation, shadow live, and prod live. |
 | `runtime.json` | Venue wiring, strategy id, post-trade output paths, and runtime limits. | Does not embed the strategy JSON and should not contain `strategy_path`. |
 | `secrets.env` | RPC URLs, the strategy's own `STRATEGY_PRIVATE_KEY`, chain settings, and fee overrides. | Lives beside the deployed runtime artifacts on the host and is not a repo artifact. |
 
@@ -163,7 +163,7 @@ Status includes:
 - Strategy mode, including internal paused modes.
 - Per-instrument positions, PnL, drawdown, high-water mark, and drawdown
   parameters.
-- PnL valuation validity and current fair value.
+- PnL mark validity and current fair value.
 - Per-actor valuation name, fair value, and validity.
 - Active strategy orders with client order id, venue order id, actor id,
   instrument, side, price, quantity, remaining quantity, filled quantity, fee,
@@ -398,8 +398,8 @@ The strategy has five modes:
 | --- | --- |
 | `Normal` | Actors may place, cancel, or update orders normally. |
 | `ReducePosition` | New orders are allowed only when they reduce current position. Cancels remain allowed. |
-| `NormalPaused` | Entered from `Normal` when the PnL valuation is invalid. Only cancels are allowed. |
-| `ReducePositionPaused` | Entered from `ReducePosition` when the PnL valuation is invalid. Only cancels are allowed. |
+| `NormalPaused` | Entered from `Normal` when the PnL mark is invalid. Only cancels are allowed. |
+| `ReducePositionPaused` | Entered from `ReducePosition` when the PnL mark is invalid. Only cancels are allowed. |
 | `Stopped` | Only cancels are allowed until an operator changes the mode. |
 
 In the cancel-only modes, Quoters cancel their resting orders.
@@ -408,7 +408,7 @@ Drawdown logic compares current PnL to the high-water mark:
 
 - `drawdown_reduce` moves the strategy into `ReducePosition`.
 - `drawdown_shutdown` moves the strategy into `Stopped`.
-- An invalid PnL valuation pauses the active mode until valuation validity
+- An invalid PnL mark pauses the active mode until PnL mark validity
   resumes for the configured delay.
 
 ### Submit Rejects

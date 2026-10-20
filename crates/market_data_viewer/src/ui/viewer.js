@@ -286,9 +286,9 @@ function renderStrategyRow(strategy) {
   const logSelected = strategy.strategy_id === logStrategyId;
   const pnl = Number(strategy.pnl);
   const pnlClass = !Number.isFinite(pnl) || pnl === 0 ? "" : pnl > 0 ? " pnl-positive" : " pnl-negative";
-  const fairValue = strategy.pnl_valuation_valid
+  const fairValue = strategy.pnl_mark_valid
     ? escapeHtml(formatMaybeNumber(strategy.fair_value))
-    : `<span class="muted" title="PnL valuation invalid">invalid</span>`;
+    : `<span class="muted" title="PnL mark invalid">invalid</span>`;
   // A strategy holds every Actor until each of its feeds has applied a
   // snapshot, so name the feeds it is still waiting on.
   const unseededFeeds = (strategy.feeds || []).filter(feed => feed.valid === false).map(feed => feed.instrument);

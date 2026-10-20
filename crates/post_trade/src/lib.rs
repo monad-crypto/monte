@@ -13,7 +13,7 @@ use algo_mm_core::{
     ResponseLifecycleTimestamps, Side, SignalId, StrategyId, TimeInForce, Timestamp, VenueOrderId,
 };
 use algo_mm_execution::{FillLiquidity, LiveOrder, OrderEvent, OrderRequest};
-use algo_mm_valuation::SignalSnapshot;
+use algo_mm_signals::SignalSnapshot;
 use serde::{Deserialize, Serialize};
 use std::io::{self, Write};
 
@@ -518,7 +518,7 @@ mod tests {
     use algo_mm_actors::OrderIntent;
     use algo_mm_core::{BookLevel, VenueOrderId};
     use algo_mm_execution::OrderManager;
-    use algo_mm_valuation::SignalValue;
+    use algo_mm_signals::SignalValue;
 
     #[test]
     fn action_record_captures_submit_request_context() {

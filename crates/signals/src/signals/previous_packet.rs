@@ -119,7 +119,7 @@ pub(crate) fn build_previous_packet_signal(
 mod tests {
     use super::*;
     use crate::{
-        SignalRegistry, ValuationRuntime,
+        SignalGraph, SignalRegistry,
         test_support::{assert_notification, assert_signal_number_close, signal_config},
     };
     use algo_mm_core::Side;
@@ -197,8 +197,8 @@ mod tests {
         assert_signal_number_close(&runtime, "PreviousPacket:quantity", 0.0);
     }
 
-    fn trade_packet_runtime() -> ValuationRuntime {
-        ValuationRuntime::from_configs(
+    fn trade_packet_runtime() -> SignalGraph {
+        SignalGraph::from_configs(
             &[
                 packet_quantity_config(),
                 signal_config(
@@ -215,8 +215,8 @@ mod tests {
         .unwrap()
     }
 
-    fn accumulator_runtime() -> ValuationRuntime {
-        ValuationRuntime::from_configs(
+    fn accumulator_runtime() -> SignalGraph {
+        SignalGraph::from_configs(
             &[
                 packet_quantity_config(),
                 signal_config(
@@ -258,7 +258,7 @@ mod tests {
         )
     }
 
-    fn apply_trade(runtime: &mut ValuationRuntime, sequence: u64, quantity: f64) {
+    fn apply_trade(runtime: &mut SignalGraph, sequence: u64, quantity: f64) {
         let mut feed = Feed::new("EX.A");
         runtime.apply_feed_subscriptions(&mut feed);
         runtime.on_trade_update(&FeedTradeUpdate::new(

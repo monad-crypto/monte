@@ -8,7 +8,7 @@ const NS_PER_SECOND: f64 = 1_000_000_000.0;
 pub struct DrawdownParams {
     pub drawdown_reduce: f64,
     pub drawdown_shutdown: f64,
-    pub pnl_valuation_resume_delay_ns: Timestamp,
+    pub pnl_mark_resume_delay_ns: Timestamp,
 }
 
 impl DrawdownParams {
@@ -16,12 +16,12 @@ impl DrawdownParams {
         Self {
             drawdown_reduce,
             drawdown_shutdown,
-            pnl_valuation_resume_delay_ns: 0,
+            pnl_mark_resume_delay_ns: 0,
         }
     }
 
-    pub fn with_pnl_valuation_resume_delay_seconds(mut self, seconds: f64) -> Self {
-        self.pnl_valuation_resume_delay_ns = seconds_to_timestamp_ns(seconds);
+    pub fn with_pnl_mark_resume_delay_seconds(mut self, seconds: f64) -> Self {
+        self.pnl_mark_resume_delay_ns = seconds_to_timestamp_ns(seconds);
         self
     }
 }
@@ -45,7 +45,7 @@ pub struct StrategyState {
     pub mode: StrategyMode,
     pub drawdown_params: DrawdownParams,
     pub max_short_position: Option<f64>,
-    pub pnl_valuation_valid_since: Option<Timestamp>,
+    pub pnl_marks_valid_since: Option<Timestamp>,
 }
 
 impl StrategyState {
@@ -63,7 +63,7 @@ impl StrategyState {
             mode: StrategyMode::Normal,
             drawdown_params,
             max_short_position: None,
-            pnl_valuation_valid_since: None,
+            pnl_marks_valid_since: None,
         }
     }
 
@@ -77,7 +77,7 @@ impl StrategyState {
             mode: StrategyMode::Normal,
             drawdown_params,
             max_short_position: None,
-            pnl_valuation_valid_since: None,
+            pnl_marks_valid_since: None,
         }
     }
 
@@ -100,7 +100,7 @@ impl StrategyState {
         starting_position_value: f64,
         timestamp: Timestamp,
     ) -> Option<StrategyMetrics> {
-        if self.pnl_valuation_resume_delay_elapsed(timestamp) {
+        if self.pnl_mark_signal_resume_delay_elapsed(timestamp) {
             self.resume_after_valid_fair_value();
         }
         if !self.launch_fair_value_initialized {
@@ -135,9 +135,9 @@ impl StrategyState {
         })
     }
 
-    pub fn mark_invalid_pnl_valuation(&mut self) {
+    pub fn mark_invalid_pnl_marks(&mut self) {
         self.pause_for_invalid_fair_value();
-        self.pnl_valuation_valid_since = None;
+        self.pnl_marks_valid_since = None;
     }
 
     pub fn apply_fill(&mut self, fill: Fill) {
@@ -163,9 +163,9 @@ impl StrategyState {
         };
     }
 
-    fn pnl_valuation_resume_delay_elapsed(&mut self, timestamp: Timestamp) -> bool {
-        let valid_since = self.pnl_valuation_valid_since.get_or_insert(timestamp);
-        timestamp.saturating_sub(*valid_since) >= self.drawdown_params.pnl_valuation_resume_delay_ns
+    fn pnl_mark_signal_resume_delay_elapsed(&mut self, timestamp: Timestamp) -> bool {
+        let valid_since = self.pnl_marks_valid_since.get_or_insert(timestamp);
+        timestamp.saturating_sub(*valid_since) >= self.drawdown_params.pnl_mark_resume_delay_ns
     }
 
     fn resume_after_valid_fair_value(&mut self) {

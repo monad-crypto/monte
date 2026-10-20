@@ -137,7 +137,7 @@ pub(crate) fn build_blockchain_attr_signal(
 mod tests {
     use super::*;
     use crate::{
-        SignalRegistry, ValuationRuntime,
+        SignalGraph, SignalRegistry,
         test_support::{assert_notification, signal_config},
     };
     use algo_mm_core::Side;
@@ -146,7 +146,7 @@ mod tests {
 
     #[test]
     fn blockchain_attr_reads_latest_feed_attrs() {
-        let mut runtime = ValuationRuntime::from_configs(
+        let mut runtime = SignalGraph::from_configs(
             &[
                 signal_config(
                     "BlockchainAttr:block",

@@ -1,6 +1,6 @@
 use crate::{
     ActorConfig, CrystalVenueConfig, FeedConfig, GlobalPositionProjectorConfig, KuruVenueConfig,
-    LookaheadConfig, PnlMonitorParams, PnlValuationConfig, PostTradeConfig, SamplerConfig,
+    LookaheadConfig, PnlMarkSignalConfig, PnlMonitorParams, PostTradeConfig, SamplerConfig,
     SignalConfig, StrategyConfig, VenueConfig,
 };
 use algo_mm_core::{InstrumentId, SignalId, StrategyId};
@@ -508,8 +508,8 @@ pub(crate) fn validate_pnl_monitor_params(
         errors,
     );
     validate_optional_number(
-        params.pnl_valuation_resume_delay_seconds,
-        "pnl_monitor_params.pnl_valuation_resume_delay_seconds",
+        params.pnl_mark_resume_delay_seconds,
+        "pnl_monitor_params.pnl_mark_resume_delay_seconds",
         AllowNegative::No,
         errors,
     );
@@ -1088,17 +1088,17 @@ pub(crate) fn validate_strategy_venue_compatibility(
     }
 }
 
-pub(crate) fn validate_pnl_valuation(
-    pnl_valuation: Option<&PnlValuationConfig>,
+pub(crate) fn validate_pnl_mark_signal(
+    pnl_mark_signal: Option<&PnlMarkSignalConfig>,
     strategy: &StrategyConfig,
     path: impl Into<String>,
     errors: &mut Vec<ValidationError>,
 ) {
-    let Some(pnl_valuation) = pnl_valuation else {
+    let Some(pnl_mark_signal) = pnl_mark_signal else {
         return;
     };
     let path = path.into();
-    if let PnlValuationConfig::ByInstrument(signals) = pnl_valuation
+    if let PnlMarkSignalConfig::ByInstrument(signals) = pnl_mark_signal
         && signals.is_empty()
     {
         errors.push(ValidationError::new(
@@ -1106,7 +1106,7 @@ pub(crate) fn validate_pnl_valuation(
             "must contain at least one instrument valuation",
         ));
     }
-    for (instrument, signal_id) in pnl_valuation.signal_ids() {
+    for (instrument, signal_id) in pnl_mark_signal.signal_ids() {
         if !strategy
             .signals
             .iter()
@@ -1117,7 +1117,7 @@ pub(crate) fn validate_pnl_valuation(
                 .unwrap_or_else(|| path.clone());
             errors.push(ValidationError::new(
                 signal_path,
-                format!("unknown PnL valuation signal {signal_id}"),
+                format!("unknown PnL mark signal {signal_id}"),
             ));
         }
     }

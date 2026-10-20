@@ -26,7 +26,7 @@ use algo_mm_core::{InstrumentId, Side, Timestamp};
 use algo_mm_engine::{MarketDataPacket, MarketDataUpdate};
 use algo_mm_feed::BlockchainAttrs;
 #[cfg(feature = "profiling")]
-use algo_mm_valuation::TimedCounter;
+use algo_mm_signals::TimedCounter;
 use algo_mm_venues::evm::hex::hex_data;
 use anyhow::{Context, Result, anyhow, bail};
 use apache_avro::types::Value as AvroValue;

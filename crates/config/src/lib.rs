@@ -8,8 +8,8 @@ mod validation;
 use validation::{
     AllowNegative, finish_validation, validate_actors, validate_feeds,
     validate_global_position_projectors, validate_lookaheads, validate_optional_number,
-    validate_output_format, validate_output_signals, validate_pnl_monitor_params,
-    validate_pnl_valuation, validate_post_trade, validate_samplers, validate_signals,
+    validate_output_format, validate_output_signals, validate_pnl_mark_signal,
+    validate_pnl_monitor_params, validate_post_trade, validate_samplers, validate_signals,
     validate_strategy_id, validate_strategy_venue_compatibility, validate_venue,
 };
 pub use validation::{ConfigError, ValidationError, ValidationRegistry};
@@ -231,18 +231,20 @@ pub struct StrategyConfig {
     pub starting_positions: BTreeMap<InstrumentId, f64>,
     #[serde(default)]
     pub max_short_position: Option<f64>,
-    #[serde(default)]
-    pub pnl_valuation: Option<PnlValuationConfig>,
+    /// Written `pnl_valuation` before the glossary rename; strategy files on
+    /// hosts may still say so, and both are read until they are rewritten.
+    #[serde(default, alias = "pnl_valuation")]
+    pub pnl_mark_signal: Option<PnlMarkSignalConfig>,
     pub pnl_monitor_params: PnlMonitorParams,
 }
 
 #[derive(Clone, Debug, PartialEq)]
-pub enum PnlValuationConfig {
+pub enum PnlMarkSignalConfig {
     Single(SignalId),
     ByInstrument(BTreeMap<InstrumentId, SignalId>),
 }
 
-impl PnlValuationConfig {
+impl PnlMarkSignalConfig {
     pub fn single(signal_id: impl Into<SignalId>) -> Self {
         Self::Single(signal_id.into())
     }
@@ -258,21 +260,21 @@ impl PnlValuationConfig {
     }
 }
 
-impl<'de> Deserialize<'de> for PnlValuationConfig {
+impl<'de> Deserialize<'de> for PnlMarkSignalConfig {
     fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
     where
         D: Deserializer<'de>,
     {
         #[derive(Deserialize)]
         #[serde(untagged)]
-        enum RawPnlValuationConfig {
+        enum RawPnlMarkSignalConfig {
             Single(SignalId),
             ByInstrument(BTreeMap<InstrumentId, SignalId>),
         }
 
-        match RawPnlValuationConfig::deserialize(deserializer)? {
-            RawPnlValuationConfig::Single(signal_id) => Ok(Self::Single(signal_id)),
-            RawPnlValuationConfig::ByInstrument(signals) => Ok(Self::ByInstrument(signals)),
+        match RawPnlMarkSignalConfig::deserialize(deserializer)? {
+            RawPnlMarkSignalConfig::Single(signal_id) => Ok(Self::Single(signal_id)),
+            RawPnlMarkSignalConfig::ByInstrument(signals) => Ok(Self::ByInstrument(signals)),
         }
     }
 }
@@ -320,10 +322,10 @@ impl StrategyConfig {
             AllowNegative::No,
             &mut errors,
         );
-        validate_pnl_valuation(
-            self.pnl_valuation.as_ref(),
+        validate_pnl_mark_signal(
+            self.pnl_mark_signal.as_ref(),
             self,
-            "pnl_valuation",
+            "pnl_mark_signal",
             &mut errors,
         );
         validate_pnl_monitor_params(&self.pnl_monitor_params, &mut errors);
@@ -499,8 +501,10 @@ pub struct PnlMonitorParams {
     pub drawdown_reduce: Option<f64>,
     #[serde(default)]
     pub drawdown_shutdown: Option<f64>,
-    #[serde(default)]
-    pub pnl_valuation_resume_delay_seconds: Option<f64>,
+    /// Written `pnl_valuation_resume_delay_seconds` before the glossary
+    /// rename; read either way.
+    #[serde(default, alias = "pnl_valuation_resume_delay_seconds")]
+    pub pnl_mark_resume_delay_seconds: Option<f64>,
     #[serde(flatten)]
     pub params: Map<String, Value>,
 }

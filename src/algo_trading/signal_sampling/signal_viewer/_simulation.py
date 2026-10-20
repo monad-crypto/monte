@@ -232,7 +232,8 @@ def _strategy_signal_specs(strategy: Mapping[str, Any]) -> list[Mapping[str, Any
 
 def _strategy_root_signal_ids(strategy: Mapping[str, Any]) -> list[str]:
     roots: list[str] = []
-    for key in ("valuation_id", "valuation_signal_id", "pnl_valuation_id", "pnl_valuation"):
+    # Strategy files written before the glossary rename say `pnl_valuation`.
+    for key in ("valuation_id", "valuation_signal_id", "pnl_mark_signal_id", "pnl_mark_signal", "pnl_valuation"):
         value = strategy.get(key)
         if isinstance(value, str):
             roots.append(value)

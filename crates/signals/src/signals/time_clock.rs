@@ -100,14 +100,14 @@ pub(crate) fn build_time_clock_signal(
 #[cfg(test)]
 mod tests {
     use crate::{
-        SignalRegistry, ValuationRuntime,
+        SignalGraph, SignalRegistry,
         test_support::{assert_notification, assert_signal_number_close, signal_config},
     };
     use serde_json::Value;
 
     #[test]
     fn time_clock_fires_on_matching_interval_and_cleans_up() {
-        let mut runtime = ValuationRuntime::from_configs(
+        let mut runtime = SignalGraph::from_configs(
             &[signal_config(
                 "TimeClock:100ms",
                 "TimeClock",
@@ -130,7 +130,7 @@ mod tests {
 
     #[test]
     fn time_clock_ignores_non_matching_timestamps() {
-        let mut runtime = ValuationRuntime::from_configs(
+        let mut runtime = SignalGraph::from_configs(
             &[signal_config(
                 "TimeClock:100ms",
                 "TimeClock",

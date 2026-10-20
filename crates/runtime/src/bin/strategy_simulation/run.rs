@@ -13,19 +13,18 @@ use crate::{
     output::SimulationPostTradeSink,
     spec::{SimulationSpec, SimulationStrategyCaseSpec},
     summary::{
-        SimulationRunSummary, SimulationSummary, final_pnl_valuations,
-        final_pnl_valuations_from_snapshots,
+        SimulationRunSummary, SimulationSummary, final_pnl_marks, final_pnl_marks_from_snapshots,
     },
 };
 use algo_mm_config::SignalConfig;
 use algo_mm_core::{InstrumentId, SignalId, Timestamp};
 use algo_mm_engine::{EventLoopClockConfig, MarketDataEngine, VenueEventLoop};
 use algo_mm_market_data::replay::{HistoricalMarketDataReader, HistoricalReplayRun};
+use algo_mm_signals::SignalRegistry;
 use algo_mm_simulator::{
     MultiInstrumentOrderBookExchangeSimulator, OrderBookExchangeSimulatorConfig,
 };
 use algo_mm_strategy::{RuntimeBuildOptions, StrategyEngine, StrategyRunner};
-use algo_mm_valuation::SignalRegistry;
 use anyhow::{Context, Result, bail};
 use std::collections::{BTreeMap, BTreeSet, btree_map::Entry};
 
@@ -411,9 +410,9 @@ fn summarize_single_case(
 
     #[cfg(feature = "profiling")]
     let summary_start = profile_start(profile.enabled());
-    let ending_mark_prices = final_pnl_valuations(
+    let ending_mark_prices = final_pnl_marks(
         &handler.runner.engine,
-        handler.last_pnl_valuations.as_ref(),
+        handler.last_pnl_marks.as_ref(),
         handler.last_metrics,
     )?;
 
@@ -429,7 +428,7 @@ fn summarize_single_case(
 fn summarize_multi_case(
     case: &mut SimulationStrategyCase,
     case_spec: &SimulationStrategyCaseSpec,
-    final_fair_values: &BTreeMap<SignalId, algo_mm_valuation::SignalSnapshot>,
+    final_fair_values: &BTreeMap<SignalId, algo_mm_signals::SignalSnapshot>,
     #[cfg(feature = "profiling")] profile: &mut SimulationProfile,
 ) -> Result<SimulationSummary> {
     let simulator_submitted_orders = case.runner.venue.submitted_order_count();
@@ -462,10 +461,10 @@ fn summarize_multi_case(
 
     #[cfg(feature = "profiling")]
     let summary_start = profile_start(profile.enabled());
-    let ending_mark_prices = final_pnl_valuations_from_snapshots(
+    let ending_mark_prices = final_pnl_marks_from_snapshots(
         &case.runner.engine,
         final_fair_values,
-        case.last_pnl_valuations.as_ref(),
+        case.last_pnl_marks.as_ref(),
         case.last_metrics,
     )?;
 

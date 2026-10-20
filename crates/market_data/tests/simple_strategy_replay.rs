@@ -2,8 +2,8 @@ use algo_mm_config::StrategyConfig;
 use algo_mm_core::{InstrumentId, OrderType, Side, TimeInForce};
 use algo_mm_execution::OrderRequest;
 use algo_mm_market_data::replay::{HistoricalMarketDataReader, HistoricalReplayRun};
+use algo_mm_signals::SignalRegistry;
 use algo_mm_strategy::{RuntimeBuildOptions, StrategyEngine};
-use algo_mm_valuation::SignalRegistry;
 use anyhow::Result;
 use std::path::PathBuf;
 
@@ -55,7 +55,7 @@ fn simple_strategy_replays_coinbase_valuation_and_kuru_orders() -> Result<()> {
             "pnl_monitor_params": {
                 "drawdown_reduce": 500,
                 "drawdown_shutdown": 1500,
-                "pnl_valuation_resume_delay_seconds": 0
+                "pnl_mark_resume_delay_seconds": 0
             },
             "max_short_position": 10000
         }"#,

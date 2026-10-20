@@ -11,4 +11,4 @@ path = "src/lib.rs"
 
 [dependencies]
 algo-mm-core.workspace = true
-algo-mm-valuation.workspace = true
+algo-mm-signals.workspace = true

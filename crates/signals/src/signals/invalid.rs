@@ -46,11 +46,11 @@ pub(crate) fn build_invalid_signal(config: &SignalConfig) -> Result<Box<dyn Sign
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{SignalRegistry, ValuationRuntime, test_support::signal_config};
+    use crate::{SignalGraph, SignalRegistry, test_support::signal_config};
 
     #[test]
     fn invalid_is_never_valid() {
-        let runtime = ValuationRuntime::from_configs(
+        let runtime = SignalGraph::from_configs(
             &[signal_config("Invalid:none", "Invalid", vec![])],
             &SignalRegistry::with_builtins(),
         )

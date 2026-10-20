@@ -9,11 +9,11 @@ use algo_mm_engine::{
 };
 use algo_mm_execution::{ExecutionVenue, OrderEvent, OrderRequest};
 use algo_mm_post_trade::ActionTriggerType;
+use algo_mm_signals::{SignalNotification, SignalSnapshot};
 use algo_mm_simulator::MultiInstrumentOrderBookExchangeSimulator;
 use algo_mm_strategy::{
     StrategyEngineCycle, StrategyEngineOrderEventCycle, StrategyMetrics, StrategyRunner,
 };
-use algo_mm_valuation::{SignalNotification, SignalSnapshot};
 use anyhow::{Result, anyhow};
 use std::collections::BTreeMap;
 
@@ -27,7 +27,7 @@ pub(crate) struct SimulationReplayHandler {
     pub(crate) filled_orders: usize,
     pub(crate) packets_in_window: usize,
     pub(crate) last_metrics: Option<StrategyMetrics>,
-    pub(crate) last_pnl_valuations: Option<BTreeMap<InstrumentId, f64>>,
+    pub(crate) last_pnl_marks: Option<BTreeMap<InstrumentId, f64>>,
     pub(crate) state_records: Vec<SimulationStateRecord>,
     #[cfg(feature = "profiling")]
     pub(crate) profile: SimulationHandlerProfile,
@@ -54,7 +54,7 @@ impl SimulationReplayHandler {
             filled_orders: 0,
             packets_in_window: 0,
             last_metrics: None,
-            last_pnl_valuations: None,
+            last_pnl_marks: None,
             state_records: Vec::new(),
             #[cfg(feature = "profiling")]
             profile,
@@ -71,7 +71,7 @@ impl SimulationReplayHandler {
             &mut self.last_metrics,
             &mut self.state_records,
         );
-        self.record_latest_pnl_valuations(cycle.pnl_valuation_values.as_ref());
+        self.record_latest_pnl_mark_signals(cycle.pnl_mark_values.as_ref());
         count_order_requests(
             &cycle.order_requests,
             &mut self.submitted_orders,
@@ -142,21 +142,21 @@ impl SimulationReplayHandler {
             &mut self.last_metrics,
             &mut self.state_records,
         );
-        self.record_latest_pnl_valuations_from_engine();
+        self.record_latest_pnl_marks_from_engine();
         #[cfg(feature = "profiling")]
         record_profile_counter(&mut self.profile.record_order_event_cycle, record_start);
         Ok(())
     }
 
-    fn record_latest_pnl_valuations(&mut self, valuations: Option<&BTreeMap<InstrumentId, f64>>) {
+    fn record_latest_pnl_mark_signals(&mut self, valuations: Option<&BTreeMap<InstrumentId, f64>>) {
         if let Some(valuations) = valuations {
-            self.last_pnl_valuations = Some(valuations.clone());
+            self.last_pnl_marks = Some(valuations.clone());
         }
     }
 
-    fn record_latest_pnl_valuations_from_engine(&mut self) {
-        if let Some(valuations) = self.runner.engine.pnl_valuation_values() {
-            self.last_pnl_valuations = Some(valuations);
+    fn record_latest_pnl_marks_from_engine(&mut self) {
+        if let Some(valuations) = self.runner.engine.pnl_mark_values() {
+            self.last_pnl_marks = Some(valuations);
         }
     }
 }
@@ -328,7 +328,7 @@ pub(crate) struct SimulationStrategyCase {
     pub(crate) cancelled_orders: usize,
     pub(crate) filled_orders: usize,
     pub(crate) last_metrics: Option<StrategyMetrics>,
-    pub(crate) last_pnl_valuations: Option<BTreeMap<InstrumentId, f64>>,
+    pub(crate) last_pnl_marks: Option<BTreeMap<InstrumentId, f64>>,
     pub(crate) state_records: Vec<SimulationStateRecord>,
 }
 
@@ -345,7 +345,7 @@ impl SimulationStrategyCase {
             cancelled_orders: 0,
             filled_orders: 0,
             last_metrics: None,
-            last_pnl_valuations: None,
+            last_pnl_marks: None,
             state_records: Vec::new(),
         }
     }
@@ -363,7 +363,7 @@ impl SimulationStrategyCase {
             &mut self.last_metrics,
             &mut self.state_records,
         );
-        self.record_latest_pnl_valuations_from(fair_values);
+        self.record_latest_pnl_marks_from(fair_values);
         count_order_requests(
             &cycle.order_requests,
             &mut self.submitted_orders,
@@ -462,16 +462,13 @@ impl SimulationStrategyCase {
             &mut self.last_metrics,
             &mut self.state_records,
         );
-        self.record_latest_pnl_valuations_from(fair_values);
+        self.record_latest_pnl_marks_from(fair_values);
         Ok(())
     }
 
-    fn record_latest_pnl_valuations_from(
-        &mut self,
-        fair_values: &BTreeMap<SignalId, SignalSnapshot>,
-    ) {
-        if let Some(valuations) = self.runner.engine.pnl_valuation_values_from(fair_values) {
-            self.last_pnl_valuations = Some(valuations);
+    fn record_latest_pnl_marks_from(&mut self, fair_values: &BTreeMap<SignalId, SignalSnapshot>) {
+        if let Some(valuations) = self.runner.engine.pnl_mark_values_from(fair_values) {
+            self.last_pnl_marks = Some(valuations);
         }
     }
 }

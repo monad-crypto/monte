@@ -1,7 +1,7 @@
 use super::*;
 use algo_mm_config::SignalSamplingConfig;
 use algo_mm_engine::{ClockTick, EventLoopHandler, MarketDataEngine};
-use algo_mm_valuation::SignalRegistry;
+use algo_mm_signals::SignalRegistry;
 use serde_json::json;
 
 const SECOND: u64 = 1_000_000_000;

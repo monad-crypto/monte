@@ -8,8 +8,8 @@ gains/losses and the marked value of open base inventory.
 
 Strategy PnL starts at zero when the process launches. The Strategy tracks
 realized quote PnL from fills and marks its current base position to fair value.
-The mark comes from `pnl_valuation` when configured, or from the first Actor
-valuation for each instrument when `pnl_valuation` is omitted.
+The mark comes from `pnl_mark_signal` when configured, or from the first Actor
+valuation for each instrument when `pnl_mark_signal` is omitted.
 
 If `starting_position` is nonzero, the Strategy records the launch fair value as
 the initial mark for that starting position. This makes PnL equal to zero at
@@ -77,12 +77,12 @@ it to work back toward flat:
 - If flat, it sends no new orders.
 - PnL recovery alone does not reset `ReducePosition` to `Normal`.
 
-If the PnL valuation is invalid, the Strategy enters `NormalPaused` from
+If the PnL mark is invalid, the Strategy enters `NormalPaused` from
 `Normal` or `ReducePositionPaused` from `ReducePosition`. Paused states cancel
-existing live orders and place no new orders. When the PnL valuation becomes
+existing live orders and place no new orders. When the PnL mark becomes
 valid again, the Strategy waits for the configured resume delay.
 The default delay is 10 seconds.
-Invalid valuation resets that delay.
+An invalid PnL mark resets that delay.
 After the delay, the Strategy returns to the corresponding active state.
 
 `Stopped` means:

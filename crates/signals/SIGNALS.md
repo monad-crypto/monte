@@ -1,4 +1,4 @@
-# Valuation Signals
+# Signals
 
 This crate builds and runs signal graphs from `SignalConfig` entries. Every
 signal config has an `id` and a `type`; the parameters below are the additional

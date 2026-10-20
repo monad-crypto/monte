@@ -83,7 +83,7 @@ def build_strategy_payload(
     """Build the behavior-only Strategy JSON payload shared by simulation and prod."""
     strategy = build_strategy(case_config_by_name(case_name), Path(valuation_path))
     strategy_payload = strategy.to_dict()
-    pnl_valuation = strategy_payload.get("pnl_valuation")
+    pnl_valuation = strategy_payload.get("pnl_mark_signal")
     if not isinstance(pnl_valuation, str):
         raise ValueError("XAUT runtime strategy must have a single PnL valuation signal")
     return strategy_payload

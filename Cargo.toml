@@ -3,7 +3,7 @@ members = [
     "crates/core",
     "crates/config",
     "crates/feed",
-    "crates/valuation",
+    "crates/signals",
     "crates/engine",
     "crates/actors",
     "crates/strategy",
@@ -30,7 +30,7 @@ license = "UNLICENSED"
 algo-mm-core = { path = "crates/core" }
 algo-mm-config = { path = "crates/config" }
 algo-mm-feed = { path = "crates/feed" }
-algo-mm-valuation = { path = "crates/valuation" }
+algo-mm-signals = { path = "crates/signals" }
 algo-mm-engine = { path = "crates/engine" }
 algo-mm-actors = { path = "crates/actors" }
 algo-mm-execution = { path = "crates/execution" }

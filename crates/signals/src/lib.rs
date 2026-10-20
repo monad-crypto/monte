@@ -29,9 +29,9 @@ mod profile;
 mod signals;
 
 pub use context::{SignalContext, SignalSnapshot, SignalUpdate, SignalValue};
-use profile::ValuationEventKind;
+use profile::SignalEventKind;
 #[cfg(feature = "profiling")]
-pub use profile::{SignalProfile, TimedCounter, ValuationEventPhaseProfile, ValuationProfile};
+pub use profile::{SignalEventPhaseProfile, SignalGraphProfile, SignalProfile, TimedCounter};
 use signals::{
     build_accumulator_signal, build_blockchain_attr_signal, build_book_field_signal,
     build_cond_signal, build_constant_signal, build_ema_signal, build_expression_signal,
@@ -185,7 +185,7 @@ pub struct SignalNotification {
     pub update: SignalUpdate,
 }
 
-pub struct ValuationRuntime {
+pub struct SignalGraph {
     signals: Vec<Box<dyn Signal>>,
     context: SignalContext,
     order: Vec<SignalId>,
@@ -196,19 +196,19 @@ pub struct ValuationRuntime {
     time_clock_subscribers: Vec<usize>,
     feed_subscriptions: BTreeMap<InstrumentId, FeedSubscriptions>,
     #[cfg(feature = "profiling")]
-    profile: ValuationProfile,
+    profile: SignalGraphProfile,
 }
 
-impl fmt::Debug for ValuationRuntime {
+impl fmt::Debug for SignalGraph {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("ValuationRuntime")
+        f.debug_struct("SignalGraph")
             .field("order", &self.order)
             .field("feed_subscriptions", &self.feed_subscriptions)
             .finish_non_exhaustive()
     }
 }
 
-impl ValuationRuntime {
+impl SignalGraph {
     pub fn from_configs(
         configs: &[SignalConfig],
         registry: &SignalRegistry,
@@ -261,7 +261,7 @@ impl ValuationRuntime {
             time_clock_subscribers,
             feed_subscriptions,
             #[cfg(feature = "profiling")]
-            profile: ValuationProfile::default(),
+            profile: SignalGraphProfile::default(),
         };
         runtime.initialize_dependency_signals();
         Ok(runtime)
@@ -273,14 +273,14 @@ impl ValuationRuntime {
     }
 
     #[cfg(feature = "profiling")]
-    pub fn profile(&self) -> &ValuationProfile {
+    pub fn profile(&self) -> &SignalGraphProfile {
         &self.profile
     }
 
     #[cfg(feature = "profiling")]
     pub fn reset_profile(&mut self) {
         let enabled = self.profile.enabled();
-        self.profile = ValuationProfile::default();
+        self.profile = SignalGraphProfile::default();
         self.profile.set_enabled(enabled);
     }
 
@@ -328,7 +328,7 @@ impl ValuationRuntime {
         self.context.clear_book_pricing_cache();
         let subscribers = event.feed.subscriptions().book_update_subscribers();
         let notifications =
-            self.process_event_for(&subscribers, ValuationEventKind::Book, |signal, ctx| {
+            self.process_event_for(&subscribers, SignalEventKind::Book, |signal, ctx| {
                 signal.on_book_update(ctx, event)
             });
         #[cfg(feature = "profiling")]
@@ -347,7 +347,7 @@ impl ValuationRuntime {
         self.context.clear_book_pricing_cache();
         let subscribers = event.feed.subscriptions().book_update_subscribers();
         let notifications =
-            self.process_event_for(&subscribers, ValuationEventKind::Book, |signal, ctx| {
+            self.process_event_for(&subscribers, SignalEventKind::Book, |signal, ctx| {
                 signal.on_multi_level_book_update(ctx, event)
             });
         #[cfg(feature = "profiling")]
@@ -362,7 +362,7 @@ impl ValuationRuntime {
         let start = self.profile.enabled().then(Instant::now);
         let subscribers = event.feed.subscriptions().trade_update_subscribers();
         let notifications =
-            self.process_event_for(&subscribers, ValuationEventKind::Trade, |signal, ctx| {
+            self.process_event_for(&subscribers, SignalEventKind::Trade, |signal, ctx| {
                 signal.on_trade_update(ctx, event)
             });
         #[cfg(feature = "profiling")]
@@ -491,7 +491,7 @@ impl ValuationRuntime {
     fn process_event_for(
         &mut self,
         subscribers: &[SignalId],
-        event_kind: ValuationEventKind,
+        event_kind: SignalEventKind,
         mut callback: impl FnMut(&mut dyn Signal, &SignalContext) -> SignalUpdate,
     ) -> Vec<SignalNotification> {
         if subscribers.is_empty() {
@@ -588,7 +588,7 @@ impl ValuationRuntime {
         value_pending: &mut BTreeSet<usize>,
         validity_pending: &mut BTreeSet<usize>,
         notifications: &mut Vec<SignalNotification>,
-        _event_kind: Option<ValuationEventKind>,
+        _event_kind: Option<SignalEventKind>,
     ) {
         // Signal dependency phase. For each node, value callbacks run before
         // validity callbacks, and any mutation marks that node dirty immediately
@@ -912,7 +912,7 @@ impl ValuationRuntime {
         &mut self,
         index: usize,
         update: SignalUpdate,
-        event_kind: Option<ValuationEventKind>,
+        event_kind: Option<SignalEventKind>,
         phase: Option<ContextRefreshPhase>,
     ) {
         #[cfg(not(feature = "profiling"))]
@@ -1328,7 +1328,7 @@ pub(crate) mod test_support {
     }
 
     pub(crate) fn apply_book(
-        runtime: &mut ValuationRuntime,
+        runtime: &mut SignalGraph,
         instrument: &str,
         bid: f64,
         ask: f64,
@@ -1338,7 +1338,7 @@ pub(crate) mod test_support {
     }
 
     pub(crate) fn apply_book_from_levels(
-        runtime: &mut ValuationRuntime,
+        runtime: &mut SignalGraph,
         instrument: &str,
         bids: Vec<(f64, f64)>,
         asks: Vec<(f64, f64)>,
@@ -1348,7 +1348,7 @@ pub(crate) mod test_support {
     }
 
     pub(crate) fn book(
-        runtime: &ValuationRuntime,
+        runtime: &SignalGraph,
         instrument: &str,
         bid: f64,
         ask: f64,
@@ -1357,7 +1357,7 @@ pub(crate) mod test_support {
     }
 
     pub(crate) fn book_from_levels(
-        runtime: &ValuationRuntime,
+        runtime: &SignalGraph,
         instrument: &str,
         bids: Vec<(f64, f64)>,
         asks: Vec<(f64, f64)>,
@@ -1394,7 +1394,7 @@ pub(crate) mod test_support {
         );
     }
 
-    pub(crate) fn assert_signal_number_close(runtime: &ValuationRuntime, id: &str, expected: f64) {
+    pub(crate) fn assert_signal_number_close(runtime: &SignalGraph, id: &str, expected: f64) {
         let actual = match runtime.signal_value(&SignalId::from(id)) {
             Some(SignalValue::Number(value)) => value,
             value => panic!("expected numeric signal value for {id}, got {value:?}"),

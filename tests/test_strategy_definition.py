@@ -310,9 +310,9 @@ class StrategyDefinitionTests(unittest.TestCase):
         self.assertNotIn("start_ts", payload)
         self.assertNotIn("end_ts", payload)
 
-    def test_strategy_pnl_valuation_adds_signal_closure_and_feeds(self) -> None:
+    def test_strategy_pnl_mark_signal_adds_signal_closure_and_feeds(self) -> None:
         actor_valuation = Midpoint("OKX.MONUSDT")
-        pnl_valuation = SpreadFilteredMidpointFitSignal("COINBASE.MONUSDC").get_signal()
+        pnl_mark_signal = SpreadFilteredMidpointFitSignal("COINBASE.MONUSDC").get_signal()
         quoter = Quoter(
             valuation=actor_valuation,
             instrument="KURU.MONUSDC",
@@ -326,14 +326,14 @@ class StrategyDefinitionTests(unittest.TestCase):
 
         payload = Strategy(
             actors=[quoter],
-            pnl_valuation=pnl_valuation,
+            pnl_mark_signal=pnl_mark_signal,
             pnl_monitor_params={"drawdown_reduce": 500, "drawdown_shutdown": 1500},
         ).to_dict()
 
         signal_ids = {signal["id"] for signal in payload["signals"]}
-        self.assertEqual(payload["pnl_valuation"], pnl_valuation.id)
+        self.assertEqual(payload["pnl_mark_signal"], pnl_mark_signal.id)
         self.assertIn(actor_valuation.id, signal_ids)
-        self.assertTrue({signal.id for signal in pnl_valuation.closure()} <= signal_ids)
+        self.assertTrue({signal.id for signal in pnl_mark_signal.closure()} <= signal_ids)
         self.assertEqual(
             payload["feeds"],
             [
@@ -343,7 +343,7 @@ class StrategyDefinitionTests(unittest.TestCase):
             ],
         )
 
-    def test_strategy_pnl_valuation_map_adds_all_signal_closures(self) -> None:
+    def test_strategy_pnl_mark_signal_map_adds_all_signal_closures(self) -> None:
         actor_valuation = Midpoint("OKX.MONUSDT")
         kuru_pnl = SpreadFilteredMidpointFitSignal("COINBASE.MONUSDC").get_signal()
         perpl_pnl = Midpoint("PERPL.MONAUSDP")
@@ -360,7 +360,7 @@ class StrategyDefinitionTests(unittest.TestCase):
 
         payload = Strategy(
             actors=[quoter],
-            pnl_valuation={
+            pnl_mark_signal={
                 "KURU.MONUSDC": kuru_pnl,
                 "PERPL.MONAUSDP": perpl_pnl,
             },
@@ -369,7 +369,7 @@ class StrategyDefinitionTests(unittest.TestCase):
 
         signal_ids = {signal["id"] for signal in payload["signals"]}
         self.assertEqual(
-            payload["pnl_valuation"],
+            payload["pnl_mark_signal"],
             {
                 "KURU.MONUSDC": kuru_pnl.id,
                 "PERPL.MONAUSDP": perpl_pnl.id,

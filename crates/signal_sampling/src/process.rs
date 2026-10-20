@@ -12,7 +12,7 @@ use algo_mm_engine::{
     MarketDataPacket,
 };
 use algo_mm_feed::{BookUpdate, Feed};
-use algo_mm_valuation::SignalNotification;
+use algo_mm_signals::SignalNotification;
 use anyhow::{Result, anyhow, bail};
 #[cfg(feature = "profiling")]
 use std::time::Instant;

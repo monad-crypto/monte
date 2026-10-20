@@ -120,7 +120,7 @@ pub(crate) fn build_linear_combination_signal(
 mod tests {
     use super::*;
     use crate::{
-        SignalRegistry, ValuationRuntime,
+        SignalGraph, SignalRegistry,
         test_support::{apply_book, apply_book_from_levels, assert_notification, signal_config},
     };
     use serde_json::Value;
@@ -141,7 +141,7 @@ mod tests {
         assert_notification(&updates, "LinearCombination:fair", false, true);
     }
 
-    fn sample_runtime() -> ValuationRuntime {
+    fn sample_runtime() -> SignalGraph {
         let configs = [
             signal_config(
                 "Midpoint:a",
@@ -172,6 +172,6 @@ mod tests {
             ),
         ];
 
-        ValuationRuntime::from_configs(&configs, &SignalRegistry::with_builtins()).unwrap()
+        SignalGraph::from_configs(&configs, &SignalRegistry::with_builtins()).unwrap()
     }
 }

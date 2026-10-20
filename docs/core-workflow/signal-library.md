@@ -1,7 +1,7 @@
 # Signal Library
 
 The signal catalog is in
-[`crates/valuation/SIGNALS.md`](../../crates/valuation/SIGNALS.md).
+[`crates/signals/SIGNALS.md`](../../crates/signals/SIGNALS.md).
 
 Use the library first when building research features. Many strategy features
 should be expressible as compositions of simple Signals rather than one large
@@ -30,7 +30,7 @@ about than a named reusable component.
 
 ## Validity As A First-Class Output
 
-Do not treat invalidity as only a pandas cleaning step. Actors, PnL valuation,
+Do not treat invalidity as only a pandas cleaning step. Actors, PnL mark,
 Signal sampling, and simulation all see Signal validity.
 
 Useful patterns:
@@ -110,7 +110,7 @@ These fit signals build a more nontrivial signal graph from lower-level Signals:
 
 ### Spread-Gated Baseline Price
 
-Use for PnL valuation or as the current price column in a fit:
+Use for PnL mark or as the current price column in a fit:
 
 ```python
 from algo_trading.fit_signals import SpreadFilteredMidpointFitSignal

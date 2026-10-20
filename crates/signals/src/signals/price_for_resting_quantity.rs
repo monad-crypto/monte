@@ -196,14 +196,14 @@ fn price_for_resting_quantity_metric(
 mod tests {
     use super::*;
     use crate::{
-        SignalRegistry, ValuationRuntime,
+        SignalGraph, SignalRegistry,
         test_support::{apply_book_from_levels, assert_signal_number_close, signal_config},
     };
     use serde_json::Value;
 
     #[test]
     fn price_for_resting_quantity_requires_max_depth_bps() {
-        let error = ValuationRuntime::from_configs(
+        let error = SignalGraph::from_configs(
             &[signal_config(
                 "PriceForRestingQuantity:depth",
                 "PriceForRestingQuantity",
@@ -224,7 +224,7 @@ mod tests {
 
     #[test]
     fn price_for_resting_quantity_defaults_to_inside_level_mean() {
-        let mut runtime = ValuationRuntime::from_configs(
+        let mut runtime = SignalGraph::from_configs(
             &[signal_config(
                 "PriceForRestingQuantity:depth",
                 "PriceForRestingQuantity",
@@ -250,7 +250,7 @@ mod tests {
 
     #[test]
     fn price_for_resting_quantity_metric_selects_bid_ask_or_mean_price() {
-        let mut runtime = ValuationRuntime::from_configs(
+        let mut runtime = SignalGraph::from_configs(
             &[
                 signal_config(
                     "PriceForRestingQuantity:bid",
@@ -301,7 +301,7 @@ mod tests {
 
     #[test]
     fn price_for_resting_quantity_single_side_metrics_require_relevant_depth() {
-        let mut runtime = ValuationRuntime::from_configs(
+        let mut runtime = SignalGraph::from_configs(
             &[
                 signal_config(
                     "PriceForRestingQuantity:bid",
@@ -351,7 +351,7 @@ mod tests {
 
     #[test]
     fn price_for_resting_quantity_caps_resting_size() {
-        let mut runtime = ValuationRuntime::from_configs(
+        let mut runtime = SignalGraph::from_configs(
             &[signal_config(
                 "PriceForRestingQuantity:ask",
                 "PriceForRestingQuantity",
@@ -379,7 +379,7 @@ mod tests {
 
     #[test]
     fn price_for_resting_quantity_uses_depth_cap_before_far_levels() {
-        let mut runtime = ValuationRuntime::from_configs(
+        let mut runtime = SignalGraph::from_configs(
             &[
                 signal_config(
                     "PriceForRestingQuantity:ask",
@@ -423,7 +423,7 @@ mod tests {
 
     #[test]
     fn price_for_resting_quantity_uses_depth_cap_when_opposite_side_runs_out() {
-        let mut runtime = ValuationRuntime::from_configs(
+        let mut runtime = SignalGraph::from_configs(
             &[signal_config(
                 "PriceForRestingQuantity:ask",
                 "PriceForRestingQuantity",
@@ -450,7 +450,7 @@ mod tests {
 
     #[test]
     fn price_for_resting_quantity_rejects_unknown_metric() {
-        let error = ValuationRuntime::from_configs(
+        let error = SignalGraph::from_configs(
             &[signal_config(
                 "PriceForRestingQuantity:depth",
                 "PriceForRestingQuantity",
@@ -475,7 +475,7 @@ mod tests {
 
     #[test]
     fn price_for_resting_quantity_rejects_zero_levels() {
-        let error = ValuationRuntime::from_configs(
+        let error = SignalGraph::from_configs(
             &[signal_config(
                 "PriceForRestingQuantity:depth",
                 "PriceForRestingQuantity",

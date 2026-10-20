@@ -21,7 +21,7 @@ component graph.
 ## Rust Shape
 
 A Rust Signal implements the `Signal` trait in
-[`crates/valuation/src/lib.rs`](../../crates/valuation/src/lib.rs). At minimum,
+[`crates/signals/src/lib.rs`](../../crates/signals/src/lib.rs). At minimum,
 it provides:
 
 - `id()`: the deterministic Signal id from config.
@@ -33,7 +33,7 @@ and current validity. The constructor reads a `SignalConfig`, validates required
 fields, and returns `Box<dyn Signal>`.
 
 For a compact stateful example, see
-[`crates/valuation/src/signals/ema.rs`](../../crates/valuation/src/signals/ema.rs).
+[`crates/signals/src/signals/ema.rs`](../../crates/signals/src/signals/ema.rs).
 `EMA` depends on `input`, `clock`, and `length`, then updates only when the
 clock Signal is valid and nonzero.
 
@@ -150,7 +150,7 @@ callback.
 `1.0` when a runtime time-clock event lands on its interval grid, then resets to
 `0.0` during time-clock cleanup. Downstream Signals can depend on that output as
 their clock, so the clock update drives the next part of the graph. See
-[`crates/valuation/src/signals/time_clock.rs`](../../crates/valuation/src/signals/time_clock.rs).
+[`crates/signals/src/signals/time_clock.rs`](../../crates/signals/src/signals/time_clock.rs).
 
 `EMA` shows the downstream side of the same pattern. It depends on:
 
@@ -162,7 +162,7 @@ When any dependency changes, `EMA` receives `on_signal_update`; it then checks
 whether `clock` is valid and nonzero before sampling `input`. This makes the
 clock Signal the explicit update trigger while keeping `input` and `length`
 available through the same dependency graph. See the implementation in
-[`crates/valuation/src/signals/ema.rs`](../../crates/valuation/src/signals/ema.rs).
+[`crates/signals/src/signals/ema.rs`](../../crates/signals/src/signals/ema.rs).
 
 Use this pattern when the upstream Signal emits meaningful update events, not
 just a passive value. Common cases:
@@ -182,7 +182,7 @@ react in `on_signal_update`, `on_signal_valid_update`, or
 
 When adding a Signal:
 
-1. Add the Rust implementation under `crates/valuation/src/signals/`.
+1. Add the Rust implementation under `crates/signals/src/signals/`.
 2. Register the constructor in `SignalRegistry`.
 3. Parse all Signal-id parameters into `dependencies()`.
 4. Add feed or packet subscriptions only for callbacks the Signal truly needs.

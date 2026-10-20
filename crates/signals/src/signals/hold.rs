@@ -116,7 +116,7 @@ pub(crate) fn build_hold_signal(config: &SignalConfig) -> Result<Box<dyn Signal>
 mod tests {
     use super::*;
     use crate::{
-        SignalRegistry, ValuationRuntime,
+        SignalGraph, SignalRegistry,
         test_support::{assert_notification, assert_signal_number_close, signal_config},
     };
     use algo_mm_core::Side;
@@ -161,7 +161,7 @@ mod tests {
 
     #[test]
     fn becomes_invalid_when_triggered_input_is_invalid() {
-        let runtime = ValuationRuntime::from_configs(
+        let runtime = SignalGraph::from_configs(
             &[
                 signal_config(
                     "Midpoint:input",
@@ -189,8 +189,8 @@ mod tests {
         assert!(!runtime.is_valid(&SignalId::from("Hold:x")));
     }
 
-    fn trade_price_runtime() -> ValuationRuntime {
-        ValuationRuntime::from_configs(
+    fn trade_price_runtime() -> SignalGraph {
+        SignalGraph::from_configs(
             &[
                 signal_config(
                     "TradeAttrImpulse:price",
@@ -229,7 +229,7 @@ mod tests {
     }
 
     fn apply_trade(
-        runtime: &mut ValuationRuntime,
+        runtime: &mut SignalGraph,
         timestamp: u64,
         side: Side,
         price: f64,

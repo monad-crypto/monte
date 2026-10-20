@@ -61,7 +61,7 @@ Common starting points:
 
 When no recipe fits, compose lower-level Signals directly. See
 [Use the Signal Library](signal-library.md) and
-[Valuation Signals](../../crates/valuation/SIGNALS.md).
+[Signals](../../crates/signals/SIGNALS.md).
 
 ## Build A Matrix
 
@@ -220,7 +220,7 @@ After saving the valuation:
 
 If the valuation frequently becomes invalid, confirm that the Strategy's PnL
 valuation and Actor valuation pause/resume behavior is intentional. The default
-PnL valuation resume delay is documented in
+PnL mark resume delay is documented in
 [Strategies](../concepts/strategies/README.md).
 
 ## Checklist

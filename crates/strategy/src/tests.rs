@@ -13,7 +13,7 @@ use algo_mm_execution::{
 };
 use algo_mm_feed::{BookOrder, BookUpdate, FeedBookLevel, TradeUpdate};
 use algo_mm_post_trade::{ActionTriggerType, ActionType, InMemoryPostTradeSink, PostTradeRecord};
-use algo_mm_valuation::{
+use algo_mm_signals::{
     SignalNotification, SignalRegistry, SignalSnapshot, SignalUpdate, SignalValue,
 };
 use serde_json::{Map, Value};
@@ -111,9 +111,8 @@ fn invalid_fair_value_pauses_and_valid_fair_value_resumes_strategy() {
 
 #[test]
 fn valid_fair_value_waits_resume_delay_before_unpausing_strategy() {
-    let mut state = flat_state(
-        DrawdownParams::new(500.0, 1500.0).with_pnl_valuation_resume_delay_seconds(10.0),
-    );
+    let mut state =
+        flat_state(DrawdownParams::new(500.0, 1500.0).with_pnl_mark_resume_delay_seconds(10.0));
 
     assert_eq!(
         mark_at(
@@ -137,7 +136,7 @@ fn valid_fair_value_waits_resume_delay_before_unpausing_strategy() {
     .unwrap();
     assert_eq!(valid_at_start.mode, StrategyMode::NormalPaused);
     assert_eq!(state.mode, StrategyMode::NormalPaused);
-    assert_eq!(state.pnl_valuation_valid_since, Some(100_000_000_000));
+    assert_eq!(state.pnl_marks_valid_since, Some(100_000_000_000));
 
     let valid_before_delay = mark_at(
         &mut state,
@@ -164,9 +163,8 @@ fn valid_fair_value_waits_resume_delay_before_unpausing_strategy() {
 
 #[test]
 fn resume_delay_preserves_paused_reduce_mode_until_elapsed() {
-    let mut state = flat_state(
-        DrawdownParams::new(500.0, 1500.0).with_pnl_valuation_resume_delay_seconds(10.0),
-    );
+    let mut state =
+        flat_state(DrawdownParams::new(500.0, 1500.0).with_pnl_mark_resume_delay_seconds(10.0));
     state.quote_pnl = -600.0;
 
     assert_eq!(
@@ -1113,7 +1111,7 @@ fn from_config_builds_runtime_with_actor_valuations() {
     assert!(runtime.positions_by_instrument().is_empty());
     assert_eq!(runtime.state.max_short_position, Some(10_000.0));
     assert_eq!(
-        runtime.state.drawdown_params.pnl_valuation_resume_delay_ns,
+        runtime.state.drawdown_params.pnl_mark_resume_delay_ns,
         10_000_000_000
     );
     assert!(!runtime.state.launch_fair_value_initialized);
@@ -1457,7 +1455,7 @@ fn multi_instrument_quoters_use_linear_projector_for_global_skew() {
 }
 
 #[test]
-fn engine_uses_strategy_pnl_valuation() {
+fn engine_uses_strategy_pnl_mark_signal() {
     let config = StrategyConfig::from_json(
         r#"
         {
@@ -1500,11 +1498,11 @@ fn engine_uses_strategy_pnl_valuation() {
           ],
           "starting_position": 0,
           "max_short_position": 10000,
-          "pnl_valuation": "Midpoint:pnl",
+          "pnl_mark_signal": "Midpoint:pnl",
           "pnl_monitor_params": {
             "drawdown_reduce": 500,
             "drawdown_shutdown": 1500,
-            "pnl_valuation_resume_delay_seconds": 0
+            "pnl_mark_resume_delay_seconds": 0
           }
         }
         "#,
@@ -1518,13 +1516,13 @@ fn engine_uses_strategy_pnl_valuation() {
     )
     .unwrap();
     assert_eq!(
-        strategy_pnl_engine.pnl_valuation,
+        strategy_pnl_engine.pnl_mark_signal,
         SignalId::from("Midpoint:pnl")
     );
 }
 
 #[test]
-fn engine_accepts_instrument_pnl_valuation_map() {
+fn engine_accepts_instrument_pnl_mark_signal_map() {
     let config = StrategyConfig::from_json(
         r#"
         {
@@ -1574,14 +1572,14 @@ fn engine_accepts_instrument_pnl_valuation_map() {
               "instrument": "PERPL.MONAUSDP"
             }
           ],
-          "pnl_valuation": {
+          "pnl_mark_signal": {
             "KURU.MONUSDC": "Midpoint:kuru",
             "PERPL.MONAUSDP": "Midpoint:perpl"
           },
           "pnl_monitor_params": {
             "drawdown_reduce": 500,
             "drawdown_shutdown": 1500,
-            "pnl_valuation_resume_delay_seconds": 0
+            "pnl_mark_resume_delay_seconds": 0
           }
         }
         "#,
@@ -1596,7 +1594,7 @@ fn engine_accepts_instrument_pnl_valuation_map() {
     .unwrap();
 
     assert_eq!(
-        engine.pnl_valuations,
+        engine.pnl_mark_signals,
         BTreeMap::from([
             (
                 InstrumentId::from("KURU.MONUSDC"),
@@ -1648,7 +1646,7 @@ fn engine_processes_book_events_through_valuation_and_strategy() {
           "pnl_monitor_params": {
             "drawdown_reduce": 500,
             "drawdown_shutdown": 1500,
-            "pnl_valuation_resume_delay_seconds": 0
+            "pnl_mark_resume_delay_seconds": 0
           }
         }
         "#,
@@ -1826,7 +1824,7 @@ fn engine_submit_reject_policy_suppresses_immediate_matching_resubmit() {
           "pnl_monitor_params": {
             "drawdown_reduce": 500,
             "drawdown_shutdown": 1500,
-            "pnl_valuation_resume_delay_seconds": 0
+            "pnl_mark_resume_delay_seconds": 0
           }
         }
         "#,
@@ -1959,7 +1957,7 @@ fn engine_action_records_carry_only_the_actors_instrument_position() {
           "pnl_monitor_params": {
             "drawdown_reduce": 500,
             "drawdown_shutdown": 1500,
-            "pnl_valuation_resume_delay_seconds": 0
+            "pnl_mark_resume_delay_seconds": 0
           }
         }
         "#,
@@ -2100,8 +2098,11 @@ fn engine_routes_end_of_packet_actor_decisions_before_impulse_reset() {
         strategy,
         order_manager: OrderManager::new("Strategy:test"),
         prod_strategy_id: 0,
-        pnl_valuation: fair_signal.clone(),
-        pnl_valuations: BTreeMap::from([(InstrumentId::from("KURU.MONUSDC"), fair_signal.clone())]),
+        pnl_mark_signal: fair_signal.clone(),
+        pnl_mark_signals: BTreeMap::from([(
+            InstrumentId::from("KURU.MONUSDC"),
+            fair_signal.clone(),
+        )]),
         resting_orders_dirty: true,
         held_for_unseeded_feeds: false,
         submit_reject_policy: None,
@@ -2181,7 +2182,7 @@ fn engine_warmup_updates_market_data_without_trading() {
           "pnl_monitor_params": {
             "drawdown_reduce": 500,
             "drawdown_shutdown": 1500,
-            "pnl_valuation_resume_delay_seconds": 0
+            "pnl_mark_resume_delay_seconds": 0
           }
         }
         "#,
@@ -2310,7 +2311,7 @@ fn engine_time_clock_updates_clocked_valuation_and_trades_after_start() {
           "pnl_monitor_params": {
             "drawdown_reduce": 500,
             "drawdown_shutdown": 1500,
-            "pnl_valuation_resume_delay_seconds": 0
+            "pnl_mark_resume_delay_seconds": 0
           }
         }
         "#,
@@ -2421,7 +2422,7 @@ fn engine_applies_order_events_to_execution_and_strategy_state() {
           "pnl_monitor_params": {
             "drawdown_reduce": 500,
             "drawdown_shutdown": 1500,
-            "pnl_valuation_resume_delay_seconds": 0
+            "pnl_mark_resume_delay_seconds": 0
           }
         }
         "#,
@@ -2608,7 +2609,7 @@ fn runner_dispatches_requests_and_writes_post_trade_records() {
           "pnl_monitor_params": {
             "drawdown_reduce": 500,
             "drawdown_shutdown": 1500,
-            "pnl_valuation_resume_delay_seconds": 0
+            "pnl_mark_resume_delay_seconds": 0
           }
         }
         "#,
@@ -2837,7 +2838,7 @@ fn runner_with_two_pending_quotes(
           "pnl_monitor_params": {
             "drawdown_reduce": 500,
             "drawdown_shutdown": 1500,
-            "pnl_valuation_resume_delay_seconds": 0
+            "pnl_mark_resume_delay_seconds": 0
           }
         }
         "#,
@@ -2905,7 +2906,7 @@ fn mark_at(
     timestamp: algo_mm_core::Timestamp,
 ) -> Option<StrategyMetrics> {
     let Some(value) = fair_value.value.as_f64().filter(|_| fair_value.is_valid) else {
-        state.mark_invalid_pnl_valuation();
+        state.mark_invalid_pnl_marks();
         return None;
     };
     state.mark_to_position_value_at(
@@ -3203,7 +3204,7 @@ fn strategy_quotes_only_once_every_feed_has_applied_a_snapshot() {
           "pnl_monitor_params": {
             "drawdown_reduce": 500,
             "drawdown_shutdown": 1500,
-            "pnl_valuation_resume_delay_seconds": 0
+            "pnl_mark_resume_delay_seconds": 0
           }
         }
         "#,

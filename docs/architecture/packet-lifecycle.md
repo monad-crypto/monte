@@ -3,7 +3,7 @@
 This page describes what happens after a live or historical market-data source
 has already normalized exchange data into `MarketDataPacket` and
 `MarketDataUpdate` values. It is the canonical reference for callback ordering
-inside `MarketDataEngine`, `ValuationRuntime`, `StrategyEngine`, and
+inside `MarketDataEngine`, `SignalGraph`, `StrategyEngine`, and
 Signal sampling.
 
 ## Contents
@@ -29,10 +29,10 @@ Signal sampling.
 - `ClockTick`: a synthetic event-loop tick. It may represent one or more
   signal `TimeClock`s and/or one or more opaque timer-clock tokens.
 - `MarketDataEngine`: owns startup-constructed `Feed`s and a
-  `ValuationRuntime`.
+  `SignalGraph`.
 - `Feed`: owns the current buy and sell books for one instrument plus Signal
   subscription lists.
-- `ValuationRuntime`: owns Signals, Signal dependencies, and topological
+- `SignalGraph`: owns Signals, Signal dependencies, and topological
   Signal callback order.
 - `StrategyEngine`: terminal Strategy consumer. It owns Actors, Strategy state,
   PnL/risk state, and the `OrderManager`.
@@ -103,12 +103,12 @@ For each normalized market-data update, `MarketDataEngine` runs this sequence:
    refresh. Synthetic book cycles are marked on `FeedBookUpdate`.
 4. Build a `FeedBookUpdate`, `FeedMultiLevelBookUpdate`, or `FeedTradeUpdate`
    containing the updated `Feed` view and the source update payload.
-5. Dispatch the feed callback to `ValuationRuntime`:
+5. Dispatch the feed callback to `SignalGraph`:
    `on_book_update` for single-level or order-level book cycles,
    `on_multi_level_book_update` for snapshots and multi-level book cycles, and
    `on_trade_update` for trade cycles.
 
-Inside `ValuationRuntime`, every feed callback has two phases:
+Inside `SignalGraph`, every feed callback has two phases:
 
 1. Feed callback phase:
    subscribed Signals receive `on_book_update`, `on_multi_level_book_update`,
@@ -142,7 +142,7 @@ The market-update Actor pass runs after all updates in the packet have finished
 Feed and Signal processing:
 
 1. Snapshot Signal values.
-2. Mark Strategy PnL using the configured PnL valuation Signal.
+2. Mark Strategy PnL using the configured PnL mark Signal.
 3. Sync Actor resting-order views from `OrderManager`.
 4. Build dirty sets from the packet's `SignalNotification`s.
 5. Visit Actors in configured order.
@@ -229,7 +229,7 @@ After a packet's market updates have been processed, the caller invokes
 Signal sampling invokes the same method after `MarketDataEngine::on_time_clock` and
 before sampling the clock row.
 
-Inside `ValuationRuntime`, this phase runs as follows:
+Inside `SignalGraph`, this phase runs as follows:
 
 1. Walk Signals in topological order.
 2. For each Signal with `before_end_of_packet_subscribed() == true`, call
@@ -263,7 +263,7 @@ caller invokes `MarketDataEngine::on_after_packet`. For synthetic time-clock
 packets, signal sampling first calls `MarketDataEngine::on_time_clock_cleanup`, then
 runs normal after-packet cleanup.
 
-Inside `ValuationRuntime`, after-packet cleanup runs as follows:
+Inside `SignalGraph`, after-packet cleanup runs as follows:
 
 1. Walk Signals in topological order.
 2. For each Signal with `after_packet_subscribed() == true`, call

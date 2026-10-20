@@ -9,7 +9,7 @@ use algo_mm_execution::{
 use algo_mm_post_trade::{
     BboRecord, DecisionContextRecord, InMemoryPostTradeSink, PostTradeRecord, RecordStrategyMode,
 };
-use algo_mm_valuation::SignalRegistry;
+use algo_mm_signals::SignalRegistry;
 
 #[derive(Default)]
 struct PartialVenue {
@@ -86,7 +86,7 @@ fn partial_batch_failure_preserves_both_legs_until_timing_arrives() {
           "pnl_monitor_params": {
             "drawdown_reduce": 500,
             "drawdown_shutdown": 1500,
-            "pnl_valuation_resume_delay_seconds": 0
+            "pnl_mark_resume_delay_seconds": 0
           }
         }
         "#,

@@ -5,16 +5,16 @@ use crate::strategy_log::StrategyLogBatch;
 use algo_mm_core::InstrumentId;
 use algo_mm_engine::MarketDataEngine;
 use algo_mm_market_data::live_consume::{NatsClient, parse_market_data_envelope};
-use algo_mm_valuation::{SignalRegistry, ValuationRuntime};
+use algo_mm_signals::{SignalGraph, SignalRegistry};
 use anyhow::Result;
 use std::thread;
 use std::time::Duration;
 
 pub(crate) fn nats_worker(config: ViewerConfig, shared: SharedState) {
     let registry = SignalRegistry::with_builtins();
-    let valuation =
-        ValuationRuntime::from_configs(&[], &registry).expect("empty valuation runtime must build");
-    let mut engine = MarketDataEngine::new(valuation, Vec::<InstrumentId>::new());
+    let signal_graph =
+        SignalGraph::from_configs(&[], &registry).expect("an empty signal graph must build");
+    let mut engine = MarketDataEngine::new(signal_graph, Vec::<InstrumentId>::new());
 
     loop {
         shared.set_connection(

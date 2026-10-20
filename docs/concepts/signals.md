@@ -4,7 +4,7 @@ Signals are deterministic values computed from market data or other signals.
 They are the core feature layer used by signal sampling, replay, and live actors.
 
 The detailed signal reference lives in
-[Valuation Signals](../../crates/valuation/SIGNALS.md). Python wrappers live in
+[Signals](../../crates/signals/SIGNALS.md). Python wrappers live in
 the package under `src/algo_trading/signals/`.
 
 See [Writing A New Signal](../core-workflow/writing-a-new-signal.md) when the

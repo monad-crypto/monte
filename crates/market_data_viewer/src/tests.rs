@@ -7,7 +7,7 @@ use crate::strategy_log::StrategyLogBatch;
 use algo_mm_core::InstrumentId;
 use algo_mm_engine::MarketDataEngine;
 use algo_mm_market_data::live_consume::parse_market_data_envelope;
-use algo_mm_valuation::{SignalRegistry, ValuationRuntime};
+use algo_mm_signals::{SignalGraph, SignalRegistry};
 use serde_json::json;
 use std::sync::Arc;
 use std::sync::mpsc::TryRecvError;
@@ -48,8 +48,8 @@ fn parses_book_snapshot_envelope() {
 #[test]
 fn applies_delta_through_market_data_engine() {
     let registry = SignalRegistry::with_builtins();
-    let valuation = ValuationRuntime::from_configs(&[], &registry).unwrap();
-    let mut engine = MarketDataEngine::new(valuation, Vec::<InstrumentId>::new());
+    let signal_graph = SignalGraph::from_configs(&[], &registry).unwrap();
+    let mut engine = MarketDataEngine::new(signal_graph, Vec::<InstrumentId>::new());
     let payload = json!({
         "schema_version": 1,
         "feed_id": "COINBASE.MONUSD.default",
@@ -81,8 +81,8 @@ fn applies_delta_through_market_data_engine() {
 #[test]
 fn a_snapshot_marks_the_ladder_seeded() {
     let registry = SignalRegistry::with_builtins();
-    let valuation = ValuationRuntime::from_configs(&[], &registry).unwrap();
-    let mut engine = MarketDataEngine::new(valuation, Vec::<InstrumentId>::new());
+    let signal_graph = SignalGraph::from_configs(&[], &registry).unwrap();
+    let mut engine = MarketDataEngine::new(signal_graph, Vec::<InstrumentId>::new());
     let payload = json!({
         "schema_version": 1,
         "feed_id": "COINBASE.MONUSD.default",
@@ -225,6 +225,20 @@ fn applies_strategy_status_from_control_response() {
     assert_eq!(snapshot.strategies[0].mode, "Stopped");
 }
 
+/// Strategies built before the glossary rename, and the log files they wrote,
+/// still say `pnl_valuation_valid`.
+#[test]
+fn reads_strategy_status_sent_with_the_old_pnl_mark_field() {
+    let mut status = serde_json::to_value(strategy_status("s", 1, "Normal")).unwrap();
+    let fields = status.as_object_mut().unwrap();
+    fields.remove("pnl_mark_valid");
+    fields.insert("pnl_valuation_valid".to_owned(), json!(false));
+
+    let status: ViewerStrategy = serde_json::from_value(status).unwrap();
+
+    assert!(!status.pnl_mark_valid);
+}
+
 #[test]
 fn reads_percent_encoded_query_params() {
     let query = "strategy_id=Strategy%3Akuru_mon+a&x=1&bad=%zz%4";
@@ -338,7 +352,7 @@ fn strategy_status(session_id: &str, sequence: u64, mode: &str) -> ViewerStrateg
         "drawdown": null,
         "drawdown_reduce": 1000.0,
         "drawdown_shutdown": 2500.0,
-        "pnl_valuation_valid": true,
+        "pnl_mark_valid": true,
         "fair_value": null,
         "actors": [],
         "active_orders": []

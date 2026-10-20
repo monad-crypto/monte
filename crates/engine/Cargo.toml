@@ -10,11 +10,11 @@ name = "algo_mm_engine"
 path = "src/lib.rs"
 
 [features]
-profiling = ["algo-mm-valuation/profiling"]
+profiling = ["algo-mm-signals/profiling"]
 
 [dependencies]
 algo-mm-config.workspace = true
 algo-mm-core.workspace = true
 algo-mm-feed.workspace = true
-algo-mm-valuation.workspace = true
+algo-mm-signals.workspace = true
 serde_json.workspace = true

@@ -133,7 +133,7 @@ fn value_dirty_bits_set_during_signal_update_trigger_downstream_signals() {
         ),
     ];
     let mut runtime =
-        ValuationRuntime::from_configs(&configs, &SignalRegistry::with_builtins()).unwrap();
+        SignalGraph::from_configs(&configs, &SignalRegistry::with_builtins()).unwrap();
 
     let updates = apply_book(&mut runtime, "EX.A", 10.0, 12.0);
 
@@ -176,7 +176,7 @@ fn signal_value_callbacks_run_before_signal_validity_callbacks() {
             ],
         ),
     ];
-    let mut runtime = ValuationRuntime::from_configs(&configs, &registry).unwrap();
+    let mut runtime = SignalGraph::from_configs(&configs, &registry).unwrap();
 
     let updates = apply_book(&mut runtime, "EX.A", 10.0, 12.0);
 
@@ -214,7 +214,7 @@ fn after_packet_subscribers_run_in_topological_order() {
             )],
         ),
     ];
-    let mut runtime = ValuationRuntime::from_configs(&configs, &registry).unwrap();
+    let mut runtime = SignalGraph::from_configs(&configs, &registry).unwrap();
 
     let updates = runtime.on_after_packet();
 
@@ -237,7 +237,7 @@ fn after_packet_subscribers_run_in_topological_order() {
 
 #[test]
 fn rejects_unknown_signal_type() {
-    let error = ValuationRuntime::from_configs(
+    let error = SignalGraph::from_configs(
         &[signal_config("Custom:x", "Custom", vec![])],
         &SignalRegistry::with_builtins(),
     )
@@ -248,7 +248,7 @@ fn rejects_unknown_signal_type() {
 
 #[test]
 fn rejects_unknown_signal_dependency() {
-    let error = ValuationRuntime::from_configs(
+    let error = SignalGraph::from_configs(
         &[signal_config(
             "LinearCombination:fair",
             "LinearCombination",
@@ -300,13 +300,12 @@ fn rejects_signal_dependency_cycle() {
         ),
     ];
 
-    let error =
-        ValuationRuntime::from_configs(&configs, &SignalRegistry::with_builtins()).unwrap_err();
+    let error = SignalGraph::from_configs(&configs, &SignalRegistry::with_builtins()).unwrap_err();
 
     assert!(matches!(error, BuildError::DependencyCycle(_)));
 }
 
-fn sample_runtime() -> ValuationRuntime {
+fn sample_runtime() -> SignalGraph {
     let configs = [
         signal_config(
             "Midpoint:a",
@@ -337,7 +336,7 @@ fn sample_runtime() -> ValuationRuntime {
         ),
     ];
 
-    ValuationRuntime::from_configs(&configs, &SignalRegistry::with_builtins()).unwrap()
+    SignalGraph::from_configs(&configs, &SignalRegistry::with_builtins()).unwrap()
 }
 
 #[derive(Clone, Debug)]

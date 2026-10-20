@@ -194,14 +194,14 @@ fn price_for_notional_metric(config: &SignalConfig) -> Result<PriceForNotionalMe
 mod tests {
     use super::*;
     use crate::{
-        SignalRegistry, ValuationRuntime,
+        SignalGraph, SignalRegistry,
         test_support::{apply_book_from_levels, assert_signal_number_close, signal_config},
     };
     use serde_json::Value;
 
     #[test]
     fn price_for_notional_averages_bid_and_ask_fill_prices() {
-        let mut runtime = ValuationRuntime::from_configs(
+        let mut runtime = SignalGraph::from_configs(
             &[signal_config(
                 "PriceForNotional:depth",
                 "PriceForNotional",
@@ -227,7 +227,7 @@ mod tests {
 
     #[test]
     fn price_for_notional_metric_selects_bid_ask_or_mean_fill_price() {
-        let mut runtime = ValuationRuntime::from_configs(
+        let mut runtime = SignalGraph::from_configs(
             &[
                 signal_config(
                     "PriceForNotional:bid",
@@ -275,7 +275,7 @@ mod tests {
 
     #[test]
     fn price_for_notional_single_side_metrics_only_require_the_selected_side() {
-        let mut runtime = ValuationRuntime::from_configs(
+        let mut runtime = SignalGraph::from_configs(
             &[
                 signal_config(
                     "PriceForNotional:bid",
@@ -322,7 +322,7 @@ mod tests {
 
     #[test]
     fn price_for_notional_can_use_outermost_price_when_out_of_size_is_allowed() {
-        let mut runtime = ValuationRuntime::from_configs(
+        let mut runtime = SignalGraph::from_configs(
             &[
                 signal_config(
                     "PriceForNotional:bid",
@@ -375,7 +375,7 @@ mod tests {
 
     #[test]
     fn price_for_notional_rejects_unknown_metric() {
-        let error = ValuationRuntime::from_configs(
+        let error = SignalGraph::from_configs(
             &[signal_config(
                 "PriceForNotional:depth",
                 "PriceForNotional",
@@ -401,7 +401,7 @@ mod tests {
 
     #[test]
     fn price_for_notional_rejects_non_positive_target() {
-        let error = ValuationRuntime::from_configs(
+        let error = SignalGraph::from_configs(
             &[signal_config(
                 "PriceForNotional:depth",
                 "PriceForNotional",
@@ -427,7 +427,7 @@ mod tests {
     #[test]
     fn price_for_notional_max_depth_bps_ignores_far_levels() {
         // $500 of real bids at 100 plus a stray 5-unit bid at 0.02.
-        let mut runtime = ValuationRuntime::from_configs(
+        let mut runtime = SignalGraph::from_configs(
             &[
                 signal_config(
                     "PriceForNotional:unbounded",
@@ -514,7 +514,7 @@ mod tests {
 
     #[test]
     fn price_for_notional_rejects_negative_max_depth_bps() {
-        let error = ValuationRuntime::from_configs(
+        let error = SignalGraph::from_configs(
             &[signal_config(
                 "PriceForNotional:depth",
                 "PriceForNotional",

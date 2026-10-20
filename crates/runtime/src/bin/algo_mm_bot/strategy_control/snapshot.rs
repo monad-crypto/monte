@@ -1,7 +1,7 @@
 use algo_mm_core::Timestamp;
 use algo_mm_execution::{LiveOrder, OrderStatus};
+use algo_mm_signals::{SignalSnapshot, SignalValue};
 use algo_mm_strategy::{StrategyEngine, StrategyMetrics, StrategyMode};
-use algo_mm_valuation::{SignalSnapshot, SignalValue};
 use serde::{Deserialize, Serialize};
 use serde_json::Value as JsonValue;
 
@@ -38,7 +38,7 @@ pub(crate) struct StrategyStatusSnapshot {
     pub(crate) drawdown: Option<f64>,
     pub(crate) drawdown_reduce: f64,
     pub(crate) drawdown_shutdown: f64,
-    pub(crate) pnl_valuation_valid: bool,
+    pub(crate) pnl_mark_valid: bool,
     pub(crate) fair_value: Option<f64>,
     pub(crate) submit_actions_sent: u64,
     pub(crate) cancel_actions_sent: u64,
@@ -119,7 +119,7 @@ pub(crate) fn build_status_snapshot(
         drawdown: last_metrics.map(|metrics| metrics.drawdown),
         drawdown_reduce: drawdown_params.drawdown_reduce,
         drawdown_shutdown: drawdown_params.drawdown_shutdown,
-        pnl_valuation_valid: last_metrics.is_some(),
+        pnl_mark_valid: last_metrics.is_some(),
         fair_value: last_metrics.map(|metrics| metrics.fair_value),
         submit_actions_sent: action_diagnostics.submit_actions_sent,
         cancel_actions_sent: action_diagnostics.cancel_actions_sent,

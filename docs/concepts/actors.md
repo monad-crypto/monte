@@ -31,7 +31,7 @@ Each Actor reads:
 - Strategy state.
 - Fair value and fair value validity.
 - PnL and drawdown state.
-- Valuation-layer health.
+- Signal graph health.
 
 There are two kinds of Actors:
 

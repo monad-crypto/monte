@@ -438,7 +438,7 @@ class HistoricalResearchTests(unittest.TestCase):
             simulation = StrategySimulation(
                 strategy=Strategy(
                     actors=[quoter],
-                    pnl_valuation=valuation,
+                    pnl_mark_signal=valuation,
                     pnl_monitor_params={
                         "drawdown_reduce": 500,
                         "drawdown_shutdown": 1000,
@@ -638,7 +638,7 @@ class HistoricalResearchTests(unittest.TestCase):
                             prop_maintain=0,
                         )
                     ],
-                    pnl_valuation=valuation,
+                    pnl_mark_signal=valuation,
                     pnl_monitor_params={
                         "drawdown_reduce": 500,
                         "drawdown_shutdown": 1000,

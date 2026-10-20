@@ -162,7 +162,7 @@ pub(crate) fn build_market_data_counter_signal(
 mod tests {
     use super::*;
     use crate::{
-        SignalRegistry, ValuationRuntime,
+        SignalGraph, SignalRegistry,
         test_support::{apply_book, assert_notification, signal_config},
     };
     use algo_mm_core::Side;
@@ -171,7 +171,7 @@ mod tests {
 
     #[test]
     fn market_data_counter_counts_updates_and_packets() {
-        let mut runtime = ValuationRuntime::from_configs(
+        let mut runtime = SignalGraph::from_configs(
             &[
                 signal_config(
                     "MarketDataCounter:packets",
@@ -251,7 +251,7 @@ mod tests {
 
     #[test]
     fn market_data_counter_ignores_synthetic_book_updates() {
-        let mut runtime = ValuationRuntime::from_configs(
+        let mut runtime = SignalGraph::from_configs(
             &[
                 signal_config(
                     "MarketDataCounter:packets",
@@ -291,7 +291,7 @@ mod tests {
 
     #[test]
     fn market_data_counter_ignores_other_instruments() {
-        let mut runtime = ValuationRuntime::from_configs(
+        let mut runtime = SignalGraph::from_configs(
             &[signal_config(
                 "MarketDataCounter:updates",
                 "MarketDataCounter",
@@ -314,7 +314,7 @@ mod tests {
 
     #[test]
     fn market_data_counter_rejects_unknown_mode() {
-        let error = ValuationRuntime::from_configs(
+        let error = SignalGraph::from_configs(
             &[signal_config(
                 "MarketDataCounter:bad",
                 "MarketDataCounter",

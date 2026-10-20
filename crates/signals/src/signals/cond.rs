@@ -118,7 +118,7 @@ pub(crate) fn build_cond_signal(config: &SignalConfig) -> Result<Box<dyn Signal>
 mod tests {
     use super::*;
     use crate::{
-        SignalRegistry, ValuationRuntime,
+        SignalGraph, SignalRegistry,
         test_support::{assert_notification, signal_config},
     };
     use algo_mm_core::Side;
@@ -127,7 +127,7 @@ mod tests {
 
     #[test]
     fn cond_selects_branch_from_nonzero_condition() {
-        let mut runtime = ValuationRuntime::from_configs(
+        let mut runtime = SignalGraph::from_configs(
             &[
                 signal_config(
                     "TradeAttrImpulse:signed_quantity",
@@ -197,7 +197,7 @@ mod tests {
 
     #[test]
     fn cond_validity_follows_selected_branch() {
-        let mut runtime = ValuationRuntime::from_configs(
+        let mut runtime = SignalGraph::from_configs(
             &[
                 signal_config(
                     "TradeAttrImpulse:signed_quantity",

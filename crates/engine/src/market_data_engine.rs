@@ -5,12 +5,12 @@ use algo_mm_feed::{
     BookUpdate, Feed, FeedBookUpdate, FeedMultiLevelBookUpdate, FeedTradeUpdate,
     MultiLevelBookUpdate, OrderBookUpdate, TradeUpdate,
 };
-use algo_mm_valuation::{
-    BuildError as ValuationBuildError, SignalNotification, SignalRegistry, SignalSnapshot,
-    ValuationRuntime,
+use algo_mm_signals::{
+    BuildError as SignalGraphBuildError, SignalGraph, SignalNotification, SignalRegistry,
+    SignalSnapshot,
 };
 #[cfg(feature = "profiling")]
-use algo_mm_valuation::{TimedCounter, ValuationEventPhaseProfile, ValuationProfile};
+use algo_mm_signals::{SignalEventPhaseProfile, SignalGraphProfile, TimedCounter};
 use serde_json::Value;
 use std::collections::BTreeMap;
 #[cfg(feature = "profiling")]
@@ -83,9 +83,9 @@ pub struct MarketDataEngineProfile {
     pub feed_apply: TimedCounter,
     pub feed_mutate: TimedCounter,
     pub feed_clone: TimedCounter,
-    pub valuation_book: TimedCounter,
-    pub valuation_trade: TimedCounter,
-    pub valuation_after_packet: TimedCounter,
+    pub signal_graph_book: TimedCounter,
+    pub signal_graph_trade: TimedCounter,
+    pub signal_graph_after_packet: TimedCounter,
 }
 
 #[cfg(feature = "profiling")]
@@ -103,7 +103,7 @@ impl MarketDataEngineProfile {
         self.packet_updates += update_count as u64;
     }
 
-    pub fn summary(&self, valuation: &ValuationProfile) -> String {
+    pub fn summary(&self, signal_graph: &SignalGraphProfile) -> String {
         let mut output = String::new();
         writeln!(&mut output, "profile:").expect("write to string");
         write_counter_line(&mut output, "packets", &self.packets);
@@ -117,49 +117,57 @@ impl MarketDataEngineProfile {
         write_counter_line(&mut output, "feed_apply", &self.feed_apply);
         write_counter_line(&mut output, "feed_mutate", &self.feed_mutate);
         write_counter_line(&mut output, "feed_clone", &self.feed_clone);
-        write_counter_line(&mut output, "valuation_book", &self.valuation_book);
-        write_counter_line(&mut output, "valuation_trade", &self.valuation_trade);
+        write_counter_line(&mut output, "signal_graph_book", &self.signal_graph_book);
+        write_counter_line(&mut output, "signal_graph_trade", &self.signal_graph_trade);
         write_counter_line(
             &mut output,
-            "valuation_after_packet",
-            &self.valuation_after_packet,
+            "signal_graph_after_packet",
+            &self.signal_graph_after_packet,
         );
-        writeln!(&mut output, "valuation:").expect("write to string");
-        write_counter_line(&mut output, "book_updates", &valuation.book_updates);
-        write_counter_line(&mut output, "trade_updates", &valuation.trade_updates);
-        write_counter_line(&mut output, "after_packets", &valuation.after_packets);
-        write_counter_line(&mut output, "feed_callbacks", &valuation.feed_callbacks);
-        write_counter_line(&mut output, "signal_updates", &valuation.signal_updates);
+        writeln!(&mut output, "signal_graph:").expect("write to string");
+        write_counter_line(&mut output, "book_updates", &signal_graph.book_updates);
+        write_counter_line(&mut output, "trade_updates", &signal_graph.trade_updates);
+        write_counter_line(&mut output, "after_packets", &signal_graph.after_packets);
+        write_counter_line(&mut output, "feed_callbacks", &signal_graph.feed_callbacks);
+        write_counter_line(&mut output, "signal_updates", &signal_graph.signal_updates);
         write_counter_line(
             &mut output,
             "signal_valid_updates",
-            &valuation.signal_valid_updates,
+            &signal_graph.signal_valid_updates,
         );
-        write_counter_line(&mut output, "context_refresh", &valuation.context_refresh);
+        write_counter_line(
+            &mut output,
+            "context_refresh",
+            &signal_graph.context_refresh,
+        );
         writeln!(
             &mut output,
             "  context_refresh_skipped: {}",
-            valuation.context_refresh_skipped
+            signal_graph.context_refresh_skipped
         )
         .expect("write to string");
         write_counter_line(
             &mut output,
             "after_packet_callbacks",
-            &valuation.after_packet_callbacks,
+            &signal_graph.after_packet_callbacks,
         );
         write_counter_line(
             &mut output,
             "after_packet_signal_changes",
-            &valuation.after_packet_signal_changes,
+            &signal_graph.after_packet_signal_changes,
         );
-        write_event_phase_profile(&mut output, "valuation_book_phases", &valuation.book_event);
         write_event_phase_profile(
             &mut output,
-            "valuation_trade_phases",
-            &valuation.trade_event,
+            "signal_graph_book_phases",
+            &signal_graph.book_event,
+        );
+        write_event_phase_profile(
+            &mut output,
+            "signal_graph_trade_phases",
+            &signal_graph.trade_event,
         );
 
-        let mut signal_rows = valuation
+        let mut signal_rows = signal_graph
             .signals
             .iter()
             .filter_map(|(id, profile)| {
@@ -232,11 +240,7 @@ fn write_counter_line(output: &mut String, label: &str, counter: &TimedCounter) 
 }
 
 #[cfg(feature = "profiling")]
-fn write_event_phase_profile(
-    output: &mut String,
-    label: &str,
-    profile: &ValuationEventPhaseProfile,
-) {
+fn write_event_phase_profile(output: &mut String, label: &str, profile: &SignalEventPhaseProfile) {
     writeln!(output, "{label}:").expect("write to string");
     write_counter_line(output, "subscriber_clone", &profile.subscriber_clone);
     write_counter_line(
@@ -348,14 +352,14 @@ fn format_ns(ns: u128) -> String {
     }
 }
 
-/// Owns feed state and valuation signal state for normalized market-data packets.
+/// Owns feed state and the signal graph for normalized market-data packets.
 ///
 /// Historical and live readers sit outside this type. They parse exchange-specific input and emit
 /// `MarketDataPacket`s; `MarketDataEngine` applies every `MarketDataUpdate` in a packet to the
 /// relevant `Feed`, dispatches feed callbacks to subscribed signals, and exposes the resulting
 /// signal notifications to the mode-specific consumer such as a strategy runner or signal sampling.
 pub struct MarketDataEngine {
-    pub valuation: ValuationRuntime,
+    pub signal_graph: SignalGraph,
     pub feeds: BTreeMap<InstrumentId, Feed>,
     #[cfg(feature = "profiling")]
     profile: MarketDataEngineProfile,
@@ -363,11 +367,11 @@ pub struct MarketDataEngine {
 
 impl MarketDataEngine {
     pub fn new(
-        valuation: ValuationRuntime,
+        signal_graph: SignalGraph,
         feed_instruments: impl IntoIterator<Item = InstrumentId>,
     ) -> Self {
         let mut engine = Self {
-            valuation,
+            signal_graph,
             feeds: BTreeMap::new(),
             #[cfg(feature = "profiling")]
             profile: MarketDataEngineProfile::default(),
@@ -381,7 +385,7 @@ impl MarketDataEngine {
     #[cfg(feature = "profiling")]
     pub fn set_profiling_enabled(&mut self, enabled: bool) {
         self.profile.set_enabled(enabled);
-        self.valuation.set_profiling_enabled(enabled);
+        self.signal_graph.set_profiling_enabled(enabled);
     }
 
     #[cfg(feature = "profiling")]
@@ -394,7 +398,7 @@ impl MarketDataEngine {
         let enabled = self.profile.enabled();
         self.profile = MarketDataEngineProfile::default();
         self.profile.set_enabled(enabled);
-        self.valuation.reset_profile();
+        self.signal_graph.reset_profile();
     }
 
     #[cfg(feature = "profiling")]
@@ -404,23 +408,23 @@ impl MarketDataEngine {
 
     #[cfg(feature = "profiling")]
     pub fn profiling_summary(&self) -> String {
-        self.profile.summary(self.valuation.profile())
+        self.profile.summary(self.signal_graph.profile())
     }
 
     pub fn from_signal_configs(
         configs: &[SignalConfig],
         feed_instruments: impl IntoIterator<Item = InstrumentId>,
         signal_registry: &SignalRegistry,
-    ) -> Result<Self, ValuationBuildError> {
+    ) -> Result<Self, SignalGraphBuildError> {
         Ok(Self::new(
-            ValuationRuntime::from_configs(configs, signal_registry)?,
+            SignalGraph::from_configs(configs, signal_registry)?,
             feed_instruments,
         ))
     }
 
     fn insert_empty_feed(&mut self, instrument: InstrumentId) {
         let mut feed = Feed::new(instrument.clone());
-        self.valuation.apply_feed_subscriptions(&mut feed);
+        self.signal_graph.apply_feed_subscriptions(&mut feed);
         self.feeds.insert(instrument, feed);
     }
 
@@ -435,7 +439,7 @@ impl MarketDataEngine {
         configs: &[SignalConfig],
         feeds: &[FeedConfig],
         signal_registry: &SignalRegistry,
-    ) -> Result<Self, ValuationBuildError> {
+    ) -> Result<Self, SignalGraphBuildError> {
         Self::from_signal_configs(
             configs,
             feed_instruments_from_config(feeds),
@@ -620,13 +624,13 @@ impl MarketDataEngine {
         }
         let feed_update = FeedTradeUpdate::new(feed.clone(), update);
         #[cfg(feature = "profiling")]
-        let valuation_start = self.profile.enabled().then(Instant::now);
-        let signal_notifications = self.valuation.on_trade_update(&feed_update);
+        let signal_graph_start = self.profile.enabled().then(Instant::now);
+        let signal_notifications = self.signal_graph.on_trade_update(&feed_update);
         #[cfg(feature = "profiling")]
-        if let Some(valuation_start) = valuation_start {
+        if let Some(signal_graph_start) = signal_graph_start {
             self.profile
-                .valuation_trade
-                .record(valuation_start.elapsed());
+                .signal_graph_trade
+                .record(signal_graph_start.elapsed());
         }
         #[cfg(feature = "profiling")]
         if let Some(update_start) = update_start {
@@ -640,13 +644,13 @@ impl MarketDataEngine {
         if book_cleaned {
             let synthetic_update = FeedBookUpdate::synthetic(feed, feed_update.update.timestamp);
             #[cfg(feature = "profiling")]
-            let valuation_start = self.profile.enabled().then(Instant::now);
-            let signal_notifications = self.valuation.on_book_update(&synthetic_update);
+            let signal_graph_start = self.profile.enabled().then(Instant::now);
+            let signal_notifications = self.signal_graph.on_book_update(&synthetic_update);
             #[cfg(feature = "profiling")]
-            if let Some(valuation_start) = valuation_start {
+            if let Some(signal_graph_start) = signal_graph_start {
                 self.profile
-                    .valuation_book
-                    .record(valuation_start.elapsed());
+                    .signal_graph_book
+                    .record(signal_graph_start.elapsed());
             }
             cycles.push(MarketDataEngineCycle::Book {
                 update: synthetic_update,
@@ -669,7 +673,7 @@ impl MarketDataEngine {
         #[cfg(feature = "profiling")]
         let mutate_start = self.profile.enabled().then(Instant::now);
         let mut feed = Feed::from_levels(instrument, snapshot.bids, snapshot.asks);
-        self.valuation.apply_feed_subscriptions(&mut feed);
+        self.signal_graph.apply_feed_subscriptions(&mut feed);
         #[cfg(feature = "profiling")]
         if let Some(mutate_start) = mutate_start {
             self.profile.feed_mutate.record(mutate_start.elapsed());
@@ -688,13 +692,13 @@ impl MarketDataEngine {
             self.profile.feed_apply.record(elapsed);
         }
         #[cfg(feature = "profiling")]
-        let valuation_start = self.profile.enabled().then(Instant::now);
-        let signal_notifications = self.valuation.on_multi_level_book_update(&feed_update);
+        let signal_graph_start = self.profile.enabled().then(Instant::now);
+        let signal_notifications = self.signal_graph.on_multi_level_book_update(&feed_update);
         #[cfg(feature = "profiling")]
-        if let Some(valuation_start) = valuation_start {
+        if let Some(signal_graph_start) = signal_graph_start {
             self.profile
-                .valuation_book
-                .record(valuation_start.elapsed());
+                .signal_graph_book
+                .record(signal_graph_start.elapsed());
         }
         #[cfg(feature = "profiling")]
         if let Some(update_start) = update_start {
@@ -755,13 +759,13 @@ impl MarketDataEngine {
         }
         let feed_update = FeedMultiLevelBookUpdate::new(feed, update);
         #[cfg(feature = "profiling")]
-        let valuation_start = self.profile.enabled().then(Instant::now);
-        let signal_notifications = self.valuation.on_multi_level_book_update(&feed_update);
+        let signal_graph_start = self.profile.enabled().then(Instant::now);
+        let signal_notifications = self.signal_graph.on_multi_level_book_update(&feed_update);
         #[cfg(feature = "profiling")]
-        if let Some(valuation_start) = valuation_start {
+        if let Some(signal_graph_start) = signal_graph_start {
             self.profile
-                .valuation_book
-                .record(valuation_start.elapsed());
+                .signal_graph_book
+                .record(signal_graph_start.elapsed());
         }
         #[cfg(feature = "profiling")]
         if let Some(update_start) = update_start {
@@ -822,13 +826,13 @@ impl MarketDataEngine {
         }
         let feed_update = FeedBookUpdate::new(feed, update);
         #[cfg(feature = "profiling")]
-        let valuation_start = self.profile.enabled().then(Instant::now);
-        let signal_notifications = self.valuation.on_book_update(&feed_update);
+        let signal_graph_start = self.profile.enabled().then(Instant::now);
+        let signal_notifications = self.signal_graph.on_book_update(&feed_update);
         #[cfg(feature = "profiling")]
-        if let Some(valuation_start) = valuation_start {
+        if let Some(signal_graph_start) = signal_graph_start {
             self.profile
-                .valuation_book
-                .record(valuation_start.elapsed());
+                .signal_graph_book
+                .record(signal_graph_start.elapsed());
         }
         #[cfg(feature = "profiling")]
         if let Some(update_start) = update_start {
@@ -890,13 +894,13 @@ impl MarketDataEngine {
         }
         let feed_update = FeedBookUpdate::new(feed, book_update);
         #[cfg(feature = "profiling")]
-        let valuation_start = self.profile.enabled().then(Instant::now);
-        let signal_notifications = self.valuation.on_book_update(&feed_update);
+        let signal_graph_start = self.profile.enabled().then(Instant::now);
+        let signal_notifications = self.signal_graph.on_book_update(&feed_update);
         #[cfg(feature = "profiling")]
-        if let Some(valuation_start) = valuation_start {
+        if let Some(signal_graph_start) = signal_graph_start {
             self.profile
-                .valuation_book
-                .record(valuation_start.elapsed());
+                .signal_graph_book
+                .record(signal_graph_start.elapsed());
         }
         #[cfg(feature = "profiling")]
         if let Some(update_start) = update_start {
@@ -913,46 +917,46 @@ impl MarketDataEngine {
     pub fn on_after_packet(&mut self) -> Vec<SignalNotification> {
         #[cfg(feature = "profiling")]
         let start = self.profile.enabled().then(Instant::now);
-        let notifications = self.valuation.on_after_packet();
+        let notifications = self.signal_graph.on_after_packet();
         #[cfg(feature = "profiling")]
         if let Some(start) = start {
             let elapsed = start.elapsed();
             self.profile.after_packets.record(elapsed);
-            self.profile.valuation_after_packet.record(elapsed);
+            self.profile.signal_graph_after_packet.record(elapsed);
         }
         notifications
     }
 
     pub fn on_before_end_of_packet(&mut self) -> Vec<SignalNotification> {
-        self.valuation.on_before_end_of_packet()
+        self.signal_graph.on_before_end_of_packet()
     }
 
     pub fn on_time_clock(&mut self, timestamp_ns: Timestamp) -> Vec<SignalNotification> {
-        self.valuation.on_time_clock(timestamp_ns)
+        self.signal_graph.on_time_clock(timestamp_ns)
     }
 
     pub fn on_time_clock_cleanup(&mut self) -> Vec<SignalNotification> {
-        self.valuation.on_time_clock_cleanup()
+        self.signal_graph.on_time_clock_cleanup()
     }
 
     pub fn signal_snapshot(&self, id: &SignalId) -> Option<SignalSnapshot> {
-        self.valuation.signal_snapshot(id)
+        self.signal_graph.signal_snapshot(id)
     }
 
     pub fn signal_index(&self, id: &SignalId) -> Option<usize> {
-        self.valuation.signal_index(id)
+        self.signal_graph.signal_index(id)
     }
 
     pub fn signal_snapshot_by_index(&self, index: usize) -> Option<&SignalSnapshot> {
-        self.valuation.signal_snapshot_by_index(index)
+        self.signal_graph.signal_snapshot_by_index(index)
     }
 
     pub fn signal_snapshots(&self) -> BTreeMap<SignalId, SignalSnapshot> {
-        self.valuation
+        self.signal_graph
             .topological_order()
             .iter()
             .filter_map(|id| {
-                self.valuation
+                self.signal_graph
                     .signal_snapshot(id)
                     .map(|snapshot| (id.clone(), snapshot))
             })

@@ -13,7 +13,7 @@ use algo_mm_engine::{
     VenueEventLoop,
 };
 use algo_mm_feed::{BookUpdate, FeedBookLevel, OrderBookUpdate, TradeUpdate};
-use algo_mm_valuation::SignalRegistry;
+use algo_mm_signals::SignalRegistry;
 use std::collections::BTreeSet;
 
 #[test]

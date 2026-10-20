@@ -10,7 +10,7 @@ name = "algo_mm_strategy"
 path = "src/lib.rs"
 
 [features]
-profiling = ["algo-mm-engine/profiling", "algo-mm-valuation/profiling"]
+profiling = ["algo-mm-engine/profiling", "algo-mm-signals/profiling"]
 
 [dependencies]
 algo-mm-actors.workspace = true
@@ -20,5 +20,5 @@ algo-mm-engine.workspace = true
 algo-mm-execution.workspace = true
 algo-mm-feed.workspace = true
 algo-mm-post-trade.workspace = true
-algo-mm-valuation.workspace = true
+algo-mm-signals.workspace = true
 serde_json.workspace = true

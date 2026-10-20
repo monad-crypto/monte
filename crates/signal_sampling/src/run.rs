@@ -8,7 +8,7 @@ use algo_mm_config::SignalSamplingConfig;
 use algo_mm_core::Timestamp;
 use algo_mm_engine::{MarketDataEngine, VenueEventLoop};
 use algo_mm_market_data::replay::{HistoricalMarketDataReader, HistoricalReplayRun};
-use algo_mm_valuation::SignalRegistry;
+use algo_mm_signals::SignalRegistry;
 use anyhow::{Result, bail};
 #[cfg(feature = "profiling")]
 use std::time::Instant;

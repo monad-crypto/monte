@@ -82,7 +82,7 @@ Equal bar widths across venues do not mean equal quantities.
 ## Production code
 
 - [Market-data parsing](../crates/market_data) and [feed state](../crates/feed).
-- [Signals](../crates/valuation) and [actors](../crates/actors).
+- [Signals](../crates/signals) and [actors](../crates/actors).
 - [Strategy state](../crates/strategy) and [simulator](../crates/simulator).
 
 The demo is a separate JavaScript implementation.

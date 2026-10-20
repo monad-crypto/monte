@@ -59,7 +59,7 @@
   "pnl_monitor_params": {
     "drawdown_reduce": 500,
     "drawdown_shutdown": 1000,
-    "pnl_valuation_resume_delay_seconds": 0
+    "pnl_mark_resume_delay_seconds": 0
   },
   "global_position_projectors": [
     {
@@ -76,5 +76,5 @@
     }
   ],
   "max_short_position": 200000,
-  "pnl_valuation": "Midpoint:28a51140ae0ab274"
+  "pnl_mark_signal": "Midpoint:28a51140ae0ab274"
 }

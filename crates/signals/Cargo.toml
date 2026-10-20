@@ -1,12 +1,12 @@
 [package]
-name = "algo-mm-valuation"
+name = "algo-mm-signals"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 
 [lib]
-name = "algo_mm_valuation"
+name = "algo_mm_signals"
 path = "src/lib.rs"
 
 [features]

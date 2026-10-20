@@ -146,7 +146,7 @@ fn volume_alpha(weight: f64, half_life: f64) -> f64 {
 #[cfg(test)]
 mod tests {
     use crate::{
-        SignalRegistry, ValuationRuntime,
+        SignalGraph, SignalRegistry,
         test_support::{assert_signal_number_close, signal_config},
     };
     use algo_mm_core::{Side, SignalId};
@@ -192,7 +192,7 @@ mod tests {
 
     #[test]
     fn negative_weight_invalidates_signal() {
-        let runtime = ValuationRuntime::from_configs(
+        let runtime = SignalGraph::from_configs(
             &[
                 signal_config(
                     "Constant:input",
@@ -226,8 +226,8 @@ mod tests {
         assert!(!runtime.is_valid(&SignalId::from("VolumeClockedEMA:a")));
     }
 
-    fn volume_clocked_runtime(half_life: f64) -> ValuationRuntime {
-        ValuationRuntime::from_configs(
+    fn volume_clocked_runtime(half_life: f64) -> SignalGraph {
+        SignalGraph::from_configs(
             &[
                 signal_config(
                     "TradeAttrImpulse:price",
@@ -268,7 +268,7 @@ mod tests {
         .unwrap()
     }
 
-    fn apply_trade(runtime: &mut ValuationRuntime, timestamp_ns: u64, price: f64, size: f64) {
+    fn apply_trade(runtime: &mut SignalGraph, timestamp_ns: u64, price: f64, size: f64) {
         let mut feed = Feed::new("EX.A");
         runtime.apply_feed_subscriptions(&mut feed);
         runtime.on_trade_update(&FeedTradeUpdate::new(

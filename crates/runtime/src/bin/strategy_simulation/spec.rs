@@ -406,7 +406,7 @@ mod tests {
     }
 
     #[test]
-    fn rejects_top_level_pnl_valuation() {
+    fn rejects_top_level_pnl_mark_signal() {
         let dir = test_dir("rejects-top-level-pnl-valuation");
         let strategy_path = dir.join("strategy.json");
         let simulation_path = dir.join("simulation.json");
@@ -420,7 +420,7 @@ mod tests {
               "start_ns": 1,
               "end_ns": 2,
               "default_tick_size": 0.000001,
-              "pnl_valuation": "Midpoint:fair",
+              "pnl_mark_signal": "Midpoint:fair",
               "simulator": {
                 "instrument": "KURU.MONUSDC"
               },
@@ -435,7 +435,7 @@ mod tests {
         let error = SimulationSpec::from_path(&simulation_path).unwrap_err();
         let message = format!("{error:#}");
 
-        assert!(message.contains("unknown field `pnl_valuation`"));
+        assert!(message.contains("unknown field `pnl_mark_signal`"));
         std::fs::remove_dir_all(dir).unwrap();
     }
 

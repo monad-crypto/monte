@@ -140,7 +140,7 @@ fn valid_number(ctx: &SignalContext, id: &SignalId) -> Option<f64> {
 mod tests {
     use super::*;
     use crate::{
-        SignalRegistry, ValuationRuntime,
+        SignalGraph, SignalRegistry,
         test_support::{assert_notification, assert_signal_number_close, signal_config},
     };
     use algo_mm_feed::{Feed, FeedTradeUpdate, TradeUpdate};
@@ -175,7 +175,7 @@ mod tests {
 
     #[test]
     fn reset_signal_resets_to_zero() {
-        let mut runtime = ValuationRuntime::from_configs(
+        let mut runtime = SignalGraph::from_configs(
             &[
                 constant("Constant:input", 7.0),
                 constant("Constant:snap", 1.0),
@@ -221,7 +221,7 @@ mod tests {
 
     #[test]
     fn reset_signal_can_be_null_or_missing() {
-        ValuationRuntime::from_configs(
+        SignalGraph::from_configs(
             &[
                 constant("Constant:input", 1.0),
                 constant("Constant:snap", 1.0),
@@ -250,7 +250,7 @@ mod tests {
 
     #[test]
     fn updates_downstream_dependencies_from_before_end_of_packet() {
-        let mut runtime = ValuationRuntime::from_configs(
+        let mut runtime = SignalGraph::from_configs(
             &[
                 constant("Constant:input", 7.0),
                 constant("Constant:snap", 1.0),
@@ -287,7 +287,7 @@ mod tests {
 
     #[test]
     fn rejects_unknown_snap_dependency() {
-        let err = ValuationRuntime::from_configs(
+        let err = SignalGraph::from_configs(
             &[
                 constant("Constant:input", 1.0),
                 signal_config(
@@ -306,7 +306,7 @@ mod tests {
         assert!(format!("{err}").contains("unknown"));
     }
 
-    fn sample_runtime(input: f64, snap: f64, reset: Option<f64>) -> ValuationRuntime {
+    fn sample_runtime(input: f64, snap: f64, reset: Option<f64>) -> SignalGraph {
         let mut accumulator_params = vec![
             ("input_signal", Value::String("Constant:input".to_owned())),
             ("snap_signal", Value::String("Constant:snap".to_owned())),
@@ -315,7 +315,7 @@ mod tests {
             accumulator_params.push(("reset_signal", Value::String("Constant:reset".to_owned())));
         }
 
-        ValuationRuntime::from_configs(
+        SignalGraph::from_configs(
             &[
                 constant("Constant:input", input),
                 constant("Constant:snap", snap),

@@ -308,7 +308,7 @@ same packet.
 
 ## Where Consumers Fit
 
-Signals are the shared valuation graph. Strategy Actors and signal sampling are
+Signals form the shared signal graph. Strategy Actors and signal sampling are
 terminal consumers of that graph.
 
 - Strategy Actors run after market-update Signal propagation, then again at the

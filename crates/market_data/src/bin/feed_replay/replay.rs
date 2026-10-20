@@ -8,7 +8,7 @@ use crate::{
 use algo_mm_core::{InstrumentId, Timestamp};
 use algo_mm_engine::MarketDataEngine;
 use algo_mm_market_data::replay::{HistoricalMarketDataReader, HistoricalReplayRun};
-use algo_mm_valuation::SignalRegistry;
+use algo_mm_signals::SignalRegistry;
 use anyhow::{Result, anyhow, bail};
 
 pub(crate) struct FeedReplay {

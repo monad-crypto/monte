@@ -12,11 +12,11 @@ use algo_mm_post_trade::{
     AsyncPostTradeSink, JsonlPostTradeWriter, PostTradeLogWriter, PostTradeSink,
     derived_csv_paths_from_jsonl,
 };
+use algo_mm_signals::SignalRegistry;
 use algo_mm_strategy::{
     RuntimeBuildOptions, StrategyEngine, StrategyEngineBuildError, StrategyEngineCycle,
     StrategyEngineOrderEventCycle, StrategyRunner, StrategyRunnerError,
 };
-use algo_mm_valuation::SignalRegistry;
 use algo_mm_venues::kuru::{
     GuardedKuruExecutionClient, KuruBookState, KuruDepthSnapshot, KuruDepthSnapshotRequest,
     KuruDepthUpdate, KuruExecutionClient, KuruExecutionLimits, KuruExecutionVenue, KuruMarket,
@@ -1299,7 +1299,7 @@ mod tests {
                     "instrument": "KURU.MONUSDC"
                   }
                 ],
-                "pnl_valuation": "LinearCombination:fair",
+                "pnl_mark_signal": "LinearCombination:fair",
                 "pnl_monitor_params": {
                   "drawdown_reduce": 500,
                   "drawdown_shutdown": 1500

@@ -39,14 +39,14 @@ pub struct SignalProfile {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum ValuationEventKind {
+pub(crate) enum SignalEventKind {
     Book,
     Trade,
 }
 
 #[cfg(feature = "profiling")]
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct ValuationEventPhaseProfile {
+pub struct SignalEventPhaseProfile {
     pub subscriber_clone: TimedCounter,
     pub subscriber_set_build: TimedCounter,
     pub order_clone: TimedCounter,
@@ -71,7 +71,7 @@ pub struct ValuationEventPhaseProfile {
 
 #[cfg(feature = "profiling")]
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct ValuationProfile {
+pub struct SignalGraphProfile {
     enabled: bool,
     pub book_updates: TimedCounter,
     pub trade_updates: TimedCounter,
@@ -83,13 +83,13 @@ pub struct ValuationProfile {
     pub after_packet_signal_changes: TimedCounter,
     pub context_refresh: TimedCounter,
     pub context_refresh_skipped: u64,
-    pub book_event: ValuationEventPhaseProfile,
-    pub trade_event: ValuationEventPhaseProfile,
+    pub book_event: SignalEventPhaseProfile,
+    pub trade_event: SignalEventPhaseProfile,
     pub signals: BTreeMap<SignalId, SignalProfile>,
 }
 
 #[cfg(feature = "profiling")]
-impl ValuationProfile {
+impl SignalGraphProfile {
     pub fn enabled(&self) -> bool {
         self.enabled
     }
@@ -141,11 +141,11 @@ impl ValuationProfile {
 
     pub(crate) fn event_profile_mut(
         &mut self,
-        event_kind: ValuationEventKind,
-    ) -> &mut ValuationEventPhaseProfile {
+        event_kind: SignalEventKind,
+    ) -> &mut SignalEventPhaseProfile {
         match event_kind {
-            ValuationEventKind::Book => &mut self.book_event,
-            ValuationEventKind::Trade => &mut self.trade_event,
+            SignalEventKind::Book => &mut self.book_event,
+            SignalEventKind::Trade => &mut self.trade_event,
         }
     }
 

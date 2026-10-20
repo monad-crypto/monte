@@ -6,7 +6,7 @@ pub use aggressor::Aggressor;
 pub use quoter::{Quoter, QuoterPriceChangeMode};
 
 use algo_mm_core::{ActorId, BookEvent, ClientOrderId, InstrumentId, Side, Timestamp};
-use algo_mm_valuation::SignalSnapshot;
+use algo_mm_signals::SignalSnapshot;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ActorOrderStatus {
@@ -222,7 +222,7 @@ impl ActorParams {
 mod tests {
     use super::*;
     use algo_mm_core::BookLevel;
-    use algo_mm_valuation::{SignalSnapshot, SignalValue};
+    use algo_mm_signals::{SignalSnapshot, SignalValue};
 
     #[test]
     fn quoter_submits_symmetric_quotes_when_flat() {

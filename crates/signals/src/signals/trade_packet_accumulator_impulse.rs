@@ -155,7 +155,7 @@ fn side_sign(side: Side) -> f64 {
 mod tests {
     use super::*;
     use crate::{
-        SignalRegistry, ValuationRuntime,
+        SignalGraph, SignalRegistry,
         test_support::{assert_notification, assert_signal_number_close, signal_config},
     };
     use algo_mm_core::Side;
@@ -164,7 +164,7 @@ mod tests {
 
     #[test]
     fn accumulates_trade_packet_values_until_after_packet_cleanup() {
-        let mut runtime = ValuationRuntime::from_configs(
+        let mut runtime = SignalGraph::from_configs(
             &[
                 signal_config(
                     "TradePacketAccumulatorImpulse:count",
@@ -260,7 +260,7 @@ mod tests {
 
     #[test]
     fn rejects_unknown_attr() {
-        let err = ValuationRuntime::from_configs(
+        let err = SignalGraph::from_configs(
             &[signal_config(
                 "TradePacketAccumulatorImpulse:bad",
                 "TradePacketAccumulatorImpulse",
@@ -278,13 +278,13 @@ mod tests {
         );
     }
 
-    fn assert_zero_and_valid(runtime: &ValuationRuntime, id: &str) {
+    fn assert_zero_and_valid(runtime: &SignalGraph, id: &str) {
         assert!(runtime.is_valid(&SignalId::from(id)));
         assert_signal_number_close(runtime, id, 0.0);
     }
 
     fn apply_trade(
-        runtime: &mut ValuationRuntime,
+        runtime: &mut SignalGraph,
         timestamp_ns: u64,
         side: Side,
         price: f64,

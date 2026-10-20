@@ -161,9 +161,9 @@ class StrategySimulationTests(unittest.TestCase):
             },
         )
         self.assertEqual(payload["tick_sizes"], {"KURU.MONUSDC": 0.000001})
-        self.assertNotIn("pnl_valuation", payload)
+        self.assertNotIn("pnl_mark_signal", payload)
         self.assertEqual(
-            simulation.strategy.to_dict()["pnl_valuation"],
+            simulation.strategy.to_dict()["pnl_mark_signal"],
             "Midpoint:28a51140ae0ab274",
         )
         self.assertEqual(
@@ -202,11 +202,11 @@ class StrategySimulationTests(unittest.TestCase):
                     **common_params,
                 ),
             ],
-            pnl_valuation=valuation,
+            pnl_mark_signal=valuation,
             pnl_monitor_params={
                 "drawdown_reduce": 500,
                 "drawdown_shutdown": 1000,
-                "pnl_valuation_resume_delay_seconds": 0,
+                "pnl_mark_resume_delay_seconds": 0,
             },
         )
         simulation = StrategySimulation(
@@ -1149,11 +1149,11 @@ class StrategySimulationTests(unittest.TestCase):
         )
         strategy = Strategy(
             actors=[quoter],
-            pnl_valuation=valuation,
+            pnl_mark_signal=valuation,
             pnl_monitor_params={
                 "drawdown_reduce": 500,
                 "drawdown_shutdown": 1000,
-                "pnl_valuation_resume_delay_seconds": 0,
+                "pnl_mark_resume_delay_seconds": 0,
             },
             max_short_position=10_000,
         )
@@ -1176,7 +1176,7 @@ class StrategySimulationTests(unittest.TestCase):
     def _perpl_simulation(self, output: SimulationOutput) -> StrategySimulation:
         instrument = "PERPL.MONAUSDP"
         valuation = Midpoint(instrument)
-        pnl_valuation = SpreadFilteredMidpointFitSignal(instrument).get_signal()
+        pnl_mark_signal = SpreadFilteredMidpointFitSignal(instrument).get_signal()
         quoter = Quoter(
             valuation=valuation,
             instrument=instrument,
@@ -1190,11 +1190,11 @@ class StrategySimulationTests(unittest.TestCase):
         )
         strategy = Strategy(
             actors=[quoter],
-            pnl_valuation=pnl_valuation,
+            pnl_mark_signal=pnl_mark_signal,
             pnl_monitor_params={
                 "drawdown_reduce": 500,
                 "drawdown_shutdown": 1000,
-                "pnl_valuation_resume_delay_seconds": 0,
+                "pnl_mark_resume_delay_seconds": 0,
             },
             max_short_position=1000,
         )
@@ -1226,11 +1226,11 @@ class StrategySimulationTests(unittest.TestCase):
         )
         strategy = Strategy(
             actors=[aggressor],
-            pnl_valuation=valuation,
+            pnl_mark_signal=valuation,
             pnl_monitor_params={
                 "drawdown_reduce": 500,
                 "drawdown_shutdown": 1000,
-                "pnl_valuation_resume_delay_seconds": 0,
+                "pnl_mark_resume_delay_seconds": 0,
             },
             max_short_position=10_000,
         )

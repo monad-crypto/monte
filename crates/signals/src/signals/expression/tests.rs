@@ -1,6 +1,6 @@
 use super::*;
 use crate::{
-    SignalRegistry, ValuationRuntime,
+    SignalGraph, SignalRegistry,
     test_support::{assert_notification, signal_config},
 };
 use algo_mm_core::Side;
@@ -9,7 +9,7 @@ use serde_json::Value;
 
 #[test]
 fn expression_evaluates_arithmetic_functions_and_comparisons() {
-    let runtime = ValuationRuntime::from_configs(
+    let runtime = SignalGraph::from_configs(
             &[
                 signal_config("Constant:a", "Constant", vec![("value", Value::from(2.0))]),
                 signal_config("Constant:b", "Constant", vec![("value", Value::from(3.0))]),
@@ -99,7 +99,7 @@ fn expression_evaluates_arithmetic_functions_and_comparisons() {
 
 #[test]
 fn if_evaluates_only_selected_branch() {
-    let runtime = ValuationRuntime::from_configs(
+    let runtime = SignalGraph::from_configs(
         &[
             signal_config(
                 "Constant:true",
@@ -183,7 +183,7 @@ fn if_evaluates_only_selected_branch() {
 
 #[test]
 fn expression_updates_with_trade_attr_impulse_and_resets_after_packet() {
-    let mut runtime = ValuationRuntime::from_configs(
+    let mut runtime = SignalGraph::from_configs(
         &[
             signal_config(
                 "TradeAttrImpulse:signed_quantity",
@@ -241,7 +241,7 @@ fn expression_updates_with_trade_attr_impulse_and_resets_after_packet() {
 
 #[test]
 fn rejects_expression_signal_with_unknown_variable_reference() {
-    let error = ValuationRuntime::from_configs(
+    let error = SignalGraph::from_configs(
         &[
             signal_config("Constant:a", "Constant", vec![("value", Value::from(2.0))]),
             signal_config(
@@ -272,7 +272,7 @@ fn rejects_expression_signal_with_unknown_variable_reference() {
 
 #[test]
 fn rejects_expression_signal_with_invalid_syntax() {
-    let error = ValuationRuntime::from_configs(
+    let error = SignalGraph::from_configs(
         &[signal_config(
             "Expression:bad",
             "Expression",

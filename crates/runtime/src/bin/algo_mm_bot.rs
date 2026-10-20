@@ -19,11 +19,11 @@ use algo_mm_runtime::{
     build_kuru_market, build_strategy_engine_with_prod_strategy_id, kuru2_account_id,
     open_post_trade_sink, process_kuru_market_data_order_fills,
 };
+use algo_mm_signals::SignalRegistry;
 use algo_mm_strategy::{
     StrategyEngine, StrategyEngineCycle, StrategyEngineOrderEventCycle, StrategyMetrics,
     StrategyMode, StrategyRunner, StrategyRunnerError,
 };
-use algo_mm_valuation::SignalRegistry;
 use algo_mm_venues::kuru::v2::{Kuru2Gas, fetch_kuru2_params};
 use algo_mm_venues::kuru::{
     GuardedKuruExecutionClient, KuruAsyncExecutionClient, KuruCancelOrderRequest, KuruClientError,
@@ -2120,7 +2120,7 @@ mod tests {
               {"instrument": "BINANCE.XAUTUSDTP"}
             ],
             "starting_position": 0,
-            "pnl_valuation": "Midpoint:fair",
+            "pnl_mark_signal": "Midpoint:fair",
             "pnl_monitor_params": {
               "drawdown_reduce": 500,
               "drawdown_shutdown": 1000
@@ -2201,7 +2201,7 @@ mod tests {
             {"instrument": "BINANCE.XAUTUSDTP"}
           ],
           "starting_position": 0,
-          "pnl_valuation": "Midpoint:fair",
+          "pnl_mark_signal": "Midpoint:fair",
           "pnl_monitor_params": {
             "drawdown_reduce": 500,
             "drawdown_shutdown": 1000

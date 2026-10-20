@@ -23,11 +23,11 @@ The main Strategy subcomponents are:
 
 - `actors`: trading components such as `Quoter` and `Aggressor`. Actors decide
   what orders to send from a valuation Signal and their own trading parameters.
-- `signals`: the valuation graph used by Actors and the optional PnL monitor.
+- `signals`: the signal graph used by Actors and the optional PnL monitor.
   Python derives this list from referenced Signal dependencies.
 - Position and exposure settings: `starting_position` and
   `max_short_position`.
-- PnL monitor settings: `pnl_valuation` and `pnl_monitor_params`.
+- PnL monitor settings: `pnl_mark_signal` and `pnl_monitor_params`.
 - Runtime state: the mode that determines whether the Strategy may trade
   normally, reduce risk, pause, or stop.
 
@@ -39,7 +39,7 @@ It has these top-level keys:
 
 - `actors`: a list of Actor configs.
 - `signals`: a generated list of Signal configs referenced by Actor valuations
-  and the optional PnL valuation.
+  and the optional PnL mark.
 - `starting_position`: optional Strategy starting position in base units.
   Defaults to `0`.
 - `max_short_position`: optional absolute maximum short exposure in base units,
@@ -47,14 +47,14 @@ It has these top-level keys:
 - `starting_positions`: optional instrument-to-position map.
 - `feeds`: generated feed subscriptions.
 - `global_position_projectors`: optional position conversion definitions.
-- `pnl_valuation`: optional signal ID or instrument-to-signal-ID map.
+- `pnl_mark_signal`: optional signal ID or instrument-to-signal-ID map.
   Without it, the runtime selects the first actor valuation for each instrument.
 - `pnl_monitor_params`: PnL monitor parameters.
 
 In the Python helper library, `Strategy` is constructed from Actors and PnL
-monitor parameters, plus an optional `pnl_valuation`. It does not take an
+monitor parameters, plus an optional `pnl_mark_signal`. It does not take an
 explicit `signals` parameter. The top-level `signals` list is derived from the
-Signal dependencies referenced by Actor valuations and `pnl_valuation`.
+Signal dependencies referenced by Actor valuations and `pnl_mark_signal`.
 
 For example:
 
@@ -84,7 +84,7 @@ quoter = Quoter(
     prop_maintain=0.3,
 )
 
-pnl_valuation = SpreadFilteredMidpointFitSignal(
+pnl_mark_signal = SpreadFilteredMidpointFitSignal(
     instrument,
     max_relative_spread=0.01,
 ).get_signal()
@@ -92,11 +92,11 @@ pnl_valuation = SpreadFilteredMidpointFitSignal(
 strategy = Strategy(
     actors=[quoter],
     starting_position=0,
-    pnl_valuation=pnl_valuation,
+    pnl_mark_signal=pnl_mark_signal,
     pnl_monitor_params={
         "drawdown_reduce": 500,
         "drawdown_shutdown": 1_500,
-        "pnl_valuation_resume_delay_seconds": 10,
+        "pnl_mark_resume_delay_seconds": 10,
     },
 )
 ```
@@ -127,7 +127,7 @@ A Signal config has these fields:
 
 - `drawdown_reduce`: reduce-position drawdown threshold, in dollars.
 - `drawdown_shutdown`: shutdown drawdown threshold, in dollars.
-- `pnl_valuation_resume_delay_seconds`: seconds the PnL valuation must remain
+- `pnl_mark_resume_delay_seconds`: seconds the PnL mark must remain
   valid before a paused Strategy resumes placing non-cancel orders. Defaults to
   `10`; set to `0` for immediate resume.
 
@@ -170,12 +170,12 @@ The state diagram below shows the active-state transitions.
 
 In `NormalPaused` and `ReducePositionPaused`, the Strategy cancels working
 orders and does not place new orders. These states are for transient PnL mark
-invalidity. When the PnL valuation goes invalid, `Normal` moves to
+invalidity. When the PnL mark goes invalid, `Normal` moves to
 `NormalPaused`, and `ReducePosition` moves to `ReducePositionPaused`. When the
-PnL valuation becomes valid again, the Strategy waits until it has remained
-valid for `pnl_monitor_params.pnl_valuation_resume_delay_seconds` before
+PnL mark becomes valid again, the Strategy waits until it has remained
+valid for `pnl_monitor_params.pnl_mark_resume_delay_seconds` before
 returning to its prior active state. The delay defaults to 10 seconds and resets
-if the PnL valuation becomes invalid again.
+if the PnL mark becomes invalid again.
 
 ```mermaid
 stateDiagram-v2
@@ -183,9 +183,9 @@ stateDiagram-v2
     Normal --> ReducePosition: drawdown >= drawdown_reduce
     Normal --> Stopped: drawdown >= drawdown_shutdown
     ReducePosition --> Stopped: drawdown >= drawdown_shutdown
-    Normal --> NormalPaused: PnL valuation invalid
-    NormalPaused --> Normal: PnL valuation valid for resume delay
-    ReducePosition --> ReducePositionPaused: PnL valuation invalid
-    ReducePositionPaused --> ReducePosition: PnL valuation valid for resume delay
+    Normal --> NormalPaused: PnL mark invalid
+    NormalPaused --> Normal: PnL mark valid for resume delay
+    ReducePosition --> ReducePositionPaused: PnL mark invalid
+    ReducePositionPaused --> ReducePosition: PnL mark valid for resume delay
     Stopped --> Normal: manual reset
 ```

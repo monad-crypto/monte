@@ -6,14 +6,14 @@ rust-version.workspace = true
 license.workspace = true
 
 [features]
-profiling = ["algo-mm-engine/profiling", "algo-mm-valuation/profiling"]
+profiling = ["algo-mm-engine/profiling", "algo-mm-signals/profiling"]
 
 [dependencies]
 algo-mm-config.workspace = true
 algo-mm-core.workspace = true
 algo-mm-engine.workspace = true
 algo-mm-feed.workspace = true
-algo-mm-valuation.workspace = true
+algo-mm-signals.workspace = true
 algo-mm-venues.workspace = true
 anyhow.workspace = true
 apache-avro.workspace = true

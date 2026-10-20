@@ -9,7 +9,7 @@ use algo_mm_engine::{
     MarketDataPacket, MarketDataUpdate, SourceExchange, VenueEventLoop,
 };
 use algo_mm_market_data::replay::{HistoricalMarketDataReader, HistoricalReplayRun};
-use algo_mm_valuation::{SignalNotification, SignalRegistry, SignalSnapshot, SignalValue};
+use algo_mm_signals::{SignalNotification, SignalRegistry, SignalSnapshot, SignalValue};
 use anyhow::{Context, Result, bail};
 use serde::Serialize;
 use serde_json::{Value as JsonValue, json};

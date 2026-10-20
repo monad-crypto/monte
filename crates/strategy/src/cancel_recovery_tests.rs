@@ -1,7 +1,7 @@
 use super::*;
 use algo_mm_core::{ClientOrderId, Side};
 use algo_mm_execution::{CANCEL_BATCH_ROLLBACK_REASON, FillLiquidity};
-use algo_mm_valuation::SignalRegistry;
+use algo_mm_signals::SignalRegistry;
 
 fn engine() -> StrategyEngine {
     let config = StrategyConfig::from_json(
@@ -40,7 +40,7 @@ fn engine() -> StrategyEngine {
           "pnl_monitor_params": {
             "drawdown_reduce": 500,
             "drawdown_shutdown": 1500,
-            "pnl_valuation_resume_delay_seconds": 0
+            "pnl_mark_resume_delay_seconds": 0
           }
         }
         "#,

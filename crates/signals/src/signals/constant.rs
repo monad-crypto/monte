@@ -58,7 +58,7 @@ mod tests {
 
     #[test]
     fn constant_is_always_valid() {
-        let runtime = crate::ValuationRuntime::from_configs(
+        let runtime = crate::SignalGraph::from_configs(
             &[signal_config(
                 "Constant:answer",
                 "Constant",

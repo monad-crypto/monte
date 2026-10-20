@@ -51,14 +51,14 @@ perpl_quoter = Quoter(
 
 strategy = Strategy(
     actors=[kuru_quoter, perpl_quoter],
-    pnl_valuation={
+    pnl_mark_signal={
         KURU_INSTRUMENT: fair_value,
         PERPL_INSTRUMENT: fair_value,
     },
     pnl_monitor_params={
         "drawdown_reduce": 500,
         "drawdown_shutdown": 1_000,
-        "pnl_valuation_resume_delay_seconds": 0,
+        "pnl_mark_resume_delay_seconds": 0,
     },
     max_short_position=200_000,
 )

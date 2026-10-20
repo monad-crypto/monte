@@ -1,5 +1,5 @@
 #[cfg(feature = "profiling")]
-use algo_mm_valuation::TimedCounter;
+use algo_mm_signals::TimedCounter;
 #[cfg(feature = "profiling")]
 use std::env;
 #[cfg(feature = "profiling")]

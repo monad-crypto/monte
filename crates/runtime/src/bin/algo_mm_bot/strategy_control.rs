@@ -183,7 +183,7 @@ pub(crate) fn apply_control_command(
         }
         StrategyControlCommand::ResetHighWaterMark => {
             let Some(metrics) = last_metrics else {
-                return Err("cannot reset high water mark before a valid PnL valuation".to_owned());
+                return Err("cannot reset high water mark before a valid PnL mark".to_owned());
             };
             engine.strategy.state.high_water_mark = metrics.pnl;
             Ok("high water mark reset")

@@ -73,7 +73,7 @@ fn parses_valid_strategy_json() {
 
     assert_eq!(config.actors.len(), 2);
     assert_eq!(config.signals.len(), 3);
-    assert_eq!(config.pnl_valuation, None);
+    assert_eq!(config.pnl_mark_signal, None);
     assert_eq!(config.feeds.len(), 3);
     assert_eq!(
         config.signals[2].dependencies(),
@@ -85,18 +85,65 @@ fn parses_valid_strategy_json() {
 }
 
 #[test]
-fn parses_strategy_pnl_valuation() {
+fn parses_strategy_pnl_mark_signal() {
     let json = VALID_STRATEGY.replace(
         "      \"pnl_monitor_params\": {",
-        "      \"pnl_valuation\": \"Midpoint:okx\",\n      \"pnl_monitor_params\": {",
+        "      \"pnl_mark_signal\": \"Midpoint:okx\",\n      \"pnl_monitor_params\": {",
     );
 
     let config = StrategyConfig::from_json(&json).unwrap();
 
     assert_eq!(
-        config.pnl_valuation,
-        Some(PnlValuationConfig::single("Midpoint:okx"))
+        config.pnl_mark_signal,
+        Some(PnlMarkSignalConfig::single("Midpoint:okx"))
     );
+}
+
+/// Strategy files written before the glossary rename use `pnl_valuation` and
+/// `pnl_valuation_resume_delay_seconds`. They read the same as the new names
+/// until they are regenerated.
+#[test]
+fn reads_strategy_files_written_with_the_old_pnl_mark_names() {
+    let with = |signal_key: &str, delay_key: &str| {
+        VALID_STRATEGY.replace(
+            "      \"pnl_monitor_params\": {",
+            &format!(
+                "      \"{signal_key}\": \"Midpoint:okx\",\n      \"pnl_monitor_params\": {{\n        \"{delay_key}\": 7,"
+            ),
+        )
+    };
+    let old =
+        StrategyConfig::from_json(&with("pnl_valuation", "pnl_valuation_resume_delay_seconds"))
+            .unwrap();
+    let new = StrategyConfig::from_json(&with("pnl_mark_signal", "pnl_mark_resume_delay_seconds"))
+        .unwrap();
+
+    assert_eq!(old, new);
+    assert_eq!(
+        old.pnl_mark_signal,
+        Some(PnlMarkSignalConfig::single("Midpoint:okx"))
+    );
+    assert_eq!(
+        old.pnl_monitor_params.pnl_mark_resume_delay_seconds,
+        Some(7.0)
+    );
+    assert!(
+        !old.pnl_monitor_params
+            .params
+            .contains_key("pnl_valuation_resume_delay_seconds")
+    );
+}
+
+/// An old and a new name for the same setting cannot both be given: one
+/// would silently win.
+#[test]
+fn rejects_an_old_and_a_new_name_for_the_same_setting() {
+    let both = VALID_STRATEGY.replace(
+        "      \"pnl_monitor_params\": {",
+        "      \"pnl_mark_signal\": \"Midpoint:okx\",\n      \"pnl_valuation\": \"PriceForSize:coinbase\",\n      \"pnl_monitor_params\": {",
+    );
+
+    assert!(StrategyConfig::from_json(&both).is_err());
 }
 
 #[test]
@@ -181,30 +228,30 @@ fn rejects_linear_projector_with_mismatched_weights() {
 }
 
 #[test]
-fn parses_pnl_valuation_resume_delay_seconds() {
+fn parses_pnl_mark_resume_delay_seconds() {
     let json = VALID_STRATEGY.replace(
         "\"drawdown_shutdown\": 1500",
-        "\"drawdown_shutdown\": 1500,\n        \"pnl_valuation_resume_delay_seconds\": 2.5",
+        "\"drawdown_shutdown\": 1500,\n        \"pnl_mark_resume_delay_seconds\": 2.5",
     );
 
     let config = StrategyConfig::from_json(&json).unwrap();
 
     assert_eq!(
-        config.pnl_monitor_params.pnl_valuation_resume_delay_seconds,
+        config.pnl_monitor_params.pnl_mark_resume_delay_seconds,
         Some(2.5)
     );
 }
 
 #[test]
-fn rejects_unknown_strategy_pnl_valuation() {
+fn rejects_unknown_strategy_pnl_mark_signal() {
     let json = VALID_STRATEGY.replace(
         "      \"pnl_monitor_params\": {",
-        "      \"pnl_valuation\": \"Midpoint:missing\",\n      \"pnl_monitor_params\": {",
+        "      \"pnl_mark_signal\": \"Midpoint:missing\",\n      \"pnl_monitor_params\": {",
     );
 
     assert_validation_message_contains(
         StrategyConfig::from_json(&json),
-        "unknown PnL valuation signal Midpoint:missing",
+        "unknown PnL mark signal Midpoint:missing",
     );
 }
 
@@ -238,8 +285,8 @@ fn parses_valid_runtime_json() {
 
     assert_eq!(config.strategy_id, Some(StrategyId::from("Strategy:test")));
     assert_eq!(
-        config.strategy.pnl_valuation,
-        Some(PnlValuationConfig::single("LinearCombination:fair"))
+        config.strategy.pnl_mark_signal,
+        Some(PnlMarkSignalConfig::single("LinearCombination:fair"))
     );
     assert_eq!(config.venue.venue_type(), "Kuru");
     let venue = config.venue.as_kuru().unwrap();
@@ -383,15 +430,15 @@ fn rejects_unknown_venue_type() {
 }
 
 #[test]
-fn rejects_top_level_runtime_pnl_valuation() {
+fn rejects_top_level_runtime_pnl_mark_signal() {
     let json = valid_runtime_json().replace(
         "  \"venue\": {\n",
-        "  \"pnl_valuation\": \"LinearCombination:fair\",\n  \"venue\": {\n",
+        "  \"pnl_mark_signal\": \"LinearCombination:fair\",\n  \"venue\": {\n",
     );
 
     assert_json_error_contains(
         RuntimeConfig::from_json(&json),
-        "unknown field `pnl_valuation`",
+        "unknown field `pnl_mark_signal`",
     );
 }
 
@@ -500,15 +547,15 @@ fn rejects_invalid_drawdown_ordering() {
 }
 
 #[test]
-fn rejects_negative_pnl_valuation_resume_delay_seconds() {
+fn rejects_negative_pnl_mark_resume_delay_seconds() {
     let json = VALID_STRATEGY.replace(
         "\"drawdown_shutdown\": 1500",
-        "\"drawdown_shutdown\": 1500,\n        \"pnl_valuation_resume_delay_seconds\": -1",
+        "\"drawdown_shutdown\": 1500,\n        \"pnl_mark_resume_delay_seconds\": -1",
     );
 
     assert_validation_message_contains(
         StrategyConfig::from_json(&json),
-        "pnl_monitor_params.pnl_valuation_resume_delay_seconds: must be non-negative",
+        "pnl_monitor_params.pnl_mark_resume_delay_seconds: must be non-negative",
     );
 }
 
@@ -1297,7 +1344,7 @@ fn assert_json_error_contains<T>(result: Result<T, ConfigError>, expected: &str)
 fn valid_runtime_json() -> String {
     let strategy = VALID_STRATEGY.replace(
         "      \"pnl_monitor_params\": {",
-        "      \"pnl_valuation\": \"LinearCombination:fair\",\n      \"pnl_monitor_params\": {",
+        "      \"pnl_mark_signal\": \"LinearCombination:fair\",\n      \"pnl_monitor_params\": {",
     );
     valid_runtime_json_with_strategy(&strategy)
 }

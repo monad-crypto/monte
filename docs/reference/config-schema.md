@@ -42,13 +42,13 @@ config and by historical simulation.
 | Field | Required | Meaning |
 | --- | --- | --- |
 | `actors` | no | Actor configs. Each Actor has `type`, usually `instrument`, usually `valuation`, and actor-specific parameters. |
-| `signals` | no | Signal graph definitions used by Actors, PnL valuation, and any composed Signals. |
+| `signals` | no | Signal graph definitions used by Actors, PnL mark, and any composed Signals. |
 | `feeds` | no | Feed subscriptions. Python `Strategy` normally infers these from Actors and Signals. |
 | `global_position_projectors` | no | Projectors that convert instrument positions into equivalent positions for actors. |
 | `starting_position` | no | Legacy single-instrument starting position. Rejected when actors trade more than one instrument or when `starting_positions` is set. |
 | `starting_positions` | no | Instrument-keyed starting positions. Prefer this for multi-instrument strategies. |
 | `max_short_position` | no | Optional risk parameter for total short exposure. |
-| `pnl_valuation` | no | Signal ID or instrument-to-Signal-ID map used to mark inventory for PnL monitoring. |
+| `pnl_mark_signal` | no | Signal ID or instrument-to-Signal-ID map used to mark inventory for PnL monitoring. Formerly `pnl_valuation`, still accepted. |
 | `pnl_monitor_params` | yes | Drawdown and pause/resume parameters. |
 
 `pnl_monitor_params` currently recognizes:
@@ -57,11 +57,11 @@ config and by historical simulation.
 | --- | --- |
 | `drawdown_reduce` | Drawdown level where Strategy behavior should reduce risk. |
 | `drawdown_shutdown` | Drawdown level where Strategy behavior should stop trading. |
-| `pnl_valuation_resume_delay_seconds` | Seconds that PnL valuation must remain valid before a paused Strategy resumes. Defaults to `10`. |
+| `pnl_mark_resume_delay_seconds` | Seconds that PnL mark must remain valid before a paused Strategy resumes. Defaults to `10`. Formerly `pnl_valuation_resume_delay_seconds`, still accepted. |
 
 Actor and Signal type-specific fields are validated by their registries. See
 [Actors](../concepts/actors.md) and
-[Valuation Signals](../../crates/valuation/SIGNALS.md).
+[Signals](../../crates/signals/SIGNALS.md).
 
 ## Runtime Config
 
@@ -175,7 +175,7 @@ Top-level simulation fields:
 | `init_ns` | no | Warmup timestamp. Must be less than or equal to `start_ns`. |
 | `default_tick_size` | yes | Positive default tick size. |
 | `tick_sizes` | no | Instrument-specific tick-size overrides. |
-| `pnl_valuation` | no | Global PnL valuation override, as Signal ID or instrument map. |
+| `pnl_mark_signal` | no | Global PnL mark override, as Signal ID or instrument map. |
 | `simulator` | yes unless `simulators` is used | Single executable-instrument simulator config. |
 | `simulators` | yes unless `simulator` is used | Multiple simulator configs. Use either `simulator` or `simulators`, not both. |
 | `output` | yes for single-case specs | Output paths for single-case specs. |
@@ -222,7 +222,7 @@ across instruments, which can trade in different units.
 - Batch simulation uses `strategy_cases`; the runner rejects a mix of
   top-level `strategy_path`/`output` and batch cases.
 - Signal references must point to Signals present in the `signals` array.
-- PnL valuation Signal IDs must exist and be valid for the Strategy's
+- PnL mark Signal IDs must exist and be valid for the Strategy's
   instruments.
 
 ## Related Docs

@@ -160,7 +160,7 @@ pub(crate) fn build_ema_signal(config: &SignalConfig) -> Result<Box<dyn Signal>,
 mod tests {
     use super::*;
     use crate::{
-        SignalRegistry, ValuationRuntime,
+        SignalGraph, SignalRegistry,
         test_support::{apply_book, signal_config},
     };
     use serde_json::Value;
@@ -206,7 +206,7 @@ mod tests {
         assert!(!runtime.is_valid(&SignalId::from("EMA:a")));
     }
 
-    fn ema_runtime(clock: f64, length: f64) -> ValuationRuntime {
+    fn ema_runtime(clock: f64, length: f64) -> SignalGraph {
         let configs = [
             signal_config(
                 "Midpoint:a",
@@ -233,6 +233,6 @@ mod tests {
                 ],
             ),
         ];
-        ValuationRuntime::from_configs(&configs, &SignalRegistry::with_builtins()).unwrap()
+        SignalGraph::from_configs(&configs, &SignalRegistry::with_builtins()).unwrap()
     }
 }

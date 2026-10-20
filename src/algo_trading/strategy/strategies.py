@@ -10,7 +10,7 @@ from .actors import Actor
 from .projectors import GlobalPositionProjector
 
 JsonObject = dict[str, Any]
-PnlValuation = Signal | str | Mapping[str, Signal | str]
+PnlMarkSignal = Signal | str | Mapping[str, Signal | str]
 
 
 @dataclass(frozen=True)
@@ -20,7 +20,7 @@ class Strategy:
     starting_position: int | float = 0
     max_short_position: int | float | None = None
     feeds: Sequence[Mapping[str, Any]] | None = None
-    pnl_valuation: PnlValuation | None = None
+    pnl_mark_signal: PnlMarkSignal | None = None
     starting_positions: Mapping[str, int | float] | None = None
     global_position_projectors: Sequence[GlobalPositionProjector] | None = None
 
@@ -46,8 +46,8 @@ class Strategy:
             payload["starting_positions"] = dict(self.starting_positions)
         if self.max_short_position is not None:
             payload["max_short_position"] = self.max_short_position
-        if self.pnl_valuation is not None:
-            payload["pnl_valuation"] = _pnl_valuation_to_json(self.pnl_valuation)
+        if self.pnl_mark_signal is not None:
+            payload["pnl_mark_signal"] = _pnl_mark_signal_to_json(self.pnl_mark_signal)
         return payload
 
     def to_json(self, *, indent: int | None = 2) -> str:
@@ -58,7 +58,7 @@ class Strategy:
         for actor in self.actors:
             for signal in actor.signal_closure():
                 signals.setdefault(signal.id, signal)
-        for signal in _pnl_valuation_signal_objects(self.pnl_valuation):
+        for signal in _pnl_mark_signal_objects(self.pnl_mark_signal):
             for dependency in signal.closure():
                 signals.setdefault(dependency.id, dependency)
         return list(signals.values())
@@ -80,24 +80,24 @@ class Strategy:
         return [{"instrument": instrument} for instrument in sorted(instruments)]
 
 
-def _pnl_valuation_to_json(pnl_valuation: PnlValuation) -> str | JsonObject:
-    if isinstance(pnl_valuation, Signal):
-        return pnl_valuation.id
-    if isinstance(pnl_valuation, Mapping):
+def _pnl_mark_signal_to_json(pnl_mark_signal: PnlMarkSignal) -> str | JsonObject:
+    if isinstance(pnl_mark_signal, Signal):
+        return pnl_mark_signal.id
+    if isinstance(pnl_mark_signal, Mapping):
         return {
             instrument: value.id if isinstance(value, Signal) else value
-            for instrument, value in pnl_valuation.items()
+            for instrument, value in pnl_mark_signal.items()
         }
-    return pnl_valuation
+    return pnl_mark_signal
 
 
-def _pnl_valuation_signal_objects(
-    pnl_valuation: PnlValuation | None,
+def _pnl_mark_signal_objects(
+    pnl_mark_signal: PnlMarkSignal | None,
 ) -> list[Signal]:
-    if isinstance(pnl_valuation, Signal):
-        return [pnl_valuation]
-    if isinstance(pnl_valuation, Mapping):
-        return [value for value in pnl_valuation.values() if isinstance(value, Signal)]
+    if isinstance(pnl_mark_signal, Signal):
+        return [pnl_mark_signal]
+    if isinstance(pnl_mark_signal, Mapping):
+        return [value for value in pnl_mark_signal.values() if isinstance(value, Signal)]
     return []
 
 

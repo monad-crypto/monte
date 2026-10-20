@@ -8,7 +8,7 @@ use algo_mm_execution::{
 };
 use algo_mm_feed::{BookUpdate, TradeUpdate};
 use algo_mm_post_trade::{ActionRecord, ActionTriggerType, PostTradeSink};
-use algo_mm_valuation::{SignalNotification, SignalSnapshot};
+use algo_mm_signals::{SignalNotification, SignalSnapshot};
 use std::collections::BTreeMap;
 
 pub struct StrategyRunner<V, S> {

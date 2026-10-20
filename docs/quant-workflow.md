@@ -37,7 +37,7 @@ subscribe directly to feed events, such as book or trade updates. Others compose
 existing signals.
 
 See [Signals](concepts/signals.md) for the available signal types and
-[Valuation Signals](../crates/valuation/SIGNALS.md) for the Rust-facing
+[Signals](../crates/signals/SIGNALS.md) for the Rust-facing
 reference. Use [Use the Signal Library](core-workflow/signal-library.md)
 before adding a new Rust Signal.
 

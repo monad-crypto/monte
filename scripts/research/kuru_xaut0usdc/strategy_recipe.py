@@ -88,7 +88,7 @@ def build_strategy(config: StrategyCaseConfig, valuation_path: Path) -> Strategy
                 post_only=True,
             )
         ],
-        pnl_valuation=pnl_valuation,
+        pnl_mark_signal=pnl_valuation,
         pnl_monitor_params={
             "drawdown_reduce": 1_000,
             "drawdown_shutdown": 2_500,

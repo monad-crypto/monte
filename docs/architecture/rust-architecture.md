@@ -13,7 +13,7 @@ See [Crate layout](../../crates/README.md) for all workspace members.
 | `core` | Identifiers, timestamps, sides, and shared primitive types |
 | `config` | JSON structures and configuration validation |
 | `feed` | Aggregate and order-level book state |
-| `valuation` | Signal construction, dependencies, and callbacks |
+| `signals` | Signal construction, dependencies, and callbacks |
 | `engine` | Normalized updates, feed mutation, and packet/clock ordering |
 | `actors` | Quoter and Aggressor decisions |
 | `execution` | Requests, order events, and order management |
@@ -56,7 +56,7 @@ See [Config schema](../reference/config-schema.md).
 
 `VenueEventLoop` orders packets against signal clocks and caller timer clocks.
 Handlers define the work for signal sampling, simulation, or live execution.
-`MarketDataEngine` owns persistent feeds and a `ValuationRuntime`.
+`MarketDataEngine` owns persistent feeds and a `SignalGraph`.
 
 A source update first changes feed state.
 Subscribed signals then receive the source callback.
@@ -89,7 +89,7 @@ A stale response can remain in the response log without changing order state.
 
 The strategy tracks positions by instrument.
 Global position projectors convert those positions into actor-specific units.
-PnL can use one valuation or an instrument-to-valuation map.
+PnL can use one mark signal or an instrument-to-mark-signal map.
 See [Strategies](../concepts/strategies/README.md).
 
 ## Runtime modes
@@ -114,17 +114,17 @@ See [Production strategy architecture](prod-strategy-architecture.md).
 | --- | --- |
 | `Normal` | Submit, modify, and cancel within risk limits |
 | `ReducePosition` | Reduce position and cancel orders |
-| `NormalPaused` | Cancel orders while the PnL valuation is invalid |
-| `ReducePositionPaused` | Cancel orders while the PnL valuation is invalid |
+| `NormalPaused` | Cancel orders while the PnL mark is invalid |
+| `ReducePositionPaused` | Cancel orders while the PnL mark is invalid |
 | `Stopped` | Cancel orders until an operator changes the mode |
 
 The PnL monitor compares PnL with its high-water mark.
 Drawdown can reduce risk or stop trading.
-Invalid PnL valuation pauses the active state.
-Valid valuation must persist for the configured resume delay.
+Invalid PnL mark pauses the active state.
+A valid PnL mark must persist for the configured resume delay.
 The default delay is 10 seconds.
 
-Actor valuation validity and PnL valuation validity are separate checks.
+Actor valuation validity and PnL mark validity are separate checks.
 Do not assume that every feed silence automatically invalidates a signal.
 See [PnL monitor](../concepts/strategies/pnl_monitor.md).
 

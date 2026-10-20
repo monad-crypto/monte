@@ -36,7 +36,7 @@
     "drawdown_reduce": 4000,
     "drawdown_shutdown": 5000
   },
-  "pnl_valuation": "Cond:fd804eec503d88a0",
+  "pnl_mark_signal": "Cond:fd804eec503d88a0",
   "signals": [
     {
       "id": "Midpoint:28a51140ae0ab274",

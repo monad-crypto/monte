@@ -146,14 +146,14 @@ pub(crate) fn build_book_field_signal(
 mod tests {
     use super::*;
     use crate::{
-        SignalRegistry, ValuationRuntime,
+        SignalGraph, SignalRegistry,
         test_support::{apply_book_from_levels, assert_notification, signal_config},
     };
     use serde_json::Value;
 
     #[test]
     fn book_field_reads_requested_book_level() {
-        let mut runtime = ValuationRuntime::from_configs(
+        let mut runtime = SignalGraph::from_configs(
             &[
                 signal_config(
                     "BookField:bid_price",
@@ -200,7 +200,7 @@ mod tests {
 
     #[test]
     fn book_field_is_invalid_when_level_is_missing() {
-        let mut runtime = ValuationRuntime::from_configs(
+        let mut runtime = SignalGraph::from_configs(
             &[signal_config(
                 "BookField:missing",
                 "BookField",

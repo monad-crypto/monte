@@ -32,7 +32,7 @@ class KuruXaut0RuntimeConfigTests(unittest.TestCase):
         self.assertNotIn("strategy_path", payload)
         self.assertNotIn("strategy", payload)
         self.assertNotIn("default_tick_size", payload)
-        self.assertNotIn("pnl_valuation", payload)
+        self.assertNotIn("pnl_mark_signal", payload)
         self.assertEqual(
             payload["post_trade"]["jsonl_path"],
             "/data/post_trade/kuru_xaut0usdc/qty_0p002_edge_2bps.jsonl",
@@ -76,7 +76,7 @@ class KuruXaut0RuntimeConfigTests(unittest.TestCase):
             {"KURU.XAUT0USDC", "OKX.XAUUSDTP", "BINANCE.XAUTUSDTP"},
         )
         signal_ids = {signal["id"] for signal in strategy["signals"]}
-        self.assertIn(strategy["pnl_valuation"], signal_ids)
+        self.assertIn(strategy["pnl_mark_signal"], signal_ids)
         self.assertIn(actor["valuation"], signal_ids)
 
     def test_strategy_hash_is_deterministic_for_canonical_payload(self) -> None:

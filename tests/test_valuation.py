@@ -87,7 +87,7 @@ class SignalSerializationTests(unittest.TestCase):
 
         payload = Strategy(
             actors=[quoter],
-            pnl_valuation=Midpoint("KURU.MONUSDC"),
+            pnl_mark_signal=Midpoint("KURU.MONUSDC"),
             pnl_monitor_params={"drawdown_reduce": 500, "drawdown_shutdown": 1000},
         ).to_dict()
 
@@ -180,7 +180,7 @@ class SignalSerializationTests(unittest.TestCase):
         )
         strategy = Strategy(
             actors=[quoter],
-            pnl_valuation=Midpoint("KURU.MONUSDC"),
+            pnl_mark_signal=Midpoint("KURU.MONUSDC"),
             pnl_monitor_params={"drawdown_reduce": 500, "drawdown_shutdown": 1000},
         )
 
