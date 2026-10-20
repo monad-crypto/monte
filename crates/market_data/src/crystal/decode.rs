@@ -3,14 +3,14 @@ use algo_mm_core::Side;
 use algo_mm_engine::BookSnapshot;
 use algo_mm_feed::{FeedBookLevel, TradeUpdate};
 pub(crate) use algo_mm_venues::evm::abi::event_topic_hex as topic;
+use algo_mm_venues::evm::abi::function_selector_hex;
 use anyhow::{Context, Result, ensure};
 
 pub fn snapshot_call(market: &CrystalMarket) -> Result<String> {
     market.validate()?;
-    let signature = topic("getPriceLevelsFromMid(address,uint256,uint256,uint256)");
     Ok(format!(
         "{}{:0>64}{:064x}{:064x}{:064x}",
-        &signature[..10],
+        function_selector_hex("getPriceLevelsFromMid(address,uint256,uint256,uint256)"),
         &market.address[2..],
         market.distance,
         1,
