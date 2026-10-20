@@ -456,6 +456,9 @@ impl<V: LiveVenue> LiveRuntime<V> {
         packet: MarketDataPacket,
         action_lifecycle_timestamps: ActionLifecycleTimestamps,
     ) -> Result<Vec<StrategyEngineCycle>, CliError> {
+        let Some(packet) = without_seeded_snapshots(packet, &self.runner.engine.market_data) else {
+            return Ok(Vec::new());
+        };
         let (cycles, order_event_cycles) = {
             let mut handler = LiveRuntimeLoopHandler {
                 runner: &mut self.runner,

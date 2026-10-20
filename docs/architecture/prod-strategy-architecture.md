@@ -354,7 +354,14 @@ order id, the runtime adds that id immediately. The receipt normally arrives
 before the order appears in finalized market data, so this is what lets an
 immediate post-ack cancel go out. Later order-level market data removes the id
 when the order's remaining size reaches zero because of a fill, cancel, or other
-book removal. Each minute's book snapshot replaces the set.
+book removal. Book snapshots never change the set: market data lags our
+receipts, so a snapshot can predate an order a receipt has already confirmed,
+and dropping it would expire the cancel locally and leave the order resting on
+chain.
+
+The live runtime applies only the first snapshot of each feed, to seed its book,
+and then follows incremental updates. Later snapshots are dropped rather than
+used to resync, since the runtime does not yet detect missed messages.
 
 This guard is deliberately separate from normal venue responses. If a cancel
 transaction was already sent and later reverts because the order filled first,

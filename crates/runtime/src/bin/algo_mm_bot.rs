@@ -1,7 +1,8 @@
 use algo_mm_config::{RuntimeConfig, VenueConfig};
 use algo_mm_core::{ActionLifecycleTimestamps, ClientOrderId, InstrumentId, VenueOrderId};
 use algo_mm_engine::{
-    ClockTick, EventLoopClockConfig, EventLoopHandler, MarketDataPacket, VenueEventLoop,
+    ClockTick, EventLoopClockConfig, EventLoopHandler, MarketDataEngine, MarketDataPacket,
+    VenueEventLoop,
 };
 use algo_mm_execution::{
     BatchSendError, CANCEL_BATCH_ROLLBACK_REASON, CancelOrderRequest, ExecutionError,
@@ -841,6 +842,9 @@ impl ShadowRuntime {
         packet: MarketDataPacket,
         action_lifecycle_timestamps: ActionLifecycleTimestamps,
     ) -> Result<Vec<StrategyEngineCycle>, CliError> {
+        let Some(packet) = without_seeded_snapshots(packet, &self.runner.engine.market_data) else {
+            return Ok(Vec::new());
+        };
         let cycles = {
             let mut handler = ShadowRuntimeLoopHandler {
                 runner: &mut self.runner,
@@ -992,6 +996,29 @@ impl EventLoopHandler for ShadowRuntimeLoopHandler<'_> {
 
 fn runner_error<E: fmt::Debug>(error: StrategyRunnerError<E>) -> CliError {
     CliError::Shadow(format!("{error:?}"))
+}
+
+/// Drop the snapshots of feeds that are already seeded; `None` if nothing is
+/// left. A live strategy seeds each feed from its first snapshot and then
+/// follows incremental updates only: re-applying every periodic snapshot is a
+/// blind resync, and recovering from missed messages belongs with detecting
+/// them, which the live loop does not do yet.
+fn without_seeded_snapshots(
+    packet: MarketDataPacket,
+    market_data: &MarketDataEngine,
+) -> Option<MarketDataPacket> {
+    let is_seeded_snapshot = |update: &algo_mm_engine::MarketDataUpdate| {
+        update.as_book_snapshot().is_some() && market_data.feed_is_valid(update.instrument())
+    };
+    if !packet.updates().iter().any(is_seeded_snapshot) {
+        return Some(packet);
+    }
+    let updates = packet
+        .into_updates()
+        .into_iter()
+        .filter(|update| !is_seeded_snapshot(update))
+        .collect::<Vec<_>>();
+    (!updates.is_empty()).then(|| MarketDataPacket::new(updates))
 }
 
 fn shadow_subjects(
@@ -1710,6 +1737,62 @@ mod tests {
             ),
         ]));
         assert_eq!(venue.inner.client().gone, vec![VenueOrderId::from("41")]);
+    }
+
+    #[test]
+    fn live_runtimes_ignore_snapshots_of_seeded_feeds() {
+        use algo_mm_engine::MarketDataUpdate;
+        let mut market_data = MarketDataEngine::from_signal_configs(
+            &[],
+            [
+                InstrumentId::from("KURU2.TEST"),
+                InstrumentId::from("COINBASE.TEST"),
+            ],
+            &SignalRegistry::with_builtins(),
+        )
+        .unwrap();
+        let snapshot = |timestamp, price| {
+            MarketDataUpdate::kuru2_order_book_snapshot(algo_mm_engine::BookSnapshot::new(
+                timestamp,
+                "KURU2.TEST",
+                vec![algo_mm_feed::FeedBookLevel::new(
+                    price,
+                    vec![algo_mm_feed::BookOrder::new("1", 1.0)],
+                )],
+                vec![algo_mm_feed::FeedBookLevel::new(
+                    price + 1.0,
+                    vec![algo_mm_feed::BookOrder::new("2", 1.0)],
+                )],
+            ))
+        };
+        let level = |timestamp| {
+            MarketDataUpdate::book_update(
+                "COINBASE.TEST",
+                algo_mm_feed::BookUpdate::new(timestamp, algo_mm_core::Side::Buy, 1.0, 1.0, 0.0),
+            )
+        };
+
+        // The first snapshot seeds the feed, so it passes through.
+        let seed = MarketDataPacket::single(snapshot(10, 100.0));
+        assert_eq!(
+            without_seeded_snapshots(seed.clone(), &market_data),
+            Some(seed.clone())
+        );
+        market_data.on_packet(seed);
+        assert!(market_data.feed_is_valid(&InstrumentId::from("KURU2.TEST")));
+
+        // Later snapshots of that feed are dropped; everything else is kept.
+        assert_eq!(
+            without_seeded_snapshots(
+                MarketDataPacket::new(vec![snapshot(20, 200.0), level(20)]),
+                &market_data
+            ),
+            Some(MarketDataPacket::single(level(20)))
+        );
+        assert_eq!(
+            without_seeded_snapshots(MarketDataPacket::single(snapshot(30, 300.0)), &market_data),
+            None
+        );
     }
 
     /// Market data lags our receipts (the KURU2 recorder follows finalized
