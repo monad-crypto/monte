@@ -380,6 +380,103 @@ class MarketDataSyncTests(unittest.TestCase):
             self.assertEqual(copy_calls[0][1], "copyto")
             self.assertEqual(copy_calls[0][3], "hetzner:team-bucket/market-data/v1/coinbase/events/MON-USD/2026/06/20/100_200.avro")
 
+    def _database_upload_plan(self, root: Path, count: int):
+        rows = []
+        for index in range(count):
+            local_path = self._write_file(root / f"{index}.avro", b"closed")
+            rows.append(
+                DatabaseSegmentRow(
+                    local_path=str(local_path),
+                    object_key=f"market-data/v1/coinbase/events/MON-USD/2026/06/20/{index}.avro",
+                    byte_size=6,
+                    sha256=hashlib.sha256(b"closed").hexdigest(),
+                )
+            )
+        return build_database_upload_plan(rows=rows, store=ObjectStore("hetzner:team-bucket"))
+
+    def _status_updates(self, db_calls: list[list[str]]) -> list[tuple[str, int]]:
+        """(status, row count) of each recorded status-update script."""
+        updates = []
+        for argv in db_calls:
+            script = Path(argv[-1]).read_text(encoding="utf-8")
+            status = script.split("SET status = '", 1)[1].split("'", 1)[0]
+            updates.append((status, script.count("market-data/v1/")))
+        return updates
+
+    def _recording_db_runner(self, db_calls: list[list[str]]):
+        def runner(argv: list[str], *, env: dict[str, str]) -> subprocess.CompletedProcess[str]:
+            # The script lives in a temporary directory removed after the call.
+            copy = Path(self._tmp) / f"update-{len(db_calls)}.sql"
+            copy.write_text(Path(argv[-1]).read_text(encoding="utf-8"), encoding="utf-8")
+            db_calls.append([*argv[:-1], str(copy)])
+            return subprocess.CompletedProcess(argv, 0, "", "")
+
+        return runner
+
+    def test_execute_database_upload_plan_updates_status_once_per_batch(self) -> None:
+        with TemporaryDirectory() as tmp:
+            self._tmp = tmp
+            plan = self._database_upload_plan(Path(tmp), 5)
+            db_calls: list[list[str]] = []
+            copied: list[str] = []
+
+            def fake_copy_runner(argv: list[str]) -> subprocess.CompletedProcess[str]:
+                copied.append(argv[3])
+                return subprocess.CompletedProcess(argv, 0, "", "")
+
+            execute_database_upload_plan(
+                plan,
+                database_url="postgresql://user:pass@example.com/db",
+                runner=fake_copy_runner,
+                db_runner=self._recording_db_runner(db_calls),
+                batch_size=2,
+                concurrency=3,
+            )
+
+            self.assertEqual(sorted(copied), sorted(action.remote_path for action in plan.actions))
+            self.assertEqual(
+                self._status_updates(db_calls),
+                [
+                    ("uploading", 2),
+                    ("uploaded", 2),
+                    ("uploading", 2),
+                    ("uploaded", 2),
+                    ("uploading", 1),
+                    ("uploaded", 1),
+                ],
+            )
+
+    def test_execute_database_upload_plan_records_the_batch_before_a_failed_copy_stops_it(self) -> None:
+        with TemporaryDirectory() as tmp:
+            self._tmp = tmp
+            plan = self._database_upload_plan(Path(tmp), 4)
+            failing = plan.actions[1].remote_path
+            db_calls: list[list[str]] = []
+            copied: list[str] = []
+
+            def fake_copy_runner(argv: list[str]) -> subprocess.CompletedProcess[str]:
+                if argv[3] == failing:
+                    raise subprocess.CalledProcessError(1, argv)
+                copied.append(argv[3])
+                return subprocess.CompletedProcess(argv, 0, "", "")
+
+            with self.assertRaises(subprocess.CalledProcessError):
+                execute_database_upload_plan(
+                    plan,
+                    database_url="postgresql://user:pass@example.com/db",
+                    runner=fake_copy_runner,
+                    db_runner=self._recording_db_runner(db_calls),
+                    batch_size=3,
+                )
+
+            # The rest of the failed batch is marked uploaded; the failed row
+            # stays uploading for the next run, and the next batch never starts.
+            self.assertEqual(len(copied), 2)
+            self.assertNotIn(plan.actions[3].remote_path, copied)
+            self.assertEqual(self._status_updates(db_calls), [("uploading", 3), ("uploaded", 2)])
+            uploaded_script = Path(db_calls[1][-1]).read_text(encoding="utf-8")
+            self.assertNotIn(plan.actions[1].object_key, uploaded_script)
+
     def test_database_upload_sql_helpers(self) -> None:
         query = build_upload_candidate_query_script(
             csv_path="/tmp/segments.csv",
@@ -388,7 +485,7 @@ class MarketDataSyncTests(unittest.TestCase):
             limit=10,
         )
         update = build_status_update_script(
-            object_key="market-data/v1/a.avro",
+            object_keys=["market-data/v1/a.avro", "market-data/v1/o'b.avro"],
             status="uploaded",
             table_name="analytics.market_data_segments",
         )
@@ -398,7 +495,10 @@ class MarketDataSyncTests(unittest.TestCase):
         self.assertIn("LIMIT 10", query)
         self.assertEqual(query.count("\n"), 1)
         self.assertIn("uploaded_at = now()", update)
-        self.assertIn("object_key = 'market-data/v1/a.avro'", update)
+        self.assertIn(
+            "object_key IN ('market-data/v1/a.avro', 'market-data/v1/o''b.avro')",
+            update,
+        )
 
     def test_manifest_upload_plan_only_uploads_manifests(self) -> None:
         with TemporaryDirectory() as tmp:

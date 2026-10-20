@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import argparse
+from concurrent.futures import ThreadPoolExecutor
 import csv
 from dataclasses import dataclass
 import hashlib
@@ -28,6 +29,11 @@ JsonObject = dict[str, Any]
 DEFAULT_DATA_PREFIX = "market-data/v1"
 DEFAULT_CATALOG_PREFIX = "catalog/v1"
 DEFAULT_UPLOAD_STATUSES = ("closed_local", "upload_pending", "uploading")
+# Each status update is a round trip to a remote database and each copy is an
+# rclone process, so a database upload marks a batch at a time and copies in
+# parallel; one at a time it managed about 2,000 files an hour.
+DEFAULT_UPLOAD_BATCH_SIZE = 500
+DEFAULT_UPLOAD_CONCURRENCY = 16
 
 
 @dataclass(frozen=True)
@@ -432,32 +438,59 @@ def execute_database_upload_plan(
     rclone_bin: str = "rclone",
     runner: Runner | None = None,
     db_runner: DbRunner | None = None,
+    batch_size: int = DEFAULT_UPLOAD_BATCH_SIZE,
+    concurrency: int = DEFAULT_UPLOAD_CONCURRENCY,
 ) -> list[subprocess.CompletedProcess[str]]:
+    """Upload `plan` a batch at a time: mark the batch uploading, copy its files
+    in parallel, then mark the files that copied as uploaded.
+
+    A failed copy fails the run after the rest of its batch is recorded; its
+    row stays `uploading`, which the next run selects again.
+    """
+    if batch_size < 1 or concurrency < 1:
+        raise ValueError("batch_size and concurrency must be positive")
     runner = runner or _run_checked
     db_runner = db_runner or _run_db_checked
     env = os.environ.copy()
     env.update(libpq_env_from_database_url(database_url))
+
+    def set_status(object_keys: list[str], status: str) -> None:
+        update_segment_status(
+            object_keys=object_keys,
+            status=status,
+            database_env=env,
+            table_name=table_name,
+            psql_bin=psql_bin,
+            runner=db_runner,
+        )
+
     results: list[subprocess.CompletedProcess[str]] = []
-    for action in plan.actions:
-        if action.object_key is None:
-            raise ValueError("database upload action is missing object_key")
-        update_segment_status(
-            object_key=action.object_key,
-            status="uploading",
-            database_env=env,
-            table_name=table_name,
-            psql_bin=psql_bin,
-            runner=db_runner,
-        )
-        results.append(runner([rclone_bin, "copyto", action.local_path, action.remote_path]))
-        update_segment_status(
-            object_key=action.object_key,
-            status="uploaded",
-            database_env=env,
-            table_name=table_name,
-            psql_bin=psql_bin,
-            runner=db_runner,
-        )
+    with ThreadPoolExecutor(max_workers=concurrency) as pool:
+        for start in range(0, len(plan.actions), batch_size):
+            batch = plan.actions[start : start + batch_size]
+            object_keys: list[str] = []
+            for action in batch:
+                if action.object_key is None:
+                    raise ValueError("database upload action is missing object_key")
+                object_keys.append(action.object_key)
+            set_status(object_keys, "uploading")
+            futures = [
+                pool.submit(runner, [rclone_bin, "copyto", action.local_path, action.remote_path])
+                for action in batch
+            ]
+            uploaded: list[str] = []
+            failure: BaseException | None = None
+            for object_key, future in zip(object_keys, futures):
+                try:
+                    results.append(future.result())
+                except Exception as error:
+                    failure = failure or error
+                else:
+                    uploaded.append(object_key)
+            if uploaded:
+                set_status(uploaded, "uploaded")
+            if failure is not None:
+                raise failure
     return results
 
 
@@ -558,7 +591,7 @@ def read_database_segment_rows(csv_path: str | Path) -> list[DatabaseSegmentRow]
 
 def update_segment_status(
     *,
-    object_key: str,
+    object_keys: list[str],
     status: str,
     database_env: dict[str, str],
     table_name: str,
@@ -569,7 +602,7 @@ def update_segment_status(
         script_path = Path(tmp) / "update-status.sql"
         script_path.write_text(
             build_status_update_script(
-                object_key=object_key,
+                object_keys=object_keys,
                 status=status,
                 table_name=table_name,
             ),
@@ -580,7 +613,7 @@ def update_segment_status(
 
 def build_status_update_script(
     *,
-    object_key: str,
+    object_keys: list[str],
     status: str,
     table_name: str,
 ) -> str:
@@ -593,7 +626,7 @@ def build_status_update_script(
     return f"""UPDATE {table}
 SET status = {_sql_literal(status)}{timestamp_update},
     updated_at = now()
-WHERE object_key = {_sql_literal(object_key)};
+WHERE object_key IN ({", ".join(_sql_literal(key) for key in object_keys)});
 """
 
 
@@ -749,6 +782,8 @@ def main(argv: list[str] | None = None) -> int:
                 table_name=args.table_name,
                 psql_bin=args.psql_bin,
                 rclone_bin=args.rclone_bin,
+                batch_size=args.upload_batch_size,
+                concurrency=args.upload_concurrency,
             )
             print(
                 json.dumps(
@@ -852,6 +887,18 @@ def _arg_parser() -> argparse.ArgumentParser:
         "--verify-local-sha256",
         action="store_true",
         help="hash each local file before upload and skip mismatches",
+    )
+    upload_db.add_argument(
+        "--upload-batch-size",
+        type=int,
+        default=DEFAULT_UPLOAD_BATCH_SIZE,
+        help="files per status update",
+    )
+    upload_db.add_argument(
+        "--upload-concurrency",
+        type=int,
+        default=DEFAULT_UPLOAD_CONCURRENCY,
+        help="parallel rclone copies",
     )
     upload_db.add_argument("--psql-bin", default="psql")
     upload_db.add_argument("--execute", action="store_true")
