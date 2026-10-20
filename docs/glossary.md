@@ -14,7 +14,7 @@ persisted name once.
 - [Market Data Recording](#market-data-recording)
 - [Venues And Instruments](#venues-and-instruments)
 - [The Engine](#the-engine)
-- [Replay, Signal Replay, And Simulation](#replay-signal-replay-and-simulation)
+- [Activities: Replay Vs Live](#activities-replay-vs-live)
 - [Strategies And Actors](#strategies-and-actors)
 - [Strategy Status](#strategy-status)
 - [Orders](#orders)
@@ -31,7 +31,7 @@ Replaces: listener, capture writer, capture service, market data writer,
 feed writer, `*_market_data_writer`, and, for Kuru, Perpl, and Drake,
 `kuru_historical_market_data_writer`, `perpl_backfill`, `drake_backfill`
 (production runs these as recorders). Retire "capture" entirely; it also
-named the research tool now called [signal replay](#replay-signal-replay-and-simulation).
+named the research tool now called [signal sampling](#activities-replay-vs-live).
 
 **Backfill**: a bounded run that records a past time range. A backfill
 writes the same segments a recorder would. Never use it for a process that
@@ -111,7 +111,7 @@ when it holds the canonical symbol.
 ## The Engine
 
 **Engine**: `MarketDataEngine`. It owns one Feed per instrument and the
-signal graph, and runs the packet callbacks. Signal replay, simulation, and
+signal graph, and runs the packet callbacks. Signal sampling, simulation, and
 live trading all drive the same Engine. A bare "engine" means this and
 nothing else; say `StrategyEngine` in full, and the on-chain recorder core
 is not an engine.
@@ -150,25 +150,34 @@ Replaces: `pnl_valuation`.
 **Tick** means a price increment only.
 Replaces: "tick" for time (`ClockTick`, `on_clock_tick`).
 
-## Replay, Signal Replay, And Simulation
+## Activities: Replay Vs Live
 
-Each step builds on the one before it.
+Name each activity by what it does, and qualify it with **replay** or
+**live** only when the mode matters:
+
+| | Replay (archived segments) | Live (real time) |
+|---|---|---|
+| Record raw data | backfill | recording |
+| Sample signals into a table | signal sampling | live signal sampling (not built) |
+| Run a strategy | strategy simulation | live trading |
 
 **Replay**: reading segments back as an ordered packet stream
-(`market_data::replay`).
+(`market_data::replay`). Every replay-column activity is built on it.
 
 **Feed replay**: replay into the Engine's Feeds only, printing book state
 (`feed_replay`).
 
-**Signal replay**: replay through the Engine and signal graph, emitting a
-row whenever a sampler fires, with lookahead columns appended. Its output is
-a **signal table**. Signal replay tests, market stats, and model fitting are
-all built on it.
+**Signal sampling**: replay through the Engine and signal graph, delivering
+callbacks to the signals; whenever a sampler fires, write a **sample**: one
+row with one column per output signal, plus lookahead columns. Its output is
+a **sample table** (`samples.csv`). Signal sampling tests, market stats, and
+model fitting are all built on it. In code: the `signal_sampling` binary,
+`SignalSamplingSpec`, and `SignalSampling.run(spec)`.
 Replaces: SignalDump, `signal_dump`, data capture, `DataCaptureSpec`,
-`DataCaptureConfig`, `capture_data()`, capture mode, `capture.csv`,
-`SIGNAL_CAPTURE_ROOT`, the `algo_trading.capture` package.
+`Capturer.capture_data()`, capture mode, `capture.csv`,
+`SIGNAL_CAPTURE_ROOT`, the `algo_trading.capture` package, signal table.
 
-**Sampler**: decides when signal replay emits a row (`TradeSampler`,
+**Sampler**: decides when signal sampling writes a sample (`TradeSampler`,
 `ClockSampler`, `EOPSignalSampler`, ...). Not a "trigger".
 
 **Lookahead**: a column holding a signal's value at a later time, used as a
@@ -280,23 +289,23 @@ two parts: the **viewer server** (`crates/market_data_viewer`, unit
 stats. "The dashboard" means this.
 Replaces: availability dashboard, capture dashboard.
 
-**Signal Viewer**: the browser view of a signal replay trace
+**Signal Viewer**: the browser view of a signal sampling trace
 (`--trace-json`).
 
-**Market stats**: the hourly job that runs signal replay over recent
+**Market stats**: the hourly job that runs signal sampling over recent
 segments and feeds the Data Dashboard stats page.
 
 ## Tests
 
 **Fixture**: a checked-in expected output that a test compares against:
-signal tables, simulation actions/responses/states/results.
+sample tables, simulation actions/responses/states/results.
 
 **Test data**: checked-in inputs a test reads, such as
 `tests/fixtures/market_data`. Not a fixture, even though it currently lives
 under `tests/fixtures/`.
 
-**Signal replay test**: a test that runs signal replay and compares the
-signal table to a fixture.
+**Signal sampling test**: a test that runs signal sampling and compares the
+sample table to a fixture.
 Replaces: capture test, data capture test.
 
 **Simulation test**: a test that runs strategy simulation and compares its
