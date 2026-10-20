@@ -93,7 +93,15 @@ def rpc_server():
     class Handler(BaseHTTPRequestHandler):
         def log_message(self, *_args): pass
         def do_POST(self):
-            request = json.loads(self.rfile.read(int(self.headers['Content-Length'])))
+            body = json.loads(self.rfile.read(int(self.headers['Content-Length'])))
+            # The shared JSON-RPC client sends batches as a JSON array.
+            response = [self.answer(r) for r in body] if isinstance(body, list) else self.answer(body)
+            payload = json.dumps(response).encode()
+            self.send_response(200)
+            self.send_header('Content-Length', str(len(payload)))
+            self.end_headers()
+            self.wfile.write(payload)
+        def answer(self, request):
             method, params = request['method'], request['params']
             if method == 'eth_blockNumber':
                 result = hex(FIRST_BLOCK+LAST_OFFSET)
@@ -113,11 +121,7 @@ def rpc_server():
                           and r['topics'][0] in f['topics'][0] and r['address'] == f['address']]
             else:
                 raise AssertionError(method)
-            payload = json.dumps({'jsonrpc':'2.0', 'id':request['id'], 'result':result}).encode()
-            self.send_response(200)
-            self.send_header('Content-Length', str(len(payload)))
-            self.end_headers()
-            self.wfile.write(payload)
+            return {'jsonrpc':'2.0', 'id':request['id'], 'result':result}
     server = ThreadingHTTPServer(('127.0.0.1',0),Handler)
     thread = threading.Thread(target=server.serve_forever,daemon=True)
     thread.start()
