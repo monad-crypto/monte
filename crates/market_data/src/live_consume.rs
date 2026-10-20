@@ -350,7 +350,11 @@ fn parse_normalized_update(
             let bids = book_levels(value, &["bids"])?;
             let asks = book_levels(value, &["asks"])?;
             let snapshot = BookSnapshot::new(timestamp_ns, instrument, bids, asks);
-            Ok(vec![MarketDataUpdate::book_snapshot(snapshot)])
+            if value.get("recorder").and_then(JsonValue::as_bool) == Some(true) {
+                Ok(vec![MarketDataUpdate::recorder_book_snapshot(snapshot)])
+            } else {
+                Ok(vec![MarketDataUpdate::book_snapshot(snapshot)])
+            }
         }
         "bookdelta" => {
             let update = book_update_from_value(value, timestamp_ns)?;

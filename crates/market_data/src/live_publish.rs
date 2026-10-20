@@ -159,6 +159,9 @@ pub enum LiveMarketDataUpdate {
     BookSnapshot {
         bids: Vec<LiveBookLevel>,
         asks: Vec<LiveBookLevel>,
+        /// A recorder's book snapshot rather than a venue snapshot, so a live
+        /// consumer can apply it to seed and ignore it afterwards.
+        recorder: bool,
     },
     BookDelta {
         side: LiveSide,
@@ -246,10 +249,12 @@ pub fn live_updates_from_market_data_updates(
 }
 
 fn live_update_from_market_data_update(update: MarketDataUpdate) -> Option<LiveMarketDataUpdate> {
+    let recorder = update.is_recorder_book_snapshot();
     let source_event_type = update.header.source_event_type;
     match update.payload {
         MarketDataUpdatePayload::Snapshot(SnapshotUpdate::BookSnapshot(snapshot)) => {
             Some(LiveMarketDataUpdate::BookSnapshot {
+                recorder,
                 bids: snapshot
                     .bids
                     .iter()
@@ -517,11 +522,21 @@ fn market_data_envelope(meta: LiveEnvelopeMeta, updates: Vec<LiveMarketDataUpdat
 
 fn update_json(update: LiveMarketDataUpdate) -> JsonValue {
     match update {
-        LiveMarketDataUpdate::BookSnapshot { bids, asks } => json!({
-            "type": "BookSnapshot",
-            "bids": bids.into_iter().map(level_json).collect::<Vec<_>>(),
-            "asks": asks.into_iter().map(level_json).collect::<Vec<_>>(),
-        }),
+        LiveMarketDataUpdate::BookSnapshot {
+            bids,
+            asks,
+            recorder,
+        } => {
+            let mut value = json!({
+                "type": "BookSnapshot",
+                "bids": bids.into_iter().map(level_json).collect::<Vec<_>>(),
+                "asks": asks.into_iter().map(level_json).collect::<Vec<_>>(),
+            });
+            if recorder {
+                value["recorder"] = json!(true);
+            }
+            value
+        }
         LiveMarketDataUpdate::BookDelta {
             side,
             price,
@@ -1094,6 +1109,43 @@ mod tests {
         let bid = &envelope["updates"][0]["bids"][0];
         assert_eq!(bid["quantity"], json!(5.0));
         assert_eq!(bid.get("orders"), None);
+    }
+
+    /// A live strategy seeds from a recorder's book snapshot and then ignores
+    /// them, but applies every venue snapshot, so the two must stay distinct.
+    #[test]
+    fn recorder_book_snapshots_stay_distinct_from_venue_snapshots_live() {
+        let snapshot = |instrument: &str| {
+            BookSnapshot::new(
+                7,
+                InstrumentId::from(instrument),
+                vec![FeedBookLevel::aggregate(1.0, 2.0)],
+                vec![FeedBookLevel::aggregate(1.1, 3.0)],
+            )
+        };
+        let round_trip = |update: MarketDataUpdate| {
+            let envelope = market_data_envelope(
+                LiveEnvelopeMeta::new("kuru2", "WETHUSDC", 1, "session-1", 11, 12),
+                live_updates_from_market_data_updates(vec![update]),
+            );
+            let parsed = parse_market_data_envelope(envelope.to_string().as_bytes())
+                .unwrap()
+                .unwrap();
+            (envelope, parsed.packet.unwrap().updates()[0].clone())
+        };
+
+        let (envelope, recorder) = round_trip(MarketDataUpdate::kuru2_order_book_snapshot(
+            snapshot("KURU2.WETHUSDC"),
+        ));
+        assert_eq!(envelope["updates"][0]["recorder"], json!(true));
+        assert!(recorder.as_book_snapshot().is_some());
+        assert!(recorder.is_recorder_book_snapshot());
+
+        let (envelope, venue) =
+            round_trip(MarketDataUpdate::book_snapshot(snapshot("BINANCE.ETHUSDT")));
+        assert!(envelope["updates"][0].get("recorder").is_none());
+        assert!(venue.as_book_snapshot().is_some());
+        assert!(!venue.is_recorder_book_snapshot());
     }
 
     #[test]

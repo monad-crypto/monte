@@ -359,9 +359,12 @@ receipts, so a snapshot can predate an order a receipt has already confirmed,
 and dropping it would expire the cancel locally and leave the order resting on
 chain.
 
-The live runtime applies only the first snapshot of each feed, to seed its book,
-and then follows incremental updates. Later snapshots are dropped rather than
-used to resync, since the runtime does not yet detect missed messages.
+The live runtime seeds each order-by-order feed from the first book snapshot its
+recorder publishes, and then follows incremental updates. The recorder's later
+once-a-minute book snapshots are dropped rather than used to resync, since the
+runtime does not yet detect missed messages. Venue snapshots are always applied:
+Binance, for one, sends every book update as a venue snapshot. The live message
+marks a recorder's book snapshot with `"recorder": true`.
 
 This guard is deliberately separate from normal venue responses. If a cancel
 transaction was already sent and later reverts because the order filled first,

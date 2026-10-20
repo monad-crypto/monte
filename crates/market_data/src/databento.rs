@@ -438,7 +438,11 @@ impl MarketRuntime {
                 let asks = finite_positive_level(*ask_price, *ask_size)
                     .map(|level| vec![level])
                     .unwrap_or_default();
-                vec![LiveMarketDataUpdate::BookSnapshot { bids, asks }]
+                vec![LiveMarketDataUpdate::BookSnapshot {
+                    bids,
+                    asks,
+                    recorder: false,
+                }]
             }
             DatabentoPayload::Trade { side, price, size } => self
                 .side_inferer

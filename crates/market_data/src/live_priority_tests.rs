@@ -19,6 +19,7 @@ fn perpl_snapshot_and_priority_survive_live_transport() {
     changed.queue_sequence = Some(3);
     let updates = vec![
         LiveMarketDataUpdate::BookSnapshot {
+            recorder: false,
             bids: vec![level],
             asks: vec![],
         },

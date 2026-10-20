@@ -86,7 +86,11 @@ impl SourceExchange {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum GenericSourceEventType {
+    /// A venue snapshot: a full book image the venue sent.
     BookSnapshot,
+    /// A recorder's book snapshot, as live consumers receive it. Replay keeps
+    /// the venue's own `OrderBookSnapshot` type instead.
+    RecorderBookSnapshot,
     LevelUpdate,
     PublicTrade,
 }
@@ -479,6 +483,20 @@ impl MarketDataUpdate {
         )
     }
 
+    /// A recorder's book snapshot from a live stream, where the venue's own
+    /// snapshot type is not carried.
+    pub fn recorder_book_snapshot(snapshot: BookSnapshot) -> Self {
+        let header = MarketUpdateHeader::new(
+            snapshot.timestamp,
+            snapshot.instrument.clone(),
+            SourceEventType::Generic(GenericSourceEventType::RecorderBookSnapshot),
+        );
+        Self::new(
+            header,
+            MarketDataUpdatePayload::Snapshot(SnapshotUpdate::BookSnapshot(snapshot)),
+        )
+    }
+
     pub fn book_update(instrument: impl Into<InstrumentId>, update: BookUpdate) -> Self {
         let instrument = instrument.into();
         let header = MarketUpdateHeader::new(
@@ -843,6 +861,20 @@ impl MarketDataUpdate {
             }
             _ => None,
         }
+    }
+
+    /// Whether this is a recorder's book snapshot (the periodic image an
+    /// order-by-order recorder writes) rather than a venue snapshot.
+    pub fn is_recorder_book_snapshot(&self) -> bool {
+        matches!(
+            self.header.source_event_type,
+            SourceEventType::Generic(GenericSourceEventType::RecorderBookSnapshot)
+                | SourceEventType::Kuru(KuruSourceEventType::OrderBookSnapshot)
+                | SourceEventType::Kuru2(Kuru2SourceEventType::OrderBookSnapshot)
+                | SourceEventType::Perpl(PerplSourceEventType::OrderBookSnapshot)
+                | SourceEventType::Drake(DrakeSourceEventType::OrderBookSnapshot)
+                | SourceEventType::Crystal(CrystalSourceEventType::OrderBookSnapshot)
+        )
     }
 
     pub fn as_book_update(&self) -> Option<&BookUpdate> {

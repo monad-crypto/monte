@@ -842,7 +842,9 @@ impl ShadowRuntime {
         packet: MarketDataPacket,
         action_lifecycle_timestamps: ActionLifecycleTimestamps,
     ) -> Result<Vec<StrategyEngineCycle>, CliError> {
-        let Some(packet) = without_seeded_snapshots(packet, &self.runner.engine.market_data) else {
+        let Some(packet) =
+            without_seeded_recorder_snapshots(packet, &self.runner.engine.market_data)
+        else {
             return Ok(Vec::new());
         };
         let cycles = {
@@ -998,17 +1000,19 @@ fn runner_error<E: fmt::Debug>(error: StrategyRunnerError<E>) -> CliError {
     CliError::Shadow(format!("{error:?}"))
 }
 
-/// Drop the snapshots of feeds that are already seeded; `None` if nothing is
-/// left. A live strategy seeds each feed from its first snapshot and then
-/// follows incremental updates only: re-applying every periodic snapshot is a
-/// blind resync, and recovering from missed messages belongs with detecting
-/// them, which the live loop does not do yet.
-fn without_seeded_snapshots(
+/// Drop recorders' book snapshots for feeds that are already seeded; `None` if
+/// nothing is left. An order-by-order recorder publishes a book snapshot every
+/// minute; a live strategy seeds from the first and then follows incremental
+/// updates only, since re-applying each one is a blind resync and recovering
+/// from missed messages belongs with detecting them, which the live loop does
+/// not do yet. Venue snapshots (Binance sends every book update as one) are
+/// always applied.
+fn without_seeded_recorder_snapshots(
     packet: MarketDataPacket,
     market_data: &MarketDataEngine,
 ) -> Option<MarketDataPacket> {
     let is_seeded_snapshot = |update: &algo_mm_engine::MarketDataUpdate| {
-        update.as_book_snapshot().is_some() && market_data.feed_is_valid(update.instrument())
+        update.is_recorder_book_snapshot() && market_data.feed_is_valid(update.instrument())
     };
     if !packet.updates().iter().any(is_seeded_snapshot) {
         return Some(packet);
@@ -1740,13 +1744,14 @@ mod tests {
     }
 
     #[test]
-    fn live_runtimes_ignore_snapshots_of_seeded_feeds() {
+    fn live_runtimes_ignore_recorder_snapshots_of_seeded_feeds() {
         use algo_mm_engine::MarketDataUpdate;
         let mut market_data = MarketDataEngine::from_signal_configs(
             &[],
             [
                 InstrumentId::from("KURU2.TEST"),
                 InstrumentId::from("COINBASE.TEST"),
+                InstrumentId::from("BINANCE.TEST"),
             ],
             &SignalRegistry::with_builtins(),
         )
@@ -1765,6 +1770,14 @@ mod tests {
                 )],
             ))
         };
+        let venue_snapshot = |timestamp, price| {
+            MarketDataUpdate::book_snapshot(algo_mm_engine::BookSnapshot::new(
+                timestamp,
+                "BINANCE.TEST",
+                vec![algo_mm_feed::FeedBookLevel::aggregate(price, 1.0)],
+                vec![algo_mm_feed::FeedBookLevel::aggregate(price + 1.0, 1.0)],
+            ))
+        };
         let level = |timestamp| {
             MarketDataUpdate::book_update(
                 "COINBASE.TEST",
@@ -1775,22 +1788,37 @@ mod tests {
         // The first snapshot seeds the feed, so it passes through.
         let seed = MarketDataPacket::single(snapshot(10, 100.0));
         assert_eq!(
-            without_seeded_snapshots(seed.clone(), &market_data),
+            without_seeded_recorder_snapshots(seed.clone(), &market_data),
             Some(seed.clone())
         );
         market_data.on_packet(seed);
         assert!(market_data.feed_is_valid(&InstrumentId::from("KURU2.TEST")));
 
-        // Later snapshots of that feed are dropped; everything else is kept.
+        // A venue snapshot is how Binance sends every book update, so it is
+        // applied however long the feed has been seeded.
+        let binance = MarketDataPacket::single(venue_snapshot(15, 50.0));
+        market_data.on_packet(binance.clone());
+        assert!(market_data.feed_is_valid(&InstrumentId::from("BINANCE.TEST")));
+        let binance = MarketDataPacket::single(venue_snapshot(16, 51.0));
         assert_eq!(
-            without_seeded_snapshots(
+            without_seeded_recorder_snapshots(binance.clone(), &market_data),
+            Some(binance)
+        );
+
+        // Later book snapshots of the seeded feed are dropped; everything
+        // else is kept.
+        assert_eq!(
+            without_seeded_recorder_snapshots(
                 MarketDataPacket::new(vec![snapshot(20, 200.0), level(20)]),
                 &market_data
             ),
             Some(MarketDataPacket::single(level(20)))
         );
         assert_eq!(
-            without_seeded_snapshots(MarketDataPacket::single(snapshot(30, 300.0)), &market_data),
+            without_seeded_recorder_snapshots(
+                MarketDataPacket::single(snapshot(30, 300.0)),
+                &market_data
+            ),
             None
         );
     }

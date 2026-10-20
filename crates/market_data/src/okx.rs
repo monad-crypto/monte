@@ -418,6 +418,7 @@ impl MarketRuntime {
         .with_source_sequence(event.source_sequence);
         let updates = match event.payload {
             OkxPayload::Snapshot { bids, asks } => vec![LiveMarketDataUpdate::BookSnapshot {
+                recorder: false,
                 bids: bids
                     .into_iter()
                     .map(|level| LiveBookLevel::new(level.price, level.size))

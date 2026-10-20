@@ -428,6 +428,7 @@ impl MarketRuntime {
         let updates = match event.payload {
             CoinbasePayload::Snapshot { bids, asks } => {
                 vec![LiveMarketDataUpdate::BookSnapshot {
+                    recorder: false,
                     bids: bids
                         .into_iter()
                         .map(|level| LiveBookLevel::new(level.price, level.size))

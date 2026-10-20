@@ -407,6 +407,7 @@ impl MarketRuntime {
         .with_market_type("perp");
         let updates = match event.payload {
             HyperliquidPayload::L2Book { bids, asks } => vec![LiveMarketDataUpdate::BookSnapshot {
+                recorder: false,
                 bids: bids
                     .into_iter()
                     .map(|level| LiveBookLevel::new(level.price, level.size))
