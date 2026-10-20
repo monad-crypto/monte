@@ -1006,9 +1006,11 @@ Crystal, Kuru, KURU2, Perpl, and Drake all use it.
   at or after the window end is processed. Files are named
   `<window_start_ns>_<window_end_ns>`, so consecutive files leave no gap; the
   first file of a run starts at its first block (or the window start when that
-  block opens the window), and a bounded run's last file ends at `END_BLOCK`
-  (or the window end when `END_BLOCK` is the window's last block). A window
-  without events still gets an empty incremental file.
+  block opens the window). A bounded run writes only the windows it closes:
+  when `END_BLOCK` falls partway through a window, that window is left
+  unwritten, and the next run, live or bounded, records it whole from the
+  snapshot before it. A window without events still gets an empty incremental
+  file.
 - **Snapshots**: one per market per minute, holding the book after the last
   block before the minute boundary and stamped on the minute; a seed snapshot
   opens each run. A venue that bounds which timestamps it persists, through
@@ -1018,7 +1020,11 @@ Crystal, Kuru, KURU2, Perpl, and Drake all use it.
   newest snapshot at or before the target, with at most the minute of blocks
   after it re-recorded. The publish frontier comes from the window file names
   on disk, so a replayed window that was already published is rebuilt in memory
-  and not rewritten. Crystal and Drake can also walk the chain when the archive
+  and not rewritten. An archive whose newest files end partway through a
+  window, as bounded runs used to leave it, is refused at startup, since
+  that window would be replayed and the rest of it never written; remove
+  those files (and their segment index rows, if not uploaded yet) and the
+  window is re-recorded as one file. Crystal and Drake can also walk the chain when the archive
   has nothing for a market; Perpl cannot, and keeps only its expired-order
   metadata (`perpl/checkpoint/expired_orders.json`), which no snapshot carries.
   KURU2 cannot either, so its first run must start at market deployment.

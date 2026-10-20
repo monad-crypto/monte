@@ -340,9 +340,13 @@ fn window_name(window: i64) -> String {
 }
 
 async fn bounded(root: &Path, quiet: std::ops::Range<u64>, end: u64) {
+    bounded_from(root, quiet, 1_000, end).await;
+}
+
+async fn bounded_from(root: &Path, quiet: std::ops::Range<u64>, start: u64, end: u64) {
     let source = FakeSource { quiet };
     let settings = settings(root, false);
-    let mut engine = Engine::open(venue(), &source, &settings, 1_000)
+    let mut engine = Engine::open(venue(), &source, &settings, start)
         .await
         .unwrap();
     engine
@@ -431,6 +435,102 @@ async fn follow_polls_and_restarts_publish_the_bounded_files_exactly_once() {
     assert_eq!(files(&root, "incremental"), expected);
     assert_eq!(files(&root, "snapshot"), files(&expected_root, "snapshot"));
     let _ = fs::remove_dir_all(&expected_root);
+    let _ = fs::remove_dir_all(&root);
+}
+
+#[tokio::test]
+async fn a_bounded_run_leaves_the_window_it_stops_partway_through_unwritten() {
+    let root = temp_root("bounded_mid_window");
+    bounded(&root, 0..0, 1_000 + 2 * WINDOW_BLOCKS + 500).await;
+    let names: Vec<_> = files(&root, "incremental")
+        .into_iter()
+        .map(|(name, _)| name)
+        .collect();
+    assert_eq!(names, (0..2).map(window_name).collect::<Vec<_>>());
+    assert_eq!(files(&root, "snapshot").len(), 2);
+    let _ = fs::remove_dir_all(&root);
+}
+
+#[tokio::test]
+async fn follow_after_a_bounded_run_that_stopped_mid_window_records_that_window_whole() {
+    let last = 1_000 + 3 * WINDOW_BLOCKS - 1;
+    let expected_root = temp_root("handoff_expected");
+    bounded(&expected_root, 0..0, last).await;
+
+    let root = temp_root("handoff");
+    bounded(&root, 0..0, 1_000 + 2 * WINDOW_BLOCKS + 500).await;
+    let source = FakeSource { quiet: 0..0 };
+    let settings = settings(&root, true);
+    let mut engine = Engine::open(venue(), &source, &settings, 1_000)
+        .await
+        .unwrap();
+    engine
+        .record_to(&source, &settings, &mut RecordingSink::default(), last + 7)
+        .await
+        .unwrap();
+    assert_eq!(
+        files(&root, "incremental"),
+        files(&expected_root, "incremental")
+    );
+    assert_eq!(files(&root, "snapshot"), files(&expected_root, "snapshot"));
+    let _ = fs::remove_dir_all(&expected_root);
+    let _ = fs::remove_dir_all(&root);
+}
+
+#[tokio::test]
+async fn bounded_runs_that_meet_mid_window_archive_what_one_run_does() {
+    let last = 1_000 + 3 * WINDOW_BLOCKS - 1;
+    let expected_root = temp_root("adjacent_expected");
+    bounded(&expected_root, 0..0, last).await;
+
+    let root = temp_root("adjacent");
+    let split = 1_000 + 2 * WINDOW_BLOCKS + 500;
+    bounded(&root, 0..0, split).await;
+    bounded_from(&root, 0..0, split + 1, last).await;
+    assert_eq!(
+        files(&root, "incremental"),
+        files(&expected_root, "incremental")
+    );
+    assert_eq!(files(&root, "snapshot"), files(&expected_root, "snapshot"));
+    let _ = fs::remove_dir_all(&expected_root);
+    let _ = fs::remove_dir_all(&root);
+}
+
+#[tokio::test]
+async fn an_archive_ending_mid_window_is_refused() {
+    let root = temp_root("frontier_mid_window");
+    bounded(&root, 0..0, 1_000 + 2 * WINDOW_BLOCKS - 1).await;
+    // Stand in for the partial last files a bounded run left before the fix:
+    // window 1 cut off five minutes early in both datasets.
+    let full = window_name(1);
+    let window_end = (W0_S + 2 * 900) * SECOND;
+    let cut = window_end - 300 * SECOND;
+    let partial = full.replace(&window_end.to_string(), &cut.to_string());
+    let mut renamed = 0;
+    let mut dirs = vec![root.join("fake")];
+    while let Some(dir) = dirs.pop() {
+        for entry in fs::read_dir(dir).unwrap() {
+            let path = entry.unwrap().path();
+            if path.is_dir() {
+                dirs.push(path);
+            } else if path.file_name().unwrap() == full.as_str() {
+                fs::rename(&path, path.with_file_name(&partial)).unwrap();
+                renamed += 1;
+            }
+        }
+    }
+    assert_eq!(renamed, 2);
+
+    let source = FakeSource { quiet: 0..0 };
+    for follow in [true, false] {
+        let settings = settings(&root, follow);
+        let start = 1_000 + 2 * WINDOW_BLOCKS;
+        let Err(error) = Engine::open(venue(), &source, &settings, start).await else {
+            panic!("an archive ending mid-window must be refused (follow: {follow})");
+        };
+        let error = error.to_string();
+        assert!(error.contains(&format!("*_{cut}.avro")), "{error}");
+    }
     let _ = fs::remove_dir_all(&root);
 }
 

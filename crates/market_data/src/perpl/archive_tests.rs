@@ -192,7 +192,9 @@ async fn recording_writes_the_expected_archive() {
         .record_to(&source, &settings, &mut NoLive, last)
         .await
         .expect("recording");
-    engine.finish(&source, &settings).await.expect("finish");
+    // The recorded chain ends partway through its only window, which a
+    // bounded run leaves unwritten; publish it anyway to pin the rows.
+    engine.publish_open_window(&settings).expect("publish");
 
     let produced = serde_json::to_string_pretty(&archive(&root)).unwrap();
     let expected_path = fixture_path("archive.json");

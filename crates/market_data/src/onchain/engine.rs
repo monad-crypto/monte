@@ -13,7 +13,7 @@ use super::live::LiveSink;
 use super::source::LogSource;
 use super::{BlockRef, MarketKey, OnchainVenue, Seed, SeedBlock};
 use crate::evm_rpc::{RpcLog, parse_hex_u64};
-use anyhow::{Result, ensure};
+use anyhow::{Result, bail, ensure};
 use apache_avro::{Codec, types::Value as AvroValue};
 use std::{collections::BTreeMap, path::Path};
 
@@ -104,6 +104,10 @@ impl<V: OnchainVenue> Engine<V> {
         start: u64,
     ) -> Result<Self> {
         ensure!(start > 0, "START_BLOCK must be positive");
+        let frontier = Self::published_frontier(&venue, settings)?;
+        if let Some(end) = frontier {
+            Self::ensure_window_aligned(&venue, settings, end)?;
+        }
         let before = source.block(start - 1).await?;
         let target = match settings.follow {
             // Live recording resumes as late as the archive allows.
@@ -162,7 +166,6 @@ impl<V: OnchainVenue> Engine<V> {
             }
         };
         let resume = last_block.number + 1;
-        let frontier = Self::published_frontier(&venue, settings)?;
         let mut engine = Self::new(venue, state, last_block);
         engine.published_through_ns = frontier.unwrap_or(i64::MIN);
         let first = source.block(resume).await?;
@@ -208,6 +211,27 @@ impl<V: OnchainVenue> Engine<V> {
             }
         }
         Ok(newest)
+    }
+
+    /// Refuse an archive whose newest files end partway through a window, as
+    /// a bounded run that stopped mid-window used to leave it. That window
+    /// starts before the frontier, so it would be replayed and never written,
+    /// losing everything after the frontier up to the window end.
+    fn ensure_window_aligned(venue: &V, settings: &EngineSettings<'_>, end: i64) -> Result<()> {
+        if end.rem_euclid(settings.segment_ns) == 0 {
+            return Ok(());
+        }
+        let window_start = floor(end, settings.segment_ns);
+        bail!(
+            "{exchange}: the newest files under {root} end at {end}, partway through the \
+             window {window_start}..{window_end}. Recording would skip the rest of that \
+             window. Remove the files named `*_{end}.avro` (and their segment index rows, \
+             if they are not uploaded yet), then restart: the window is re-recorded as one \
+             file from the snapshot before it.",
+            exchange = venue.exchange(),
+            root = settings.root.join(venue.datasets().root_dir).display(),
+            window_end = window_start + settings.segment_ns,
+        )
     }
 
     fn window_at(&self, start_ns: i64, file_start_ns: i64) -> Window {
@@ -327,9 +351,12 @@ impl<V: OnchainVenue> Engine<V> {
         Ok(())
     }
 
-    /// Publish the open window as it stands; a bounded run ends with this.
-    /// The file ends at the last applied block, or at the window end when that
-    /// block was the window's last, so adjacent bounded runs leave no gap.
+    /// End a bounded run: publish the open window if the run closed it, that
+    /// is if the last applied block was the window's last. A window the run
+    /// stopped partway through is left unwritten. Writing it would end its file
+    /// mid-window, and the next run, live or bounded, would then skip the whole
+    /// window as already published and lose the rest of it. Left alone, the
+    /// next run re-records it whole from the snapshot before it.
     pub(crate) async fn finish(
         &mut self,
         source: &impl LogSource,
@@ -337,10 +364,28 @@ impl<V: OnchainVenue> Engine<V> {
     ) -> Result<()> {
         let window_end = self.window.start_ns + settings.segment_ns;
         let next = source.block(self.last_block.number + 1).await;
-        let end_ns = match next {
-            Ok(next) if next.timestamp_ns >= window_end => window_end,
-            _ => self.last_block.timestamp_ns,
-        };
+        if matches!(next, Ok(next) if next.timestamp_ns >= window_end) {
+            return self.publish_window(settings, window_end);
+        }
+        if self.window.start_ns >= self.published_through_ns {
+            eprintln!(
+                "{}: block {} does not close the window {}..{window_end}; leaving it \
+                 unwritten for the next run to record whole",
+                self.venue.exchange(),
+                self.last_block.number,
+                self.window.start_ns
+            );
+        }
+        Ok(())
+    }
+
+    /// Publish the open window as it stands, its files ending at the last
+    /// applied block. Only for tests that pin a venue's archive over a
+    /// recorded chain too short to close a window; recording never writes a
+    /// partial last window (see `finish`).
+    #[cfg(test)]
+    pub(crate) fn publish_open_window(&mut self, settings: &EngineSettings<'_>) -> Result<()> {
+        let end_ns = self.last_block.timestamp_ns;
         self.publish_window(settings, end_ns)
     }
 
