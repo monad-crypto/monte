@@ -12,7 +12,7 @@ use algo_mm_signals::{
 #[cfg(feature = "profiling")]
 use algo_mm_signals::{SignalEventPhaseProfile, SignalGraphProfile, TimedCounter};
 use serde_json::Value;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 #[cfg(feature = "profiling")]
 use std::fmt::Write as _;
 #[cfg(feature = "profiling")]
@@ -361,6 +361,9 @@ fn format_ns(ns: u128) -> String {
 pub struct MarketDataEngine {
     pub signal_graph: SignalGraph,
     pub feeds: BTreeMap<InstrumentId, Feed>,
+    /// Feeds whose data is arriving too old to price against. Only the live
+    /// runtime marks these; replay never does.
+    stale_feeds: BTreeSet<InstrumentId>,
     #[cfg(feature = "profiling")]
     profile: MarketDataEngineProfile,
 }
@@ -373,6 +376,7 @@ impl MarketDataEngine {
         let mut engine = Self {
             signal_graph,
             feeds: BTreeMap::new(),
+            stale_feeds: BTreeSet::new(),
             #[cfg(feature = "profiling")]
             profile: MarketDataEngineProfile::default(),
         };
@@ -971,12 +975,31 @@ impl MarketDataEngine {
             .collect()
     }
 
-    /// Whether `instrument`'s feed has been seeded by a snapshot. An unknown
-    /// instrument has no feed to seed, so it is not valid.
+    /// Whether `instrument`'s feed can be priced against: seeded, and not
+    /// marked stale. An unknown instrument has no feed, so it is not valid.
+    /// docs/architecture/feed-validity.md lists every way a feed is invalid.
     pub fn feed_is_valid(&self, instrument: &InstrumentId) -> bool {
-        self.feeds
-            .get(instrument)
-            .is_some_and(|feed| feed.is_valid())
+        !self.stale_feeds.contains(instrument)
+            && self
+                .feeds
+                .get(instrument)
+                .is_some_and(|feed| feed.is_valid())
+    }
+
+    pub fn feed_is_stale(&self, instrument: &InstrumentId) -> bool {
+        self.stale_feeds.contains(instrument)
+    }
+
+    /// Mark `instrument`'s feed stale or fresh. Returns whether that changed
+    /// anything; an instrument with no feed is never marked.
+    pub fn set_feed_stale(&mut self, instrument: &InstrumentId, stale: bool) -> bool {
+        if !self.feeds.contains_key(instrument) {
+            return false;
+        }
+        match stale {
+            true => self.stale_feeds.insert(instrument.clone()),
+            false => self.stale_feeds.remove(instrument),
+        }
     }
 
     fn feed_mut(&mut self, instrument: InstrumentId) -> &mut Feed {

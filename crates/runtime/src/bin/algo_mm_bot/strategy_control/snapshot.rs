@@ -53,7 +53,11 @@ pub(crate) struct StrategyStatusSnapshot {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub(crate) struct StrategyFeedSnapshot {
     pub(crate) instrument: String,
+    /// Seeded and not stale; whether the strategy may price against it.
     pub(crate) valid: bool,
+    /// Its data is arriving too old. A stale feed is also invalid.
+    #[serde(default)]
+    pub(crate) stale: bool,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -158,10 +162,11 @@ fn feed_snapshots(engine: &StrategyEngine) -> Vec<StrategyFeedSnapshot> {
     engine
         .market_data
         .feeds
-        .iter()
-        .map(|(instrument, feed)| StrategyFeedSnapshot {
+        .keys()
+        .map(|instrument| StrategyFeedSnapshot {
             instrument: instrument.to_string(),
-            valid: feed.is_valid(),
+            valid: engine.market_data.feed_is_valid(instrument),
+            stale: engine.market_data.feed_is_stale(instrument),
         })
         .collect()
 }

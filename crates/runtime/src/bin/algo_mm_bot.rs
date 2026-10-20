@@ -842,12 +842,23 @@ impl ShadowRuntime {
         packet: MarketDataPacket,
         action_lifecycle_timestamps: ActionLifecycleTimestamps,
     ) -> Result<Vec<StrategyEngineCycle>, CliError> {
-        let Some(packet) =
+        let mut cycles = Vec::new();
+        let now = now_timestamp_ns();
+        if let Some(change) = update_feed_age(&mut self.runner.engine.market_data, &packet, now) {
+            println!("shadow-live {}", change.message());
+            self.status_dirty = true;
+            if matches!(change, FeedAgeChange::Stale { .. }) {
+                self.strategy_log.error(now, change.message());
+                cycles.push(
+                    self.runner
+                        .cancel_all_for_stale_feed(now)
+                        .map_err(|error| CliError::Shadow(format!("{error:?}")))?,
+                );
+            }
+        }
+        if let Some(packet) =
             without_seeded_recorder_snapshots(packet, &self.runner.engine.market_data)
-        else {
-            return Ok(Vec::new());
-        };
-        let cycles = {
+        {
             let mut handler = ShadowRuntimeLoopHandler {
                 runner: &mut self.runner,
                 action_lifecycle_timestamps,
@@ -856,8 +867,8 @@ impl ShadowRuntime {
             self.event_loop
                 .process_live_packet(packet, &mut handler)
                 .map_err(|error| CliError::Shadow(format!("{error:?}")))?;
-            handler.cycles
-        };
+            cycles.extend(handler.cycles);
+        }
         self.record_market_cycles(&cycles);
         Ok(cycles)
     }
@@ -1007,6 +1018,61 @@ fn runner_error<E: fmt::Debug>(error: StrategyRunnerError<E>) -> CliError {
 /// from missed messages belongs with detecting them, which the live loop does
 /// not do yet. Venue snapshots (Binance sends every book update as one) are
 /// always applied.
+/// Data that arrives older than this marks its feed stale, and so invalid,
+/// until an update younger than this arrives.
+const STALE_FEED_AGE_NS: u64 = 30_000_000_000;
+
+/// A feed going stale or fresh, and how old the data was that did it.
+#[derive(Debug, PartialEq)]
+enum FeedAgeChange {
+    Stale {
+        instrument: InstrumentId,
+        age_ns: u64,
+    },
+    Fresh {
+        instrument: InstrumentId,
+        age_ns: u64,
+    },
+}
+
+impl FeedAgeChange {
+    fn message(&self) -> String {
+        match self {
+            Self::Stale { instrument, age_ns } => format!(
+                "feed {instrument} stale: data arrived {:.1}s old (limit {}s); cancelling open orders and holding until it is fresh",
+                *age_ns as f64 / 1e9,
+                STALE_FEED_AGE_NS / 1_000_000_000
+            ),
+            Self::Fresh { instrument, age_ns } => format!(
+                "feed {instrument} fresh again: data arrived {:.1}s old",
+                *age_ns as f64 / 1e9
+            ),
+        }
+    }
+}
+
+/// Mark the packet's feed stale or fresh by how old its data is on arrival:
+/// wall clock minus the packet's timestamp, which is the block time for an
+/// on-chain venue and the recorder's receive time for the others. A quiet
+/// market sends nothing and so never goes stale; a recorder that has fallen
+/// behind delivers old data and does. See docs/architecture/feed-validity.md.
+fn update_feed_age(
+    market_data: &mut MarketDataEngine,
+    packet: &MarketDataPacket,
+    now_ns: u64,
+) -> Option<FeedAgeChange> {
+    let instrument = packet.instrument().clone();
+    let age_ns = now_ns.saturating_sub(packet.timestamp());
+    let stale = age_ns > STALE_FEED_AGE_NS;
+    if !market_data.set_feed_stale(&instrument, stale) {
+        return None;
+    }
+    Some(match stale {
+        true => FeedAgeChange::Stale { instrument, age_ns },
+        false => FeedAgeChange::Fresh { instrument, age_ns },
+    })
+}
+
 fn without_seeded_recorder_snapshots(
     packet: MarketDataPacket,
     market_data: &MarketDataEngine,
@@ -1554,6 +1620,145 @@ mod tests {
             settings.strategy_log_dir,
             Some(PathBuf::from("/data/logs/kuru"))
         );
+    }
+
+    #[test]
+    fn data_older_than_thirty_seconds_marks_its_feed_stale_until_fresh_data_arrives() {
+        let mut market_data = MarketDataEngine::from_signal_configs(
+            &[],
+            [InstrumentId::from("OKX.TEST")],
+            &SignalRegistry::with_builtins(),
+        )
+        .unwrap();
+        let okx = InstrumentId::from("OKX.TEST");
+        let now = 1_000_000_000_000;
+        let update = |age_ns: u64| {
+            MarketDataPacket::book_update(
+                "OKX.TEST",
+                algo_mm_feed::BookUpdate::new(now - age_ns, algo_mm_core::Side::Buy, 1.0, 1.0, 0.0),
+            )
+        };
+
+        assert_eq!(
+            update_feed_age(&mut market_data, &update(STALE_FEED_AGE_NS), now),
+            None
+        );
+        assert_eq!(
+            update_feed_age(&mut market_data, &update(STALE_FEED_AGE_NS + 1), now),
+            Some(FeedAgeChange::Stale {
+                instrument: okx.clone(),
+                age_ns: STALE_FEED_AGE_NS + 1,
+            })
+        );
+        assert!(market_data.feed_is_stale(&okx));
+        assert!(!market_data.feed_is_valid(&okx));
+        // Still old: no change to report.
+        assert_eq!(
+            update_feed_age(&mut market_data, &update(60_000_000_000), now),
+            None
+        );
+        assert_eq!(
+            update_feed_age(&mut market_data, &update(1_000_000_000), now),
+            Some(FeedAgeChange::Fresh {
+                instrument: okx.clone(),
+                age_ns: 1_000_000_000,
+            })
+        );
+        assert!(!market_data.feed_is_stale(&okx));
+        // An instrument the strategy has no feed for is never marked.
+        let other = MarketDataPacket::book_update(
+            "OTHER.TEST",
+            algo_mm_feed::BookUpdate::new(1, algo_mm_core::Side::Buy, 1.0, 1.0, 0.0),
+        );
+        assert_eq!(update_feed_age(&mut market_data, &other, now), None);
+    }
+
+    /// A stale feed must not leave quotes resting at prices the strategy can
+    /// no longer see: every open order is cancelled, nothing is quoted while
+    /// it is stale, and the strategy requotes once it is fresh, in its mode.
+    #[test]
+    fn a_stale_feed_cancels_open_orders_and_the_strategy_requotes_once_it_is_fresh() {
+        use algo_mm_engine::MarketDataUpdate;
+        let mut config = RuntimeConfig::from_json(runtime_config_json()).unwrap();
+        // Quote as soon as the PnL mark is valid, rather than 10 s later.
+        config
+            .strategy
+            .pnl_monitor_params
+            .pnl_mark_resume_delay_seconds = Some(0.0);
+        let sink = open_post_trade_sink(&config).unwrap();
+        let mut runtime = ShadowRuntime::from_config(&config, sink, 0).unwrap();
+        runtime.runner.engine.strategy.state.mode = StrategyMode::Normal;
+        let lifecycle = ActionLifecycleTimestamps::default();
+        let open_orders = |runtime: &ShadowRuntime| {
+            runtime
+                .runner
+                .engine
+                .order_manager
+                .orders()
+                .values()
+                .filter(|order| order.is_open())
+                .count()
+        };
+        let snapshot = |instrument: &str, timestamp| {
+            MarketDataPacket::single(MarketDataUpdate::book_snapshot(
+                algo_mm_engine::BookSnapshot::new(
+                    timestamp,
+                    instrument,
+                    vec![algo_mm_feed::FeedBookLevel::aggregate(2400.0, 1.0)],
+                    vec![algo_mm_feed::FeedBookLevel::aggregate(2401.0, 1.0)],
+                ),
+            ))
+        };
+
+        let now = now_timestamp_ns();
+        for instrument in ["OKX.XAUUSDTP", "BINANCE.XAUTUSDTP", "KURU.XAUT0USDC"] {
+            runtime
+                .on_market_data_packet(snapshot(instrument, now), lifecycle)
+                .unwrap();
+        }
+        runtime.poll_venue().unwrap();
+        let quoted = open_orders(&runtime);
+        assert!(quoted > 0, "a seeded strategy quotes");
+
+        // A reference feed delivers data a minute old.
+        let stale = now_timestamp_ns() - 60_000_000_000;
+        let cycles = runtime
+            .on_market_data_packet(snapshot("OKX.XAUUSDTP", stale), lifecycle)
+            .unwrap();
+        assert!(
+            cycles
+                .iter()
+                .flat_map(|cycle| &cycle.action_records)
+                .all(|record| record.trigger_type
+                    == algo_mm_post_trade::ActionTriggerType::StaleFeed),
+            "only the stale-feed cancels act"
+        );
+        runtime.poll_venue().unwrap();
+        assert_eq!(open_orders(&runtime), 0, "every open order is cancelled");
+        assert!(!runtime.runner.engine.feeds_valid());
+
+        // Fresh data on another feed moves the book but quotes nothing.
+        runtime
+            .on_market_data_packet(snapshot("KURU.XAUT0USDC", now_timestamp_ns()), lifecycle)
+            .unwrap();
+        runtime.poll_venue().unwrap();
+        assert_eq!(
+            open_orders(&runtime),
+            0,
+            "nothing is quoted while a feed is stale"
+        );
+
+        // Fresh data on the stale feed releases the hold.
+        runtime
+            .on_market_data_packet(snapshot("OKX.XAUUSDTP", now_timestamp_ns()), lifecycle)
+            .unwrap();
+        runtime.poll_venue().unwrap();
+        assert!(runtime.runner.engine.feeds_valid());
+        assert_eq!(
+            runtime.runner.engine.strategy.state.mode,
+            StrategyMode::Normal
+        );
+        assert_eq!(open_orders(&runtime), quoted, "the strategy requotes");
     }
 
     #[test]

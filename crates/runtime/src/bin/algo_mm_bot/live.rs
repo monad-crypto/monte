@@ -456,12 +456,25 @@ impl<V: LiveVenue> LiveRuntime<V> {
         packet: MarketDataPacket,
         action_lifecycle_timestamps: ActionLifecycleTimestamps,
     ) -> Result<Vec<StrategyEngineCycle>, CliError> {
-        let Some(packet) =
+        let mut cycles = Vec::new();
+        let now = now_timestamp_ns();
+        // Marked before the packet is applied, so a stale packet cannot price
+        // an order and a fresh one releases the hold in the same cycle.
+        if let Some(change) = update_feed_age(&mut self.runner.engine.market_data, &packet, now) {
+            println!("live {}", change.message());
+            self.status_dirty = true;
+            if matches!(change, FeedAgeChange::Stale { .. }) {
+                self.strategy_log.error(now, change.message());
+                cycles.push(
+                    self.runner
+                        .cancel_all_for_stale_feed(now)
+                        .map_err(|error| CliError::Live(format!("{error:?}")))?,
+                );
+            }
+        }
+        if let Some(packet) =
             without_seeded_recorder_snapshots(packet, &self.runner.engine.market_data)
-        else {
-            return Ok(Vec::new());
-        };
-        let (cycles, order_event_cycles) = {
+        {
             let mut handler = LiveRuntimeLoopHandler {
                 runner: &mut self.runner,
                 action_lifecycle_timestamps,
@@ -471,9 +484,10 @@ impl<V: LiveVenue> LiveRuntime<V> {
             self.event_loop
                 .process_live_packet(packet, &mut handler)
                 .map_err(|error| CliError::Live(format!("{error:?}")))?;
-            (handler.cycles, handler.order_event_cycles)
-        };
-        self.record_order_event_cycles(&order_event_cycles);
+            let order_event_cycles = handler.order_event_cycles;
+            cycles.extend(handler.cycles);
+            self.record_order_event_cycles(&order_event_cycles);
+        }
         self.record_market_cycles(&cycles);
         Ok(cycles)
     }

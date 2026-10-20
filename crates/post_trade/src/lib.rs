@@ -56,6 +56,9 @@ pub enum ActionTriggerType {
     TimeClock,
     ManualControl,
     Shutdown,
+    /// Live only: a feed's data arrived too old to price against, so every
+    /// open order was cancelled.
+    StaleFeed,
     Accepted,
     Rejected,
     CancelAccepted,

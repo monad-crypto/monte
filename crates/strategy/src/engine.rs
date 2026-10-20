@@ -458,6 +458,24 @@ impl StrategyEngine {
         timestamp: Timestamp,
     ) -> Result<StrategyEngineCycle, OrderManagerError> {
         self.strategy.state.mode = StrategyMode::Stopped;
+        self.cancel_all_open_orders(timestamp, ActionTriggerType::Shutdown)
+    }
+
+    /// Cancel every open order and leave the mode alone, for a live feed gone
+    /// stale: the strategy stays in its mode and requotes once the feed is
+    /// fresh again.
+    pub fn cancel_all_for_stale_feed(
+        &mut self,
+        timestamp: Timestamp,
+    ) -> Result<StrategyEngineCycle, OrderManagerError> {
+        self.cancel_all_open_orders(timestamp, ActionTriggerType::StaleFeed)
+    }
+
+    fn cancel_all_open_orders(
+        &mut self,
+        timestamp: Timestamp,
+        trigger_type: ActionTriggerType,
+    ) -> Result<StrategyEngineCycle, OrderManagerError> {
         self.sync_resting_orders_if_dirty();
 
         let actor_instruments = self
@@ -487,7 +505,7 @@ impl StrategyEngine {
             &order_requests,
             &fair_values,
             &books,
-            ActionTriggerType::Shutdown,
+            trigger_type,
         );
         self.sync_resting_orders_if_dirty();
 

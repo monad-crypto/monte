@@ -312,6 +312,8 @@ fn feeds_valid_default() -> bool {
 pub(crate) struct ViewerStrategyFeed {
     pub(crate) instrument: String,
     pub(crate) valid: bool,
+    #[serde(default)]
+    pub(crate) stale: bool,
 }
 
 #[derive(Clone, Serialize, Deserialize)]
