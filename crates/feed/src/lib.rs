@@ -336,6 +336,15 @@ impl Feed {
         self.sell_book.best().map(FeedBookLevel::aggregate_level)
     }
 
+    /// Best bid above best ask. No venue's book can cross, so a crossed feed
+    /// is missing an update or holds one it should not.
+    pub fn is_crossed(&self) -> bool {
+        matches!(
+            (self.best_bid(), self.best_ask()),
+            (Some(bid), Some(ask)) if bid.price > ask.price
+        )
+    }
+
     pub fn update_level_quantity(
         &mut self,
         timestamp: Timestamp,
@@ -1025,6 +1034,27 @@ mod tests {
         );
 
         assert_eq!(level.quantity(), 5.0);
+    }
+
+    /// Only a best bid above the best ask is crossed: a locked book (equal
+    /// prices) and a one-sided book are not.
+    #[test]
+    fn a_feed_is_crossed_only_when_its_best_bid_is_above_its_best_ask() {
+        let book = |bid: f64, ask: f64| {
+            Feed::from_levels(
+                "CRYSTAL.MONUSDC",
+                vec![FeedBookLevel::aggregate(bid, 1.0)],
+                vec![FeedBookLevel::aggregate(ask, 1.0)],
+            )
+        };
+        assert!(!book(0.021685, 0.021949).is_crossed());
+        assert!(!book(0.0217, 0.0217).is_crossed());
+        assert!(book(0.021685, 0.021556).is_crossed());
+        assert!(book(0.021685, 0.021556).to_book_event().is_crossed());
+
+        let mut one_sided = Feed::new("CRYSTAL.MONUSDC");
+        one_sided.apply_book_update(&BookUpdate::new(1, Side::Buy, 0.0217, 0.0, 5.0));
+        assert!(!one_sided.is_crossed());
     }
 
     /// Depth is not the same as a seeded book: a handful of incremental

@@ -141,6 +141,14 @@ impl BookEvent {
     pub fn best_ask(&self) -> Option<BookLevel> {
         self.asks.first().copied()
     }
+
+    /// Best bid above best ask: a book no venue can have, so it is wrong.
+    pub fn is_crossed(&self) -> bool {
+        matches!(
+            (self.best_bid(), self.best_ask()),
+            (Some(bid), Some(ask)) if bid.price > ask.price
+        )
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]

@@ -474,6 +474,7 @@ impl<V: LiveVenue> LiveRuntime<V> {
                 );
             }
         }
+        let crossed_before = self.runner.engine.crossed_feeds().clone();
         if let Some(packet) =
             without_seeded_recorder_snapshots(packet, &self.runner.engine.market_data)
         {
@@ -489,6 +490,15 @@ impl<V: LiveVenue> LiveRuntime<V> {
             let order_event_cycles = handler.order_event_cycles;
             cycles.extend(handler.cycles);
             self.record_order_event_cycles(&order_event_cycles);
+        }
+        for change in feed_cross_changes(&self.runner.engine, &crossed_before) {
+            println!("live {}", change.message());
+            self.status_dirty = true;
+            if change.is_crossed() {
+                self.strategy_log.error(now, change.message());
+            } else {
+                self.strategy_log.info(now, change.message());
+            }
         }
         self.record_market_cycles(&cycles);
         Ok(cycles)

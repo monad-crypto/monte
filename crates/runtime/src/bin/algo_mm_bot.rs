@@ -858,6 +858,7 @@ impl ShadowRuntime {
                 );
             }
         }
+        let crossed_before = self.runner.engine.crossed_feeds().clone();
         if let Some(packet) =
             without_seeded_recorder_snapshots(packet, &self.runner.engine.market_data)
         {
@@ -870,6 +871,15 @@ impl ShadowRuntime {
                 .process_live_packet(packet, &mut handler)
                 .map_err(|error| CliError::Shadow(format!("{error:?}")))?;
             cycles.extend(handler.cycles);
+        }
+        for change in feed_cross_changes(&self.runner.engine, &crossed_before) {
+            println!("shadow-live {}", change.message());
+            self.status_dirty = true;
+            if change.is_crossed() {
+                self.strategy_log.error(now, change.message());
+            } else {
+                self.strategy_log.info(now, change.message());
+            }
         }
         self.record_market_cycles(&cycles);
         Ok(cycles)
@@ -1073,6 +1083,63 @@ fn update_feed_age(
         true => FeedAgeChange::Stale { instrument, age_ns },
         false => FeedAgeChange::Fresh { instrument, age_ns },
     })
+}
+
+/// A feed's book crossing or uncrossing since `before`, the strategy's
+/// crossed feeds as they were before a packet was applied.
+#[derive(Debug, PartialEq)]
+enum FeedCrossChange {
+    Crossed {
+        instrument: InstrumentId,
+        bid: f64,
+        ask: f64,
+    },
+    Uncrossed {
+        instrument: InstrumentId,
+    },
+}
+
+impl FeedCrossChange {
+    fn message(&self) -> String {
+        match self {
+            Self::Crossed {
+                instrument,
+                bid,
+                ask,
+            } => format!(
+                "feed {instrument} crossed: best bid {bid} above best ask {ask}; cancelling open orders and holding until it uncrosses"
+            ),
+            Self::Uncrossed { instrument } => format!("feed {instrument} uncrossed"),
+        }
+    }
+
+    fn is_crossed(&self) -> bool {
+        matches!(self, Self::Crossed { .. })
+    }
+}
+
+/// The feeds that crossed or uncrossed between `before` and the engine's
+/// crossed feeds now. The engine cancels the orders; this only reports it.
+/// See docs/architecture/feed-validity.md.
+fn feed_cross_changes(
+    engine: &StrategyEngine,
+    before: &BTreeSet<InstrumentId>,
+) -> Vec<FeedCrossChange> {
+    let after = engine.crossed_feeds();
+    let crossed = after.difference(before).map(|instrument| {
+        let feed = &engine.market_data.feeds[instrument];
+        FeedCrossChange::Crossed {
+            instrument: instrument.clone(),
+            bid: feed.best_bid().map_or(f64::NAN, |level| level.price),
+            ask: feed.best_ask().map_or(f64::NAN, |level| level.price),
+        }
+    });
+    let uncrossed = before
+        .difference(after)
+        .map(|instrument| FeedCrossChange::Uncrossed {
+            instrument: instrument.clone(),
+        });
+    crossed.chain(uncrossed).collect()
 }
 
 fn without_seeded_recorder_snapshots(
@@ -1678,6 +1745,103 @@ mod tests {
     /// A stale feed must not leave quotes resting at prices the strategy can
     /// no longer see: every open order is cancelled, nothing is quoted while
     /// it is stale, and the strategy requotes once it is fresh, in its mode.
+    #[test]
+    fn a_crossed_book_cancels_open_orders_and_the_strategy_requotes_once_it_uncrosses() {
+        use algo_mm_engine::MarketDataUpdate;
+        let mut config = RuntimeConfig::from_json(runtime_config_json()).unwrap();
+        config
+            .strategy
+            .pnl_monitor_params
+            .pnl_mark_resume_delay_seconds = Some(0.0);
+        let sink = open_post_trade_sink(&config).unwrap();
+        let mut runtime = ShadowRuntime::from_config(&config, sink, 0).unwrap();
+        runtime.runner.engine.strategy.state.mode = StrategyMode::Normal;
+        let lifecycle = ActionLifecycleTimestamps::default();
+        let open_orders = |runtime: &ShadowRuntime| {
+            runtime
+                .runner
+                .engine
+                .order_manager
+                .orders()
+                .values()
+                .filter(|order| order.is_open())
+                .count()
+        };
+        let snapshot = |instrument: &str, bid: f64, ask: f64| {
+            MarketDataPacket::single(MarketDataUpdate::book_snapshot(
+                algo_mm_engine::BookSnapshot::new(
+                    now_timestamp_ns(),
+                    instrument,
+                    vec![algo_mm_feed::FeedBookLevel::aggregate(bid, 1.0)],
+                    vec![algo_mm_feed::FeedBookLevel::aggregate(ask, 1.0)],
+                ),
+            ))
+        };
+
+        for instrument in ["OKX.XAUUSDTP", "BINANCE.XAUTUSDTP", "KURU.XAUT0USDC"] {
+            runtime
+                .on_market_data_packet(snapshot(instrument, 2400.0, 2401.0), lifecycle)
+                .unwrap();
+        }
+        runtime.poll_venue().unwrap();
+        assert!(open_orders(&runtime) > 0, "a seeded strategy quotes");
+
+        // The traded book's best bid moves above its best ask.
+        let cycles = runtime
+            .on_market_data_packet(snapshot("KURU.XAUT0USDC", 2402.0, 2401.0), lifecycle)
+            .unwrap();
+        let records = cycles
+            .iter()
+            .flat_map(|cycle| &cycle.action_records)
+            .collect::<Vec<_>>();
+        assert!(!records.is_empty());
+        assert!(
+            records
+                .iter()
+                .all(|record| record.action_type == ActionType::Cancel
+                    && record.trigger_type == algo_mm_post_trade::ActionTriggerType::CrossedBook)
+        );
+        runtime.poll_venue().unwrap();
+        assert_eq!(open_orders(&runtime), 0, "every open order is cancelled");
+        assert!(!runtime.runner.engine.feeds_valid());
+
+        // A reference feed moving quotes nothing while the book is crossed.
+        runtime
+            .on_market_data_packet(snapshot("OKX.XAUUSDTP", 2405.0, 2406.0), lifecycle)
+            .unwrap();
+        runtime.poll_venue().unwrap();
+        assert_eq!(open_orders(&runtime), 0, "nothing is quoted while crossed");
+
+        // An uncrossed book releases the hold.
+        runtime
+            .on_market_data_packet(snapshot("KURU.XAUT0USDC", 2400.0, 2401.0), lifecycle)
+            .unwrap();
+        runtime.poll_venue().unwrap();
+        assert!(runtime.runner.engine.feeds_valid());
+        assert!(open_orders(&runtime) > 0, "the strategy quotes again");
+    }
+
+    #[test]
+    fn feed_cross_changes_name_the_crossed_prices() {
+        let crossed = FeedCrossChange::Crossed {
+            instrument: InstrumentId::from("CRYSTAL.MONUSDC"),
+            bid: 0.021685,
+            ask: 0.021556,
+        };
+        assert_eq!(
+            crossed.message(),
+            "feed CRYSTAL.MONUSDC crossed: best bid 0.021685 above best ask 0.021556; cancelling open orders and holding until it uncrosses"
+        );
+        assert!(crossed.is_crossed());
+        assert_eq!(
+            FeedCrossChange::Uncrossed {
+                instrument: InstrumentId::from("CRYSTAL.MONUSDC")
+            }
+            .message(),
+            "feed CRYSTAL.MONUSDC uncrossed"
+        );
+    }
+
     #[test]
     fn a_stale_feed_cancels_open_orders_and_the_strategy_requotes_once_it_is_fresh() {
         use algo_mm_engine::MarketDataUpdate;

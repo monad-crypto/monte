@@ -975,15 +975,23 @@ impl MarketDataEngine {
             .collect()
     }
 
-    /// Whether `instrument`'s feed can be priced against: seeded, and not
-    /// marked stale. An unknown instrument has no feed, so it is not valid.
-    /// docs/architecture/feed-validity.md lists every way a feed is invalid.
+    /// Whether `instrument`'s feed can be priced against: seeded, not marked
+    /// stale, and not crossed. An unknown instrument has no feed, so it is not
+    /// valid. docs/architecture/feed-validity.md lists every way a feed is
+    /// invalid.
     pub fn feed_is_valid(&self, instrument: &InstrumentId) -> bool {
         !self.stale_feeds.contains(instrument)
             && self
                 .feeds
                 .get(instrument)
-                .is_some_and(|feed| feed.is_valid())
+                .is_some_and(|feed| feed.is_valid() && !feed.is_crossed())
+    }
+
+    /// Whether `instrument`'s book has its best bid above its best ask.
+    pub fn feed_is_crossed(&self, instrument: &InstrumentId) -> bool {
+        self.feeds
+            .get(instrument)
+            .is_some_and(|feed| feed.is_crossed())
     }
 
     pub fn feed_is_stale(&self, instrument: &InstrumentId) -> bool {

@@ -33,6 +33,14 @@ pub struct StrategyEngine {
     /// Set while an unseeded feed holds the strategy back, so the cycle that
     /// releases it evaluates every Actor.
     pub(crate) held_for_unseeded_feeds: bool,
+    /// This strategy's feeds whose book was crossed at the last cycle. A feed
+    /// newly crossed cancels every open order.
+    pub(crate) crossed_feeds: BTreeSet<InstrumentId>,
+    /// Whether every feed has been valid at some cycle, and whether one has
+    /// gone invalid since. While it is, an order event cancels instead of
+    /// waking Actors; see docs/architecture/feed-validity.md.
+    pub(crate) feeds_seen_valid: bool,
+    pub(crate) feed_invalid_since_seen_valid: bool,
     pub(crate) submit_reject_policy: Option<SubmitRejectPolicy>,
     pub(crate) cancel_recovery: crate::cancel_recovery::CancelRecovery,
     #[cfg(feature = "profiling")]
@@ -60,6 +68,15 @@ pub struct StrategyEngineOrderEventCycle {
     pub order_requests: Vec<OrderRequest>,
     pub action_records: Vec<ActionRecord>,
     pub fill_record: Option<FillRecord>,
+}
+
+/// The order intents a cycle acted on, the requests they became, and their
+/// action records.
+#[derive(Default)]
+struct CycleActions {
+    order_intents: Vec<OrderIntent>,
+    order_requests: Vec<OrderRequest>,
+    action_records: Vec<ActionRecord>,
 }
 
 enum CycleNotifications<'a> {
@@ -165,6 +182,9 @@ impl StrategyEngine {
             pnl_mark_signals,
             resting_orders_dirty: true,
             held_for_unseeded_feeds: false,
+            crossed_feeds: BTreeSet::new(),
+            feeds_seen_valid: false,
+            feed_invalid_since_seen_valid: false,
             cancel_recovery: Default::default(),
             submit_reject_policy: options.submit_reject_policy.clone().map(|config| {
                 SubmitRejectPolicy::new(
@@ -476,38 +496,15 @@ impl StrategyEngine {
         timestamp: Timestamp,
         trigger_type: ActionTriggerType,
     ) -> Result<StrategyEngineCycle, OrderManagerError> {
-        self.sync_resting_orders_if_dirty();
-
-        let actor_instruments = self
-            .order_manager
-            .orders()
-            .values()
-            .filter(|order| {
-                order
-                    .is_cancelable_with(self.order_manager.cancel_identifier_for(&order.instrument))
-            })
-            .map(|order| (order.actor_id.clone(), order.instrument.clone()))
-            .collect::<BTreeSet<_>>();
-
-        let order_intents = actor_instruments
-            .into_iter()
-            .map(|(actor_id, instrument)| OrderIntent::CancelAllForActor {
-                actor_id,
-                instrument,
-            })
-            .collect::<Vec<_>>();
         let fair_values = self.signal_snapshots();
         let books = self.aggregate_books();
         let metrics = self.mark_to_fair_value_from(&fair_values, timestamp);
         let pnl_mark_values = self.pnl_mark_values_from(&fair_values);
-        let order_requests = self.apply_order_intents(order_intents.clone(), timestamp)?;
-        let action_records = self.action_records_for_requests_from(
-            &order_requests,
-            &fair_values,
-            &books,
-            trigger_type,
-        );
-        self.sync_resting_orders_if_dirty();
+        let CycleActions {
+            order_intents,
+            order_requests,
+            action_records,
+        } = self.cancel_all_open_orders_with(timestamp, trigger_type, &fair_values, &books)?;
 
         Ok(StrategyEngineCycle {
             signal_notifications: Vec::new(),
@@ -518,6 +515,97 @@ impl StrategyEngine {
             order_requests,
             action_records,
         })
+    }
+
+    /// Cancel every order the venue would accept a cancel for.
+    fn cancel_all_open_orders_with(
+        &mut self,
+        timestamp: Timestamp,
+        trigger_type: ActionTriggerType,
+        fair_values: &BTreeMap<SignalId, SignalSnapshot>,
+        books: &BTreeMap<InstrumentId, BookEvent>,
+    ) -> Result<CycleActions, OrderManagerError> {
+        self.sync_resting_orders_if_dirty();
+        let order_intents = self.cancel_all_intents();
+        let order_requests = self.apply_order_intents(order_intents.clone(), timestamp)?;
+        let action_records = self.action_records_for_requests_from(
+            &order_requests,
+            fair_values,
+            books,
+            trigger_type,
+        );
+        self.sync_resting_orders_if_dirty();
+        Ok(CycleActions {
+            order_intents,
+            order_requests,
+            action_records,
+        })
+    }
+
+    fn cancel_all_intents(&self) -> Vec<OrderIntent> {
+        self.order_manager
+            .orders()
+            .values()
+            .filter(|order| {
+                order
+                    .is_cancelable_with(self.order_manager.cancel_identifier_for(&order.instrument))
+            })
+            .map(|order| (order.actor_id.clone(), order.instrument.clone()))
+            .collect::<BTreeSet<_>>()
+            .into_iter()
+            .map(|(actor_id, instrument)| OrderIntent::CancelAllForActor {
+                actor_id,
+                instrument,
+            })
+            .collect()
+    }
+
+    /// Track which of this strategy's books are crossed, and cancel every open
+    /// order when one becomes crossed: prices from a book that cannot exist
+    /// are not to be quoted against. The feed is invalid until it uncrosses,
+    /// so no Actor quotes meanwhile.
+    fn cancel_all_on_newly_crossed_feed(
+        &mut self,
+        timestamp: Timestamp,
+        fair_values: &BTreeMap<SignalId, SignalSnapshot>,
+        books: &CycleBooks<'_>,
+    ) -> Result<CycleActions, OrderManagerError> {
+        let crossed = self
+            .market_data
+            .feeds
+            .keys()
+            .filter(|instrument| match books {
+                CycleBooks::Borrowed(books) => {
+                    books.get(*instrument).is_some_and(BookEvent::is_crossed)
+                }
+                CycleBooks::Deferred => self.market_data.feed_is_crossed(instrument),
+            })
+            .cloned()
+            .collect::<BTreeSet<_>>();
+        let newly_crossed = !crossed.is_subset(&self.crossed_feeds);
+        self.crossed_feeds = crossed;
+        if !newly_crossed {
+            return Ok(CycleActions::default());
+        }
+        let owned_books;
+        let books = match books {
+            CycleBooks::Borrowed(books) => *books,
+            CycleBooks::Deferred => {
+                owned_books = self.aggregate_books();
+                &owned_books
+            }
+        };
+        self.cancel_all_open_orders_with(
+            timestamp,
+            ActionTriggerType::CrossedBook,
+            fair_values,
+            books,
+        )
+    }
+
+    /// This strategy's feeds whose book is crossed, as of the last cycle.
+    pub fn crossed_feeds(&self) -> &BTreeSet<InstrumentId> {
+        &self.crossed_feeds
     }
 
     pub fn on_order_event_with_context(
@@ -573,11 +661,18 @@ impl StrategyEngine {
             self.sync_resting_orders_if_dirty();
             #[cfg(feature = "profiling")]
             let actor_start = profile_start(self.profile.enabled());
-            order_intents = self.strategy.collect_actor_intents_from_order_event(
-                fair_values,
-                books,
-                &actor_order_event,
-            );
+            // While a feed that was valid is invalid, no Actor runs. An order
+            // that has just become cancelable, such as a submit acknowledged
+            // after the feed went invalid, is cancelled instead.
+            order_intents = if self.feed_invalid_since_seen_valid {
+                self.cancel_all_intents()
+            } else {
+                self.strategy.collect_actor_intents_from_order_event(
+                    fair_values,
+                    books,
+                    &actor_order_event,
+                )
+            };
             #[cfg(feature = "profiling")]
             record_profile_counter(&mut self.profile.actor_intents, actor_start);
             #[cfg(feature = "profiling")]
@@ -649,6 +744,12 @@ impl StrategyEngine {
         let metrics = self.mark_to_fair_value_from(fair_values, timestamp);
         let pnl_mark_values = self.pnl_mark_values_from(fair_values);
         let notifications = signal_notifications.as_slice();
+        let crossed_cancels =
+            self.cancel_all_on_newly_crossed_feed(timestamp, fair_values, &books)?;
+        if feeds_valid {
+            self.feeds_seen_valid = true;
+        }
+        self.feed_invalid_since_seen_valid = self.feeds_seen_valid && !feeds_valid;
         // PnL is still marked above so an operator sees a position carried in
         // from a previous run, but an unseeded book must not price an order.
         if !feeds_valid {
@@ -670,9 +771,9 @@ impl StrategyEngine {
                 end_of_packet_signal_notifications: Vec::new(),
                 metrics,
                 pnl_mark_values,
-                order_intents: Vec::new(),
-                order_requests: Vec::new(),
-                action_records: Vec::new(),
+                order_intents: crossed_cancels.order_intents,
+                order_requests: crossed_cancels.order_requests,
+                action_records: crossed_cancels.action_records,
             };
             #[cfg(feature = "profiling")]
             record_profile_counter(&mut self.profile.collect_cycle, cycle_start);

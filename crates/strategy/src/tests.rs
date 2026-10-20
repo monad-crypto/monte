@@ -17,7 +17,7 @@ use algo_mm_signals::{
     SignalNotification, SignalRegistry, SignalSnapshot, SignalUpdate, SignalValue,
 };
 use serde_json::{Map, Value};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 /// Seed every configured feed with an empty book snapshot.
 ///
@@ -2105,6 +2105,9 @@ fn engine_routes_end_of_packet_actor_decisions_before_impulse_reset() {
         )]),
         resting_orders_dirty: true,
         held_for_unseeded_feeds: false,
+        crossed_feeds: BTreeSet::new(),
+        feeds_seen_valid: false,
+        feed_invalid_since_seen_valid: false,
         submit_reject_policy: None,
         cancel_recovery: Default::default(),
         #[cfg(feature = "profiling")]
@@ -2797,6 +2800,98 @@ fn stopped_runner_cancels_late_accepted_venue_order_id_submit() {
         ActionTriggerType::Accepted
     );
     assert_eq!(runner.venue.requests().len(), 3);
+}
+
+/// A crossed book stops the strategy: the quotes cannot be cancelled before
+/// their acks, so each is cancelled as its ack arrives rather than quoted
+/// against, until the book uncrosses.
+#[test]
+fn a_crossed_book_cancels_each_quote_as_it_is_acknowledged() {
+    let mut runner = runner_with_two_pending_quotes(
+        RuntimeBuildOptions::new(0.01)
+            .with_strategy_id("Strategy:runner")
+            .with_cancel_identifier_for_instrument(
+                "KURU.MONUSDC",
+                CancelOrderIdentifier::VenueOrderId,
+            ),
+    );
+    let submits = runner
+        .venue
+        .requests()
+        .iter()
+        .map(|request| request.client_order_id().clone())
+        .collect::<Vec<_>>();
+
+    // A bid above the 101 ask crosses the traded book.
+    let crossed = runner
+        .on_book_update(
+            "KURU.MONUSDC",
+            BookUpdate::new(6, Side::Buy, 101.5, 0.0, 10_000.0),
+        )
+        .unwrap();
+    assert!(
+        crossed.order_requests.is_empty(),
+        "pending quotes cannot be cancelled yet"
+    );
+    assert!(!runner.engine.feeds_valid());
+    assert_eq!(
+        runner
+            .engine
+            .crossed_feeds()
+            .iter()
+            .map(ToString::to_string)
+            .collect::<Vec<_>>(),
+        ["KURU.MONUSDC"]
+    );
+
+    for (index, id) in submits.iter().enumerate() {
+        runner.venue.push_event(OrderEvent::Accepted {
+            timestamp: 7,
+            client_order_id: id.clone(),
+            venue_order_id: VenueOrderId::from(format!("venue-{index}")),
+            transaction_hash: None,
+        });
+    }
+    let cancels = runner
+        .poll_venue()
+        .unwrap()
+        .into_iter()
+        .flat_map(|cycle| cycle.order_requests)
+        .map(|request| match request {
+            OrderRequest::Cancel(cancel) => cancel.client_order_id,
+            other => panic!("expected only cancels while crossed, got {other:?}"),
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(cancels, submits);
+
+    // Uncrossing releases the hold and the strategy quotes again.
+    runner
+        .on_book_update(
+            "KURU.MONUSDC",
+            BookUpdate::new(8, Side::Buy, 101.5, 10_000.0, 0.0),
+        )
+        .unwrap();
+    for id in &submits {
+        runner.venue.push_event(OrderEvent::CancelAccepted {
+            timestamp: 9,
+            client_order_id: id.clone(),
+            transaction_hash: None,
+        });
+    }
+    runner.poll_venue().unwrap();
+    let requote = runner
+        .on_book_update(
+            "REF.MONUSDC",
+            BookUpdate::new(10, Side::Buy, 100.1, 100.0, 10_000.0),
+        )
+        .unwrap();
+    assert!(runner.engine.feeds_valid());
+    assert!(
+        requote
+            .order_requests
+            .iter()
+            .any(|request| matches!(request, OrderRequest::Submit(_)))
+    );
 }
 
 fn runner_with_two_pending_quotes(

@@ -1129,6 +1129,7 @@ fn trigger_type_text(trigger_type: ActionTriggerType) -> &'static str {
         ActionTriggerType::ManualControl => "manual_control",
         ActionTriggerType::Shutdown => "shutdown",
         ActionTriggerType::StaleFeed => "stale_feed",
+        ActionTriggerType::CrossedBook => "crossed_book",
         ActionTriggerType::Accepted => "accepted",
         ActionTriggerType::Rejected => "rejected",
         ActionTriggerType::CancelAccepted => "cancel_accepted",

@@ -13,6 +13,7 @@ book is built in the first place, see
 - [The cases](#the-cases)
   - [Not yet seeded](#not-yet-seeded)
   - [Stale](#stale)
+  - [Crossed](#crossed)
 - [Where validity shows](#where-validity-shows)
 - [What does not make a feed invalid](#what-does-not-make-a-feed-invalid)
 
@@ -28,11 +29,17 @@ While any feed in a strategy's config is invalid:
   strategy quotes straight away.
 
 Orders already resting are left alone for an unseeded feed, since a strategy
-has none before its feeds first seed. A stale feed cancels them; see
-[Stale](#stale).
+has none before its feeds first seed. A stale or crossed feed cancels them; see
+[Stale](#stale) and [Crossed](#crossed).
+
+Once every feed has been valid, a feed going invalid also changes what order
+events do. An event no longer wakes the order's Actor, so a cancel or fill
+cannot prompt a requote; instead the strategy cancels every order it can. That
+covers a submit acknowledged after the feed went invalid, which a venue that
+cancels by venue order ID could not cancel before.
 
 `MarketDataEngine::feed_is_valid` is the one place that decides: a feed is valid
-when it is seeded and not stale.
+when it is seeded, not stale, and not crossed.
 
 ## The cases
 
@@ -40,6 +47,7 @@ when it is seeded and not stale.
 | --- | --- | --- | --- | --- |
 | [Not yet seeded](#not-yet-seeded) | Live and replay | At startup, always | A snapshot arrives, or 30 level updates do | None yet |
 | [Stale](#stale) | Live only | Data arrives more than 30 s old | Data arrives 30 s old or less | Cancelled |
+| [Crossed](#crossed) | Live and replay | Its best bid is above its best ask | An update uncrosses it | Cancelled |
 
 ### Not yet seeded
 
@@ -98,19 +106,43 @@ never goes stale; see
 The limit is `STALE_FEED_AGE_NS` in `algo_mm_bot`. Shadow live applies the same
 rule.
 
+### Crossed
+
+Live and replay. A feed is crossed while its best bid is above its best ask, as
+the strategy's own book sees it after a packet. No venue's book can cross, so a
+crossed book is missing an update or holds one it should not, and its prices
+cannot be quoted against. A locked book, with the best bid equal to the best
+ask, is not crossed.
+
+When one of a strategy's feeds becomes crossed, the strategy:
+
+1. treats the feed as invalid, so no Actor runs;
+2. cancels every open order, recorded with action trigger `crossed_book`;
+3. in live and shadow, logs `live feed <instrument> crossed: best bid <bid>
+   above best ask <ask>; ...` and writes the same as an error to the strategy
+   log.
+
+Updates keep being applied. The feed is valid again as soon as an update leaves
+it uncrossed, which logs `live feed <instrument> uncrossed` and writes the same
+as info to the strategy log, and the strategy requotes in the mode it was in.
+
+A book that crossed because it missed an update stays crossed until an update
+happens to correct it, since the live runtime does not resync from recorder
+snapshots after seeding.
+
 ## Where validity shows
 
 - **Strategy status** (`strategy.<id>.status`): `feeds_valid`, and a `feeds`
-  list with `valid` and `stale` per instrument.
-- **Viewer**: a held strategy is badged `stale` (naming the stale feeds) or
-  `unseeded` (naming the feeds still waiting); an unseeded ladder is marked
-  rather than shown as a thin book.
+  list with `valid`, `stale`, and `crossed` per instrument.
+- **Viewer**: a held strategy is badged `crossed`, `stale`, or `unseeded`,
+  naming the feeds holding it; an unseeded ladder is marked rather than shown as
+  a thin book.
 - **Strategy log** (the viewer's log pane and the strategy log file): going
-  stale is an `ERROR` line, becoming fresh an `INFO` line. "Errors only"
-  hides the `INFO` line.
+  stale or crossed is an `ERROR` line, becoming fresh or uncrossed an `INFO`
+  line. "Errors only" hides the `INFO` lines.
 - **Live loop** (stdout, so journald): the status line names every invalid feed
-  in `waiting_for_feeds`; the first full seeding, going stale, and becoming
-  fresh are logged.
+  in `waiting_for_feeds`; the first full seeding, going stale or crossed, and
+  recovering are logged.
 
 ## What does not make a feed invalid
 
@@ -124,7 +156,7 @@ known gap.
   messages. Each message carries `publisher_sequence`, but the live runtime
   does not check it, so a dropped update leaves the book wrong without notice.
   After seeding nothing resyncs it.
-- **A wrong book from the recorder.** A recorder that misparses an event, or a
+- **A wrong book that is not crossed.** A recorder that misparses an event, a
   KURU2 recorder whose book differs from the chain's (it logs the difference
-  once per window but cannot repair it), produces data that is fresh and
-  wrong.
+  once per window but cannot repair it), or a missed message produces data that
+  is fresh and wrong. Only a wrong book that crosses is caught.

@@ -59,6 +59,9 @@ pub enum ActionTriggerType {
     /// Live only: a feed's data arrived too old to price against, so every
     /// open order was cancelled.
     StaleFeed,
+    /// A feed's book crossed (best bid above best ask), so every open order
+    /// was cancelled.
+    CrossedBook,
     Accepted,
     Rejected,
     CancelAccepted,
