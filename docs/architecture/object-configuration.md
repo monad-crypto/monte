@@ -94,8 +94,8 @@ print(process.returncode)
 ```
 
 `init_ts` is the first requested replay timestamp. `start_ts` is the first
-timestamp eligible for CSV output, so the dump can warm feeds and Signals before
-writing rows.
+timestamp eligible for CSV output, so signal sampling can warm feeds and Signals
+before writing rows.
 
 Signal sampling specs may also include `lookaheads`. A lookahead creates one pending
 future snapshot each time a sampler fires, then fills an extra output column for
