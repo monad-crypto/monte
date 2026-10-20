@@ -55,10 +55,9 @@ Each rotating writer:
   finalizing files.
 - Creates active files as `STARTNS.avro`.
 - Starts the first CEX websocket file at the capture start timestamp.
-- Rotates at even `SEGMENT_SECONDS` boundaries when configured, falling back to
-  UTC day boundaries otherwise. For example, `SEGMENT_SECONDS=900` rotates at
-  `:00`, `:15`, `:30`, and `:45`, so the first file after process start can be
-  shorter than 15 minutes.
+- Rotates at even `SEGMENT_SECONDS` boundaries (default 900). For example,
+  `SEGMENT_SECONDS=900` rotates at `:00`, `:15`, `:30`, and `:45`, so the first
+  file after process start can be shorter than 15 minutes.
 - Finalizes closed files as `STARTNS_STOPNS.avro`, where `STOPNS` is the last
   event timestamp in the file.
 
@@ -90,9 +89,8 @@ MARKET_DATA_CONFIG_REFRESH_SECONDS=60
 
 Notes:
 
-- Set `SEGMENT_SECONDS` for persistent captures that should publish closed files
-  frequently without reconnecting. Production capture services use
-  `SEGMENT_SECONDS=900`, aligned to even 15-minute UTC boundaries.
+- `SEGMENT_SECONDS` defaults to 900, the production setting, aligned to even
+  15-minute UTC boundaries. Production services still set it explicitly.
 - Omit `RUN_SECONDS` and `CAPTURE_SECONDS` for persistent captures.
 - `RUN_SECONDS`/`CAPTURE_SECONDS` are useful for smoke tests.
 - Writers with config-refresh support check the file mtime every 60 seconds and

@@ -89,19 +89,22 @@ impl AvroCodecChoice {
     }
 }
 
-/// `SEGMENT_SECONDS` (or `SEGMENT_INTERVAL_SECONDS`); unset means daily files.
+/// Segment window used when `SEGMENT_SECONDS` is unset: 15 minutes, the
+/// production setting and the on-chain recorder's default.
+const DEFAULT_SEGMENT_SECONDS: u64 = 900;
+
+/// `SEGMENT_SECONDS` (or `SEGMENT_INTERVAL_SECONDS`); unset means
+/// [`DEFAULT_SEGMENT_SECONDS`].
 pub(crate) fn parse_segment_duration_env() -> Result<Option<Duration>> {
-    env::var("SEGMENT_SECONDS")
-        .or_else(|_| env::var("SEGMENT_INTERVAL_SECONDS"))
-        .ok()
-        .map(|value| {
-            let secs: u64 = value.parse().context("invalid SEGMENT_SECONDS")?;
-            if secs == 0 {
-                bail!("SEGMENT_SECONDS must be greater than zero");
-            }
-            Ok::<Duration, anyhow::Error>(Duration::from_secs(secs))
-        })
-        .transpose()
+    let Ok(value) = env::var("SEGMENT_SECONDS").or_else(|_| env::var("SEGMENT_INTERVAL_SECONDS"))
+    else {
+        return Ok(Some(Duration::from_secs(DEFAULT_SEGMENT_SECONDS)));
+    };
+    let secs: u64 = value.parse().context("invalid SEGMENT_SECONDS")?;
+    if secs == 0 {
+        bail!("SEGMENT_SECONDS must be greater than zero");
+    }
+    Ok(Some(Duration::from_secs(secs)))
 }
 
 pub(crate) fn now_timestamp_ns() -> Result<i64> {
