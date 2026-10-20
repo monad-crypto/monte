@@ -229,7 +229,9 @@ For details on running and exposing the viewer, see
 The on-chain execution path is the most venue-specific part of the current
 architecture, but the core decision is general: transaction submission and
 receipt polling are separated from the strategy loop. This section describes
-the Kuru path, the only venue the live bot trades today.
+the Kuru path. The live bot also trades KURU2 and Crystal; see
+[Running Live Strategies](../operations/live-strategies.md) for how their order
+entry differs.
 
 ### Sending
 
