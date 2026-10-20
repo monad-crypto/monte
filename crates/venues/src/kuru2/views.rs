@@ -8,7 +8,7 @@
 //! must be: a field read from the wrong slot gives a plausible-looking scale
 //! that silently misprices every order and every archived row.
 
-/// `getMarketParams()` returns these four words, in this order.
+/// `getMarketParams()`; [`MarketParams`] names the four words it returns.
 pub const GET_MARKET_PARAMS: &str = "getMarketParams()";
 pub const QUOTE_TOKEN_DECIMALS: &str = "quoteTokenDecimals()";
 pub const BASE_SIZE_MULTIPLIER: &str = "baseSizeMultiplier()";

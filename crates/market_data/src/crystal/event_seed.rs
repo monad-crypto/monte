@@ -1,5 +1,5 @@
 //! Full-depth, block-hash-pinned initialization. Never seed from a truncated BBO.
-use super::decode::{bytes as abi_bytes, topic};
+use super::decode::bytes as abi_bytes;
 use super::event_book::{Rules, integer};
 use super::{CrystalConfig, CrystalMarket, snapshot_call};
 use crate::evm_rpc::EvmRpcClient;
@@ -33,7 +33,7 @@ pub(super) async fn market_rules(
         let raw: String = rpc
             .rpc(
                 "eth_call",
-                json!([{"to": market.address, "data": &topic(signature)[..10]},
+                json!([{"to": market.address, "data": function_selector_hex(signature)},
             {"blockHash": hash, "requireCanonical": true}]),
             )
             .await?;
