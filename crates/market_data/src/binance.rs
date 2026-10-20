@@ -5,8 +5,8 @@ use crate::live_publish::{
     new_publisher_session_id,
 };
 use crate::recorder_common::{
-    AvroCodecChoice, env_var_any, now_timestamp_ns, optional_long_value, parse_decimal_f64,
-    parse_segment_duration_env, side_avro_enum, timestamp_ms_to_ns,
+    AvroCodecChoice, ShutdownSignal, env_var_any, now_timestamp_ns, optional_long_value,
+    parse_decimal_f64, parse_segment_duration_env, side_avro_enum, timestamp_ms_to_ns,
 };
 use crate::rotating_writer::{RotatingAvroWriter, RotatingWriterSpec};
 use algo_mm_core::Side;
@@ -132,6 +132,7 @@ impl CategoryApp {
     }
 
     async fn run_loop(&mut self) -> Result<()> {
+        let mut shutdown = ShutdownSignal::new()?;
         let (mut ws, _) = connect_async(&self.ws_url)
             .await
             .with_context(|| format!("failed to connect {}", self.ws_url))?;
@@ -155,6 +156,7 @@ impl CategoryApp {
                         config_refresh = None;
                     }
                 }
+                _ = shutdown.recv() => break,
                 _ = async {
                     if let Some(stop_at) = stop_at {
                         sleep_until(stop_at).await;

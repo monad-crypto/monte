@@ -3,7 +3,10 @@
 //! One file per market per UTC-aligned `SEGMENT_SECONDS` window. Venues differ
 //! only in where their files live and what metadata they carry, so both arrive
 //! as parameters and the rotation itself lives here once.
-use crate::avro_files::{finalize_avro_file_at, live_segment_end_for, live_segment_start_for};
+use crate::avro_files::{
+    finalize_avro_file_at, live_segment_end_for, live_segment_start_for,
+    recover_unfinalized_avro_file,
+};
 use crate::background_avro_writer::{BackgroundAvroWriter, BackgroundAvroWriterBackend};
 use anyhow::{Context, Result};
 use apache_avro::{Codec, Schema, Writer, types::Value};
@@ -56,6 +59,7 @@ struct OpenAvroFile {
 
 impl RotatingAvroWriter {
     pub(crate) fn new(spec: RotatingWriterSpec) -> Self {
+        recover_unfinalized_files(&spec);
         let segment_duration_ns = spec
             .segment_duration
             .map(|duration| duration.as_nanos().min(i64::MAX as u128) as i64);
@@ -200,6 +204,57 @@ impl RotatingAvroWriter {
     }
 }
 
+/// Finalize files an earlier run of this market left named only for their
+/// start because it died without closing them. The archive lock keeps any
+/// other recorder out of this tree, so every such file is a leftover; each is
+/// named for its last readable row, so the gap before this run's first file
+/// shows in the names. Failing to recover one is logged, not fatal: recording
+/// comes first, and `finalize_market_data_files --unfinalized-only` can finish
+/// the job.
+fn recover_unfinalized_files(spec: &RotatingWriterSpec) {
+    let mut dirs = vec![spec.dataset_dir.join(&spec.market_dir)];
+    while let Some(dir) = dirs.pop() {
+        let Ok(entries) = fs::read_dir(&dir) else {
+            continue;
+        };
+        for path in entries.flatten().map(|entry| entry.path()) {
+            if path.is_dir() {
+                dirs.push(path);
+                continue;
+            }
+            let Some(start_ns) = unfinalized_start_ns(&path) else {
+                continue;
+            };
+            match recover_unfinalized_avro_file(&path, start_ns, spec.codec) {
+                Ok(Some(finalized)) => eprintln!(
+                    "{}: finalized {} left open by an earlier run",
+                    spec.label,
+                    finalized.display()
+                ),
+                Ok(None) => eprintln!(
+                    "{}: removed {}, left open by an earlier run with no readable rows",
+                    spec.label,
+                    path.display()
+                ),
+                Err(error) => eprintln!(
+                    "{}: could not recover {}: {error:#}",
+                    spec.label,
+                    path.display()
+                ),
+            }
+        }
+    }
+}
+
+/// The start of a file still named `<start>.avro`, the name a file has
+/// until it is finalized.
+fn unfinalized_start_ns(path: &Path) -> Option<i64> {
+    if path.extension()? != "avro" {
+        return None;
+    }
+    path.file_stem()?.to_str()?.parse().ok()
+}
+
 impl BackgroundAvroWriterBackend for RotatingAvroWriter {
     fn append(&mut self, timestamp_ns: i64, value: Value) -> Result<()> {
         RotatingAvroWriter::append(self, timestamp_ns, value)
@@ -309,6 +364,42 @@ mod tests {
         assert_eq!(
             file_names(&root),
             vec![format!("{start}_{stopped_at}.avro")]
+        );
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    /// A file an earlier run left open is finalized when the next run starts,
+    /// named for its last row, and the new run starts a file of its own: the
+    /// gap between them stays visible in the names.
+    #[test]
+    fn a_file_left_open_by_an_earlier_run_is_finalized_at_start() {
+        let root = temp_root("left-open");
+        let start = 10 * MINUTE_NS;
+        let mut earlier = writer(&root, start);
+        earlier.append(start + 1, row(start + 1)).expect("append");
+        earlier
+            .append(start + 2_000_000_000, row(start + 2_000_000_000))
+            .expect("append");
+        // Flush the rows, then die without finalizing, as a killed run would.
+        earlier
+            .current
+            .as_mut()
+            .unwrap()
+            .writer
+            .flush()
+            .expect("flush");
+        std::mem::forget(earlier);
+
+        let restart = start + 30_000_000_000;
+        let mut later = writer(&root, restart);
+        later.append(restart + 1, row(restart + 1)).expect("append");
+
+        assert_eq!(
+            file_names(&root),
+            vec![
+                format!("{start}_{}.avro", start + 2_000_000_000),
+                format!("{restart}.avro"),
+            ]
         );
         let _ = fs::remove_dir_all(&root);
     }

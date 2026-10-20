@@ -233,9 +233,10 @@ async fn run_live(config: &Config, recording: &mut Recording) -> Result<()> {
     let mut last_message = Instant::now();
     let mut last_report = Instant::now();
     let mut last_count = 0;
+    let mut shutdown = crate::recorder_common::ShutdownSignal::new()?;
     loop {
         tokio::select! {
-            _=tokio::signal::ctrl_c()=>break,
+            _=shutdown.recv()=>break,
             _=tokio::time::sleep_until(stop)=>break,
             _=tick.tick()=>{
                 ensure!(last_message.elapsed()<Duration::from_secs(45),"HelloTrade connection idle for 45 seconds; reconnect required");

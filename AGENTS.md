@@ -53,9 +53,12 @@
   intervals, catch-up, and restarts must not change segment boundaries: buffer
   or append until the window closes, and never let a segment span two windows.
   Only the first window of a recording or backfill may be partial. A restart
-  mid-window must resume into that window's single segment (reopen it, or
-  re-fetch the window from a checkpoint) rather than leave a second segment for
-  the same window.
+  mid-window splits a window only where data is really missing: a venue that
+  can re-fetch the window (an on-chain recorder, from its checkpoint) resumes
+  into its single segment, while a live-only venue ends the earlier segment
+  where that run stopped and starts a new one where the restart began, so the
+  gap shows in the names. Recorders finalize their open segments on SIGINT and
+  SIGTERM, and on start finalize any segment a crashed run left open.
 - Order-by-order venues must also write a full book snapshot every minute,
   in their own snapshot stream (so also one segment per window), so replay can
   seed close to any start time.

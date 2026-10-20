@@ -60,9 +60,19 @@ Each rotating writer:
   file after process start can be shorter than 15 minutes.
 - Finalizes closed files as `STARTNS_STOPNS.avro`, where `STOPNS` is the last
   event timestamp in the file.
+- Finalizes its open files on SIGINT or SIGTERM, at the time it stopped.
+  systemd stops recorder units with SIGINT.
+- Does not resume an earlier run's file after a restart mid-window: that file
+  ends where the earlier run stopped and the new run's file starts where it
+  began, so the gap shows in the names.
+- At start, finalizes any `STARTNS.avro` an earlier run of the same market left
+  open (a crash, a kill, a host restart), named for its last readable row. A
+  half-written last block is dropped and the rows before it kept; a file with
+  no readable rows is removed.
 
 The finalizer binary is not part of the normal recording path. A healthy recorder
-renames files itself whenever it rotates or exits cleanly. During an active
+renames files itself whenever it rotates or stops, and on its next start it
+finalizes files a crash left open. During an active
 recording, the only expected `STARTNS.avro` files are the files currently open for
 writing.
 
@@ -519,9 +529,10 @@ HTTP RPC before applying updates.
 
 ## Finalizer And Repair
 
-New market data recordings do not need a separate finalizer job. On normal
-recorder-controlled rotation or exit, including a `RUN_SECONDS` smoke test, the
-recorder closes and finalizes its active Avro files itself.
+New market data recordings do not need a separate finalizer job. On rotation, on
+exit (including a `RUN_SECONDS` smoke test), and on SIGINT or SIGTERM, the
+recorder closes and finalizes its active Avro files itself, and a recorder that
+starts finalizes files an earlier run of its markets left open.
 
 Use `finalize_market_data_files` only as a maintenance tool:
 
@@ -530,14 +541,25 @@ Use `finalize_market_data_files` only as a maintenance tool:
 - to migrate older live files whose start timestamp did not come from the first
   recorded event
 
-If a process is externally killed, crashes, or the host restarts, active files
-can be left as `STARTNS.avro`. Repair closed files with:
+If a process is killed, crashes, or the host restarts, active files can be left
+as `STARTNS.avro`; the recorder finalizes its own on its next start. To repair
+them without restarting it, or for a venue that is not running, use
+`--unfinalized-only`. It only touches files named for their start alone, so
+segments already registered and uploaded are never renamed; it keeps the
+readable rows of a file with a torn last block and removes files with none.
+Check with `--dry-run` first:
 
 ```sh
 cargo run -q -p algo-mm-market-data-backfill --bin finalize_market_data_files -- \
   --apply \
+  --unfinalized-only \
   --root "$MARKET_DATA_ROOT/<exchange>"
 ```
+
+Without `--unfinalized-only`, the finalizer renames every file whose stop does
+not match its last row, including finalized ones that are already registered
+and uploaded. Use that mode only on a tree that is not registered yet, such as a
+backfill staging root.
 
 If some recorders are still running, build a skip list of open Avro files and pass
 it to the finalizer:
@@ -549,6 +571,7 @@ lsof -Fn -c hyperliquid_recorder \
 
 cargo run -q -p algo-mm-market-data-backfill --bin finalize_market_data_files -- \
   --apply \
+  --unfinalized-only \
   --root "$MARKET_DATA_ROOT/hyperliquid" \
   --skip-open-list /tmp/open-avro.txt
 ```
@@ -570,7 +593,7 @@ Before relying on a live-only recording for research or replay:
 - Verify every expected market has at least one finalized Avro file.
 - Verify active `STARTNS.avro` files are either currently open or intentionally
   being recorded.
-- Optionally run the finalizer in `--dry-run` mode and confirm it reports no
-  unexpected renames. This is an audit, not a required step for normal recordings.
+- Optionally run the finalizer with `--dry-run --unfinalized-only` and confirm it
+  reports no unexpected recoveries. This is an audit, not a required step for normal recordings.
 - Confirm the strategy/replay config uses the same canonical symbols as the
   exchange market-data config.

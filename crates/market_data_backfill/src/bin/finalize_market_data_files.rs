@@ -1,5 +1,7 @@
-use algo_mm_market_data::avro_files::finalize_avro_file;
-use algo_mm_market_data::recorder_common::env_var_any;
+use algo_mm_market_data::avro_files::{
+    ROW_TIMESTAMP_FIELDS, finalize_avro_file, recover_unfinalized_avro_file,
+};
+use algo_mm_market_data::recorder_common::{AvroCodecChoice, env_var_any};
 use anyhow::{Context, Result, bail};
 use apache_avro::{Reader, types::Value as AvroValue};
 use dotenvy::dotenv;
@@ -25,6 +27,10 @@ fn main() -> Result<()> {
             stats.skipped_name += 1;
             continue;
         };
+        if args.unfinalized_only {
+            recover(&path, &name, &args, &mut stats);
+            continue;
+        }
         let Some(target) = target_path(&path, &name, args.mode, &mut stats)? else {
             continue;
         };
@@ -44,7 +50,7 @@ fn main() -> Result<()> {
         if args.apply {
             match args.mode {
                 Mode::StopFromLastRecord => {
-                    finalize_avro_file(&path, name.start_ns, TIMESTAMP_FIELDS)?;
+                    finalize_avro_file(&path, name.start_ns, ROW_TIMESTAMP_FIELDS)?;
                 }
                 Mode::StartFromFirstRecord => {
                     fs::rename(&path, &target).with_context(|| {
@@ -64,9 +70,11 @@ fn main() -> Result<()> {
     }
 
     println!(
-        "summary seen={} renamed={} already_final={} skipped_open={} skipped_name={} skipped_missing_stop={} skipped_empty={} skipped_target_exists={}",
+        "summary seen={} renamed={} removed_empty={} failed={} already_final={} skipped_open={} skipped_name={} skipped_missing_stop={} skipped_empty={} skipped_target_exists={}",
         stats.seen,
         stats.renamed,
+        stats.removed_empty,
+        stats.failed,
         stats.already_final,
         stats.skipped_open,
         stats.skipped_name,
@@ -74,26 +82,51 @@ fn main() -> Result<()> {
         stats.skipped_empty,
         stats.skipped_target_exists
     );
+    if stats.failed > 0 {
+        bail!("{} files could not be recovered", stats.failed);
+    }
     Ok(())
 }
 
-/// Searched in order, so the first field a record carries wins. Off-chain
-/// records carry both a receive time and an exchange time, and receive time is
-/// the clock that segments their files and that replay filters by; reading the
-/// exchange time instead would rename correctly named windows. On-chain
-/// records only have `timestampNs`, the block time, which is their own clock.
-const TIMESTAMP_FIELDS: &[&str] = &[
-    "receivedTimestampNs",
-    "tsRecvNs",
-    "timestampNs",
-    "snapshotTimestampNs",
-];
+/// `--unfinalized-only`: finalize a file a run left named only for its start,
+/// keeping its readable rows when the last block is torn. Files already named
+/// for a stop are left alone, so registered and uploaded segments are never
+/// renamed. A file that cannot be recovered is reported and skipped.
+fn recover(path: &Path, name: &AvroName, args: &Args, stats: &mut Stats) {
+    if name.stop_ns.is_some() {
+        stats.already_final += 1;
+        return;
+    }
+    if !args.apply {
+        println!("would recover {}", path.display());
+        stats.renamed += 1;
+        return;
+    }
+    match recover_unfinalized_avro_file(path, name.start_ns, args.codec) {
+        Ok(Some(finalized)) => {
+            println!("recovered {} -> {}", path.display(), finalized.display());
+            stats.renamed += 1;
+        }
+        Ok(None) => {
+            println!("removed {}: no readable rows", path.display());
+            stats.removed_empty += 1;
+        }
+        Err(error) => {
+            eprintln!("could not recover {}: {error:#}", path.display());
+            stats.failed += 1;
+        }
+    }
+}
 
 struct Args {
     root: PathBuf,
     apply: bool,
     skip_open: HashSet<PathBuf>,
     mode: Mode,
+    /// Only finalize files named for their start alone (see [`recover`]).
+    unfinalized_only: bool,
+    /// For a torn file rewritten without its tail (`AVRO_CODEC`).
+    codec: apache_avro::Codec,
 }
 
 impl Args {
@@ -103,6 +136,7 @@ impl Args {
         let mut dry_run = false;
         let mut skip_open_list = None;
         let mut mode = Mode::StopFromLastRecord;
+        let mut unfinalized_only = false;
 
         while let Some(arg) = args.next() {
             match arg.as_str() {
@@ -110,6 +144,7 @@ impl Args {
                 "--apply" => apply = true,
                 "--dry-run" => dry_run = true,
                 "--start-from-first-record" => mode = Mode::StartFromFirstRecord,
+                "--unfinalized-only" => unfinalized_only = true,
                 "--skip-open-list" => {
                     skip_open_list =
                         Some(PathBuf::from(required_arg(&mut args, "--skip-open-list")?));
@@ -128,6 +163,9 @@ impl Args {
         if !apply && !dry_run {
             bail!("choose --dry-run or --apply");
         }
+        if unfinalized_only && matches!(mode, Mode::StartFromFirstRecord) {
+            bail!("--unfinalized-only and --start-from-first-record are separate repairs");
+        }
         let root = root.context("MARKET_DATA_ROOT, DATA_DIR, or --root is required")?;
         let skip_open = skip_open_list
             .map(read_skip_open_list)
@@ -139,6 +177,8 @@ impl Args {
             apply,
             skip_open,
             mode,
+            unfinalized_only,
+            codec: AvroCodecChoice::from_env()?.codec(),
         })
     }
 }
@@ -159,6 +199,8 @@ struct Stats {
     skipped_missing_stop: usize,
     skipped_empty: usize,
     skipped_target_exists: usize,
+    removed_empty: usize,
+    failed: usize,
 }
 
 struct AvroName {
@@ -273,7 +315,7 @@ fn first_avro_timestamp_ns(path: &Path) -> Result<Option<i64>> {
 }
 
 fn timestamp_field(fields: &[(String, AvroValue)]) -> Result<i64> {
-    for name in TIMESTAMP_FIELDS {
+    for name in ROW_TIMESTAMP_FIELDS {
         let Some((_, value)) = fields.iter().find(|(field_name, _)| field_name == name) else {
             continue;
         };
@@ -282,7 +324,7 @@ fn timestamp_field(fields: &[(String, AvroValue)]) -> Result<i64> {
             other => bail!("field {name} expected long timestamp, got {other:?}"),
         };
     }
-    bail!("record has none of timestamp fields {TIMESTAMP_FIELDS:?}")
+    bail!("record has none of timestamp fields {ROW_TIMESTAMP_FIELDS:?}")
 }
 
 fn record_fields(value: &AvroValue) -> Result<&[(String, AvroValue)]> {
@@ -310,6 +352,6 @@ fn required_arg(args: &mut impl Iterator<Item = String>, name: &str) -> Result<S
 
 fn print_usage() {
     eprintln!(
-        "usage: finalize_market_data_files --dry-run|--apply [--root PATH] [--skip-open-list PATH] [--start-from-first-record]"
+        "usage: finalize_market_data_files --dry-run|--apply [--root PATH] [--skip-open-list PATH] [--unfinalized-only | --start-from-first-record]"
     );
 }

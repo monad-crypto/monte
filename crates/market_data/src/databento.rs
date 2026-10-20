@@ -4,7 +4,8 @@ use crate::live_publish::{
     new_publisher_session_id,
 };
 use crate::recorder_common::{
-    AvroCodecChoice, env_var_any, now_timestamp_ns, optional_long_value, parse_segment_duration_env,
+    AvroCodecChoice, ShutdownSignal, env_var_any, now_timestamp_ns, optional_long_value,
+    parse_segment_duration_env,
 };
 use crate::rotating_writer::{RotatingAvroWriter, RotatingWriterSpec};
 use algo_mm_core::Side;
@@ -105,6 +106,7 @@ impl App {
     }
 
     async fn run_loop(&mut self) -> Result<()> {
+        let mut shutdown = ShutdownSignal::new()?;
         let mut client = LiveClient::builder()
             .key_from_env()
             .context("DATABENTO_API_KEY is required")?
@@ -157,6 +159,7 @@ impl App {
                 _ = rotate_tick.tick() => {
                     self.close_expired_writers(now_timestamp_ns()?)?;
                 }
+                _ = shutdown.recv() => break,
                 _ = async {
                     if let Some(stop_at) = stop_at {
                         sleep_until(stop_at).await;

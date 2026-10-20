@@ -10,6 +10,33 @@ use apache_avro::{Codec, types::Value};
 use chrono::Utc;
 use serde_json::Value as JsonValue;
 use std::{collections::HashSet, env, time::Duration};
+use tokio::signal::unix::{Signal, SignalKind, signal};
+
+/// SIGINT or SIGTERM, the ways a recorder is asked to stop: systemd stops
+/// recorder units with SIGINT. Without a handler either one kills the process
+/// before it finalizes its open files, which then sit unannounced until a
+/// repair. Register once, before connecting, so a signal that arrives while
+/// the connection is still opening is held until the loop reads it.
+pub(crate) struct ShutdownSignal {
+    interrupt: Signal,
+    terminate: Signal,
+}
+
+impl ShutdownSignal {
+    pub(crate) fn new() -> Result<Self> {
+        Ok(Self {
+            interrupt: signal(SignalKind::interrupt()).context("failed to handle SIGINT")?,
+            terminate: signal(SignalKind::terminate()).context("failed to handle SIGTERM")?,
+        })
+    }
+
+    pub(crate) async fn recv(&mut self) {
+        tokio::select! {
+            _ = self.interrupt.recv() => {}
+            _ = self.terminate.recv() => {}
+        }
+    }
+}
 
 /// One market in an on-chain venue's market-data config.
 pub(crate) trait ConfiguredMarket {
@@ -55,7 +82,7 @@ pub fn env_var_any(keys: &[&str]) -> Option<String> {
 
 /// `AVRO_CODEC`, resolved once at startup and turned into a [`Codec`] per file.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum AvroCodecChoice {
+pub enum AvroCodecChoice {
     Null,
     Deflate,
     Zstandard,
@@ -72,7 +99,7 @@ impl AvroCodecChoice {
     }
 
     /// `AVRO_CODEC`, defaulting to zstandard.
-    pub(crate) fn from_env() -> Result<Self> {
+    pub fn from_env() -> Result<Self> {
         env::var("AVRO_CODEC")
             .ok()
             .map(|value| Self::parse(&value))
@@ -80,7 +107,7 @@ impl AvroCodecChoice {
             .map(|choice| choice.unwrap_or(Self::Zstandard))
     }
 
-    pub(crate) fn codec(self) -> Codec {
+    pub fn codec(self) -> Codec {
         match self {
             Self::Null => Codec::Null,
             Self::Deflate => Codec::Deflate,
@@ -159,6 +186,24 @@ pub(crate) fn side_avro_enum(side: Side) -> Value {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// systemd stops recorder units with SIGINT, and SIGTERM is the other
+    /// usual stop. Each has to reach the recorder's loop, which then finalizes
+    /// its files, rather than kill the process before it can.
+    #[tokio::test]
+    async fn a_stop_signal_reaches_the_recorder_loop_instead_of_killing_it() {
+        let mut shutdown = ShutdownSignal::new().expect("signal handlers");
+        for signal in ["-INT", "-TERM"] {
+            let status = std::process::Command::new("kill")
+                .args([signal, &std::process::id().to_string()])
+                .status()
+                .expect("kill");
+            assert!(status.success());
+            tokio::time::timeout(Duration::from_secs(5), shutdown.recv())
+                .await
+                .unwrap_or_else(|_| panic!("{signal} did not reach the loop"));
+        }
+    }
 
     #[test]
     fn codec_names_are_case_and_alias_tolerant() {

@@ -1,11 +1,11 @@
 use anyhow::{Context, Result, anyhow, bail, ensure};
-use apache_avro::{Reader, types::Value as AvroValue};
+use apache_avro::{Codec, Reader, Writer, types::Value as AvroValue};
 use chrono::Datelike;
 use serde_json::json;
 use std::{
     env,
-    fs::{self, File},
-    io::Write,
+    fs::{self, File, OpenOptions},
+    io::{BufWriter, Write},
     path::{Path, PathBuf},
     process,
     time::{SystemTime, UNIX_EPOCH},
@@ -78,6 +78,117 @@ pub fn finalize_avro_file(
         return Ok(None);
     };
     finalize_to(path, start_ns, stop_ns)
+}
+
+/// The fields a row's own clock may be in, searched in order so the first a
+/// record carries wins. Off-chain records carry both a receive time and an
+/// exchange time, and receive time is the clock that segments their files and
+/// that replay filters by; reading the exchange time instead would misname
+/// them. On-chain records only have `timestampNs`, the block time.
+pub const ROW_TIMESTAMP_FIELDS: &[&str] = &[
+    "receivedTimestampNs",
+    "tsRecvNs",
+    "timestampNs",
+    "snapshotTimestampNs",
+];
+
+/// Finalize a file a run left named only for its start (`<start>.avro`)
+/// because it ended without closing it: a crash, a kill, or a host restart.
+/// The file is named for its last readable row, which is where its data
+/// stops, so the gap before the next run's file stays visible in the names.
+///
+/// A kill can leave the last block half written. The rows before it are kept
+/// and the file is rewritten without the torn tail, in `codec`. A file with no
+/// readable row holds nothing and is removed. Returns the finalized path, or
+/// `None` when the file was removed.
+pub fn recover_unfinalized_avro_file(
+    path: &Path,
+    start_ns: i64,
+    codec: Codec,
+) -> Result<Option<PathBuf>> {
+    let readable = readable_rows(path)?;
+    let Some(stop_ns) = readable.last_timestamp_ns else {
+        fs::remove_file(path).with_context(|| format!("failed to remove {}", path.display()))?;
+        return Ok(None);
+    };
+    if readable.torn {
+        rewrite_readable_rows(path, readable.rows, codec)?;
+    }
+    finalize_to(path, start_ns, stop_ns)
+}
+
+struct ReadableRows {
+    rows: usize,
+    last_timestamp_ns: Option<i64>,
+    /// Reading stopped at a row it could not decode rather than at the end.
+    torn: bool,
+}
+
+fn readable_rows(path: &Path) -> Result<ReadableRows> {
+    let file = File::open(path).with_context(|| format!("failed to open {}", path.display()))?;
+    let Ok(reader) = Reader::new(file) else {
+        // Not even the header made it to disk.
+        return Ok(ReadableRows {
+            rows: 0,
+            last_timestamp_ns: None,
+            torn: true,
+        });
+    };
+    let mut readable = ReadableRows {
+        rows: 0,
+        last_timestamp_ns: None,
+        torn: false,
+    };
+    for value in reader {
+        let Ok(value) = value else {
+            readable.torn = true;
+            break;
+        };
+        let timestamp_ns = timestamp_field(record_fields(&value)?, ROW_TIMESTAMP_FIELDS)
+            .with_context(|| format!("unreadable row timestamp in {}", path.display()))?;
+        readable.rows += 1;
+        readable.last_timestamp_ns = readable.last_timestamp_ns.max(Some(timestamp_ns));
+    }
+    Ok(readable)
+}
+
+/// Replace `path` with its first `rows` rows, same schema and metadata.
+fn rewrite_readable_rows(path: &Path, rows: usize, codec: Codec) -> Result<()> {
+    let file = File::open(path).with_context(|| format!("failed to open {}", path.display()))?;
+    let reader = Reader::new(file).with_context(|| format!("failed to read {}", path.display()))?;
+    let schema = reader.writer_schema().clone();
+    let metadata = reader.user_metadata().clone();
+    // A recovery interrupted before its rename leaves this behind; start over.
+    let rewritten = path.with_extension("avro.recovering");
+    let output = OpenOptions::new()
+        .create(true)
+        .truncate(true)
+        .write(true)
+        .open(&rewritten)
+        .with_context(|| format!("failed to create {}", rewritten.display()))?;
+    let mut writer = Writer::builder()
+        .schema(&schema)
+        .writer(BufWriter::new(output))
+        .codec(codec)
+        .build();
+    for (key, value) in metadata {
+        writer.add_user_metadata(key, value)?;
+    }
+    for value in reader.take(rows) {
+        writer.append(value.with_context(|| format!("failed to decode {}", path.display()))?)?;
+    }
+    writer
+        .into_inner()?
+        .into_inner()
+        .map_err(|error| error.into_error())?
+        .sync_all()?;
+    fs::rename(&rewritten, path).with_context(|| {
+        format!(
+            "failed to replace {} with {}",
+            path.display(),
+            rewritten.display()
+        )
+    })
 }
 
 fn finalize_to(path: &Path, start_ns: i64, stop_ns: i64) -> Result<Option<PathBuf>> {
@@ -717,6 +828,118 @@ mod tests {
             .unwrap()
             .as_nanos();
         std::env::temp_dir().join(format!("{prefix}-{nanos}"))
+    }
+
+    fn row_schema() -> apache_avro::Schema {
+        apache_avro::Schema::parse_str(
+            r#"{"type":"record","name":"Row","fields":[{"name":"receivedTimestampNs","type":"long"}]}"#,
+        )
+        .expect("schema")
+    }
+
+    /// Write `blocks` of rows, one Avro block each, the way a run that was
+    /// then killed leaves its file: named only for its start.
+    fn left_open_file(dir: &Path, start_ns: i64, blocks: &[&[i64]]) -> PathBuf {
+        let schema = row_schema();
+        fs::create_dir_all(dir).expect("dir");
+        let path = dir.join(format!("{start_ns}.avro"));
+        let mut writer = apache_avro::Writer::builder()
+            .schema(&schema)
+            .writer(File::create(&path).expect("create"))
+            .codec(Codec::Null)
+            .build();
+        writer
+            .add_user_metadata("window_start_ns".to_string(), start_ns.to_string())
+            .expect("metadata");
+        for block in blocks {
+            for timestamp_ns in *block {
+                writer
+                    .append(AvroValue::Record(vec![(
+                        "receivedTimestampNs".to_string(),
+                        AvroValue::Long(*timestamp_ns),
+                    )]))
+                    .expect("append");
+            }
+            writer.flush().expect("flush");
+        }
+        path
+    }
+
+    fn timestamps(path: &Path) -> Vec<i64> {
+        Reader::new(File::open(path).expect("open"))
+            .expect("reader")
+            .map(|value| match value.expect("row") {
+                AvroValue::Record(fields) => match fields[0].1 {
+                    AvroValue::Long(timestamp_ns) => timestamp_ns,
+                    _ => panic!("timestamp"),
+                },
+                _ => panic!("record"),
+            })
+            .collect()
+    }
+
+    #[test]
+    fn a_file_left_open_is_named_for_its_last_row() {
+        let dir = unique_temp_dir("recover-intact");
+        let path = left_open_file(&dir, 100, &[&[110, 120], &[130]]);
+
+        let finalized = recover_unfinalized_avro_file(&path, 100, Codec::Null)
+            .expect("recover")
+            .expect("finalized");
+
+        assert_eq!(finalized, dir.join("100_130.avro"));
+        assert!(!path.exists());
+        assert_eq!(timestamps(&finalized), vec![110, 120, 130]);
+        fs::remove_dir_all(dir).ok();
+    }
+
+    /// A kill mid-write tears the last block. The rows before it are kept,
+    /// with the file's metadata, and the name stops at the last kept row.
+    #[test]
+    fn a_torn_last_block_is_dropped_and_the_rows_before_it_kept() {
+        let dir = unique_temp_dir("recover-torn");
+        let path = left_open_file(&dir, 100, &[&[110, 120], &[130, 140]]);
+        let length = fs::metadata(&path).expect("metadata").len();
+        File::options()
+            .write(true)
+            .open(&path)
+            .expect("open")
+            .set_len(length - 5)
+            .expect("truncate");
+
+        let finalized = recover_unfinalized_avro_file(&path, 100, Codec::Null)
+            .expect("recover")
+            .expect("finalized");
+
+        assert_eq!(finalized, dir.join("100_120.avro"));
+        assert_eq!(timestamps(&finalized), vec![110, 120]);
+        let reader = Reader::new(File::open(&finalized).expect("open")).expect("reader");
+        assert_eq!(
+            reader.user_metadata().get("window_start_ns"),
+            Some(&b"100".to_vec())
+        );
+        assert!(!dir.join("100.avro.recovering").exists());
+        fs::remove_dir_all(dir).ok();
+    }
+
+    #[test]
+    fn a_file_left_open_with_no_readable_row_is_removed() {
+        let dir = unique_temp_dir("recover-empty");
+        let empty = left_open_file(&dir, 100, &[]);
+        let headerless = dir.join("200.avro");
+        fs::write(&headerless, b"Obj").expect("write");
+
+        assert_eq!(
+            recover_unfinalized_avro_file(&empty, 100, Codec::Null).expect("recover"),
+            None
+        );
+        assert_eq!(
+            recover_unfinalized_avro_file(&headerless, 200, Codec::Null).expect("recover"),
+            None
+        );
+        assert!(!empty.exists());
+        assert!(!headerless.exists());
+        fs::remove_dir_all(dir).ok();
     }
 
     #[test]
