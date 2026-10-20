@@ -1,6 +1,8 @@
 //! The rotating Avro writer every websocket recorder shares.
 //!
-//! One file per market per UTC-aligned `SEGMENT_SECONDS` window. Venues differ
+//! One file per market per UTC-aligned `SEGMENT_SECONDS` window within a run; a
+//! restart mid-window starts a second file where the new run began, since a
+//! websocket cannot re-fetch what it missed. Venues differ
 //! only in where their files live and what metadata they carry, so both arrive
 //! as parameters and the rotation itself lives here once.
 use crate::avro_files::{
