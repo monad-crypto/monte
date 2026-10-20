@@ -40,6 +40,8 @@ consumer builds a book from it, and how instruments are identified.
 - [Market Updates And Packets](concepts/market-updates-and-packets.md)
 - [Market Data Feeds](architecture/market-data-feeds.md): how a feed is seeded,
   maintained, and recovered.
+- [Feed Validity](architecture/feed-validity.md): every way a feed becomes
+  invalid and stops a strategy quoting.
 - [Market Update Types](architecture/market-update-types.md)
 - [Instruments](reference/instruments.md)
 - [Instrument Metadata](reference/instrument-metadata.md)

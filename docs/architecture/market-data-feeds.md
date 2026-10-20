@@ -128,7 +128,7 @@ on which stream the recorder reads. There are three cases.
 
 | | Exchange publishes | Replay | Prod strategy |
 | --- | --- | --- | --- |
-| **Order-keyed on-chain**<br>Kuru, KURU2, Perpl, Drake, Crystal | Per-order events carrying order ids. Recording derives the book and archives a **snapshot stream, one file per window, one snapshot per minute** | Seeds from the **last archived snapshot at or before the replay start**, then applies events after that snapshot's chain position. The book is complete from the first packet. Fails open if the snapshot stream is missing for the window: the book then starts empty with no signal that it did | A complete book **within 60 seconds**. Recording publishes an internal snapshot at startup, when a market joins, and on every minute boundary, and each replaces the feed wholesale |
+| **Order-keyed on-chain**<br>Kuru, KURU2, Perpl, Drake, Crystal | Per-order events carrying order ids. Recording derives the book and archives a **snapshot stream, one file per window, one snapshot per minute** | Seeds from the **last archived snapshot at or before the replay start**, then applies events after that snapshot's chain position. The book is complete from the first packet. Fails open if the snapshot stream is missing for the window: the book then starts empty with no signal that it did | A complete book **within 60 seconds**. Recording publishes a book snapshot at startup, when a market joins, and on every minute boundary; the first one seeds the feed and the live runtime ignores the rest |
 | **Level, incremental**<br>Coinbase, Bybit, OKX, Lighter | Absolute level replacements — `(side, price, new_size)`, where `0` removes the level. No order ids and no before-quantity. **One snapshot, sent on subscribe only** | No snapshot to seed from, so the book accumulates by attrition and is valid after `LEVEL_UPDATES_TO_SEED` level updates. `qty_before` and the level index are synthesized by the replay reader, not sent by the venue | Valid after the same count. On the fixture feeds that is **under a second**; a quiet market takes longer, and arrives with less depth |
 | **Level, snapshot stream**<br>Binance, Hyperliquid, Databento | A full top-N book on **every** book message — Binance `<symbol>@depth<N>@<interval>`, Hyperliquid `l2Book`, Databento MBP-10 | Every book message replays as a `BookSnapshot`, so the book is complete from the first book packet. No seeding step is needed | A complete book **within milliseconds**. There is nothing to wait for |
 
@@ -158,40 +158,11 @@ aggregate `getL2Book` and logs any difference, which it cannot repair.
 ## Feed validity
 
 A strategy evaluates no Actor and submits no order until every feed in its
-config is valid. A book built from a handful of deltas is missing whatever was
-already resting when the consumer connected, which is the depth nearest the
-touch, so it is too thin and usually too wide: a quote priced from it sits at a
-price that is not the touch, and a fair value read off it is wrong in the same
-way. The cycle that releases the hold evaluates every Actor rather than waiting
-for a Signal to move, which a quiet reference feed need not do soon.
-
-A feed starts invalid and becomes valid in one of two ways. A snapshot settles
-it outright, because it carries the whole book. Failing that,
-`LEVEL_UPDATES_TO_SEED` level updates do, which is how a feed from a venue that
-snapshots only on subscribe becomes valid at all: a level update names an
-absolute quantity at a price, so applying enough of them fills in the book
-around the touch, where they land. `Feed::is_valid` reports the result;
-`Feed::has_book_data` only says the book is not empty, which a single delta
-also achieves.
-
-The count is a measure of activity rather than of completeness. A quiet market
-takes longer to reach it and arrives with less depth, and no count proves the
-far side of the book is there. It is a proxy, taken over republishing snapshots
-from the level recorders, which would mean each of them maintaining a
-book it needs for nothing else. An order-keyed feed is not covered by it: its
-updates are keyed by order rather than by level, and its venue publishes an
-internal snapshot every minute, so it has one to wait for.
-
-Per-feed validity is published in the strategy status payload, as `feeds_valid`
-and a `feeds` list, so an operator can see which feed is holding a start. The
-live loop names the feeds it is waiting on in its status line and logs the
-point the last one seeds. The viewer marks an unseeded ladder rather than
-showing it as a thin book, and badges a held strategy `unseeded`.
-
-A historical replay holds a strategy the same way, so a simulation starts
-trading where the live one would. A run whose feed never seeds fails rather
-than reporting a flat, empty result: either the window is too quiet to reach
-the count, or an order-keyed feed's archived snapshot stream does not cover it.
+config is valid. A feed starts invalid and is seeded by a snapshot, or by
+`LEVEL_UPDATES_TO_SEED` level updates for a venue that snapshots only on
+subscribe. In live trading it also goes invalid while its data arrives more than
+30 seconds old. [Feed Validity](feed-validity.md) lists every case, what each
+does to open orders, and where validity is reported.
 
 ## Maintaining a feed
 
