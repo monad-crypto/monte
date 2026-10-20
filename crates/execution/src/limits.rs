@@ -1,8 +1,8 @@
 //! Per-order size caps every live venue enforces before sending.
 
 use crate::{
-    BatchSendError, CancelOrderRequest, ExecutionError, ExecutionVenue, ModifyOrderRequest,
-    OrderEvent, OrderRequest, SubmitOrderRequest, TimedActionLifecycle, TimedOrderEvent,
+    BatchSendError, CancelOrderRequest, ExecutionError, ExecutionVenue, OrderEvent, OrderRequest,
+    ReplaceOrderRequest, SubmitOrderRequest, TimedActionLifecycle, TimedOrderEvent,
 };
 use algo_mm_core::ClientOrderId;
 use serde::{Deserialize, Serialize};
@@ -16,7 +16,7 @@ pub struct ExecutionLimits {
 
 impl ExecutionLimits {
     /// Reject a non-positive or non-finite order, or one over either cap.
-    /// `venue` and `action` only shape the message, e.g. `"Kuru"`, `"modify"`.
+    /// `venue` and `action` only shape the message, e.g. `"Kuru"`, `"replace"`.
     pub fn check(
         &self,
         venue: &str,
@@ -73,7 +73,7 @@ impl ExecutionLimits {
 }
 
 /// An [`ExecutionVenue`] that checks [`ExecutionLimits`] before every submit
-/// and modify. A breach is an error, not a rejection: the strategy asked for an
+/// and replace. A breach is an error, not a rejection: the strategy asked for an
 /// order the operator capped, so the runner should stop rather than retry.
 pub struct GuardedExecutionVenue<V> {
     inner: V,
@@ -126,14 +126,14 @@ impl<V: ExecutionVenue> ExecutionVenue for GuardedExecutionVenue<V> {
         self.inner.submit(request)
     }
 
-    fn modify(&mut self, request: ModifyOrderRequest) -> Result<(), ExecutionError> {
+    fn replace(&mut self, request: ReplaceOrderRequest) -> Result<(), ExecutionError> {
         self.check(
-            "modify",
-            &request.client_order_id,
-            request.price,
-            request.quantity,
+            "replace",
+            &request.submit.client_order_id,
+            request.submit.price,
+            request.submit.quantity,
         )?;
-        self.inner.modify(request)
+        self.inner.replace(request)
     }
 
     fn cancel(&mut self, request: CancelOrderRequest) -> Result<(), ExecutionError> {
@@ -172,12 +172,12 @@ impl<V: ExecutionVenue> ExecutionVenue for GuardedExecutionVenue<V> {
                         submit.quantity,
                     )
                     .map_err(BatchSendError::from)?,
-                OrderRequest::Modify(modify) => self
+                OrderRequest::Replace(replace) => self
                     .check(
-                        "modify",
-                        &modify.client_order_id,
-                        modify.price,
-                        modify.quantity,
+                        "replace",
+                        &replace.submit.client_order_id,
+                        replace.submit.price,
+                        replace.submit.quantity,
                     )
                     .map_err(BatchSendError::from)?,
                 OrderRequest::Cancel(_) => {}
@@ -210,9 +210,9 @@ mod tests {
         );
         assert!(
             limits
-                .check("Kuru", "modify", &id(), 20.0, 1.0)
+                .check("Kuru", "replace", &id(), 20.0, 1.0)
                 .unwrap_err()
-                .starts_with("Kuru modify for a|b|buy|1 exceeds max_quote_notional")
+                .starts_with("Kuru replace for a|b|buy|1 exceeds max_quote_notional")
         );
         assert!(limits.check("Kuru", "submit", &id(), 0.0, 1.0).is_err());
         assert!(

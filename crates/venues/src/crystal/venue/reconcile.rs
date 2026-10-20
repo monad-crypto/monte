@@ -12,18 +12,30 @@ pub(super) fn apply(
     let timestamp = receipt.timestamp;
     let tx = Some(receipt.transaction_hash.clone());
     let mut events = Vec::new();
+    // For a replace, the parent and the new order that shares its cloid.
+    let replacement = match &pending {
+        Some((child, Action::Replace { parent })) => Some(Replacement {
+            parent: parent.clone(),
+            child: child.clone(),
+        }),
+        _ => None,
+    };
     if !receipt.success {
-        if let Some((id, action)) = pending {
-            if matches!(action, Action::Modify { .. }) && !state.orders[&id].live {
-                return Ok(events);
+        match (&pending, &replacement) {
+            (_, Some(replacement)) if !state.orders[&replacement.parent].live => {
+                events.push(replacement.parent_gone(timestamp, tx));
             }
-            events.push(rejected(
-                id,
+            (_, Some(replacement)) => {
+                events.extend(replacement.rejected(timestamp, "Crystal transaction reverted", tx))
+            }
+            (Some((id, action)), None) => events.push(rejected(
+                id.clone(),
                 action,
                 timestamp,
                 tx,
                 "Crystal transaction reverted",
-            ));
+            )),
+            (None, None) => {}
         }
         return Ok(events);
     }
@@ -64,17 +76,46 @@ pub(super) fn apply(
                 size,
             } => {
                 let cloid = (pointer >> 41) as u16;
-                let Some((id, order)) = state.orders.iter_mut().find(|(id, o)| {
-                    o.cloid == cloid
-                        && cloid != 0
-                        && (o.live || pending.as_ref().is_some_and(|(p, _)| p == *id))
-                }) else {
+                if let Some(replacement) = replacement
+                    .as_ref()
+                    .filter(|replacement| state.orders[&replacement.child].cloid == cloid)
+                {
+                    let parent_was_live = state.orders[&replacement.parent].live;
+                    if apply_replace_update(
+                        state,
+                        replacement,
+                        kind,
+                        side,
+                        price,
+                        size,
+                        matched,
+                        &mut replacement_cancelled_old,
+                    )? {
+                        matched = true;
+                        let [cancel, accept] = replacement.accepted(
+                            timestamp,
+                            VenueOrderId::from(cloid.to_string()),
+                            tx.clone(),
+                        );
+                        // A parent removed on chain before the replace landed
+                        // was already reported expired; only the new order is
+                        // news.
+                        if parent_was_live {
+                            events.push(cancel);
+                        }
+                        events.push(accept);
+                    }
+                    continue;
+                }
+                let pending_id = pending.as_ref().map(|(id, _)| id);
+                let Some(id) = cloid_owner(state, cloid, pending_id)? else {
                     continue;
                 };
+                let order = state.orders.get_mut(&id).unwrap();
                 if order.side != side {
                     return Err(error("Crystal order side mismatch"));
                 }
-                let action = pending.as_ref().filter(|(p, _)| p == id).map(|(_, a)| a);
+                let action = pending.as_ref().filter(|(p, _)| *p == id).map(|(_, a)| a);
                 match action {
                     Some(Action::Submit) if kind == 2 || kind == 3 => {
                         if matched || price != order.raw_price || size != order.raw_size {
@@ -84,7 +125,7 @@ pub(super) fn apply(
                         order.live = true;
                         events.push(OrderEvent::Accepted {
                             timestamp,
-                            client_order_id: id.clone(),
+                            client_order_id: id,
                             venue_order_id: VenueOrderId::from(cloid.to_string()),
                             transaction_hash: tx.clone(),
                         });
@@ -97,46 +138,7 @@ pub(super) fn apply(
                         order.live = false;
                         events.push(OrderEvent::CancelAccepted {
                             timestamp,
-                            client_order_id: id.clone(),
-                            transaction_hash: tx.clone(),
-                        });
-                    }
-                    Some(Action::Modify {
-                        price: next_price,
-                        size: next_size,
-                        quantity,
-                    }) => {
-                        if kind <= 1 {
-                            if replacement_cancelled_old
-                                || price != order.raw_price
-                                || size != order.raw_size
-                            {
-                                return Err(error(
-                                    "Crystal replacement cancellation differs from tracked order",
-                                ));
-                            }
-                            replacement_cancelled_old = true;
-                            continue;
-                        }
-                        let valid = if kind <= 3 {
-                            price == *next_price && size == *next_size
-                        } else {
-                            price == order.raw_price
-                                && price == *next_price
-                                && order.raw_size.checked_sub(size) == Some(*next_size)
-                        };
-                        if matched || !valid {
-                            return Err(error("Crystal replacement differs from request"));
-                        }
-                        matched = true;
-                        order.raw_price = *next_price;
-                        order.raw_size = *next_size;
-                        order.remaining = *quantity;
-                        events.push(OrderEvent::ModifyAccepted {
-                            timestamp,
-                            client_order_id: id.clone(),
-                            price: params.price(*next_price),
-                            quantity: *quantity,
+                            client_order_id: id,
                             transaction_hash: tx.clone(),
                         });
                     }
@@ -144,7 +146,7 @@ pub(super) fn apply(
                         order.live = false;
                         events.push(OrderEvent::Expired {
                             timestamp,
-                            client_order_id: id.clone(),
+                            client_order_id: id,
                             transaction_hash: tx.clone(),
                         });
                     }
@@ -160,13 +162,10 @@ pub(super) fn apply(
                 paid,
             } => {
                 let cloid = (pointer >> 41) as u16;
-                let Some((id, order)) = state
-                    .orders
-                    .iter_mut()
-                    .find(|(_, o)| o.cloid == cloid && cloid != 0 && o.live)
-                else {
+                let Some(id) = cloid_owner(state, cloid, None)? else {
                     continue;
                 };
+                let order = state.orders.get_mut(&id).unwrap();
                 if !order.live
                     || order.side != side
                     || order.raw_price != price
@@ -197,7 +196,7 @@ pub(super) fn apply(
                 order.live = remaining != 0;
                 events.push(OrderEvent::Filled {
                     timestamp,
-                    client_order_id: id.clone(),
+                    client_order_id: id,
                     fill_id: format!("{}:{index}", receipt.transaction_hash),
                     liquidity: FillLiquidity::Passive,
                     side,
@@ -241,6 +240,18 @@ pub(super) fn apply(
             }
         }
     }
+    if let Some(replacement) = replacement {
+        if !matched {
+            events.extend(unmatched_replace(
+                state,
+                &replacement,
+                replacement_cancelled_old,
+                timestamp,
+                tx,
+            ));
+        }
+        return Ok(events);
+    }
     if let Some((id, action)) = pending {
         let order = state.orders.get_mut(&id).unwrap();
         if order.ioc {
@@ -264,23 +275,10 @@ pub(super) fn apply(
                     client_order_id: id,
                     transaction_hash: tx,
                 });
-            } else if matches!(action, Action::Modify { .. }) && replacement_cancelled_old {
-                // Crystal can cancel successfully but fail to rest a replacement
-                // (for example when the new price crosses). The old order is gone.
-                order.live = false;
-                order.remaining = 0.0;
-                order.raw_size = 0;
-                events.push(OrderEvent::Expired {
-                    timestamp,
-                    client_order_id: id,
-                    transaction_hash: tx,
-                });
-            } else if matches!(action, Action::Modify { .. }) && !order.live {
-                // A fill already made the order terminal before this replace.
             } else {
                 events.push(rejected(
                     id,
-                    action,
+                    &action,
                     timestamp,
                     tx,
                     "Crystal call made no matching order change",
@@ -291,28 +289,118 @@ pub(super) fn apply(
     Ok(events)
 }
 
+/// The order that owns `cloid` for an event in this receipt: the live order,
+/// or the one this receipt's pending action is for. A replace leaves at most
+/// one of the orders sharing a cloid live, so more than one is a bug.
+fn cloid_owner(
+    state: &State,
+    cloid: u16,
+    pending_id: Option<&ClientOrderId>,
+) -> Result<Option<ClientOrderId>> {
+    if cloid == 0 {
+        return Ok(None);
+    }
+    let mut owners = state
+        .orders
+        .iter()
+        .filter(|(id, order)| order.cloid == cloid && (order.live || pending_id == Some(*id)))
+        .map(|(id, _)| id);
+    let owner = owners.next().cloned();
+    if owners.next().is_some() {
+        return Err(error("two tracked Crystal orders share a live cloid"));
+    }
+    Ok(owner)
+}
+
+/// Apply one order update from this receipt's replace. Crystal logs the
+/// parent's cancel, then the new placement; or one in-place size decrease at
+/// the same price. Returns whether the new order now rests in the parent's
+/// place.
+#[allow(clippy::too_many_arguments)]
+fn apply_replace_update(
+    state: &mut State,
+    replacement: &Replacement,
+    kind: u8,
+    side: Side,
+    price: u128,
+    size: u128,
+    matched: bool,
+    cancelled_old: &mut bool,
+) -> Result<bool> {
+    let parent = &state.orders[&replacement.parent];
+    let child = &state.orders[&replacement.child];
+    if parent.side != side || child.side != side {
+        return Err(error("Crystal order side mismatch"));
+    }
+    if kind <= 1 {
+        if *cancelled_old || !parent.live || price != parent.raw_price || size != parent.raw_size {
+            return Err(error(
+                "Crystal replacement cancellation differs from tracked order",
+            ));
+        }
+        *cancelled_old = true;
+        return Ok(false);
+    }
+    let valid = if kind <= 3 {
+        price == child.raw_price && size == child.raw_size
+    } else {
+        parent.live
+            && price == parent.raw_price
+            && price == child.raw_price
+            && parent.raw_size.checked_sub(size) == Some(child.raw_size)
+    };
+    if matched || !valid {
+        return Err(error("Crystal replacement differs from request"));
+    }
+    state.orders.get_mut(&replacement.parent).unwrap().live = false;
+    state.orders.get_mut(&replacement.child).unwrap().live = true;
+    Ok(true)
+}
+
+/// A replace that confirmed without resting the new order.
+fn unmatched_replace(
+    state: &mut State,
+    replacement: &Replacement,
+    cancelled_old: bool,
+    timestamp: u64,
+    tx: Option<String>,
+) -> Vec<OrderEvent> {
+    let parent = state.orders.get_mut(&replacement.parent).unwrap();
+    if cancelled_old {
+        // Crystal can cancel successfully but fail to rest a replacement
+        // (for example when the new price crosses). The old order is gone.
+        parent.live = false;
+        parent.remaining = 0.0;
+        parent.raw_size = 0;
+        return replacement
+            .canceled_without_child(timestamp, "Crystal replacement did not rest", tx)
+            .into();
+    }
+    if !parent.live {
+        // A fill already made the parent terminal before this replace.
+        return vec![replacement.parent_gone(timestamp, tx)];
+    }
+    replacement
+        .rejected(timestamp, "Crystal call made no matching order change", tx)
+        .into()
+}
+
 fn rejected(
     id: ClientOrderId,
-    action: Action,
+    action: &Action,
     timestamp: u64,
     transaction_hash: Option<String>,
     reason: &str,
 ) -> OrderEvent {
     let reason = reason.to_owned();
     match action {
-        Action::Submit => OrderEvent::Rejected {
+        Action::Submit | Action::Replace { .. } => OrderEvent::Rejected {
             timestamp,
             client_order_id: id,
             reason,
             transaction_hash,
         },
         Action::Cancel => OrderEvent::CancelRejected {
-            timestamp,
-            client_order_id: id,
-            reason,
-            transaction_hash,
-        },
-        Action::Modify { .. } => OrderEvent::ModifyRejected {
             timestamp,
             client_order_id: id,
             reason,

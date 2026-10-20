@@ -210,3 +210,58 @@ fn fill_or_expiry_clears_recovery_but_partial_fill_does_not() {
         assert!(matches!(requests.as_slice(), [OrderRequest::Submit(_)]));
     }
 }
+
+fn modify_bid(price: f64) -> OrderIntent {
+    OrderIntent::ModifyLimit {
+        actor_id: "Quoter:runner".into(),
+        instrument: "KURU.MONUSDC".into(),
+        side: Side::Buy,
+        price,
+        quantity: 10.0,
+    }
+}
+
+/// A failed modify rejects the new order and rolls back the old one's cancel.
+/// The strategy asked to move the old order, not to remove it, so it is left
+/// resting for its actor to decide on, and the side can be quoted again.
+#[test]
+fn failed_modify_leaves_the_old_order_to_its_actor() {
+    let mut engine = engine();
+    let requests = engine
+        .apply_order_intents(vec![submit(Side::Buy, 99.0)], 1)
+        .unwrap();
+    let parent = requests[0].client_order_id().clone();
+    engine
+        .on_order_event(OrderEvent::Accepted {
+            timestamp: 2,
+            client_order_id: parent.clone(),
+            venue_order_id: "42".into(),
+            transaction_hash: None,
+        })
+        .unwrap();
+    let requests = engine
+        .apply_order_intents(vec![modify_bid(100.0)], 3)
+        .unwrap();
+    let [OrderRequest::Replace(replace)] = requests.as_slice() else {
+        panic!("expected a replace, got {requests:?}");
+    };
+
+    for event in replace
+        .replacement()
+        .rejected(4, "transaction reverted", Some("0xreplace".into()))
+    {
+        let cycle = engine.on_order_event(event).unwrap();
+        assert!(cycle.order_requests.is_empty());
+    }
+
+    assert_eq!(
+        engine.order_manager.live_order(&parent).unwrap().status,
+        algo_mm_execution::OrderStatus::Resting
+    );
+    let requests = engine
+        .apply_order_intents(vec![modify_bid(101.0)], 5)
+        .unwrap();
+    assert!(
+        matches!(requests.as_slice(), [OrderRequest::Replace(replace)] if replace.cancel.client_order_id == parent)
+    );
+}

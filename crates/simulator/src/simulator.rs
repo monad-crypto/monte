@@ -2,7 +2,7 @@ use crate::{
     config::OrderBookExchangeSimulatorConfig,
     csv::write_csv,
     orders::{
-        SimulatedCancelRequest, SimulatedExchangeOrder, SimulatedModifyRequest, SimulatedOrder,
+        SimulatedCancelRequest, SimulatedExchangeOrder, SimulatedOrder, SimulatedReplaceRequest,
     },
     records::{SimulatedFillLogRecord, SimulatedOrderLogRecord},
     reject_reason::RejectReason,
@@ -19,7 +19,7 @@ use algo_mm_engine::{
 };
 use algo_mm_execution::{
     CancelOrderRequest, ExecutionError, ExecutionVenue, FillLiquidity, Gateway, GenericCancel,
-    GenericModify, GenericOrder, ModifyOrderRequest, OrderEvent, SubmitOrderRequest,
+    GenericOrder, GenericReplace, OrderEvent, ReplaceOrderRequest, SubmitOrderRequest,
 };
 use algo_mm_feed::{BookOrder, FeedBookLevel, OrderBookUpdate, TradeUpdate};
 use std::{
@@ -45,10 +45,11 @@ struct PendingCancel {
 }
 
 #[derive(Clone, Debug)]
-struct PendingModify {
+struct PendingReplace {
     visible_timestamp: Timestamp,
     sequence: u64,
-    modify: GenericModify,
+    replace: GenericReplace,
+    post_only: bool,
 }
 
 #[derive(Clone, Debug)]
@@ -62,7 +63,7 @@ struct PendingOrderEvent {
 enum DueAction {
     Submission(usize),
     Cancel(usize),
-    Modify(usize),
+    Replace(usize),
     OrderEvent(usize),
 }
 
@@ -120,7 +121,7 @@ pub struct OrderBookExchangeSimulator {
     next_fill_sequence: u64,
     pending_submissions: Vec<PendingSubmission>,
     pending_cancels: Vec<PendingCancel>,
-    pending_modifies: Vec<PendingModify>,
+    pending_replaces: Vec<PendingReplace>,
     pending_order_events: Vec<PendingOrderEvent>,
     live_orders: BTreeMap<ClientOrderId, SimulatedOrder>,
     real_queues: BTreeMap<LevelKey, VecDeque<OrderId>>,
@@ -150,7 +151,7 @@ impl OrderBookExchangeSimulator {
             next_fill_sequence: 1,
             pending_submissions: Vec::new(),
             pending_cancels: Vec::new(),
-            pending_modifies: Vec::new(),
+            pending_replaces: Vec::new(),
             pending_order_events: Vec::new(),
             live_orders: BTreeMap::new(),
             real_queues: BTreeMap::new(),
@@ -362,55 +363,49 @@ impl OrderBookExchangeSimulator {
         Ok(request)
     }
 
-    pub fn modify_generic(
+    /// Replace the parent with a new order at the modify latency. The venue
+    /// does both or neither: if the parent is gone by then, the new order is
+    /// rejected, and a post-only order that would cross leaves the parent.
+    pub fn replace_generic(
         &mut self,
         timestamp: Timestamp,
-        modify: GenericModify,
-    ) -> Result<SimulatedModifyRequest, ExecutionError> {
-        validate_positive_finite("price", modify.price)?;
-        validate_positive_finite("size", modify.size)?;
+        replace: GenericReplace,
+        post_only: bool,
+    ) -> Result<SimulatedReplaceRequest, ExecutionError> {
+        validate_positive_finite("price", replace.order.price)?;
+        validate_positive_finite("size", replace.order.size)?;
         let visible_timestamp = timestamp.saturating_add(self.config.modify_latency_ns());
-        let request = SimulatedModifyRequest {
+        let request = SimulatedReplaceRequest {
             timestamp,
             visible_timestamp,
-            local_order_id: modify.local_order_id.clone(),
-            exchange_order_id: modify.exchange_order_id.clone(),
-            side: modify.side,
-            price: modify.price,
-            size: modify.size,
+            parent_local_order_id: replace.parent.local_order_id.clone(),
+            parent_exchange_order_id: replace.parent.exchange_order_id.clone(),
+            local_order_id: replace.order.local_order_id.clone(),
+            side: replace.order.side,
+            price: replace.order.price,
+            size: replace.order.size,
         };
         if self.retain_logs {
             self.order_log
-                .push(SimulatedOrderLogRecord::modify_requested(
+                .push(SimulatedOrderLogRecord::replace_requested(
                     timestamp,
                     visible_timestamp,
-                    &modify,
+                    &replace,
                 ));
         }
-        if self.live_orders.contains_key(&modify.local_order_id) {
+        if self
+            .live_orders
+            .contains_key(&replace.parent.local_order_id)
+        {
             let sequence = self.next_sequence();
-            self.pending_modifies.push(PendingModify {
+            self.pending_replaces.push(PendingReplace {
                 visible_timestamp,
                 sequence,
-                modify,
+                replace,
+                post_only,
             });
         } else {
-            let reject_reason = RejectReason::UnknownSimulatedOrder;
-            if self.retain_logs {
-                self.order_log
-                    .push(SimulatedOrderLogRecord::modify_rejected(
-                        timestamp,
-                        modify.local_order_id.clone(),
-                        modify.exchange_order_id.clone(),
-                        reject_reason,
-                    ));
-            }
-            self.events.push_back(OrderEvent::ModifyRejected {
-                timestamp,
-                client_order_id: modify.local_order_id,
-                reason: reject_reason.id().to_owned(),
-                transaction_hash: None,
-            });
+            self.reject_replace_with_gone_parent(timestamp, &replace);
         }
         Ok(request)
     }
@@ -438,12 +433,12 @@ impl OrderBookExchangeSimulator {
         loop {
             let submit = self.next_due_submission(timestamp);
             let cancel = self.next_due_cancel(timestamp);
-            let modify = self.next_due_modify(timestamp);
+            let replace = self.next_due_replace(timestamp);
             let event = self.next_due_order_event(timestamp);
             let due = [
                 submit.map(|(index, key)| (DueAction::Submission(index), key)),
                 cancel.map(|(index, key)| (DueAction::Cancel(index), key)),
-                modify.map(|(index, key)| (DueAction::Modify(index), key)),
+                replace.map(|(index, key)| (DueAction::Replace(index), key)),
                 event.map(|(index, key)| (DueAction::OrderEvent(index), key)),
             ]
             .into_iter()
@@ -459,9 +454,9 @@ impl OrderBookExchangeSimulator {
                     let pending = self.pending_cancels.remove(cancel_index);
                     self.activate_cancel(pending);
                 }
-                Some((DueAction::Modify(modify_index), _)) => {
-                    let pending = self.pending_modifies.remove(modify_index);
-                    self.activate_modify(pending);
+                Some((DueAction::Replace(replace_index), _)) => {
+                    let pending = self.pending_replaces.remove(replace_index);
+                    self.activate_replace(pending);
                 }
                 Some((DueAction::OrderEvent(event_index), _)) => {
                     let pending = self.pending_order_events.remove(event_index);
@@ -964,7 +959,6 @@ impl OrderBookExchangeSimulator {
         if fully_filled {
             self.live_orders.remove(local_order_id);
             self.remove_pending_cancels_for(local_order_id);
-            self.remove_pending_modifies_for(local_order_id);
         }
         fill_quantity
     }
@@ -1085,14 +1079,7 @@ impl OrderBookExchangeSimulator {
             && let Some(crossed_liquidity) =
                 self.crossed_real_liquidity(pending.order.side, pending.order.price)
         {
-            let reject_reason = match crossed_liquidity {
-                CrossedRealLiquidity::MarketData => {
-                    RejectReason::PostOnlyWouldCrossRestingLiquidity
-                }
-                CrossedRealLiquidity::SimulatedOnly => {
-                    RejectReason::PostOnlyWouldCrossSimulatedLiquidity
-                }
-            };
+            let reject_reason = post_only_reject_reason(crossed_liquidity);
             let local_order_id = pending.order.local_order_id.clone();
             if self.retain_logs {
                 self.order_log.push(SimulatedOrderLogRecord::rejected(
@@ -1108,7 +1095,6 @@ impl OrderBookExchangeSimulator {
                 transaction_hash: None,
             });
             self.remove_pending_cancels_for(&local_order_id);
-            self.remove_pending_modifies_for(&local_order_id);
             return;
         }
         let exchange_order_id = self.next_exchange_order_id();
@@ -1185,7 +1171,6 @@ impl OrderBookExchangeSimulator {
             return;
         };
         self.remove_pending_cancels_for(local_order_id);
-        self.remove_pending_modifies_for(local_order_id);
         if order.remaining_size <= QTY_EPSILON {
             return;
         }
@@ -1313,6 +1298,12 @@ impl OrderBookExchangeSimulator {
     }
 
     fn activate_cancel(&mut self, pending: PendingCancel) {
+        if let Some(pending_replace) =
+            self.remove_pending_replace_for(&pending.cancel.local_order_id)
+        {
+            self.cancel_pending_replace(pending.visible_timestamp, pending_replace);
+            return;
+        }
         if let Some(pending_submission) =
             self.remove_pending_submission(&pending.cancel.local_order_id)
         {
@@ -1332,7 +1323,6 @@ impl OrderBookExchangeSimulator {
         }
 
         if let Some(order) = self.live_orders.remove(&pending.cancel.local_order_id) {
-            self.remove_pending_modifies_for(&pending.cancel.local_order_id);
             if self.retain_logs {
                 self.order_log
                     .push(SimulatedOrderLogRecord::cancel_accepted(
@@ -1366,55 +1356,104 @@ impl OrderBookExchangeSimulator {
         }
     }
 
-    fn activate_modify(&mut self, pending: PendingModify) {
-        let Some(order) = self.live_orders.get_mut(&pending.modify.local_order_id) else {
-            let reject_reason = RejectReason::UnknownSimulatedOrder;
+    fn activate_replace(&mut self, pending: PendingReplace) {
+        let timestamp = pending.visible_timestamp;
+        let replace = pending.replace;
+        let replacement = replace.replacement();
+        let Some(parent) = self.live_orders.get(&replace.parent.local_order_id) else {
+            self.reject_replace_with_gone_parent(timestamp, &replace);
+            return;
+        };
+        let exchange_order_id = parent.exchange_order_id.clone();
+        if pending.post_only
+            && let Some(crossed_liquidity) =
+                self.crossed_real_liquidity(replace.order.side, replace.order.price)
+        {
+            let reject_reason = post_only_reject_reason(crossed_liquidity);
             if self.retain_logs {
                 self.order_log
-                    .push(SimulatedOrderLogRecord::modify_rejected(
-                        pending.visible_timestamp,
-                        pending.modify.local_order_id.clone(),
-                        pending.modify.exchange_order_id.clone(),
+                    .push(SimulatedOrderLogRecord::replace_rejected(
+                        timestamp,
+                        &replace,
                         reject_reason,
                     ));
             }
-            self.events.push_back(OrderEvent::ModifyRejected {
-                timestamp: pending.visible_timestamp,
-                client_order_id: pending.modify.local_order_id,
-                reason: reject_reason.id().to_owned(),
-                transaction_hash: None,
-            });
+            self.events
+                .extend(replacement.rejected(timestamp, reject_reason.id(), None));
             return;
-        };
+        }
 
-        order.side = pending.modify.side;
-        order.price = pending.modify.price;
-        order.size = pending.modify.size;
-        order.remaining_size = pending.modify.size;
-        order.sequence = pending.sequence;
-        let key = LevelKey::new(order.side, order.price);
-        order.attached_behind_order_id = self
-            .real_queues
-            .get(&key)
-            .and_then(|queue| queue.back().cloned());
-        let local_order_id = order.local_order_id.clone();
-        let price = order.price;
-        let size = order.remaining_size;
+        self.live_orders.remove(&replace.parent.local_order_id);
+        let key = LevelKey::new(replace.order.side, replace.order.price);
+        let order = SimulatedOrder {
+            local_order_id: replace.order.local_order_id.clone(),
+            exchange_order_id: exchange_order_id.clone(),
+            side: replace.order.side,
+            price: replace.order.price,
+            size: replace.order.size,
+            remaining_size: replace.order.size,
+            attached_behind_order_id: self
+                .real_queues
+                .get(&key)
+                .and_then(|queue| queue.back().cloned()),
+            accepted_timestamp: timestamp,
+            sequence: pending.sequence,
+        };
         if self.retain_logs {
             self.order_log
-                .push(SimulatedOrderLogRecord::modify_accepted(
-                    pending.visible_timestamp,
-                    order,
+                .push(SimulatedOrderLogRecord::replace_accepted(timestamp, &order));
+        }
+        self.live_orders.insert(replacement.child.clone(), order);
+        self.events
+            .extend(replacement.accepted(timestamp, exchange_order_id, None));
+        self.match_crossing_order(timestamp, &replacement.child);
+    }
+
+    fn reject_replace_with_gone_parent(&mut self, timestamp: Timestamp, replace: &GenericReplace) {
+        if self.retain_logs {
+            self.order_log
+                .push(SimulatedOrderLogRecord::replace_rejected(
+                    timestamp,
+                    replace,
+                    RejectReason::ReplacedOrderGone,
                 ));
         }
-        self.events.push_back(OrderEvent::ModifyAccepted {
-            timestamp: pending.visible_timestamp,
-            client_order_id: local_order_id.clone(),
-            price,
-            quantity: size,
+        self.events
+            .push_back(replace.replacement().parent_gone(timestamp, None));
+    }
+
+    /// A cancel of the new order that arrives before its replace: the replace
+    /// never reaches the book, and the parent it would have canceled is
+    /// canceled too, since the strategy already let it go.
+    fn cancel_pending_replace(&mut self, timestamp: Timestamp, pending: PendingReplace) {
+        let replacement = pending.replace.replacement();
+        if let Some(parent) = self.live_orders.remove(&replacement.parent) {
+            if self.retain_logs {
+                self.order_log
+                    .push(SimulatedOrderLogRecord::cancel_accepted(
+                        timestamp,
+                        replacement.parent.clone(),
+                        Some(&parent),
+                    ));
+            }
+            self.events.push_back(OrderEvent::CancelAccepted {
+                timestamp,
+                client_order_id: replacement.parent.clone(),
+                transaction_hash: None,
+            });
+        }
+        if self.retain_logs {
+            self.order_log
+                .push(SimulatedOrderLogRecord::pending_cancel_accepted(
+                    timestamp,
+                    &pending.replace.order,
+                ));
+        }
+        self.events.push_back(OrderEvent::CancelAccepted {
+            timestamp,
+            client_order_id: replacement.child,
             transaction_hash: None,
         });
-        self.match_crossing_order(pending.visible_timestamp, &local_order_id);
     }
 
     fn next_due_submission(&self, timestamp: Timestamp) -> Option<(usize, (Timestamp, u64))> {
@@ -1426,8 +1465,8 @@ impl OrderBookExchangeSimulator {
             .min_by_key(|(_, key)| *key)
     }
 
-    fn next_due_modify(&self, timestamp: Timestamp) -> Option<(usize, (Timestamp, u64))> {
-        self.pending_modifies
+    fn next_due_replace(&self, timestamp: Timestamp) -> Option<(usize, (Timestamp, u64))> {
+        self.pending_replaces
             .iter()
             .enumerate()
             .filter(|(_, pending)| pending.visible_timestamp <= timestamp)
@@ -1459,6 +1498,10 @@ impl OrderBookExchangeSimulator {
                 .pending_submissions
                 .iter()
                 .any(|pending| &pending.order.local_order_id == local_order_id)
+            || self
+                .pending_replaces
+                .iter()
+                .any(|pending| &pending.replace.order.local_order_id == local_order_id)
     }
 
     fn remove_pending_submission(
@@ -1477,9 +1520,15 @@ impl OrderBookExchangeSimulator {
             .retain(|pending| &pending.cancel.local_order_id != local_order_id);
     }
 
-    fn remove_pending_modifies_for(&mut self, local_order_id: &ClientOrderId) {
-        self.pending_modifies
-            .retain(|pending| &pending.modify.local_order_id != local_order_id);
+    fn remove_pending_replace_for(
+        &mut self,
+        local_order_id: &ClientOrderId,
+    ) -> Option<PendingReplace> {
+        let index = self
+            .pending_replaces
+            .iter()
+            .position(|pending| &pending.replace.order.local_order_id == local_order_id)?;
+        Some(self.pending_replaces.remove(index))
     }
 
     fn next_sequence(&mut self) -> u64 {
@@ -1503,7 +1552,7 @@ impl OrderBookExchangeSimulator {
 
 impl Gateway for OrderBookExchangeSimulator {
     type ExchangeOrder = SimulatedExchangeOrder;
-    type ExchangeModify = SimulatedModifyRequest;
+    type ExchangeReplace = SimulatedReplaceRequest;
     type ExchangeCancel = SimulatedCancelRequest;
 
     fn submit_order(
@@ -1514,12 +1563,12 @@ impl Gateway for OrderBookExchangeSimulator {
         self.submit_generic(timestamp, order)
     }
 
-    fn modify_order(
+    fn replace_order(
         &mut self,
         timestamp: Timestamp,
-        modify: GenericModify,
-    ) -> Result<Self::ExchangeModify, ExecutionError> {
-        self.modify_generic(timestamp, modify)
+        replace: GenericReplace,
+    ) -> Result<Self::ExchangeReplace, ExecutionError> {
+        self.replace_generic(timestamp, replace, false)
     }
 
     fn cancel_order(
@@ -1565,13 +1614,31 @@ impl ExecutionVenue for OrderBookExchangeSimulator {
         Ok(())
     }
 
-    fn modify(&mut self, request: ModifyOrderRequest) -> Result<(), ExecutionError> {
-        ensure_instrument(&self.instrument, &request.instrument)?;
-        self.modify_generic(request.timestamp, GenericModify::from(&request))?;
+    fn replace(&mut self, request: ReplaceOrderRequest) -> Result<(), ExecutionError> {
+        ensure_instrument(&self.instrument, &request.submit.instrument)?;
+        if (request.submit.order_type, request.submit.time_in_force)
+            != (OrderType::Limit, TimeInForce::Gtc)
+        {
+            return Err(ExecutionError::new(
+                "simulator only replaces orders with GTC limit orders",
+            ));
+        }
+        self.replace_generic(
+            request.submit.timestamp,
+            GenericReplace::from(&request),
+            request.submit.post_only,
+        )?;
         Ok(())
     }
 
     fn poll(&mut self) -> Vec<OrderEvent> {
         self.poll_events()
+    }
+}
+
+fn post_only_reject_reason(crossed_liquidity: CrossedRealLiquidity) -> RejectReason {
+    match crossed_liquidity {
+        CrossedRealLiquidity::MarketData => RejectReason::PostOnlyWouldCrossRestingLiquidity,
+        CrossedRealLiquidity::SimulatedOnly => RejectReason::PostOnlyWouldCrossSimulatedLiquidity,
     }
 }

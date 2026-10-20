@@ -5,7 +5,7 @@ use crate::{
 use algo_mm_core::{InstrumentId, Timestamp};
 use algo_mm_engine::MarketDataPacket;
 use algo_mm_execution::{
-    CancelOrderRequest, ExecutionError, ExecutionVenue, ModifyOrderRequest, OrderEvent,
+    CancelOrderRequest, ExecutionError, ExecutionVenue, OrderEvent, ReplaceOrderRequest,
     SubmitOrderRequest,
 };
 use std::collections::BTreeMap;
@@ -150,8 +150,9 @@ impl ExecutionVenue for MultiInstrumentOrderBookExchangeSimulator {
         self.simulator_for_mut(&request.instrument)?.submit(request)
     }
 
-    fn modify(&mut self, request: ModifyOrderRequest) -> Result<(), ExecutionError> {
-        self.simulator_for_mut(&request.instrument)?.modify(request)
+    fn replace(&mut self, request: ReplaceOrderRequest) -> Result<(), ExecutionError> {
+        self.simulator_for_mut(&request.submit.instrument)?
+            .replace(request)
     }
 
     fn cancel(&mut self, request: CancelOrderRequest) -> Result<(), ExecutionError> {

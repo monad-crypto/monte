@@ -13,9 +13,6 @@ impl KuruExecutionClient for SequentialClient {
     fn submit_ioc(&mut self, _: KuruIocOrderRequest) -> Result<(), KuruClientError> {
         unreachable!()
     }
-    fn modify_order(&mut self, _: KuruModifyOrderRequest) -> Result<(), KuruClientError> {
-        unreachable!()
-    }
     fn cancel_order(&mut self, _: KuruCancelOrderRequest) -> Result<(), KuruClientError> {
         Ok(())
     }

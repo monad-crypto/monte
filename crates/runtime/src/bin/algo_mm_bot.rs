@@ -6,8 +6,8 @@ use algo_mm_engine::{
 };
 use algo_mm_execution::{
     BatchSendError, CANCEL_BATCH_ROLLBACK_REASON, CancelOrderRequest, ExecutionError,
-    ExecutionVenue, ModifyOrderRequest, OrderEvent, OrderManager, OrderRequest, SubmitOrderRequest,
-    TimedActionLifecycle, TimedOrderEvent,
+    ExecutionVenue, OrderEvent, OrderManager, OrderRequest, SubmitOrderRequest,
+    TimedActionLifecycle, TimedOrderEvent, split_replaces,
 };
 use algo_mm_market_data::live_consume::{
     EnvelopeMeta, NatsClient, market_data_subject_for_instrument, parse_market_data_envelope,
@@ -28,8 +28,7 @@ use algo_mm_venues::kuru::v2::{Kuru2Gas, fetch_kuru2_params};
 use algo_mm_venues::kuru::{
     GuardedKuruExecutionClient, KuruAsyncExecutionClient, KuruCancelOrderRequest, KuruClientError,
     KuruExecutionClient, KuruExecutionVenue, KuruIocOrderRequest, KuruLimitOrderRequest,
-    KuruMarket, KuruModifyOrderRequest, KuruOrderBookParams, KuruOrderEvent, KuruProtocol,
-    KuruRpcTransactionClient,
+    KuruMarket, KuruOrderBookParams, KuruOrderEvent, KuruProtocol, KuruRpcTransactionClient,
 };
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
@@ -792,7 +791,11 @@ fn record_action_diagnostics(
             ActionType::Cancel => {
                 diagnostics.cancel_actions_sent = diagnostics.cancel_actions_sent.saturating_add(1);
             }
-            ActionType::Modify => {}
+            // A modify cancels its parent and submits a new order.
+            ActionType::Modify => {
+                diagnostics.submit_actions_sent = diagnostics.submit_actions_sent.saturating_add(1);
+                diagnostics.cancel_actions_sent = diagnostics.cancel_actions_sent.saturating_add(1);
+            }
         }
     }
 }
@@ -1300,10 +1303,6 @@ impl KuruExecutionClient for NoopKuruClient {
         Ok(())
     }
 
-    fn modify_order(&mut self, _request: KuruModifyOrderRequest) -> Result<(), KuruClientError> {
-        Ok(())
-    }
-
     fn cancel_order(&mut self, _request: KuruCancelOrderRequest) -> Result<(), KuruClientError> {
         Ok(())
     }
@@ -1345,17 +1344,6 @@ impl ExecutionVenue for ShadowExecutionVenue {
                 transaction_hash: None,
             });
         }
-        Ok(())
-    }
-
-    fn modify(&mut self, request: ModifyOrderRequest) -> Result<(), ExecutionError> {
-        self.events.push_back(OrderEvent::ModifyAccepted {
-            timestamp: request.timestamp,
-            client_order_id: request.client_order_id,
-            price: request.price,
-            quantity: request.quantity,
-            transaction_hash: None,
-        });
         Ok(())
     }
 
@@ -2131,13 +2119,6 @@ mod tests {
         }
 
         fn submit_ioc(&mut self, _request: KuruIocOrderRequest) -> Result<(), KuruClientError> {
-            Ok(())
-        }
-
-        fn modify_order(
-            &mut self,
-            _request: KuruModifyOrderRequest,
-        ) -> Result<(), KuruClientError> {
             Ok(())
         }
 

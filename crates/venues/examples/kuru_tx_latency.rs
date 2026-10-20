@@ -157,9 +157,6 @@ fn event_client_order_id(event: &algo_mm_venues::kuru::KuruOrderEvent) -> Option
         }
         | CancelRejected {
             client_order_id, ..
-        }
-        | ModifyAccepted {
-            client_order_id, ..
         } => Some(client_order_id.as_str()),
         _ => None,
     }

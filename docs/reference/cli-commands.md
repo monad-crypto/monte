@@ -142,7 +142,7 @@ cargo run -q \
 Simulation configs write:
 
 - `actions.csv`: strategy submit, cancel, modify, and IOC decisions.
-- `responses.csv`: order acceptances, rejections, cancel/modify responses,
+- `responses.csv`: order acceptances, rejections, cancel responses,
   expirations, and fills.
 - `states.csv`: strategy mode, PnL, drawdown, and fair-value validity
   snapshots.

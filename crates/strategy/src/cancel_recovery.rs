@@ -4,19 +4,26 @@ use algo_mm_execution::{CANCEL_BATCH_ROLLBACK_REASON, OrderEvent, OrderManager};
 use std::collections::BTreeSet;
 
 /// Cancel orders left live by atomic cancel/replace rollbacks before requoting.
+///
+/// The old order of a failed modify is left alone: the strategy asked to move
+/// it, not to remove it, so its actor decides again whether to keep it.
 #[derive(Default)]
 pub(crate) struct CancelRecovery {
     orders: BTreeSet<ClientOrderId>,
 }
 
 impl CancelRecovery {
-    pub fn record_event(&mut self, event: &OrderEvent) {
+    pub fn record_event(&mut self, event: &OrderEvent, manager: &OrderManager) {
         if let OrderEvent::CancelRejected {
             client_order_id,
             reason,
             ..
         } = event
             && reason == CANCEL_BATCH_ROLLBACK_REASON
+            && !manager
+                .orders()
+                .values()
+                .any(|order| order.parent_client_order_id.as_ref() == Some(client_order_id))
         {
             self.orders.insert(client_order_id.clone());
         }

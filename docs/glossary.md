@@ -276,6 +276,14 @@ output. **Response**: the venue's reply, as recorded in post-trade output.
 **Resting**: an order on the book.
 Replaces: the `Live` variant of `OrderStatus` and `ActorOrderStatus`.
 
+**Modify**: an actor's request to move a resting order to a new price or
+size (`ModifyLimit`). The order manager carries it out as a **replace**
+(`ReplaceOrderRequest`): it cancels the **parent** order and submits a new
+order that names it (`parent_client_order_id`). The new order has its own
+client order ID; on a venue with a native modify both go out as one request.
+Replaces: `ModifyOrderRequest`, `PendingModify`, `ModifyAccepted`, and
+`ModifyRejected`.
+
 **Fill**: an execution of one of our orders. **Trade**: a market trade
 print, ours or anyone's.
 

@@ -26,7 +26,6 @@ pub(crate) enum StrategyLogKind {
     Fill,
     Reject,
     CancelReject,
-    ModifyReject,
     Error,
     /// The runtime repaired something that should not have happened, such as
     /// a feed removing stale orders a trade crossed, and carried on.
@@ -132,6 +131,8 @@ impl StrategyLog {
     }
 }
 
+/// A modify is logged as the new order, naming the order it replaces; its
+/// outcome arrives as the parent's cancel and the new order's ack or reject.
 pub(crate) fn action_entries(records: &[ActionRecord]) -> impl Iterator<Item = StrategyLogEntry> {
     records.iter().map(|record| StrategyLogEntry {
         timestamp_ns: record.timestamp,
@@ -145,7 +146,10 @@ pub(crate) fn action_entries(records: &[ActionRecord]) -> impl Iterator<Item = S
         side: Some(side_text(record.side)),
         price: record.price,
         quantity: record.quantity,
-        message: None,
+        message: record
+            .parent_client_order_id
+            .as_ref()
+            .map(|parent| format!("replaces {parent}")),
         transaction_hash: None,
     })
 }
@@ -168,11 +172,6 @@ pub(crate) fn order_event_entry(
             transaction_hash,
             ..
         } => (StrategyLogKind::CancelReject, reason, transaction_hash),
-        OrderEvent::ModifyRejected {
-            reason,
-            transaction_hash,
-            ..
-        } => (StrategyLogKind::ModifyReject, reason, transaction_hash),
         OrderEvent::Filled {
             timestamp,
             client_order_id,
@@ -196,7 +195,7 @@ pub(crate) fn order_event_entry(
         _ => return None,
     };
     // A rejected submit never rested, so its size is the order's; a rejected
-    // cancel or modify leaves what was still resting.
+    // cancel leaves what was still resting.
     let quantity = order.map(|order| match kind {
         StrategyLogKind::Reject => order.quantity,
         _ => order.remaining_quantity,
@@ -207,7 +206,7 @@ pub(crate) fn order_event_entry(
         client_order_id: Some(event.client_order_id().to_string()),
         instrument: order.map(|order| order.instrument.to_string()),
         side: order.map(|order| side_text(order.side)),
-        price: order.map(|order| order.pending_price.unwrap_or(order.price)),
+        price: order.map(|order| order.price),
         quantity,
         message: Some(reason.clone()),
         transaction_hash: transaction_hash.clone(),

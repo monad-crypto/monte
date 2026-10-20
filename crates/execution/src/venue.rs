@@ -1,6 +1,6 @@
 use crate::{
-    BatchSendError, CancelOrderRequest, ExecutionError, GenericCancel, GenericModify, GenericOrder,
-    ModifyOrderRequest, OrderEvent, OrderRequest, SubmitOrderRequest,
+    BatchSendError, CancelOrderRequest, ExecutionError, GenericCancel, GenericOrder,
+    GenericReplace, OrderEvent, OrderRequest, ReplaceOrderRequest, SubmitOrderRequest,
 };
 use algo_mm_core::{
     ActionLifecycleTimestamps, ClientOrderId, ResponseLifecycleTimestamps, Timestamp,
@@ -43,8 +43,15 @@ impl TimedOrderEvent {
 
 pub trait ExecutionVenue {
     fn submit(&mut self, request: SubmitOrderRequest) -> Result<(), ExecutionError>;
-    fn modify(&mut self, request: ModifyOrderRequest) -> Result<(), ExecutionError>;
     fn cancel(&mut self, request: CancelOrderRequest) -> Result<(), ExecutionError>;
+    /// Cancel the parent and submit its replacement. Venues with a native
+    /// modify override this to send both as one request and report the outcome
+    /// with [`crate::Replacement`]; the default sends the cancel, then the
+    /// submit, and their events arrive as for any cancel and submit.
+    fn replace(&mut self, request: ReplaceOrderRequest) -> Result<(), ExecutionError> {
+        self.cancel(request.cancel)?;
+        self.submit(request.submit)
+    }
     fn poll(&mut self) -> Vec<OrderEvent>;
     fn poll_with_timing(&mut self) -> Vec<TimedOrderEvent> {
         self.poll()
@@ -65,7 +72,7 @@ pub trait ExecutionVenue {
     fn send(&mut self, request: OrderRequest) -> Result<(), ExecutionError> {
         match request {
             OrderRequest::Submit(request) => self.submit(request),
-            OrderRequest::Modify(request) => self.modify(request),
+            OrderRequest::Replace(request) => self.replace(request),
             OrderRequest::Cancel(request) => self.cancel(request),
         }
     }
@@ -90,7 +97,7 @@ pub trait ExecutionVenue {
 
 pub trait Gateway {
     type ExchangeOrder;
-    type ExchangeModify;
+    type ExchangeReplace;
     type ExchangeCancel;
 
     fn submit_order(
@@ -98,11 +105,11 @@ pub trait Gateway {
         timestamp: Timestamp,
         order: GenericOrder,
     ) -> Result<Self::ExchangeOrder, ExecutionError>;
-    fn modify_order(
+    fn replace_order(
         &mut self,
         timestamp: Timestamp,
-        modify: GenericModify,
-    ) -> Result<Self::ExchangeModify, ExecutionError>;
+        replace: GenericReplace,
+    ) -> Result<Self::ExchangeReplace, ExecutionError>;
     fn cancel_order(
         &mut self,
         timestamp: Timestamp,
@@ -142,8 +149,8 @@ impl ExecutionVenue for RecordingExecutionVenue {
         Ok(())
     }
 
-    fn modify(&mut self, request: ModifyOrderRequest) -> Result<(), ExecutionError> {
-        self.requests.push(OrderRequest::Modify(request));
+    fn replace(&mut self, request: ReplaceOrderRequest) -> Result<(), ExecutionError> {
+        self.requests.push(OrderRequest::Replace(request));
         Ok(())
     }
 

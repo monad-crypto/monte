@@ -33,7 +33,9 @@ action record should include:
 - Actor ID.
 - Actor type: `Quoter` or `Aggressor`.
 - Strategy state, including paused states.
-- Action type, including limit submit, IOC submit, modify, and cancel.
+- Action type, including limit submit, IOC submit, modify, and cancel. A modify
+  row names the new order; the JSONL record also names the order it replaces
+  (`parent_client_order_id`).
 - Order identifier, if known.
 - Side.
 - Price.
@@ -62,8 +64,8 @@ Response rows include:
 
 - Timestamp.
 - Response type: `accepted`, `rejected`, `cancel_accepted`,
-  `cancel_rejected`, `modify_accepted`, `modify_rejected`, `expired`, or
-  `fill`.
+  `cancel_rejected`, `expired`, or `fill`. A modify is answered by the old
+  order's cancel response and the new order's accept or reject.
 - Response detail for rejects, when available.
 - Strategy, Actor, client-order, venue-order, and transaction identifiers.
 - Instrument, side, price, quantity, and remaining quantity when known from the

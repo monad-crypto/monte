@@ -127,73 +127,312 @@ fn accepted_and_cancel_lifecycle_updates_status() {
     assert_eq!(order.remaining_quantity, 0.0);
 }
 
+fn modify_bid(price: f64, quantity: f64) -> OrderIntent {
+    OrderIntent::ModifyLimit {
+        actor_id: ActorId::from("Quoter:q1"),
+        instrument: InstrumentId::from("KURU.MONUSDC"),
+        side: Side::Buy,
+        price,
+        quantity,
+    }
+}
+
+fn cancel_bid() -> OrderIntent {
+    OrderIntent::Cancel {
+        actor_id: ActorId::from("Quoter:q1"),
+        instrument: InstrumentId::from("KURU.MONUSDC"),
+        side: Side::Buy,
+    }
+}
+
+fn status(manager: &OrderManager, client_order_id: &ClientOrderId) -> OrderStatus {
+    manager.live_order(client_order_id).unwrap().status
+}
+
 #[test]
-fn modify_limit_marks_pending_and_updates_on_acceptance() {
+fn modify_cancels_the_parent_and_submits_a_new_order() {
     let mut manager = manager_with_live_bid();
-    let client_order_id = ClientOrderId::from("Strategy:test|Quoter:q1|buy|1");
+    let parent = ClientOrderId::from("Strategy:test|Quoter:q1|buy|1");
+    let child = ClientOrderId::from("Strategy:test|Quoter:q1|buy|2");
 
     let requests = manager
-        .apply_intents(
-            [OrderIntent::ModifyLimit {
-                actor_id: ActorId::from("Quoter:q1"),
-                instrument: InstrumentId::from("KURU.MONUSDC"),
-                side: Side::Buy,
-                price: 99.25,
-                quantity: 6.0,
-            }],
-            120,
-        )
+        .apply_intents([modify_bid(99.25, 6.0)], 120)
         .unwrap();
 
     assert_eq!(
         requests,
-        vec![OrderRequest::Modify(ModifyOrderRequest {
-            timestamp: 120,
-            client_order_id: client_order_id.clone(),
-            venue_order_id: Some(VenueOrderId::from("venue-1")),
-            actor_id: ActorId::from("Quoter:q1"),
-            instrument: InstrumentId::from("KURU.MONUSDC"),
-            side: Side::Buy,
-            price: 99.25,
-            quantity: 6.0,
+        vec![OrderRequest::Replace(ReplaceOrderRequest {
+            cancel: CancelOrderRequest {
+                timestamp: 120,
+                client_order_id: parent.clone(),
+                venue_order_id: Some(VenueOrderId::from("venue-1")),
+                actor_id: ActorId::from("Quoter:q1"),
+                instrument: InstrumentId::from("KURU.MONUSDC"),
+                side: Side::Buy,
+            },
+            submit: SubmitOrderRequest {
+                timestamp: 120,
+                client_order_id: child.clone(),
+                actor_id: ActorId::from("Quoter:q1"),
+                instrument: InstrumentId::from("KURU.MONUSDC"),
+                side: Side::Buy,
+                order_type: OrderType::Limit,
+                time_in_force: TimeInForce::Gtc,
+                price: 99.25,
+                quantity: 6.0,
+                post_only: false,
+            },
         })]
     );
+    assert_eq!(status(&manager, &parent), OrderStatus::PendingCancel);
+    let new_order = manager.live_order(&child).unwrap();
+    assert_eq!(new_order.status, OrderStatus::PendingSubmit);
+    assert_eq!(new_order.parent_client_order_id, Some(parent.clone()));
     assert_eq!(
-        manager.live_order(&client_order_id).unwrap().status,
-        OrderStatus::PendingModify
+        manager.resting_orders_for(
+            &ActorId::from("Quoter:q1"),
+            &InstrumentId::from("KURU.MONUSDC")
+        ),
+        vec![
+            RestingOrder {
+                client_order_id: parent.clone(),
+                side: Side::Buy,
+                price: 99.5,
+                quantity: 10.0,
+                status: ActorOrderStatus::PendingCancel,
+                parent_client_order_id: None,
+            },
+            RestingOrder {
+                client_order_id: child.clone(),
+                side: Side::Buy,
+                price: 99.25,
+                quantity: 6.0,
+                status: ActorOrderStatus::PendingSubmit,
+                parent_client_order_id: Some(parent.clone()),
+            },
+        ]
     );
+
+    let replacement = Replacement {
+        parent: parent.clone(),
+        child: child.clone(),
+    };
+    for event in replacement.accepted(130, VenueOrderId::from("venue-1"), None) {
+        assert!(manager.apply_order_event(event).unwrap().is_some());
+    }
+
+    assert_eq!(status(&manager, &parent), OrderStatus::Canceled);
+    let new_order = manager.live_order(&child).unwrap();
+    assert_eq!(new_order.status, OrderStatus::Resting);
+    assert_eq!(new_order.price, 99.25);
+    assert_eq!(new_order.remaining_quantity, 6.0);
     assert_eq!(
         manager.resting_orders_for(
             &ActorId::from("Quoter:q1"),
             &InstrumentId::from("KURU.MONUSDC")
         ),
         vec![RestingOrder {
-            client_order_id: client_order_id.clone(),
+            client_order_id: child,
             side: Side::Buy,
             price: 99.25,
             quantity: 6.0,
-            status: ActorOrderStatus::PendingModify,
+            status: ActorOrderStatus::Resting,
+            parent_client_order_id: Some(parent),
         }]
     );
+}
 
-    let applied = manager
-        .apply_order_event(OrderEvent::ModifyAccepted {
-            timestamp: 130,
-            client_order_id: client_order_id.clone(),
-            price: 99.25,
-            quantity: 6.0,
+#[test]
+fn rejected_modify_leaves_the_parent_resting() {
+    let mut manager = manager_with_live_bid();
+    let parent = ClientOrderId::from("Strategy:test|Quoter:q1|buy|1");
+    let child = ClientOrderId::from("Strategy:test|Quoter:q1|buy|2");
+    manager
+        .apply_intents([modify_bid(99.25, 6.0)], 120)
+        .unwrap();
+
+    let replacement = Replacement {
+        parent: parent.clone(),
+        child: child.clone(),
+    };
+    for event in replacement.rejected(130, "post-only order would cross", None) {
+        assert!(manager.apply_order_event(event).unwrap().is_some());
+    }
+
+    assert_eq!(status(&manager, &parent), OrderStatus::Resting);
+    assert_eq!(manager.live_order(&parent).unwrap().price, 99.5);
+    assert_eq!(status(&manager, &child), OrderStatus::Rejected);
+}
+
+#[test]
+fn modify_of_an_order_that_fills_first_rejects_only_the_new_order() {
+    let mut manager = manager_with_live_bid();
+    let parent = ClientOrderId::from("Strategy:test|Quoter:q1|buy|1");
+    let child = ClientOrderId::from("Strategy:test|Quoter:q1|buy|2");
+    manager
+        .apply_intents([modify_bid(99.25, 6.0)], 120)
+        .unwrap();
+
+    manager
+        .apply_order_event(OrderEvent::Filled {
+            timestamp: 125,
+            client_order_id: parent.clone(),
+            fill_id: "fill-1".into(),
+            liquidity: FillLiquidity::Passive,
+            side: Side::Buy,
+            price: 99.5,
+            quantity: 10.0,
+            fee_quote: 0.0,
+        })
+        .unwrap();
+    let replacement = Replacement {
+        parent: parent.clone(),
+        child: child.clone(),
+    };
+    manager
+        .apply_order_event(replacement.parent_gone(130, None))
+        .unwrap();
+
+    assert_eq!(status(&manager, &parent), OrderStatus::Filled);
+    assert_eq!(status(&manager, &child), OrderStatus::Rejected);
+}
+
+/// Strategy 2's crash: a cancel while a modify was in flight, then the
+/// modify's confirmation. The orders of a modify cannot be canceled or modified
+/// again until the venue answers, and the answer never conflicts with them.
+#[test]
+fn modify_in_flight_waits_for_the_venue_before_the_next_action() {
+    let mut manager = manager_with_live_bid()
+        .with_cancel_identifier_for_instrument("KURU.MONUSDC", CancelOrderIdentifier::VenueOrderId);
+    let parent = ClientOrderId::from("Strategy:test|Quoter:q1|buy|1");
+    let child = ClientOrderId::from("Strategy:test|Quoter:q1|buy|2");
+    manager
+        .apply_intents([modify_bid(99.25, 6.0)], 120)
+        .unwrap();
+
+    let requests = manager
+        .apply_intents([cancel_bid(), modify_bid(99.0, 6.0)], 121)
+        .unwrap();
+    assert!(requests.is_empty());
+
+    let replacement = Replacement {
+        parent: parent.clone(),
+        child: child.clone(),
+    };
+    for event in replacement.accepted(130, VenueOrderId::from("venue-1"), None) {
+        manager.apply_order_event(event).unwrap();
+    }
+    let requests = manager.apply_intents([cancel_bid()], 131).unwrap();
+    assert_eq!(requests.len(), 1);
+    assert_eq!(requests[0].client_order_id(), &child);
+    assert_eq!(status(&manager, &child), OrderStatus::PendingCancel);
+}
+
+/// A fill can arrive before the ack. Until the ack brings the venue order ID,
+/// a venue that cancels by it cannot cancel the order, so it cannot replace it
+/// either.
+#[test]
+fn modify_waits_for_the_venue_order_id_the_cancel_needs() {
+    let mut manager = OrderManager::new("Strategy:test")
+        .with_cancel_identifier_for_instrument("KURU.MONUSDC", CancelOrderIdentifier::VenueOrderId);
+    let requests = manager
+        .apply_intents(
+            [OrderIntent::SubmitLimit {
+                actor_id: ActorId::from("Quoter:q1"),
+                instrument: InstrumentId::from("KURU.MONUSDC"),
+                side: Side::Buy,
+                price: 99.5,
+                quantity: 10.0,
+                post_only: false,
+            }],
+            100,
+        )
+        .unwrap();
+    let parent = requests[0].client_order_id().clone();
+    manager
+        .apply_order_event(OrderEvent::Filled {
+            timestamp: 105,
+            client_order_id: parent.clone(),
+            fill_id: "fill-1".into(),
+            liquidity: FillLiquidity::Aggressive,
+            side: Side::Buy,
+            price: 99.5,
+            quantity: 4.0,
+            fee_quote: 0.0,
+        })
+        .unwrap();
+    assert_eq!(status(&manager, &parent), OrderStatus::PartiallyFilled);
+    assert!(
+        manager
+            .apply_intents([modify_bid(99.25, 6.0)], 110)
+            .unwrap()
+            .is_empty()
+    );
+
+    manager
+        .apply_order_event(OrderEvent::Accepted {
+            timestamp: 111,
+            client_order_id: parent.clone(),
+            venue_order_id: VenueOrderId::from("venue-1"),
             transaction_hash: None,
         })
         .unwrap();
+    let requests = manager
+        .apply_intents([modify_bid(99.25, 6.0)], 112)
+        .unwrap();
+    assert!(matches!(requests.as_slice(), [OrderRequest::Replace(_)]));
+}
 
-    assert!(applied.is_some());
-    let order = manager.live_order(&client_order_id).unwrap();
-    assert_eq!(order.status, OrderStatus::Resting);
-    assert_eq!(order.price, 99.25);
-    assert_eq!(order.quantity, 6.0);
-    assert_eq!(order.remaining_quantity, 6.0);
-    assert_eq!(order.pending_price, None);
-    assert_eq!(order.pending_quantity, None);
+#[test]
+fn a_cancel_ack_after_expiry_changes_nothing() {
+    let mut manager = manager_with_live_bid();
+    let parent = ClientOrderId::from("Strategy:test|Quoter:q1|buy|1");
+    manager
+        .apply_intents([modify_bid(99.25, 6.0)], 120)
+        .unwrap();
+    manager
+        .apply_order_event(OrderEvent::Expired {
+            timestamp: 121,
+            client_order_id: parent.clone(),
+            transaction_hash: None,
+        })
+        .unwrap();
+    let applied = manager
+        .apply_order_event(OrderEvent::CancelAccepted {
+            timestamp: 122,
+            client_order_id: parent.clone(),
+            transaction_hash: None,
+        })
+        .unwrap();
+    assert!(applied.is_none());
+    assert_eq!(status(&manager, &parent), OrderStatus::Expired);
+}
+
+#[test]
+fn a_new_order_canceled_before_its_ack_returns_to_pending_submit_if_the_cancel_fails() {
+    let mut manager = manager_with_live_bid();
+    let child = ClientOrderId::from("Strategy:test|Quoter:q1|buy|2");
+    manager
+        .apply_intents([modify_bid(99.25, 6.0)], 120)
+        .unwrap();
+
+    let requests = manager.apply_intents([cancel_bid()], 121).unwrap();
+    assert_eq!(requests.len(), 1);
+    assert_eq!(requests[0].client_order_id(), &child);
+    assert_eq!(
+        status(&manager, &child),
+        OrderStatus::PendingSubmitAndCancel
+    );
+
+    manager
+        .apply_order_event(OrderEvent::CancelRejected {
+            timestamp: 122,
+            client_order_id: child.clone(),
+            reason: "unknown order".into(),
+            transaction_hash: None,
+        })
+        .unwrap();
+    assert_eq!(status(&manager, &child), OrderStatus::PendingSubmit);
 }
 
 #[test]
@@ -237,7 +476,7 @@ fn default_client_order_id_cancel_policy_can_cancel_before_submit_acceptance() {
     );
     assert_eq!(
         manager.live_order(&client_order_id).unwrap().status,
-        OrderStatus::PendingCancel
+        OrderStatus::PendingSubmitAndCancel
     );
 
     let applied = manager
@@ -439,7 +678,7 @@ fn submit_rejection_after_pending_submit_cancel_marks_order_rejected() {
     assert_eq!(cancel_requests.len(), 1);
     assert_eq!(
         manager.live_order(&client_order_id).unwrap().status,
-        OrderStatus::PendingCancel
+        OrderStatus::PendingSubmitAndCancel
     );
 
     manager
@@ -715,6 +954,7 @@ fn resting_orders_exclude_iocs_and_completed_orders() {
             price: 99.5,
             quantity: 10.0,
             status: ActorOrderStatus::Resting,
+            parent_client_order_id: None,
         }]
     );
 }
@@ -769,6 +1009,7 @@ fn terminal_gtc_orders_are_removed_from_resting_lookups() {
             price: 99.0,
             quantity: 4.0,
             status: ActorOrderStatus::PendingSubmit,
+            parent_client_order_id: None,
         }]
     );
 }

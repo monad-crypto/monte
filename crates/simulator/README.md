@@ -14,7 +14,8 @@ Order requests are applied in market-data time:
 
 - Submit requests become visible after `submit_latency_to_md_ms`.
 - Cancel requests become visible after `cancel_latency_to_md_ms`.
-- Modify requests use `modify_latency_to_md_ms`.
+- Modify requests, which replace an order with a new one, use
+  `modify_latency_to_md_ms`.
   The default is `cancel_latency_to_md_ms`.
 - Fill notifications are timestamped at the source market-data timestamp plus
   `fill_delta_vs_md_ms`, which may be positive or negative.
@@ -148,7 +149,8 @@ instead:
 - `actions.csv` records strategy actions, including `position_instr` at the
   action timestamp.
 - `responses.csv` records simulated order acceptances, rejections, cancel
-  acceptances/rejections, modify acceptances/rejections, expirations, and fills.
+  acceptances/rejections, expirations, and fills. A modify is answered by the
+  old order's cancel response and the new order's accept or reject.
   Rejection rows include a `response_detail` id.
 
 Simulator-generated rejection reason ids currently are:

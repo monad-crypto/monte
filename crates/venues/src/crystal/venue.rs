@@ -4,8 +4,8 @@ use super::{
 };
 use algo_mm_core::{ClientOrderId, OrderType, Side, TimeInForce, VenueOrderId};
 use algo_mm_execution::{
-    CancelOrderRequest, ExecutionError, ExecutionVenue, FillLiquidity, ModifyOrderRequest,
-    OrderEvent, SubmitOrderRequest,
+    CancelOrderRequest, ExecutionError, ExecutionVenue, FillLiquidity, OrderEvent,
+    ReplaceOrderRequest, Replacement, SubmitOrderRequest,
 };
 use reconcile::apply;
 use std::collections::{BTreeMap, HashMap};
@@ -20,15 +20,14 @@ pub(super) struct Order {
     live: bool,
     ioc: bool,
 }
+/// What a pending transaction does to the order it is keyed by. A replace is
+/// keyed by the new order, which takes over the parent's cloid only once the
+/// replace confirms.
 #[derive(Clone)]
 pub(super) enum Action {
     Submit,
     Cancel,
-    Modify {
-        price: u128,
-        size: u128,
-        quantity: f64,
-    },
+    Replace { parent: ClientOrderId },
 }
 #[derive(Clone, Default)]
 pub(super) struct State {
@@ -41,6 +40,11 @@ pub(super) struct State {
 /// Use a dedicated account with no pre-existing orders. Client IDs are never
 /// reused during a session. Crystal cloIds are reused only after confirmation
 /// of a terminal state and resolution of all pending actions for that order.
+///
+/// A replace keeps the cloid: the parent and its replacement share it, but only
+/// one of them is live at a time. The parent is live until the replace's
+/// receipt is applied, so a fill confirmed before it belongs to the parent and
+/// one after it to the replacement.
 pub struct CrystalExecutionVenue<T> {
     transport: T,
     params: CrystalMarketParams,
@@ -85,6 +89,19 @@ impl<T: CrystalTransport> CrystalExecutionVenue<T> {
         &self.params
     }
 
+    /// The order was resting and has since left the book (filled, canceled,
+    /// or expired) with nothing pending for it: a confirmed terminal state the
+    /// strategy may not have seen yet.
+    pub fn has_left_book(&self, id: &ClientOrderId) -> bool {
+        self.state.orders.get(id).is_some_and(|order| {
+            !order.live
+                && !order.ioc
+                && !self.state.pending.values().any(|(pending, action)| {
+                    pending == id || matches!(action, Action::Replace { parent } if parent == id)
+                })
+        })
+    }
+
     fn existing(
         &self,
         id: &ClientOrderId,
@@ -109,12 +126,9 @@ impl<T: CrystalTransport> CrystalExecutionVenue<T> {
         {
             return Err(error("Crystal venue order ID mismatch"));
         }
-        if self
-            .state
-            .pending
-            .values()
-            .any(|(pending, _)| pending == id)
-        {
+        if self.state.pending.values().any(|(pending, action)| {
+            pending == id || matches!(action, Action::Replace { parent } if parent == id)
+        }) {
             return Err(error("Crystal order already has a pending action"));
         }
         Ok(order)
@@ -256,28 +270,57 @@ impl<T: CrystalTransport> ExecutionVenue for CrystalExecutionVenue<T> {
             CrystalCall::Cancel { cloid },
         )
     }
-    fn modify(&mut self, request: ModifyOrderRequest) -> Result<()> {
+    /// One `replaceOrder` call: Crystal cancels the parent and rests the new
+    /// order under the same cloid, or reverts both.
+    fn replace(&mut self, request: ReplaceOrderRequest) -> Result<()> {
         self.check_health()?;
+        let ReplaceOrderRequest { cancel, submit } = request;
+        if submit.instrument != self.params.instrument {
+            return Err(error("Crystal instrument mismatch"));
+        }
+        if self.state.orders.contains_key(&submit.client_order_id) {
+            return Err(error("Crystal client order ID cannot be reused"));
+        }
+        if submit.side != cancel.side
+            || submit.order_type != OrderType::Limit
+            || submit.time_in_force != TimeInForce::Gtc
+            || !submit.post_only
+        {
+            return Err(error(
+                "Crystal replaces a resting order with a post-only GTC limit on the same side",
+            ));
+        }
         let cloid = self
             .existing(
-                &request.client_order_id,
-                &request.venue_order_id,
-                &request.instrument,
-                request.side,
+                &cancel.client_order_id,
+                &cancel.venue_order_id,
+                &cancel.instrument,
+                cancel.side,
             )?
             .cloid;
-        let price = self.params.raw_price(request.price)?;
-        let base = self.params.raw_base(request.quantity)?;
-        let size = self.params.resting_size(request.side, price, base)?;
+        let price = self.params.raw_price(submit.price)?;
+        let base = self.params.raw_base(submit.quantity)?;
+        let size = self.params.resting_size(submit.side, price, base)?;
         self.send(
-            request.client_order_id,
-            Action::Modify {
-                price,
-                size,
-                quantity: request.quantity,
+            submit.client_order_id.clone(),
+            Action::Replace {
+                parent: cancel.client_order_id,
             },
             CrystalCall::Replace { cloid, price, size },
-        )
+        )?;
+        self.state.orders.insert(
+            submit.client_order_id,
+            Order {
+                cloid,
+                side: submit.side,
+                raw_price: price,
+                raw_size: size,
+                remaining: submit.quantity,
+                live: false,
+                ioc: false,
+            },
+        );
+        Ok(())
     }
     fn poll(&mut self) -> Vec<OrderEvent> {
         match self.try_poll() {

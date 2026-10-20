@@ -19,11 +19,12 @@ pub struct SimulatedCancelRequest {
 }
 
 #[derive(Clone, Debug, PartialEq)]
-pub struct SimulatedModifyRequest {
+pub struct SimulatedReplaceRequest {
     pub timestamp: Timestamp,
     pub visible_timestamp: Timestamp,
+    pub parent_local_order_id: ClientOrderId,
+    pub parent_exchange_order_id: Option<VenueOrderId>,
     pub local_order_id: ClientOrderId,
-    pub exchange_order_id: Option<VenueOrderId>,
     pub side: Side,
     pub price: f64,
     pub size: f64,

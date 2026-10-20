@@ -23,7 +23,8 @@ Execution uses three layers of objects:
 - `OrderRequest`: a venue-facing request accepted by Strategy risk gates and
   `OrderManager`.
 - `OrderEvent`: a venue response consumed by the Strategy, such as accepted,
-  cancel accepted, modify accepted, fill, expiry, or rejection.
+  cancel accepted, fill, expiry, or rejection. A modify is answered as a cancel
+  of the old order and an accept or reject of its replacement.
 
 `actions.csv` records venue-facing `OrderRequest`s and their decision context.
 `responses.csv` records simulated exchange responses and fills. The Strategy
@@ -149,13 +150,18 @@ Cancels are also scheduled:
 - If the order disappears before the scheduled cancel arrives, the simulator
   emits `CancelRejected` at cancel visibility time.
 
-Modifies behave like cancels with a replacement price and quantity:
+A modify replaces the old order with a new one, which has its own client order
+ID and the old order's exchange order ID:
 
 - The default modify latency is the cancel latency.
-- At visibility time, the order's side, price, size, remaining size, and queue
-  attachment are updated.
-- A modified crossing order can match immediately.
-- Unknown orders produce `ModifyRejected`.
+- At visibility time, the old order leaves the book (`CancelAccepted`) and the
+  new one rests at the back of its price level (`Accepted`). A crossing
+  replacement can match immediately.
+- A post-only replacement that would cross is rejected and the old order stays
+  resting: `CancelRejected` with the batch rollback reason, then `Rejected`.
+- If the old order is gone by then, for example fully filled, only the new
+  order is rejected, with `replaced order already left the book`.
+- A cancel of the new order that arrives before the modify cancels both.
 
 Fills are driven by market data:
 
@@ -165,8 +171,8 @@ Fills are driven by market data:
   attachment is no longer ahead of it.
 - Order-book venues such as Kuru and Perpl use order-level queue information
   when available.
-- Fully filled orders are removed from the simulator, and pending cancels or
-  modifies for that order are removed.
+- Fully filled orders are removed from the simulator, and pending cancels for
+  that order are removed.
 
 ## Outputs
 
@@ -175,8 +181,7 @@ Historical simulation writes three main CSV streams:
 - `actions.csv`: Strategy submit, cancel, modify, and IOC decisions with
   decision context.
 - `responses.csv`: simulated `accepted`, `rejected`, `cancel_accepted`,
-  `cancel_rejected`, `modify_accepted`, `modify_rejected`, `expired`, and
-  `fill` rows.
+  `cancel_rejected`, `expired`, and `fill` rows.
 - `states.csv`: Strategy mode, PnL, drawdown, and fair-value validity
   snapshots. Positions are per instrument, so they are in `actions.csv`
   (`position_instr`) and `responses.csv` (`position_instr_after_fill`).

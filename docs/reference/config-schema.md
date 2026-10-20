@@ -198,7 +198,7 @@ Simulation outputs:
 | Field | Meaning |
 | --- | --- |
 | `actions_csv` | Strategy submit, cancel, and IOC action decisions. |
-| `responses_csv` | Simulated order acceptances, rejections, cancel acceptances/rejections, modify acceptances/rejections, expirations, and fills. Rejection rows include a `response_detail` id column. |
+| `responses_csv` | Simulated order acceptances, rejections, cancel acceptances/rejections, expirations, and fills; a modify is answered by the old order's cancel response and the new order's accept or reject. Rejection rows include a `response_detail` id column. |
 | `states_csv` | Optional per-packet/per-clock Strategy state output. Defaults to `states.csv` next to `actions_csv`. |
 
 The summary JSON printed by the runner has top-level `pnl`, `closed_usd`, and

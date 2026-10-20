@@ -133,8 +133,8 @@ Simulation writes:
 
 - `actions.csv`: strategy submits, cancels, and IOC submits with the decision
   context.
-- `responses.csv`: simulated order acceptances, rejections,
-  cancel/modify acceptances and rejections, expiries, and fills.
+- `responses.csv`: simulated order acceptances, rejections, cancel
+  acceptances and rejections, expiries, and fills.
 - `states.csv`: strategy mode, PnL, drawdown, and PnL mark state.
 - summary JSON containing aggregate counts, PnL, and per-instrument positions.
 
@@ -221,7 +221,7 @@ runs the `strategy_simulation` binary from `algo-mm-runtime`. The returned
 - `actions_csv`: path to the strategy action records. These include
   `position_instr`, the strategy's instrument position at the action timestamp.
 - `responses_csv`: path to order response records, including acceptances,
-  rejections, cancel/modify responses, expiries, and fills.
+  rejections, cancel responses, expiries, and fills.
 
 Use the returned paths with `csv.DictReader`, pandas, DuckDB, or any other CSV
 reader when the caller wants rows in memory rather than files on disk.

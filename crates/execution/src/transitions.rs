@@ -1,6 +1,8 @@
 use crate::{LiveOrder, OrderManagerError, OrderStatus};
 use algo_mm_core::{Side, Timestamp, VenueOrderId};
 
+/// The submit reached the book. A cancel sent before the ack is still in
+/// flight; a late ack after a fill only records the venue order ID.
 pub(crate) fn apply_accepted(
     order: &mut LiveOrder,
     timestamp: Timestamp,
@@ -13,17 +15,20 @@ pub(crate) fn apply_accepted(
             order.updated_timestamp = timestamp;
             Ok(true)
         }
-        OrderStatus::PendingCancel => {
+        OrderStatus::PendingSubmitAndCancel => {
+            order.venue_order_id = Some(venue_order_id);
+            order.status = OrderStatus::PendingCancel;
+            order.updated_timestamp = timestamp;
+            Ok(true)
+        }
+        OrderStatus::Resting | OrderStatus::PartiallyFilled | OrderStatus::PendingCancel => {
+            if order.venue_order_id.is_some() {
+                return Ok(false);
+            }
             order.venue_order_id = Some(venue_order_id);
             order.updated_timestamp = timestamp;
             Ok(true)
         }
-        OrderStatus::PendingModify => {
-            order.venue_order_id = Some(venue_order_id);
-            order.updated_timestamp = timestamp;
-            Ok(true)
-        }
-        OrderStatus::Resting | OrderStatus::PartiallyFilled => Ok(false),
         _ => Err(invalid_transition(order, "accepted")),
     }
 }
@@ -34,15 +39,7 @@ pub(crate) fn apply_rejected(
     _reason: &str,
 ) -> Result<bool, OrderManagerError> {
     match order.status {
-        OrderStatus::PendingSubmit => {
-            order.status = OrderStatus::Rejected;
-            order.remaining_quantity = 0.0;
-            order.updated_timestamp = timestamp;
-            Ok(true)
-        }
-        OrderStatus::PendingCancel
-            if order.venue_order_id.is_none() && order.filled_quantity == 0.0 =>
-        {
+        OrderStatus::PendingSubmit | OrderStatus::PendingSubmitAndCancel => {
             order.status = OrderStatus::Rejected;
             order.remaining_quantity = 0.0;
             order.updated_timestamp = timestamp;
@@ -58,19 +55,19 @@ pub(crate) fn apply_cancel_accepted(
     timestamp: Timestamp,
 ) -> Result<bool, OrderManagerError> {
     match order.status {
-        OrderStatus::PendingCancel => {
+        OrderStatus::PendingCancel | OrderStatus::PendingSubmitAndCancel => {
             order.status = OrderStatus::Canceled;
             order.remaining_quantity = 0.0;
-            order.pending_price = None;
-            order.pending_quantity = None;
             order.updated_timestamp = timestamp;
             Ok(true)
         }
-        OrderStatus::Canceled | OrderStatus::Filled => Ok(false),
+        OrderStatus::Canceled | OrderStatus::Filled | OrderStatus::Expired => Ok(false),
         _ => Err(invalid_transition(order, "cancel_accepted")),
     }
 }
 
+/// The cancel failed, so the order is back where it was before the cancel. A
+/// cancel reject for an order that has already left the book changes nothing.
 pub(crate) fn apply_cancel_rejected(
     order: &mut LiveOrder,
     timestamp: Timestamp,
@@ -86,59 +83,18 @@ pub(crate) fn apply_cancel_rejected(
             order.updated_timestamp = timestamp;
             Ok(true)
         }
-        OrderStatus::Resting | OrderStatus::PartiallyFilled | OrderStatus::Filled => Ok(false),
+        OrderStatus::PendingSubmitAndCancel => {
+            order.status = OrderStatus::PendingSubmit;
+            order.updated_timestamp = timestamp;
+            Ok(true)
+        }
+        OrderStatus::Resting
+        | OrderStatus::PartiallyFilled
+        | OrderStatus::Filled
+        | OrderStatus::Canceled
+        | OrderStatus::Rejected
+        | OrderStatus::Expired => Ok(false),
         _ => Err(invalid_transition(order, "cancel_rejected")),
-    }
-}
-
-pub(crate) fn apply_modify_accepted(
-    order: &mut LiveOrder,
-    timestamp: Timestamp,
-    price: f64,
-    quantity: f64,
-) -> Result<bool, OrderManagerError> {
-    validate_positive_finite("price", price)?;
-    validate_positive_finite("quantity", quantity)?;
-
-    match order.status {
-        OrderStatus::PendingModify => {
-            order.price = price;
-            order.remaining_quantity = quantity;
-            order.quantity = order.filled_quantity + quantity;
-            order.status = if order.filled_quantity > 0.0 {
-                OrderStatus::PartiallyFilled
-            } else {
-                OrderStatus::Resting
-            };
-            order.pending_price = None;
-            order.pending_quantity = None;
-            order.updated_timestamp = timestamp;
-            Ok(true)
-        }
-        OrderStatus::Resting | OrderStatus::PartiallyFilled => Ok(false),
-        _ => Err(invalid_transition(order, "modify_accepted")),
-    }
-}
-
-pub(crate) fn apply_modify_rejected(
-    order: &mut LiveOrder,
-    timestamp: Timestamp,
-    _reason: &str,
-) -> Result<bool, OrderManagerError> {
-    match order.status {
-        OrderStatus::PendingModify => {
-            order.status = if order.filled_quantity > 0.0 {
-                OrderStatus::PartiallyFilled
-            } else {
-                OrderStatus::Resting
-            };
-            order.pending_price = None;
-            order.pending_quantity = None;
-            order.updated_timestamp = timestamp;
-            Ok(true)
-        }
-        OrderStatus::Resting | OrderStatus::PartiallyFilled => Ok(false),
-        _ => Err(invalid_transition(order, "modify_rejected")),
     }
 }
 
@@ -171,7 +127,7 @@ pub(crate) fn apply_fill(
             | OrderStatus::Resting
             | OrderStatus::PartiallyFilled
             | OrderStatus::PendingCancel
-            | OrderStatus::PendingModify
+            | OrderStatus::PendingSubmitAndCancel
     ) {
         return Err(invalid_transition(order, "filled"));
     }
@@ -188,18 +144,18 @@ pub(crate) fn apply_fill(
         });
     }
 
-    let was_pending_cancel = order.status == OrderStatus::PendingCancel;
+    // A fill shows the order reached the book, so a cancel sent before the
+    // ack now waits like any other.
+    let was_pending_cancel = matches!(
+        order.status,
+        OrderStatus::PendingCancel | OrderStatus::PendingSubmitAndCancel
+    );
     order.fill_ids.insert(fill_id.to_owned());
     order.filled_quantity += quantity;
     order.remaining_quantity = (order.remaining_quantity - quantity).max(0.0);
-    if let Some(pending_quantity) = &mut order.pending_quantity {
-        *pending_quantity = (*pending_quantity - quantity).max(0.0);
-    }
     order.fee_quote += fee_quote;
     order.status = if order.remaining_quantity <= f64::EPSILON {
         order.remaining_quantity = 0.0;
-        order.pending_price = None;
-        order.pending_quantity = None;
         OrderStatus::Filled
     } else if was_pending_cancel {
         OrderStatus::PendingCancel
@@ -219,11 +175,9 @@ pub(crate) fn apply_expired(
         | OrderStatus::Resting
         | OrderStatus::PartiallyFilled
         | OrderStatus::PendingCancel
-        | OrderStatus::PendingModify => {
+        | OrderStatus::PendingSubmitAndCancel => {
             order.status = OrderStatus::Expired;
             order.remaining_quantity = 0.0;
-            order.pending_price = None;
-            order.pending_quantity = None;
             order.updated_timestamp = timestamp;
             Ok(true)
         }

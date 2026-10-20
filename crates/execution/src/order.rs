@@ -11,8 +11,10 @@ pub enum OrderStatus {
     Resting,
     PartiallyFilled,
     Filled,
+    /// A cancel sent for an order that was resting.
     PendingCancel,
-    PendingModify,
+    /// A cancel sent before the venue acknowledged the submit.
+    PendingSubmitAndCancel,
     Canceled,
     Rejected,
     Expired,
@@ -50,8 +52,9 @@ pub struct LiveOrder {
     pub status: OrderStatus,
     pub created_timestamp: Timestamp,
     pub updated_timestamp: Timestamp,
-    pub pending_price: Option<f64>,
-    pub pending_quantity: Option<f64>,
+    /// The order this one replaces: a modify cancels the parent and submits
+    /// this order in one venue request.
+    pub parent_client_order_id: Option<ClientOrderId>,
     pub(crate) fill_ids: BTreeSet<String>,
 }
 
@@ -63,7 +66,7 @@ impl LiveOrder {
                 | OrderStatus::Resting
                 | OrderStatus::PartiallyFilled
                 | OrderStatus::PendingCancel
-                | OrderStatus::PendingModify
+                | OrderStatus::PendingSubmitAndCancel
         )
     }
 
@@ -79,17 +82,12 @@ impl LiveOrder {
         match cancel_identifier {
             CancelOrderIdentifier::ClientOrderId => matches!(
                 self.status,
-                OrderStatus::PendingSubmit
-                    | OrderStatus::Resting
-                    | OrderStatus::PartiallyFilled
-                    | OrderStatus::PendingModify
+                OrderStatus::PendingSubmit | OrderStatus::Resting | OrderStatus::PartiallyFilled
             ),
             CancelOrderIdentifier::VenueOrderId => {
                 matches!(
                     self.status,
-                    OrderStatus::Resting
-                        | OrderStatus::PartiallyFilled
-                        | OrderStatus::PendingModify
+                    OrderStatus::Resting | OrderStatus::PartiallyFilled
                 ) && self.venue_order_id.is_some()
             }
         }

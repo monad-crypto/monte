@@ -1020,7 +1020,11 @@ fn count_order_requests(
     for request in requests {
         match request {
             OrderRequest::Submit(_) => *submitted_orders += 1,
-            OrderRequest::Modify(_) => {}
+            // A replace cancels its parent and submits a new order.
+            OrderRequest::Replace(_) => {
+                *submitted_orders += 1;
+                *cancel_requests += 1;
+            }
             OrderRequest::Cancel(_) => *cancel_requests += 1,
         }
     }

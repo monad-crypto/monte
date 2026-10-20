@@ -5,7 +5,8 @@ use algo_mm_core::{
     ActorId, ClientOrderId, InstrumentId, OrderType, Side, TimeInForce, VenueOrderId,
 };
 use algo_mm_execution::{
-    CancelOrderRequest, ExecutionVenue, ModifyOrderRequest, OrderEvent, SubmitOrderRequest,
+    CANCEL_BATCH_ROLLBACK_REASON, CancelOrderRequest, ExecutionVenue, OrderEvent,
+    REPLACED_ORDER_GONE_REASON, ReplaceOrderRequest, SubmitOrderRequest,
 };
 use std::collections::VecDeque;
 
@@ -113,6 +114,67 @@ pub(super) fn receipt(hash: u64, logs: Vec<CrystalLog>) -> CrystalReceipt {
         success: true,
         logs,
     }
+}
+const CHILD: &str = "test-order-2";
+const CHILD_PRICE: u128 = 21_000_000;
+const CHILD_QUOTE: u128 = 6_300_000;
+
+pub(super) fn cancel(client_order_id: &str) -> CancelOrderRequest {
+    let request = submit(Side::Buy);
+    CancelOrderRequest {
+        timestamp: 2,
+        client_order_id: ClientOrderId::from(client_order_id),
+        venue_order_id: Some(VenueOrderId::from("1")),
+        actor_id: request.actor_id,
+        instrument: request.instrument,
+        side: Side::Buy,
+    }
+}
+/// Replace the accepted bid `test-order` with `test-order-2`.
+pub(super) fn replace(price: f64, quantity: f64) -> ReplaceOrderRequest {
+    ReplaceOrderRequest {
+        cancel: cancel("test-order"),
+        submit: SubmitOrderRequest {
+            timestamp: 2,
+            client_order_id: ClientOrderId::from(CHILD),
+            price,
+            quantity,
+            ..submit(Side::Buy)
+        },
+    }
+}
+/// A maker fill on our bid at `price`, paying `paid` quote of the collateral.
+fn bid_fill(price: u128, remaining: u128, received: u128, paid: u128) -> CrystalLog {
+    let data = [
+        packed(1, price, remaining).to_vec(),
+        received.to_be_bytes().to_vec(),
+        paid.to_be_bytes().to_vec(),
+    ]
+    .concat();
+    log(FILL, data, 0)
+}
+/// Another trader's transaction that fills the whole accepted bid.
+pub(super) fn full_fill() -> CrystalReceipt {
+    receipt(
+        900,
+        vec![bid_fill(PRICE, 0, 300_000_000_000_000_000_000, QUOTE)],
+    )
+}
+fn ids(events: &[OrderEvent]) -> Vec<(&'static str, &str)> {
+    events
+        .iter()
+        .map(|event| {
+            let kind = match event {
+                OrderEvent::Accepted { .. } => "accepted",
+                OrderEvent::Rejected { .. } => "rejected",
+                OrderEvent::CancelAccepted { .. } => "cancel_accepted",
+                OrderEvent::CancelRejected { .. } => "cancel_rejected",
+                OrderEvent::Filled { .. } => "filled",
+                OrderEvent::Expired { .. } => "expired",
+            };
+            (kind, event.client_order_id().as_str())
+        })
+        .collect()
 }
 fn accept(venue: &mut CrystalExecutionVenue<Mock>, side: Side) {
     venue.submit(submit(side)).unwrap();
@@ -234,49 +296,127 @@ fn failed_preflight_does_not_reserve_id_and_no_accept_before_receipt() {
 }
 
 #[test]
-fn cancel_and_atomic_replace_require_matching_events() {
+fn replace_hands_the_cloid_to_the_new_order_when_it_confirms() {
     let mut v = venue();
     accept(&mut v, Side::Buy);
-    let request = submit(Side::Buy);
-    v.modify(ModifyOrderRequest {
-        timestamp: 2,
-        client_order_id: request.client_order_id.clone(),
-        venue_order_id: Some(VenueOrderId::from("1")),
-        actor_id: request.actor_id.clone(),
-        instrument: request.instrument.clone(),
-        side: Side::Buy,
-        price: 0.021,
-        quantity: 300.0,
-    })
-    .unwrap();
+    v.replace(replace(0.021, 300.0)).unwrap();
+    // The parent still owns the cloid while the replace is pending, so a fill
+    // confirmed before it is the parent's.
+    v.transport_mut().receipts.extend([
+        receipt(
+            900,
+            vec![bid_fill(
+                PRICE,
+                3_000_000,
+                150_010_000_000_000_000_000,
+                3_000_000,
+            )],
+        ),
+        receipt(
+            2,
+            vec![
+                order_log(0, PRICE, 3_000_000, 0),
+                order_log(2, CHILD_PRICE, CHILD_QUOTE, 1),
+            ],
+        ),
+        receipt(
+            901,
+            vec![bid_fill(
+                CHILD_PRICE,
+                3_150_000,
+                150_000_000_000_000_000_000,
+                3_150_000,
+            )],
+        ),
+    ]);
+    let events = v.poll();
+    assert_eq!(
+        ids(&events),
+        [
+            ("filled", "test-order"),
+            ("cancel_accepted", "test-order"),
+            ("accepted", CHILD),
+            ("filled", CHILD),
+        ]
+    );
+    assert!(matches!(
+        &events[2],
+        OrderEvent::Accepted { venue_order_id, .. } if venue_order_id == &VenueOrderId::from("1")
+    ));
+    assert!(
+        matches!(events[3], OrderEvent::Filled { quantity, .. } if (quantity - 150.0).abs() < 1e-9)
+    );
+
+    // The new order cancels by the same cloid; the parent can no longer be
+    // canceled.
+    assert!(v.cancel(cancel("test-order")).is_err());
+    v.cancel(cancel(CHILD)).unwrap();
+    v.transport_mut()
+        .receipts
+        .push_back(receipt(3, vec![order_log(0, CHILD_PRICE, 3_150_000, 0)]));
+    assert_eq!(ids(&v.poll()), [("cancel_accepted", CHILD)]);
+    assert!(v.check_health().is_ok());
+}
+
+#[test]
+fn replace_requires_matching_events() {
+    let mut v = venue();
+    accept(&mut v, Side::Buy);
+    v.replace(replace(0.021, 300.0)).unwrap();
     v.transport_mut().receipts.push_back(receipt(
         2,
         vec![
             order_log(0, PRICE, QUOTE, 0),
-            order_log(2, 21_000_000, 6_300_000, 1),
+            order_log(2, CHILD_PRICE, CHILD_QUOTE + 1, 1),
         ],
     ));
+    assert!(v.poll().is_empty());
+    assert!(v.check_health().is_err());
+}
+
+#[test]
+fn reverted_replace_leaves_the_parent_for_a_standalone_cancel() {
+    let mut v = venue();
+    accept(&mut v, Side::Buy);
+    v.replace(replace(0.021, 300.0)).unwrap();
+    let mut reverted = receipt(2, vec![]);
+    reverted.success = false;
+    v.transport_mut().receipts.push_back(reverted);
+    let events = v.poll();
+    assert_eq!(
+        ids(&events),
+        [("cancel_rejected", "test-order"), ("rejected", CHILD)]
+    );
     assert!(matches!(
-        v.poll().as_slice(),
-        [OrderEvent::ModifyAccepted {
-            quantity: 300.0,
-            ..
-        }]
+        &events[0],
+        OrderEvent::CancelRejected { reason, .. } if reason == CANCEL_BATCH_ROLLBACK_REASON
     ));
-    v.cancel(CancelOrderRequest {
-        timestamp: 3,
-        client_order_id: request.client_order_id,
-        venue_order_id: Some(VenueOrderId::from("1")),
-        actor_id: request.actor_id,
-        instrument: request.instrument,
-        side: Side::Buy,
-    })
-    .unwrap();
-    v.transport_mut().receipts.push_back(receipt(3, vec![]));
+    // The parent kept its cloid and can be canceled on its own.
+    v.cancel(cancel("test-order")).unwrap();
+    v.transport_mut()
+        .receipts
+        .push_back(receipt(3, vec![order_log(0, PRICE, QUOTE, 0)]));
+    assert_eq!(ids(&v.poll()), [("cancel_accepted", "test-order")]);
+}
+
+#[test]
+fn replace_of_an_order_filled_first_rejects_only_the_new_order() {
+    let mut v = venue();
+    accept(&mut v, Side::Buy);
+    v.replace(replace(0.021, 300.0)).unwrap();
+    v.transport_mut()
+        .receipts
+        .extend([full_fill(), receipt(2, vec![])]);
+    let events = v.poll();
+    assert_eq!(
+        ids(&events),
+        [("filled", "test-order"), ("rejected", CHILD)]
+    );
     assert!(matches!(
-        v.poll().as_slice(),
-        [OrderEvent::CancelRejected { .. }]
+        &events[1],
+        OrderEvent::Rejected { reason, .. } if reason == REPLACED_ORDER_GONE_REASON
     ));
+    assert!(v.check_health().is_ok());
 }
 
 #[test]
@@ -415,71 +555,58 @@ fn unrelated_router_events_do_not_break_receipt_decoding() {
     assert!(v.check_health().is_ok());
 }
 
+/// The chain removed the parent before the replace landed, and the replace
+/// placed the new order anyway: the parent was already reported expired.
 #[test]
-fn replacement_that_only_cancels_expires_the_order() {
+fn replace_after_the_parent_expired_reports_only_the_new_order() {
     let mut v = venue();
     accept(&mut v, Side::Buy);
-    let request = submit(Side::Buy);
-    v.modify(ModifyOrderRequest {
-        timestamp: 2,
-        client_order_id: request.client_order_id,
-        venue_order_id: Some(VenueOrderId::from("1")),
-        actor_id: request.actor_id,
-        instrument: request.instrument,
-        side: Side::Buy,
-        price: 0.021,
-        quantity: 300.0,
-    })
-    .unwrap();
-    v.transport_mut()
-        .receipts
-        .push_back(receipt(2, vec![order_log(0, PRICE, QUOTE, 0)]));
-    assert!(matches!(v.poll().as_slice(), [OrderEvent::Expired { .. }]));
+    v.replace(replace(0.021, 300.0)).unwrap();
+    v.transport_mut().receipts.extend([
+        receipt(900, vec![order_log(0, PRICE, QUOTE, 0)]),
+        receipt(2, vec![order_log(2, CHILD_PRICE, CHILD_QUOTE, 0)]),
+    ]);
+    assert_eq!(
+        ids(&v.poll()),
+        [("expired", "test-order"), ("accepted", CHILD)]
+    );
     assert!(v.check_health().is_ok());
 }
 
 #[test]
-fn cancellation_success_and_in_place_decrease() {
+fn replacement_that_only_cancels_rejects_the_new_order() {
     let mut v = venue();
     accept(&mut v, Side::Buy);
-    let request = submit(Side::Buy);
-    v.modify(ModifyOrderRequest {
-        timestamp: 2,
-        client_order_id: request.client_order_id.clone(),
-        venue_order_id: None,
-        actor_id: request.actor_id.clone(),
-        instrument: request.instrument.clone(),
-        side: Side::Buy,
-        price: 0.02,
-        quantity: 250.0,
-    })
-    .unwrap();
+    v.replace(replace(0.021, 300.0)).unwrap();
+    v.transport_mut()
+        .receipts
+        .push_back(receipt(2, vec![order_log(0, PRICE, QUOTE, 0)]));
+    assert_eq!(
+        ids(&v.poll()),
+        [("cancel_accepted", "test-order"), ("rejected", CHILD)]
+    );
+    assert!(v.check_health().is_ok());
+}
+
+#[test]
+fn in_place_decrease_rests_the_new_order() {
+    let mut v = venue();
+    accept(&mut v, Side::Buy);
+    let mut request = replace(0.02, 250.0);
+    request.cancel.venue_order_id = None;
+    v.replace(request).unwrap();
     v.transport_mut()
         .receipts
         .push_back(receipt(2, vec![order_log(4, PRICE, 1_000_000, 0)]));
-    assert!(matches!(
-        v.poll().as_slice(),
-        [OrderEvent::ModifyAccepted {
-            quantity: 250.0,
-            ..
-        }]
-    ));
-    v.cancel(CancelOrderRequest {
-        timestamp: 3,
-        client_order_id: request.client_order_id,
-        venue_order_id: None,
-        actor_id: request.actor_id,
-        instrument: request.instrument,
-        side: Side::Buy,
-    })
-    .unwrap();
+    assert_eq!(
+        ids(&v.poll()),
+        [("cancel_accepted", "test-order"), ("accepted", CHILD)]
+    );
+    v.cancel(cancel(CHILD)).unwrap();
     v.transport_mut()
         .receipts
         .push_back(receipt(3, vec![order_log(0, PRICE, 5_000_000, 0)]));
-    assert!(matches!(
-        v.poll().as_slice(),
-        [OrderEvent::CancelAccepted { .. }]
-    ));
+    assert_eq!(ids(&v.poll()), [("cancel_accepted", CHILD)]);
 }
 
 #[test]

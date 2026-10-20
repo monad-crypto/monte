@@ -7,15 +7,15 @@
 //!
 //! A request the venue refuses before broadcasting (off tick, below minimum
 //! size, order not live, preflight revert) comes back as a rejection event, not
-//! an error: the transport guarantees a send error means nothing was submitted,
+//! an error (for a replace, a rejected new order and a parent left resting): the transport guarantees a send error means nothing was submitted,
 //! so the order manager can safely treat it as rejected. Only an unhealthy venue
 //! is fatal, and so is a run of consecutive poll failures.
 
 use super::{CrystalExecutionVenue, CrystalTransport, Result, error};
 use algo_mm_core::{ClientOrderId, Timestamp};
 use algo_mm_execution::{
-    CancelOrderRequest, ExecutionError, ExecutionVenue, ModifyOrderRequest, OrderEvent,
-    SubmitOrderRequest,
+    CancelOrderRequest, ExecutionError, ExecutionVenue, OrderEvent, ReplaceOrderRequest,
+    Replacement, SubmitOrderRequest,
 };
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, SyncSender, TrySendError};
 use std::thread::{self, JoinHandle};
@@ -45,7 +45,7 @@ impl Default for CrystalLiveSettings {
 
 enum Command {
     Submit(SubmitOrderRequest),
-    Modify(ModifyOrderRequest),
+    Replace(ReplaceOrderRequest),
     Cancel(CancelOrderRequest),
     Shutdown,
 }
@@ -105,8 +105,8 @@ impl ExecutionVenue for CrystalLiveVenue {
         self.enqueue(Command::Submit(request))
     }
 
-    fn modify(&mut self, request: ModifyOrderRequest) -> Result<()> {
-        self.enqueue(Command::Modify(request))
+    fn replace(&mut self, request: ReplaceOrderRequest) -> Result<()> {
+        self.enqueue(Command::Replace(request))
     }
 
     fn cancel(&mut self, request: CancelOrderRequest) -> Result<()> {
@@ -170,9 +170,22 @@ impl<T: CrystalTransport> Worker<T> {
                 let id = request.client_order_id.clone();
                 (Action::Submit, id, self.venue.submit(request))
             }
-            Command::Modify(request) => {
-                let id = request.client_order_id.clone();
-                (Action::Modify, id, self.venue.modify(request))
+            Command::Replace(request) => {
+                let replacement = request.replacement();
+                // The parent's fill can be confirmed here before the strategy
+                // sees it; that is not a problem with the new order.
+                if self.venue.has_left_book(&replacement.parent) {
+                    let _ = self
+                        .events
+                        .send(replacement.parent_gone(now_timestamp_ns(), None));
+                    return;
+                }
+                let id = replacement.child.clone();
+                (
+                    Action::Replace(replacement),
+                    id,
+                    self.venue.replace(request),
+                )
             }
             Command::Cancel(request) => {
                 let id = request.client_order_id.clone();
@@ -187,11 +200,13 @@ impl<T: CrystalTransport> Worker<T> {
             self.stop(fatal);
             return;
         }
-        let _ = self.events.send(action.rejected(
+        for event in action.rejected(
             now_timestamp_ns(),
             client_order_id,
             reason.message().to_owned(),
-        ));
+        ) {
+            let _ = self.events.send(event);
+        }
     }
 
     fn poll(&mut self) {
@@ -231,40 +246,35 @@ impl<T: CrystalTransport> Worker<T> {
     }
 }
 
-#[derive(Clone, Copy)]
 enum Action {
     Submit,
-    Modify,
+    Replace(Replacement),
     Cancel,
 }
 
 impl Action {
-    /// The rejection the order manager expects for this action.
+    /// The rejections the order manager expects for this action. A refused
+    /// replace leaves the parent resting and rejects the new order.
     fn rejected(
         self,
         timestamp: Timestamp,
         client_order_id: ClientOrderId,
         reason: String,
-    ) -> OrderEvent {
+    ) -> Vec<OrderEvent> {
         match self {
-            Self::Submit => OrderEvent::Rejected {
+            Self::Submit => vec![OrderEvent::Rejected {
                 timestamp,
                 client_order_id,
                 reason,
                 transaction_hash: None,
-            },
-            Self::Modify => OrderEvent::ModifyRejected {
+            }],
+            Self::Replace(replacement) => replacement.rejected(timestamp, reason, None).into(),
+            Self::Cancel => vec![OrderEvent::CancelRejected {
                 timestamp,
                 client_order_id,
                 reason,
                 transaction_hash: None,
-            },
-            Self::Cancel => OrderEvent::CancelRejected {
-                timestamp,
-                client_order_id,
-                reason,
-                transaction_hash: None,
-            },
+            }],
         }
     }
 }

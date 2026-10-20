@@ -119,23 +119,6 @@ pub enum PostTradeResponseRecord {
         bbo: Option<BboRecord>,
         timing: ResponseLifecycleTimestamps,
     },
-    ModifyAccepted {
-        timestamp: Timestamp,
-        prod_strategy_id: u64,
-        client_order_id: String,
-        transaction_hash: Option<String>,
-        bbo: Option<BboRecord>,
-        timing: ResponseLifecycleTimestamps,
-    },
-    ModifyRejected {
-        timestamp: Timestamp,
-        prod_strategy_id: u64,
-        client_order_id: String,
-        reject_reason: String,
-        transaction_hash: Option<String>,
-        bbo: Option<BboRecord>,
-        timing: ResponseLifecycleTimestamps,
-    },
     Expired {
         timestamp: Timestamp,
         prod_strategy_id: u64,
@@ -225,33 +208,6 @@ impl PostTradeResponseRecord {
                 reason,
                 transaction_hash,
             } => Some(Self::CancelRejected {
-                timestamp: *timestamp,
-                prod_strategy_id,
-                client_order_id: client_order_id.to_string(),
-                reject_reason: reason.clone(),
-                transaction_hash: transaction_hash.clone(),
-                bbo,
-                timing,
-            }),
-            OrderEvent::ModifyAccepted {
-                timestamp,
-                client_order_id,
-                transaction_hash,
-                ..
-            } => Some(Self::ModifyAccepted {
-                timestamp: *timestamp,
-                prod_strategy_id,
-                client_order_id: client_order_id.to_string(),
-                transaction_hash: transaction_hash.clone(),
-                bbo,
-                timing,
-            }),
-            OrderEvent::ModifyRejected {
-                timestamp,
-                client_order_id,
-                reason,
-                transaction_hash,
-            } => Some(Self::ModifyRejected {
                 timestamp: *timestamp,
                 prod_strategy_id,
                 client_order_id: client_order_id.to_string(),
@@ -507,7 +463,6 @@ struct PostTradeCsvContext {
     next_display_client_order_id: usize,
     submit_actions: BTreeMap<String, ActionRecord>,
     cancel_actions: BTreeMap<String, ActionRecord>,
-    modify_actions: BTreeMap<String, ActionRecord>,
     submits: usize,
     cancels: usize,
     fills: usize,
@@ -526,31 +481,54 @@ impl PostTradeCsvContext {
     }
 
     fn record_action(&mut self, action: &ActionRecord) {
+        // A modify cancels its parent and submits a new order.
         match action.action_type {
             ActionType::Submit | ActionType::IocSubmit => self.submits += 1,
             ActionType::Cancel => self.cancels += 1,
-            ActionType::Modify => {}
+            ActionType::Modify => {
+                self.submits += 1;
+                self.cancels += 1;
+            }
         }
         let Some(client_order_id) = action.client_order_id.as_ref() else {
             return;
         };
         let raw_id = client_order_id.to_string();
         match action.action_type {
-            ActionType::Submit | ActionType::IocSubmit => {
-                if !self.display_client_order_ids.contains_key(&raw_id) {
-                    self.next_display_client_order_id += 1;
-                    self.display_client_order_ids
-                        .insert(raw_id.clone(), self.next_display_client_order_id);
-                }
-                self.submit_actions.entry(raw_id).or_insert(action.clone());
-            }
+            ActionType::Submit | ActionType::IocSubmit => self.record_submit(raw_id, action),
             ActionType::Cancel => {
                 self.cancel_actions.insert(raw_id, action.clone());
             }
             ActionType::Modify => {
-                self.modify_actions.insert(raw_id, action.clone());
+                if let Some(parent) = action.parent_client_order_id.as_ref() {
+                    self.record_replaced_parent(parent.to_string(), action);
+                }
+                self.record_submit(raw_id, action);
             }
         }
+    }
+
+    fn record_submit(&mut self, raw_id: String, action: &ActionRecord) {
+        if !self.display_client_order_ids.contains_key(&raw_id) {
+            self.next_display_client_order_id += 1;
+            self.display_client_order_ids
+                .insert(raw_id.clone(), self.next_display_client_order_id);
+        }
+        self.submit_actions.entry(raw_id).or_insert(action.clone());
+    }
+
+    /// The parent's cancel response describes the parent as it was submitted,
+    /// not the replacement, so it keys off the parent's own submit when known.
+    fn record_replaced_parent(&mut self, raw_parent_id: String, action: &ActionRecord) {
+        let mut cancel = self
+            .submit_actions
+            .get(&raw_parent_id)
+            .cloned()
+            .unwrap_or_else(|| action.clone());
+        cancel.timestamp = action.timestamp;
+        cancel.trigger_type = action.trigger_type;
+        cancel.venue_order_id = action.venue_order_id.clone();
+        self.cancel_actions.insert(raw_parent_id, cancel);
     }
 
     fn write_display_client_order_id<W: Write>(
@@ -571,10 +549,6 @@ impl PostTradeCsvContext {
 
     fn cancel_action(&self, client_order_id: &str) -> Option<&ActionRecord> {
         self.cancel_actions.get(client_order_id)
-    }
-
-    fn modify_action(&self, client_order_id: &str) -> Option<&ActionRecord> {
-        self.modify_actions.get(client_order_id)
     }
 
     fn finish_response(&mut self, record: &PostTradeResponseRecord) {
@@ -600,14 +574,6 @@ impl PostTradeCsvContext {
                 client_order_id, ..
             } => {
                 self.cancel_actions.remove(client_order_id);
-            }
-            PostTradeResponseRecord::ModifyAccepted {
-                client_order_id, ..
-            }
-            | PostTradeResponseRecord::ModifyRejected {
-                client_order_id, ..
-            } => {
-                self.modify_actions.remove(client_order_id);
             }
             PostTradeResponseRecord::Fill(record) => {
                 if record.remaining_quantity <= 0.0 {
@@ -781,49 +747,6 @@ fn write_response_csv_row(
             bbo.as_ref(),
             context,
         ),
-        PostTradeResponseRecord::ModifyAccepted {
-            timestamp,
-            prod_strategy_id,
-            client_order_id,
-            transaction_hash,
-            bbo,
-            timing,
-        } => write_response_event_csv_row(
-            row,
-            *timestamp,
-            *timing,
-            "modify_accepted",
-            *prod_strategy_id,
-            client_order_id,
-            None,
-            None,
-            transaction_hash.as_deref(),
-            context.modify_action(client_order_id),
-            bbo.as_ref(),
-            context,
-        ),
-        PostTradeResponseRecord::ModifyRejected {
-            timestamp,
-            prod_strategy_id,
-            client_order_id,
-            reject_reason,
-            transaction_hash,
-            bbo,
-            timing,
-        } => write_response_event_csv_row(
-            row,
-            *timestamp,
-            *timing,
-            "modify_rejected",
-            *prod_strategy_id,
-            client_order_id,
-            None,
-            Some(reject_reason.as_str()),
-            transaction_hash.as_deref(),
-            context.modify_action(client_order_id),
-            bbo.as_ref(),
-            context,
-        ),
         PostTradeResponseRecord::Expired {
             timestamp,
             prod_strategy_id,
@@ -945,7 +868,7 @@ fn write_response_event_remaining_quantity(
     action: &ActionRecord,
 ) -> io::Result<()> {
     match response_type {
-        "accepted" | "modify_accepted" => row.field_option_display(action.quantity),
+        "accepted" => row.field_option_display(action.quantity),
         "cancel_accepted" => row.field_str("0"),
         _ => row.empty_field(),
     }
@@ -1134,8 +1057,6 @@ fn trigger_type_text(trigger_type: ActionTriggerType) -> &'static str {
         ActionTriggerType::Rejected => "rejected",
         ActionTriggerType::CancelAccepted => "cancel_accepted",
         ActionTriggerType::CancelRejected => "cancel_rejected",
-        ActionTriggerType::ModifyAccepted => "modify_accepted",
-        ActionTriggerType::ModifyRejected => "modify_rejected",
         ActionTriggerType::Fill => "fill",
         ActionTriggerType::Expired => "expired",
     }
@@ -1187,6 +1108,7 @@ mod tests {
             trigger_type: ActionTriggerType::MarketData,
             client_order_id: Some(ClientOrderId::from("Strategy:s|Quoter:q|buy|1")),
             venue_order_id: None,
+            parent_client_order_id: None,
             instrument: InstrumentId::from("KURU.MONUSDC"),
             side: Side::Buy,
             price: Some(99.98),
@@ -1315,6 +1237,7 @@ mod tests {
             trigger_type: ActionTriggerType::MarketData,
             client_order_id: Some(ClientOrderId::from("Strategy:s|Quoter:q|buy|1")),
             venue_order_id: None,
+            parent_client_order_id: None,
             instrument: InstrumentId::from("KURU.MONUSDC"),
             side: Side::Buy,
             price: Some(99.98),
@@ -1386,6 +1309,7 @@ mod tests {
             trigger_type: ActionTriggerType::MarketData,
             client_order_id: Some(ClientOrderId::from("Strategy:s|Quoter:q|buy|1")),
             venue_order_id: None,
+            parent_client_order_id: None,
             instrument: InstrumentId::from("KURU.MONUSDC"),
             side: Side::Buy,
             price: Some(99.98),

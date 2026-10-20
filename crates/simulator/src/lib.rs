@@ -12,7 +12,7 @@ mod util;
 pub use config::{OrderBookExchangeSimulatorConfig, OrderBookExchangeSimulatorConfigError};
 pub use multi::MultiInstrumentOrderBookExchangeSimulator;
 pub use orders::{
-    SimulatedCancelRequest, SimulatedExchangeOrder, SimulatedModifyRequest, SimulatedOrder,
+    SimulatedCancelRequest, SimulatedExchangeOrder, SimulatedOrder, SimulatedReplaceRequest,
 };
 pub use records::{SimulatedFillLogRecord, SimulatedOrderLogRecord};
 pub use reject_reason::RejectReason;

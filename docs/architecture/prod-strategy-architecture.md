@@ -331,7 +331,10 @@ Many actions can be in flight at once, across orders and sides. For one order:
   submit receipt has arrived. Actors see `can_cancel_pending_submit = false`
   and leave `PendingSubmit` orders alone.
 - An order with a cancel in flight is not cancelled again.
-- Kuru has no modify. Quoters reprice by cancel and submit.
+- Kuru has no modify. A Quoter in `modify` mode sends a replace, which goes out
+  as the old order's cancel and the new order's submit, batched as above when
+  the new order is post-only. The new order is a pending submit until its
+  receipt, so the Quoter waits for it before acting on that side again.
 
 The Quoter's `price_change_mode` sets the per-side sequence; see
 [Actors](../concepts/actors.md). In `submit_then_cancel` mode, a side waits for
@@ -435,7 +438,9 @@ constraint from causing a tight reject/resubmit loop:
 
 Submit rejects never end the process. After the policy stops the strategy, it
 keeps running and cancels its orders until an operator sets a mode. Submit legs
-of a reverted `batchUpdate` count.
+of a reverted `batchUpdate` count, and so does the new order of a modify that
+was rejected; the same cooldowns also hold back a matching modify. A modify of an order that had already left the book is not
+counted (`replaced order already left the book`).
 
 ### Cancel Rejects
 
@@ -446,7 +451,8 @@ cancel rejects, the bot stops immediately instead of continuing to send more
 cancels. The count for an order clears when it is cancelled, expires, or is
 rejected.
 
-Batch rollbacks are not counted. Stale cancel rejects that arrive after the
+Batch rollbacks are not counted, including the old order of a modify that
+changed nothing. Stale cancel rejects that arrive after the
 order is already terminal are still logged as responses but are not counted. A
 batch leg rejected as `order already filled` counts unless the fill from market
 data was applied first.

@@ -226,10 +226,6 @@ impl<C: KuruExecutionClient> ExecutionVenue for KuruLiveSafetyVenue<C> {
         self.inner.submit(request)
     }
 
-    fn modify(&mut self, request: ModifyOrderRequest) -> Result<(), ExecutionError> {
-        self.inner.modify(request)
-    }
-
     fn cancel(&mut self, request: CancelOrderRequest) -> Result<(), ExecutionError> {
         if self.suppress_absent_cancel(&request) {
             return Ok(());
@@ -237,9 +233,11 @@ impl<C: KuruExecutionClient> ExecutionVenue for KuruLiveSafetyVenue<C> {
         self.inner.cancel(request)
     }
 
+    /// A replace's cancel can be for an order already gone, so replaces are
+    /// split here, before absent cancels are expired locally.
     fn send_batch(&mut self, requests: &[OrderRequest]) -> Result<(), BatchSendError> {
         let mut completed = Vec::new();
-        let requests: Vec<OrderRequest> = requests
+        let requests: Vec<OrderRequest> = split_replaces(requests)
             .iter()
             .filter(|request| {
                 if let OrderRequest::Cancel(cancel) = request

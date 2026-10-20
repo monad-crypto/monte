@@ -2,6 +2,11 @@
 /// The old order needs a standalone cancel, not cancel-failure escalation.
 pub const CANCEL_BATCH_ROLLBACK_REASON: &str = "atomic cancel/replace batch reverted";
 
+/// Reserved rejection reason for the new order of a replace whose parent had
+/// already left the book, so the venue had nothing to replace. It is not a
+/// problem with the order itself and does not count as a submit reject.
+pub const REPLACED_ORDER_GONE_REASON: &str = "replaced order already left the book";
+
 use algo_mm_core::{ClientOrderId, Side, Timestamp, VenueOrderId};
 use serde::{Deserialize, Serialize};
 
@@ -33,19 +38,6 @@ pub enum OrderEvent {
         transaction_hash: Option<String>,
     },
     CancelRejected {
-        timestamp: Timestamp,
-        client_order_id: ClientOrderId,
-        reason: String,
-        transaction_hash: Option<String>,
-    },
-    ModifyAccepted {
-        timestamp: Timestamp,
-        client_order_id: ClientOrderId,
-        price: f64,
-        quantity: f64,
-        transaction_hash: Option<String>,
-    },
-    ModifyRejected {
         timestamp: Timestamp,
         client_order_id: ClientOrderId,
         reason: String,
@@ -83,12 +75,6 @@ impl OrderEvent {
             | Self::CancelRejected {
                 client_order_id, ..
             }
-            | Self::ModifyAccepted {
-                client_order_id, ..
-            }
-            | Self::ModifyRejected {
-                client_order_id, ..
-            }
             | Self::Filled {
                 client_order_id, ..
             }
@@ -104,8 +90,6 @@ impl OrderEvent {
             | Self::Rejected { timestamp, .. }
             | Self::CancelAccepted { timestamp, .. }
             | Self::CancelRejected { timestamp, .. }
-            | Self::ModifyAccepted { timestamp, .. }
-            | Self::ModifyRejected { timestamp, .. }
             | Self::Filled { timestamp, .. }
             | Self::Expired { timestamp, .. } => *timestamp,
         }

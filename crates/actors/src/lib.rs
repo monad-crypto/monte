@@ -16,7 +16,6 @@ pub enum ActorOrderStatus {
     PartiallyFilled,
     Filled,
     PendingCancel,
-    PendingModify,
     Canceled,
     Rejected,
     Expired,
@@ -48,6 +47,9 @@ pub struct RestingOrder {
     pub price: f64,
     pub quantity: f64,
     pub status: ActorOrderStatus,
+    /// For the new order of a modify, the order it replaces. Until the venue
+    /// answers, both are listed, but at most one of them can end up resting.
+    pub parent_client_order_id: Option<ClientOrderId>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -119,13 +121,6 @@ pub enum ActorOrderEventKind {
     },
     CancelAccepted,
     CancelRejected {
-        reason: String,
-    },
-    ModifyAccepted {
-        price: f64,
-        quantity: f64,
-    },
-    ModifyRejected {
         reason: String,
     },
     Filled {
@@ -559,6 +554,7 @@ mod tests {
                 price: 99.99,
                 quantity: 1000.0,
                 status: ActorOrderStatus::Resting,
+                parent_client_order_id: None,
             },
             RestingOrder {
                 client_order_id: ClientOrderId::from("resting-sell"),
@@ -566,6 +562,7 @@ mod tests {
                 price: 100.01,
                 quantity: 1000.0,
                 status: ActorOrderStatus::Resting,
+                parent_client_order_id: None,
             },
         ];
 
@@ -662,6 +659,7 @@ mod tests {
             price: 100.0,
             quantity: 1000.0,
             status: ActorOrderStatus::PendingSubmit,
+            parent_client_order_id: None,
         };
 
         let mut context = ctx(
@@ -685,6 +683,7 @@ mod tests {
             price: 100.0,
             quantity: 1000.0,
             status: ActorOrderStatus::PendingSubmit,
+            parent_client_order_id: None,
         };
 
         let intents = quoter.on_signal_update(&ctx(
@@ -931,6 +930,7 @@ mod tests {
             price: 100.0,
             quantity: 1000.0,
             status: ActorOrderStatus::Resting,
+            parent_client_order_id: None,
         };
         let desired_buy = RestingOrder {
             client_order_id: ClientOrderId::from("new-buy"),
@@ -938,6 +938,7 @@ mod tests {
             price: 99.98,
             quantity: 1000.0,
             status: ActorOrderStatus::PendingSubmit,
+            parent_client_order_id: None,
         };
 
         assert_eq!(
@@ -1162,6 +1163,7 @@ mod tests {
             price,
             quantity,
             status: ActorOrderStatus::Resting,
+            parent_client_order_id: None,
         }
     }
 

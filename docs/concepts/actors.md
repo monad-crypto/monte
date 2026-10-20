@@ -133,7 +133,11 @@ Parameter meanings:
   sequences reprices: `cancel_then_submit` waits for the old order to cancel,
   `cancel_and_submit` sends the cancel and replacement together,
   `submit_then_cancel` waits for the replacement to be accepted before canceling
-  the stale order, and `modify` sends a venue modify request when supported.
+  the stale order, and `modify` replaces the order: one request cancels it and
+  submits the new price and size as a new order. Crystal and the simulator send
+  it as one native modify; Kuru and KURU2 send the cancel and submit as one
+  batch. The new order cannot be modified or cancelled again until the venue
+  acknowledges it.
 - `post_only` defaults to `False`. When set to `True`, submitted limit orders
   are marked post-only at venues that support it.
 

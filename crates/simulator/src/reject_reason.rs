@@ -1,3 +1,4 @@
+use algo_mm_execution::REPLACED_ORDER_GONE_REASON;
 use std::fmt;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -6,6 +7,8 @@ pub enum RejectReason {
     PostOnlyWouldCrossSimulatedLiquidity,
     PostOnlyWouldCrossRestingLiquidity,
     UnknownSimulatedOrder,
+    /// A replace whose parent had already left the book.
+    ReplacedOrderGone,
 }
 
 impl RejectReason {
@@ -17,6 +20,7 @@ impl RejectReason {
             }
             Self::PostOnlyWouldCrossRestingLiquidity => "post_only_would_cross_resting_liquidity",
             Self::UnknownSimulatedOrder => "unknown_simulated_order",
+            Self::ReplacedOrderGone => REPLACED_ORDER_GONE_REASON,
         }
     }
 }

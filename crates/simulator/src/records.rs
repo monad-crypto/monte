@@ -4,7 +4,7 @@ use crate::{
     util::{option_to_string, side_text},
 };
 use algo_mm_core::{ClientOrderId, OrderId, Side, Timestamp, VenueOrderId};
-use algo_mm_execution::{GenericCancel, GenericModify, GenericOrder};
+use algo_mm_execution::{GenericCancel, GenericOrder, GenericReplace};
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct SimulatedOrderLogRecord {
@@ -62,19 +62,20 @@ impl SimulatedOrderLogRecord {
         }
     }
 
-    pub(crate) fn modify_requested(
+    /// The new order of a replace, with the parent's exchange order ID.
+    pub(crate) fn replace_requested(
         timestamp: Timestamp,
         visible_timestamp: Timestamp,
-        modify: &GenericModify,
+        replace: &GenericReplace,
     ) -> Self {
         Self {
             timestamp,
-            event: "modify_requested".to_owned(),
-            local_order_id: modify.local_order_id.clone(),
-            exchange_order_id: modify.exchange_order_id.clone(),
-            side: Some(modify.side),
-            price: Some(modify.price),
-            size: Some(modify.size),
+            event: "replace_requested".to_owned(),
+            local_order_id: replace.order.local_order_id.clone(),
+            exchange_order_id: replace.parent.exchange_order_id.clone(),
+            side: Some(replace.order.side),
+            price: Some(replace.order.price),
+            size: Some(replace.order.size),
             remaining_size: None,
             visible_timestamp: Some(visible_timestamp),
             attached_behind_order_id: None,
@@ -139,10 +140,10 @@ impl SimulatedOrderLogRecord {
         }
     }
 
-    pub(crate) fn modify_accepted(timestamp: Timestamp, order: &SimulatedOrder) -> Self {
+    pub(crate) fn replace_accepted(timestamp: Timestamp, order: &SimulatedOrder) -> Self {
         Self {
             timestamp,
-            event: "modify_accepted".to_owned(),
+            event: "replace_accepted".to_owned(),
             local_order_id: order.local_order_id.clone(),
             exchange_order_id: Some(order.exchange_order_id.clone()),
             side: Some(order.side),
@@ -212,20 +213,19 @@ impl SimulatedOrderLogRecord {
         }
     }
 
-    pub(crate) fn modify_rejected(
+    pub(crate) fn replace_rejected(
         timestamp: Timestamp,
-        local_order_id: ClientOrderId,
-        exchange_order_id: Option<VenueOrderId>,
+        replace: &GenericReplace,
         reject_reason: RejectReason,
     ) -> Self {
         Self {
             timestamp,
-            event: "modify_rejected".to_owned(),
-            local_order_id,
-            exchange_order_id,
-            side: None,
-            price: None,
-            size: None,
+            event: "replace_rejected".to_owned(),
+            local_order_id: replace.order.local_order_id.clone(),
+            exchange_order_id: replace.parent.exchange_order_id.clone(),
+            side: Some(replace.order.side),
+            price: Some(replace.order.price),
+            size: Some(replace.order.size),
             remaining_size: None,
             visible_timestamp: None,
             attached_behind_order_id: None,

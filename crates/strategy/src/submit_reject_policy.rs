@@ -65,13 +65,46 @@ impl SubmitRejectPolicy {
     }
 
     pub fn allows_intent(&mut self, intent: &OrderIntent, timestamp: Timestamp) -> bool {
+        if let OrderIntent::ModifyLimit {
+            actor_id,
+            instrument,
+            side,
+            price,
+            quantity,
+        } = intent
+        {
+            // A modify submits a GTC limit with the old order's post-only
+            // flag, which the intent does not carry, so a matching reject with
+            // either flag blocks it.
+            return [false, true].into_iter().all(|post_only| {
+                let fingerprint = self.fingerprint(
+                    actor_id,
+                    instrument,
+                    *side,
+                    OrderType::Limit,
+                    TimeInForce::Gtc,
+                    post_only,
+                    *price,
+                    *quantity,
+                );
+                self.allows_fingerprint(&fingerprint, timestamp)
+            });
+        }
         let Some(fingerprint) = self.fingerprint_for_intent(intent) else {
             return true;
         };
-        if blocked_until(&mut self.same_intent_blocked_until, &fingerprint, timestamp) {
+        self.allows_fingerprint(&fingerprint, timestamp)
+    }
+
+    fn allows_fingerprint(
+        &mut self,
+        fingerprint: &SubmitFingerprint,
+        timestamp: Timestamp,
+    ) -> bool {
+        if blocked_until(&mut self.same_intent_blocked_until, fingerprint, timestamp) {
             return false;
         }
-        let side_key = SubmitSideKey::from(&fingerprint);
+        let side_key = SubmitSideKey::from(fingerprint);
         !blocked_until(&mut self.side_blocked_until, &side_key, timestamp)
     }
 
@@ -316,6 +349,23 @@ mod tests {
         assert!(policy.allows_intent(&submit(Side::Buy, 100.0, 1.0), 5 * NANOS_PER_SECOND + 10));
     }
 
+    /// A rejected modify is a rejected submit of its new order, so the same
+    /// modify, or a submit of that order, waits out the same cooldowns.
+    #[test]
+    fn a_reject_blocks_the_matching_modify_too() {
+        let mut policy = policy();
+        policy.record_rejected_order(&live_order(Side::Buy, 100.0, 1.0), 10);
+
+        assert!(!policy.allows_intent(&modify(Side::Buy, 100.0, 1.0), 11));
+        assert!(policy.allows_intent(&modify(Side::Buy, 100.01, 1.0), 11));
+
+        for (idx, price) in [100.01, 100.02].into_iter().enumerate() {
+            policy.record_rejected_order(&live_order(Side::Buy, price, 1.0), 12 + idx as Timestamp);
+        }
+        assert!(!policy.allows_intent(&modify(Side::Buy, 100.03, 1.0), 14));
+        assert!(policy.allows_intent(&modify(Side::Sell, 100.03, 1.0), 14));
+    }
+
     #[test]
     fn repeated_same_side_rejects_trip_side_cooldown() {
         let mut policy = policy();
@@ -383,6 +433,16 @@ mod tests {
             price,
             quantity,
             post_only: true,
+        }
+    }
+
+    fn modify(side: Side, price: f64, quantity: f64) -> OrderIntent {
+        OrderIntent::ModifyLimit {
+            actor_id: ActorId::from("Quoter:q"),
+            instrument: InstrumentId::from("KURU.XAUT0USDC"),
+            side,
+            price,
+            quantity,
         }
     }
 

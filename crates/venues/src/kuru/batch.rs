@@ -30,7 +30,8 @@ pub(super) fn can_batch(request: &OrderRequest) -> bool {
                 && submit.time_in_force == TimeInForce::Gtc
                 && submit.post_only
         }
-        OrderRequest::Modify(_) => false,
+        // `KuruExecutionVenue::send_batch` splits replaces before batching.
+        OrderRequest::Replace(_) => false,
     }
 }
 
@@ -52,7 +53,7 @@ pub(super) fn batchable(
         match request {
             OrderRequest::Cancel(cancel) => cancels.push(to_kuru_cancel_order(cancel, market)?),
             OrderRequest::Submit(submit) => submits.push(to_kuru_limit_order(submit, market)?),
-            OrderRequest::Modify(_) => {} // excluded by `can_batch`
+            OrderRequest::Replace(_) => {} // excluded by `can_batch`
         }
     }
     Ok(Some((cancels, submits)))

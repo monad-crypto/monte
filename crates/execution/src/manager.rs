@@ -1,10 +1,10 @@
 use crate::transitions::{
     apply_accepted, apply_cancel_accepted, apply_cancel_rejected, apply_expired, apply_fill,
-    apply_modify_accepted, apply_modify_rejected, apply_rejected, validate_positive_finite,
+    apply_rejected, validate_positive_finite,
 };
 use crate::{
-    CancelOrderIdentifier, CancelOrderRequest, LiveOrder, ModifyOrderRequest, OrderEvent,
-    OrderManagerError, OrderRequest, OrderStatus, SubmitOrderRequest,
+    CancelOrderIdentifier, CancelOrderRequest, LiveOrder, OrderEvent, OrderManagerError,
+    OrderRequest, OrderStatus, ReplaceOrderRequest, SubmitOrderRequest,
 };
 use algo_mm_actors::{ActorOrderStatus, OrderIntent, RestingOrder};
 use algo_mm_core::{
@@ -158,7 +158,7 @@ impl OrderManager {
                     quantity,
                 } => {
                     if let Some(request) =
-                        self.modify_one(&actor_id, &instrument, side, price, quantity, timestamp)?
+                        self.replace_one(&actor_id, &instrument, side, price, quantity, timestamp)?
                     {
                         requests.push(request);
                     }
@@ -228,15 +228,6 @@ impl OrderManager {
                 OrderEvent::CancelRejected {
                     timestamp, reason, ..
                 } => apply_cancel_rejected(order, *timestamp, reason)?,
-                OrderEvent::ModifyAccepted {
-                    timestamp,
-                    price,
-                    quantity,
-                    ..
-                } => apply_modify_accepted(order, *timestamp, *price, *quantity)?,
-                OrderEvent::ModifyRejected {
-                    timestamp, reason, ..
-                } => apply_modify_rejected(order, *timestamp, reason)?,
                 OrderEvent::Filled {
                     timestamp,
                     fill_id,
@@ -273,6 +264,18 @@ impl OrderManager {
         validate_positive_finite("price", draft.price)?;
         validate_positive_finite("quantity", draft.quantity)?;
 
+        Ok(OrderRequest::Submit(
+            self.insert_pending_submit(draft, None, timestamp),
+        ))
+    }
+
+    /// Record a new order as pending submit and build its submit request.
+    fn insert_pending_submit(
+        &mut self,
+        draft: OrderDraft,
+        parent_client_order_id: Option<ClientOrderId>,
+        timestamp: Timestamp,
+    ) -> SubmitOrderRequest {
         let client_order_id = self.next_client_order_id(&draft.actor_id, draft.side);
         let order = LiveOrder {
             client_order_id: client_order_id.clone(),
@@ -292,14 +295,13 @@ impl OrderManager {
             status: OrderStatus::PendingSubmit,
             created_timestamp: timestamp,
             updated_timestamp: timestamp,
-            pending_price: None,
-            pending_quantity: None,
+            parent_client_order_id,
             fill_ids: BTreeSet::new(),
         };
         self.index_resting_order(&order);
         self.orders.insert(client_order_id.clone(), order);
 
-        Ok(OrderRequest::Submit(SubmitOrderRequest {
+        SubmitOrderRequest {
             timestamp,
             client_order_id,
             actor_id: draft.actor_id,
@@ -310,7 +312,7 @@ impl OrderManager {
             price: draft.price,
             quantity: draft.quantity,
             post_only: draft.post_only,
-        }))
+        }
     }
 
     fn cancel_one(
@@ -355,7 +357,7 @@ impl OrderManager {
         self.cancel_by_id(client_order_id, timestamp).map(Some)
     }
 
-    fn modify_one(
+    fn replace_one(
         &mut self,
         actor_id: &ActorId,
         instrument: &InstrumentId,
@@ -372,14 +374,14 @@ impl OrderManager {
             .find(|client_order_id| {
                 self.orders
                     .get(*client_order_id)
-                    .is_some_and(|order| order.side == side && order.is_modifiable())
+                    .is_some_and(|order| order.side == side && self.is_replaceable(order))
             })
             .cloned()
         else {
             return Ok(None);
         };
 
-        self.modify_by_id(&client_order_id, price, quantity, timestamp)
+        self.replace_by_id(&client_order_id, price, quantity, timestamp)
             .map(Some)
     }
 
@@ -429,55 +431,57 @@ impl OrderManager {
             });
         }
 
-        order.status = OrderStatus::PendingCancel;
-        order.pending_price = None;
-        order.pending_quantity = None;
+        order.status = if order.status == OrderStatus::PendingSubmit {
+            OrderStatus::PendingSubmitAndCancel
+        } else {
+            OrderStatus::PendingCancel
+        };
         order.updated_timestamp = timestamp;
 
-        Ok(OrderRequest::Cancel(CancelOrderRequest {
-            timestamp,
-            client_order_id: order.client_order_id.clone(),
-            venue_order_id: order.venue_order_id.clone(),
-            actor_id: order.actor_id.clone(),
-            instrument: order.instrument.clone(),
-            side: order.side,
-        }))
+        Ok(OrderRequest::Cancel(cancel_request(order, timestamp)))
     }
 
-    fn modify_by_id(
+    /// A modify: the resting parent goes to `PendingCancel` and a new order,
+    /// which names the parent, goes to `PendingSubmit`.
+    fn replace_by_id(
         &mut self,
         client_order_id: &ClientOrderId,
         price: f64,
         quantity: f64,
         timestamp: Timestamp,
     ) -> Result<OrderRequest, OrderManagerError> {
-        let order = self
+        let replaceable = self
             .orders
-            .get_mut(client_order_id)
+            .get(client_order_id)
+            .map(|order| self.is_replaceable(order))
             .ok_or_else(|| OrderManagerError::UnknownOrder(client_order_id.clone()))?;
+        let parent = self.orders.get_mut(client_order_id).unwrap();
 
-        if !order.is_modifiable() {
+        if !replaceable {
             return Err(OrderManagerError::InvalidTransition {
                 client_order_id: client_order_id.clone(),
-                status: order.status,
-                event: "modify",
+                status: parent.status,
+                event: "replace",
             });
         }
 
-        order.status = OrderStatus::PendingModify;
-        order.pending_price = Some(price);
-        order.pending_quantity = Some(quantity);
-        order.updated_timestamp = timestamp;
-
-        Ok(OrderRequest::Modify(ModifyOrderRequest {
-            timestamp,
-            client_order_id: order.client_order_id.clone(),
-            venue_order_id: order.venue_order_id.clone(),
-            actor_id: order.actor_id.clone(),
-            instrument: order.instrument.clone(),
-            side: order.side,
+        parent.status = OrderStatus::PendingCancel;
+        parent.updated_timestamp = timestamp;
+        let cancel = cancel_request(parent, timestamp);
+        let draft = OrderDraft {
+            actor_id: parent.actor_id.clone(),
+            instrument: parent.instrument.clone(),
+            side: parent.side,
+            order_type: parent.order_type,
+            time_in_force: parent.time_in_force,
             price,
             quantity,
+            post_only: parent.post_only,
+        };
+        let submit = self.insert_pending_submit(draft, Some(client_order_id.clone()), timestamp);
+        Ok(OrderRequest::Replace(ReplaceOrderRequest {
+            cancel,
+            submit,
         }))
     }
 
@@ -491,6 +495,12 @@ impl OrderManager {
             side_label(side),
             nonce
         ))
+    }
+
+    /// A replace cancels its parent, so the parent must be cancelable too: a
+    /// venue that cancels by venue order ID needs the ack first.
+    fn is_replaceable(&self, order: &LiveOrder) -> bool {
+        order.is_modifiable() && self.is_cancelable(order)
     }
 
     fn is_cancelable(&self, order: &LiveOrder) -> bool {
@@ -575,24 +585,39 @@ fn side_label(side: Side) -> &'static str {
     }
 }
 
+fn cancel_request(order: &LiveOrder, timestamp: Timestamp) -> CancelOrderRequest {
+    CancelOrderRequest {
+        timestamp,
+        client_order_id: order.client_order_id.clone(),
+        venue_order_id: order.venue_order_id.clone(),
+        actor_id: order.actor_id.clone(),
+        instrument: order.instrument.clone(),
+        side: order.side,
+    }
+}
+
 fn resting_order_from_live_order(order: &LiveOrder) -> RestingOrder {
     RestingOrder {
         client_order_id: order.client_order_id.clone(),
         side: order.side,
-        price: order.pending_price.unwrap_or(order.price),
-        quantity: order.pending_quantity.unwrap_or(order.remaining_quantity),
+        price: order.price,
+        quantity: order.remaining_quantity,
         status: actor_order_status(order.status),
+        parent_client_order_id: order.parent_client_order_id.clone(),
     }
 }
 
-fn actor_order_status(status: OrderStatus) -> ActorOrderStatus {
+/// An order's status as actors see it. Actors do not distinguish a cancel
+/// sent before the submit's ack from any other pending cancel.
+pub fn actor_order_status(status: OrderStatus) -> ActorOrderStatus {
     match status {
         OrderStatus::PendingSubmit => ActorOrderStatus::PendingSubmit,
         OrderStatus::Resting => ActorOrderStatus::Resting,
         OrderStatus::PartiallyFilled => ActorOrderStatus::PartiallyFilled,
         OrderStatus::Filled => ActorOrderStatus::Filled,
-        OrderStatus::PendingCancel => ActorOrderStatus::PendingCancel,
-        OrderStatus::PendingModify => ActorOrderStatus::PendingModify,
+        OrderStatus::PendingCancel | OrderStatus::PendingSubmitAndCancel => {
+            ActorOrderStatus::PendingCancel
+        }
         OrderStatus::Canceled => ActorOrderStatus::Canceled,
         OrderStatus::Rejected => ActorOrderStatus::Rejected,
         OrderStatus::Expired => ActorOrderStatus::Expired,

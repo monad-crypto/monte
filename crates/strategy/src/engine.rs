@@ -4,13 +4,12 @@ use crate::{
     Fill, MarketDataEngine, MarketDataEngineCycle, MarketDataPacket, RuntimeBuildOptions,
     StrategyBuildError, StrategyMetrics, StrategyRuntime, submit_reject_policy::SubmitRejectPolicy,
 };
-use algo_mm_actors::{
-    ActorOrderEvent, ActorOrderEventKind, ActorOrderStatus, OrderIntent, StrategyMode,
-};
+use algo_mm_actors::{ActorOrderEvent, ActorOrderEventKind, OrderIntent, StrategyMode};
 use algo_mm_config::{PnlMarkSignalConfig, StrategyConfig};
 use algo_mm_core::{ActorId, BookEvent, InstrumentId, SignalId, Timestamp};
 use algo_mm_execution::{
-    LiveOrder, OrderEvent, OrderManager, OrderManagerError, OrderRequest, OrderStatus,
+    LiveOrder, OrderEvent, OrderManager, OrderManagerError, OrderRequest,
+    REPLACED_ORDER_GONE_REASON, actor_order_status,
 };
 use algo_mm_feed::{BookUpdate, TradeUpdate};
 use algo_mm_post_trade::{
@@ -628,19 +627,23 @@ impl StrategyEngine {
             .live_order(response_order_event.client_order_id())
             .and_then(|order| books.get(&order.instrument).map(BboRecord::from_book));
         if let Some(applied_order_event) = &applied_order_event {
-            self.cancel_recovery.record_event(applied_order_event);
+            self.cancel_recovery
+                .record_event(applied_order_event, &self.order_manager);
             self.mark_resting_orders_dirty();
             let client_order_id = applied_order_event.client_order_id();
             let Some(order) = self.order_manager.live_order(client_order_id) else {
                 return Err(OrderManagerError::UnknownOrder(client_order_id.clone()));
             };
             let order = order.clone();
-            if let OrderEvent::Rejected { .. } = applied_order_event {
-                if let Some(policy) = &mut self.submit_reject_policy {
-                    let action = policy.record_rejected_order(&order, timestamp);
-                    if action.stop_strategy {
-                        self.strategy.state.mode = StrategyMode::Stopped;
-                    }
+            // A replace whose parent had already left the book is not a
+            // problem with the new order, so it does not count as a reject.
+            if let OrderEvent::Rejected { reason, .. } = applied_order_event
+                && reason != REPLACED_ORDER_GONE_REASON
+                && let Some(policy) = &mut self.submit_reject_policy
+            {
+                let action = policy.record_rejected_order(&order, timestamp);
+                if action.stop_strategy {
+                    self.strategy.state.mode = StrategyMode::Stopped;
                 }
             }
             if let OrderEvent::Filled {
@@ -1170,9 +1173,9 @@ impl StrategyEngine {
                 fair_values,
                 books,
             ),
-            OrderRequest::Modify(request) => self.decision_context_for_actor(
-                &request.actor_id,
-                &request.instrument,
+            OrderRequest::Replace(request) => self.decision_context_for_actor(
+                &request.submit.actor_id,
+                &request.submit.instrument,
                 fair_values,
                 books,
             ),
@@ -1319,15 +1322,6 @@ fn actor_order_event_kind(event: &OrderEvent) -> ActorOrderEventKind {
         OrderEvent::CancelRejected { reason, .. } => ActorOrderEventKind::CancelRejected {
             reason: reason.clone(),
         },
-        OrderEvent::ModifyAccepted {
-            price, quantity, ..
-        } => ActorOrderEventKind::ModifyAccepted {
-            price: *price,
-            quantity: *quantity,
-        },
-        OrderEvent::ModifyRejected { reason, .. } => ActorOrderEventKind::ModifyRejected {
-            reason: reason.clone(),
-        },
         OrderEvent::Filled {
             fill_id,
             price,
@@ -1341,20 +1335,6 @@ fn actor_order_event_kind(event: &OrderEvent) -> ActorOrderEventKind {
             fee_quote: *fee_quote,
         },
         OrderEvent::Expired { .. } => ActorOrderEventKind::Expired,
-    }
-}
-
-fn actor_order_status(status: OrderStatus) -> ActorOrderStatus {
-    match status {
-        OrderStatus::PendingSubmit => ActorOrderStatus::PendingSubmit,
-        OrderStatus::Resting => ActorOrderStatus::Resting,
-        OrderStatus::PartiallyFilled => ActorOrderStatus::PartiallyFilled,
-        OrderStatus::Filled => ActorOrderStatus::Filled,
-        OrderStatus::PendingCancel => ActorOrderStatus::PendingCancel,
-        OrderStatus::PendingModify => ActorOrderStatus::PendingModify,
-        OrderStatus::Canceled => ActorOrderStatus::Canceled,
-        OrderStatus::Rejected => ActorOrderStatus::Rejected,
-        OrderStatus::Expired => ActorOrderStatus::Expired,
     }
 }
 

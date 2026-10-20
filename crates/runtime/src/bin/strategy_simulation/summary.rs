@@ -234,10 +234,7 @@ fn response_stats_update(response: &SimulationResponseRecord) -> Option<(&str, S
         } => Some((client_order_id.as_str(), |builder| {
             builder.num_cancel_rejects += 1;
         })),
-        SimulationResponseRecord::ModifyAccepted { .. }
-        | SimulationResponseRecord::ModifyRejected { .. }
-        | SimulationResponseRecord::Expired { .. }
-        | SimulationResponseRecord::Fill(_) => None,
+        SimulationResponseRecord::Expired { .. } | SimulationResponseRecord::Fill(_) => None,
     }
 }
 

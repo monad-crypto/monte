@@ -95,7 +95,10 @@ impl SimulationPostTradeSink {
         match record.action_type {
             ActionType::Submit | ActionType::IocSubmit => self.counts.action_submits += 1,
             ActionType::Cancel => self.counts.action_cancels += 1,
-            ActionType::Modify => {}
+            ActionType::Modify => {
+                self.counts.action_submits += 1;
+                self.counts.action_cancels += 1;
+            }
         }
         if let Some(client_order_id) = record.client_order_id.as_ref() {
             self.instruments_by_client_order_id

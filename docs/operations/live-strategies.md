@@ -35,8 +35,9 @@ order sending, order events, rejects, and shutdown, see
 ## Shadow Mode
 
 Shadow mode runs a strategy on live feed-publisher data without sending real
-orders. Its client generates local accepted, cancel-accepted, and
-modify-accepted order events and never talks to Kuru. It does not invent fills.
+orders. Its client generates local accepted and cancel-accepted order events,
+and acknowledges a modify as the old order's cancel and the new order's
+accept. It never talks to Kuru and does not invent fills.
 
 Run shadow mode before enabling real execution for a strategy config.
 
@@ -301,6 +302,15 @@ algo_mm_bot --config runtime.json --strategy strategy.json \
 The second command reads market parameters and runs every startup check without
 sending a transaction or connecting to NATS. Startup refuses an account with
 resting Crystal client-ID orders or pending transactions.
+
+A Quoter in `modify` mode reprices with one `replaceOrder` transaction, which
+cancels the old order and rests the new one under the same cloid. Both are
+reported only after `confirmations` blocks, and until then neither order can
+be cancelled or modified again, so the Quoter waits for the ack. The old order
+owns the cloid until the replace confirms: a fill confirmed before it is the
+old order's, one after it the new order's. A replace that reverts or changes
+nothing rejects the new order and leaves the old one resting, for the Quoter to
+keep or reprice on its next decision.
 
 At run time the venue's blocking RPC runs on its own thread. A request Crystal
 refuses before broadcast, for example off tick, below the minimum size, or a

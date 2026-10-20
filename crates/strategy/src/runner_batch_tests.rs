@@ -3,8 +3,7 @@ use crate::RuntimeBuildOptions;
 use algo_mm_config::StrategyConfig;
 use algo_mm_core::{OrderType, Side, TimeInForce};
 use algo_mm_execution::{
-    BatchSendError, CancelOrderRequest, ModifyOrderRequest, SubmitOrderRequest,
-    TimedActionLifecycle,
+    BatchSendError, CancelOrderRequest, SubmitOrderRequest, TimedActionLifecycle,
 };
 use algo_mm_post_trade::{
     BboRecord, DecisionContextRecord, InMemoryPostTradeSink, PostTradeRecord, RecordStrategyMode,
@@ -21,9 +20,6 @@ impl ExecutionVenue for PartialVenue {
         unreachable!()
     }
     fn cancel(&mut self, _: CancelOrderRequest) -> Result<(), ExecutionError> {
-        unreachable!()
-    }
-    fn modify(&mut self, _: ModifyOrderRequest) -> Result<(), ExecutionError> {
         unreachable!()
     }
     fn poll(&mut self) -> Vec<OrderEvent> {

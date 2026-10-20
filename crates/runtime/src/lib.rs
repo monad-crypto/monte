@@ -753,7 +753,7 @@ mod tests {
     use algo_mm_post_trade::InMemoryPostTradeSink;
     use algo_mm_venues::kuru::{
         KuruCancelOrderRequest, KuruClientError, KuruIocOrderRequest, KuruLimitOrderRequest,
-        KuruModifyOrderRequest, KuruOrderEvent,
+        KuruOrderEvent,
     };
     use std::cell::RefCell;
     use std::collections::VecDeque;
@@ -762,7 +762,6 @@ mod tests {
     enum KuruCall {
         SubmitLimit(KuruLimitOrderRequest),
         SubmitIoc(KuruIocOrderRequest),
-        Modify(KuruModifyOrderRequest),
         Cancel(KuruCancelOrderRequest),
     }
 
@@ -780,11 +779,6 @@ mod tests {
 
         fn submit_ioc(&mut self, request: KuruIocOrderRequest) -> Result<(), KuruClientError> {
             self.calls.push(KuruCall::SubmitIoc(request));
-            Ok(())
-        }
-
-        fn modify_order(&mut self, request: KuruModifyOrderRequest) -> Result<(), KuruClientError> {
-            self.calls.push(KuruCall::Modify(request));
             Ok(())
         }
 
