@@ -97,7 +97,7 @@ fn kuru_protocol_live_runtime(
 impl LiveVenue for KuruLiveVenue {
     const VENUE: &'static str = "kuru";
 
-    /// Track which orders the book shows, so cancels of vanished orders are
+    /// Forget orders market data explicitly removes, so cancels of them are
     /// expired locally; and turn trades against our orders into passive fills,
     /// which Kuru receipts do not report.
     fn on_market_data_packet(
@@ -138,9 +138,6 @@ impl<C> KuruLiveSafetyVenue<C> {
             if update.instrument() != &self.inner.market().instrument {
                 continue;
             }
-            if let Some(snapshot) = update.as_book_snapshot() {
-                self.apply_book_snapshot(snapshot);
-            }
             if let Some(order_update) = update.as_order_book_update() {
                 let venue_order_id = VenueOrderId::from(order_update.order_id.as_str());
                 if order_update.order_qty_after > f64::EPSILON {
@@ -151,19 +148,11 @@ impl<C> KuruLiveSafetyVenue<C> {
                 }
             }
         }
-        // Only an explicit removal frees a slot. A snapshot is no evidence: it
-        // can predate an order a receipt has already confirmed.
+        // Only an explicit removal frees a slot or forgets an order. Snapshots
+        // are ignored: market data lags our receipts, so one can predate an
+        // order a receipt has already confirmed.
         if !gone.is_empty() {
             self.inner.client_mut().on_venue_orders_gone(&gone);
-        }
-    }
-
-    fn apply_book_snapshot(&mut self, snapshot: &BookSnapshot) {
-        let mut venue_order_ids = BTreeSet::new();
-        collect_named_venue_order_ids(&snapshot.bids, &mut venue_order_ids);
-        collect_named_venue_order_ids(&snapshot.asks, &mut venue_order_ids);
-        if !venue_order_ids.is_empty() {
-            self.live_venue_order_ids = venue_order_ids;
         }
     }
 
@@ -296,20 +285,5 @@ impl<C: KuruExecutionClient> ExecutionVenue for KuruLiveSafetyVenue<C> {
 
     fn check_health(&mut self) -> Result<(), ExecutionError> {
         self.inner.check_health()
-    }
-}
-
-fn collect_named_venue_order_ids(
-    levels: &[algo_mm_feed::FeedBookLevel],
-    venue_order_ids: &mut BTreeSet<VenueOrderId>,
-) {
-    for level in levels {
-        for order in &level.orders {
-            if order.quantity > f64::EPSILON
-                && let Some(order_id) = order.order_id.as_ref()
-            {
-                venue_order_ids.insert(VenueOrderId::from(order_id.as_str()));
-            }
-        }
     }
 }

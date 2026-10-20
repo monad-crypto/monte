@@ -1,8 +1,7 @@
 use algo_mm_config::{RuntimeConfig, VenueConfig};
 use algo_mm_core::{ActionLifecycleTimestamps, ClientOrderId, InstrumentId, VenueOrderId};
 use algo_mm_engine::{
-    BookSnapshot, ClockTick, EventLoopClockConfig, EventLoopHandler, MarketDataPacket,
-    VenueEventLoop,
+    ClockTick, EventLoopClockConfig, EventLoopHandler, MarketDataPacket, VenueEventLoop,
 };
 use algo_mm_execution::{
     BatchSendError, CANCEL_BATCH_ROLLBACK_REASON, CancelOrderRequest, ExecutionError,
@@ -1711,6 +1710,53 @@ mod tests {
             ),
         ]));
         assert_eq!(venue.inner.client().gone, vec![VenueOrderId::from("41")]);
+    }
+
+    /// Market data lags our receipts (the KURU2 recorder follows finalized
+    /// blocks), so a snapshot can predate an order we already know is live.
+    /// Dropping it then expired the cancel locally and orphaned the order on
+    /// chain, live on 2026-10-20.
+    #[test]
+    fn kuru_live_safety_venue_sends_cancel_for_order_missing_from_a_stale_snapshot() {
+        let inner = KuruExecutionVenue::new(
+            RecordingKuruClient::default(),
+            KuruMarket::new("KURU2.TEST", "0xmarket"),
+        );
+        let mut venue = KuruLiveSafetyVenue::new(inner);
+        venue
+            .inner
+            .client_mut()
+            .events
+            .push_back(KuruOrderEvent::Accepted {
+                timestamp: 9,
+                client_order_id: "client-1".into(),
+                venue_order_id: "443452".into(),
+                transaction_hash: Some("0xsubmit".to_owned()),
+            });
+        venue.poll();
+
+        venue.apply_market_data_packet(&MarketDataPacket::single(
+            algo_mm_engine::MarketDataUpdate::kuru2_order_book_snapshot(
+                algo_mm_engine::BookSnapshot::new(
+                    11,
+                    "KURU2.TEST",
+                    vec![algo_mm_feed::FeedBookLevel::new(
+                        1.0,
+                        vec![algo_mm_feed::BookOrder::new("443400", 1.0)],
+                    )],
+                    Vec::<algo_mm_feed::FeedBookLevel>::new(),
+                ),
+            ),
+        ));
+        let mut cancel = cancel_request("client-1", "443452");
+        cancel.instrument = "KURU2.TEST".into();
+        venue.cancel(cancel).unwrap();
+
+        assert_eq!(venue.inner.client().cancels.len(), 1);
+        assert_eq!(
+            venue.inner.client().cancels[0].venue_order_id,
+            VenueOrderId::from("443452")
+        );
     }
 
     #[test]
