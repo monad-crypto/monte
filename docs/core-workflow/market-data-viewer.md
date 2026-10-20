@@ -44,7 +44,8 @@ The **Markets** tab holds the ladders above. The **Strategies** tab shows one ro
 per strategy that has published `strategy_status`: telemetry freshness, PnL,
 position per instrument, fair value, open orders, submits, cancels, a mode control, and a
 **Risk** toggle for drawdown limits, high-water mark reset, and per-actor fair
-values. Strategies that stop publishing stay listed as Stale, then Offline.
+values. A strategy publishing fresh telemetry shows as Online; one that stops publishing
+stays listed as Stale, then Offline.
 
 Each row's **Log** button switches the log viewer below the grid to that
 strategy; pressing it again on the strategy already showing collapses the

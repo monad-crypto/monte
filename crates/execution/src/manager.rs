@@ -588,7 +588,7 @@ fn resting_order_from_live_order(order: &LiveOrder) -> RestingOrder {
 fn actor_order_status(status: OrderStatus) -> ActorOrderStatus {
     match status {
         OrderStatus::PendingSubmit => ActorOrderStatus::PendingSubmit,
-        OrderStatus::Live => ActorOrderStatus::Live,
+        OrderStatus::Resting => ActorOrderStatus::Resting,
         OrderStatus::PartiallyFilled => ActorOrderStatus::PartiallyFilled,
         OrderStatus::Filled => ActorOrderStatus::Filled,
         OrderStatus::PendingCancel => ActorOrderStatus::PendingCancel,

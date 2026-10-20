@@ -605,11 +605,11 @@ class HistoricalResearchTests(unittest.TestCase):
             remote_run = next(
                 command
                 for command in ssh_commands
-                if "strategy_simulation_replay" in command
+                if "strategy_simulation" in command
             )
             self.assertIn(
                 "MARKET_DATA_ROOT=/data/market_data "
-                "target/release/strategy_simulation_replay "
+                "target/release/strategy_simulation "
                 "--config /data/historical_outputs/"
                 "simulation_KURU.MONUSDC_1782018000000000000_1782018300000000000/"
                 "simulation.json",
@@ -807,7 +807,7 @@ class HistoricalResearchTests(unittest.TestCase):
             remote_run = next(
                 command
                 for command in ssh_commands
-                if "strategy_simulation_replay" in command
+                if "strategy_simulation" in command
             )
             self.assertIn("edge_1", remote_run)
             self.assertIn("edge_2", remote_run)

@@ -9,7 +9,7 @@ pub(crate) fn apply_accepted(
     match order.status {
         OrderStatus::PendingSubmit => {
             order.venue_order_id = Some(venue_order_id);
-            order.status = OrderStatus::Live;
+            order.status = OrderStatus::Resting;
             order.updated_timestamp = timestamp;
             Ok(true)
         }
@@ -23,7 +23,7 @@ pub(crate) fn apply_accepted(
             order.updated_timestamp = timestamp;
             Ok(true)
         }
-        OrderStatus::Live | OrderStatus::PartiallyFilled => Ok(false),
+        OrderStatus::Resting | OrderStatus::PartiallyFilled => Ok(false),
         _ => Err(invalid_transition(order, "accepted")),
     }
 }
@@ -81,12 +81,12 @@ pub(crate) fn apply_cancel_rejected(
             order.status = if order.filled_quantity > 0.0 {
                 OrderStatus::PartiallyFilled
             } else {
-                OrderStatus::Live
+                OrderStatus::Resting
             };
             order.updated_timestamp = timestamp;
             Ok(true)
         }
-        OrderStatus::Live | OrderStatus::PartiallyFilled | OrderStatus::Filled => Ok(false),
+        OrderStatus::Resting | OrderStatus::PartiallyFilled | OrderStatus::Filled => Ok(false),
         _ => Err(invalid_transition(order, "cancel_rejected")),
     }
 }
@@ -108,14 +108,14 @@ pub(crate) fn apply_modify_accepted(
             order.status = if order.filled_quantity > 0.0 {
                 OrderStatus::PartiallyFilled
             } else {
-                OrderStatus::Live
+                OrderStatus::Resting
             };
             order.pending_price = None;
             order.pending_quantity = None;
             order.updated_timestamp = timestamp;
             Ok(true)
         }
-        OrderStatus::Live | OrderStatus::PartiallyFilled => Ok(false),
+        OrderStatus::Resting | OrderStatus::PartiallyFilled => Ok(false),
         _ => Err(invalid_transition(order, "modify_accepted")),
     }
 }
@@ -130,14 +130,14 @@ pub(crate) fn apply_modify_rejected(
             order.status = if order.filled_quantity > 0.0 {
                 OrderStatus::PartiallyFilled
             } else {
-                OrderStatus::Live
+                OrderStatus::Resting
             };
             order.pending_price = None;
             order.pending_quantity = None;
             order.updated_timestamp = timestamp;
             Ok(true)
         }
-        OrderStatus::Live | OrderStatus::PartiallyFilled => Ok(false),
+        OrderStatus::Resting | OrderStatus::PartiallyFilled => Ok(false),
         _ => Err(invalid_transition(order, "modify_rejected")),
     }
 }
@@ -168,7 +168,7 @@ pub(crate) fn apply_fill(
     if !matches!(
         order.status,
         OrderStatus::PendingSubmit
-            | OrderStatus::Live
+            | OrderStatus::Resting
             | OrderStatus::PartiallyFilled
             | OrderStatus::PendingCancel
             | OrderStatus::PendingModify
@@ -216,7 +216,7 @@ pub(crate) fn apply_expired(
 ) -> Result<bool, OrderManagerError> {
     match order.status {
         OrderStatus::PendingSubmit
-        | OrderStatus::Live
+        | OrderStatus::Resting
         | OrderStatus::PartiallyFilled
         | OrderStatus::PendingCancel
         | OrderStatus::PendingModify => {

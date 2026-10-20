@@ -1813,7 +1813,7 @@ function orderFromResponse(response, acknowledged = true) {{
     acknowledged,
     pending_cancel: false,
     side: response.side || null,
-    status: acknowledged ? "live" : "pending_submit",
+    status: acknowledged ? "resting" : "pending_submit",
     submitted_packet_index: null,
     time_in_force: response.time_in_force || null,
   }};
@@ -1844,7 +1844,7 @@ function applyAcceptedToOrder(activeOrders, response) {{
     applyOrderRecord(order, response);
   }}
   order.acknowledged = true;
-  order.status = order.pending_cancel ? "pending_cancel" : "live";
+  order.status = order.pending_cancel ? "pending_cancel" : "resting";
 }}
 
 function markOrderPendingCancel(activeOrders, action) {{
@@ -2014,7 +2014,7 @@ function renderBookOrderEntry(entry) {{
   const stateText = entry.pendingCancel
     ? "pending cancel"
     : entry.acknowledged
-      ? "live"
+      ? "resting"
       : "pending submit";
   const title = [entry.client_order_id ? `client order ${{entry.client_order_id}}` : "", stateText].filter(Boolean).join(" | ");
   const classes = [

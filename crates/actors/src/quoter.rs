@@ -427,7 +427,7 @@ fn active_replacement_status(status: ActorOrderStatus) -> bool {
     matches!(
         status,
         ActorOrderStatus::PendingSubmit
-            | ActorOrderStatus::Live
+            | ActorOrderStatus::Resting
             | ActorOrderStatus::PartiallyFilled
             | ActorOrderStatus::PendingModify
     )
@@ -436,7 +436,7 @@ fn active_replacement_status(status: ActorOrderStatus) -> bool {
 fn replacement_is_live(status: ActorOrderStatus) -> bool {
     matches!(
         status,
-        ActorOrderStatus::Live | ActorOrderStatus::PartiallyFilled
+        ActorOrderStatus::Resting | ActorOrderStatus::PartiallyFilled
     )
 }
 
@@ -444,7 +444,7 @@ fn resting_order_priority(status: ActorOrderStatus) -> u8 {
     match status {
         ActorOrderStatus::PendingSubmit
         | ActorOrderStatus::PendingModify
-        | ActorOrderStatus::Live
+        | ActorOrderStatus::Resting
         | ActorOrderStatus::PartiallyFilled => 0,
         ActorOrderStatus::PendingCancel => 1,
         ActorOrderStatus::Filled
@@ -457,7 +457,7 @@ fn resting_order_priority(status: ActorOrderStatus) -> u8 {
 fn cancelable_resting_status(status: ActorOrderStatus, can_cancel_pending_submit: bool) -> bool {
     match status {
         ActorOrderStatus::PendingSubmit => can_cancel_pending_submit,
-        ActorOrderStatus::Live
+        ActorOrderStatus::Resting
         | ActorOrderStatus::PartiallyFilled
         | ActorOrderStatus::PendingModify => true,
         ActorOrderStatus::PendingCancel

@@ -22,7 +22,7 @@ impl CliArgs {
                 }
                 "--profile" => profile = true,
                 "--help" | "-h" => {
-                    bail!("usage: strategy_simulation_replay --config <PATH> [--profile]")
+                    bail!("usage: strategy_simulation --config <PATH> [--profile]")
                 }
                 unknown => bail!("unknown argument {unknown}"),
             }
@@ -31,7 +31,7 @@ impl CliArgs {
         Ok(Self {
             config_path: config_path.ok_or_else(|| {
                 anyhow!(
-                    "missing --config <PATH>\nusage: strategy_simulation_replay --config <PATH> [--profile]"
+                    "missing --config <PATH>\nusage: strategy_simulation --config <PATH> [--profile]"
                 )
             })?,
             profile,

@@ -14,8 +14,8 @@ handling.
 
 Both modes use the same runtime config, signal graph, actor logic, post-trade
 action records, and `VenueEventLoop::process_live_packet` path. Only the
-execution client differs. Both load with the strategy stopped unless
-`--start-running` is passed.
+execution client differs. Both load with the strategy in `Stopped` mode unless
+`--initial-strategy-mode normal` is passed.
 
 This page covers running the bot. For how the live runner works, including
 order sending, order events, rejects, and shutdown, see
@@ -160,8 +160,8 @@ does not learn about orders from an earlier run. See
 `--live` trades KURU2, Kuru's second-generation spot protocol on Monad, when
 `runtime.json` names a `Kuru2` venue. It is the Kuru runtime with a different
 order encoding: the same live loop, transport, secrets, guardrails, and
-shutdown as [Kuru Live](#kuru-live), and it starts stopped unless
-`--start-running` is passed.
+shutdown as [Kuru Live](#kuru-live), and it starts in `Stopped` mode unless
+`--initial-strategy-mode normal` is passed.
 
 ```json
 {
@@ -241,8 +241,8 @@ orders are freed. Fill ids are
 `--live` trades Crystal when `runtime.json` names a Crystal venue. It shares the
 Kuru live loop: NATS market data, strategy control and status subjects,
 post-trade records, the cancel-reject policy, and graceful shutdown all behave
-as described in [Kuru Live](#kuru-live). It starts stopped unless
-`--start-running` is passed. Use the same directory layout:
+as described in [Kuru Live](#kuru-live). It starts in `Stopped` mode unless
+`--initial-strategy-mode normal` is passed. Use the same directory layout:
 
 ```json
 {

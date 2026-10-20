@@ -70,8 +70,8 @@ the signal graph, publishes strategy telemetry, accepts control commands, and
 can be inspected by the UI. It does not submit new orders until an operator
 switches the strategy to `Normal`.
 
-Pass `--start-running` only when the strategy should load directly in `Normal`
-mode and begin sending orders immediately.
+Pass `--initial-strategy-mode normal` only when the strategy should load
+directly in `Normal` mode and begin sending orders immediately.
 
 This separates deployment and telemetry startup from the decision to trade.
 

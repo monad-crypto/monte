@@ -320,7 +320,10 @@ impl CliArgs {
                     )?));
                 }
                 "--start-running" => {
-                    initial_strategy_mode = Some(StrategyMode::Normal);
+                    return Err(CliError::Usage(
+                        "--start-running was removed; use --initial-strategy-mode normal"
+                            .to_owned(),
+                    ));
                 }
                 "--initial-strategy-mode" => {
                     let value = next_cli_value(&mut args, "--initial-strategy-mode")?;
@@ -439,7 +442,7 @@ fn parse_initial_strategy_mode(value: &str) -> Result<StrategyMode, CliError> {
 }
 
 fn usage() -> &'static str {
-    "usage: algo_mm_bot --config <RUNTIME_JSON> --strategy <STRATEGY_JSON> [--secrets-env PATH] [--prod-strategy-id ID] (--validate-only | --dry-run | --shadow-live | --live [--nats-url URL] [--subject SUBJECT]... [--max-messages N] [--start-running] [--initial-strategy-mode MODE] [--strategy-status-subject SUBJECT] [--strategy-control-subject SUBJECT] [--strategy-log-dir DIR|none])"
+    "usage: algo_mm_bot --config <RUNTIME_JSON> --strategy <STRATEGY_JSON> [--secrets-env PATH] [--prod-strategy-id ID] (--validate-only | --dry-run | --shadow-live | --live [--nats-url URL] [--subject SUBJECT]... [--max-messages N] [--initial-strategy-mode MODE] [--strategy-status-subject SUBJECT] [--strategy-control-subject SUBJECT] [--strategy-log-dir DIR|none])"
 }
 
 #[derive(Debug)]
@@ -1327,7 +1330,22 @@ mod tests {
     }
 
     #[test]
-    fn parses_start_running_for_live_mode() {
+    fn start_running_points_to_its_replacement() {
+        let error = CliArgs::parse([
+            "--config".to_owned(),
+            "bot.json".to_owned(),
+            "--strategy".to_owned(),
+            "strategy.json".to_owned(),
+            "--live".to_owned(),
+            "--start-running".to_owned(),
+        ])
+        .unwrap_err();
+
+        assert!(error.to_string().contains("--initial-strategy-mode normal"));
+    }
+
+    #[test]
+    fn parses_initial_strategy_mode_normal_for_live_mode() {
         assert_eq!(
             CliArgs::parse([
                 "--config".to_owned(),
@@ -1335,7 +1353,8 @@ mod tests {
                 "--strategy".to_owned(),
                 "strategy.json".to_owned(),
                 "--live".to_owned(),
-                "--start-running".to_owned(),
+                "--initial-strategy-mode".to_owned(),
+                "normal".to_owned(),
             ])
             .unwrap(),
             CliArgs {

@@ -7,7 +7,8 @@ use std::collections::BTreeSet;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum OrderStatus {
     PendingSubmit,
-    Live,
+    /// On the book: accepted, not yet filled, canceled, or expired.
+    Resting,
     PartiallyFilled,
     Filled,
     PendingCancel,
@@ -59,7 +60,7 @@ impl LiveOrder {
         matches!(
             self.status,
             OrderStatus::PendingSubmit
-                | OrderStatus::Live
+                | OrderStatus::Resting
                 | OrderStatus::PartiallyFilled
                 | OrderStatus::PendingCancel
                 | OrderStatus::PendingModify
@@ -79,14 +80,16 @@ impl LiveOrder {
             CancelOrderIdentifier::ClientOrderId => matches!(
                 self.status,
                 OrderStatus::PendingSubmit
-                    | OrderStatus::Live
+                    | OrderStatus::Resting
                     | OrderStatus::PartiallyFilled
                     | OrderStatus::PendingModify
             ),
             CancelOrderIdentifier::VenueOrderId => {
                 matches!(
                     self.status,
-                    OrderStatus::Live | OrderStatus::PartiallyFilled | OrderStatus::PendingModify
+                    OrderStatus::Resting
+                        | OrderStatus::PartiallyFilled
+                        | OrderStatus::PendingModify
                 ) && self.venue_order_id.is_some()
             }
         }
@@ -95,7 +98,7 @@ impl LiveOrder {
     pub fn is_modifiable(&self) -> bool {
         matches!(
             self.status,
-            OrderStatus::Live | OrderStatus::PartiallyFilled
+            OrderStatus::Resting | OrderStatus::PartiallyFilled
         ) && self.order_type == OrderType::Limit
             && self.time_in_force == TimeInForce::Gtc
     }

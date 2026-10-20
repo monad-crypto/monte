@@ -11,7 +11,8 @@ use algo_mm_valuation::SignalSnapshot;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ActorOrderStatus {
     PendingSubmit,
-    Live,
+    /// On the book: accepted, not yet filled, canceled, or expired.
+    Resting,
     PartiallyFilled,
     Filled,
     PendingCancel,
@@ -557,14 +558,14 @@ mod tests {
                 side: Side::Buy,
                 price: 99.99,
                 quantity: 1000.0,
-                status: ActorOrderStatus::Live,
+                status: ActorOrderStatus::Resting,
             },
             RestingOrder {
                 client_order_id: ClientOrderId::from("resting-sell"),
                 side: Side::Sell,
                 price: 100.01,
                 quantity: 1000.0,
-                status: ActorOrderStatus::Live,
+                status: ActorOrderStatus::Resting,
             },
         ];
 
@@ -731,7 +732,7 @@ mod tests {
                 actor_id: ActorId::from("Quoter:q1"),
                 instrument: InstrumentId::from("KURU.MONUSDC"),
                 side: Side::Buy,
-                status: ActorOrderStatus::Live,
+                status: ActorOrderStatus::Resting,
                 remaining_quantity: 1000.0,
                 filled_quantity: 0.0,
                 event: ActorOrderEventKind::Accepted,
@@ -929,7 +930,7 @@ mod tests {
             side: Side::Buy,
             price: 100.0,
             quantity: 1000.0,
-            status: ActorOrderStatus::Live,
+            status: ActorOrderStatus::Resting,
         };
         let desired_buy = RestingOrder {
             client_order_id: ClientOrderId::from("new-buy"),
@@ -972,7 +973,7 @@ mod tests {
         );
 
         let mut live_desired_buy = desired_buy;
-        live_desired_buy.status = ActorOrderStatus::Live;
+        live_desired_buy.status = ActorOrderStatus::Resting;
         let cancel_old_after_ack = quoter.on_order_event(
             &ctx(
                 0.0,
@@ -990,7 +991,7 @@ mod tests {
                 actor_id: ActorId::from("Quoter:q1"),
                 instrument: InstrumentId::from("KURU.MONUSDC"),
                 side: Side::Buy,
-                status: ActorOrderStatus::Live,
+                status: ActorOrderStatus::Resting,
                 remaining_quantity: 1000.0,
                 filled_quantity: 0.0,
                 event: ActorOrderEventKind::Accepted,
@@ -1160,7 +1161,7 @@ mod tests {
             side,
             price,
             quantity,
-            status: ActorOrderStatus::Live,
+            status: ActorOrderStatus::Resting,
         }
     }
 

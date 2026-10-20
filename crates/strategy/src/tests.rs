@@ -380,7 +380,7 @@ fn runtime_treats_cancel_and_replacement_sell_as_repricing_for_short_limits() {
             side: Side::Sell,
             price: 100.0,
             quantity: 100.0,
-            status: ActorOrderStatus::Live,
+            status: ActorOrderStatus::Resting,
         }]),
     );
 
@@ -431,7 +431,7 @@ fn runtime_short_limit_for_modify_counts_only_added_sell_quantity() {
             side: Side::Sell,
             price: 100.0,
             quantity: 100.0,
-            status: ActorOrderStatus::Live,
+            status: ActorOrderStatus::Resting,
         }]),
     );
 
@@ -564,7 +564,7 @@ fn runtime_routes_order_events_to_owner_actor() {
         actor_id: ActorId::from("Actor:probe"),
         instrument: InstrumentId::from("KURU.MONUSDC"),
         side: Side::Buy,
-        status: ActorOrderStatus::Live,
+        status: ActorOrderStatus::Resting,
         remaining_quantity: 10.0,
         filled_quantity: 0.0,
         event: ActorOrderEventKind::Accepted,
@@ -691,7 +691,7 @@ fn quoter_replenishes_fully_filled_side_on_fill_wakeup() {
             side: Side::Sell,
             price: 100.02,
             quantity: 1000.0,
-            status: ActorOrderStatus::Live,
+            status: ActorOrderStatus::Resting,
         }]),
     );
     let fair_values = BTreeMap::from([(SignalId::from("Midpoint:fair"), fair_value(100.0, true))]);

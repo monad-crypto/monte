@@ -23,7 +23,7 @@ build release binaries once and call `target/release/<binary>` directly:
 
 ```sh
 cargo build --release -p algo-mm-signal-sampling --bin signal_sampling
-cargo build --release -p algo-mm-runtime --bin strategy_simulation_replay
+cargo build --release -p algo-mm-runtime --bin strategy_simulation
 ```
 
 ## Fixture Checks
@@ -69,7 +69,7 @@ and summary JSON diffs carefully. Single-case fixtures store stdout in
 `result.json`:
 
 ```sh
-cargo run -q -p algo-mm-runtime --bin strategy_simulation_replay -- \
+cargo run -q -p algo-mm-runtime --bin strategy_simulation -- \
   --config tests/fixtures/simulations/kuru_monusdc_20260628/simulation.json \
   > tests/fixtures/simulations/kuru_monusdc_20260628/result.json
 ```
@@ -124,7 +124,7 @@ The profile summary prints to stderr; the CSV output is unchanged.
 Run one simulation config:
 
 ```sh
-cargo run -q -p algo-mm-runtime --bin strategy_simulation_replay -- \
+cargo run -q -p algo-mm-runtime --bin strategy_simulation -- \
   --config target/simulation/simulation.json
 ```
 
@@ -134,7 +134,7 @@ Run it with profiling:
 cargo run -q \
   -p algo-mm-runtime \
   --features profiling \
-  --bin strategy_simulation_replay -- \
+  --bin strategy_simulation -- \
   --config target/simulation/simulation.json \
   --profile
 ```

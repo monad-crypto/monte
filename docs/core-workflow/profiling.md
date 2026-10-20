@@ -26,7 +26,7 @@ Run strategy simulation with profiling:
 cargo run -q \
   -p algo-mm-runtime \
   --features profiling \
-  --bin strategy_simulation_replay -- \
+  --bin strategy_simulation -- \
   --config tests/fixtures/simulations/kuru_monusdc_20260628/simulation.json \
   --profile
 ```
@@ -38,7 +38,7 @@ For repeated timing work, build the profiling binary once and call it directly:
 
 ```sh
 cargo build --release -p algo-mm-signal-sampling --features profiling --bin signal_sampling
-cargo build --release -p algo-mm-runtime --features profiling --bin strategy_simulation_replay
+cargo build --release -p algo-mm-runtime --features profiling --bin strategy_simulation
 ```
 
 Then run the release binary with the same flags. This avoids measuring Cargo
@@ -63,10 +63,10 @@ ALGO_MM_PROFILE=off
 ALGO_MM_PROFILE=no
 ```
 
-`strategy_simulation_replay` uses a CLI flag instead:
+`strategy_simulation` uses a CLI flag instead:
 
 ```sh
-target/release/strategy_simulation_replay \
+target/release/strategy_simulation \
   --config /path/to/simulation.json \
   --profile
 ```

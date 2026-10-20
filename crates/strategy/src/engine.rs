@@ -1231,7 +1231,7 @@ fn actor_order_event_kind(event: &OrderEvent) -> ActorOrderEventKind {
 fn actor_order_status(status: OrderStatus) -> ActorOrderStatus {
     match status {
         OrderStatus::PendingSubmit => ActorOrderStatus::PendingSubmit,
-        OrderStatus::Live => ActorOrderStatus::Live,
+        OrderStatus::Resting => ActorOrderStatus::Resting,
         OrderStatus::PartiallyFilled => ActorOrderStatus::PartiallyFilled,
         OrderStatus::Filled => ActorOrderStatus::Filled,
         OrderStatus::PendingCancel => ActorOrderStatus::PendingCancel,

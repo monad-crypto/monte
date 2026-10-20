@@ -105,7 +105,7 @@ Simulation supports multiple instruments and multiple independent strategy cases
 Batch cases share data decoding and signal evaluation.
 Each case owns its order state and simulated liquidity.
 
-Live modes start in `Stopped` unless `--start-running` is supplied.
+Live modes start in `Stopped` unless `--initial-strategy-mode` says otherwise.
 See [Production strategy architecture](prod-strategy-architecture.md).
 
 ## Risk states

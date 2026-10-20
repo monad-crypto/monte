@@ -191,7 +191,7 @@ fitting target.
 **Strategy simulation**: replay through the Engine, signal graph, and
 actors, with orders filled by the **exchange simulator**
 (`OrderBookExchangeSimulator`). Outputs actions, responses, states, and a
-result.
+result. In code: the `strategy_simulation` binary.
 Replaces: backtest, historical strategy replay,
 `strategy_simulation_replay`.
 
@@ -251,9 +251,8 @@ Replaces: "running" for the process; the viewer's `Live` telemetry label.
 **Trading**: a strategy in `--live` execution mode whose strategy mode is
 `Normal` or `ReducePosition`. This is the only state in which it sends new
 orders.
-Replaces: "running" in the sense of placing orders, `--start-running`
-(which sets the initial strategy mode to `Normal`; use
-`--initial-strategy-mode`).
+Replaces: "running" in the sense of placing orders, and `--start-running`
+(removed; `--initial-strategy-mode normal` starts a strategy trading).
 
 Do not use **running** or **stopped** without one of these qualifiers. An
 online strategy in `Stopped` mode is common: it is connected, publishing

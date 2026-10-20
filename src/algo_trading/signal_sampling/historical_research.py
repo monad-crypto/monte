@@ -194,7 +194,7 @@ class RemoteHistoricalResearchConfig:
     remote_rclone_config_path: str | Path = "/etc/algo-mm/rclone.conf"
     remote_output_root: str | Path = "/data/historical_outputs"
     signal_sampling_command: str = "target/release/signal_sampling"
-    simulation_command: str = "target/release/strategy_simulation_replay"
+    simulation_command: str = "target/release/strategy_simulation"
     python_bin: str = "python3"
 
     @classmethod

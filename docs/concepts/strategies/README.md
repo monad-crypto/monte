@@ -164,7 +164,8 @@ should be sized down when needed to avoid overshooting through flat.
 
 In `Stopped`, the Strategy sends only cancels.
 An operator must change the mode before it can submit new orders.
-Live bot modes start stopped unless `--start-running` is supplied.
+Live bot modes start in `Stopped` mode unless `--initial-strategy-mode`
+says otherwise.
 The state diagram below shows the active-state transitions.
 
 In `NormalPaused` and `ReducePositionPaused`, the Strategy cancels working

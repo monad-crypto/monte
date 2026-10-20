@@ -8,7 +8,7 @@ The authoritative config structs and validation logic live in Rust:
 - general runtime, Strategy, signal sampling, sampler, lookahead, and Signal config:
   [`crates/config/src/lib.rs`](../../crates/config/src/lib.rs)
 - historical simulation replay specs:
-  [`crates/runtime/src/bin/strategy_simulation_replay/spec.rs`](../../crates/runtime/src/bin/strategy_simulation_replay/spec.rs)
+  [`crates/runtime/src/bin/strategy_simulation/spec.rs`](../../crates/runtime/src/bin/strategy_simulation/spec.rs)
 - simulator timing:
   [`crates/simulator/src/config.rs`](../../crates/simulator/src/config.rs)
 

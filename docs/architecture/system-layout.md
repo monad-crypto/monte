@@ -10,7 +10,7 @@ Python builds JSON configurations, starts jobs, and fits models.
 | Recorder | Exchange WebSocket, RPC, or feed API | Avro files and optional live NATS messages |
 | Backfill | Historical API or chain logs | Avro files for replay |
 | `signal_sampling` | Historical files and a signal sampling spec | Sampled signal CSV or a viewer trace |
-| `strategy_simulation_replay` | Historical files, strategy JSON, and simulation JSON | Actions, responses, states, and summary JSON |
+| `strategy_simulation` | Historical files, strategy JSON, and simulation JSON | Actions, responses, states, and summary JSON |
 | `algo_mm_bot` | Live NATS messages, runtime JSON, and strategy JSON | Order requests, post-trade records, and strategy status |
 | `market_data_viewer` | Live market data and strategy status from NATS | Browser order books and strategy controls |
 | Metadata ingester | Finalized-segment spool | Postgres segment index |

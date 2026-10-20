@@ -19,9 +19,7 @@ fn main() -> Result<()> {
     let args = CliArgs::parse(env::args().skip(1))?;
     #[cfg(not(feature = "profiling"))]
     if args.profile {
-        anyhow::bail!(
-            "--profile requires building strategy_simulation_replay with --features profiling"
-        );
+        anyhow::bail!("--profile requires building strategy_simulation with --features profiling");
     }
     let spec = SimulationSpec::from_path(&args.config_path)?;
     let summary = run_simulation(spec, args.profile)?;

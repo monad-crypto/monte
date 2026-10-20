@@ -488,8 +488,8 @@ function strategyTelemetryStatus(strategy) {
   const ageLabel = ageMs < 1000 ? "just now" : `${formatDuration(ageMs)} ago`;
   if (ageMs <= STRATEGY_STALE_MS) {
     return {
-      label: "Live",
-      className: "telemetry-live",
+      label: "Online",
+      className: "telemetry-online",
       ageLabel,
       title: `Strategy telemetry received ${ageLabel}`,
     };
@@ -721,7 +721,7 @@ function renderLevel(level, maxQty, cls, side, qtyFractionDigits, priceFractionD
   </tr>`;
 }
 
-const ORDER_STATE_ORDER = ["submitted", "live", "pending_cancel"];
+const ORDER_STATE_ORDER = ["submitted", "resting", "pending_cancel"];
 
 function orderLevelsForInstrument(instrument) {
   const levels = new Map();
@@ -750,7 +750,7 @@ function emptyOrderLevel() {
     count: 0,
     states: {
       submitted: { quantity: 0, count: 0 },
-      live: { quantity: 0, count: 0 },
+      resting: { quantity: 0, count: 0 },
       pending_cancel: { quantity: 0, count: 0 },
     },
   };
@@ -760,7 +760,8 @@ function orderDisplayState(status) {
   const normalized = String(status || "").toLowerCase();
   if (normalized === "pending_submit" || normalized === "submitted") return "submitted";
   if (normalized === "pending_cancel" || normalized === "pending-cancel") return "pending_cancel";
-  return "live";
+  // Strategies built before the rename report "live"; it falls through here too.
+  return "resting";
 }
 
 function orderLevelQuantities(orderLevels) {

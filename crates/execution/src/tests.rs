@@ -188,7 +188,7 @@ fn modify_limit_marks_pending_and_updates_on_acceptance() {
 
     assert!(applied.is_some());
     let order = manager.live_order(&client_order_id).unwrap();
-    assert_eq!(order.status, OrderStatus::Live);
+    assert_eq!(order.status, OrderStatus::Resting);
     assert_eq!(order.price, 99.25);
     assert_eq!(order.quantity, 6.0);
     assert_eq!(order.remaining_quantity, 6.0);
@@ -314,7 +314,7 @@ fn venue_order_id_cancel_policy_waits_for_submit_acceptance() {
 
     assert!(applied.is_some());
     let order = manager.live_order(&client_order_id).unwrap();
-    assert_eq!(order.status, OrderStatus::Live);
+    assert_eq!(order.status, OrderStatus::Resting);
     assert_eq!(order.venue_order_id, Some(VenueOrderId::from("venue-1")));
     assert_eq!(order.updated_timestamp, 102);
 
@@ -714,7 +714,7 @@ fn resting_orders_exclude_iocs_and_completed_orders() {
             side: Side::Buy,
             price: 99.5,
             quantity: 10.0,
-            status: ActorOrderStatus::Live,
+            status: ActorOrderStatus::Resting,
         }]
     );
 }

@@ -84,7 +84,7 @@ Strategy's orders into the Rust exchange simulator. It is the main bridge
 between fitted research Signals and live deployment.
 
 Python `StrategySimulation` writes the simulation config and invokes the Rust
-`strategy_simulation_replay` binary from `algo-mm-runtime`.
+`strategy_simulation` binary from `algo-mm-runtime`.
 
 Use `StrategySimulationBatch` when several Strategies should be replayed over
 the same time window. Batch replay reads historical market data once, evaluates
@@ -213,7 +213,7 @@ print(responses[:3])
 ```
 
 `simulation.run(...)` writes a JSON config next to the requested outputs and
-runs the `strategy_simulation_replay` binary from `algo-mm-runtime`. The returned
+runs the `strategy_simulation` binary from `algo-mm-runtime`. The returned
 `SimulationResult` contains:
 
 - `summary`: parsed JSON with top-level `pnl`, `closed_usd`, and

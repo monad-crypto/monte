@@ -251,7 +251,7 @@ main {
   font-weight: 750;
   padding: 3px 8px;
 }
-.telemetry-live {
+.telemetry-online {
   background: rgba(15, 118, 110, 0.12);
   color: var(--good);
 }
@@ -558,7 +558,7 @@ button.active {
   justify-content: flex-end;
   max-width: 100%;
 }
-.order-live {
+.order-resting {
   color: var(--text);
   font-weight: 750;
 }

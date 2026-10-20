@@ -718,7 +718,7 @@ fn resting_order_priority(status: ActorOrderStatus) -> u8 {
     match status {
         ActorOrderStatus::PendingSubmit
         | ActorOrderStatus::PendingModify
-        | ActorOrderStatus::Live
+        | ActorOrderStatus::Resting
         | ActorOrderStatus::PartiallyFilled => 0,
         ActorOrderStatus::PendingCancel => 1,
         ActorOrderStatus::Filled
