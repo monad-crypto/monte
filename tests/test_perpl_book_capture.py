@@ -30,7 +30,8 @@ def write_fixture(root, span=241, end_offset=LAST_OFFSET):
                    PERPL_MARKET_DATA_CONFIG=str(REPO/'crates/market_data/config/perpl-market-data.json'),
                    MARKET_DATA_ROOT=str(root/'market_data'), START_BLOCK=str(FIRST_BLOCK),
                    END_BLOCK=str(FIRST_BLOCK+end_offset),
-                   BATCH_BLOCKS=str(span), AVRO_CODEC='null')
+                   BATCH_BLOCKS=str(span), AVRO_CODEC='null',
+                   MARKET_DATA_SEGMENT_SPOOL='none')
         subprocess.run([str(REPO/'target/debug/perpl_backfill')], cwd=root, env=env,
                        check=True, capture_output=True, text=True)
 

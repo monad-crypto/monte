@@ -97,7 +97,7 @@ class HelloTradeReplayCaptureTests(unittest.TestCase):
             env={k:os.environ[k] for k in ('PATH','HOME') if k in os.environ}
             env.update(HELLOTRADE_INPUT_JSONL=str(FIXTURE.resolve()),MARKET_DATA_ROOT=str(root/'data'),
                        HELLOTRADE_MARKET_DATA_CONFIG=str(repo/'crates/market_data/config/hellotrade-market-data.json'),
-                       AVRO_CODEC='null',SEGMENT_SECONDS='900')
+                       AVRO_CODEC='null',SEGMENT_SECONDS='900',MARKET_DATA_SEGMENT_SPOOL='none')
             subprocess.run([str(repo/'target/debug/hellotrade_market_data_writer')],cwd=root,env=env,check=True,capture_output=True,text=True)
             rows=replay_capture(root/'data',root)
         self.assertGreaterEqual(len(rows),200)
@@ -142,6 +142,7 @@ class HelloTradeReplayCaptureTests(unittest.TestCase):
                 MARKET_DATA_ROOT=str(root / 'data'),
                 HELLOTRADE_MARKET_DATA_CONFIG=str(REPO / 'crates/market_data/config/hellotrade-market-data.json'),
                 AVRO_CODEC='null', SEGMENT_SECONDS='900',
+                MARKET_DATA_SEGMENT_SPOOL='none',
             )
             writer = subprocess.run(
                 [str(REPO / 'target/debug/hellotrade_market_data_writer')],
