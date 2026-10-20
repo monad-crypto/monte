@@ -11,7 +11,6 @@
   - [Missing segment files](#missing-segment-files)
   - [Unresolved markets](#unresolved-markets)
 - [Host Deployment](#host-deployment)
-  - [Recorder unit rename](#recorder-unit-rename)
 - [Architecture Reference](#architecture-reference)
 
 ## Generate Services
@@ -160,24 +159,6 @@ queued. Local catalog scans and manifest imports reject unresolved markets.
 
 For host bootstrapping and installation, see the deployment host helpers in
 `src/algo_trading/deployment/hosts.py`.
-
-### Recorder unit rename
-
-Recorder units used to be `algo-mm-capture-<venue>.service`, configured under
-`capture_services` and running `*_market_data_writer`, `perpl_backfill`,
-`drake_backfill`, or `kuru_historical_market_data_writer`. Before deploying a
-version with recorders:
-
-1. In the services config on the host, rename `capture_services` to
-   `recorders` and each `binary` to `<venue>_recorder`. In the host config,
-   rename `enable_capture_services` to `enable_recorders`. The loaders reject
-   the old names with an error naming the new one.
-2. Deploy as usual. The deploy builds the recorder binaries, then its install
-   step stops, disables, and removes every `algo-mm-capture-*.service` unit
-   before it enables and starts the `algo-mm-recorder-*.service` units.
-   Recording pauses
-   for the seconds between the two; on-chain recorders resume from their
-   checkpoints, and live-only venues lose those seconds as on any restart.
 
 ## Architecture Reference
 
