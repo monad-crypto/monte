@@ -7,7 +7,10 @@ import threading
 
 START = int(datetime(2026, 8, 13, 15, 6, tzinfo=timezone.utc).timestamp())
 FIRST_BLOCK = 1000
-LAST_OFFSET = 240
+# The scenario's events span 240 seconds of the 15:00-15:15 window. The chain
+# runs on, empty, to the window's last block so that a bounded recording closes
+# the window and writes it; one stopping partway through writes nothing.
+LAST_OFFSET = 539
 ADDRESS = '0x34b6552d57a35a1d042ccae1951bd1c370112a6f'
 # Hashes of the official Exchange ABI event signatures (not writer constants).
 TOPICS = {
