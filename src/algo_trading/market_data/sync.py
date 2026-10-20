@@ -444,8 +444,9 @@ def execute_database_upload_plan(
     """Upload `plan` a batch at a time: mark the batch uploading, copy its files
     in parallel, then mark the files that copied as uploaded.
 
-    A failed copy fails the run after the rest of its batch is recorded; its
-    row stays `uploading`, which the next run selects again.
+    Every failed copy in a batch is reported and the first is raised, after the
+    rest of the batch is recorded; the failed rows stay `uploading`, which the
+    next run selects again.
     """
     if batch_size < 1 or concurrency < 1:
         raise ValueError("batch_size and concurrency must be positive")
@@ -479,18 +480,23 @@ def execute_database_upload_plan(
                 for action in batch
             ]
             uploaded: list[str] = []
-            failure: BaseException | None = None
+            failures: list[tuple[str, BaseException]] = []
             for object_key, future in zip(object_keys, futures):
                 try:
                     results.append(future.result())
                 except Exception as error:
-                    failure = failure or error
+                    failures.append((object_key, error))
                 else:
                     uploaded.append(object_key)
             if uploaded:
                 set_status(uploaded, "uploaded")
-            if failure is not None:
-                raise failure
+            if failures:
+                for object_key, error in failures:
+                    print(f"copy failed: {object_key}: {error}", file=sys.stderr)
+                    if getattr(error, "stderr", None):
+                        print(error.stderr, end="", file=sys.stderr)
+                print(f"{len(failures)} of {len(batch)} copies failed", file=sys.stderr)
+                raise failures[0][1]
     return results
 
 
