@@ -139,8 +139,8 @@ class SignalViewerSimTests(unittest.TestCase):
         rows = simulation_action_rows(request, limit=2)
 
         self.assertEqual(len(rows), 2)
-        self.assertEqual(rows[0]["timestamp_ns"], 1_782_658_819_584_000_000)
-        self.assertEqual(rows[0]["timestamp_iso"], "2026-06-28T15:00:19.584000000Z")
+        self.assertEqual(rows[0]["timestamp_ns"], 1_782_658_819_704_024_910)
+        self.assertEqual(rows[0]["timestamp_iso"], "2026-06-28T15:00:19.704024910Z")
         self.assertEqual(rows[0]["client_order_id"], "1")
         self.assertEqual(rows[0]["action_type"], "submit")
         self.assertEqual(rows[0]["trigger_type"], "market_data")
@@ -158,12 +158,12 @@ class SignalViewerSimTests(unittest.TestCase):
         rows = simulation_fill_rows(request, limit=2)
 
         self.assertEqual(len(rows), 2)
-        self.assertEqual(rows[0]["timestamp_ns"], 1_782_658_893_770_546_635)
-        self.assertEqual(rows[0]["timestamp_iso"], "2026-06-28T15:01:33.770546635Z")
+        self.assertEqual(rows[0]["timestamp_ns"], 1_782_658_893_817_520_620)
+        self.assertEqual(rows[0]["timestamp_iso"], "2026-06-28T15:01:33.817520620Z")
         self.assertEqual(rows[0]["response_type"], "fill")
-        self.assertEqual(rows[0]["client_order_id"], "50")
+        self.assertEqual(rows[0]["client_order_id"], "55")
         self.assertEqual(rows[0]["transaction_hash"], "sim-fill-1")
-        self.assertEqual(rows[1]["client_order_id"], "51")
+        self.assertEqual(rows[1]["client_order_id"], "56")
 
     def test_list_fills_cli_prints_json_and_exits_without_server(self) -> None:
         buffer = StringIO()
@@ -183,7 +183,7 @@ class SignalViewerSimTests(unittest.TestCase):
         self.assertEqual(exit_code, 0)
         payload = json.loads(buffer.getvalue())
         self.assertEqual(len(payload["fills"]), 1)
-        self.assertEqual(payload["fills"][0]["client_order_id"], "50")
+        self.assertEqual(payload["fills"][0]["client_order_id"], "55")
         self.assertNotIn("actions", payload)
 
     def test_focus_window_around_action_uses_original_start_as_warmup(self) -> None:
@@ -200,8 +200,8 @@ class SignalViewerSimTests(unittest.TestCase):
             after="1s",
         )
 
-        self.assertEqual(focused.start, 1_782_658_819_084_000_000)
-        self.assertEqual(focused.end, 1_782_658_820_584_000_000)
+        self.assertEqual(focused.start, 1_782_658_819_204_024_910)
+        self.assertEqual(focused.end, 1_782_658_820_704_024_910)
         self.assertEqual(focused.init, request.start)
 
     def test_focus_window_around_fill_reads_responses_csv(self) -> None:
@@ -213,13 +213,13 @@ class SignalViewerSimTests(unittest.TestCase):
 
         focused = focus_simulation_viewer_request(
             request,
-            around_fill="50",
+            around_fill="55",
             before="1s",
             after="250ms",
         )
 
-        self.assertEqual(focused.start, 1_782_658_892_770_546_635)
-        self.assertEqual(focused.end, 1_782_658_894_020_546_635)
+        self.assertEqual(focused.start, 1_782_658_892_817_520_620)
+        self.assertEqual(focused.end, 1_782_658_894_067_520_620)
         self.assertEqual(focused.init, request.start)
 
     def test_focus_window_accepts_iso_timestamp(self) -> None:
