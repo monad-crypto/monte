@@ -170,7 +170,7 @@ async fn walking_the_chain_reproduces_the_books_order_count() {
     );
     // Expired orders still rest in the walk, so the raw book can read as
     // crossed; `walk_state` is what prunes them.
-    let state = walk_state(&rpc, &instance, &hash, target, &[config.clone()])
+    let state = walk_state(&rpc, &instance, Some(&hash), target, &[config.clone()])
         .await
         .expect("walk state");
     let pruned = state.markets[0]
@@ -234,7 +234,7 @@ async fn a_walked_book_plus_its_logs_is_the_later_walk() {
     };
 
     let (from_hash, _) = hash_at(from).await;
-    let mut state = walk_state(&rpc, &instance, &from_hash, from, &configs)
+    let mut state = walk_state(&rpc, &instance, Some(&from_hash), from, &configs)
         .await
         .expect("seed walk");
 
@@ -268,7 +268,7 @@ async fn a_walked_book_plus_its_logs_is_the_later_walk() {
     }
 
     let (to_hash, _) = hash_at(to).await;
-    let expected = walk_state(&rpc, &instance, &to_hash, to, &configs)
+    let expected = walk_state(&rpc, &instance, Some(&to_hash), to, &configs)
         .await
         .expect("target walk");
 
@@ -334,4 +334,67 @@ fn the_chain_walk_is_on_unless_a_run_turns_it_off() {
         assert_eq!(walk_enabled().ok(), expected, "{value:?}");
     }
     unsafe { env::remove_var(WALK_ENV) };
+}
+
+/// A resume has only the block number its newest snapshot names, so it walks
+/// without a hash. That path has to reach the same book the hash-pinned walk
+/// does, or a restart would heal into a different book than a backfill.
+///
+/// Live against Monad mainnet. Run with:
+///   PERPL_RPC_HTTP_URL=<archive rpc> cargo test -p algo-mm-market-data \
+///     perpl::seed::tests::a_resume_walk -- --ignored --nocapture
+#[tokio::test]
+#[ignore]
+async fn a_resume_walk_without_a_hash_reads_the_same_book() {
+    let url =
+        std::env::var("PERPL_RPC_HTTP_URL").unwrap_or_else(|_| "https://rpc.monad.xyz".to_owned());
+    let rpc = EvmRpcClient::new(url, None, 30).expect("rpc client");
+    let instance = parse_address(DEFAULT_INSTANCE_ADDRESS).expect("instance address");
+    let configs = vec![mon()];
+
+    // Near the head, where both pins are answerable, so the two walks can be
+    // compared at all.
+    let target = rpc.block_number().await.expect("block number") - 20;
+    let block: JsonValue = rpc
+        .rpc(
+            "eth_getBlockByNumber",
+            serde_json::json!([to_hex_quantity(target), false]),
+        )
+        .await
+        .expect("block");
+    let hash = block["hash"].as_str().expect("block hash").to_owned();
+
+    let resting = |state: &PerplState| {
+        let mut orders: Vec<_> = state.markets[0]
+            .orders
+            .iter()
+            .map(|(key, order)| {
+                (
+                    key.account_id,
+                    key.order_id,
+                    order.price_raw.clone(),
+                    order.lot_raw.clone(),
+                )
+            })
+            .collect();
+        orders.sort();
+        orders
+    };
+    let pinned = walk_state(&rpc, &instance, Some(&hash), target, &configs)
+        .await
+        .expect("hash-pinned walk");
+    let resumed = walk_state(&rpc, &instance, None, target, &configs)
+        .await
+        .expect("number-pinned walk");
+
+    eprintln!("block {target}: {} resting orders", resting(&pinned).len());
+    assert_eq!(resting(&pinned), resting(&resumed));
+    // The position a resume writes back has to name the block it walked.
+    assert_eq!(
+        resumed.markets[0]
+            .last_position
+            .as_ref()
+            .map(|position| position.block_number),
+        Some(target)
+    );
 }

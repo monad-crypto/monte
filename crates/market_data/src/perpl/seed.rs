@@ -99,19 +99,21 @@ impl BlockPin {
 async fn resolve_pin(
     rpc: &EvmRpcClient,
     instance_address: &Address20,
-    block_hash: &str,
+    block_hash: Option<&str>,
     block_number: u64,
     perp_id: u64,
 ) -> Result<BlockPin> {
     // Probed through `order_count`, not a bare call: a node with no state
     // there answers an empty return rather than an error, and an empty return
     // is not a book.
-    let hash = BlockPin::Hash(block_hash.to_string());
-    if order_count(rpc, instance_address, &hash, perp_id)
-        .await
-        .is_ok()
-    {
-        return Ok(hash);
+    if let Some(block_hash) = block_hash {
+        let hash = BlockPin::Hash(block_hash.to_string());
+        if order_count(rpc, instance_address, &hash, perp_id)
+            .await
+            .is_ok()
+        {
+            return Ok(hash);
+        }
     }
     let number = BlockPin::Number(block_number);
     order_count(rpc, instance_address, &number, perp_id)
@@ -124,10 +126,12 @@ async fn resolve_pin(
                  there is nothing to seed from"
             )
         })?;
-    eprintln!(
-        "PERPL: block {block_number} is past this RPC's block-hash index; reading its \
-         state by number instead, which is the same block once finalized"
-    );
+    if block_hash.is_some() {
+        eprintln!(
+            "PERPL: block {block_number} is past this RPC's block-hash index; reading its \
+             state by number instead, which is the same block once finalized"
+        );
+    }
     Ok(number)
 }
 
@@ -352,10 +356,13 @@ pub(super) async fn walk_market(
 /// block drops them, so the seeded book is the one the recorder would have
 /// held had it recorded up to here. Each market's position is the end of the
 /// block, so replay from a snapshot of this book skips the logs already in it.
+/// `block_hash` pins the block itself where the caller knows it. A resume has
+/// only the block number its newest snapshot names, which is enough: the
+/// recorder follows finalized blocks, where a number names one block.
 pub(super) async fn walk_state(
     rpc: &EvmRpcClient,
     instance_address: &Address20,
-    block_hash: &str,
+    block_hash: Option<&str>,
     block_number: u64,
     configs: &[MarketConfig],
 ) -> Result<PerplState> {

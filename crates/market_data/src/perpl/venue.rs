@@ -65,6 +65,51 @@ impl PerplVenue {
         self
     }
 
+    /// The book at `block_number`, read from the chain. `None` when the walk
+    /// could not reach that block, which leaves the caller on the archive.
+    async fn walked_seed(
+        &self,
+        root: &Path,
+        rpc: &EvmRpcClient,
+        block_hash: Option<&str>,
+        block_number: u64,
+    ) -> Result<Option<Seed<PerplState>>> {
+        match seed::walk_state(
+            rpc,
+            &self.instance_address,
+            block_hash,
+            block_number,
+            &self.configs,
+        )
+        .await
+        {
+            Ok(mut state) => {
+                // The walk holds the orders that expired but have not been
+                // collected yet; a change request can still name one the
+                // contract dropped before it, which only this file knows.
+                expired::load_into(root, &mut state)?;
+                eprintln!(
+                    "PERPL: seeded {} markets by walking the book at block {block_number}",
+                    self.configs.len()
+                );
+                Ok(Some(Seed {
+                    at: SeedBlock::At(block_number),
+                    state,
+                }))
+            }
+            // Loud: the fallback is a different book, read from the archive,
+            // which a backfill needs to know made its run sequential again and
+            // a resume needs to know carried its own orders forward.
+            Err(error) => {
+                eprintln!(
+                    "PERPL: walking the book at block {block_number} failed, falling back \
+                     to the archive: {error:#}"
+                );
+                Ok(None)
+            }
+        }
+    }
+
     fn persists(&self, timestamp_ns: i64) -> bool {
         should_write_timestamp(timestamp_ns, self.write_start_ns, self.write_end_ns)
     }
@@ -235,41 +280,24 @@ impl OnchainVenue for PerplVenue {
     /// falls back to the archive: the newest snapshot at or before the
     /// target, with the engine re-recording the blocks after it.
     ///
-    /// Live recording stays on the archive. It resumes where it stopped, and
-    /// the archive says where that was.
+    /// A resume walks too, at the block its newest snapshot names. Only the
+    /// resume point has to come from the archive, because only the archive
+    /// knows which blocks are already recorded; walking at the head would
+    /// skip everything between. The book at that point is better read from
+    /// the chain: re-seeding from the snapshot's own orders is what carried a
+    /// wrong book forward across restarts, as the makers a failed settlement
+    /// removed did for months.
     async fn seed(&self, root: &Path, at: Option<&BlockRef>) -> Result<Option<Seed<PerplState>>> {
-        if let (Some(at), Some(rpc), true) = (at, self.rpc.as_ref(), seed::walk_enabled()?) {
-            match seed::walk_state(
-                rpc,
-                &self.instance_address,
-                &at.hash,
-                at.number,
-                &self.configs,
-            )
-            .await
+        let walk = match (self.rpc.as_ref(), seed::walk_enabled()?) {
+            (Some(rpc), true) => Some(rpc),
+            _ => None,
+        };
+        if let (Some(at), Some(rpc)) = (at, walk) {
+            if let Some(seed) = self
+                .walked_seed(root, rpc, Some(&at.hash), at.number)
+                .await?
             {
-                Ok(mut state) => {
-                    // The walk holds the orders that expired but have not been
-                    // collected yet; a change request can still name one the
-                    // contract dropped before it, which only this file knows.
-                    expired::load_into(root, &mut state)?;
-                    eprintln!(
-                        "PERPL: seeded {} markets by walking the book at block {}",
-                        self.configs.len(),
-                        at.number
-                    );
-                    return Ok(Some(Seed {
-                        at: SeedBlock::At(at.number),
-                        state,
-                    }));
-                }
-                // Loud, because the fallback silently makes the run sequential
-                // again: it resumes from whatever the archive last held.
-                Err(error) => eprintln!(
-                    "PERPL: walking the book at block {} failed, falling back to the \
-                     archive: {error:#}",
-                    at.number
-                ),
+                return Ok(Some(seed));
             }
         }
         let target_ns = at.map_or(i64::MAX, |at| at.timestamp_ns);
@@ -278,6 +306,23 @@ impl OnchainVenue for PerplVenue {
             // The book comes from the archive; the side and type of orders
             // that expired long ago cannot, so they have their own file.
             expired::load_into(root, &mut seed.state)?;
+        }
+        // A resume: the archive named the block, so read that block's book
+        // from the chain rather than carrying the snapshot's own orders.
+        // `SeedBlock::Unknown` names no block, and there is nothing to walk at.
+        if let (
+            None,
+            Some(rpc),
+            Some(Seed {
+                at: SeedBlock::At(block),
+                ..
+            }),
+        ) = (at, walk, seed.as_ref())
+        {
+            let block = *block;
+            if let Some(walked) = self.walked_seed(root, rpc, None, block).await? {
+                return Ok(Some(walked));
+            }
         }
         Ok(seed)
     }

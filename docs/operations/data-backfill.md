@@ -221,8 +221,20 @@ PERPL: walking the book at block <n> failed, falling back to the archive: ...
 which makes the run sequential again. Treat that line as a failure of the
 parallel plan, not a warning.
 
-Live recording (no `END_BLOCK`) is unchanged: it resumes from the archive,
-because the archive is what says where recording stopped.
+Live recording (no `END_BLOCK`) walks too, at the block its newest archived
+snapshot names. Only the resume *point* comes from the archive, because only
+the archive knows which blocks are already recorded — walking at the head
+would skip everything between there and where recording stopped. The book at
+that point is read from the chain, so a restart heals a wrong book instead of
+carrying it forward; re-seeding from the snapshot's own orders is how the
+makers a failed settlement removed survived every restart from May 2026 until
+they were found.
+
+A resume has only a block number, not a hash, so it walks number-pinned. That
+is safe because the recorder follows finalized blocks. A recorder with no
+`RPC_URL` state to walk, or one whose newest snapshot predates
+`snapshotBlockNumber` and so names no block, reads the archived book as
+before.
 
 Cost, measured against mainnet: one walk is about two `eth_call`s per occupied
 price level. BTC, the deepest market, took 546 calls and 25s serially on the

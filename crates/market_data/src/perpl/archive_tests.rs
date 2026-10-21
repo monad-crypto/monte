@@ -209,3 +209,101 @@ async fn recording_writes_the_expected_archive() {
     );
     let _ = fs::remove_dir_all(&root);
 }
+
+/// Reproduce the archive the pinned test writes, into a fresh root.
+async fn recorded_archive(root: &Path) -> PerplVenue {
+    let raw = fs::read(fixture_path("logs.json")).expect("recorded logs");
+    let fixture: Fixture = serde_json::from_slice(&raw).expect("valid recorded logs");
+    let raw = fs::read(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/config/perpl-market-data.json"
+    ))
+    .expect("the checked-in Perpl config");
+    let config: PerplMarketDataConfigFile =
+        serde_json::from_slice(&raw).expect("valid Perpl config");
+    let markets = parse_markets(config).expect("markets");
+    let venue = PerplVenue::new(
+        [
+            0x34, 0xb6, 0x55, 0x2d, 0x57, 0xa3, 0x5a, 0x1d, 0x04, 0x2c, 0xca, 0xe1, 0x95, 0x1b,
+            0xd1, 0xc3, 0x70, 0x11, 0x2a, 0x6f,
+        ],
+        markets.clone(),
+        None,
+        None,
+        Duration::from_secs(60),
+    );
+    let settings = EngineSettings {
+        root,
+        segment_ns: 900 * SECOND_NS,
+        snapshot_ns: 60 * SECOND_NS,
+        batch: 50,
+        codec: Codec::Null,
+        spool: None,
+        follow: false,
+    };
+    let source = RecordedChain {
+        first_block: fixture.first_block,
+        start_timestamp_s: fixture.start_timestamp_s,
+        logs: fixture.logs,
+    };
+    let last = fixture.first_block + fixture.last_offset;
+    let mut engine = Engine::open(venue, &source, &settings, fixture.first_block)
+        .await
+        .expect("open");
+    engine
+        .record_to(&source, &settings, &mut NoLive, last)
+        .await
+        .expect("recording");
+    engine.publish_open_window(&settings).expect("publish");
+    PerplVenue::new(
+        [
+            0x34, 0xb6, 0x55, 0x2d, 0x57, 0xa3, 0x5a, 0x1d, 0x04, 0x2c, 0xca, 0xe1, 0x95, 0x1b,
+            0xd1, 0xc3, 0x70, 0x11, 0x2a, 0x6f,
+        ],
+        markets,
+        None,
+        None,
+        Duration::from_secs(60),
+    )
+}
+
+/// A recorder with no RPC cannot walk, so a resume still reads the archived
+/// book. Without this the walk would be load-bearing for restarts, and a
+/// recorder that has always run without an RPC would stop resuming.
+#[tokio::test]
+async fn a_resume_without_an_rpc_reads_the_archived_book() {
+    let root = std::env::temp_dir().join(format!("perpl-resume-norpc-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&root);
+    let venue = recorded_archive(&root).await;
+
+    let seed = venue
+        .seed(&root, None)
+        .await
+        .expect("seed")
+        .expect("the archive holds a book");
+    // The frontier the archive names is the block the walk would have used.
+    assert!(matches!(seed.at, SeedBlock::At(_)), "{:?}", seed.at);
+    let resting: usize = seed.state.markets.iter().map(|m| m.orders.len()).sum();
+    assert!(
+        resting > 0,
+        "the recorded archive should hold resting orders"
+    );
+    let _ = fs::remove_dir_all(&root);
+}
+
+/// Holding a run to the archive has to work for a resume too, not only for a
+/// backfill, or the switch would not be a way back out of a bad walk.
+#[tokio::test]
+async fn perpl_seed_from_chain_false_holds_a_resume_to_the_archive() {
+    let root = std::env::temp_dir().join(format!("perpl-resume-off-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&root);
+    let venue = recorded_archive(&root).await;
+
+    // SAFETY: the suite is single-threaded over this variable.
+    unsafe { std::env::set_var("PERPL_SEED_FROM_CHAIN", "false") };
+    let seed = venue.seed(&root, None).await.expect("seed").expect("book");
+    unsafe { std::env::remove_var("PERPL_SEED_FROM_CHAIN") };
+
+    assert!(matches!(seed.at, SeedBlock::At(_)), "{:?}", seed.at);
+    let _ = fs::remove_dir_all(&root);
+}
