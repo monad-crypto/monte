@@ -69,6 +69,20 @@ class SignalSamplingSpecTests(unittest.TestCase):
             return
         self.assertEqual(produced, fixture.read_text(), f"{fixture_stem} changed")
 
+    def assert_book_uncrossed(self, produced: str, min_rows: int) -> None:
+        """Every sampled row has a two-sided book with its bid below its ask.
+
+        A recorder that keeps orders the venue removed, or files another
+        market's orders under this one, shows up as a crossed book; replay
+        treats that as an invalid feed and can sample nothing at all.
+        """
+        rows = list(csv.DictReader(io.StringIO(produced)))
+        self.assertGreaterEqual(len(rows), min_rows)
+        for row in rows:
+            bid, ask = row["best_bid_price_0"], row["best_ask_price_0"]
+            self.assertTrue(bid and ask, row["timestamp"])
+            self.assertLess(float(bid), float(ask), row["timestamp"])
+
     def test_signal_to_json_matches_dict_form_from_spec(self) -> None:
         signal = PriceForSize(instrument="COINBASE.MONUSD", target_qty=1000)
 
@@ -2286,6 +2300,7 @@ output_path.write_text("timestamp,value\\n1,2\\n")
                 },
             )
 
+            self.assert_book_uncrossed(output_path.read_text(), min_rows=60)
             self.assert_matches_fixture(output_path.read_text(), fixture_stem)
 
     def test_okx_mon_bbo_csv_signal_sampling_uses_rust_engine(self) -> None:
@@ -2387,6 +2402,7 @@ output_path.write_text("timestamp,value\\n1,2\\n")
                 },
             )
 
+            self.assert_book_uncrossed(output_path.read_text(), min_rows=7)
             self.assert_matches_fixture(output_path.read_text(), fixture_stem)
 
     def test_kuru_monusdc_trade_csv_signal_sampling_uses_rust_engine(self) -> None:
