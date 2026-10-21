@@ -1033,16 +1033,15 @@ fn runner_error<E: fmt::Debug>(error: StrategyRunnerError<E>) -> CliError {
     CliError::Shadow(format!("{error:?}"))
 }
 
-/// Drop recorders' book snapshots for feeds that are already seeded; `None` if
-/// nothing is left. An order-by-order recorder publishes a book snapshot every
-/// minute; a live strategy seeds from the first and then follows incremental
-/// updates only, since re-applying each one is a blind resync and recovering
-/// from missed messages belongs with detecting them, which the live loop does
-/// not do yet. Venue snapshots (Binance sends every book update as one) are
-/// always applied.
-/// Data that arrives older than this marks its feed stale, and so invalid,
-/// until an update younger than this arrives.
+/// Data that arrives older than this marks its feed stale, and so invalid.
 const STALE_FEED_AGE_NS: u64 = 30_000_000_000;
+
+/// A stale feed is fresh again only once data arrives younger than this, so a
+/// recorder working through a backlog stays stale until it has caught up
+/// rather than until it is just inside `STALE_FEED_AGE_NS`. On-chain venues
+/// stamp whole-second block times and publish finalized blocks, so their data
+/// arrives up to about 2 s old even when caught up.
+const FRESH_FEED_AGE_NS: u64 = 2_000_000_000;
 
 /// A feed going stale or fresh, and how old the data was that did it.
 #[derive(Debug, PartialEq)]
@@ -1066,8 +1065,9 @@ impl FeedAgeChange {
                 STALE_FEED_AGE_NS / 1_000_000_000
             ),
             Self::Fresh { instrument, age_ns } => format!(
-                "feed {instrument} fresh again: data arrived {:.1}s old",
-                *age_ns as f64 / 1e9
+                "feed {instrument} fresh again: data arrived {:.1}s old (under {}s)",
+                *age_ns as f64 / 1e9,
+                FRESH_FEED_AGE_NS / 1_000_000_000
             ),
         }
     }
@@ -1077,7 +1077,8 @@ impl FeedAgeChange {
 /// wall clock minus the packet's timestamp, which is the block time for an
 /// on-chain venue and the recorder's receive time for the others. A quiet
 /// market sends nothing and so never goes stale; a recorder that has fallen
-/// behind delivers old data and does. See docs/architecture/feed-validity.md.
+/// behind delivers old data and does, and stays stale until it has caught up
+/// to within `FRESH_FEED_AGE_NS`. See docs/architecture/feed-validity.md.
 fn update_feed_age(
     market_data: &mut MarketDataEngine,
     packet: &MarketDataPacket,
@@ -1085,7 +1086,10 @@ fn update_feed_age(
 ) -> Option<FeedAgeChange> {
     let instrument = packet.instrument().clone();
     let age_ns = now_ns.saturating_sub(packet.timestamp());
-    let stale = age_ns > STALE_FEED_AGE_NS;
+    let stale = match market_data.feed_is_stale(&instrument) {
+        true => age_ns >= FRESH_FEED_AGE_NS,
+        false => age_ns > STALE_FEED_AGE_NS,
+    };
     if !market_data.set_feed_stale(&instrument, stale) {
         return None;
     }
@@ -1168,6 +1172,13 @@ fn log_stale_order_removals(
     }
 }
 
+/// Drop recorders' book snapshots for feeds that are already seeded; `None` if
+/// nothing is left. An order-by-order recorder publishes a book snapshot every
+/// minute; a live strategy seeds from the first and then follows incremental
+/// updates only, since re-applying each one is a blind resync and recovering
+/// from missed messages belongs with detecting them, which the live loop does
+/// not do yet. Venue snapshots (Binance sends every book update as one) are
+/// always applied.
 fn without_seeded_recorder_snapshots(
     packet: MarketDataPacket,
     market_data: &MarketDataEngine,
@@ -1703,7 +1714,7 @@ mod tests {
     }
 
     #[test]
-    fn data_older_than_thirty_seconds_marks_its_feed_stale_until_fresh_data_arrives() {
+    fn data_older_than_thirty_seconds_marks_its_feed_stale_until_it_has_caught_up() {
         let mut market_data = MarketDataEngine::from_signal_configs(
             &[],
             [InstrumentId::from("OKX.TEST")],
@@ -1737,14 +1748,30 @@ mod tests {
             update_feed_age(&mut market_data, &update(60_000_000_000), now),
             None
         );
+        // Back inside the stale limit but still working through a backlog:
+        // the feed stays stale until it has caught up.
         assert_eq!(
-            update_feed_age(&mut market_data, &update(1_000_000_000), now),
+            update_feed_age(&mut market_data, &update(29_400_000_000), now),
+            None
+        );
+        assert_eq!(
+            update_feed_age(&mut market_data, &update(FRESH_FEED_AGE_NS), now),
+            None
+        );
+        assert!(market_data.feed_is_stale(&okx));
+        assert_eq!(
+            update_feed_age(&mut market_data, &update(FRESH_FEED_AGE_NS - 1), now),
             Some(FeedAgeChange::Fresh {
                 instrument: okx.clone(),
-                age_ns: 1_000_000_000,
+                age_ns: FRESH_FEED_AGE_NS - 1,
             })
         );
         assert!(!market_data.feed_is_stale(&okx));
+        // A fresh feed tolerates data up to the stale limit.
+        assert_eq!(
+            update_feed_age(&mut market_data, &update(STALE_FEED_AGE_NS), now),
+            None
+        );
         // An instrument the strategy has no feed for is never marked.
         let other = MarketDataPacket::book_update(
             "OTHER.TEST",

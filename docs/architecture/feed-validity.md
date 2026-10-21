@@ -46,7 +46,7 @@ when it is seeded, not stale, and not crossed.
 | Case | Applies to | Becomes invalid when | Becomes valid when | Open orders |
 | --- | --- | --- | --- | --- |
 | [Not yet seeded](#not-yet-seeded) | Live and replay | At startup, always | A snapshot arrives, or 30 level updates do | None yet |
-| [Stale](#stale) | Live only | Data arrives more than 30 s old | Data arrives 30 s old or less | Cancelled |
+| [Stale](#stale) | Live only | Data arrives more than 30 s old | Data arrives less than 2 s old | Cancelled |
 | [Crossed](#crossed) | Live and replay | Its best bid is above its best ask | An update uncrosses it | Cancelled |
 
 ### Not yet seeded
@@ -94,17 +94,23 @@ When a feed goes stale, the live runtime:
    the same as an error to the strategy log.
 
 The stale update is still applied to the book, so the book keeps catching up.
-The feed is valid again as soon as an update arrives 30 seconds old or less.
-That logs `live feed <instrument> fresh again: data arrived <age>s old` and
-writes the same as info to the strategy log, and the strategy requotes in the
-mode it was in.
+The feed is valid again only once an update arrives less than 2 seconds old,
+not as soon as one is back under 30 seconds: a recorder working through a
+backlog crosses 30 seconds on its way down, and quoting then would price
+against data still most of 30 seconds behind. Two seconds rather than less
+because an on-chain venue's block time is in whole seconds and its recorder
+publishes finalized blocks (about 0.65 s after proposal), so its data arrives
+up to about 2 seconds old even when caught up. Becoming fresh logs `live feed
+<instrument> fresh again: data arrived <age>s old (under 2s)` and writes the
+same as info to the strategy log, and the strategy requotes in the mode it was
+in.
 
 Only arriving data is measured. A market with no activity sends nothing, so it
 never goes stale; see
 [What does not make a feed invalid](#what-does-not-make-a-feed-invalid).
 
-The limit is `STALE_FEED_AGE_NS` in `algo_mm_bot`. Shadow live applies the same
-rule.
+The limits are `STALE_FEED_AGE_NS` and `FRESH_FEED_AGE_NS` in `algo_mm_bot`.
+Shadow live applies the same rule.
 
 ### Crossed
 

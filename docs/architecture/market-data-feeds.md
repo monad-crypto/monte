@@ -160,8 +160,8 @@ aggregate `getL2Book` and logs any difference, which it cannot repair.
 A strategy evaluates no Actor and submits no order until every feed in its
 config is valid. A feed starts invalid and is seeded by a snapshot, or by
 `LEVEL_UPDATES_TO_SEED` level updates for a venue that snapshots only on
-subscribe. In live trading it also goes invalid while its data arrives more than
-30 seconds old. [Feed Validity](feed-validity.md) lists every case, what each
+subscribe. In live trading it also goes invalid when its data arrives more than
+30 seconds old, until data arrives less than 2 seconds old. [Feed Validity](feed-validity.md) lists every case, what each
 does to open orders, and where validity is reported.
 
 ## Maintaining a feed
