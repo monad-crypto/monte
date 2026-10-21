@@ -467,6 +467,8 @@ const LOG_SIDE_CLASS = {
   "submit:sell": "log-ask",
   "cancel:buy": "log-bid",
   "cancel:sell": "log-ask",
+  "modify:buy": "log-bid",
+  "modify:sell": "log-ask",
   "fill:buy": "log-fill",
   "fill:sell": "log-fill",
 };
