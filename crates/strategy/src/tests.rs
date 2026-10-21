@@ -944,6 +944,171 @@ fn market_data_engine_does_not_clean_unsupported_feed_books_on_trade() {
     );
 }
 
+/// An order-keyed book with a stale bid at 0.0215 and a stale ask at 0.0211:
+/// the market has moved to 0.0213 and their cancels were missed.
+fn engine_with_stale_orders(instrument: &InstrumentId) -> MarketDataEngine {
+    let mut engine = MarketDataEngine::from_signal_configs(
+        &[],
+        vec![instrument.clone()],
+        &SignalRegistry::with_builtins(),
+    )
+    .unwrap();
+    engine.on_packet(MarketDataPacket::book_snapshot(BookSnapshot::new(
+        1,
+        instrument.clone(),
+        vec![
+            FeedBookLevel::new(0.0215, vec![BookOrder::new("b1", 10.0)]),
+            FeedBookLevel::new(0.0212, vec![BookOrder::new("b2", 7.0)]),
+        ],
+        vec![
+            FeedBookLevel::new(0.0211, vec![BookOrder::new("a1", 3.0)]),
+            FeedBookLevel::new(0.0214, vec![BookOrder::new("a2", 4.0)]),
+        ],
+    )));
+    engine
+}
+
+fn best_prices(engine: &MarketDataEngine, instrument: &InstrumentId) -> (f64, f64) {
+    let feed = &engine.feeds[instrument];
+    (
+        feed.best_bid().unwrap().price,
+        feed.best_ask().unwrap().price,
+    )
+}
+
+/// On an order-by-order venue a trade removes every order it crosses, in
+/// replay and live alike. The trade cycle already shows the repaired book, and
+/// a synthetic book cycle tells book subscribers.
+#[test]
+fn market_data_engine_removes_orders_a_trade_crosses_on_order_by_order_venues() {
+    let instrument = InstrumentId::from("KURU2.MONUSDC");
+    let mut engine = engine_with_stale_orders(&instrument);
+    engine.record_stale_order_removals();
+
+    let cycles = engine.on_packet(MarketDataPacket::trade_update(
+        instrument.clone(),
+        TradeUpdate::new(2, Side::Sell, 0.0213, 1.0),
+    ));
+
+    assert_eq!(cycles.len(), 2);
+    let MarketDataEngineCycle::Trade { update, .. } = &cycles[0] else {
+        panic!("expected trade cycle, got {:?}", cycles[0]);
+    };
+    assert!(!update.feed.is_crossed());
+    let MarketDataEngineCycle::Book { update, .. } = &cycles[1] else {
+        panic!("expected synthetic book cycle, got {:?}", cycles[1]);
+    };
+    assert!(update.is_synthetic);
+    assert_eq!(best_prices(&engine, &instrument), (0.0212, 0.0214));
+    let removals = engine.take_stale_order_removals();
+    assert_eq!(removals.len(), 1);
+    assert_eq!(
+        removals[0].message(),
+        "feed KURU2.MONUSDC removed 1 stale bid (10 at 0.0215) and 1 stale ask (3 at 0.0211) crossed by a trade at 0.0213"
+    );
+    assert!(engine.take_stale_order_removals().is_empty());
+}
+
+/// A venue that sends levels cannot say which orders are stale, so a trade
+/// leaves its crossed book for the crossed-book hold to deal with.
+#[test]
+fn market_data_engine_leaves_level_venue_books_to_the_crossed_book_hold() {
+    let instrument = InstrumentId::from("COINBASE.MONUSD");
+    let mut engine = engine_with_stale_orders(&instrument);
+    engine.record_stale_order_removals();
+
+    engine.on_packet(MarketDataPacket::trade_update(
+        instrument.clone(),
+        TradeUpdate::new(2, Side::Sell, 0.0213, 1.0),
+    ));
+
+    assert_eq!(best_prices(&engine, &instrument), (0.0215, 0.0211));
+    assert!(engine.take_stale_order_removals().is_empty());
+}
+
+/// A newly resting order removes the other side's orders that cross it, in
+/// the same cycle, and its own side is left alone.
+#[test]
+fn market_data_engine_removes_orders_a_new_resting_order_crosses() {
+    let instrument = InstrumentId::from("PERPL.MONUSDP");
+    let mut engine = engine_with_stale_orders(&instrument);
+    engine.record_stale_order_removals();
+
+    let cycles = engine.on_packet(MarketDataPacket::single(
+        MarketDataUpdate::perpl_order_update(
+            instrument.clone(),
+            algo_mm_engine::PerplSourceEventType::OrderPlaced,
+            algo_mm_feed::OrderBookUpdate::new(
+                BookUpdate::new(2, Side::Buy, 0.0213, 0.0, 5.0),
+                "b3",
+                5.0,
+            ),
+        ),
+    ));
+
+    assert_eq!(cycles.len(), 1);
+    let MarketDataEngineCycle::Book { update, .. } = &cycles[0] else {
+        panic!("expected book cycle, got {:?}", cycles[0]);
+    };
+    assert_eq!(update.feed.best_ask().unwrap().price, 0.0214);
+    // The stale bid at 0.0215 crosses nothing that is resting now.
+    assert_eq!(best_prices(&engine, &instrument), (0.0215, 0.0214));
+    let removals = engine.take_stale_order_removals();
+    assert_eq!(removals.len(), 1);
+    assert_eq!(
+        removals[0].evidence,
+        algo_mm_feed::CrossingEvidence::RestingOrder {
+            side: Side::Buy,
+            price: 0.0213
+        }
+    );
+}
+
+/// A fill's trade price is applied with the maker's book change, so the book
+/// cycle for the fill already shows the repaired book.
+#[test]
+fn market_data_engine_removes_orders_a_fill_crosses_in_the_fill_book_cycle() {
+    let instrument = InstrumentId::from("CRYSTAL.MONUSDC");
+    let mut engine = engine_with_stale_orders(&instrument);
+
+    let cycles = engine.on_packet(MarketDataPacket::single(
+        MarketDataUpdate::crystal_maker_order_filled(
+            instrument.clone(),
+            algo_mm_engine::CrystalTradeOrderUpdate {
+                order_book_update: algo_mm_feed::OrderBookUpdate::new(
+                    BookUpdate::new(2, Side::Buy, 0.0212, 7.0, 6.0),
+                    "b2",
+                    6.0,
+                ),
+                trade_update: TradeUpdate::new(2, Side::Sell, 0.0212, 1.0),
+                order_id: 2,
+                maker: String::new(),
+                maker_side: Side::Buy,
+                taker_side: Side::Sell,
+                price_raw: 0,
+                price: 0.0212,
+                filled_size_raw: 0,
+                filled_size: 1.0,
+                remaining_size_raw: 0,
+                remaining_size: 6.0,
+                notional: 0.0212,
+                received_size_raw: None,
+                fee_quote: None,
+            },
+        ),
+    ));
+
+    assert_eq!(cycles.len(), 2);
+    let MarketDataEngineCycle::Book { update, .. } = &cycles[0] else {
+        panic!("expected book cycle, got {:?}", cycles[0]);
+    };
+    assert_eq!(update.feed.best_bid().unwrap().price, 0.0212);
+    assert_eq!(update.feed.best_ask().unwrap().price, 0.0214);
+    assert!(matches!(cycles[1], MarketDataEngineCycle::Trade { .. }));
+    // Nothing asked to keep a record, so none piles up.
+    assert!(engine.take_stale_order_removals().is_empty());
+}
+
 #[test]
 #[should_panic(expected = "MarketDataPacket updates must share a timestamp")]
 fn market_data_packet_rejects_mixed_timestamps() {

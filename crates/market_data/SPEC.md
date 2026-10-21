@@ -539,8 +539,9 @@ At minimum that state should include:
 #### Applying Events
 
 Before a trade or order creation, remove resting orders that conflict with its price.
-Use strict comparisons.
-See [Removal of stale Kuru orders](../../docs/architecture/market-update-types.md#removal-of-stale-kuru-orders).
+Use strict comparisons. Publish nothing for the removal: every consumer's feed
+removes the same orders itself.
+See [Removal of stale orders](../../docs/architecture/market-update-types.md#removal-of-stale-orders).
 
 When an `OrderCreated` event is received:
 

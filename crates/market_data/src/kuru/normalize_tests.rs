@@ -39,7 +39,7 @@ fn trade(side: Side, price: f64) -> KuruIncrementalAction {
 }
 
 #[test]
-fn crossing_evidence_removes_all_strictly_worse_orders_and_publishes_deltas() {
+fn crossing_evidence_removes_all_strictly_worse_orders_without_publishing_removals() {
     for resting_side in [Side::Buy, Side::Sell] {
         for is_trade in [false, true] {
             let invalid_price = if resting_side == Side::Buy {
@@ -66,28 +66,13 @@ fn crossing_evidence_removes_all_strictly_worse_orders_and_publishes_deltas() {
             let updates = book
                 .apply_incremental_action(action, 100, None, InstrumentId::from("KURU.MONUSDC"))
                 .unwrap();
-            assert_eq!(updates.len(), 3);
+            // Only the event itself goes out; a consumer's feed removes the
+            // same orders on its own.
+            assert_eq!(updates.len(), 1);
             assert!(!book.orders.contains_key(&1));
             assert!(!book.orders.contains_key(&2));
             assert!(book.orders.contains_key(&3));
             assert!(book.orders.contains_key(&4));
-            for (index, update) in updates[..2].iter().enumerate() {
-                let MarketDataUpdatePayload::Order(OrderUpdate::Change(
-                    ChangeOrderUpdate::BookUpdate(delta),
-                )) = &update.payload
-                else {
-                    panic!("missing correction")
-                };
-                assert_eq!(delta.order_qty_after, 0.0);
-                assert_eq!(delta.book_update.qty_before, 4.0 - index as f64 * 2.0);
-                assert_eq!(delta.book_update.qty_after, 2.0 - index as f64 * 2.0);
-            }
-            let live = crate::live_publish::live_updates_from_market_data_updates(updates);
-            assert_eq!(live.len(), 3);
-            assert!(matches!(
-                live[0],
-                crate::live_publish::LiveMarketDataUpdate::OrderBookDelta { .. }
-            ));
             let late_cancel = KuruIncrementalAction::OrderCanceled(KuruOrderCanceledAction {
                 order_id: 1,
                 owner: String::new(),

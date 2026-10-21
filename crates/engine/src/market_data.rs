@@ -82,6 +82,16 @@ impl SourceExchange {
             Self::Kuru | Self::Kuru2 | Self::Perpl | Self::Drake | Self::Crystal
         )
     }
+
+    /// Whether this venue's book is keyed by order. Only such a book can say
+    /// which orders a trade or a newly resting order proves stale; see
+    /// `Feed::remove_stale_orders`.
+    pub fn is_order_by_order(&self) -> bool {
+        matches!(
+            self,
+            Self::Kuru | Self::Kuru2 | Self::Perpl | Self::Drake | Self::Crystal
+        )
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

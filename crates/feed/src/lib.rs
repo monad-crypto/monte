@@ -473,6 +473,69 @@ impl Feed {
         }
     }
 
+    /// Remove the orders `evidence` proves are no longer resting, which a
+    /// venue would have matched: bids above a trade or a resting ask, asks
+    /// below a trade or a resting bid. Comparisons are strict, so a locked
+    /// book is left alone. Returns `None` when nothing crossed the evidence.
+    ///
+    /// Only an order-by-order book can be repaired this way, and only where an
+    /// update was missed (usually a cancel), since no venue's book crosses.
+    pub fn remove_stale_orders(
+        &mut self,
+        timestamp: Timestamp,
+        evidence: CrossingEvidence,
+    ) -> Option<StaleOrderRemoval> {
+        let (bid_limit, ask_limit) = match evidence {
+            CrossingEvidence::Trade { price } => (Some(price), Some(price)),
+            CrossingEvidence::RestingOrder {
+                side: Side::Buy,
+                price,
+            } => (None, Some(price)),
+            CrossingEvidence::RestingOrder {
+                side: Side::Sell,
+                price,
+            } => (Some(price), None),
+        };
+        // Count before mutating: the levels are shared with every feed clone
+        // a cycle handed out, and `make_mut` would copy them.
+        let stale_bids = bid_limit.map_or(0, |limit| {
+            self.buy_book
+                .levels
+                .iter()
+                .take_while(|level| level.price > limit)
+                .count()
+        });
+        let stale_asks = ask_limit.map_or(0, |limit| {
+            self.sell_book
+                .levels
+                .iter()
+                .take_while(|level| level.price < limit)
+                .count()
+        });
+        if stale_bids == 0 && stale_asks == 0 {
+            return None;
+        }
+        let bids = match stale_bids {
+            0 => Vec::new(),
+            count => Arc::make_mut(&mut self.buy_book.levels)
+                .drain(..count)
+                .collect(),
+        };
+        let asks = match stale_asks {
+            0 => Vec::new(),
+            count => Arc::make_mut(&mut self.sell_book.levels)
+                .drain(..count)
+                .collect(),
+        };
+        Some(StaleOrderRemoval {
+            timestamp,
+            instrument: self.instrument.clone(),
+            evidence,
+            bids,
+            asks,
+        })
+    }
+
     pub fn apply_trade_impact(&mut self, update: &TradeUpdate) -> bool {
         if update.size <= 0.0 {
             return false;
@@ -547,6 +610,80 @@ fn trade_impacted_quantity_after(qty_before: f64, trade_size: f64) -> f64 {
         0.0
     } else {
         qty_after
+    }
+}
+
+/// What proves a resting order is gone: a venue matches orders that cross,
+/// so neither a trade nor a resting order can have a crossing order beside it.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum CrossingEvidence {
+    /// A trade at `price`: no bid above it or ask below it was resting.
+    Trade { price: f64 },
+    /// An order resting on `side` at `price`, just placed or changed: nothing
+    /// on the other side rests through it.
+    RestingOrder { side: Side, price: f64 },
+}
+
+impl CrossingEvidence {
+    /// The evidence an order update carries, if it leaves the order resting.
+    /// A cancel or a full fill proves nothing.
+    pub fn of_order_update(update: &OrderBookUpdate) -> Option<Self> {
+        (update.order_qty_after > 0.0).then_some(Self::RestingOrder {
+            side: update.book_update.side,
+            price: update.book_update.price,
+        })
+    }
+}
+
+/// Orders a feed removed because `evidence` crossed them. See
+/// `Feed::remove_stale_orders`.
+#[derive(Clone, Debug, PartialEq)]
+pub struct StaleOrderRemoval {
+    pub timestamp: Timestamp,
+    pub instrument: InstrumentId,
+    pub evidence: CrossingEvidence,
+    /// The bid levels removed, best first, with every order each held.
+    pub bids: Vec<FeedBookLevel>,
+    /// The ask levels removed, best first.
+    pub asks: Vec<FeedBookLevel>,
+}
+
+impl StaleOrderRemoval {
+    /// One line for an operator: what was removed and why.
+    pub fn message(&self) -> String {
+        let evidence = match self.evidence {
+            CrossingEvidence::Trade { price } => format!("a trade at {price}"),
+            CrossingEvidence::RestingOrder {
+                side: Side::Buy,
+                price,
+            } => format!("a bid resting at {price}"),
+            CrossingEvidence::RestingOrder {
+                side: Side::Sell,
+                price,
+            } => format!("an ask resting at {price}"),
+        };
+        let mut removed = Vec::new();
+        for (name, levels) in [("bid", &self.bids), ("ask", &self.asks)] {
+            if levels.is_empty() {
+                continue;
+            }
+            let orders: usize = levels.iter().map(|level| level.orders.len()).sum();
+            let quantity: f64 = levels.iter().map(FeedBookLevel::quantity).sum();
+            let prices = levels
+                .iter()
+                .map(|level| level.price.to_string())
+                .collect::<Vec<_>>()
+                .join(", ");
+            removed.push(format!(
+                "{orders} stale {name}{} ({quantity} at {prices})",
+                if orders == 1 { "" } else { "s" }
+            ));
+        }
+        format!(
+            "feed {} removed {} crossed by {evidence}",
+            self.instrument,
+            removed.join(" and ")
+        )
     }
 }
 
@@ -1055,6 +1192,135 @@ mod tests {
         let mut one_sided = Feed::new("CRYSTAL.MONUSDC");
         one_sided.apply_book_update(&BookUpdate::new(1, Side::Buy, 0.0217, 0.0, 5.0));
         assert!(!one_sided.is_crossed());
+    }
+
+    fn stale_order_book() -> Feed {
+        Feed::from_levels(
+            "PERPL.MONUSDP",
+            vec![
+                FeedBookLevel::new(0.0215, vec![BookOrder::new("b1", 10.0)]),
+                FeedBookLevel::new(
+                    0.0214,
+                    vec![BookOrder::new("b2", 20.0), BookOrder::new("b3", 5.0)],
+                ),
+                FeedBookLevel::new(0.0212, vec![BookOrder::new("b4", 7.0)]),
+            ],
+            vec![
+                FeedBookLevel::new(0.0211, vec![BookOrder::new("a1", 3.0)]),
+                FeedBookLevel::new(0.0213, vec![BookOrder::new("a2", 4.0)]),
+                FeedBookLevel::new(0.0216, vec![BookOrder::new("a3", 6.0)]),
+            ],
+        )
+    }
+
+    /// A trade at P proves no bid above P or ask below P was resting; orders
+    /// at P itself stay.
+    #[test]
+    fn a_trade_removes_the_bids_above_it_and_the_asks_below_it() {
+        let mut feed = stale_order_book();
+
+        let removal = feed
+            .remove_stale_orders(7, CrossingEvidence::Trade { price: 0.0213 })
+            .unwrap();
+
+        assert_eq!(removal.timestamp, 7);
+        assert_eq!(removal.instrument, InstrumentId::from("PERPL.MONUSDP"));
+        assert_eq!(
+            removal.bids.iter().map(|l| l.price).collect::<Vec<_>>(),
+            vec![0.0215, 0.0214]
+        );
+        assert_eq!(
+            removal.asks.iter().map(|l| l.price).collect::<Vec<_>>(),
+            vec![0.0211]
+        );
+        assert_eq!(feed.best_bid().unwrap().price, 0.0212);
+        assert_eq!(feed.best_ask().unwrap().price, 0.0213);
+        assert_eq!(
+            removal.message(),
+            "feed PERPL.MONUSDP removed 3 stale bids (35 at 0.0215, 0.0214) and 1 stale ask (3 at 0.0211) crossed by a trade at 0.0213"
+        );
+    }
+
+    /// A resting order is evidence only against the other side.
+    #[test]
+    fn a_resting_order_removes_only_the_other_side_orders_crossing_it() {
+        let mut feed = stale_order_book();
+
+        let removal = feed
+            .remove_stale_orders(
+                7,
+                CrossingEvidence::RestingOrder {
+                    side: Side::Sell,
+                    price: 0.0214,
+                },
+            )
+            .unwrap();
+        assert_eq!(
+            removal.bids.iter().map(|l| l.price).collect::<Vec<_>>(),
+            vec![0.0215]
+        );
+        assert!(removal.asks.is_empty());
+        assert_eq!(feed.best_bid().unwrap().price, 0.0214);
+        assert_eq!(feed.best_ask().unwrap().price, 0.0211);
+
+        let removal = feed
+            .remove_stale_orders(
+                8,
+                CrossingEvidence::RestingOrder {
+                    side: Side::Buy,
+                    price: 0.0214,
+                },
+            )
+            .unwrap();
+        assert!(removal.bids.is_empty());
+        assert_eq!(
+            removal.asks.iter().map(|l| l.price).collect::<Vec<_>>(),
+            vec![0.0211, 0.0213]
+        );
+        assert_eq!(
+            removal.message(),
+            "feed PERPL.MONUSDP removed 2 stale asks (7 at 0.0211, 0.0213) crossed by a bid resting at 0.0214"
+        );
+        assert!(!feed.is_crossed());
+    }
+
+    /// Nothing crossing the evidence leaves the book, and its shared levels,
+    /// untouched.
+    #[test]
+    fn evidence_that_crosses_nothing_removes_nothing() {
+        let mut feed = stale_order_book();
+        let shared = feed.clone();
+
+        assert_eq!(
+            feed.remove_stale_orders(
+                7,
+                CrossingEvidence::RestingOrder {
+                    side: Side::Buy,
+                    price: 0.0211,
+                },
+            ),
+            None
+        );
+        assert!(Arc::ptr_eq(&feed.buy_book.levels, &shared.buy_book.levels));
+        assert!(Arc::ptr_eq(
+            &feed.sell_book.levels,
+            &shared.sell_book.levels
+        ));
+    }
+
+    #[test]
+    fn only_an_order_left_resting_is_evidence() {
+        let update = |qty: f64| {
+            OrderBookUpdate::new(BookUpdate::new(1, Side::Buy, 0.0214, 0.0, qty), "b9", qty)
+        };
+        assert_eq!(
+            CrossingEvidence::of_order_update(&update(5.0)),
+            Some(CrossingEvidence::RestingOrder {
+                side: Side::Buy,
+                price: 0.0214
+            })
+        );
+        assert_eq!(CrossingEvidence::of_order_update(&update(0.0)), None);
     }
 
     /// Depth is not the same as a seeded book: a handful of incremental
