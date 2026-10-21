@@ -824,3 +824,172 @@ fn rand_key() -> [u8; 32] {
     let seed = format!("{:?}{:?}", Instant::now(), thread::current().id());
     Keccak256::digest(seed.as_bytes()).into()
 }
+
+/// Against a live deployment with a test wallet (`HELLOTRADE_TEST_KEY`):
+/// applies `HELLOTRADE_INVITE_CODE` if the wallet has no app access yet,
+/// opens a session, places one post-only BTC buy at $1,000 (far below the
+/// market, so it cannot fill), and cancels it. An unfunded wallet gets
+/// `4100 Insufficient margin`; either way the venue must not refuse the
+/// signature (4001) or nonce (4002). Prints every reply. Run with
+/// `HELLOTRADE_TEST_KEY=0x... cargo test -p algo-mm-venues
+/// hellotrade::tests::live_deployment_takes -- --ignored --nocapture`.
+#[test]
+#[ignore = "trades on a live HelloTrade deployment"]
+fn live_deployment_takes_our_signed_orders_and_cancels() {
+    use super::live::{connect, expect_reply, fetch_instrument, send_json};
+    use crate::worker::now_timestamp_ns;
+    use std::time::Duration as StdDuration;
+
+    let network = match std::env::var("HELLOTRADE_NETWORK").as_deref() {
+        Ok("testnet") => HelloTradeNetwork::Testnet,
+        _ => HelloTradeNetwork::Mainnet,
+    };
+    let key = std::env::var("HELLOTRADE_TEST_KEY").expect("set HELLOTRADE_TEST_KEY");
+    let signer = HelloTradeSigner::new(&key, &network.vault_domain()).unwrap();
+    let wallet = signer.account_hex().to_ascii_lowercase();
+    println!("wallet {wallet}");
+    if !has_app_access(network.api_url(), &wallet) {
+        let code = std::env::var("HELLOTRADE_INVITE_CODE")
+            .expect("no app access; set HELLOTRADE_INVITE_CODE");
+        apply_invite(network.api_url(), &signer, &wallet, &code);
+        assert!(
+            has_app_access(network.api_url(), &wallet),
+            "invite did not grant access"
+        );
+    }
+
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    runtime.block_on(async {
+        let instrument = fetch_instrument(network.market_data_url(), "BTC")
+            .await
+            .unwrap();
+        println!("BTC metadata {instrument:?}");
+        let units = OrderUnits::new("BTC", &instrument).unwrap();
+        let market = units.market;
+        let mut orders = HelloTradeOrders::new(
+            InstrumentId::from("HELLOTRADE.BTCUSDCP"),
+            units,
+            signer.clone(),
+            HelloTradeFeeRates::default(),
+            now_timestamp_ns(),
+        );
+        let mut socket = connect(network.trading_url()).await.unwrap();
+        let authenticate = orders.authenticate(now_timestamp_ns()).unwrap();
+        send_json(&mut socket, &authenticate).await.unwrap();
+        println!(
+            "{}",
+            expect_reply(
+                &mut socket,
+                "authenticateSuccess",
+                StdDuration::from_secs(15)
+            )
+            .await
+            .unwrap()
+        );
+        send_json(&mut socket, &json!({"type": "subscribeTrading"}))
+            .await
+            .unwrap();
+        println!(
+            "{}",
+            expect_reply(
+                &mut socket,
+                "subscribeTradingSuccess",
+                StdDuration::from_secs(15)
+            )
+            .await
+            .unwrap()
+        );
+
+        let mut request = submit("live-check", Side::Buy, 1000.0, 0.01);
+        request.instrument = InstrumentId::from("HELLOTRADE.BTCUSDCP");
+        let place = orders.submit(&request, now_timestamp_ns()).unwrap();
+        let trader_order_id = place["traderOrderId"].as_u64().unwrap();
+        println!("sending {place}");
+        send_json(&mut socket, &place).await.unwrap();
+        let placed = reply_for(&mut socket, trader_order_id).await;
+        assert_signature_accepted(&placed);
+
+        let signature = signer
+            .cancel(
+                market,
+                trader_order_id,
+                now_timestamp_ns() / 1_000_000 + 1,
+                now_timestamp_ns() / 1_000_000_000 + 7_200,
+            )
+            .unwrap();
+        let cancel = json!({
+            "type": "cancelOrder", "traderOrderId": trader_order_id, "instrument": "BTC",
+            "signature": signature.to_json(),
+        });
+        println!("sending {cancel}");
+        send_json(&mut socket, &cancel).await.unwrap();
+        let cancelled = reply_for(&mut socket, trader_order_id).await;
+        assert_signature_accepted(&cancelled);
+        let _ = socket.close(None).await;
+    });
+}
+
+/// The first reply naming `trader_order_id`, printing everything read.
+async fn reply_for(socket: &mut super::live::Socket, trader_order_id: u64) -> Value {
+    loop {
+        let message = tokio::time::timeout(Duration::from_secs(15), super::live::next_json(socket))
+            .await
+            .expect("no reply within 15 s")
+            .unwrap();
+        println!("received {message}");
+        if message["traderOrderId"].as_u64() == Some(trader_order_id)
+            && message["type"] != "executionReport"
+        {
+            return message;
+        }
+    }
+}
+
+fn assert_signature_accepted(reply: &Value) {
+    if reply["type"] == "error" {
+        let code = reply["code"].as_i64().unwrap_or_default();
+        assert!(
+            ![4000, 4001, 4002, 4004].contains(&code),
+            "the venue refused the request itself: {reply}"
+        );
+    }
+}
+
+fn has_app_access(api_url: &str, wallet: &str) -> bool {
+    let reply: Value = reqwest::blocking::get(format!("{api_url}/user/access-status/{wallet}"))
+        .unwrap()
+        .json()
+        .unwrap();
+    println!("access {reply}");
+    reply["hasAppAccess"] == true
+}
+
+/// `POST /referral/apply`: personal_sign over the canonical JSON of the
+/// request (keys sorted, no whitespace, which `serde_json` gives).
+fn apply_invite(api_url: &str, signer: &HelloTradeSigner, wallet: &str, code: &str) {
+    let timestamp = crate::worker::now_timestamp_ns() / 1_000_000;
+    let nonce = format!("live-check-{timestamp}");
+    let body = json!({"code": code, "walletAddress": wallet});
+    let payload = json!({
+        "body": body, "method": "POST", "nonce": nonce, "path": "/referral/apply",
+        "timestamp": timestamp, "walletAddress": wallet,
+    })
+    .to_string();
+    let signature = signer.personal(payload.as_bytes()).unwrap();
+    let response = reqwest::blocking::Client::new()
+        .post(format!("{api_url}/referral/apply"))
+        .header("x-signature", crate::evm::hex::hex_data(signature))
+        .header("x-timestamp", timestamp.to_string())
+        .header("x-nonce", nonce)
+        .json(&body)
+        .send()
+        .unwrap();
+    println!(
+        "referral/apply {} {}",
+        response.status(),
+        response.text().unwrap()
+    );
+}

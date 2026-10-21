@@ -35,7 +35,7 @@ use tokio::sync::mpsc;
 use tokio::time::{Instant, timeout};
 use tokio_tungstenite::{MaybeTlsStream, WebSocketStream, connect_async, tungstenite::Message};
 
-type Socket = WebSocketStream<MaybeTlsStream<TcpStream>>;
+pub(super) type Socket = WebSocketStream<MaybeTlsStream<TcpStream>>;
 
 /// Bounds connecting and each step of the session handshake.
 const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(15);
@@ -362,7 +362,7 @@ async fn open_session(
 }
 
 /// The instrument's metadata from the public `instruments` channel.
-async fn fetch_instrument(url: &str, native_id: &str) -> Result<Instrument, String> {
+pub(super) async fn fetch_instrument(url: &str, native_id: &str) -> Result<Instrument, String> {
     let mut socket = connect(url).await?;
     send_json(
         &mut socket,
@@ -427,7 +427,7 @@ fn check_no_resting_orders(api_url: &str, account: &str, native_id: &str) -> Res
     Ok(())
 }
 
-async fn connect(url: &str) -> Result<Socket, String> {
+pub(super) async fn connect(url: &str) -> Result<Socket, String> {
     let (socket, _) = within(HANDSHAKE_TIMEOUT, url, async {
         connect_async(url).await.map_err(|error| {
             // A refused upgrade says why in its body, e.g. that trading is
@@ -451,7 +451,7 @@ async fn connect(url: &str) -> Result<Socket, String> {
 
 /// Read until a reply of type `expected`. An `error` reply fails the step;
 /// anything else, such as the resting-order snapshot, is skipped.
-async fn expect_reply(
+pub(super) async fn expect_reply(
     socket: &mut Socket,
     expected: &str,
     limit: Duration,
@@ -478,7 +478,7 @@ fn describe_error(message: &Value) -> String {
     }
 }
 
-async fn next_json(socket: &mut Socket) -> Result<Value, String> {
+pub(super) async fn next_json(socket: &mut Socket) -> Result<Value, String> {
     loop {
         match socket.next().await {
             Some(Ok(Message::Text(text))) => {
@@ -498,7 +498,7 @@ async fn next_json(socket: &mut Socket) -> Result<Value, String> {
     }
 }
 
-async fn send_json(
+pub(super) async fn send_json(
     socket: &mut Socket,
     message: &Value,
 ) -> Result<(), tokio_tungstenite::tungstenite::Error> {

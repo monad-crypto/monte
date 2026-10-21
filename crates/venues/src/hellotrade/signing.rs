@@ -121,6 +121,15 @@ impl HelloTradeSigner {
         })
     }
 
+    /// An EIP-191 `personal_sign` of `message`, as HelloTrade's signed REST
+    /// requests carry it.
+    #[cfg(test)]
+    pub(crate) fn personal(&self, message: &[u8]) -> Result<[u8; 65], String> {
+        self.key
+            .sign_digest(&personal_message_digest(message))
+            .map_err(|e| e.to_string())
+    }
+
     fn typed(
         &self,
         kind: u8,
