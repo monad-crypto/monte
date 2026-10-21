@@ -80,9 +80,9 @@ impl MarketWindow {
 }
 
 /// Opt-in to starting recording from an empty book away from genesis.
-const ALLOW_EMPTY_BOOK_START: &str = "ALLOW_EMPTY_BOOK_START";
+pub(crate) const ALLOW_EMPTY_BOOK_START: &str = "ALLOW_EMPTY_BOOK_START";
 
-fn empty_book_start_allowed() -> bool {
+pub(crate) fn empty_book_start_allowed() -> bool {
     std::env::var(ALLOW_EMPTY_BOOK_START)
         .map(|value| value.trim().eq_ignore_ascii_case("true"))
         .unwrap_or(false)

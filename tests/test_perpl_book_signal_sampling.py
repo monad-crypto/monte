@@ -31,7 +31,12 @@ def write_fixture(root, span=241, end_offset=LAST_OFFSET):
                    MARKET_DATA_ROOT=str(root/'market_data'), START_BLOCK=str(FIRST_BLOCK),
                    END_BLOCK=str(FIRST_BLOCK+end_offset),
                    BATCH_BLOCKS=str(span), AVRO_CODEC='null',
-                   MARKET_DATA_SEGMENT_SPOOL='none')
+                   MARKET_DATA_SEGMENT_SPOOL='none',
+                   # The fake RPC serves logs, not contract state, so the seed
+                   # walk cannot run and there is no archive behind it. A real
+                   # backfill refuses to start empty there; this recording
+                   # genuinely begins with an empty book at FIRST_BLOCK.
+                   ALLOW_EMPTY_BOOK_START='true')
         subprocess.run([str(REPO/'target/debug/perpl_recorder')], cwd=root, env=env,
                        check=True, capture_output=True, text=True)
 

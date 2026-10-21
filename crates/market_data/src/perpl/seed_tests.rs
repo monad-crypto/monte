@@ -1,6 +1,7 @@
 use super::*;
 use crate::evm_rpc::to_hex_quantity;
 use crate::onchain::{BlockRef, OnchainVenue};
+use crate::replay::canonical_market_data_config_path;
 use serde_json::Value as JsonValue;
 
 /// Mainnet MON, whose decimals the walk scales its raw prices and lots by.
@@ -353,4 +354,58 @@ async fn an_unfinalized_block_is_refused() {
     walk_state(&rpc, &instance, finalized, &[mon()])
         .await
         .expect("the finalized head seeds");
+}
+
+/// A market listed later than the seed block does not exist there, and the
+/// contract says so by reverting. The walk has to read that as the empty book
+/// it was, not fail and hand the run an empty book for *every* market.
+///
+/// This is what a regeneration hits: markets 100 and 110 were listed in
+/// October 2026, so any chunk seeding before that covers them.
+///
+/// Live against Monad mainnet. Run with:
+///   PERPL_RPC_HTTP_URL=<archive rpc> cargo test -p algo-mm-market-data \
+///     perpl::seed::tests::a_market_listed_later -- --ignored --nocapture
+#[tokio::test]
+#[ignore]
+async fn a_market_listed_later_seeds_empty_without_failing_the_walk() {
+    // 2026-09-23. Markets 100 and 110 are not listed yet; the other ten are.
+    const BLOCK: u64 = 107_446_718;
+    let url =
+        std::env::var("PERPL_RPC_HTTP_URL").unwrap_or_else(|_| "https://rpc.monad.xyz".to_owned());
+    let rpc = EvmRpcClient::new(url, None, 30).expect("rpc client");
+    let instance = parse_address(DEFAULT_INSTANCE_ADDRESS).expect("instance address");
+    let configs = parse_markets(
+        PerplMarketDataConfigFile::load(&canonical_market_data_config_path(
+            "perpl-market-data.json",
+        ))
+        .expect("config"),
+    )
+    .expect("markets");
+    assert!(
+        configs.len() >= 12,
+        "the canonical config lists every market"
+    );
+
+    let state = walk_state(&rpc, &instance, BLOCK, &configs)
+        .await
+        .expect("an unlisted market must not fail the walk");
+
+    let resting: usize = state.markets.iter().map(|m| m.orders.len()).sum();
+    assert!(resting > 0, "the listed markets should hold resting orders");
+    for id in [100, 110] {
+        let market = state
+            .markets
+            .iter()
+            .find(|m| m.market_id == id)
+            .expect("configured market");
+        assert!(market.orders.is_empty(), "market {id} was not listed yet");
+    }
+    let listed = state
+        .markets
+        .iter()
+        .filter(|m| !m.orders.is_empty())
+        .count();
+    eprintln!("block {BLOCK}: {resting} resting orders across {listed} listed markets");
+    assert!(listed >= 5, "most markets were listed by then");
 }

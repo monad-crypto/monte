@@ -76,6 +76,15 @@ impl EvmRpcClient {
         let envelope: RpcEnvelope<T> = serde_json::from_str(&body)
             .with_context(|| format!("rpc response decode failed for {method}: {body}"))?;
         if let Some(error) = envelope.error {
+            // A revert is the contract answering, not the transport failing,
+            // and a caller may legitimately expect one. Carry it as its own
+            // type so that case can be told apart from an RPC that is down.
+            if error.code == CONTRACT_REVERT_CODE {
+                return Err(anyhow::Error::new(ContractRevert {
+                    method: method.to_string(),
+                    message: error.message,
+                }));
+            }
             bail!(
                 "rpc {method} returned error {}: {}",
                 error.code,
@@ -341,6 +350,38 @@ fn now_timestamp_ns() -> i64 {
 #[derive(Clone)]
 pub struct RpcBlockInfo {
     pub timestamp_ns: i64,
+}
+
+/// JSON-RPC error code for a call the contract reverted.
+const CONTRACT_REVERT_CODE: i64 = 3;
+
+/// An `eth_call` the contract reverted.
+///
+/// Reverting is how the contract says "no such thing" for a view, so a caller
+/// asking about something that may not exist yet needs to tell that apart
+/// from an RPC that failed. Anything else stays an opaque error, because
+/// treating a transport failure as an answer is how a book silently empties.
+#[derive(Debug)]
+pub struct ContractRevert {
+    pub method: String,
+    pub message: String,
+}
+
+impl std::fmt::Display for ContractRevert {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            f,
+            "rpc {} returned error {CONTRACT_REVERT_CODE}: {}",
+            self.method, self.message
+        )
+    }
+}
+
+impl std::error::Error for ContractRevert {}
+
+/// Whether `error` is a contract revert rather than a failure to reach it.
+pub fn is_contract_revert(error: &anyhow::Error) -> bool {
+    error.chain().any(|cause| cause.is::<ContractRevert>())
 }
 
 #[derive(Clone, Debug, Deserialize)]

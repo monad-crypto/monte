@@ -6,10 +6,12 @@
 //! that later logs in the same transaction claim, which [`EventNormalizer`]
 //! holds. The book itself lives in [`book`].
 use super::*;
+use crate::onchain::engine::{ALLOW_EMPTY_BOOK_START, empty_book_start_allowed};
 use crate::onchain::{
     BlockOutput, BlockRef, DatasetSpec, Datasets, MarketKey, OnchainVenue, Seed, SeedBlock,
 };
 use algo_mm_engine::MarketDataUpdate;
+use anyhow::ensure;
 use apache_avro::types::Value as AvroValue;
 use serde_json::{Value as JsonValue, json};
 use std::path::Path;
@@ -294,6 +296,22 @@ impl OnchainVenue for PerplVenue {
             // The book comes from the archive; the side and type of orders
             // that expired long ago cannot, so they have their own file.
             expired::load_into(root, &mut seed.state)?;
+        }
+        // A bounded backfill writes into a root of its own, so "the archive
+        // has nothing" is the normal case, not evidence the book is empty.
+        // Starting empty there would record every resting order as absent for
+        // the whole range and look like ordinary output while doing it.
+        if let (Some(at), None) = (at, seed.as_ref()) {
+            ensure!(
+                walk.is_none() || empty_book_start_allowed(),
+                "PERPL: cannot seed a backfill at block {}: the chain walk failed and the \
+                 archive under {} holds nothing to fall back to. Starting from an empty \
+                 book would silently record every resting order as absent for the whole \
+                 range. Fix the RPC, or set {ALLOW_EMPTY_BOOK_START}=true if the book \
+                 really is empty there.",
+                at.number,
+                root.display()
+            );
         }
         // A resume: the archive named the block, so read that block's book
         // from the chain rather than carrying the snapshot's own orders.

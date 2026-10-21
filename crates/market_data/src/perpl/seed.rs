@@ -30,6 +30,7 @@
 //! <https://github.com/PerplFoundation/dex-sdk/blob/main/crates/sdk/abi/dex/Exchange.json>
 use super::*;
 use crate::evm_abi::word_u128;
+use crate::evm_rpc::is_contract_revert;
 use crate::evm_rpc::to_hex_quantity;
 use algo_mm_venues::evm::abi::function_selector_hex as selector;
 use anyhow::ensure;
@@ -282,6 +283,10 @@ pub(super) async fn walk_market(
         market_id: config.id,
         ..Default::default()
     };
+    // The count comes first: it is the cheapest call that says whether the
+    // market exists at this block, and it is the figure the walk must
+    // reproduce anyway.
+    let expected = order_count(rpc, instance_address, block_number, config.id).await?;
     let mut price = next_price_above(rpc, instance_address, block_number, config.id, 0).await?;
     let mut levels = 0;
     while let Some(occupied) = price {
@@ -316,7 +321,6 @@ pub(super) async fn walk_market(
         price = next_price_above(rpc, instance_address, block_number, config.id, occupied).await?;
         levels += 1;
     }
-    let expected = order_count(rpc, instance_address, block_number, config.id).await?;
     let walked = u64::try_from(market.orders.len()).unwrap_or(u64::MAX);
     ensure!(
         walked == expected,
@@ -349,14 +353,33 @@ pub(super) async fn walk_state(
              market with the empty book it had there"
         );
     }
+    let empty = |config: &MarketConfig| PerplMarketState {
+        market_id: config.id,
+        ..Default::default()
+    };
     let mut markets = Vec::with_capacity(configs.len());
     for config in configs {
-        let mut market = match deployed {
-            true => walk_market(rpc, instance_address, block_number, config).await?,
-            false => PerplMarketState {
-                market_id: config.id,
-                ..Default::default()
-            },
+        let mut market = if deployed {
+            match walk_market(rpc, instance_address, block_number, config).await {
+                Ok(market) => market,
+                // A market listed later than this block does not exist here,
+                // and the contract says so by reverting. Its book is empty,
+                // which is the truth rather than a failure to read one. Only
+                // a revert means that: anything else is the RPC failing, and
+                // seeding an empty book on that is how a book silently
+                // empties.
+                Err(error) if is_contract_revert(&error) => {
+                    eprintln!(
+                        "PERPL: market {} is not listed at block {block_number}; seeding it \
+                         with the empty book it had there",
+                        config.id
+                    );
+                    empty(config)
+                }
+                Err(error) => return Err(error),
+            }
+        } else {
+            empty(config)
         };
         // The engine prunes at the end of every block with `number + 1`,
         // because an order stays executable through its expiry block.
