@@ -81,6 +81,42 @@ pub fn address_hex(address: &[u8; 20]) -> String {
     hex_data(address)
 }
 
+/// An address in EIP-55 mixed-case checksum form, as wallets display it.
+pub fn checksum_address_hex(address: &[u8; 20]) -> String {
+    use sha3::{Digest, Keccak256};
+    let lower = hex::encode(address);
+    let hash = Keccak256::digest(lower.as_bytes());
+    let mut output = String::with_capacity(42);
+    output.push_str("0x");
+    for (index, digit) in lower.chars().enumerate() {
+        let nibble = (hash[index / 2] >> if index % 2 == 0 { 4 } else { 0 }) & 0x0f;
+        output.push(if nibble >= 8 {
+            digit.to_ascii_uppercase()
+        } else {
+            digit
+        });
+    }
+    output
+}
+
 pub fn hash_hex(hash: &[u8; 32]) -> String {
     hex_data(hash)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn checksum_address_matches_eip55_vectors() {
+        for expected in [
+            "0x5aAeb6053F3E94C9b9A09f33669435E7Ef1BeAed",
+            "0xfB6916095ca1df60bB79Ce92cE3Ea74c37c5d359",
+            "0xdbF03B407c01E7cD3CBea99509d93f8DDDC8C6FB",
+            "0xD1220A0cf47c7B9Be7A2E6BA89F429762e7b9aDb",
+        ] {
+            let address = parse_address(expected).unwrap();
+            assert_eq!(checksum_address_hex(&address), expected);
+        }
+    }
 }

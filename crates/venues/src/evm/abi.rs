@@ -30,6 +30,20 @@ pub fn uint_word(value: u128) -> Word {
     word
 }
 
+/// A signed integer as a two's-complement `int256` word.
+pub fn int_word(value: i128) -> Word {
+    let mut word = if value < 0 { [0xff; 32] } else { [0; 32] };
+    word[16..].copy_from_slice(&value.to_be_bytes());
+    word
+}
+
+/// An address left-padded to a word.
+pub fn address_word(address: &[u8; 20]) -> Word {
+    let mut word = [0; 32];
+    word[12..].copy_from_slice(address);
+    word
+}
+
 pub fn push_word_u128(output: &mut Vec<u8>, value: u128) {
     output.extend_from_slice(&uint_word(value));
 }

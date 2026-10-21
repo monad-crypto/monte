@@ -1,4 +1,5 @@
-//! A local secp256k1 key signing typed EIP-1559 transactions.
+//! A local secp256k1 key signing typed EIP-1559 transactions and 32-byte
+//! digests, such as EIP-712 typed data and EIP-191 messages.
 
 use super::EvmError;
 use super::hex::decode_hex_data;
@@ -33,6 +34,19 @@ impl EvmLocalSigner {
 
     pub(crate) fn address_hex(&self) -> String {
         format!("0x{}", hex::encode(self.address))
+    }
+
+    /// A 65-byte `r ‖ s ‖ v` signature over `digest`, with low `s` and `v`
+    /// 27 or 28, as `eth_sign`, `personal_sign`, and `eth_signTypedData` return.
+    pub(crate) fn sign_digest(&self, digest: &[u8; 32]) -> Result<[u8; 65], EvmError> {
+        let (signature, recovery_id) = self
+            .signing_key
+            .sign_prehash_recoverable(digest)
+            .map_err(|error| EvmError::new(format!("failed to sign digest: {error}")))?;
+        let mut output = [0u8; 65];
+        output[..64].copy_from_slice(&signature.to_bytes());
+        output[64] = 27 + u8::from(recovery_id.is_y_odd());
+        Ok(output)
     }
 
     pub(crate) fn sign_eip1559(
@@ -196,6 +210,74 @@ mod tests {
 
         assert_eq!(raw[0], 0x02);
         assert!(raw.len() > transaction.rlp_unsigned().len());
+    }
+
+    /// The EIP-712 example: Cow signs a Mail to Bob.
+    #[test]
+    fn signs_the_eip712_reference_mail() {
+        use crate::evm::abi::{Word, address_word};
+        use crate::evm::eip712::{Eip712Domain, struct_hash, typed_data_digest};
+        use crate::evm::hex::{decode_hex_data, parse_address};
+        use sha3::{Digest, Keccak256};
+
+        let person = |name: &str, wallet: &str| -> Word {
+            struct_hash(
+                "Person(string name,address wallet)",
+                &[
+                    Keccak256::digest(name).into(),
+                    address_word(&parse_address(wallet).unwrap()),
+                ],
+            )
+        };
+        let mail = struct_hash(
+            "Mail(Person from,Person to,string contents)Person(string name,address wallet)",
+            &[
+                person("Cow", "0xCD2a3d9F938E13CD947Ec05AbC7FE734Df8DD826"),
+                person("Bob", "0xbBbBBBBbbBBBbbbBbbBbbbbBBbBbbbbBbBbbBBbB"),
+                Keccak256::digest("Hello, Bob!").into(),
+            ],
+        );
+        let domain = Eip712Domain {
+            name: "Ether Mail".into(),
+            version: "1".into(),
+            chain_id: 1,
+            verifying_contract: parse_address("0xCcCCccccCCCCcCCCCCCcCcCccCcCCCcCcccccccC")
+                .unwrap(),
+        };
+        let digest = typed_data_digest(&domain.separator(), &mail);
+        assert_eq!(
+            hex::encode(digest),
+            "be609aee343fb3c4b28e1df9e632fca64fcfaede20f02e86244efddf30957bd2"
+        );
+
+        // The spec's private key for Cow: keccak256("cow").
+        let signer =
+            EvmLocalSigner::from_private_key_hex(&hex::encode(Keccak256::digest("cow"))).unwrap();
+        let signature = signer.sign_digest(&digest).unwrap();
+        let expected = decode_hex_data(
+            "0x4355c47d63924e8a72e509b65029052eb6c299d53a04e167c5775fd466751c9d\
+             07299936d304c153f6443dfa05f40ff007d72911b6f72307f996231605b915621c",
+        )
+        .unwrap();
+        assert_eq!(signature.as_slice(), expected.as_slice());
+    }
+
+    #[test]
+    fn personal_sign_matches_a_known_signature() {
+        use crate::evm::eip712::personal_message_digest;
+        // eth_account `Account.from_key(0x...01).sign_message("hello")`.
+        let signer = EvmLocalSigner::from_private_key_hex(
+            "0x0000000000000000000000000000000000000000000000000000000000000001",
+        )
+        .unwrap();
+        let signature = signer
+            .sign_digest(&personal_message_digest(b"hello"))
+            .unwrap();
+        assert_eq!(
+            hex::encode(signature),
+            "e5ddc160e4c8f92de507c7db9b982d4f9b7197bfa421864aeadc586bc96b09ae\
+             0ba0c5b131650ae4994cff1839341d00f3735ef5abc62ac8fe2cf50f65208e2a1b"
+        );
     }
 
     #[test]
