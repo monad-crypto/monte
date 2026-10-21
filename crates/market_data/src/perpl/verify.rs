@@ -12,7 +12,7 @@
 //! so agreement is evidence from outside the thing being tested.
 use super::*;
 use crate::avro_files::discover_avro_files_at_or_before;
-use crate::evm_rpc::EvmRpcClient;
+use crate::evm_rpc::{EvmRpcClient, is_contract_revert};
 
 /// What a single snapshot comparison found.
 pub(super) struct Mismatch {
@@ -74,7 +74,17 @@ async fn compare_at(
     archived: &PerplMarketState,
     block_number: u64,
 ) -> Result<Mismatch> {
-    let mut chain = seed::walk_market(rpc, instance_address, block_number, config).await?;
+    // A market listed later than this block does not exist here and the
+    // contract reverts. Its book was empty, so compare against that: an
+    // archive holding orders there is itself the mismatch worth reporting.
+    let mut chain = match seed::walk_market(rpc, instance_address, block_number, config).await {
+        Ok(chain) => chain,
+        Err(error) if is_contract_revert(&error) => PerplMarketState {
+            market_id: config.id,
+            ..Default::default()
+        },
+        Err(error) => return Err(error),
+    };
     // The recorder drops an expired order at the end of its expiry block, so
     // the archive's book is the walk minus what expired by then. Without this
     // every snapshot would differ by orders the contract has not collected.
