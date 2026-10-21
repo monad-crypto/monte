@@ -134,16 +134,26 @@ impl PerplHistoricalSource {
 
 /// Seed `book` from a recovered snapshot: drop orders already expired at its
 /// position, and return the snapshot update and that position.
+///
+/// A market that has seen no event records no position, which the snapshot
+/// writes as null and the recovery parser reads back as block 0. No Perpl
+/// event sits in block 0, so that means "unknown": the caller must not ask
+/// the archive to cover an incremental window before the snapshot, nor let
+/// the events in it replay on top of the book it seeds.
 fn seed_book(
     book: &mut PerplMarketState,
     mut seed: PerplMarketState,
     config: &MarketConfig,
     snapshot_ns: i64,
 ) -> Result<(MarketDataUpdate, Option<ChainPosition>)> {
-    let position = seed.last_position.as_ref().map(|position| ChainPosition {
-        block_number: position.block_number,
-        log_index: position.log_index,
-    });
+    let position = seed
+        .last_position
+        .as_ref()
+        .filter(|position| position.block_number != 0)
+        .map(|position| ChainPosition {
+            block_number: position.block_number,
+            log_index: position.log_index,
+        });
     if let Some(position) = position {
         seed.prune_expired_before(config, position.block_number, snapshot_ns, None)?;
     }

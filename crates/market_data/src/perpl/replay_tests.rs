@@ -155,6 +155,37 @@ fn snapshot_ignores_orders_expired_before_snapshot_block() {
 }
 
 #[test]
+fn snapshot_without_a_recorded_position_seeds_no_position() {
+    // A market that had seen no event snapshots a null position, which the
+    // recovery parser reads back as block 0. Reporting that as a real
+    // position would require the archive to cover the ten seconds before the
+    // snapshot, and would replay those events on top of the book it seeds.
+    for last_position in [
+        None,
+        Some(PersistedPosition {
+            block_number: 0,
+            log_index: 0,
+            transaction_hash_hex: String::new(),
+        }),
+    ] {
+        let mut seed = PerplMarketState {
+            last_position,
+            ..PerplMarketState::default()
+        };
+        seed.apply(
+            &mon(),
+            BookEvent::Place(order(25, 1, BookSide::Buy, 18_800, 100)),
+            &at(1, 1),
+        )
+        .unwrap();
+        let mut book = PerplMarketState::default();
+        let (snapshot, position) = seed_book(&mut book, seed, &mon(), 1).unwrap();
+        assert_eq!(position, None);
+        assert_eq!(snapshot.as_book_snapshot().unwrap().bids.len(), 1);
+    }
+}
+
+#[test]
 fn events_prune_orders_expired_before_event_block() {
     let mut book = PerplMarketState::default();
     let expiring = BookOrder {
@@ -317,8 +348,7 @@ fn rows_read_remaining_lots_skip_remaining_locks_and_remove_failed_settlements()
     ));
 }
 
-fn apply_to_feed(book: &mut PerplMarketState, feed: &mut Feed, updates: Vec<MarketDataUpdate>) {
-    let _ = book;
+fn apply_to_feed(feed: &mut Feed, updates: Vec<MarketDataUpdate>) {
     for update in updates {
         if let Some(snapshot) = update.as_book_snapshot() {
             *feed = Feed::from_levels(INSTRUMENT, snapshot.bids.clone(), snapshot.asks.clone());
@@ -337,16 +367,16 @@ fn expiry_removes_downstream_order_even_on_unrelated_event() {
         ..order(7, 1, BookSide::Buy, 100_000_000, 10)
     };
     let updates = replay(&mut book, at(9, 9), Some(BookEvent::Place(expiring)));
-    apply_to_feed(&mut book, &mut feed, updates);
+    apply_to_feed(&mut feed, updates);
     let updates = replay(
         &mut book,
         at(11, 11),
         Some(BookEvent::Place(order(7, 2, BookSide::Buy, 99_000_000, 10))),
     );
-    apply_to_feed(&mut book, &mut feed, updates);
+    apply_to_feed(&mut feed, updates);
     assert_eq!(feed.buy_book().best().unwrap().price, 99.0);
     let updates = replay(&mut book, at(12, 12), cancel(7, 1));
-    apply_to_feed(&mut book, &mut feed, updates);
+    apply_to_feed(&mut feed, updates);
     assert_eq!(feed.buy_book().best().unwrap().price, 99.0);
 }
 
@@ -368,7 +398,7 @@ fn snapshot_and_deltas_keep_venue_queue_order() {
     let mut book = PerplMarketState::default();
     let mut feed = Feed::new(INSTRUMENT);
     let (snapshot, _) = seed_book(&mut book, seed, &mon(), 1).unwrap();
-    apply_to_feed(&mut book, &mut feed, vec![snapshot]);
+    apply_to_feed(&mut feed, vec![snapshot]);
     let ids = |feed: &Feed| {
         feed.buy_book()
             .best()
@@ -392,7 +422,7 @@ fn snapshot_and_deltas_keep_venue_queue_order() {
             20,
         ))),
     );
-    apply_to_feed(&mut book, &mut feed, updates);
+    apply_to_feed(&mut feed, updates);
     assert_eq!(ids(&feed), vec!["7:2", "7:50"]);
     let updates = replay(
         &mut book,
@@ -405,7 +435,7 @@ fn snapshot_and_deltas_keep_venue_queue_order() {
             5,
         ))),
     );
-    apply_to_feed(&mut book, &mut feed, updates);
+    apply_to_feed(&mut feed, updates);
     assert_eq!(ids(&feed), vec!["7:2", "7:50"]);
 }
 
