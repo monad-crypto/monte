@@ -409,8 +409,12 @@ self-trade prevention, is reported as an expiry. A modify is sent as a cancel
 and then a new order: HelloTrade's `replaceOrder` keeps the old order's IDs,
 which the order manager's separate old and new orders cannot follow.
 
-Requests are paced to stay under HelloTrade's 20 per second per wallet. A
-fill the strategy did not place, a busted fill, a liquidation, an error that
+Requests are sent as the strategy makes them; nothing paces them locally.
+HelloTrade allows 20 requests in any rolling second and 3,000 signed requests
+per rolling 5 minutes per wallet (cancels get twice that). A request over
+either limit comes back as a rejection (error 4029 or 4035): a submit counts
+toward the submit-reject policy, and a cancel toward the cancel-reject policy.
+A fill the strategy did not place, a busted fill, a liquidation, an error that
 names no order, or a lost or silent connection is fatal: the position may no
 longer match the venue. On a fatal the venue cancels every order on the
 instrument, over a new session if the connection is gone, then refuses further

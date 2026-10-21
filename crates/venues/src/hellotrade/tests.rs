@@ -695,24 +695,35 @@ fn the_live_venue_trades_and_cancels_everything_when_the_connection_drops() {
     );
 }
 
+/// Requests go out as they come, with no local pacing; one over HelloTrade's
+/// rate limit comes back as a rejection.
 #[test]
-fn the_live_venue_paces_requests_under_the_rate_limit() {
+fn the_live_venue_sends_a_burst_at_once_and_cancels_on_drop() {
     let mock = MockVenue::start();
     let mut venue = spawn_live_venue(live_config(&mock.url), signer()).unwrap();
     mock.expect("subscribeTrading");
     let started = Instant::now();
-    for index in 0..20 {
+    let mut ids = Vec::new();
+    for index in 0..25 {
         venue
             .submit(submit(&format!("o{index}"), Side::Buy, 65000.0, 0.01))
             .unwrap();
     }
-    for _ in 0..18 {
-        mock.expect("placeOrder");
+    for _ in 0..25 {
+        ids.push(mock.expect("placeOrder")["traderOrderId"].as_u64().unwrap());
     }
-    assert!(started.elapsed() < Duration::from_millis(900));
-    mock.expect("placeOrder");
-    assert!(started.elapsed() >= Duration::from_millis(900));
-    mock.expect("placeOrder");
+    assert!(started.elapsed() < Duration::from_millis(500));
+
+    mock.send(json!({
+        "type": "error", "code": 4029, "message": "Rate limit exceeded",
+        "traderOrderId": ids[24], "instrument": "BTC",
+    }));
+    let events = wait_for(&mut venue, |events| !events.is_empty());
+    assert!(matches!(
+        events.as_slice(),
+        [OrderEvent::Rejected { internal_order_id, reason, .. }]
+            if internal_order_id.as_str() == "o24" && reason.contains("4029")
+    ));
 
     // Dropping the venue with orders open cancels them.
     drop(venue);

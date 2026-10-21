@@ -3,8 +3,9 @@
 //! Startup reads the instrument's units from the public `instruments`
 //! channel, refuses an account that already has resting orders on it, then
 //! authenticates and subscribes to execution reports. After that the worker
-//! sends the strategy's requests, paced under the venue's request rate, and
-//! turns replies and execution reports into order events.
+//! sends the strategy's requests as they come and turns replies and execution
+//! reports into order events. Nothing paces requests here: one over the
+//! venue's rate limit comes back as a rejection like any other.
 //!
 //! A replace is sent as a cancel and then a new order. HelloTrade's own
 //! `replaceOrder` keeps the order's IDs, which the order manager's separate
@@ -31,7 +32,7 @@ use std::sync::mpsc as std_mpsc;
 use std::time::Duration;
 use tokio::net::TcpStream;
 use tokio::sync::mpsc;
-use tokio::time::{Instant, sleep_until, timeout};
+use tokio::time::{Instant, timeout};
 use tokio_tungstenite::{MaybeTlsStream, WebSocketStream, connect_async, tungstenite::Message};
 
 type Socket = WebSocketStream<MaybeTlsStream<TcpStream>>;
@@ -44,9 +45,6 @@ const STARTUP_TIMEOUT: Duration = Duration::from_secs(60);
 const HEARTBEAT_INTERVAL: Duration = Duration::from_secs(10);
 /// No frame at all for this long means the connection is dead.
 const SILENCE_LIMIT: Duration = Duration::from_secs(30);
-/// HelloTrade allows 20 requests in any rolling second per wallet; keep a
-/// margin for clock differences.
-const REQUESTS_PER_SECOND: usize = 18;
 /// How long a closing cancel-all waits for its acknowledgment.
 const CANCEL_ALL_TIMEOUT: Duration = Duration::from_secs(5);
 
@@ -142,7 +140,6 @@ async fn run_worker(
         commands,
         output,
         outbox: VecDeque::new(),
-        rate: RequestRate::default(),
         last_frame: Instant::now(),
     }
     .run()
@@ -165,9 +162,8 @@ struct Session {
     socket: Socket,
     commands: mpsc::Receiver<WorkerCommand>,
     output: WorkerOutput,
-    /// Requests waiting for room under the request rate, oldest first.
+    /// Requests to send, oldest first.
     outbox: VecDeque<Value>,
-    rate: RequestRate,
     last_frame: Instant,
 }
 
@@ -209,11 +205,6 @@ impl Session {
             if let Err(end) = self.flush().await {
                 return end;
             }
-            let wake = if self.outbox.is_empty() {
-                None
-            } else {
-                self.rate.ready_at(Instant::now())
-            };
             tokio::select! {
                 frame = self.socket.next() => {
                     if let Err(end) = self.on_frame(frame).await {
@@ -224,7 +215,6 @@ impl Session {
                     Some(command) => self.on_command(command),
                     None => return SessionEnd::Shutdown,
                 },
-                _ = sleep_until(wake.unwrap_or_else(Instant::now)), if wake.is_some() => {}
                 _ = heartbeat.tick() => {
                     if self.last_frame.elapsed() > SILENCE_LIMIT {
                         return fatal_disconnected(format!(
@@ -306,11 +296,8 @@ impl Session {
         Ok(())
     }
 
-    /// Send queued requests while the request rate has room.
     async fn flush(&mut self) -> Result<(), SessionEnd> {
-        while !self.outbox.is_empty() && self.rate.ready_at(Instant::now()).is_none() {
-            let message = self.outbox.pop_front().expect("outbox is not empty");
-            self.rate.record(Instant::now());
+        while let Some(message) = self.outbox.pop_front() {
             if let Err(error) = send_json(&mut self.socket, &message).await {
                 return Err(fatal_disconnected(format!(
                     "HelloTrade send failed: {error}"
@@ -526,28 +513,4 @@ async fn within<T>(
     timeout(limit, future)
         .await
         .map_err(|_| format!("timed out waiting for {what}"))?
-}
-
-/// The requests sent in the last second, so the next waits for room.
-#[derive(Default)]
-struct RequestRate {
-    sent: VecDeque<Instant>,
-}
-
-impl RequestRate {
-    /// When the next request may go, or `None` if it may go now.
-    fn ready_at(&mut self, now: Instant) -> Option<Instant> {
-        while self
-            .sent
-            .front()
-            .is_some_and(|sent| now.duration_since(*sent) >= Duration::from_secs(1))
-        {
-            self.sent.pop_front();
-        }
-        (self.sent.len() >= REQUESTS_PER_SECOND).then(|| self.sent[0] + Duration::from_secs(1))
-    }
-
-    fn record(&mut self, now: Instant) {
-        self.sent.push_back(now);
-    }
 }
