@@ -183,33 +183,34 @@ order count against `getOrderIdIndex`. A walk that does not reproduce that
 count fails rather than seeding a short book. Orders past their expiry block
 still rest on chain, so the seed prunes them the way the end of a block does.
 
-The walk needs `eth_call` state at `START_BLOCK - 1`. It asks for the block
-by hash first (EIP-1898), so a reorg fails the call rather than seeding from
-an orphan. Nodes index block hashes for a shorter span than they keep state,
-so when the hash is refused the walk falls back to naming the block by number
-and says so:
+The walk needs `eth_call` state at `START_BLOCK - 1`, and names that block by
+number. That is sound because the recorder only ever reads finalized blocks —
+follow mode records up to `finalized_after`, a bounded run asserts its
+`END_BLOCK` is finalized — and a finalized number names one block. The walk
+checks that invariant itself and refuses a block past the finalized head.
+
+Pinning by block hash (EIP-1898) would not add anything, because the hash
+comes from the same node the call goes to: it closes only a reorg between
+reading the header and making the call, which finality already rules out. It
+would cost reach, because nodes index hashes for far less time than they keep
+state — `rpc-mainnet.monadinfra.com` indexes about 56 days of hashes but
+serves state for all of Perpl's history.
+
+**An archive RPC is still required.** `rpc.monad.xyz` holds roughly 1.6M
+blocks of state, about six days, so it can only walk recent blocks. The Perpl
+instance was deployed at block **54,773,010** (2026-02-11); an archive RPC
+serves state from before that through the head, so any Perpl window can be
+walked.
+
+A chunk whose seed block is before the deploy block logs
 
 ```
-PERPL: block <n> is past this RPC's block-hash index; reading its state by
-number instead, which is the same block once finalized
+PERPL: the exchange is not deployed at block <n>; seeding every market with
+the empty book it had there
 ```
 
-That is expected for historical backfills and is not a problem: a backfill
-only reads finalized blocks, where a number names one block.
-
-**The archive RPC matters here.** Measured against
-`rpc-mainnet.monadinfra.com`:
-
-| | block hash | block number |
-| --- | --- | --- |
-| `rpc.monad.xyz` | ~1.6M blocks (~6 days) | ~1.6M blocks |
-| archive RPC | ~16.1M blocks (~56 days) | all of Perpl's history |
-
-The Perpl instance was deployed at block **54,773,010** (2026-02-11), and the
-archive serves state from before that through the head, so any Perpl window
-can be walked. A backfill starting before the deploy block has an empty book
-by construction and needs no seed; the walk reports that case distinctly from
-a missing-state one.
+and seeds empty, which is what the book actually was. Expect that line for
+the first chunk of a full regeneration and nowhere else.
 
 On `rpc.monad.xyz` a walk older than about six days fails and falls back to
 the archive:
@@ -230,18 +231,16 @@ carrying it forward; re-seeding from the snapshot's own orders is how the
 makers a failed settlement removed survived every restart from May 2026 until
 they were found.
 
-A resume has only a block number, not a hash, so it walks number-pinned. That
-is safe because the recorder follows finalized blocks. A recorder with no
-`RPC_URL` state to walk, or one whose newest snapshot predates
-`snapshotBlockNumber` and so names no block, reads the archived book as
-before.
+A recorder with no `RPC_URL` state to walk, or one whose newest snapshot
+predates `snapshotBlockNumber` and so names no block, reads the archived book
+as before.
 
 Cost, measured against mainnet: one walk is about two `eth_call`s per occupied
 price level. BTC, the deepest market, took 546 calls and 25s serially on the
 public RPC; the smaller markets take 60-95 calls each. That is a per-run
 startup cost, paid once per parallel chunk.
 
-The walk is validated live by two ignored tests:
+The walk is validated live by three ignored tests:
 
 ```bash
 PERPL_RPC_HTTP_URL=<archive rpc> \
@@ -250,7 +249,9 @@ PERPL_RPC_HTTP_URL=<archive rpc> \
 
 `walking_the_chain_reproduces_the_books_order_count` checks a walk against
 `getOrderIdIndex` and that the pruned book is uncrossed.
-`a_walked_book_plus_its_logs_is_the_later_walk` walks at one block, applies
+`an_unfinalized_block_is_refused` checks the invariant that lets a block be
+named by number. `a_walked_book_plus_its_logs_is_the_later_walk` walks at one
+block, applies
 every block after it through the recorder's own reducer, and asserts the
 result equals an independent walk at the later block. That equality is the
 premise parallel backfill rests on. Set `PERPL_SEED_TEST_BLOCK` to run it

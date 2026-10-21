@@ -71,18 +71,9 @@ impl PerplVenue {
         &self,
         root: &Path,
         rpc: &EvmRpcClient,
-        block_hash: Option<&str>,
         block_number: u64,
     ) -> Result<Option<Seed<PerplState>>> {
-        match seed::walk_state(
-            rpc,
-            &self.instance_address,
-            block_hash,
-            block_number,
-            &self.configs,
-        )
-        .await
-        {
+        match seed::walk_state(rpc, &self.instance_address, block_number, &self.configs).await {
             Ok(mut state) => {
                 // The walk holds the orders that expired but have not been
                 // collected yet; a change request can still name one the
@@ -293,10 +284,7 @@ impl OnchainVenue for PerplVenue {
             _ => None,
         };
         if let (Some(at), Some(rpc)) = (at, walk) {
-            if let Some(seed) = self
-                .walked_seed(root, rpc, Some(&at.hash), at.number)
-                .await?
-            {
+            if let Some(seed) = self.walked_seed(root, rpc, at.number).await? {
                 return Ok(Some(seed));
             }
         }
@@ -320,7 +308,7 @@ impl OnchainVenue for PerplVenue {
         ) = (at, walk, seed.as_ref())
         {
             let block = *block;
-            if let Some(walked) = self.walked_seed(root, rpc, None, block).await? {
+            if let Some(walked) = self.walked_seed(root, rpc, block).await? {
                 return Ok(Some(walked));
             }
         }

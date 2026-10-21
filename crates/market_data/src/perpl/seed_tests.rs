@@ -141,20 +141,11 @@ async fn walking_the_chain_reproduces_the_books_order_count() {
         std::env::var("PERPL_RPC_HTTP_URL").unwrap_or_else(|_| "https://rpc.monad.xyz".to_owned());
     let rpc = EvmRpcClient::new(url, None, 30).expect("rpc client");
     let instance = parse_address(DEFAULT_INSTANCE_ADDRESS).expect("instance address");
-    let latest = rpc.block_number().await.expect("block number");
     // Past the finality lag, and well inside the node's state window.
-    let target = latest - 20;
-    let block: JsonValue = rpc
-        .rpc(
-            "eth_getBlockByNumber",
-            serde_json::json!([to_hex_quantity(target), false]),
-        )
-        .await
-        .expect("block");
-    let hash = block["hash"].as_str().expect("block hash").to_owned();
+    let target = rpc.block_number().await.expect("block number") - 20;
 
     let config = mon();
-    let market = walk_market(&rpc, &instance, &BlockPin::Hash(hash.clone()), &config)
+    let market = walk_market(&rpc, &instance, target, &config)
         .await
         .expect("walk (also checks the order-id index count)");
     assert!(!market.orders.is_empty(), "MON should hold resting orders");
@@ -170,7 +161,7 @@ async fn walking_the_chain_reproduces_the_books_order_count() {
     );
     // Expired orders still rest in the walk, so the raw book can read as
     // crossed; `walk_state` is what prunes them.
-    let state = walk_state(&rpc, &instance, Some(&hash), target, &[config.clone()])
+    let state = walk_state(&rpc, &instance, target, &[config.clone()])
         .await
         .expect("walk state");
     let pruned = state.markets[0]
@@ -233,8 +224,7 @@ async fn a_walked_book_plus_its_logs_is_the_later_walk() {
         }
     };
 
-    let (from_hash, _) = hash_at(from).await;
-    let mut state = walk_state(&rpc, &instance, Some(&from_hash), from, &configs)
+    let mut state = walk_state(&rpc, &instance, from, &configs)
         .await
         .expect("seed walk");
 
@@ -267,8 +257,7 @@ async fn a_walked_book_plus_its_logs_is_the_later_walk() {
             .expect("apply block");
     }
 
-    let (to_hash, _) = hash_at(to).await;
-    let expected = walk_state(&rpc, &instance, Some(&to_hash), to, &configs)
+    let expected = walk_state(&rpc, &instance, to, &configs)
         .await
         .expect("target walk");
 
@@ -336,65 +325,32 @@ fn the_chain_walk_is_on_unless_a_run_turns_it_off() {
     unsafe { env::remove_var(WALK_ENV) };
 }
 
-/// A resume has only the block number its newest snapshot names, so it walks
-/// without a hash. That path has to reach the same book the hash-pinned walk
-/// does, or a restart would heal into a different book than a backfill.
+/// Everything names its block by number, which only holds up while the block
+/// is final. A walk past the finalized head has to refuse rather than seed a
+/// book that can still be replaced.
 ///
 /// Live against Monad mainnet. Run with:
 ///   PERPL_RPC_HTTP_URL=<archive rpc> cargo test -p algo-mm-market-data \
-///     perpl::seed::tests::a_resume_walk -- --ignored --nocapture
+///     perpl::seed::tests::an_unfinalized -- --ignored --nocapture
 #[tokio::test]
 #[ignore]
-async fn a_resume_walk_without_a_hash_reads_the_same_book() {
+async fn an_unfinalized_block_is_refused() {
     let url =
         std::env::var("PERPL_RPC_HTTP_URL").unwrap_or_else(|_| "https://rpc.monad.xyz".to_owned());
     let rpc = EvmRpcClient::new(url, None, 30).expect("rpc client");
     let instance = parse_address(DEFAULT_INSTANCE_ADDRESS).expect("instance address");
-    let configs = vec![mon()];
 
-    // Near the head, where both pins are answerable, so the two walks can be
-    // compared at all.
-    let target = rpc.block_number().await.expect("block number") - 20;
-    let block: JsonValue = rpc
-        .rpc(
-            "eth_getBlockByNumber",
-            serde_json::json!([to_hex_quantity(target), false]),
-        )
-        .await
-        .expect("block");
-    let hash = block["hash"].as_str().expect("block hash").to_owned();
-
-    let resting = |state: &PerplState| {
-        let mut orders: Vec<_> = state.markets[0]
-            .orders
-            .iter()
-            .map(|(key, order)| {
-                (
-                    key.account_id,
-                    key.order_id,
-                    order.price_raw.clone(),
-                    order.lot_raw.clone(),
-                )
-            })
-            .collect();
-        orders.sort();
-        orders
+    let (finalized, _) = rpc.finalized_head().await.expect("finalized head");
+    let error = match walk_state(&rpc, &instance, finalized + 1_000, &[mon()]).await {
+        Err(error) => error,
+        Ok(_) => panic!("a block past the finalized head must not seed a book"),
     };
-    let pinned = walk_state(&rpc, &instance, Some(&hash), target, &configs)
-        .await
-        .expect("hash-pinned walk");
-    let resumed = walk_state(&rpc, &instance, None, target, &configs)
-        .await
-        .expect("number-pinned walk");
-
-    eprintln!("block {target}: {} resting orders", resting(&pinned).len());
-    assert_eq!(resting(&pinned), resting(&resumed));
-    // The position a resume writes back has to name the block it walked.
-    assert_eq!(
-        resumed.markets[0]
-            .last_position
-            .as_ref()
-            .map(|position| position.block_number),
-        Some(target)
+    assert!(
+        error.to_string().contains("has only finalized"),
+        "{error:#}"
     );
+    // The finalized head itself is fine, which is what every seed uses.
+    walk_state(&rpc, &instance, finalized, &[mon()])
+        .await
+        .expect("the finalized head seeds");
 }

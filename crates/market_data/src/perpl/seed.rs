@@ -18,6 +18,14 @@
 //! Orders the contract has not yet collected still rest in the walk, so the
 //! caller prunes by expiry exactly as the recorder does at the end of a block.
 //!
+//! Every call names its block by number. That is sound because the recorder
+//! reads only finalized blocks, where a number names one block, which
+//! [`ensure_finalized`] checks. Pinning by block hash (EIP-1898) would not
+//! add anything: the hash comes from the same node the call goes to, so it
+//! closes only a reorg between reading the header and making the call, which
+//! finality already rules out. It would cost reach, because nodes index
+//! hashes for far less time than they keep state.
+//!
 //! Perpl Exchange ABI:
 //! <https://github.com/PerplFoundation/dex-sdk/blob/main/crates/sdk/abi/dex/Exchange.json>
 use super::*;
@@ -25,7 +33,7 @@ use crate::evm_abi::word_u128;
 use crate::evm_rpc::to_hex_quantity;
 use algo_mm_venues::evm::abi::function_selector_hex as selector;
 use anyhow::ensure;
-use serde_json::{Value as JsonValue, json};
+use serde_json::json;
 
 /// Orders requested per [`getOrdersAtPriceLevel`] page. Levels hold a handful
 /// of orders in practice, so this is a bound rather than a page size the walk
@@ -62,95 +70,64 @@ fn encoded_call(signature: &str, args: &[u128]) -> String {
     data
 }
 
-/// Which block a walk reads, as `eth_call` is told to find it.
+/// Refuse to walk a block that is not final yet.
 ///
-/// A hash pins the block itself, so a reorg fails the call rather than
-/// quietly seeding from an orphan. Nodes index hashes for a shorter span than
-/// they keep state, though, so deep history is reachable only by number. A
-/// number names whatever block the node now has there, which is the same
-/// block once it is finalized, and a backfill only reads finalized blocks.
-#[derive(Clone, Debug)]
-pub(super) enum BlockPin {
-    Hash(String),
-    Number(u64),
-}
-
-impl BlockPin {
-    fn param(&self) -> JsonValue {
-        match self {
-            Self::Hash(hash) => json!({"blockHash": hash, "requireCanonical": true}),
-            Self::Number(number) => json!(to_hex_quantity(*number)),
-        }
-    }
-
-    fn label(&self) -> String {
-        match self {
-            Self::Hash(hash) => hash.clone(),
-            Self::Number(number) => number.to_string(),
-        }
-    }
-}
-
-/// The strongest pin this node will answer at `block_number`.
+/// Everything below names its block by number, which is sound only because a
+/// finalized number names one block. The recorder reads nothing else -- follow
+/// mode records up to `finalized_after`, and a bounded run asserts its
+/// `END_BLOCK` is finalized -- so this checks the invariant the rest relies
+/// on rather than guarding against it with a block hash, which would be the
+/// same node's answer either way.
+/// Whether the exchange exists yet at `block_number`.
 ///
-/// Probed once per walk with the cheapest call the walk makes: paying one
-/// call beats finding out level by level, and retrying each call would double
-/// a deep walk's traffic.
-async fn resolve_pin(
+/// Before it is deployed there is no book to walk, and `eth_call` says so
+/// with an empty return, which decodes as a baffling "ABI data has no word 0"
+/// rather than the plain fact that the book is empty. The first chunk of a
+/// full regeneration seeds at exactly such a block.
+async fn deployed_at(
     rpc: &EvmRpcClient,
     instance_address: &Address20,
-    block_hash: Option<&str>,
     block_number: u64,
-    perp_id: u64,
-) -> Result<BlockPin> {
-    // Probed through `order_count`, not a bare call: a node with no state
-    // there answers an empty return rather than an error, and an empty return
-    // is not a book.
-    if let Some(block_hash) = block_hash {
-        let hash = BlockPin::Hash(block_hash.to_string());
-        if order_count(rpc, instance_address, &hash, perp_id)
-            .await
-            .is_ok()
-        {
-            return Ok(hash);
-        }
-    }
-    let number = BlockPin::Number(block_number);
-    order_count(rpc, instance_address, &number, perp_id)
+) -> Result<bool> {
+    let code: String = rpc
+        .rpc(
+            "eth_getCode",
+            json!([address_hex(instance_address), to_hex_quantity(block_number)]),
+        )
         .await
-        .with_context(|| {
-            format!(
-                "Perpl has no readable book at block {block_number}, by its hash or its \
-                 number. Either the block is outside the state this RPC keeps, or it is \
-                 before the exchange was deployed, in which case the book is empty and \
-                 there is nothing to seed from"
-            )
-        })?;
-    if block_hash.is_some() {
-        eprintln!(
-            "PERPL: block {block_number} is past this RPC's block-hash index; reading its \
-             state by number instead, which is the same block once finalized"
-        );
-    }
-    Ok(number)
+        .with_context(|| format!("Perpl eth_getCode at block {block_number}"))?;
+    Ok(code.len() > 2)
 }
 
-/// One `eth_call` at `pin`, so a walk that straddles a block cannot mix two
-/// states.
+async fn ensure_finalized(rpc: &EvmRpcClient, block_number: u64) -> Result<()> {
+    let (finalized, _) = rpc
+        .finalized_head()
+        .await
+        .context("Perpl seed could not read the finalized head")?;
+    ensure!(
+        block_number <= finalized,
+        "Perpl cannot seed at block {block_number}: the chain has only finalized \
+         {finalized}, and an unfinalized block can still be replaced"
+    );
+    Ok(())
+}
+
+/// One `eth_call` at `block_number`, so a walk that straddles a block cannot
+/// mix two states.
 async fn call(
     rpc: &EvmRpcClient,
     instance_address: &Address20,
-    pin: &BlockPin,
+    block_number: u64,
     signature: &str,
     args: &[u128],
 ) -> Result<Vec<u8>> {
     rpc.eth_call(
         &address_hex(instance_address),
         &encoded_call(signature, args),
-        pin.param(),
+        json!(to_hex_quantity(block_number)),
     )
     .await
-    .with_context(|| format!("Perpl {signature} at block {}", pin.label()))
+    .with_context(|| format!("Perpl {signature} at block {block_number}"))
 }
 
 /// How many orders the market holds, from the order-id index. The walk has to
@@ -158,13 +135,13 @@ async fn call(
 async fn order_count(
     rpc: &EvmRpcClient,
     instance_address: &Address20,
-    pin: &BlockPin,
+    block_number: u64,
     perp_id: u64,
 ) -> Result<u64> {
     let data = call(
         rpc,
         instance_address,
-        pin,
+        block_number,
         "getOrderIdIndex(uint256)",
         &[perp_id.into()],
     )
@@ -181,14 +158,14 @@ async fn order_count(
 async fn next_price_above(
     rpc: &EvmRpcClient,
     instance_address: &Address20,
-    pin: &BlockPin,
+    block_number: u64,
     perp_id: u64,
     price: u128,
 ) -> Result<Option<u128>> {
     let data = call(
         rpc,
         instance_address,
-        pin,
+        block_number,
         "getNextPriceAboveWithOrders(uint256,uint256)",
         &[perp_id.into(), price],
     )
@@ -240,7 +217,7 @@ fn walked_order(words: &[u8], base: usize, price_raw: &BigUint) -> Result<Option
 async fn level_orders(
     rpc: &EvmRpcClient,
     instance_address: &Address20,
-    pin: &BlockPin,
+    block_number: u64,
     perp_id: u64,
     price: u128,
 ) -> Result<Vec<WalkedOrder>> {
@@ -253,7 +230,7 @@ async fn level_orders(
         let data = call(
             rpc,
             instance_address,
-            pin,
+            block_number,
             "getOrdersAtPriceLevel(uint256,uint256,uint256,uint256)",
             &[perp_id.into(), price, page_start, ORDERS_PER_PAGE.into()],
         )
@@ -290,7 +267,7 @@ async fn level_orders(
     bail!("Perpl level {price} did not end within {MAX_PAGES_PER_LEVEL} pages")
 }
 
-/// One market's book at `pin`, with queue sequences in walk order.
+/// One market's book at `block_number`, with queue sequences in walk order.
 ///
 /// The chain records a FIFO order within a level but no arrival order across
 /// them, and a level is all the feed orders by, so sequences are handed out
@@ -298,14 +275,14 @@ async fn level_orders(
 pub(super) async fn walk_market(
     rpc: &EvmRpcClient,
     instance_address: &Address20,
-    pin: &BlockPin,
+    block_number: u64,
     config: &MarketConfig,
 ) -> Result<PerplMarketState> {
     let mut market = PerplMarketState {
         market_id: config.id,
         ..Default::default()
     };
-    let mut price = next_price_above(rpc, instance_address, pin, config.id, 0).await?;
+    let mut price = next_price_above(rpc, instance_address, block_number, config.id, 0).await?;
     let mut levels = 0;
     while let Some(occupied) = price {
         ensure!(
@@ -313,7 +290,7 @@ pub(super) async fn walk_market(
             "Perpl market {} exceeded {MAX_LEVELS} price levels",
             config.id
         );
-        for order in level_orders(rpc, instance_address, pin, config.id, occupied).await? {
+        for order in level_orders(rpc, instance_address, block_number, config.id, occupied).await? {
             let queue_sequence = market.next_queue_sequence;
             market.next_queue_sequence = market.next_queue_sequence.saturating_add(1);
             market.orders.insert(
@@ -336,10 +313,10 @@ pub(super) async fn walk_market(
                 },
             );
         }
-        price = next_price_above(rpc, instance_address, pin, config.id, occupied).await?;
+        price = next_price_above(rpc, instance_address, block_number, config.id, occupied).await?;
         levels += 1;
     }
-    let expected = order_count(rpc, instance_address, pin, config.id).await?;
+    let expected = order_count(rpc, instance_address, block_number, config.id).await?;
     let walked = u64::try_from(market.orders.len()).unwrap_or(u64::MAX);
     ensure!(
         walked == expected,
@@ -356,21 +333,31 @@ pub(super) async fn walk_market(
 /// block drops them, so the seeded book is the one the recorder would have
 /// held had it recorded up to here. Each market's position is the end of the
 /// block, so replay from a snapshot of this book skips the logs already in it.
-/// `block_hash` pins the block itself where the caller knows it. A resume has
-/// only the block number its newest snapshot names, which is enough: the
-/// recorder follows finalized blocks, where a number names one block.
 pub(super) async fn walk_state(
     rpc: &EvmRpcClient,
     instance_address: &Address20,
-    block_hash: Option<&str>,
     block_number: u64,
     configs: &[MarketConfig],
 ) -> Result<PerplState> {
-    let first = configs.first().context("Perpl has no configured markets")?;
-    let pin = resolve_pin(rpc, instance_address, block_hash, block_number, first.id).await?;
+    ensure_finalized(rpc, block_number).await?;
+    // Before the exchange is deployed every market's book is empty, which is
+    // the truth rather than a failure to read one.
+    let deployed = deployed_at(rpc, instance_address, block_number).await?;
+    if !deployed {
+        eprintln!(
+            "PERPL: the exchange is not deployed at block {block_number}; seeding every \
+             market with the empty book it had there"
+        );
+    }
     let mut markets = Vec::with_capacity(configs.len());
     for config in configs {
-        let mut market = walk_market(rpc, instance_address, &pin, config).await?;
+        let mut market = match deployed {
+            true => walk_market(rpc, instance_address, block_number, config).await?,
+            false => PerplMarketState {
+                market_id: config.id,
+                ..Default::default()
+            },
+        };
         // The engine prunes at the end of every block with `number + 1`,
         // because an order stays executable through its expiry block.
         market.prune_expired_before(config, block_number.saturating_add(1), 0, None)?;
