@@ -5,5 +5,11 @@ async fn main() -> anyhow::Result<()> {
     if std::env::args().any(|arg| arg == "--explain-seed") {
         return algo_mm_market_data::perpl::explain_seed_from_env();
     }
+    // Read the archived books back and compare them to the contract. A
+    // backfill that seeded wrong produces ordinary-looking segments, so this
+    // is what tells a good chunk from a bad one.
+    if std::env::args().any(|arg| arg == "--verify-snapshots") {
+        return algo_mm_market_data::perpl::verify_snapshots_from_env().await;
+    }
     algo_mm_market_data::perpl::run_from_env().await
 }

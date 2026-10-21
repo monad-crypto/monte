@@ -6,7 +6,7 @@ use crate::evm_abi::{
 };
 use crate::evm_rpc::{EvmRpcClient, RpcLog, hex_seconds_to_ns, parse_hex_u64};
 use crate::recorder_common::env_var_any;
-use anyhow::{Context, Result, anyhow, bail};
+use anyhow::{Context, Result, anyhow, bail, ensure};
 use apache_avro::{Decimal, Schema, types::Value};
 use dotenvy::dotenv;
 use num_bigint::{BigInt, BigUint, Sign};
@@ -34,6 +34,7 @@ mod seed;
 mod state;
 mod types;
 mod venue;
+mod verify;
 
 use self::{
     avro::*, book::*, checkpoint::*, config::*, decode::*, market::*, normalize_events::*,
@@ -163,6 +164,51 @@ pub fn explain_seed_from_env() -> Result<()> {
         ),
         None => println!("resume point: none, recording would start from an empty book"),
     }
+    Ok(())
+}
+
+/// Check recorded snapshots against the chain's own book.
+///
+/// A backfill that seeded from the wrong book writes segments that look
+/// entirely ordinary, so the only honest check reads the data back and
+/// compares it to the contract. Exits non-zero on any mismatch, so a chunk
+/// can gate on it.
+pub async fn verify_snapshots_from_env() -> Result<()> {
+    dotenv().ok();
+    let config = Config::from_env()?;
+    let root =
+        PathBuf::from(std::env::var("MARKET_DATA_ROOT").context("MARKET_DATA_ROOT is required")?);
+    let samples = match std::env::var("PERPL_VERIFY_SAMPLES") {
+        Ok(value) => value
+            .trim()
+            .parse::<usize>()
+            .context("PERPL_VERIFY_SAMPLES must be a positive integer")?,
+        Err(_) => 4,
+    };
+    let rpc = EvmRpcClient::new(
+        config.http_rpc_url.clone(),
+        Some(config.ws_rpc_url.clone()),
+        config.rpc_timeout_secs,
+    )?;
+    println!(
+        "perpl snapshot verification, root {}, {samples} snapshots per market",
+        root.display()
+    );
+    let mismatches = verify::verify(
+        &rpc,
+        &config.instance_address,
+        &root,
+        &config.markets,
+        samples,
+    )
+    .await?;
+    ensure!(
+        mismatches.is_empty(),
+        "{} archived Perpl snapshots do not match the chain; the recorded books are \
+         wrong and must not be promoted",
+        mismatches.len()
+    );
+    println!("every checked snapshot matches the chain");
     Ok(())
 }
 
