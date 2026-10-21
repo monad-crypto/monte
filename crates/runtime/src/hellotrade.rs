@@ -1,0 +1,90 @@
+//! Assembling the HelloTrade live venue from runtime config and the environment.
+//!
+//! The instrument's units (ID, precisions, minimum size) come from HelloTrade;
+//! the config names the instrument, its tick, and HelloTrade's symbol for it.
+//! The only secret is `STRATEGY_PRIVATE_KEY`, from the `--secrets-env` file:
+//! it signs every order, and startup refuses a wallet another live strategy
+//! holds. The wallet needs HelloTrade app access and USDC collateral; the
+//! venue trades cross margin at the account's leverage and sets neither.
+
+use crate::RuntimeBuildError;
+use crate::worker_venue::{WorkerLiveExecutionVenue, guard};
+use algo_mm_config::{HelloTradeNetworkConfig, HelloTradeVenueConfig, RuntimeConfig, VenueConfig};
+use algo_mm_venues::hellotrade::{
+    HelloTradeFeeRates, HelloTradeLiveConfig, HelloTradeNetwork, connect_hellotrade_live_venue,
+};
+use algo_mm_venues::strategy_key;
+use std::time::Duration;
+
+/// Cancels are acknowledged within a round trip, with no chain to wait on.
+const DEFAULT_SHUTDOWN_GRACE: Duration = Duration::from_secs(10);
+
+pub fn hellotrade_venue_config(
+    config: &RuntimeConfig,
+) -> Result<&HelloTradeVenueConfig, RuntimeBuildError> {
+    match &config.venue {
+        VenueConfig::HelloTrade(venue) => Ok(venue),
+        other => Err(RuntimeBuildError::UnsupportedVenue(
+            other.venue_type().to_owned(),
+        )),
+    }
+}
+
+pub fn hellotrade_shutdown_grace(venue: &HelloTradeVenueConfig) -> Duration {
+    venue
+        .shutdown_grace_secs
+        .map_or(DEFAULT_SHUTDOWN_GRACE, Duration::from_secs)
+}
+
+/// Connect to HelloTrade and start the venue. Sends no order: startup reads
+/// the instrument, refuses an account with resting orders on it, and opens an
+/// authenticated session.
+pub fn build_hellotrade_live_venue(
+    config: &RuntimeConfig,
+) -> Result<WorkerLiveExecutionVenue, RuntimeBuildError> {
+    let venue = hellotrade_venue_config(config)?;
+    let instrument = venue
+        .instrument
+        .clone()
+        .ok_or(RuntimeBuildError::MissingField("venue.instrument"))?;
+    let tick_size = venue
+        .tick_size
+        .ok_or(RuntimeBuildError::MissingField("venue.tick_size"))?;
+    let native_id = venue
+        .native_id
+        .clone()
+        .ok_or(RuntimeBuildError::MissingField("venue.native_id"))?;
+    let network = match venue.network.unwrap_or_default() {
+        HelloTradeNetworkConfig::Mainnet => HelloTradeNetwork::Mainnet,
+        HelloTradeNetworkConfig::Testnet => HelloTradeNetwork::Testnet,
+    };
+    let private_key_hex = strategy_key::from_env().map_err(venue_error)?;
+    let address = strategy_key::address(&private_key_hex).map_err(venue_error)?;
+    crate::wallet_lock::claim(&address)?;
+
+    let default_fees = HelloTradeFeeRates::default();
+    let live = connect_hellotrade_live_venue(HelloTradeLiveConfig {
+        instrument,
+        native_id,
+        tick_size,
+        trading_url: network.trading_url().to_owned(),
+        market_data_url: network.market_data_url().to_owned(),
+        api_url: network.api_url().to_owned(),
+        vault_domain: network.vault_domain(),
+        private_key_hex,
+        fees: HelloTradeFeeRates {
+            maker: venue.maker_fee_rate.unwrap_or(default_fees.maker),
+            taker: venue.taker_fee_rate.unwrap_or(default_fees.taker),
+        },
+    })
+    .map_err(|error| venue_error(error.to_string()))?;
+    Ok(guard(
+        live,
+        venue.max_order_quantity,
+        venue.max_order_quote_notional,
+    ))
+}
+
+fn venue_error(message: String) -> RuntimeBuildError {
+    RuntimeBuildError::Venue(format!("HelloTrade: {message}"))
+}

@@ -24,7 +24,9 @@ use algo_mm_venues::kuru::{
     KuruTradeSideMode, KuruTradeStreamUpdate,
 };
 pub mod crystal;
+pub mod hellotrade;
 pub mod wallet_lock;
+pub mod worker_venue;
 
 use std::fmt;
 use std::fs::{File, OpenOptions};
@@ -475,6 +477,10 @@ fn cancel_identifier_for_venue(venue: &VenueConfig) -> CancelOrderIdentifier {
         VenueConfig::Kuru(_) | VenueConfig::Kuru2(_) | VenueConfig::Crystal(_) => {
             CancelOrderIdentifier::VenueOrderId
         }
+        // HelloTrade cancels name the trader order ID the venue gives each
+        // order before sending it, so even an unacknowledged order can be
+        // cancelled.
+        VenueConfig::HelloTrade(_) => CancelOrderIdentifier::InternalOrderId,
     }
 }
 

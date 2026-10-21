@@ -1253,6 +1253,88 @@ fn crystal_venue_rejects_unknown_fields() {
     );
 }
 
+/// The valid runtime JSON trading HelloTrade instead of Kuru, with `venue` as
+/// the body of the venue object.
+fn hellotrade_runtime_json(venue: &str) -> String {
+    valid_runtime_json()
+        .replace(
+            KURU_VENUE,
+            &format!("\"venue\": {{\n    \"type\": \"HelloTrade\",\n{venue}\n  }}"),
+        )
+        .replace("KURU.MONUSDC", "HELLOTRADE.BTCUSDCP")
+}
+
+const HELLOTRADE_VENUE: &str = r#"    "instrument": "HELLOTRADE.BTCUSDCP",
+    "tick_size": 0.5,
+    "native_id": "BTC",
+    "max_order_quantity": 0.1"#;
+
+#[test]
+fn parses_hellotrade_venue() {
+    let config = RuntimeConfig::from_json(&hellotrade_runtime_json(HELLOTRADE_VENUE)).unwrap();
+
+    assert_eq!(config.venue.venue_type(), "HelloTrade");
+    assert!(config.venue.as_crystal().is_none());
+    assert_eq!(
+        config.venue.instrument(),
+        Some(&InstrumentId::from("HELLOTRADE.BTCUSDCP"))
+    );
+    assert_eq!(config.venue.tick_size(), Some(0.5));
+    let venue = config.venue.as_hellotrade().unwrap();
+    assert_eq!(venue.native_id.as_deref(), Some("BTC"));
+    assert_eq!(venue.network, None);
+    assert_eq!(venue.max_order_quantity, Some(0.1));
+
+    let venue = format!("{HELLOTRADE_VENUE},\n    \"network\": \"testnet\"");
+    let config = RuntimeConfig::from_json(&hellotrade_runtime_json(&venue)).unwrap();
+    assert_eq!(
+        config.venue.as_hellotrade().unwrap().network,
+        Some(HelloTradeNetworkConfig::Testnet)
+    );
+}
+
+#[test]
+fn hellotrade_venue_requires_its_native_id_and_instruments() {
+    let venue = HELLOTRADE_VENUE.replace("    \"native_id\": \"BTC\",\n", "");
+    assert_validation_message_contains(
+        RuntimeConfig::from_json(&hellotrade_runtime_json(&venue)),
+        "venue.native_id: missing string field",
+    );
+    let venue = HELLOTRADE_VENUE.replace("HELLOTRADE.BTCUSDCP", "OTHER.BTCUSDCP");
+    assert_validation_message_contains(
+        RuntimeConfig::from_json(&hellotrade_runtime_json(&venue)),
+        "venue.instrument: HelloTrade instruments start with HELLOTRADE.",
+    );
+}
+
+/// A fee written in bps would charge 10,000 times the real fee.
+#[test]
+fn hellotrade_fee_rates_are_fractions() {
+    let venue = format!("{HELLOTRADE_VENUE},\n    \"taker_fee_rate\": 2");
+    assert_validation_message_contains(
+        RuntimeConfig::from_json(&hellotrade_runtime_json(&venue)),
+        "venue.taker_fee_rate: must be a fraction of notional",
+    );
+    let venue = format!(
+        "{HELLOTRADE_VENUE},\n    \"maker_fee_rate\": -0.0001,\n    \"taker_fee_rate\": 0.0002"
+    );
+    assert!(RuntimeConfig::from_json(&hellotrade_runtime_json(&venue)).is_ok());
+}
+
+#[test]
+fn hellotrade_venue_rejects_unknown_fields_and_networks() {
+    let venue = format!("{HELLOTRADE_VENUE},\n    \"symbol\": \"BTC\"");
+    assert_json_error_contains(
+        RuntimeConfig::from_json(&hellotrade_runtime_json(&venue)),
+        "unknown field `symbol`",
+    );
+    let venue = format!("{HELLOTRADE_VENUE},\n    \"network\": \"devnet\"");
+    assert_json_error_contains(
+        RuntimeConfig::from_json(&hellotrade_runtime_json(&venue)),
+        "unknown variant `devnet`",
+    );
+}
+
 /// The valid runtime JSON trading KURU2, with `venue` as the venue body.
 fn kuru2_runtime_json(venue: &str) -> String {
     valid_runtime_json()

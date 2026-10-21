@@ -42,22 +42,22 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-#[path = "algo_mm_bot/crystal_live.rs"]
-mod crystal_live;
 #[path = "algo_mm_bot/kuru_live.rs"]
 mod kuru_live;
 #[path = "algo_mm_bot/live.rs"]
 mod live;
 #[path = "algo_mm_bot/strategy_control.rs"]
 mod strategy_control;
+#[path = "algo_mm_bot/worker_live.rs"]
+mod worker_live;
 
-use crystal_live::crystal_live_runtime;
 #[cfg(test)]
 use kuru_live::KuruLiveSafetyVenue;
 use kuru_live::{kuru_live_runtime, kuru2_live_runtime};
 use live::run_live;
 #[cfg(test)]
 use live::{CancelRejectPolicy, live_error_after_shutdown_result};
+use worker_live::worker_live_runtime;
 
 const SHUTDOWN_POLL_INTERVAL: Duration = Duration::from_millis(250);
 const STRATEGY_STATUS_INTERVAL: Duration = Duration::from_millis(250);
@@ -126,9 +126,9 @@ fn run(args: impl IntoIterator<Item = String>) -> Result<String, CliError> {
                         args.prod_strategy_id,
                     )?;
                 }
-                // Assembling the venue means RPC startup checks, which a dry run
-                // must not need; build the strategy engine only.
-                VenueConfig::Crystal(_) => {
+                // Assembling the venue means startup checks against the venue,
+                // which a dry run must not need; build the strategy engine only.
+                VenueConfig::Crystal(_) | VenueConfig::HelloTrade(_) => {
                     let _engine = build_strategy_engine_with_prod_strategy_id(
                         &config,
                         &SignalRegistry::with_builtins(),
@@ -161,12 +161,12 @@ fn run(args: impl IntoIterator<Item = String>) -> Result<String, CliError> {
                 settings,
                 |sink| kuru2_live_runtime(&config, sink, args.prod_strategy_id),
             ),
-            VenueConfig::Crystal(_) => run_live(
+            VenueConfig::Crystal(_) | VenueConfig::HelloTrade(_) => run_live(
                 &config,
                 &args.config_path,
                 args.prod_strategy_id,
                 settings,
-                |sink| crystal_live_runtime(&config, sink, args.prod_strategy_id),
+                |sink| worker_live_runtime(&config, sink, args.prod_strategy_id),
             ),
         },
     }
@@ -2531,10 +2531,45 @@ mod tests {
     #[test]
     fn crystal_config_validates_and_dry_runs_offline() {
         let dir = test_dir("crystal-dry-run");
+        assert_validates_and_dry_runs_offline(
+            &dir,
+            &crystal_runtime_config_json(&dir),
+            &crystal_strategy_json(),
+        );
+    }
+
+    /// Nor a connection to HelloTrade or a key.
+    #[test]
+    fn hellotrade_config_validates_and_dry_runs_offline() {
+        let dir = test_dir("hellotrade-dry-run");
+        let config = format!(
+            r#"{{
+              "strategy_id": "Strategy:hellotrade",
+              "venue": {{
+                "type": "HelloTrade",
+                "instrument": "HELLOTRADE.BTCUSDCP",
+                "tick_size": 0.5,
+                "native_id": "BTC",
+                "max_order_quantity": 0.01,
+                "max_order_quote_notional": 1000
+              }},
+              "post_trade": {{"jsonl_path": "{}"}}
+            }}"#,
+            dir.join("post-trade.jsonl").to_string_lossy()
+        );
+        let strategy = strategy_json().replace("KURU.XAUT0USDC", "HELLOTRADE.BTCUSDCP");
+        assert_validates_and_dry_runs_offline(&dir, &config, &strategy);
+    }
+
+    fn assert_validates_and_dry_runs_offline(
+        dir: &std::path::Path,
+        runtime_json: &str,
+        strategy_json: &str,
+    ) {
         let config = dir.join("runtime.json");
         let strategy = dir.join("strategy.json");
-        fs::write(&config, crystal_runtime_config_json(&dir)).unwrap();
-        fs::write(&strategy, crystal_strategy_json()).unwrap();
+        fs::write(&config, runtime_json).unwrap();
+        fs::write(&strategy, strategy_json).unwrap();
         let base = [
             "--config".to_owned(),
             config.to_string_lossy().into_owned(),

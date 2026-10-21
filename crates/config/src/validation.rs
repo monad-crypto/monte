@@ -1,7 +1,7 @@
 use crate::{
-    ActorConfig, CrystalVenueConfig, FeedConfig, GlobalPositionProjectorConfig, KuruVenueConfig,
-    LookaheadConfig, PnlMarkSignalConfig, PnlMonitorParams, PostTradeConfig, SamplerConfig,
-    SignalConfig, StrategyConfig, VenueConfig,
+    ActorConfig, CrystalVenueConfig, FeedConfig, GlobalPositionProjectorConfig,
+    HelloTradeVenueConfig, KuruVenueConfig, LookaheadConfig, PnlMarkSignalConfig, PnlMonitorParams,
+    PostTradeConfig, SamplerConfig, SignalConfig, StrategyConfig, VenueConfig,
 };
 use algo_mm_core::{InstrumentId, SignalId, StrategyId};
 use serde_json::{Map, Value};
@@ -841,23 +841,92 @@ pub(crate) fn validate_venue(venue: &VenueConfig, errors: &mut Vec<ValidationErr
         VenueConfig::Kuru(config) => validate_kuru_venue(config, errors),
         VenueConfig::Kuru2(config) => validate_kuru2_venue(config, errors),
         VenueConfig::Crystal(config) => validate_crystal_venue(config, errors),
+        VenueConfig::HelloTrade(config) => validate_hellotrade_venue(config, errors),
     }
 }
 
-fn validate_crystal_venue(venue: &CrystalVenueConfig, errors: &mut Vec<ValidationError>) {
-    match &venue.instrument {
+/// The venue's instrument, which must be one of its own: `VENUE.SYMBOL`.
+fn validate_venue_instrument(
+    instrument: Option<&InstrumentId>,
+    prefix: &str,
+    venue: &str,
+    errors: &mut Vec<ValidationError>,
+) {
+    match instrument {
         None => errors.push(ValidationError::new(
             "venue.instrument",
             "missing instrument",
         )),
-        Some(instrument) if !instrument.as_str().starts_with("CRYSTAL.") => {
+        Some(instrument) if !instrument.as_str().starts_with(prefix) => {
             errors.push(ValidationError::new(
                 "venue.instrument",
-                "Crystal instruments start with CRYSTAL.",
+                format!("{venue} instruments start with {prefix}"),
             ))
         }
         Some(_) => {}
     }
+}
+
+/// Optional limits such as timeouts and gas caps: unset takes the default,
+/// but zero is a mistake, not "none".
+fn validate_nonzero_options(values: &[(Option<u64>, &str)], errors: &mut Vec<ValidationError>) {
+    for (value, path) in values {
+        if *value == Some(0) {
+            errors.push(ValidationError::new(*path, "must be positive"));
+        }
+    }
+}
+
+/// The per-order caps every live venue enforces; unset leaves one unchecked.
+fn validate_order_caps(
+    max_order_quantity: Option<f64>,
+    max_order_quote_notional: Option<f64>,
+    errors: &mut Vec<ValidationError>,
+) {
+    for (value, path) in [
+        (max_order_quantity, "venue.max_order_quantity"),
+        (max_order_quote_notional, "venue.max_order_quote_notional"),
+    ] {
+        if value.is_some() {
+            validate_positive_option(value, path, errors);
+        }
+    }
+}
+
+fn validate_hellotrade_venue(venue: &HelloTradeVenueConfig, errors: &mut Vec<ValidationError>) {
+    validate_venue_instrument(
+        venue.instrument.as_ref(),
+        "HELLOTRADE.",
+        "HelloTrade",
+        errors,
+    );
+    validate_positive_option(venue.tick_size, "venue.tick_size", errors);
+    validate_required_string_option(venue.native_id.as_deref(), "venue.native_id", errors);
+    for (value, path) in [
+        (venue.maker_fee_rate, "venue.maker_fee_rate"),
+        (venue.taker_fee_rate, "venue.taker_fee_rate"),
+    ] {
+        // A rate in bps instead of a fraction would charge 10,000 times over.
+        if value.is_some_and(|rate| !rate.is_finite() || rate.abs() >= 0.01) {
+            errors.push(ValidationError::new(
+                path,
+                "must be a fraction of notional below 0.01 (0.0002 is 2 bps)",
+            ));
+        }
+    }
+    validate_nonzero_options(
+        &[(venue.shutdown_grace_secs, "venue.shutdown_grace_secs")],
+        errors,
+    );
+    validate_order_caps(
+        venue.max_order_quantity,
+        venue.max_order_quote_notional,
+        errors,
+    );
+}
+
+fn validate_crystal_venue(venue: &CrystalVenueConfig, errors: &mut Vec<ValidationError>) {
+    validate_venue_instrument(venue.instrument.as_ref(), "CRYSTAL.", "Crystal", errors);
     validate_positive_option(venue.tick_size, "venue.tick_size", errors);
     validate_required_string_option(
         venue.market_address.as_deref(),
@@ -884,26 +953,19 @@ fn validate_crystal_venue(venue: &CrystalVenueConfig, errors: &mut Vec<Validatio
         )),
         Some(_) => {}
     }
-    for (value, path) in [
-        (venue.gas_limit_cap, "venue.gas_limit_cap"),
-        (venue.pending_timeout_secs, "venue.pending_timeout_secs"),
-        (venue.shutdown_grace_secs, "venue.shutdown_grace_secs"),
-    ] {
-        if value == Some(0) {
-            errors.push(ValidationError::new(path, "must be positive"));
-        }
-    }
-    for (value, path) in [
-        (venue.max_order_quantity, "venue.max_order_quantity"),
-        (
-            venue.max_order_quote_notional,
-            "venue.max_order_quote_notional",
-        ),
-    ] {
-        if value.is_some() {
-            validate_positive_option(value, path, errors);
-        }
-    }
+    validate_nonzero_options(
+        &[
+            (venue.gas_limit_cap, "venue.gas_limit_cap"),
+            (venue.pending_timeout_secs, "venue.pending_timeout_secs"),
+            (venue.shutdown_grace_secs, "venue.shutdown_grace_secs"),
+        ],
+        errors,
+    );
+    validate_order_caps(
+        venue.max_order_quantity,
+        venue.max_order_quote_notional,
+        errors,
+    );
 }
 
 fn validate_kuru_venue(venue: &KuruVenueConfig, errors: &mut Vec<ValidationError>) {
@@ -932,16 +994,7 @@ const KURU2_PARAMS: [&str; 3] = [
 /// KURU2 takes Kuru's fields, but its own instruments and an optional
 /// AccountCore `account_id` (a `uint40`); `symbol` is not needed.
 fn validate_kuru2_venue(venue: &KuruVenueConfig, errors: &mut Vec<ValidationError>) {
-    match &venue.instrument {
-        None => errors.push(ValidationError::new(
-            "venue.instrument",
-            "missing instrument",
-        )),
-        Some(instrument) if !instrument.as_str().starts_with("KURU2.") => errors.push(
-            ValidationError::new("venue.instrument", "Kuru2 instruments start with KURU2."),
-        ),
-        Some(_) => {}
-    }
+    validate_venue_instrument(venue.instrument.as_ref(), "KURU2.", "Kuru2", errors);
     validate_positive_option(venue.tick_size, "venue.tick_size", errors);
     validate_required_string_option(
         venue.market_address.as_deref(),

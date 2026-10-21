@@ -98,8 +98,8 @@ pub(crate) fn spawn_live_venue(
     })?;
     match ready_rx.recv_timeout(STARTUP_TIMEOUT) {
         Ok(Ok(())) => Ok(venue),
-        Ok(Err(error)) => Err(ExecutionError::new(format!("HelloTrade startup: {error}"))),
-        Err(_) => Err(ExecutionError::new("HelloTrade startup timed out")),
+        Ok(Err(error)) => Err(ExecutionError::new(format!("startup failed: {error}"))),
+        Err(_) => Err(ExecutionError::new("startup timed out")),
     }
 }
 
@@ -486,10 +486,8 @@ fn describe_error(message: &Value) -> String {
     let code = message["code"].as_i64().unwrap_or_default();
     let text = message["message"].as_str().unwrap_or_default();
     match code {
-        4015 => format!(
-            "HelloTrade error 4015: this wallet has no app access; apply an invite code ({text})"
-        ),
-        _ => format!("HelloTrade error {code}: {text}"),
+        4015 => format!("error 4015: this wallet has no app access; apply an invite code ({text})"),
+        _ => format!("error {code}: {text}"),
     }
 }
 

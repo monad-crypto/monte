@@ -8,7 +8,7 @@ use super::*;
 /// What the live loop needs from a venue beyond [`ExecutionVenue`].
 pub(super) trait LiveVenue: ExecutionVenue + Sized {
     /// Names the venue in startup logs, e.g. `kuru`.
-    const VENUE: &'static str;
+    fn venue_label(&self) -> String;
 
     /// Venue bookkeeping a market-data packet implies, applied before the
     /// strategy sees it. Returns the order-event cycles of any fills it
@@ -39,14 +39,14 @@ pub(super) fn run_live<V: LiveVenue>(
         return Ok(format!(
             "live runtime assembled: {} venue={} subjects={}",
             config_path.to_string_lossy(),
-            V::VENUE,
+            runtime.runner.venue.venue_label(),
             subjects.join(",")
         ));
     }
 
     println!(
         "live venue={} connecting to {} subscribed to {}",
-        V::VENUE,
+        runtime.runner.venue.venue_label(),
         settings.nats_label,
         subjects.join(",")
     );

@@ -66,6 +66,7 @@ pub enum VenueConfig {
     /// defaults to the signer's own root account.
     Kuru2(KuruVenueConfig),
     Crystal(CrystalVenueConfig),
+    HelloTrade(HelloTradeVenueConfig),
 }
 
 impl<'de> Deserialize<'de> for VenueConfig {
@@ -99,6 +100,11 @@ impl<'de> Deserialize<'de> for VenueConfig {
                     .map_err(de::Error::custom)?;
                 Ok(Self::Crystal(config))
             }
+            "HelloTrade" => {
+                let config = serde_json::from_value(Value::Object(object.clone()))
+                    .map_err(de::Error::custom)?;
+                Ok(Self::HelloTrade(config))
+            }
             other => Err(de::Error::custom(format!("unknown venue type {other}"))),
         }
     }
@@ -110,6 +116,7 @@ impl VenueConfig {
             Self::Kuru(_) => "Kuru",
             Self::Kuru2(_) => "Kuru2",
             Self::Crystal(_) => "Crystal",
+            Self::HelloTrade(_) => "HelloTrade",
         }
     }
 
@@ -117,6 +124,7 @@ impl VenueConfig {
         match self {
             Self::Kuru(config) | Self::Kuru2(config) => config.instrument.as_ref(),
             Self::Crystal(config) => config.instrument.as_ref(),
+            Self::HelloTrade(config) => config.instrument.as_ref(),
         }
     }
 
@@ -125,27 +133,35 @@ impl VenueConfig {
         match self {
             Self::Kuru(config) | Self::Kuru2(config) => config.tick_size,
             Self::Crystal(config) => config.tick_size,
+            Self::HelloTrade(config) => config.tick_size,
         }
     }
 
     pub fn as_kuru(&self) -> Option<&KuruVenueConfig> {
         match self {
             Self::Kuru(config) => Some(config),
-            Self::Kuru2(_) | Self::Crystal(_) => None,
+            Self::Kuru2(_) | Self::Crystal(_) | Self::HelloTrade(_) => None,
         }
     }
 
     pub fn as_kuru2(&self) -> Option<&KuruVenueConfig> {
         match self {
             Self::Kuru2(config) => Some(config),
-            Self::Kuru(_) | Self::Crystal(_) => None,
+            Self::Kuru(_) | Self::Crystal(_) | Self::HelloTrade(_) => None,
         }
     }
 
     pub fn as_crystal(&self) -> Option<&CrystalVenueConfig> {
         match self {
             Self::Crystal(config) => Some(config),
-            Self::Kuru(_) | Self::Kuru2(_) => None,
+            Self::Kuru(_) | Self::Kuru2(_) | Self::HelloTrade(_) => None,
+        }
+    }
+
+    pub fn as_hellotrade(&self) -> Option<&HelloTradeVenueConfig> {
+        match self {
+            Self::HelloTrade(config) => Some(config),
+            Self::Kuru(_) | Self::Kuru2(_) | Self::Crystal(_) => None,
         }
     }
 }
@@ -199,6 +215,46 @@ pub struct CrystalVenueConfig {
     pub max_order_quantity: Option<f64>,
     #[serde(default)]
     pub max_order_quote_notional: Option<f64>,
+}
+
+/// A HelloTrade perpetual, traded over HelloTrade's websocket with orders the
+/// strategy key signs. Instrument units (ID, precisions, minimum size) are read
+/// from HelloTrade at startup, so only what it cannot say is configured here.
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct HelloTradeVenueConfig {
+    #[serde(default)]
+    pub instrument: Option<InstrumentId>,
+    /// Price tick the strategy rounds to; must land on the venue's price grid.
+    #[serde(default)]
+    pub tick_size: Option<f64>,
+    /// HelloTrade's symbol for the instrument, e.g. `BTC`.
+    #[serde(default)]
+    pub native_id: Option<String>,
+    /// Defaults to mainnet (production); testnet is HelloTrade's staging.
+    #[serde(default)]
+    pub network: Option<HelloTradeNetworkConfig>,
+    /// Fees as a fraction of notional (0.0002 is 2 bps). Fills do not report
+    /// their fee; these default to HelloTrade's tier 0, charged at execution.
+    #[serde(default)]
+    pub maker_fee_rate: Option<f64>,
+    #[serde(default)]
+    pub taker_fee_rate: Option<f64>,
+    /// How long graceful shutdown waits for cancels to be confirmed.
+    #[serde(default)]
+    pub shutdown_grace_secs: Option<u64>,
+    #[serde(default)]
+    pub max_order_quantity: Option<f64>,
+    #[serde(default)]
+    pub max_order_quote_notional: Option<f64>,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum HelloTradeNetworkConfig {
+    #[default]
+    Mainnet,
+    Testnet,
 }
 
 #[derive(Clone, Debug, PartialEq, Deserialize)]

@@ -10,18 +10,15 @@
 //! - `CRYSTAL_MAX_FEE_PER_GAS_WEI` and `CRYSTAL_MAX_PRIORITY_FEE_PER_GAS_WEI`
 
 use crate::RuntimeBuildError;
+use crate::worker_venue::{WorkerLiveExecutionVenue, guard};
 use algo_mm_config::{CrystalVenueConfig, RuntimeConfig, VenueConfig};
-use algo_mm_execution::{ExecutionLimits, GuardedExecutionVenue};
 use algo_mm_venues::crystal::{
-    CrystalExecutionVenue, CrystalLiveSettings, CrystalLiveVenue, CrystalMarketParams,
-    CrystalRpcConfig, DEFAULT_ROUTER, spawn_crystal_live_venue,
+    CrystalExecutionVenue, CrystalLiveSettings, CrystalMarketParams, CrystalRpcConfig,
+    DEFAULT_ROUTER, spawn_crystal_live_venue,
 };
 use algo_mm_venues::strategy_key;
 use std::env;
 use std::time::Duration;
-
-/// The Crystal venue as the live runner drives it: off-thread, behind limits.
-pub type CrystalLiveExecutionVenue = GuardedExecutionVenue<CrystalLiveVenue>;
 
 const DEFAULT_GAS_LIMIT_CAP: u64 = 1_000_000;
 const DEFAULT_PENDING_TIMEOUT: Duration = Duration::from_secs(30);
@@ -39,13 +36,6 @@ pub fn crystal_venue_config(
     }
 }
 
-pub fn crystal_execution_limits(venue: &CrystalVenueConfig) -> ExecutionLimits {
-    ExecutionLimits {
-        max_base_quantity: venue.max_order_quantity,
-        max_quote_notional: venue.max_order_quote_notional,
-    }
-}
-
 pub fn crystal_shutdown_grace(venue: &CrystalVenueConfig) -> Duration {
     venue
         .shutdown_grace_secs
@@ -57,7 +47,7 @@ pub fn crystal_shutdown_grace(venue: &CrystalVenueConfig) -> Duration {
 /// pending transactions.
 pub fn build_crystal_live_venue(
     config: &RuntimeConfig,
-) -> Result<CrystalLiveExecutionVenue, RuntimeBuildError> {
+) -> Result<WorkerLiveExecutionVenue, RuntimeBuildError> {
     let venue = crystal_venue_config(config)?;
     let instrument = venue
         .instrument
@@ -109,10 +99,10 @@ pub fn build_crystal_live_venue(
         .map_err(venue_error)?;
     let live =
         spawn_crystal_live_venue(execution, CrystalLiveSettings::default()).map_err(venue_error)?;
-    Ok(GuardedExecutionVenue::new(
+    Ok(guard(
         live,
-        "Crystal",
-        crystal_execution_limits(venue),
+        venue.max_order_quantity,
+        venue.max_order_quote_notional,
     ))
 }
 

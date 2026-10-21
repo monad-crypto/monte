@@ -95,7 +95,9 @@ fn kuru_protocol_live_runtime(
 }
 
 impl LiveVenue for KuruLiveVenue {
-    const VENUE: &'static str = "kuru";
+    fn venue_label(&self) -> String {
+        "kuru".to_owned()
+    }
 
     /// Forget orders market data explicitly removes, so cancels of them are
     /// expired locally; and turn trades against our orders into passive fills,
