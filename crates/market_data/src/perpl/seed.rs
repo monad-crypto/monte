@@ -22,9 +22,10 @@
 //! <https://github.com/PerplFoundation/dex-sdk/blob/main/crates/sdk/abi/dex/Exchange.json>
 use super::*;
 use crate::evm_abi::word_u128;
+use crate::evm_rpc::to_hex_quantity;
 use algo_mm_venues::evm::abi::function_selector_hex as selector;
 use anyhow::ensure;
-use serde_json::json;
+use serde_json::{Value as JsonValue, json};
 
 /// Orders requested per [`getOrdersAtPriceLevel`] page. Levels hold a handful
 /// of orders in practice, so this is a bound rather than a page size the walk
@@ -61,23 +62,91 @@ fn encoded_call(signature: &str, args: &[u128]) -> String {
     data
 }
 
-/// One `eth_call` pinned to `block_hash`, so a walk that straddles a block
-/// cannot mix two states, and a reorg fails the call rather than seeding from
-/// an orphan.
-async fn call(
+/// Which block a walk reads, as `eth_call` is told to find it.
+///
+/// A hash pins the block itself, so a reorg fails the call rather than
+/// quietly seeding from an orphan. Nodes index hashes for a shorter span than
+/// they keep state, though, so deep history is reachable only by number. A
+/// number names whatever block the node now has there, which is the same
+/// block once it is finalized, and a backfill only reads finalized blocks.
+#[derive(Clone, Debug)]
+pub(super) enum BlockPin {
+    Hash(String),
+    Number(u64),
+}
+
+impl BlockPin {
+    fn param(&self) -> JsonValue {
+        match self {
+            Self::Hash(hash) => json!({"blockHash": hash, "requireCanonical": true}),
+            Self::Number(number) => json!(to_hex_quantity(*number)),
+        }
+    }
+
+    fn label(&self) -> String {
+        match self {
+            Self::Hash(hash) => hash.clone(),
+            Self::Number(number) => number.to_string(),
+        }
+    }
+}
+
+/// The strongest pin this node will answer at `block_number`.
+///
+/// Probed once per walk with the cheapest call the walk makes: paying one
+/// call beats finding out level by level, and retrying each call would double
+/// a deep walk's traffic.
+async fn resolve_pin(
     rpc: &EvmRpcClient,
     instance_address: &Address20,
     block_hash: &str,
+    block_number: u64,
+    perp_id: u64,
+) -> Result<BlockPin> {
+    // Probed through `order_count`, not a bare call: a node with no state
+    // there answers an empty return rather than an error, and an empty return
+    // is not a book.
+    let hash = BlockPin::Hash(block_hash.to_string());
+    if order_count(rpc, instance_address, &hash, perp_id)
+        .await
+        .is_ok()
+    {
+        return Ok(hash);
+    }
+    let number = BlockPin::Number(block_number);
+    order_count(rpc, instance_address, &number, perp_id)
+        .await
+        .with_context(|| {
+            format!(
+                "Perpl has no readable book at block {block_number}, by its hash or its \
+                 number. Either the block is outside the state this RPC keeps, or it is \
+                 before the exchange was deployed, in which case the book is empty and \
+                 there is nothing to seed from"
+            )
+        })?;
+    eprintln!(
+        "PERPL: block {block_number} is past this RPC's block-hash index; reading its \
+         state by number instead, which is the same block once finalized"
+    );
+    Ok(number)
+}
+
+/// One `eth_call` at `pin`, so a walk that straddles a block cannot mix two
+/// states.
+async fn call(
+    rpc: &EvmRpcClient,
+    instance_address: &Address20,
+    pin: &BlockPin,
     signature: &str,
     args: &[u128],
 ) -> Result<Vec<u8>> {
     rpc.eth_call(
         &address_hex(instance_address),
         &encoded_call(signature, args),
-        json!({"blockHash": block_hash, "requireCanonical": true}),
+        pin.param(),
     )
     .await
-    .with_context(|| format!("Perpl {signature} at block {block_hash}"))
+    .with_context(|| format!("Perpl {signature} at block {}", pin.label()))
 }
 
 /// How many orders the market holds, from the order-id index. The walk has to
@@ -85,13 +154,13 @@ async fn call(
 async fn order_count(
     rpc: &EvmRpcClient,
     instance_address: &Address20,
-    block_hash: &str,
+    pin: &BlockPin,
     perp_id: u64,
 ) -> Result<u64> {
     let data = call(
         rpc,
         instance_address,
-        block_hash,
+        pin,
         "getOrderIdIndex(uint256)",
         &[perp_id.into()],
     )
@@ -108,14 +177,14 @@ async fn order_count(
 async fn next_price_above(
     rpc: &EvmRpcClient,
     instance_address: &Address20,
-    block_hash: &str,
+    pin: &BlockPin,
     perp_id: u64,
     price: u128,
 ) -> Result<Option<u128>> {
     let data = call(
         rpc,
         instance_address,
-        block_hash,
+        pin,
         "getNextPriceAboveWithOrders(uint256,uint256)",
         &[perp_id.into(), price],
     )
@@ -167,7 +236,7 @@ fn walked_order(words: &[u8], base: usize, price_raw: &BigUint) -> Result<Option
 async fn level_orders(
     rpc: &EvmRpcClient,
     instance_address: &Address20,
-    block_hash: &str,
+    pin: &BlockPin,
     perp_id: u64,
     price: u128,
 ) -> Result<Vec<WalkedOrder>> {
@@ -180,7 +249,7 @@ async fn level_orders(
         let data = call(
             rpc,
             instance_address,
-            block_hash,
+            pin,
             "getOrdersAtPriceLevel(uint256,uint256,uint256,uint256)",
             &[perp_id.into(), price, page_start, ORDERS_PER_PAGE.into()],
         )
@@ -217,7 +286,7 @@ async fn level_orders(
     bail!("Perpl level {price} did not end within {MAX_PAGES_PER_LEVEL} pages")
 }
 
-/// One market's book at `block_hash`, with queue sequences in walk order.
+/// One market's book at `pin`, with queue sequences in walk order.
 ///
 /// The chain records a FIFO order within a level but no arrival order across
 /// them, and a level is all the feed orders by, so sequences are handed out
@@ -225,14 +294,14 @@ async fn level_orders(
 pub(super) async fn walk_market(
     rpc: &EvmRpcClient,
     instance_address: &Address20,
-    block_hash: &str,
+    pin: &BlockPin,
     config: &MarketConfig,
 ) -> Result<PerplMarketState> {
     let mut market = PerplMarketState {
         market_id: config.id,
         ..Default::default()
     };
-    let mut price = next_price_above(rpc, instance_address, block_hash, config.id, 0).await?;
+    let mut price = next_price_above(rpc, instance_address, pin, config.id, 0).await?;
     let mut levels = 0;
     while let Some(occupied) = price {
         ensure!(
@@ -240,7 +309,7 @@ pub(super) async fn walk_market(
             "Perpl market {} exceeded {MAX_LEVELS} price levels",
             config.id
         );
-        for order in level_orders(rpc, instance_address, block_hash, config.id, occupied).await? {
+        for order in level_orders(rpc, instance_address, pin, config.id, occupied).await? {
             let queue_sequence = market.next_queue_sequence;
             market.next_queue_sequence = market.next_queue_sequence.saturating_add(1);
             market.orders.insert(
@@ -263,10 +332,10 @@ pub(super) async fn walk_market(
                 },
             );
         }
-        price = next_price_above(rpc, instance_address, block_hash, config.id, occupied).await?;
+        price = next_price_above(rpc, instance_address, pin, config.id, occupied).await?;
         levels += 1;
     }
-    let expected = order_count(rpc, instance_address, block_hash, config.id).await?;
+    let expected = order_count(rpc, instance_address, pin, config.id).await?;
     let walked = u64::try_from(market.orders.len()).unwrap_or(u64::MAX);
     ensure!(
         walked == expected,
@@ -277,8 +346,7 @@ pub(super) async fn walk_market(
     Ok(market)
 }
 
-/// Every configured market's book at `block_hash`, as of the end of block
-/// `block_number`.
+/// Every configured market's book as of the end of block `block_number`.
 ///
 /// Orders the contract has not collected yet are dropped the way the end of a
 /// block drops them, so the seeded book is the one the recorder would have
@@ -291,9 +359,11 @@ pub(super) async fn walk_state(
     block_number: u64,
     configs: &[MarketConfig],
 ) -> Result<PerplState> {
+    let first = configs.first().context("Perpl has no configured markets")?;
+    let pin = resolve_pin(rpc, instance_address, block_hash, block_number, first.id).await?;
     let mut markets = Vec::with_capacity(configs.len());
     for config in configs {
-        let mut market = walk_market(rpc, instance_address, block_hash, config).await?;
+        let mut market = walk_market(rpc, instance_address, &pin, config).await?;
         // The engine prunes at the end of every block with `number + 1`,
         // because an order stays executable through its expiry block.
         market.prune_expired_before(config, block_number.saturating_add(1), 0, None)?;

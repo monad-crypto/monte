@@ -183,19 +183,43 @@ order count against `getOrderIdIndex`. A walk that does not reproduce that
 count fails rather than seeding a short book. Orders past their expiry block
 still rest on chain, so the seed prunes them the way the end of a block does.
 
-The walk needs `eth_call` state at `START_BLOCK - 1`, pinned by block hash
-(EIP-1898). **This is the binding constraint on how far back a parallel
-backfill can reach.** `https://rpc.monad.xyz` keeps roughly 1.6M blocks, about
-six days at 0.3s per block; reaching further back needs an archive RPC. A run
-whose seed block is outside the window logs
+The walk needs `eth_call` state at `START_BLOCK - 1`. It asks for the block
+by hash first (EIP-1898), so a reorg fails the call rather than seeding from
+an orphan. Nodes index block hashes for a shorter span than they keep state,
+so when the hash is refused the walk falls back to naming the block by number
+and says so:
+
+```
+PERPL: block <n> is past this RPC's block-hash index; reading its state by
+number instead, which is the same block once finalized
+```
+
+That is expected for historical backfills and is not a problem: a backfill
+only reads finalized blocks, where a number names one block.
+
+**The archive RPC matters here.** Measured against
+`rpc-mainnet.monadinfra.com`:
+
+| | block hash | block number |
+| --- | --- | --- |
+| `rpc.monad.xyz` | ~1.6M blocks (~6 days) | ~1.6M blocks |
+| archive RPC | ~16.1M blocks (~56 days) | all of Perpl's history |
+
+The Perpl instance was deployed at block **54,773,010** (2026-02-11), and the
+archive serves state from before that through the head, so any Perpl window
+can be walked. A backfill starting before the deploy block has an empty book
+by construction and needs no seed; the walk reports that case distinctly from
+a missing-state one.
+
+On `rpc.monad.xyz` a walk older than about six days fails and falls back to
+the archive:
 
 ```
 PERPL: walking the book at block <n> failed, falling back to the archive: ...
 ```
 
-and falls back to the newest archived snapshot at or before the target, which
-makes the run sequential again. Treat that line as a failure of the parallel
-plan, not a warning.
+which makes the run sequential again. Treat that line as a failure of the
+parallel plan, not a warning.
 
 Live recording (no `END_BLOCK`) is unchanged: it resumes from the archive,
 because the archive is what says where recording stopped.
@@ -208,7 +232,7 @@ startup cost, paid once per parallel chunk.
 The walk is validated live by two ignored tests:
 
 ```bash
-PERPL_RPC_HTTP_URL=https://rpc.monad.xyz \
+PERPL_RPC_HTTP_URL=<archive rpc> \
   cargo test -p algo-mm-market-data perpl::seed -- --ignored --nocapture
 ```
 
@@ -217,7 +241,21 @@ PERPL_RPC_HTTP_URL=https://rpc.monad.xyz \
 `a_walked_book_plus_its_logs_is_the_later_walk` walks at one block, applies
 every block after it through the recorder's own reducer, and asserts the
 result equals an independent walk at the later block. That equality is the
-premise parallel backfill rests on.
+premise parallel backfill rests on. Set `PERPL_SEED_TEST_BLOCK` to run it
+over historical state rather than near the head, which is what a backfill of
+old data walks:
+
+```bash
+PERPL_RPC_HTTP_URL=<archive rpc> PERPL_SEED_TEST_BLOCK=79515828 \
+  cargo test -p algo-mm-market-data perpl::seed::tests::a_walked_book \
+  -- --ignored --nocapture
+```
+
+Because the walk reads the contract rather than the archive, it also audits
+recorded data: the book it returns at a block should match the snapshot the
+recorder wrote there. The walk at block 79,515,828 gives a BTC best bid of
+60937.0 and best ask of 60942.4, which is what
+`perpl_btcausdp_bbo_2026-06-06_140846_140855.csv` holds for that block.
 
 ### Perpl V1/V2, expiry, and queue repair
 

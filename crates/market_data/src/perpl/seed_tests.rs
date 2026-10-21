@@ -154,7 +154,7 @@ async fn walking_the_chain_reproduces_the_books_order_count() {
     let hash = block["hash"].as_str().expect("block hash").to_owned();
 
     let config = mon();
-    let market = walk_market(&rpc, &instance, &hash, &config)
+    let market = walk_market(&rpc, &instance, &BlockPin::Hash(hash.clone()), &config)
         .await
         .expect("walk (also checks the order-id index count)");
     assert!(!market.orders.is_empty(), "MON should hold resting orders");
@@ -207,8 +207,14 @@ async fn a_walked_book_plus_its_logs_is_the_later_walk() {
     let instance = parse_address(DEFAULT_INSTANCE_ADDRESS).expect("instance address");
     let configs = vec![mon()];
 
-    let head = rpc.block_number().await.expect("block number");
-    let (from, to) = (head - 20 - BLOCKS, head - 20);
+    // `PERPL_SEED_TEST_BLOCK` points the check at historical state, which is
+    // what a backfill of old data actually walks; the default stays near the
+    // head so the test runs against any node.
+    let to = match std::env::var("PERPL_SEED_TEST_BLOCK") {
+        Ok(block) => block.parse().expect("PERPL_SEED_TEST_BLOCK"),
+        Err(_) => rpc.block_number().await.expect("block number") - 20,
+    };
+    let from = to - BLOCKS;
     let hash_at = |number: u64| {
         let rpc = rpc.clone();
         async move {
