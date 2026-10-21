@@ -804,3 +804,51 @@ fn default_markets_match_the_checked_in_config() {
         .collect();
     assert_eq!(shipped, fallback);
 }
+
+/// A maker whose settlement fails is removed from the book by the contract
+/// (mainnet block 72917308: account 561's bid, order 26). The live feed was
+/// told, but the recorder's own book kept the order, so every later snapshot
+/// carried it and replays seeded from them held a bid far through the ask.
+#[test]
+fn a_failed_maker_settlement_removes_the_order_from_the_book() {
+    let mut book = test_book();
+    let resting = NormalizedOrder {
+        order_id: 26,
+        account_id: 561,
+        order_type: OrderType::OpenLong,
+        side: BookSide::Buy,
+        price_raw: BigUint::from(814_186u64),
+        lot_raw: BigUint::from(1_180u64),
+        expiry_block: None,
+        locked_balance_cns: None,
+        amount_cns: None,
+        balance_cns: None,
+    };
+    book.insert_order(
+        &resting,
+        &event(
+            RawPayload::OrderBatchCompleted(OrderBatchCompleted { gas_left: 0 }),
+            1,
+        ),
+    );
+    let (mut venue, mut state) = test_driver(book);
+
+    apply(
+        &mut venue,
+        &mut state,
+        event(
+            RawPayload::MakerOrderSettlementFailed(MakerOrderSettlementFailed {
+                perp_id: test_market().id,
+                account_id: 561,
+                order_id: 26,
+                order_type: 0,
+                price_pns: BigUint::from(814_186u64),
+                lot_lns: BigUint::from(1_179u64),
+                reason: 3,
+            }),
+            58,
+        ),
+    );
+
+    assert!(state.markets[0].orders.is_empty());
+}

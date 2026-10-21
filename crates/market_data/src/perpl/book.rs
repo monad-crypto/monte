@@ -25,6 +25,12 @@ impl PerplMarketState {
                 account_id,
                 order_id,
                 ..
+            }
+            // The contract drops a maker whose settlement fails.
+            | NormalizedPayload::MakerOrderSettlementFailed {
+                account_id,
+                order_id,
+                ..
             } => self.remove_order(*account_id, *order_id),
             NormalizedPayload::ClearingOrder {
                 reason,
