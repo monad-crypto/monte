@@ -13,6 +13,7 @@ strategy simulation can consume the same format as live recording.
 - [Drake](#drake)
 - [Perpl](#perpl)
   - [Perpl closing-order repair](#perpl-closing-order-repair)
+  - [Perpl parallel backfill from an on-chain book walk](#perpl-parallel-backfill-from-an-on-chain-book-walk)
   - [Perpl V1/V2, expiry, and queue repair](#perpl-v1v2-expiry-and-queue-repair)
 - [Crystal](#crystal)
   - [Configuration](#configuration)
@@ -130,6 +131,8 @@ Perpl repair procedures depend on which events or state were lost:
   when closing context logs were omitted.
 - [V1/V2, expiry, and queue repair](#perpl-v1v2-expiry-and-queue-repair): missing
   event versions or expired-order metadata.
+- [Parallel backfill from an on-chain book walk](#perpl-parallel-backfill-from-an-on-chain-book-walk):
+  recording independent block ranges at the same time.
 
 ### Perpl closing-order repair
 
@@ -165,6 +168,56 @@ To repair that history:
 Keep both stdout and stderr in the repair log. A failed run must retain its
 checkpoint and the full error text so that it can resume from the last completed
 block range.
+
+### Perpl parallel backfill from an on-chain book walk
+
+A bounded Perpl backfill (`START_BLOCK` with `END_BLOCK`) seeds its book by
+walking the contract at `START_BLOCK - 1`, so it needs nothing recorded before
+it. Independent block ranges can therefore be recorded at the same time. As
+with Crystal, start each run at the first block of a window and end it at the
+last block of a window, so the files join without gaps.
+
+The walk enumerates occupied price levels with `getNextPriceAboveWithOrders`,
+pages each level's FIFO queue with `getOrdersAtPriceLevel`, and checks the
+order count against `getOrderIdIndex`. A walk that does not reproduce that
+count fails rather than seeding a short book. Orders past their expiry block
+still rest on chain, so the seed prunes them the way the end of a block does.
+
+The walk needs `eth_call` state at `START_BLOCK - 1`, pinned by block hash
+(EIP-1898). **This is the binding constraint on how far back a parallel
+backfill can reach.** `https://rpc.monad.xyz` keeps roughly 1.6M blocks, about
+six days at 0.3s per block; reaching further back needs an archive RPC. A run
+whose seed block is outside the window logs
+
+```
+PERPL: walking the book at block <n> failed, falling back to the archive: ...
+```
+
+and falls back to the newest archived snapshot at or before the target, which
+makes the run sequential again. Treat that line as a failure of the parallel
+plan, not a warning.
+
+Live recording (no `END_BLOCK`) is unchanged: it resumes from the archive,
+because the archive is what says where recording stopped.
+
+Cost, measured against mainnet: one walk is about two `eth_call`s per occupied
+price level. BTC, the deepest market, took 546 calls and 25s serially on the
+public RPC; the smaller markets take 60-95 calls each. That is a per-run
+startup cost, paid once per parallel chunk.
+
+The walk is validated live by two ignored tests:
+
+```bash
+PERPL_RPC_HTTP_URL=https://rpc.monad.xyz \
+  cargo test -p algo-mm-market-data perpl::seed -- --ignored --nocapture
+```
+
+`walking_the_chain_reproduces_the_books_order_count` checks a walk against
+`getOrderIdIndex` and that the pruned book is uncrossed.
+`a_walked_book_plus_its_logs_is_the_later_walk` walks at one block, applies
+every block after it through the recorder's own reducer, and asserts the
+result equals an independent walk at the later block. That equality is the
+premise parallel backfill rests on.
 
 ### Perpl V1/V2, expiry, and queue repair
 

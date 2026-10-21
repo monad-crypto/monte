@@ -6,7 +6,9 @@
 //! that later logs in the same transaction claim, which [`EventNormalizer`]
 //! holds. The book itself lives in [`book`].
 use super::*;
-use crate::onchain::{BlockOutput, BlockRef, DatasetSpec, Datasets, MarketKey, OnchainVenue, Seed};
+use crate::onchain::{
+    BlockOutput, BlockRef, DatasetSpec, Datasets, MarketKey, OnchainVenue, Seed, SeedBlock,
+};
 use algo_mm_engine::MarketDataUpdate;
 use apache_avro::types::Value as AvroValue;
 use serde_json::{Value as JsonValue, json};
@@ -23,6 +25,9 @@ pub(super) struct PerplVenue {
     /// Inclusive lower and exclusive upper bound on persisted timestamps.
     write_start_ns: Option<i64>,
     write_end_ns: Option<i64>,
+    /// Set by a run that can walk the contract's book to seed itself; tests
+    /// and `--explain-seed` leave it unset and stay on the archive.
+    rpc: Option<EvmRpcClient>,
 }
 
 fn market_key(config: &MarketConfig) -> MarketKey {
@@ -49,7 +54,15 @@ impl PerplVenue {
             normalizer: EventNormalizer::new(diagnostic_interval),
             write_start_ns,
             write_end_ns,
+            rpc: None,
         }
+    }
+
+    /// Let a bounded backfill seed itself from the chain instead of the
+    /// archive.
+    pub(super) fn with_rpc(mut self, rpc: EvmRpcClient) -> Self {
+        self.rpc = Some(rpc);
+        self
     }
 
     fn persists(&self, timestamp_ns: i64) -> bool {
@@ -214,10 +227,50 @@ impl OnchainVenue for PerplVenue {
         }
     }
 
-    /// The archive is the authority: the newest snapshot at or before the
-    /// target, with the engine re-recording the at most one minute of blocks
-    /// after it.
+    /// A bounded backfill walks the contract's book at the block before its
+    /// start, so the run needs nothing recorded before it and independent
+    /// ranges can be recorded at the same time. The walk needs state at that
+    /// block, which an RPC only keeps for so long, so a run reaching further
+    /// back than that falls back to the archive: the newest snapshot at or
+    /// before the target, with the engine re-recording the blocks after it.
+    ///
+    /// Live recording stays on the archive. It resumes where it stopped, and
+    /// the archive says where that was.
     async fn seed(&self, root: &Path, at: Option<&BlockRef>) -> Result<Option<Seed<PerplState>>> {
+        if let (Some(at), Some(rpc), true) = (at, self.rpc.as_ref(), seed::walk_enabled()?) {
+            match seed::walk_state(
+                rpc,
+                &self.instance_address,
+                &at.hash,
+                at.number,
+                &self.configs,
+            )
+            .await
+            {
+                Ok(mut state) => {
+                    // The walk holds the orders that expired but have not been
+                    // collected yet; a change request can still name one the
+                    // contract dropped before it, which only this file knows.
+                    expired::load_into(root, &mut state)?;
+                    eprintln!(
+                        "PERPL: seeded {} markets by walking the book at block {}",
+                        self.configs.len(),
+                        at.number
+                    );
+                    return Ok(Some(Seed {
+                        at: SeedBlock::At(at.number),
+                        state,
+                    }));
+                }
+                // Loud, because the fallback silently makes the run sequential
+                // again: it resumes from whatever the archive last held.
+                Err(error) => eprintln!(
+                    "PERPL: walking the book at block {} failed, falling back to the \
+                     archive: {error:#}",
+                    at.number
+                ),
+            }
+        }
         let target_ns = at.map_or(i64::MAX, |at| at.timestamp_ns);
         let mut seed = recover(root, &self.configs, target_ns)?;
         if let Some(seed) = seed.as_mut() {

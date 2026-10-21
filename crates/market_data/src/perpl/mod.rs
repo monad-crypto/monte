@@ -30,6 +30,7 @@ mod market;
 mod normalize_events;
 mod recover;
 pub(crate) mod replay;
+mod seed;
 mod state;
 mod types;
 mod venue;
@@ -182,7 +183,10 @@ pub async fn run_from_env() -> Result<()> {
         config.write_start_ns,
         config.write_end_ns,
         Duration::from_secs(DIAGNOSTIC_FLUSH_INTERVAL_SECS),
-    );
+    )
+    // Only a bounded backfill walks the book, and only it passes a target
+    // block to `seed`, so handing the client over costs a live run nothing.
+    .with_rpc(rpc.clone());
     let run_config = RunConfig::from_env()?;
     let publisher = "perpl-market-data-writer";
 
