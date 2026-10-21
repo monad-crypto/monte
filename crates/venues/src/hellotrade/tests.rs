@@ -1054,3 +1054,104 @@ fn wait_long(
     }
     panic!("timed out; events so far: {events:?}");
 }
+
+/// Through the venue, against a live deployment with a funded test wallet
+/// (`HELLOTRADE_TEST_KEY`): a post-only BTC buy at the best ask, just over
+/// the $5 minimum, must come back `Rejected` (HelloTrade cancels it with
+/// reason `PostOnly`). If the book moved and it rests, it is cancelled; if it
+/// somehow fills, it is sold straight back with an IOC at the best bid.
+#[test]
+#[ignore = "trades on a live HelloTrade deployment"]
+fn live_deployment_rejects_a_crossing_post_only_order() {
+    let network = match std::env::var("HELLOTRADE_NETWORK").as_deref() {
+        Ok("testnet") => HelloTradeNetwork::Testnet,
+        _ => HelloTradeNetwork::Mainnet,
+    };
+    let (bid, ask) = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap()
+        .block_on(best_btc_quotes(network.market_data_url()));
+    let quantity = (6.0 / ask * 1e8).ceil() / 1e8;
+    println!("best bid {bid}, best ask {ask}; buying {quantity} post-only at {ask}");
+
+    let mut config = live_config(network.trading_url());
+    config.market_data_url = network.market_data_url().to_owned();
+    config.api_url = network.api_url().to_owned();
+    config.vault_domain = network.vault_domain();
+    config.private_key_hex = std::env::var("HELLOTRADE_TEST_KEY").expect("set HELLOTRADE_TEST_KEY");
+    let mut venue = super::connect_hellotrade_live_venue(config).unwrap();
+    venue
+        .submit(submit("live-cross-check", Side::Buy, ask, quantity))
+        .unwrap();
+    let events = wait_long(&mut venue, |events| {
+        events.iter().any(|event| {
+            matches!(
+                event,
+                OrderEvent::Rejected { .. }
+                    | OrderEvent::Accepted { .. }
+                    | OrderEvent::Filled { .. }
+            )
+        })
+    });
+    println!("events: {events:?}");
+
+    if events
+        .iter()
+        .any(|event| matches!(event, OrderEvent::Filled { .. }))
+    {
+        let mut flatten = submit("live-cross-flatten", Side::Sell, bid, quantity);
+        flatten.time_in_force = TimeInForce::Ioc;
+        flatten.post_only = false;
+        venue.submit(flatten).unwrap();
+        let events = wait_long(&mut venue, |events| {
+            events.iter().any(|event| {
+                matches!(
+                    event,
+                    OrderEvent::Filled { .. } | OrderEvent::Rejected { .. }
+                )
+            })
+        });
+        panic!("the post-only order filled; flattening sent: {events:?}");
+    }
+    if events
+        .iter()
+        .any(|event| matches!(event, OrderEvent::Accepted { .. }))
+    {
+        venue.cancel(cancel("live-cross-check", Side::Buy)).unwrap();
+        let events = wait_long(&mut venue, |events| !events.is_empty());
+        panic!("the book moved and the order rested, so it was cancelled: {events:?}");
+    }
+    assert!(
+        matches!(events.as_slice(), [OrderEvent::Rejected { internal_order_id, reason, .. }]
+            if internal_order_id.as_str() == "live-cross-check"
+                && reason == "post-only order would have crossed"),
+        "{events:?}"
+    );
+}
+
+/// BTC's best bid and ask from the public order book channel.
+async fn best_btc_quotes(url: &str) -> (f64, f64) {
+    use super::live::{connect, next_json, send_json};
+    let mut socket = connect(url).await.unwrap();
+    send_json(
+        &mut socket,
+        &json!({"type": "subscribe", "channel": "orderbook", "symbols": ["BTC"], "levels": 1, "orderbookInterval": 100}),
+    )
+    .await
+    .unwrap();
+    loop {
+        let message = tokio::time::timeout(Duration::from_secs(15), next_json(&mut socket))
+            .await
+            .expect("no order book within 15 s")
+            .unwrap();
+        let data = &message["data"];
+        if message["channel"] != "orderbook" || data["asks"].as_array().is_none_or(Vec::is_empty) {
+            continue;
+        }
+        let price =
+            |side: &str| -> f64 { data[side][0]["price"].as_str().unwrap().parse().unwrap() };
+        let _ = socket.close(None).await;
+        return (price("bids"), price("asks"));
+    }
+}
