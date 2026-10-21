@@ -132,7 +132,11 @@ the same orders:
 | An ask left resting (placed, moved, resized, or partly filled) | Bids above P |
 | A bid left resting | Asks below P |
 
-Comparisons are strict, so orders at P stay and a locked book is left alone. A
+For a fill that carries its maker's book change, P is the maker's resting
+price rather than the print: a Perpl fill can print below the bid it fills, and
+judging by the print would remove the maker's own order. A bare trade has only
+its print. Comparisons are strict, so orders at P stay and a locked book is left
+alone. A
 cancel or a full fill leaves nothing resting and removes nothing. A fill's trade
 price is applied with the maker's book change, so the book cycle for the fill
 already shows the repaired book. A trade without a book change (a KURU2 passive
@@ -152,10 +156,28 @@ are stale. A crossed level book is left to the
 [crossed-book hold](feed-validity.md#crossed), as is a crossed book a snapshot
 seeds.
 
-The Kuru recorder applies the same rule to its own books, so its snapshots and
-checkpoints do not restore a removed order. Existing archives and statistics do
-not change automatically. The rule limits stale depth but does not recover
-missing source events.
+Every order-by-order recorder applies the same rule to the book it snapshots
+and checkpoints, so a book snapshot does not restore an order its consumers
+removed. Each recorder's book implements `RecorderBook`
+(`crates/market_data/src/stale_orders.rs`), and the recorder removes the orders
+an event's own updates prove stale, using `MarketDataUpdate::crossing_evidence`,
+the helper the engine uses too. It does this while catching up as well as while
+recording, so a book rebuilt on restart matches, and it logs each removal:
+
+```text
+KURU2.MONUSDC: removed 1 stale order crossed by a trade at 0.0213
+```
+
+Kuru takes its evidence from each decoded event before the event is applied,
+and KURU2 and Crystal remove inside the book that replay shares. A KURU2
+passive band is not removed: one on-chain band state gives its depth on both
+sides and each band update replaces it whole, so a consumer's feed may drop
+that depth until the band's next update restores it. A Perpl order removed this
+way is remembered like an expired one, so a later change request naming it
+still finds its side.
+
+Existing archives and statistics do not change automatically. The rule limits
+stale depth but does not recover missing source events.
 
 `tests/test_kuru_stale_orders_signal_sampling.py` covers the known Kuru
 regression.

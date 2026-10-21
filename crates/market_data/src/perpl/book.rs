@@ -9,6 +9,7 @@
 //! Market settings arrive as a parameter rather than living in the book, so
 //! editing the config takes effect without rewriting a checkpoint.
 use super::*;
+use crate::stale_orders::{RecorderBook, remove_stale_orders};
 use algo_mm_core::InstrumentId;
 use algo_mm_engine::BookSnapshot;
 use algo_mm_engine::{MarketDataUpdate, PerplMakerOrderFilledUpdate, PerplSourceEventType};
@@ -300,7 +301,20 @@ fn update(
 
 impl PerplMarketState {
     /// Apply one event to the book, returning the feed updates it produces.
+    /// The orders those updates prove stale are then dropped, as every
+    /// consumer's feed drops them, so a snapshot never restores one.
     pub(super) fn apply(
+        &mut self,
+        config: &MarketConfig,
+        event: BookEvent,
+        at: &EventAt,
+    ) -> Result<Vec<MarketDataUpdate>> {
+        let updates = self.apply_event(config, event, at)?;
+        remove_stale_orders(self, instrument_id(config).as_str(), &updates);
+        Ok(updates)
+    }
+
+    fn apply_event(
         &mut self,
         config: &MarketConfig,
         event: BookEvent,
@@ -534,15 +548,21 @@ impl PerplMarketState {
                 &at,
                 PerplSourceEventType::OrderExpired,
             )?);
-            self.expired_orders.insert(
-                order.key(),
-                ExpiredOrderAttrs {
-                    order_type: order.order_type,
-                    side: order.side,
-                },
-            );
+            self.remember_removed(&order);
         }
         Ok(updates)
+    }
+
+    /// Keep a removed order's side and type, which a later change request
+    /// naming it does not carry.
+    fn remember_removed(&mut self, order: &ActiveOrder) {
+        self.expired_orders.insert(
+            order.key(),
+            ExpiredOrderAttrs {
+                order_type: order.order_type,
+                side: order.side,
+            },
+        );
     }
 
     /// The book as it stands: each level's orders in queue order.
@@ -592,6 +612,24 @@ impl PerplMarketState {
         let sequence = self.next_queue_sequence;
         self.next_queue_sequence = self.next_queue_sequence.saturating_add(1);
         sequence
+    }
+}
+
+impl RecorderBook for PerplMarketState {
+    type OrderKey = OrderKey;
+
+    fn resting_orders(&self) -> impl Iterator<Item = (&OrderKey, algo_mm_core::Side, f64)> {
+        self.orders
+            .iter()
+            .map(|(key, order)| (key, core_side(order.side), order.price))
+    }
+
+    /// Remembered like an expired order, so a later change request naming it
+    /// still finds its side.
+    fn remove_stale_order(&mut self, key: &OrderKey) {
+        if let Some(order) = self.orders.remove(key) {
+            self.remember_removed(&order);
+        }
     }
 }
 

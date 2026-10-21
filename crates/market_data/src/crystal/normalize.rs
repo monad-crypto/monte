@@ -19,6 +19,7 @@
 use super::CrystalMarket;
 use super::order_events::{CrystalOrderEvent, decode_log};
 use super::seed::{SeedOrder, seed_snapshot};
+use crate::stale_orders::{RecorderBook, remove_stale_orders};
 use algo_mm_core::Side;
 use algo_mm_engine::{
     BookSnapshot, CrystalSourceEventType, CrystalTradeOrderUpdate, MarketDataUpdate,
@@ -231,7 +232,22 @@ impl CrystalBookState {
         updates
     }
 
+    /// Apply one event, then drop the orders its updates prove stale, as
+    /// every consumer's feed drops them, so a snapshot never restores one.
     fn apply_event(
+        &mut self,
+        event: CrystalOrderEvent,
+        ctx: &CrystalBlockContext,
+        maker: &str,
+        updates: &mut Vec<MarketDataUpdate>,
+    ) {
+        let start = updates.len();
+        self.normalize_event(event, ctx, maker, updates);
+        let instrument = self.instrument.clone();
+        remove_stale_orders(self, &instrument, &updates[start..]);
+    }
+
+    fn normalize_event(
         &mut self,
         event: CrystalOrderEvent,
         ctx: &CrystalBlockContext,
@@ -375,6 +391,20 @@ impl CrystalBookState {
                 ));
             }
         }
+    }
+}
+
+impl RecorderBook for CrystalBookState {
+    type OrderKey = String;
+
+    fn resting_orders(&self) -> impl Iterator<Item = (&String, Side, f64)> {
+        self.orders
+            .iter()
+            .map(|(key, order)| (key, order.side, self.market.price(order.price_raw)))
+    }
+
+    fn remove_stale_order(&mut self, key: &String) {
+        self.orders.remove(key);
     }
 }
 

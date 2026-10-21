@@ -1,4 +1,5 @@
 use super::*;
+use crate::stale_orders::{RecorderBook, log_stale_order_removal, remove_orders_crossed_by};
 
 pub(super) fn decode_order_created_payload(data_words: &[Vec<u8>]) -> Result<EventPayload> {
     ensure_words(data_words, 5, "OrderCreated")?;
@@ -94,24 +95,42 @@ pub(super) fn decoded_event(raw: &RpcLog, block_timestamp_ns: i64) -> Result<Dec
 }
 
 /// Drop resting orders that `event` proves are no longer on the book, for
-/// example a trade through their price.
+/// example a trade through their price, by the rule every consumer's feed
+/// applies. See `crate::stale_orders`.
 pub(super) fn remove_crossed_orders(
     orders: &mut HashMap<u64, ActiveOrder>,
     event: &DecodedEvent,
     params: &MarketParams,
+    instrument: &str,
 ) -> Result<()> {
     let action = incremental_action_from_decoded_event(event, params)?;
-    let mut stale = Vec::new();
-    for order in orders.values() {
-        let price = price_raw_to_f64(order.price_raw, params.price_precision)?;
-        if action.invalidates(core_side(order.side), price) {
-            stale.push(order.order_id);
-        }
-    }
-    for id in stale {
-        orders.remove(&id);
+    if let Some(evidence) = action.crossing_evidence() {
+        let count = remove_orders_crossed_by(&mut ArchiveOrders { orders, params }, evidence);
+        log_stale_order_removal(instrument, count, evidence);
     }
     Ok(())
+}
+
+/// The resting orders an archive snapshot is built from, priced as the
+/// venue's updates price them.
+struct ArchiveOrders<'a> {
+    orders: &'a mut HashMap<u64, ActiveOrder>,
+    params: &'a MarketParams,
+}
+
+impl RecorderBook for ArchiveOrders<'_> {
+    type OrderKey = u64;
+
+    fn resting_orders(&self) -> impl Iterator<Item = (&u64, algo_mm_core::Side, f64)> {
+        self.orders.iter().filter_map(|(id, order)| {
+            let price = price_raw_to_f64(order.price_raw, self.params.price_precision).ok()?;
+            Some((id, core_side(order.side), price))
+        })
+    }
+
+    fn remove_stale_order(&mut self, key: &u64) {
+        self.orders.remove(key);
+    }
 }
 
 /// Apply one event to the resting orders a snapshot is built from.

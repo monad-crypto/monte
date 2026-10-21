@@ -296,3 +296,32 @@ fn a_fill_without_a_received_amount_has_no_fee() {
     assert_eq!(f.received_size_raw, None);
     assert_eq!(f.fee_quote, None);
 }
+
+/// A bid left resting after its cancel was missed is proved stale by a new
+/// ask below it. The book drops it, publishing nothing for the removal, so the
+/// snapshot does not restore what every consumer's feed removed.
+#[test]
+fn a_resting_order_drops_the_stale_orders_it_crosses_from_the_snapshot() {
+    let mut state = CrystalBookState::new(market());
+    state
+        .apply_log(
+            &orders_updated_log(&[(2, 22_000_000, 1, 2_200_000), (2, 19_000_000, 2, 1_900_000)]),
+            &ctx(0),
+        )
+        .unwrap();
+
+    let placed = state
+        .apply_log(
+            &orders_updated_log(&[(3, 21_000_000, 3, 50_000_000_000_000_000_000)]),
+            &ctx(1),
+        )
+        .unwrap();
+
+    assert_eq!(placed.len(), 1, "only the new ask is published");
+    let resting: Vec<(Side, u128)> = state
+        .orders()
+        .iter()
+        .map(|order| (order.side, order.price_raw))
+        .collect();
+    assert_eq!(resting, [(Side::Buy, 19_000_000), (Side::Sell, 21_000_000)]);
+}

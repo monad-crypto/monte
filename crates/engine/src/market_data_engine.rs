@@ -491,6 +491,12 @@ impl MarketDataEngine {
         cycles: &mut Vec<MarketDataEngineCycle>,
     ) {
         let instrument = update.header.instrument.clone();
+        // Applied with the update's first book change, so the cycle for it
+        // already shows the book the update leaves.
+        let evidence = match removes_stale_orders(&instrument) {
+            true => update.crossing_evidence(),
+            false => NO_EVIDENCE,
+        };
         match update.payload {
             MarketDataUpdatePayload::Snapshot(SnapshotUpdate::BookSnapshot(snapshot)) => {
                 cycles.push(self.on_book_snapshot(snapshot));
@@ -502,86 +508,106 @@ impl MarketDataEngine {
                 cycles.push(self.on_multi_level_book_update(instrument, update));
             }
             MarketDataUpdatePayload::Order(OrderUpdate::Add(AddOrderUpdate::Kuru(update))) => {
-                cycles.push(self.on_order_book_update(instrument, update.order_book_update));
+                cycles.push(self.apply_order_book_update(
+                    instrument,
+                    update.order_book_update,
+                    evidence,
+                ));
             }
             MarketDataUpdatePayload::Order(OrderUpdate::Add(AddOrderUpdate::Drake(update))) => {
-                cycles.push(self.on_order_book_update(instrument, update.order_book_update));
+                cycles.push(self.apply_order_book_update(
+                    instrument,
+                    update.order_book_update,
+                    evidence,
+                ));
             }
             MarketDataUpdatePayload::Order(OrderUpdate::Add(AddOrderUpdate::BookUpdate(
                 update,
             ))) => {
-                cycles.push(self.on_order_book_update(instrument, update));
+                cycles.push(self.apply_order_book_update(instrument, update, evidence));
             }
             MarketDataUpdatePayload::Order(OrderUpdate::Change(ChangeOrderUpdate::Drake(
                 update,
             ))) => {
-                cycles.push(self.on_order_book_update(instrument, update.order_book_update));
+                cycles.push(self.apply_order_book_update(
+                    instrument,
+                    update.order_book_update,
+                    evidence,
+                ));
             }
             MarketDataUpdatePayload::Order(OrderUpdate::Change(ChangeOrderUpdate::BookUpdate(
                 update,
             ))) => {
-                cycles.push(self.on_order_book_update(instrument, update));
+                cycles.push(self.apply_order_book_update(instrument, update, evidence));
             }
             MarketDataUpdatePayload::Order(OrderUpdate::Cancel(CancelOrderUpdate::Kuru(
                 update,
             ))) => {
-                cycles.push(self.on_order_book_update(instrument, update.order_book_update));
+                cycles.push(self.apply_order_book_update(
+                    instrument,
+                    update.order_book_update,
+                    evidence,
+                ));
             }
             MarketDataUpdatePayload::Order(OrderUpdate::Cancel(CancelOrderUpdate::Drake(
                 update,
             ))) => {
-                cycles.push(self.on_order_book_update(instrument, update.order_book_update));
+                cycles.push(self.apply_order_book_update(
+                    instrument,
+                    update.order_book_update,
+                    evidence,
+                ));
             }
             MarketDataUpdatePayload::Order(OrderUpdate::Cancel(CancelOrderUpdate::BookUpdate(
                 update,
             ))) => {
-                cycles.push(self.on_order_book_update(instrument, update));
+                cycles.push(self.apply_order_book_update(instrument, update, evidence));
             }
             MarketDataUpdatePayload::TradeOrder(TradeOrderUpdate::Kuru(update)) => {
-                cycles.push(self.on_trade_order_book_update(
+                cycles.push(self.apply_order_book_update(
                     instrument.clone(),
                     update.order_book_update,
-                    update.trade_update.price,
+                    evidence,
                 ));
-                self.on_trade_update_into(instrument, update.trade_update, cycles);
+                self.apply_trade_update(instrument, update.trade_update, NO_EVIDENCE, cycles);
             }
             MarketDataUpdatePayload::TradeOrder(TradeOrderUpdate::Kuru2(update)) => {
-                cycles.push(self.on_trade_order_book_update(
+                cycles.push(self.apply_order_book_update(
                     instrument.clone(),
                     update.order_book_update,
-                    update.trade_update.price,
+                    evidence,
                 ));
-                self.on_trade_update_into(instrument, update.trade_update, cycles);
+                self.apply_trade_update(instrument, update.trade_update, NO_EVIDENCE, cycles);
             }
             MarketDataUpdatePayload::TradeOrder(TradeOrderUpdate::Perpl(update)) => {
-                cycles.push(self.on_trade_order_book_update(
+                cycles.push(self.apply_order_book_update(
                     instrument.clone(),
                     update.order_book_update,
-                    update.trade_update.price,
+                    evidence,
                 ));
-                self.on_trade_update_into(instrument, update.trade_update, cycles);
+                self.apply_trade_update(instrument, update.trade_update, NO_EVIDENCE, cycles);
             }
             MarketDataUpdatePayload::TradeOrder(TradeOrderUpdate::Drake(update)) => {
-                cycles.push(self.on_trade_order_book_update(
+                cycles.push(self.apply_order_book_update(
                     instrument.clone(),
                     update.order_book_update,
-                    update.trade_update.price,
+                    evidence,
                 ));
-                self.on_trade_update_into(instrument, update.trade_update, cycles);
+                self.apply_trade_update(instrument, update.trade_update, NO_EVIDENCE, cycles);
             }
             MarketDataUpdatePayload::TradeOrder(TradeOrderUpdate::Crystal(update)) => {
-                cycles.push(self.on_trade_order_book_update(
+                cycles.push(self.apply_order_book_update(
                     instrument.clone(),
                     update.order_book_update,
-                    update.trade_update.price,
+                    evidence,
                 ));
-                self.on_trade_update_into(instrument, update.trade_update, cycles);
+                self.apply_trade_update(instrument, update.trade_update, NO_EVIDENCE, cycles);
             }
             MarketDataUpdatePayload::PublicTrade(PublicTradeUpdate::TradeUpdate(update)) => {
-                self.on_trade_update_into(instrument, update, cycles);
+                self.apply_trade_update(instrument, update, evidence, cycles);
             }
             MarketDataUpdatePayload::AccountTrade(AccountTradeUpdate::TradeUpdate(update)) => {
-                self.on_trade_update_into(instrument, update, cycles);
+                self.apply_trade_update(instrument, update, evidence, cycles);
             }
             MarketDataUpdatePayload::OrderLifecycle(update) => match update {},
         }
@@ -604,6 +630,25 @@ impl MarketDataEngine {
         cycles: &mut Vec<MarketDataEngineCycle>,
     ) {
         let instrument = instrument.into();
+        let evidence = match removes_stale_orders(&instrument) {
+            true => [
+                Some(CrossingEvidence::Trade {
+                    price: update.price,
+                }),
+                None,
+            ],
+            false => NO_EVIDENCE,
+        };
+        self.apply_trade_update(instrument, update, evidence, cycles);
+    }
+
+    fn apply_trade_update(
+        &mut self,
+        instrument: InstrumentId,
+        update: TradeUpdate,
+        evidence: [Option<CrossingEvidence>; 2],
+        cycles: &mut Vec<MarketDataEngineCycle>,
+    ) {
         #[cfg(feature = "profiling")]
         let profiling_enabled = self.profile.enabled();
         #[cfg(feature = "profiling")]
@@ -614,24 +659,14 @@ impl MarketDataEngine {
         let mut feed_mutate_elapsed: Option<Duration> = None;
         #[cfg(feature = "profiling")]
         let mut feed_clone_elapsed: Option<Duration> = None;
-        let (feed, book_cleaned, removal) = {
+        let (feed, book_cleaned, removals) = {
             let clean_book = trade_update_cleans_book(&instrument);
-            let removes_stale_orders = removes_stale_orders(&instrument);
             let feed = self.feed_mut(instrument);
             #[cfg(feature = "profiling")]
             let mutate_start = profiling_enabled.then(Instant::now);
             let mut book_cleaned = clean_book && feed.apply_trade_impact(&update);
-            let removal = removes_stale_orders
-                .then(|| {
-                    feed.remove_stale_orders(
-                        update.timestamp,
-                        CrossingEvidence::Trade {
-                            price: update.price,
-                        },
-                    )
-                })
-                .flatten();
-            book_cleaned |= removal.is_some();
+            let removals = remove_stale_orders(feed, update.timestamp, evidence);
+            book_cleaned |= !removals.is_empty();
             #[cfg(feature = "profiling")]
             if let Some(mutate_start) = mutate_start {
                 feed_mutate_elapsed = Some(mutate_start.elapsed());
@@ -643,9 +678,9 @@ impl MarketDataEngine {
             if let Some(clone_start) = clone_start {
                 feed_clone_elapsed = Some(clone_start.elapsed());
             }
-            (feed, book_cleaned, removal)
+            (feed, book_cleaned, removals)
         };
-        self.record_stale_order_removal(removal);
+        self.keep_stale_order_removals(removals);
         #[cfg(feature = "profiling")]
         if let Some(elapsed) = feed_mutate_elapsed {
             self.profile.feed_mutate.record(elapsed);
@@ -886,25 +921,19 @@ impl MarketDataEngine {
         instrument: impl Into<InstrumentId>,
         update: OrderBookUpdate,
     ) -> MarketDataEngineCycle {
-        self.apply_order_book_update(instrument.into(), update, None)
-    }
-
-    /// A maker's book change from a fill. The trade's price is evidence too,
-    /// applied with the change so the cycle already shows the book it leaves.
-    fn on_trade_order_book_update(
-        &mut self,
-        instrument: InstrumentId,
-        update: OrderBookUpdate,
-        trade_price: f64,
-    ) -> MarketDataEngineCycle {
-        self.apply_order_book_update(instrument, update, Some(trade_price))
+        let instrument = instrument.into();
+        let evidence = match removes_stale_orders(&instrument) {
+            true => [None, CrossingEvidence::of_order_update(&update)],
+            false => NO_EVIDENCE,
+        };
+        self.apply_order_book_update(instrument, update, evidence)
     }
 
     fn apply_order_book_update(
         &mut self,
         instrument: InstrumentId,
         update: OrderBookUpdate,
-        trade_price: Option<f64>,
+        evidence: [Option<CrossingEvidence>; 2],
     ) -> MarketDataEngineCycle {
         let book_update = update.book_update.clone();
         #[cfg(feature = "profiling")]
@@ -918,23 +947,11 @@ impl MarketDataEngine {
         #[cfg(feature = "profiling")]
         let mut feed_clone_elapsed: Option<Duration> = None;
         let (feed, removals) = {
-            let removes_stale_orders = removes_stale_orders(&instrument);
             let feed = self.feed_mut(instrument);
             #[cfg(feature = "profiling")]
             let mutate_start = profiling_enabled.then(Instant::now);
             feed.apply_order_book_update(&update);
-            let timestamp = update.book_update.timestamp;
-            let removals = match removes_stale_orders {
-                true => [
-                    trade_price.map(|price| CrossingEvidence::Trade { price }),
-                    CrossingEvidence::of_order_update(&update),
-                ]
-                .into_iter()
-                .flatten()
-                .filter_map(|evidence| feed.remove_stale_orders(timestamp, evidence))
-                .collect(),
-                false => Vec::new(),
-            };
+            let removals = remove_stale_orders(feed, update.book_update.timestamp, evidence);
             #[cfg(feature = "profiling")]
             if let Some(mutate_start) = mutate_start {
                 feed_mutate_elapsed = Some(mutate_start.elapsed());
@@ -948,9 +965,7 @@ impl MarketDataEngine {
             }
             (feed, removals)
         };
-        for removal in removals {
-            self.record_stale_order_removal(Some(removal));
-        }
+        self.keep_stale_order_removals(removals);
         #[cfg(feature = "profiling")]
         if let Some(elapsed) = feed_mutate_elapsed {
             self.profile.feed_mutate.record(elapsed);
@@ -1094,9 +1109,9 @@ impl MarketDataEngine {
             .unwrap_or_default()
     }
 
-    fn record_stale_order_removal(&mut self, removal: Option<StaleOrderRemoval>) {
-        if let (Some(removals), Some(removal)) = (self.stale_order_removals.as_mut(), removal) {
-            removals.push(removal);
+    fn keep_stale_order_removals(&mut self, removals: Vec<StaleOrderRemoval>) {
+        if let Some(recorded) = self.stale_order_removals.as_mut() {
+            recorded.extend(removals);
         }
     }
 
@@ -1129,8 +1144,22 @@ fn trade_update_cleans_book(instrument: &InstrumentId) -> bool {
     )
 }
 
+const NO_EVIDENCE: [Option<CrossingEvidence>; 2] = [None, None];
+
 /// Whether the instrument's venue is order-by-order, so a trade or a resting
 /// order removes the orders it proves stale. See `Feed::remove_stale_orders`.
 fn removes_stale_orders(instrument: &InstrumentId) -> bool {
     SourceExchange::from_instrument(instrument).is_order_by_order()
+}
+
+fn remove_stale_orders(
+    feed: &mut Feed,
+    timestamp: Timestamp,
+    evidence: [Option<CrossingEvidence>; 2],
+) -> Vec<StaleOrderRemoval> {
+    evidence
+        .into_iter()
+        .flatten()
+        .filter_map(|evidence| feed.remove_stale_orders(timestamp, evidence))
+        .collect()
 }

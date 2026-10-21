@@ -159,7 +159,8 @@ later events to infer and remove such orders.
 that conflict with the update's price:
 
 - A trade at price P removes all bids above P and all offers below P, regardless
-  of the trade side.
+  of the trade side. For a fill of a known maker order, P is the maker's resting
+  price, which a Perpl fill's print can differ from.
 - An offer left resting at P (placed, moved, resized, or partly filled) removes
   all bids above P.
 - A bid left resting at P removes all offers below P.
@@ -177,8 +178,9 @@ The removal happens in the consumer's feed (`Feed::remove_stale_orders`), which
 signal sampling, simulation, and live trading all share, so replay and live
 remove the same orders without any correction being published. The live runtime
 logs each removal as a `WARN` line in the strategy log, which the viewer shows.
-The Kuru recorder also removes these orders from the state used for new
-snapshots and checkpoints, so later snapshots do not restore them.
+Every order-by-order recorder also removes these orders from the state used
+for new snapshots and checkpoints, by the same rule, so later snapshots do not
+restore them.
 
 **Where it applies.** Every order-by-order source: Kuru, KURU2, Perpl, Drake,
 and Crystal. It does not apply to level-book feeds, whose updates do not say

@@ -1,10 +1,12 @@
+use crate::stale_orders::{RecorderBook, remove_orders_crossed_by};
 use algo_mm_core::{InstrumentId, Side, Timestamp};
 use algo_mm_engine::{
     BookSnapshot, KuruAddOrderUpdate, KuruCancelOrderUpdate, KuruSourceEventType,
     KuruTradeOrderUpdate, MarketDataUpdate,
 };
 use algo_mm_feed::{
-    BlockchainAttrs, BookOrder, BookUpdate, FeedBookLevel, OrderBookUpdate, TradeUpdate,
+    BlockchainAttrs, BookOrder, BookUpdate, CrossingEvidence, FeedBookLevel, OrderBookUpdate,
+    TradeUpdate,
 };
 use anyhow::{Context, Result};
 use std::collections::BTreeMap;
@@ -129,8 +131,9 @@ impl KuruBookState {
         // lost. Drop them here so this book's snapshots stay clean, but emit
         // nothing: every consumer's feed applies the same rule itself (see
         // `Feed::remove_stale_orders`) and logs what it removed.
-        self.orders
-            .retain(|_, order| !action.invalidates(order.side, order.price));
+        if let Some(evidence) = action.crossing_evidence() {
+            remove_orders_crossed_by(self, evidence);
+        }
         self.apply_observed_action(action, timestamp, blockchain_attrs, instrument)
     }
 
@@ -380,18 +383,33 @@ fn opposite_side(side: Side) -> Side {
 }
 
 impl KuruIncrementalAction {
-    pub(super) fn invalidates(&self, side: Side, price: f64) -> bool {
-        let evidence_price = match self {
-            Self::OrderCreated(action) if action.resting_order.side != side => {
-                action.resting_order.price
-            }
-            Self::Trade(action) => action.price,
-            _ => return false,
-        };
-        match side {
-            Side::Buy => price > evidence_price,
-            Side::Sell => price < evidence_price,
+    /// What the action proves about the rest of the book: a trade's price, or
+    /// a created order's resting side and price. A cancel proves nothing.
+    pub(super) fn crossing_evidence(&self) -> Option<CrossingEvidence> {
+        match self {
+            Self::OrderCreated(action) => Some(CrossingEvidence::RestingOrder {
+                side: action.resting_order.side,
+                price: action.resting_order.price,
+            }),
+            Self::Trade(action) => Some(CrossingEvidence::Trade {
+                price: action.price,
+            }),
+            Self::OrderCanceled(_) => None,
         }
+    }
+}
+
+impl RecorderBook for KuruBookState {
+    type OrderKey = i64;
+
+    fn resting_orders(&self) -> impl Iterator<Item = (&i64, Side, f64)> {
+        self.orders
+            .iter()
+            .map(|(id, order)| (id, order.side, order.price))
+    }
+
+    fn remove_stale_order(&mut self, key: &i64) {
+        self.orders.remove(key);
     }
 }
 

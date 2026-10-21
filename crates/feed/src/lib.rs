@@ -2,6 +2,7 @@ use algo_mm_core::{
     BookEvent, BookLevel as AggregateBookLevel, InstrumentId, OrderId, Side, SignalId, Timestamp,
 };
 use std::cmp::Ordering;
+use std::fmt;
 use std::sync::Arc;
 
 const TRADE_IMPACT_QTY_EPSILON: f64 = 1e-9;
@@ -485,33 +486,21 @@ impl Feed {
         timestamp: Timestamp,
         evidence: CrossingEvidence,
     ) -> Option<StaleOrderRemoval> {
-        let (bid_limit, ask_limit) = match evidence {
-            CrossingEvidence::Trade { price } => (Some(price), Some(price)),
-            CrossingEvidence::RestingOrder {
-                side: Side::Buy,
-                price,
-            } => (None, Some(price)),
-            CrossingEvidence::RestingOrder {
-                side: Side::Sell,
-                price,
-            } => (Some(price), None),
-        };
         // Count before mutating: the levels are shared with every feed clone
-        // a cycle handed out, and `make_mut` would copy them.
-        let stale_bids = bid_limit.map_or(0, |limit| {
-            self.buy_book
-                .levels
-                .iter()
-                .take_while(|level| level.price > limit)
-                .count()
-        });
-        let stale_asks = ask_limit.map_or(0, |limit| {
-            self.sell_book
-                .levels
-                .iter()
-                .take_while(|level| level.price < limit)
-                .count()
-        });
+        // a cycle handed out, and `make_mut` would copy them. Levels are best
+        // first, so the stale ones are a prefix.
+        let stale_bids = self
+            .buy_book
+            .levels
+            .iter()
+            .take_while(|level| evidence.crosses(Side::Buy, level.price))
+            .count();
+        let stale_asks = self
+            .sell_book
+            .levels
+            .iter()
+            .take_while(|level| evidence.crosses(Side::Sell, level.price))
+            .count();
         if stale_bids == 0 && stale_asks == 0 {
             return None;
         }
@@ -633,6 +622,48 @@ impl CrossingEvidence {
             price: update.book_update.price,
         })
     }
+
+    /// Whether an order resting on `side` at `price` is proved stale: a bid
+    /// above a trade or a resting ask, an ask below a trade or a resting bid.
+    /// Strict, so an order at the evidence's own price stays. This is the one
+    /// rule every feed and every order-by-order recorder applies.
+    pub fn crosses(&self, side: Side, price: f64) -> bool {
+        match (*self, side) {
+            (Self::Trade { price: limit }, Side::Buy)
+            | (
+                Self::RestingOrder {
+                    side: Side::Sell,
+                    price: limit,
+                },
+                Side::Buy,
+            ) => price > limit,
+            (Self::Trade { price: limit }, Side::Sell)
+            | (
+                Self::RestingOrder {
+                    side: Side::Buy,
+                    price: limit,
+                },
+                Side::Sell,
+            ) => price < limit,
+            (Self::RestingOrder { .. }, _) => false,
+        }
+    }
+}
+
+impl fmt::Display for CrossingEvidence {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Trade { price } => write!(f, "a trade at {price}"),
+            Self::RestingOrder {
+                side: Side::Buy,
+                price,
+            } => write!(f, "a bid resting at {price}"),
+            Self::RestingOrder {
+                side: Side::Sell,
+                price,
+            } => write!(f, "an ask resting at {price}"),
+        }
+    }
 }
 
 /// Orders a feed removed because `evidence` crossed them. See
@@ -651,17 +682,6 @@ pub struct StaleOrderRemoval {
 impl StaleOrderRemoval {
     /// One line for an operator: what was removed and why.
     pub fn message(&self) -> String {
-        let evidence = match self.evidence {
-            CrossingEvidence::Trade { price } => format!("a trade at {price}"),
-            CrossingEvidence::RestingOrder {
-                side: Side::Buy,
-                price,
-            } => format!("a bid resting at {price}"),
-            CrossingEvidence::RestingOrder {
-                side: Side::Sell,
-                price,
-            } => format!("an ask resting at {price}"),
-        };
         let mut removed = Vec::new();
         for (name, levels) in [("bid", &self.bids), ("ask", &self.asks)] {
             if levels.is_empty() {
@@ -680,9 +700,10 @@ impl StaleOrderRemoval {
             ));
         }
         format!(
-            "feed {} removed {} crossed by {evidence}",
+            "feed {} removed {} crossed by {}",
             self.instrument,
-            removed.join(" and ")
+            removed.join(" and "),
+            self.evidence
         )
     }
 }

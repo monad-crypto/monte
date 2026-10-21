@@ -2,6 +2,7 @@
 //! each change produces. Market settings arrive as a parameter rather than
 //! living in the book, so editing the config needs no rebuild.
 use super::*;
+use crate::stale_orders::RecorderBook;
 use algo_mm_core::InstrumentId;
 use algo_mm_engine::{
     BookSnapshot, DrakeAddOrderUpdate, DrakeCancelOrderUpdate, DrakeChangeOrderUpdate,
@@ -480,4 +481,95 @@ impl DrakeMarketState {
 
 pub(super) fn instrument_id(config: &MarketConfig) -> InstrumentId {
     InstrumentId::from(format!("DRAKE.{}", config.symbol.to_ascii_uppercase()))
+}
+
+/// One market's book with the settings that price it, for removing the
+/// orders an event's updates prove stale. See `crate::stale_orders`.
+pub(super) struct DrakeBook<'a> {
+    pub(super) market: &'a mut DrakeMarketState,
+    pub(super) config: &'a MarketConfig,
+}
+
+impl RecorderBook for DrakeBook<'_> {
+    type OrderKey = u64;
+
+    fn resting_orders(&self) -> impl Iterator<Item = (&u64, algo_mm_core::Side, f64)> {
+        self.market.orders.iter().filter_map(|(id, order)| {
+            let side = core_side(order.side.known()?);
+            let price = scaled_biguint_to_f64(&order.price_raw, &self.config.price_scale).ok()?;
+            Some((id, side, price))
+        })
+    }
+
+    fn remove_stale_order(&mut self, key: &u64) {
+        self.market.orders.remove(key);
+    }
+}
+
+#[cfg(test)]
+mod stale_order_tests {
+    use super::*;
+    use crate::stale_orders::remove_stale_orders;
+
+    fn order(order_id: u64, side: Side, price_raw: u64) -> ActiveOrder {
+        ActiveOrder {
+            order_id,
+            portfolio: [0; 20],
+            side,
+            price_raw: BigUint::from(price_raw),
+            size_raw: BigUint::from(1_000u64),
+            reduce_only: false,
+            queue_sequence: order_id,
+            last_block_number: 1,
+            last_transaction_hash: [0; 32],
+            last_log_index: 0,
+            last_timestamp_ns: 0,
+        }
+    }
+
+    /// A trade proves a bid above its price stale, priced by the market's own
+    /// scale as its updates are; the bid at the trade price stays.
+    #[test]
+    fn a_trade_drops_the_stale_bids_it_crosses_from_the_book() {
+        let config = MarketConfig {
+            id: 1,
+            symbol: "BTCUSD".to_owned(),
+            order_book_address: [0; 20],
+            price_scale: Scale {
+                numerator: BigUint::from(1u64),
+                denominator: BigUint::from(100u64),
+            },
+            size_scale: Scale {
+                numerator: BigUint::from(1u64),
+                denominator: BigUint::from(1_000u64),
+            },
+        };
+        let mut market = DrakeMarketState::new(1);
+        for order in [
+            order(1, Side::Buy, 10_100),
+            order(2, Side::Buy, 10_000),
+            order(3, Side::Sell, 10_200),
+        ] {
+            market.orders.insert(order.order_id, order);
+        }
+        let price = scaled_biguint_to_f64(&BigUint::from(10_000u64), &config.price_scale).unwrap();
+        let trade = MarketDataUpdate::trade_update(
+            "DRAKE.BTCUSD",
+            TradeUpdate::new(1, algo_mm_core::Side::Sell, price, 1.0),
+        );
+
+        let removed = remove_stale_orders(
+            &mut DrakeBook {
+                market: &mut market,
+                config: &config,
+            },
+            "DRAKE.BTCUSD",
+            &[trade],
+        );
+
+        assert_eq!(removed, 1);
+        let mut resting: Vec<u64> = market.orders.keys().copied().collect();
+        resting.sort();
+        assert_eq!(resting, [2, 3]);
+    }
 }

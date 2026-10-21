@@ -4,10 +4,12 @@
 //! and cancellation come from the shared trading contract, matching from the
 //! market's own order book. An event that names no market is attributed by
 //! finding the book its order rests on.
+use super::book::DrakeBook;
 use super::*;
 use crate::onchain::{
     BlockOutput, BlockRef, DatasetSpec, Datasets, MarketKey, OnchainVenue, Seed, SeedBlock,
 };
+use crate::stale_orders::remove_stale_orders;
 use algo_mm_engine::MarketDataUpdate;
 use apache_avro::types::Value as AvroValue;
 use serde_json::{Value as JsonValue, json};
@@ -282,22 +284,32 @@ impl<R: BookReader> OnchainVenue for DrakeVenue<R> {
                 )?),
                 false => None,
             };
-            let live = persist.then(|| state.markets[index].live_event_updates(config, &event));
+            // Built even when not persisting: the stale orders the updates
+            // prove are removed either way, so a book rebuilt on restart
+            // matches.
+            let live = state.markets[index].live_event_updates(config, &event);
             let market = &mut state.markets[index];
             market.last_position = Some(PersistedPosition::from_event(&event));
             market.apply(config, &event);
+            if let Ok(updates) = &live {
+                remove_stale_orders(
+                    &mut DrakeBook { market, config },
+                    &self.markets[index].instrument,
+                    updates,
+                );
+            }
             if let Some(row) = row {
                 output.rows.push((index, row));
             }
             match live {
-                Some(Ok(updates)) => output
+                Ok(updates) if persist => output
                     .live
                     .extend(updates.into_iter().map(|update| (index, update))),
-                Some(Err(error)) => eprintln!(
+                Err(error) if persist => eprintln!(
                     "failed to build a Drake live update for {}: {error:#}",
                     config.symbol
                 ),
-                None => {}
+                _ => {}
             }
         }
         Ok(output)

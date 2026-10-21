@@ -257,7 +257,12 @@ impl OnchainVenue for KuruVenue {
                 true => Some(build_incremental_avro(&event, params)?),
                 false => None,
             };
-            remove_crossed_orders(&mut market.orders, &event, params)?;
+            remove_crossed_orders(
+                &mut market.orders,
+                &event,
+                params,
+                &self.markets[index].instrument,
+            )?;
             market.last_position = Some(PersistedPosition::from_event(&event));
             apply_event_to_orders(&mut market.orders, &event);
             if let Some(row) = row {

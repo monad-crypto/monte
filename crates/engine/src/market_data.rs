@@ -1,5 +1,7 @@
 use algo_mm_core::{InstrumentId, Side, Timestamp};
-use algo_mm_feed::{BookUpdate, FeedBookLevel, MultiLevelBookUpdate, OrderBookUpdate, TradeUpdate};
+use algo_mm_feed::{
+    BookUpdate, CrossingEvidence, FeedBookLevel, MultiLevelBookUpdate, OrderBookUpdate, TradeUpdate,
+};
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct BookSnapshot {
@@ -985,6 +987,28 @@ impl MarketDataUpdate {
             }
             _ => None,
         }
+    }
+
+    /// What this update proves about the rest of an order-by-order book: the
+    /// price it traded at, then the order it leaves resting. Every feed and
+    /// every order-by-order recorder removes the orders these cross, so a
+    /// recorder's snapshot agrees with its consumers' books. See
+    /// `Feed::remove_stale_orders`.
+    ///
+    /// A fill that carries its maker's book change traded at the maker's
+    /// resting price, which is what proves the book; its print can differ (a
+    /// Perpl fill can print below the bid it fills), and would then remove the
+    /// maker's own order. A bare trade has only its print.
+    pub fn crossing_evidence(&self) -> [Option<CrossingEvidence>; 2] {
+        let order = self.as_order_book_update();
+        let traded_at = match &self.payload {
+            MarketDataUpdatePayload::TradeOrder(_) => order.map(|order| order.book_update.price),
+            _ => self.as_trade_update().map(|trade| trade.price),
+        };
+        [
+            traded_at.map(|price| CrossingEvidence::Trade { price }),
+            order.and_then(CrossingEvidence::of_order_update),
+        ]
     }
 
     pub fn as_trade_update(&self) -> Option<&TradeUpdate> {

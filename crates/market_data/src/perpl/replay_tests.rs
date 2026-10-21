@@ -267,7 +267,7 @@ fn maker_fill_preserves_resting_order_price() {
 #[test]
 fn same_raw_order_id_from_different_accounts_does_not_collide() {
     let mut book = PerplMarketState::default();
-    for (account_id, side, price) in [(927, BookSide::Buy, 21_437), (744, BookSide::Sell, 20_890)] {
+    for (account_id, side, price) in [(927, BookSide::Buy, 21_437), (744, BookSide::Sell, 21_890)] {
         replay(
             &mut book,
             at(1, 1),
@@ -628,4 +628,39 @@ fn replaying_archived_rows_reproduces_the_recorders_live_updates() {
         ]
         .map(SourceEventType::Perpl)
     );
+}
+
+/// A new bid proves an ask resting below it stale, whose cancel must have
+/// been missed. The book drops it without publishing anything, so neither its
+/// snapshots nor replay keep what every consumer's feed removed, and remembers
+/// it like an expired order so a later change naming it still finds its side.
+#[test]
+fn a_new_bid_drops_the_stale_asks_it_crosses() {
+    let mut book = PerplMarketState::default();
+    book.apply(
+        &mon(),
+        BookEvent::Place(order(25, 1, BookSide::Sell, 20_900, 100)),
+        &at(1, 1),
+    )
+    .unwrap();
+    book.apply(
+        &mon(),
+        BookEvent::Place(order(25, 2, BookSide::Sell, 21_100, 100)),
+        &at(1, 1),
+    )
+    .unwrap();
+
+    let updates = book
+        .apply(
+            &mon(),
+            BookEvent::Place(order(26, 3, BookSide::Buy, 21_000, 50)),
+            &at(2, 2),
+        )
+        .unwrap();
+
+    assert_eq!(updates.len(), 1, "only the new bid is published");
+    let mut resting: Vec<_> = book.orders.keys().copied().collect();
+    resting.sort_by_key(|key| (key.account_id, key.order_id));
+    assert_eq!(resting, [OrderKey::new(25, 2), OrderKey::new(26, 3)]);
+    assert!(book.expired_orders.contains_key(&OrderKey::new(25, 1)));
 }

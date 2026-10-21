@@ -327,3 +327,49 @@ fn a_snapshot_round_trips_orders_in_queue_order_and_bands() {
         ]
     );
 }
+
+/// A bid left resting after its cancel was missed is proved stale by a new
+/// ask below it. The book drops it, publishing nothing for the removal, so
+/// the archive snapshot does not restore what every consumer's feed removed.
+#[test]
+fn a_resting_order_drops_the_stale_orders_it_crosses_from_the_snapshot() {
+    let mut book = Kuru2Book::new(market());
+    book.apply(&book_record(BookRecordKind::Live, true, 2_080_000, MON, 30));
+    book.apply(&book_record(BookRecordKind::Live, true, 2_050_000, MON, 31));
+
+    let placed = book.apply(&book_record(
+        BookRecordKind::Live,
+        false,
+        2_070_000,
+        MON,
+        32,
+    ));
+
+    assert_eq!(placed.len(), 1, "only the new ask is published");
+    let stored = book.stored_snapshot(5, 7, "0xcc");
+    let order_ids: Vec<&str> = stored.orders.iter().map(|o| o.order_id.as_str()).collect();
+    assert_eq!(order_ids, ["31", "32"]);
+    assert_eq!(
+        book.top_levels(5),
+        (vec![(2_050_000, MON)], vec![(2_070_000, MON)])
+    );
+}
+
+/// A fill proves both sides: the bid above the trade price is dropped, and
+/// the order the fill left resting stays.
+#[test]
+fn a_fill_drops_the_stale_orders_its_trade_crosses() {
+    let mut book = Kuru2Book::new(market());
+    book.apply(&book_record(BookRecordKind::Live, true, 2_080_000, MON, 30));
+    book.apply(&book_record(
+        BookRecordKind::Live,
+        true,
+        2_060_000,
+        2 * MON,
+        31,
+    ));
+
+    book.apply(&trade(true, 2_060_000, MON, MON, 31));
+
+    assert_eq!(book.top_levels(5), (vec![(2_060_000, MON)], Vec::new()));
+}

@@ -141,7 +141,7 @@ fn snapshot_metadata_uses_last_applied_market_position() {
             flipped_price_raw: 0,
         },
     };
-    remove_crossed_orders(&mut orders, &event, &params).unwrap();
+    remove_crossed_orders(&mut orders, &event, &params, "KURU.MONUSDC").unwrap();
     assert!(orders.is_empty());
 
     let book = normalizer_from_active_orders(orders.values(), &params).unwrap();

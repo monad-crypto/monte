@@ -1109,6 +1109,42 @@ fn market_data_engine_removes_orders_a_fill_crosses_in_the_fill_book_cycle() {
     assert!(engine.take_stale_order_removals().is_empty());
 }
 
+/// A Perpl fill can print below the bid it fills. The fill proves the book at
+/// the maker's resting price, so the maker's own order stays; only a bid above
+/// that price is stale.
+#[test]
+fn market_data_engine_judges_a_fill_by_its_makers_resting_price() {
+    let instrument = InstrumentId::from("PERPL.MONAUSDP");
+    let mut engine = engine_with_stale_orders(&instrument);
+
+    engine.on_packet(MarketDataPacket::single(
+        MarketDataUpdate::perpl_maker_order_filled(
+            instrument.clone(),
+            algo_mm_engine::PerplMakerOrderFilledUpdate {
+                order_book_update: algo_mm_feed::OrderBookUpdate::new(
+                    BookUpdate::new(2, Side::Buy, 0.0212, 7.0, 6.0),
+                    "b2",
+                    6.0,
+                ),
+                trade_update: TradeUpdate::new(2, Side::Sell, 0.0210, 1.0),
+                order_id: 2,
+                account_id: 25,
+                maker_side: Side::Buy,
+                taker_side: Side::Sell,
+                price_raw: "21000".to_owned(),
+                price: 0.0210,
+                filled_lot_raw: "1".to_owned(),
+                filled_lot: 1.0,
+                remaining_lot: Some(6.0),
+            },
+        ),
+    ));
+
+    let feed = &engine.feeds[&instrument];
+    assert_eq!(feed.best_bid().unwrap().price, 0.0212);
+    assert_eq!(feed.buy_book().quantity_at(0.0212), 6.0);
+}
+
 #[test]
 #[should_panic(expected = "MarketDataPacket updates must share a timestamp")]
 fn market_data_packet_rejects_mixed_timestamps() {

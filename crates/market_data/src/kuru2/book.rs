@@ -13,6 +13,7 @@ use super::Kuru2Market;
 use super::events::{DecodedRecord, Kuru2Event, LogContext, TradeFees};
 use super::passive::{PassiveDepth, passive_depth};
 use super::store::{StoredBand, StoredSide, StoredSnapshot, StoredSnapshotOrder};
+use crate::stale_orders::{RecorderBook, remove_stale_orders};
 use algo_mm_core::Side;
 use algo_mm_engine::{BookSnapshot, Kuru2SourceEventType, Kuru2TradeOrderUpdate, MarketDataUpdate};
 use algo_mm_feed::{
@@ -149,13 +150,18 @@ impl Kuru2Book {
         }
     }
 
-    /// Apply one record, returning the normalized updates it produces.
+    /// Apply one record, returning the normalized updates it produces. The
+    /// active orders those updates prove stale are dropped as every
+    /// consumer's feed drops them, so a snapshot never restores one.
     pub(crate) fn apply(&mut self, record: &DecodedRecord) -> Vec<MarketDataUpdate> {
-        match &record.event {
+        let updates = match &record.event {
             Kuru2Event::Book(book) => self.apply_book(&record.ctx, book),
             Kuru2Event::Trade(trade, fees) => self.apply_trade(&record.ctx, trade, fees),
             Kuru2Event::PassiveBand(band) => self.apply_band(&record.ctx, band),
-        }
+        };
+        let instrument = self.instrument.clone();
+        remove_stale_orders(self, &instrument, &updates);
+        updates
     }
 
     fn order_update(
@@ -520,6 +526,26 @@ impl Kuru2Book {
         bids.truncate(depth);
         asks.truncate(depth);
         (bids, asks)
+    }
+}
+
+/// Only active orders. A passive band's depth on both sides comes from one
+/// on-chain state that each band update replaces whole, so it cannot be
+/// dropped one side at a time; a consumer's feed may drop that depth, and the
+/// band's next update restores it.
+impl RecorderBook for Kuru2Book {
+    type OrderKey = u64;
+
+    fn resting_orders(&self) -> impl Iterator<Item = (&u64, Side, f64)> {
+        self.orders
+            .iter()
+            .map(|(id, order)| (id, order.side, self.market.price(order.price_raw)))
+    }
+
+    fn remove_stale_order(&mut self, key: &u64) {
+        if let Some(order) = self.orders.remove(key) {
+            self.adjust_level(order.side, order.price_raw, order.size_raw, 0);
+        }
     }
 }
 
