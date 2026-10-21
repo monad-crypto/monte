@@ -399,6 +399,7 @@ impl<V: LiveVenue> LiveRuntime<V> {
         shutdown_grace: Duration,
     ) -> Result<Self, CliError> {
         runner.enable_wall_clock_lifecycle_timestamps();
+        runner.engine.market_data.record_stale_order_removals();
         let clock_config = EventLoopClockConfig::from_signal_configs(&config.strategy.signals)
             .map_err(RuntimeBuildError::from)?;
         Ok(Self {
@@ -491,6 +492,7 @@ impl<V: LiveVenue> LiveRuntime<V> {
             cycles.extend(handler.cycles);
             self.record_order_event_cycles(&order_event_cycles);
         }
+        log_stale_order_removals(&mut self.runner.engine, &mut self.strategy_log, "live", now);
         for change in feed_cross_changes(&self.runner.engine, &crossed_before) {
             println!("live {}", change.message());
             self.status_dirty = true;

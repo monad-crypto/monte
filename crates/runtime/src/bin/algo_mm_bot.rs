@@ -825,6 +825,7 @@ impl ShadowRuntime {
         )?);
         let mut runner = StrategyRunner::new(engine, ShadowExecutionVenue::default(), sink);
         runner.enable_wall_clock_lifecycle_timestamps();
+        runner.engine.market_data.record_stale_order_removals();
         Ok(Self {
             runner,
             event_loop,
@@ -872,6 +873,12 @@ impl ShadowRuntime {
                 .map_err(|error| CliError::Shadow(format!("{error:?}")))?;
             cycles.extend(handler.cycles);
         }
+        log_stale_order_removals(
+            &mut self.runner.engine,
+            &mut self.strategy_log,
+            "shadow-live",
+            now,
+        );
         for change in feed_cross_changes(&self.runner.engine, &crossed_before) {
             println!("shadow-live {}", change.message());
             self.status_dirty = true;
@@ -1140,6 +1147,22 @@ fn feed_cross_changes(
             instrument: instrument.clone(),
         });
     crossed.chain(uncrossed).collect()
+}
+
+/// Print and log every stale order a feed removed while applying the last
+/// packet: each means the book had missed an update, usually a cancel. See
+/// `Feed::remove_stale_orders`.
+fn log_stale_order_removals(
+    engine: &mut StrategyEngine,
+    strategy_log: &mut strategy_control::StrategyLog,
+    prefix: &str,
+    now: u64,
+) {
+    for removal in engine.market_data.take_stale_order_removals() {
+        let message = removal.message();
+        println!("{prefix} {message}");
+        strategy_log.warn(now, message);
+    }
 }
 
 fn without_seeded_recorder_snapshots(
@@ -1819,6 +1842,59 @@ mod tests {
         runtime.poll_venue().unwrap();
         assert!(runtime.runner.engine.feeds_valid());
         assert!(open_orders(&runtime) > 0, "the strategy quotes again");
+    }
+
+    /// A trade below a resting bid proves the bid stale, so the feed removes
+    /// it. The runtime takes the record to log it, leaving none to pile up.
+    #[test]
+    fn a_trade_through_a_resting_bid_removes_it_and_the_runtime_logs_it() {
+        use algo_mm_engine::MarketDataUpdate;
+        let config = RuntimeConfig::from_json(runtime_config_json()).unwrap();
+        let sink = open_post_trade_sink(&config).unwrap();
+        let mut runtime = ShadowRuntime::from_config(&config, sink, 0).unwrap();
+        let lifecycle = ActionLifecycleTimestamps::default();
+        let kuru = InstrumentId::from("KURU.XAUT0USDC");
+        runtime
+            .on_market_data_packet(
+                MarketDataPacket::single(MarketDataUpdate::book_snapshot(
+                    algo_mm_engine::BookSnapshot::new(
+                        now_timestamp_ns(),
+                        kuru.clone(),
+                        vec![
+                            algo_mm_feed::FeedBookLevel::new(
+                                2400.0,
+                                vec![algo_mm_feed::BookOrder::new("1", 1.0)],
+                            ),
+                            algo_mm_feed::FeedBookLevel::new(
+                                2398.0,
+                                vec![algo_mm_feed::BookOrder::new("2", 1.0)],
+                            ),
+                        ],
+                        vec![algo_mm_feed::FeedBookLevel::aggregate(2401.0, 1.0)],
+                    ),
+                )),
+                lifecycle,
+            )
+            .unwrap();
+
+        runtime
+            .on_market_data_packet(
+                MarketDataPacket::trade_update(
+                    kuru.clone(),
+                    algo_mm_feed::TradeUpdate::new(
+                        now_timestamp_ns(),
+                        algo_mm_core::Side::Sell,
+                        2399.0,
+                        1.0,
+                    ),
+                ),
+                lifecycle,
+            )
+            .unwrap();
+
+        let market_data = &mut runtime.runner.engine.market_data;
+        assert_eq!(market_data.feeds[&kuru].best_bid().unwrap().price, 2398.0);
+        assert!(market_data.take_stale_order_removals().is_empty());
     }
 
     #[test]

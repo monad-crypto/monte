@@ -136,6 +136,7 @@ impl StrategyLogs {
 fn entry_level(kind: &str) -> &'static str {
     match kind {
         "reject" | "cancel_reject" | "modify_reject" | "error" => "error",
+        "warn" => "warn",
         _ => "info",
     }
 }
@@ -293,7 +294,20 @@ mod tests {
             format_entry(&info),
             "INFO feed KURU2.WETHUSDC fresh again: data arrived 1.4s old"
         );
+        // A feed repairing its book is a warning, which "Errors only" keeps.
+        let warn = StrategyLogEntry {
+            message: Some(
+                "feed KURU.MONUSDC removed 1 stale bid (20 at 0.0215) crossed by a trade at 0.0213"
+                    .to_owned(),
+            ),
+            ..entry("warn", "", 0.0, 0.0)
+        };
+        assert_eq!(
+            format_entry(&warn),
+            "WARN feed KURU.MONUSDC removed 1 stale bid (20 at 0.0215) crossed by a trade at 0.0213"
+        );
         assert_eq!(entry_level("info"), "info");
+        assert_eq!(entry_level("warn"), "warn");
         assert_eq!(entry_level("error"), "error");
     }
 

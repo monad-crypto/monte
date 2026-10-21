@@ -28,6 +28,9 @@ pub(crate) enum StrategyLogKind {
     CancelReject,
     ModifyReject,
     Error,
+    /// The runtime repaired something that should not have happened, such as
+    /// a feed removing stale orders a trade crossed, and carried on.
+    Warn,
     /// A runtime event worth an operator's eye that is not a failure, such as
     /// a stale feed becoming fresh again.
     Info,
@@ -99,6 +102,10 @@ impl StrategyLog {
 
     pub(crate) fn error(&mut self, timestamp_ns: Timestamp, message: impl Into<String>) {
         self.message(timestamp_ns, StrategyLogKind::Error, message);
+    }
+
+    pub(crate) fn warn(&mut self, timestamp_ns: Timestamp, message: impl Into<String>) {
+        self.message(timestamp_ns, StrategyLogKind::Warn, message);
     }
 
     pub(crate) fn info(&mut self, timestamp_ns: Timestamp, message: impl Into<String>) {
@@ -224,12 +231,17 @@ mod tests {
     use algo_mm_strategy::StrategyMode;
 
     /// The viewer keys a line's level and text on `kind`, so the wire names
-    /// are a contract: a stale feed is an error, its recovery is info.
+    /// are a contract: a stale feed is an error, its recovery is info, and a
+    /// feed removing stale orders is a warning.
     #[test]
     fn message_kinds_serialize_as_the_viewer_expects() {
         assert_eq!(
             serde_json::to_value(StrategyLogKind::Error).unwrap(),
             serde_json::json!("error")
+        );
+        assert_eq!(
+            serde_json::to_value(StrategyLogKind::Warn).unwrap(),
+            serde_json::json!("warn")
         );
         assert_eq!(
             serde_json::to_value(StrategyLogKind::Info).unwrap(),

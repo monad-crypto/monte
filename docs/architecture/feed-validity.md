@@ -126,6 +126,13 @@ Updates keep being applied. The feed is valid again as soon as an update leaves
 it uncrossed, which logs `live feed <instrument> uncrossed` and writes the same
 as info to the strategy log, and the strategy requotes in the mode it was in.
 
+An order-by-order feed rarely gets here. Each trade or resting order removes
+the orders crossing it as the update is applied, which logs a `WARN` line (see
+[Removal of stale orders](market-update-types.md#removal-of-stale-orders)), so
+its book uncrosses in the same update. What still crosses is a level venue's
+book, which cannot say which orders are stale, and a book a snapshot seeds
+crossed.
+
 A book that crossed because it missed an update stays crossed until an update
 happens to correct it, since the live runtime does not resync from recorder
 snapshots after seeding.
@@ -139,7 +146,8 @@ snapshots after seeding.
   a thin book.
 - **Strategy log** (the viewer's log pane and the strategy log file): going
   stale or crossed is an `ERROR` line, becoming fresh or uncrossed an `INFO`
-  line. "Errors only" hides the `INFO` lines.
+  line, and a feed removing stale orders a `WARN` line. "Errors only" hides the
+  `INFO` lines.
 - **Live loop** (stdout, so journald): the status line names every invalid feed
   in `waiting_for_feeds`; the first full seeding, going stale or crossed, and
   recovering are logged.

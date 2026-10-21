@@ -167,10 +167,10 @@ does to open orders, and where validity is reported.
 ## Maintaining a feed
 
 After seeding, incremental updates maintain the book. For order-keyed venues
-the parser also actively prevents the book from crossing: before a trade or an
-order creation it removes conflicting resting orders, emitting an explicit
-removal for each. See
-[Removal of stale Kuru orders](market-update-types.md#removal-of-stale-kuru-orders).
+the feed also keeps the book from crossing: a trade or a resting order removes
+the orders on the other side that cross its price, and the live runtime logs
+each removal. See
+[Removal of stale orders](market-update-types.md#removal-of-stale-orders).
 That rule limits stale depth but does not recover a missing source event.
 
 Each envelope carries `publisher_sequence` and `publisher_session_id`. Both are

@@ -155,45 +155,47 @@ because the book is never resent as a full snapshot between the pulsed
 boundaries, that phantom order would otherwise persist. This safeguard uses
 later events to infer and remove such orders.
 
-**Behavior.** Before applying an incoming trade or order creation, the parser
-removes resting orders that conflict with the event price:
+**Behavior.** As it applies each update, the feed removes the resting orders
+that conflict with the update's price:
 
 - A trade at price P removes all bids above P and all offers below P, regardless
   of the trade side.
-- A new offer at P removes all bids above P.
-- A new bid at P removes all offers below P.
+- An offer left resting at P (placed, moved, resized, or partly filled) removes
+  all bids above P.
+- A bid left resting at P removes all offers below P.
 
-These comparisons are strict. Orders at P remain unless the incoming event
+These comparisons are strict. Orders at P remain unless the incoming update
 itself changes or removes them. The rule removes every order at each affected
-price and also applies to flip-order creation events. A cancellation does not
-trigger this rule.
+price. A cancellation or a full fill leaves nothing resting and does not trigger
+it.
 
 For example, a trade or new offer at 100 removes bids at 101 and 102, but keeps
 bids at 100 and below. A trade or new bid at 100 removes offers at 98 and 99,
 but keeps offers at 100 and above.
 
-The parser sends inferred order removals before the incoming event, so replay
-and live consumers receive the same book corrections. These removals do not
-create trades or source cancellation events. The recorder also removes these
-orders from the state used for new snapshots and checkpoints, so later
-snapshots do not restore them.
+The removal happens in the consumer's feed (`Feed::remove_stale_orders`), which
+signal sampling, simulation, and live trading all share, so replay and live
+remove the same orders without any correction being published. The live runtime
+logs each removal as a `WARN` line in the strategy log, which the viewer shows.
+The Kuru recorder also removes these orders from the state used for new
+snapshots and checkpoints, so later snapshots do not restore them.
 
-**Where it applies.** This inference is currently implemented only for `KURU`.
-It is not exchange-specific in principle — the same logic would apply to any
-order-by-order source (Perpl, Drake, Crystal) if we found it useful there. It is
-not relevant to level-book feeds, which are periodically resent in full.
+**Where it applies.** Every order-by-order source: Kuru, KURU2, Perpl, Drake,
+and Crystal. It does not apply to level-book feeds, whose updates do not say
+which orders are stale; a crossed level book is held by the
+[crossed-book rule](../architecture/feed-validity.md#crossed) instead.
 
 The correction leaves the book slightly wrong in the meantime: it does not
 recover the missing event or prove that an archive is complete, and a stale
-order can linger until a later trade or order creation crosses its price. In
-practice this is not a big deal — the book heals as soon as such an event
+order can linger until a later trade or resting order crosses its price. In
+practice this is not a big deal — the book heals as soon as such an update
 arrives, and the missed order is one that could not have traded at the observed
 prices anyway. Raw archived events and existing snapshots remain unchanged.
 Stored hourly statistics must be regenerated with the updated parser to reflect
 the corrections.
 
-See [Removal of stale Kuru orders](../architecture/market-update-types.md#removal-of-stale-kuru-orders)
-for update types and regression signal sampling results.
+See [Removal of stale orders](../architecture/market-update-types.md#removal-of-stale-orders)
+for update types and the log line.
 
 ## Historical Files
 
