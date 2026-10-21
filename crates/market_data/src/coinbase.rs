@@ -1,12 +1,10 @@
 use crate::background_avro_writer::BackgroundAvroWriter;
 use crate::config_refresh::{recv_refresh, spawn_config_watcher};
-use crate::live_publish::{
-    BestEffortNatsPublisher, LiveBookLevel, LiveEnvelopeMeta, LiveMarketDataUpdate,
-    new_publisher_session_id,
-};
+use crate::level_events::{ArchivedTradeSide, Level, LevelChange, LevelPayload};
+use crate::live_publish::{BestEffortNatsPublisher, LiveEnvelopeMeta, new_publisher_session_id};
 use crate::recorder_common::{
     AvroCodecChoice, ShutdownSignal, env_var_any, now_timestamp_ns, optional_long_value,
-    parse_decimal_f64, parse_segment_duration_env, side_avro_enum,
+    parse_decimal_f64, parse_segment_duration_env,
 };
 use crate::rotating_writer::{RotatingAvroWriter, RotatingWriterSpec};
 use algo_mm_core::Side;
@@ -33,6 +31,8 @@ use tokio_tungstenite::{
 const VENUE: &str = "Coinbase";
 const COINBASE_DATA_DIR_NAME: &str = "coinbase";
 const DEFAULT_WS_URL: &str = "wss://advanced-trade-ws.coinbase.com";
+/// `market_trades.side` is the maker side; replay reads it the same way.
+pub(crate) const TRADE_SIDE: ArchivedTradeSide = ArchivedTradeSide::Maker;
 
 pub async fn run_from_env() -> Result<()> {
     dotenv().ok();
@@ -344,7 +344,7 @@ impl App {
                             changes: l2_event
                                 .updates
                                 .into_iter()
-                                .map(CoinbaseLevelChange::from_l2_update)
+                                .map(level_change_from_l2_update)
                                 .collect::<Result<Vec<_>>>()?,
                         },
                     })?;
@@ -385,6 +385,7 @@ impl App {
                         price: parse_decimal_f64(VENUE, &trade.price, "market trade price")?,
                         size: parse_decimal_f64(VENUE, &trade.size, "market trade size")?,
                         trade_id: trade.trade_id,
+                        extra: (),
                     },
                 })?;
             }
@@ -426,56 +427,7 @@ impl MarketRuntime {
         .with_market_type("spot")
         .with_source_sequence(event.source_sequence);
         self.publisher
-            .publish_envelope(meta, live_updates(event.payload));
-    }
-}
-
-fn live_updates(payload: CoinbasePayload) -> Vec<LiveMarketDataUpdate> {
-    match payload {
-        CoinbasePayload::Snapshot { bids, asks } => {
-            vec![LiveMarketDataUpdate::BookSnapshot {
-                recorder: false,
-                bids: bids
-                    .into_iter()
-                    .map(|level| LiveBookLevel::new(level.price, level.size))
-                    .collect(),
-                asks: asks
-                    .into_iter()
-                    .map(|level| LiveBookLevel::new(level.price, level.size))
-                    .collect(),
-            }]
-        }
-        CoinbasePayload::L2Update { changes } => changes
-            .into_iter()
-            .map(|change| LiveMarketDataUpdate::BookDelta {
-                side: change.side.into(),
-                price: change.price,
-                qty_before: None,
-                qty_after: change.size,
-                level: None,
-            })
-            .collect(),
-        CoinbasePayload::Trade {
-            side,
-            price,
-            size,
-            trade_id,
-        } => vec![LiveMarketDataUpdate::Trade {
-            // Live trades carry the aggressor side, as replay's do.
-            side: aggressor_side_from_maker_side(side).into(),
-            price,
-            quantity: size,
-            trade_id: Some(trade_id),
-        }],
-    }
-}
-
-/// Coinbase `market_trades.side` is the maker side; the aggressor is the
-/// other one.
-pub(crate) fn aggressor_side_from_maker_side(maker_side: Side) -> Side {
-    match maker_side {
-        Side::Buy => Side::Sell,
-        Side::Sell => Side::Buy,
+            .publish_envelope(meta, event.payload.live_updates(TRADE_SIDE));
     }
 }
 
@@ -625,41 +577,8 @@ struct CoinbaseEvent {
 
 impl CoinbaseEvent {
     fn to_avro(self, sequence_number: i64) -> Value {
-        let event_type = match &self.payload {
-            CoinbasePayload::Snapshot { .. } => Value::Enum(1, "Snapshot".to_string()),
-            CoinbasePayload::L2Update { .. } => Value::Enum(2, "L2Update".to_string()),
-            CoinbasePayload::Trade { .. } => Value::Enum(3, "Trade".to_string()),
-        };
-        let payload = match self.payload {
-            CoinbasePayload::Snapshot { bids, asks } => Value::Union(
-                0,
-                Box::new(Value::Record(vec![
-                    ("bids".to_string(), Value::Array(level_values(bids))),
-                    ("asks".to_string(), Value::Array(level_values(asks))),
-                ])),
-            ),
-            CoinbasePayload::L2Update { changes } => Value::Union(
-                1,
-                Box::new(Value::Record(vec![(
-                    "changes".to_string(),
-                    Value::Array(level_change_values(changes)),
-                )])),
-            ),
-            CoinbasePayload::Trade {
-                side,
-                price,
-                size,
-                trade_id,
-            } => Value::Union(
-                2,
-                Box::new(Value::Record(vec![
-                    ("side".to_string(), side_avro_enum(side)),
-                    ("price".to_string(), Value::Double(price)),
-                    ("size".to_string(), Value::Double(size)),
-                    ("tradeId".to_string(), Value::String(trade_id)),
-                ])),
-            ),
-        };
+        let event_type = self.payload.event_type();
+        let payload = self.payload.to_avro();
         Value::Record(vec![
             ("eventType".to_string(), event_type),
             ("sequenceNumber".to_string(), Value::Long(sequence_number)),
@@ -678,53 +597,21 @@ impl CoinbaseEvent {
     }
 }
 
-#[derive(Clone)]
-enum CoinbasePayload {
-    Snapshot {
-        bids: Vec<CoinbaseLevel>,
-        asks: Vec<CoinbaseLevel>,
-    },
-    L2Update {
-        changes: Vec<CoinbaseLevelChange>,
-    },
-    Trade {
-        side: Side,
-        price: f64,
-        size: f64,
-        trade_id: String,
-    },
+type CoinbasePayload = LevelPayload<()>;
+
+fn level_from_l2_update(value: WsL2LevelUpdate) -> Result<Level> {
+    Ok(Level {
+        price: parse_decimal_f64(VENUE, &value.price_level, "level2 price_level")?,
+        size: parse_decimal_f64(VENUE, &value.new_quantity, "level2 new_quantity")?,
+    })
 }
 
-#[derive(Clone, Debug)]
-struct CoinbaseLevel {
-    price: f64,
-    size: f64,
-}
-
-impl CoinbaseLevel {
-    fn from_l2_update(value: WsL2LevelUpdate) -> Result<Self> {
-        Ok(Self {
-            price: parse_decimal_f64(VENUE, &value.price_level, "level2 price_level")?,
-            size: parse_decimal_f64(VENUE, &value.new_quantity, "level2 new_quantity")?,
-        })
-    }
-}
-
-#[derive(Clone, Debug)]
-struct CoinbaseLevelChange {
-    side: Side,
-    price: f64,
-    size: f64,
-}
-
-impl CoinbaseLevelChange {
-    fn from_l2_update(value: WsL2LevelUpdate) -> Result<Self> {
-        Ok(Self {
-            side: side_from_coinbase_l2_code(&value.side)?,
-            price: parse_decimal_f64(VENUE, &value.price_level, "level2 price_level")?,
-            size: parse_decimal_f64(VENUE, &value.new_quantity, "level2 new_quantity")?,
-        })
-    }
+fn level_change_from_l2_update(value: WsL2LevelUpdate) -> Result<LevelChange> {
+    Ok(LevelChange {
+        side: side_from_coinbase_l2_code(&value.side)?,
+        price: parse_decimal_f64(VENUE, &value.price_level, "level2 price_level")?,
+        size: parse_decimal_f64(VENUE, &value.new_quantity, "level2 new_quantity")?,
+    })
 }
 
 #[derive(Deserialize)]
@@ -804,31 +691,6 @@ fn new_background(
     )
 }
 
-fn level_values(levels: Vec<CoinbaseLevel>) -> Vec<Value> {
-    levels
-        .into_iter()
-        .map(|level| {
-            Value::Record(vec![
-                ("price".to_string(), Value::Double(level.price)),
-                ("size".to_string(), Value::Double(level.size)),
-            ])
-        })
-        .collect()
-}
-
-fn level_change_values(changes: Vec<CoinbaseLevelChange>) -> Vec<Value> {
-    changes
-        .into_iter()
-        .map(|change| {
-            Value::Record(vec![
-                ("side".to_string(), side_avro_enum(change.side)),
-                ("price".to_string(), Value::Double(change.price)),
-                ("size".to_string(), Value::Double(change.size)),
-            ])
-        })
-        .collect()
-}
-
 fn side_from_coinbase_code(value: &str) -> Result<Side> {
     match value.trim().to_ascii_lowercase().as_str() {
         "buy" => Ok(Side::Buy),
@@ -845,14 +707,12 @@ fn side_from_coinbase_l2_code(value: &str) -> Result<Side> {
     }
 }
 
-fn coinbase_snapshot_levels(
-    updates: Vec<WsL2LevelUpdate>,
-) -> Result<(Vec<CoinbaseLevel>, Vec<CoinbaseLevel>)> {
+fn coinbase_snapshot_levels(updates: Vec<WsL2LevelUpdate>) -> Result<(Vec<Level>, Vec<Level>)> {
     let mut bids = Vec::new();
     let mut asks = Vec::new();
     for update in updates {
         let side = side_from_coinbase_l2_code(&update.side)?;
-        let level = CoinbaseLevel::from_l2_update(update)?;
+        let level = level_from_l2_update(update)?;
         match side {
             Side::Buy => bids.push(level),
             Side::Sell => asks.push(level),
@@ -909,6 +769,7 @@ fn product_id_from_symbol(value: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::live_publish::{LiveMarketDataUpdate, LiveSide};
 
     #[test]
     fn reloading_config_does_not_reclaim_the_archive() {
@@ -922,16 +783,18 @@ mod tests {
     #[test]
     fn live_trade_carries_the_aggressor_side() {
         // A sell-side maker was lifted: the aggressor bought.
-        let updates = live_updates(CoinbasePayload::Trade {
+        let updates = CoinbasePayload::Trade {
             side: Side::Sell,
             price: 100.0,
             size: 2.0,
             trade_id: "1".to_string(),
-        });
+            extra: (),
+        }
+        .live_updates(TRADE_SIDE);
         assert_eq!(
             updates,
             vec![LiveMarketDataUpdate::Trade {
-                side: crate::live_publish::LiveSide::Buy,
+                side: LiveSide::Buy,
                 price: 100.0,
                 quantity: 2.0,
                 trade_id: Some("1".to_string()),
@@ -948,21 +811,21 @@ mod tests {
                 source_sequence: Some(42),
                 payload: CoinbasePayload::Snapshot {
                     bids: vec![
-                        CoinbaseLevel {
+                        Level {
                             price: 100.0,
                             size: 2.0,
                         },
-                        CoinbaseLevel {
+                        Level {
                             price: 99.5,
                             size: 0.25,
                         },
                     ],
                     asks: vec![
-                        CoinbaseLevel {
+                        Level {
                             price: 100.0,
                             size: 2.0,
                         },
-                        CoinbaseLevel {
+                        Level {
                             price: 99.5,
                             size: 0.25,
                         },
@@ -976,12 +839,12 @@ mod tests {
                 source_sequence: Some(42),
                 payload: CoinbasePayload::L2Update {
                     changes: vec![
-                        CoinbaseLevelChange {
+                        LevelChange {
                             side: Side::Buy,
                             price: 100.0,
                             size: 0.0,
                         },
-                        CoinbaseLevelChange {
+                        LevelChange {
                             side: Side::Sell,
                             price: 101.0,
                             size: 3.5,
@@ -999,6 +862,7 @@ mod tests {
                     price: 100.5,
                     size: 1.5,
                     trade_id: "t1".to_string(),
+                    extra: (),
                 },
             },
         ]

@@ -10,7 +10,7 @@
 use super::avro_cursor::read_records;
 use super::continuation::ReplayContinuation;
 use crate::avro_files::{discover_avro_files, ensure_avro_files_cover_end};
-use crate::coinbase::aggressor_side_from_maker_side;
+use crate::level_events::{ArchivedTradeSide, Level, LevelChange};
 use algo_mm_core::{InstrumentId, Side, Timestamp};
 use algo_mm_engine::{BookSnapshot, MarketDataPacket, MarketDataUpdate};
 use algo_mm_feed::{BookOrder, BookUpdate, FeedBookLevel, MultiLevelBookUpdate, TradeUpdate};
@@ -34,13 +34,6 @@ pub(super) struct LevelArchive {
     pub received_timestamp_field: usize,
     pub payload_field: usize,
     pub trade_side: ArchivedTradeSide,
-}
-
-#[derive(Clone, Copy)]
-pub(super) enum ArchivedTradeSide {
-    Aggressor,
-    /// Coinbase `market_trades.side`: replay inverts it.
-    Maker,
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -105,19 +98,6 @@ pub(super) enum LevelEventKind {
         price: f64,
         size: f64,
     },
-}
-
-#[derive(Clone, Debug, PartialEq)]
-pub(super) struct Level {
-    pub price: f64,
-    pub size: f64,
-}
-
-#[derive(Clone, Debug)]
-pub(super) struct LevelChange {
-    pub side: Side,
-    pub price: f64,
-    pub size: f64,
 }
 
 #[derive(Default)]
@@ -304,10 +284,7 @@ fn event_kind(archive: &LevelArchive, fields: &[(String, AvroValue)]) -> Result<
         2 => {
             let side = side_field_at(payload_fields, 0, "side")?;
             Ok(LevelEventKind::Trade {
-                side: match archive.trade_side {
-                    ArchivedTradeSide::Aggressor => side,
-                    ArchivedTradeSide::Maker => aggressor_side_from_maker_side(side),
-                },
+                side: archive.trade_side.aggressor_side(side),
                 price: double_field_at(payload_fields, 1, "price")?,
                 size: double_field_at(payload_fields, 2, "size")?,
             })

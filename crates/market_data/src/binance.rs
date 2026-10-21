@@ -1,12 +1,10 @@
 use crate::background_avro_writer::BackgroundAvroWriter;
 use crate::config_refresh::{recv_refresh, spawn_config_watcher};
-use crate::live_publish::{
-    BestEffortNatsPublisher, LiveBookLevel, LiveEnvelopeMeta, LiveMarketDataUpdate,
-    new_publisher_session_id,
-};
+use crate::level_events::{ArchivedTradeSide, Level, LevelPayload, TradeExtra};
+use crate::live_publish::{BestEffortNatsPublisher, LiveEnvelopeMeta, new_publisher_session_id};
 use crate::recorder_common::{
     AvroCodecChoice, ShutdownSignal, env_var_any, now_timestamp_ns, optional_long_value,
-    parse_decimal_f64, parse_segment_duration_env, side_avro_enum, timestamp_ms_to_ns,
+    parse_decimal_f64, parse_segment_duration_env, timestamp_ms_to_ns,
 };
 use crate::rotating_writer::{RotatingAvroWriter, RotatingWriterSpec};
 use algo_mm_core::Side;
@@ -356,7 +354,9 @@ impl CategoryApp {
                 price: parse_decimal_f64(VENUE, &trade.price, "trade price")?,
                 size: parse_decimal_f64(VENUE, &trade.quantity, "trade quantity")?,
                 trade_id: trade.trade_id.to_string(),
-                buyer_is_maker: trade.buyer_is_maker,
+                extra: BinanceTradeExtra {
+                    buyer_is_maker: trade.buyer_is_maker,
+                },
             },
         })
     }
@@ -393,31 +393,7 @@ impl MarketRuntime {
         )
         .with_market_type(event.category.as_str())
         .with_source_sequence(event.source_sequence);
-        let updates = match event.payload {
-            BinancePayload::Snapshot { bids, asks } => vec![LiveMarketDataUpdate::BookSnapshot {
-                recorder: false,
-                bids: bids
-                    .into_iter()
-                    .map(|level| LiveBookLevel::new(level.price, level.size))
-                    .collect(),
-                asks: asks
-                    .into_iter()
-                    .map(|level| LiveBookLevel::new(level.price, level.size))
-                    .collect(),
-            }],
-            BinancePayload::Trade {
-                side,
-                price,
-                size,
-                trade_id,
-                ..
-            } => vec![LiveMarketDataUpdate::Trade {
-                side: side.into(),
-                price,
-                quantity: size,
-                trade_id: Some(trade_id),
-            }],
-        };
+        let updates = event.payload.live_updates(ArchivedTradeSide::Aggressor);
         self.publisher.publish_envelope(meta, updates);
     }
 }
@@ -686,35 +662,8 @@ struct BinanceEvent {
 
 impl BinanceEvent {
     fn to_avro(self, sequence_number: i64) -> Value {
-        let event_type = match &self.payload {
-            BinancePayload::Snapshot { .. } => Value::Enum(1, "Snapshot".to_string()),
-            BinancePayload::Trade { .. } => Value::Enum(3, "Trade".to_string()),
-        };
-        let payload = match self.payload {
-            BinancePayload::Snapshot { bids, asks } => Value::Union(
-                0,
-                Box::new(Value::Record(vec![
-                    ("bids".to_string(), Value::Array(level_values(bids))),
-                    ("asks".to_string(), Value::Array(level_values(asks))),
-                ])),
-            ),
-            BinancePayload::Trade {
-                side,
-                price,
-                size,
-                trade_id,
-                buyer_is_maker,
-            } => Value::Union(
-                2,
-                Box::new(Value::Record(vec![
-                    ("side".to_string(), side_avro_enum(side)),
-                    ("price".to_string(), Value::Double(price)),
-                    ("size".to_string(), Value::Double(size)),
-                    ("tradeId".to_string(), Value::String(trade_id)),
-                    ("buyerIsMaker".to_string(), Value::Boolean(buyer_is_maker)),
-                ])),
-            ),
-        };
+        let event_type = self.payload.event_type();
+        let payload = self.payload.to_avro();
         Value::Record(vec![
             ("eventType".to_string(), event_type),
             ("sequenceNumber".to_string(), Value::Long(sequence_number)),
@@ -737,25 +686,20 @@ impl BinanceEvent {
     }
 }
 
+type BinancePayload = LevelPayload<BinanceTradeExtra>;
+
 #[derive(Clone)]
-enum BinancePayload {
-    Snapshot {
-        bids: Vec<BinanceLevel>,
-        asks: Vec<BinanceLevel>,
-    },
-    Trade {
-        side: Side,
-        price: f64,
-        size: f64,
-        trade_id: String,
-        buyer_is_maker: bool,
-    },
+struct BinanceTradeExtra {
+    buyer_is_maker: bool,
 }
 
-#[derive(Clone, Debug)]
-struct BinanceLevel {
-    price: f64,
-    size: f64,
+impl TradeExtra for BinanceTradeExtra {
+    fn avro_fields(self) -> Vec<(String, Value)> {
+        vec![(
+            "buyerIsMaker".to_string(),
+            Value::Boolean(self.buyer_is_maker),
+        )]
+    }
 }
 
 #[derive(Deserialize)]
@@ -835,26 +779,14 @@ fn new_background(
     )
 }
 
-fn levels_from_ws(values: Vec<[String; 2]>, field: &str) -> Result<Vec<BinanceLevel>> {
+fn levels_from_ws(values: Vec<[String; 2]>, field: &str) -> Result<Vec<Level>> {
     values
         .into_iter()
         .map(|[price, size]| {
-            Ok(BinanceLevel {
+            Ok(Level {
                 price: parse_decimal_f64(VENUE, &price, field)?,
                 size: parse_decimal_f64(VENUE, &size, field)?,
             })
-        })
-        .collect()
-}
-
-fn level_values(levels: Vec<BinanceLevel>) -> Vec<Value> {
-    levels
-        .into_iter()
-        .map(|level| {
-            Value::Record(vec![
-                ("price".to_string(), Value::Double(level.price)),
-                ("size".to_string(), Value::Double(level.size)),
-            ])
         })
         .collect()
 }
@@ -902,21 +834,21 @@ mod tests {
                 source_sequence: Some(42),
                 payload: BinancePayload::Snapshot {
                     bids: vec![
-                        BinanceLevel {
+                        Level {
                             price: 100.0,
                             size: 2.0,
                         },
-                        BinanceLevel {
+                        Level {
                             price: 99.5,
                             size: 0.25,
                         },
                     ],
                     asks: vec![
-                        BinanceLevel {
+                        Level {
                             price: 100.0,
                             size: 2.0,
                         },
-                        BinanceLevel {
+                        Level {
                             price: 99.5,
                             size: 0.25,
                         },
@@ -934,7 +866,9 @@ mod tests {
                     price: 100.5,
                     size: 1.5,
                     trade_id: "t1".to_string(),
-                    buyer_is_maker: true,
+                    extra: BinanceTradeExtra {
+                        buyer_is_maker: true,
+                    },
                 },
             },
         ]

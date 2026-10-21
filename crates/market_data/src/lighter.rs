@@ -1,12 +1,10 @@
 use crate::background_avro_writer::BackgroundAvroWriter;
 use crate::config_refresh::{recv_refresh, spawn_config_watcher};
-use crate::live_publish::{
-    BestEffortNatsPublisher, LiveBookLevel, LiveEnvelopeMeta, LiveMarketDataUpdate,
-    new_publisher_session_id,
-};
+use crate::level_events::{ArchivedTradeSide, Level, LevelChange, LevelPayload, TradeExtra};
+use crate::live_publish::{BestEffortNatsPublisher, LiveEnvelopeMeta, new_publisher_session_id};
 use crate::recorder_common::{
     AvroCodecChoice, ShutdownSignal, env_var_any, now_timestamp_ns, optional_long_value,
-    parse_decimal_f64, parse_segment_duration_env, side_avro_enum, timestamp_ms_to_ns,
+    parse_decimal_f64, parse_segment_duration_env, timestamp_ms_to_ns,
 };
 use crate::rotating_writer::{RotatingAvroWriter, RotatingWriterSpec};
 use algo_mm_core::Side;
@@ -390,9 +388,11 @@ impl App {
                     trade_id: trade
                         .trade_id_str
                         .unwrap_or_else(|| trade.trade_id.to_string()),
-                    trade_type: trade.trade_type,
-                    tx_hash: trade.tx_hash,
-                    is_maker_ask: trade.is_maker_ask,
+                    extra: LighterTradeExtra {
+                        trade_type: trade.trade_type,
+                        tx_hash: trade.tx_hash,
+                        is_maker_ask: trade.is_maker_ask,
+                    },
                 },
             })?;
         }
@@ -433,41 +433,7 @@ impl MarketRuntime {
         )
         .with_market_type(event.market_type.as_str())
         .with_source_sequence(event.source_sequence);
-        let updates = match event.payload {
-            LighterPayload::Snapshot { bids, asks } => vec![LiveMarketDataUpdate::BookSnapshot {
-                recorder: false,
-                bids: bids
-                    .into_iter()
-                    .map(|level| LiveBookLevel::new(level.price, level.size))
-                    .collect(),
-                asks: asks
-                    .into_iter()
-                    .map(|level| LiveBookLevel::new(level.price, level.size))
-                    .collect(),
-            }],
-            LighterPayload::L2Update { changes } => changes
-                .into_iter()
-                .map(|change| LiveMarketDataUpdate::BookDelta {
-                    side: change.side.into(),
-                    price: change.price,
-                    qty_before: None,
-                    qty_after: change.size,
-                    level: None,
-                })
-                .collect(),
-            LighterPayload::Trade {
-                side,
-                price,
-                size,
-                trade_id,
-                ..
-            } => vec![LiveMarketDataUpdate::Trade {
-                side: side.into(),
-                price,
-                quantity: size,
-                trade_id: Some(trade_id),
-            }],
-        };
+        let updates = event.payload.live_updates(ArchivedTradeSide::Aggressor);
         self.publisher.publish_envelope(meta, updates);
     }
 }
@@ -663,47 +629,8 @@ struct LighterEvent {
 
 impl LighterEvent {
     fn to_avro(self, sequence_number: i64) -> Value {
-        let event_type = match &self.payload {
-            LighterPayload::Snapshot { .. } => Value::Enum(1, "Snapshot".to_string()),
-            LighterPayload::L2Update { .. } => Value::Enum(2, "L2Update".to_string()),
-            LighterPayload::Trade { .. } => Value::Enum(3, "Trade".to_string()),
-        };
-        let payload = match self.payload {
-            LighterPayload::Snapshot { bids, asks } => Value::Union(
-                0,
-                Box::new(Value::Record(vec![
-                    ("bids".to_string(), Value::Array(level_values(bids))),
-                    ("asks".to_string(), Value::Array(level_values(asks))),
-                ])),
-            ),
-            LighterPayload::L2Update { changes } => Value::Union(
-                1,
-                Box::new(Value::Record(vec![(
-                    "changes".to_string(),
-                    Value::Array(level_change_values(changes)),
-                )])),
-            ),
-            LighterPayload::Trade {
-                side,
-                price,
-                size,
-                trade_id,
-                trade_type,
-                tx_hash,
-                is_maker_ask,
-            } => Value::Union(
-                2,
-                Box::new(Value::Record(vec![
-                    ("side".to_string(), side_avro_enum(side)),
-                    ("price".to_string(), Value::Double(price)),
-                    ("size".to_string(), Value::Double(size)),
-                    ("tradeId".to_string(), Value::String(trade_id)),
-                    ("tradeType".to_string(), Value::String(trade_type)),
-                    ("txHash".to_string(), Value::String(tx_hash)),
-                    ("isMakerAsk".to_string(), Value::Boolean(is_maker_ask)),
-                ])),
-            ),
-        };
+        let event_type = self.payload.event_type();
+        let payload = self.payload.to_avro();
         Value::Record(vec![
             ("eventType".to_string(), event_type),
             ("sequenceNumber".to_string(), Value::Long(sequence_number)),
@@ -732,37 +659,23 @@ impl LighterEvent {
     }
 }
 
+type LighterPayload = LevelPayload<LighterTradeExtra>;
+
 #[derive(Clone)]
-enum LighterPayload {
-    Snapshot {
-        bids: Vec<LighterLevel>,
-        asks: Vec<LighterLevel>,
-    },
-    L2Update {
-        changes: Vec<LighterLevelChange>,
-    },
-    Trade {
-        side: Side,
-        price: f64,
-        size: f64,
-        trade_id: String,
-        trade_type: String,
-        tx_hash: String,
-        is_maker_ask: bool,
-    },
+struct LighterTradeExtra {
+    trade_type: String,
+    tx_hash: String,
+    is_maker_ask: bool,
 }
 
-#[derive(Clone, Debug)]
-struct LighterLevel {
-    price: f64,
-    size: f64,
-}
-
-#[derive(Clone, Debug)]
-struct LighterLevelChange {
-    side: Side,
-    price: f64,
-    size: f64,
+impl TradeExtra for LighterTradeExtra {
+    fn avro_fields(self) -> Vec<(String, Value)> {
+        vec![
+            ("tradeType".to_string(), Value::String(self.trade_type)),
+            ("txHash".to_string(), Value::String(self.tx_hash)),
+            ("isMakerAsk".to_string(), Value::Boolean(self.is_maker_ask)),
+        ]
+    }
 }
 
 #[derive(Deserialize)]
@@ -867,11 +780,11 @@ fn new_background(
     )
 }
 
-fn levels_from_ws(values: Vec<WsLevel>, field: &str) -> Result<Vec<LighterLevel>> {
+fn levels_from_ws(values: Vec<WsLevel>, field: &str) -> Result<Vec<Level>> {
     values
         .into_iter()
         .map(|level| {
-            Ok(LighterLevel {
+            Ok(Level {
                 price: parse_decimal_f64(VENUE, &level.price, field)?,
                 size: parse_decimal_f64(VENUE, &level.size, field)?,
             })
@@ -879,51 +792,23 @@ fn levels_from_ws(values: Vec<WsLevel>, field: &str) -> Result<Vec<LighterLevel>
         .collect()
 }
 
-fn level_changes_from_ws(
-    bids: Vec<WsLevel>,
-    asks: Vec<WsLevel>,
-) -> Result<Vec<LighterLevelChange>> {
+fn level_changes_from_ws(bids: Vec<WsLevel>, asks: Vec<WsLevel>) -> Result<Vec<LevelChange>> {
     let mut changes = Vec::with_capacity(bids.len() + asks.len());
     for level in bids {
-        changes.push(LighterLevelChange {
+        changes.push(LevelChange {
             side: Side::Buy,
             price: parse_decimal_f64(VENUE, &level.price, "order_book bid price")?,
             size: parse_decimal_f64(VENUE, &level.size, "order_book bid size")?,
         });
     }
     for level in asks {
-        changes.push(LighterLevelChange {
+        changes.push(LevelChange {
             side: Side::Sell,
             price: parse_decimal_f64(VENUE, &level.price, "order_book ask price")?,
             size: parse_decimal_f64(VENUE, &level.size, "order_book ask size")?,
         });
     }
     Ok(changes)
-}
-
-fn level_values(levels: Vec<LighterLevel>) -> Vec<Value> {
-    levels
-        .into_iter()
-        .map(|level| {
-            Value::Record(vec![
-                ("price".to_string(), Value::Double(level.price)),
-                ("size".to_string(), Value::Double(level.size)),
-            ])
-        })
-        .collect()
-}
-
-fn level_change_values(changes: Vec<LighterLevelChange>) -> Vec<Value> {
-    changes
-        .into_iter()
-        .map(|change| {
-            Value::Record(vec![
-                ("side".to_string(), side_avro_enum(change.side)),
-                ("price".to_string(), Value::Double(change.price)),
-                ("size".to_string(), Value::Double(change.size)),
-            ])
-        })
-        .collect()
 }
 
 fn side_from_maker_ask(is_maker_ask: bool) -> Side {
@@ -1005,21 +890,21 @@ mod tests {
                 begin_nonce: None,
                 payload: LighterPayload::Snapshot {
                     bids: vec![
-                        LighterLevel {
+                        Level {
                             price: 100.0,
                             size: 2.0,
                         },
-                        LighterLevel {
+                        Level {
                             price: 99.5,
                             size: 0.25,
                         },
                     ],
                     asks: vec![
-                        LighterLevel {
+                        Level {
                             price: 100.0,
                             size: 2.0,
                         },
-                        LighterLevel {
+                        Level {
                             price: 99.5,
                             size: 0.25,
                         },
@@ -1037,12 +922,12 @@ mod tests {
                 begin_nonce: None,
                 payload: LighterPayload::L2Update {
                     changes: vec![
-                        LighterLevelChange {
+                        LevelChange {
                             side: Side::Buy,
                             price: 100.0,
                             size: 0.0,
                         },
-                        LighterLevelChange {
+                        LevelChange {
                             side: Side::Sell,
                             price: 101.0,
                             size: 3.5,
@@ -1064,9 +949,11 @@ mod tests {
                     price: 100.5,
                     size: 1.5,
                     trade_id: "t1".to_string(),
-                    trade_type: "trade".to_string(),
-                    tx_hash: "0xabc".to_string(),
-                    is_maker_ask: true,
+                    extra: LighterTradeExtra {
+                        trade_type: "trade".to_string(),
+                        tx_hash: "0xabc".to_string(),
+                        is_maker_ask: true,
+                    },
                 },
             },
         ]

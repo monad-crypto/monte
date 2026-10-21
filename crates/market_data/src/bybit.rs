@@ -1,13 +1,10 @@
 use crate::background_avro_writer::BackgroundAvroWriter;
 use crate::config_refresh::{recv_refresh, spawn_config_watcher};
-use crate::live_publish::{
-    BestEffortNatsPublisher, LiveBookLevel, LiveEnvelopeMeta, LiveMarketDataUpdate,
-    new_publisher_session_id,
-};
+use crate::level_events::{ArchivedTradeSide, Level, LevelChange, LevelPayload, TradeExtra};
+use crate::live_publish::{BestEffortNatsPublisher, LiveEnvelopeMeta, new_publisher_session_id};
 use crate::recorder_common::{
     AvroCodecChoice, ShutdownSignal, env_var_any, json_scalar_to_string, now_timestamp_ns,
-    optional_long_value, parse_decimal_f64, parse_segment_duration_env, side_avro_enum,
-    timestamp_ms_to_ns,
+    optional_long_value, parse_decimal_f64, parse_segment_duration_env, timestamp_ms_to_ns,
 };
 use crate::rotating_writer::{RotatingAvroWriter, RotatingWriterSpec};
 use algo_mm_core::Side;
@@ -392,9 +389,11 @@ impl CategoryApp {
                     price: parse_decimal_f64(VENUE, &trade.price, "trade price")?,
                     size: parse_decimal_f64(VENUE, &trade.size, "trade size")?,
                     trade_id: json_scalar_to_string(&trade.trade_id),
-                    tick_direction: trade.tick_direction,
-                    block_trade: trade.block_trade,
-                    rpi: trade.rpi,
+                    extra: BybitTradeExtra {
+                        tick_direction: trade.tick_direction,
+                        block_trade: trade.block_trade,
+                        rpi: trade.rpi,
+                    },
                 },
             })?;
         }
@@ -434,41 +433,7 @@ impl MarketRuntime {
         )
         .with_market_type(event.category.as_str())
         .with_source_sequence(event.source_sequence);
-        let updates = match event.payload {
-            BybitPayload::Snapshot { bids, asks } => vec![LiveMarketDataUpdate::BookSnapshot {
-                recorder: false,
-                bids: bids
-                    .into_iter()
-                    .map(|level| LiveBookLevel::new(level.price, level.size))
-                    .collect(),
-                asks: asks
-                    .into_iter()
-                    .map(|level| LiveBookLevel::new(level.price, level.size))
-                    .collect(),
-            }],
-            BybitPayload::L2Update { changes } => changes
-                .into_iter()
-                .map(|change| LiveMarketDataUpdate::BookDelta {
-                    side: change.side.into(),
-                    price: change.price,
-                    qty_before: None,
-                    qty_after: change.size,
-                    level: None,
-                })
-                .collect(),
-            BybitPayload::Trade {
-                side,
-                price,
-                size,
-                trade_id,
-                ..
-            } => vec![LiveMarketDataUpdate::Trade {
-                side: side.into(),
-                price,
-                quantity: size,
-                trade_id: Some(trade_id),
-            }],
-        };
+        let updates = event.payload.live_updates(ArchivedTradeSide::Aggressor);
         self.publisher.publish_envelope(meta, updates);
     }
 }
@@ -711,50 +676,8 @@ struct BybitEvent {
 
 impl BybitEvent {
     fn to_avro(self, sequence_number: i64) -> Value {
-        let event_type = match &self.payload {
-            BybitPayload::Snapshot { .. } => Value::Enum(1, "Snapshot".to_string()),
-            BybitPayload::L2Update { .. } => Value::Enum(2, "L2Update".to_string()),
-            BybitPayload::Trade { .. } => Value::Enum(3, "Trade".to_string()),
-        };
-        let payload = match self.payload {
-            BybitPayload::Snapshot { bids, asks } => Value::Union(
-                0,
-                Box::new(Value::Record(vec![
-                    ("bids".to_string(), Value::Array(level_values(bids))),
-                    ("asks".to_string(), Value::Array(level_values(asks))),
-                ])),
-            ),
-            BybitPayload::L2Update { changes } => Value::Union(
-                1,
-                Box::new(Value::Record(vec![(
-                    "changes".to_string(),
-                    Value::Array(level_change_values(changes)),
-                )])),
-            ),
-            BybitPayload::Trade {
-                side,
-                price,
-                size,
-                trade_id,
-                tick_direction,
-                block_trade,
-                rpi,
-            } => Value::Union(
-                2,
-                Box::new(Value::Record(vec![
-                    ("side".to_string(), side_avro_enum(side)),
-                    ("price".to_string(), Value::Double(price)),
-                    ("size".to_string(), Value::Double(size)),
-                    ("tradeId".to_string(), Value::String(trade_id)),
-                    (
-                        "tickDirection".to_string(),
-                        optional_string_value(tick_direction),
-                    ),
-                    ("blockTrade".to_string(), optional_bool_value(block_trade)),
-                    ("rpi".to_string(), optional_bool_value(rpi)),
-                ])),
-            ),
-        };
+        let event_type = self.payload.event_type();
+        let payload = self.payload.to_avro();
         Value::Record(vec![
             ("eventType".to_string(), event_type),
             ("sequenceNumber".to_string(), Value::Long(sequence_number)),
@@ -778,37 +701,29 @@ impl BybitEvent {
     }
 }
 
+type BybitPayload = LevelPayload<BybitTradeExtra>;
+
 #[derive(Clone)]
-enum BybitPayload {
-    Snapshot {
-        bids: Vec<BybitLevel>,
-        asks: Vec<BybitLevel>,
-    },
-    L2Update {
-        changes: Vec<BybitLevelChange>,
-    },
-    Trade {
-        side: Side,
-        price: f64,
-        size: f64,
-        trade_id: String,
-        tick_direction: Option<String>,
-        block_trade: Option<bool>,
-        rpi: Option<bool>,
-    },
+struct BybitTradeExtra {
+    tick_direction: Option<String>,
+    block_trade: Option<bool>,
+    rpi: Option<bool>,
 }
 
-#[derive(Clone, Debug)]
-struct BybitLevel {
-    price: f64,
-    size: f64,
-}
-
-#[derive(Clone, Debug)]
-struct BybitLevelChange {
-    side: Side,
-    price: f64,
-    size: f64,
+impl TradeExtra for BybitTradeExtra {
+    fn avro_fields(self) -> Vec<(String, Value)> {
+        vec![
+            (
+                "tickDirection".to_string(),
+                optional_string_value(self.tick_direction),
+            ),
+            (
+                "blockTrade".to_string(),
+                optional_bool_value(self.block_trade),
+            ),
+            ("rpi".to_string(), optional_bool_value(self.rpi)),
+        ]
+    }
 }
 
 #[derive(Deserialize)]
@@ -902,11 +817,11 @@ fn new_background(
     )
 }
 
-fn levels_from_ws(values: Vec<[String; 2]>, field: &str) -> Result<Vec<BybitLevel>> {
+fn levels_from_ws(values: Vec<[String; 2]>, field: &str) -> Result<Vec<Level>> {
     values
         .into_iter()
         .map(|[price, size]| {
-            Ok(BybitLevel {
+            Ok(Level {
                 price: parse_decimal_f64(VENUE, &price, field)?,
                 size: parse_decimal_f64(VENUE, &size, field)?,
             })
@@ -917,48 +832,23 @@ fn levels_from_ws(values: Vec<[String; 2]>, field: &str) -> Result<Vec<BybitLeve
 fn level_changes_from_ws(
     bids: Vec<[String; 2]>,
     asks: Vec<[String; 2]>,
-) -> Result<Vec<BybitLevelChange>> {
+) -> Result<Vec<LevelChange>> {
     let mut changes = Vec::with_capacity(bids.len() + asks.len());
     for [price, size] in bids {
-        changes.push(BybitLevelChange {
+        changes.push(LevelChange {
             side: Side::Buy,
             price: parse_decimal_f64(VENUE, &price, "orderbook bid price")?,
             size: parse_decimal_f64(VENUE, &size, "orderbook bid size")?,
         });
     }
     for [price, size] in asks {
-        changes.push(BybitLevelChange {
+        changes.push(LevelChange {
             side: Side::Sell,
             price: parse_decimal_f64(VENUE, &price, "orderbook ask price")?,
             size: parse_decimal_f64(VENUE, &size, "orderbook ask size")?,
         });
     }
     Ok(changes)
-}
-
-fn level_values(levels: Vec<BybitLevel>) -> Vec<Value> {
-    levels
-        .into_iter()
-        .map(|level| {
-            Value::Record(vec![
-                ("price".to_string(), Value::Double(level.price)),
-                ("size".to_string(), Value::Double(level.size)),
-            ])
-        })
-        .collect()
-}
-
-fn level_change_values(changes: Vec<BybitLevelChange>) -> Vec<Value> {
-    changes
-        .into_iter()
-        .map(|change| {
-            Value::Record(vec![
-                ("side".to_string(), side_avro_enum(change.side)),
-                ("price".to_string(), Value::Double(change.price)),
-                ("size".to_string(), Value::Double(change.size)),
-            ])
-        })
-        .collect()
 }
 
 fn optional_string_value(value: Option<String>) -> Value {
@@ -1027,21 +917,21 @@ mod tests {
                 update_id: Some(7),
                 payload: BybitPayload::Snapshot {
                     bids: vec![
-                        BybitLevel {
+                        Level {
                             price: 100.0,
                             size: 2.0,
                         },
-                        BybitLevel {
+                        Level {
                             price: 99.5,
                             size: 0.25,
                         },
                     ],
                     asks: vec![
-                        BybitLevel {
+                        Level {
                             price: 100.0,
                             size: 2.0,
                         },
-                        BybitLevel {
+                        Level {
                             price: 99.5,
                             size: 0.25,
                         },
@@ -1057,12 +947,12 @@ mod tests {
                 update_id: Some(7),
                 payload: BybitPayload::L2Update {
                     changes: vec![
-                        BybitLevelChange {
+                        LevelChange {
                             side: Side::Buy,
                             price: 100.0,
                             size: 0.0,
                         },
-                        BybitLevelChange {
+                        LevelChange {
                             side: Side::Sell,
                             price: 101.0,
                             size: 3.5,
@@ -1082,9 +972,11 @@ mod tests {
                     price: 100.5,
                     size: 1.5,
                     trade_id: "t1".to_string(),
-                    tick_direction: Some("PlusTick".to_string()),
-                    block_trade: Some(false),
-                    rpi: None,
+                    extra: BybitTradeExtra {
+                        tick_direction: Some("PlusTick".to_string()),
+                        block_trade: Some(false),
+                        rpi: None,
+                    },
                 },
             },
         ]

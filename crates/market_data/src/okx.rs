@@ -1,12 +1,10 @@
 use crate::background_avro_writer::BackgroundAvroWriter;
 use crate::config_refresh::{recv_refresh, spawn_config_watcher};
-use crate::live_publish::{
-    BestEffortNatsPublisher, LiveBookLevel, LiveEnvelopeMeta, LiveMarketDataUpdate,
-    new_publisher_session_id,
-};
+use crate::level_events::{ArchivedTradeSide, Level, LevelChange, LevelPayload, TradeExtra};
+use crate::live_publish::{BestEffortNatsPublisher, LiveEnvelopeMeta, new_publisher_session_id};
 use crate::recorder_common::{
     AvroCodecChoice, ShutdownSignal, env_var_any, now_timestamp_ns, optional_long_value,
-    parse_decimal_f64, parse_segment_duration_env, side_avro_enum,
+    parse_decimal_f64, parse_segment_duration_env,
 };
 use crate::rotating_writer::{RotatingAvroWriter, RotatingWriterSpec};
 use algo_mm_core::Side;
@@ -376,7 +374,9 @@ impl CategoryApp {
                     price: parse_decimal_f64(VENUE, &trade.price, "trade price")?,
                     size: parse_decimal_f64(VENUE, &trade.size, "trade size")?,
                     trade_id: trade.trade_id,
-                    count: trade.count.as_deref().map(parse_i64_str).transpose()?,
+                    extra: OkxTradeExtra {
+                        count: trade.count.as_deref().map(parse_i64_str).transpose()?,
+                    },
                 },
             })?;
         }
@@ -416,41 +416,7 @@ impl MarketRuntime {
         )
         .with_market_type(event.category.as_str())
         .with_source_sequence(event.source_sequence);
-        let updates = match event.payload {
-            OkxPayload::Snapshot { bids, asks } => vec![LiveMarketDataUpdate::BookSnapshot {
-                recorder: false,
-                bids: bids
-                    .into_iter()
-                    .map(|level| LiveBookLevel::new(level.price, level.size))
-                    .collect(),
-                asks: asks
-                    .into_iter()
-                    .map(|level| LiveBookLevel::new(level.price, level.size))
-                    .collect(),
-            }],
-            OkxPayload::L2Update { changes } => changes
-                .into_iter()
-                .map(|change| LiveMarketDataUpdate::BookDelta {
-                    side: change.side.into(),
-                    price: change.price,
-                    qty_before: None,
-                    qty_after: change.size,
-                    level: None,
-                })
-                .collect(),
-            OkxPayload::Trade {
-                side,
-                price,
-                size,
-                trade_id,
-                ..
-            } => vec![LiveMarketDataUpdate::Trade {
-                side: side.into(),
-                price,
-                quantity: size,
-                trade_id: Some(trade_id),
-            }],
-        };
+        let updates = event.payload.live_updates(ArchivedTradeSide::Aggressor);
         self.publisher.publish_envelope(meta, updates);
     }
 }
@@ -717,43 +683,8 @@ struct OkxEvent {
 
 impl OkxEvent {
     fn to_avro(self, sequence_number: i64) -> Value {
-        let event_type = match &self.payload {
-            OkxPayload::Snapshot { .. } => Value::Enum(1, "Snapshot".to_string()),
-            OkxPayload::L2Update { .. } => Value::Enum(2, "L2Update".to_string()),
-            OkxPayload::Trade { .. } => Value::Enum(3, "Trade".to_string()),
-        };
-        let payload = match self.payload {
-            OkxPayload::Snapshot { bids, asks } => Value::Union(
-                0,
-                Box::new(Value::Record(vec![
-                    ("bids".to_string(), Value::Array(level_values(bids))),
-                    ("asks".to_string(), Value::Array(level_values(asks))),
-                ])),
-            ),
-            OkxPayload::L2Update { changes } => Value::Union(
-                1,
-                Box::new(Value::Record(vec![(
-                    "changes".to_string(),
-                    Value::Array(level_change_values(changes)),
-                )])),
-            ),
-            OkxPayload::Trade {
-                side,
-                price,
-                size,
-                trade_id,
-                count,
-            } => Value::Union(
-                2,
-                Box::new(Value::Record(vec![
-                    ("side".to_string(), side_avro_enum(side)),
-                    ("price".to_string(), Value::Double(price)),
-                    ("size".to_string(), Value::Double(size)),
-                    ("tradeId".to_string(), Value::String(trade_id)),
-                    ("count".to_string(), optional_long_value(count)),
-                ])),
-            ),
-        };
+        let event_type = self.payload.event_type();
+        let payload = self.payload.to_avro();
         Value::Record(vec![
             ("eventType".to_string(), event_type),
             ("sequenceNumber".to_string(), Value::Long(sequence_number)),
@@ -777,35 +708,17 @@ impl OkxEvent {
     }
 }
 
+type OkxPayload = LevelPayload<OkxTradeExtra>;
+
 #[derive(Clone)]
-enum OkxPayload {
-    Snapshot {
-        bids: Vec<OkxLevel>,
-        asks: Vec<OkxLevel>,
-    },
-    L2Update {
-        changes: Vec<OkxLevelChange>,
-    },
-    Trade {
-        side: Side,
-        price: f64,
-        size: f64,
-        trade_id: String,
-        count: Option<i64>,
-    },
+struct OkxTradeExtra {
+    count: Option<i64>,
 }
 
-#[derive(Clone, Debug)]
-struct OkxLevel {
-    price: f64,
-    size: f64,
-}
-
-#[derive(Clone, Debug)]
-struct OkxLevelChange {
-    side: Side,
-    price: f64,
-    size: f64,
+impl TradeExtra for OkxTradeExtra {
+    fn avro_fields(self) -> Vec<(String, Value)> {
+        vec![("count".to_string(), optional_long_value(self.count))]
+    }
 }
 
 #[derive(Deserialize)]
@@ -897,7 +810,7 @@ fn new_background(
     )
 }
 
-fn levels_from_ws(values: Vec<Vec<String>>, field: &str) -> Result<Vec<OkxLevel>> {
+fn levels_from_ws(values: Vec<Vec<String>>, field: &str) -> Result<Vec<Level>> {
     values
         .into_iter()
         .map(|level| {
@@ -907,7 +820,7 @@ fn levels_from_ws(values: Vec<Vec<String>>, field: &str) -> Result<Vec<OkxLevel>
             let size = level
                 .get(1)
                 .ok_or_else(|| anyhow!("OKX {field} missing size"))?;
-            Ok(OkxLevel {
+            Ok(Level {
                 price: parse_decimal_f64(VENUE, price, field)?,
                 size: parse_decimal_f64(VENUE, size, field)?,
             })
@@ -931,48 +844,23 @@ fn payload_from_ws_book(book: WsBook, action: Option<&str>) -> Result<OkxPayload
 fn level_changes_from_ws(
     bids: Vec<Vec<String>>,
     asks: Vec<Vec<String>>,
-) -> Result<Vec<OkxLevelChange>> {
+) -> Result<Vec<LevelChange>> {
     let mut changes = Vec::with_capacity(bids.len() + asks.len());
     for level in levels_from_ws(bids, "book bid")? {
-        changes.push(OkxLevelChange {
+        changes.push(LevelChange {
             side: Side::Buy,
             price: level.price,
             size: level.size,
         });
     }
     for level in levels_from_ws(asks, "book ask")? {
-        changes.push(OkxLevelChange {
+        changes.push(LevelChange {
             side: Side::Sell,
             price: level.price,
             size: level.size,
         });
     }
     Ok(changes)
-}
-
-fn level_values(levels: Vec<OkxLevel>) -> Vec<Value> {
-    levels
-        .into_iter()
-        .map(|level| {
-            Value::Record(vec![
-                ("price".to_string(), Value::Double(level.price)),
-                ("size".to_string(), Value::Double(level.size)),
-            ])
-        })
-        .collect()
-}
-
-fn level_change_values(changes: Vec<OkxLevelChange>) -> Vec<Value> {
-    changes
-        .into_iter()
-        .map(|change| {
-            Value::Record(vec![
-                ("side".to_string(), side_avro_enum(change.side)),
-                ("price".to_string(), Value::Double(change.price)),
-                ("size".to_string(), Value::Double(change.size)),
-            ])
-        })
-        .collect()
 }
 
 fn side_from_okx_code(value: &str) -> Result<Side> {
@@ -1123,7 +1011,7 @@ mod tests {
             symbol: "MONUSDT".to_string(),
             source_sequence: Some(12345),
             payload: OkxPayload::L2Update {
-                changes: vec![OkxLevelChange {
+                changes: vec![LevelChange {
                     side: Side::Sell,
                     price: 101.0,
                     size: 0.0,
@@ -1174,21 +1062,21 @@ mod tests {
                 source_sequence: Some(42),
                 payload: OkxPayload::Snapshot {
                     bids: vec![
-                        OkxLevel {
+                        Level {
                             price: 100.0,
                             size: 2.0,
                         },
-                        OkxLevel {
+                        Level {
                             price: 99.5,
                             size: 0.25,
                         },
                     ],
                     asks: vec![
-                        OkxLevel {
+                        Level {
                             price: 100.0,
                             size: 2.0,
                         },
-                        OkxLevel {
+                        Level {
                             price: 99.5,
                             size: 0.25,
                         },
@@ -1204,12 +1092,12 @@ mod tests {
                 source_sequence: Some(42),
                 payload: OkxPayload::L2Update {
                     changes: vec![
-                        OkxLevelChange {
+                        LevelChange {
                             side: Side::Buy,
                             price: 100.0,
                             size: 0.0,
                         },
-                        OkxLevelChange {
+                        LevelChange {
                             side: Side::Sell,
                             price: 101.0,
                             size: 3.5,
@@ -1229,7 +1117,7 @@ mod tests {
                     price: 100.5,
                     size: 1.5,
                     trade_id: "t1".to_string(),
-                    count: Some(3),
+                    extra: OkxTradeExtra { count: Some(3) },
                 },
             },
         ]
