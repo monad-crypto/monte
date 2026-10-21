@@ -993,3 +993,64 @@ fn apply_invite(api_url: &str, signer: &HelloTradeSigner, wallet: &str, code: &s
         response.text().unwrap()
     );
 }
+
+/// Through the venue the runtime uses, against a live deployment with a
+/// funded test wallet (`HELLOTRADE_TEST_KEY`, with at least $5 of collateral
+/// and no resting BTC orders): startup checks, one post-only BTC buy at
+/// $1,000 that cannot fill, then its cancel. HelloTrade's own `Add` and
+/// `Cancelled` reports must come back as `Accepted` and `CancelAccepted`.
+/// Prints every event. Run with `HELLOTRADE_TEST_KEY=0x... cargo test -p
+/// algo-mm-venues hellotrade::tests::live_deployment_round_trips -- --ignored
+/// --nocapture`.
+#[test]
+#[ignore = "trades on a live HelloTrade deployment"]
+fn live_deployment_round_trips_an_order_through_the_venue() {
+    let network = match std::env::var("HELLOTRADE_NETWORK").as_deref() {
+        Ok("testnet") => HelloTradeNetwork::Testnet,
+        _ => HelloTradeNetwork::Mainnet,
+    };
+    let mut config = live_config(network.trading_url());
+    config.market_data_url = network.market_data_url().to_owned();
+    config.api_url = network.api_url().to_owned();
+    config.vault_domain = network.vault_domain();
+    config.private_key_hex = std::env::var("HELLOTRADE_TEST_KEY").expect("set HELLOTRADE_TEST_KEY");
+    let mut venue = super::connect_hellotrade_live_venue(config).unwrap();
+
+    venue
+        .submit(submit("live-venue-check", Side::Buy, 1000.0, 0.01))
+        .unwrap();
+    let events = wait_long(&mut venue, |events| !events.is_empty());
+    println!("after submit: {events:?}");
+    assert!(
+        matches!(events.as_slice(), [OrderEvent::Accepted { venue_order_id, .. }] if !venue_order_id.as_str().is_empty()),
+        "{events:?}"
+    );
+
+    venue.cancel(cancel("live-venue-check", Side::Buy)).unwrap();
+    let events = wait_long(&mut venue, |events| !events.is_empty());
+    println!("after cancel: {events:?}");
+    assert!(
+        matches!(events.as_slice(), [OrderEvent::CancelAccepted { internal_order_id, .. }] if internal_order_id.as_str() == "live-venue-check"),
+        "{events:?}"
+    );
+    assert!(venue.check_health().is_ok());
+}
+
+/// `wait_for` with room for a real venue's round trip.
+fn wait_long(
+    venue: &mut impl ExecutionVenue,
+    mut done: impl FnMut(&[OrderEvent]) -> bool,
+) -> Vec<OrderEvent> {
+    let deadline = Instant::now() + Duration::from_secs(20);
+    let mut events = Vec::new();
+    while Instant::now() < deadline {
+        events.extend(venue.poll());
+        if done(&events) {
+            thread::sleep(Duration::from_millis(500));
+            events.extend(venue.poll());
+            return events;
+        }
+        thread::sleep(Duration::from_millis(10));
+    }
+    panic!("timed out; events so far: {events:?}");
+}
