@@ -1,6 +1,7 @@
 use super::avro_cursor::read_records;
 use super::continuation::ReplayContinuation;
 use crate::avro_files::{discover_avro_files, ensure_avro_files_cover_end};
+use crate::coinbase::aggressor_side_from_maker_side;
 use algo_mm_core::{InstrumentId, Side, Timestamp};
 use algo_mm_engine::{BookSnapshot, MarketDataPacket, MarketDataUpdate};
 use algo_mm_feed::{BookOrder, BookUpdate, FeedBookLevel, MultiLevelBookUpdate, TradeUpdate};
@@ -420,13 +421,6 @@ fn level_change(fields: &[(String, AvroValue)]) -> Result<CoinbaseLevelChange> {
         price: double_field_at(fields, 1, "price")?,
         size: double_field_at(fields, 2, "size")?,
     })
-}
-
-fn aggressor_side_from_maker_side(maker_side: Side) -> Side {
-    match maker_side {
-        Side::Buy => Side::Sell,
-        Side::Sell => Side::Buy,
-    }
 }
 
 fn market_data_partition_root(market_data_root: &Path, product_id: &str) -> PathBuf {

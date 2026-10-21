@@ -379,8 +379,8 @@ impl App {
                     source_sequence: envelope.sequence_num,
                     payload: CoinbasePayload::Trade {
                         // Coinbase market_trades.side is the maker/resting side.
-                        // The historical replay layer inverts it when producing
-                        // normalized TradeUpdate values.
+                        // Replay and the live stream invert it to the aggressor
+                        // side.
                         side: side_from_coinbase_code(&trade.side)?,
                         price: parse_decimal_f64(VENUE, &trade.price, "market trade price")?,
                         size: parse_decimal_f64(VENUE, &trade.size, "market trade size")?,
@@ -425,43 +425,57 @@ impl MarketRuntime {
         )
         .with_market_type("spot")
         .with_source_sequence(event.source_sequence);
-        let updates = match event.payload {
-            CoinbasePayload::Snapshot { bids, asks } => {
-                vec![LiveMarketDataUpdate::BookSnapshot {
-                    recorder: false,
-                    bids: bids
-                        .into_iter()
-                        .map(|level| LiveBookLevel::new(level.price, level.size))
-                        .collect(),
-                    asks: asks
-                        .into_iter()
-                        .map(|level| LiveBookLevel::new(level.price, level.size))
-                        .collect(),
-                }]
-            }
-            CoinbasePayload::L2Update { changes } => changes
-                .into_iter()
-                .map(|change| LiveMarketDataUpdate::BookDelta {
-                    side: change.side.into(),
-                    price: change.price,
-                    qty_before: None,
-                    qty_after: change.size,
-                    level: None,
-                })
-                .collect(),
-            CoinbasePayload::Trade {
-                side,
-                price,
-                size,
-                trade_id,
-            } => vec![LiveMarketDataUpdate::Trade {
-                side: side.into(),
-                price,
-                quantity: size,
-                trade_id: Some(trade_id),
-            }],
-        };
-        self.publisher.publish_envelope(meta, updates);
+        self.publisher
+            .publish_envelope(meta, live_updates(event.payload));
+    }
+}
+
+fn live_updates(payload: CoinbasePayload) -> Vec<LiveMarketDataUpdate> {
+    match payload {
+        CoinbasePayload::Snapshot { bids, asks } => {
+            vec![LiveMarketDataUpdate::BookSnapshot {
+                recorder: false,
+                bids: bids
+                    .into_iter()
+                    .map(|level| LiveBookLevel::new(level.price, level.size))
+                    .collect(),
+                asks: asks
+                    .into_iter()
+                    .map(|level| LiveBookLevel::new(level.price, level.size))
+                    .collect(),
+            }]
+        }
+        CoinbasePayload::L2Update { changes } => changes
+            .into_iter()
+            .map(|change| LiveMarketDataUpdate::BookDelta {
+                side: change.side.into(),
+                price: change.price,
+                qty_before: None,
+                qty_after: change.size,
+                level: None,
+            })
+            .collect(),
+        CoinbasePayload::Trade {
+            side,
+            price,
+            size,
+            trade_id,
+        } => vec![LiveMarketDataUpdate::Trade {
+            // Live trades carry the aggressor side, as replay's do.
+            side: aggressor_side_from_maker_side(side).into(),
+            price,
+            quantity: size,
+            trade_id: Some(trade_id),
+        }],
+    }
+}
+
+/// Coinbase `market_trades.side` is the maker side; the aggressor is the
+/// other one.
+pub(crate) fn aggressor_side_from_maker_side(maker_side: Side) -> Side {
+    match maker_side {
+        Side::Buy => Side::Sell,
+        Side::Sell => Side::Buy,
     }
 }
 
@@ -902,6 +916,26 @@ mod tests {
             "coinbase",
             &["COINBASE_MARKET_DATA_CONFIG", "MARKET_DATA_CONFIG"],
             || Config::from_env().map(|config| config.data_dir),
+        );
+    }
+
+    #[test]
+    fn live_trade_carries_the_aggressor_side() {
+        // A sell-side maker was lifted: the aggressor bought.
+        let updates = live_updates(CoinbasePayload::Trade {
+            side: Side::Sell,
+            price: 100.0,
+            size: 2.0,
+            trade_id: "1".to_string(),
+        });
+        assert_eq!(
+            updates,
+            vec![LiveMarketDataUpdate::Trade {
+                side: crate::live_publish::LiveSide::Buy,
+                price: 100.0,
+                quantity: 2.0,
+                trade_id: Some("1".to_string()),
+            }]
         );
     }
 }
