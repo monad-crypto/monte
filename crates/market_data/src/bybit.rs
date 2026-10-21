@@ -1015,4 +1015,87 @@ mod tests {
 
         assert_eq!(batch_lengths, vec![10, 10, 5]);
     }
+
+    fn sample_events() -> Vec<BybitEvent> {
+        vec![
+            BybitEvent {
+                timestamp_ns: 1_000,
+                received_timestamp_ns: 2_000,
+                category: BybitCategory::Linear,
+                symbol: "MONUSDT".to_string(),
+                source_sequence: Some(42),
+                update_id: Some(7),
+                payload: BybitPayload::Snapshot {
+                    bids: vec![
+                        BybitLevel {
+                            price: 100.0,
+                            size: 2.0,
+                        },
+                        BybitLevel {
+                            price: 99.5,
+                            size: 0.25,
+                        },
+                    ],
+                    asks: vec![
+                        BybitLevel {
+                            price: 100.0,
+                            size: 2.0,
+                        },
+                        BybitLevel {
+                            price: 99.5,
+                            size: 0.25,
+                        },
+                    ],
+                },
+            },
+            BybitEvent {
+                timestamp_ns: 1_000,
+                received_timestamp_ns: 2_000,
+                category: BybitCategory::Linear,
+                symbol: "MONUSDT".to_string(),
+                source_sequence: Some(42),
+                update_id: Some(7),
+                payload: BybitPayload::L2Update {
+                    changes: vec![
+                        BybitLevelChange {
+                            side: Side::Buy,
+                            price: 100.0,
+                            size: 0.0,
+                        },
+                        BybitLevelChange {
+                            side: Side::Sell,
+                            price: 101.0,
+                            size: 3.5,
+                        },
+                    ],
+                },
+            },
+            BybitEvent {
+                timestamp_ns: 1_000,
+                received_timestamp_ns: 2_000,
+                category: BybitCategory::Linear,
+                symbol: "MONUSDT".to_string(),
+                source_sequence: Some(42),
+                update_id: Some(7),
+                payload: BybitPayload::Trade {
+                    side: Side::Sell,
+                    price: 100.5,
+                    size: 1.5,
+                    trade_id: "t1".to_string(),
+                    tick_direction: Some("PlusTick".to_string()),
+                    block_trade: Some(false),
+                    rpi: None,
+                },
+            },
+        ]
+    }
+
+    #[test]
+    fn recorded_events_match_the_schema() {
+        let schema = Schema::parse_str(include_str!("../schemas/bybit_market_event.avsc")).unwrap();
+        for (sequence_number, event) in sample_events().into_iter().enumerate() {
+            let value = event.to_avro(sequence_number as i64);
+            assert!(value.validate(&schema), "{value:?}");
+        }
+    }
 }

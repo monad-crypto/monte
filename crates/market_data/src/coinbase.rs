@@ -938,4 +938,79 @@ mod tests {
             }]
         );
     }
+
+    fn sample_events() -> Vec<CoinbaseEvent> {
+        vec![
+            CoinbaseEvent {
+                timestamp_ns: 1_000,
+                received_timestamp_ns: 2_000,
+                product_id: "MON-USD".to_string(),
+                source_sequence: Some(42),
+                payload: CoinbasePayload::Snapshot {
+                    bids: vec![
+                        CoinbaseLevel {
+                            price: 100.0,
+                            size: 2.0,
+                        },
+                        CoinbaseLevel {
+                            price: 99.5,
+                            size: 0.25,
+                        },
+                    ],
+                    asks: vec![
+                        CoinbaseLevel {
+                            price: 100.0,
+                            size: 2.0,
+                        },
+                        CoinbaseLevel {
+                            price: 99.5,
+                            size: 0.25,
+                        },
+                    ],
+                },
+            },
+            CoinbaseEvent {
+                timestamp_ns: 1_000,
+                received_timestamp_ns: 2_000,
+                product_id: "MON-USD".to_string(),
+                source_sequence: Some(42),
+                payload: CoinbasePayload::L2Update {
+                    changes: vec![
+                        CoinbaseLevelChange {
+                            side: Side::Buy,
+                            price: 100.0,
+                            size: 0.0,
+                        },
+                        CoinbaseLevelChange {
+                            side: Side::Sell,
+                            price: 101.0,
+                            size: 3.5,
+                        },
+                    ],
+                },
+            },
+            CoinbaseEvent {
+                timestamp_ns: 1_000,
+                received_timestamp_ns: 2_000,
+                product_id: "MON-USD".to_string(),
+                source_sequence: Some(42),
+                payload: CoinbasePayload::Trade {
+                    side: Side::Sell,
+                    price: 100.5,
+                    size: 1.5,
+                    trade_id: "t1".to_string(),
+                },
+            },
+        ]
+    }
+
+    #[test]
+    fn recorded_events_match_the_schema() {
+        let schema =
+            Schema::parse_str(include_str!("../schemas/coinbase_market_event.avsc")).unwrap();
+        for (sequence_number, event) in sample_events().into_iter().enumerate() {
+            let value = event.to_avro(sequence_number as i64);
+            assert!(value.validate(&schema), "{value:?}");
+        }
+    }
 }

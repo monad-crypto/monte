@@ -891,4 +891,62 @@ mod tests {
             || Config::from_env().map(|config| config.data_dir),
         );
     }
+
+    fn sample_events() -> Vec<BinanceEvent> {
+        vec![
+            BinanceEvent {
+                timestamp_ns: 1_000,
+                received_timestamp_ns: 2_000,
+                category: BinanceCategory::Usdm,
+                symbol: "MONUSDT".to_string(),
+                source_sequence: Some(42),
+                payload: BinancePayload::Snapshot {
+                    bids: vec![
+                        BinanceLevel {
+                            price: 100.0,
+                            size: 2.0,
+                        },
+                        BinanceLevel {
+                            price: 99.5,
+                            size: 0.25,
+                        },
+                    ],
+                    asks: vec![
+                        BinanceLevel {
+                            price: 100.0,
+                            size: 2.0,
+                        },
+                        BinanceLevel {
+                            price: 99.5,
+                            size: 0.25,
+                        },
+                    ],
+                },
+            },
+            BinanceEvent {
+                timestamp_ns: 1_000,
+                received_timestamp_ns: 2_000,
+                category: BinanceCategory::Usdm,
+                symbol: "MONUSDT".to_string(),
+                source_sequence: Some(42),
+                payload: BinancePayload::Trade {
+                    side: Side::Sell,
+                    price: 100.5,
+                    size: 1.5,
+                    trade_id: "t1".to_string(),
+                    buyer_is_maker: true,
+                },
+            },
+        ]
+    }
+
+    #[test]
+    fn recorded_events_match_the_schema() {
+        let schema =
+            Schema::parse_str(include_str!("../schemas/binance_market_event.avsc")).unwrap();
+        for (sequence_number, event) in sample_events().into_iter().enumerate() {
+            let value = event.to_avro(sequence_number as i64);
+            assert!(value.validate(&schema), "{value:?}");
+        }
+    }
 }

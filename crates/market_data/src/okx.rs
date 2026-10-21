@@ -1162,4 +1162,85 @@ mod tests {
             _ => panic!("expected l2 payload union"),
         }
     }
+
+    fn sample_events() -> Vec<OkxEvent> {
+        vec![
+            OkxEvent {
+                timestamp_ns: 1_000,
+                received_timestamp_ns: 2_000,
+                category: OkxCategory::Swap,
+                inst_id: "MON-USDT-SWAP".to_string(),
+                symbol: "MONUSDT".to_string(),
+                source_sequence: Some(42),
+                payload: OkxPayload::Snapshot {
+                    bids: vec![
+                        OkxLevel {
+                            price: 100.0,
+                            size: 2.0,
+                        },
+                        OkxLevel {
+                            price: 99.5,
+                            size: 0.25,
+                        },
+                    ],
+                    asks: vec![
+                        OkxLevel {
+                            price: 100.0,
+                            size: 2.0,
+                        },
+                        OkxLevel {
+                            price: 99.5,
+                            size: 0.25,
+                        },
+                    ],
+                },
+            },
+            OkxEvent {
+                timestamp_ns: 1_000,
+                received_timestamp_ns: 2_000,
+                category: OkxCategory::Swap,
+                inst_id: "MON-USDT-SWAP".to_string(),
+                symbol: "MONUSDT".to_string(),
+                source_sequence: Some(42),
+                payload: OkxPayload::L2Update {
+                    changes: vec![
+                        OkxLevelChange {
+                            side: Side::Buy,
+                            price: 100.0,
+                            size: 0.0,
+                        },
+                        OkxLevelChange {
+                            side: Side::Sell,
+                            price: 101.0,
+                            size: 3.5,
+                        },
+                    ],
+                },
+            },
+            OkxEvent {
+                timestamp_ns: 1_000,
+                received_timestamp_ns: 2_000,
+                category: OkxCategory::Swap,
+                inst_id: "MON-USDT-SWAP".to_string(),
+                symbol: "MONUSDT".to_string(),
+                source_sequence: Some(42),
+                payload: OkxPayload::Trade {
+                    side: Side::Sell,
+                    price: 100.5,
+                    size: 1.5,
+                    trade_id: "t1".to_string(),
+                    count: Some(3),
+                },
+            },
+        ]
+    }
+
+    #[test]
+    fn recorded_events_match_the_schema() {
+        let schema = Schema::parse_str(include_str!("../schemas/okx_market_event.avsc")).unwrap();
+        for (sequence_number, event) in sample_events().into_iter().enumerate() {
+            let value = event.to_avro(sequence_number as i64);
+            assert!(value.validate(&schema), "{value:?}");
+        }
+    }
 }

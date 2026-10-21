@@ -991,4 +991,94 @@ mod tests {
         ));
         assert!(should_treat_order_book_as_snapshot(true, None));
     }
+
+    fn sample_events() -> Vec<LighterEvent> {
+        vec![
+            LighterEvent {
+                timestamp_ns: 1_000,
+                received_timestamp_ns: 2_000,
+                market_type: LighterMarketType::Perp,
+                symbol: "MON".to_string(),
+                market_index: 9,
+                source_sequence: Some(42),
+                offset: Some(5),
+                begin_nonce: None,
+                payload: LighterPayload::Snapshot {
+                    bids: vec![
+                        LighterLevel {
+                            price: 100.0,
+                            size: 2.0,
+                        },
+                        LighterLevel {
+                            price: 99.5,
+                            size: 0.25,
+                        },
+                    ],
+                    asks: vec![
+                        LighterLevel {
+                            price: 100.0,
+                            size: 2.0,
+                        },
+                        LighterLevel {
+                            price: 99.5,
+                            size: 0.25,
+                        },
+                    ],
+                },
+            },
+            LighterEvent {
+                timestamp_ns: 1_000,
+                received_timestamp_ns: 2_000,
+                market_type: LighterMarketType::Perp,
+                symbol: "MON".to_string(),
+                market_index: 9,
+                source_sequence: Some(42),
+                offset: Some(5),
+                begin_nonce: None,
+                payload: LighterPayload::L2Update {
+                    changes: vec![
+                        LighterLevelChange {
+                            side: Side::Buy,
+                            price: 100.0,
+                            size: 0.0,
+                        },
+                        LighterLevelChange {
+                            side: Side::Sell,
+                            price: 101.0,
+                            size: 3.5,
+                        },
+                    ],
+                },
+            },
+            LighterEvent {
+                timestamp_ns: 1_000,
+                received_timestamp_ns: 2_000,
+                market_type: LighterMarketType::Perp,
+                symbol: "MON".to_string(),
+                market_index: 9,
+                source_sequence: Some(42),
+                offset: Some(5),
+                begin_nonce: None,
+                payload: LighterPayload::Trade {
+                    side: Side::Sell,
+                    price: 100.5,
+                    size: 1.5,
+                    trade_id: "t1".to_string(),
+                    trade_type: "trade".to_string(),
+                    tx_hash: "0xabc".to_string(),
+                    is_maker_ask: true,
+                },
+            },
+        ]
+    }
+
+    #[test]
+    fn recorded_events_match_the_schema() {
+        let schema =
+            Schema::parse_str(include_str!("../schemas/lighter_market_event.avsc")).unwrap();
+        for (sequence_number, event) in sample_events().into_iter().enumerate() {
+            let value = event.to_avro(sequence_number as i64);
+            assert!(value.validate(&schema), "{value:?}");
+        }
+    }
 }
