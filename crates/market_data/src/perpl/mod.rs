@@ -16,7 +16,7 @@ use std::{
     collections::{BTreeMap, HashMap},
     env,
     fs::{self},
-    path::PathBuf,
+    path::{Path, PathBuf},
 };
 use tokio::time::Duration;
 
@@ -29,13 +29,14 @@ mod expired;
 mod market;
 mod normalize_events;
 mod recover;
+pub(crate) mod replay;
 mod state;
 mod types;
 mod venue;
 
 use self::{
-    avro::*, checkpoint::*, config::*, decode::*, market::*, normalize_events::*, recover::*,
-    state::*, types::*, venue::*,
+    avro::*, book::*, checkpoint::*, config::*, decode::*, market::*, normalize_events::*,
+    recover::*, state::*, types::*, venue::*,
 };
 use crate::onchain::run::{RunConfig, run, run_with_source};
 use crate::onchain::source::ClickHouseLogSource;

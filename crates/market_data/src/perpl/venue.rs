@@ -83,24 +83,21 @@ impl PerplVenue {
         let config = &self.configs[index];
         let market = &mut state.markets[index];
         let persist = self.persists(event.timestamp_ns);
-        // Built before the book moves, as the standalone writer did.
-        let live = persist.then(|| market.live_order_updates(config, event, &normalized.payload));
-        market.last_position = Some(PersistedPosition::from_event(event));
-        market.apply_normalized(&normalized.payload, event);
+        // The row is built from the event, not the book, so order does not
+        // matter; the book and its live updates come from the shared reducer.
         if persist {
             output.rows.push((
                 index,
                 build_order_event_avro(event, config, &normalized.payload)?,
             ));
-            match live {
-                Some(Ok(updates)) => output
+        }
+        market.last_position = Some(PersistedPosition::from_event(event));
+        if let Some(book_event) = BookEvent::from_payload(&normalized.payload) {
+            let updates = market.apply(config, book_event, &EventAt::from_event(event))?;
+            if persist {
+                output
                     .live
-                    .extend(updates.into_iter().map(|update| (index, update))),
-                Some(Err(error)) => eprintln!(
-                    "failed to build a Perpl live update for {}: {error:#}",
-                    config.symbol
-                ),
-                None => {}
+                    .extend(updates.into_iter().map(|update| (index, update)));
             }
         }
         self.normalizer.update_order_context(event);
@@ -151,10 +148,11 @@ impl PerplVenue {
                         .push((index, build_order_event_avro(&event, config, &payload)?));
                 }
             }
-            let updates = market.prune_expired_orders_before(
+            let updates = market.prune_expired_before(
                 config,
                 block.number.saturating_add(1),
-                persist.then_some(&event),
+                event.timestamp_ns,
+                Some(&blockchain_attrs_from_event(&event)),
             )?;
             market.last_position = Some(PersistedPosition::from_event(&event));
             if persist {
@@ -216,9 +214,9 @@ impl OnchainVenue for PerplVenue {
         }
     }
 
-    /// Perpl has no on-chain book to read, so the archive is the authority:
-    /// the newest snapshot at or before the target, with the engine
-    /// re-recording the at most one minute of blocks after it.
+    /// The archive is the authority: the newest snapshot at or before the
+    /// target, with the engine re-recording the at most one minute of blocks
+    /// after it.
     async fn seed(&self, root: &Path, at: Option<&BlockRef>) -> Result<Option<Seed<PerplState>>> {
         let target_ns = at.map_or(i64::MAX, |at| at.timestamp_ns);
         let mut seed = recover(root, &self.configs, target_ns)?;

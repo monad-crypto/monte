@@ -102,7 +102,11 @@ impl PerplMarketDataConfigFile {
                 markets: default_markets(),
             });
         };
-        let raw = fs::read_to_string(&path)
+        Self::load(&path)
+    }
+
+    pub(super) fn load(path: &Path) -> Result<Self> {
+        let raw = fs::read_to_string(path)
             .with_context(|| format!("failed to read {}", path.display()))?;
         serde_json::from_str(&raw).with_context(|| format!("failed to parse {}", path.display()))
     }

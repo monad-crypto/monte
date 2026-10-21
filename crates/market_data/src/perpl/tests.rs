@@ -71,6 +71,51 @@ fn test_state() -> PerplState {
     }
 }
 
+/// Drive the shared reducer the way the recorder does: map a normalized
+/// payload to its book event and apply it, returning the feed updates.
+impl PerplMarketState {
+    fn payload_updates(
+        &mut self,
+        config: &MarketConfig,
+        event: &DecodedEvent,
+        payload: &NormalizedPayload,
+    ) -> Result<Vec<algo_mm_engine::MarketDataUpdate>> {
+        match BookEvent::from_payload(payload) {
+            Some(book_event) => self.apply(config, book_event, &EventAt::from_event(event)),
+            None => Ok(Vec::new()),
+        }
+    }
+
+    fn insert_order(&mut self, order: &NormalizedOrder, event: &DecodedEvent) {
+        let payload = NormalizedPayload::OrderPlaced(order.clone());
+        self.payload_updates(&test_market(), event, &payload)
+            .unwrap();
+    }
+
+    fn change_order(&mut self, order: &NormalizedOrder, event: &DecodedEvent) {
+        let payload = NormalizedPayload::OrderChanged(order.clone());
+        self.payload_updates(&test_market(), event, &payload)
+            .unwrap();
+    }
+
+    fn fill_maker_order(&mut self, fill: &NormalizedMakerFill, event: &DecodedEvent) {
+        let payload = NormalizedPayload::MakerOrderFilled(fill.clone());
+        self.payload_updates(&test_market(), event, &payload)
+            .unwrap();
+    }
+
+    fn prune_expired_orders_before(
+        &mut self,
+        config: &MarketConfig,
+        block_number: u64,
+        event: Option<&DecodedEvent>,
+    ) -> Result<Vec<algo_mm_engine::MarketDataUpdate>> {
+        let attrs = event.map(blockchain_attrs_from_event);
+        let timestamp_ns = event.map_or(0, |event| event.timestamp_ns);
+        self.prune_expired_before(config, block_number, timestamp_ns, attrs.as_ref())
+    }
+}
+
 /// A venue over one market. `write` bounds which timestamps are persisted;
 /// `None`s persist everything.
 fn test_venue(write: (Option<i64>, Option<i64>)) -> PerplVenue {
@@ -708,7 +753,7 @@ fn live_maker_fill_trade_uses_taker_side() {
     };
 
     let updates = runtime
-        .live_order_updates(
+        .payload_updates(
             &test_market(),
             &event(
                 RawPayload::MakerOrderFilled(MakerOrderFilled {

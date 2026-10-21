@@ -173,7 +173,7 @@ fn remaining_lock_only_marks_context_without_live_removal() {
     };
     assert!(
         runtime
-            .live_order_updates(&test_market(), &placed_event(), &payload)
+            .payload_updates(&test_market(), &placed_event(), &payload)
             .unwrap()
             .is_empty()
     );

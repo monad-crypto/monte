@@ -73,7 +73,18 @@ pub(super) fn event_type_avro(payload: &NormalizedPayload) -> Value {
     }
 }
 
+/// The payload as its schema union member. The member's index is the one
+/// replay reads back through [`PayloadKind`], so the two must agree.
 pub(super) fn payload_avro(payload: &NormalizedPayload, market: &MarketConfig) -> Result<Value> {
+    let value = payload_union(payload, market)?;
+    let expected = PayloadKind::of(payload).union_index();
+    match &value {
+        Value::Union(index, _) if *index as usize == expected => Ok(value),
+        other => bail!("Perpl payload {other:?} is not union member {expected}"),
+    }
+}
+
+fn payload_union(payload: &NormalizedPayload, market: &MarketConfig) -> Result<Value> {
     match payload {
         NormalizedPayload::OrderExpired {
             account_id,

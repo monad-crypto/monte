@@ -17,10 +17,10 @@ mod kuru;
 mod lighter;
 mod okx;
 pub(crate) mod onchain;
-mod perpl;
 
 use crate::crystal::replay::CrystalHistoricalSource;
 use crate::kuru2::replay::Kuru2HistoricalSource;
+use crate::perpl::replay::PerplHistoricalSource;
 use crate::recorder_common::env_var_any;
 use algo_mm_core::{InstrumentId, Side, Timestamp};
 use algo_mm_engine::{MarketDataPacket, MarketDataUpdate};
@@ -43,7 +43,6 @@ use lighter::LighterHistoricalSource;
 use num_bigint::BigInt;
 use num_traits::ToPrimitive;
 use okx::OkxHistoricalSource;
-use perpl::PerplHistoricalSource;
 #[cfg(feature = "profiling")]
 use std::cell::RefCell;
 #[cfg(feature = "profiling")]
@@ -53,13 +52,13 @@ use std::time::{Duration, Instant};
 use std::{env, path::PathBuf, thread};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-struct ChainPosition {
-    block_number: u64,
-    log_index: u64,
+pub(crate) struct ChainPosition {
+    pub(crate) block_number: u64,
+    pub(crate) log_index: u64,
 }
 
 impl ChainPosition {
-    fn from_attrs(attrs: &BlockchainAttrs) -> Self {
+    pub(crate) fn from_attrs(attrs: &BlockchainAttrs) -> Self {
         Self {
             block_number: attrs.block_number,
             log_index: attrs.log_index,
@@ -894,7 +893,7 @@ where
     Ok(packets)
 }
 
-fn blockchain_attrs(fields: &[(String, AvroValue)]) -> Result<BlockchainAttrs> {
+pub(crate) fn blockchain_attrs(fields: &[(String, AvroValue)]) -> Result<BlockchainAttrs> {
     let block_number = u64::try_from(long_field(fields, "blockNumber")?)
         .context("blockNumber must be non-negative")?;
     let transaction_index = optional_long_field(fields, "transactionIndex")?
@@ -911,7 +910,9 @@ fn blockchain_attrs(fields: &[(String, AvroValue)]) -> Result<BlockchainAttrs> {
     .map(|attrs| attrs.with_transaction_hash(transaction_hash))
 }
 
-fn optional_chain_position(fields: &[(String, AvroValue)]) -> Result<Option<ChainPosition>> {
+pub(crate) fn optional_chain_position(
+    fields: &[(String, AvroValue)],
+) -> Result<Option<ChainPosition>> {
     let Some(block_number) = optional_long_field(fields, "lastBlockNumber")? else {
         return Ok(None);
     };
@@ -925,7 +926,7 @@ fn optional_chain_position(fields: &[(String, AvroValue)]) -> Result<Option<Chai
     }))
 }
 
-fn is_after_seed_position(
+pub(crate) fn is_after_seed_position(
     seed_position: Option<ChainPosition>,
     attrs: Option<&BlockchainAttrs>,
 ) -> bool {
@@ -938,7 +939,7 @@ fn is_after_seed_position(
         .unwrap_or(true)
 }
 
-fn replay_incremental_start_ns(
+pub(crate) fn replay_incremental_start_ns(
     seed_position: Option<ChainPosition>,
     snapshot_start_ns: i64,
 ) -> i64 {
@@ -951,7 +952,7 @@ fn replay_incremental_start_ns(
     }
 }
 
-fn record_fields(value: &AvroValue) -> Result<&[(String, AvroValue)]> {
+pub(crate) fn record_fields(value: &AvroValue) -> Result<&[(String, AvroValue)]> {
     match value {
         AvroValue::Record(fields) => Ok(fields),
         other => bail!("expected record, got {other:?}"),
@@ -978,7 +979,7 @@ fn field_at<'a>(
     field(fields, name)
 }
 
-fn long_field(fields: &[(String, AvroValue)], name: &str) -> Result<i64> {
+pub(crate) fn long_field(fields: &[(String, AvroValue)], name: &str) -> Result<i64> {
     match field(fields, name)? {
         AvroValue::Long(value) => Ok(*value),
         other => bail!("field {name} expected long, got {other:?}"),
@@ -1006,7 +1007,10 @@ fn double_field_at(fields: &[(String, AvroValue)], index: usize, name: &str) -> 
     }
 }
 
-fn optional_long_field(fields: &[(String, AvroValue)], name: &str) -> Result<Option<i64>> {
+pub(crate) fn optional_long_field(
+    fields: &[(String, AvroValue)],
+    name: &str,
+) -> Result<Option<i64>> {
     match fields
         .iter()
         .find_map(|(field_name, value)| (field_name == name).then_some(value))
@@ -1022,7 +1026,10 @@ fn optional_long_field(fields: &[(String, AvroValue)], name: &str) -> Result<Opt
     }
 }
 
-fn array_field<'a>(fields: &'a [(String, AvroValue)], name: &str) -> Result<&'a [AvroValue]> {
+pub(crate) fn array_field<'a>(
+    fields: &'a [(String, AvroValue)],
+    name: &str,
+) -> Result<&'a [AvroValue]> {
     match field(fields, name)? {
         AvroValue::Array(values) => Ok(values),
         other => bail!("field {name} expected array, got {other:?}"),
@@ -1040,7 +1047,7 @@ fn array_field_at<'a>(
     }
 }
 
-fn union_record_field<'a>(
+pub(crate) fn union_record_field<'a>(
     fields: &'a [(String, AvroValue)],
     name: &str,
 ) -> Result<(u32, &'a [(String, AvroValue)])> {
@@ -1061,7 +1068,7 @@ fn union_record_field_at<'a>(
     }
 }
 
-fn side_field(fields: &[(String, AvroValue)], name: &str) -> Result<Side> {
+pub(crate) fn side_field(fields: &[(String, AvroValue)], name: &str) -> Result<Side> {
     match field(fields, name)? {
         AvroValue::Enum(_, value) if value == "Buy" => Ok(Side::Buy),
         AvroValue::Enum(_, value) if value == "Sell" => Ok(Side::Sell),
@@ -1077,18 +1084,22 @@ fn side_field_at(fields: &[(String, AvroValue)], index: usize, name: &str) -> Re
     }
 }
 
-fn decimal_field(fields: &[(String, AvroValue)], name: &str) -> Result<BigInt> {
+pub(crate) fn decimal_field(fields: &[(String, AvroValue)], name: &str) -> Result<BigInt> {
     match field(fields, name)? {
         AvroValue::Decimal(value) => Ok(BigInt::from(value.clone())),
         other => bail!("field {name} expected decimal, got {other:?}"),
     }
 }
 
-fn decimal_to_f64(fields: &[(String, AvroValue)], name: &str, scale: i32) -> Result<f64> {
+pub(crate) fn decimal_to_f64(
+    fields: &[(String, AvroValue)],
+    name: &str,
+    scale: i32,
+) -> Result<f64> {
     scaled_decimal_to_f64(&decimal_field(fields, name)?, scale)
 }
 
-fn scaled_decimal_to_f64(value: &BigInt, scale: i32) -> Result<f64> {
+pub(crate) fn scaled_decimal_to_f64(value: &BigInt, scale: i32) -> Result<f64> {
     let value = value
         .to_f64()
         .ok_or_else(|| anyhow!("decimal value does not fit in f64"))?;

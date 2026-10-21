@@ -8,12 +8,14 @@ pub(super) struct ActiveOrder {
     pub(super) side: BookSide,
     pub(super) price_raw: BigUint,
     pub(super) lot_raw: BigUint,
+    /// `price_raw` and `lot_raw` scaled by the market's decimals, kept so
+    /// level quantities are summed without converting on every update.
+    pub(super) price: f64,
+    pub(super) lot: f64,
     pub(super) expiry_block: Option<u64>,
     pub(super) queue_sequence: u64,
     pub(super) last_block_number: u64,
-    pub(super) last_transaction_hash: Hash32,
     pub(super) last_log_index: u64,
-    pub(super) last_timestamp_ns: i64,
 }
 
 impl ActiveOrder {
@@ -402,12 +404,6 @@ pub(super) struct NormalizedOrder {
     pub(super) locked_balance_cns: Option<BigUint>,
     pub(super) amount_cns: Option<BigInt>,
     pub(super) balance_cns: Option<BigUint>,
-}
-
-impl NormalizedOrder {
-    pub(super) fn key(&self) -> OrderKey {
-        OrderKey::new(self.account_id, self.order_id)
-    }
 }
 
 #[derive(Clone)]

@@ -1,8 +1,9 @@
 //! Recovering the recorder's book from the archive.
 //!
-//! Perpl's book is not readable from the chain, so a restart rebuilds it from
-//! the newest archived snapshot. Snapshots are written every minute, so the
-//! engine only has to re-record at most a minute of blocks after it.
+//! A restart rebuilds the book from the newest archived snapshot. Snapshots
+//! are written every minute, so the engine only has to re-record at most a
+//! minute of blocks after it. (The chain's own book is readable, through
+//! `getOrderIdIndex` and `getOrder`, but recovery does not use it.)
 use super::*;
 use crate::avro_files::discover_avro_files_at_or_before;
 use crate::onchain::files::newest_event_block_before;
@@ -12,7 +13,7 @@ use apache_avro::{Reader, types::Value as AvroValue};
 use std::fs::File;
 use std::path::{Path, PathBuf};
 
-fn market_data_partition_root(root: &Path, dataset: &str, market_id: u64) -> PathBuf {
+pub(super) fn market_data_partition_root(root: &Path, dataset: &str, market_id: u64) -> PathBuf {
     root.join(PERPL_DATA_DIR_NAME)
         .join(dataset)
         .join(market_id.to_string())
@@ -76,9 +77,8 @@ fn decimal(fields: &[(String, AvroValue)], name: &str) -> Result<BigUint> {
     }
 }
 
-/// One resting order, as the snapshot recorded it. `last_transaction_hash` and
-/// `last_timestamp_ns` are not archived because nothing reads them.
-fn active_order(value: &AvroValue) -> Result<ActiveOrder> {
+/// One resting order, as the snapshot recorded it.
+fn active_order(value: &AvroValue, config: &MarketConfig) -> Result<ActiveOrder> {
     let AvroValue::Record(fields) = value else {
         bail!("snapshot order is not a record");
     };
@@ -94,6 +94,8 @@ fn active_order(value: &AvroValue) -> Result<ActiveOrder> {
         account_id: u64::try_from(long(fields, "accountId")?)?,
         order_type,
         side,
+        price: scaled_biguint_to_f64(&decimal(fields, "priceRaw")?, config.price_decimals)?,
+        lot: scaled_biguint_to_f64(&decimal(fields, "lotRaw")?, config.size_decimals)?,
         price_raw: decimal(fields, "priceRaw")?,
         lot_raw: decimal(fields, "lotRaw")?,
         expiry_block: optional_long(fields, "expiryBlock")
@@ -101,9 +103,7 @@ fn active_order(value: &AvroValue) -> Result<ActiveOrder> {
             .transpose()?,
         queue_sequence: u64::try_from(long(fields, "queueSequence")?)?,
         last_block_number: u64::try_from(long(fields, "lastBlockNumber")?)?,
-        last_transaction_hash: [0; 32],
         last_log_index: u64::try_from(long(fields, "lastLogIndex")?)?,
-        last_timestamp_ns: 0,
     })
 }
 
@@ -127,11 +127,12 @@ pub(super) fn snapshot_position(fields: &[(String, AvroValue)]) -> Result<Persis
 /// The newest snapshot for `market_id` at or before `target_ns`, as a book
 /// and the block it is valid as of. That block is `None` in files written
 /// before `snapshotBlockNumber` existed.
-fn newest_snapshot(
+pub(super) fn newest_snapshot(
     root: &Path,
-    market_id: u64,
+    config: &MarketConfig,
     target_ns: i64,
 ) -> Result<Option<(PerplMarketState, Option<u64>, i64)>> {
+    let market_id = config.id;
     let partition = market_data_partition_root(root, "orderbook_snapshots", market_id);
     for path in discover_avro_files_at_or_before(&partition, target_ns)? {
         let mut newest: Option<(PerplMarketState, Option<u64>, i64)> = None;
@@ -153,7 +154,7 @@ fn newest_snapshot(
                     continue;
                 };
                 for order in orders {
-                    let order = active_order(order)?;
+                    let order = active_order(order, config)?;
                     book.next_queue_sequence =
                         book.next_queue_sequence.max(order.queue_sequence + 1);
                     book.orders.insert(order.key(), order);
@@ -192,7 +193,7 @@ pub(super) fn recover(
     let mut derived: Option<(i64, Option<u64>)> = None;
     let mut recovered_any = false;
     for config in configs {
-        match newest_snapshot(root, config.id, target_ns)? {
+        match newest_snapshot(root, config, target_ns)? {
             Some((book, snapshot_block, snapshot_ns)) => {
                 recovered_any = true;
                 // Written before the field existed: the engine's cursor is
