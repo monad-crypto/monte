@@ -8,7 +8,7 @@ mod venue;
 
 pub use abi::{CrystalCall, CrystalMarketParams};
 pub use events::{CrystalEvent, CrystalLog};
-pub use live::{CrystalLiveSettings, CrystalLiveVenue};
+pub use live::{CrystalLiveSettings, CrystalLiveVenue, spawn_crystal_live_venue};
 pub use rpc::{CrystalRpcConfig, CrystalRpcTransport};
 pub use venue::CrystalExecutionVenue;
 

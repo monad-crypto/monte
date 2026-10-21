@@ -1,11 +1,14 @@
 use super::super::tests::{
     Mock, OWNER, PRICE, QUOTE, full_fill, order_log, params, receipt, replace, submit,
 };
-use super::super::{CrystalReceipt, DEFAULT_ROUTER};
+use super::super::{CrystalReceipt, DEFAULT_ROUTER, Result};
 use super::*;
 use algo_mm_core::{Side, VenueOrderId};
-use algo_mm_execution::CANCEL_BATCH_ROLLBACK_REASON;
+use algo_mm_execution::{
+    CANCEL_BATCH_ROLLBACK_REASON, CancelOrderRequest, ExecutionVenue, OrderEvent,
+};
 use std::sync::{Arc, Mutex};
+use std::thread;
 
 /// The scripted transport, shared so a test can feed it while the worker runs.
 #[derive(Clone, Default)]
@@ -30,7 +33,10 @@ fn spawn(settings: CrystalLiveSettings) -> (CrystalLiveVenue, Shared) {
         false,
     )
     .unwrap();
-    (CrystalLiveVenue::spawn(venue, settings).unwrap(), transport)
+    (
+        spawn_crystal_live_venue(venue, settings).unwrap(),
+        transport,
+    )
 }
 
 fn fast() -> CrystalLiveSettings {

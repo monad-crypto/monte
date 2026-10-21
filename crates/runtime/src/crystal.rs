@@ -14,7 +14,7 @@ use algo_mm_config::{CrystalVenueConfig, RuntimeConfig, VenueConfig};
 use algo_mm_execution::{ExecutionLimits, GuardedExecutionVenue};
 use algo_mm_venues::crystal::{
     CrystalExecutionVenue, CrystalLiveSettings, CrystalLiveVenue, CrystalMarketParams,
-    CrystalRpcConfig, DEFAULT_ROUTER,
+    CrystalRpcConfig, DEFAULT_ROUTER, spawn_crystal_live_venue,
 };
 use algo_mm_venues::strategy_key;
 use std::env;
@@ -108,7 +108,7 @@ pub fn build_crystal_live_venue(
     let execution = CrystalExecutionVenue::from_rpc(rpc_config, params, deposited_balances)
         .map_err(venue_error)?;
     let live =
-        CrystalLiveVenue::spawn(execution, CrystalLiveSettings::default()).map_err(venue_error)?;
+        spawn_crystal_live_venue(execution, CrystalLiveSettings::default()).map_err(venue_error)?;
     Ok(GuardedExecutionVenue::new(
         live,
         "Crystal",
