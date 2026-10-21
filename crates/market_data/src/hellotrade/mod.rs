@@ -29,10 +29,27 @@ use tokio::time::{Duration, Instant};
 use tokio_tungstenite::{connect_async, tungstenite::Message};
 
 struct MarketRuntime {
+    instrument: String,
     symbol: String,
     state: MarketState,
     archive: Archive,
     sequence: i64,
+}
+impl MarketRuntime {
+    /// Envelope metadata for the live stream. The instrument is the bare
+    /// symbol, as for every other venue, so the subject is
+    /// `md.hellotrade.<symbol>.default`, the one strategies subscribe to.
+    fn live_meta(&self, session: &str, timestamp_ns: i64) -> LiveEnvelopeMeta {
+        LiveEnvelopeMeta::new(
+            "HELLOTRADE",
+            &self.symbol,
+            self.sequence,
+            session,
+            timestamp_ns,
+            timestamp_ns,
+        )
+        .with_market_type("perp")
+    }
 }
 struct Recording {
     markets: HashMap<String, MarketRuntime>,
@@ -56,7 +73,8 @@ impl Recording {
             markets.insert(
                 market.raw_symbol.clone(),
                 MarketRuntime {
-                    symbol: format!("HELLOTRADE.{}", market.symbol),
+                    instrument: format!("HELLOTRADE.{}", market.symbol),
+                    symbol: market.symbol.clone(),
                     state: MarketState::default(),
                     archive: Archive::new(
                         root.join("hellotrade/events"),
@@ -106,7 +124,7 @@ impl Recording {
             .parse(&message, receive_ns, market.sequence, &self.session)?;
         // Archive first, including snapshot boundaries and cancellation messages.
         market.archive.append(&event)?;
-        let updates = match event.updates(&market.symbol) {
+        let updates = match event.updates(&market.instrument) {
             Ok(updates) => live_updates_from_market_data_updates(updates),
             Err(error) => {
                 eprintln!("{error:#}");
@@ -128,18 +146,8 @@ impl Recording {
             );
         }
         if !updates.is_empty() {
-            self.publisher.publish_envelope(
-                LiveEnvelopeMeta::new(
-                    "HELLOTRADE",
-                    &market.symbol,
-                    market.sequence,
-                    &self.session,
-                    event.timestamp_ns,
-                    event.timestamp_ns,
-                )
-                .with_market_type("perp"),
-                updates,
-            );
+            self.publisher
+                .publish_envelope(market.live_meta(&self.session, event.timestamp_ns), updates);
         }
         market.sequence += 1;
         self.messages += 1;

@@ -299,3 +299,26 @@ fn replay_cancellations_respect_interval_and_preserve_book_seed() {
     }
     std::fs::remove_dir_all(root).unwrap();
 }
+
+#[test]
+fn live_stream_subject_matches_the_strategy_subscription() {
+    use crate::live_consume::market_data_subject_for_instrument;
+    use crate::live_publish::market_data_subject;
+    use algo_mm_core::InstrumentId;
+    let config = Config::load(None).unwrap();
+    let root = env::temp_dir().join(format!(
+        "hellotrade-subject-test-{}-{}",
+        std::process::id(),
+        now_ns()
+    ));
+    let recording = Recording::new(&config, root.clone(), 900, true).unwrap();
+    let meta = recording.markets["BTC"].live_meta("session", 1);
+    assert_eq!(meta.instrument, "BTCUSDCP");
+    let published = market_data_subject(&meta.exchange, &meta.instrument, &meta.channel);
+    assert_eq!(published, "md.hellotrade.btcusdcp.default");
+    assert_eq!(
+        published,
+        market_data_subject_for_instrument(&InstrumentId::from("HELLOTRADE.BTCUSDCP"), "default")
+    );
+    let _ = std::fs::remove_dir_all(root);
+}
