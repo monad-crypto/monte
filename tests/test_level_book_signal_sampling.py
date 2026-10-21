@@ -1,0 +1,116 @@
+"""Sample the level books the centralized-exchange replay parsers build.
+
+Binance, Bybit, OKX, Coinbase and Lighter archive absolute level changes, and
+each replay parser rebuilds the book from them, synthesizing the before
+quantity and level index the venue does not send. These fixtures pin that
+rebuilt book below the top level, the level index BookSampler gates
+quantity-only samples on, and the trade side (Coinbase archives the maker
+side), so a change to the shared level book shows here.
+"""
+from pathlib import Path
+from tempfile import TemporaryDirectory
+import csv
+import os
+import unittest
+
+from algo_trading.signal_sampling import (
+    BookSampler,
+    SignalSampling,
+    SignalSamplingSpec,
+    TradeSampler,
+)
+from algo_trading.signals import BookField, PriceForNotional, TradeAttrImpulse
+
+FIXTURES = Path(__file__).parent / 'fixtures'
+UPDATE_ENV = 'UPDATE_LEVEL_BOOK_FIXTURES'
+
+# (fixture stem, instrument, init, start, end, market data config)
+CASES = [
+    (
+        'binance_perp_monusdt_level_book_2026-06-28_150000_150200',
+        'BINANCE.MONUSDTP',
+        '2026-06-28T14:45:00 GMT', '2026-06-28T15:00:00 GMT', '2026-06-28T15:02:00 GMT',
+        None,
+    ),
+    (
+        'bybit_perp_monusdt_level_book_2026-06-28_150000_150600',
+        'BYBIT.MONUSDTP',
+        '2026-06-28T14:45:00 GMT', '2026-06-28T15:00:00 GMT', '2026-06-28T15:06:00 GMT',
+        None,
+    ),
+    (
+        'okx_perp_monusdt_level_book_2026-06-04_183000_183100',
+        'OKX.MONUSDTP',
+        '2026-06-04T18:00:00 GMT', '2026-06-04T18:30:00 GMT', '2026-06-04T18:31:00 GMT',
+        None,
+    ),
+    (
+        'coinbase_monusd_level_book_2026-06-28_150000_150500',
+        'COINBASE.MONUSD',
+        '2026-06-28T14:45:00 GMT', '2026-06-28T15:00:00 GMT', '2026-06-28T15:05:00 GMT',
+        None,
+    ),
+    (
+        'lighter_mon_level_book_2026-06-23_143615_143809',
+        'LIGHTER.MONUSDCP',
+        '2026-06-23T14:36:09 GMT', '2026-06-23T14:36:15 GMT', '2026-06-23T14:38:09 GMT',
+        'crates/market_data/config/lighter-market-data.json',
+    ),
+]
+
+
+def level_book_signals(instrument: str):
+    return [
+        BookField(instrument, 'bid', 'price', 0),
+        BookField(instrument, 'bid', 'quantity', 0),
+        BookField(instrument, 'ask', 'quantity', 0),
+        BookField(instrument, 'ask', 'price', 0),
+        TradeAttrImpulse(instrument, 'signed_quantity'),
+        TradeAttrImpulse(instrument, 'price'),
+        BookField(instrument, 'bid', 'price', 1),
+        BookField(instrument, 'bid', 'quantity', 1),
+        BookField(instrument, 'ask', 'quantity', 1),
+        BookField(instrument, 'ask', 'price', 1),
+        BookField(instrument, 'bid', 'price', 4),
+        BookField(instrument, 'bid', 'quantity', 4),
+        BookField(instrument, 'ask', 'quantity', 4),
+        BookField(instrument, 'ask', 'price', 4),
+        PriceForNotional(instrument, 10_000, 'mean', invalid_if_out_of_size=False),
+    ]
+
+
+def sample_level_book(output_path: Path, instrument, init_ts, start_ts, end_ts, config) -> None:
+    signals = level_book_signals(instrument)
+    spec = SignalSamplingSpec(
+        signals=signals, output_signals=signals,
+        samplers=[
+            # Quantity-only book samples gate on the synthesized level index.
+            BookSampler(instrument, bbo_quantity_only=True),
+            TradeSampler(instrument),
+        ],
+        init_ts=init_ts, start_ts=start_ts, end_ts=end_ts,
+        output_path=str(output_path), output_format='csv',
+    )
+    env = {'MARKET_DATA_ROOT': FIXTURES / 'market_data'}
+    if config is not None:
+        env['MARKET_DATA_CONFIG'] = config
+    SignalSampling.run(spec, env=env)
+
+
+class LevelBookSamplingTests(unittest.TestCase):
+    def test_level_book_sampling(self) -> None:
+        for stem, instrument, init_ts, start_ts, end_ts, config in CASES:
+            with self.subTest(instrument=instrument), TemporaryDirectory() as tmpdir:
+                output = Path(tmpdir) / 'samples.csv'
+                sample_level_book(output, instrument, init_ts, start_ts, end_ts, config)
+                with output.open() as handle:
+                    self.assertGreaterEqual(len(list(csv.DictReader(handle))), 200)
+                expected = FIXTURES / f'{stem}.csv'
+                if os.environ.get(UPDATE_ENV) == '1':
+                    expected.write_text(output.read_text())
+                    continue
+                self.assertEqual(output.read_text(), expected.read_text())
+
+
+if __name__ == '__main__':
+    unittest.main()
