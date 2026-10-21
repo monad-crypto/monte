@@ -68,7 +68,7 @@ The major components, roughly in flow order:
   into it:
   - **`StrategyEngine`** runs actors, applies risk gates, and routes accepted
     intents through `OrderManager` to an `ExecutionVenue`. That venue is either a
-    live adapter (Kuru, Crystal, shadow) or the exchange **simulator** in
+    live adapter (Kuru, Crystal, HelloTrade, shadow) or the exchange **simulator** in
     historical runs.
   - **`SignalSamplingProcess`** (signal sampling) samples the signal graph and writes CSV
     rows or a viewer trace. It runs no actors and sends no orders.

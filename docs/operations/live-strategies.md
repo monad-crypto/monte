@@ -6,10 +6,10 @@ modes:
 | Mode | Flag | Orders |
 | --- | --- | --- |
 | Shadow | `--shadow-live` | Never sent. A local client acknowledges them. |
-| Live | `--live` | Signed and sent on chain to the venue `runtime.json` names. |
+| Live | `--live` | Signed and sent to the venue `runtime.json` names: on chain, or over HelloTrade's websocket. |
 
 There is no per-exchange flag. `--live` reads `venue.type` from `runtime.json`
-(`Kuru`, `Kuru2`, or `Crystal`) and sets up that exchange's order entry and fill
+(`Kuru`, `Kuru2`, `Crystal`, or `HelloTrade`) and sets up that venue's order entry and fill
 handling.
 
 Both modes use the same runtime config, signal graph, actor logic, post-trade
@@ -30,6 +30,7 @@ order sending, order events, rejects, and shutdown, see
 - [Kuru Live](#kuru-live)
 - [Kuru2 Live](#kuru2-live)
 - [Crystal Live](#crystal-live)
+- [HelloTrade Live](#hellotrade-live)
 - [Strategy Log File](#strategy-log-file)
 
 ## Shadow Mode
@@ -329,6 +330,94 @@ would count each fill twice.
 Once the venue is unhealthy it refuses every request, including shutdown
 cancels, so a fatal error can leave orders resting. Check the account after any
 fatal exit. No funded order has been placed through the adapter yet.
+
+## HelloTrade Live
+
+`--live` trades a HelloTrade perpetual when `runtime.json` names a HelloTrade
+venue. It shares the Kuru live loop as Crystal does: NATS market data, strategy
+control and status, post-trade records, the cancel-reject policy, and graceful
+shutdown behave as described in [Kuru Live](#kuru-live). Orders are signed with
+the strategy key (EIP-712) and sent over HelloTrade's trading websocket; no
+gas is spent.
+
+```json
+{
+  "strategy_id": "Strategy:hellotrade_btc",
+  "venue": {
+    "type": "HelloTrade",
+    "instrument": "HELLOTRADE.BTCUSDCP",
+    "tick_size": 0.5,
+    "native_id": "BTC",
+    "max_order_quantity": 0.01,
+    "max_order_quote_notional": 1000
+  },
+  "post_trade": {"jsonl_path": "/data/post_trade/hellotrade_btc/events.jsonl"}
+}
+```
+
+- `native_id` is HelloTrade's symbol for the instrument (`BTC` for
+  `HELLOTRADE.BTCUSDCP`), as the recorder's market config maps it.
+- The instrument's numeric ID, price and quantity precision, minimum size, and
+  quantity increment are read from HelloTrade's public `instruments` channel
+  at startup. `tick_size` must land on that price grid. A price or size with
+  more decimals than the instrument allows, or off its increment, is rejected,
+  never rounded.
+- Optional: `network` (`mainnet`, the default, or `testnet`, HelloTrade's
+  staging), `maker_fee_rate` (0) and `taker_fee_rate` (0.0002), and
+  `shutdown_grace_secs` (10). Fee rates are fractions of notional; execution
+  reports carry no fee, so each fill's `fee_quote` is computed from them. The
+  defaults are HelloTrade's tier 0, which is charged at execution; higher tiers
+  are rebated the next day and do not show in post-trade. Unknown fields are
+  rejected.
+- Orders are cross margin at the account's current leverage. The venue sets
+  neither, and does not deposit: fund the wallet and set leverage in
+  HelloTrade first.
+- `post_only` Quoters send HelloTrade post-only orders. One that would cross is
+  cancelled by HelloTrade and reported as a rejection, which counts toward the
+  [submit-reject policy](../architecture/prod-strategy-architecture.md#submit-rejects).
+
+`secrets.env` holds only the key:
+
+```text
+STRATEGY_PRIVATE_KEY=...
+```
+
+The wallet needs HelloTrade app access (an applied invite code), or
+authentication fails with error 4015. HelloTrade also refuses trading
+connections from some regions (`region_restricted`); run the strategy from a
+host it allows. As on every venue, the strategy needs its own wallet.
+
+Check the setup offline and then against HelloTrade:
+
+```sh
+algo_mm_bot --config runtime.json --strategy strategy.json --dry-run
+algo_mm_bot --config runtime.json --strategy strategy.json \
+  --secrets-env secrets.env --live --max-messages 0
+```
+
+The second command reads the instrument, checks the account, and opens an
+authenticated session without sending an order or connecting to NATS. Startup
+refuses an account that already has resting orders on the instrument: the
+strategy could neither track their fills nor cancel them.
+
+Each order carries a trader order ID that the venue chooses (centiseconds since
+2026, so a restart never reuses one), and cancels name it, so an order can be
+cancelled before HelloTrade acknowledges it. Execution reports drive order
+state: an `Add` or a first fill accepts the order, `Executed` reports fills,
+and `Cancelled` ends it. A cancel the strategy did not ask for, such as
+self-trade prevention, is reported as an expiry. A modify is sent as a cancel
+and then a new order: HelloTrade's `replaceOrder` keeps the old order's IDs,
+which the order manager's separate old and new orders cannot follow.
+
+Requests are paced to stay under HelloTrade's 20 per second per wallet. A
+fill the strategy did not place, a busted fill, a liquidation, an error that
+names no order, or a lost or silent connection is fatal: the position may no
+longer match the venue. On a fatal the venue cancels every order on the
+instrument, over a new session if the connection is gone, then refuses further
+requests. It does not reconnect and carry on, because execution reports missed
+while disconnected would leave the position wrong. Dropping the venue with
+orders still open also cancels them all. No funded order has been placed
+through the adapter yet.
 
 ## Strategy Log File
 
