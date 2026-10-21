@@ -229,10 +229,11 @@ impl OnchainVenue for PerplVenue {
 
     /// A bounded backfill walks the contract's book at the block before its
     /// start, so the run needs nothing recorded before it and independent
-    /// ranges can be recorded at the same time. The walk needs state at that
-    /// block, which an RPC only keeps for so long, so a run reaching further
-    /// back than that falls back to the archive: the newest snapshot at or
-    /// before the target, with the engine re-recording the blocks after it.
+    /// ranges can be recorded at the same time. The walk reads state at that
+    /// block, which an archive RPC holds for all of Perpl's history and a
+    /// pruning one does not, so a run whose RPC cannot reach back that far
+    /// falls back to the archive: the newest snapshot at or before the
+    /// target, with the engine re-recording the blocks after it.
     ///
     /// Live recording stays on the archive. It resumes where it stopped, and
     /// the archive says where that was.
