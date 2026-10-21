@@ -114,7 +114,7 @@ async fn compare_at(
 }
 
 /// Every snapshot timestamp the archive holds for `config`, oldest first.
-fn snapshot_timestamps(root: &Path, config: &MarketConfig) -> Result<Vec<i64>> {
+fn snapshot_timestamps(root: &Path, config: &MarketConfig, since_ns: i64) -> Result<Vec<i64>> {
     let partition = market_data_partition_root(root, "orderbook_snapshots", config.id);
     let mut stamps = Vec::new();
     for path in discover_avro_files_at_or_before(&partition, i64::MAX)? {
@@ -126,7 +126,10 @@ fn snapshot_timestamps(root: &Path, config: &MarketConfig) -> Result<Vec<i64>> {
         // a whole range rather than for one minute.
         if let Some((_, stop)) = name.split_once('_') {
             if let Ok(stop) = stop.parse::<i64>() {
-                stamps.push(stop.saturating_sub(1));
+                let stamp = stop.saturating_sub(1);
+                if stamp >= since_ns {
+                    stamps.push(stamp);
+                }
             }
         }
     }
@@ -136,6 +139,9 @@ fn snapshot_timestamps(root: &Path, config: &MarketConfig) -> Result<Vec<i64>> {
 
 /// Check `samples` snapshots per market, spread across what the archive holds.
 ///
+/// `since_ns` ignores anything older, so a run can check only what it just
+/// wrote rather than everything the root happens to contain.
+///
 /// Returns every mismatch found. An empty result means the recorded books
 /// matched the chain at every block checked.
 pub(super) async fn verify(
@@ -144,13 +150,14 @@ pub(super) async fn verify(
     root: &Path,
     configs: &[MarketConfig],
     samples: usize,
+    since_ns: i64,
 ) -> Result<Vec<Mismatch>> {
     let mut mismatches = Vec::new();
     let mut checked = 0;
     for config in configs {
-        let stamps = snapshot_timestamps(root, config)?;
+        let stamps = snapshot_timestamps(root, config, since_ns)?;
         if stamps.is_empty() {
-            println!("  market {:<4} no snapshots archived", config.id);
+            println!("  market {:<4} no snapshots in range", config.id);
             continue;
         }
         // Spread the samples over the range rather than clustering at one

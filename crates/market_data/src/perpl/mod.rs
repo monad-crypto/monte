@@ -185,6 +185,13 @@ pub async fn verify_snapshots_from_env() -> Result<()> {
             .context("PERPL_VERIFY_SAMPLES must be a positive integer")?,
         Err(_) => 4,
     };
+    let since_ns = match std::env::var("PERPL_VERIFY_SINCE_NS") {
+        Ok(value) => value
+            .trim()
+            .parse::<i64>()
+            .context("PERPL_VERIFY_SINCE_NS must be a timestamp in nanoseconds")?,
+        Err(_) => i64::MIN,
+    };
     let rpc = EvmRpcClient::new(
         config.http_rpc_url.clone(),
         Some(config.ws_rpc_url.clone()),
@@ -200,6 +207,7 @@ pub async fn verify_snapshots_from_env() -> Result<()> {
         &root,
         &config.markets,
         samples,
+        since_ns,
     )
     .await?;
     ensure!(
