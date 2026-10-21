@@ -1,5 +1,6 @@
 pub mod crystal;
 pub mod evm;
+pub mod hellotrade;
 pub mod kuru;
 pub mod kuru2;
 pub mod strategy_key;

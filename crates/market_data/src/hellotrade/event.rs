@@ -159,7 +159,9 @@ impl MarketState {
                 (payload, ts)
             }
             "instruments" => (
-                Payload::Instrument(super::metadata::Instrument::parse(data)?),
+                Payload::Instrument(
+                    super::metadata::Instrument::parse(data).map_err(anyhow::Error::msg)?,
+                ),
                 0,
             ),
             _ => bail!("unsupported HelloTrade channel {channel}"),

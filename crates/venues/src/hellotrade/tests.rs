@@ -1,0 +1,815 @@
+use super::HelloTradeNetwork;
+use super::instrument::{Instrument, OrderUnits};
+use super::live::{HelloTradeLiveConfig, spawn_live_venue};
+use super::orders::{CancelAction, HelloTradeFeeRates, HelloTradeOrders};
+use super::signing::{HelloTradeSigner, OrderFields};
+use algo_mm_core::{ActorId, InstrumentId, OrderType, Side, TimeInForce, Timestamp};
+use algo_mm_execution::{
+    CancelOrderRequest, ExecutionVenue, FillLiquidity, OrderEvent, SubmitOrderRequest,
+};
+use serde_json::{Value, json};
+use std::sync::mpsc as std_mpsc;
+use std::sync::{Arc, Mutex};
+use std::thread;
+use std::time::{Duration, Instant};
+
+/// Reference signatures for this key come from eth_account, an independent
+/// EIP-712 and EIP-191 implementation.
+const KEY: &str = "0x1111111111111111111111111111111111111111111111111111111111111111";
+const ACCOUNT: &str = "0x19E7E376E7C213B7E7e7e46cc70A5dD086DAff2A";
+/// 2026-09-21, inside the trader order ID range.
+const NOW: Timestamp = 1_790_000_000_000_000_000;
+
+fn signer() -> HelloTradeSigner {
+    HelloTradeSigner::new(KEY, &HelloTradeNetwork::Mainnet.vault_domain()).unwrap()
+}
+
+/// BTC as the `instruments` channel listed it on 2026-09-21.
+fn btc_metadata() -> Value {
+    json!({
+        "activityStatus": "ACTIVE", "fundingMax": "0.01", "fundingMin": "-0.01", "id": 4,
+        "interestRate": "0.0001", "maxDepth": null, "maxLeverage": 40, "maxOrderValue": null,
+        "maxQuantity": "1000000", "minQuantity": "0.00000001", "pricePrecision": 8,
+        "quantityIncrement": "0.00000001", "quantityPrecision": 8, "quoteCurrency": "USDC",
+        "storkIndex": "HELLO_BTC_I", "storkMark": "HELLO_BTC_M", "symbol": "BTC"
+    })
+}
+
+fn btc_units() -> OrderUnits {
+    OrderUnits::new("BTC", &Instrument::parse(&btc_metadata()).unwrap()).unwrap()
+}
+
+fn instrument() -> InstrumentId {
+    InstrumentId::from("HELLOTRADE.BTCUSDCP")
+}
+
+fn orders() -> HelloTradeOrders {
+    HelloTradeOrders::new(
+        instrument(),
+        btc_units(),
+        signer(),
+        HelloTradeFeeRates::default(),
+        NOW,
+    )
+}
+
+fn submit(id: &str, side: Side, price: f64, quantity: f64) -> SubmitOrderRequest {
+    SubmitOrderRequest {
+        timestamp: NOW,
+        internal_order_id: id.into(),
+        actor_id: ActorId::from("Quoter:q"),
+        instrument: instrument(),
+        side,
+        order_type: OrderType::Limit,
+        time_in_force: TimeInForce::Gtc,
+        price,
+        quantity,
+        post_only: true,
+    }
+}
+
+fn cancel(id: &str, side: Side) -> CancelOrderRequest {
+    CancelOrderRequest {
+        timestamp: NOW,
+        internal_order_id: id.into(),
+        venue_order_id: None,
+        actor_id: ActorId::from("Quoter:q"),
+        instrument: instrument(),
+        side,
+    }
+}
+
+fn report(kind: &str, trader_order_id: u64, fields: Value) -> Value {
+    let mut report = json!({
+        "type": "executionReport",
+        "messageType": kind,
+        "side": "Buy",
+        "instrument": "BTC",
+        "quantity": "0.015",
+        "price": "65000.5",
+        "eventTimestamp": 1_790_000_001_000_000_000u64,
+        "traderOrderId": trader_order_id,
+        "orderId": 9_001,
+        "orderType": "Limit",
+        "timeInForce": "GTC",
+    });
+    for (key, value) in fields.as_object().unwrap() {
+        report[key] = value.clone();
+    }
+    report
+}
+
+fn executed(trader_order_id: u64, quantity: &str, remaining: &str, match_id: u64) -> Value {
+    report(
+        "Executed",
+        trader_order_id,
+        json!({
+            "lastFilledQuantity": quantity, "lastFilledPrice": "65000.5",
+            "remainingOpenQuantity": remaining, "makerTaker": "Maker", "matchId": match_id,
+        }),
+    )
+}
+
+/// Place a buy and return its trader order ID, with the placement acknowledged.
+fn placed(orders: &mut HelloTradeOrders, id: &str) -> u64 {
+    let message = orders
+        .submit(&submit(id, Side::Buy, 65000.5, 0.015), NOW)
+        .unwrap();
+    let trader_order_id = message["traderOrderId"].as_u64().unwrap();
+    let reaction = orders
+        .on_message(
+            &json!({"type": "orderPlaced", "traderOrderId": trader_order_id, "orderId": 9_001}),
+            NOW,
+        )
+        .unwrap();
+    assert!(reaction.events.is_empty() && reaction.send.is_empty());
+    trader_order_id
+}
+
+fn events(orders: &mut HelloTradeOrders, message: Value) -> Vec<OrderEvent> {
+    orders.on_message(&message, NOW).unwrap().events
+}
+
+#[test]
+fn signs_orders_cancels_and_messages_as_eth_account_does() {
+    let signer = signer();
+    assert_eq!(signer.account_hex(), ACCOUNT);
+
+    let order = signer
+        .order(&OrderFields {
+            market: 4,
+            size: -1_500_000,
+            limit_price: 65_000_500_000_000_000_000_000,
+            nonce: 1_790_000_000_000,
+            deadline: 1_792_592_000,
+        })
+        .unwrap()
+        .to_json();
+    assert_eq!(
+        order["sig"],
+        "0x6819c1e30f48a7fb8b86416203a58a5ccc90a56a503df1942c4828e952b9c68e\
+         2dfc3a75d97541d919b567847834f0daca1fa88f143f3e71afae2dca7d437a291c"
+    );
+    // The type byte, then the struct as eth_abi encodes it.
+    assert_eq!(
+        order["payload"],
+        "0x00\
+         00000000000000000000000019e7e376e7c213b7e7e7e46cc70a5dd086daff2a\
+         0000000000000000000000000000000000000000000000000000000000000004\
+         ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffe91ca0\
+         000000000000000000000000000000000000000000000dc3af257a975a520000\
+         000000000000000000000000000000000000000000000000000001a0c4506c00\
+         000000000000000000000000000000000000000000000000000000006ad8c880\
+         0000000000000000000000000000000000000000000000000000000000000000"
+    );
+
+    let cancel = signer
+        .cancel(4, 2_283_456_789, 1_790_000_000_001, 1_790_007_200)
+        .unwrap()
+        .to_json();
+    assert_eq!(
+        cancel["sig"],
+        "0xdcd861ad8e53f75f4c38b00d6b9c62682cf69ec1a18ab916a51788341f6ff58f\
+         2b9aa614fd664569c5ceee02647fe700a95d39ab5e793d63eef8fb94b4a9b8c61b"
+    );
+    assert!(cancel["payload"].as_str().unwrap().starts_with("0x01"));
+
+    let simple = signer
+        .simple(1_790_000_000_002, 1_790_000_300)
+        .unwrap()
+        .to_json();
+    assert_eq!(
+        simple["sig"],
+        "0xa724c46b39d113268fd529e871c8824c7904f48a79f063fa37ed4c0408efc54b\
+         7176331576a058ea31cee6bbf8403a786e83abf2591eb95b1d2973de246072c21c"
+    );
+    assert_eq!(simple["payload"].as_str().unwrap().len(), 2 + 2 + 3 * 64);
+}
+
+#[test]
+fn units_write_orders_exactly_or_refuse_them() {
+    let units = btc_units();
+    assert_eq!(units.market, 4);
+    let price = units.price(65000.5).unwrap();
+    assert_eq!(units.price_text(price), "65000.5");
+    assert_eq!(units.signed_price(price), 65_000_500_000_000_000_000_000);
+    assert_eq!(units.quantity_text(units.quantity(0.015).unwrap()), "0.015");
+    assert_eq!(units.quantity_text(units.quantity(2.0).unwrap()), "2");
+
+    assert!(units.price(65000.123456789).is_err());
+    assert!(units.price(0.0).is_err());
+    assert!(units.quantity(0.000000001).is_err());
+    assert!(units.quantity(f64::NAN).is_err());
+    assert!(units.check_tick_size(0.5).is_ok());
+    assert!(units.check_tick_size(0.000000001).is_err());
+
+    let mut archived = Instrument::parse(&btc_metadata()).unwrap();
+    archived.activity_status = "DISABLED".into();
+    assert!(OrderUnits::new("BTC", &archived).is_err());
+}
+
+#[test]
+fn quantities_follow_the_increment_and_minimum() {
+    let mut metadata = btc_metadata();
+    metadata["quantityPrecision"] = json!(5);
+    metadata["minQuantity"] = json!("0.001");
+    metadata["quantityIncrement"] = json!("0.0005");
+    let units = OrderUnits::new("BTC", &Instrument::parse(&metadata).unwrap()).unwrap();
+    assert!(units.quantity(0.0015).is_ok());
+    assert!(
+        units
+            .quantity(0.0012)
+            .unwrap_err()
+            .contains("multiple of 0.0005")
+    );
+    assert!(
+        units
+            .quantity(0.0005)
+            .unwrap_err()
+            .contains("below the minimum 0.001")
+    );
+}
+
+#[test]
+fn submits_a_signed_post_only_limit_order() {
+    let mut orders = orders();
+    let message = orders
+        .submit(&submit("o1", Side::Sell, 65000.5, 0.015), NOW)
+        .unwrap();
+    assert_eq!(message["type"], "placeOrder");
+    // Centiseconds since 2026-01-01.
+    assert_eq!(message["traderOrderId"], 2_277_440_000u64);
+    assert_eq!(message["orderType"], "Limit");
+    assert_eq!(message["side"], "Sell");
+    assert_eq!(message["instrument"], "BTC");
+    assert_eq!(message["quantity"], "0.015");
+    assert_eq!(message["limitPrice"], "65000.5");
+    assert_eq!(message["timeInForce"], "GTC");
+    assert_eq!(message["marginMode"], "Cross");
+    assert_eq!(message["instructions"], json!(["PostOnly"]));
+    let payload = message["signature"]["payload"].as_str().unwrap();
+    // Sell: a negative size; a 30-day deadline.
+    assert!(payload.contains("ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffe91ca0"));
+    assert!(payload.contains(&format!("{:064x}", 1_790_000_000 + 30 * 86_400)));
+
+    // Each order gets the next ID, even within one centisecond.
+    let next = orders
+        .submit(&submit("o2", Side::Buy, 65000.0, 0.015), NOW)
+        .unwrap();
+    assert_eq!(next["traderOrderId"], 2_277_440_001u64);
+
+    let mut ioc = submit("o3", Side::Buy, 65000.0, 0.015);
+    ioc.time_in_force = TimeInForce::Ioc;
+    assert!(orders.submit(&ioc, NOW).unwrap_err().contains("post-only"));
+    ioc.post_only = false;
+    let ioc = orders.submit(&ioc, NOW).unwrap();
+    assert_eq!(ioc["timeInForce"], "IOC");
+    assert!(ioc.get("instructions").is_none());
+
+    assert!(
+        orders
+            .submit(&submit("o4", Side::Buy, 65000.123456789, 0.015), NOW)
+            .is_err()
+    );
+    assert!(
+        orders
+            .submit(&submit("o1", Side::Buy, 65000.0, 0.015), NOW)
+            .is_err()
+    );
+}
+
+#[test]
+fn reports_accept_fill_and_end_an_order() {
+    let mut orders = orders();
+    let id = placed(&mut orders, "o1");
+    assert!(matches!(
+        events(&mut orders, report("Add", id, json!({}))).as_slice(),
+        [OrderEvent::Accepted { internal_order_id, venue_order_id, timestamp, .. }]
+            if internal_order_id.as_str() == "o1"
+                && venue_order_id.as_str() == "9001"
+                && *timestamp == 1_790_000_001_000_000_000
+    ));
+
+    let fill = events(&mut orders, executed(id, "0.005", "0.01", 77));
+    assert!(matches!(
+        fill.as_slice(),
+        [OrderEvent::Filled { fill_id, liquidity: FillLiquidity::Passive, side: Side::Buy, price, quantity, fee_quote, .. }]
+            if fill_id == "77" && *price == 65000.5 && *quantity == 0.005 && *fee_quote == 0.0
+    ));
+    assert!(orders.has_open_orders());
+
+    let mut taker = executed(id, "0.01", "0", 78);
+    taker["makerTaker"] = json!("Taker");
+    let fill = events(&mut orders, taker);
+    assert!(matches!(
+        fill.as_slice(),
+        [OrderEvent::Filled { liquidity: FillLiquidity::Aggressive, fee_quote, .. }]
+            if (*fee_quote - 65000.5 * 0.01 * 0.0002).abs() < 1e-12
+    ));
+    assert!(!orders.has_open_orders());
+
+    // A late cancel reply about the filled order changes nothing.
+    let late =
+        json!({"type": "error", "code": 4041, "message": "Order not found", "traderOrderId": id});
+    assert!(events(&mut orders, late).is_empty());
+}
+
+#[test]
+fn a_first_fill_also_accepts_the_order() {
+    let mut orders = orders();
+    let id = placed(&mut orders, "o1");
+    assert!(matches!(
+        events(&mut orders, executed(id, "0.015", "0", 77)).as_slice(),
+        [OrderEvent::Accepted { .. }, OrderEvent::Filled { .. }]
+    ));
+}
+
+#[test]
+fn cancels_name_the_trader_order_id_and_end_on_the_report() {
+    let mut orders = orders();
+    let id = placed(&mut orders, "o1");
+    events(&mut orders, report("Add", id, json!({})));
+    let CancelAction::Send(message) = orders.cancel(&cancel("o1", Side::Buy), NOW) else {
+        panic!("cancel not sent");
+    };
+    assert_eq!(message["type"], "cancelOrder");
+    assert_eq!(message["traderOrderId"], id);
+    assert_eq!(message["instrument"], "BTC");
+    // The signed order ID is the one the request names.
+    assert!(
+        message["signature"]["payload"]
+            .as_str()
+            .unwrap()
+            .contains(&format!("{id:064x}"))
+    );
+    // A repeat waits on the first.
+    assert_eq!(
+        orders.cancel(&cancel("o1", Side::Buy), NOW),
+        CancelAction::Deferred
+    );
+
+    let reaction = orders
+        .on_message(&json!({"type": "orderCanceled", "traderOrderId": id}), NOW)
+        .unwrap();
+    assert!(reaction.events.is_empty());
+    assert!(matches!(
+        events(&mut orders, report("Cancelled", id, json!({"cancelReason": "User requested"}))).as_slice(),
+        [OrderEvent::CancelAccepted { internal_order_id, .. }] if internal_order_id.as_str() == "o1"
+    ));
+    assert!(matches!(
+        orders.cancel(&cancel("o1", Side::Buy), NOW),
+        CancelAction::Refused(_)
+    ));
+}
+
+#[test]
+fn a_cancel_before_the_placement_reply_waits_for_it() {
+    let mut orders = orders();
+    let message = orders
+        .submit(&submit("o1", Side::Buy, 65000.5, 0.015), NOW)
+        .unwrap();
+    let id = message["traderOrderId"].as_u64().unwrap();
+    assert_eq!(
+        orders.cancel(&cancel("o1", Side::Buy), NOW),
+        CancelAction::Deferred
+    );
+    let reaction = orders
+        .on_message(
+            &json!({"type": "orderPlaced", "traderOrderId": id, "orderId": 9_001}),
+            NOW,
+        )
+        .unwrap();
+    assert!(matches!(reaction.send.as_slice(), [cancel] if cancel["type"] == "cancelOrder"));
+
+    // A report shows the placement was processed, even if its reply is late.
+    orders
+        .submit(&submit("o3", Side::Buy, 65000.5, 0.015), NOW)
+        .unwrap();
+    let late = id + 1;
+    assert_eq!(
+        orders.cancel(&cancel("o3", Side::Buy), NOW),
+        CancelAction::Deferred
+    );
+    let reaction = orders
+        .on_message(&report("Add", late, json!({})), NOW)
+        .unwrap();
+    assert!(matches!(
+        reaction.events.as_slice(),
+        [OrderEvent::Accepted { .. }]
+    ));
+    assert!(matches!(reaction.send.as_slice(), [cancel] if cancel["traderOrderId"] == late));
+
+    // A placement that fails takes its waiting cancel with it.
+    orders
+        .submit(&submit("o2", Side::Buy, 65000.5, 0.015), NOW)
+        .unwrap();
+    assert_eq!(
+        orders.cancel(&cancel("o2", Side::Buy), NOW),
+        CancelAction::Deferred
+    );
+    let error = json!({"type": "error", "code": 4100, "message": "Insufficient margin", "traderOrderId": id + 2});
+    let reaction = orders.on_message(&error, NOW).unwrap();
+    assert!(reaction.send.is_empty());
+    assert!(matches!(
+        reaction.events.as_slice(),
+        [OrderEvent::Rejected { internal_order_id, reason, .. }]
+            if internal_order_id.as_str() == "o2" && reason.contains("4100")
+    ));
+}
+
+#[test]
+fn a_crossing_post_only_order_is_rejected() {
+    let mut orders = orders();
+    let id = placed(&mut orders, "o1");
+    let cancelled = report(
+        "Cancelled",
+        id,
+        json!({"cancelReason": "PostOnly", "remainingOpenQuantity": "0"}),
+    );
+    assert!(matches!(
+        events(&mut orders, cancelled).as_slice(),
+        [OrderEvent::Rejected { internal_order_id, .. }] if internal_order_id.as_str() == "o1"
+    ));
+    assert!(!orders.has_open_orders());
+}
+
+#[test]
+fn a_cancel_the_strategy_did_not_ask_for_expires_the_order() {
+    let mut orders = orders();
+    let id = placed(&mut orders, "o1");
+    events(&mut orders, report("Add", id, json!({})));
+    let cancelled = report(
+        "Cancelled",
+        id,
+        json!({"cancelReason": "SelfTradePrevention"}),
+    );
+    assert!(matches!(
+        events(&mut orders, cancelled).as_slice(),
+        [OrderEvent::Expired { .. }]
+    ));
+}
+
+#[test]
+fn a_failed_cancel_is_rejected_unless_the_order_already_left() {
+    let mut orders = orders();
+    let id = placed(&mut orders, "o1");
+    events(&mut orders, report("Add", id, json!({})));
+    orders.cancel(&cancel("o1", Side::Buy), NOW);
+    let rate_limited = json!({"type": "error", "code": 4029, "message": "Rate limit exceeded", "traderOrderId": id});
+    assert!(matches!(
+        events(&mut orders, rate_limited).as_slice(),
+        [OrderEvent::CancelRejected { reason, .. }] if reason.contains("4029")
+    ));
+
+    orders.cancel(&cancel("o1", Side::Buy), NOW);
+    let gone =
+        json!({"type": "error", "code": 4041, "message": "Order not found", "traderOrderId": id});
+    assert!(events(&mut orders, gone).is_empty());
+    // The fill that raced the cancel ends the order.
+    assert!(matches!(
+        events(&mut orders, executed(id, "0.015", "0", 77)).as_slice(),
+        [OrderEvent::Filled { .. }]
+    ));
+}
+
+#[test]
+fn what_the_order_state_cannot_explain_is_fatal() {
+    let mut orders = orders();
+    let id = placed(&mut orders, "o1");
+    events(&mut orders, report("Add", id, json!({})));
+
+    let foreign = executed(5, "0.015", "0", 77);
+    assert!(orders.on_message(&foreign, NOW).is_err());
+    let bust = json!({"type": "executionReport", "messageType": "TradeCancel", "instrument": "BTC", "matchId": 77});
+    assert!(orders.on_message(&bust, NOW).is_err());
+    let liquidation =
+        json!({"type": "executionReport", "messageType": "Liquidation", "message": {}});
+    assert!(orders.on_message(&liquidation, NOW).is_err());
+    let unattributed = json!({"type": "error", "code": 4003, "message": "Not authenticated"});
+    assert!(orders.on_message(&unattributed, NOW).is_err());
+    let mut wrong_side = executed(id, "0.005", "0.01", 78);
+    wrong_side["side"] = json!("Sell");
+    assert!(orders.on_message(&wrong_side, NOW).is_err());
+
+    // Other instruments and account events are not this strategy's business.
+    let mut other = executed(5, "1", "0", 79);
+    other["instrument"] = json!("ETH");
+    assert!(events(&mut orders, other).is_empty());
+    let funding = json!({"type": "executionReport", "messageType": "FundingRates", "message": {}});
+    assert!(events(&mut orders, funding).is_empty());
+}
+
+/// A local stand-in for HelloTrade's trading and market-data websockets. It
+/// answers the session handshake and cancel-alls itself, and hands every
+/// other request to the test, which scripts the replies.
+struct MockVenue {
+    url: String,
+    received: std_mpsc::Receiver<Value>,
+    connections: Arc<Mutex<Vec<tokio::sync::mpsc::UnboundedSender<Option<Value>>>>>,
+}
+
+impl MockVenue {
+    fn start() -> Self {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        listener.set_nonblocking(true).unwrap();
+        let url = format!("ws://{}", listener.local_addr().unwrap());
+        let (received_tx, received) = std_mpsc::channel();
+        let connections = Arc::new(Mutex::new(Vec::new()));
+        let shared = connections.clone();
+        thread::spawn(move || {
+            let runtime = tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()
+                .unwrap();
+            runtime.block_on(async move {
+                let listener = tokio::net::TcpListener::from_std(listener).unwrap();
+                while let Ok((stream, _)) = listener.accept().await {
+                    let (to_client, from_test) = tokio::sync::mpsc::unbounded_channel();
+                    shared.lock().unwrap().push(to_client);
+                    tokio::spawn(serve(stream, received_tx.clone(), from_test));
+                }
+            });
+        });
+        Self {
+            url,
+            received,
+            connections,
+        }
+    }
+
+    /// Send `message` on the newest connection.
+    fn send(&self, message: Value) {
+        let connections = self.connections.lock().unwrap();
+        connections.last().unwrap().send(Some(message)).unwrap();
+    }
+
+    fn close(&self) {
+        let connections = self.connections.lock().unwrap();
+        connections.last().unwrap().send(None).unwrap();
+    }
+
+    /// The next request of type `kind`, skipping others.
+    fn expect(&self, kind: &str) -> Value {
+        let deadline = Instant::now() + Duration::from_secs(5);
+        loop {
+            let left = deadline.saturating_duration_since(Instant::now());
+            let message = self
+                .received
+                .recv_timeout(left)
+                .unwrap_or_else(|_| panic!("no {kind} request"));
+            if message["type"] == kind {
+                return message;
+            }
+        }
+    }
+}
+
+async fn serve(
+    stream: tokio::net::TcpStream,
+    received: std_mpsc::Sender<Value>,
+    mut from_test: tokio::sync::mpsc::UnboundedReceiver<Option<Value>>,
+) {
+    use futures_util::{SinkExt, StreamExt};
+    use tokio_tungstenite::tungstenite::Message;
+    let mut socket = tokio_tungstenite::accept_async(stream).await.unwrap();
+    loop {
+        tokio::select! {
+            frame = socket.next() => {
+                let Some(Ok(Message::Text(text))) = frame else {
+                    if matches!(frame, None | Some(Err(_)) | Some(Ok(Message::Close(_)))) {
+                        return;
+                    }
+                    continue;
+                };
+                let request: Value = serde_json::from_str(&text).unwrap();
+                let reply = match request["type"].as_str().unwrap() {
+                    "subscribe" => vec![
+                        json!({"type": "marketData", "channel": "instruments", "data": btc_metadata()}),
+                        json!({"type": "marketData", "channel": "instruments", "data": {"lastMessage": "Y"}}),
+                    ],
+                    "authenticate" => vec![json!({"type": "authenticateSuccess", "account": ACCOUNT})],
+                    "subscribeTrading" => vec![json!({"type": "subscribeTradingSuccess", "account": ACCOUNT})],
+                    "cancelAll" => vec![json!({"type": "massCanceled", "numberOfOrders": 1, "instrument": "BTC", "targetScope": "Instrument"})],
+                    _ => Vec::new(),
+                };
+                for message in reply {
+                    socket.send(Message::Text(message.to_string().into())).await.unwrap();
+                }
+                let _ = received.send(request);
+            }
+            scripted = from_test.recv() => match scripted {
+                Some(Some(message)) => {
+                    socket.send(Message::Text(message.to_string().into())).await.unwrap();
+                }
+                _ => {
+                    let _ = socket.close(None).await;
+                    return;
+                }
+            },
+        }
+    }
+}
+
+fn live_config(url: &str) -> HelloTradeLiveConfig {
+    HelloTradeLiveConfig {
+        instrument: instrument(),
+        native_id: "BTC".to_owned(),
+        tick_size: 0.5,
+        trading_url: url.to_owned(),
+        market_data_url: url.to_owned(),
+        api_url: "http://127.0.0.1:9".to_owned(),
+        vault_domain: HelloTradeNetwork::Mainnet.vault_domain(),
+        private_key_hex: KEY.to_owned(),
+        fees: HelloTradeFeeRates::default(),
+    }
+}
+
+fn wait_for(
+    venue: &mut impl ExecutionVenue,
+    mut done: impl FnMut(&[OrderEvent]) -> bool,
+) -> Vec<OrderEvent> {
+    let deadline = Instant::now() + Duration::from_secs(5);
+    let mut events = Vec::new();
+    while Instant::now() < deadline {
+        events.extend(venue.poll());
+        if done(&events) {
+            return events;
+        }
+        thread::sleep(Duration::from_millis(2));
+    }
+    panic!("timed out; events so far: {events:?}");
+}
+
+#[test]
+fn the_live_venue_trades_and_cancels_everything_when_the_connection_drops() {
+    let mock = MockVenue::start();
+    let mut venue = spawn_live_venue(live_config(&mock.url), signer()).unwrap();
+    mock.expect("subscribe");
+    let authenticate = mock.expect("authenticate");
+    assert!(
+        authenticate["signature"]["payload"]
+            .as_str()
+            .unwrap()
+            .starts_with("0x02")
+    );
+    mock.expect("subscribeTrading");
+
+    venue
+        .submit(submit("o1", Side::Buy, 65000.5, 0.015))
+        .unwrap();
+    let place = mock.expect("placeOrder");
+    let id = place["traderOrderId"].as_u64().unwrap();
+    mock.send(json!({"type": "orderPlaced", "traderOrderId": id, "orderId": 9_001}));
+    mock.send(report("Add", id, json!({})));
+    mock.send(executed(id, "0.005", "0.01", 77));
+    let events = wait_for(&mut venue, |events| events.len() >= 2);
+    assert!(matches!(
+        events.as_slice(),
+        [OrderEvent::Accepted { .. }, OrderEvent::Filled { quantity, .. }] if *quantity == 0.005
+    ));
+
+    // A replace goes out as a cancel, then the new order.
+    let replace = algo_mm_execution::ReplaceOrderRequest {
+        cancel: cancel("o1", Side::Buy),
+        submit: submit("o2", Side::Buy, 65001.0, 0.01),
+    };
+    venue.replace(replace).unwrap();
+    assert_eq!(mock.expect("cancelOrder")["traderOrderId"], id);
+    assert!(mock.expect("placeOrder")["traderOrderId"].as_u64().unwrap() > id);
+
+    mock.close();
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while venue.check_health().is_ok() {
+        assert!(Instant::now() < deadline, "the venue stayed healthy");
+        thread::sleep(Duration::from_millis(2));
+    }
+    // A fresh session cancels whatever was left resting.
+    mock.expect("authenticate");
+    let cancel_all = mock.expect("cancelAll");
+    assert_eq!(cancel_all["instrument"], "BTC");
+    assert_eq!(cancel_all["targetScope"], "Instrument");
+    assert!(
+        venue
+            .submit(submit("o3", Side::Buy, 65000.0, 0.01))
+            .is_err()
+    );
+}
+
+#[test]
+fn the_live_venue_paces_requests_under_the_rate_limit() {
+    let mock = MockVenue::start();
+    let mut venue = spawn_live_venue(live_config(&mock.url), signer()).unwrap();
+    mock.expect("subscribeTrading");
+    let started = Instant::now();
+    for index in 0..20 {
+        venue
+            .submit(submit(&format!("o{index}"), Side::Buy, 65000.0, 0.01))
+            .unwrap();
+    }
+    for _ in 0..18 {
+        mock.expect("placeOrder");
+    }
+    assert!(started.elapsed() < Duration::from_millis(900));
+    mock.expect("placeOrder");
+    assert!(started.elapsed() >= Duration::from_millis(900));
+    mock.expect("placeOrder");
+
+    // Dropping the venue with orders open cancels them.
+    drop(venue);
+    mock.expect("cancelAll");
+}
+
+#[test]
+fn startup_fails_for_an_unlisted_instrument() {
+    let mock = MockVenue::start();
+    let mut config = live_config(&mock.url);
+    config.native_id = "DOGE".to_owned();
+    let error = spawn_live_venue(config, signer()).err().unwrap();
+    assert!(
+        error.message().contains("does not list instrument DOGE"),
+        "{error}"
+    );
+}
+
+#[test]
+fn startup_fails_for_a_tick_off_the_price_grid() {
+    let mock = MockVenue::start();
+    let mut config = live_config(&mock.url);
+    config.tick_size = 0.000000001;
+    let error = spawn_live_venue(config, signer()).err().unwrap();
+    assert!(error.message().contains("price grid"), "{error}");
+}
+
+/// Against a live deployment (`HELLOTRADE_NETWORK=testnet` for staging,
+/// default mainnet), with a throwaway key: the venue reads BTC's units from
+/// the public channel, and authentication passes signature checks, failing
+/// only because the wallet has no app access. A tampered signature fails
+/// earlier, with 4001, so the 4015 shows the server accepted the signature.
+/// Sends no order. HelloTrade refuses trading connections from some regions
+/// (`region_restricted`), so run it from a host allowed to trade, with
+/// `cargo test -p algo-mm-venues hellotrade::tests::live_deployment -- --ignored`.
+#[test]
+#[ignore = "connects to a live HelloTrade deployment"]
+fn live_deployment_accepts_our_authentication_signature() {
+    use futures_util::{SinkExt, StreamExt};
+    use tokio_tungstenite::tungstenite::Message;
+
+    let key = format!("0x{}", hex::encode(rand_key()));
+    let network = match std::env::var("HELLOTRADE_NETWORK").as_deref() {
+        Ok("testnet") => HelloTradeNetwork::Testnet,
+        _ => HelloTradeNetwork::Mainnet,
+    };
+    let mut config = live_config(network.trading_url());
+    config.market_data_url = network.market_data_url().to_owned();
+    config.private_key_hex = key.clone();
+    let signer = HelloTradeSigner::new(&key, &network.vault_domain()).unwrap();
+    let error = spawn_live_venue(config, signer.clone()).err().unwrap();
+    assert!(error.message().contains("4015"), "{error}");
+
+    let mut orders = HelloTradeOrders::new(
+        instrument(),
+        btc_units(),
+        signer,
+        HelloTradeFeeRates::default(),
+        crate::worker::now_timestamp_ns(),
+    );
+    let mut authenticate = orders
+        .authenticate(crate::worker::now_timestamp_ns())
+        .unwrap();
+    let sig = authenticate["signature"]["sig"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let tampered = format!(
+        "{}{}",
+        &sig[..10],
+        if &sig[10..11] == "0" { "1" } else { "0" }
+    );
+    authenticate["signature"]["sig"] = json!(format!("{tampered}{}", &sig[11..]));
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    let reply: Value = runtime.block_on(async {
+        let (mut socket, _) = tokio_tungstenite::connect_async(network.trading_url())
+            .await
+            .unwrap();
+        socket
+            .send(Message::Text(authenticate.to_string().into()))
+            .await
+            .unwrap();
+        loop {
+            if let Some(Ok(Message::Text(text))) = socket.next().await {
+                return serde_json::from_str(&text).unwrap();
+            }
+        }
+    });
+    assert_eq!(reply["type"], "error", "{reply}");
+    assert_eq!(reply["code"], 4001, "{reply}");
+}
+
+fn rand_key() -> [u8; 32] {
+    use sha3::{Digest, Keccak256};
+    let seed = format!("{:?}{:?}", Instant::now(), thread::current().id());
+    Keccak256::digest(seed.as_bytes()).into()
+}
