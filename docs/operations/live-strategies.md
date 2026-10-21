@@ -400,7 +400,7 @@ authenticated session without sending an order or connecting to NATS. Startup
 refuses an account that already has resting orders on the instrument: the
 strategy could neither track their fills nor cancel them.
 
-Each order carries a trader order ID that the venue chooses (centiseconds since
+Each order carries a trader order ID the strategy chooses (centiseconds since
 2026, so a restart never reuses one), and cancels name it, so an order can be
 cancelled before HelloTrade acknowledges it. Execution reports drive order
 state: an `Add` or a first fill accepts the order, `Executed` reports fills,

@@ -477,8 +477,8 @@ fn cancel_identifier_for_venue(venue: &VenueConfig) -> CancelOrderIdentifier {
         VenueConfig::Kuru(_) | VenueConfig::Kuru2(_) | VenueConfig::Crystal(_) => {
             CancelOrderIdentifier::VenueOrderId
         }
-        // HelloTrade cancels name the trader order ID the venue gives each
-        // order before sending it, so even an unacknowledged order can be
+        // HelloTrade cancels name the trader order ID the venue adapter gives
+        // each order before sending it, so even an unacknowledged order can be
         // cancelled.
         VenueConfig::HelloTrade(_) => CancelOrderIdentifier::InternalOrderId,
     }
