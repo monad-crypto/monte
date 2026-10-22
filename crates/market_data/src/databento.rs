@@ -476,9 +476,12 @@ impl MarketRuntime {
         )
         .with_market_type("equity")
         .with_source_sequence(source_sequence);
-        if !updates.is_empty() {
-            self.publisher.publish_envelope(meta, updates);
-        }
+        // Published even when there is nothing to normalize, as a trade whose
+        // side cannot be inferred leaves: the sequence is the one the archive
+        // row carries, so a consumer watching publisher_sequence for lost
+        // messages has to see every number. An empty envelope parses to no
+        // packet.
+        self.publisher.publish_envelope(meta, updates);
     }
 }
 

@@ -89,6 +89,11 @@
   recording host: they are never registered in the segment index
   (`market_data_segments`), never uploaded, and never shown on the Data
   Dashboard.
+- Every `publisher_sequence` a recorder takes must reach the live stream. A
+  recorder that numbers a message and then does not publish it leaves a hole
+  the strategy reads as lost messages, which holds its feed invalid; publish
+  the envelope even when the message normalizes to no updates, which consumers
+  parse to no packet. See `docs/architecture/feed-validity.md`.
 - Make `classify_partition` in `src/algo_trading/market_data/catalog.py` map the
   recorder's on-disk path layout to an instrument. Spool ingestion leaves
   unmapped events queued. Check in the market config the mapping needs under

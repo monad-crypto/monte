@@ -193,6 +193,12 @@ packet at all — a Hyperliquid `bbo` becomes a status update with no book
 change — and still consumed a sequence, so the runtime takes every envelope
 and the packet is only what it may apply afterwards.
 
+This holds every recorder to publishing each number it takes. A recorder that
+numbers a message and then does not publish it leaves a hole that reads here
+as a loss, so a message with nothing to normalize — a HelloTrade instrument
+or snapshot boundary, a Databento trade whose side cannot be inferred — is
+published as an envelope with no updates rather than skipped.
+
 This is venue-agnostic: every recorder numbers its envelopes the same way, so
 one check covers every feed a strategy reads. Two things are deliberately not
 gaps. A sequence at or below the furthest one seen is a repeat or a

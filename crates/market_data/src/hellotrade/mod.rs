@@ -145,10 +145,13 @@ impl Recording {
                 "HelloTrade {symbol}: trade archived without inferred side; omitted from normalized feed"
             );
         }
-        if !updates.is_empty() {
-            self.publisher
-                .publish_envelope(market.live_meta(&self.session, event.timestamp_ns), updates);
-        }
+        // Published even when there is nothing to normalize, as the instrument
+        // and snapshot-boundary messages are: the sequence is the one the
+        // archive row carries, so a consumer watching publisher_sequence for
+        // lost messages has to see every number. An empty envelope parses to
+        // no packet.
+        self.publisher
+            .publish_envelope(market.live_meta(&self.session, event.timestamp_ns), updates);
         market.sequence += 1;
         self.messages += 1;
         Ok(())

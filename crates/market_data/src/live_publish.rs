@@ -1148,6 +1148,23 @@ mod tests {
         assert!(!venue.is_recorder_book_snapshot());
     }
 
+    /// A recorder with nothing to normalize still publishes, so the
+    /// publisher sequence a consumer checks for lost messages has no holes in
+    /// it. The envelope carries its meta and no packet.
+    #[test]
+    fn an_envelope_with_no_updates_carries_its_sequence_and_no_packet() {
+        let envelope = market_data_envelope(
+            LiveEnvelopeMeta::new("hellotrade", "BTCUSDCP", 41, "session-1", 11, 12),
+            Vec::new(),
+        );
+
+        let parsed = parse_market_data_envelope(envelope.to_string().as_bytes())
+            .unwrap()
+            .unwrap();
+        assert_eq!(parsed.meta.publisher_sequence, Some(41));
+        assert!(parsed.packet.is_none());
+    }
+
     #[test]
     fn snapshot_order_ids_survive_a_publish_and_consume_round_trip() {
         let snapshot = BookSnapshot::new(
