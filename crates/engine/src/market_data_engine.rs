@@ -803,11 +803,20 @@ impl MarketDataEngine {
         let mut feed_mutate_elapsed: Option<Duration> = None;
         #[cfg(feature = "profiling")]
         let mut feed_clone_elapsed: Option<Duration> = None;
-        let feed = {
+        let uncrosses = removes_crossed_levels(&instrument);
+        let (feed, removals) = {
             let feed = self.feed_mut(instrument);
             #[cfg(feature = "profiling")]
             let mutate_start = profiling_enabled.then(Instant::now);
-            feed.apply_multi_level_book_update(&update);
+            // Uncrossed before the clone, so the cycle shows the book the
+            // update leaves rather than a crossed one nothing will correct.
+            let removals = match uncrosses {
+                true => feed.apply_multi_level_book_update_uncrossed(&update),
+                false => {
+                    feed.apply_multi_level_book_update(&update);
+                    Vec::new()
+                }
+            };
             #[cfg(feature = "profiling")]
             if let Some(mutate_start) = mutate_start {
                 feed_mutate_elapsed = Some(mutate_start.elapsed());
@@ -819,8 +828,9 @@ impl MarketDataEngine {
             if let Some(clone_start) = clone_start {
                 feed_clone_elapsed = Some(clone_start.elapsed());
             }
-            feed
+            (feed, removals)
         };
+        self.keep_stale_order_removals(removals);
         #[cfg(feature = "profiling")]
         if let Some(elapsed) = feed_mutate_elapsed {
             self.profile.feed_mutate.record(elapsed);
@@ -870,11 +880,20 @@ impl MarketDataEngine {
         let mut feed_mutate_elapsed: Option<Duration> = None;
         #[cfg(feature = "profiling")]
         let mut feed_clone_elapsed: Option<Duration> = None;
-        let feed = {
+        let uncrosses = removes_crossed_levels(&instrument);
+        let (feed, removals) = {
             let feed = self.feed_mut(instrument);
             #[cfg(feature = "profiling")]
             let mutate_start = profiling_enabled.then(Instant::now);
-            feed.apply_book_update(&update);
+            // Uncrossed before the clone, so the cycle shows the book the
+            // update leaves rather than a crossed one nothing will correct.
+            let removals = match uncrosses {
+                true => feed.apply_book_update_uncrossed(&update),
+                false => {
+                    feed.apply_book_update(&update);
+                    None
+                }
+            };
             #[cfg(feature = "profiling")]
             if let Some(mutate_start) = mutate_start {
                 feed_mutate_elapsed = Some(mutate_start.elapsed());
@@ -886,8 +905,9 @@ impl MarketDataEngine {
             if let Some(clone_start) = clone_start {
                 feed_clone_elapsed = Some(clone_start.elapsed());
             }
-            feed
+            (feed, removals)
         };
+        self.keep_stale_order_removals(removals.into_iter().collect());
         #[cfg(feature = "profiling")]
         if let Some(elapsed) = feed_mutate_elapsed {
             self.profile.feed_mutate.record(elapsed);
@@ -1175,6 +1195,14 @@ const NO_EVIDENCE: [Option<CrossingEvidence>; 2] = [None, None];
 /// order removes the orders it proves stale. See `Feed::remove_stale_orders`.
 fn removes_stale_orders(instrument: &InstrumentId) -> bool {
     SourceExchange::from_instrument(instrument).is_order_by_order()
+}
+
+/// Whether the instrument's venue sends levels rather than orders, so a level
+/// left resting through a new one on the other side is a missed removal the
+/// feed drops. The order-by-order venues repair the same way from orders and
+/// trades instead; see `removes_stale_orders`.
+fn removes_crossed_levels(instrument: &InstrumentId) -> bool {
+    !SourceExchange::from_instrument(instrument).is_order_by_order()
 }
 
 fn remove_stale_orders(

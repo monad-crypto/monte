@@ -117,7 +117,14 @@ one synthetic order per band and side, `passive-bid-<lowPrice>` and
 only prints the trade. `minSizeAfterBlock` stale-size caps are not modelled.
 Perpl lifecycle records can provide reconstruction context without becoming public trades.
 
-## Removal of stale orders
+## Removal of stale orders and levels
+
+No venue publishes a book that crosses, so anything resting through the other
+side is something a consumer missed the removal of. Both venue kinds repair
+that, from the evidence each one actually sends: an order-by-order venue from
+trades and resting orders, a level venue from its own level deltas.
+
+### From orders and trades, on order-by-order venues
 
 On an order-by-order venue (Kuru, KURU2, Perpl, Drake, Crystal), a trade or a
 resting order proves that no order crossing its price is still on the book,
@@ -151,10 +158,37 @@ as a `WARN` line, which the viewer's log pane shows (and "Errors only" keeps):
 feed KURU.MONUSDC removed 1 stale bid (20 at 0.0215) crossed by a trade at 0.0213
 ```
 
-Venues that send levels are not covered: their updates do not say which orders
-are stale. A crossed level book is left to the
-[crossed-book hold](feed-validity.md#crossed), as is a crossed book a snapshot
-seeds.
+### From level deltas, on level venues
+
+A level venue (Binance, Bybit, OKX, Coinbase, Lighter, Databento, Hyperliquid,
+HelloTrade) sends an absolute quantity per price and never a crossing book, so
+a delta that leaves a level resting proves the other side does not rest through
+it:
+
+| Delta leaving a level resting at price P | Remove |
+| --- | --- |
+| An ask | Bid levels above P |
+| A bid | Ask levels below P |
+
+Comparisons are strict, so a locked book is left alone, and a delta that empties
+its level proves nothing. A batch is applied level by level in the order the
+venue sent it, so a batch that both raises a bid and pulls the ask it crossed
+lands uncrossed either way round. `Feed::apply_book_update_uncrossed` applies
+the rule, from the same `CrossingEvidence` the order rule uses, and the removal
+is logged the same way, naming levels rather than orders:
+
+```text
+feed COINBASE.BTCUSD removed 1 stale bid level (0.026 at 81453.3) crossed by an ask resting at 81440.69
+```
+
+This is what repairs a level book that missed a removal. Without it the book
+stays crossed until the venue happens to touch that price again, which for a
+level it only ever removes is never: Coinbase sends no periodic snapshot, so
+the [crossed-book hold](feed-validity.md#crossed) would hold the feed invalid
+indefinitely. Whole levels go, not orders, since an aggregate level names none.
+
+A trade on a level venue still proves nothing about which side is stale, and a
+book a snapshot seeds crossed is still left to the crossed-book hold.
 
 Every order-by-order recorder applies the same rule to the book it snapshots
 and checkpoints, so a book snapshot does not restore an order its consumers

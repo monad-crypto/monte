@@ -166,12 +166,14 @@ does to open orders, and where validity is reported.
 
 ## Maintaining a feed
 
-After seeding, incremental updates maintain the book. For order-keyed venues
-the feed also keeps the book from crossing: a trade or a resting order removes
-the orders on the other side that cross its price, and the live runtime logs
-each removal. See
-[Removal of stale orders](market-update-types.md#removal-of-stale-orders).
-That rule limits stale depth but does not recover a missing source event.
+After seeding, incremental updates maintain the book. The feed also keeps the
+book from crossing, from whatever evidence the venue sends: on order-keyed
+venues a trade or a resting order removes the orders on the other side that
+cross its price, and on level venues a delta removes the levels on the other
+side that cross it. The live runtime logs each removal. See
+[Removal of stale orders and
+levels](market-update-types.md#removal-of-stale-orders-and-levels). That rule
+limits stale depth but does not recover a missing source event.
 
 Each envelope carries `publisher_sequence` and `publisher_session_id`. Both are
 parsed and stored. Neither is currently compared against the previous value —

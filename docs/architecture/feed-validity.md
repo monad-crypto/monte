@@ -146,16 +146,17 @@ in. The uncrossed line names its envelope the same way the crossed line does,
 so the pair brackets the envelopes to read back: the one that broke the book,
 and the one that happened to correct it.
 
-An order-by-order feed rarely gets here. Each trade or resting order removes
-the orders crossing it as the update is applied, which logs a `WARN` line (see
-[Removal of stale orders](market-update-types.md#removal-of-stale-orders)), so
-its book uncrosses in the same update. What still crosses is a level venue's
-book, which cannot say which orders are stale, and a book a snapshot seeds
-crossed.
+A feed rarely gets here, because both venue kinds uncross themselves as the
+update is applied, which logs a `WARN` line (see [Removal of stale orders and
+levels](market-update-types.md#removal-of-stale-orders-and-levels)). An
+order-by-order feed removes the orders a trade or a resting order crosses; a
+level feed removes the levels a delta crosses. Either way the book uncrosses in
+the same update that would have crossed it.
 
-A book that crossed because it missed an update stays crossed until an update
-happens to correct it, since the live runtime does not resync from recorder
-snapshots after seeding.
+What still reaches the hold is a trade on a level venue, which names no level
+and so proves nothing, and a book a snapshot seeds crossed. Such a book stays
+crossed until an update happens to correct it, since the live runtime does not
+resync from recorder snapshots after seeding.
 
 ### Gapped
 
@@ -179,9 +180,13 @@ logs `live feed <instrument> valid again after its 10s hold for lost messages`
 and writes the same as info to the strategy log, and the strategy requotes in
 the mode it was in. The hold is a wait, not a repair: most gaps are one message
 in a busy book, which later updates to the same levels supersede, and a book
-still wrong after the hold shows up as [crossed](#crossed) or
-[stale](#stale). A gap that lands while a feed is already held is logged in its
-own right and pushes the hold out from when it arrived.
+still wrong after the hold shows up as [crossed](#crossed) or [stale](#stale).
+What a gap leaves behind is a level whose removal was lost, and the next update
+that crosses it drops it (see [Removal of stale orders and
+levels](market-update-types.md#removal-of-stale-orders-and-levels)); the hold
+buys time for that to happen before the strategy prices against it. A gap that
+lands while a feed is already held is logged in its own right and pushes the
+hold out from when it arrived.
 
 The hold runs on the live loop's own clock rather than on arriving data, so a
 feed that goes quiet right after its gap still comes back on time. The limit is
@@ -243,4 +248,5 @@ known gap.
   KURU2 recorder whose book differs from the chain's (it logs the difference
   once per window but cannot repair it), or a missed message produces data that
   is fresh and wrong. Past the 10 s hold a gap buys, only a wrong book that
-  crosses is caught.
+  crosses is caught, and a level or order it crosses is then dropped rather
+  than held against.

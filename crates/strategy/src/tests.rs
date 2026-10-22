@@ -1063,8 +1063,10 @@ fn market_data_engine_removes_orders_a_trade_crosses_on_order_by_order_venues() 
     assert!(engine.take_stale_order_removals().is_empty());
 }
 
-/// A venue that sends levels cannot say which orders are stale, so a trade
-/// leaves its crossed book for the crossed-book hold to deal with.
+/// A trade on a level venue names no order and no level, so it cannot prove
+/// which side is stale: the book is left crossed for the crossed-book hold.
+/// A level the venue itself sends does prove it; see
+/// `market_data_engine_removes_levels_a_level_update_crosses`.
 #[test]
 fn market_data_engine_leaves_level_venue_books_to_the_crossed_book_hold() {
     let instrument = InstrumentId::from("COINBASE.MONUSD");
@@ -1074,6 +1076,134 @@ fn market_data_engine_leaves_level_venue_books_to_the_crossed_book_hold() {
     engine.on_packet(MarketDataPacket::trade_update(
         instrument.clone(),
         TradeUpdate::new(2, Side::Sell, 0.0213, 1.0),
+    ));
+
+    assert_eq!(best_prices(&engine, &instrument), (0.0215, 0.0211));
+    assert!(engine.take_stale_order_removals().is_empty());
+}
+
+/// A level book with a bid at 0.0215 whose removal was missed, which the
+/// market has since left behind.
+fn engine_with_a_stale_level(instrument: &InstrumentId) -> MarketDataEngine {
+    let mut engine = MarketDataEngine::from_signal_configs(
+        &[],
+        vec![instrument.clone()],
+        &SignalRegistry::with_builtins(),
+    )
+    .unwrap();
+    engine.on_packet(MarketDataPacket::book_snapshot(BookSnapshot::new(
+        1,
+        instrument.clone(),
+        vec![
+            FeedBookLevel::aggregate(0.0215, 10.0),
+            FeedBookLevel::aggregate(0.0212, 7.0),
+        ],
+        vec![FeedBookLevel::aggregate(0.0216, 4.0)],
+    )));
+    engine
+}
+
+/// A level venue never sends a book that crosses, so an ask arriving under a
+/// resting bid proves the bid is gone and the feed drops it. This is what
+/// repairs a level book that missed a removal; without it the book stays
+/// crossed until the venue happens to touch that price again.
+#[test]
+fn market_data_engine_removes_levels_a_level_update_crosses() {
+    let instrument = InstrumentId::from("COINBASE.MONUSD");
+    let mut engine = engine_with_a_stale_level(&instrument);
+    engine.record_stale_order_removals();
+
+    let cycles = engine.on_packet(MarketDataPacket::book_update(
+        instrument.clone(),
+        BookUpdate::new(2, Side::Sell, 0.0213, 0.0, 5.0),
+    ));
+
+    assert_eq!(cycles.len(), 1);
+    let MarketDataEngineCycle::Book { update, .. } = &cycles[0] else {
+        panic!("expected book cycle, got {:?}", cycles[0]);
+    };
+    // The cycle already shows the repaired book, not a crossed one.
+    assert!(!update.feed.is_crossed());
+    assert_eq!(best_prices(&engine, &instrument), (0.0212, 0.0213));
+    let removals = engine.take_stale_order_removals();
+    assert_eq!(
+        removals.iter().map(|r| r.message()).collect::<Vec<_>>(),
+        [
+            "feed COINBASE.MONUSD removed 1 stale bid level (10 at 0.0215) crossed by an ask resting at 0.0213"
+        ]
+    );
+}
+
+/// Strict, like the order-by-order rule: a level at the arriving price is
+/// locked, not crossed, and stays.
+#[test]
+fn market_data_engine_leaves_a_locked_level_book_alone() {
+    let instrument = InstrumentId::from("COINBASE.MONUSD");
+    let mut engine = engine_with_a_stale_level(&instrument);
+    engine.record_stale_order_removals();
+
+    engine.on_packet(MarketDataPacket::book_update(
+        instrument.clone(),
+        BookUpdate::new(2, Side::Sell, 0.0215, 0.0, 5.0),
+    ));
+
+    assert_eq!(best_prices(&engine, &instrument), (0.0215, 0.0215));
+    assert!(engine.take_stale_order_removals().is_empty());
+}
+
+/// A delta that empties a level leaves nothing resting, so it proves nothing
+/// about the other side.
+#[test]
+fn market_data_engine_reads_no_crossing_from_an_emptied_level() {
+    let instrument = InstrumentId::from("COINBASE.MONUSD");
+    let mut engine = engine_with_a_stale_level(&instrument);
+    engine.record_stale_order_removals();
+
+    engine.on_packet(MarketDataPacket::book_update(
+        instrument.clone(),
+        BookUpdate::new(2, Side::Sell, 0.0213, 5.0, 0.0),
+    ));
+
+    assert_eq!(best_prices(&engine, &instrument), (0.0215, 0.0216));
+    assert!(engine.take_stale_order_removals().is_empty());
+}
+
+/// A batch is applied level by level in the order the venue sent it, so a
+/// batch that both raises a bid and pulls the ask it crosses lands uncrossed.
+#[test]
+fn market_data_engine_uncrosses_each_level_of_a_batch() {
+    let instrument = InstrumentId::from("COINBASE.MONUSD");
+    let mut engine = engine_with_a_stale_level(&instrument);
+    engine.record_stale_order_removals();
+
+    engine.on_packet(MarketDataPacket::multi_level_book_update(
+        instrument.clone(),
+        algo_mm_feed::MultiLevelBookUpdate::new(
+            2,
+            vec![
+                BookUpdate::new(2, Side::Sell, 0.0213, 0.0, 5.0),
+                BookUpdate::new(2, Side::Sell, 0.0216, 4.0, 0.0),
+            ],
+        ),
+    ));
+
+    assert_eq!(best_prices(&engine, &instrument), (0.0212, 0.0213));
+    let removals = engine.take_stale_order_removals();
+    assert_eq!(removals.len(), 1);
+    assert_eq!(removals[0].bids.len(), 1);
+}
+
+/// An order-by-order venue keeps repairing from orders and trades: its level
+/// path must not drop whole levels, which would take every order on them.
+#[test]
+fn market_data_engine_leaves_order_by_order_levels_to_the_order_rule() {
+    let instrument = InstrumentId::from("KURU2.MONUSDC");
+    let mut engine = engine_with_stale_orders(&instrument);
+    engine.record_stale_order_removals();
+
+    engine.on_packet(MarketDataPacket::book_update(
+        instrument.clone(),
+        BookUpdate::new(2, Side::Sell, 0.0213, 0.0, 5.0),
     ));
 
     assert_eq!(best_prices(&engine, &instrument), (0.0215, 0.0211));

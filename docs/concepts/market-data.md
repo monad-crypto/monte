@@ -196,7 +196,8 @@ prices anyway. Raw archived events and existing snapshots remain unchanged.
 Stored hourly statistics must be regenerated with the updated parser to reflect
 the corrections.
 
-See [Removal of stale orders](../architecture/market-update-types.md#removal-of-stale-orders)
+See [Removal of stale orders and
+levels](../architecture/market-update-types.md#removal-of-stale-orders-and-levels)
 for update types and the log line.
 
 ## Historical Files
