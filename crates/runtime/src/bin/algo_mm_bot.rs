@@ -10,7 +10,8 @@ use algo_mm_execution::{
     TimedActionLifecycle, TimedOrderEvent, split_replaces,
 };
 use algo_mm_market_data::live_consume::{
-    EnvelopeMeta, NatsClient, market_data_subject_for_instrument, parse_market_data_envelope,
+    EnvelopeMeta, NatsClient, ParsedEnvelope, market_data_subject_for_instrument,
+    parse_market_data_envelope,
 };
 use algo_mm_market_data::live_publish::nats_addr_from_url;
 use algo_mm_post_trade::{ActionRecord, ActionTriggerType, ActionType};
@@ -561,19 +562,15 @@ fn run_shadow_live_loop(
         match parse_market_data_envelope(&message.payload) {
             Ok(Some(envelope)) => {
                 stats.record_meta(&envelope.meta);
-                if let Some(packet) = envelope.packet {
-                    stats.packets += 1;
-                    let cycles = runtime
-                        .on_market_data_packet(
-                            packet,
-                            action_lifecycle_from_envelope(&envelope.meta, packet_receive_ts),
-                            Some(&envelope.meta),
-                        )
-                        .map_err(|error| CliError::Shadow(format!("{error:?}")))?;
-                    stats.record_market_cycles(&cycles);
-                    drain_shadow_venue(runtime, stats)?;
-                    runtime.publish_status_if_due(comms, now_timestamp_ns());
-                }
+                stats.packets += u64::from(envelope.packet.is_some());
+                // Every envelope goes to the runtime, with or without a
+                // packet: one that normalizes to nothing still accounts for
+                // its publisher sequence, and the cancels a gap forces have
+                // to reach the venue like any others.
+                let cycles = runtime.on_envelope(envelope, packet_receive_ts)?;
+                stats.record_market_cycles(&cycles);
+                drain_shadow_venue(runtime, stats)?;
+                runtime.publish_status_if_due(comms, now_timestamp_ns());
             }
             Ok(None) => stats.heartbeats += 1,
             Err(error) => {
@@ -864,6 +861,47 @@ impl ShadowRuntime {
         }
     }
 
+    /// Take one envelope: account for its publisher sequence, then apply the
+    /// packet it carries, if any. The sequence belongs to the envelope rather
+    /// than to the packet, and an envelope whose updates normalize to nothing
+    /// carries no packet while still having consumed one, so the loop hands
+    /// every envelope here and nothing else reads the sequence.
+    fn on_envelope(
+        &mut self,
+        envelope: ParsedEnvelope,
+        packet_receive_ts: u64,
+    ) -> Result<Vec<StrategyEngineCycle>, CliError> {
+        let mut cycles = Vec::new();
+        let now = now_timestamp_ns();
+        if let Some(hold) =
+            self.feed_sequences
+                .observe(&mut self.runner.engine.market_data, &envelope.meta, now)
+            && let Some(trigger) = report_feed_hold(
+                &hold,
+                "shadow-live",
+                &mut self.strategy_log,
+                &mut self.status_dirty,
+                now,
+            )
+        {
+            cycles.push(
+                self.runner
+                    .cancel_all_for_invalid_feed(now, trigger)
+                    .map_err(|error| CliError::Shadow(format!("{error:?}")))?,
+            );
+            self.record_market_cycles(&cycles);
+        }
+        let Some(packet) = envelope.packet else {
+            return Ok(cycles);
+        };
+        cycles.extend(self.on_market_data_packet(
+            packet,
+            action_lifecycle_from_envelope(&envelope.meta, packet_receive_ts),
+            Some(&envelope.meta),
+        )?);
+        Ok(cycles)
+    }
+
     fn on_market_data_packet(
         &mut self,
         packet: MarketDataPacket,
@@ -872,27 +910,20 @@ impl ShadowRuntime {
     ) -> Result<Vec<StrategyEngineCycle>, CliError> {
         let mut cycles = Vec::new();
         let now = now_timestamp_ns();
-        let market_data = &mut self.runner.engine.market_data;
-        let held = update_feed_age(market_data, &packet, now)
-            .into_iter()
-            .chain(
-                self.feed_sequences
-                    .observe(market_data, packet.instrument(), envelope, now),
-            );
-        for hold in held {
-            if let Some(trigger) = report_feed_hold(
+        if let Some(hold) = update_feed_age(&mut self.runner.engine.market_data, &packet, now)
+            && let Some(trigger) = report_feed_hold(
                 &hold,
                 "shadow-live",
                 &mut self.strategy_log,
                 &mut self.status_dirty,
                 now,
-            ) {
-                cycles.push(
-                    self.runner
-                        .cancel_all_for_invalid_feed(now, trigger)
-                        .map_err(|error| CliError::Shadow(format!("{error:?}")))?,
-                );
-            }
+            )
+        {
+            cycles.push(
+                self.runner
+                    .cancel_all_for_invalid_feed(now, trigger)
+                    .map_err(|error| CliError::Shadow(format!("{error:?}")))?,
+            );
         }
         let crossed_before = self.runner.engine.crossed_feeds().clone();
         if let Some(packet) =
@@ -1219,20 +1250,20 @@ struct FeedSequence {
 }
 
 impl FeedSequences {
-    /// Account for `envelope` on `instrument`'s feed, holding it invalid when
-    /// its sequence skipped. `None` when nothing changed, which is the case
-    /// for every envelope that follows the last one.
+    /// Account for `envelope` on its own feed, holding it invalid when its
+    /// sequence skipped. `None` when nothing changed, which is the case for
+    /// every envelope that follows the last one.
     fn observe(
         &mut self,
         market_data: &mut MarketDataEngine,
-        instrument: &InstrumentId,
-        envelope: Option<&EnvelopeMeta>,
+        envelope: &EnvelopeMeta,
         now_ns: u64,
     ) -> Option<FeedHold> {
         // Every envelope passes through here, so nothing allocates until a
         // gap is actually found.
-        let sequence = envelope.and_then(|meta| meta.publisher_sequence)?;
-        let session = envelope.and_then(|meta| meta.publisher_session_id.as_deref());
+        let sequence = envelope.publisher_sequence?;
+        let session = envelope.publisher_session_id.as_deref();
+        let instrument = &envelope.instrument;
         let Some(tracked) = self.feeds.get_mut(instrument) else {
             // Nothing to compare the first envelope against.
             self.feeds.insert(
@@ -2025,7 +2056,7 @@ mod tests {
                        sequence: u64,
                        at: u64| {
             let meta = envelope_meta("OKX.TEST", Some(sequence), "okx-7-1790000000000000000");
-            sequences.observe(market_data, &okx, Some(&meta), at)
+            sequences.observe(market_data, &meta, at)
         };
 
         // The first envelope has nothing to compare against, and the ones
@@ -2093,7 +2124,7 @@ mod tests {
                        sequence: u64,
                        session: &str| {
             let meta = envelope_meta("OKX.TEST", Some(sequence), session);
-            sequences.observe(market_data, &okx, Some(&meta), now)
+            sequences.observe(market_data, &meta, now)
         };
 
         assert_eq!(
@@ -2126,8 +2157,8 @@ mod tests {
         assert!(hold.message.contains("lost 2 messages"), "{}", hold.message);
     }
 
-    /// Replay has no envelopes, and an instrument the strategy does not read
-    /// has no feed to hold.
+    /// A venue that publishes no sequence cannot be checked, and an
+    /// instrument the strategy does not read has no feed to hold.
     #[test]
     fn a_feed_with_no_sequence_or_no_feed_is_never_held() {
         let mut market_data = gap_test_engine();
@@ -2135,26 +2166,74 @@ mod tests {
         let okx = InstrumentId::from("OKX.TEST");
         let now = 1_000_000_000_000;
 
-        assert_eq!(sequences.observe(&mut market_data, &okx, None, now), None);
         let no_sequence = envelope_meta("OKX.TEST", None, "okx-7-1");
-        assert_eq!(
-            sequences.observe(&mut market_data, &okx, Some(&no_sequence), now),
-            None
-        );
+        assert_eq!(sequences.observe(&mut market_data, &no_sequence, now), None);
         assert!(!market_data.feed_is_gapped(&okx));
 
         let other = InstrumentId::from("OKX.UNREAD");
         let first = envelope_meta("OKX.UNREAD", Some(1), "okx-7-1");
         let jumped = envelope_meta("OKX.UNREAD", Some(9), "okx-7-1");
+        assert_eq!(sequences.observe(&mut market_data, &first, now), None);
         assert_eq!(
-            sequences.observe(&mut market_data, &other, Some(&first), now),
-            None
-        );
-        assert_eq!(
-            sequences.observe(&mut market_data, &other, Some(&jumped), now),
+            sequences.observe(&mut market_data, &jumped, now),
             None,
             "an instrument with no feed is never held"
         );
+        assert!(!market_data.feed_is_gapped(&other));
+    }
+
+    /// The sequence belongs to the envelope, not to the packet: an envelope
+    /// whose updates normalize to nothing carries no packet, as a Hyperliquid
+    /// bbo does, and skipping it would read the next envelope as a loss.
+    #[test]
+    fn an_envelope_without_a_packet_still_accounts_for_its_sequence() {
+        use algo_mm_engine::MarketDataUpdate;
+        let config = RuntimeConfig::from_json(runtime_config_json()).unwrap();
+        let sink = open_post_trade_sink(&config).unwrap();
+        let mut runtime = ShadowRuntime::from_config(&config, sink, 0).unwrap();
+        let okx = InstrumentId::from("OKX.XAUUSDTP");
+        let envelope = |sequence: u64, packet: Option<MarketDataPacket>| ParsedEnvelope {
+            meta: envelope_meta("OKX.XAUUSDTP", Some(sequence), "okx-7-1"),
+            packet,
+        };
+        let snapshot = || {
+            Some(MarketDataPacket::single(MarketDataUpdate::book_snapshot(
+                algo_mm_engine::BookSnapshot::new(
+                    now_timestamp_ns(),
+                    "OKX.XAUUSDTP",
+                    vec![algo_mm_feed::FeedBookLevel::aggregate(2400.0, 1.0)],
+                    vec![algo_mm_feed::FeedBookLevel::aggregate(2401.0, 1.0)],
+                ),
+            )))
+        };
+        let triggers = |cycles: &[StrategyEngineCycle]| {
+            cycles
+                .iter()
+                .flat_map(|cycle| &cycle.action_records)
+                .map(|record| record.trigger_type)
+                .collect::<Vec<_>>()
+        };
+
+        runtime
+            .on_envelope(envelope(1, snapshot()), now_timestamp_ns())
+            .unwrap();
+        runtime
+            .on_envelope(envelope(2, None), now_timestamp_ns())
+            .unwrap();
+        let cycles = runtime
+            .on_envelope(envelope(3, snapshot()), now_timestamp_ns())
+            .unwrap();
+        assert!(!runtime.runner.engine.market_data.feed_is_gapped(&okx));
+        assert!(
+            !triggers(&cycles).contains(&ActionTriggerType::FeedGap),
+            "an envelope that normalizes to nothing is not a lost message"
+        );
+
+        // A sequence that really skips is still caught.
+        runtime
+            .on_envelope(envelope(6, snapshot()), now_timestamp_ns())
+            .unwrap();
+        assert!(runtime.runner.engine.market_data.feed_is_gapped(&okx));
     }
 
     #[test]

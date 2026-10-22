@@ -187,6 +187,12 @@ The hold runs on the live loop's own clock rather than on arriving data, so a
 feed that goes quiet right after its gap still comes back on time. The limit is
 `FEED_GAP_HOLD_NS` in `algo_mm_bot`, and shadow live applies the same rule.
 
+The sequence is counted on the envelope rather than on the packet it produces.
+An envelope whose updates normalize to nothing a strategy applies carries no
+packet at all — a Hyperliquid `bbo` becomes a status update with no book
+change — and still consumed a sequence, so the runtime takes every envelope
+and the packet is only what it may apply afterwards.
+
 This is venue-agnostic: every recorder numbers its envelopes the same way, so
 one check covers every feed a strategy reads. Two things are deliberately not
 gaps. A sequence at or below the furthest one seen is a repeat or a
