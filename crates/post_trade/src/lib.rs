@@ -62,6 +62,9 @@ pub enum ActionTriggerType {
     /// A feed's book crossed (best bid above best ask), so every open order
     /// was cancelled.
     CrossedBook,
+    /// Live only: a feed lost messages on the way here, so its book may be
+    /// wrong and every open order was cancelled.
+    FeedGap,
     Accepted,
     Rejected,
     CancelAccepted,

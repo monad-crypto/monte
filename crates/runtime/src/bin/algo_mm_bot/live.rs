@@ -72,6 +72,7 @@ pub(super) fn run_live<V: LiveVenue>(
         if let Some(summary) = maybe_handle_cancel_reject_policy(&mut runtime, &mut stats)? {
             return Ok(summary);
         }
+        runtime.release_expired_feed_holds(now_timestamp_ns());
 
         let message = match client.next_message_timeout(LIVE_NATS_POLL_TIMEOUT) {
             Ok(Some(message)) => message,
@@ -391,6 +392,7 @@ pub(super) struct LiveRuntime<V: LiveVenue> {
     /// Validity as of the last packet, so the seeded transition is logged once.
     feeds_valid: bool,
     pub(super) strategy_log: strategy_control::StrategyLog,
+    feed_sequences: FeedSequences,
 }
 
 impl<V: LiveVenue> LiveRuntime<V> {
@@ -419,6 +421,7 @@ impl<V: LiveVenue> LiveRuntime<V> {
             shutdown_grace,
             feeds_valid: false,
             strategy_log: strategy_control::StrategyLog::disabled(),
+            feed_sequences: FeedSequences::default(),
         })
     }
 
@@ -457,6 +460,25 @@ impl<V: LiveVenue> LiveRuntime<V> {
         self.shutdown_grace
     }
 
+    /// Let go of any feed whose hold for lost messages has run out. Driven by
+    /// the loop's clock rather than by arriving data, so a feed that went quiet
+    /// right after its gap still comes back on time. Releasing cancels nothing:
+    /// the strategy requotes on its next packet.
+    fn release_expired_feed_holds(&mut self, now_ns: u64) {
+        for hold in self
+            .feed_sequences
+            .release_expired(&mut self.runner.engine.market_data, now_ns)
+        {
+            report_feed_hold(
+                &hold,
+                "live",
+                &mut self.strategy_log,
+                &mut self.status_dirty,
+                now_ns,
+            );
+        }
+    }
+
     fn on_market_data_packet(
         &mut self,
         packet: MarketDataPacket,
@@ -465,18 +487,27 @@ impl<V: LiveVenue> LiveRuntime<V> {
     ) -> Result<Vec<StrategyEngineCycle>, CliError> {
         let mut cycles = Vec::new();
         let now = now_timestamp_ns();
-        // Marked before the packet is applied, so a stale packet cannot price
-        // an order and a fresh one releases the hold in the same cycle.
-        if let Some(change) = update_feed_age(&mut self.runner.engine.market_data, &packet, now) {
-            println!("live {}", change.message());
-            self.status_dirty = true;
-            if matches!(change, FeedAgeChange::Fresh { .. }) {
-                self.strategy_log.info(now, change.message());
-            } else {
-                self.strategy_log.error(now, change.message());
+        // Marked before the packet is applied, so data the strategy cannot
+        // trust never prices an order, and recovering releases the hold in the
+        // same cycle.
+        let market_data = &mut self.runner.engine.market_data;
+        let held = update_feed_age(market_data, &packet, now)
+            .into_iter()
+            .chain(
+                self.feed_sequences
+                    .observe(market_data, packet.instrument(), envelope, now),
+            );
+        for hold in held {
+            if let Some(trigger) = report_feed_hold(
+                &hold,
+                "live",
+                &mut self.strategy_log,
+                &mut self.status_dirty,
+                now,
+            ) {
                 cycles.push(
                     self.runner
-                        .cancel_all_for_stale_feed(now)
+                        .cancel_all_for_invalid_feed(now, trigger)
                         .map_err(|error| CliError::Live(format!("{error:?}")))?,
                 );
             }

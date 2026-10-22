@@ -364,6 +364,10 @@ pub struct MarketDataEngine {
     /// Feeds whose data is arriving too old to price against. Only the live
     /// runtime marks these; replay never does.
     stale_feeds: BTreeSet<InstrumentId>,
+    /// Feeds that lost messages on the way here, so their books may be wrong
+    /// in ways nothing will correct. Only the live runtime marks these;
+    /// replay reads whole segments and never does.
+    gapped_feeds: BTreeSet<InstrumentId>,
     /// Stale orders removed from order-by-order feeds since the last
     /// `take_stale_order_removals`, kept only once a consumer asks to log
     /// them so a long replay does not accumulate them.
@@ -381,6 +385,7 @@ impl MarketDataEngine {
             signal_graph,
             feeds: BTreeMap::new(),
             stale_feeds: BTreeSet::new(),
+            gapped_feeds: BTreeSet::new(),
             stale_order_removals: None,
             #[cfg(feature = "profiling")]
             profile: MarketDataEngineProfile::default(),
@@ -1059,11 +1064,12 @@ impl MarketDataEngine {
     }
 
     /// Whether `instrument`'s feed can be priced against: seeded, not marked
-    /// stale, and not crossed. An unknown instrument has no feed, so it is not
-    /// valid. docs/architecture/feed-validity.md lists every way a feed is
-    /// invalid.
+    /// stale, not marked gapped, and not crossed. An unknown instrument has no
+    /// feed, so it is not valid. docs/architecture/feed-validity.md lists every
+    /// way a feed is invalid.
     pub fn feed_is_valid(&self, instrument: &InstrumentId) -> bool {
         !self.stale_feeds.contains(instrument)
+            && !self.gapped_feeds.contains(instrument)
             && self
                 .feeds
                 .get(instrument)
@@ -1090,6 +1096,25 @@ impl MarketDataEngine {
         match stale {
             true => self.stale_feeds.insert(instrument.clone()),
             false => self.stale_feeds.remove(instrument),
+        }
+    }
+
+    /// Whether `instrument`'s feed is held invalid for messages lost on the
+    /// way here.
+    pub fn feed_is_gapped(&self, instrument: &InstrumentId) -> bool {
+        self.gapped_feeds.contains(instrument)
+    }
+
+    /// Hold `instrument`'s feed invalid for lost messages, or release it.
+    /// Returns whether that changed anything; an instrument with no feed is
+    /// never marked.
+    pub fn set_feed_gapped(&mut self, instrument: &InstrumentId, gapped: bool) -> bool {
+        if !self.feeds.contains_key(instrument) {
+            return false;
+        }
+        match gapped {
+            true => self.gapped_feeds.insert(instrument.clone()),
+            false => self.gapped_feeds.remove(instrument),
         }
     }
 

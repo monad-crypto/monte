@@ -233,11 +233,14 @@ where
         Ok(cycle)
     }
 
-    pub fn cancel_all_for_stale_feed(
+    pub fn cancel_all_for_invalid_feed(
         &mut self,
         timestamp: Timestamp,
+        trigger: ActionTriggerType,
     ) -> Result<StrategyEngineCycle, StrategyRunnerError<S::Error>> {
-        let cycle = self.engine.cancel_all_for_stale_feed(timestamp)?;
+        let cycle = self
+            .engine
+            .cancel_all_for_invalid_feed(timestamp, trigger)?;
         self.handle_market_data_cycle_outputs(&cycle)?;
         Ok(cycle)
     }

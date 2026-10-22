@@ -480,14 +480,15 @@ impl StrategyEngine {
         self.cancel_all_open_orders(timestamp, ActionTriggerType::Shutdown)
     }
 
-    /// Cancel every open order and leave the mode alone, for a live feed gone
-    /// stale: the strategy stays in its mode and requotes once the feed is
-    /// fresh again.
-    pub fn cancel_all_for_stale_feed(
+    /// Cancel every open order and leave the mode alone, for a live feed held
+    /// invalid by `trigger`: the strategy stays in its mode and requotes once
+    /// the feed is valid again. See docs/architecture/feed-validity.md.
+    pub fn cancel_all_for_invalid_feed(
         &mut self,
         timestamp: Timestamp,
+        trigger: ActionTriggerType,
     ) -> Result<StrategyEngineCycle, OrderManagerError> {
-        self.cancel_all_open_orders(timestamp, ActionTriggerType::StaleFeed)
+        self.cancel_all_open_orders(timestamp, trigger)
     }
 
     fn cancel_all_open_orders(

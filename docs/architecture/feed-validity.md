@@ -14,6 +14,7 @@ book is built in the first place, see
   - [Not yet seeded](#not-yet-seeded)
   - [Stale](#stale)
   - [Crossed](#crossed)
+  - [Gapped](#gapped)
 - [Where validity shows](#where-validity-shows)
 - [What does not make a feed invalid](#what-does-not-make-a-feed-invalid)
 
@@ -29,8 +30,8 @@ While any feed in a strategy's config is invalid:
   strategy quotes straight away.
 
 Orders already resting are left alone for an unseeded feed, since a strategy
-has none before its feeds first seed. A stale or crossed feed cancels them; see
-[Stale](#stale) and [Crossed](#crossed).
+has none before its feeds first seed. A stale, crossed, or gapped feed cancels
+them; see [Stale](#stale), [Crossed](#crossed), and [Gapped](#gapped).
 
 Once every feed has been valid, a feed going invalid also changes what order
 events do. An event no longer wakes the order's Actor, so a cancel or fill
@@ -39,7 +40,7 @@ covers a submit acknowledged after the feed went invalid, which a venue that
 cancels by venue order ID could not cancel before.
 
 `MarketDataEngine::feed_is_valid` is the one place that decides: a feed is valid
-when it is seeded, not stale, and not crossed.
+when it is seeded, not stale, not gapped, and not crossed.
 
 ## The cases
 
@@ -48,6 +49,7 @@ when it is seeded, not stale, and not crossed.
 | [Not yet seeded](#not-yet-seeded) | Live and replay | At startup, always | A snapshot arrives, or 30 level updates do | None yet |
 | [Stale](#stale) | Live only | Data arrives more than 30 s old | Data arrives less than 2 s old | Cancelled |
 | [Crossed](#crossed) | Live and replay | Its best bid is above its best ask | An update uncrosses it | Cancelled |
+| [Gapped](#gapped) | Live only | Its publisher sequence skips | 10 s later | Cancelled |
 
 ### Not yet seeded
 
@@ -155,10 +157,47 @@ A book that crossed because it missed an update stays crossed until an update
 happens to correct it, since the live runtime does not resync from recorder
 snapshots after seeding.
 
+### Gapped
+
+Live only. Every recorder numbers the envelopes it publishes for an instrument
+from zero, one up per envelope, in `publisher_sequence`. The live stream is
+Core NATS, which is best effort and never redelivers, so a sequence that skips
+means messages were dropped between the recorder and the strategy. The book is
+then missing an update, and nothing resyncs it: the live runtime does not
+re-seed from recorder snapshots once a feed is seeded.
+
+When a strategy's feed skips a sequence, the strategy:
+
+1. treats the feed as invalid, so no Actor runs;
+2. cancels every open order, recorded with action trigger `feed_gap`;
+3. logs `live feed <instrument> lost <n> messages: publisher_sequence went from
+   <last> to <seen> on publisher_session_id <session>; ...` and writes the same
+   as an error to the strategy log.
+
+Updates keep being applied. The feed is valid again 10 seconds later, which
+logs `live feed <instrument> valid again after its 10s hold for lost messages`
+and writes the same as info to the strategy log, and the strategy requotes in
+the mode it was in. The hold is a wait, not a repair: most gaps are one message
+in a busy book, which later updates to the same levels supersede, and a book
+still wrong after the hold shows up as [crossed](#crossed) or
+[stale](#stale). A gap that lands while a feed is already held is logged in its
+own right and pushes the hold out from when it arrived.
+
+The hold runs on the live loop's own clock rather than on arriving data, so a
+feed that goes quiet right after its gap still comes back on time. The limit is
+`FEED_GAP_HOLD_NS` in `algo_mm_bot`, and shadow live applies the same rule.
+
+This is venue-agnostic: every recorder numbers its envelopes the same way, so
+one check covers every feed a strategy reads. Two things are deliberately not
+gaps. A sequence at or below the furthest one seen is a repeat or a
+reordering, which loses nothing. A changed `publisher_session_id` is a recorder
+that restarted and began numbering again, which only restarts the tracking;
+see [What does not make a feed invalid](#what-does-not-make-a-feed-invalid).
+
 ## Where validity shows
 
 - **Strategy status** (`strategy.<id>.status`): `feeds_valid`, and a `feeds`
-  list with `valid`, `stale`, and `crossed` per instrument.
+  list with `valid`, `stale`, `crossed`, and `gapped` per instrument.
 - **Viewer**: a held strategy is badged `crossed`, `stale`, or `unseeded`,
   naming the feeds holding it; an unseeded ladder is marked rather than shown as
   a thin book.
@@ -178,11 +217,18 @@ known gap.
 - **A recorder that stops publishing.** Recorders send no heartbeat, so silence
   from a dead recorder looks the same as a quiet market. Only data that does
   arrive is checked for age.
-- **A missed message.** Live market data travels over Core NATS, which can drop
-  messages. Each message carries `publisher_sequence`, but the live runtime
-  does not check it, so a dropped update leaves the book wrong without notice.
-  After seeding nothing resyncs it.
+- **A missed message the sequence does not show.** Live market data travels
+  over Core NATS, which can drop messages. A drop that skips
+  `publisher_sequence` is caught; see [Gapped](#gapped). A recorder that
+  restarts drops whatever arrived while it was down without skipping a
+  sequence, because the new session numbers from zero again, and is not caught.
+  Venues that snapshot on subscribe repair themselves there, since the restart
+  resubscribes; an order-by-order venue does not, because the live runtime
+  ignores recorder book snapshots once a feed is seeded. Nor is a drop between
+  the venue and the recorder caught: no recorder checks the venue's own
+  sequence.
 - **A wrong book that is not crossed.** A recorder that misparses an event, a
   KURU2 recorder whose book differs from the chain's (it logs the difference
   once per window but cannot repair it), or a missed message produces data that
-  is fresh and wrong. Only a wrong book that crosses is caught.
+  is fresh and wrong. Past the 10 s hold a gap buys, only a wrong book that
+  crosses is caught.

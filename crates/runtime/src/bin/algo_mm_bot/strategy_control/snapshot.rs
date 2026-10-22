@@ -53,8 +53,8 @@ pub(crate) struct StrategyStatusSnapshot {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub(crate) struct StrategyFeedSnapshot {
     pub(crate) instrument: String,
-    /// Seeded, not stale, and not crossed; whether the strategy may price
-    /// against it.
+    /// Seeded, not stale, not gapped, and not crossed; whether the strategy
+    /// may price against it.
     pub(crate) valid: bool,
     /// Its data is arriving too old. A stale feed is also invalid.
     #[serde(default)]
@@ -62,6 +62,10 @@ pub(crate) struct StrategyFeedSnapshot {
     /// Its best bid is above its best ask. A crossed feed is also invalid.
     #[serde(default)]
     pub(crate) crossed: bool,
+    /// It lost messages on the way here and is held for a moment. A gapped
+    /// feed is also invalid.
+    #[serde(default)]
+    pub(crate) gapped: bool,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -172,6 +176,7 @@ fn feed_snapshots(engine: &StrategyEngine) -> Vec<StrategyFeedSnapshot> {
             valid: engine.market_data.feed_is_valid(instrument),
             stale: engine.market_data.feed_is_stale(instrument),
             crossed: engine.market_data.feed_is_crossed(instrument),
+            gapped: engine.market_data.feed_is_gapped(instrument),
         })
         .collect()
 }

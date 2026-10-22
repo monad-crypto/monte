@@ -13,7 +13,7 @@ use algo_mm_market_data::live_consume::{
     EnvelopeMeta, NatsClient, market_data_subject_for_instrument, parse_market_data_envelope,
 };
 use algo_mm_market_data::live_publish::nats_addr_from_url;
-use algo_mm_post_trade::{ActionRecord, ActionType};
+use algo_mm_post_trade::{ActionRecord, ActionTriggerType, ActionType};
 use algo_mm_runtime::{
     RuntimeBuildError, RuntimePostTradeSink, build_guarded_kuru_runner_with_prod_strategy_id,
     build_kuru_market, build_strategy_engine_with_prod_strategy_id, kuru2_account_id,
@@ -548,6 +548,7 @@ fn run_shadow_live_loop(
 ) -> Result<String, CliError> {
     loop {
         drain_shadow_controls(runtime, comms, stats)?;
+        runtime.release_expired_feed_holds(now_timestamp_ns());
         let Some(message) = client
             .next_message_timeout(LIVE_NATS_POLL_TIMEOUT)
             .map_err(|error| CliError::Shadow(format!("{error:#}")))?
@@ -810,6 +811,7 @@ struct ShadowRuntime {
     status_dirty: bool,
     action_diagnostics: strategy_control::StrategyActionDiagnostics,
     strategy_log: strategy_control::StrategyLog,
+    feed_sequences: FeedSequences,
 }
 
 impl ShadowRuntime {
@@ -839,7 +841,27 @@ impl ShadowRuntime {
             status_dirty: false,
             action_diagnostics: strategy_control::StrategyActionDiagnostics::default(),
             strategy_log: strategy_control::StrategyLog::disabled(),
+            feed_sequences: FeedSequences::default(),
         })
+    }
+
+    /// Let go of any feed whose hold for lost messages has run out. Driven by
+    /// the loop's clock rather than by arriving data, so a feed that went quiet
+    /// right after its gap still comes back on time. Releasing cancels nothing:
+    /// the strategy requotes on its next packet.
+    fn release_expired_feed_holds(&mut self, now_ns: u64) {
+        for hold in self
+            .feed_sequences
+            .release_expired(&mut self.runner.engine.market_data, now_ns)
+        {
+            report_feed_hold(
+                &hold,
+                "shadow-live",
+                &mut self.strategy_log,
+                &mut self.status_dirty,
+                now_ns,
+            );
+        }
     }
 
     fn on_market_data_packet(
@@ -850,16 +872,24 @@ impl ShadowRuntime {
     ) -> Result<Vec<StrategyEngineCycle>, CliError> {
         let mut cycles = Vec::new();
         let now = now_timestamp_ns();
-        if let Some(change) = update_feed_age(&mut self.runner.engine.market_data, &packet, now) {
-            println!("shadow-live {}", change.message());
-            self.status_dirty = true;
-            if matches!(change, FeedAgeChange::Fresh { .. }) {
-                self.strategy_log.info(now, change.message());
-            } else {
-                self.strategy_log.error(now, change.message());
+        let market_data = &mut self.runner.engine.market_data;
+        let held = update_feed_age(market_data, &packet, now)
+            .into_iter()
+            .chain(
+                self.feed_sequences
+                    .observe(market_data, packet.instrument(), envelope, now),
+            );
+        for hold in held {
+            if let Some(trigger) = report_feed_hold(
+                &hold,
+                "shadow-live",
+                &mut self.strategy_log,
+                &mut self.status_dirty,
+                now,
+            ) {
                 cycles.push(
                     self.runner
-                        .cancel_all_for_stale_feed(now)
+                        .cancel_all_for_invalid_feed(now, trigger)
                         .map_err(|error| CliError::Shadow(format!("{error:?}")))?,
                 );
             }
@@ -1045,6 +1075,44 @@ const STALE_FEED_AGE_NS: u64 = 30_000_000_000;
 /// arrives up to about 2 s old even when caught up.
 const FRESH_FEED_AGE_NS: u64 = 2_000_000_000;
 
+/// Print and log `hold`, and say what the cancels it forces are recorded
+/// against. The live and shadow-live loops both report every feed hold here,
+/// so staleness and lost messages read and record the same way.
+fn report_feed_hold(
+    hold: &FeedHold,
+    label: &str,
+    strategy_log: &mut strategy_control::StrategyLog,
+    status_dirty: &mut bool,
+    now_ns: u64,
+) -> Option<ActionTriggerType> {
+    println!("{label} {}", hold.message);
+    *status_dirty = true;
+    if !hold.holds {
+        strategy_log.info(now_ns, hold.message.clone());
+        return None;
+    }
+    strategy_log.error(now_ns, hold.message.clone());
+    Some(hold.trigger)
+}
+
+/// How long a feed stays invalid after messages were lost on the way here.
+/// Long enough for the updates around the gap to be superseded by fresh ones,
+/// short enough that a strategy is not held out of the market over it.
+const FEED_GAP_HOLD_NS: u64 = 10_000_000_000;
+
+/// A change to a feed's validity, as the live loops report it: an error line
+/// and cancelled open orders while it holds the feed invalid, an info line
+/// when it lets go. Staleness and lost messages both produce these, so both
+/// are logged, recorded, and recovered from the same way.
+#[derive(Debug, PartialEq)]
+struct FeedHold {
+    message: String,
+    /// Whether the feed is now held invalid, so open orders have to go.
+    holds: bool,
+    /// What the cancels are recorded against while it holds.
+    trigger: ActionTriggerType,
+}
+
 /// A feed going stale or fresh, and how old the data was that did it.
 #[derive(Debug, PartialEq)]
 enum FeedAgeChange {
@@ -1059,6 +1127,14 @@ enum FeedAgeChange {
 }
 
 impl FeedAgeChange {
+    fn hold(self) -> FeedHold {
+        FeedHold {
+            message: self.message(),
+            holds: matches!(self, Self::Stale { .. }),
+            trigger: ActionTriggerType::StaleFeed,
+        }
+    }
+
     fn message(&self) -> String {
         match self {
             Self::Stale { instrument, age_ns } => format!(
@@ -1085,7 +1161,7 @@ fn update_feed_age(
     market_data: &mut MarketDataEngine,
     packet: &MarketDataPacket,
     now_ns: u64,
-) -> Option<FeedAgeChange> {
+) -> Option<FeedHold> {
     let instrument = packet.instrument().clone();
     let age_ns = now_ns.saturating_sub(packet.timestamp());
     let stale = match market_data.feed_is_stale(&instrument) {
@@ -1095,10 +1171,148 @@ fn update_feed_age(
     if !market_data.set_feed_stale(&instrument, stale) {
         return None;
     }
-    Some(match stale {
-        true => FeedAgeChange::Stale { instrument, age_ns },
-        false => FeedAgeChange::Fresh { instrument, age_ns },
+    Some(
+        match stale {
+            true => FeedAgeChange::Stale { instrument, age_ns },
+            false => FeedAgeChange::Fresh { instrument, age_ns },
+        }
+        .hold(),
+    )
+}
+
+/// Names a publisher session, for a message that carries its own sequences
+/// and so only needs to say which session they belong to.
+fn session_clause(session: Option<&str>) -> String {
+    session.map_or(String::new(), |session| {
+        format!(" on publisher_session_id {session}")
     })
+}
+
+/// Watches every feed's publisher sequence for messages lost between the
+/// recorder and here.
+///
+/// Each recorder numbers its envelopes per instrument from zero, one up per
+/// envelope, so a jump means Core NATS dropped something: best effort, with no
+/// redelivery. The book is then missing an update and nothing resyncs it, so
+/// the feed is held invalid for `FEED_GAP_HOLD_NS` rather than quoted against.
+/// Holding rather than waiting for a repair is the point: most gaps are one
+/// message in a busy book, which later updates to the same levels supersede,
+/// and a book still wrong after the hold shows up as crossed or stale.
+///
+/// This is venue-agnostic: every recorder numbers its envelopes the same way,
+/// so one tracker covers every feed a strategy reads.
+///
+/// A publisher session that changes is a recorder that restarted, which starts
+/// its numbering again from zero. That is not a gap, so it only restarts the
+/// tracking; the restart publishes a fresh snapshot of its own.
+#[derive(Debug, Default)]
+struct FeedSequences {
+    feeds: BTreeMap<InstrumentId, FeedSequence>,
+}
+
+#[derive(Debug)]
+struct FeedSequence {
+    session: Option<String>,
+    last_sequence: u64,
+    /// When the hold a gap put on this feed runs out, while it is held.
+    hold_until_ns: Option<u64>,
+}
+
+impl FeedSequences {
+    /// Account for `envelope` on `instrument`'s feed, holding it invalid when
+    /// its sequence skipped. `None` when nothing changed, which is the case
+    /// for every envelope that follows the last one.
+    fn observe(
+        &mut self,
+        market_data: &mut MarketDataEngine,
+        instrument: &InstrumentId,
+        envelope: Option<&EnvelopeMeta>,
+        now_ns: u64,
+    ) -> Option<FeedHold> {
+        // Every envelope passes through here, so nothing allocates until a
+        // gap is actually found.
+        let sequence = envelope.and_then(|meta| meta.publisher_sequence)?;
+        let session = envelope.and_then(|meta| meta.publisher_session_id.as_deref());
+        let Some(tracked) = self.feeds.get_mut(instrument) else {
+            // Nothing to compare the first envelope against.
+            self.feeds.insert(
+                instrument.clone(),
+                FeedSequence {
+                    session: session.map(str::to_owned),
+                    last_sequence: sequence,
+                    hold_until_ns: None,
+                },
+            );
+            return None;
+        };
+        let restarted = tracked.session.as_deref() != session;
+        let last_sequence = tracked.last_sequence;
+        if restarted {
+            tracked.session = session.map(str::to_owned);
+        }
+        // A repeat or a reordering leaves the furthest sequence standing; a
+        // restart starts again from wherever the new session has got to.
+        tracked.last_sequence = match restarted {
+            true => sequence,
+            false => last_sequence.max(sequence),
+        };
+        if restarted || sequence <= last_sequence {
+            return None;
+        }
+        let missing = sequence - last_sequence - 1;
+        if missing == 0 {
+            return None;
+        }
+        // An instrument the strategy does not read has no feed to hold.
+        if !market_data.feeds.contains_key(instrument) {
+            return None;
+        }
+        // Every gap is reported, including one that lands while the feed is
+        // already held: it is its own loss, and it pushes the hold out.
+        tracked.hold_until_ns = Some(now_ns.saturating_add(FEED_GAP_HOLD_NS));
+        market_data.set_feed_gapped(instrument, true);
+        Some(FeedHold {
+            message: format!(
+                "feed {instrument} lost {missing} message{}: publisher_sequence went from \
+                 {last_sequence} to {sequence}{}; cancelling open orders and \
+                 holding for {}s",
+                if missing == 1 { "" } else { "s" },
+                session_clause(session),
+                FEED_GAP_HOLD_NS / 1_000_000_000
+            ),
+            holds: true,
+            trigger: ActionTriggerType::FeedGap,
+        })
+    }
+
+    /// Release every feed whose hold has run out. Driven by the live loop's
+    /// own clock rather than by arriving data, so a feed that went quiet right
+    /// after its gap is still released on time.
+    fn release_expired(
+        &mut self,
+        market_data: &mut MarketDataEngine,
+        now_ns: u64,
+    ) -> Vec<FeedHold> {
+        let mut released = Vec::new();
+        for (instrument, tracked) in &mut self.feeds {
+            if tracked.hold_until_ns.is_none_or(|until| now_ns < until) {
+                continue;
+            }
+            tracked.hold_until_ns = None;
+            if !market_data.set_feed_gapped(instrument, false) {
+                continue;
+            }
+            released.push(FeedHold {
+                message: format!(
+                    "feed {instrument} valid again after its {}s hold for lost messages",
+                    FEED_GAP_HOLD_NS / 1_000_000_000
+                ),
+                holds: false,
+                trigger: ActionTriggerType::FeedGap,
+            });
+        }
+        released
+    }
 }
 
 /// A feed's book crossing or uncrossing since `before`, the strategy's
@@ -1768,6 +1982,181 @@ mod tests {
         );
     }
 
+    /// An envelope meta as the live stream carries it, for the sequence the
+    /// gap tracker reads.
+    fn envelope_meta(
+        instrument: &str,
+        publisher_sequence: Option<u64>,
+        session: &str,
+    ) -> EnvelopeMeta {
+        EnvelopeMeta {
+            feed_id: instrument.to_owned(),
+            exchange: "OKX".to_owned(),
+            instrument: InstrumentId::from(instrument),
+            channel: "default".to_owned(),
+            publisher_sequence,
+            publisher_session_id: Some(session.to_owned()),
+            event_ts_ns: None,
+            received_ts_ns: None,
+            normalized_ts_ns: None,
+            published_ts_ns: None,
+        }
+    }
+
+    fn gap_test_engine() -> MarketDataEngine {
+        MarketDataEngine::from_signal_configs(
+            &[],
+            [InstrumentId::from("OKX.TEST")],
+            &SignalRegistry::with_builtins(),
+        )
+        .unwrap()
+    }
+
+    /// Every recorder numbers its envelopes per instrument from zero, one up
+    /// per envelope, so a jump is Core NATS having dropped something.
+    #[test]
+    fn a_publisher_sequence_gap_holds_its_feed_invalid_then_releases_it() {
+        let mut market_data = gap_test_engine();
+        let mut sequences = FeedSequences::default();
+        let okx = InstrumentId::from("OKX.TEST");
+        let now = 1_000_000_000_000;
+        let observe = |sequences: &mut FeedSequences,
+                       market_data: &mut MarketDataEngine,
+                       sequence: u64,
+                       at: u64| {
+            let meta = envelope_meta("OKX.TEST", Some(sequence), "okx-7-1790000000000000000");
+            sequences.observe(market_data, &okx, Some(&meta), at)
+        };
+
+        // The first envelope has nothing to compare against, and the ones
+        // that follow it in order change nothing.
+        assert_eq!(observe(&mut sequences, &mut market_data, 40, now), None);
+        assert_eq!(observe(&mut sequences, &mut market_data, 41, now), None);
+        assert!(!market_data.feed_is_gapped(&okx));
+
+        let hold = observe(&mut sequences, &mut market_data, 44, now).expect("a gap holds");
+        assert_eq!(
+            hold.message,
+            "feed OKX.TEST lost 2 messages: publisher_sequence went from 41 to 44 on \
+             publisher_session_id okx-7-1790000000000000000; cancelling open orders and \
+             holding for 10s"
+        );
+        assert!(hold.holds);
+        assert_eq!(hold.trigger, ActionTriggerType::FeedGap);
+        assert!(market_data.feed_is_gapped(&okx));
+        assert!(!market_data.feed_is_valid(&okx));
+
+        // Data keeps being applied while the feed is held, and a second gap
+        // inside the hold only pushes it out.
+        assert_eq!(observe(&mut sequences, &mut market_data, 45, now), None);
+        let again = observe(&mut sequences, &mut market_data, 47, now + 5_000_000_000)
+            .expect("a second gap holds");
+        assert!(again.message.contains("lost 1 message:"));
+
+        assert!(
+            sequences
+                .release_expired(&mut market_data, now + FEED_GAP_HOLD_NS)
+                .is_empty(),
+            "the second gap put the hold out to its own deadline"
+        );
+        assert!(market_data.feed_is_gapped(&okx));
+
+        let released =
+            sequences.release_expired(&mut market_data, now + 5_000_000_000 + FEED_GAP_HOLD_NS);
+        assert_eq!(
+            released
+                .iter()
+                .map(|hold| hold.message.as_str())
+                .collect::<Vec<_>>(),
+            ["feed OKX.TEST valid again after its 10s hold for lost messages"]
+        );
+        assert!(!released[0].holds);
+        assert!(!market_data.feed_is_gapped(&okx));
+        // Releasing an already released feed reports nothing.
+        assert!(
+            sequences
+                .release_expired(&mut market_data, now + 60_000_000_000)
+                .is_empty()
+        );
+    }
+
+    /// A recorder that restarted numbers from zero again, and a repeated or
+    /// reordered envelope is not a loss: neither holds the feed.
+    #[test]
+    fn a_restarted_publisher_or_a_repeat_is_not_a_gap() {
+        let mut market_data = gap_test_engine();
+        let mut sequences = FeedSequences::default();
+        let okx = InstrumentId::from("OKX.TEST");
+        let now = 1_000_000_000_000;
+        let observe = |sequences: &mut FeedSequences,
+                       market_data: &mut MarketDataEngine,
+                       sequence: u64,
+                       session: &str| {
+            let meta = envelope_meta("OKX.TEST", Some(sequence), session);
+            sequences.observe(market_data, &okx, Some(&meta), now)
+        };
+
+        assert_eq!(
+            observe(&mut sequences, &mut market_data, 900, "okx-7-1"),
+            None
+        );
+        // A new session starting far below the old sequence is a restart.
+        assert_eq!(
+            observe(&mut sequences, &mut market_data, 0, "okx-8-2"),
+            None
+        );
+        assert_eq!(
+            observe(&mut sequences, &mut market_data, 1, "okx-8-2"),
+            None
+        );
+        // A repeat, and a reordering behind the furthest seen.
+        assert_eq!(
+            observe(&mut sequences, &mut market_data, 1, "okx-8-2"),
+            None
+        );
+        assert_eq!(
+            observe(&mut sequences, &mut market_data, 2, "okx-8-2"),
+            None
+        );
+        assert!(observe(&mut sequences, &mut market_data, 1, "okx-8-2").is_none());
+        assert!(!market_data.feed_is_gapped(&okx));
+        // The furthest sequence still stands, so the next real gap is measured
+        // from it rather than from the reordered one.
+        let hold = observe(&mut sequences, &mut market_data, 5, "okx-8-2").expect("a gap holds");
+        assert!(hold.message.contains("lost 2 messages"), "{}", hold.message);
+    }
+
+    /// Replay has no envelopes, and an instrument the strategy does not read
+    /// has no feed to hold.
+    #[test]
+    fn a_feed_with_no_sequence_or_no_feed_is_never_held() {
+        let mut market_data = gap_test_engine();
+        let mut sequences = FeedSequences::default();
+        let okx = InstrumentId::from("OKX.TEST");
+        let now = 1_000_000_000_000;
+
+        assert_eq!(sequences.observe(&mut market_data, &okx, None, now), None);
+        let no_sequence = envelope_meta("OKX.TEST", None, "okx-7-1");
+        assert_eq!(
+            sequences.observe(&mut market_data, &okx, Some(&no_sequence), now),
+            None
+        );
+        assert!(!market_data.feed_is_gapped(&okx));
+
+        let other = InstrumentId::from("OKX.UNREAD");
+        let first = envelope_meta("OKX.UNREAD", Some(1), "okx-7-1");
+        let jumped = envelope_meta("OKX.UNREAD", Some(9), "okx-7-1");
+        assert_eq!(
+            sequences.observe(&mut market_data, &other, Some(&first), now),
+            None
+        );
+        assert_eq!(
+            sequences.observe(&mut market_data, &other, Some(&jumped), now),
+            None,
+            "an instrument with no feed is never held"
+        );
+    }
+
     #[test]
     fn data_older_than_thirty_seconds_marks_its_feed_stale_until_it_has_caught_up() {
         let mut market_data = MarketDataEngine::from_signal_configs(
@@ -1791,10 +2180,13 @@ mod tests {
         );
         assert_eq!(
             update_feed_age(&mut market_data, &update(STALE_FEED_AGE_NS + 1), now),
-            Some(FeedAgeChange::Stale {
-                instrument: okx.clone(),
-                age_ns: STALE_FEED_AGE_NS + 1,
-            })
+            Some(
+                FeedAgeChange::Stale {
+                    instrument: okx.clone(),
+                    age_ns: STALE_FEED_AGE_NS + 1,
+                }
+                .hold()
+            )
         );
         assert!(market_data.feed_is_stale(&okx));
         assert!(!market_data.feed_is_valid(&okx));
@@ -1816,10 +2208,13 @@ mod tests {
         assert!(market_data.feed_is_stale(&okx));
         assert_eq!(
             update_feed_age(&mut market_data, &update(FRESH_FEED_AGE_NS - 1), now),
-            Some(FeedAgeChange::Fresh {
-                instrument: okx.clone(),
-                age_ns: FRESH_FEED_AGE_NS - 1,
-            })
+            Some(
+                FeedAgeChange::Fresh {
+                    instrument: okx.clone(),
+                    age_ns: FRESH_FEED_AGE_NS - 1,
+                }
+                .hold()
+            )
         );
         assert!(!market_data.feed_is_stale(&okx));
         // A fresh feed tolerates data up to the stale limit.
