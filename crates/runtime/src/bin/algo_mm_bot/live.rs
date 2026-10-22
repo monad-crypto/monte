@@ -92,6 +92,7 @@ pub(super) fn run_live<V: LiveVenue>(
                     let cycles = match runtime.on_market_data_packet(
                         packet,
                         action_lifecycle_from_envelope(&envelope.meta, packet_receive_ts),
+                        Some(&envelope.meta),
                     ) {
                         Ok(cycles) => cycles,
                         Err(error) => {
@@ -460,6 +461,7 @@ impl<V: LiveVenue> LiveRuntime<V> {
         &mut self,
         packet: MarketDataPacket,
         action_lifecycle_timestamps: ActionLifecycleTimestamps,
+        envelope: Option<&EnvelopeMeta>,
     ) -> Result<Vec<StrategyEngineCycle>, CliError> {
         let mut cycles = Vec::new();
         let now = now_timestamp_ns();
@@ -497,7 +499,7 @@ impl<V: LiveVenue> LiveRuntime<V> {
             self.record_order_event_cycles(&order_event_cycles);
         }
         log_stale_order_removals(&mut self.runner.engine, &mut self.strategy_log, "live", now);
-        for change in feed_cross_changes(&self.runner.engine, &crossed_before) {
+        for change in feed_cross_changes(&self.runner.engine, &crossed_before, envelope) {
             println!("live {}", change.message());
             self.status_dirty = true;
             if change.is_crossed() {

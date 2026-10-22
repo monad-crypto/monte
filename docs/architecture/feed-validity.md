@@ -124,13 +124,25 @@ When one of a strategy's feeds becomes crossed, the strategy:
 
 1. treats the feed as invalid, so no Actor runs;
 2. cancels every open order, recorded with action trigger `crossed_book`;
-3. in live and shadow, logs `live feed <instrument> crossed: best bid <bid>
-   above best ask <ask>; ...` and writes the same as an error to the strategy
-   log.
+3. in live and shadow, logs `live feed <instrument> crossed at
+   publisher_sequence <sequence>, publisher_session_id <session>: best bid
+   <bid> above best ask <ask>; ...` and writes the same as an error to the
+   strategy log. Those name the live envelope whose updates crossed the book,
+   as the envelope itself names them, so the message that did it can be found
+   on the live stream or in the archive, where the recorder writes the same
+   counter as `sequenceNumber`. The sequence counts from zero per publisher
+   session and so names an envelope only together with the session; two
+   crossings whose sessions differ came from different recorder processes.
+   Either is left out when the envelope did not carry it, and both are left out
+   in replay, which has no envelopes.
 
 Updates keep being applied. The feed is valid again as soon as an update leaves
-it uncrossed, which logs `live feed <instrument> uncrossed` and writes the same
-as info to the strategy log, and the strategy requotes in the mode it was in.
+it uncrossed, which logs `live feed <instrument> uncrossed at
+publisher_sequence <sequence>, publisher_session_id <session>` and writes the
+same as info to the strategy log, and the strategy requotes in the mode it was
+in. The uncrossed line names its envelope the same way the crossed line does,
+so the pair brackets the envelopes to read back: the one that broke the book,
+and the one that happened to correct it.
 
 An order-by-order feed rarely gets here. Each trade or resting order removes
 the orders crossing it as the update is applied, which logs a `WARN` line (see

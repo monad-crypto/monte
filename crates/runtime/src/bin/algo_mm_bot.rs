@@ -566,6 +566,7 @@ fn run_shadow_live_loop(
                         .on_market_data_packet(
                             packet,
                             action_lifecycle_from_envelope(&envelope.meta, packet_receive_ts),
+                            Some(&envelope.meta),
                         )
                         .map_err(|error| CliError::Shadow(format!("{error:?}")))?;
                     stats.record_market_cycles(&cycles);
@@ -845,6 +846,7 @@ impl ShadowRuntime {
         &mut self,
         packet: MarketDataPacket,
         action_lifecycle_timestamps: ActionLifecycleTimestamps,
+        envelope: Option<&EnvelopeMeta>,
     ) -> Result<Vec<StrategyEngineCycle>, CliError> {
         let mut cycles = Vec::new();
         let now = now_timestamp_ns();
@@ -882,7 +884,7 @@ impl ShadowRuntime {
             "shadow-live",
             now,
         );
-        for change in feed_cross_changes(&self.runner.engine, &crossed_before) {
+        for change in feed_cross_changes(&self.runner.engine, &crossed_before, envelope) {
             println!("shadow-live {}", change.message());
             self.status_dirty = true;
             if change.is_crossed() {
@@ -1107,9 +1109,11 @@ enum FeedCrossChange {
         instrument: InstrumentId,
         bid: f64,
         ask: f64,
+        origin: EnvelopeOrigin,
     },
     Uncrossed {
         instrument: InstrumentId,
+        origin: EnvelopeOrigin,
     },
 }
 
@@ -1120,10 +1124,14 @@ impl FeedCrossChange {
                 instrument,
                 bid,
                 ask,
+                origin,
             } => format!(
-                "feed {instrument} crossed: best bid {bid} above best ask {ask}; cancelling open orders and holding until it uncrosses"
+                "feed {instrument} crossed{}: best bid {bid} above best ask {ask}; cancelling open orders and holding until it uncrosses",
+                origin.clause()
             ),
-            Self::Uncrossed { instrument } => format!("feed {instrument} uncrossed"),
+            Self::Uncrossed { instrument, origin } => {
+                format!("feed {instrument} uncrossed{}", origin.clause())
+            }
         }
     }
 
@@ -1132,26 +1140,73 @@ impl FeedCrossChange {
     }
 }
 
+/// The live envelope a change came from, named as the envelope itself names
+/// it, so a log line can be taken straight to the live stream or to the
+/// archive, where the recorder writes the same counter as `sequenceNumber`.
+/// The sequence counts from zero per publisher session, so it names an
+/// envelope only together with the session it belongs to: two lines whose
+/// sessions differ came from different recorder processes.
+#[derive(Clone, Debug, Default, PartialEq)]
+struct EnvelopeOrigin {
+    publisher_sequence: Option<u64>,
+    publisher_session_id: Option<String>,
+}
+
+impl EnvelopeOrigin {
+    /// What `envelope` carried. Everything is `None` in a replay, which has no
+    /// envelopes, and for a live envelope that carried neither field.
+    fn of(envelope: Option<&EnvelopeMeta>) -> Self {
+        Self {
+            publisher_sequence: envelope.and_then(|meta| meta.publisher_sequence),
+            publisher_session_id: envelope.and_then(|meta| meta.publisher_session_id.clone()),
+        }
+    }
+
+    /// The origin as a clause to hang off a message, empty when unknown.
+    fn clause(&self) -> String {
+        let named = [
+            self.publisher_sequence
+                .map(|sequence| format!("publisher_sequence {sequence}")),
+            self.publisher_session_id
+                .as_ref()
+                .map(|session| format!("publisher_session_id {session}")),
+        ]
+        .into_iter()
+        .flatten()
+        .collect::<Vec<_>>();
+        if named.is_empty() {
+            return String::new();
+        }
+        format!(" at {}", named.join(", "))
+    }
+}
+
 /// The feeds that crossed or uncrossed between `before` and the engine's
 /// crossed feeds now. The engine cancels the orders; this only reports it.
-/// See docs/architecture/feed-validity.md.
+/// `envelope` is the one just applied, which is the one that crossed or
+/// uncrossed the book: a packet carries one instrument, so no other feed can
+/// have changed on it. See docs/architecture/feed-validity.md.
 fn feed_cross_changes(
     engine: &StrategyEngine,
     before: &BTreeSet<InstrumentId>,
+    envelope: Option<&EnvelopeMeta>,
 ) -> Vec<FeedCrossChange> {
     let after = engine.crossed_feeds();
+    let origin = EnvelopeOrigin::of(envelope);
     let crossed = after.difference(before).map(|instrument| {
         let feed = &engine.market_data.feeds[instrument];
         FeedCrossChange::Crossed {
             instrument: instrument.clone(),
             bid: feed.best_bid().map_or(f64::NAN, |level| level.price),
             ask: feed.best_ask().map_or(f64::NAN, |level| level.price),
+            origin: origin.clone(),
         }
     });
     let uncrossed = before
         .difference(after)
         .map(|instrument| FeedCrossChange::Uncrossed {
             instrument: instrument.clone(),
+            origin: origin.clone(),
         });
     crossed.chain(uncrossed).collect()
 }
@@ -1818,7 +1873,7 @@ mod tests {
 
         for instrument in ["OKX.XAUUSDTP", "BINANCE.XAUTUSDTP", "KURU.XAUT0USDC"] {
             runtime
-                .on_market_data_packet(snapshot(instrument, 2400.0, 2401.0), lifecycle)
+                .on_market_data_packet(snapshot(instrument, 2400.0, 2401.0), lifecycle, None)
                 .unwrap();
         }
         runtime.poll_venue().unwrap();
@@ -1826,7 +1881,7 @@ mod tests {
 
         // The traded book's best bid moves above its best ask.
         let cycles = runtime
-            .on_market_data_packet(snapshot("KURU.XAUT0USDC", 2402.0, 2401.0), lifecycle)
+            .on_market_data_packet(snapshot("KURU.XAUT0USDC", 2402.0, 2401.0), lifecycle, None)
             .unwrap();
         let records = cycles
             .iter()
@@ -1845,14 +1900,14 @@ mod tests {
 
         // A reference feed moving quotes nothing while the book is crossed.
         runtime
-            .on_market_data_packet(snapshot("OKX.XAUUSDTP", 2405.0, 2406.0), lifecycle)
+            .on_market_data_packet(snapshot("OKX.XAUUSDTP", 2405.0, 2406.0), lifecycle, None)
             .unwrap();
         runtime.poll_venue().unwrap();
         assert_eq!(open_orders(&runtime), 0, "nothing is quoted while crossed");
 
         // An uncrossed book releases the hold.
         runtime
-            .on_market_data_packet(snapshot("KURU.XAUT0USDC", 2400.0, 2401.0), lifecycle)
+            .on_market_data_packet(snapshot("KURU.XAUT0USDC", 2400.0, 2401.0), lifecycle, None)
             .unwrap();
         runtime.poll_venue().unwrap();
         assert!(runtime.runner.engine.feeds_valid());
@@ -1889,6 +1944,7 @@ mod tests {
                     ),
                 )),
                 lifecycle,
+                None,
             )
             .unwrap();
 
@@ -1904,6 +1960,7 @@ mod tests {
                     ),
                 ),
                 lifecycle,
+                None,
             )
             .unwrap();
 
@@ -1914,21 +1971,54 @@ mod tests {
 
     #[test]
     fn feed_cross_changes_name_the_crossed_prices() {
-        let crossed = FeedCrossChange::Crossed {
+        let session = "crystal-4120-1790000000000000000";
+        let origin = |publisher_sequence, publisher_session_id: Option<&str>| EnvelopeOrigin {
+            publisher_sequence,
+            publisher_session_id: publisher_session_id.map(str::to_owned),
+        };
+        let crossed = |origin| FeedCrossChange::Crossed {
             instrument: InstrumentId::from("CRYSTAL.MONUSDC"),
             bid: 0.021685,
             ask: 0.021556,
+            origin,
         };
+        let uncrossed = |origin| FeedCrossChange::Uncrossed {
+            instrument: InstrumentId::from("CRYSTAL.MONUSDC"),
+            origin,
+        };
+        // The envelope behind each change, named as the live stream names it:
+        // the sequence counts from zero per session, so the line carries the
+        // session that gives it a meaning. The pair brackets the envelopes to
+        // look at for a book that crossed and later came back.
+        let named = crossed(origin(Some(948_215), Some(session)));
         assert_eq!(
-            crossed.message(),
+            named.message(),
+            "feed CRYSTAL.MONUSDC crossed at publisher_sequence 948215, publisher_session_id crystal-4120-1790000000000000000: best bid 0.021685 above best ask 0.021556; cancelling open orders and holding until it uncrosses"
+        );
+        assert!(named.is_crossed());
+        assert_eq!(
+            uncrossed(origin(Some(948_402), Some(session))).message(),
+            "feed CRYSTAL.MONUSDC uncrossed at publisher_sequence 948402, publisher_session_id crystal-4120-1790000000000000000"
+        );
+        // Whatever the envelope carried, and nothing at all in a replay.
+        assert!(
+            crossed(origin(Some(948_215), None))
+                .message()
+                .starts_with("feed CRYSTAL.MONUSDC crossed at publisher_sequence 948215: ")
+        );
+        assert!(
+            crossed(origin(None, Some(session)))
+                .message()
+                .starts_with(
+                    "feed CRYSTAL.MONUSDC crossed at publisher_session_id crystal-4120-1790000000000000000: "
+                )
+        );
+        assert_eq!(
+            crossed(EnvelopeOrigin::default()).message(),
             "feed CRYSTAL.MONUSDC crossed: best bid 0.021685 above best ask 0.021556; cancelling open orders and holding until it uncrosses"
         );
-        assert!(crossed.is_crossed());
         assert_eq!(
-            FeedCrossChange::Uncrossed {
-                instrument: InstrumentId::from("CRYSTAL.MONUSDC")
-            }
-            .message(),
+            uncrossed(EnvelopeOrigin::default()).message(),
             "feed CRYSTAL.MONUSDC uncrossed"
         );
     }
@@ -1970,7 +2060,7 @@ mod tests {
         let now = now_timestamp_ns();
         for instrument in ["OKX.XAUUSDTP", "BINANCE.XAUTUSDTP", "KURU.XAUT0USDC"] {
             runtime
-                .on_market_data_packet(snapshot(instrument, now), lifecycle)
+                .on_market_data_packet(snapshot(instrument, now), lifecycle, None)
                 .unwrap();
         }
         runtime.poll_venue().unwrap();
@@ -1980,7 +2070,7 @@ mod tests {
         // A reference feed delivers data a minute old.
         let stale = now_timestamp_ns() - 60_000_000_000;
         let cycles = runtime
-            .on_market_data_packet(snapshot("OKX.XAUUSDTP", stale), lifecycle)
+            .on_market_data_packet(snapshot("OKX.XAUUSDTP", stale), lifecycle, None)
             .unwrap();
         assert!(
             cycles
@@ -1996,7 +2086,11 @@ mod tests {
 
         // Fresh data on another feed moves the book but quotes nothing.
         runtime
-            .on_market_data_packet(snapshot("KURU.XAUT0USDC", now_timestamp_ns()), lifecycle)
+            .on_market_data_packet(
+                snapshot("KURU.XAUT0USDC", now_timestamp_ns()),
+                lifecycle,
+                None,
+            )
             .unwrap();
         runtime.poll_venue().unwrap();
         assert_eq!(
@@ -2007,7 +2101,11 @@ mod tests {
 
         // Fresh data on the stale feed releases the hold.
         runtime
-            .on_market_data_packet(snapshot("OKX.XAUUSDTP", now_timestamp_ns()), lifecycle)
+            .on_market_data_packet(
+                snapshot("OKX.XAUUSDTP", now_timestamp_ns()),
+                lifecycle,
+                None,
+            )
             .unwrap();
         runtime.poll_venue().unwrap();
         assert!(runtime.runner.engine.feeds_valid());
