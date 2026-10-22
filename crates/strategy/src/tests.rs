@@ -1168,10 +1168,11 @@ fn market_data_engine_reads_no_crossing_from_an_emptied_level() {
     assert!(engine.take_stale_order_removals().is_empty());
 }
 
-/// A batch is applied level by level in the order the venue sent it, so a
-/// batch that both raises a bid and pulls the ask it crosses lands uncrossed.
+/// A crossing the batch cannot explain is still dropped: the stale bid is on
+/// no delta in the batch, so applying the whole batch leaves it crossing the
+/// ask the batch rests.
 #[test]
-fn market_data_engine_uncrosses_each_level_of_a_batch() {
+fn market_data_engine_uncrosses_what_a_batch_leaves_crossed() {
     let instrument = InstrumentId::from("COINBASE.MONUSD");
     let mut engine = engine_with_a_stale_level(&instrument);
     engine.record_stale_order_removals();
@@ -1207,6 +1208,81 @@ fn market_data_engine_leaves_order_by_order_levels_to_the_order_rule() {
     ));
 
     assert_eq!(best_prices(&engine, &instrument), (0.0215, 0.0211));
+    assert!(engine.take_stale_order_removals().is_empty());
+}
+
+/// A batch is one venue message and the venue's book does not cross, so a
+/// batch that raises a bid through an ask carries that ask's removal too.
+/// Judging the book only once the batch is fully applied lets the venue's own
+/// cancel clear the crossing, so nothing is reported stale and the result does
+/// not depend on the order the venue listed the changes in.
+#[test]
+fn market_data_engine_lets_a_batch_cancel_the_levels_its_own_bid_crosses() {
+    for bid_first in [true, false] {
+        let instrument = InstrumentId::from("COINBASE.MONUSD");
+        let mut engine = MarketDataEngine::from_signal_configs(
+            &[],
+            vec![instrument.clone()],
+            &SignalRegistry::with_builtins(),
+        )
+        .unwrap();
+        engine.on_packet(MarketDataPacket::book_snapshot(BookSnapshot::new(
+            1,
+            instrument.clone(),
+            vec![FeedBookLevel::aggregate(100.0, 1.0)],
+            vec![
+                FeedBookLevel::aggregate(101.0, 1.0),
+                FeedBookLevel::aggregate(102.0, 1.0),
+                FeedBookLevel::aggregate(103.0, 1.0),
+            ],
+        )));
+        engine.record_stale_order_removals();
+
+        let add_bid = BookUpdate::new(2, Side::Buy, 102.0, 0.0, 1.0);
+        let cancel_101 = BookUpdate::new(2, Side::Sell, 101.0, 1.0, 0.0);
+        let cancel_102 = BookUpdate::new(2, Side::Sell, 102.0, 1.0, 0.0);
+        let updates = match bid_first {
+            true => vec![add_bid, cancel_101, cancel_102],
+            false => vec![cancel_101, cancel_102, add_bid],
+        };
+        engine.on_packet(MarketDataPacket::multi_level_book_update(
+            instrument.clone(),
+            algo_mm_feed::MultiLevelBookUpdate::new(2, updates),
+        ));
+
+        assert_eq!(
+            best_prices(&engine, &instrument),
+            (102.0, 103.0),
+            "{bid_first}"
+        );
+        assert!(
+            engine.take_stale_order_removals().is_empty(),
+            "the batch's own cancels cleared it, so nothing is stale (bid_first={bid_first})"
+        );
+    }
+}
+
+/// Evidence is read back from the book, not from the deltas: a level an
+/// earlier delta in the batch filled and a later one emptied rests nowhere and
+/// proves nothing.
+#[test]
+fn market_data_engine_reads_no_crossing_from_a_level_the_batch_undid() {
+    let instrument = InstrumentId::from("COINBASE.MONUSD");
+    let mut engine = engine_with_a_stale_level(&instrument);
+    engine.record_stale_order_removals();
+
+    engine.on_packet(MarketDataPacket::multi_level_book_update(
+        instrument.clone(),
+        algo_mm_feed::MultiLevelBookUpdate::new(
+            2,
+            vec![
+                BookUpdate::new(2, Side::Sell, 0.0213, 0.0, 5.0),
+                BookUpdate::new(2, Side::Sell, 0.0213, 5.0, 0.0),
+            ],
+        ),
+    ));
+
+    assert_eq!(best_prices(&engine, &instrument), (0.0215, 0.0216));
     assert!(engine.take_stale_order_removals().is_empty());
 }
 

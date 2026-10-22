@@ -421,29 +421,58 @@ impl Feed {
     /// Apply `update` and drop whatever it crosses on the other side. A level
     /// venue sends absolute quantities per price and never a book that
     /// crosses, so a level left resting through the other side is one whose
-    /// removal this feed missed: the venue would have matched it. Returns what
-    /// was dropped, for an operator to see.
+    /// removal this feed missed: the venue would have matched it. A delta that
+    /// empties its own level leaves nothing resting and proves nothing.
+    /// Returns what was dropped, for an operator to see.
     pub fn apply_book_update_uncrossed(
         &mut self,
         update: &BookUpdate,
     ) -> Option<StaleOrderRemoval> {
         self.apply_book_update(update);
-        let evidence = CrossingEvidence::of_book_update(update)?;
+        let evidence = self.resting_level_evidence(update)?;
         self.remove_stale_orders(update.timestamp, evidence)
     }
 
-    /// `apply_book_update_uncrossed` for each level in `update`, in the order
-    /// the venue sent them: a batch that raises a bid and pulls the ask it
-    /// crossed lands the same either way round.
+    /// Apply every level in `update`, then drop whatever the batch still
+    /// leaves crossed.
+    ///
+    /// The batch is one venue message, and the venue's own book does not
+    /// cross, so its levels are consistent with each other: a batch that
+    /// raises a bid through an ask carries that ask's removal too. Judging the
+    /// book only once the whole batch is applied lets the venue's own removal
+    /// clear the crossing, and leaves this rule for what the batch cannot
+    /// explain — a level whose removal never arrived. That also makes the
+    /// result independent of the order the venue happened to list the changes.
+    ///
+    /// Evidence is read back from the book rather than from the deltas, since
+    /// a later delta in the same batch may have emptied a level an earlier one
+    /// filled.
     pub fn apply_multi_level_book_update_uncrossed(
         &mut self,
         update: &MultiLevelBookUpdate,
     ) -> Vec<StaleOrderRemoval> {
+        self.apply_multi_level_book_update(update);
         update
             .updates
             .iter()
-            .filter_map(|level_update| self.apply_book_update_uncrossed(level_update))
+            .filter_map(|level_update| {
+                let evidence = self.resting_level_evidence(level_update)?;
+                self.remove_stale_orders(update.timestamp, evidence)
+            })
             .collect()
+    }
+
+    /// The evidence `update`'s price carries now, if the book still has a
+    /// level resting there once everything around it has been applied.
+    fn resting_level_evidence(&self, update: &BookUpdate) -> Option<CrossingEvidence> {
+        let resting = match update.side {
+            Side::Buy => self.buy_book.quantity_at(update.price),
+            Side::Sell => self.sell_book.quantity_at(update.price),
+        };
+        (resting > 0.0).then_some(CrossingEvidence::RestingOrder {
+            side: update.side,
+            price: update.price,
+        })
     }
 
     pub fn apply_order_book_update(&mut self, update: &OrderBookUpdate) {
@@ -650,16 +679,6 @@ impl CrossingEvidence {
         (update.order_qty_after > 0.0).then_some(Self::RestingOrder {
             side: update.book_update.side,
             price: update.book_update.price,
-        })
-    }
-
-    /// The same for a level venue's delta, which carries the quantity left at
-    /// a price rather than an order. A delta that empties the level proves
-    /// nothing.
-    pub fn of_book_update(update: &BookUpdate) -> Option<Self> {
-        (update.qty_after > 0.0).then_some(Self::RestingOrder {
-            side: update.side,
-            price: update.price,
         })
     }
 

@@ -170,12 +170,24 @@ it:
 | An ask | Bid levels above P |
 | A bid | Ask levels below P |
 
-Comparisons are strict, so a locked book is left alone, and a delta that empties
-its level proves nothing. A batch is applied level by level in the order the
-venue sent it, so a batch that both raises a bid and pulls the ask it crossed
-lands uncrossed either way round. `Feed::apply_book_update_uncrossed` applies
-the rule, from the same `CrossingEvidence` the order rule uses, and the removal
-is logged the same way, naming levels rather than orders:
+Comparisons are strict, so a locked book is left alone, and a delta that leaves
+its level empty proves nothing.
+
+A batch of levels is one venue message, and the venue's own book does not
+cross, so the levels in it are consistent with each other: a batch that raises
+a bid through an ask carries that ask's removal too. The batch is applied in
+full and only then judged, so the venue's own removal clears the crossing and
+this rule is left for what the batch cannot explain — a level whose removal
+never arrived. That also makes the result independent of the order the venue
+listed the changes in, and keeps a routine move of the market from being
+reported as a missed removal. Whether a level rests is read back from the book
+rather than from the delta, since a later delta in the same batch may have
+emptied a level an earlier one filled.
+
+`Feed::apply_book_update_uncrossed` and
+`Feed::apply_multi_level_book_update_uncrossed` apply the rule, from the same
+`CrossingEvidence` the order rule uses, and the removal is logged the same way,
+naming levels rather than orders:
 
 ```text
 feed COINBASE.BTCUSD removed 1 stale bid level (0.026 at 81453.3) crossed by an ask resting at 81440.69
