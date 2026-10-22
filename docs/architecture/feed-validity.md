@@ -210,9 +210,9 @@ see [What does not make a feed invalid](#what-does-not-make-a-feed-invalid).
 
 - **Strategy status** (`strategy.<id>.status`): `feeds_valid`, and a `feeds`
   list with `valid`, `stale`, `crossed`, and `gapped` per instrument.
-- **Viewer**: a held strategy is badged `crossed`, `stale`, or `unseeded`,
-  naming the feeds holding it; an unseeded ladder is marked rather than shown as
-  a thin book.
+- **Viewer**: a held strategy is badged `crossed`, `stale`, `gapped`, or
+  `unseeded`, naming the feeds holding it; an unseeded ladder is marked rather
+  than shown as a thin book.
 - **Strategy log** (the viewer's log pane and the strategy log file): going
   stale or crossed is an `ERROR` line, becoming fresh or uncrossed an `INFO`
   line, and a feed removing stale orders a `WARN` line. "Errors only" hides the
