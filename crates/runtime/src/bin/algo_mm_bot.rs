@@ -549,7 +549,9 @@ fn run_shadow_live_loop(
 ) -> Result<String, CliError> {
     loop {
         drain_shadow_controls(runtime, comms, stats)?;
-        runtime.release_expired_feed_holds(now_timestamp_ns());
+        if runtime.release_expired_feed_holds(now_timestamp_ns()) {
+            runtime.publish_status_if_due(comms, now_timestamp_ns());
+        }
         let Some(message) = client
             .next_message_timeout(LIVE_NATS_POLL_TIMEOUT)
             .map_err(|error| CliError::Shadow(format!("{error:#}")))?
@@ -845,20 +847,23 @@ impl ShadowRuntime {
     /// Let go of any feed whose hold for lost messages has run out. Driven by
     /// the loop's clock rather than by arriving data, so a feed that went quiet
     /// right after its gap still comes back on time. Releasing cancels nothing:
-    /// the strategy requotes on its next packet.
-    fn release_expired_feed_holds(&mut self, now_ns: u64) {
-        for hold in self
+    /// the strategy requotes on its next packet. Returns whether any feed was
+    /// released, which the loop publishes a status for: this runs on the idle
+    /// path, where no packet follows to carry the change out.
+    fn release_expired_feed_holds(&mut self, now_ns: u64) -> bool {
+        let released = self
             .feed_sequences
-            .release_expired(&mut self.runner.engine.market_data, now_ns)
-        {
+            .release_expired(&mut self.runner.engine.market_data, now_ns);
+        for hold in &released {
             report_feed_hold(
-                &hold,
+                hold,
                 "shadow-live",
                 &mut self.strategy_log,
                 &mut self.status_dirty,
                 now_ns,
             );
         }
+        !released.is_empty()
     }
 
     /// Take one envelope: account for its publisher sequence, then apply the
@@ -2234,6 +2239,13 @@ mod tests {
             .on_envelope(envelope(6, snapshot()), now_timestamp_ns())
             .unwrap();
         assert!(runtime.runner.engine.market_data.feed_is_gapped(&okx));
+
+        // Releasing happens on the loop's clock, where no packet follows to
+        // publish the status, so the release has to report itself.
+        let past_hold = now_timestamp_ns() + FEED_GAP_HOLD_NS;
+        assert!(runtime.release_expired_feed_holds(past_hold));
+        assert!(!runtime.runner.engine.market_data.feed_is_gapped(&okx));
+        assert!(!runtime.release_expired_feed_holds(past_hold));
     }
 
     #[test]

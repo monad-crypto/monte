@@ -72,7 +72,9 @@ pub(super) fn run_live<V: LiveVenue>(
         if let Some(summary) = maybe_handle_cancel_reject_policy(&mut runtime, &mut stats)? {
             return Ok(summary);
         }
-        runtime.release_expired_feed_holds(now_timestamp_ns());
+        if runtime.release_expired_feed_holds(now_timestamp_ns()) {
+            runtime.publish_status_if_due(&comms, now_timestamp_ns());
+        }
 
         let message = match client.next_message_timeout(LIVE_NATS_POLL_TIMEOUT) {
             Ok(Some(message)) => message,
@@ -460,20 +462,23 @@ impl<V: LiveVenue> LiveRuntime<V> {
     /// Let go of any feed whose hold for lost messages has run out. Driven by
     /// the loop's clock rather than by arriving data, so a feed that went quiet
     /// right after its gap still comes back on time. Releasing cancels nothing:
-    /// the strategy requotes on its next packet.
-    fn release_expired_feed_holds(&mut self, now_ns: u64) {
-        for hold in self
+    /// the strategy requotes on its next packet. Returns whether any feed was
+    /// released, which the loop publishes a status for: this runs on the idle
+    /// path, where no packet follows to carry the change out.
+    fn release_expired_feed_holds(&mut self, now_ns: u64) -> bool {
+        let released = self
             .feed_sequences
-            .release_expired(&mut self.runner.engine.market_data, now_ns)
-        {
+            .release_expired(&mut self.runner.engine.market_data, now_ns);
+        for hold in &released {
             report_feed_hold(
-                &hold,
+                hold,
                 "live",
                 &mut self.strategy_log,
                 &mut self.status_dirty,
                 now_ns,
             );
         }
+        !released.is_empty()
     }
 
     /// Take one envelope: account for its publisher sequence, then apply the
