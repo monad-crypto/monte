@@ -683,8 +683,9 @@ fn resting_order_removes_stale_real_orders_on_the_other_side() {
 }
 
 /// The simulator looks up crossed orders by level-key range; it must find
-/// exactly the orders a scan with `CrossingEvidence::crosses` finds,
-/// including orders at the evidence's own price, which stay.
+/// exactly the orders a scan with `CrossingEvidence::crosses` finds:
+/// orders at the evidence's own price stay, negative and zero prices sort
+/// below positive ones, and nothing crosses a NaN.
 #[test]
 fn crossed_order_lookup_matches_a_full_scan() {
     let mut simulator = perpl_simulator();
@@ -697,12 +698,17 @@ fn crossed_order_lookup_matches_a_full_scan() {
             level(100.0, "b100"),
             level(99.9, "b99.9"),
             level(1.0, "b1"),
+            level(-1.0, "b-1"),
+            level(f64::NAN, "bNaN"),
         ],
         vec![
+            level(-1.0, "a-1"),
+            level(-0.0, "a-0"),
             level(0.5, "a0.5"),
             level(100.0, "a100"),
             level(100.1, "a100.1"),
             level(500.0, "a500"),
+            level(f64::NAN, "aNaN"),
         ],
     ));
     for evidence in [
@@ -717,6 +723,7 @@ fn crossed_order_lookup_matches_a_full_scan() {
         },
         CrossingEvidence::Trade { price: 0.1 },
         CrossingEvidence::Trade { price: 1_000.0 },
+        CrossingEvidence::Trade { price: f64::NAN },
     ] {
         let mut scanned = simulator
             .resting_orders()

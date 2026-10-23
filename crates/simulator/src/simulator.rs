@@ -72,6 +72,9 @@ enum DueAction {
     OrderEvent(usize),
 }
 
+/// A level's side and price. The price is stored in `f64::total_cmp` order
+/// (negative prices first, NaN last), so on each side the keys sort by price
+/// for every price, and a price range is one range of keys.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 struct LevelKey {
     side: u8,
@@ -79,10 +82,17 @@ struct LevelKey {
 }
 
 impl LevelKey {
+    const SIGN: u64 = 1 << 63;
+
     fn new(side: Side, price: f64) -> Self {
+        let bits = price.to_bits();
         Self {
             side: side_rank(side),
-            price: price.to_bits(),
+            price: if bits & Self::SIGN == 0 {
+                bits | Self::SIGN
+            } else {
+                !bits
+            },
         }
     }
 
@@ -94,12 +104,15 @@ impl LevelKey {
     }
 
     fn price(self) -> f64 {
-        f64::from_bits(self.price)
+        f64::from_bits(if self.price & Self::SIGN == 0 {
+            !self.price
+        } else {
+            self.price & !Self::SIGN
+        })
     }
 
-    /// The keys on `side` priced within `prices`. Positive prices sort the
-    /// same as their bits, so an unbounded end is the side's first or last
-    /// key.
+    /// The keys on `side` priced within `prices`. An unbounded end is the
+    /// side's first or last key.
     fn range(side: Side, (low, high): (Bound<f64>, Bound<f64>)) -> (Bound<Self>, Bound<Self>) {
         let key = |price| Self::new(side, price);
         let first = Self {
@@ -1606,12 +1619,15 @@ impl OrderKeyedBook for OrderBookExchangeSimulator {
     }
 
     /// Level keys sort by side, then price, so each side's crossed prices
-    /// are one range of keys.
+    /// are one range of keys. Each level found is still checked with
+    /// `crosses`, so the range only narrows the search: a level the rule
+    /// does not cross, such as one priced NaN, is never removed.
     fn orders_crossed_by(&self, evidence: CrossingEvidence) -> Vec<OrderId> {
         [Side::Buy, Side::Sell]
             .into_iter()
             .filter_map(|side| Some((side, evidence.crossed_prices(side)?)))
             .flat_map(|(side, prices)| self.real_queues.range(LevelKey::range(side, prices)))
+            .filter(|(key, _)| evidence.crosses(key.side(), key.price()))
             .flat_map(|(_, queue)| queue.iter().cloned())
             .collect()
     }
