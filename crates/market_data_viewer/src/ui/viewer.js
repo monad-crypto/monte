@@ -4,6 +4,8 @@ const URL_PARAM_TAB = "tab";
 const URL_PARAM_LOG = "log";
 const TABS = ["markets", "strategies", "combined"];
 const LOG_LINE_LIMIT = 2000;
+// Every venue that reports a transaction hash is on Monad mainnet.
+const TX_EXPLORER_URL = "https://monadvision.com/tx/";
 const books = new Map();
 const feeds = new Map();
 const strategies = new Map();
@@ -466,6 +468,12 @@ function logLineVisible(line) {
 // the log as in the ladder. Fills keep their own colour; everything else falls
 // back to its level.
 const LOG_SIDE_CLASS = {
+  "ack:buy": "log-bid",
+  "ack:sell": "log-ask",
+  "cancel_ack:buy": "log-bid",
+  "cancel_ack:sell": "log-ask",
+  "modify_ack:buy": "log-bid",
+  "modify_ack:sell": "log-ask",
   "submit:buy": "log-bid",
   "submit:sell": "log-ask",
   "cancel:buy": "log-bid",
@@ -484,8 +492,13 @@ function renderLogLine(line) {
   ].filter(Boolean).join("\n");
   const classes = `log-line log-${escapeHtml(line.level)}${kindClass ? ` ${kindClass}` : ""}`;
   return `<div class="${classes}"${title ? ` title="${escapeHtml(title)}"` : ""}>
-    <span class="log-time">${escapeHtml(formatLogTime(line.timestamp_ns))}</span><span class="log-text">${escapeHtml(line.text)}</span>
+    <span class="log-time">${escapeHtml(formatLogTime(line.timestamp_ns))}</span><span class="log-text">${escapeHtml(line.text)}</span>${renderLogTx(line.transaction_hash)}
   </div>`;
+}
+
+function renderLogTx(hash) {
+  if (!/^0x[0-9a-fA-F]{64}$/.test(hash ?? "")) return `<span class="log-tx"></span>`;
+  return `<a class="log-tx" href="${TX_EXPLORER_URL}${hash}" target="_blank" rel="noopener noreferrer">${hash.slice(0, 10)}…</a>`;
 }
 
 function formatLogTime(timestampNs) {

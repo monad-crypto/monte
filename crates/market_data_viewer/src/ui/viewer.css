@@ -393,11 +393,13 @@ button.active {
 .log-line {
   display: grid;
   gap: 12px;
-  grid-template-columns: 13ch 1fr;
+  grid-template-columns: 13ch 1fr auto;
   padding: 1px 10px;
 }
 .log-line:hover { background: var(--nav-bg); }
 .log-time { color: var(--muted); }
+.log-tx { color: var(--muted); }
+.log-tx:hover { color: inherit; }
 .log-text { white-space: pre-wrap; word-break: break-word; }
 .log-error .log-text { color: var(--log-error); font-weight: 650; }
 /* Notes are about the log itself, not the market, so they stay out of the warm

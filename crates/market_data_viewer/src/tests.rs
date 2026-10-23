@@ -260,7 +260,11 @@ fn keeps_strategy_log_lines_for_history_requests() {
     assert!(event.starts_with("event: strategy_log\n"));
     let history = shared.strategy_log("Strategy:test");
     assert_eq!(history.lines.len(), 1);
-    assert_eq!(history.lines[0].text, "SUB Bid 120 MON @ 0.0341 USDC");
+    assert_eq!(history.lines[0].text, "ACK SUB Bid 120 MON @ 0.0341 USDC");
+    assert_eq!(
+        history.lines[0].transaction_hash.as_deref(),
+        Some("0xsubmit")
+    );
     assert!(shared.strategy_log("Strategy:other").lines.is_empty());
 }
 
@@ -308,14 +312,14 @@ fn strategy_log_batch(sequence: u64) -> StrategyLogBatch {
         "sequence": sequence,
         "entries": [{
             "timestamp_ns": 1780000000000000000_u64,
-            "kind": "submit",
+            "kind": "ack",
             "internal_order_id": "c1",
             "instrument": "KURU.MONUSDC",
             "side": "buy",
             "price": 0.0341,
             "quantity": 120.0,
             "message": null,
-            "transaction_hash": null
+            "transaction_hash": "0xsubmit"
         }]
     }))
     .unwrap()

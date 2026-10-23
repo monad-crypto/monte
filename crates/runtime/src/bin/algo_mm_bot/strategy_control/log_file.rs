@@ -129,8 +129,8 @@ mod tests {
         file.write_batch(&batch(
             4,
             vec![
-                entry(StrategyLogKind::Submit, 0.0341),
-                entry(StrategyLogKind::Cancel, 0.0342),
+                entry(StrategyLogKind::Ack, 0.0341),
+                entry(StrategyLogKind::CancelAck, 0.0342),
             ],
         ))
         .unwrap();
@@ -143,10 +143,10 @@ mod tests {
             .collect();
         assert_eq!(lines.len(), 2);
         assert_eq!(lines[0]["sequence"], 4);
-        assert_eq!(lines[0]["kind"], "submit");
+        assert_eq!(lines[0]["kind"], "ack");
         assert_eq!(lines[0]["price"], 0.0341);
         assert_eq!(lines[0]["instrument"], "KURU.MONUSDC");
-        assert_eq!(lines[1]["kind"], "cancel");
+        assert_eq!(lines[1]["kind"], "cancel_ack");
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
@@ -154,7 +154,7 @@ mod tests {
     fn appends_later_batches_and_reopens_the_same_session_file() {
         let dir = temp_dir("append");
         let mut file = StrategyLogFile::open(&dir, "s1").unwrap();
-        file.write_batch(&batch(1, vec![entry(StrategyLogKind::Submit, 1.0)]))
+        file.write_batch(&batch(1, vec![entry(StrategyLogKind::Ack, 1.0)]))
             .unwrap();
         file.write_batch(&batch(2, vec![entry(StrategyLogKind::Fill, 2.0)]))
             .unwrap();
@@ -162,7 +162,7 @@ mod tests {
 
         let mut reopened = StrategyLogFile::open(&dir, "s1").unwrap();
         reopened
-            .write_batch(&batch(3, vec![entry(StrategyLogKind::Cancel, 3.0)]))
+            .write_batch(&batch(3, vec![entry(StrategyLogKind::CancelAck, 3.0)]))
             .unwrap();
 
         let body = std::fs::read_to_string(dir.join("s1.jsonl")).unwrap();

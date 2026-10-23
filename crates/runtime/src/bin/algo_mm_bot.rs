@@ -753,30 +753,15 @@ fn order_event_cycles_change_order_state(cycles: &[StrategyEngineOrderEventCycle
     })
 }
 
-fn market_cycle_log_entries(
-    cycles: &[StrategyEngineCycle],
-) -> Vec<strategy_control::StrategyLogEntry> {
-    cycles
-        .iter()
-        .flat_map(|cycle| strategy_control::action_entries(&cycle.action_records))
-        .collect()
-}
-
-/// The order event first, then the actions it triggered.
+/// Orders are logged from the venue's answers, not the actions that asked.
 fn order_event_cycle_log_entries(
     cycles: &[StrategyEngineOrderEventCycle],
     orders: &OrderManager,
 ) -> Vec<strategy_control::StrategyLogEntry> {
     cycles
         .iter()
-        .flat_map(|cycle| {
-            cycle
-                .applied_order_event
-                .as_ref()
-                .and_then(|event| strategy_control::order_event_entry(event, orders))
-                .into_iter()
-                .chain(strategy_control::action_entries(&cycle.action_records))
-        })
+        .filter_map(|cycle| cycle.applied_order_event.as_ref())
+        .filter_map(|event| strategy_control::order_event_entry(event, orders))
         .collect()
 }
 
@@ -1046,7 +1031,6 @@ impl ShadowRuntime {
             record_action_diagnostics(&mut self.action_diagnostics, &cycle.action_records);
             self.last_metrics = cycle.metrics;
         }
-        self.strategy_log.publish(market_cycle_log_entries(cycles));
     }
 
     fn record_order_event_cycles(&mut self, cycles: &[StrategyEngineOrderEventCycle]) {

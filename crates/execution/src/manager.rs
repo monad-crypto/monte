@@ -297,6 +297,7 @@ impl OrderManager {
             created_timestamp: timestamp,
             updated_timestamp: timestamp,
             parent_internal_order_id,
+            replaced_by: None,
             fill_ids: BTreeSet::new(),
         };
         self.index_resting_order(&order);
@@ -480,6 +481,8 @@ impl OrderManager {
             post_only: parent.post_only,
         };
         let submit = self.insert_pending_submit(draft, Some(internal_order_id.clone()), timestamp);
+        self.orders.get_mut(internal_order_id).unwrap().replaced_by =
+            Some(submit.internal_order_id.clone());
         Ok(OrderRequest::Replace(ReplaceOrderRequest {
             cancel,
             submit,

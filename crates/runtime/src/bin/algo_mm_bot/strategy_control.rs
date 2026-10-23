@@ -12,7 +12,7 @@ mod log;
 mod log_file;
 #[path = "strategy_control/snapshot.rs"]
 mod snapshot;
-pub(crate) use log::{StrategyLog, StrategyLogEntry, action_entries, order_event_entry};
+pub(crate) use log::{StrategyLog, StrategyLogEntry, order_event_entry};
 pub(crate) use log_file::NO_LOG_DIR;
 pub(crate) use snapshot::StrategyActionDiagnostics;
 pub(crate) use snapshot::{StrategyStatusContext, StrategyStatusSnapshot, build_status_snapshot};
@@ -501,7 +501,7 @@ mod tests {
             )
         });
 
-        tx.send(TelemetryMessage::Log(batch(1, StrategyLogKind::Submit)))
+        tx.send(TelemetryMessage::Log(batch(1, StrategyLogKind::Ack)))
             .unwrap();
         tx.send(TelemetryMessage::Log(batch(2, StrategyLogKind::Fill)))
             .unwrap();
@@ -518,7 +518,7 @@ mod tests {
             .collect();
         assert_eq!(lines.len(), 2);
         assert_eq!(lines[0]["sequence"], 1);
-        assert_eq!(lines[0]["kind"], "submit");
+        assert_eq!(lines[0]["kind"], "ack");
         assert_eq!(lines[1]["sequence"], 2);
         assert_eq!(lines[1]["kind"], "fill");
         std::fs::remove_dir_all(&dir).unwrap();

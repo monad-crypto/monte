@@ -141,9 +141,14 @@ fn entry_level(kind: &str) -> &'static str {
     }
 }
 
-/// `SUB Bid 120 MON @ 0.0341 USDC`; rejects prefix `REJ` and append the reason.
+/// `ACK SUB Bid 120 MON @ 0.0341 USDC`; rejects prefix `REJ` instead and
+/// append the reason.
 pub(crate) fn format_entry(entry: &StrategyLogEntry) -> String {
     let (action, rejected) = match entry.kind.as_str() {
+        "ack" => ("ACK SUB", false),
+        "cancel_ack" => ("ACK CXL", false),
+        "modify_ack" => ("ACK MOD", false),
+        // Bots that log the action itself rather than the venue's ack.
         "submit" => ("SUB", false),
         "cancel" => ("CXL", false),
         "modify" => ("MOD", false),
@@ -262,6 +267,28 @@ mod tests {
             format_entry(&entry("fill", "sell", 0.0345, 3.0)),
             "FILL Ask 3 MON @ 0.0345 USDC"
         );
+    }
+
+    #[test]
+    fn formats_acks_like_the_order_they_ack() {
+        assert_eq!(
+            format_entry(&entry("ack", "buy", 0.0341, 120.0)),
+            "ACK SUB Bid 120 MON @ 0.0341 USDC"
+        );
+        assert_eq!(
+            format_entry(&entry("cancel_ack", "sell", 0.0345, 12.5)),
+            "ACK CXL Ask 12.5 MON @ 0.0345 USDC"
+        );
+        let mut modify = entry("modify_ack", "buy", 0.0342, 100.0);
+        modify.message = Some("replaces Strategy:test|Quoter:q1|buy|1".to_owned());
+        assert_eq!(format_entry(&modify), "ACK MOD Bid 100 MON @ 0.0342 USDC");
+        let mut rejected = entry("modify_reject", "buy", 0.0342, 100.0);
+        rejected.message = Some("transaction reverted: PostOnlyError()".to_owned());
+        assert_eq!(
+            format_entry(&rejected),
+            "REJ MOD Bid 100 MON @ 0.0342 USDC: transaction reverted: PostOnlyError()"
+        );
+        assert_eq!(entry_level("modify_reject"), "error");
     }
 
     #[test]

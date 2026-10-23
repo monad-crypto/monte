@@ -686,7 +686,6 @@ impl<V: LiveVenue> LiveRuntime<V> {
             record_action_diagnostics(&mut self.action_diagnostics, &cycle.action_records);
             self.last_metrics = cycle.metrics;
         }
-        self.strategy_log.publish(market_cycle_log_entries(cycles));
     }
 
     fn record_order_event_cycles(&mut self, cycles: &[StrategyEngineOrderEventCycle]) {

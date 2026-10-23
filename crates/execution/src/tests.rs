@@ -185,6 +185,10 @@ fn modify_cancels_the_parent_and_submits_a_new_order() {
         })]
     );
     assert_eq!(status(&manager, &parent), OrderStatus::PendingCancel);
+    assert_eq!(
+        manager.live_order(&parent).unwrap().replaced_by,
+        Some(child.clone())
+    );
     let new_order = manager.live_order(&child).unwrap();
     assert_eq!(new_order.status, OrderStatus::PendingSubmit);
     assert_eq!(new_order.parent_internal_order_id, Some(parent.clone()));
