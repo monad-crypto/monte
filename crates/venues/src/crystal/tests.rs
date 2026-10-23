@@ -438,6 +438,7 @@ fn maker_fill_from_another_transaction_preserves_rebate_and_remaining_size() {
         OrderEvent::Filled {
             quantity,
             fee_quote,
+            transaction_hash,
             ..
         },
     ] = events.as_slice()
@@ -446,6 +447,11 @@ fn maker_fill_from_another_transaction_preserves_rebate_and_remaining_size() {
     };
     assert_eq!(*quantity, 150.0);
     assert!((*fee_quote + 0.0002).abs() < 1e-10);
+    // The fill links to the maker's trade, not the transaction that rested it.
+    assert_eq!(
+        transaction_hash.as_deref(),
+        Some(&*format!("0x{:064x}", 900))
+    );
     let data = [
         packed(1, PRICE, 0).to_vec(),
         150_010_000_000_000_000_000u128.to_be_bytes().to_vec(),

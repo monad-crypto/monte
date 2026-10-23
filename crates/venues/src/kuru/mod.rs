@@ -288,6 +288,7 @@ pub enum KuruOrderEvent {
         price: f64,
         quantity: f64,
         fee_quote: f64,
+        transaction_hash: Option<String>,
     },
     Expired {
         timestamp: Timestamp,
@@ -599,6 +600,7 @@ impl From<KuruOrderEvent> for OrderEvent {
                 price,
                 quantity,
                 fee_quote,
+                transaction_hash,
             } => Self::Filled {
                 timestamp,
                 internal_order_id,
@@ -612,6 +614,7 @@ impl From<KuruOrderEvent> for OrderEvent {
                 price,
                 quantity,
                 fee_quote,
+                transaction_hash,
             },
             KuruOrderEvent::Expired {
                 timestamp,
@@ -2189,6 +2192,7 @@ fn fill_event_from_trade_log(
         price: price_raw as f64 / KURU_TRADE_PRICE_PRECISION,
         quantity: filled_raw as f64 / params.size_precision as f64,
         fee_quote: 0.0,
+        transaction_hash: Some(receipt.tx_hash.clone()),
     })
 }
 
@@ -3340,6 +3344,7 @@ mod tests {
             price: 99.0,
             quantity: 3.0,
             fee_quote: 0.01,
+            transaction_hash: None,
         });
 
         assert_eq!(
@@ -3360,6 +3365,7 @@ mod tests {
                     price: 99.0,
                     quantity: 3.0,
                     fee_quote: 0.01,
+                    transaction_hash: None,
                 }
             ]
         );
@@ -3665,6 +3671,7 @@ mod tests {
                     price: 99.5,
                     quantity: 2.5,
                     fee_quote: 0.0,
+                    transaction_hash: Some("0xtx1".to_owned()),
                 }
             ]
         );

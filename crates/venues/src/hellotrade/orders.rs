@@ -563,6 +563,7 @@ fn fill_event(
         price,
         quantity,
         fee_quote: price * quantity * rate,
+        transaction_hash: None,
     })
 }
 

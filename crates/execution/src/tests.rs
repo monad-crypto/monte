@@ -17,6 +17,7 @@ fn maker_rebate_is_a_negative_fee_but_nonfinite_fees_are_rejected() {
         price: 99.5,
         quantity: 1.0,
         fee_quote: -0.01,
+        transaction_hash: None,
     };
     manager.apply_order_event(fill).unwrap();
     assert_eq!(
@@ -35,6 +36,7 @@ fn maker_rebate_is_a_negative_fee_but_nonfinite_fees_are_rejected() {
                     price: 99.5,
                     quantity: 1.0,
                     fee_quote,
+                    transaction_hash: None,
                 })
                 .is_err()
         );
@@ -287,6 +289,7 @@ fn modify_of_an_order_that_fills_first_rejects_only_the_new_order() {
             price: 99.5,
             quantity: 10.0,
             fee_quote: 0.0,
+            transaction_hash: None,
         })
         .unwrap();
     let replacement = Replacement {
@@ -363,6 +366,7 @@ fn modify_waits_for_the_venue_order_id_the_cancel_needs() {
             price: 99.5,
             quantity: 4.0,
             fee_quote: 0.0,
+            transaction_hash: None,
         })
         .unwrap();
     assert_eq!(status(&manager, &parent), OrderStatus::Resting);
@@ -632,6 +636,7 @@ fn pending_cancel_remains_cancelable_after_partial_fill() {
             price: 101.0,
             quantity: 3.0,
             fee_quote: 0.0,
+            transaction_hash: None,
         })
         .unwrap();
     let order = manager.live_order(&internal_order_id).unwrap();
@@ -746,6 +751,7 @@ fn late_cancel_responses_after_full_fill_are_idempotent() {
                 price: 101.0,
                 quantity: 7.0,
                 fee_quote: 0.0,
+                transaction_hash: None,
             })
             .unwrap();
         assert_eq!(
@@ -889,6 +895,7 @@ fn ioc_submit_can_fill_partially_and_expire_remaining_quantity() {
             price: 100.6,
             quantity: 5.0,
             fee_quote: 0.02,
+            transaction_hash: None,
         })
         .unwrap();
 
@@ -923,6 +930,7 @@ fn duplicate_events_are_idempotent() {
         price: 99.0,
         quantity: 4.0,
         fee_quote: 0.01,
+        transaction_hash: None,
     };
 
     assert!(manager.apply_order_event(fill.clone()).unwrap().is_some());
@@ -980,6 +988,7 @@ fn terminal_gtc_orders_are_removed_from_resting_lookups() {
             price: 99.5,
             quantity: 10.0,
             fee_quote: 0.0,
+            transaction_hash: None,
         })
         .unwrap();
 

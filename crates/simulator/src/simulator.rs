@@ -947,6 +947,7 @@ impl OrderBookExchangeSimulator {
             price,
             quantity: fill_quantity,
             fee_quote: 0.0,
+            transaction_hash: None,
         };
         if visible_timestamp <= timestamp {
             self.events.push_back(fill_event);

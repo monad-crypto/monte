@@ -52,6 +52,8 @@ pub enum OrderEvent {
         price: f64,
         quantity: f64,
         fee_quote: f64,
+        /// The transaction the trade happened in, on an on-chain venue.
+        transaction_hash: Option<String>,
     },
     Expired {
         timestamp: Timestamp,

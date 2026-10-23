@@ -191,6 +191,7 @@ pub(crate) fn order_event_entry(
             side,
             price,
             quantity,
+            transaction_hash,
             ..
         } => {
             return Some(StrategyLogEntry {
@@ -202,7 +203,7 @@ pub(crate) fn order_event_entry(
                 price: Some(*price),
                 quantity: Some(*quantity),
                 message: None,
-                transaction_hash: None,
+                transaction_hash: transaction_hash.clone(),
             });
         }
         OrderEvent::Expired { .. } => return None,
@@ -463,20 +464,25 @@ mod tests {
     }
 
     #[test]
-    fn cancel_ack_carries_what_left_the_book() {
+    fn fill_and_cancel_ack_carry_their_transactions() {
         let mut manager = manager_with_resting_bid();
-        manager
-            .apply_order_event(OrderEvent::Filled {
-                timestamp: 250,
-                internal_order_id: InternalOrderId::from(BID),
-                fill_id: "fill-1".to_owned(),
-                liquidity: FillLiquidity::Passive,
-                side: Side::Buy,
-                price: 0.0341,
-                quantity: 20.0,
-                fee_quote: 0.0,
-            })
-            .unwrap();
+        let fill = OrderEvent::Filled {
+            timestamp: 250,
+            internal_order_id: InternalOrderId::from(BID),
+            fill_id: "kuru2:8".to_owned(),
+            liquidity: FillLiquidity::Passive,
+            side: Side::Buy,
+            price: 0.0341,
+            quantity: 20.0,
+            fee_quote: 0.0,
+            transaction_hash: Some("0xtrade".to_owned()),
+        };
+        let entry = apply(&mut manager, fill).unwrap();
+        assert_eq!(entry.kind, StrategyLogKind::Fill);
+        assert_eq!(entry.quantity, Some(20.0));
+        assert_eq!(entry.transaction_hash.as_deref(), Some("0xtrade"));
+
+        // What left the book is what had not filled.
         cancel_bid(&mut manager);
 
         let entry = apply(&mut manager, cancel_accepted(BID, "0xcancel")).unwrap();

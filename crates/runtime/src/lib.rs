@@ -332,9 +332,19 @@ fn kuru_market_data_order_fill_events(
             price: trade.price,
             quantity: trade.filled_size,
             fee_quote: 0.0,
+            transaction_hash: trade_transaction_hash(&trade.order_book_update),
         });
     }
     events
+}
+
+/// The transaction a market data trade happened in, when the stream names it.
+fn trade_transaction_hash(update: &algo_mm_feed::OrderBookUpdate) -> Option<String> {
+    update
+        .book_update
+        .blockchain_attrs
+        .as_ref()
+        .and_then(|attrs| attrs.transaction_hash.clone())
 }
 
 /// A KURU2 maker fill against one of our resting orders. Order ids are
@@ -363,6 +373,7 @@ fn kuru2_market_data_order_fill(
         price: trade.price,
         quantity: trade.filled_size,
         fee_quote: trade.maker_fee_quote,
+        transaction_hash: trade_transaction_hash(&trade.order_book_update),
     })
 }
 
@@ -1210,7 +1221,11 @@ mod tests {
                 "KURU.MONUSDC",
                 algo_mm_engine::Kuru2TradeOrderUpdate {
                     order_book_update: OrderBookUpdate::new(
-                        BookUpdate::new(timestamp, Side::Buy, 99.0, 1000.0, 999.998),
+                        BookUpdate::new(timestamp, Side::Buy, 99.0, 1000.0, 999.998)
+                            .with_blockchain_attrs(
+                                BlockchainAttrs::new(54_467_392, 3, trade_id)
+                                    .with_transaction_hash("0xtrade"),
+                            ),
                         order_id.to_string(),
                         999.998,
                     ),
@@ -1249,8 +1264,15 @@ mod tests {
         );
         assert!(matches!(
             &fills[..],
-            [OrderEvent::Filled { fill_id, fee_quote, liquidity: FillLiquidity::Passive, .. }]
-                if fill_id == "kuru2:8" && *fee_quote == 0.000019
+            [OrderEvent::Filled {
+                fill_id,
+                fee_quote,
+                liquidity: FillLiquidity::Passive,
+                transaction_hash: Some(transaction_hash),
+                ..
+            }] if fill_id == "kuru2:8"
+                && *fee_quote == 0.000019
+                && transaction_hash == "0xtrade"
         ));
     }
 

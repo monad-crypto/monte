@@ -117,6 +117,7 @@ fn filled_event(
         price: f64::from(fill.price) / params.price_precision as f64,
         quantity: fill.fill_size as f64 / params.size_precision as f64,
         fee_quote,
+        transaction_hash: Some(receipt.tx_hash.clone()),
     }
 }
 

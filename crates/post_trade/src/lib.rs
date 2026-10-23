@@ -368,6 +368,7 @@ impl FillRecord {
             price,
             quantity,
             fee_quote,
+            ..
         } = event
         else {
             return None;
@@ -573,6 +574,7 @@ mod tests {
             price: 99.0,
             quantity: 100.0,
             fee_quote: 0.10,
+            transaction_hash: None,
         };
 
         let record = FillRecord::from_order_event(&event, &order, context()).unwrap();
@@ -718,6 +720,7 @@ mod tests {
                 price: 99.0,
                 quantity: 100.0,
                 fee_quote: 0.10,
+                transaction_hash: None,
             },
             &live_order(Side::Buy, 900.0),
             context(),
@@ -857,6 +860,7 @@ mod tests {
                 price: 99.0,
                 quantity: 1000.0 - remaining_quantity,
                 fee_quote: 0.10,
+                transaction_hash: None,
             })
             .unwrap();
         manager.live_order(&internal_order_id).unwrap().clone()

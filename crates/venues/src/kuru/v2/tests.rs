@@ -530,6 +530,7 @@ fn an_ioc_reports_each_fill_with_its_share_of_the_match_fee_then_expires() {
             quantity: first_qty,
             fee_quote: first_fee,
             side,
+            transaction_hash: first_tx,
             ..
         },
         KuruOrderEvent::Filled {
@@ -544,6 +545,7 @@ fn an_ioc_reports_each_fill_with_its_share_of_the_match_fee_then_expires() {
         panic!("unexpected events {events:?}");
     };
     assert_eq!(venue_order_id.as_str(), "0xfeed");
+    assert_eq!(first_tx.as_deref(), Some("0xfeed"));
     assert_eq!(
         (first_id.as_str(), second_id.as_str()),
         ("kuru2:90", "kuru2:91")
