@@ -13,9 +13,10 @@ use super::Kuru2Market;
 use super::events::{DecodedRecord, Kuru2Event, LogContext, TradeFees};
 use super::passive::{PassiveDepth, passive_depth};
 use super::store::{StoredBand, StoredSide, StoredSnapshot, StoredSnapshotOrder};
-use crate::stale_orders::{RecorderBook, remove_stale_orders};
+use crate::stale_orders::remove_stale_orders;
 use algo_mm_core::Side;
 use algo_mm_engine::{BookSnapshot, Kuru2SourceEventType, Kuru2TradeOrderUpdate, MarketDataUpdate};
+use algo_mm_feed::OrderKeyedBook;
 use algo_mm_feed::{
     BlockchainAttrs, BookOrder, BookUpdate, FeedBookLevel, OrderBookUpdate, TradeUpdate,
 };
@@ -533,7 +534,7 @@ impl Kuru2Book {
 /// on-chain state that each band update replaces whole, so it cannot be
 /// dropped one side at a time; a consumer's feed may drop that depth, and the
 /// band's next update restores it.
-impl RecorderBook for Kuru2Book {
+impl OrderKeyedBook for Kuru2Book {
     type OrderKey = u64;
 
     fn resting_orders(&self) -> impl Iterator<Item = (&u64, Side, f64)> {

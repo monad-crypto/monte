@@ -22,7 +22,10 @@ use algo_mm_execution::{
     CancelOrderRequest, ExecutionError, ExecutionVenue, FillLiquidity, Gateway, GenericCancel,
     GenericOrder, GenericReplace, OrderEvent, ReplaceOrderRequest, SubmitOrderRequest,
 };
-use algo_mm_feed::{BookOrder, CrossingEvidence, FeedBookLevel, OrderBookUpdate, TradeUpdate};
+use algo_mm_feed::{
+    BookOrder, CrossingEvidence, FeedBookLevel, OrderBookUpdate, OrderKeyedBook, TradeUpdate,
+    remove_orders_crossed_by,
+};
 use std::{
     collections::{BTreeMap, BTreeSet, VecDeque},
     io,
@@ -92,6 +95,26 @@ impl LevelKey {
 
     fn price(self) -> f64 {
         f64::from_bits(self.price)
+    }
+
+    /// The keys on `side` priced within `prices`. Positive prices sort the
+    /// same as their bits, so an unbounded end is the side's first or last
+    /// key.
+    fn range(side: Side, (low, high): (Bound<f64>, Bound<f64>)) -> (Bound<Self>, Bound<Self>) {
+        let key = |price| Self::new(side, price);
+        let first = Self {
+            side: side_rank(side),
+            price: 0,
+        };
+        let last = Self {
+            side: side_rank(side),
+            price: u64::MAX,
+        };
+        let bound = |price: Bound<f64>, end| match price {
+            Bound::Unbounded => Bound::Included(end),
+            price => price.map(key),
+        };
+        (bound(low, first), bound(high, last))
     }
 }
 
@@ -499,40 +522,14 @@ impl OrderBookExchangeSimulator {
                 self.on_order_book_update(update.instrument(), order_update);
             }
         }
+        // The rule the strategy's feed applies (`Feed::remove_stale_orders`).
+        // Without it a stale order the feed no longer shows would keep
+        // rejecting post-only orders that cross it and absorb fills ahead of
+        // ours.
         if self.removes_stale_orders {
             for evidence in update.crossing_evidence().into_iter().flatten() {
-                self.remove_real_orders_crossed_by(evidence);
+                remove_orders_crossed_by(self, evidence);
             }
-        }
-    }
-
-    /// Drop the real orders `evidence` proves stale, by the rule the
-    /// strategy's feed applies (`Feed::remove_stale_orders`). Without it a
-    /// stale order the feed no longer shows would keep rejecting post-only
-    /// orders that cross it and absorb fills ahead of ours. Simulated orders
-    /// queued behind a removed order move up, as on a cancel.
-    fn remove_real_orders_crossed_by(&mut self, evidence: CrossingEvidence) {
-        // Level keys sort by side, then price, so the orders evidence at P can
-        // cross are the bids above P and the asks below it.
-        let (CrossingEvidence::Trade { price } | CrossingEvidence::RestingOrder { price, .. }) =
-            evidence;
-        let first_ask = LevelKey::new(Side::Sell, 0.0);
-        let bids_above = (
-            Bound::Excluded(LevelKey::new(Side::Buy, price)),
-            Bound::Excluded(first_ask),
-        );
-        let asks_below = (
-            Bound::Included(first_ask),
-            Bound::Excluded(LevelKey::new(Side::Sell, price)),
-        );
-        let stale = [bids_above, asks_below]
-            .into_iter()
-            .flat_map(|range| self.real_queues.range(range))
-            .filter(|(key, _)| evidence.crosses(key.side(), key.price()))
-            .flat_map(|(key, queue)| queue.iter().map(|order_id| (order_id.clone(), *key)))
-            .collect::<Vec<_>>();
-        for (order_id, key) in stale {
-            self.remove_real_order_from_key(&order_id, key);
         }
     }
 
@@ -1591,6 +1588,38 @@ impl OrderBookExchangeSimulator {
         let sequence = self.next_fill_sequence;
         self.next_fill_sequence += 1;
         format!("sim-fill-{sequence}")
+    }
+}
+
+/// The simulator's real orders, so updates remove the ones they prove stale
+/// as the strategy's feed does. Simulated orders queued behind a removed
+/// order move up, as on a cancel.
+impl OrderKeyedBook for OrderBookExchangeSimulator {
+    type OrderKey = OrderId;
+
+    fn resting_orders(&self) -> impl Iterator<Item = (&OrderId, Side, f64)> {
+        self.real_queues.iter().flat_map(|(key, queue)| {
+            queue
+                .iter()
+                .map(move |order_id| (order_id, key.side(), key.price()))
+        })
+    }
+
+    /// Level keys sort by side, then price, so each side's crossed prices
+    /// are one range of keys.
+    fn orders_crossed_by(&self, evidence: CrossingEvidence) -> Vec<OrderId> {
+        [Side::Buy, Side::Sell]
+            .into_iter()
+            .filter_map(|side| Some((side, evidence.crossed_prices(side)?)))
+            .flat_map(|(side, prices)| self.real_queues.range(LevelKey::range(side, prices)))
+            .flat_map(|(_, queue)| queue.iter().cloned())
+            .collect()
+    }
+
+    fn remove_stale_order(&mut self, order_id: &OrderId) {
+        if let Some(key) = self.real_order_locations.get(order_id).copied() {
+            self.remove_real_order_from_key(order_id, key);
+        }
     }
 }
 

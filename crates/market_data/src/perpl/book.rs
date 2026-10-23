@@ -9,10 +9,11 @@
 //! Market settings arrive as a parameter rather than living in the book, so
 //! editing the config takes effect without rewriting a checkpoint.
 use super::*;
-use crate::stale_orders::{RecorderBook, remove_stale_orders};
+use crate::stale_orders::remove_stale_orders;
 use algo_mm_core::InstrumentId;
 use algo_mm_engine::BookSnapshot;
 use algo_mm_engine::{MarketDataUpdate, PerplMakerOrderFilledUpdate, PerplSourceEventType};
+use algo_mm_feed::OrderKeyedBook;
 use algo_mm_feed::{BlockchainAttrs, BookOrder as FeedBookOrder, FeedBookLevel, TradeUpdate};
 
 /// The order-event payload variants, in the archive's union order.
@@ -615,7 +616,7 @@ impl PerplMarketState {
     }
 }
 
-impl RecorderBook for PerplMarketState {
+impl OrderKeyedBook for PerplMarketState {
     type OrderKey = OrderKey;
 
     fn resting_orders(&self) -> impl Iterator<Item = (&OrderKey, algo_mm_core::Side, f64)> {

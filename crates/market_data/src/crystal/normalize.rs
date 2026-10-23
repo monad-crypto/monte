@@ -19,11 +19,12 @@
 use super::CrystalMarket;
 use super::order_events::{CrystalOrderEvent, decode_log};
 use super::seed::{SeedOrder, seed_snapshot};
-use crate::stale_orders::{RecorderBook, remove_stale_orders};
+use crate::stale_orders::remove_stale_orders;
 use algo_mm_core::Side;
 use algo_mm_engine::{
     BookSnapshot, CrystalSourceEventType, CrystalTradeOrderUpdate, MarketDataUpdate,
 };
+use algo_mm_feed::OrderKeyedBook;
 use algo_mm_feed::{BlockchainAttrs, BookUpdate, OrderBookUpdate, TradeUpdate};
 use anyhow::Result;
 use serde_json::Value;
@@ -394,7 +395,7 @@ impl CrystalBookState {
     }
 }
 
-impl RecorderBook for CrystalBookState {
+impl OrderKeyedBook for CrystalBookState {
     type OrderKey = String;
 
     fn resting_orders(&self) -> impl Iterator<Item = (&String, Side, f64)> {

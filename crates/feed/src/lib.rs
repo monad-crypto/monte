@@ -3,7 +3,11 @@ use algo_mm_core::{
 };
 use std::cmp::Ordering;
 use std::fmt;
+use std::ops::{Bound, RangeBounds};
 use std::sync::Arc;
+
+mod stale_orders;
+pub use stale_orders::{OrderKeyedBook, remove_orders_crossed_by};
 
 const TRADE_IMPACT_QTY_EPSILON: f64 = 1e-9;
 
@@ -696,26 +700,35 @@ impl CrossingEvidence {
     /// Whether an order resting on `side` at `price` is proved stale: a bid
     /// above a trade or a resting ask, an ask below a trade or a resting bid.
     /// Strict, so an order at the evidence's own price stays. This is the one
-    /// rule every feed and every order-by-order recorder applies.
+    /// rule every feed, every order-by-order recorder, and the exchange
+    /// simulator apply; see `crossed_prices`.
     pub fn crosses(&self, side: Side, price: f64) -> bool {
+        self.crossed_prices(side)
+            .is_some_and(|prices| prices.contains(&price))
+    }
+
+    /// The prices on `side` this evidence proves stale, or `None` when it
+    /// proves nothing on that side. A book kept in price order can look up
+    /// just this range instead of checking every order with `crosses`.
+    pub fn crossed_prices(&self, side: Side) -> Option<(Bound<f64>, Bound<f64>)> {
         match (*self, side) {
-            (Self::Trade { price: limit }, Side::Buy)
+            (Self::Trade { price }, Side::Buy)
             | (
                 Self::RestingOrder {
                     side: Side::Sell,
-                    price: limit,
+                    price,
                 },
                 Side::Buy,
-            ) => price > limit,
-            (Self::Trade { price: limit }, Side::Sell)
+            ) => Some((Bound::Excluded(price), Bound::Unbounded)),
+            (Self::Trade { price }, Side::Sell)
             | (
                 Self::RestingOrder {
                     side: Side::Buy,
-                    price: limit,
+                    price,
                 },
                 Side::Sell,
-            ) => price < limit,
-            (Self::RestingOrder { .. }, _) => false,
+            ) => Some((Bound::Unbounded, Bound::Excluded(price))),
+            (Self::RestingOrder { .. }, _) => None,
         }
     }
 }

@@ -10,7 +10,10 @@ use algo_mm_execution::{
     GenericCancel, GenericOrder, GenericReplace, OrderEvent, REPLACED_ORDER_GONE_REASON,
     ReplaceOrderRequest, SubmitOrderRequest,
 };
-use algo_mm_feed::{BookOrder, BookUpdate, FeedBookLevel, OrderBookUpdate, TradeUpdate};
+use algo_mm_feed::{
+    BookOrder, BookUpdate, CrossingEvidence, FeedBookLevel, OrderBookUpdate, OrderKeyedBook,
+    TradeUpdate,
+};
 use std::fs;
 
 #[test]
@@ -677,6 +680,54 @@ fn resting_order_removes_stale_real_orders_on_the_other_side() {
         simulator.real_queue(Side::Sell, 102.0),
         vec![OrderId::from("new-ask")]
     );
+}
+
+/// The simulator looks up crossed orders by level-key range; it must find
+/// exactly the orders a scan with `CrossingEvidence::crosses` finds,
+/// including orders at the evidence's own price, which stay.
+#[test]
+fn crossed_order_lookup_matches_a_full_scan() {
+    let mut simulator = perpl_simulator();
+    let level = |price: f64, id: &str| FeedBookLevel::new(price, vec![BookOrder::new(id, 1.0)]);
+    simulator.on_book_snapshot(&BookSnapshot::new(
+        0,
+        PERPL,
+        vec![
+            level(150.0, "b150"),
+            level(100.0, "b100"),
+            level(99.9, "b99.9"),
+            level(1.0, "b1"),
+        ],
+        vec![
+            level(0.5, "a0.5"),
+            level(100.0, "a100"),
+            level(100.1, "a100.1"),
+            level(500.0, "a500"),
+        ],
+    ));
+    for evidence in [
+        CrossingEvidence::Trade { price: 100.0 },
+        CrossingEvidence::RestingOrder {
+            side: Side::Buy,
+            price: 100.0,
+        },
+        CrossingEvidence::RestingOrder {
+            side: Side::Sell,
+            price: 100.0,
+        },
+        CrossingEvidence::Trade { price: 0.1 },
+        CrossingEvidence::Trade { price: 1_000.0 },
+    ] {
+        let mut scanned = simulator
+            .resting_orders()
+            .filter(|(_, side, price)| evidence.crosses(*side, *price))
+            .map(|(order_id, ..)| order_id.clone())
+            .collect::<Vec<_>>();
+        let mut looked_up = simulator.orders_crossed_by(evidence);
+        scanned.sort();
+        looked_up.sort();
+        assert_eq!(looked_up, scanned, "{evidence}");
+    }
 }
 
 #[test]

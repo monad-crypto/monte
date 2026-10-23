@@ -1,5 +1,6 @@
 use super::*;
-use crate::stale_orders::{RecorderBook, log_stale_order_removal, remove_orders_crossed_by};
+use crate::stale_orders::log_stale_order_removal;
+use algo_mm_feed::{OrderKeyedBook, remove_orders_crossed_by};
 
 pub(super) fn decode_order_created_payload(data_words: &[Vec<u8>]) -> Result<EventPayload> {
     ensure_words(data_words, 5, "OrderCreated")?;
@@ -118,7 +119,7 @@ struct ArchiveOrders<'a> {
     params: &'a MarketParams,
 }
 
-impl RecorderBook for ArchiveOrders<'_> {
+impl OrderKeyedBook for ArchiveOrders<'_> {
     type OrderKey = u64;
 
     fn resting_orders(&self) -> impl Iterator<Item = (&u64, algo_mm_core::Side, f64)> {

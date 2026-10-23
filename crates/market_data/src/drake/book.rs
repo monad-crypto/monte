@@ -2,12 +2,12 @@
 //! each change produces. Market settings arrive as a parameter rather than
 //! living in the book, so editing the config needs no rebuild.
 use super::*;
-use crate::stale_orders::RecorderBook;
 use algo_mm_core::InstrumentId;
 use algo_mm_engine::{
     BookSnapshot, DrakeAddOrderUpdate, DrakeCancelOrderUpdate, DrakeChangeOrderUpdate,
     DrakeSourceEventType, DrakeTradeOrderUpdate, MarketDataUpdate,
 };
+use algo_mm_feed::OrderKeyedBook;
 use algo_mm_feed::{FeedBookLevel, TradeUpdate};
 
 impl DrakeMarketState {
@@ -490,7 +490,7 @@ pub(super) struct DrakeBook<'a> {
     pub(super) config: &'a MarketConfig,
 }
 
-impl RecorderBook for DrakeBook<'_> {
+impl OrderKeyedBook for DrakeBook<'_> {
     type OrderKey = u64;
 
     fn resting_orders(&self) -> impl Iterator<Item = (&u64, algo_mm_core::Side, f64)> {

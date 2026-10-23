@@ -1,4 +1,3 @@
-use crate::stale_orders::{RecorderBook, remove_orders_crossed_by};
 use algo_mm_core::{InstrumentId, Side, Timestamp};
 use algo_mm_engine::{
     BookSnapshot, KuruAddOrderUpdate, KuruCancelOrderUpdate, KuruSourceEventType,
@@ -8,6 +7,7 @@ use algo_mm_feed::{
     BlockchainAttrs, BookOrder, BookUpdate, CrossingEvidence, FeedBookLevel, OrderBookUpdate,
     TradeUpdate,
 };
+use algo_mm_feed::{OrderKeyedBook, remove_orders_crossed_by};
 use anyhow::{Context, Result};
 use std::collections::BTreeMap;
 
@@ -399,7 +399,7 @@ impl KuruIncrementalAction {
     }
 }
 
-impl RecorderBook for KuruBookState {
+impl OrderKeyedBook for KuruBookState {
     type OrderKey = i64;
 
     fn resting_orders(&self) -> impl Iterator<Item = (&i64, Side, f64)> {
