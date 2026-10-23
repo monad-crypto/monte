@@ -110,7 +110,8 @@ button {
   min-width: 34px;
   padding: 0 10px;
 }
-button:hover { background: var(--accent-soft); border-color: var(--accent); }
+button:hover:not(:disabled) { background: var(--accent-soft); border-color: var(--accent); }
+button:disabled { color: var(--muted); cursor: default; }
 input {
   background: var(--button-bg);
   border: 1px solid var(--line);
@@ -231,7 +232,10 @@ body[data-tab="combined"] .log-body { height: 70vh; }
   font-variant-numeric: tabular-nums;
   text-align: right;
 }
-.strategy-grid th.num { font-family: inherit; }
+.strategy-grid .col-instruments {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+}
+.strategy-grid th.num, .strategy-grid th.col-instruments { font-family: inherit; }
 .strategy-grid tr.selected-log > td { background: var(--accent-soft); }
 .strategy-grid .empty-row td {
   color: var(--muted);

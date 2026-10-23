@@ -181,6 +181,10 @@ els.strategyPanel.addEventListener("click", event => {
     selectLogStrategy(strategyId);
     return;
   }
+  if (action === "ladder") {
+    showStrategyLadders(strategyId);
+    return;
+  }
   if (action === "details") {
     strategyDetailsOpen.set(strategyId, !strategyDetailsOpen.get(strategyId));
     renderStrategyPanel({ force: true });
@@ -291,7 +295,7 @@ function markStrategyPanelInteraction() {
   strategyPanelInteractionUntil = Date.now() + 1000;
 }
 
-const STRATEGY_GRID_COLUMNS = 10;
+const STRATEGY_GRID_COLUMNS = 11;
 
 function renderStrategyRow(strategy) {
   const id = escapeHtml(strategy.strategy_id);
@@ -300,6 +304,7 @@ function renderStrategyRow(strategy) {
   const busy = strategyControlBusy.has(strategy.strategy_id) ? " disabled" : "";
   const detailsOpen = Boolean(strategyDetailsOpen.get(strategy.strategy_id));
   const logSelected = strategy.strategy_id === logStrategyId;
+  const instruments = strategyInstruments(strategy);
   const pnl = Number(strategy.pnl);
   const pnlClass = !Number.isFinite(pnl) || pnl === 0 ? "" : pnl > 0 ? " pnl-positive" : " pnl-negative";
   const fairValue = strategy.pnl_mark_valid
@@ -331,9 +336,10 @@ function renderStrategyRow(strategy) {
         ${feedsBadge}
       </div>
     </td>
+    <td class="col-instruments">${instruments.map(instrument => `<div>${escapeHtml(instrument)}</div>`).join("")}</td>
     <td><span class="telemetry-badge ${telemetry.className}" title="${escapeHtml(telemetry.title)}">${escapeHtml(telemetry.label)}</span></td>
     <td class="num${pnlClass}">${escapeHtml(formatMaybeNumber(strategy.pnl))}</td>
-    <td class="num">${renderStrategyPositions(strategy.positions)}</td>
+    <td class="num">${renderStrategyPositions(strategy, instruments)}</td>
     <td class="num">${fairValue}</td>
     <td class="num">${(strategy.active_orders || []).length}</td>
     <td class="num">${escapeHtml(formatInteger(strategy.submit_actions_sent ?? 0))}</td>
@@ -344,6 +350,7 @@ function renderStrategyRow(strategy) {
           ${["Normal", "ReducePosition", "Stopped"].map(mode => `<option value="${mode}"${draft.mode === mode ? " selected" : ""}>${mode}</option>`).join("")}
         </select>
         <button type="button" class="${detailsOpen ? "active" : ""}" data-strategy-id="${id}" data-strategy-action="details" aria-expanded="${detailsOpen}">Risk</button>
+        <button type="button" data-strategy-id="${id}" data-strategy-action="ladder"${instruments.length > 0 ? ` title="Show ladders for ${escapeHtml(instruments.join(", "))}"` : " disabled"}>Ladder</button>
       </div>
     </td>
     <td class="col-log">
@@ -354,10 +361,13 @@ function renderStrategyRow(strategy) {
 }
 
 // Instruments trade in different units, so each position is shown on its own
-// rather than summed.
-function renderStrategyPositions(positions) {
-  return (positions || [])
-    .map(position => `<div>${escapeHtml(position.instrument)} ${escapeHtml(formatMaybeNumber(position.position))}</div>`)
+// rather than summed, one line per instrument so it reads across from the
+// Instruments column.
+function renderStrategyPositions(strategy, instruments) {
+  const positions = new Map((strategy.positions || [])
+    .map(position => [canonicalInstrument(position.instrument), position.position]));
+  return instruments
+    .map(instrument => `<div>${escapeHtml(formatMaybeNumber(positions.get(instrument) ?? 0))}</div>`)
     .join("");
 }
 
@@ -395,6 +405,32 @@ function renderStrategyDetailRow(strategy, draft, telemetry, busy) {
       </table>` : ""}
     </td>
   </tr>`;
+}
+
+/// The instruments a strategy trades are the ones its Actors quote, plus
+/// any it holds a position in, so no position goes unlisted.
+function strategyInstruments(strategy) {
+  const instruments = [
+    ...(strategy.actors || []).map(actor => actor.instrument),
+    ...(strategy.positions || []).map(position => position.instrument),
+  ];
+  return Array.from(new Set(instruments.map(canonicalInstrument).filter(Boolean))).sort();
+}
+
+/// The Strategies tab has no ladders, so pulling them up from there moves to
+/// Combined, where they show under the strategy grid.
+function showStrategyLadders(strategyId) {
+  const strategy = strategies.get(strategyId);
+  if (!strategy) return;
+  for (const instrument of strategyInstruments(strategy)) {
+    ladders.add(instrument);
+  }
+  if (showsMarkets()) {
+    syncUrlParams();
+    renderLadders();
+  } else {
+    selectTab("combined");
+  }
 }
 
 /// Pressing Log on the strategy already showing collapses the viewer.
