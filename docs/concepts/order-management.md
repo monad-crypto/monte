@@ -14,7 +14,7 @@ Actor <--ActorOrderEvent-- OrderManager <--OrderEvent-- ExecutionVenue
 
 - [Order IDs](#order-ids)
 - [Order States](#order-states)
-- [One Action In Flight](#one-action-in-flight)
+- [One Cancel In Flight](#one-cancel-in-flight)
 - [Modifies](#modifies)
 - [What Actors See](#what-actors-see)
 - [Rejects](#rejects)
@@ -58,22 +58,43 @@ ID.
 | Any open status | Fill | Same status, or `Filled` if nothing remains. A fill before the ack moves a pending submit to `Resting` and a pending submit-and-cancel to `PendingCancel`. |
 | Any open status | Expired | `Expired` |
 
+```mermaid
+stateDiagram-v2
+    direction LR
+    state Open {
+        [*] --> PendingSubmit: submit sent
+        PendingSubmit --> Resting: accepted, or partial fill
+        PendingSubmit --> PendingSubmitAndCancel: cancel sent, if the venue allows it
+        PendingSubmitAndCancel --> PendingSubmit: cancel rejected
+        PendingSubmitAndCancel --> PendingCancel: accepted, or partial fill
+        Resting --> PendingCancel: cancel or modify sent
+        PendingCancel --> Resting: cancel rejected
+    }
+    PendingSubmit --> Rejected: rejected
+    PendingSubmitAndCancel --> Rejected: rejected
+    PendingSubmitAndCancel --> Canceled: cancel accepted
+    PendingCancel --> Canceled: cancel accepted
+    Open --> Filled: fill, nothing remains
+    Open --> Expired: expired
+```
+
 Late answers for an order that has already left the book, such as a cancel
 reject after a fill, are still written to post-trade responses, but they do not
 change the order or wake its Actor.
 
-## One Action In Flight
+## One Cancel In Flight
 
-An order has at most one action in flight: once a cancel or modify is sent, the
-order manager does not send another for that order until the venue answers.
-Nothing is queued. When the answer arrives, the Actor decides again what it
-wants.
+An order has at most one cancel in flight: once a cancel or modify is sent, the
+order manager sends no other cancel or modify for that order until the venue
+answers it. Nothing is queued. When the answer arrives, the Actor decides again
+what it wants.
 
-Whether a `PendingSubmit` order can be cancelled depends on how the venue
-cancels. Kuru, KURU2, and Crystal cancel by venue order ID, which only the ack
+The submit can still be in flight when the cancel is sent. Whether a
+`PendingSubmit` order can be cancelled depends on how the venue cancels. Kuru, KURU2, and Crystal cancel by venue order ID, which only the ack
 provides, so their Actors see `can_cancel_pending_submit = false`, leave pending
 orders alone, and reconsider once the ack arrives. The simulator cancels by
-internal order ID and can cancel an order before it is acknowledged.
+internal order ID and can cancel an order before it is acknowledged, including
+the new order of a modify still in flight.
 
 ## Modifies
 
@@ -86,8 +107,9 @@ new order. The order manager sends both as one `ReplaceOrderRequest`:
   (`parent_internal_order_id`), and goes to `PendingSubmit`.
 
 Only a `Resting` order the venue can cancel can be modified. The order manager
-has no modify state: until the venue answers, neither order can be cancelled or
-modified again, as for any other action in flight. Only the two ends know about
+has no modify state: until the venue answers, the parent cannot be cancelled or
+modified again, and the new order, like any other `PendingSubmit` order, can be
+cancelled only on a venue that allows it. Only the two ends know about
 modifies: the Actor asks for one, and the venue decides how to send it.
 
 | Venue | Sends a replace as |
