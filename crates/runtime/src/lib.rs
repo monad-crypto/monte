@@ -26,6 +26,7 @@ use algo_mm_venues::kuru::{
 pub mod crystal;
 pub mod hellotrade;
 mod onchain;
+pub mod perpl;
 pub mod wallet_lock;
 pub mod worker_venue;
 
@@ -485,10 +486,12 @@ pub fn build_runtime_options_with_prod_strategy_id(
 
 fn cancel_identifier_for_venue(venue: &VenueConfig) -> CancelOrderIdentifier {
     match venue {
-        // Crystal reports the cloid as the venue order id, so both cancel by it.
-        VenueConfig::Kuru(_) | VenueConfig::Kuru2(_) | VenueConfig::Crystal(_) => {
-            CancelOrderIdentifier::VenueOrderId
-        }
+        // Crystal reports the cloid as the venue order id, and Perpl the
+        // exchange's order ID, so they cancel by it too.
+        VenueConfig::Kuru(_)
+        | VenueConfig::Kuru2(_)
+        | VenueConfig::Crystal(_)
+        | VenueConfig::Perpl(_) => CancelOrderIdentifier::VenueOrderId,
         // HelloTrade cancels name the trader order ID the venue adapter gives
         // each order before sending it, so even an unacknowledged order can be
         // cancelled.

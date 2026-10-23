@@ -1,7 +1,7 @@
 use crate::{
     ActorConfig, CrystalVenueConfig, FeedConfig, GlobalPositionProjectorConfig,
-    HelloTradeVenueConfig, KuruVenueConfig, LookaheadConfig, PnlMarkSignalConfig, PnlMonitorParams,
-    PostTradeConfig, SamplerConfig, SignalConfig, StrategyConfig, VenueConfig,
+    HelloTradeVenueConfig, KuruVenueConfig, LookaheadConfig, PerplVenueConfig, PnlMarkSignalConfig,
+    PnlMonitorParams, PostTradeConfig, SamplerConfig, SignalConfig, StrategyConfig, VenueConfig,
 };
 use algo_mm_core::{InstrumentId, SignalId, StrategyId};
 use serde_json::{Map, Value};
@@ -842,6 +842,7 @@ pub(crate) fn validate_venue(venue: &VenueConfig, errors: &mut Vec<ValidationErr
         VenueConfig::Kuru2(config) => validate_kuru2_venue(config, errors),
         VenueConfig::Crystal(config) => validate_crystal_venue(config, errors),
         VenueConfig::HelloTrade(config) => validate_hellotrade_venue(config, errors),
+        VenueConfig::Perpl(config) => validate_perpl_venue(config, errors),
     }
 }
 
@@ -941,6 +942,36 @@ fn validate_crystal_venue(venue: &CrystalVenueConfig, errors: &mut Vec<Validatio
             "venue.deposited_balances",
             "required: true settles from Crystal deposits, false from the wallet",
         ));
+    }
+    validate_nonzero_options(
+        &[
+            (venue.pending_timeout_secs, "venue.pending_timeout_secs"),
+            (venue.shutdown_grace_secs, "venue.shutdown_grace_secs"),
+        ],
+        errors,
+    );
+    validate_order_caps(
+        venue.max_order_quantity,
+        venue.max_order_quote_notional,
+        errors,
+    );
+}
+
+fn validate_perpl_venue(venue: &PerplVenueConfig, errors: &mut Vec<ValidationError>) {
+    validate_venue_instrument(venue.instrument.as_ref(), "PERPL.", "Perpl", errors);
+    validate_positive_option(venue.tick_size, "venue.tick_size", errors);
+    // The exchange takes leverage in hundredths, and its own cap is checked
+    // per order.
+    if let Some(leverage) = validate_positive_option(venue.leverage, "venue.leverage", errors)
+        && ((leverage * 100.0).round() - leverage * 100.0).abs() > 1e-6
+    {
+        errors.push(ValidationError::new(
+            "venue.leverage",
+            "must be a whole number of hundredths, e.g. 5 or 2.5",
+        ));
+    }
+    if let Some(exchange) = venue.exchange_address.as_deref() {
+        validate_required_string_option(Some(exchange), "venue.exchange_address", errors);
     }
     validate_nonzero_options(
         &[
@@ -1115,15 +1146,19 @@ pub(crate) fn validate_strategy_venue_compatibility(
                 ),
             ));
         }
-        // Crystal refuses resting orders that could take liquidity, so a Quoter
-        // left at the default post_only=false would have every order rejected.
-        if matches!(venue, VenueConfig::Crystal(_))
+        // Crystal and Perpl refuse resting orders that could take liquidity,
+        // so a Quoter left at the default post_only=false would have every
+        // order rejected.
+        if matches!(venue, VenueConfig::Crystal(_) | VenueConfig::Perpl(_))
             && actor.actor_type.as_deref() == Some("Quoter")
             && actor.params.get("post_only").and_then(Value::as_bool) != Some(true)
         {
             errors.push(ValidationError::new(
                 format!("strategy.actors[{index}].post_only"),
-                "Crystal only accepts post-only resting orders; set post_only to true",
+                format!(
+                    "{} only accepts post-only resting orders; set post_only to true",
+                    venue.venue_type()
+                ),
             ));
         }
     }

@@ -339,6 +339,16 @@ fn word_to_bool(word: &[u8]) -> Result<bool> {
     }
 }
 
+/// The exchange's market ID (`perpId`, the native ID) for `instrument`, from
+/// the market list recording and replay share. Order entry trades the market
+/// the strategy's data comes from.
+pub fn market_id(instrument: &str) -> Option<u64> {
+    default_markets().into_iter().find_map(|market| {
+        let symbol = normalize_symbol(market.symbol.as_deref()?);
+        (format!("PERPL.{symbol}") == instrument).then_some(market.id?)
+    })
+}
+
 fn normalize_symbol(symbol: &str) -> String {
     symbol.replace(['-', '/', '_'], "").to_ascii_uppercase()
 }

@@ -129,7 +129,7 @@ fn run(args: impl IntoIterator<Item = String>) -> Result<String, CliError> {
                 }
                 // Assembling the venue means startup checks against the venue,
                 // which a dry run must not need; build the strategy engine only.
-                VenueConfig::Crystal(_) | VenueConfig::HelloTrade(_) => {
+                VenueConfig::Crystal(_) | VenueConfig::Perpl(_) | VenueConfig::HelloTrade(_) => {
                     let _engine = build_strategy_engine_with_prod_strategy_id(
                         &config,
                         &SignalRegistry::with_builtins(),
@@ -162,13 +162,15 @@ fn run(args: impl IntoIterator<Item = String>) -> Result<String, CliError> {
                 settings,
                 |sink| kuru2_live_runtime(&config, sink, args.prod_strategy_id),
             ),
-            VenueConfig::Crystal(_) | VenueConfig::HelloTrade(_) => run_live(
-                &config,
-                &args.config_path,
-                args.prod_strategy_id,
-                settings,
-                |sink| worker_live_runtime(&config, sink, args.prod_strategy_id),
-            ),
+            VenueConfig::Crystal(_) | VenueConfig::Perpl(_) | VenueConfig::HelloTrade(_) => {
+                run_live(
+                    &config,
+                    &args.config_path,
+                    args.prod_strategy_id,
+                    settings,
+                    |sink| worker_live_runtime(&config, sink, args.prod_strategy_id),
+                )
+            }
         },
     }
 }
@@ -3131,6 +3133,30 @@ mod tests {
             &crystal_runtime_config_json(&dir),
             &crystal_strategy_json(),
         );
+    }
+
+    /// Nor a connection to Perpl: the market ID lookup and the chain's units
+    /// wait for --live.
+    #[test]
+    fn perpl_config_validates_and_dry_runs_offline() {
+        let dir = test_dir("perpl-dry-run");
+        let config = format!(
+            r#"{{
+              "strategy_id": "Strategy:perpl",
+              "venue": {{
+                "type": "Perpl",
+                "instrument": "PERPL.MONAUSDP",
+                "tick_size": 0.000001,
+                "leverage": 5,
+                "max_order_quantity": 10000,
+                "max_order_quote_notional": 200
+              }},
+              "post_trade": {{"jsonl_path": "{}"}}
+            }}"#,
+            dir.join("post-trade.jsonl").to_string_lossy()
+        );
+        let strategy = crystal_strategy_json().replace("CRYSTAL.MONUSDC", "PERPL.MONAUSDP");
+        assert_validates_and_dry_runs_offline(&dir, &config, &strategy);
     }
 
     /// Nor a connection to HelloTrade or a key.

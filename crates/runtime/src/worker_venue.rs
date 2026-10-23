@@ -1,8 +1,8 @@
-//! Live venues whose order entry runs on a worker thread (Crystal,
+//! Live venues whose order entry runs on a worker thread (Crystal, Perpl,
 //! HelloTrade): the one type the live runner drives for all of them, and the
 //! size limits each sits behind.
 
-use crate::{RuntimeBuildError, crystal, hellotrade};
+use crate::{RuntimeBuildError, crystal, hellotrade, perpl};
 use algo_mm_config::{RuntimeConfig, VenueConfig};
 use algo_mm_execution::{ExecutionLimits, GuardedExecutionVenue};
 use algo_mm_venues::WorkerVenue;
@@ -20,6 +20,10 @@ pub fn build_worker_live_venue(
         VenueConfig::Crystal(venue) => Ok((
             crystal::build_crystal_live_venue(config)?,
             crystal::crystal_shutdown_grace(venue),
+        )),
+        VenueConfig::Perpl(venue) => Ok((
+            perpl::build_perpl_live_venue(config)?,
+            perpl::perpl_shutdown_grace(venue),
         )),
         VenueConfig::HelloTrade(venue) => Ok((
             hellotrade::build_hellotrade_live_venue(config)?,

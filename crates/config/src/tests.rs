@@ -1253,6 +1253,94 @@ fn crystal_venue_rejects_unknown_fields() {
     );
 }
 
+/// The valid runtime JSON trading Perpl instead of Kuru, with `venue` as the
+/// body of the venue object.
+fn perpl_runtime_json(venue: &str) -> String {
+    valid_runtime_json()
+        .replace(
+            KURU_VENUE,
+            &format!("\"venue\": {{\n    \"type\": \"Perpl\",\n{venue}\n  }}"),
+        )
+        .replace("KURU.MONUSDC", "PERPL.MONAUSDP")
+        // Perpl only accepts post-only resting orders.
+        .replace(
+            "\"prop_maintain\": 0.3",
+            "\"prop_maintain\": 0.3,\n          \"post_only\": true",
+        )
+}
+
+const PERPL_VENUE: &str = r#"    "instrument": "PERPL.MONAUSDP",
+    "tick_size": 0.000001,
+    "leverage": 5,
+    "max_order_quantity": 10000"#;
+
+#[test]
+fn parses_perpl_venue() {
+    let config = RuntimeConfig::from_json(&perpl_runtime_json(PERPL_VENUE)).unwrap();
+
+    assert_eq!(config.venue.venue_type(), "Perpl");
+    assert!(config.venue.as_crystal().is_none());
+    assert_eq!(
+        config.venue.instrument(),
+        Some(&InstrumentId::from("PERPL.MONAUSDP"))
+    );
+    assert_eq!(config.venue.tick_size(), Some(0.000001));
+    let venue = config.venue.as_perpl().unwrap();
+    assert_eq!(venue.leverage, Some(5.0));
+    assert_eq!(venue.exchange_address, None);
+    assert_eq!(venue.max_order_quantity, Some(10000.0));
+}
+
+/// Leverage sets the collateral each order locks, and the exchange reads
+/// zero as its maximum, so it has no safe default.
+#[test]
+fn perpl_venue_requires_leverage() {
+    let venue = PERPL_VENUE.replace("    \"leverage\": 5,\n", "");
+    assert_validation_message_contains(
+        RuntimeConfig::from_json(&perpl_runtime_json(&venue)),
+        "venue.leverage: missing numeric field",
+    );
+}
+
+#[test]
+fn perpl_leverage_is_whole_hundredths() {
+    let venue = PERPL_VENUE.replace("\"leverage\": 5", "\"leverage\": 2.505");
+    assert_validation_message_contains(
+        RuntimeConfig::from_json(&perpl_runtime_json(&venue)),
+        "venue.leverage: must be a whole number of hundredths",
+    );
+    let venue = PERPL_VENUE.replace("\"leverage\": 5", "\"leverage\": 2.5");
+    assert!(RuntimeConfig::from_json(&perpl_runtime_json(&venue)).is_ok());
+}
+
+#[test]
+fn perpl_venue_rejects_foreign_instruments() {
+    let venue = PERPL_VENUE.replace("PERPL.MONAUSDP", "HYPERLIQUID.MONUSDC");
+    assert_validation_message_contains(
+        RuntimeConfig::from_json(&perpl_runtime_json(&venue)),
+        "venue.instrument: Perpl instruments start with PERPL.",
+    );
+}
+
+#[test]
+fn perpl_quoters_must_be_post_only() {
+    let json =
+        perpl_runtime_json(PERPL_VENUE).replace("\"post_only\": true", "\"post_only\": false");
+    assert_validation_message_contains(
+        RuntimeConfig::from_json(&json),
+        "strategy.actors[0].post_only: Perpl only accepts post-only resting orders",
+    );
+}
+
+#[test]
+fn perpl_venue_rejects_unknown_fields() {
+    let venue = format!("{PERPL_VENUE},\n    \"native_id\": 10");
+    assert_json_error_contains(
+        RuntimeConfig::from_json(&perpl_runtime_json(&venue)),
+        "unknown field `native_id`",
+    );
+}
+
 /// The valid runtime JSON trading HelloTrade instead of Kuru, with `venue` as
 /// the body of the venue object.
 fn hellotrade_runtime_json(venue: &str) -> String {

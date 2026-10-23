@@ -850,6 +850,15 @@ fn default_markets_match_the_checked_in_config() {
     assert_eq!(shipped, fallback);
 }
 
+#[test]
+fn market_ids_come_from_the_market_list() {
+    assert_eq!(market_id("PERPL.MONAUSDP"), Some(10));
+    assert_eq!(market_id("PERPL.SOLAUSDPV1"), Some(30));
+    assert_eq!(market_id("PERPL.SOLAUSDP"), Some(31));
+    assert_eq!(market_id("PERPL.DOGEAUSDP"), None);
+    assert_eq!(market_id("CRYSTAL.MONUSDC"), None);
+}
+
 /// A maker whose settlement fails is removed from the book by the contract
 /// (mainnet block 72917308: account 561's bid, order 26). The live feed was
 /// told, but the recorder's own book kept the order, so every later snapshot

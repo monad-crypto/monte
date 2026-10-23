@@ -67,6 +67,7 @@ pub enum VenueConfig {
     Kuru2(KuruVenueConfig),
     Crystal(CrystalVenueConfig),
     HelloTrade(HelloTradeVenueConfig),
+    Perpl(PerplVenueConfig),
 }
 
 impl<'de> Deserialize<'de> for VenueConfig {
@@ -105,6 +106,11 @@ impl<'de> Deserialize<'de> for VenueConfig {
                     .map_err(de::Error::custom)?;
                 Ok(Self::HelloTrade(config))
             }
+            "Perpl" => {
+                let config = serde_json::from_value(Value::Object(object.clone()))
+                    .map_err(de::Error::custom)?;
+                Ok(Self::Perpl(config))
+            }
             other => Err(de::Error::custom(format!("unknown venue type {other}"))),
         }
     }
@@ -117,6 +123,7 @@ impl VenueConfig {
             Self::Kuru2(_) => "Kuru2",
             Self::Crystal(_) => "Crystal",
             Self::HelloTrade(_) => "HelloTrade",
+            Self::Perpl(_) => "Perpl",
         }
     }
 
@@ -125,6 +132,7 @@ impl VenueConfig {
             Self::Kuru(config) | Self::Kuru2(config) => config.instrument.as_ref(),
             Self::Crystal(config) => config.instrument.as_ref(),
             Self::HelloTrade(config) => config.instrument.as_ref(),
+            Self::Perpl(config) => config.instrument.as_ref(),
         }
     }
 
@@ -134,34 +142,42 @@ impl VenueConfig {
             Self::Kuru(config) | Self::Kuru2(config) => config.tick_size,
             Self::Crystal(config) => config.tick_size,
             Self::HelloTrade(config) => config.tick_size,
+            Self::Perpl(config) => config.tick_size,
         }
     }
 
     pub fn as_kuru(&self) -> Option<&KuruVenueConfig> {
         match self {
             Self::Kuru(config) => Some(config),
-            Self::Kuru2(_) | Self::Crystal(_) | Self::HelloTrade(_) => None,
+            Self::Kuru2(_) | Self::Crystal(_) | Self::HelloTrade(_) | Self::Perpl(_) => None,
         }
     }
 
     pub fn as_kuru2(&self) -> Option<&KuruVenueConfig> {
         match self {
             Self::Kuru2(config) => Some(config),
-            Self::Kuru(_) | Self::Crystal(_) | Self::HelloTrade(_) => None,
+            Self::Kuru(_) | Self::Crystal(_) | Self::HelloTrade(_) | Self::Perpl(_) => None,
         }
     }
 
     pub fn as_crystal(&self) -> Option<&CrystalVenueConfig> {
         match self {
             Self::Crystal(config) => Some(config),
-            Self::Kuru(_) | Self::Kuru2(_) | Self::HelloTrade(_) => None,
+            Self::Kuru(_) | Self::Kuru2(_) | Self::HelloTrade(_) | Self::Perpl(_) => None,
+        }
+    }
+
+    pub fn as_perpl(&self) -> Option<&PerplVenueConfig> {
+        match self {
+            Self::Perpl(config) => Some(config),
+            Self::Kuru(_) | Self::Kuru2(_) | Self::Crystal(_) | Self::HelloTrade(_) => None,
         }
     }
 
     pub fn as_hellotrade(&self) -> Option<&HelloTradeVenueConfig> {
         match self {
             Self::HelloTrade(config) => Some(config),
-            Self::Kuru(_) | Self::Kuru2(_) | Self::Crystal(_) => None,
+            Self::Kuru(_) | Self::Kuru2(_) | Self::Crystal(_) | Self::Perpl(_) => None,
         }
     }
 }
@@ -236,6 +252,37 @@ pub struct HelloTradeVenueConfig {
     #[serde(default)]
     pub taker_fee_rate: Option<f64>,
     /// How long graceful shutdown waits for cancels to be confirmed.
+    #[serde(default)]
+    pub shutdown_grace_secs: Option<u64>,
+    #[serde(default)]
+    pub max_order_quantity: Option<f64>,
+    #[serde(default)]
+    pub max_order_quote_notional: Option<f64>,
+}
+
+/// A Perpl perpetual, traded through the exchange contract. The market ID and
+/// units come from the market list and the chain, so only what neither can
+/// say is configured here.
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PerplVenueConfig {
+    #[serde(default)]
+    pub instrument: Option<InstrumentId>,
+    /// Price tick the strategy rounds to; must land on the market's price grid.
+    #[serde(default)]
+    pub tick_size: Option<f64>,
+    /// The leverage every order is placed at, e.g. 5 for 5x; it sets the
+    /// collateral each order locks. Required: the exchange reads zero as its
+    /// maximum.
+    #[serde(default)]
+    pub leverage: Option<f64>,
+    /// Defaults to Perpl's mainnet exchange.
+    #[serde(default)]
+    pub exchange_address: Option<String>,
+    /// How long a sent transaction may go unconfirmed before the venue stops.
+    #[serde(default)]
+    pub pending_timeout_secs: Option<u64>,
+    /// How long graceful shutdown waits for cancels to confirm.
     #[serde(default)]
     pub shutdown_grace_secs: Option<u64>,
     #[serde(default)]
