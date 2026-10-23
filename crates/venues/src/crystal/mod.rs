@@ -12,9 +12,9 @@ pub use live::{CrystalLiveSettings, CrystalLiveVenue, spawn_crystal_live_venue};
 pub use rpc::{CrystalRpcConfig, CrystalRpcTransport};
 pub use venue::CrystalExecutionVenue;
 
-pub use crate::evm::transport::MONAD_CHAIN_ID;
 #[cfg(test)]
-use crate::evm::transport::{ChainLog, SendWaker};
+use crate::evm::transport::ChainLog;
+pub use crate::evm::transport::MONAD_CHAIN_ID;
 use crate::evm::transport::{ChainReceipt, ChainTransport};
 use algo_mm_execution::ExecutionError;
 

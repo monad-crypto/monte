@@ -1,34 +1,15 @@
+use super::super::DEFAULT_ROUTER;
 use super::super::tests::{
-    Mock, OWNER, PRICE, QUOTE, full_fill, order_log, params, receipt, replace, submit,
+    OWNER, PRICE, QUOTE, full_fill, order_log, params, receipt, replace, submit,
 };
-use super::super::{ChainReceipt, DEFAULT_ROUTER, Result, SendWaker};
 use super::*;
+use crate::evm::transport::mock::Shared;
 use algo_mm_core::{ActionLifecycleTimestamps, Side, VenueOrderId};
 use algo_mm_execution::{
     CANCEL_BATCH_ROLLBACK_REASON, CancelOrderRequest, ExecutionVenue, OrderEvent,
 };
-use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
-
-/// The scripted transport, shared so a test can feed it while the worker runs.
-#[derive(Clone, Default)]
-struct Shared(Arc<Mutex<Mock>>);
-
-impl ChainTransport for Shared {
-    fn send(&mut self, data: Vec<u8>, gas_limit: u64) -> Result<String> {
-        self.0.lock().unwrap().send(data, gas_limit)
-    }
-    fn poll(&mut self) -> Result<Vec<ChainReceipt>> {
-        self.0.lock().unwrap().poll()
-    }
-    fn send_timings(&mut self) -> Vec<(String, ActionLifecycleTimestamps)> {
-        self.0.lock().unwrap().send_timings()
-    }
-    fn on_send_done(&mut self, waker: SendWaker) {
-        self.0.lock().unwrap().on_send_done(waker);
-    }
-}
 
 fn spawn(settings: CrystalLiveSettings) -> (CrystalLiveVenue, Shared) {
     let transport = Shared::default();

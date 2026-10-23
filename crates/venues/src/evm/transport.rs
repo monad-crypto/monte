@@ -695,4 +695,6 @@ pub(crate) fn string<'a>(value: &'a Value, key: &str) -> Result<&'a str> {
         .ok_or_else(|| error(format!("RPC field {key} missing")))
 }
 #[cfg(test)]
+pub(crate) mod mock;
+#[cfg(test)]
 mod tests;
