@@ -1,9 +1,9 @@
 use super::super::tests::{
     Mock, OWNER, PRICE, QUOTE, full_fill, order_log, params, receipt, replace, submit,
 };
-use super::super::{CrystalReceipt, DEFAULT_ROUTER, Result};
+use super::super::{CrystalReceipt, DEFAULT_ROUTER, Result, SendWaker};
 use super::*;
-use algo_mm_core::{Side, VenueOrderId};
+use algo_mm_core::{ActionLifecycleTimestamps, Side, VenueOrderId};
 use algo_mm_execution::{
     CANCEL_BATCH_ROLLBACK_REASON, CancelOrderRequest, ExecutionVenue, OrderEvent,
 };
@@ -15,11 +15,17 @@ use std::thread;
 struct Shared(Arc<Mutex<Mock>>);
 
 impl CrystalTransport for Shared {
-    fn send(&mut self, data: Vec<u8>) -> Result<String> {
-        self.0.lock().unwrap().send(data)
+    fn send(&mut self, data: Vec<u8>, gas_limit: u64) -> Result<String> {
+        self.0.lock().unwrap().send(data, gas_limit)
     }
     fn poll(&mut self) -> Result<Vec<CrystalReceipt>> {
         self.0.lock().unwrap().poll()
+    }
+    fn send_timings(&mut self) -> Vec<(String, ActionLifecycleTimestamps)> {
+        self.0.lock().unwrap().send_timings()
+    }
+    fn on_send_done(&mut self, waker: SendWaker) {
+        self.0.lock().unwrap().on_send_done(waker);
     }
 }
 
@@ -204,6 +210,59 @@ fn poll_failures_are_retried_then_fatal() {
         "{error}"
     );
     assert!(venue.submit(submit(Side::Buy)).is_err());
+}
+
+/// A returned send wakes the worker, so its receipt does not wait out the
+/// poll interval.
+#[test]
+fn a_returned_send_is_applied_without_waiting_for_the_poll_interval() {
+    let (mut venue, transport) = spawn(CrystalLiveSettings {
+        poll_interval: Duration::from_secs(60),
+        max_consecutive_poll_failures: 3,
+    });
+    venue.submit(submit(Side::Buy)).unwrap();
+    wait_for(&mut venue, |_, _| {
+        !transport.0.lock().unwrap().sent.is_empty()
+    });
+    let waker = {
+        let mut mock = transport.0.lock().unwrap();
+        mock.receipts
+            .push_back(receipt(1, vec![order_log(2, PRICE, QUOTE, 0)]));
+        mock.waker.clone().unwrap()
+    };
+    waker();
+    let events = wait_for(&mut venue, |events, _| !events.is_empty());
+    assert!(matches!(events.as_slice(), [OrderEvent::Accepted { .. }]));
+}
+
+/// The strategy holds each action record until its request is timed, so every
+/// request is: a sent one with its call times, a refused one with none.
+#[test]
+fn every_request_is_timed_for_its_action_record() {
+    let (mut venue, transport) = spawn(fast());
+    assert!(venue.defers_action_records_until_timing());
+    let timings = |venue: &mut CrystalLiveVenue| {
+        let mut timings = Vec::new();
+        wait_for(venue, |_, venue| {
+            timings.extend(venue.poll_action_lifecycle_timestamps());
+            !timings.is_empty()
+        });
+        timings
+    };
+
+    venue.submit(submit(Side::Buy)).unwrap();
+    let sent = timings(&mut venue);
+    assert_eq!(sent.len(), 1);
+    assert_eq!(sent[0].internal_order_id.as_str(), "test-order");
+    assert_eq!(sent[0].timing.rpc_submit_start_ts, Some(1));
+
+    transport.0.lock().unwrap().fail_send = true;
+    venue.replace(replace(0.021, 300.0)).unwrap();
+    let refused = timings(&mut venue);
+    // A replace's record is keyed by its new order.
+    assert_eq!(refused.len(), 1);
+    assert_eq!(refused[0].internal_order_id.as_str(), "test-order-2");
+    assert_eq!(refused[0].timing, ActionLifecycleTimestamps::default());
 }
 
 /// The RPC transport has to move onto the worker thread.

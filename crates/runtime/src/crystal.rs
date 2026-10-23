@@ -21,10 +21,10 @@ use algo_mm_venues::evm::fees::{self, FeeCaps};
 use algo_mm_venues::strategy_key;
 use std::time::Duration;
 
-const DEFAULT_GAS_LIMIT_CAP: u64 = 1_000_000;
 const DEFAULT_PENDING_TIMEOUT: Duration = Duration::from_secs(30);
-/// Confirmations make cancels slower to land than on Kuru, so wait longer.
-const DEFAULT_SHUTDOWN_GRACE: Duration = Duration::from_secs(30);
+/// A cancel whose send got no receipt can take up to the pending timeout to
+/// resolve, so wait that long.
+const DEFAULT_SHUTDOWN_GRACE: Duration = DEFAULT_PENDING_TIMEOUT;
 
 pub fn crystal_venue_config(
     config: &RuntimeConfig,
@@ -64,9 +64,6 @@ pub fn build_crystal_live_venue(
     let deposited_balances = venue
         .deposited_balances
         .ok_or(RuntimeBuildError::MissingField("venue.deposited_balances"))?;
-    let confirmations = venue
-        .confirmations
-        .ok_or(RuntimeBuildError::MissingField("venue.confirmations"))?;
     let router_address = venue
         .router_address
         .clone()
@@ -88,8 +85,6 @@ pub fn build_crystal_live_venue(
         rpc_url: secrets.rpc_url,
         private_key_hex: secrets.private_key_hex,
         router_address,
-        confirmations,
-        gas_limit_cap: venue.gas_limit_cap.unwrap_or(DEFAULT_GAS_LIMIT_CAP),
         fees: secrets.fees,
         pending_timeout: venue
             .pending_timeout_secs

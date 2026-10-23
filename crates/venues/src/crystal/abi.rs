@@ -151,6 +151,15 @@ fn scaled(value: f64, numerator: BigUint, denominator: BigUint) -> Result<u128> 
         .ok_or_else(|| error("raw value exceeds u128"))
 }
 
+/// Monad charges the gas limit, not gas used, so these track `eth_estimateGas`
+/// on MON/USDC (October 2026, at most ~162k for a limit, ~135k for a replace,
+/// ~122k for a cancel) with headroom for a cold price level. IOC was not
+/// measured on Crystal; it takes KURU2's one-level IOC limit.
+const LIMIT_GAS: u64 = 350_000;
+const REPLACE_GAS: u64 = 350_000;
+const CANCEL_GAS: u64 = 250_000;
+const IOC_GAS: u64 = 600_000;
+
 /// Explicit raw-unit contract calls. user=0 acts as the signing account.
 /// Only deposited balances or wallet balances are used; never router slot 0.
 pub enum CrystalCall {
@@ -176,6 +185,16 @@ pub enum CrystalCall {
 }
 
 impl CrystalCall {
+    /// The gas limit to send this call with.
+    pub fn gas_limit(&self) -> u64 {
+        match self {
+            Self::Limit { .. } => LIMIT_GAS,
+            Self::Ioc { .. } => IOC_GAS,
+            Self::Cancel { .. } => CANCEL_GAS,
+            Self::Replace { .. } => REPLACE_GAS,
+        }
+    }
+
     pub fn encode(&self, market: &str, deposited_balances: bool) -> Result<Vec<u8>> {
         let market = address(market)?;
         let internal = u128::from(deposited_balances);

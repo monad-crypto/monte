@@ -3190,7 +3190,6 @@ mod tests {
                 "tick_size": 0.000001,
                 "market_address": "0x39fAE95717cfD4bdA22317F1c124660A166b6BEc",
                 "deposited_balances": true,
-                "confirmations": 2,
                 "max_order_quantity": 500,
                 "max_order_quote_notional": 20
               }},

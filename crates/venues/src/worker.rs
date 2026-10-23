@@ -4,13 +4,13 @@
 //! The venue's own client runs on a worker thread. [`WorkerVenue`] is the
 //! strategy's side: it only enqueues requests and drains events, so the
 //! strategy never waits on the network. The worker reports order events as
-//! they arrive and, at most once, a fatal error that latches the venue
-//! unhealthy.
+//! they arrive, when each request went out, and, at most once, a fatal error
+//! that latches the venue unhealthy.
 
-use algo_mm_core::Timestamp;
+use algo_mm_core::{ActionLifecycleTimestamps, InternalOrderId, Timestamp};
 use algo_mm_execution::{
     CancelOrderRequest, ExecutionError, ExecutionVenue, OrderEvent, ReplaceOrderRequest,
-    SubmitOrderRequest,
+    SubmitOrderRequest, TimedActionLifecycle,
 };
 use std::sync::mpsc::{self, Receiver, Sender, SyncSender, TrySendError};
 use std::thread::{self, JoinHandle};
@@ -28,6 +28,16 @@ pub(crate) enum WorkerCommand {
 }
 
 impl WorkerCommand {
+    /// The order the strategy's action record for this request is keyed by:
+    /// for a replace, the new order.
+    pub(crate) fn internal_order_id(&self) -> &InternalOrderId {
+        match self {
+            Self::Submit(request) => &request.internal_order_id,
+            Self::Replace(request) => &request.submit.internal_order_id,
+            Self::Cancel(request) => &request.internal_order_id,
+        }
+    }
+
     /// The events the order manager expects when the venue refuses this
     /// request before sending it. A refused replace leaves the parent resting
     /// and rejects the new order.
@@ -86,6 +96,7 @@ impl CommandQueue for tokio::sync::mpsc::Sender<WorkerCommand> {
 /// What a worker reports back to the strategy thread.
 pub(crate) struct WorkerOutput {
     events: Sender<OrderEvent>,
+    timings: Sender<TimedActionLifecycle>,
     fatal: Sender<ExecutionError>,
     stopped: bool,
 }
@@ -99,6 +110,19 @@ impl WorkerOutput {
         for event in events {
             self.emit(event);
         }
+    }
+
+    /// Report when the request for `internal_order_id` went out. A venue that
+    /// defers action records must time every request, including one answered
+    /// without a send (with default timing), or its record is never written.
+    pub(crate) fn time(
+        &self,
+        internal_order_id: InternalOrderId,
+        timing: ActionLifecycleTimestamps,
+    ) {
+        let _ = self
+            .timings
+            .send(TimedActionLifecycle::new(internal_order_id, timing));
     }
 
     /// Report `fatal` and stop acting on requests. Only the first is reported.
@@ -121,6 +145,10 @@ pub struct WorkerVenue {
     /// `None` only while dropping, so the worker sees the queue close.
     commands: Option<Box<dyn CommandQueue>>,
     events: Receiver<OrderEvent>,
+    timings: Receiver<TimedActionLifecycle>,
+    /// Whether the strategy holds each action record until its request is
+    /// timed. Only a worker that times every request may set it.
+    defers_action_records: bool,
     fatal: Receiver<ExecutionError>,
     health: Option<ExecutionError>,
     worker: Option<JoinHandle<()>>,
@@ -136,9 +164,11 @@ impl WorkerVenue {
         run: impl FnOnce(WorkerOutput) + Send + 'static,
     ) -> Result<Self, ExecutionError> {
         let (event_tx, events) = mpsc::channel();
+        let (timing_tx, timings) = mpsc::channel();
         let (fatal_tx, fatal) = mpsc::channel();
         let output = WorkerOutput {
             events: event_tx,
+            timings: timing_tx,
             fatal: fatal_tx,
             stopped: false,
         };
@@ -150,10 +180,19 @@ impl WorkerVenue {
             name,
             commands: Some(Box::new(commands)),
             events,
+            timings,
+            defers_action_records: false,
             fatal,
             health: None,
             worker: Some(worker),
         })
+    }
+
+    /// Hold each action record until the worker times its request, so the
+    /// record carries the send times. The worker must then time every request.
+    pub(crate) fn deferring_action_records(mut self) -> Self {
+        self.defers_action_records = true;
+        self
     }
 
     /// The venue's name, e.g. `Crystal`.
@@ -194,6 +233,14 @@ impl ExecutionVenue for WorkerVenue {
         self.events.try_iter().collect()
     }
 
+    fn defers_action_records_until_timing(&self) -> bool {
+        self.defers_action_records
+    }
+
+    fn poll_action_lifecycle_timestamps(&mut self) -> Vec<TimedActionLifecycle> {
+        self.timings.try_iter().collect()
+    }
+
     fn check_health(&mut self) -> Result<(), ExecutionError> {
         if self.health.is_none() {
             self.health = self.fatal.try_recv().ok();
@@ -217,4 +264,60 @@ pub(crate) fn now_timestamp_ns() -> Timestamp {
         .unwrap_or_default()
         .as_nanos()
         .min(u128::from(u64::MAX)) as u64
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use algo_mm_core::{ActorId, InstrumentId, OrderType, Side, TimeInForce};
+
+    fn submit(internal_order_id: &str) -> SubmitOrderRequest {
+        SubmitOrderRequest {
+            timestamp: 1,
+            internal_order_id: InternalOrderId::from(internal_order_id),
+            actor_id: ActorId::from("test"),
+            instrument: InstrumentId::from("TEST.TEST"),
+            side: Side::Buy,
+            order_type: OrderType::Limit,
+            time_in_force: TimeInForce::Gtc,
+            price: 1.0,
+            quantity: 1.0,
+            post_only: true,
+        }
+    }
+
+    /// The worker times each request it handles; the strategy side reports
+    /// those timings and, when asked to, holds action records for them.
+    #[test]
+    fn timings_from_the_worker_reach_the_strategy() {
+        let (commands, command_rx) = mpsc::sync_channel(COMMAND_CAPACITY);
+        let venue = WorkerVenue::spawn("Test", "test-venue", commands, move |output| {
+            while let Ok(command) = command_rx.recv() {
+                let timing = ActionLifecycleTimestamps {
+                    rpc_submit_start_ts: Some(7),
+                    ..ActionLifecycleTimestamps::default()
+                };
+                output.time(command.internal_order_id().clone(), timing);
+            }
+        })
+        .unwrap();
+        assert!(!venue.defers_action_records_until_timing());
+        let mut venue = venue.deferring_action_records();
+        assert!(venue.defers_action_records_until_timing());
+
+        venue.submit(submit("a")).unwrap();
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        let timings = loop {
+            let timings = venue.poll_action_lifecycle_timestamps();
+            if !timings.is_empty() {
+                break timings;
+            }
+            assert!(std::time::Instant::now() < deadline, "no timing");
+            thread::sleep(std::time::Duration::from_millis(2));
+        };
+
+        assert_eq!(timings.len(), 1);
+        assert_eq!(timings[0].internal_order_id.as_str(), "a");
+        assert_eq!(timings[0].timing.rpc_submit_start_ts, Some(7));
+    }
 }

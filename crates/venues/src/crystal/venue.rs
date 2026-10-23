@@ -5,7 +5,7 @@ use super::{
 use algo_mm_core::{InternalOrderId, OrderType, Side, TimeInForce, VenueOrderId};
 use algo_mm_execution::{
     CancelOrderRequest, ExecutionError, ExecutionVenue, FillLiquidity, OrderEvent,
-    ReplaceOrderRequest, Replacement, SubmitOrderRequest,
+    ReplaceOrderRequest, Replacement, SubmitOrderRequest, TimedActionLifecycle,
 };
 use reconcile::apply;
 use std::collections::{BTreeMap, HashMap};
@@ -36,7 +36,8 @@ pub(super) struct State {
     next_cloid: u16,
 }
 
-/// Synchronous submission; confirmation and maker fills arrive through poll.
+/// Submission returns once the transaction is sent; its receipt and maker
+/// fills arrive through poll.
 /// Use a dedicated account with no pre-existing orders. Internal order IDs are
 /// never reused during a session. Crystal cloIds are reused only after confirmation
 /// of a terminal state and resolution of all pending actions for that order.
@@ -53,6 +54,8 @@ pub struct CrystalExecutionVenue<T> {
     deposited_balances: bool,
     state: State,
     health: Option<ExecutionError>,
+    /// Send times not yet taken, keyed by the order each action is for.
+    timings: Vec<TimedActionLifecycle>,
 }
 
 impl<T: CrystalTransport> CrystalExecutionVenue<T> {
@@ -77,6 +80,7 @@ impl<T: CrystalTransport> CrystalExecutionVenue<T> {
                 ..State::default()
             },
             health: None,
+            timings: Vec::new(),
         })
     }
     pub fn transport(&self) -> &T {
@@ -144,6 +148,9 @@ impl<T: CrystalTransport> CrystalExecutionVenue<T> {
             return Ok(Vec::new());
         }
         let receipts = self.transport.poll()?;
+        // Before the receipts are applied: applying one forgets which order
+        // its transaction was for.
+        self.collect_timings();
         let mut events = Vec::new();
         for receipt in receipts {
             let mut staged = self.state.clone();
@@ -167,9 +174,25 @@ impl<T: CrystalTransport> CrystalExecutionVenue<T> {
         Ok(events)
     }
 
+    /// When each sent action's call started and returned, for the strategy's
+    /// action records. A replace is timed under its new order.
+    pub fn take_action_timings(&mut self) -> Vec<TimedActionLifecycle> {
+        self.collect_timings();
+        std::mem::take(&mut self.timings)
+    }
+
+    fn collect_timings(&mut self) {
+        for (hash, timing) in self.transport.send_timings() {
+            if let Some((id, _)) = self.state.pending.get(&hash) {
+                self.timings
+                    .push(TimedActionLifecycle::new(id.clone(), timing));
+            }
+        }
+    }
+
     fn send(&mut self, id: InternalOrderId, action: Action, call: CrystalCall) -> Result<()> {
         let data = call.encode(&self.params.market_address, self.deposited_balances)?;
-        let hash = self.transport.send(data)?;
+        let hash = self.transport.send(data, call.gas_limit())?;
         if self.state.pending.insert(hash, (id, action)).is_some() {
             self.health = Some(error("duplicate Crystal transaction hash"));
             // The transaction has already been submitted. Do not report a safe

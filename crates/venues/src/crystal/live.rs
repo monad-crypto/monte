@@ -1,25 +1,39 @@
 //! Crystal order entry off the strategy thread.
 //!
-//! [`CrystalExecutionVenue`] makes blocking RPC calls: three per order sent and
-//! several per poll. [`CrystalLiveVenue`] owns it on a worker thread, so the
-//! strategy only enqueues requests and drains events, as it does with Kuru's
-//! async client.
+//! [`CrystalExecutionVenue`] signs on the calling thread, sends each transaction
+//! on its own thread, and makes several blocking RPC calls per poll.
+//! [`CrystalLiveVenue`] owns it on a worker thread, so the strategy only
+//! enqueues requests and drains events, as it does with Kuru's async client.
+//! The worker polls when a send returns, so a receipt is applied as soon as
+//! polling reaches its block, and otherwise on an interval for other users'
+//! fills. It times every request, so the strategy's action records carry the
+//! send times.
 //!
-//! A request the venue refuses before broadcasting (off tick, below minimum
-//! size, order not live, preflight revert) comes back as a rejection event, not
-//! an error (for a replace, a rejected new order and a parent left resting): the transport guarantees a send error means nothing was submitted,
-//! so the order manager can safely treat it as rejected. Only an unhealthy venue
-//! is fatal, and so is a run of consecutive poll failures.
+//! A request the venue refuses before sending (off tick, below minimum size,
+//! order not live) comes back as a rejection event, not an error (for a
+//! replace, a rejected new order and a parent left resting): the transport
+//! guarantees a send error means nothing was submitted, so the order manager
+//! can safely treat it as rejected. Only an unhealthy venue is fatal, and so is
+//! a run of consecutive poll failures.
 
 use super::{CrystalExecutionVenue, CrystalTransport, error};
-use crate::worker::{COMMAND_CAPACITY, WorkerCommand, WorkerOutput, WorkerVenue, now_timestamp_ns};
+use crate::worker::{
+    COMMAND_CAPACITY, CommandQueue, QueueError, WorkerCommand, WorkerOutput, WorkerVenue,
+    now_timestamp_ns,
+};
+use algo_mm_core::ActionLifecycleTimestamps;
 use algo_mm_execution::{ExecutionError, ExecutionVenue};
-use std::sync::mpsc::{self, Receiver, RecvTimeoutError};
+use std::sync::mpsc::{self, Receiver, RecvTimeoutError, SyncSender, TrySendError};
+use std::sync::{Arc, Weak};
 use std::time::{Duration, Instant};
+
+/// How soon to poll again when the last poll left blocks it could load.
+const CATCH_UP_INTERVAL: Duration = Duration::from_millis(25);
 
 #[derive(Clone, Copy, Debug)]
 pub struct CrystalLiveSettings {
-    /// How often the worker polls for confirmed receipts and fills.
+    /// How often the worker polls for other users' fills of this account's
+    /// orders, when no send has returned.
     pub poll_interval: Duration,
     /// Consecutive failed polls tolerated before the venue reports fatal. The
     /// transport rereads the same blocks after a failure, so nothing is lost
@@ -41,22 +55,53 @@ pub type CrystalLiveVenue = WorkerVenue;
 
 /// Start `venue` on a worker thread.
 pub fn spawn_crystal_live_venue<T>(
-    venue: CrystalExecutionVenue<T>,
+    mut venue: CrystalExecutionVenue<T>,
     settings: CrystalLiveSettings,
 ) -> Result<CrystalLiveVenue, ExecutionError>
 where
     T: CrystalTransport + Send + 'static,
 {
-    let (commands, command_rx) = mpsc::sync_channel(COMMAND_CAPACITY);
-    WorkerVenue::spawn("Crystal", "crystal-venue", commands, move |output| {
+    let (inputs, input_rx) = mpsc::sync_channel(COMMAND_CAPACITY);
+    let inputs = Arc::new(inputs);
+    // Weak, so dropping the venue still closes the queue and stops the worker.
+    let waker: Weak<SyncSender<Input>> = Arc::downgrade(&inputs);
+    venue.transport_mut().on_send_done(Arc::new(move || {
+        if let Some(inputs) = waker.upgrade() {
+            // A full queue already keeps the worker busy; its next poll
+            // collects the send.
+            let _ = inputs.try_send(Input::SendDone);
+        }
+    }));
+    WorkerVenue::spawn("Crystal", "crystal-venue", Inbox(inputs), move |output| {
         Worker {
             venue,
             settings,
             output,
             poll_failures: 0,
         }
-        .run(command_rx)
+        .run(input_rx)
     })
+    .map(WorkerVenue::deferring_action_records)
+}
+
+enum Input {
+    Command(Box<WorkerCommand>),
+    /// A send returned; its receipt may be ready to apply.
+    SendDone,
+}
+
+/// The strategy's end of the worker's queue.
+struct Inbox(Arc<SyncSender<Input>>);
+
+impl CommandQueue for Inbox {
+    fn try_push(&self, command: WorkerCommand) -> Result<(), QueueError> {
+        self.0
+            .try_send(Input::Command(Box::new(command)))
+            .map_err(|error| match error {
+                TrySendError::Full(_) => QueueError::Full,
+                TrySendError::Disconnected(_) => QueueError::Disconnected,
+            })
+    }
 }
 
 struct Worker<T> {
@@ -67,20 +112,35 @@ struct Worker<T> {
 }
 
 impl<T: CrystalTransport> Worker<T> {
-    fn run(mut self, commands: Receiver<WorkerCommand>) {
+    fn run(mut self, inputs: Receiver<Input>) {
         let mut next_poll = Instant::now();
         loop {
             let wait = next_poll.saturating_duration_since(Instant::now());
-            match commands.recv_timeout(wait) {
+            match inputs.recv_timeout(wait) {
                 Err(RecvTimeoutError::Disconnected) => return,
-                Ok(command) => self.handle(command),
+                Ok(Input::Command(command)) => self.handle(*command),
+                Ok(Input::SendDone) => next_poll = Instant::now(),
                 Err(RecvTimeoutError::Timeout) => {}
             }
             if Instant::now() >= next_poll {
                 self.poll();
-                next_poll = Instant::now() + self.settings.poll_interval;
+                let interval = if self.venue.transport().behind() {
+                    CATCH_UP_INTERVAL.min(self.settings.poll_interval)
+                } else {
+                    self.settings.poll_interval
+                };
+                next_poll = Instant::now() + interval;
             }
         }
+    }
+
+    /// Time a request answered without a send, so the strategy writes its
+    /// action record.
+    fn answered_locally(&self, command: &WorkerCommand) {
+        self.output.time(
+            command.internal_order_id().clone(),
+            ActionLifecycleTimestamps::default(),
+        );
     }
 
     fn handle(&mut self, command: WorkerCommand) {
@@ -94,6 +154,7 @@ impl<T: CrystalTransport> Worker<T> {
             if self.venue.has_left_book(&replacement.parent) {
                 self.output
                     .emit(replacement.parent_gone(now_timestamp_ns(), None));
+                self.answered_locally(&command);
                 return;
             }
         }
@@ -111,13 +172,18 @@ impl<T: CrystalTransport> Worker<T> {
         }
         self.output
             .emit_all(command.rejected(now_timestamp_ns(), reason.message().to_owned()));
+        self.answered_locally(&command);
     }
 
     fn poll(&mut self) {
         if self.output.is_stopped() {
             return;
         }
-        match self.venue.try_poll() {
+        let polled = self.venue.try_poll();
+        for timed in self.venue.take_action_timings() {
+            self.output.time(timed.internal_order_id, timed.timing);
+        }
+        match polled {
             Ok(events) => {
                 self.poll_failures = 0;
                 self.output.emit_all(events);

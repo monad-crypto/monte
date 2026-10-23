@@ -1,107 +1,285 @@
 use super::*;
 use crate::mock_rpc::mock_rpc;
+use std::sync::mpsc;
 
 fn client(url: String) -> CrystalRpcTransport {
     // Public test key, used only against the in-process mock RPC server.
     let key = format!("{:064x}", 1);
-    let rpc = JsonRpc::new(url.clone(), None).unwrap();
-    let fees = FeeCaps::fixed(10, 1);
-    CrystalRpcTransport {
-        fees: GasFees::start(fees, &rpc).unwrap(),
-        rpc,
-        config: CrystalRpcConfig {
-            rpc_url: url,
-            private_key_hex: String::new(),
-            router_address: super::super::DEFAULT_ROUTER.into(),
-            confirmations: 2,
-            gas_limit_cap: 100_000,
-            fees,
-            pending_timeout: Duration::from_secs(60),
-        },
-        signer: EvmLocalSigner::from_private_key_hex(&key).unwrap(),
-        market: super::super::MON_USDC_MARKET.into(),
-        nonces: NonceSequence::starting_at(0),
-        next_block: 10,
-        anchor: None,
-        pending: HashMap::new(),
-        uncertain_send: None,
-        fault: None,
-        // Polling tests script only their own calls; the outside-sender check
-        // has its own tests.
-        last_outside_sender_check: Some(Instant::now()),
+    let config = CrystalRpcConfig {
+        rpc_url: url,
+        private_key_hex: String::new(),
+        router_address: super::super::DEFAULT_ROUTER.into(),
+        fees: FeeCaps::fixed(10, 1),
+        pending_timeout: Duration::from_secs(60),
+    };
+    let signer = EvmLocalSigner::from_private_key_hex(&key).unwrap();
+    let mut client =
+        CrystalRpcTransport::unchecked(config, signer, super::super::MON_USDC_MARKET.into())
+            .unwrap();
+    client.sender.start_nonces_at(0);
+    client.head = 9;
+    client.next_block = 10;
+    // Polling tests script only their own calls; the outside-sender check
+    // has its own tests.
+    client.last_outside_sender_check = Some(Instant::now());
+    client
+}
+
+/// Report each finished send on a channel, so a test can wait for it.
+fn on_send_done(client: &mut CrystalRpcTransport) -> mpsc::Receiver<()> {
+    let (done_tx, done_rx) = mpsc::channel();
+    let done_tx = std::sync::Mutex::new(done_tx);
+    client.on_send_done(std::sync::Arc::new(move || {
+        let _ = done_tx.lock().unwrap().send(());
+    }));
+    done_rx
+}
+
+fn wait(done: &mpsc::Receiver<()>) {
+    done.recv_timeout(Duration::from_secs(10)).unwrap();
+}
+
+fn block_hash(block: u64) -> String {
+    format!("0x{:064x}", 0xb000 + block)
+}
+
+fn header(block: u64) -> Value {
+    json!({"result":{"hash":block_hash(block),"parentHash":block_hash(block - 1),"timestamp":"0x64"}})
+}
+
+fn executed(hash: &str, block: u64, status: &str) -> Value {
+    json!({"blockNumber":format!("0x{block:x}"),"blockHash":block_hash(block),
+        "transactionIndex":"0x0","transactionHash":hash,"status":status,"logs":[]})
+}
+
+fn pending(after_block: u64, state: SendState) -> Pending {
+    Pending {
+        submitted: Instant::now(),
+        after_block,
+        state,
     }
 }
 
+/// The send's own receipt is applied as soon as polling reaches its block,
+/// with no confirmations, and the send is timed.
 #[test]
-fn ambiguous_broadcast_reserves_nonce_and_does_not_report_rejection() {
-    let (url, server) = mock_rpc(vec![
-        ("eth_estimateGas", json!({"result":"0x5208"})),
-        (
-            "eth_sendRawTransaction",
-            json!({"error":{"code":-32000,"message":"upstream timeout"}}),
-        ),
-    ]);
+fn a_sync_receipt_is_returned_once_polling_reaches_its_block() {
+    let (url, server) = mock_rpc(vec![(
+        "eth_sendRawTransactionSync",
+        json!({"result": null}),
+    )]);
     let mut client = client(url);
-    let hash = client.send(vec![1, 2, 3, 4]).unwrap();
-    assert_eq!(hash.len(), 66);
-    assert_eq!(client.nonces.issued_end(), Some(1));
-    assert!(client.pending.contains_key(&hash));
-    assert_eq!(client.uncertain_send, Some(hash));
-    assert!(client.send(vec![1, 2, 3, 4]).is_err());
+    let done = on_send_done(&mut client);
+    let hash = client.send(vec![1], 300_000).unwrap();
+    wait(&done);
+    let params = server.join().unwrap();
+    let raw = crate::evm::hex::decode_hex_data(params[0][0].as_str().unwrap()).unwrap();
+    assert_eq!(SignedTransaction::new(raw, 0).hash, hash);
+
+    // The send went unanswered, so polling asks for the receipt by hash.
+    let (url, server) = mock_rpc(vec![
+        ("eth_blockNumber", json!({"result":"0xa"})),
+        (
+            "eth_getTransactionReceipt",
+            json!({"result": executed(&hash, 10, "0x1")}),
+        ),
+        ("eth_getBlockByNumber", header(10)),
+        ("eth_getLogs", json!({"result":[]})),
+    ]);
+    client.rpc = JsonRpc::new(url, None).unwrap();
+    let receipts = client.poll().unwrap();
+    assert_eq!(receipts.len(), 1);
+    assert_eq!(receipts[0].transaction_hash, hash);
+    assert!(receipts[0].success);
+    assert!(client.pending.is_empty());
+    assert_eq!(client.next_block, 11);
+    let timings = client.send_timings();
+    assert_eq!(timings.len(), 1);
+    assert_eq!(timings[0].0, hash);
+    assert!(timings[0].1.rpc_submit_start_ts.is_some());
     server.join().unwrap();
 }
 
 #[test]
-fn preflight_revert_never_broadcasts_or_reserves_nonce() {
-    let (url, server) = mock_rpc(vec![(
-        "eth_estimateGas",
-        json!({"error":{"code":3,"message":"execution reverted"}}),
-    )]);
+fn a_receipt_from_the_send_needs_no_receipt_call() {
+    let hash = format!("0x{:064x}", 7);
+    let (url, server) = mock_rpc(vec![
+        ("eth_blockNumber", json!({"result":"0xa"})),
+        ("eth_getBlockByNumber", header(10)),
+        ("eth_getLogs", json!({"result":[]})),
+    ]);
     let mut client = client(url);
-    assert!(client.send(vec![1]).is_err());
-    assert_eq!(client.nonces.issued_end(), Some(0));
+    client
+        .pending
+        .insert(hash.clone(), pending(9, SendState::InFlight));
+    client
+        .sent_tx
+        .send(Sent {
+            hash: hash.clone(),
+            outcome: SendOutcome::Receipt(executed(&hash, 10, "0x0")),
+            timing: ActionLifecycleTimestamps::default(),
+        })
+        .unwrap();
+    let receipts = client.poll().unwrap();
+    assert_eq!(receipts.len(), 1);
+    assert!(!receipts[0].success);
     assert!(client.pending.is_empty());
+    server.join().unwrap();
+}
+
+/// A node may answer the send with a partial receipt; polling then asks for
+/// the full one rather than misplace the transaction in its block.
+#[test]
+fn a_partial_sync_receipt_is_fetched_in_full() {
+    let hash = format!("0x{:064x}", 7);
+    let (url, server) = mock_rpc(vec![
+        ("eth_blockNumber", json!({"result":"0xa"})),
+        (
+            "eth_getTransactionReceipt",
+            json!({"result": executed(&hash, 10, "0x1")}),
+        ),
+        ("eth_getBlockByNumber", header(10)),
+        ("eth_getLogs", json!({"result":[]})),
+    ]);
+    let mut client = client(url);
+    client
+        .pending
+        .insert(hash.clone(), pending(9, SendState::InFlight));
+    client
+        .sent_tx
+        .send(Sent {
+            hash: hash.clone(),
+            outcome: SendOutcome::Receipt(
+                json!({"transactionHash": hash, "blockNumber": "0xa", "blockHash": block_hash(10)}),
+            ),
+            timing: ActionLifecycleTimestamps::default(),
+        })
+        .unwrap();
+    let receipts = client.poll().unwrap();
+    assert_eq!(receipts.len(), 1);
+    assert!(receipts[0].success);
+    server.join().unwrap();
+}
+
+/// A transaction still in flight lands after the block that was newest when it
+/// was signed. Polling stops there, so another user's fill in a later block
+/// cannot be applied ahead of it.
+#[test]
+fn polling_stops_before_blocks_a_send_in_flight_could_land_in() {
+    let (url, server) = mock_rpc(vec![
+        ("eth_blockNumber", json!({"result":"0xc"})),
+        ("eth_getBlockByNumber", header(10)),
+        ("eth_getLogs", json!({"result":[]})),
+    ]);
+    let mut client = client(url);
+    client
+        .pending
+        .insert(format!("0x{:064x}", 7), pending(10, SendState::InFlight));
+    assert!(client.poll().unwrap().is_empty());
+    assert_eq!(client.next_block, 11);
+    // The send wakes the worker when it returns; nothing to load meanwhile.
+    assert!(!client.behind());
+
+    // Already at that block: load nothing until the send returns.
+    let (url, server_2) = mock_rpc(vec![
+        ("eth_getBlockByNumber", header(10)),
+        ("eth_blockNumber", json!({"result":"0xc"})),
+    ]);
+    client.rpc = JsonRpc::new(url, None).unwrap();
+    assert!(client.poll().unwrap().is_empty());
+    assert_eq!(client.next_block, 11);
+    server.join().unwrap();
+    server_2.join().unwrap();
+}
+
+/// A node behind a load balancer can lag the node that ran the send.
+#[test]
+fn a_receipt_past_the_head_waits_and_polling_comes_back_soon() {
+    let hash = format!("0x{:064x}", 7);
+    let (url, server) = mock_rpc(vec![
+        ("eth_blockNumber", json!({"result":"0xa"})),
+        ("eth_getBlockByNumber", header(10)),
+        ("eth_getLogs", json!({"result":[]})),
+    ]);
+    let mut client = client(url);
+    client.pending.insert(
+        hash.clone(),
+        pending(10, SendState::Executed(executed(&hash, 11, "0x1"))),
+    );
+    assert!(client.poll().unwrap().is_empty());
+    assert!(client.pending.contains_key(&hash));
+    assert!(client.behind());
+    server.join().unwrap();
+}
+
+#[test]
+fn an_unconfirmed_send_times_out() {
+    let (url, server) = mock_rpc(vec![
+        ("eth_blockNumber", json!({"result":"0xa"})),
+        ("eth_getTransactionReceipt", json!({"result":null})),
+    ]);
+    let mut client = client(url);
+    client.config.pending_timeout = Duration::from_millis(1);
+    let mut late = pending(9, SendState::Unconfirmed);
+    late.submitted = Instant::now() - Duration::from_secs(1);
+    client.pending.insert(format!("0x{:064x}", 7), late);
+    let error = client.poll().unwrap_err();
+    assert!(error.to_string().contains("timed out"), "{error}");
     server.join().unwrap();
 }
 
 /// Two sends in a row, as when cancelling both sides, take consecutive local
 /// nonces. Neither asks the node for its pending count, which can lag the
-/// first broadcast; the script fails if either does.
+/// first send; the script fails if either does.
 #[test]
 fn back_to_back_sends_use_the_local_sequence() {
     let (url, server) = mock_rpc(vec![
-        ("eth_estimateGas", json!({"result":"0x5208"})),
-        ("eth_sendRawTransaction", json!({"result":"0x00"})),
-        ("eth_estimateGas", json!({"result":"0x5208"})),
-        ("eth_sendRawTransaction", json!({"result":"0x00"})),
+        ("eth_sendRawTransactionSync", json!({"result":{}})),
+        ("eth_sendRawTransactionSync", json!({"result":{}})),
     ]);
     let mut client = client(url);
-    let first = client.send(vec![1]).unwrap();
-    // The scripted node does not echo hashes; treat the first as acknowledged.
-    client.uncertain_send = None;
-    let second = client.send(vec![2]).unwrap();
+    let done = on_send_done(&mut client);
+    let first = client.send(vec![1], 300_000).unwrap();
+    let second = client.send(vec![2], 300_000).unwrap();
+    wait(&done);
+    wait(&done);
     assert_ne!(first, second);
-    assert_eq!(client.nonces.issued_end(), Some(2));
+    assert_eq!(client.sender.issued_end(), Some(2));
     server.join().unwrap();
 }
 
 #[test]
 fn a_node_nonce_error_stops_the_transport() {
-    let (url, server) = mock_rpc(vec![
-        ("eth_estimateGas", json!({"result":"0x5208"})),
-        (
-            "eth_sendRawTransaction",
-            json!({"error":{"code":-32000,"message":"nonce too low"}}),
-        ),
-    ]);
+    let (url, server) = mock_rpc(vec![(
+        "eth_sendRawTransactionSync",
+        json!({"error":{"code":-32000,"message":"nonce too low"}}),
+    )]);
     let mut client = client(url);
-    let error = client.send(vec![1]).unwrap_err();
+    let done = on_send_done(&mut client);
+    client.send(vec![1], 300_000).unwrap();
+    wait(&done);
+    let error = client.poll().unwrap_err();
     assert!(error.to_string().contains(OUTSIDE_SENDER), "{error}");
-    assert!(client.pending.is_empty(), "nothing was broadcast");
-    assert!(client.uncertain_send.is_none());
+    assert!(client.pending.is_empty(), "nothing was sent");
     assert!(client.fault().is_some());
     // Later sends stop without touching the node.
-    assert!(client.send(vec![2]).is_err());
+    assert!(client.send(vec![2], 300_000).is_err());
+    server.join().unwrap();
+}
+
+#[test]
+fn any_other_refusal_also_stops_the_transport() {
+    let (url, server) = mock_rpc(vec![(
+        "eth_sendRawTransactionSync",
+        json!({"error":{"code":-32000,"message":"insufficient funds"}}),
+    )]);
+    let mut client = client(url);
+    let done = on_send_done(&mut client);
+    client.send(vec![1], 300_000).unwrap();
+    wait(&done);
+    assert_eq!(client.send_timings().len(), 1);
+    let fault = client.fault().unwrap().to_string();
+    assert!(fault.contains("insufficient funds"), "{fault}");
     server.join().unwrap();
 }
 
@@ -109,7 +287,7 @@ fn a_node_nonce_error_stops_the_transport() {
 fn a_confirmed_nonce_past_our_sequence_stops_polling() {
     let (url, server) = mock_rpc(vec![("eth_getTransactionCount", json!({"result":"0x6"}))]);
     let mut client = client(url);
-    client.nonces = NonceSequence::starting_at(5);
+    client.sender.start_nonces_at(5);
     client.last_outside_sender_check = None;
     let error = client.poll().unwrap_err();
     assert!(error.to_string().contains(OUTSIDE_SENDER), "{error}");
@@ -123,7 +301,7 @@ fn a_confirmed_nonce_past_our_sequence_stops_polling() {
 fn a_lagging_confirmed_nonce_is_not_an_outside_sender() {
     let (url, server) = mock_rpc(vec![("eth_getTransactionCount", json!({"result":"0x3"}))]);
     let mut client = client(url);
-    client.nonces = NonceSequence::starting_at(5);
+    client.sender.start_nonces_at(5);
     client.last_outside_sender_check = None;
     client.check_outside_sender().unwrap();
     assert!(client.fault().is_none());
@@ -159,42 +337,7 @@ fn poll_failure_does_not_advance_the_block_cursor() {
 }
 
 #[test]
-fn confirmed_revert_is_returned_and_pending_hash_is_removed() {
-    let hash = format!("0x{:064x}", 10);
-    let tx = format!("0x{:064x}", 999);
-    let (url, server) = mock_rpc(vec![
-        ("eth_blockNumber", json!({"result":"0xc"})),
-        (
-            "eth_getTransactionReceipt",
-            json!({"result":{"blockNumber":"0xa","blockHash":hash,
-            "transactionIndex":"0x0","transactionHash":tx,"status":"0x0","logs":[]}}),
-        ),
-        (
-            "eth_getBlockByNumber",
-            json!({"result":{"hash":hash,"timestamp":"0x64"}}),
-        ),
-        ("eth_getLogs", json!({"result":[]})),
-    ]);
-    let mut client = client(url);
-    client.pending.insert(
-        tx.clone(),
-        Pending {
-            submitted: Instant::now(),
-        },
-    );
-    client.uncertain_send = Some(tx.clone());
-    let receipts = client.poll().unwrap();
-    assert_eq!(receipts.len(), 1);
-    assert!(!receipts[0].success);
-    assert_eq!(receipts[0].transaction_hash, tx);
-    assert_eq!(client.next_block, 11);
-    assert!(client.pending.is_empty());
-    assert!(client.uncertain_send.is_none());
-    server.join().unwrap();
-}
-
-#[test]
-fn confirmed_reorg_stops_before_loading_new_events() {
+fn a_reorg_stops_before_loading_new_events() {
     let (url, server) = mock_rpc(vec![(
         "eth_getBlockByNumber",
         json!({"result":{"hash":"0xchanged"}}),

@@ -200,11 +200,6 @@ pub struct CrystalVenueConfig {
     /// router approval (false). Required: the two need different funding.
     #[serde(default)]
     pub deposited_balances: Option<bool>,
-    /// Blocks an order event waits before it is reported. Required.
-    #[serde(default)]
-    pub confirmations: Option<u64>,
-    #[serde(default)]
-    pub gas_limit_cap: Option<u64>,
     /// How long a sent transaction may go unconfirmed before the venue stops.
     #[serde(default)]
     pub pending_timeout_secs: Option<u64>,

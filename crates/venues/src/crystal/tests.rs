@@ -2,7 +2,8 @@ use super::abi::{address, read_uint, signature, uint};
 use super::events::{FILL, ORDERS, TRADE};
 use super::*;
 use algo_mm_core::{
-    ActorId, InstrumentId, InternalOrderId, OrderType, Side, TimeInForce, VenueOrderId,
+    ActionLifecycleTimestamps, ActorId, InstrumentId, InternalOrderId, OrderType, Side,
+    TimeInForce, VenueOrderId,
 };
 use algo_mm_execution::{
     CANCEL_BATCH_ROLLBACK_REASON, CancelOrderRequest, ExecutionVenue, OrderEvent,
@@ -21,20 +22,35 @@ pub(super) struct Mock {
     pub(super) receipts: VecDeque<CrystalReceipt>,
     pub(super) fail_send: bool,
     pub(super) fail_poll: bool,
+    /// One per send, its call start time the send's position.
+    pub(super) timings: Vec<(String, ActionLifecycleTimestamps)>,
+    pub(super) waker: Option<SendWaker>,
 }
 impl CrystalTransport for Mock {
-    fn send(&mut self, data: Vec<u8>) -> Result<String> {
+    fn send(&mut self, data: Vec<u8>, _gas_limit: u64) -> Result<String> {
         if self.fail_send {
             return Err(error("preflight failed"));
         }
         self.sent.push(data);
-        Ok(format!("0x{:064x}", self.sent.len()))
+        let hash = format!("0x{:064x}", self.sent.len());
+        let timing = ActionLifecycleTimestamps {
+            rpc_submit_start_ts: Some(self.sent.len() as u64),
+            ..ActionLifecycleTimestamps::default()
+        };
+        self.timings.push((hash.clone(), timing));
+        Ok(hash)
     }
     fn poll(&mut self) -> Result<Vec<CrystalReceipt>> {
         if self.fail_poll {
             return Err(error("RPC down"));
         }
         Ok(self.receipts.drain(..).collect())
+    }
+    fn send_timings(&mut self) -> Vec<(String, ActionLifecycleTimestamps)> {
+        std::mem::take(&mut self.timings)
+    }
+    fn on_send_done(&mut self, waker: SendWaker) {
+        self.waker = Some(waker);
     }
 }
 pub(super) fn params() -> CrystalMarketParams {

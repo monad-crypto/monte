@@ -1185,7 +1185,6 @@ const CRYSTAL_VENUE: &str = r#"    "instrument": "CRYSTAL.MONUSDC",
     "tick_size": 0.00001,
     "market_address": "0x39fAE95717cfD4bdA22317F1c124660A166b6BEc",
     "deposited_balances": true,
-    "confirmations": 2,
     "max_order_quantity": 500"#;
 
 #[test]
@@ -1201,30 +1200,31 @@ fn parses_crystal_venue() {
     assert_eq!(config.venue.tick_size(), Some(0.00001));
     let venue = config.venue.as_crystal().unwrap();
     assert_eq!(venue.deposited_balances, Some(true));
-    assert_eq!(venue.confirmations, Some(2));
     assert_eq!(venue.max_order_quantity, Some(500.0));
     assert_eq!(venue.router_address, None);
 }
 
-/// Settlement mode and confirmations have no safe default, so both must be set.
+/// Settlement mode has no safe default, so it must be set.
 #[test]
-fn crystal_venue_requires_settlement_and_confirmations() {
-    let venue = CRYSTAL_VENUE
-        .replace("    \"deposited_balances\": true,\n", "")
-        .replace("    \"confirmations\": 2,\n", "");
+fn crystal_venue_requires_settlement() {
+    let venue = CRYSTAL_VENUE.replace("    \"deposited_balances\": true,\n", "");
     let result = RuntimeConfig::from_json(&crystal_runtime_json(&venue));
     assert_validation_message_contains(result, "venue.deposited_balances: required");
-    let result = RuntimeConfig::from_json(&crystal_runtime_json(&venue));
-    assert_validation_message_contains(result, "venue.confirmations: missing integer field");
+}
+
+/// Crystal reports orders once their block executes, so a config still asking
+/// for confirmations must not start as if it got them.
+#[test]
+fn crystal_venue_refuses_confirmations() {
+    let venue = format!("{CRYSTAL_VENUE},\n    \"confirmations\": 2");
+    assert_json_error_contains(
+        RuntimeConfig::from_json(&crystal_runtime_json(&venue)),
+        "unknown field `confirmations`",
+    );
 }
 
 #[test]
-fn crystal_venue_rejects_zero_confirmations_and_foreign_instruments() {
-    let venue = CRYSTAL_VENUE.replace("\"confirmations\": 2", "\"confirmations\": 0");
-    assert_validation_message_contains(
-        RuntimeConfig::from_json(&crystal_runtime_json(&venue)),
-        "venue.confirmations: must be positive",
-    );
+fn crystal_venue_rejects_foreign_instruments() {
     let venue = CRYSTAL_VENUE.replace("CRYSTAL.MONUSDC", "OTHER.MONUSDC");
     assert_validation_message_contains(
         RuntimeConfig::from_json(&crystal_runtime_json(&venue)),

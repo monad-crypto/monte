@@ -135,6 +135,16 @@ impl SyncSender {
         self.nonces().release(nonce);
     }
 
+    /// Start the sequence at a nonce the caller has already checked.
+    pub(crate) fn start_nonces_at(&self, next: u64) {
+        *self.nonces() = NonceSequence::starting_at(next);
+    }
+
+    /// One past the highest nonce issued, once the sequence has started.
+    pub(crate) fn issued_end(&self) -> Option<u64> {
+        self.nonces().issued_end()
+    }
+
     fn nonces(&self) -> MutexGuard<'_, NonceSequence> {
         self.nonces.lock().unwrap_or_else(|e| e.into_inner())
     }

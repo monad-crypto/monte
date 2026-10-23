@@ -231,7 +231,8 @@ architecture, but the core decision is general: transaction submission and
 receipt polling are separated from the strategy loop. This section describes
 the Kuru path. The live bot also trades KURU2 and Crystal; see
 [Running Live Strategies](../operations/live-strategies.md) for how their order
-entry differs.
+entry differs. Crystal sends and allocates nonces the same way, through the
+shared `evm::sync_send`, but signs on its venue thread.
 
 ### Sending
 

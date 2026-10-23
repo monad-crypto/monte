@@ -302,7 +302,6 @@ orders are freed. Fill ids are
     "tick_size": 0.000001,
     "market_address": "0x39fAE95717cfD4bdA22317F1c124660A166b6BEc",
     "deposited_balances": true,
-    "confirmations": 2,
     "max_order_quantity": 500,
     "max_order_quote_notional": 20
   },
@@ -310,12 +309,13 @@ orders are freed. Fill ids are
 }
 ```
 
-- `deposited_balances` and `confirmations` are required. `true` settles from
-  Crystal deposited balances and `false` from the wallet through a router
-  approval; the two need different funding, so neither is a default.
+- `deposited_balances` is required. `true` settles from Crystal deposited
+  balances and `false` from the wallet through a router approval; the two need
+  different funding, so neither is a default.
 - Optional: `router_address` (defaults to Crystal's mainnet router),
-  `gas_limit_cap` (1,000,000), `pending_timeout_secs` (30), and
-  `shutdown_grace_secs` (30). Unknown fields are rejected.
+  `pending_timeout_secs` (30), and `shutdown_grace_secs` (30). Unknown fields
+  are rejected, including `confirmations` and `gas_limit_cap`, which older
+  configs set: Crystal no longer waits for confirmations or estimates gas.
 - Market parameters (scale factor, tick, minimum size, token decimals) are read
   from the router at startup rather than configured. `tick_size` is the price
   step the strategy rounds to; startup rejects one that is not on the market's
@@ -333,26 +333,40 @@ transactions.
 
 A Quoter in `modify` mode reprices with one `replaceOrder` transaction, which
 cancels the old order and rests the new one under the same cloid. Both are
-reported only after `confirmations` blocks, and until then neither order can
+reported once the replace's block executes, and until then neither order can
 be cancelled or modified again, so the Quoter waits for the ack. The old order
-owns the cloid until the replace confirms: a fill confirmed before it is the
-old order's, one after it the new order's. A replace that reverts or changes
+owns the cloid until the replace executes: a fill before it is the old
+order's, one after it the new order's. A replace that reverts or changes
 nothing rejects the new order and leaves the old one resting, for the Quoter to
 keep or reprice on its next decision.
 
-At run time the venue's blocking RPC runs on its own thread. A request Crystal
-refuses before broadcast, for example off tick, below the minimum size, or a
-preflight revert, becomes a rejection for the strategy rather than a fatal
-error, because nothing was sent. These rejections count toward the
+At run time the venue runs on its own thread, and transactions go out as on
+Kuru (see
+[Sending](../architecture/prod-strategy-architecture.md#sending) and
+[Nonces](../architecture/prod-strategy-architecture.md#nonces)): each on its
+own thread, through one `eth_sendRawTransactionSync` call, so
+`rpc_submit_start_ts` and `rpc_submit_done_ts` in `actions.csv` are the call's
+start and receipt times. Gas limits are fixed per call (350,000 for a limit or
+replace, 250,000 for a cancel, 600,000 for an IOC); there is no gas estimate,
+so a call that would revert, such as a post-only order that would cross,
+reverts on chain and comes back as a rejection. A request Crystal refuses
+before sending, for example off tick or below the minimum size, is also a
+rejection rather than a fatal error, because nothing was sent. Both count
+toward the
 [submit-reject policy](../architecture/prod-strategy-architecture.md#submit-rejects):
-six for one actor and instrument within 10 s stop the strategy. Orders are
-reported only after `confirmations` blocks, so they stay pending longer than on
-Kuru. A failed poll is retried; 20
-consecutive failures stop the runner.
+six for one actor and instrument within 10 s stop the strategy. Any send error
+the node returns, including a nonce error, stops the strategy.
 
 Maker fills come from the venue's own log polling, filtered to this account.
 Unlike Kuru, the runner does not derive fills from market-data trades, which
-would count each fill twice.
+would count each fill twice. Polling loads blocks in order and never past one
+that a send still in flight could land in, so the venue applies its own
+receipts and other users' fills in chain order. It polls when a send returns,
+and otherwise every 250 ms.
+
+Orders are reported as soon as their block executes, without waiting for
+confirmations. A reorg after that is not undone: polling detects it and fails.
+A failed poll is retried; 20 consecutive failures stop the runner.
 
 Once the venue is unhealthy it refuses every request, including shutdown
 cancels, so a fatal error can leave orders resting. Check the account after any

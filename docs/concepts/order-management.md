@@ -115,7 +115,7 @@ modifies: the Actor asks for one, and the venue decides how to send it.
 | Venue | Sends a replace as |
 | --- | --- |
 | Simulator | One modify, visible after `modify_latency_to_md_ms`. |
-| Crystal | One `replaceOrder` transaction. The new order keeps the parent's cloid and takes it over when the replace confirms: fills confirmed before then are the parent's, fills after are the new order's. |
+| Crystal | One `replaceOrder` transaction. The new order keeps the parent's cloid and takes it over when the replace executes: fills before then are the parent's, fills after are the new order's. |
 | Kuru, KURU2 | The cancel and the submit, in one atomic batch when the new order is post-only. |
 | Shadow | Local cancel and submit acknowledgements. |
 

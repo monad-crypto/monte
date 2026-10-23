@@ -942,20 +942,8 @@ fn validate_crystal_venue(venue: &CrystalVenueConfig, errors: &mut Vec<Validatio
             "required: true settles from Crystal deposits, false from the wallet",
         ));
     }
-    match venue.confirmations {
-        None => errors.push(ValidationError::new(
-            "venue.confirmations",
-            "missing integer field",
-        )),
-        Some(0) => errors.push(ValidationError::new(
-            "venue.confirmations",
-            "must be positive",
-        )),
-        Some(_) => {}
-    }
     validate_nonzero_options(
         &[
-            (venue.gas_limit_cap, "venue.gas_limit_cap"),
             (venue.pending_timeout_secs, "venue.pending_timeout_secs"),
             (venue.shutdown_grace_secs, "venue.shutdown_grace_secs"),
         ],
