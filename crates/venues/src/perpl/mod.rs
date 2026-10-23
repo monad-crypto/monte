@@ -41,6 +41,8 @@ impl PerplExecutionVenue<PerplRpcTransport> {
 }
 
 #[cfg(test)]
+mod live_tests;
+#[cfg(test)]
 mod simulate_tests;
 #[cfg(test)]
 mod tests;

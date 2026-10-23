@@ -461,10 +461,16 @@ expired, after any fill the same transaction logs for it.
 
 Once the venue is unhealthy it refuses every request, including shutdown
 cancels, so a fatal error can leave orders resting. Check the account after any
-fatal exit. The venue's calls have run against the mainnet exchange in
-simulation (`eth_simulateV1`, from a funded account, through an ignored test in
-`crates/venues/src/perpl/simulate_tests.rs`), but no funded order has been
-placed through the adapter yet.
+fatal exit.
+
+Two sets of ignored tests check the venue against the mainnet exchange.
+`crates/venues/src/perpl/simulate_tests.rs` runs its calls in simulation
+(`eth_simulateV1`) and needs no key. `crates/venues/src/perpl/live_tests.rs`
+trades for real on the funded account in `PERPL_TEST_KEY`: it places,
+changes, and cancels a post-only MON order far from the market, and buys and
+sells 100 MON with IOCs. On mainnet each step was reported within about a
+second, and the IOC round trip's reported fees and prices matched the
+account's change in collateral exactly.
 
 ## HelloTrade Live
 
