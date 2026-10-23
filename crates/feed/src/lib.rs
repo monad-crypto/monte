@@ -452,13 +452,22 @@ impl Feed {
         update: &MultiLevelBookUpdate,
     ) -> Vec<StaleOrderRemoval> {
         self.apply_multi_level_book_update(update);
-        update
+        let evidence = update
             .updates
             .iter()
-            .filter_map(|level_update| {
-                let evidence = self.resting_level_evidence(level_update)?;
-                self.remove_stale_orders(update.timestamp, evidence)
-            })
+            .filter_map(|level_update| self.resting_level_evidence(level_update))
+            .collect::<Vec<_>>();
+        // A batch that crosses itself says both sides at once and so says
+        // nothing about which one is stale. Removing on it would take the
+        // levels the batch itself just rested, and a side emptied that way is
+        // no longer crossed, so the crossed-book hold would not catch the
+        // wreckage either. Leave the book to that hold instead.
+        if evidence_crosses_itself(&evidence) {
+            return Vec::new();
+        }
+        evidence
+            .into_iter()
+            .filter_map(|evidence| self.remove_stale_orders(update.timestamp, evidence))
             .collect()
     }
 
@@ -723,6 +732,24 @@ impl fmt::Display for CrossingEvidence {
             } => write!(f, "an ask resting at {price}"),
         }
     }
+}
+
+/// Whether a batch's own resting levels cross each other, which no venue
+/// sends and which leaves no side to trust. Strict, so a locked batch is fine.
+fn evidence_crosses_itself(evidence: &[CrossingEvidence]) -> bool {
+    let price_on = |want: Side| {
+        evidence.iter().filter_map(move |evidence| match *evidence {
+            CrossingEvidence::RestingOrder { side, price } if side == want => Some(price),
+            _ => None,
+        })
+    };
+    let Some(best_bid) = price_on(Side::Buy).reduce(f64::max) else {
+        return false;
+    };
+    let Some(best_ask) = price_on(Side::Sell).reduce(f64::min) else {
+        return false;
+    };
+    best_bid > best_ask
 }
 
 /// Orders a feed removed because `evidence` crossed them, or whole levels

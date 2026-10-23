@@ -1286,6 +1286,96 @@ fn market_data_engine_reads_no_crossing_from_a_level_the_batch_undid() {
     assert!(engine.take_stale_order_removals().is_empty());
 }
 
+/// Build a level book and apply one batch, returning the resulting prices
+/// each side and how many removals it reported.
+fn level_batch_outcome(
+    bids: &[f64],
+    asks: &[f64],
+    batch: &[(Side, f64)],
+) -> (Vec<f64>, Vec<f64>, usize) {
+    let instrument = InstrumentId::from("COINBASE.MONUSD");
+    let mut engine = MarketDataEngine::from_signal_configs(
+        &[],
+        vec![instrument.clone()],
+        &SignalRegistry::with_builtins(),
+    )
+    .unwrap();
+    engine.on_packet(MarketDataPacket::book_snapshot(BookSnapshot::new(
+        1,
+        instrument.clone(),
+        bids.iter()
+            .map(|p| FeedBookLevel::aggregate(*p, 1.0))
+            .collect::<Vec<_>>(),
+        asks.iter()
+            .map(|p| FeedBookLevel::aggregate(*p, 1.0))
+            .collect::<Vec<_>>(),
+    )));
+    engine.record_stale_order_removals();
+    engine.on_packet(MarketDataPacket::multi_level_book_update(
+        instrument.clone(),
+        algo_mm_feed::MultiLevelBookUpdate::new(
+            2,
+            batch
+                .iter()
+                .map(|(side, price)| BookUpdate::new(2, *side, *price, 0.0, 1.0))
+                .collect::<Vec<_>>(),
+        ),
+    ));
+    let feed = &engine.feeds[&instrument];
+    let prices = |levels: &[FeedBookLevel]| levels.iter().map(|l| l.price).collect::<Vec<_>>();
+    (
+        prices(feed.buy_book().levels()),
+        prices(feed.sell_book().levels()),
+        engine.take_stale_order_removals().len(),
+    )
+}
+
+/// A batch that moves both sides still drops only the level the move leaves
+/// behind, whichever way the market went and whichever order the venue listed
+/// the changes in. Evidence only ever comes from a level the batch itself
+/// rests, so a stale level never gets to remove a fresh one.
+#[test]
+fn market_data_engine_removes_the_stale_side_when_a_batch_moves_both() {
+    // The market moves up and leaves a stale ask at 99 under it.
+    for batch in [
+        [(Side::Buy, 100.0), (Side::Sell, 101.0)],
+        [(Side::Sell, 101.0), (Side::Buy, 100.0)],
+    ] {
+        let (bids, asks, removals) = level_batch_outcome(&[98.0], &[99.0, 102.0], &batch);
+        assert_eq!(
+            (bids, asks, removals),
+            (vec![100.0, 98.0], vec![101.0, 102.0], 1)
+        );
+    }
+    // The market crashes and leaves a stale bid at 100 above it.
+    for batch in [
+        [(Side::Buy, 97.0), (Side::Sell, 98.0)],
+        [(Side::Sell, 98.0), (Side::Buy, 97.0)],
+    ] {
+        let (bids, asks, removals) = level_batch_outcome(&[100.0], &[101.0], &batch);
+        assert_eq!((bids, asks, removals), (vec![97.0], vec![98.0, 101.0], 1));
+    }
+}
+
+/// A batch whose own levels cross says both sides at once, so neither is
+/// evidence. Removing on it would take the levels the batch just rested, and
+/// a side emptied that way is not crossed, so the crossed-book hold would not
+/// catch it either. Nothing is removed and the book is left to that hold.
+#[test]
+fn market_data_engine_trusts_no_side_of_a_batch_that_crosses_itself() {
+    for batch in [
+        [(Side::Buy, 103.0), (Side::Sell, 102.0)],
+        [(Side::Sell, 102.0), (Side::Buy, 103.0)],
+    ] {
+        let (bids, asks, removals) = level_batch_outcome(&[100.0], &[101.0], &batch);
+        assert_eq!(
+            (bids, asks, removals),
+            (vec![103.0, 100.0], vec![101.0, 102.0], 0),
+            "every level survives and the book stays crossed"
+        );
+    }
+}
+
 /// A newly resting order removes the other side's orders that cross it, in
 /// the same cycle, and its own side is left alone.
 #[test]

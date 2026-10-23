@@ -184,6 +184,15 @@ reported as a missed removal. Whether a level rests is read back from the book
 rather than from the delta, since a later delta in the same batch may have
 emptied a level an earlier one filled.
 
+Evidence only ever comes from a level the batch itself rests, so a stale level
+never removes a fresh one: whichever way the market moved, what goes is the
+level the move left behind. The exception is a batch whose own levels cross,
+which no venue sends and which says both sides at once. Removing on it would
+take the levels the batch just rested, and a side emptied that way is no longer
+crossed, so the [crossed-book hold](feed-validity.md#crossed) would not catch
+the wreckage either. Such a batch is applied and then left alone, so the book
+stays crossed and that hold does catch it.
+
 `Feed::apply_book_update_uncrossed` and
 `Feed::apply_multi_level_book_update_uncrossed` apply the rule, from the same
 `CrossingEvidence` the order rule uses, and the removal is logged the same way,
