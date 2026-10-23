@@ -4,9 +4,10 @@ use crate::evm::abi::{
     word_to_u64, word_to_u128,
 };
 use crate::evm::fees::{self, FeeCaps, GasFees};
-use crate::evm::hex::{decode_hex_data, hex_data, parse_evm_address, parse_hex_u64};
+use crate::evm::hex::{decode_hex_data, parse_evm_address, parse_hex_u64};
 use crate::evm::rpc::{JsonRpc, RpcCallError};
 pub(crate) use crate::evm::signer::{Eip1559Transaction, EvmLocalSigner};
+use crate::evm::sync_send::SignedTransaction;
 use algo_mm_core::{
     ActionLifecycleTimestamps, InstrumentId, InternalOrderId, OrderType,
     ResponseLifecycleTimestamps, Side, TimeInForce, Timestamp, VenueOrderId,
@@ -23,7 +24,6 @@ use sha3::{Digest, Keccak256};
 use std::collections::{BTreeMap, VecDeque};
 use std::env;
 use std::fmt;
-use std::sync::atomic::Ordering;
 use std::sync::{Arc, mpsc};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
@@ -1812,7 +1812,7 @@ impl KuruRpcTransactionClient {
         &mut self,
         request: &KuruTransactionRequest,
         nonce: u64,
-    ) -> Result<SignedKuruTransaction, KuruClientError> {
+    ) -> Result<SignedTransaction, KuruClientError> {
         let gas_limit = self.gas_limit(request)?;
         let (max_fee_per_gas, max_priority_fee_per_gas) = self.fees.current();
         let to = parse_evm_address("transaction.to", &request.to)?;
@@ -1827,26 +1827,8 @@ impl KuruRpcTransactionClient {
             data: request.data.clone(),
         };
         let raw = self.signer.sign_eip1559(&transaction)?;
-        let tx_hash = hex_data(Keccak256::digest(&raw));
-        Ok(SignedKuruTransaction {
-            raw,
-            tx_hash,
-            nonce,
-        })
+        Ok(SignedTransaction::new(raw, nonce))
     }
-}
-
-struct SignedKuruTransaction {
-    raw: Vec<u8>,
-    tx_hash: String,
-    nonce: u64,
-}
-
-/// The chain disagrees with our nonce sequence, so the local sequence and any
-/// reusable nonces are worthless; only a refetch recovers. Every other rejection
-/// leaves the nonce unused and reusable.
-fn is_nonce_error(error: &KuruClientError) -> bool {
-    crate::evm::nonce::is_nonce_error(error.message())
 }
 
 struct KuruRpcReceiptClient {

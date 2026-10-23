@@ -1,46 +1,17 @@
-//! Kuru sends: one `eth_sendRawTransactionSync` call per action, which returns
-//! the receipt once the transaction's block executes.
+//! Kuru sends on the shared [`SyncSender`] (see `evm::sync_send`): one
+//! `eth_sendRawTransactionSync` call per action, which returns the receipt once
+//! the transaction's block executes.
 //!
-//! The signer assigns nonces in order and signs, then gives each transaction its
-//! own thread for the blocking call, so actions never queue behind each other.
-//! Concurrency is capped at `MAX_IN_FLIGHT_SENDS`; refusing past that is fatal,
-//! and so is failing to start a thread, but neither stops the signer.
-//! A send that may be live but got no receipt is resent once and handed to the
-//! receipt poller by its locally computed hash; the poller gives up on it after
-//! `KURU_RECEIPT_POLL_TIMEOUT` and reports a fatal. Any other error, including a
-//! nonce error, is fatal. The signer keeps running so graceful-shutdown cancels
-//! can still be sent.
-//!
-//! A rejected send leaves its nonce unused while later sends are already live at
-//! higher nonces, so the signer reuses that one nonce rather than refetching:
-//! the node reports the unused nonce as next pending, and refetching would hand
-//! out the live ones a second time. A nonce error means the chain disagrees with
-//! the whole sequence, so that alone forces a refetch.
-
-use std::sync::Mutex;
-use std::sync::atomic::{AtomicBool, AtomicUsize};
-use std::time::Instant;
+//! The signer thread here assigns nonces in order and signs; each send's outcome
+//! becomes order events, a hash for the receipt poller, or a fatal. Any refusal,
+//! including a nonce error, is fatal, and so is a send the sender refuses to
+//! start, but none of them stops the signer, so graceful-shutdown cancels can
+//! still be sent. The poller gives up on a hash after `KURU_RECEIPT_POLL_TIMEOUT`
+//! and reports a fatal.
 
 use super::*;
 use crate::evm::nonce::NonceSequence;
-
-const SYNC_SEND_TIMEOUT: Duration = Duration::from_secs(10);
-/// EIP-7966 "no receipt before the node's timeout" (5 s on Monad): may still land.
-const SYNC_SEND_TIMEOUT_CODE: i64 = 4;
-/// How long to wait for in-flight sends to finish before refreshing the nonce.
-/// A send that got no answer makes a second call to resend, so it ends within
-/// two `SYNC_SEND_TIMEOUT`s; the slack covers thread scheduling.
-const QUIESCE_TIMEOUT: Duration = SYNC_SEND_TIMEOUT
-    .saturating_mul(2)
-    .saturating_add(Duration::from_secs(2));
-const QUIESCE_POLL: Duration = Duration::from_millis(5);
-/// Ceiling on concurrent send threads. A hung endpoint holds each one for the
-/// sync send plus the resend, so prod's 6 actions per 0.5 s tops out near 240;
-/// this only trips when sends have stopped completing.
-const MAX_IN_FLIGHT_SENDS: usize = 256;
-/// A send thread does one HTTP POST and a JSON decode, so it needs far less
-/// than the 2 MiB default.
-const SEND_THREAD_STACK: usize = 256 * 1024;
+use crate::evm::sync_send::{SendOutcome, SyncSender};
 
 pub(super) fn spawn(
     mut client: KuruRpcTransactionClient,
@@ -51,174 +22,86 @@ pub(super) fn spawn(
     action_timing_tx: mpsc::Sender<TimedActionLifecycle>,
     fatal_tx: mpsc::Sender<KuruClientError>,
 ) -> JoinHandle<()> {
-    let sender = SyncSender {
-        rpc: JsonRpc::new(client.rpc.url(), Some(SYNC_SEND_TIMEOUT))
-            .expect("failed to build Kuru sync send HTTP client"),
+    let sender = SyncSender::new("Kuru", client.rpc.url(), NonceSequence::default())
+        .expect("failed to build Kuru sync send HTTP client");
+    let outcomes = KuruSendOutcomes {
+        rpc: sender.rpc().clone(),
         params,
         submitted_tx,
         event_tx,
         action_timing_tx,
         fatal_tx,
-        nonce_stale: Arc::new(AtomicBool::new(false)),
-        nonces: Arc::new(Mutex::new(NonceSequence::default())),
-        in_flight: Arc::new(AtomicUsize::new(0)),
     };
     thread::Builder::new()
         .name("kuru-tx-sign".to_owned())
         .spawn(move || {
             // Ends on Shutdown or when the client is dropped.
             while let Ok(KuruAsyncSendCommand::Send(request)) = command_rx.recv() {
-                let nonce = match sender.next_send_nonce(&mut client) {
+                let nonce = match sender.next_nonce(|| client.fetch_pending_nonce()) {
                     Ok(nonce) => nonce,
                     Err(error) => {
-                        let _ = sender.fatal_tx.send(error);
+                        let _ = outcomes.fatal_tx.send(error);
                         continue;
                     }
                 };
-                match client.sign_transaction(&request.request, nonce) {
-                    Ok(signed) => {
-                        // One thread per in-flight send; each ends within SYNC_SEND_TIMEOUT.
-                        // Failing to start one must not kill the signer: it would take
-                        // graceful-shutdown cancels down with every later send.
-                        if let Err(error) = sender.spawn_send(signed, *request) {
-                            sender.release_nonce(nonce);
-                            let _ = sender.fatal_tx.send(error);
-                        }
-                    }
+                let signed = match client.sign_transaction(&request.request, nonce) {
+                    Ok(signed) => signed,
                     Err(error) => {
                         // Keep running so graceful-shutdown cancels can still be sent.
                         sender.release_nonce(nonce);
-                        let _ = sender.fatal_tx.send(error);
+                        let _ = outcomes.fatal_tx.send(error);
+                        continue;
                     }
+                };
+                let hash = signed.hash.clone();
+                let label = request.request.internal_order_id.to_string();
+                let handler = outcomes.clone();
+                // Failing to start a send must not kill the signer: it would take
+                // graceful-shutdown cancels down with every later send.
+                if let Err(error) = sender.send(signed, label, move |outcome, timing| {
+                    handler.finish(hash, *request, outcome, timing)
+                }) {
+                    let _ = outcomes.fatal_tx.send(error.into());
                 }
             }
         })
         .expect("failed to spawn Kuru tx sign worker")
 }
 
+/// Turns each send's outcome into what the client reports.
 #[derive(Clone)]
-struct SyncSender {
-    /// Its own client: sync sends carry their own timeout.
+struct KuruSendOutcomes {
+    /// The sender's client, for reading revert reasons.
     rpc: JsonRpc,
     params: KuruOrderBookParams,
     submitted_tx: mpsc::Sender<SubmittedKuruTransaction>,
     event_tx: mpsc::Sender<TimedKuruOrderEvent>,
     action_timing_tx: mpsc::Sender<TimedActionLifecycle>,
     fatal_tx: mpsc::Sender<KuruClientError>,
-    /// Set after a nonce error; the signer then re-fetches the nonce.
-    nonce_stale: Arc<AtomicBool>,
-    /// The local sequence, shared with send threads that release a nonce whose
-    /// transaction never reached the chain.
-    nonces: Arc<Mutex<NonceSequence>>,
-    /// Sends that have been signed but have not finished. The signer drains this
-    /// before refreshing the nonce so a refresh cannot reissue a live nonce.
-    in_flight: Arc<AtomicUsize>,
 }
 
-/// Decrements the in-flight count when a send thread ends, including on panic.
-struct InFlightGuard(Arc<AtomicUsize>);
-
-impl Drop for InFlightGuard {
-    fn drop(&mut self) {
-        self.0.fetch_sub(1, Ordering::SeqCst);
-    }
-}
-
-impl SyncSender {
-    /// Reuse the lowest unused nonce, else continue the local sequence. A nonce
-    /// error is the one case where the local sequence cannot be trusted at all.
-    fn next_send_nonce(
-        &self,
-        client: &mut KuruRpcTransactionClient,
-    ) -> Result<u64, KuruClientError> {
-        if self.nonce_stale.swap(false, Ordering::Relaxed) {
-            // A refetch must not race sends that have not reached the node yet.
-            self.await_quiesced();
-            self.nonces().reset();
-        }
-        self.nonces().allocate(|| client.fetch_pending_nonce())
-    }
-
-    fn nonces(&self) -> std::sync::MutexGuard<'_, NonceSequence> {
-        self.nonces.lock().unwrap_or_else(|e| e.into_inner())
-    }
-
-    fn release_nonce(&self, nonce: u64) {
-        self.nonces().release(nonce);
-    }
-
-    /// Start a send on its own thread. Refuses once `MAX_IN_FLIGHT_SENDS` are
-    /// outstanding: at that point sends are not completing, which the receipt
-    /// deadline already treats as fatal. Queueing instead would reintroduce the
-    /// head-of-line blocking that sending per thread exists to avoid.
-    fn spawn_send(
-        &self,
-        signed: SignedKuruTransaction,
+impl KuruSendOutcomes {
+    fn finish(
+        self,
+        tx_hash: String,
         request: PendingKuruTransactionRequest,
-    ) -> Result<(), KuruClientError> {
-        let internal_order_id = request.request.internal_order_id.clone();
-        if self.in_flight.load(Ordering::SeqCst) >= MAX_IN_FLIGHT_SENDS {
-            return Err(KuruClientError::new(format!(
-                "{MAX_IN_FLIGHT_SENDS} Kuru sends already in flight; not sending {internal_order_id}"
-            )));
-        }
-        self.in_flight.fetch_add(1, Ordering::SeqCst);
-        let sender = self.clone();
-        thread::Builder::new()
-            .name("kuru-tx-sync".to_owned())
-            .stack_size(SEND_THREAD_STACK)
-            .spawn(move || sender.send(signed, request))
-            .map(|_| ())
-            .map_err(|error| {
-                // The count is raised before the spawn, so a leak here would make
-                // every later nonce refetch wait out QUIESCE_TIMEOUT.
-                self.in_flight.fetch_sub(1, Ordering::SeqCst);
-                KuruClientError::new(format!(
-                    "failed to spawn Kuru tx sync send for {internal_order_id}: {error}"
-                ))
-            })
-    }
-
-    /// Block until no send is in flight. Bounded: a send that outlives
-    /// `QUIESCE_TIMEOUT` has already broken the timeout the HTTP client enforces.
-    fn await_quiesced(&self) {
-        let deadline = Instant::now() + QUIESCE_TIMEOUT;
-        while self.in_flight.load(Ordering::SeqCst) > 0 {
-            if Instant::now() >= deadline {
-                eprintln!(
-                    "Kuru sends still in flight after {QUIESCE_TIMEOUT:?}; refreshing nonce anyway"
-                );
-                return;
-            }
-            thread::sleep(QUIESCE_POLL);
-        }
-    }
-
-    fn send(self, signed: SignedKuruTransaction, request: PendingKuruTransactionRequest) {
-        let _in_flight = InFlightGuard(self.in_flight.clone());
-        let rpc_submit_start_ts = now_timestamp_ns();
-        let result = self.rpc.nullable::<KuruRpcTransactionReceipt>(
-            "eth_sendRawTransactionSync",
-            json!([hex_data(&signed.raw)]),
-        );
-        // The call returns with the receipt, so submit-done is also receipt time.
-        let rpc_submit_done_ts = now_timestamp_ns();
-        let action_timing = ActionLifecycleTimestamps {
-            rpc_submit_start_ts: Some(rpc_submit_start_ts),
-            rpc_submit_done_ts: Some(rpc_submit_done_ts),
-            ..ActionLifecycleTimestamps::default()
-        };
-        match result {
-            Ok(Some(receipt)) => {
+        outcome: SendOutcome<KuruRpcTransactionReceipt>,
+        action_timing: ActionLifecycleTimestamps,
+    ) {
+        match outcome {
+            SendOutcome::Receipt(receipt) => {
                 for internal_order_id in request.pending.internal_order_ids() {
                     let _ = self
                         .action_timing_tx
                         .send(TimedActionLifecycle::new(internal_order_id, action_timing));
                 }
-                let receipt =
-                    receipt.into_kuru_receipt(rpc_submit_start_ts, rpc_submit_done_ts, None);
+                let (submit_start, submit_done) = (
+                    action_timing.rpc_submit_start_ts.unwrap_or_default(),
+                    action_timing.rpc_submit_done_ts.unwrap_or_default(),
+                );
+                let receipt = receipt.into_kuru_receipt(submit_start, submit_done, None);
                 let timing = ResponseLifecycleTimestamps {
-                    receipt_observed_ts: Some(rpc_submit_done_ts),
+                    receipt_observed_ts: Some(submit_done),
                     ..ResponseLifecycleTimestamps::default()
                 };
                 let events = revert::annotate_reverted_events(
@@ -230,52 +113,23 @@ impl SyncSender {
                     let _ = self.event_tx.send(TimedKuruOrderEvent::new(event, timing));
                 }
             }
-            Ok(None) => self.poll(signed, request, action_timing, "no receipt".to_owned()),
-            Err(error) if error.may_be_live || error.code == Some(SYNC_SEND_TIMEOUT_CODE) => {
-                // A gateway error may mean the node never saw the transaction.
-                // Resending the same bytes is harmless if it did ("already known").
-                let resend = self
-                    .rpc
-                    .nullable::<String>("eth_sendRawTransaction", json!([hex_data(&signed.raw)]));
-                // Not fatal on its own: the original send may still be live, and
-                // the receipt poller decides. Worth seeing when an endpoint is down.
-                if let Err(resend_error) = resend {
-                    eprintln!(
-                        "Kuru resend for {} failed: {}",
-                        request.request.internal_order_id, resend_error.message
-                    );
-                }
-                self.poll(signed, request, action_timing, error.message);
-            }
-            Err(error) => {
-                let error: KuruClientError = error.into();
-                if is_nonce_error(&error) {
-                    self.nonce_stale.store(true, Ordering::Relaxed);
-                } else {
-                    // The node rejected it, so this nonce never lands. Later sends
-                    // are already live above it; reuse it instead of refetching.
-                    self.release_nonce(signed.nonce);
-                }
-                let _ = self.fatal_tx.send(error);
+            SendOutcome::Unconfirmed => self.poll(tx_hash, request, action_timing),
+            SendOutcome::Refused(error) => {
+                let _ = self.fatal_tx.send(error.into());
             }
         }
     }
 
     fn poll(
         self,
-        signed: SignedKuruTransaction,
+        tx_hash: String,
         request: PendingKuruTransactionRequest,
         action_timing: ActionLifecycleTimestamps,
-        reason: String,
     ) {
-        eprintln!(
-            "Kuru sync send for {} ({}) unconfirmed, polling receipt: {reason}",
-            request.request.internal_order_id, signed.tx_hash
-        );
         if self
             .submitted_tx
             .send(SubmittedKuruTransaction {
-                tx_hash: signed.tx_hash,
+                tx_hash,
                 pending: request.pending,
                 action_timing,
             })
@@ -292,21 +146,12 @@ impl SyncSender {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::evm::hex::hex_data;
     use crate::mock_rpc::mock_rpc;
     use serde_json::Value;
     use std::time::Instant;
 
     const MARKET: &str = "0x00000000000000000000000000000000000000aa";
-
-    fn transaction_client(url: &str) -> KuruRpcTransactionClient {
-        let config = KuruRpcTransactionClientConfig::new(
-            url,
-            "0x0000000000000000000000000000000000000000000000000000000000000001",
-        )
-        .with_chain_id(143)
-        .with_fees(100, 2);
-        KuruRpcTransactionClient::try_new(config).unwrap()
-    }
 
     fn client(url: &str) -> KuruAsyncExecutionClient {
         let config = KuruRpcTransactionClientConfig::new(
@@ -352,20 +197,17 @@ mod tests {
         events
     }
 
-    fn test_sender(
+    fn test_outcomes(
         submitted_tx: mpsc::Sender<SubmittedKuruTransaction>,
         fatal_tx: mpsc::Sender<KuruClientError>,
-    ) -> SyncSender {
-        SyncSender {
+    ) -> KuruSendOutcomes {
+        KuruSendOutcomes {
             rpc: JsonRpc::new("http://127.0.0.1:1", None).unwrap(),
             params: KuruOrderBookParams::new(1_000_000, 1_000_000, 6, 6),
             submitted_tx,
             event_tx: mpsc::channel().0,
             action_timing_tx: mpsc::channel().0,
             fatal_tx,
-            nonce_stale: Arc::new(AtomicBool::new(false)),
-            nonces: Arc::new(Mutex::new(NonceSequence::default())),
-            in_flight: Arc::new(AtomicUsize::new(0)),
         }
     }
 
@@ -384,129 +226,18 @@ mod tests {
         }
     }
 
-    /// 10, 11 and 12 go out in parallel and 10 is rejected. 11 and 12 are already
-    /// live at the node, so the next send must fill the hole at 10 and the one
-    /// after it must continue at 13 rather than colliding with the live 11.
-    #[test]
-    fn a_rejected_nonce_is_reused_and_live_nonces_are_not_reissued() {
-        let (url, _server) = mock_rpc(vec![("eth_getTransactionCount", json!({"result": "0xa"}))]);
-        let mut client = transaction_client(&url);
-        let sender = test_sender(mpsc::channel().0, mpsc::channel().0);
-
-        let issued: Vec<u64> = (0..3)
-            .map(|_| sender.next_send_nonce(&mut client).unwrap())
-            .collect();
-        assert_eq!(issued, [10, 11, 12]);
-
-        sender.release_nonce(10);
-
-        assert_eq!(sender.next_send_nonce(&mut client).unwrap(), 10);
-        assert_eq!(sender.next_send_nonce(&mut client).unwrap(), 13);
-    }
-
-    /// A nonce error means the chain disagrees with the sequence, so the local
-    /// sequence and anything held for reuse are both discarded.
-    #[test]
-    fn a_nonce_error_refetches_and_drops_reusable_nonces() {
-        let (url, _server) = mock_rpc(vec![
-            ("eth_getTransactionCount", json!({"result": "0xa"})),
-            ("eth_getTransactionCount", json!({"result": "0x14"})),
-        ]);
-        let mut client = transaction_client(&url);
-        let sender = test_sender(mpsc::channel().0, mpsc::channel().0);
-
-        assert_eq!(sender.next_send_nonce(&mut client).unwrap(), 10);
-        sender.release_nonce(10);
-        sender.nonce_stale.store(true, Ordering::Relaxed);
-
-        assert_eq!(sender.next_send_nonce(&mut client).unwrap(), 20);
-    }
-
-    fn signed(nonce: u64) -> SignedKuruTransaction {
-        SignedKuruTransaction {
-            raw: vec![1, 2, 3],
-            tx_hash: format!("0x{nonce:02x}"),
-            nonce,
-        }
-    }
-
-    #[test]
-    fn sends_are_refused_once_the_in_flight_ceiling_is_reached() {
-        let sender = test_sender(mpsc::channel().0, mpsc::channel().0);
-        sender
-            .in_flight
-            .store(MAX_IN_FLIGHT_SENDS, Ordering::SeqCst);
-
-        let error = sender
-            .spawn_send(signed(10), pending_request())
-            .expect_err("should refuse past the ceiling");
-
-        assert!(error.message().contains("already in flight"), "{error}");
-        // Refusing must not consume a slot or start a thread.
-        assert_eq!(sender.in_flight.load(Ordering::SeqCst), MAX_IN_FLIGHT_SENDS);
-    }
-
-    #[test]
-    fn a_refused_send_frees_its_nonce_for_the_next_one() {
-        let (url, _server) = mock_rpc(vec![("eth_getTransactionCount", json!({"result": "0xa"}))]);
-        let mut client = transaction_client(&url);
-        let sender = test_sender(mpsc::channel().0, mpsc::channel().0);
-        sender
-            .in_flight
-            .store(MAX_IN_FLIGHT_SENDS, Ordering::SeqCst);
-
-        let nonce = sender.next_send_nonce(&mut client).unwrap();
-        assert_eq!(nonce, 10);
-        assert!(sender.spawn_send(signed(nonce), pending_request()).is_err());
-        // The signer hands a refused nonce back rather than leaving a gap.
-        sender.release_nonce(nonce);
-
-        sender.in_flight.store(0, Ordering::SeqCst);
-        assert_eq!(sender.next_send_nonce(&mut client).unwrap(), 10);
-    }
-
-    #[test]
-    fn nonce_refresh_waits_for_in_flight_sends() {
-        let sender = test_sender(mpsc::channel().0, mpsc::channel().0);
-        sender.in_flight.fetch_add(1, Ordering::SeqCst);
-        let guard = InFlightGuard(sender.in_flight.clone());
-        thread::spawn(move || {
-            thread::sleep(Duration::from_millis(50));
-            drop(guard);
-        });
-
-        // Refreshing here would reissue the nonce the in-flight send already holds.
-        let start = Instant::now();
-        sender.await_quiesced();
-        assert_eq!(sender.in_flight.load(Ordering::SeqCst), 0);
-        assert!(start.elapsed() >= Duration::from_millis(50));
-    }
-
-    #[test]
-    fn in_flight_guard_releases_on_panic() {
-        let in_flight = Arc::new(AtomicUsize::new(1));
-        let guard = InFlightGuard(in_flight.clone());
-        let _ = thread::spawn(move || {
-            let _guard = guard;
-            panic!("send thread died");
-        })
-        .join();
-        assert_eq!(in_flight.load(Ordering::SeqCst), 0);
-    }
-
     #[test]
     fn poll_reports_a_fatal_when_the_receipt_worker_is_gone() {
         let (submitted_tx, submitted_rx) = mpsc::channel();
         let (fatal_tx, fatal_rx) = mpsc::channel();
-        let sender = test_sender(submitted_tx, fatal_tx);
+        let outcomes = test_outcomes(submitted_tx, fatal_tx);
         // A live transaction must not go untracked without anyone noticing.
         drop(submitted_rx);
 
-        sender.poll(
-            signed(10),
+        outcomes.poll(
+            "0x0a".to_owned(),
             pending_request(),
             ActionLifecycleTimestamps::default(),
-            "no receipt".to_owned(),
         );
 
         assert!(
@@ -542,7 +273,7 @@ mod tests {
             ("eth_getTransactionCount", json!({"result": "0x0"})),
             (
                 "eth_sendRawTransactionSync",
-                json!({"error": {"code": SYNC_SEND_TIMEOUT_CODE, "message": "not included"}}),
+                json!({"error": {"code": crate::evm::sync_send::SYNC_SEND_TIMEOUT_CODE, "message": "not included"}}),
             ),
             (
                 "eth_sendRawTransaction",

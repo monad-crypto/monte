@@ -1,0 +1,441 @@
+//! On-chain sends: one `eth_sendRawTransactionSync` call per transaction, which
+//! returns the receipt once the transaction's block executes. Kuru, KURU2, and
+//! Crystal all send this way.
+//!
+//! The venue's signer takes nonces from [`SyncSender::next_nonce`] in order and
+//! signs; [`SyncSender::send`] then gives each transaction its own thread for the
+//! blocking call, so sends never queue behind each other. Concurrency is capped
+//! at `MAX_IN_FLIGHT_SENDS`. A send that may be live but got no receipt is resent
+//! once and reported [`SendOutcome::Unconfirmed`], for the venue to poll by its
+//! locally computed hash.
+//!
+//! A refused send leaves its nonce unused while later sends are already live at
+//! higher nonces, so the sender reuses that one nonce rather than refetching:
+//! the node reports the unused nonce as next pending, and refetching would hand
+//! out the live ones a second time. A nonce error means the chain disagrees with
+//! the whole sequence, so that alone forces a refetch.
+
+use super::EvmError;
+use super::hex::hex_data;
+use super::nonce::{NonceSequence, is_nonce_error};
+use super::rpc::{JsonRpc, RpcCallError};
+use crate::worker::now_timestamp_ns;
+use algo_mm_core::ActionLifecycleTimestamps;
+use serde::Deserialize;
+use serde_json::json;
+use sha3::{Digest, Keccak256};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex, MutexGuard};
+use std::thread;
+use std::time::{Duration, Instant};
+
+const SYNC_SEND_TIMEOUT: Duration = Duration::from_secs(10);
+/// EIP-7966 "no receipt before the node's timeout" (5 s on Monad): may still land.
+pub(crate) const SYNC_SEND_TIMEOUT_CODE: i64 = 4;
+/// How long to wait for in-flight sends to finish before refreshing the nonce.
+/// A send that got no answer makes a second call to resend, so it ends within
+/// two `SYNC_SEND_TIMEOUT`s; the slack covers thread scheduling.
+const QUIESCE_TIMEOUT: Duration = SYNC_SEND_TIMEOUT
+    .saturating_mul(2)
+    .saturating_add(Duration::from_secs(2));
+const QUIESCE_POLL: Duration = Duration::from_millis(5);
+/// Ceiling on concurrent send threads. A hung endpoint holds each one for the
+/// sync send plus the resend, so prod's 6 actions per 0.5 s tops out near 240;
+/// this only trips when sends have stopped completing.
+const MAX_IN_FLIGHT_SENDS: usize = 256;
+/// A send thread does one HTTP POST and a JSON decode, so it needs far less
+/// than the 2 MiB default.
+const SEND_THREAD_STACK: usize = 256 * 1024;
+
+/// A signed transaction and the hash it has on chain.
+#[derive(Clone, Debug)]
+pub(crate) struct SignedTransaction {
+    pub(crate) raw: Vec<u8>,
+    pub(crate) hash: String,
+    pub(crate) nonce: u64,
+}
+
+impl SignedTransaction {
+    pub(crate) fn new(raw: Vec<u8>, nonce: u64) -> Self {
+        let hash = hex_data(Keccak256::digest(&raw));
+        Self { raw, hash, nonce }
+    }
+}
+
+/// How a send ended.
+pub(crate) enum SendOutcome<R> {
+    /// The node answered with the receipt.
+    Receipt(R),
+    /// The transaction may be live, but no receipt came back; it was resent
+    /// once. Poll its hash.
+    Unconfirmed,
+    /// The node refused it, so it never lands. Its nonce is reused unless the
+    /// refusal was a nonce error.
+    Refused(RpcCallError),
+}
+
+#[derive(Clone)]
+pub(crate) struct SyncSender {
+    /// Names the venue in errors, logs, and thread names.
+    venue: &'static str,
+    /// Its own client: sync sends carry their own timeout.
+    rpc: JsonRpc,
+    /// Set after a nonce error; the next allocation then refetches.
+    nonce_stale: Arc<AtomicBool>,
+    /// The local sequence, shared with send threads that release a nonce whose
+    /// transaction never reached the chain.
+    nonces: Arc<Mutex<NonceSequence>>,
+    /// Sends that have been signed but have not finished. A refetch waits for
+    /// these so it cannot reissue a live nonce.
+    in_flight: Arc<AtomicUsize>,
+}
+
+/// Decrements the in-flight count when a send thread ends, including on panic.
+struct InFlightGuard(Arc<AtomicUsize>);
+
+impl Drop for InFlightGuard {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, Ordering::SeqCst);
+    }
+}
+
+impl SyncSender {
+    pub(crate) fn new(
+        venue: &'static str,
+        rpc_url: &str,
+        nonces: NonceSequence,
+    ) -> Result<Self, EvmError> {
+        Ok(Self {
+            venue,
+            rpc: JsonRpc::new(rpc_url, Some(SYNC_SEND_TIMEOUT))?,
+            nonce_stale: Arc::new(AtomicBool::new(false)),
+            nonces: Arc::new(Mutex::new(nonces)),
+            in_flight: Arc::new(AtomicUsize::new(0)),
+        })
+    }
+
+    pub(crate) fn rpc(&self) -> &JsonRpc {
+        &self.rpc
+    }
+
+    /// Reuse the lowest unused nonce, else continue the local sequence,
+    /// fetching its start with `fetch` when it is not known. After a nonce
+    /// error, waits for in-flight sends to finish and refetches.
+    pub(crate) fn next_nonce<E>(&self, fetch: impl FnOnce() -> Result<u64, E>) -> Result<u64, E> {
+        if self.nonce_stale.swap(false, Ordering::Relaxed) {
+            // A refetch must not race sends that have not reached the node yet.
+            self.await_quiesced();
+            self.nonces().reset();
+        }
+        self.nonces().allocate(fetch)
+    }
+
+    /// Hand back a nonce whose transaction was never sent.
+    pub(crate) fn release_nonce(&self, nonce: u64) {
+        self.nonces().release(nonce);
+    }
+
+    fn nonces(&self) -> MutexGuard<'_, NonceSequence> {
+        self.nonces.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// Send on its own thread, then call `done` there with the outcome and the
+    /// call's start and end times. `label` names the send in logs.
+    ///
+    /// Refuses once `MAX_IN_FLIGHT_SENDS` are outstanding: at that point sends
+    /// are not completing, which the venue's receipt deadline already treats as
+    /// fatal. Queueing instead would reintroduce the head-of-line blocking that
+    /// sending per thread exists to avoid. A refused or unstarted send releases
+    /// its nonce.
+    pub(crate) fn send<R>(
+        &self,
+        signed: SignedTransaction,
+        label: String,
+        done: impl FnOnce(SendOutcome<R>, ActionLifecycleTimestamps) + Send + 'static,
+    ) -> Result<(), EvmError>
+    where
+        R: for<'de> Deserialize<'de> + Send + 'static,
+    {
+        let venue = self.venue;
+        if self.in_flight.load(Ordering::SeqCst) >= MAX_IN_FLIGHT_SENDS {
+            self.release_nonce(signed.nonce);
+            return Err(EvmError::new(format!(
+                "{MAX_IN_FLIGHT_SENDS} {venue} sends already in flight; not sending {label}"
+            )));
+        }
+        self.in_flight.fetch_add(1, Ordering::SeqCst);
+        let nonce = signed.nonce;
+        let sender = self.clone();
+        thread::Builder::new()
+            .name(format!("{}-tx-sync", venue.to_ascii_lowercase()))
+            .stack_size(SEND_THREAD_STACK)
+            .spawn(move || sender.run(signed, label, done))
+            .map(|_| ())
+            .map_err(|error| {
+                // The count is raised before the spawn, so a leak here would make
+                // every later nonce refetch wait out QUIESCE_TIMEOUT.
+                self.in_flight.fetch_sub(1, Ordering::SeqCst);
+                self.release_nonce(nonce);
+                EvmError::new(format!("failed to spawn {venue} sync send: {error}"))
+            })
+    }
+
+    /// Block until no send is in flight. Bounded: a send that outlives
+    /// `QUIESCE_TIMEOUT` has already broken the timeout the HTTP client enforces.
+    fn await_quiesced(&self) {
+        let deadline = Instant::now() + QUIESCE_TIMEOUT;
+        while self.in_flight.load(Ordering::SeqCst) > 0 {
+            if Instant::now() >= deadline {
+                eprintln!(
+                    "{} sends still in flight after {QUIESCE_TIMEOUT:?}; refreshing nonce anyway",
+                    self.venue
+                );
+                return;
+            }
+            thread::sleep(QUIESCE_POLL);
+        }
+    }
+
+    fn run<R>(
+        self,
+        signed: SignedTransaction,
+        label: String,
+        done: impl FnOnce(SendOutcome<R>, ActionLifecycleTimestamps),
+    ) where
+        R: for<'de> Deserialize<'de>,
+    {
+        let _in_flight = InFlightGuard(self.in_flight.clone());
+        let rpc_submit_start_ts = now_timestamp_ns();
+        let result = self
+            .rpc
+            .nullable::<R>("eth_sendRawTransactionSync", json!([hex_data(&signed.raw)]));
+        // The call returns with the receipt, so submit-done is also receipt time.
+        let timing = ActionLifecycleTimestamps {
+            rpc_submit_start_ts: Some(rpc_submit_start_ts),
+            rpc_submit_done_ts: Some(now_timestamp_ns()),
+            ..ActionLifecycleTimestamps::default()
+        };
+        let outcome = match result {
+            Ok(Some(receipt)) => SendOutcome::Receipt(receipt),
+            Ok(None) => self.unconfirmed(&signed, &label, "no receipt".to_owned()),
+            Err(error) if error.may_be_live || error.code == Some(SYNC_SEND_TIMEOUT_CODE) => {
+                // A gateway error may mean the node never saw the transaction.
+                // Resending the same bytes is harmless if it did ("already known").
+                let resend = self
+                    .rpc
+                    .nullable::<String>("eth_sendRawTransaction", json!([hex_data(&signed.raw)]));
+                // Not fatal on its own: the original send may still be live, and
+                // the receipt poll decides. Worth seeing when an endpoint is down.
+                if let Err(resend_error) = resend {
+                    eprintln!(
+                        "{} resend for {label} failed: {}",
+                        self.venue, resend_error.message
+                    );
+                }
+                self.unconfirmed(&signed, &label, error.message)
+            }
+            Err(error) => {
+                if is_nonce_error(&error.message) {
+                    self.nonce_stale.store(true, Ordering::Relaxed);
+                } else {
+                    // The node rejected it, so this nonce never lands. Later sends
+                    // are already live above it; reuse it instead of refetching.
+                    self.release_nonce(signed.nonce);
+                }
+                SendOutcome::Refused(error)
+            }
+        };
+        done(outcome, timing);
+    }
+
+    fn unconfirmed<R>(
+        &self,
+        signed: &SignedTransaction,
+        label: &str,
+        reason: String,
+    ) -> SendOutcome<R> {
+        eprintln!(
+            "{} sync send for {label} ({}) unconfirmed, polling receipt: {reason}",
+            self.venue, signed.hash
+        );
+        SendOutcome::Unconfirmed
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::mock_rpc::mock_rpc;
+    use serde_json::Value;
+    use std::sync::mpsc;
+
+    fn sender(url: &str) -> SyncSender {
+        SyncSender::new("Test", url, NonceSequence::default()).unwrap()
+    }
+
+    fn fetch(nonce: u64) -> impl FnOnce() -> Result<u64, ()> {
+        move || Ok(nonce)
+    }
+
+    fn signed(nonce: u64) -> SignedTransaction {
+        SignedTransaction::new(vec![2, nonce as u8], nonce)
+    }
+
+    /// 10, 11 and 12 go out in parallel and 10 is rejected. 11 and 12 are already
+    /// live at the node, so the next send must fill the hole at 10 and the one
+    /// after it must continue at 13 rather than colliding with the live 11.
+    #[test]
+    fn a_rejected_nonce_is_reused_and_live_nonces_are_not_reissued() {
+        let sender = sender("http://127.0.0.1:1");
+        let issued: Vec<u64> = (0..3)
+            .map(|_| sender.next_nonce(fetch(10)).unwrap())
+            .collect();
+        assert_eq!(issued, [10, 11, 12]);
+
+        sender.release_nonce(10);
+
+        assert_eq!(sender.next_nonce(fetch(99)).unwrap(), 10);
+        assert_eq!(sender.next_nonce(fetch(99)).unwrap(), 13);
+    }
+
+    /// A nonce error means the chain disagrees with the sequence, so the local
+    /// sequence and anything held for reuse are both discarded.
+    #[test]
+    fn a_nonce_error_refetches_and_drops_reusable_nonces() {
+        let sender = sender("http://127.0.0.1:1");
+        assert_eq!(sender.next_nonce(fetch(10)).unwrap(), 10);
+        sender.release_nonce(10);
+        sender.nonce_stale.store(true, Ordering::Relaxed);
+
+        assert_eq!(sender.next_nonce(fetch(20)).unwrap(), 20);
+    }
+
+    #[test]
+    fn sends_are_refused_once_the_in_flight_ceiling_is_reached() {
+        let sender = sender("http://127.0.0.1:1");
+        assert_eq!(sender.next_nonce(fetch(10)).unwrap(), 10);
+        sender
+            .in_flight
+            .store(MAX_IN_FLIGHT_SENDS, Ordering::SeqCst);
+
+        let error = sender
+            .send::<Value>(signed(10), "c1".to_owned(), |_, _| {
+                panic!("a refused send must not run")
+            })
+            .expect_err("should refuse past the ceiling");
+
+        assert!(error.to_string().contains("already in flight"), "{error}");
+        // Refusing must not consume a slot, and frees the nonce for the next send.
+        assert_eq!(sender.in_flight.load(Ordering::SeqCst), MAX_IN_FLIGHT_SENDS);
+        assert_eq!(sender.next_nonce(fetch(99)).unwrap(), 10);
+    }
+
+    #[test]
+    fn nonce_refresh_waits_for_in_flight_sends() {
+        let sender = sender("http://127.0.0.1:1");
+        sender.in_flight.fetch_add(1, Ordering::SeqCst);
+        let guard = InFlightGuard(sender.in_flight.clone());
+        thread::spawn(move || {
+            thread::sleep(Duration::from_millis(50));
+            drop(guard);
+        });
+
+        // Refreshing here would reissue the nonce the in-flight send already holds.
+        let start = Instant::now();
+        sender.await_quiesced();
+        assert_eq!(sender.in_flight.load(Ordering::SeqCst), 0);
+        assert!(start.elapsed() >= Duration::from_millis(50));
+    }
+
+    #[test]
+    fn in_flight_guard_releases_on_panic() {
+        let in_flight = Arc::new(AtomicUsize::new(1));
+        let guard = InFlightGuard(in_flight.clone());
+        let _ = thread::spawn(move || {
+            let _guard = guard;
+            panic!("send thread died");
+        })
+        .join();
+        assert_eq!(in_flight.load(Ordering::SeqCst), 0);
+    }
+
+    fn outcome(sender: &SyncSender, nonce: u64) -> (SendOutcome<Value>, ActionLifecycleTimestamps) {
+        let (done_tx, done_rx) = mpsc::channel();
+        sender
+            .send(signed(nonce), "c1".to_owned(), move |outcome, timing| {
+                done_tx.send((outcome, timing)).unwrap();
+            })
+            .unwrap();
+        done_rx.recv_timeout(Duration::from_secs(10)).unwrap()
+    }
+
+    #[test]
+    fn a_receipt_comes_back_with_the_call_timing() {
+        let (url, server) = mock_rpc(vec![(
+            "eth_sendRawTransactionSync",
+            json!({"result": {"status": "0x1"}}),
+        )]);
+        let sender = sender(&url);
+
+        let (outcome, timing) = outcome(&sender, 0);
+
+        assert!(matches!(outcome, SendOutcome::Receipt(receipt) if receipt["status"] == "0x1"));
+        let (start, done) = (
+            timing.rpc_submit_start_ts.unwrap(),
+            timing.rpc_submit_done_ts.unwrap(),
+        );
+        assert!(start <= done);
+        server.join().unwrap();
+    }
+
+    /// A timeout may still land, so the same bytes are resent and the caller is
+    /// told to poll rather than that the send failed.
+    #[test]
+    fn a_timeout_resends_the_same_bytes_and_is_unconfirmed() {
+        let (url, server) = mock_rpc(vec![
+            (
+                "eth_sendRawTransactionSync",
+                json!({"error": {"code": SYNC_SEND_TIMEOUT_CODE, "message": "not included"}}),
+            ),
+            (
+                "eth_sendRawTransaction",
+                json!({"error": {"code": -32000, "message": "already known"}}),
+            ),
+        ]);
+        let sender = sender(&url);
+
+        let (outcome, _) = outcome(&sender, 0);
+
+        assert!(matches!(outcome, SendOutcome::Unconfirmed));
+        let params = server.join().unwrap();
+        assert_eq!(params[0], params[1]);
+    }
+
+    #[test]
+    fn a_refusal_frees_its_nonce_but_a_nonce_error_refetches() {
+        let (url, server) = mock_rpc(vec![
+            (
+                "eth_sendRawTransactionSync",
+                json!({"error": {"code": -32000, "message": "insufficient funds"}}),
+            ),
+            (
+                "eth_sendRawTransactionSync",
+                json!({"error": {"code": -32000, "message": "nonce too low"}}),
+            ),
+        ]);
+        let sender = sender(&url);
+        let nonce = sender.next_nonce(fetch(5)).unwrap();
+
+        let (outcome, _) = self::outcome(&sender, nonce);
+        assert!(
+            matches!(outcome, SendOutcome::Refused(error) if error.message.contains("insufficient funds"))
+        );
+        let nonce = sender.next_nonce(fetch(99)).unwrap();
+        assert_eq!(nonce, 5, "reuses the unsent nonce");
+
+        let (outcome, _) = self::outcome(&sender, nonce);
+        assert!(matches!(outcome, SendOutcome::Refused(_)));
+        assert_eq!(sender.next_nonce(fetch(9)).unwrap(), 9, "refetched");
+        server.join().unwrap();
+    }
+}
