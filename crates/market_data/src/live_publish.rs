@@ -1438,6 +1438,259 @@ mod tests {
         assert_eq!(update.book_update.qty_after, 8.0);
     }
 
+    /// Every typed order update the live stream carries, with every optional
+    /// field set, must come out of a publish and consume round trip exactly
+    /// as it went in: payload, instrument, and source event type. The encoder
+    /// and decoder are written field by field, so a field one side writes and
+    /// the other drops or misreads (as Perpl maker fills once overwrote their
+    /// book key) fails here rather than in a live strategy's book.
+    #[test]
+    fn every_typed_order_update_round_trips_through_the_live_envelope() {
+        use algo_mm_engine::{
+            DrakeAddOrderUpdate, DrakeCancelOrderUpdate, DrakeChangeOrderUpdate,
+            DrakeSourceEventType, KuruAddOrderUpdate, KuruCancelOrderUpdate, KuruSourceEventType,
+            PerplMakerOrderFilledUpdate,
+        };
+        const T: u64 = 1_792_783_860_000_000_000;
+        // Every optional field set, so a dropped one shows.
+        let order = |side: Side, price: f64, key: &str, left: f64| {
+            let mut book_update = BookUpdate::new(T, side, price, 7.5, 7.5 - (4.0 - left));
+            book_update.blockchain_attrs = Some(BlockchainAttrs {
+                block_number: 115_981_310,
+                transaction_index: Some(4),
+                log_index: 17,
+                transaction_hash: Some(format!("0x{:064x}", 0xabc)),
+            });
+            let mut update = OrderBookUpdate::new(book_update, key, left)
+                .with_previous_order_location(side, price + 0.5);
+            update.queue_sequence = Some(10_827);
+            update
+        };
+        let trade = |side: Side, price: f64, size: f64| TradeUpdate::new(T, side, price, size);
+        // KURU2's plain order updates (`kuru2_order_update`) are not here: they
+        // go out as generic `OrderBookDelta`s, which do not carry their source
+        // event type, blockchain attributes, or queue sequence, and arrive as
+        // changes. Typing them would change the wire format every level venue
+        // shares, so it is left to its own change.
+        let cases: Vec<(&str, &str, MarketDataUpdate)> = vec![
+            (
+                "kuru",
+                "MONUSDC",
+                MarketDataUpdate::kuru_add_order(
+                    "KURU.MONUSDC",
+                    KuruSourceEventType::FlipOrderCreated,
+                    KuruAddOrderUpdate {
+                        order_book_update: order(Side::Buy, 0.0215, "123", 4.0),
+                        order_id: 123,
+                        owner: "0x1111111111111111111111111111111111111111".into(),
+                        side: Side::Buy,
+                        price_raw: 21_500,
+                        price: 0.0215,
+                        size_raw: "4000".into(),
+                        size: 4.0,
+                        flipped_id: 124,
+                        flipped_price_raw: 21_600,
+                        flipped_price: 0.0216,
+                    },
+                ),
+            ),
+            (
+                "kuru",
+                "MONUSDC",
+                MarketDataUpdate::kuru_cancel_order(
+                    "KURU.MONUSDC",
+                    KuruCancelOrderUpdate {
+                        order_book_update: order(Side::Sell, 0.0216, "125", 0.0),
+                        order_id: 125,
+                        owner: "0x1111111111111111111111111111111111111111".into(),
+                        side: Side::Sell,
+                        price_raw: 21_600,
+                        price: 0.0216,
+                        size_raw: "4000".into(),
+                        size: 4.0,
+                    },
+                ),
+            ),
+            (
+                "kuru",
+                "MONUSDC",
+                MarketDataUpdate::kuru_trade_order(
+                    "KURU.MONUSDC",
+                    KuruTradeOrderUpdate {
+                        order_book_update: order(Side::Sell, 0.0216, "126", 1.5),
+                        trade_update: trade(Side::Buy, 0.0216, 2.5),
+                        order_id: 126,
+                        maker: "0x1111111111111111111111111111111111111111".into(),
+                        taker: "0x2222222222222222222222222222222222222222".into(),
+                        maker_side: Side::Sell,
+                        taker_side: Side::Buy,
+                        price_raw: "21600".into(),
+                        price: 0.0216,
+                        filled_size_raw: "2500".into(),
+                        filled_size: 2.5,
+                        remaining_size_raw: "1500".into(),
+                        remaining_size: 1.5,
+                        notional: 0.054,
+                    },
+                ),
+            ),
+            (
+                "kuru2",
+                "MONUSDC",
+                MarketDataUpdate::kuru2_trade_order(
+                    "KURU2.MONUSDC",
+                    Kuru2TradeOrderUpdate {
+                        order_book_update: order(Side::Buy, 0.0215, "77", 1.5),
+                        trade_update: trade(Side::Sell, 0.0215, 2.5),
+                        trade_id: 9_001,
+                        order_id: 77,
+                        maker_account_id: 3,
+                        taker_account_id: 4,
+                        maker_side: Side::Buy,
+                        taker_side: Side::Sell,
+                        price_raw: 21_500,
+                        price: 0.0215,
+                        filled_size_raw: 2_500,
+                        filled_size: 2.5,
+                        remaining_size_raw: 1_500,
+                        remaining_size: 1.5,
+                        notional: 0.05375,
+                        maker_fee_pps: 12,
+                        maker_fee_quote: 0.0001,
+                    },
+                ),
+            ),
+            (
+                "perpl",
+                "BTCAUSDP",
+                MarketDataUpdate::perpl_order_update(
+                    "PERPL.BTCAUSDP",
+                    PerplSourceEventType::OrderChanged,
+                    order(Side::Buy, 81252.6, "8:42", 4.0),
+                ),
+            ),
+            (
+                "perpl",
+                "BTCAUSDP",
+                MarketDataUpdate::perpl_maker_order_filled(
+                    "PERPL.BTCAUSDP",
+                    PerplMakerOrderFilledUpdate {
+                        order_book_update: order(Side::Buy, 81252.6, "8:42", 1.5),
+                        trade_update: trade(Side::Sell, 81252.6, 2.5),
+                        order_id: 42,
+                        account_id: 8,
+                        maker_side: Side::Buy,
+                        taker_side: Side::Sell,
+                        price_raw: "812526".into(),
+                        price: 81252.6,
+                        filled_lot_raw: "250000".into(),
+                        filled_lot: 2.5,
+                        remaining_lot: Some(1.5),
+                    },
+                ),
+            ),
+            (
+                "drake",
+                "BTCAUSDP",
+                MarketDataUpdate::drake_add_order(
+                    "DRAKE.BTCAUSDP",
+                    DrakeAddOrderUpdate {
+                        order_book_update: order(Side::Buy, 81250.0, "55", 4.0),
+                        order_id: 55,
+                        portfolio: Some("0xportfolio".into()),
+                        side: Side::Buy,
+                        price_raw: "8125000".into(),
+                        price: 81250.0,
+                        size_raw: "400".into(),
+                        size: 4.0,
+                    },
+                ),
+            ),
+            (
+                "drake",
+                "BTCAUSDP",
+                MarketDataUpdate::drake_change_order(
+                    "DRAKE.BTCAUSDP",
+                    DrakeChangeOrderUpdate {
+                        order_book_update: order(Side::Buy, 81251.0, "55", 3.0),
+                        order_id: 55,
+                        portfolio: Some("0xportfolio".into()),
+                        side: Side::Buy,
+                        price_raw: "8125100".into(),
+                        price: 81251.0,
+                        size_raw: "300".into(),
+                        size: 3.0,
+                    },
+                ),
+            ),
+            (
+                "drake",
+                "BTCAUSDP",
+                MarketDataUpdate::drake_cancel_order(
+                    "DRAKE.BTCAUSDP",
+                    DrakeSourceEventType::OrderRejectedAndRemoved,
+                    DrakeCancelOrderUpdate {
+                        order_book_update: order(Side::Buy, 81251.0, "55", 0.0),
+                        order_id: 55,
+                        portfolio: Some("0xportfolio".into()),
+                        side: Side::Buy,
+                        price_raw: "8125100".into(),
+                        price: 81251.0,
+                        size_raw: "300".into(),
+                        size: 3.0,
+                    },
+                ),
+            ),
+            (
+                "drake",
+                "BTCAUSDP",
+                MarketDataUpdate::drake_maker_order_matched(
+                    "DRAKE.BTCAUSDP",
+                    DrakeTradeOrderUpdate {
+                        order_book_update: order(Side::Sell, 81260.0, "56", 1.5),
+                        trade_update: trade(Side::Buy, 81260.0, 2.5),
+                        order_id: 56,
+                        portfolio: Some("0xportfolio".into()),
+                        maker_side: Side::Sell,
+                        taker_side: Side::Buy,
+                        price_raw: "8126000".into(),
+                        price: 81260.0,
+                        filled_size_raw: "250".into(),
+                        filled_size: 2.5,
+                        remaining_size_raw: Some("150".into()),
+                        remaining_size: Some(1.5),
+                    },
+                ),
+            ),
+        ];
+        let mut failures = Vec::new();
+        for (exchange, symbol, update) in cases {
+            let envelope = market_data_envelope(
+                LiveEnvelopeMeta::new(exchange, symbol, 1, "session-1", T as i64, T as i64),
+                live_updates_from_market_data_updates(vec![update.clone()]),
+            );
+            let parsed = parse_market_data_envelope(envelope.to_string().as_bytes())
+                .unwrap()
+                .unwrap()
+                .packet
+                .unwrap();
+            let [decoded] = parsed.updates() else {
+                failures.push(format!("{exchange}: {} updates", parsed.updates().len()));
+                continue;
+            };
+            if decoded.payload != update.payload
+                || decoded.header.instrument != update.header.instrument
+                || decoded.header.source_event_type != update.header.source_event_type
+            {
+                failures.push(format!(
+                    "{:?}\n  sent     {:?}\n  received {:?}",
+                    update.header.source_event_type, update, decoded
+                ));
+            }
+        }
+        assert!(failures.is_empty(), "{}", failures.join("\n"));
+    }
+
     fn perpl_envelope(updates: Vec<MarketDataUpdate>, sequence: i64) -> JsonValue {
         let timestamp = 1_792_783_860_000_000_000_i64;
         market_data_envelope(
