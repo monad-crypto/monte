@@ -541,7 +541,7 @@ At minimum that state should include:
 Before a trade or order creation, remove resting orders that conflict with its price.
 Use strict comparisons. Publish nothing for the removal: every consumer's feed
 removes the same orders itself.
-See [Removal of stale orders](../../docs/architecture/market-update-types.md#removal-of-stale-orders).
+See [Removal of stale orders and levels](../../docs/architecture/market-update-types.md#removal-of-stale-orders-and-levels).
 
 When an `OrderCreated` event is received:
 
