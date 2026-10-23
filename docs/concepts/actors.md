@@ -333,8 +333,11 @@ outermost order, which is usually the least valuable one:
 - A side with no order on the ladder, such as the first quote, is built to
   `num_levels`.
 
-In `ReducePosition` the levels together never exceed the position: inner
-levels get the full `quantity` until the position is used up.
+In `ReducePosition` every level rests `min(quantity, abs(position))`, the same
+size a single-level Quoter would rest. The ladder as a whole can therefore
+exceed the position being reduced, which risks overfilling it; levels at
+separate prices rarely all fill, so the ladder is left intact rather than
+split across levels.
 
 `price_change_mode` sequences the cancels and submits of a ladder move:
 `cancel_then_submit` submits only once no cancel on that side is in flight, and

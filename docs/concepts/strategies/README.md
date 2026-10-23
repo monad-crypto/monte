@@ -120,8 +120,8 @@ An Actor config has these fields:
 If the Actor is a `Quoter`, it also has:
 
 - `prop_maintain`: edge-maintenance threshold for resting orders.
-- `prop_improve`, `price_change_mode`, and `post_only`: optional; see
-  [Actors](../actors.md#quoter).
+- `prop_improve`, `price_change_mode`, `post_only`, `num_levels`, and
+  `level_spacing`: optional; see [Actors](../actors.md#quoter).
 
 Either Actor type may also set the optional global-position parameters
 described in [Actors](../actors.md#global-position).

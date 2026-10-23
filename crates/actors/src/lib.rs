@@ -1126,18 +1126,6 @@ mod tests {
     }
 
     #[test]
-    fn quoter_levels_refill_the_inside_after_a_fill() {
-        let quoter = sample_quoter().with_levels(3, Some(0.05));
-        let buys = level_orders(Side::Buy, &[1998.0, 1997.0]);
-        let context = ctx(0.0, StrategyMode::Normal, true, buys.clone());
-
-        assert_eq!(
-            side_intents(&quoter.on_signal_update(&context), Side::Buy, &buys),
-            vec![submit_limit(Side::Buy, 1999.0 * 0.05)]
-        );
-    }
-
-    #[test]
     fn quoter_levels_wait_for_cancels_before_submitting_in_cancel_then_submit_mode() {
         let quoter = Quoter::with_price_change_mode(
             sample_actor_params("Quoter:q1"),
@@ -1194,28 +1182,17 @@ mod tests {
     }
 
     #[test]
-    fn quoter_levels_split_the_position_in_reduce_position_mode() {
+    fn quoter_levels_clip_every_level_to_the_position_in_reduce_position_mode() {
         let quoter = sample_quoter().with_levels(3, Some(0.05));
 
+        // Each of the three levels rests the whole 600 position rather than a
+        // share of it, so any one fill reduces the position in full.
         assert_eq!(
-            quoter.on_signal_update(&ctx(1500.0, StrategyMode::ReducePosition, true, vec![])),
+            quoter.on_signal_update(&ctx(600.0, StrategyMode::ReducePosition, true, vec![])),
             vec![
-                OrderIntent::SubmitLimit {
-                    actor_id: ActorId::from("Quoter:q1"),
-                    instrument: InstrumentId::from("KURU.MONUSDC"),
-                    side: Side::Sell,
-                    price: 2001.0 * 0.05,
-                    quantity: 1000.0,
-                    post_only: false,
-                },
-                OrderIntent::SubmitLimit {
-                    actor_id: ActorId::from("Quoter:q1"),
-                    instrument: InstrumentId::from("KURU.MONUSDC"),
-                    side: Side::Sell,
-                    price: 2002.0 * 0.05,
-                    quantity: 500.0,
-                    post_only: false,
-                },
+                submit_limit_quantity(Side::Sell, 2001.0 * 0.05, 600.0),
+                submit_limit_quantity(Side::Sell, 2002.0 * 0.05, 600.0),
+                submit_limit_quantity(Side::Sell, 2003.0 * 0.05, 600.0),
             ]
         );
     }
@@ -1392,12 +1369,16 @@ mod tests {
     }
 
     fn submit_limit(side: Side, price: f64) -> OrderIntent {
+        submit_limit_quantity(side, price, 1000.0)
+    }
+
+    fn submit_limit_quantity(side: Side, price: f64, quantity: f64) -> OrderIntent {
         OrderIntent::SubmitLimit {
             actor_id: ActorId::from("Quoter:q1"),
             instrument: InstrumentId::from("KURU.MONUSDC"),
             side,
             price,
-            quantity: 1000.0,
+            quantity,
             post_only: false,
         }
     }

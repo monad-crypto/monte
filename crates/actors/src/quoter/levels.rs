@@ -159,8 +159,9 @@ impl Quoter {
         intents.len() - before
     }
 
-    /// The ladder, innermost level first. In `ReducePosition` the levels
-    /// together never exceed the position being reduced.
+    /// The ladder, innermost level first. Every level rests the same
+    /// quantity, which in `ReducePosition` is clipped to the position being
+    /// reduced, as a single-level Quoter clips its one order.
     fn desired_levels(
         &self,
         ctx: &ActorContext,
@@ -168,6 +169,16 @@ impl Quoter {
         raw_price: f64,
         submit_edge_bps: f64,
     ) -> Vec<Level> {
+        let quantity = clipped_quantity(
+            side,
+            self.params.quantity,
+            ctx.mode,
+            ctx.instrument_position,
+        );
+        if quantity <= 0.0 {
+            return Vec::new();
+        }
+
         let spacing = self.price_grid(ctx);
         let (submit_index, outward) = match side {
             Side::Buy => ((raw_price / spacing).floor(), -1.0),
@@ -176,18 +187,11 @@ impl Quoter {
         let inner_index = self
             .maintained_inner_index(ctx, side, spacing, submit_index, submit_edge_bps)
             .unwrap_or(submit_index);
-        let mut remaining =
-            clipped_quantity(side, f64::INFINITY, ctx.mode, ctx.instrument_position);
 
         (0..self.num_levels)
             .map_while(|level| {
                 let price = (inner_index + outward * level as f64) * spacing;
-                let quantity = self.params.quantity.min(remaining);
-                if price <= 0.0 || quantity <= 0.0 {
-                    return None;
-                }
-                remaining -= quantity;
-                Some(Level { price, quantity })
+                (price > 0.0).then_some(Level { price, quantity })
             })
             .collect()
     }
