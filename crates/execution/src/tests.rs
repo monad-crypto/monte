@@ -268,6 +268,8 @@ fn rejected_modify_leaves_the_parent_resting() {
     assert_eq!(status(&manager, &parent), OrderStatus::Resting);
     assert_eq!(manager.live_order(&parent).unwrap().price, 99.5);
     assert_eq!(status(&manager, &child), OrderStatus::Rejected);
+    // The failed modify is over: the parent is nobody's replacement target.
+    assert_eq!(manager.live_order(&parent).unwrap().replaced_by, None);
 }
 
 #[test]

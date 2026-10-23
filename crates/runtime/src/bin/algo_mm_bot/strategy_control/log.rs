@@ -1,6 +1,6 @@
 use super::StrategyTelemetryHandle;
 use algo_mm_core::{Side, Timestamp};
-use algo_mm_execution::{LiveOrder, OrderEvent, OrderManager, OrderStatus};
+use algo_mm_execution::{OrderEvent, OrderManager};
 use serde::Serialize;
 use std::time::Duration;
 
@@ -158,7 +158,10 @@ pub(crate) fn order_event_entry(
         OrderEvent::CancelAccepted {
             transaction_hash, ..
         } => {
-            if order.is_some_and(|order| awaits_replacement(order, orders)) {
+            // The cancel half of a modify, whose outcome is the modify's line.
+            // The order manager clears `replaced_by` when a modify fails, so a
+            // standalone cancel of the order it left resting still logs.
+            if order.is_some_and(|order| order.replaced_by.is_some()) {
                 return None;
             }
             (StrategyLogKind::CancelAck, None, transaction_hash)
@@ -227,21 +230,6 @@ pub(crate) fn order_event_entry(
         message,
         transaction_hash: transaction_hash.clone(),
     })
-}
-
-/// A cancel that is half of a modify: the order replacing this one has no
-/// outcome yet, and that outcome is the line the modify is logged as.
-fn awaits_replacement(order: &LiveOrder, orders: &OrderManager) -> bool {
-    order
-        .replaced_by
-        .as_ref()
-        .and_then(|child| orders.live_order(child))
-        .is_some_and(|child| {
-            matches!(
-                child.status,
-                OrderStatus::PendingSubmit | OrderStatus::PendingSubmitAndCancel
-            )
-        })
 }
 
 fn side_text(side: Side) -> &'static str {
@@ -437,10 +425,26 @@ mod tests {
         }
     }
 
-    /// Applies the event and returns its log line, as the runtime does.
+    /// Applies one event and returns its log line.
     fn apply(manager: &mut OrderManager, event: OrderEvent) -> Option<StrategyLogEntry> {
-        manager.apply_order_event(event.clone()).unwrap();
-        order_event_entry(&event, manager)
+        apply_batch(manager, [event]).pop()
+    }
+
+    /// One venue poll: the runtime applies every event it answered with and
+    /// only then builds the batch's lines, from the order manager as it stands
+    /// after all of them. A line that reads order state has to survive that.
+    fn apply_batch(
+        manager: &mut OrderManager,
+        events: impl IntoIterator<Item = OrderEvent>,
+    ) -> Vec<StrategyLogEntry> {
+        let events: Vec<OrderEvent> = events.into_iter().collect();
+        for event in &events {
+            manager.apply_order_event(event.clone()).unwrap();
+        }
+        events
+            .iter()
+            .filter_map(|event| order_event_entry(event, manager))
+            .collect()
     }
 
     #[test]
@@ -492,17 +496,34 @@ mod tests {
         assert_eq!(entry.transaction_hash.as_deref(), Some("0xcancel"));
     }
 
+    fn rejected(id: &str, reason: &str, tx: &str) -> OrderEvent {
+        OrderEvent::Rejected {
+            timestamp: 400,
+            internal_order_id: InternalOrderId::from(id),
+            reason: reason.to_owned(),
+            transaction_hash: Some(tx.to_owned()),
+        }
+    }
+
+    const POST_ONLY_REASON: &str = "transaction reverted: PostOnlyError()";
+
     /// The venue answers a modify with the parent's cancel ack and the new
-    /// order's ack, in one transaction; the log shows it once, as the modify.
+    /// order's ack, in one transaction and so in one poll; the log shows it
+    /// once, as the modify.
     #[test]
     fn modify_is_logged_once_as_the_new_orders_ack() {
         let mut manager = manager_with_resting_bid();
         modify_bid(&mut manager);
 
-        assert_eq!(apply(&mut manager, cancel_accepted(BID, "0xmodify")), None);
         assert_eq!(
-            apply(&mut manager, accepted(NEW_BID, 400, "0xmodify")),
-            Some(StrategyLogEntry {
+            apply_batch(
+                &mut manager,
+                [
+                    cancel_accepted(BID, "0xmodify"),
+                    accepted(NEW_BID, 400, "0xmodify"),
+                ],
+            ),
+            [StrategyLogEntry {
                 timestamp_ns: 400,
                 kind: StrategyLogKind::ModifyAck,
                 internal_order_id: Some(NEW_BID.to_owned()),
@@ -512,8 +533,27 @@ mod tests {
                 quantity: Some(100.0),
                 message: Some(format!("replaces {BID}")),
                 transaction_hash: Some("0xmodify".to_owned()),
-            })
+            }]
         );
+    }
+
+    /// A modify whose new order the venue would not place still cancelled the
+    /// parent, so the reject is the modify's one line.
+    #[test]
+    fn modify_rejected_after_its_cancel_landed_is_logged_once() {
+        let mut manager = manager_with_resting_bid();
+        modify_bid(&mut manager);
+
+        let entries = apply_batch(
+            &mut manager,
+            [
+                cancel_accepted(BID, "0xmodify"),
+                rejected(NEW_BID, POST_ONLY_REASON, "0xmodify"),
+            ],
+        );
+
+        assert_eq!(kinds(&entries), [StrategyLogKind::ModifyReject]);
+        assert_eq!(entries[0].price, Some(0.0342));
     }
 
     /// A rolled-back modify leaves the parent resting, so a later plain cancel
@@ -528,24 +568,26 @@ mod tests {
             reason: CANCEL_BATCH_ROLLBACK_REASON.to_owned(),
             transaction_hash: Some("0xmodify".to_owned()),
         };
-        assert_eq!(
-            apply(&mut manager, rollback).map(|entry| entry.kind),
-            Some(StrategyLogKind::CancelReject)
+
+        let entries = apply_batch(
+            &mut manager,
+            [rollback, rejected(NEW_BID, POST_ONLY_REASON, "0xmodify")],
         );
-        let rejected = OrderEvent::Rejected {
-            timestamp: 400,
-            internal_order_id: InternalOrderId::from(NEW_BID),
-            reason: "transaction reverted: PostOnlyError()".to_owned(),
-            transaction_hash: Some("0xmodify".to_owned()),
-        };
-        let entry = apply(&mut manager, rejected).unwrap();
-        assert_eq!(entry.kind, StrategyLogKind::ModifyReject);
-        assert_eq!(entry.price, Some(0.0342));
+
+        assert_eq!(
+            kinds(&entries),
+            [StrategyLogKind::CancelReject, StrategyLogKind::ModifyReject]
+        );
+        assert_eq!(entries[1].price, Some(0.0342));
 
         cancel_bid(&mut manager);
         assert_eq!(
             apply(&mut manager, cancel_accepted(BID, "0xcancel")).map(|entry| entry.kind),
             Some(StrategyLogKind::CancelAck)
         );
+    }
+
+    fn kinds(entries: &[StrategyLogEntry]) -> Vec<StrategyLogKind> {
+        entries.iter().map(|entry| entry.kind).collect()
     }
 }

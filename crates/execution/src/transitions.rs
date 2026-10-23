@@ -68,6 +68,8 @@ pub(crate) fn apply_cancel_accepted(
 
 /// The cancel failed, so the order is back where it was before the cancel. A
 /// cancel reject for an order that has already left the book changes nothing.
+/// A modify's cancel is the modify: failing it leaves this order resting and
+/// no longer being replaced.
 pub(crate) fn apply_cancel_rejected(
     order: &mut LiveOrder,
     timestamp: Timestamp,
@@ -76,11 +78,13 @@ pub(crate) fn apply_cancel_rejected(
     match order.status {
         OrderStatus::PendingCancel => {
             order.status = OrderStatus::Resting;
+            order.replaced_by = None;
             order.updated_timestamp = timestamp;
             Ok(true)
         }
         OrderStatus::PendingSubmitAndCancel => {
             order.status = OrderStatus::PendingSubmit;
+            order.replaced_by = None;
             order.updated_timestamp = timestamp;
             Ok(true)
         }
