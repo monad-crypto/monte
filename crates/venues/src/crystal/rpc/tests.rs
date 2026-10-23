@@ -4,16 +4,18 @@ use crate::mock_rpc::mock_rpc;
 fn client(url: String) -> CrystalRpcTransport {
     // Public test key, used only against the in-process mock RPC server.
     let key = format!("{:064x}", 1);
+    let rpc = JsonRpc::new(url.clone(), None).unwrap();
+    let fees = FeeCaps::fixed(10, 1);
     CrystalRpcTransport {
-        rpc: JsonRpc::new(url.clone(), None).unwrap(),
+        fees: GasFees::start(fees, &rpc).unwrap(),
+        rpc,
         config: CrystalRpcConfig {
             rpc_url: url,
             private_key_hex: String::new(),
             router_address: super::super::DEFAULT_ROUTER.into(),
             confirmations: 2,
             gas_limit_cap: 100_000,
-            max_fee_per_gas: 10,
-            max_priority_fee_per_gas: 1,
+            fees,
             pending_timeout: Duration::from_secs(60),
         },
         signer: EvmLocalSigner::from_private_key_hex(&key).unwrap(),

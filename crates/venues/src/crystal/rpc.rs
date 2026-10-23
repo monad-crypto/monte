@@ -4,6 +4,7 @@ use super::{
     CrystalLog, CrystalMarketParams, CrystalReceipt, CrystalTransport, MONAD_CHAIN_ID, Result,
     error,
 };
+use crate::evm::fees::{FeeCaps, GasFees};
 use crate::evm::hex::parse_hex_u64;
 use crate::evm::nonce::{NonceSequence, is_nonce_error};
 pub(super) use crate::evm::rpc::JsonRpc;
@@ -27,8 +28,7 @@ pub struct CrystalRpcConfig {
     pub router_address: String,
     pub confirmations: u64,
     pub gas_limit_cap: u64,
-    pub max_fee_per_gas: u128,
-    pub max_priority_fee_per_gas: u128,
+    pub fees: FeeCaps,
     pub pending_timeout: Duration,
 }
 
@@ -116,6 +116,7 @@ impl CrystalMarketParams {
 pub struct CrystalRpcTransport {
     rpc: JsonRpc,
     config: CrystalRpcConfig,
+    fees: GasFees,
     signer: EvmLocalSigner,
     market: String,
     nonces: NonceSequence,
@@ -136,8 +137,6 @@ impl CrystalRpcTransport {
         address(&config.router_address)?;
         if config.confirmations == 0
             || config.gas_limit_cap == 0
-            || config.max_fee_per_gas == 0
-            || config.max_priority_fee_per_gas > config.max_fee_per_gas
             || config.pending_timeout.is_zero()
         {
             return Err(error("invalid Crystal RPC limits"));
@@ -146,6 +145,7 @@ impl CrystalRpcTransport {
             .map_err(|_| error("invalid EVM signing key"))?;
         let rpc = JsonRpc::new(config.rpc_url.clone(), Some(RPC_TIMEOUT))?;
         let mut client = Self {
+            fees: GasFees::start(config.fees, &rpc)?,
             rpc,
             config,
             signer,
@@ -283,10 +283,11 @@ impl CrystalTransport for CrystalRpcTransport {
         if let Some(fault) = &self.fault {
             return Err(fault.clone());
         }
+        let (max_fee_per_gas, max_priority_fee_per_gas) = self.fees.current();
         let gas = self.number("eth_estimateGas",json!([{
             "from":self.address(),"to":self.config.router_address,"data":format!("0x{}",hex::encode(&data)),
-            "value":"0x0","maxFeePerGas":format!("0x{:x}",self.config.max_fee_per_gas),
-            "maxPriorityFeePerGas":format!("0x{:x}",self.config.max_priority_fee_per_gas)
+            "value":"0x0","maxFeePerGas":format!("0x{max_fee_per_gas:x}"),
+            "maxPriorityFeePerGas":format!("0x{max_priority_fee_per_gas:x}")
         }]))?;
         let gas_limit = gas
             .checked_add(gas / 5)
@@ -305,8 +306,8 @@ impl CrystalTransport for CrystalRpcTransport {
         let transaction = Eip1559Transaction {
             chain_id: MONAD_CHAIN_ID,
             nonce,
-            max_priority_fee_per_gas: self.config.max_priority_fee_per_gas,
-            max_fee_per_gas: self.config.max_fee_per_gas,
+            max_priority_fee_per_gas,
+            max_fee_per_gas,
             gas_limit,
             to: word[12..].try_into().unwrap(),
             value: 0,

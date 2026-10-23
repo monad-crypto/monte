@@ -3,11 +3,12 @@
 //! Market parameters come from chain; the config supplies only what the chain
 //! cannot say. Secrets come from the environment (the `--secrets-env` file):
 //!
-//! - `CRYSTAL_RPC_URL`, else `RPC_URL`
+//! - `RPC_URL`
 //! - `STRATEGY_PRIVATE_KEY`: this strategy's own key. The venue stops if the
 //!   account's nonce moves under it, and startup refuses a wallet another live
 //!   strategy holds.
-//! - `CRYSTAL_MAX_FEE_PER_GAS_WEI` and `CRYSTAL_MAX_PRIORITY_FEE_PER_GAS_WEI`
+//! - Optional `MAX_FEE_PER_GAS_WEI` and `MAX_PRIORITY_FEE_PER_GAS_WEI`; an unset
+//!   one follows the network gas price (see `algo_mm_venues::evm::fees`).
 
 use crate::RuntimeBuildError;
 use crate::worker_venue::{WorkerLiveExecutionVenue, guard};
@@ -16,8 +17,8 @@ use algo_mm_venues::crystal::{
     CrystalExecutionVenue, CrystalLiveSettings, CrystalMarketParams, CrystalRpcConfig,
     DEFAULT_ROUTER, spawn_crystal_live_venue,
 };
+use algo_mm_venues::evm::fees::{self, FeeCaps};
 use algo_mm_venues::strategy_key;
-use std::env;
 use std::time::Duration;
 
 const DEFAULT_GAS_LIMIT_CAP: u64 = 1_000_000;
@@ -89,8 +90,7 @@ pub fn build_crystal_live_venue(
         router_address,
         confirmations,
         gas_limit_cap: venue.gas_limit_cap.unwrap_or(DEFAULT_GAS_LIMIT_CAP),
-        max_fee_per_gas: secrets.max_fee_per_gas,
-        max_priority_fee_per_gas: secrets.max_priority_fee_per_gas,
+        fees: secrets.fees,
         pending_timeout: venue
             .pending_timeout_secs
             .map_or(DEFAULT_PENDING_TIMEOUT, Duration::from_secs),
@@ -131,42 +131,19 @@ fn venue_error(error: algo_mm_execution::ExecutionError) -> RuntimeBuildError {
 struct CrystalSecrets {
     rpc_url: String,
     private_key_hex: String,
-    max_fee_per_gas: u128,
-    max_priority_fee_per_gas: u128,
+    fees: FeeCaps,
 }
 
 impl CrystalSecrets {
     fn from_env() -> Result<Self, RuntimeBuildError> {
+        let secret_error = |error: String| RuntimeBuildError::Venue(format!("Crystal: {error}"));
         Ok(Self {
-            rpc_url: env_any(&["CRYSTAL_RPC_URL", "RPC_URL"])?,
-            private_key_hex: strategy_key::from_env()
-                .map_err(|error| RuntimeBuildError::Venue(format!("Crystal: {error}")))?,
-            max_fee_per_gas: env_wei("CRYSTAL_MAX_FEE_PER_GAS_WEI")?,
-            max_priority_fee_per_gas: env_wei("CRYSTAL_MAX_PRIORITY_FEE_PER_GAS_WEI")?,
+            rpc_url: fees::rpc_url_from_env("Crystal")
+                .map_err(|error| secret_error(error.to_string()))?,
+            private_key_hex: strategy_key::from_env().map_err(secret_error)?,
+            fees: FeeCaps::from_env("Crystal").map_err(|error| secret_error(error.to_string()))?,
         })
     }
-}
-
-fn env_any(keys: &[&'static str]) -> Result<String, RuntimeBuildError> {
-    keys.iter()
-        .find_map(|key| env::var(key).ok().filter(|value| !value.trim().is_empty()))
-        .ok_or_else(|| {
-            RuntimeBuildError::Venue(format!(
-                "Crystal: {} is not set; add it to the --secrets-env file",
-                keys.join(" or ")
-            ))
-        })
-}
-
-fn env_wei(key: &'static str) -> Result<u128, RuntimeBuildError> {
-    let value = env_any(&[key])?;
-    value
-        .trim()
-        .parse::<u128>()
-        .map_err(|_| RuntimeBuildError::InvalidField {
-            field: key,
-            message: format!("must be an integer number of wei, got {value}"),
-        })
 }
 
 #[cfg(test)]

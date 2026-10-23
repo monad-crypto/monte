@@ -3,6 +3,7 @@ use crate::evm::abi::{
     abi_words_from_bytes, event_topic_hex, function_selector, push_word_bool, push_word_u128,
     word_to_u64, word_to_u128,
 };
+use crate::evm::fees::{self, FeeCaps, GasFees};
 use crate::evm::hex::{decode_hex_data, hex_data, parse_evm_address, parse_hex_u64};
 use crate::evm::rpc::{JsonRpc, RpcCallError};
 pub(crate) use crate::evm::signer::{Eip1559Transaction, EvmLocalSigner};
@@ -22,7 +23,7 @@ use sha3::{Digest, Keccak256};
 use std::collections::{BTreeMap, VecDeque};
 use std::env;
 use std::fmt;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::Ordering;
 use std::sync::{Arc, mpsc};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
@@ -1655,8 +1656,7 @@ pub struct KuruRpcTransactionClientConfig {
     pub private_key_hex: String,
     pub chain_id: Option<u64>,
     pub gas_limit: Option<u64>,
-    pub max_fee_per_gas_wei: Option<u128>,
-    pub max_priority_fee_per_gas_wei: Option<u128>,
+    pub fees: FeeCaps,
     pub poll_limit: usize,
 }
 
@@ -1667,23 +1667,18 @@ impl KuruRpcTransactionClientConfig {
             private_key_hex: private_key_hex.into(),
             chain_id: None,
             gas_limit: None,
-            max_fee_per_gas_wei: None,
-            max_priority_fee_per_gas_wei: None,
+            fees: FeeCaps::default(),
             poll_limit: 256,
         }
     }
 
     pub fn from_env() -> Result<Self, KuruClientError> {
-        let rpc_url = env::var("KURU_RPC_URL")
-            .or_else(|_| env::var("RPC_URL"))
-            .map_err(|_| KuruClientError::new("missing KURU_RPC_URL or RPC_URL"))?;
+        let rpc_url = fees::rpc_url_from_env("Kuru")?;
         let private_key_hex = crate::strategy_key::from_env().map_err(KuruClientError::new)?;
         let mut config = Self::new(rpc_url, private_key_hex);
         config.chain_id = optional_env_u64("KURU_CHAIN_ID")?;
         config.gas_limit = optional_env_u64("KURU_GAS_LIMIT")?;
-        config.max_fee_per_gas_wei = optional_env_u128("KURU_MAX_FEE_PER_GAS_WEI")?;
-        config.max_priority_fee_per_gas_wei =
-            optional_env_u128("KURU_MAX_PRIORITY_FEE_PER_GAS_WEI")?;
+        config.fees = FeeCaps::from_env("Kuru")?;
         if let Some(poll_limit) = optional_env_usize("KURU_RECEIPT_POLL_LIMIT")? {
             config.poll_limit = poll_limit;
         }
@@ -1705,8 +1700,7 @@ impl KuruRpcTransactionClientConfig {
         max_fee_per_gas_wei: u128,
         max_priority_fee_per_gas_wei: u128,
     ) -> Self {
-        self.max_fee_per_gas_wei = Some(max_fee_per_gas_wei);
-        self.max_priority_fee_per_gas_wei = Some(max_priority_fee_per_gas_wei);
+        self.fees = FeeCaps::fixed(max_fee_per_gas_wei, max_priority_fee_per_gas_wei);
         self
     }
 }
@@ -1716,33 +1710,27 @@ pub struct KuruRpcTransactionClient {
     signer: EvmLocalSigner,
     chain_id: u64,
     gas_limit: Option<u64>,
-    max_fee_per_gas_wei: Option<u128>,
-    max_priority_fee_per_gas_wei: Option<u128>,
+    fees: GasFees,
     poll_limit: usize,
-    /// Latest `eth_gasPrice`, refreshed in the background; `None` with fixed fees.
-    gas_price_wei: Option<Arc<AtomicU64>>,
 }
 
 impl KuruRpcTransactionClient {
     pub fn try_new(config: KuruRpcTransactionClientConfig) -> Result<Self, KuruClientError> {
         let signer = EvmLocalSigner::from_private_key_hex(&config.private_key_hex)?;
-        let mut client = Self {
-            rpc: JsonRpc::new(config.rpc_url, None)?,
-            signer,
-            chain_id: config.chain_id.unwrap_or(0),
-            gas_limit: config.gas_limit,
-            max_fee_per_gas_wei: config.max_fee_per_gas_wei,
-            max_priority_fee_per_gas_wei: config.max_priority_fee_per_gas_wei,
-            poll_limit: config.poll_limit.max(1),
-            gas_price_wei: None,
+        let rpc = JsonRpc::new(config.rpc_url, None)?;
+        let chain_id = match config.chain_id.filter(|&chain_id| chain_id != 0) {
+            Some(chain_id) => chain_id,
+            None => rpc.hex_u64("eth_chainId", json!([]))?,
         };
-        if client.chain_id == 0 {
-            client.chain_id = client.rpc.hex_u64("eth_chainId", json!([]))?;
-        }
-        if client.max_fee_per_gas_wei.is_none() {
-            client.gas_price_wei = Some(sync_send::gas_price_cache(&client)?);
-        }
-        Ok(client)
+        let fees = GasFees::start(config.fees, &rpc)?;
+        Ok(Self {
+            rpc,
+            signer,
+            chain_id,
+            gas_limit: config.gas_limit,
+            fees,
+            poll_limit: config.poll_limit.max(1),
+        })
     }
 
     pub fn from_env() -> Result<Self, KuruClientError> {
@@ -1801,28 +1789,6 @@ impl KuruRpcTransactionClient {
         )?)
     }
 
-    fn fees(&self) -> Result<(u128, u128), KuruClientError> {
-        match (self.max_fee_per_gas_wei, self.max_priority_fee_per_gas_wei) {
-            (Some(max_fee), Some(priority_fee)) => Ok((max_fee, priority_fee)),
-            (Some(max_fee), None) => Ok((max_fee, max_fee)),
-            (None, Some(priority_fee)) => {
-                let gas_price = self.gas_price()?;
-                Ok((gas_price.max(priority_fee), priority_fee))
-            }
-            (None, None) => {
-                let gas_price = self.gas_price()?;
-                Ok((gas_price, gas_price))
-            }
-        }
-    }
-
-    fn gas_price(&self) -> Result<u128, KuruClientError> {
-        match &self.gas_price_wei {
-            Some(wei) => Ok(u128::from(wei.load(Ordering::Relaxed))),
-            None => Ok(self.rpc.hex_u128("eth_gasPrice", json!([]))?),
-        }
-    }
-
     fn gas_limit(&self, request: &KuruTransactionRequest) -> Result<u64, KuruClientError> {
         if let Some(gas_limit) = request.gas_limit {
             return Ok(gas_limit);
@@ -1848,12 +1814,7 @@ impl KuruRpcTransactionClient {
         nonce: u64,
     ) -> Result<SignedKuruTransaction, KuruClientError> {
         let gas_limit = self.gas_limit(request)?;
-        let (max_fee_per_gas, max_priority_fee_per_gas) = self.fees()?;
-        if max_fee_per_gas < max_priority_fee_per_gas {
-            return Err(KuruClientError::new(format!(
-                "max_fee_per_gas {max_fee_per_gas} is below max_priority_fee_per_gas {max_priority_fee_per_gas}"
-            )));
-        }
+        let (max_fee_per_gas, max_priority_fee_per_gas) = self.fees.current();
         let to = parse_evm_address("transaction.to", &request.to)?;
         let transaction = Eip1559Transaction {
             chain_id: self.chain_id,
@@ -2317,14 +2278,6 @@ fn optional_env_u64(name: &str) -> Result<Option<u64>, KuruClientError> {
         value
             .parse::<u64>()
             .map_err(|error| KuruClientError::new(format!("{name} must be u64: {error}")))
-    })
-}
-
-fn optional_env_u128(name: &str) -> Result<Option<u128>, KuruClientError> {
-    optional_env_parse(name, |value| {
-        value
-            .parse::<u128>()
-            .map_err(|error| KuruClientError::new(format!("{name} must be u128: {error}")))
     })
 }
 

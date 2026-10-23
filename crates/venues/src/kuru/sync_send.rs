@@ -17,8 +17,8 @@
 //! out the live ones a second time. A nonce error means the chain disagrees with
 //! the whole sequence, so that alone forces a refetch.
 
+use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, AtomicUsize};
-use std::sync::{Mutex, Weak};
 use std::time::Instant;
 
 use super::*;
@@ -27,7 +27,6 @@ use crate::evm::nonce::NonceSequence;
 const SYNC_SEND_TIMEOUT: Duration = Duration::from_secs(10);
 /// EIP-7966 "no receipt before the node's timeout" (5 s on Monad): may still land.
 const SYNC_SEND_TIMEOUT_CODE: i64 = 4;
-const GAS_PRICE_REFRESH: Duration = Duration::from_secs(1);
 /// How long to wait for in-flight sends to finish before refreshing the nonce.
 /// A send that got no answer makes a second call to resend, so it ends within
 /// two `SYNC_SEND_TIMEOUT`s; the slack covers thread scheduling.
@@ -290,33 +289,6 @@ impl SyncSender {
 }
 
 /// Fetch the gas price now and keep it fresh until the client is dropped.
-pub(super) fn gas_price_cache(
-    client: &KuruRpcTransactionClient,
-) -> Result<Arc<AtomicU64>, KuruClientError> {
-    let wei = Arc::new(AtomicU64::new(fetch_gas_price(&client.rpc)?));
-    let (rpc, cache) = (client.rpc.clone(), Arc::downgrade(&wei));
-    thread::spawn(move || refresh_gas_price(&rpc, cache));
-    Ok(wei)
-}
-
-fn refresh_gas_price(rpc: &JsonRpc, cache: Weak<AtomicU64>) {
-    loop {
-        thread::sleep(GAS_PRICE_REFRESH);
-        let Some(cache) = cache.upgrade() else {
-            return;
-        };
-        match fetch_gas_price(rpc) {
-            Ok(wei) => cache.store(wei, Ordering::Relaxed),
-            Err(error) => eprintln!("Kuru gas price refresh failed; keeping last value: {error}"),
-        }
-    }
-}
-
-fn fetch_gas_price(rpc: &JsonRpc) -> Result<u64, KuruClientError> {
-    let wei = rpc.hex_u128("eth_gasPrice", json!([]))?;
-    u64::try_from(wei).map_err(|_| KuruClientError::new(format!("gas price {wei} exceeds u64")))
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -736,21 +708,5 @@ mod tests {
         )));
         assert_eq!(client.poll_action_lifecycle_timestamps().len(), 2);
         server.join().unwrap();
-    }
-
-    #[test]
-    fn sync_send_prices_from_the_cached_gas_price() {
-        let (url, server) = mock_rpc(vec![("eth_gasPrice", json!({"result": "0x64"}))]);
-        let config = KuruRpcTransactionClientConfig::new(
-            url,
-            "0x0000000000000000000000000000000000000000000000000000000000000001",
-        )
-        .with_chain_id(143);
-        let client = KuruRpcTransactionClient::try_new(config).unwrap();
-        server.join().unwrap();
-
-        // The server is gone, so any further RPC would fail.
-        assert_eq!(client.fees().unwrap(), (100, 100));
-        assert_eq!(client.fees().unwrap(), (100, 100));
     }
 }
