@@ -1,0 +1,46 @@
+//! Perpl order entry for one perpetual, through the exchange contract.
+//!
+//! Orders are post-only limits and IOCs that open or add to a position on
+//! their side (and so reduce or flip the other side's); a replace changes the
+//! resting order in place. Each request is one `execOrders` transaction that
+//! logs its failure instead of reverting.
+mod abi;
+mod events;
+mod live;
+mod rpc;
+mod venue;
+
+pub use abi::{PerplCall, PerplMarketParams};
+pub use live::{PerplLiveSettings, PerplLiveVenue, spawn_perpl_live_venue};
+pub use rpc::{PerplRpcConfig, PerplRpcTransport};
+pub use venue::PerplExecutionVenue;
+
+use crate::evm::transport::{ChainReceipt, ChainTransport};
+use algo_mm_execution::ExecutionError;
+
+/// The mainnet exchange, an upgradeable proxy.
+pub const DEFAULT_EXCHANGE: &str = "0x34B6552d57a35a1D042CcAe1951BD1C370112a6F";
+type Result<T> = std::result::Result<T, ExecutionError>;
+fn error(message: impl Into<String>) -> ExecutionError {
+    ExecutionError::new(message)
+}
+
+impl PerplExecutionVenue<PerplRpcTransport> {
+    /// Build a venue for the RPC signer's exchange account, with orders at
+    /// `leverage_hdths` (the leverage in hundredths). This performs read-only
+    /// startup checks; it does not submit transactions.
+    pub fn from_rpc(
+        config: PerplRpcConfig,
+        params: PerplMarketParams,
+        leverage_hdths: u128,
+    ) -> Result<Self> {
+        let exchange = config.exchange_address.clone();
+        let (transport, account_id) = rpc::connect(config, &params)?;
+        Self::new(transport, params, exchange, account_id, leverage_hdths)
+    }
+}
+
+#[cfg(test)]
+mod simulate_tests;
+#[cfg(test)]
+mod tests;

@@ -3,6 +3,7 @@ pub mod evm;
 pub mod hellotrade;
 pub mod kuru;
 pub mod kuru2;
+pub mod perpl;
 pub mod strategy_key;
 mod units;
 mod worker;
