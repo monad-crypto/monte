@@ -6,6 +6,7 @@
 - [Validate Config](#validate-config)
 - [Shadow Live](#shadow-live)
 - [Generated Bundle](#generated-bundle)
+  - [Market data viewer](#market-data-viewer)
   - [Segment ingestion and uploads](#segment-ingestion-and-uploads)
   - [Recorder diagnostics](#recorder-diagnostics)
   - [Missing segment files](#missing-segment-files)
@@ -15,7 +16,9 @@
 
 ## Generate Services
 
-Production service scaffolding is generated from a JSON config:
+Production service scaffolding is generated from a JSON config. Copy
+`deploy/production-services.json.example` to the git-ignored
+`deploy/production-services.json` and edit it:
 
 ```sh
 PYTHONPATH=src python3 scripts/deployment/services.py generate \
@@ -46,6 +49,7 @@ The generated bundle can include:
 - recorders.
 - independent spool ingestion timer (one minute after each completed run).
 - catalog/upload timer.
+- daily manifest export timer.
 - hourly market stats timer.
 - market data viewer service.
 - environment-file template.
@@ -66,9 +70,9 @@ The unit caps the viewer at `MemoryMax=2G`. It shares the host with the
 recorders, so if it ever exceeds that, systemd kills and restarts the viewer
 alone instead of the host running out of memory.
 
-`subjects`, `bind`, `nats_url`, `book_depth`, and `allowed_origins` map to the
-matching `MARKET_DATA_VIEWER_*` variables. Leave `strategy_subjects` unset
-unless you mean to override the binary's defaults: the variable replaces them
+`subjects`, `bind`, `book_depth`, and `allowed_origins` map to the matching
+`MARKET_DATA_VIEWER_*` variables, and `nats_url` to `NATS_URL`. Leave
+`strategy_subjects` unset unless you mean to override the binary's defaults: the variable replaces them
 outright, so a list that omits `strategy.*.log` silently disables the
 per-strategy log. Validation rejects that case.
 
@@ -150,8 +154,8 @@ Do not delete a retry event until its missing data has been investigated.
 Config-based imports require a symbol mapping in the repo's
 `crates/market_data/config/*-market-data.json` files or explicitly supplied market
 configs. This applies to Kuru, KURU2, Perpl, Drake, Hyperliquid, Coinbase, OKX,
-Lighter, Databento, and Crystal. The importer does not use raw addresses, numeric IDs, or
-unmapped names as fallback symbols. Binance and Bybit use explicit symbols in
+Lighter, Databento, HelloTrade, and Crystal. The importer does not use raw
+addresses, numeric IDs, or unmapped names as fallback symbols. Binance and Bybit use explicit symbols in
 their paths and do not require this lookup.
 
 Spool ingestion logs the unresolved market, config paths, and event path, leaves

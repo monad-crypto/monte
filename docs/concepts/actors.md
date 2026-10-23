@@ -28,10 +28,12 @@ Each Actor reads:
 
 - Instrument position: the Strategy's position in the Actor's instrument
   (`instrument_position`).
-- Strategy state.
+- Global position, if the Actor sets a global position projector
+  (`global_position`).
+- Strategy mode (`mode`), which the PnL monitor changes on drawdown.
 - Fair value and fair value validity.
-- PnL and drawdown state.
-- Signal graph health.
+- The book and tick size of the Actor's instrument.
+- The Actor's own resting orders.
 
 There are two kinds of Actors:
 
@@ -65,7 +67,7 @@ Fair value may come from:
 - a fitted model over signal sampling features.
 - a cross-venue blend.
 
-The fair value signal must also be valid. If fair value is invalid, actors should
+The valuation must also be valid. If fair value is invalid, actors should
 not place orders.
 
 Python helpers can construct the same Signal graph used by strategy configs:
@@ -109,6 +111,7 @@ Each Quoter has these parameters:
 - prop_skew_exit
 - prop_maintain
 - prop_improve
+- price_change_mode
 - post_only
 
 Parameter meanings:
@@ -135,9 +138,10 @@ Parameter meanings:
   `submit_then_cancel` waits for the replacement to be accepted before canceling
   the stale order, and `modify` replaces the order: one request cancels it and
   submits the new price and size as a new order. Crystal and the simulator send
-  it as one native modify; Kuru and KURU2 send the cancel and submit as one
-  batch. The new order cannot be modified or cancelled again until the venue
-  acknowledges it. See [Order Management](order-management.md#modifies).
+  it as one native modify; Kuru and KURU2 send the cancel and submit, in one
+  atomic batch when the new order is post-only. Until the venue answers, the
+  old order cannot be cancelled or modified again. See
+  [Order Management](order-management.md#modifies).
 - `post_only` defaults to `False`. When set to `True`, submitted limit orders
   are marked post-only at venues that support it.
 
@@ -268,7 +272,9 @@ New orders are submitted at the submit edge. Existing orders are kept as long as
 their edge remains between the cancel_outward edge and the cancel_inward edge,
 inclusive. (If the edge of this order drops below the cancel_outward edge, we
 should cancel and submit a wider order. If the edge of this order goes above the
-cancel_inward edge, we should cancel and submit a tighter order.)
+cancel_inward edge and the new submit price is tighter, we should cancel and
+submit a tighter order.) An existing order larger than the desired quantity,
+for example after `ReducePosition` clips it, is also repriced.
 
 For example, an existing bid can be maintained if it is not too high or too low
 relative to fair value. If it is too high relative to fair value, we'll cancel
@@ -349,11 +355,13 @@ aggressor_sell_price = fair_value * (1 + required_sell_edge_bps / 10,000)
 
 The Aggressor then compares those prices to executable book liquidity:
 
-- If `aggressor_buy_price` is greater than or equal to an available ask price,
-  send an IOC buy.
-- If `aggressor_sell_price` is less than or equal to an available bid price, send
-  an IOC sell.
+- If `aggressor_buy_price` is greater than or equal to the best ask price,
+  send an IOC buy at `aggressor_buy_price`.
+- If `aggressor_sell_price` is less than or equal to the best bid price, send
+  an IOC sell at `aggressor_sell_price`.
 - If neither condition is true, do nothing.
+
+The IOC quantity is `quantity` capped at the best level's quantity.
 
 Aggressors must respect Strategy state:
 
@@ -374,7 +382,7 @@ instrument set.
 Global position adjustment is optional. If an Actor does not set
 `global_position_projector`, it uses only its local `instrument_position`. If an
 Actor sets any global-position parameter, it must also set
-`global_position_projector`; config validation should raise an error otherwise.
+`global_position_projector`; config validation raises an error otherwise.
 
 Actors support these optional global-position parameters:
 
@@ -433,7 +441,7 @@ global_position_projector = LinearProjector(
 )
 ```
 
-If the strategy position is `+1000 MON` and `-9 BIGMON`, then:
+If the positions are `+1000 MON` and `-9 BIGMON`, then:
 
 ```text
 weighted_position = 1000 * 1 + -9 * 100
@@ -443,7 +451,7 @@ projected_positions = [100 / 1, 100 / 100]
 projected_positions = [100, 1]
 ```
 
-The Python object should construct a deterministic key using the same general
+The Python object constructs a deterministic key using the same general
 approach as Signals, so equivalent projector configs produce the same key.
 
 ### Python Construction

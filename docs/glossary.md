@@ -242,8 +242,9 @@ A live strategy has three independent properties. Never collapse them into
 `--dry-run`, `--shadow-live`, or `--live`. Only `--live` sends real orders.
 
 **Strategy mode** (`StrategyMode`, changes at runtime): `Normal`,
-`ReducePosition`, their `*Paused` variants (entered automatically while the
-fair value is invalid, left when it recovers), and `Stopped` (cancels orders
+`ReducePosition`, their `*Paused` variants (entered automatically while a
+PnL mark signal is invalid, left once the marks have been valid for
+`pnl_mark_resume_delay_seconds`), and `Stopped` (cancels orders
 and sends no new ones until an operator sets a mode; entered on startup by
 default, by operator command, on shutdown, or by the submit-reject policy).
 Say "in `Stopped` mode", never just "stopped".

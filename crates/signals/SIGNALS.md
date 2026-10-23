@@ -186,7 +186,7 @@ Signals that depend on other signals declare signal dependencies:
 - `VolumeClockedEMA`
 - `LinearCombination`
 
-The runtime invokes feed callbacks and dependency callbacks in topological
+The signal graph invokes feed callbacks and dependency callbacks in topological
 order. After-packet cleanup callbacks also run in topological order, then
 downstream signals are recomputed for any signal changed during cleanup. The
 full market-update, end-of-packet, and after-packet callback order is documented

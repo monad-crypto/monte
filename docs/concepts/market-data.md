@@ -17,7 +17,7 @@ the same feed and signal path.
 
 ## Instruments
 
-Instrument ids use `EXCHANGE.SYMBOL` form, for example:
+Instrument IDs use `VENUE.SYMBOL` form, for example:
 
 - `KURU.MONUSDC`
 - `COINBASE.MONUSD`
@@ -65,11 +65,11 @@ Sources fall into two feed models:
   CEX depth streams.
 - **Order-by-order books (on-chain CLOBs).** The book is reconstructed from
   individual order creation, change, cancellation, and trade events sourced from
-  chain blocks (EVM RPC `newHeads`). Each event carries its own book-state
-  change, so the book and trades stay consistent within a source event and no
-  leading-trade correction is needed. Their cadence is block time rather than a
-  fixed millisecond interval. Kuru, Perpl, Drake, and Crystal use this model.
-  Because events can in principle be missed, these feeds get the
+  finalized chain blocks (Monad `monadNewHeads`). Each event carries its own
+  book-state change, so the book and trades stay consistent within a source
+  event and no leading-trade correction is needed. Their cadence is block time
+  rather than a fixed millisecond interval. Kuru, KURU2, Perpl, Drake, and
+  Crystal use this model. Because events can in principle be missed, these feeds get the
   [stale-order safeguard](#removing-stale-orders-in-order-by-order-sources).
 
 | Venue | Instrument examples | Feed model | Feeds / channels used | Publish behavior |
@@ -81,15 +81,15 @@ Sources fall into two feed models:
 | Lighter | `LIGHTER.MONUSDCP` | Coalesced level book | `order_book/{market_index}` and `trade/{market_index}`. | Order-book changes are batched at a short interval. Trade data is published separately; observed data often has a book update in the same packet or immediately after a trade. |
 | OKX | `OKX.MONUSDTP` | Coalesced level book | `books` and `trades`. | `books` publishes an initial 400-depth snapshot and then absolute level updates at a short fixed cadence. Trades are pushed whenever trades occur and may be aggregated. |
 | Crystal | `CRYSTAL.MONUSDC` | Order-by-order (on-chain) | Monad `monadNewHeads` (finalized blocks); on-chain `OrdersUpdated` and `Fill` logs. | Decodes per-order place/cancel/decrease from `OrdersUpdated` and combined trade+order updates from each `Fill` (the aggregate `Trade` log is dropped). Replay seeds from periodic per-order snapshots reconstructed by an on-chain FIFO linked-list walk. |
-| Drake | `DRAKE.MONUSDCP` | Order-by-order (on-chain) | EVM RPC `newHeads`; on-chain order events. | Same shape as Kuru and Perpl: typed order add/change/cancel deltas plus combined fills. |
+| Drake | `DRAKE.MONAUSDP` | Order-by-order (on-chain) | Monad `monadNewHeads` (finalized blocks); on-chain order events. | Same shape as Kuru and Perpl: typed order add/change/cancel deltas plus combined fills. |
 | Kuru | `KURU.MONUSDC` | Order-by-order (on-chain) | Monad `monadNewHeads` (finalized blocks); on-chain order and trade events. | Emits incremental `OrderBookUpdate` deltas per source event (create, flip-create, cancel, trade) and pulsed full snapshots at minute boundaries. A trade arrives combined with its book delta in one update. |
-| Perpl | `PERPL.MONUSDCP` | Order-by-order (on-chain) | EVM RPC `newHeads`; on-chain order lifecycle events. | Emits incremental order deltas per source event (placement, change, cancellation, authority cancel, expiry) plus periodic snapshots. Maker fills arrive as a combined order-and-trade update. Note `OrderExpired` is a source-driven event, distinct from the inferred stale-order removal below. |
+| Perpl | `PERPL.MONAUSDP` | Order-by-order (on-chain) | Monad `monadNewHeads` (finalized blocks); on-chain order lifecycle events. | Emits incremental order deltas per source event (placement, change, cancellation, authority cancel, expiry) plus periodic snapshots. Maker fills arrive as a combined order-and-trade update. Note `OrderExpired` is a source-driven event, distinct from the inferred stale-order removal below. |
 
 
-Two additional sources are historical-only and are not part of the live
-comparison above: **Databento** (top-of-book L1 plus trades) and **HelloTrade**
-(public snapshots plus trades over WebSocket). Both replay into the same
-normalized packets and resolve to `SourceExchange::Other`.
+Two additional sources have recorders but are not in the table above:
+**Databento** (top-of-book L1 plus trades) and **HelloTrade** (public snapshots
+plus trades over WebSocket). Both produce the same normalized packets and
+resolve to `SourceExchange::Other`.
 
 Relevant public documentation:
 
@@ -138,7 +138,7 @@ The next exchange book message remains the next source-of-truth book update.
 where the empirical timing analysis shows trades reliably lead the next matching
 book reduction. It is disabled for Coinbase and Hyperliquid, where the observed
 relationship is less consistently a clean leading-trade pattern, and it is
-unnecessary for the order-by-order sources (Kuru, Perpl, Drake, Crystal), whose
+unnecessary for the order-by-order sources (Kuru, KURU2, Perpl, Drake, Crystal), whose
 normalized updates already carry the book-state changes from the source events.
 
 See
@@ -183,9 +183,11 @@ for new snapshots and checkpoints, by the same rule, so later snapshots do not
 restore them.
 
 **Where it applies.** Every order-by-order source: Kuru, KURU2, Perpl, Drake,
-and Crystal. It does not apply to level-book feeds, whose updates do not say
-which orders are stale; a crossed level book is held by the
-[crossed-book rule](../architecture/feed-validity.md#crossed) instead.
+and Crystal. Level-book feeds have no orders to remove; they get a parallel
+rule from their own level deltas, which drops a level left resting through a
+new level on the other side (`Feed::apply_book_update_uncrossed`). A book that
+stays crossed anyway is held by the
+[crossed-book rule](../architecture/feed-validity.md#crossed).
 
 The correction leaves the book slightly wrong in the meantime: it does not
 recover the missing event or prove that an archive is complete, and a stale
@@ -202,7 +204,7 @@ for update types and the log line.
 
 ## Historical Files
 
-Historical readers turn persisted Avro files into normalized packets. Avro
+Historical readers turn segments (Avro files) into normalized packets. Avro
 parsing is outside `MarketDataEngine`; profiling at the engine boundary measures
 signal and feed work, not file parsing.
 

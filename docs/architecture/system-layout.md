@@ -7,17 +7,17 @@ Python builds JSON configurations, starts jobs, and fits models.
 
 | Process | Input | Output |
 | --- | --- | --- |
-| Recorder | Exchange WebSocket, RPC, or feed API | Avro files and optional live NATS messages |
-| Backfill | Historical API or chain logs | Avro files for replay |
-| `signal_sampling` | Historical files and a signal sampling spec | Sampled signal CSV or a viewer trace |
-| `strategy_simulation` | Historical files, strategy JSON, and simulation JSON | Actions, responses, states, and summary JSON |
-| `algo_mm_bot` | Live NATS messages, runtime JSON, and strategy JSON | Order requests, post-trade records, and strategy status |
+| Recorder | Venue WebSocket, RPC, or market-data API | Segments (Avro) and the live stream on NATS |
+| Backfill | Historical API or chain logs | Segments for replay |
+| `signal_sampling` | Segments and a signal sampling spec | Sample table (`samples.csv`) or a Signal Viewer trace |
+| `strategy_simulation` | Segments, strategy JSON, and simulation JSON | Actions, responses, states, and summary JSON |
+| `algo_mm_bot` | Live stream, runtime JSON, and strategy JSON | Order requests, post-trade records, and strategy status |
 | `market_data_viewer` | Live market data and strategy status from NATS | Browser order books and strategy controls |
-| Metadata ingester | Finalized-segment spool | Postgres segment index |
+| Spool ingest (`algo-mm-spool-ingest`) | Segment spool | Segment index (Postgres) |
 | Upload job | Local segments and catalog state | Object-store segments |
-| Availability dashboard | Postgres segment and hourly-stat tables | Coverage and statistics pages |
+| Data Dashboard | Segment index and hourly market stats tables | Coverage and statistics pages |
 
-Recording and live publication currently run in the same recorder process.
+Recording and the live stream currently run in the same recorder process.
 A separate durable-stream archiver is proposed work.
 See [Live deployment design](live-deployment-design.md).
 
@@ -30,7 +30,7 @@ See [Instrument metadata](../reference/instrument-metadata.md).
 
 ```mermaid
 flowchart TD
-    Files[Avro files] --> Reader[Historical reader]
+    Files[Segments] --> Reader[Historical reader]
     NATS[Core NATS] --> Consumer[Live consumer]
     Reader --> Loop[VenueEventLoop]
     Consumer --> Loop
@@ -69,17 +69,17 @@ Book initialization still depends on the snapshots and history available.
 
 ## Live data
 
-Recorders can publish to `md.<exchange>.<instrument>.<channel>`.
+Recorders publish the live stream to `md.<exchange>.<instrument>.<channel>`.
 The default channel is `default`.
-`algo_mm_bot` derives subscriptions from the strategy feeds unless subjects are supplied.
+`algo_mm_bot` derives subscriptions from the strategy's instruments unless subjects are supplied.
 
-Live publication uses a bounded, best-effort queue.
+The live stream uses a bounded, best-effort publisher queue.
 A missing or slow NATS server does not stop recording.
 Publication does not prove that an Avro record has reached durable storage.
 A consumer must not treat Core NATS as an archive or replay service.
 
-The bot supports shadow execution and live execution on Kuru, Crystal, and
-HelloTrade.
+The bot supports shadow execution and live execution on Kuru, KURU2, Crystal,
+and HelloTrade.
 `--live` trades whichever venue the runtime config names.
 See [Running live strategies](../operations/live-strategies.md).
 
@@ -88,7 +88,7 @@ See [Running live strategies](../operations/live-strategies.md).
 Finalize segments before upload.
 The spool ingestion job registers local segments in Postgres.
 The upload job records upload progress separately.
-The dashboard reads Postgres directly.
+The Data Dashboard reads the segment index directly.
 Manifest exports support object-store fetch and historical research.
 
 Use [Deployment](../operations/deployment.md) for service setup.

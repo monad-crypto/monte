@@ -44,6 +44,7 @@ Related documents:
   - [File Rotation](#file-rotation)
   - [Persistence and Resume](#persistence-and-resume)
   - [Reorg Handling](#reorg-handling)
+  - [Finalized Block Tracking](#finalized-block-tracking)
   - [Configuration](#configuration)
   - [Consumer Contract](#consumer-contract)
 - [Perpl Recorder Behavior](#perpl-recorder-behavior)
@@ -55,12 +56,12 @@ Related documents:
   - [File Rotation](#file-rotation-1)
   - [Persistence and Resume](#persistence-and-resume-1)
   - [Configuration](#configuration-1)
+- [On-chain Recording Engine](#on-chain-recording-engine)
 - [Crystal Recorder Behavior](#crystal-recorder-behavior)
   - [Purpose](#purpose-2)
   - [Event Source](#event-source-2)
   - [Avro Files](#avro-files-2)
-  - [Snapshots and Seeding](#snapshots-and-seeding)
-  - [Persistence and Resume](#persistence-and-resume-2)
+  - [Seeding and Verification](#seeding-and-verification)
   - [Configuration](#configuration-2)
   - [Consumer Contract](#consumer-contract-1)
 - [KURU2 Recorder Behavior](#kuru2-recorder-behavior)
@@ -103,9 +104,9 @@ the recording start timestamp. The recorder cuts over at even `SEGMENT_SECONDS`
 boundaries (default 900) measured from the Unix epoch, such as `:00`, `:15`,
 `:30`, while keeping the websocket connection open. The first file after
 process start can therefore be shorter than the interval. Files are created as
-`<segment_start_ns>.avro`; when a file is closed, the recorder reads the Avro
-rows and renames it to `<segment_start_ns>_<segment_end_ns>.avro`, clipped at the recorder's stop for
-the last file of a run.
+`<segment_start_ns>.avro`; when a file is closed, the recorder renames it to
+`<segment_start_ns>_<segment_end_ns>.avro`, ending at the window boundary, or at
+the recorder's stop for the last file of a run.
 
 `l2Book` rows are full aggregate book snapshots for the levels Hyperliquid
 publishes. `bbo` rows are top-of-book corrections between `l2Book` snapshots.
@@ -198,7 +199,7 @@ The exception is per venue, not per mode: it holds in live as well as replay.
 On-chain history is mostly back-generated from the chain rather than recorded
 live, so for most of it there is no meaningful receive time at all, only
 whenever the backfill happened to run. The block is the ordering the chain
-itself gives, and it is the only clock a backfilled range and a live feed can
+itself gives, and it is the only clock a backfilled range and live recording can
 agree on.
 
 Everywhere else, receive time is what a live strategy actually had: exchange
@@ -232,7 +233,7 @@ That basis decides three things together, and they have to agree:
   of the clock replay searches by.
 
 Archive files are named for the interval they cover, not for the rows in
-them: `<window_start_ns>_<window_end_ns>`, clipped at the run's start for its
+them: `<segment_start_ns>_<segment_end_ns>`, clipped at the run's start for its
 first file and at the recorder's stop for its last. A file never claims coverage
 it does not have, and consecutive files leave no gap.
 
@@ -255,7 +256,7 @@ entrypoints, as a plugin for the shared on-chain recorder engine (see
 1. Reads Kuru order book events from Monad JSON-RPC logs.
 2. Writes an append-only order-by-order market event feed to disk.
 3. Maintains a live in-memory order book. Kuru has no on-chain book to walk,
-   so a run with no checkpoint starts empty and fills in from events.
+   so a run with nothing archived starts empty and fills in from events.
 4. Writes full order-by-order book snapshots at one-minute granularity.
 5. Re-reads `MARKET_DATA_CONFIG` while running, so markets can be added or
    removed without a restart.
@@ -279,14 +280,14 @@ The Rust program is responsible for:
 The recorder has two modes. If `END_BLOCK` is set, it is a bounded historical
 backfill run and exits after finalizing files through that block. If
 `END_BLOCK` is not set, it is a live recording process: it resumes from its
-checkpoint, catches up to the latest finalized block, follows `monadNewHeads`
+archive, catches up to the latest finalized block, follows `monadNewHeads`
 (see [Finalized Block Tracking](#finalized-block-tracking)), and keeps running.
-`START_BLOCK` is only valid together with `END_BLOCK`.
+`START_BLOCK` is required with `END_BLOCK`; in live mode it is only the
+fallback for a first run with nothing archived.
 
-In live mode, Avro row appends are queued onto bounded background writer
-threads so RPC/websocket ingestion and book reduction do not block on Avro file
-I/O. Flush, checkpoint, rotation, and shutdown paths wait for queued appends
-before recording file state or finalizing files.
+In both modes rows are buffered in memory and each window's files are published
+complete when the window closes (see
+[On-chain Recording Engine](#on-chain-recording-engine)).
 
 The Rust program is not responsible for:
 
@@ -337,29 +338,22 @@ data/
         YYYY/
           MM/
             DD/
-              <window_start_ns>.avro
-              <window_start_ns>_<window_end_ns>.avro
+              <segment_start_ns>_<segment_end_ns>.avro
     snapshot/
       <market_address>/
         YYYY/
           MM/
             DD/
-              <window_start_ns>.avro
-              <window_start_ns>_<window_end_ns>.avro
-    checkpoints/
-      <writer_run_id>.checkpoint.json
+              <segment_start_ns>_<segment_end_ns>.avro
 ```
 
 Where:
 
 - `<market_address>` is lowercase hex with `0x` prefix
-- `YYYY/MM/DD` is derived from the window start in UTC
-- `<window_start_ns>` is the inclusive window start in Unix epoch nanoseconds
-- Files are created as `<window_start_ns>.avro`; when a file stops being
-  written, the recorder reads the Avro rows and renames it to
-  `<window_start_ns>_<window_end_ns>.avro`, clipped at the recorder's stop for
-  the last file of a run
-- `<writer_run_id>` identifies the recorder run or configured market set
+- `YYYY/MM/DD` is derived from the segment start in UTC
+- Files follow the engine's window and naming rules (see
+  [On-chain Recording Engine](#on-chain-recording-engine)): each window's file
+  is written complete as `<segment_start_ns>_<segment_end_ns>.avro`
 
 The authoritative Avro schemas are:
 
@@ -375,14 +369,14 @@ Rows omit fields that are constant for an entire per-market file:
 
 Those values should be conveyed by file partitioning and Avro OCF metadata.
 
-OCF metadata keys:
+OCF metadata keys (the same for every on-chain venue):
 
-- `dataset_kind`: `incremental` or `snapshot`
-- `market_symbol`: for example `MON/USDC`
-- `market_address_hex`: lowercase hex address with `0x` prefix
-- `schema_version`: for example `v1`
-- `window_start_ns`: inclusive UTC window start in epoch nanoseconds
-- `window_end_ns`: exclusive UTC window end in epoch nanoseconds
+- `exchange`: `KURU`
+- `instrument`: canonical instrument ID, for example `KURU.MONUSDC`
+- `market`: the market's directory name, here the lowercase hex address
+- `schema_version`: `v1`
+- `window_start_ns`: inclusive file start in epoch nanoseconds
+- `window_end_ns`: exclusive file end in epoch nanoseconds
 
 ### Incremental Event Schema
 
@@ -490,6 +484,7 @@ Each row contains:
 | Field | Type | Notes |
 | --- | --- | --- |
 | `snapshotTimestampNs` | `long` | Unix epoch nanoseconds for the minute boundary. |
+| `snapshotBlockNumber` | `["null","long"]` | Block the snapshot is valid as of; resume replays from the block after it. Null in files written before the field existed. |
 | `lastBlockNumber` | `["null","long"]` | Last included block number. |
 | `lastTransactionHash` | `["null", fixed(32)]` | Last included transaction hash. |
 | `lastLogIndex` | `["null","long"]` | Last included log index. |
@@ -585,9 +580,9 @@ write a snapshot so downstream consumers have a regular time series.
 
 ### File Rotation
 
-Both recorders rotate files on fixed UTC windows of `SEGMENT_SECONDS`
-(default 900, so `:00`, `:15`, `:30`, `:45`), aligned to the Unix epoch.
-`SEGMENT_SECONDS` must be a whole number of minutes that divides a day.
+Files rotate on fixed UTC windows of `SEGMENT_SECONDS` (default 900, so `:00`,
+`:15`, `:30`, `:45`), aligned to the Unix epoch. `SEGMENT_SECONDS` must be a
+whole number of minutes that divides a day.
 
 Assignment rules:
 
@@ -596,55 +591,29 @@ Assignment rules:
 - snapshot rows are written to the file whose window contains
   `snapshotTimestampNs`
 
-Recorders must close the current file and open the next window file when the
-window changes. File creation must be idempotent, and appends must preserve
-valid Avro OCF output.
+Each window's files are published once, complete, when the first block at or
+after the window end is processed (see
+[On-chain Recording Engine](#on-chain-recording-engine)).
 
 This window is also the backfill unit.
 
-Late events whose timestamps belong to an earlier window are written to
-that earlier window file. Book mutation still follows canonical event order.
-
 ### Persistence and Resume
 
-The Rust program stores a checkpoint after records are flushed. The checkpoint
-contains:
-
-- last processed block number
-- last processed transaction index
-- last processed log index
-- last processed transaction hash
-- last snapshot minute emitted per market
-- active order state per market
-- current Avro file append state per market and dataset, including sync markers
-
-On startup, the program:
-
-1. loads the checkpoint if present
-2. reconstructs or reloads the live book state
-3. resumes event ingestion from the checkpoint position
-4. skips any event at or before the checkpoint position
-
-State reconstruction may come from replaying incremental files or from loading a
-persisted book state file. Replay must apply the same canonical ordering and
-mutation rules as live ingestion.
-
-Checkpoint writes should be atomic: write to a temporary file, flush it, then
-rename it into place.
-
-The checkpoint is a recorder-level resume file, not a market data partition. A
-single recorder process may be responsible for multiple markets, so one
-`checkpoint_path` should contain the global ingestion cursor plus the per-market
-state needed to resume every configured market. Do not put a market address in
-the checkpoint path unless the recorder run is intentionally scoped to that one
-market.
+There is no checkpoint file. On startup the recorder recovers each market's
+book from its own archive: the newest snapshot at or before the target (for a
+bounded backfill, the block before `START_BLOCK`), then replays from the block
+after that snapshot's `snapshotBlockNumber`. Windows already on disk are
+rebuilt in memory but not rewritten. Replay applies the same canonical ordering
+and mutation rules as live ingestion.
 
 ### Reorg Handling
 
 The recorder processes only finalized blocks, so archived and published events
 cannot be reorganized away; `CONFIRMATIONS` is ignored.
-The recorder can retain source block hashes in checkpoint position metadata.
-It does not implement automatic checkpoint-hash validation and rewind.
+It does not implement automatic reorg detection or rewind.
+
+After a chain reorganization, inspect the affected files and rebuild that
+history from a verified boundary in an isolated data root.
 
 ### Finalized Block Tracking
 
@@ -657,11 +626,8 @@ and reads the finalized head over RPC, so missed notifications only delay
 recording. Without a websocket URL, or on an endpoint without `monadNewHeads`, it
 polls `eth_getBlockByNumber("finalized")`. The tracker also reports proposals
 that a competing block replaced at the same height, which are logged as
-abandoned. The Kuru, Crystal, and KURU2 recorders use it.
-
-After a chain reorganization, inspect affected files and checkpoint state.
-Rebuild affected history from a verified boundary in an isolated data root.
-Do not treat confirmation depth as automatic repair.
+abandoned. Every recorder on the
+[On-chain Recording Engine](#on-chain-recording-engine) uses it.
 
 ### Configuration
 
@@ -693,8 +659,7 @@ supervised multi-recorder deployments should avoid setting the generic variable
 globally for Kuru. If no config path is set, the recorder falls back to
 `MARKET_SYMBOL` / `MARKET_ADDRESS`, then to the built-in MON/USDC default.
 
-The environment variable name for the root market data folder is
-`MARKET_DATA_ROOT`. `DATA_DIR` is accepted as a legacy fallback. Kuru data is
+The root market data folder, `MARKET_DATA_ROOT`, is required. Kuru data is
 stored under `MARKET_DATA_ROOT/kuru`.
 
 Runtime controls are not market selection and should be configured separately
@@ -703,10 +668,10 @@ from the checked-in market data config:
 - `RPC_URL` / `HTTP_RPC_URL`: HTTP JSON-RPC endpoint override.
 - `RPC_WEBSOCKET_URL` / `WS_RPC_URL`: websocket endpoint for `monadNewHeads`.
 - `START_BLOCK`: first block for a bounded backfill, required with `END_BLOCK`.
-  In live mode it is only the fallback when there is no checkpoint; omit it and
+  In live mode it is only the fallback when nothing is archived; omit it and
   recording starts at the finalized head.
 - `END_BLOCK`: final block for a bounded backfill, and must already be
-  finalized. When omitted, the recorder runs in live mode from its checkpoint.
+  finalized. When omitted, the recorder runs in live mode from its archive.
 - `WRITE_START_NS`: optional inclusive persisted timestamp lower bound.
 - `WRITE_END_NS`: optional exclusive persisted timestamp upper bound.
 - `SEGMENT_SECONDS`: UTC-aligned window for incremental files and snapshots
@@ -715,11 +680,10 @@ from the checked-in market data config:
   live-mode config-file mtime check interval. Defaults to 60 seconds; set to
   `0` to disable. Changed configs are parsed in a background task, and refresh
   adds newly configured markets to the running recorder.
+- `BATCH_BLOCKS`: blocks per `eth_getLogs` request (default 100).
 - `AVRO_CODEC`: Avro OCF codec.
-- `CHECKPOINT_PATH`: override for the checkpoint path. The default is
-  `MARKET_DATA_ROOT/kuru/checkpoints/kuru-market-data.checkpoint.json`.
+- `MARKET_DATA_SEGMENT_SPOOL`: required; `none` to run unregistered on purpose.
 - `RPC_TIMEOUT_SECS`: HTTP/websocket RPC timeout.
-- `CLICKHOUSE_URL`: optional historical log source for bounded backfills.
 
 All timestamps are UTC.
 
@@ -752,16 +716,14 @@ entrypoints. It:
 4. Writes full order-by-order book snapshots at one-minute granularity.
 5. Resumes from the last processed position without duplicating output.
 
-Like Kuru, Perpl has two modes. If `END_BLOCK` is set, the recorder performs a
-bounded historical backfill and exits after finalizing files through that block.
-If `END_BLOCK` is omitted, it resumes from its checkpoint, catches up to the
-finalized head, subscribes to websocket `newHeads`, and keeps running.
-`START_BLOCK` is only valid together with `END_BLOCK`.
-
-In live mode, Avro row appends are queued onto bounded background writer
-threads so RPC/websocket ingestion and book reduction do not block on Avro file
-I/O. Flush, checkpoint, rotation, and shutdown paths wait for queued appends
-before recording file state or finalizing files.
+Like Kuru, Perpl runs on the shared
+[On-chain Recording Engine](#on-chain-recording-engine) and has two modes. If
+`END_BLOCK` is set, the recorder performs a bounded historical backfill and
+exits after publishing files through that block. If `END_BLOCK` is omitted, it
+resumes (see [Persistence and Resume](#persistence-and-resume-1)), catches up to
+the finalized head, follows `monadNewHeads` (see
+[Finalized Block Tracking](#finalized-block-tracking)), and keeps running.
+`START_BLOCK` is required with `END_BLOCK`.
 
 ### Event Source
 
@@ -809,45 +771,34 @@ data/
         YYYY/
           MM/
             DD/
-              <window_start_ns>.avro
-              <window_start_ns>_<window_end_ns>.avro
+              <segment_start_ns>_<segment_end_ns>.avro
     orderbook_snapshots/
       <market_id>/
         YYYY/
           MM/
             DD/
-              <window_start_ns>.avro
-              <window_start_ns>_<window_end_ns>.avro
-    checkpoints/
-      perpl.checkpoint.json
+              <segment_start_ns>_<segment_end_ns>.avro
+    checkpoint/
+      expired_orders.json
 ```
 
 Where:
 
 - `<market_id>` is the numeric Perpl market id from the config.
-- `YYYY/MM/DD` is derived from the window start in UTC.
-- `<window_start_ns>` is the inclusive window start in Unix epoch nanoseconds.
-- Files are created as `<window_start_ns>.avro`; when a file stops being
-  written, the recorder reads the Avro rows and renames it to
-  `<window_start_ns>_<window_end_ns>.avro`, clipped at the recorder's stop for
-  the last file of a run.
+- `YYYY/MM/DD` is derived from the segment start in UTC.
+- Files follow the engine's window and naming rules: each window's file is
+  written complete as `<segment_start_ns>_<segment_end_ns>.avro`.
+- `expired_orders.json` holds expired-order metadata (see
+  [Persistence and Resume](#persistence-and-resume-1)).
 
 The authoritative Avro schemas are:
 
 - [schemas/perpl_order_event.avsc](schemas/perpl_order_event.avsc)
 - [schemas/perpl_snapshot.avsc](schemas/perpl_snapshot.avsc)
 
-OCF metadata keys:
-
-- `dataset_kind`: `order_events` or `orderbook_snapshots`
-- `exchange`: `perpl`
-- `market_id`: numeric Perpl market id
-- `symbol`: configured market symbol, for example `MONAUSDP`
-- `instrument`: canonical replay instrument, for example `PERPL.MONAUSDP`
-- `instance_address`: lowercase hex exchange instance address with `0x` prefix
-- `schema_version`: for example `v1`
-- `window_start_ns`: inclusive UTC window start in epoch nanoseconds
-- `window_end_ns`: exclusive UTC window end in epoch nanoseconds
+OCF metadata keys are the engine's, as for Kuru: `exchange` (`PERPL`),
+`instrument` (for example `PERPL.MONAUSDP`), `market` (the numeric market id),
+`schema_version`, `window_start_ns`, and `window_end_ns`.
 
 ### Order Event Schema
 
@@ -874,7 +825,8 @@ The recorder emits synthetic `OrderExpired` records after all real events in the
 expiry block, including blocks with no market logs. Their transaction/log indices
 are `i64::MAX`. Orders remain executable during their expiry block. Snapshots
 before that block retain the order. Expired metadata is excluded from displayed
-depth but retained in checkpoints so a later change can recover its side.
+depth but retained in `expired_orders.json` so a later change can recover its
+side.
 
 Every path reports an expiry as the `OrderExpired` source event type: live
 recording, replay of a recorded `OrderExpired` row, and replay pruning of an old
@@ -913,24 +865,22 @@ Perpl uses the same rotation contract as Kuru: fixed UTC windows of
 `SEGMENT_SECONDS` (default 900), aligned to the Unix epoch.
 
 Order event rows are assigned by `timestampNs`; snapshot rows are assigned by
-`snapshotTimestampNs`. Book mutation still follows canonical event order, even
-when a persisted row's timestamp places it in an earlier window file.
+`snapshotTimestampNs`.
 
 ### Persistence and Resume
 
-The Perpl checkpoint contains:
+There is no checkpoint of the book. By default (`PERPL_SEED_FROM_CHAIN`, on
+unless set false) the recorder seeds by walking the contract's order book: a
+bounded backfill at the block before `START_BLOCK`, and a live resume at the
+block of the archive's newest snapshot. If the walk is off or fails, it seeds
+from the archive's newest snapshot instead. A bounded backfill whose walk fails
+and whose archive holds nothing refuses to start unless
+`ALLOW_EMPTY_BOOK_START=true`.
 
-- `next_block`
-- per-market `last_snapshot_minute_ns`
-- per-market `next_queue_sequence`
-- per-market last processed position
-- active and expired order metadata per market (expired metadata supports renewal)
-- current order-event and snapshot file append state per market, including sync
-  markers
-
-Checkpoint writes are atomic: write to a temporary JSON file, flush it, then
-rename it into place. The default checkpoint path is
-`MARKET_DATA_ROOT/perpl/checkpoints/perpl.checkpoint.json`.
+The one piece of state the archive cannot rebuild is expired-order metadata (a
+later change names an expired order without its side or type). It is written to
+`MARKET_DATA_ROOT/perpl/checkpoint/expired_orders.json` after each window is
+published and loaded into every seeded book.
 
 ### Configuration
 
@@ -940,10 +890,10 @@ Market selection belongs in the checked-in canonical market data config file:
 The market data config path is read from `PERPL_MARKET_DATA_CONFIG` or
 `MARKET_DATA_CONFIG`. If no config path is set, the recorder uses the built-in
 default instance address and market list. The configured `instance_address` may
-be overridden with `PERPL_INSTANCE_ADDRESS` or `INSTANCE_ADDRESS`.
+be overridden with `PERPL_INSTANCE_ADDRESS` or `INSTANCE_ADDRESS`. The config is
+read once at startup.
 
-The environment variable name for the root market data folder is
-`MARKET_DATA_ROOT`. `DATA_DIR` is accepted as a legacy fallback. Perpl data is
+The root market data folder, `MARKET_DATA_ROOT`, is required. Perpl data is
 stored under `MARKET_DATA_ROOT/perpl`.
 
 Runtime controls are not market selection and should be configured separately
@@ -954,21 +904,18 @@ from the checked-in market data config:
   wakeups.
 - `CONFIRMATIONS`: ignored, and logged as ignored; the recorder follows
   finalized blocks.
-- `START_BLOCK`: first block for a bounded backfill; valid only with
-  `END_BLOCK`.
+- `START_BLOCK`: first block for a bounded backfill, required with `END_BLOCK`.
+  In live mode it is only the fallback when nothing is archived.
 - `END_BLOCK`: final block for a bounded backfill. When omitted, the recorder
-  runs in live mode from its checkpoint.
+  runs in live mode.
 - `WRITE_START_NS`: optional inclusive persisted timestamp lower bound.
 - `WRITE_END_NS`: optional exclusive persisted timestamp upper bound.
 - `SEGMENT_SECONDS`: optional file rotation interval; defaults to 900.
-- `MARKET_DATA_CONFIG_REFRESH_SECONDS` / `CONFIG_REFRESH_SECONDS`: optional
-  live-mode config-file mtime check interval. Defaults to 60 seconds; set to
-  `0` to disable. Changed configs are parsed in a background task, and refresh
-  adds newly configured markets to the running recorder.
+- `BATCH_BLOCKS`: blocks per log request (default 100).
 - `AVRO_CODEC`: Avro OCF codec.
-- `CHECKPOINT_PATH`: override for the checkpoint path.
+- `MARKET_DATA_SEGMENT_SPOOL`: required; `none` to run unregistered on purpose.
+- `PERPL_SEED_FROM_CHAIN`: set `false` to seed from the archive only.
 - `RPC_TIMEOUT_SECS`: HTTP/websocket RPC timeout.
-- `RPC_LOG_BLOCK_SPAN`: maximum block span per RPC log request.
 - `CLICKHOUSE_URL`: optional historical log source for bounded backfills.
 
 All timestamps are UTC.
@@ -988,7 +935,7 @@ Crystal, Kuru, KURU2, Perpl, and Drake all use it.
   directory rather than by position, so a list that grows or is reordered
   neither loses rows nor misfiles them. A market that joins partway through a
   window gets a partial first file, named from when it joined, like the first
-  window of a run; it is announced on the live feed with a book snapshot. A
+  window of a run; it is announced on the live stream with a book snapshot. A
   market that leaves keeps its buffered rows until that window is published,
   then drops out.
 - **Blocks**: follow mode records through each finalized block (see
@@ -1001,11 +948,11 @@ Crystal, Kuru, KURU2, Perpl, and Drake all use it.
   only the fallback for a first run with nothing archived, and recording starts at
   the finalized head when unset. Each run logs the mode it resolved to. Logs are
   fetched in `BATCH_BLOCKS` requests (default 100) and applied in chain order.
-- **Windows**: one file per market per dataset per UTC-aligned
+- **Windows**: one file per market per stream per UTC-aligned
   `SEGMENT_SECONDS` window (default 900), in both modes. Rows are buffered and
   each window's files are published complete and immutable when the first block
   at or after the window end is processed. Files are named
-  `<window_start_ns>_<window_end_ns>`, so consecutive files leave no gap; the
+  `<segment_start_ns>_<segment_end_ns>`, so consecutive files leave no gap; the
   first file of a run starts at its first block (or the window start when that
   block opens the window). A bounded run writes only the windows it closes:
   when `END_BLOCK` falls partway through a window, that window is left
@@ -1016,21 +963,24 @@ Crystal, Kuru, KURU2, Perpl, and Drake all use it.
   block before the minute boundary and stamped on the minute; a seed snapshot
   opens each run. A venue that bounds which timestamps it persists, through
   `WRITE_START_NS` and `WRITE_END_NS`, may decline a snapshot outside them.
-- **Resume**: there is no checkpoint file. A restart recovers the book from
-  the archive the recorder already wrote, through `OnchainVenue::seed`: the
-  newest snapshot at or before the target, with at most the minute of blocks
-  after it re-recorded. The publish frontier comes from the window file names
+- **Resume**: there is no checkpoint file. A restart recovers the book through
+  `OnchainVenue::seed`, usually from the archive the recorder already wrote:
+  the newest snapshot at or before the target, with at most the minute of
+  blocks after it re-recorded. The publish frontier comes from the window file names
   on disk, so a replayed window that was already published is rebuilt in memory
   and not rewritten. An archive whose newest files end partway through a
   window, as bounded runs used to leave it, is refused at startup, since
   that window would be replayed and the rest of it never written; remove
   those files (and their segment index rows, if not uploaded yet) and the
-  window is re-recorded as one file. Crystal and Drake can also walk the chain when the archive
-  has nothing for a market; Perpl cannot, and keeps only its expired-order
+  window is re-recorded as one file. Kuru and KURU2 seed only from the
+  archive; KURU2's first run must therefore start at market deployment.
+  Crystal always walks the chain, at the archive's newest snapshot block (or
+  the block before `START_BLOCK` for a backfill). Perpl walks the chain by
+  default and falls back to the archive, and also keeps its expired-order
   metadata (`perpl/checkpoint/expired_orders.json`), which no snapshot carries.
-  KURU2 cannot either, so its first run must start at market deployment.
+  Drake walks the chain only for a backfill whose archive has nothing.
 - **Spool**: every published file is announced to `MARKET_DATA_SEGMENT_SPOOL`.
-- **Live feed**: follow mode publishes normalized updates on
+- **Live stream**: follow mode publishes normalized updates on
   `md.<exchange>.<symbol>.default` (subject tokens are lowercased, as for every
   recorder; the envelope payload still carries them uppercased) once it has
   caught up, starting with a full
@@ -1048,17 +998,18 @@ entrypoint, a plugin for the shared on-chain recorder engine (see
 
 1. Reads Crystal exchange events from Monad JSON-RPC logs.
 2. Keeps a per-order book with raw on-chain sizes, which feeds both the archive
-   and the live feed.
+   and the live stream.
 3. Writes one incremental file and one snapshot file per market per UTC-aligned
    `SEGMENT_SECONDS` window, with a book snapshot every minute.
 4. Seeds the book by walking the contract's on-chain FIFO order queues, and
    checks it against a walk once per window.
-5. Resumes from a checkpoint without losing or duplicating events.
+5. Resumes without losing or duplicating events, by walking the chain at the
+   block of the archive's newest snapshot.
 
 There are two modes. If `END_BLOCK` is set, the recorder performs a bounded
 historical backfill and exits after that block. Without it the recorder resumes
-from the checkpoint, catches up to the latest finalized block, records each
-block as soon as it is finalized, and publishes the live feed.
+from the archive, catches up to the latest finalized block, records each
+block as soon as it is finalized, and publishes the live stream.
 
 ### Event Source
 
@@ -1090,19 +1041,17 @@ data/
     incremental/
       <market_address>/
         YYYY/MM/DD/
-          <window_start_ns>_<window_end_ns>.avro
+          <segment_start_ns>_<segment_end_ns>.avro
     snapshot/
       <market_address>/
         YYYY/MM/DD/
-          <window_start_ns>_<window_end_ns>.avro
-    checkpoint/
-      engine.json
+          <segment_start_ns>_<segment_end_ns>.avro
 ```
 
 Where:
 
 - `<market_address>` is the lowercase hex market contract address.
-- Files follow the engine's window and naming rules: one file per dataset per
+- Files follow the engine's window and naming rules: one file per stream per
   window, consecutive names without gaps, and an empty incremental file for a
   window without events.
 - Each snapshot file holds one snapshot per minute: the book after the last block
@@ -1123,17 +1072,16 @@ listed by side, price, and queue position.
 
 The book is seeded by walking each price level's on-chain FIFO queue
 (`getPriceLevels` for occupied prices, then `getPriceLevel.fillNext` and each
-order's `fillAfter` via `getOrder` / `getOrderByCloid`) at the block before
-`START_BLOCK`. The walk asserts that per-order sizes sum to the contract's
+order's `fillAfter` via `getOrder` / `getOrderByCloid`): for a bounded backfill
+at the block before `START_BLOCK`, and on a live resume at the block of the
+archive's newest snapshot. With nothing archived, a live run starts empty. The walk asserts that per-order sizes sum to the contract's
 aggregate at every level. Every call is pinned to the block hash and retried
 with backoff (1s to 16s) when a node answers `Block requested not found`.
 
 At each window boundary the in-memory book is compared with a fresh walk; any
-difference is logged and the walk replaces the book, before the checkpoint that
-carries it is written. On resume each configured market is matched to its
-checkpointed book by address, so reordering markets is harmless and only a
-market the checkpoint has no book for is walked; a market dropped from the
-config has its book discarded. Replay seeds from the
+difference is logged and the walk replaces the book before the window is
+published, so the next window's first snapshot carries the repair. Replay
+seeds from the
 latest snapshot at or before the requested start (for signal sampling, `init_ts`),
 then applies incremental events after that snapshot's block, reading each
 `(block_number, log_index)` log from only the first file that contains it.
@@ -1155,8 +1103,9 @@ Runtime controls, beyond the engine's (`START_BLOCK`, `END_BLOCK`, `FOLLOW`,
   archive endpoint that serves historical state for the seed walk.
 - `CRYSTAL_RPC_WS_URL` / `RPC_WEBSOCKET_URL`: websocket endpoint for
   `monadNewHeads`.
+- `CLICKHOUSE_URL`: optional log source for bounded backfills; empty opts out.
 
-The live feed publishes on `md.crystal.<symbol>.default`, for example
+The live stream publishes on `md.crystal.<symbol>.default`, for example
 `md.crystal.monusdc.default`.
 
 ### Consumer Contract
@@ -1178,7 +1127,7 @@ contracts, events, and archive from Kuru. The recorder:
 
 1. Reads each market's packed book and trade events from Monad JSON-RPC logs.
 2. Keeps a per-order book with raw on-chain sizes, plus passive-band depth,
-   which feeds both the archive and the live feed.
+   which feeds both the archive and the live stream.
 3. Writes one incremental file and one snapshot file per market per UTC-aligned
    `SEGMENT_SECONDS` window, with a book snapshot every minute.
 4. Rebuilds the book from events alone, seeding from the archive's newest
@@ -1187,7 +1136,7 @@ contracts, events, and archive from Kuru. The recorder:
 There are two modes. If `END_BLOCK` is set, the recorder performs a bounded
 historical backfill and exits after that block. Without it the recorder seeds
 from the archive, catches up to the latest finalized block, records each block
-as soon as it is finalized, and publishes the live feed.
+as soon as it is finalized, and publishes the live stream.
 
 ### Event Source
 
@@ -1229,17 +1178,17 @@ data/
     incremental/
       <market_address>/
         YYYY/MM/DD/
-          <window_start_ns>_<window_end_ns>.avro
+          <segment_start_ns>_<segment_end_ns>.avro
     snapshot/
       <market_address>/
         YYYY/MM/DD/
-          <window_start_ns>_<window_end_ns>.avro
+          <segment_start_ns>_<segment_end_ns>.avro
 ```
 
 Where:
 
 - `<market_address>` is the lowercase hex OrderBook proxy address.
-- Files follow the engine's window and naming rules: one file per dataset per
+- Files follow the engine's window and naming rules: one file per stream per
   window, consecutive names without gaps, and an empty incremental file for a
   window without events.
 - Each incremental row is one decoded record, sentinels included, with its
@@ -1306,7 +1255,7 @@ Keep `BATCH_BLOCKS` at or below 4096, the engine's block-header cache; a larger
 batch skips the header prefetch. 2000 suits a backfill; production follows with
 100.
 
-The live feed publishes on `md.kuru2.<symbol>.default`, for example
+The live stream publishes on `md.kuru2.<symbol>.default`, for example
 `md.kuru2.monusdc.default`.
 
 ### Consumer Contract
@@ -1319,6 +1268,6 @@ and the maker fee; a zero remainder removes the whole order, including any dust
 the fill did not cover. A passive trade record is a public trade only, since
 its band update already moved the book. Passive depth appears as synthetic
 orders `passive-bid-<lowPrice>` and `passive-ask-<lowPrice>`, listed after the
-active orders at their level in a snapshot. On the live feed the combined update
+active orders at their level in a snapshot. On the live stream the combined update
 is a `Kuru2TradeOrder`, with raw sizes as decimal strings because a `uint96`
 can exceed what a JSON number holds exactly.

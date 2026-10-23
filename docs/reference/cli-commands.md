@@ -34,18 +34,10 @@ Run all simulation fixture tests:
 PYTHONPATH=src python3 -m unittest tests.test_strategy_simulation
 ```
 
-Run all signal sampling tests:
+Run all signal sampling tests (every `tests/test_*signal_sampling*.py`):
 
 ```sh
-PYTHONPATH=src python3 -m unittest tests.test_signal_sampling
-```
-
-Run both fixture suites:
-
-```sh
-PYTHONPATH=src python3 -m unittest \
-  tests.test_strategy_simulation \
-  tests.test_signal_sampling
+PYTHONPATH=src python3 -m unittest discover -s tests -p 'test_*signal_sampling*.py'
 ```
 
 Run one simulation fixture test:
@@ -183,7 +175,7 @@ Focus around a fill:
 ```sh
 PYTHONPATH=src python3 scripts/signal_sampling/signal_viewer_sim.py \
   kuru_monusdc_20260628 \
-  --around-fill 50 \
+  --around-fill 55 \
   --before 1s \
   --after 250ms \
   --port 8765
@@ -247,10 +239,14 @@ PYTHONPATH=src python3 scripts/market_data/backfill.py run \
   --segment-seconds 900
 ```
 
-Run Drake directly from the Rust writer:
+Run the Drake recorder directly. `MARKET_DATA_ROOT` and
+`MARKET_DATA_SEGMENT_SPOOL` are required; `none` records without announcing
+segments:
 
 ```sh
 DRAKE_MARKET_DATA_CONFIG=crates/market_data/config/drake-market-data.json \
+MARKET_DATA_ROOT=/data/market_data \
+MARKET_DATA_SEGMENT_SPOOL=none \
 cargo run -q -p algo-mm-market-data-recorder --bin drake_recorder
 ```
 
@@ -384,7 +380,8 @@ PYTHONPATH=src python3 scripts/deployment/hosts.py --help
 PYTHONPATH=src python3 scripts/deployment/services.py --help
 ```
 
-Dry-run the live bot config parser:
+Check that a runtime config and strategy assemble into a strategy process,
+without connecting to a venue (`--validate-only` only parses the config):
 
 ```sh
 cargo run -q -p algo-mm-runtime --bin algo_mm_bot -- \

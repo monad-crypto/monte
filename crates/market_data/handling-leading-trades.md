@@ -1,6 +1,6 @@
 # Handling Leading Trades
 
-Some exchanges publish public trades and book updates on separate streams. The
+Some venues publish public trades and book updates on separate streams. The
 trade stream can arrive before the next visible book update that removes or
 reduces the traded level. If downstream Signals read only the last published
 book, they may briefly see stale displayed liquidity immediately after a trade.
@@ -17,22 +17,25 @@ The conclusion from the sampled MON data is:
   `OKX`, where trades often lead the next matching book reduction.
 - Leave it disabled for `COINBASE` and `HYPERLIQUID`, where the observed
   relationship is less consistently a clean leading-trade pattern.
-- Leave it unnecessary for `KURU` and `PERPL`, where normalized order events
-  already carry the book-state changes from the source event.
+- It is not needed for order-by-order venues such as `KURU` and `PERPL`, where
+  normalized order events already carry the book-state changes from the source
+  event.
 
-When local trade handling changes the book, `MarketDataEngine` dispatches the
-trade callback first, then emits a synthetic book callback so book-derived
-Signals refresh from the cleaned `Feed`. Synthetic book callbacks are marked on
-`FeedBookUpdate` and should not be treated as source book events.
+The enabled venues are listed in `trade_update_cleans_book`
+(`crates/engine/src/market_data_engine.rs`). When local trade handling changes
+the book, `MarketDataEngine` dispatches the trade callback first, then emits a
+synthetic book callback so book-derived Signals refresh from the cleaned
+`Feed`. Synthetic book callbacks have `FeedBookUpdate::is_synthetic` set and no
+source `update`, and should not be treated as source book events.
 
 ## Observed Trade And Book Timing
 
 The tables below summarize one empirical pass over 100 MON trade examples per
-level-book exchange, excluding Kuru and Perpl. Coinbase uses 50 trades from
+level-book venue, excluding Kuru and Perpl. Coinbase uses 50 trades from
 2026-06-22 and 50 trades from 2026-06-23; the other venues use MON perp data
 from 2026-06-23.
 
-These numbers are observations from the recorded fixtures, not exchange
+These numbers are observations from the recorded fixtures, not venue
 guarantees. They are useful for deciding whether local trade impact should be
 applied before the next book update arrives.
 
@@ -45,7 +48,7 @@ otherwise not enough to call it a clean leading match. `Already zero before
 trade` means the book had already moved through or removed the relevant level
 before the trade print arrived.
 
-| Exchange | Trade leads exact/batch | Partial next decrease | Already zero before trade | Other |
+| Venue | Trade leads exact/batch | Partial next decrease | Already zero before trade | Other |
 | --- | ---: | ---: | ---: | ---: |
 | Binance | 62 | 36 | 2 | 0 |
 | Bybit | 96 | 0 | 2 | 2 |
@@ -60,7 +63,7 @@ exactly to the next displayed book decrease. The latency is
 `book_timestamp - trade_timestamp`, measured per trade instance. A single
 matched book update can therefore contribute several trade-instance latencies.
 
-| Exchange | Sampled trades | Exact-batch trade instances | Exact batches | p10 ms | p25 ms | p50 ms | p75 ms | p90 ms |
+| Venue | Sampled trades | Exact-batch trade instances | Exact batches | p10 ms | p25 ms | p50 ms | p75 ms | p90 ms |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
 | Binance | 100 | 26 | 9 | 45.000 | 58.000 | 82.000 | 82.000 | 88.000 |
 | Bybit | 100 | 94 | 60 | 4.300 | 6.000 | 8.000 | 12.000 | 15.700 |
@@ -71,8 +74,8 @@ matched book update can therefore contribute several trade-instance latencies.
 
 ### Binance Exact-Batch Examples
 
-`BINANCE.MONUSDTP` examples from 2026-06-23. Binance uses book snapshots, so
-these examples are based on successive printed-book diffs.
+`BINANCE.MONUSDTP` examples from 2026-06-23. Binance sends partial-depth venue snapshots,
+so these examples are based on successive printed-book diffs.
 
 ```text
 1) bids 0.020600, book 00:00:01.955, 510 -> 0

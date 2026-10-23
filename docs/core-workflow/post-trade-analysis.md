@@ -15,12 +15,13 @@ There are three kinds of post-trade analysis data:
 
 ## Action Data
 
-Action data records what the Strategy saw when it submitted or canceled an
-order.
+Action data records what the Strategy saw when it submitted, modified, or
+canceled an order.
 
 An action record should be written for every order action:
 
 - Submit a passive limit order.
+- Modify a resting limit order.
 - Cancel a passive limit order.
 - Submit an IOC order.
 - Cancel orders as part of a batch.
@@ -41,7 +42,7 @@ action record should include:
 - Price.
 - Quantity.
 - Order type and time-in-force.
-- Strategy position at action time.
+- Instrument position at action time (`position_instr`).
 - Value of the Signal used as fair value by the Actor.
 - Fair value `is_valid`.
 - Book best bid, best bid quantity, best ask, and best ask quantity at action
@@ -94,7 +95,7 @@ Actor's view at fill time. Each fill record should include:
 - Fill quantity.
 - Remaining order quantity after the fill, if applicable.
 - Fee amount.
-- Strategy position after the fill.
+- Instrument position after the fill (`position_instr_after_fill`).
 - Fair value for the relevant Actor at fill time.
 - Fair value `is_valid` at fill time.
 - Book best bid, best bid quantity, best ask, and best ask quantity at fill

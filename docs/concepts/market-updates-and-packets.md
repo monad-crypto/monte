@@ -3,15 +3,15 @@
 Market data enters the system as packets. A packet contains one or more normalized market updates.
 The parser groups updates by a source timestamp or transport boundary.
 
-Market updates are the normalized events consumed by feeds, Signals, signal sampling,
+Market updates are the normalized changes consumed by feeds, Signals, signal sampling,
 simulation, and live strategies. Updates are either level-based or order-based,
 with additional exchange-specific specialization where the source feed exposes
 more detail.
 
-Recorders record exchange packets and write Avro historical files.
-Historical parsers restore those files into Rust structs before replay,
-Signal sampling, simulation, or diagnostics consume them. Each exchange has its own
-parser in [`crates/market_data`](../../crates/market_data).
+Recorders write venue messages to segments (Avro files).
+Replay parsers restore those segments into Rust structs before
+signal sampling, strategy simulation, or diagnostics consume them. Each venue has
+its own parser in [`crates/market_data`](../../crates/market_data).
 
 Replay and live runtime both pass normalized packets through
 `algo_mm_engine::VenueEventLoop`, which orders packets against scheduled signal

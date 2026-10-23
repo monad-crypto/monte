@@ -451,7 +451,7 @@ trade_price_ema = EMA(
         <div class="count">06 / 11</div>
       </header>
       <div class="content">
-        <p class="lede">Use signal sampling to record many Signals over many reasonable moments in time: BBO changes, trades, and clock ticks.</p>
+        <p class="lede">Use signal sampling to record many Signals over many reasonable moments in time: BBO changes, trades, and clock events.</p>
         <pre><code>from signal_sampling import SignalSamplingSpec, BookSampler, TradeSampler
 from signals import Constant, EMA, Expression, PriceForSize, TradeAttrImpulse
 
@@ -501,7 +501,7 @@ spec = SignalSamplingSpec(
         <div class="arch">
           <div>
             <h3>Sample Point</h3>
-            <p>Signal values at a trade, BBO change, or clock tick.</p>
+            <p>Signal values at a trade, BBO change, or clock event.</p>
           </div>
           <div>
             <h3>Future Label</h3>

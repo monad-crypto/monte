@@ -47,7 +47,7 @@ emits:
 
 Zero-quantity trade observations are ignored when computing trade statistics.
 Price ranges otherwise retain source-reported prices, including zero-price
-deleveraging records published by Lighter; a zero minimum on that feed does not
+deleveraging records published by Lighter; a zero minimum on that venue does not
 necessarily represent an ordinary market execution.
 
 The output schema is:
@@ -197,7 +197,8 @@ instrument allowlist from its service configuration, regenerate the bundle, and
 install the updated stats script. Updating the template alone does not change an
 installed job.
 
-Without `fetch`, the job replays files already on the host. It first exports
+Without `fetch`, the job replays files already on the host. When it also has
+no `instruments` list, it first exports
 that date's manifests into `market_stats_job.catalog_root` (default
 `/data/algo-mm-stats-catalog`) and discovers instruments there. That export
 includes `closed_local` and `upload_pending` segments, which the shared catalog

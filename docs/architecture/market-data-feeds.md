@@ -26,22 +26,22 @@ Related pages:
 
 ## Who consumes a feed
 
-A recorder owns the exchange connection. It maintains the authoritative
-book in memory and fans out to two places: Avro archive files, and live JSON on
-NATS.
+A recorder owns the venue connection. It maintains the authoritative
+book in memory and fans out to two places: segments in the archive, and the
+live stream (JSON on NATS).
 
 ```text
-exchange / chain
+venue / chain
   -> recorder          (authoritative book)
-       -> Avro archive files
+       -> segments (Avro)
        -> NATS  md.<exchange>.<instrument>.<channel>
             -> strategy        MarketDataEngine
             -> viewer          MarketDataEngine
 ```
 
 Both live consumers run the same `MarketDataEngine` and rebuild the book
-themselves from the same messages. The strategy subscribes to the subjects its
-feeds need. The viewer subscribes to `md.*.*.*` and rebuilds every feed.
+themselves from the same messages. The strategy subscribes to the subjects of the
+instruments in its config. The viewer subscribes to `md.*.*.*` and rebuilds every feed.
 
 Nothing downstream of the engine does book maintenance. A browser viewing a
 ladder is reading the viewer process's reconstruction over SSE.
@@ -70,30 +70,31 @@ only remove an order it already knows about.
 ## Two kinds of snapshot
 
 Both arrive as a `BookSnapshot` update, and they are easy to confuse. They are
-not interchangeable.
+not interchangeable. On the live stream a book snapshot carries
+`"recorder": true`, and consumers parse it as a `RecorderBookSnapshot`.
 
-| | Internal snapshot | Exchange snapshot |
+| | Book snapshot | Venue snapshot |
 | --- | --- | --- |
-| Produced by | our recorder engine, `venue.live_snapshot()` | the exchange itself |
+| Produced by | our on-chain recorder, `venue.live_snapshot()` | the venue itself |
 | Venues | order-keyed only | level venues |
 | Cadence | every round UTC minute | the venue's own; Binance partial depth ~10/s, Bybit and OKX on subscribe |
 | Purpose | seed and resync a consumer | that venue's normal way of publishing a book |
 
-An internal snapshot is published **in band**, on the market's own subject,
+A book snapshot is published **in band**, on the instrument's own subject,
 through the same sink as the block deltas around it:
 
 ```text
-onchain/engine.rs   sink.publish(... internal snapshot)
+onchain/engine.rs   sink.publish(... book snapshot)
 onchain/engine.rs   sink.publish(... block deltas)
 ```
 
-NATS preserves per-subject ordering, so an internal snapshot is correctly
+NATS preserves per-subject ordering, so a book snapshot is correctly
 ordered against the deltas either side of it and cannot rewind a book. There is
 no separate snapshot subject on the live path. The archive is different: it
-writes snapshots to their own dataset, one file per window, so a replay can
-seed near any start time.
+writes book snapshots to their own snapshot stream, one segment per window, so
+a replay can seed near any start time.
 
-Internal snapshots also fire outside the minute boundary, when recording starts
+Book snapshots also fire outside the minute boundary, when recording starts
 and when a market joins.
 
 ## Initializing a feed
@@ -102,8 +103,8 @@ Incremental updates only describe *changes*. An order resting before a consumer
 connected is never described: its add was missed, and its later cancel is a
 no-op against a book that never held it.
 
-So an order-keyed feed is only correct once it has applied a snapshot. An
-internal snapshot carries each level's orders, not just its total, because a
+So an order-keyed feed is only correct once it has applied a snapshot. A
+book snapshot carries each level's orders, not just its total, because a
 consumer that rebuilds by `(price, order_id)` cannot maintain a level it only
 knows the size of. A venue whose levels are genuinely aggregate publishes them
 as before.
@@ -116,7 +117,7 @@ self.feeds.insert(feed.instrument().clone(), feed);
 ```
 
 A consumer that starts partway through a minute therefore builds up a partial
-book from deltas, then has it replaced when the next internal snapshot arrives.
+book from deltas, then has it replaced when the next book snapshot arrives.
 During that window the book contains only orders created since the consumer
 started: too thin, and usually too wide, because the levels nearest the touch
 are the ones that were already resting.
@@ -126,11 +127,11 @@ are the ones that were already resting.
 How quickly a feed reaches a complete book, and whether it ever does, depends
 on which stream the recorder reads. There are three cases.
 
-| | Exchange publishes | Replay | Prod strategy |
+| | Venue publishes | Replay | Prod strategy |
 | --- | --- | --- | --- |
-| **Order-keyed on-chain**<br>Kuru, KURU2, Perpl, Drake, Crystal | Per-order events carrying order ids. Recording derives the book and archives a **snapshot stream, one file per window, one snapshot per minute** | Seeds from the **last archived snapshot at or before the replay start**, then applies events after that snapshot's chain position. The book is complete from the first packet. Fails open if the snapshot stream is missing for the window: the book then starts empty with no signal that it did | A complete book **within 60 seconds**. Recording publishes a book snapshot at startup, when a market joins, and on every minute boundary; the first one seeds the feed and the live runtime ignores the rest |
+| **Order-keyed on-chain**<br>Kuru, KURU2, Perpl, Drake, Crystal | Per-order events carrying order ids. Recording derives the book and archives a **snapshot stream, one segment per window, one book snapshot per minute** | Seeds from the **last archived snapshot at or before the replay start**, then applies events after that snapshot's chain position. The book is complete from the first packet. Fails open if the snapshot stream is missing for the window: the book then starts empty with no signal that it did | A complete book **within 60 seconds**. Recording publishes a book snapshot at startup, when a market joins, and on every minute boundary; the first one seeds the feed and the live runtime ignores the rest |
 | **Level, incremental**<br>Coinbase, Bybit, OKX, Lighter | Absolute level replacements — `(side, price, new_size)`, where `0` removes the level. No order ids and no before-quantity. **One snapshot, sent on subscribe only** | No snapshot to seed from, so the book accumulates by attrition and is valid after `LEVEL_UPDATES_TO_SEED` level updates. `qty_before` and the level index are synthesized by the replay reader, not sent by the venue | Valid after the same count. On the fixture feeds that is **under a second**; a quiet market takes longer, and arrives with less depth |
-| **Level, snapshot stream**<br>Binance, Hyperliquid, Databento | A full top-N book on **every** book message — Binance `<symbol>@depth<N>@<interval>`, Hyperliquid `l2Book`, Databento MBP-10 | Every book message replays as a `BookSnapshot`, so the book is complete from the first book packet. No seeding step is needed | A complete book **within milliseconds**. There is nothing to wait for |
+| **Level, snapshot stream**<br>Binance, Hyperliquid, Databento, Hellotrade | A full top-N book on **every** book message — Binance `<symbol>@depth<N>@<interval>`, Hyperliquid `l2Book`, Hellotrade `orderbook`; Databento MBP-1, so top of book only | Every book message replays as a `BookSnapshot`, so the book is complete from the first book packet. No seeding step is needed | A complete book **within milliseconds**. There is nothing to wait for |
 
 Measured over the 45 minutes covered by the simulation fixtures, which is what
 the second and third rows look like in practice:
@@ -145,8 +146,8 @@ the second and third rows look like in practice:
 Only the first and third rows ever hold a book that is known to be complete.
 The second settles for a proxy; see [Feed validity](#feed-validity) below.
 
-The first row assumes recording's own book is complete. Crystal and Drake can
-walk the chain for one when the archive has nothing. KURU2 cannot: its
+The first row assumes recording's own book is complete. Crystal, Drake, and
+Perpl can walk the chain for one when the archive has nothing. KURU2 cannot: its
 contracts have no per-order view, so recording rebuilds the book from events
 alone. A fresh KURU2 archive must therefore start at or before the markets'
 deployment (production `START_BLOCK` 113639000), where an empty book is the
@@ -161,7 +162,8 @@ A strategy evaluates no Actor and submits no order until every feed in its
 config is valid. A feed starts invalid and is seeded by a snapshot, or by
 `LEVEL_UPDATES_TO_SEED` level updates for a venue that snapshots only on
 subscribe. In live trading it also goes invalid when its data arrives more than
-30 seconds old, until data arrives less than 2 seconds old. [Feed Validity](feed-validity.md) lists every case, what each
+30 seconds old, until data arrives less than 2 seconds old, and for 10 seconds
+after its `publisher_sequence` skips. [Feed Validity](feed-validity.md) lists every case, what each
 does to open orders, and where validity is reported.
 
 ## Maintaining a feed
@@ -175,9 +177,10 @@ side that cross it. The live runtime logs each removal. See
 levels](market-update-types.md#removal-of-stale-orders-and-levels). That rule
 limits stale depth but does not recover a missing source event.
 
-Each envelope carries `publisher_sequence` and `publisher_session_id`. Both are
-parsed and stored. Neither is currently compared against the previous value —
-see below.
+Each envelope carries `publisher_sequence` and `publisher_session_id`. The
+live strategy compares each `publisher_sequence` with the furthest one seen for
+that instrument and holds the feed invalid when it skips; see
+[Gapped](feed-validity.md#gapped). The viewer does not compare them.
 
 ## When a book goes wrong
 
@@ -194,9 +197,12 @@ For an order-keyed book, any of these can leave a phantom order resting
 forever: the add was applied, and the cancel that would have removed it never
 arrived or was never applied.
 
-Today the only thing that repairs this is the next internal snapshot replacing
-the feed wholesale, which bounds the damage to 60 seconds but produces no
-signal that it happened.
+In the viewer, the next book snapshot replaces the feed wholesale, which bounds
+the damage to 60 seconds but produces no signal that it happened. The live
+strategy ignores book snapshots once a feed is seeded, so nothing repairs its
+book: a dropped message that skips `publisher_sequence` holds the feed invalid
+for 10 seconds, and anything else shows only if the book crosses. See
+[Feed Validity](feed-validity.md).
 
 ## Not implemented yet
 
@@ -211,12 +217,10 @@ venues move to a stream that is itself a snapshot, as Binance's partial-book
 depth stream is. Either would let feed validity mean the same thing on every
 feed; neither is worth its overhead yet.
 
-**No gap detection.** Nothing compares `publisher_sequence` to the previous
-value, or reacts to a `publisher_session_id` change when a recorder
-restarts. A gap or a session change should invalidate the feed, which then
-becomes valid again on the next snapshot. This is what makes divergence visible
-instead of silent, and it is a prerequisite for a consumer ignoring internal
-snapshots after the first one.
+**No resync after a gap.** The live strategy detects a `publisher_sequence`
+gap but only holds the feed for 10 seconds; it does not re-seed. A
+`publisher_session_id` change, when a recorder restarts, only restarts the
+tracking, so whatever the recorder missed while down is not detected.
 
 A durable transport was considered and not chosen. Sequence gaps measure at
 zero today, the live path is latency sensitive, and a durable transport would

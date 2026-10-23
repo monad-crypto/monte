@@ -22,8 +22,8 @@ engine, sends orders through a venue adapter, publishes telemetry, accepts
 operator controls, and writes post-trade records.
 
 This document is about the production runtime architecture. It intentionally
-stays above any one product, market, or strategy recipe. The current on-chain
-venue implementation has venue-specific types and CLI mode names, but the main
+stays above any one product, market, or strategy recipe. The current venue
+implementations have venue-specific types, but the main
 architectural decisions are general: keep market-data processing deterministic,
 keep blocking I/O off the core strategy loop, and make operator intervention
 explicit.
@@ -40,7 +40,7 @@ Production deployment uses three separate artifact classes:
 | --- | --- | --- |
 | `strategy.json` | Behavior-only strategy definition: feeds, signals, actors, PnL mark, and drawdown defaults. | Shared by simulation, shadow live, and prod live. |
 | `runtime.json` | Venue wiring, strategy id, post-trade output paths, and runtime limits. | Does not embed the strategy JSON and should not contain `strategy_path`. |
-| `secrets.env` | RPC URLs, the strategy's own `STRATEGY_PRIVATE_KEY`, chain settings, and fee overrides. | Lives beside the deployed runtime artifacts on the host and is not a repo artifact. |
+| `secrets.env` | The RPC URL, the strategy's own `STRATEGY_PRIVATE_KEY`, chain settings, and fee overrides. | Lives beside the deployed runtime artifacts on the host and is not a repo artifact. |
 
 The bot CLI receives runtime and strategy files separately:
 
@@ -107,10 +107,11 @@ The live runner separates strategy work from blocking I/O.
 | Post-trade writer | Write JSONL and CSV records. |
 | Status publisher | Serialize and publish telemetry, and append the strategy log file. |
 | Control listener | Forward operator commands to the main thread. |
-| Kuru signer | Assign nonces and sign transactions. |
-| Kuru send workers | Send transactions concurrently and decode synchronous receipts. |
-| Receipt poller | Resolve sends that did not return a receipt. |
-| Gas-price worker | Refresh the cached gas price. |
+| Kuru signer | Kuru and KURU2: assign nonces and sign transactions. |
+| Send workers | On-chain venues: send transactions concurrently and decode synchronous receipts. |
+| Receipt poller | Kuru and KURU2: resolve sends that did not return a receipt. |
+| Venue worker | Crystal and HelloTrade: run the venue's client, so the main thread only enqueues requests and drains events. Crystal signs and polls logs here. |
+| Gas-price worker | On-chain venues: refresh the cached gas price, unless both fees are fixed. |
 
 The number of send workers varies with the number of in-flight transactions.
 The current ceiling is 256 concurrent sends.
@@ -120,7 +121,8 @@ Queues isolate the main loop from I/O:
 
 | Queue | Capacity | Full-queue behavior |
 | --- | ---: | --- |
-| On-chain commands | `4096` | Return a venue error. |
+| Kuru commands | `4096` | Return a venue error. |
+| Venue worker commands | `1024` | Return a venue error. |
 | Strategy telemetry | `256` | Drop the status update or log batch. |
 | Strategy controls | `16` | Reject the command. |
 | Post-trade records | Runtime setting | Count the dropped record. |
@@ -142,7 +144,7 @@ Control commands are received on:
 strategy.<strategy_id_token>.control
 ```
 
-Order actions, fills, rejects, and runtime errors are published as batches on:
+Venue acks, fills, rejects, and runtime errors are published as batches on:
 
 ```text
 strategy.<strategy_id_token>.log
@@ -197,7 +199,7 @@ strategy.*.status
 strategy.*.log
 ```
 
-The log subject carries batches of order actions, fills, rejects (with decoded
+The log subject carries batches of venue acks, fills, rejects (with decoded
 venue reasons), and runtime errors, shown in the Strategies tab's log viewer.
 
 The viewer backend maintains its own `MarketDataEngine` state for ladders and
@@ -366,8 +368,9 @@ chain.
 
 The live runtime seeds each order-by-order feed from the first book snapshot its
 recorder publishes, and then follows incremental updates. The recorder's later
-once-a-minute book snapshots are dropped rather than used to resync, since the
-runtime does not yet detect missed messages. Venue snapshots are always applied:
+once-a-minute book snapshots are dropped rather than used to resync; a missed
+message holds the feed invalid instead (see
+[Gapped](feed-validity.md#gapped)). Venue snapshots are always applied:
 Binance, for one, sends every book update as a venue snapshot. The live message
 marks a recorder's book snapshot with `"recorder": true`.
 
@@ -466,7 +469,7 @@ These stop the strategy on the first occurrence, through graceful shutdown:
 - An RPC send error other than a timeout, including nonce errors.
 - A transaction still unconfirmed 30 s after its send.
 - A send refused because 256 are already in flight.
-- A full on-chain command queue.
+- A full venue command queue.
 - A failed local order check: a non-positive price or quantity, the
   `runtime.json` order guardrails, or a price or size too large for the
   contract call.
@@ -480,11 +483,15 @@ process without it.
 ### Graceful Shutdown
 
 Graceful shutdown sets the strategy to `Stopped` and requests cancels for every
-open order that has a venue order id. It polls venue events every `250ms` for up
-to `5s` and repeats the cancel requests each time, so orders whose submit
-receipts arrive during shutdown are cancelled too. It does not read market data.
+open order the venue can cancel (on Kuru, every one that has a venue order id).
+It polls venue events every `250ms` for up to the venue's shutdown grace and
+repeats the cancel requests each time, so orders whose submit receipts arrive
+during shutdown are cancelled too. It does not read market data. The grace is
+`5s` on Kuru and KURU2; Crystal (`30s`) and HelloTrade (`10s`) take it from
+`shutdown_grace_secs`.
 
-It ends when no orders are open or after `5s`, whichever comes first. Orders
+It ends when no orders are open or when the grace runs out, whichever comes
+first. Orders
 still open at that point stay on the book. A new process does not learn about
 orders from an earlier run, so after any stop other than a clean graceful
 shutdown, check the account's resting orders on the book and cancel any the bot

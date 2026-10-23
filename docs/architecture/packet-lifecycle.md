@@ -1,7 +1,7 @@
 # Packet Lifecycle
 
 This page describes what happens after a live or historical market-data source
-has already normalized exchange data into `MarketDataPacket` and
+has already normalized venue data into `MarketDataPacket` and
 `MarketDataUpdate` values. It is the canonical reference for callback ordering
 inside `MarketDataEngine`, `SignalGraph`, `StrategyEngine`, and
 Signal sampling.
@@ -25,7 +25,7 @@ Signal sampling.
 - `MarketDataUpdate`: a snapshot, single-level book update, multi-level book
   update, order-book update, trade update, or combined order/trade update.
 - `VenueEventLoop`: venue-neutral replay/live event loop. It orders market-data
-  packets against scheduled clock ticks and calls a mode-specific handler.
+  packets against scheduled clock events and calls a mode-specific handler.
 - `ClockTick`: a synthetic event-loop tick. It may represent one or more
   signal `TimeClock`s and/or one or more opaque timer-clock tokens.
 - `MarketDataEngine`: owns startup-constructed `Feed`s and a
@@ -42,7 +42,7 @@ Signal sampling.
 ## Event Loop Boundary
 
 `VenueEventLoop` sits immediately above terminal consumers. It is shared by
-Signal sampling, historical strategy simulation, and live runtime.
+Signal sampling, strategy simulation, and live trading.
 
 Historical runs call `VenueEventLoop::run_replay` with packets produced by
 `HistoricalReplayRun`. Live runtime calls `VenueEventLoop::process_live_packet`
@@ -53,16 +53,16 @@ The loop owns clock scheduling, not domain behavior:
 1. Signal `TimeClock` intervals are parsed from signal configs.
 2. Optional timer clocks can be added by a caller. Signal sampling uses timer-clock
    tokens for `ClockSampler`s.
-3. Before a packet at timestamp `t`, the loop emits all clock ticks strictly
+3. Before a packet at timestamp `t`, the loop emits all clock events strictly
    before `t`.
 4. It then delivers all market-data packets with timestamp `t`.
-5. After those packets, it emits clock ticks at exactly `t`.
+5. After those packets, it emits clock events at exactly `t`.
 
-Replay groups consecutive packets at the same timestamp before that timestamp's clock tick.
+Replay groups consecutive packets at the same timestamp before that timestamp's clock event.
 Live processing receives one packet per call.
 It emits clocks through that packet's timestamp after processing the packet.
 It cannot wait for a later live packet with the same timestamp.
-Both paths complete a packet before a clock tick observes its state.
+Both paths complete a packet before a clock event observes its state.
 
 ## Packet Boundary
 
@@ -78,8 +78,8 @@ Each packet has three runtime regions:
    impulse-style Signals and recomputes Signals that depend on those resets.
    Actors do not run here, and signal sampling does not write sampler rows here.
 
-`VenueEventLoop` can also emit synthetic clock ticks from `TimeClock` signals.
-These ticks have no market-data update region, but handlers that feed them into
+`VenueEventLoop` can also emit synthetic clock events from `TimeClock` signals.
+These clock events have no market-data update region, but handlers that feed them into
 `MarketDataEngine` still run the end-of-packet observation and after-packet
 cleanup regions. That lets packet-scoped Signals such as `Accumulator` react to
 fixed-time clock pulses in the same lifecycle phase they use for real
@@ -96,7 +96,7 @@ For each normalized market-data update, `MarketDataEngine` runs this sequence:
    level, multi-level book updates adjust all touched aggregate levels before
    any Signal callback is delivered, and order-book updates add/change/cancel
    order-granularity entries.
-3. For trade updates on exchanges where public trades are known to lead book
+3. For trade updates on venues where public trades are known to lead book
    updates, apply trade impact to the local book before delivering the trade
    callback. If this changes the local book, `MarketDataEngine` emits a
    synthetic book cycle after the trade cycle so book-derived Signals can
@@ -156,15 +156,15 @@ Feed and Signal processing:
 Actors are terminal consumers. Nothing in the Signal graph depends on Actor
 output.
 
-For `TimeClock` ticks, strategy mode calls `StrategyEngine::on_time_clock`.
+For `TimeClock` events, strategy mode calls `StrategyEngine::on_time_clock`.
 This updates the Signal graph, evaluates Actors from clock-driven Signal
 changes, then runs the same end-of-packet Actor callback path used after real
-market-data packets. In historical simulation, clock ticks before `start_ns`
+market-data packets. In strategy simulation, clock events before `start_ns`
 warm up market-data and Signal state without sending orders.
 
 ## Signal Sampling Consumer
 
-In signal sampling mode, `HistoricalSignalSamplingRun` receives packets and clock ticks
+In signal sampling mode, `HistoricalSignalSamplingRun` receives packets and clock events
 from `VenueEventLoop`. For market-data packets, it applies each normalized
 update to `MarketDataEngine` and immediately gives the returned cycles to
 `SignalSamplingProcess::on_market_data_update`.
@@ -214,12 +214,12 @@ time-clock packet runs in this order:
 
 Rows written on the clock timestamp see the pre-cleanup clock state. For
 example, `Expression(TimeClock)` sees `1.0`, while packet-tail Signals updated
-from the clock tick have already run. Rows written between ticks see the
+from the clock event have already run. Rows written between clock events see the
 post-cleanup `TimeClock` value while rolling packet-tail state remains held.
 
-When a market-data packet and a synthetic clock tick have the same timestamp,
+When a market-data packet and a synthetic clock event have the same timestamp,
 the shared event loop delivers the market-data packet first, including its EOP
-and after-packet phases, then delivers the synthetic clock tick at that same
+and after-packet phases, then delivers the synthetic clock event at that same
 timestamp.
 
 ## End-Of-Packet

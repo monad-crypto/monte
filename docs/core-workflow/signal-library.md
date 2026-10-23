@@ -30,8 +30,8 @@ about than a named reusable component.
 
 ## Validity As A First-Class Output
 
-Do not treat invalidity as only a pandas cleaning step. Actors, PnL mark,
-Signal sampling, and simulation all see Signal validity.
+Do not treat invalidity as only a pandas cleaning step. Actors, PnL mark
+signals, signal sampling, and strategy simulation all see Signal validity.
 
 Useful patterns:
 
@@ -110,7 +110,7 @@ These fit signals build a more nontrivial signal graph from lower-level Signals:
 
 ### Spread-Gated Baseline Price
 
-Use for PnL mark or as the current price column in a fit:
+Use as a PnL mark signal or as the current price column in a fit:
 
 ```python
 from algo_trading.fit_signals import SpreadFilteredMidpointFitSignal
@@ -160,7 +160,8 @@ depth.
 PriceForNotional("KURU.XAUT0USDC", 1_000, metric="mean", max_depth_bps=25)
 ```
 
-`get_pfn_signals` and `get_pfs_signals` default to `max_depth_bps=25`, so
+`get_pfn_signals` and `get_pfs_signals` in `algo_trading.signal_families.book`
+default to `max_depth_bps=25`, so
 their feature names carry `_d25`. Large walks on deep books can reach past
 25 bps: 50k MON walks often do. That depth is then priced at the limit, so pass
 a wider limit for those sizes, or `max_depth_bps=None` to walk the whole book.

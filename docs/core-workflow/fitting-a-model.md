@@ -79,7 +79,7 @@ Sampling controls which rows are written into the fit matrix, not when the
 final model will run. Once converted back into a valuation Signal, the model is
 evaluated over every packet in simulation and live runtime whenever its inputs
 change. Choose samplers that emphasize moments where the label is likely to be
-informative: trades, BBO changes, clock ticks at a useful cadence, or
+informative: trades, BBO changes, clock samples at a useful cadence, or
 end-of-packet Signal moves that mark interesting market states.
 
 The Python `SignalSamplingSpec` helper infers feed instruments from the Signals,
@@ -212,14 +212,15 @@ or live trading.
 After saving the valuation:
 
 1. plug it into a `Strategy` or strategy JSON.
-2. run out-of-sample historical simulations.
+2. run out-of-sample strategy simulations.
 3. inspect `actions.csv`, `responses.csv`, `states.csv`, and `result.json`.
 4. compare PnL, closed USD, ending inventory, fill counts, and max position.
 5. open interesting fills in Signal Viewer and confirm the valuation looked
    sensible at the packet that caused the action.
 
-If the valuation frequently becomes invalid, confirm that the Strategy's PnL
-valuation and Actor valuation pause/resume behavior is intentional. The default
+If the valuation frequently becomes invalid, confirm that the pause/resume
+behavior of the Strategy's PnL mark signal and the Actor valuation is
+intentional. The default
 PnL mark resume delay is documented in
 [Strategies](../concepts/strategies/README.md).
 

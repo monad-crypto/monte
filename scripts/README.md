@@ -6,10 +6,10 @@ operator workflow.
 
 ## Layout
 
-- `market_data/` - recording metadata, backfill, sync, and statistics commands.
-  Most entry points delegate to `src/algo_trading`.
-- `signal_sampling/` - historical replay, signal sampling research, and
-  signal-viewer helpers.
+- `market_data/` - catalog, segment index, backfill, sync, and market stats
+  commands. Most entry points delegate to `src/algo_trading`.
+- `signal_sampling/` - replay, signal sampling research, and Signal Viewer
+  helpers.
 - `deployment/` - host and service deployment helpers.
 - `notebooks/` - notebook server helpers.
 - `presentations/` - one-off presentation/document generation helpers.

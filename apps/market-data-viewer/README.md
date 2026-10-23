@@ -1,15 +1,16 @@
 # Market Data Viewer Frontend
 
-Static Vercel frontend for the realtime market data viewer.
+Viewer web app for the Market Data Viewer, deployed as a static Vercel site.
 
-Set this Vercel environment variable:
+Set this Vercel environment variable; `npm run build` writes it to `config.js`:
 
 ```sh
 MARKET_DATA_BACKEND_URL=https://md-api.example.com
 ```
 
-The backend should stay on Hetzner behind Cloudflare Access/Tunnel and should
-allow the frontend origin with `MARKET_DATA_VIEWER_ALLOWED_ORIGINS`.
+The viewer server (`crates/market_data_viewer`) should stay on Hetzner behind
+Cloudflare Access/Tunnel and should allow the web app's origin with
+`MARKET_DATA_VIEWER_ALLOWED_ORIGINS`.
 
 Local static testing:
 

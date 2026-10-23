@@ -2,9 +2,9 @@
 
 ## Canonical IDs
 
-Use `EXCHANGE.SYMBOL` for instrument IDs.
+Use `VENUE.SYMBOL` for instrument IDs.
 Use the canonical ID from the venue configuration.
-Do not substitute exchange display names or legacy aliases.
+Do not substitute venue display names or legacy aliases.
 
 Perpetual IDs usually end in `P`.
 For example, `BINANCE.BTCUSDT` is spot and `BINANCE.BTCUSDTP` is perpetual.
@@ -121,6 +121,20 @@ KURU.CBBTCUSDC
 KURU.MONUSDC
 KURU.WETHUSDC
 KURU.XAUT0USDC
+```
+
+### KURU2
+
+```text
+KURU2.CBBTCUSDC
+KURU2.EWYXUSDC
+KURU2.MONUSDC
+KURU2.NVDAXUSDC
+KURU2.QQQXUSDC
+KURU2.SPYXUSDC
+KURU2.TSLAXUSDC
+KURU2.WETHUSDC
+KURU2.XAUT0USDC
 ```
 
 ### LIGHTER

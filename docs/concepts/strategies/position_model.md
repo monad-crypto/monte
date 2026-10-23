@@ -3,41 +3,44 @@
 The Strategy tracks a position in base units for each traded instrument.
 These positions are independent of account token balances.
 Use `starting_positions` for instrument-specific initial positions.
-Use `starting_position` for a single-instrument strategy.
+The legacy scalar `starting_position` is accepted only when every Actor trades
+one instrument.
 
-By default, the Strategy starts flat:
+By default, the Strategy starts flat in every instrument:
 
 ```text
-StrategyPosition = 0
+Position = 0
 ```
 
 If the Strategy should consider itself launched with an existing position, the
 Strategy JSON can specify:
 
 ```text
-starting_position
+starting_positions
 ```
 
 Examples:
 
-- If `starting_position = 0`, the Strategy starts flat.
-- If `starting_position = -50,000 MON`, the Strategy starts short 50,000 MON.
-- If `starting_position = +50,000 MON`, the Strategy starts long 50,000 MON.
+- If `starting_positions` is omitted, the Strategy starts flat.
+- If `starting_positions = {"KURU.MONUSDC": -50,000}`, the Strategy starts
+  short 50,000 MON on `KURU.MONUSDC`.
+- If `starting_positions = {"KURU.MONUSDC": 50,000}`, the Strategy starts
+  long 50,000 MON on `KURU.MONUSDC`.
 
 The account's actual base inventory is an implementation detail. In practice,
 the process must still ensure that the account has enough base tokens to support
 spot DEX selling. The Strategy-level risk control is `max_short_position`: the
-maximum number of base units the Strategy may be short after accounting for
-current position and working offer-side orders.
+maximum number of base units the Strategy may be short in any one instrument
+after accounting for that instrument position and its working sell orders.
 
-Short exposure is measured as:
+Short exposure is measured per instrument as:
 
 ```text
-ShortExposure = max(0, WorkingOfferQuantity - StrategyPosition)
+ShortExposure = max(0, WorkingSellQuantity - Position)
 ```
 
-where `WorkingOfferQuantity` is the total base quantity across working sell
-orders. New sell orders must not cause:
+where `WorkingSellQuantity` is the total base quantity across working sell
+orders in that instrument. New sell orders must not cause:
 
 ```text
 ShortExposure > max_short_position

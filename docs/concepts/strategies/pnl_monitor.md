@@ -7,18 +7,19 @@ gains/losses and the marked value of open base inventory.
 ## PnL Calculation
 
 Strategy PnL starts at zero when the process launches. The Strategy tracks
-realized quote PnL from fills and marks its current base position to fair value.
-The mark comes from `pnl_mark_signal` when configured, or from the first Actor
-valuation for each instrument when `pnl_mark_signal` is omitted.
+realized quote PnL from fills and marks its position in each instrument to
+that instrument's PnL mark signal. The mark comes from `pnl_mark_signal` when
+configured, or from the first Actor valuation for each instrument when
+`pnl_mark_signal` is omitted.
 
-If `starting_position` is nonzero, the Strategy records the launch fair value as
-the initial mark for that starting position. This makes PnL equal to zero at
-launch while still allowing future fair value changes in the starting position
-to affect PnL.
+If starting positions are nonzero, the Strategy records the first valid marks
+as the launch marks for those starting positions. This makes PnL equal to zero
+at launch while still allowing future mark changes to affect PnL.
 
 ```text
-InitialPositionValue = starting_position * LaunchFairValue
-PnL = RealizedQuotePnL + StrategyPosition * FairValue - InitialPositionValue
+InitialPositionValue = sum over instruments of StartingPosition * LaunchMark
+PositionValue = sum over instruments of Position * Mark
+PnL = RealizedQuotePnL + PositionValue - InitialPositionValue
 ```
 
 Examples:
@@ -28,7 +29,7 @@ Examples:
   `FairValue = 5.50`, then the marked PnL from the starting short is
   `-25,000 USDC`.
 - If the Strategy sells 1,000 MON at 5.60 with zero fee, realized quote PnL
-  increases by `5,600 USDC`, and Strategy position decreases by `1,000 MON`.
+  increases by `5,600 USDC`, and the instrument position decreases by `1,000 MON`.
 
 The high-water mark is the maximum observed Strategy PnL since launch or since
 the operator reset the high-water mark.
@@ -79,7 +80,7 @@ it to work back toward flat:
 
 If the PnL mark is invalid, the Strategy enters `NormalPaused` from
 `Normal` or `ReducePositionPaused` from `ReducePosition`. Paused states cancel
-existing live orders and place no new orders. When the PnL mark becomes
+resting orders and place no new orders. When the PnL mark becomes
 valid again, the Strategy waits for the configured resume delay.
 The default delay is 10 seconds.
 An invalid PnL mark resets that delay.
@@ -89,5 +90,5 @@ After the delay, the Strategy returns to the corresponding active state.
 
 - The Strategy places no new passive orders.
 - The Strategy sends no IOC orders.
-- Existing live orders should be canceled.
+- Resting orders are canceled.
 - Human review is required before resuming.

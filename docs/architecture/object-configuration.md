@@ -39,7 +39,7 @@ object inline. This keeps the JSON graph explicit, lets shared dependencies be
 defined once, and gives Rust a stable dependency graph to instantiate and
 topologically sort.
 
-In generated Strategy JSON, a `fair_value` Signal can reference dependency
+In generated Strategy JSON, an actor's valuation Signal can reference dependency
 Signal IDs rather than inline nested Signal definitions:
 
 ```json
@@ -152,5 +152,5 @@ json_str = strategy.to_json()  # this can be run with the binary
 
 Strategies and production infrastructure are written in Rust. Research
 workflows are driven from Python, which builds configs, launches Rust binaries,
-and reads the resulting datasets. The JSON boundary is the contract between
+and reads the resulting outputs. The JSON boundary is the contract between
 those layers.

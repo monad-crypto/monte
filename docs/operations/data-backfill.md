@@ -240,7 +240,7 @@ price level. BTC, the deepest market, took 546 calls and 25s serially on the
 public RPC; the smaller markets take 60-95 calls each. That is a per-run
 startup cost, paid once per parallel chunk.
 
-The walk is validated live by three ignored tests:
+The walk is validated live by four ignored tests:
 
 ```bash
 PERPL_RPC_HTTP_URL=<archive rpc> \
@@ -250,7 +250,9 @@ PERPL_RPC_HTTP_URL=<archive rpc> \
 `walking_the_chain_reproduces_the_books_order_count` checks a walk against
 `getOrderIdIndex` and that the pruned book is uncrossed.
 `an_unfinalized_block_is_refused` checks the invariant that lets a block be
-named by number. `a_walked_book_plus_its_logs_is_the_later_walk` walks at one
+named by number. `a_market_listed_later_seeds_empty_without_failing_the_walk`
+checks that a market not yet listed at the block seeds empty.
+`a_walked_book_plus_its_logs_is_the_later_walk` walks at one
 block, applies
 every block after it through the recorder's own reducer, and asserts the
 result equals an independent walk at the later block. That equality is the
@@ -341,9 +343,8 @@ dies restarts from `START_BLOCK` rather than resuming, so prefer follow mode
 when catching up a long range.
 
 `END_BLOCK` is inclusive and must already be finalized. A bounded run seeds its
-book with an on-chain walk at the block before `START_BLOCK`, never publishes to
-the live feed, and does not read or write the follow-mode checkpoint, so set
-`MARKET_DATA_SEGMENT_SPOOL=none` and register the files afterwards if the
+book with an on-chain walk at the block before `START_BLOCK` and never publishes
+to the live feed. Set `MARKET_DATA_SEGMENT_SPOOL=none` and register the files afterwards if the
 per-file uploader would be too slow. The variable is required, so `none` is how
 a run says it means to go unregistered; leaving it unset is an error. To split a long backfill into parallel runs
 whose files join without gaps, start each run at the first block of a window and
@@ -351,12 +352,13 @@ end it at the last block of a window.
 
 Live recording: omit `END_BLOCK`, and set `RPC_WEBSOCKET_URL`
 (or `CRYSTAL_RPC_WS_URL`) so each block is recorded as soon as it is finalized
-(about 0.65s after proposal). Recording resumes from `crystal/checkpoint/engine.json`,
-keeps the current window in memory, and publishes it when the window closes;
-the live feed (`md.crystal.<symbol>.default`, for example
-`md.crystal.monusdc.default`) starts once it has caught up.
-`START_BLOCK` applies only when there is no checkpoint, or when it is later than
-the checkpoint, in which case recording restarts there with a new seed.
+(about 0.65s after proposal). There is no checkpoint file: recording resumes
+by walking the chain at the block of the archive's newest snapshot, keeps the
+current window in memory, and publishes it when the window closes; the live
+feed (`md.crystal.<symbol>.default`, for example `md.crystal.monusdc.default`)
+starts once it has caught up. `START_BLOCK` (default: the finalized head)
+applies only when nothing is archived yet; otherwise recording resumes from the
+archive, even when that is behind `START_BLOCK`.
 
 ### Archive layout and resuming
 
@@ -377,21 +379,16 @@ Use `CRYSTAL.MONUSDC` (or another configured symbol) with the existing historica
 reader, signal sampling, or simulator. Replay uses `market_data_config`, then
 `CRYSTAL_MARKET_DATA_CONFIG`, then the checked-in config.
 
-Replay checks the archived router, market, decimals, scale, and depth settings
-against the supplied config. It rejects block gaps, overlapping records, time
-regressions, duplicate trades, and mismatched log identities. It groups equal
-timestamps into one packet. It emits a block's trades before its closing book
-snapshot, so the closing snapshot is not exposed before those trades.
+Replay is order-by-order. It seeds each market's per-order book from the
+newest snapshot at or before the requested start, then applies the archived
+`OrdersUpdated` and `Fill` events after that snapshot's block in chain order
+(`block_number`, then `log_index`), reading each log from only the first file
+that contains it. Stored bid sizes are quote units; replay converts them to
+base units.
 
-Book snapshots contain resting CLOB liquidity only, bounded by distance and
-depth. Bid quantities are converted from quote units to base units. Synthetic
-AMM levels, order IDs, queue positions, and intrablock book changes are absent.
-
-Trade events contain aggregate taker transfers. Replay price is quote transfer
-divided by base transfer, after token scaling. This includes fees and can include
-AMM execution. It is not an individual fill price. `Fill` events are not also
-emitted as trades, to prevent duplicate volume. Do not use this feed for research
-that requires individual execution prices or exact intrablock book state.
+Each `Fill` is one maker fill and replays as a trade against that order. The
+aggregate `Trade` log is dropped, so volume is not counted twice. Only CLOB
+orders are tracked: AMM depth is absent.
 
 ### Implementation and validation
 

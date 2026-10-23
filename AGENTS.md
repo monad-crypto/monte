@@ -66,10 +66,10 @@
   or append until the window closes, and never let a segment span two windows.
   Only the first window of a recording or backfill may be partial. A restart
   mid-window splits a window only where data is really missing: a venue that
-  can re-fetch the window (an on-chain recorder, from its checkpoint) resumes
-  into its single segment, while a live-only venue ends the earlier segment
-  where that run stopped and starts a new one where the restart began, so the
-  gap shows in the names. Recorders finalize their open segments on SIGINT and
+  can re-fetch the window (an on-chain recorder, from its newest archived book
+  snapshot) resumes into its single segment, while a live-only venue ends the
+  earlier segment where that run stopped and starts a new one where the restart
+  began, so the gap shows in the names. Recorders finalize their open segments on SIGINT and
   SIGTERM, and on start finalize any segment a crashed run left open.
 - Order-by-order venues must also write a full book snapshot every minute,
   in their own snapshot stream (so also one segment per window), so replay can
@@ -77,7 +77,7 @@
 - New on-chain (EVM log) venues should implement `OnchainVenue` on the shared
   on-chain recorder in `crates/market_data/src/onchain/` rather than a new
   recording loop; it already provides finality, windows, snapshots,
-  checkpoints, the spool, and the live stream.
+  resume, the spool, and the live stream.
 - Every recorder must announce each finalized segment to the segment spool
   (`MARKET_DATA_SEGMENT_SPOOL`). The variable is required: resolve it with
   `avro_files::require_segment_spool` at startup so a misconfigured recorder

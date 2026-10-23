@@ -1,8 +1,8 @@
 # `simulator`
 
-`algo-mm-simulator` is the historical exchange model used by strategy replay.
+`algo-mm-simulator` is the exchange simulator used by strategy simulation.
 It consumes the same normalized market-data packets as live code and emits the
-same normalized order events as a live exchange adapter: accepts, rejects,
+same normalized order events as a live venue adapter: accepts, rejects,
 cancels, and fills.
 
 The simulator is deterministic for a fixed market-data input, simulator config,
@@ -20,7 +20,7 @@ Order requests are applied in market-data time:
 - Fill notifications are timestamped at the source market-data timestamp plus
   `fill_delta_vs_md_ms`, which may be positive or negative.
 - When `fill_delta_vs_md_ms` is negative, submit, cancel, and modify latencies
-  must each be at least `-fill_delta_vs_md_ms`. Strategy replay uses that
+  must each be at least `-fill_delta_vs_md_ms`. Strategy simulation uses that
   bound to run the simulator ahead of the public market-data cursor without
   letting newly emitted requests affect the already-processed lookahead window.
 - Pending submissions can be canceled before they become visible.
@@ -143,7 +143,7 @@ state, so IOC orders never rest on the simulated book.
 ## Logs
 
 `OrderBookExchangeSimulator::write_csv_logs` writes low-level simulator order
-and fill logs. Strategy replay usually writes higher-level post-trade files
+and fill logs. Strategy simulation usually writes higher-level post-trade files
 instead:
 
 - `actions.csv` records strategy actions, including `position_instr` at the
@@ -157,22 +157,26 @@ Simulator-generated rejection reason ids currently are:
 
 - `duplicate_simulated_order`
 - `post_only_would_cross_resting_liquidity`
+- `post_only_would_cross_simulated_liquidity`
 - `unknown_simulated_order`
+- `replaced order already left the book` (a modify whose parent order had
+  already left the book)
 
 The Python `StrategySimulation` helper configures those output paths and returns
 the parsed simulator summary JSON.
 
-`StrategySimulationBatch` runs multiple named Strategy cases over one shared
-historical replay. Market data and Signal evaluation are shared, but each case
+`StrategySimulationBatch` runs multiple named strategy cases over one shared
+replay. Market data and signal evaluation are shared, but each case
 gets its own `OrderBookExchangeSimulator` instance. Liquidity consumed by one
 case therefore does not reduce liquidity available to another case.
 
 ## Current Assumptions
 
 - Only the configured simulator instrument is executable in one simulator
-  instance.
-- GTC limit orders and IOC orders are supported. Other order shapes are
-  rejected.
+  instance. Strategy simulation wraps one instance per instrument in
+  `MultiInstrumentOrderBookExchangeSimulator`.
+- GTC limit orders and IOC orders are supported. Other order shapes, and
+  modifies to anything but a GTC limit order, return an `ExecutionError`.
 - Fees are recorded as zero in simulator-generated fills.
 - Simulated orders do not match against other simulated orders.
 - Exact same-price queue simulation requires stable source order ids in the

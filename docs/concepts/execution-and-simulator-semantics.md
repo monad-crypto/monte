@@ -1,6 +1,6 @@
 # Execution And Simulator Semantics
 
-This page explains how historical simulation turns Strategy decisions into
+This page explains how strategy simulation turns Strategy decisions into
 simulated exchange responses, how request latency is modeled, and how simulator
 time relates to replayed market data.
 
@@ -74,7 +74,7 @@ nanosecond timestamps from historical market-data packets and scheduled
 
 Pending simulator work becomes visible when the handler calls
 `advance_to(timestamp)` with a timestamp greater than or equal to that pending
-work's visibility time. If no packet or clock tick lands exactly on a visibility
+work's visibility time. If no packet or clock event lands exactly on a visibility
 timestamp, the event is emitted on the next replay timestamp that advances past
 it. At the end of a simulation, the runner advances the simulator to `end_ns`
 and polls once more, so responses due before the end of the window are flushed.
@@ -179,7 +179,7 @@ Fills are driven by market data:
 
 ## Outputs
 
-Historical simulation writes three main CSV streams:
+Strategy simulation writes three main CSV streams:
 
 - `actions.csv`: Strategy submit, cancel, modify, and IOC decisions with
   decision context.

@@ -2,9 +2,9 @@
 
 This example configures one Quoter for each instrument.
 Both actors use the same reference price and global position projector.
-Use two simulator configurations to test both executable instruments.
-This example can only be simulated: the live bot trades one execution venue
-per strategy process (Kuru, KURU2, or Crystal), and Perpl is not one of them.
+Pass one `SimulatorConfig` per instrument to simulate both.
+This example can only be simulated: the live strategy process trades one
+venue (Kuru, KURU2, Crystal, or HelloTrade), and Perpl is not one of them.
 
 ```python
 from algo_trading.signals import Midpoint

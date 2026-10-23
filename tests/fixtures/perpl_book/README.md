@@ -1,7 +1,7 @@
 # Perpl V1/V2 and expiry signal sampling
 
 `tests.perpl_rpc_fixture` serves deterministic, ABI-encoded logs to the actual
-Perpl writer. The mock respects the writer's topic allowlist. The resulting
+Perpl recorder. The mock respects the recorder's topic allowlist. The resulting
 Avro files are replayed by `signal_sampling`; no network or credentials are needed.
 These are synthetic protocol scenarios, not historical chain transactions.
 
@@ -28,8 +28,9 @@ mode and isolates their environment so it never uses production publishers.
 
 After the fix the sample table has 481 rows, including all four expected trades.
 Every row's top of book is independently checked against the scenario's expected
-transitions. Small RPC ranges and a checkpoint restart after expiry must produce
-identical sample tables. Rust tests additionally cover FIFO ordering through replay,
+transitions. Small RPC ranges (`BATCH_BLOCKS` of 17 instead of 241) must produce identical
+sample tables. A bounded backfill does not resume, so restarts are covered by
+the on-chain engine's and Perpl's Rust tests instead. Rust tests additionally cover FIFO ordering through replay,
 live transport and simulation, checkpoint renewal, malformed V2 payloads, legacy
 placement expiry, snapshot boundaries, and incompatible Avro resume.
 

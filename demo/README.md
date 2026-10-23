@@ -13,7 +13,7 @@ python3 -m http.server 8000 --directory demo
 ```
 
 Open `http://localhost:8000/index.html`.
-The browser connects directly to both exchange WebSockets.
+The browser connects directly to both venue WebSockets.
 The demo does not use a Rust backend.
 
 ## Inputs
@@ -25,9 +25,10 @@ The demo does not use a Rust backend.
 
 These are the endpoints configured in `index.html`.
 Their presence in the code does not confirm current public-feed availability.
-The production Coinbase writer uses Advanced Trade instead.
+The production Coinbase recorder uses Advanced Trade
+(`wss://advanced-trade-ws.coinbase.com`) instead.
 
-The page applies Coinbase snapshots and level updates.
+The page applies Coinbase venue snapshots and level updates.
 It replaces the Kuru book on each book message.
 
 ## Fair value and quotes
@@ -43,7 +44,7 @@ The required-edge slider defaults to 20 bps.
 The demo uses a 50,000 MON position scale.
 Entry skew is 0.5 and exit skew is 0.25.
 These are demo constants, not Rust actor defaults.
-Quote size varies from 9,000 to 11,000 MON.
+Quote size is drawn at random from 9,000 to just under 11,000 MON.
 
 ```text
 bid = fair_value * (1 - buy_edge_bps / 10000)

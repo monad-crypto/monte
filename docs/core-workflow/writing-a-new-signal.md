@@ -43,7 +43,8 @@ Signals can subscribe directly to market-data callbacks by returning instrument
 ids from the subscription methods:
 
 - `book_update_subscriptions()`: receive `on_book_update` for single-level changes.
-  Snapshots and level batches use `on_multi_level_book_update`.
+  Snapshots and level batches use `on_multi_level_book_update`, which by
+  default forwards to `on_book_update`.
 - `trade_update_subscriptions()`: receive `on_trade_update` for trade prints on
   those instruments.
 
@@ -190,7 +191,9 @@ When adding a Signal:
 6. Add a Python wrapper that emits deterministic config and ids.
 7. Add tests for value updates, validity changes, and callback timing.
 8. Add a signal sampling test with at least 200 rows.
-9. Include `BP`, `BQ`, `AQ`, `AP`, and trade signed quantity and price.
+9. Include `BookField(instrument, side, field, 0)` for best bid price and
+   quantity and best ask quantity and price, plus
+   `TradeAttrImpulse(signed_quantity)` and `TradeAttrImpulse(price)`.
 10. Review every fixture difference.
 
 Use `TradeSampler(intra_packet=True)` to inspect individual trades.

@@ -1,10 +1,10 @@
 # Live Market Data Recording Setup
 
 This page describes the implemented live recorders.
-The exchange sections list repository defaults and overrides.
+The venue sections list repository defaults and overrides.
 They do not guarantee that a public endpoint remains available.
 
-Live-only exchanges:
+Live-only venues:
 
 - Binance
 - Bybit
@@ -14,18 +14,18 @@ Live-only exchanges:
 - Lighter
 - OKX
 
-Kuru and Perpl have chain/RPC backfill paths.
-Their storage contracts are in [SPEC.md](SPEC.md).
-Drake, Databento, and Crystal also support historical recording.
+The on-chain venues (Crystal, Kuru, KURU2, Perpl, and Drake) backfill from
+chain RPC; their storage contracts are in [SPEC.md](SPEC.md). Databento
+backfills from its historical API.
 See [Data backfill](../../docs/operations/data-backfill.md).
-For live-only feeds, stopped recording leaves a gap.
+For live-only venues, stopped recording leaves a gap.
 An independent recording can supply the missing data.
 
 ## Contents
 
 - [Recording Contract](#recording-contract)
 - [Shared Environment](#shared-environment)
-- [Exchange Configs](#exchange-configs)
+- [Venue Configs](#venue-configs)
   - [Databento](#databento)
   - [Binance](#binance)
   - [Lighter](#lighter)
@@ -41,25 +41,30 @@ An independent recording can supply the missing data.
 
 ## Recording Contract
 
-The rotating WebSocket recorders use this contract.
-Crystal has a separate batch layout described in [Data backfill](../../docs/operations/data-backfill.md#crystal).
+The rotating WebSocket recorders and Databento use this contract.
+The on-chain venues use the shared
+[on-chain recording engine](SPEC.md#on-chain-recording-engine) instead.
 
 Each rotating writer:
 
 - Reads market selection from a JSON config file.
 - Reads `MARKET_DATA_ROOT` for the root output directory. `DATA_DIR` is accepted
   only as a legacy fallback.
-- Writes Avro OCF event files under `MARKET_DATA_ROOT/<exchange>/...`.
-- Queues Avro row appends onto bounded background writer threads before live
-  publication; rotation, shutdown, and clean exits wait for queued rows before
+- Writes Avro OCF event files under `MARKET_DATA_ROOT/<venue>/...`.
+- Requires `MARKET_DATA_SEGMENT_SPOOL` and announces each finalized file to it
+  (`none` records without registering).
+- Takes an exclusive lock (`.writer.lock`) on `MARKET_DATA_ROOT/<venue>` at
+  start, so a second recorder or backfill on the same tree fails.
+- Queues Avro row appends onto bounded background writer threads before
+  publishing to the live stream; rotation, shutdown, and clean exits wait for queued rows before
   finalizing files.
 - Creates active files as `STARTNS.avro`.
 - Starts the first CEX websocket file at the recording start timestamp.
 - Rotates at even `SEGMENT_SECONDS` boundaries (default 900). For example,
   `SEGMENT_SECONDS=900` rotates at `:00`, `:15`, `:30`, and `:45`, so the first
   file after process start can be shorter than 15 minutes.
-- Finalizes closed files as `STARTNS_STOPNS.avro`, where `STOPNS` is the last
-  event timestamp in the file.
+- Finalizes closed files as `STARTNS_STOPNS.avro`, where `STOPNS` is the
+  window end, or for the last file of a run, the time the recorder stopped.
 - Finalizes its open files on SIGINT or SIGTERM, at the time it stopped.
   systemd stops recorder units with SIGINT.
 - Does not resume an earlier run's file after a restart mid-window: that file
@@ -85,6 +90,7 @@ Export these values in the shell that starts the recording process:
 ```sh
 export MARKET_DATA_ROOT=/data/market_data
 export AVRO_CODEC=zstandard
+export MARKET_DATA_SEGMENT_SPOOL=/data/algo-mm-segment-spool
 ```
 
 Optional shared controls:
@@ -100,6 +106,9 @@ Notes:
 
 - `SEGMENT_SECONDS` defaults to 900, the production setting, aligned to even
   15-minute UTC boundaries. Production services still set it explicitly.
+- `MARKET_DATA_SEGMENT_SPOOL` is required; a recorder without it fails at
+  start. Set it to `none` for a run that should not be registered, such as a
+  smoke test.
 - Omit `RUN_SECONDS` for persistent recordings.
 - `RUN_SECONDS` is useful for smoke tests.
 - Recorders with config-refresh support check the file mtime every 60 seconds and
@@ -112,16 +121,16 @@ Notes:
 - `AVRO_CODEC` defaults to `zstandard`. Codec support depends on the recorder.
   The shared recorders accept `zstandard`, `zstd`, `deflate`, and `null`.
   HelloTrade accepts `zstandard` and `null`.
-- Prefer exchange-specific config variables such as
+- Prefer venue-specific config variables such as
   `BINANCE_MARKET_DATA_CONFIG` over the generic `MARKET_DATA_CONFIG` when more
   than one recorder is supervised from the same environment.
 
-## Exchange Configs
+## Venue Configs
 
 Checked-in canonical configs live under
 [config](config/). Use these as the starting point for production recordings.
 
-| Exchange | Binary | Config env var | Checked-in config |
+| Venue | Binary | Config env var | Checked-in config |
 | --- | --- | --- | --- |
 | Binance | `binance_recorder` | `BINANCE_MARKET_DATA_CONFIG` | [config/binance-market-data.json](config/binance-market-data.json) |
 | Bybit | `bybit_recorder` | `BYBIT_MARKET_DATA_CONFIG` | [config/bybit-market-data.json](config/bybit-market-data.json) |
@@ -154,7 +163,7 @@ model can still emit signed trade signals.
 The on-disk event stream is written as Avro OCF files under:
 
 ```text
-data/
+MARKET_DATA_ROOT/
   databento/
     events/
       <raw_symbol>/
@@ -162,7 +171,7 @@ data/
           MM/
             DD/
               <segment_start_ns>.avro
-              <segment_start_ns>_<last_timestamp_ns>.avro
+              <segment_start_ns>_<stop_ns>.avro
 ```
 
 The live bus source is `DATABENTO`, and configured instruments include
@@ -478,10 +487,11 @@ cargo build -p algo-mm-market-data-recorder --release --bins
 cargo build -p algo-mm-market-data-backfill --release --bin finalize_market_data_files
 ```
 
-Smoke-test one exchange with a short recording:
+Smoke-test one venue with a short recording:
 
 ```sh
 MARKET_DATA_ROOT=/tmp/market_data-smoke \
+MARKET_DATA_SEGMENT_SPOOL=none \
 AVRO_CODEC=null \
 RUN_SECONDS=60 \
 HYPERLIQUID_MARKET_DATA_CONFIG=crates/market_data/config/hyperliquid-market-data.json \
@@ -494,38 +504,44 @@ Then confirm files were written and finalized:
 find /tmp/market_data-smoke/hyperliquid -name '*.avro' -type f -print
 cargo run -q -p algo-mm-market-data-backfill --bin finalize_market_data_files -- \
   --dry-run \
+  --unfinalized-only \
   --root /tmp/market_data-smoke/hyperliquid
 ```
 
 The `--dry-run` finalizer command is only an audit step here. It should report
-no required renames after a normal `RUN_SECONDS` smoke test, because the recorder
-should have finalized its own files before exiting.
+nothing to recover after a normal `RUN_SECONDS` smoke test, because the recorder
+should have finalized its own files before exiting. Leave `--unfinalized-only`
+on: without it the finalizer would rename every file to its last row.
 
 ## Supervision Checklist
 
-For each live-only exchange:
+For each live-only venue:
 
-1. Decide the exact markets to record and update the exchange JSON config.
+1. Decide the exact markets to record and update the venue JSON config.
 2. Build or deploy the corresponding recorder binary.
 3. Configure a persistent process with:
    - `MARKET_DATA_ROOT`
    - `AVRO_CODEC`
    - `SEGMENT_SECONDS=900`
-   - the exchange-specific config env var
-   - any exchange-specific websocket/depth overrides
+   - `MARKET_DATA_SEGMENT_SPOOL`
+   - the venue-specific config env var
+   - any venue-specific websocket/depth overrides
 4. Send stdout/stderr to durable logs.
 5. Use a restart policy for crashes only; monitor restarts as data-gap events.
-6. Make sure only one recorder owns a given exchange/category/market path.
+6. Run one recorder per venue tree. The writer lock makes a second one fail at
+   start.
 7. Alert when no Avro file has grown recently for an expected live market.
 8. Alert on active `STARTNS.avro` files that are older than the current UTC day
    unless a recorder still has them open.
 
-For Kuru, Perpl, and Drake, see [SPEC.md](SPEC.md). Live recording is selected by
-omitting `END_BLOCK`. A bounded historical backfill sets `START_BLOCK` and
-`END_BLOCK` and exits after finalizing the requested range; `START_BLOCK`
-without `END_BLOCK` is rejected. In live mode, these recorders subscribe to
-websocket `newHeads` as the wakeup signal, then fetch confirmed logs through
-HTTP RPC before applying updates.
+For the on-chain venues, see the
+[on-chain recording engine](SPEC.md#on-chain-recording-engine). Omitting
+`END_BLOCK` makes the recorder follow the chain. A bounded backfill sets
+`START_BLOCK` and `END_BLOCK` (inclusive, already finalized) and exits after
+writing the windows it closes; `END_BLOCK` without `START_BLOCK` is rejected.
+When following, these recorders learn of finalized blocks from the websocket
+`monadNewHeads` subscription (polling the finalized block when it is
+unavailable), then fetch their logs through HTTP RPC before applying updates.
 
 ## Finalizer And Repair
 
@@ -553,7 +569,7 @@ Check with `--dry-run` first:
 cargo run -q -p algo-mm-market-data-backfill --bin finalize_market_data_files -- \
   --apply \
   --unfinalized-only \
-  --root "$MARKET_DATA_ROOT/<exchange>"
+  --root "$MARKET_DATA_ROOT/<venue>"
 ```
 
 Without `--unfinalized-only`, the finalizer renames every file whose stop does
@@ -577,7 +593,9 @@ cargo run -q -p algo-mm-market-data-backfill --bin finalize_market_data_files --
 ```
 
 For older live files whose filename start was rounded to a window boundary,
-repair the start side from the first Avro row while preserving the stop side:
+repair the start side from the first Avro row while preserving the stop side.
+Do not run it on current recordings: their rotated files are meant to start on
+the window boundary.
 
 ```sh
 cargo run -q -p algo-mm-market-data-backfill --bin finalize_market_data_files -- \
@@ -596,4 +614,4 @@ Before relying on a live-only recording for research or replay:
 - Optionally run the finalizer with `--dry-run --unfinalized-only` and confirm it
   reports no unexpected recoveries. This is an audit, not a required step for normal recordings.
 - Confirm the strategy/replay config uses the same canonical symbols as the
-  exchange market-data config.
+  venue market-data config.

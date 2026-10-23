@@ -21,9 +21,9 @@ to understanding how the pieces fit together.
 
 - Modularity: keep components small, explicit, and easy to compose.
 - Minimize differences between research and production.
-- Minimize codepath differences between exchanges. Exchange differences should
-  live primarily at the parser and simulator level; Signals can still be written
-  for exchange-specific behavior when needed.
+- Minimize codepath differences between venues. Venue differences should live
+  primarily in the venue parsers and the exchange simulator; Signals can still
+  be written for venue-specific behavior when needed.
 - Use Rust to define runtime components, and Python to configure and mutate
   them.
 - Python config objects are immutable, with deterministic hashes that are a

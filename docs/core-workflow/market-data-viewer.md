@@ -1,7 +1,7 @@
 # Market Data Viewer
 
-`market_data_viewer` is a lightweight realtime order-book viewer for the live
-feed-publisher path. It subscribes to Core NATS market-data subjects, applies
+`market_data_viewer` is a lightweight realtime order-book viewer for the
+recorders' live stream. It subscribes to Core NATS market-data subjects, applies
 normalized envelopes through `MarketDataEngine`, and serves a browser UI with
 zero ladders at startup. Users add one or more ladders from the browser as feed
 data arrives.
@@ -49,14 +49,14 @@ stays listed as Stale, then Offline.
 
 Each row's **Log** button switches the log viewer below the grid to that
 strategy; pressing it again on the strategy already showing collapses the
-viewer. Submits and cancels take the ladder's side colours, bid blue and ask
-red, and anything at error level is orange. The line text names the action
-either way, so colour is only a scanning aid. The bot publishes `strategy_log` batches on `strategy.<id>.log`, and
+viewer. Submit, cancel, and modify acks take the ladder's side colours, bid
+blue and ask red, and anything at error level is orange. The line text names
+the action either way, so colour is only a scanning aid. The bot publishes `strategy_log` batches on `strategy.<id>.log`, and
 the viewer renders them as:
 
 ```text
-SUB Bid 10000 MON @ 0.034095 USDC
-CXL Ask 7500 MON @ 0.034155 USDC
+ACK SUB Bid 10000 MON @ 0.034095 USDC
+ACK CXL Ask 7500 MON @ 0.034155 USDC
 FILL Ask 2500 MON @ 0.034155 USDC
 REJ SUB Bid 10000 MON @ 0.034095 USDC: transaction reverted: PostOnlyError()
 ERROR fatal venue_error: ...
@@ -77,12 +77,19 @@ The selected tab and log are kept in the `tab` and `log` URL parameters.
 
 Useful options:
 
+- `--nats-url nats://HOST:PORT` sets the NATS server. The default is
+  `127.0.0.1:4222`.
 - `--subject SUBJECT` subscribes to a Core NATS subject. Pass it more than once
-  for multiple feeds.
+  for multiple subjects.
 - `--clear-subjects` removes the default `md.*.*.*` subscription before adding
   explicit subjects.
 - `--book-depth N` controls the levels sent to the browser. The default is 50.
-- `--bind HOST:PORT` controls the HTTP/SSE frontend address.
+- `--bind HOST:PORT` controls the HTTP/SSE frontend address. The default is
+  `127.0.0.1:8787`.
+- `--strategy-subject SUBJECT` and `--clear-strategy-subjects` do the same for
+  the strategy subjects.
+- `--allowed-origin ORIGIN` adds a browser origin; pass it more than once for
+  several.
 
 The same values can be configured with environment variables:
 
@@ -93,11 +100,14 @@ The same values can be configured with environment variables:
 - `MARKET_DATA_VIEWER_STRATEGY_SUBJECTS`, comma-separated; defaults to
   `strategy.*.status,strategy.*.log`. Keep the log subject if you override it.
 - `MARKET_DATA_VIEWER_ALLOWED_ORIGINS`, comma-separated browser origins allowed
-  to call `/events`, `/state.json`, and `/strategy-log` with credentials.
+  to call `/events`, `/state.json`, `/strategy-log`, and `/strategy-control`
+  with credentials.
 
 ## Private Vercel Frontend
 
 The repo also includes a static Vercel frontend under `apps/market-data-viewer/`.
+It has the Markets ladders only; the Strategies tab is served only by the
+viewer server's own page.
 Keep the Rust backend on Hetzner and expose it through an authenticated
 Cloudflare Access/Tunnel hostname rather than a public port:
 
@@ -123,9 +133,10 @@ Both `viewer.example.com` and `md-api.example.com` should be protected by
 Cloudflare Access. CORS is only a browser boundary; Access is what prevents
 direct unauthenticated requests to the backend.
 
-## Feed Publisher Output
+## Recorder Live Stream
 
-Live NATS publishing from the feed publishers is opt-in:
+Recorders publish the live stream to NATS only when a NATS address is set,
+`MARKET_DATA_NATS_URL` first, then `NATS_URL` or `NATS_ADDR`:
 
 ```sh
 MARKET_DATA_NATS_URL=nats://127.0.0.1:4222
@@ -139,8 +150,8 @@ An unavailable or slow NATS server does not stop recording.
 
 ## Hetzner Shape
 
-On the first Hetzner deployment, run this on the same host as NATS and the feed
-publishers:
+On the first Hetzner deployment, run this on the same host as NATS and the
+recorders:
 
 ```sh
 cargo run -p algo-mm-market-data-viewer --bin market_data_viewer -- \
@@ -152,8 +163,8 @@ cargo run -p algo-mm-market-data-viewer --bin market_data_viewer -- \
 Put a reverse proxy with authentication in front of the HTTP port before
 exposing it outside the host.
 
-For a managed host, set `viewer_service` in the deployment config instead and
-install the generated `algo-mm-market-data-viewer.service`. See
+For a managed host, set `viewer_service.enabled` in the deployment config
+instead and install the generated `algo-mm-market-data-viewer.service`. See
 [Deployment](../operations/deployment.md#market-data-viewer).
 
 ## Envelope Contract
@@ -183,7 +194,7 @@ The viewer accepts the implemented normalized live envelope:
 ```
 
 Generic update types include `BookSnapshot`, `BookDelta`, `OrderBookDelta`,
-`Trade`, and `Status`. The consumer also accepts typed Kuru, Perpl, and Drake updates.
+`Trade`, and `Status`. The consumer also accepts typed Kuru, KURU2, Perpl, and Drake updates.
 See [live_consume.rs](../../crates/market_data/src/live_consume.rs) for all variants.
 `Status` updates do not change the engine book.
 The parser accepts snake-case spellings such as `book_delta`.

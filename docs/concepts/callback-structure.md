@@ -1,6 +1,6 @@
 # Callback Structure
 
-The Signal runtime is callback-driven. A market-data packet updates one or more
+The signal graph is callback-driven. A market-data packet updates one or more
 Feeds, subscribed Signals react, derived Signals recompute from dependency
 values, and packet-tail callbacks give impulse and packet-final Signals a
 well-defined place to emit or reset.
@@ -53,7 +53,7 @@ Use this table when deciding how a new Signal should update.
 | Emits a packet-final value after all updates in the packet | `before_end_of_packet_subscribed()` and `dependencies()` for inputs | `on_before_end_of_packet` | `Accumulator` |
 | Emits an event inside the packet, then resets before the next packet | `after_packet_subscribed()` | `on_after_packet` | `TradeAttrImpulse`, `TradePacketAccumulatorImpulse` |
 | Reacts to cleanup-driven changes from upstream impulses | `dependencies()` | `on_after_packet_signal_changed` | clocked or impulse-driven derived Signals |
-| Reacts to synthetic wall-clock ticks | `time_clock_subscribed()` | `on_time_clock` and `on_time_clock_cleanup` | `TimeClock` |
+| Reacts to synthetic wall-clock events | `time_clock_subscribed()` | `on_time_clock` and `on_time_clock_cleanup` | `TimeClock` |
 
 Dependencies and feed subscriptions are separate. A Signal that depends on
 `Midpoint(KURU.MONUSDC)` does not automatically receive KURU book callbacks. It
@@ -62,7 +62,7 @@ will be called after `Midpoint` returns a dirty `SignalUpdate`.
 ## Market-Data Callbacks
 
 Market-data callbacks are for source Signals, meaning Signals whose value is
-computed directly from a Feed event.
+computed directly from a Feed update.
 
 For each normalized book or trade update:
 
@@ -88,7 +88,7 @@ recompute from the final Feed state, not one recompute per touched level.
 
 Synthetic book callbacks can be emitted after trade cleaning. They refresh
 book-derived Signals from the locally cleaned Feed, but they are not source
-exchange book messages. Signal sampling `BookSampler`s ignore synthetic callbacks;
+venue book messages. Signal sampling `BookSampler`s ignore synthetic callbacks;
 custom Signals should decide explicitly whether synthetic callbacks should
 count as market events.
 
@@ -155,11 +155,11 @@ looking like a new source market-data event.
 
 ## Time-Clock Callbacks
 
-`VenueEventLoop` can emit synthetic clock ticks between real market-data
+`VenueEventLoop` can emit synthetic clock events between real market-data
 packets. These are used by `TimeClock`, signal sampling clock samplers, historical
 simulation, and live runtime clock-driven Signals.
 
-A time-clock tick has no exchange update, but it still runs the packet-tail
+A time-clock event has no venue update, but it still runs the packet-tail
 shape:
 
 1. `on_time_clock` sets clock Signals for the timestamp.
@@ -168,8 +168,10 @@ shape:
    clock pulse.
 4. Consumers such as samplers or strategy Actors can observe the
    packet-final values.
-5. `on_time_clock_cleanup` resets clock Signals.
-6. Cleanup-driven dependents run through `on_after_packet_signal_changed`.
+5. `on_time_clock_cleanup` resets clock Signals, and their dependents run
+   through the normal `on_signal_update` and `on_signal_valid_update`.
+6. `on_after_packet` runs as for any packet; its dependents run through
+   `on_after_packet_signal_changed`.
 
 Use a `TimeClock` dependency when a Signal should update on a time grid without
 subscribing to market-data updates.

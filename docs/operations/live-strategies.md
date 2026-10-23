@@ -43,7 +43,7 @@ order sending, order events, rejects, and shutdown, see
 Shadow mode runs a strategy on live feed-publisher data without sending real
 orders. Its client generates local accepted and cancel-accepted order events,
 and acknowledges a modify as the old order's cancel and the new order's
-accept. It never talks to Kuru and does not invent fills.
+accept. It never talks to the venue and does not invent fills.
 
 Run shadow mode before enabling real execution for a strategy config.
 
@@ -453,7 +453,7 @@ through the adapter yet.
 
 ## Strategy Log File
 
-Both live modes write a strategy log file: every order action, fill, reject, and
+Both live modes write a strategy log file: every venue ack, fill, reject, and
 runtime error, the same batches published on `strategy.<id>.log` for the
 viewer. The viewer only holds what it saw live, so this file is the durable
 copy.
@@ -472,8 +472,13 @@ elsewhere, or `--strategy-log-dir none` to write none.
 Each line is one entry, tagged with the sequence of the batch it arrived in:
 
 ```json
-{"sequence":2,"timestamp_ns":1792269268122029568,"kind":"cancel","internal_order_id":"Strategy:test|Quoter:q|buy|1","instrument":"KURU.XAUT0USDC","side":"buy","price":3300.84,"quantity":0.05,"message":null,"transaction_hash":null}
+{"sequence":2,"timestamp_ns":1792269268122029568,"kind":"cancel_ack","internal_order_id":"Strategy:test|Quoter:q|buy|1","instrument":"KURU.XAUT0USDC","side":"buy","price":3300.84,"quantity":0.05,"message":null,"transaction_hash":"0x5d0c...e41a"}
 ```
+
+`kind` is `ack`, `cancel_ack`, `modify_ack`, `fill`, `reject`, `cancel_reject`,
+`modify_reject`, `error`, `warn`, or `info`. Acks are logged when the venue
+answers, with the transaction that carried them where there is one; a modify
+logs once, as the new order's `modify_ack` or `modify_reject`.
 
 A full telemetry queue drops a whole batch, from the file as well as the bus, so
 a jump in `sequence` means entries are missing. The file is written by the

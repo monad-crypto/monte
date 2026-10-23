@@ -20,7 +20,7 @@ See [Crate layout](../../crates/README.md) for all workspace members.
 | `strategy` | Actor dispatch, positions, PnL, risk gates, and the runner |
 | `simulator` | Historical order execution and queue models |
 | `post_trade` | Action and fill records and output sinks |
-| `venues` | Kuru, Crystal, and HelloTrade execution adapters |
+| `venues` | Kuru, KURU2, Crystal, and HelloTrade execution adapters |
 | `market_data` | Venue schemas, parsers, replay readers, and live envelopes |
 | `market_data_recorder` | Live recording entry points |
 | `market_data_backfill` | Backfill and file-finalization entry points |
@@ -99,10 +99,10 @@ See [Strategies](../concepts/strategies/README.md).
 
 | Mode | Data source | Execution |
 | --- | --- | --- |
-| Signal sampling | Historical files | No actors or orders |
-| Simulation | Historical files | Exchange simulator |
+| Signal sampling | Segments | No actors or orders |
+| Simulation | Segments | Exchange simulator |
 | Shadow live | Core NATS | Local acknowledgements without fills |
-| Live | Core NATS | Signed orders to the configured venue (Kuru, Crystal, or HelloTrade) |
+| Live | Core NATS | Signed orders to the configured venue (Kuru, KURU2, Crystal, or HelloTrade) |
 
 Simulation supports multiple instruments and multiple independent strategy cases.
 Batch cases share data decoding and signal evaluation.
@@ -111,9 +111,9 @@ Each case owns its order state and simulated liquidity.
 Live modes start in `Stopped` unless `--initial-strategy-mode` says otherwise.
 See [Production strategy architecture](prod-strategy-architecture.md).
 
-## Risk states
+## Strategy modes
 
-| State | Allowed behavior |
+| `StrategyMode` | Allowed behavior |
 | --- | --- |
 | `Normal` | Submit, modify, and cancel within risk limits |
 | `ReducePosition` | Reduce position and cancel orders |
@@ -123,7 +123,7 @@ See [Production strategy architecture](prod-strategy-architecture.md).
 
 The PnL monitor compares PnL with its high-water mark.
 Drawdown can reduce risk or stop trading.
-Invalid PnL mark pauses the active state.
+An invalid PnL mark pauses the active mode.
 A valid PnL mark must persist for the configured resume delay.
 The default delay is 10 seconds.
 
@@ -133,8 +133,8 @@ See [PnL monitor](../concepts/strategies/pnl_monitor.md).
 
 ## Outputs and checks
 
-Signal sampling writes CSV or a JSON viewer trace.
-CSV cells are blank when a output signal is invalid.
+Signal sampling writes a sample table (CSV) or a JSON Signal Viewer trace.
+CSV cells are blank when an output signal is invalid.
 There is no separate validity column for each signal.
 HDF5 output is not implemented.
 

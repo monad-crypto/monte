@@ -17,28 +17,29 @@ packet ordering and clock scheduling rules live in one place:
 
 ## Signal Sampling
 
-Signal sampling reads historical files, runs them through `VenueEventLoop`, applies
+Signal sampling reads segments, runs them through `VenueEventLoop`, applies
 packets to `MarketDataEngine`, and writes sampled signal rows. It does not run
 actors or order logic.
 
 Signal sampling adds sampler timer clocks to the loop for `ClockSampler`s. Signal
 `TimeClock`s come from the shared signal config parser, so fixed-time signal
-ticks follow the same ordering rules as strategy replay.
+events follow the same ordering rules as strategy simulation.
 
-## Historical Strategy Replay
+## Strategy Simulation
 
-Historical strategy replay reads historical files, runs them through
+Strategy simulation reads segments, runs them through
 `VenueEventLoop`, then gives packet and `TimeClock` ticks to `StrategyRunner`.
 Order requests route to the exchange simulator instead of a live venue adapter.
 
-Replay can start before the strategy's trading window with `init_ns`. Packets
-and clock ticks before `start_ns` warm up Feed and Signal state without
+Replay can start before the strategy's trading window with `init_ns` (by
+default 10 s before `start_ns`). Packets
+and clock events before `start_ns` warm up Feed and Signal state without
 producing strategy orders.
 
 ## Live Trading
 
-The live bot consumes normalized envelopes from Core NATS.
-Recorders publish those envelopes when live publication is enabled.
+The strategy process consumes normalized envelopes from the live stream on Core
+NATS. Recorders publish those envelopes when their live stream is enabled.
 The consumer converts envelopes into `MarketDataPacket`s.
 It passes packets through `VenueEventLoop::process_live_packet`.
 

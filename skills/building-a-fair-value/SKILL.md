@@ -1,6 +1,6 @@
 ---
 name: building-a-fair-value
-description: Design, fit, and evaluate a fair-value predictor in algo-trading, choosing signals, sampling moments, lookaheads, target markets, fitting constraints, and model-selection criteria.
+description: Design, fit, and evaluate a fair-value predictor in algo-trading, choosing signals, sampling moments, lookaheads, target instruments, fitting constraints, and model-selection criteria.
 ---
 
 # Building a fair value
@@ -80,7 +80,7 @@ Choose midpoint or another central price measure based on what the model is inte
 
 ## Check historical coverage and data quality
 
-Choose explicit training and evaluation periods and verify coverage for every required feed. Run signal sampling where those data are available. Capture current market context alongside features and future outcomes; keep future observations exclusively in labels.
+Choose explicit training and evaluation periods and verify coverage for every required instrument. Run signal sampling where those data are available. Sample current market context alongside features and future outcomes; keep future observations exclusively in labels.
 
 Measure invalid-value fractions for each candidate signal and choose an explicit exclusion threshold. For example, exclude features with more than 5% missing values, then remove rows missing any retained input. Treat the threshold as an experiment choice. Confirm that the baseline remains usable, and report excluded features and sample counts before and after filtering. Missing-data filtering changes the population the model learns from; inspect whether it disproportionately removes particular periods or event types.
 
@@ -116,9 +116,9 @@ Inspect the expanded signal expression and check that reconstructed predictions 
 
 ## Optionally evaluate a trading strategy
 
-When trading evaluation is requested or is the model-selection criterion, attach the valuation to the intended actors and run `StrategySimulation` on a later period. Configure order size, edge, inventory limits, drawdown controls, tick size, and order-update policy explicitly. Verify that the simulator supports the chosen behavior and that data cover all inferred feeds.
+When trading evaluation is requested or is the model-selection criterion, attach the valuation to the intended actors and run `StrategySimulation` on a later period. Configure order size, edge, inventory limits, drawdown controls, tick size, and order-update policy explicitly. Verify that the simulator supports the chosen behavior and that data cover all inferred instruments.
 
-Use a separate market-based valuation for marking PnL, such as `SpreadFilteredMidpointFitSignal` on the traded instrument. Inspect the summary and action/response outputs to understand how predictions translate into orders and outcomes. Strategy settings affect these results; record them and hold them consistent when comparing predictors unless they are an explicit part of the experiment.
+Use a separate market-based PnL mark signal (the strategy's `pnl_mark_signal`), such as `SpreadFilteredMidpointFitSignal` on the traded instrument. Inspect the summary and action/response outputs to understand how predictions translate into orders and outcomes. Strategy settings affect these results; record them and hold them consistent when comparing predictors unless they are an explicit part of the experiment.
 
 ## Implement and deliver
 

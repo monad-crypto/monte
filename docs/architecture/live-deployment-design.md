@@ -9,7 +9,7 @@ Use [Live recording setup](../../crates/market_data/RECORDER_SETUP.md) for recor
 | Service | Current behavior |
 | --- | --- |
 | Recorder | Reads an exchange feed and writes Avro files. Can also publish live NATS messages. |
-| Live strategy | Reads NATS messages and runs signals and actors. Kuru mode sends real orders. |
+| Live strategy | Reads NATS messages and runs signals and actors. Live mode sends real orders; shadow mode does not. |
 | Market data viewer | Reads NATS market data and strategy status. Sends operator controls. |
 | Spool ingestion | Registers finalized local segments in Postgres. |
 | Upload | Copies pending segments to object storage. Records progress per file. |
@@ -22,7 +22,7 @@ A separate archiver that consumes a durable stream is not implemented.
 
 ```mermaid
 flowchart LR
-    Exchange[Exchange feed] --> Writer[Recorder]
+    Exchange[Exchange feed] --> Recorder[Recorder]
     Recorder --> Avro[Local Avro files]
     Recorder --> NATS[Best-effort Core NATS]
     NATS --> Strategy[Live strategy]
@@ -94,8 +94,9 @@ A `Status` update is telemetry and does not become an engine update.
 Envelopes retain decoded venue quantities.
 Consumers apply [instrument metadata](../reference/instrument-metadata.md) before engine processing.
 
-Sequence fields support inspection.
-They do not establish lossless delivery.
+Sequence fields do not establish lossless delivery.
+A live strategy detects a skipped `publisher_sequence` and holds that feed invalid.
+See [Gapped](feed-validity.md#gapped).
 The current consumer does not implement a snapshot request protocol or automatic gap repair.
 A newly started consumer depends on subsequent snapshots and updates.
 
@@ -169,7 +170,7 @@ These items remain design goals:
 - A durable stream between recording and a separate archiver.
 - A publisher snapshot request API with a sequence boundary.
 - Consumer buffering during snapshot bootstrap.
-- Automatic sequence-gap detection, invalidation, and resynchronization.
+- Automatic resynchronization after a sequence gap.
 - Broader reconciliation and alerting for local files, object storage, and Postgres.
 
 Do not rely on these behaviors until their implementation and tests exist.

@@ -1,7 +1,7 @@
-# Market data availability dashboard
+# Data Dashboard
 
-Vercel app for the Postgres market data availability dashboard and hourly
-market stats view. The availability page is served from `/` and `/coverage`;
+Vercel app for segment availability (from the segment index) and hourly
+market stats. The availability page is served from `/` and `/coverage`;
 the hourly stats page is served from `/stats`.
 
 Both dashboard APIs always use Postgres/Neon through one required variable:

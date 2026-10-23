@@ -33,7 +33,7 @@ reused.
 ## 2. Write Signals
 
 Signals are deterministic functions over market data and other signals. Some
-subscribe directly to feed events, such as book or trade updates. Others compose
+subscribe directly to market-data updates, such as level changes or trades. Others compose
 existing signals.
 
 See [Signals](concepts/signals.md) for the available signal types and
@@ -46,30 +46,30 @@ before adding a new Rust Signal.
 A model matrix needs rows. Rows are produced by samplers:
 
 - `BookSampler`: sample on packets with book changes, or on each matching
-  source update with `intra_packet=True`. Multi-level book batches count as one
-  source update.
+  update with `intra_packet=True`. A multi-level book batch counts as one
+  update.
 - `TradeSampler`: sample on packets with trades, or on each matching trade
   with `intra_packet=True`.
 - `ClockSampler`: sample on absolute time intervals.
 - `ImpulseSampler`: sample when an impulse-style Signal emits a notification.
 - `EOPSignalSampler`: sample at packet end using a magnitude or change threshold.
-  See [SignalSampling](core-workflow/signal-sampling.md#samplers) for the exact conditions.
+  See [Signal Sampling](core-workflow/signal-sampling.md#samplers) for the exact conditions.
 
 Sampling chooses the rows used for fitting. The fitted valuation Signal still
 evaluates over every packet in simulation and live runtime when its inputs
 change, so choose samplers that emphasize informative market moments.
 
-See [SignalSampling](core-workflow/signal-sampling.md).
+See [Signal Sampling](core-workflow/signal-sampling.md).
 
 ## 4. Build A Matrix
 
 Signal sampling replays normalized market data and writes sampled signal values to a
-CSV. This is the feature matrix for research.
+sample table (`samples.csv`). This is the feature matrix for research.
 
 The important point is that signal sampling uses `MarketDataEngine`, feeds, and
 signals from the same path used by strategy replay and live trading.
 
-See [SignalSampling](core-workflow/signal-sampling.md).
+See [Signal Sampling](core-workflow/signal-sampling.md).
 
 ## 5. Define A Target
 

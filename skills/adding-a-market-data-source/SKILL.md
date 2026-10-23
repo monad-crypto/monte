@@ -1,11 +1,11 @@
 ---
 name: adding-a-market-data-source
-description: Add or upgrade a market-data source in algo-trading, including smart-contract and data-format migrations, and validate raw data, reconstructed books, signal recordings, and hourly statistics.
+description: Add or upgrade a market-data source in algo-trading, including smart-contract and data-format migrations, and validate raw data, reconstructed books, signal sampling output, and hourly statistics.
 ---
 
 # Adding or upgrading a market-data source
 
-A working decoder is only the beginning of a feed integration. Establish that recorded source events reconstruct the intended market, that signals observe that market correctly, and that aggregate statistics remain plausible. Use this workflow for new venues and for changes to contracts, ABIs, endpoints, schemas, units, or event semantics.
+A working decoder is only the beginning of a venue integration. Establish that recorded source events reconstruct the intended market, that signals observe that market correctly, and that aggregate statistics remain plausible. Use this workflow for new venues and for changes to contracts, ABIs, endpoints, schemas, units, or event semantics.
 
 ## Establish the source contract and baseline
 
@@ -15,7 +15,7 @@ For contract changes, identify the chain, addresses, ABI versions, activation bl
 
 Before modifying an existing parser, inspect its signal sampling test coverage. If it does not sufficiently show current behavior, add the missing signal sampling tests and commit them before changing the parser, as required by `AGENTS.md`. Include pre-upgrade data and fixtures that exercise the changed format or transition where available.
 
-Inspect nearby implementations in `crates/market_data/src`, replay adapters in `crates/market_data/src/replay`, and the relevant configuration and archive schemas. Read [market-data correctness](../../docs/core-workflow/market-data-correctness.md) for the repository's normalization contract and [live recording setup](../../crates/market_data/RECORDER_SETUP.md) when wiring a collector.
+Inspect nearby implementations in `crates/market_data/src`, replay adapters in `crates/market_data/src/replay`, and the relevant configuration and archive schemas. Read [market-data correctness](../../docs/core-workflow/market-data-correctness.md) for the repository's normalization contract and [live recording setup](../../crates/market_data/RECORDER_SETUP.md) when wiring a recorder.
 
 ## Prefer the most granular representation the source offers
 
@@ -35,11 +35,13 @@ Implement decoding and normalization, instrument routing, archive writing/readin
 
 Handle snapshot initialization, the incremental boundary after a snapshot, reconnects, duplicate events, sequence gaps, and resynchronization explicitly. Do not silently continue from an incomplete book. Test creates, changes, cancels, partial fills, full fills, and resets that the source supports. Keep raw inputs available so normalization errors can be traced to source events.
 
-Write archives as Avro OCF using the shared `AVRO_CODEC` selection so files stay consistent and compressed like every other feed: accept `null`, `deflate`, and `zstandard`, and default to `zstandard` when the variable is unset. Do not write uncompressed Avro just because it is the library default. Follow the existing day-partitioned path and file-naming conventions, and make writes restart-safe — a live recorder runs under `Restart=always`, so it must resume after the last persisted position (a checkpoint, or the newest snapshot on disk) and treat re-emitting an already-written file as a no-op rather than an error. The per-venue recorder contracts, including the `AVRO_CODEC` and resume behavior, are specified in [SPEC.md](../../crates/market_data/SPEC.md).
+Write archives as Avro OCF using the shared `AVRO_CODEC` selection so files stay consistent and compressed like every other recorder's: accept `null`, `deflate`, and `zstandard`, and default to `zstandard` when the variable is unset. Do not write uncompressed Avro just because it is the library default. Follow the existing day-partitioned path and file-naming conventions, and make writes restart-safe — a live recorder runs under `Restart=always`, so it must resume after the last persisted position (a checkpoint, or the newest snapshot on disk) and treat re-emitting an already-written file as a no-op rather than an error. The per-venue recorder contracts, including the `AVRO_CODEC` and resume behavior, are specified in [SPEC.md](../../crates/market_data/SPEC.md).
 
-Write exactly one file per instrument and stream per UTC-aligned 15-minute window (`SEGMENT_SECONDS=900`), in live recording and in backfill alike. File boundaries must not depend on request batch sizes, polling cadence, or catch-up: buffer or append until the window closes, never let a file span two windows, and let only the first window of a run be partial. A mid-window restart splits a window only where data is really missing: a source that can re-fetch the window (an on-chain recorder, from its checkpoint) resumes into its single file, while a live-only source ends the earlier file where that run stopped and starts a new one where the restart began, so the gap shows in the names. Order-by-order sources also write a full book snapshot every minute in their snapshot stream. For on-chain sources, implement `OnchainVenue` on the shared engine in `crates/market_data/src/onchain/` instead of writing a new recording loop.
+Write exactly one file per instrument and stream per UTC-aligned 15-minute window (`SEGMENT_SECONDS=900`), in live recording and in backfill alike. File boundaries must not depend on request batch sizes, polling cadence, or catch-up: buffer or append until the window closes, never let a file span two windows, and let only the first window of a run be partial. A mid-window restart splits a window only where data is really missing: a source that can re-fetch the window (an on-chain recorder, from its newest archived book snapshot) resumes into its single file, while a live-only source ends the earlier file where that run stopped and starts a new one where the restart began, so the gap shows in the names. Order-by-order sources also write a full book snapshot every minute in their snapshot stream. For on-chain sources, implement `OnchainVenue` on the shared engine in `crates/market_data/src/onchain/` instead of writing a new recording loop.
 
-Announce every finalized file to the segment spool (`MARKET_DATA_SEGMENT_SPOOL`), through `avro_files::finalize_avro_file` or, for recorders that publish complete files directly, `avro_files::write_segment_spool_event`. Teach `classify_partition` in `src/algo_trading/market_data/catalog.py` the new path layout, and check in any config it needs to resolve the instrument. Otherwise spool ingestion never registers the files, and they are never uploaded or shown on the availability dashboard.
+Announce every finalized file to the segment spool (`MARKET_DATA_SEGMENT_SPOOL`), through `avro_files::finalize_avro_file` or, for recorders that publish complete files directly, `avro_files::write_segment_spool_event`. Resolve the spool with `avro_files::require_segment_spool` at startup so a misconfigured recorder fails immediately; a run that means to go unregistered, including a test, sets `none`. Teach `classify_partition` in `src/algo_trading/market_data/catalog.py` the new path layout, and check in any config it needs (under `crates/market_data/config/`) to resolve the instrument. Otherwise spool ingestion never registers the files in the segment index (`market_data_segments`), and they are never uploaded or shown on the Data Dashboard. Run the recorder as a service that sets `MARKET_DATA_SEGMENT_SPOOL` (one generated from the production services config under `recorders`), then confirm its rows reach `market_data_segments` with status `uploaded`.
+
+Finalize open segments on SIGINT and SIGTERM, and on start finalize any segment a crashed run left open. Publish every `publisher_sequence` the recorder takes to the live stream, even when the message normalizes to no updates; a hole reads as lost messages and holds the strategy's feed invalid (see [feed validity](../../docs/architecture/feed-validity.md)).
 
 ## Recording real raw data after implementation
 
@@ -65,9 +67,9 @@ When an independent snapshot service exists, compare reconstructed BBO and avail
 
 Replay the recorded window twice and compare counts and final state to verify determinism. Retain timestamps, source IDs, and reproduction commands for anomalies.
 
-## Check 2: recording standard signals and verify invariants
+## Check 2: sample standard signals and verify invariants
 
-Build a `SignalSamplingSpec` and inspect the resulting rows, not just whether recording succeeds. Include at least:
+Build a `SignalSamplingSpec` and inspect the resulting rows, not just whether signal sampling succeeds. Include at least:
 
 - `BookField` values for best bid price and quantity and best ask quantity and price, labeled `BP`, `BQ`, `AQ`, `AP`.
 - `TradeAttrImpulse` for `signed_quantity` and `price`; add `quantity` and `side` to check normalization independently.
@@ -85,15 +87,15 @@ Define invariants for every output signal using its actual semantics, validity, 
 - With adequate depth and the same pricing metric, bid execution prices do not improve as requested size increases, and ask execution prices do not improve as size increases. Insufficient-depth values follow the configured invalid/clamping policy; do not treat invalid values as zero spreads.
 - Counters advance according to their documented packet/update semantics, without unexpected resets or synthetic-event inflation.
 
-Use numeric tolerances appropriate to tick/lot precision. Compare suspicious rows back to feed replay at the same observation phase. A correct raw book with incorrect output values points toward callback timing, validity propagation, sampling, or signal behavior. Keep a reproducible recording fixture with at least 200 meaningful rows and review every changed row, column, timestamp, and value when regenerating expectations. Unexplained fixture churn blocks acceptance.
+Use numeric tolerances appropriate to tick/lot precision. Compare suspicious rows back to feed replay at the same observation phase. A correct raw book with incorrect output values points toward callback timing, validity propagation, sampling, or signal behavior. Keep a reproducible signal sampling fixture with at least 200 meaningful rows and review every changed row, column, timestamp, and value when regenerating expectations. Unexplained fixture churn blocks acceptance.
 
-## Final validation: run an hourly-stats-style recording
+## Final validation: run hourly-stats-style signal sampling
 
-Run the actual hourly stats job on the recorded data when practical, or a recording with the same signals, samplers, and aggregation rules. Reuse `market_stats_signals` and `market_stats_signal_sampling_spec` in `src/algo_trading/market_stats/hourly_market_stats.py`. The CLI is `scripts/market_data/hourly_market_stats.py`; [market stats](../../docs/core-workflow/market-stats.md) documents its options.
+Run the actual hourly stats job on the recorded data when practical, or signal sampling with the same signals, samplers, and aggregation rules. Reuse `market_stats_signals` and `market_stats_signal_sampling_spec` in `src/algo_trading/market_stats/hourly_market_stats.py`. The CLI is `scripts/market_data/hourly_market_stats.py`; [market stats](../../docs/core-workflow/market-stats.md) documents its options.
 
-Cover multiple hour boundaries when available, including active and quiet periods. The standard recording combines book, trade, and clock sampling, trade side/quantity/price, midpoint and BBO spread, packet/update counters, and depth spreads at quote notionals of 100, 1,000, 10,000, 25,000, 50,000, and 100,000. Default spread sampling is every 60 seconds.
+Cover multiple hour boundaries when available, including active and quiet periods. The standard market stats spec combines book, trade, and clock sampling, trade side/quantity/price, midpoint and BBO spread, packet/update counters, and depth spreads at quote notionals of 100, 1,000, 10,000, 25,000, 50,000, and 100,000. Default spread sampling is every 60 seconds (`--sample-interval-ms 60000`).
 
-Inspect the resulting hourly rows and reconcile them with the underlying recording:
+Inspect the resulting hourly rows and reconcile them with the underlying samples:
 
 - Trade counts, base volume, and notional have plausible magnitudes and reconcile under the sampling semantics. Check multi-trade packets for dropped or double-counted prints.
 - Buy and sell notional sum to total notional within numeric tolerance; quantities, price scales, and trade-price ranges agree with source data.
@@ -105,6 +107,6 @@ Generating CSVs does not establish correctness: explain unexpected distributions
 
 ## Verification and handoff
 
-Run the relevant Rust parser/replay tests and signal sampling fixtures. Run `PYTHONPATH=src python3 -m unittest tests.test_signal_sampling` for signal sampling regression coverage, and the hourly-stats tests when its integration or aggregation changes. If actor or strategy logic changes, also follow the repository's simulation-test requirements.
+Run the relevant Rust parser/replay tests and every signal sampling test (`PYTHONPATH=src python3 -m unittest discover -s tests -p 'test_*signal_sampling*.py'`), and the hourly-stats tests when its integration or aggregation changes. If actor or strategy logic changes, also follow the repository's simulation-test requirements. Before opening a PR, run the full suites: `cargo test --workspace` and `PYTHONPATH=src python3 -m unittest discover -s tests`.
 
 Report source/version support, raw-data and fixture locations, reproduction commands, snapshot comparisons, book and signal invariant results, hourly-stat findings, and any remaining limitations. Accept the integration only when failures are resolved or explicitly explained by supported source semantics.

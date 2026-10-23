@@ -7,7 +7,7 @@ The authoritative config structs and validation logic live in Rust:
 
 - general runtime, Strategy, signal sampling, sampler, lookahead, and Signal config:
   [`crates/config/src/lib.rs`](../../crates/config/src/lib.rs)
-- historical simulation replay specs:
+- strategy simulation specs:
   [`crates/runtime/src/bin/strategy_simulation/spec.rs`](../../crates/runtime/src/bin/strategy_simulation/spec.rs)
 - simulator timing:
   [`crates/simulator/src/config.rs`](../../crates/simulator/src/config.rs)
@@ -37,7 +37,7 @@ graph.
 ## Strategy Config
 
 `StrategyConfig` is the core strategy object. It is used inside live runtime
-config and by historical simulation.
+config and by strategy simulation.
 
 | Field | Required | Meaning |
 | --- | --- | --- |
@@ -47,7 +47,7 @@ config and by historical simulation.
 | `global_position_projectors` | no | Projectors that convert instrument positions into equivalent positions for actors. |
 | `starting_position` | no | Legacy single-instrument starting position. Rejected when actors trade more than one instrument or when `starting_positions` is set. |
 | `starting_positions` | no | Instrument-keyed starting positions. Prefer this for multi-instrument strategies. |
-| `max_short_position` | no | Optional risk parameter for total short exposure. |
+| `max_short_position` | no | Optional per-instrument short limit. A sell intent is dropped when that instrument's working and new sell quantity, less its position, would exceed it. |
 | `pnl_mark_signal` | no | Signal ID or instrument-to-Signal-ID map used to mark inventory for PnL monitoring. Formerly `pnl_valuation`, still accepted. |
 | `pnl_monitor_params` | yes | Drawdown and pause/resume parameters. |
 
@@ -97,8 +97,8 @@ validation and runner construction. Runtime JSON files should not contain
 | --- | --- | --- |
 | `signals` | no | Signal definitions available to output columns, samplers, and lookaheads. |
 | `output_signals` | yes | Signal IDs to write as columns. |
-| `samplers` | no | Row triggers such as `BookSampler`, `TradeSampler`, `ClockSampler`, `EOPSignalSampler`, and `ImpulseSampler`. |
-| `lookaheads` | no | Future snapshots attached to sampled rows. |
+| `samplers` | no | Samplers that decide when a sample is written, such as `BookSampler`, `TradeSampler`, `ClockSampler`, `EOPSignalSampler`, and `ImpulseSampler`. |
+| `lookaheads` | no | Lookahead columns: a signal's value at a later time, added to each sample. |
 | `feeds` | no | Feed instruments. Python helpers infer these from Signals, samplers, and lookaheads. |
 | `init_ts` | no | Warmup start timestamp. Market data before `start_ts` updates Signals but does not write rows. |
 | `start_ts` | no | Sampling start timestamp. |
@@ -166,7 +166,7 @@ Top-level simulation fields:
 | Field | Required | Meaning |
 | --- | --- | --- |
 | `strategy_path` | yes for single-case specs | Path to a separate Strategy JSON file. Relative paths resolve from the simulation config directory. |
-| `strategy_cases` | yes for batch specs | Named cases, each with optional `name`, `strategy_path`, and `output`. |
+| `strategy_cases` | yes for batch specs | Cases, each with `strategy_path`, `output`, and an optional `name` (default `strategy_<n>`). |
 | `market_data_root` | yes | Root containing normalized historical market-data files. |
 | `market_data_config` | no | Optional market-data catalog/config override. |
 | `instruments` | yes | Feed instruments to replay. |
@@ -175,7 +175,6 @@ Top-level simulation fields:
 | `init_ns` | no | Warmup timestamp. Must be less than or equal to `start_ns`. |
 | `default_tick_size` | yes | Positive default tick size. |
 | `tick_sizes` | no | Instrument-specific tick-size overrides. |
-| `pnl_mark_signal` | no | Global PnL mark override, as Signal ID or instrument map. |
 | `simulator` | yes unless `simulators` is used | Single executable-instrument simulator config. |
 | `simulators` | yes unless `simulator` is used | Multiple simulator configs. Use either `simulator` or `simulators`, not both. |
 | `output` | yes for single-case specs | Output paths for single-case specs. |
@@ -197,7 +196,7 @@ Simulation outputs:
 
 | Field | Meaning |
 | --- | --- |
-| `actions_csv` | Strategy submit, cancel, and IOC action decisions. |
+| `actions_csv` | Strategy submit, cancel, modify, and IOC action decisions. |
 | `responses_csv` | Simulated order acceptances, rejections, cancel acceptances/rejections, expirations, and fills; a modify is answered by the old order's cancel response and the new order's accept or reject. Rejection rows include a `response_detail` id column. |
 | `states_csv` | Optional per-packet/per-clock Strategy state output. Defaults to `states.csv` next to `actions_csv`. |
 

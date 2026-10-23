@@ -123,7 +123,7 @@ uploads; the dashboard itself needs only `DATABASE_URL`. Keep secrets out of Git
 Record both the market you want to trade and the markets used by the model:
 
 > Set up persistent market-data recording on prod for KURU.MONUSDC and
-> COINBASE.MONUSD. Use the exchange configs under `crates/market_data/config`.
+> COINBASE.MONUSD. Use the venue configs under `crates/market_data/config`.
 > Write recordings to `/data/market_data`. Configure the segment spool and the
 > Postgres ingestion timer, including the metadata tables. Verify that finalized
 > files appear on disk and that their time ranges appear in Postgres. Show me
@@ -137,7 +137,7 @@ A running recorder alone is not enough: verify that the database index advances.
 Coverage appears after files are finalized and the ingestion job runs. Uploads
 to object storage are separate from registration of local files in Postgres.
 
-## 7. Open the availability dashboard
+## 7. Open the Data Dashboard
 
 On your local machine, from the repo root:
 
@@ -166,10 +166,10 @@ handled by the valuation.
 
 > Fit a valuation for a strategy that trades KURU.MONUSDC. Use COINBASE.MONUSD
 > as the prediction target and the recorded markets as candidate inputs. Use
-> Rust signal sampling on prod to replay the data and produce the feature matrix.
+> Rust signal sampling on prod to replay the data and produce the sample table.
 > Fit in Python locally and save the valuation as JSON. Choose explicit training
-> dates and separate out-of-sample dates. Backtest KURU.MONUSDC on the held-out
-> dates with a reasonable quoting configuration: quote size, edge, inventory
+> dates and separate out-of-sample dates. Run a strategy simulation of
+> KURU.MONUSDC on the held-out dates with a reasonable quoting configuration: quote size, edge, inventory
 > limits and latency. Include a separate estimate for fees and gas costs.
 > The simulator records zero fees. Report PnL, fills, inventory, and drawdown, and
 > compare with a simple midpoint valuation.
@@ -203,12 +203,12 @@ venue. See [Running Live Strategies](operations/live-strategies.md) and
 | --- | --- | --- |
 | Python research | Your local machine | Build signal sampling specs, orchestrate remote replay, fit models, and produce valuation and strategy JSON. |
 | Rust recording | Prod | Record market data to disk for replay. |
-| Rust signal sampling and simulation | Prod | Replay recorded data with a signal sampling spec to produce a fitting matrix, or with a strategy config to backtest. |
-| Postgres | Managed database | Store recording metadata and computed hourly statistics. |
+| Rust signal sampling and simulation | Prod | Replay recorded data with a signal sampling spec to produce a sample table for fitting, or with a strategy config to run a strategy simulation. |
+| Postgres | Managed database | Store the segment index and computed hourly market stats. |
 | Dashboard | Local machine or Vercel | Read Postgres to show coverage and statistics. |
 | Rust production strategy | Prod | Load JSON, subscribe to live feeds, and submit orders. |
 
-The fitting matrix can return to your local machine without copying the full
+The sample table can return to your local machine without copying the full
 market-data archive. Production uses the exported signal configuration; it does
 not need the Python fitting process to stay running. Python service helpers also
 run on prod for tasks such as indexing and scheduled statistics.

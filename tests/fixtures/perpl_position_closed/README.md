@@ -15,10 +15,10 @@ although the trade quantity is smaller than the resting order quantity.
 ## Sample table provenance
 
 Commit `1c88c335` contains the original sample table before the filter fix. The fixed
-files were generated from ClickHouse chain logs with the Perpl writer. Each run
-starts from the last snapshot before the test: July 14 at 23:59 UTC, or August 4
+files were generated from ClickHouse chain logs with the Perpl recorder. Each run
+starts from the last book snapshot before the test: July 14 at 23:59 UTC, or August 4
 at 19:03 UTC. The block ranges are 87803099–87803400 and 93139100–93139300.
-These short runs retain older, unrelated stale orders from their seed snapshots;
+These short runs retain older, unrelated stale orders from their seed book snapshots;
 they test the two specified fills, not a complete history repair.
 
 Within those blocks, the regenerated data adds 587 `OrderBatchCompleted` records

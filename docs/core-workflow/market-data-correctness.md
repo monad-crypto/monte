@@ -1,7 +1,7 @@
 # Market Data Correctness
 
 This document defines what it means for a normalized market-data feed to be
-correct enough for signal sampling, simulation, and live strategy replay. It is also
+correct enough for signal sampling, strategy simulation, and live trading. It is also
 a checklist for automatic validation when adding a new feed.
 
 Correctness here does not mean the exchange feed is perfect or that every

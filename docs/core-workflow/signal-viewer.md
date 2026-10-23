@@ -30,7 +30,8 @@ The default command runs the Rust `signal_sampling` binary through Cargo:
 cargo run -q -p algo-mm-signal-sampling --bin signal_sampling -- \
   --trace-json \
   --viewer-instrument KURU.MONUSDC \
-  --book-depth 50 \
+  --book-depth 8 \
+  --viewer-instrument-depth KURU.MONUSDC=20 \
   --spec /tmp/spec.json \
   --output-path /tmp/trace.json
 ```
@@ -78,7 +79,8 @@ cargo run -q -p algo-mm-signal-sampling --bin signal_sampling -- \
   --trace-json \
   --viewer-instrument COINBASE.MONUSD \
   --viewer-instrument BINANCE.MONUSDTP \
-  --book-depth 50 \
+  --book-depth 8 \
+  --viewer-instrument-depth COINBASE.MONUSD=20 \
   --spec /tmp/spec.json \
   --output-path /tmp/trace.json
 ```
@@ -89,14 +91,18 @@ Useful options:
 - `market_data_root`: override `MARKET_DATA_ROOT` for this run.
 - `market_data_config_path`: override `MARKET_DATA_CONFIG` for this run.
 - `binary_path`: use a prebuilt `signal_sampling` binary or command.
-- `book_depth`: choose how many book levels the trace records.
+- `book_depth`: record this many book levels for every book. If omitted,
+  traded books get `traded_book_depth` (default 20) and the rest get
+  `reference_book_depth` (default 8). The traded books are those named by
+  `traded_instruments`, else those in the simulation CSVs, else the first
+  instrument.
 - `actions_csv`: overlay a strategy simulation's `actions.csv` on the trace.
-  If a sibling `responses.csv` exists, the viewer loads its fill rows
-  automatically.
+  If a sibling `responses.csv` (or, failing that, `fills.csv`) exists, the
+  viewer loads its fill rows automatically.
 - `fills_csv`: explicitly overlay a strategy simulation's fills when they are
   not next to `actions_csv`. This may point at either a legacy `fills.csv` or a
   current `responses.csv`.
-- `source_from_cloud=True`: fetch the required feed partitions from object
+- `source_from_cloud=True`: fetch the required partitions from object
   storage before building the trace. The helper uses the same manifest and
   rclone-backed fetch path as the historical research tooling.
 - `remote`: rclone remote, for example `hetzner:team-market-data`. If omitted,
@@ -219,7 +225,8 @@ The viewer shows one frame at a time:
   If `actions_csv` is supplied, the timeline also marks simulation submits and
   cancels. New orders are triangles, cancels are squares, bid-side order events
   are blue, and offer-side order events are red. When fills are loaded, they are
-  purple triangles at the fill price and packet time.
+  triangles at the fill price and packet time, green for buys and purple for
+  sells.
   Scrolling over the timeline zooms horizontally around the cursor. Horizontal
   trackpad scrolling or dragging the main chart pans the zoomed range side to
   side. The chart fills the available panel width and redraws after browser or
@@ -250,8 +257,8 @@ Navigation:
 - Up/down arrows move between updates within the current packet.
 - The double-arrow buttons jump between packets.
 - The single-arrow buttons move between updates within the current packet.
-- `Hide empty levels` switches from a dense price ladder to compact populated
-  levels. Compact mode disables shared price-grid alignment.
+- `Compact view`, on by default, shows only populated levels; turn it off for a
+  dense price ladder. Compact view disables shared price-grid alignment.
 
 The URL includes `packet` and `update` query parameters, so refreshing or
 sharing the local URL keeps the same trace position while the server is
@@ -263,7 +270,7 @@ running.
   and stderr. The Python helper includes all three in the exception.
 - If no market data is found, set `market_data_root` or export
   `MARKET_DATA_ROOT` to the local historical data directory.
-- If your spec spans multiple feed instruments, pass the instrument or list of
+- If your spec spans multiple instruments, pass the instrument or list of
   instruments you want to inspect as the first `build_signal_viewer` argument.
   The helper forwards each one as a repeated `--viewer-instrument` flag.
 - If a trace JSON file is consumed by older tooling, use the legacy
@@ -272,5 +279,5 @@ running.
 - Keep windows short while debugging. The viewer materializes every market
   update and end-of-packet frame into one JSON trace.
 
-See [SignalSampling](../core-workflow/signal-sampling.md) and
+See [Signal Sampling](signal-sampling.md) and
 [Signals](../concepts/signals.md) for the sampling model behind the viewer.

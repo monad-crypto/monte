@@ -18,29 +18,31 @@ Sources:
 
 ## Expected output
 
-`signals.csv` is the 258-row end-to-end signal sampling snapshot generated from this
-wire fixture through the production HelloTrade writer. It samples every book
+`signals.csv` is the 269-row end-to-end sample table generated from this wire
+recording through the production HelloTrade recorder. It samples every book
 snapshot and normalized live trade, with BP, BQ, AQ, AP, signed trade quantity,
 and trade price. Initial trade history and snapshot-end markers produce no
-trade signals. Each instrument's last event is the exclusive replay end.
+trade signals. Each instrument's replay ends at its segment's window end, so
+its last event is included.
 Every recorded book value, trade price, and trade quantity magnitude has been
 checked against the original wire message with the same receive timestamp.
 
 ## Run
 
 ```sh
-cargo build --release -p algo-mm-market-data-recorder --bin hellotrade_recorder -p algo-mm-signal-sampling --bin signal_sampling
 PYTHONPATH=src python3.12 -m unittest tests.test_hellotrade_signal_sampling
 ```
 
+The test builds `hellotrade_recorder` and `signal_sampling` in debug mode itself.
+
 Set `UPDATE_HELLOTRADE_FIXTURE=1` to regenerate the CSV. Review every changed row
-against `messages.jsonl` before accepting a new snapshot.
+against `messages.jsonl` before accepting a new fixture.
 
 ## Cancellation coverage
 
 The cancellation regression test inserts synthetic negative-quantity copies
 immediately after positive trades in `messages.jsonl`, covering initial history
-and live prints across symbols. The writer retains these corrections and emits
-status diagnostics. Replay skips them with a warning and must reproduce all 258
+and live prints across symbols. The recorder retains these corrections and emits
+status diagnostics. Replay skips them with a warning and must reproduce all 269
 rows of `signals.csv` exactly, including book context and signed trade impulses.
-The original recorded fixture and snapshot remain unchanged.
+`messages.jsonl` and `signals.csv` themselves remain unchanged.

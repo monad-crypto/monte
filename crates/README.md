@@ -37,7 +37,8 @@ core, config, feed
   -> signals, engine, actors, execution, post_trade
   -> strategy, simulator
   -> venues, market_data
-  -> market_data_recorder, market_data_backfill, signal_sampling
+  -> market_data_recorder, market_data_backfill, market_data_viewer,
+     signal_sampling
   -> runtime
 ```
 
@@ -51,9 +52,9 @@ These are the boundaries this workspace should move toward as it grows:
 - `market_data` contains venue parsers, persisted schemas, replay readers,
   and live envelope publication and consumption.
 - `market_data_recorder` contains recorder binaries that subscribe to
-  exchange feeds and persist raw market data.
-- `market_data_backfill` contains bounded historical backfill and market-data
-  file maintenance binaries.
+  venue streams and persist raw market data.
+- `market_data_backfill` contains backfill binaries for venues whose recorder
+  cannot backfill itself, plus market-data file maintenance binaries.
 - `signal_sampling` contains sampling and lookahead logic for turning market-data
   packets plus signals into research rows.
 - `engine` owns normalized market-data packets, subscriptions, callbacks, and
@@ -80,8 +81,8 @@ small and dependency-light.
 
 JSON-facing configuration types and validation. Runtime configuration is exposed
 as `RuntimeConfig`; venue settings are typed as `VenueConfig` variants:
-`Kuru` and `Kuru2` (both `KuruVenueConfig`) and `Crystal`
-(`CrystalVenueConfig`).
+`Kuru` and `Kuru2` (both `KuruVenueConfig`), `Crystal`
+(`CrystalVenueConfig`), and `HelloTrade` (`HelloTradeVenueConfig`).
 
 ### `feed`
 
@@ -103,7 +104,7 @@ to feed state, and exposes signal snapshots/notifications to consumers such as
 strategy runtime, replay tools, or `signal_sampling`.
 
 It also owns `VenueEventLoop`, the shared venue-neutral event loop used by
-Signal sampling, historical simulation, and live runtime. The loop orders packets
+signal sampling, strategy simulation, and live trading. The loop orders packets
 against scheduled `TimeClock` ticks and caller-defined timer clocks, while
 mode-specific handlers own sampling, strategy, execution, or logging behavior.
 
@@ -143,17 +144,17 @@ accepted, canceled, rejected, and filled simulated orders. It should not create
 synthetic market-data updates. See [`simulator/README.md`](simulator/README.md)
 for the queue-position and fill-matching rules.
 
-Historical replay can also run multiple Strategy cases over one shared
-market-data reader and one shared Signal engine. Each case keeps independent
-strategy/order state and an independent simulator liquidity copy, so parameter
-grids avoid duplicate parsing and Signal evaluation without coupling fills
-across cases.
+Strategy simulation can also run multiple strategy cases over one shared
+replay reader and one shared Engine (and its signal graph). Each case keeps
+independent strategy/order state and an independent simulator liquidity copy,
+so parameter grids avoid duplicate parsing and signal evaluation without
+coupling fills across cases.
 
 ### `runtime`
 
 Live/runtime assembly. It turns `RuntimeConfig` into a configured strategy
-runner, venue adapter, feed, and post-trade sink. The operator-facing binary
-currently lives here as `algo_mm_bot`. Runtime should wire venue adapters,
+runner, venue adapter, feed, and post-trade sink. Its binaries are
+`algo_mm_bot` (the strategy process) and `strategy_simulation`. Runtime should wire venue adapters,
 strategy runners, post-trade sinks, and `engine::VenueEventLoop`; it should not
 own packet ordering rules itself.
 
@@ -165,7 +166,8 @@ Live venue adapters. Venue modules translate between external exchange APIs and
 the workspace's normalized execution/feed traits and types. Kuru lives at
 `venues::kuru`, and KURU2 order entry at `venues::kuru::v2`, which reuses Kuru's
 transport. `venues::kuru2::packed` is the KURU2 packed-event codec, shared with
-the KURU2 market data recorder. Crystal lives at `venues::crystal`.
+the KURU2 venue parser in `market_data::kuru2`. Crystal lives at
+`venues::crystal` and HelloTrade at `venues::hellotrade`.
 The bot JSON selects one of them through `venue.type`.
 Other live adapters should use modules in this crate.
 
@@ -178,16 +180,16 @@ for operator-facing archive/backfill binaries.
 
 ### `market_data_recorder`
 
-Live market-data archive entrypoints. This crate owns binaries such as
-`coinbase_recorder`, `hyperliquid_recorder`, and the other
-websocket/feed subscribers that run continuously and persist raw exchange data
-through `market_data`.
+Recorder entrypoints. This crate owns the `<venue>_recorder` binaries, such as
+`coinbase_recorder`, `hyperliquid_recorder`, `kuru_recorder`, and
+`perpl_recorder`, that run continuously and persist raw venue data through
+`market_data`. On-chain recorders also backfill: run them with `END_BLOCK`.
 
 ### `market_data_backfill`
 
-Historical market-data backfill and repair entrypoints. This crate owns bounded
-backfill binaries such as `kuru_recorder` and
-`perpl_recorder`, plus maintenance tools such as `finalize_market_data_files`.
+Historical market-data backfill and repair entrypoints. This crate owns
+`databento_backfill` (Databento's historical API) and the maintenance tool
+`finalize_market_data_files`.
 The exchange parsers and Avro helpers still live in `market_data`.
 
 ### `market_data_viewer`
@@ -212,7 +214,7 @@ lives here.
 - Put persisted market-data formats and replay readers in `market_data`.
 - Put continuously running market-data recording binaries in
   `market_data_recorder`.
-- Put bounded historical backfills and market-data file maintenance binaries in
+- Put standalone backfill binaries and market-data file maintenance binaries in
   `market_data_backfill`.
 - Put signal sampling and lookahead logic in `signal_sampling`.
 - Put strategy decision logic in `actors` and `strategy`, not in `runtime`.

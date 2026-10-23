@@ -130,7 +130,7 @@ plus simulation-specific blocks:
 
 - `simulation`: whole-run totals, replay load, event-loop time, final venue
   polling, CSV writing, validation, and summary generation.
-- `simulation_handler`: per-packet and clock-tick handling around the exchange
+- `simulation_handler`: per-packet and clock callback handling around the exchange
   simulator and `StrategyRunner`.
 - `strategy_engine`: strategy-side work, including signal snapshots, shared
   book aggregation, PnL marking, resting-order sync, actor callbacks, order
@@ -144,7 +144,7 @@ Good first reads:
 - If `event_loop` is large but `replay_load_total` is small, focus on runtime
   packet, clock, simulator, strategy, or Signal work.
 - If `time_clock_ticks` is high, the strategy has timer-driven Signals. Those
-  ticks can affect valuation and order decisions, but they should not require
+  clock callbacks can affect valuation and order decisions, but they should not require
   book maintenance.
 - If `venue_on_market_data`, `venue_advance`, or `venue_poll` is large, inspect
   simulator order-book or response processing.
@@ -163,7 +163,7 @@ Use the built-in profiler and wall-clock timing together.
 2. Build the profiling binary before measuring.
 3. Run the command once to warm filesystem and OS caches if you care about
    steady-state CPU time.
-4. Recording stdout and stderr separately. The useful profile text is on stderr;
+4. Record stdout and stderr separately. The useful profile text is on stderr;
    simulation result JSON is on stdout.
 5. Record wall time and the profile totals before changing code.
 6. Make one optimization at a time.
@@ -174,7 +174,8 @@ Use the built-in profiler and wall-clock timing together.
 The repository requires both suites after a successful optimization:
 
 ```sh
-PYTHONPATH=src python3 -m unittest tests.test_signal_sampling tests.test_strategy_simulation
+PYTHONPATH=src python3 -m unittest discover -s tests -p 'test_*signal_sampling*.py'
+PYTHONPATH=src python3 -m unittest tests.test_strategy_simulation
 ```
 
 Commit only after the comparison improves and both suites pass.
@@ -212,7 +213,7 @@ parser/book state between windows, and the sampling run retains its signal, samp
 and lookahead state; later windows do not reapply seed snapshots. Consumed input
 packets are released as replay proceeds.
 
-CSV output is also incremental: after each packet or clock tick, completed rows
+CSV output is also incremental: after each packet or clock callback, completed rows
 are written in row order through the buffered writer and released. Without
 lookaheads, output memory covers only rows from the current callback. With time
 lookaheads, rows are retained until their lookahead targets are fulfilled;
@@ -230,7 +231,7 @@ incremental serialization during replay as well as the final drain.
 
 Each window rescans the archive files it overlaps and keeps a record only when
 that record's own timestamp falls in the window. Archives are not sorted -- live
-recordings interleave streams keyed by exchange event time -- so a record's window
+recordings interleave streams keyed by venue event time -- so a record's window
 can never be inferred from its position in the file. The cost of that guarantee
 is rereading a segment once per window it spans; with one-minute windows and
 fifteen-minute segments that is fifteen decodes of each segment.
@@ -238,9 +239,9 @@ fifteen-minute segments that is fifteen decodes of each segment.
 Within a window records still replay in file order, so where an archive is out
 of order the window size is observable: a record whose timestamp sits just
 before a boundary replays ahead of the later-timestamped records it trails in
-the file, instead of behind them. Only the websocket feeds are affected --
+the file, instead of behind them. Only websocket venues are affected --
 binance, bybit, coinbase, databento, hyperliquid and lighter archives interleave
-streams, while the chain feeds are block ordered. Compare sample tables at one chunk
+streams, while on-chain venues are block ordered. Compare sample tables at one chunk
 size, not across sizes.
 
 When profiling, `replay_load_total` includes the lazy iterator reads, and

@@ -107,9 +107,9 @@ such as `Accumulator`, can also drive `SignalLookahead`.
 
 ## Packet Timing
 
-Signal sampling uses the same `VenueEventLoop` as historical simulation and live
-runtime. The loop delivers historical `MarketDataPacket`s and scheduled clock
-ticks to signal sampling's handler; the handler owns sampling, lookahead, and CSV
+Signal sampling uses the same `VenueEventLoop` as strategy simulation and live
+trading. The loop delivers historical `MarketDataPacket`s and scheduled clock
+events to signal sampling's handler; the handler owns sampling, lookahead, and CSV
 output behavior.
 
 By default, signal sampling writes at most one `BookSampler` or `TradeSampler` row
@@ -136,17 +136,17 @@ Signal sampling does not write rows during after-packet impulse cleanup. Cleanup
 resets impulse Signals for the next packet after signal sampling has already had its
 chance to observe the packet-final state.
 
-If a market-data packet and a clock tick have the same timestamp, the shared
-event loop delivers the packet first and the clock tick second. Packets with the
-same timestamp are processed together before the clock tick at that timestamp,
+If a market-data packet and a clock event have the same timestamp, the shared
+event loop delivers the packet first and the clock event second. Packets with the
+same timestamp are processed together before the clock event at that timestamp,
 so clocked signals do not observe a partially applied timestamp.
 
 Signal `TimeClock`s are different from `ClockSampler`s:
 
 - `TimeClock` is a Signal. It pulses to `1.0` on its configured absolute
   interval, can drive downstream Signals such as `EMA` or `Accumulator`, then
-  cleans back to `0.0` after packet-tail consumers observe the tick.
-- `ClockSampler` is a sampler trigger. It marks a row as sampled at fixed
+  cleans back to `0.0` after packet-tail consumers observe the pulse.
+- `ClockSampler` is a sampler. It marks a row as sampled at fixed
   intervals, even if no market-data packet arrived.
 
 When both fire at the same timestamp, signal sampling writes one row with the
@@ -174,11 +174,10 @@ It takes:
 - `output_path` or `name`
 - `output_format`
 
-The Python helper infers feeds from signals, samplers, and lookaheads.
-`feeds` is an emitted JSON field, not a `SignalSamplingSpec` constructor argument.
+The Python helper infers the instruments to replay from signals, samplers, and
+lookaheads, and emits them as the JSON `feeds` field; `feeds` is not a
+`SignalSamplingSpec` constructor argument.
 The Rust `signal_sampling` binary consumes the JSON specification.
-
-Common output Signals include:
 
 Python signal builders are exported from `algo_trading.signals`; grouped
 implementations live under
@@ -194,8 +193,10 @@ from algo_trading.signals import (
 )
 ```
 
+Common output Signals include:
+
 - `BookField`, which selects `price` or `quantity` from a bid or ask book level.
-- `BlockchainAttr`, which exposes Kuru blockchain metadata such as block
+- `BlockchainAttr`, which exposes on-chain venue metadata such as block
   number, transaction index, log index, and transaction hash.
 - `TradeAttrImpulse`, which exposes trade `side`, `price`, `quantity`, and
   `signed_quantity`.
@@ -208,7 +209,7 @@ from algo_trading.signals import (
 CSV output contains:
 
 - `timestamp` in nanoseconds since Unix epoch.
-- one column per sampler, with `1` when that sampler fired.
+- one column per sampler, `1` when that sampler fired and `0` otherwise.
 - one column per output signal, blank when the signal is invalid.
 - one column per lookahead, blank when the lookahead does not fire before the
   sampling end or its snapshotted signal is invalid.

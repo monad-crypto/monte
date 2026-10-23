@@ -1,7 +1,7 @@
 # Instrument metadata
 
 `crates/market_data/config/instrument-metadata.json` records one metadata entry
-per canonical `EXCHANGE.INSTRUMENT` id.
+per instrument ID (`VENUE.SYMBOL`).
 
 ```json
 {
@@ -84,8 +84,9 @@ restart. No API access is needed during replay or live consumption.
 
 ## Recompute derived data
 
-Recompute statistics that used the old quantity convention.
+When a multiplier changes, recompute statistics that used the old value.
 This corrects volume, buy/sell notionals and notional-depth spreads. Trade counts
-and prices do not change. This code change does not backfill a deployed database.
+and prices do not change. Stats already stored in a deployed database are not
+updated automatically.
 Fitted valuation configs with absolute size or notional thresholds on OKX swaps
 (for example `scripts/research/kuru_xaut0usdc/`) need refitting for the same reason.

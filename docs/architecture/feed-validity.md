@@ -60,7 +60,8 @@ touch, so it is too thin and usually too wide.
 A feed becomes valid, once, in one of two ways:
 
 - **A snapshot.** It carries the whole book. This is a venue snapshot
-  (Binance, Hyperliquid, and Databento send every book update as one), or a
+  (Binance, Hyperliquid, Databento, and HelloTrade send every book update as
+  one), or a
   recorder's book
   snapshot for an order-by-order venue (Kuru, KURU2, Perpl, Drake, Crystal).
   Those recorders publish one at startup, when a market joins, and every

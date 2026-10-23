@@ -8,7 +8,7 @@
   - [Simulation Inputs](#simulation-inputs)
   - [Runtime Path](#runtime-path)
   - [Outputs](#outputs)
-- [Run A Historical Simulation](#run-a-historical-simulation)
+- [Run A Strategy Simulation](#run-a-strategy-simulation)
 - [Validation](#validation)
 
 ## Intro
@@ -103,22 +103,24 @@ A simulation spec includes:
 - tick sizes and simulator timing parameters for submits, cancels, and fill
   notifications.
 - output paths for action, response, and state CSVs.
-- the Signal ID used for PnL mark.
+
+The PnL mark signal comes from the Strategy config (`pnl_mark_signal`), not the
+simulation spec.
 
 ### Runtime Path
 
 The simulation runner reads historical market-data files, sends replay packets
-through the shared `VenueEventLoop`, applies each packet or `TimeClock` tick to
+through the shared `VenueEventLoop`, applies each packet or clock callback to
 the same `MarketDataEngine` path used by signal sampling and live strategy code, and
 lets the Strategy generate orders from updated Signals and Actors.
 
-If `init_ns` is earlier than `start_ns`, replay packets and clock ticks before
+If `init_ns` is earlier than `start_ns`, replay packets and clock callbacks before
 `start_ns` warm up Feed and Signal state without sending orders. Once the run
 reaches `start_ns`, the same packet/clock ordering drives simulated trading.
 
 Orders are applied to `algo-mm-simulator`, which emits normalized accepts,
 rejects, cancels, and fills. The Strategy consumes those order events just as it
-would consume events from a live exchange adapter. See
+would consume events from a live venue. See
 [Execution And Simulator Semantics](../concepts/execution-and-simulator-semantics.md)
 for the order lifecycle, simulator latency parameters, fill timing, and
 response CSV semantics.
@@ -131,7 +133,7 @@ per case.
 
 Simulation writes:
 
-- `actions.csv`: strategy submits, cancels, and IOC submits with the decision
+- `actions.csv`: strategy submits, cancels, modifies, and IOC submits with the decision
   context.
 - `responses.csv`: simulated order acceptances, rejections, cancel
   acceptances and rejections, expiries, and fills.
@@ -141,7 +143,7 @@ Simulation writes:
 See [`crates/simulator/README.md`](../../crates/simulator/README.md) for lower
 level simulator queue and fill assumptions.
 
-## Run A Historical Simulation
+## Run A Strategy Simulation
 
 Use `StrategySimulation` when you want Python to construct a strategy, invoke
 the Rust historical simulator, and return the action/fill outputs:
