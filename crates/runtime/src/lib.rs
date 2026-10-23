@@ -25,6 +25,7 @@ use algo_mm_venues::kuru::{
 };
 pub mod crystal;
 pub mod hellotrade;
+mod onchain;
 pub mod wallet_lock;
 pub mod worker_venue;
 

@@ -1,30 +1,17 @@
 //! Assembling the Crystal live venue from runtime config and the environment.
 //!
 //! Market parameters come from chain; the config supplies only what the chain
-//! cannot say. Secrets come from the environment (the `--secrets-env` file):
-//!
-//! - `RPC_URL`
-//! - `STRATEGY_PRIVATE_KEY`: this strategy's own key. The venue stops if the
-//!   account's nonce moves under it, and startup refuses a wallet another live
-//!   strategy holds.
-//! - Optional `MAX_FEE_PER_GAS_WEI` and `MAX_PRIORITY_FEE_PER_GAS_WEI`; an unset
-//!   one follows the network gas price (see `algo_mm_venues::evm::fees`).
+//! cannot say. Secrets come from the environment (see [`crate::onchain`]).
 
 use crate::RuntimeBuildError;
+use crate::onchain::{self, OnchainSecrets};
 use crate::worker_venue::{WorkerLiveExecutionVenue, guard};
 use algo_mm_config::{CrystalVenueConfig, RuntimeConfig, VenueConfig};
 use algo_mm_venues::crystal::{
     CrystalExecutionVenue, CrystalLiveSettings, CrystalMarketParams, CrystalRpcConfig,
     DEFAULT_ROUTER, spawn_crystal_live_venue,
 };
-use algo_mm_venues::evm::fees::{self, FeeCaps};
-use algo_mm_venues::strategy_key;
 use std::time::Duration;
-
-const DEFAULT_PENDING_TIMEOUT: Duration = Duration::from_secs(30);
-/// A cancel whose send got no receipt can take up to the pending timeout to
-/// resolve, so wait that long.
-const DEFAULT_SHUTDOWN_GRACE: Duration = DEFAULT_PENDING_TIMEOUT;
 
 pub fn crystal_venue_config(
     config: &RuntimeConfig,
@@ -38,9 +25,7 @@ pub fn crystal_venue_config(
 }
 
 pub fn crystal_shutdown_grace(venue: &CrystalVenueConfig) -> Duration {
-    venue
-        .shutdown_grace_secs
-        .map_or(DEFAULT_SHUTDOWN_GRACE, Duration::from_secs)
+    onchain::shutdown_grace(venue.shutdown_grace_secs)
 }
 
 /// Connect to Crystal and start the venue. Read-only until the strategy sends
@@ -68,10 +53,7 @@ pub fn build_crystal_live_venue(
         .router_address
         .clone()
         .unwrap_or_else(|| DEFAULT_ROUTER.to_owned());
-    let secrets = CrystalSecrets::from_env()?;
-    let address = strategy_key::address(&secrets.private_key_hex)
-        .map_err(|error| RuntimeBuildError::Venue(format!("Crystal: {error}")))?;
-    crate::wallet_lock::claim(&address)?;
+    let secrets = OnchainSecrets::claim("Crystal")?;
 
     let params = CrystalMarketParams::fetch(
         &secrets.rpc_url,
@@ -86,9 +68,7 @@ pub fn build_crystal_live_venue(
         private_key_hex: secrets.private_key_hex,
         router_address,
         fees: secrets.fees,
-        pending_timeout: venue
-            .pending_timeout_secs
-            .map_or(DEFAULT_PENDING_TIMEOUT, Duration::from_secs),
+        pending_timeout: onchain::pending_timeout(venue.pending_timeout_secs),
     };
     let execution = CrystalExecutionVenue::from_rpc(rpc_config, params, deposited_balances)
         .map_err(venue_error)?;
@@ -120,25 +100,6 @@ fn check_tick_size(params: &CrystalMarketParams, tick_size: f64) -> Result<(), R
 
 fn venue_error(error: algo_mm_execution::ExecutionError) -> RuntimeBuildError {
     RuntimeBuildError::Venue(format!("Crystal: {error}"))
-}
-
-/// Deliberately no `Debug`: it holds the signing key.
-struct CrystalSecrets {
-    rpc_url: String,
-    private_key_hex: String,
-    fees: FeeCaps,
-}
-
-impl CrystalSecrets {
-    fn from_env() -> Result<Self, RuntimeBuildError> {
-        let secret_error = |error: String| RuntimeBuildError::Venue(format!("Crystal: {error}"));
-        Ok(Self {
-            rpc_url: fees::rpc_url_from_env("Crystal")
-                .map_err(|error| secret_error(error.to_string()))?,
-            private_key_hex: strategy_key::from_env().map_err(secret_error)?,
-            fees: FeeCaps::from_env("Crystal").map_err(|error| secret_error(error.to_string()))?,
-        })
-    }
 }
 
 #[cfg(test)]
