@@ -336,7 +336,11 @@ pub struct FillRecord {
     pub actor_id: ActorId,
     pub actor_type: String,
     pub internal_order_id: InternalOrderId,
-    pub transaction_hash: String,
+    /// The venue's own id for this fill, unique within the venue.
+    pub fill_id: String,
+    /// The transaction the fill happened in, on an on-chain venue. One
+    /// transaction can carry several fills, so this does not identify one.
+    pub transaction_hash: Option<String>,
     pub liquidity: FillLiquidity,
     pub instrument: InstrumentId,
     pub side: Side,
@@ -368,7 +372,7 @@ impl FillRecord {
             price,
             quantity,
             fee_quote,
-            ..
+            transaction_hash,
         } = event
         else {
             return None;
@@ -382,7 +386,8 @@ impl FillRecord {
             actor_id: order.actor_id.clone(),
             actor_type: context.actor_type,
             internal_order_id: internal_order_id.clone(),
-            transaction_hash: fill_id.clone(),
+            fill_id: fill_id.clone(),
+            transaction_hash: transaction_hash.clone(),
             liquidity: *liquidity,
             instrument: order.instrument.clone(),
             side: *side,
@@ -574,12 +579,15 @@ mod tests {
             price: 99.0,
             quantity: 100.0,
             fee_quote: 0.10,
-            transaction_hash: None,
+            transaction_hash: Some("0xabc".to_owned()),
         };
 
         let record = FillRecord::from_order_event(&event, &order, context()).unwrap();
 
-        assert_eq!(record.transaction_hash, "tx-1");
+        // The fill id names the fill; the hash names the transaction that
+        // carried it, which may have carried other fills too.
+        assert_eq!(record.fill_id, "tx-1");
+        assert_eq!(record.transaction_hash.as_deref(), Some("0xabc"));
         assert_eq!(record.liquidity, FillLiquidity::Passive);
         assert_eq!(record.prod_strategy_id, 42);
         assert_eq!(record.remaining_quantity, 900.0);

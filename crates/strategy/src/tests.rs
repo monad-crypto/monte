@@ -3088,7 +3088,8 @@ fn engine_applies_order_events_to_execution_and_strategy_state() {
     assert!(fill_cycle.order_requests.is_empty());
     let fill_record = fill_cycle.fill_record.unwrap();
     assert_eq!(fill_record.actor_type, "Quoter");
-    assert_eq!(fill_record.transaction_hash, "fill-1");
+    assert_eq!(fill_record.fill_id, "fill-1");
+    assert_eq!(fill_record.transaction_hash, None);
     assert_eq!(fill_record.remaining_quantity, 900.0);
     assert_close(
         fill_record.fill_edge_bps.unwrap(),

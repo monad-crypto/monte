@@ -64,6 +64,7 @@ const RESPONSES_CSV_HEADER: &[&str] = &[
     "actor_type",
     "internal_order_id",
     "venue_order_id",
+    "fill_id",
     "transaction_hash",
     "instrument",
     "side",
@@ -781,7 +782,8 @@ fn write_response_csv_row(
             row.field_str(&record.actor_type)?;
             context.write_display_internal_order_id(row, record.internal_order_id.as_str())?;
             row.empty_field()?;
-            row.field_str(&record.transaction_hash)?;
+            row.field_str(&record.fill_id)?;
+            row.field_option_str(record.transaction_hash.as_deref())?;
             row.field_display_escaped(&record.instrument)?;
             row.field_str(side_text(record.side))?;
             row.field_display(record.price)?;
@@ -826,6 +828,7 @@ fn write_response_event_csv_row(
         row.field_str(&action.actor_type)?;
         context.write_display_internal_order_id(row, internal_order_id)?;
         row.field_option_str(venue_order_id)?;
+        row.empty_field()?;
         row.field_option_str(transaction_hash)?;
         row.field_display_escaped(&action.instrument)?;
         row.field_str(side_text(action.side))?;
@@ -854,6 +857,7 @@ fn write_response_event_csv_row(
     row.empty_field()?;
     context.write_display_internal_order_id(row, internal_order_id)?;
     row.field_option_str(venue_order_id)?;
+    row.empty_field()?;
     row.field_option_str(transaction_hash)?;
     // instrument through fill_edge_bps: this row knows none of them.
     for _ in 0..11 {
@@ -1237,19 +1241,19 @@ mod tests {
         );
         assert!(
             responses
-                .contains("101,,,,,,accepted,,Strategy:s,42,Quoter:q,Quoter,1,venue-1,0xsubmit")
+                .contains("101,,,,,,accepted,,Strategy:s,42,Quoter:q,Quoter,1,venue-1,,0xsubmit")
         );
         assert!(responses.contains(
-            "101,,,,,,accepted,,Strategy:s,42,Quoter:q,Quoter,1,venue-1,0xsubmit,KURU.MONUSDC,buy,99.98,1000,1000,0,0,Midpoint:fair,100,true,,,,"
+            "101,,,,,,accepted,,Strategy:s,42,Quoter:q,Quoter,1,venue-1,,0xsubmit,KURU.MONUSDC,buy,99.98,1000,1000,0,0,Midpoint:fair,100,true,,,,"
         ));
         assert!(responses.contains(
-            "103,,,,,,rejected,post_only_would_cross_resting_liquidity,Strategy:s,42,Quoter:q,Quoter,2,,0xrejected"
+            "103,,,,,,rejected,post_only_would_cross_resting_liquidity,Strategy:s,42,Quoter:q,Quoter,2,,,0xrejected"
         ));
         assert!(responses.contains(
-            "105,,,,,,cancel_rejected,unknown_simulated_order,Strategy:s,42,Quoter:q,Quoter,1,,0xcancel-rejected"
+            "105,,,,,,cancel_rejected,unknown_simulated_order,Strategy:s,42,Quoter:q,Quoter,1,,,0xcancel-rejected"
         ));
         assert!(responses.contains(
-            "106,,,,,,cancel_accepted,,Strategy:s,42,Quoter:q,Quoter,1,venue-1,0xcancel"
+            "106,,,,,,cancel_accepted,,Strategy:s,42,Quoter:q,Quoter,1,venue-1,,0xcancel"
         ));
     }
 
@@ -1310,7 +1314,7 @@ mod tests {
 
         let (_actions, responses) = writer.into_strings();
         assert!(responses.contains(
-            "101,,,,,,accepted,,Strategy:s,42,Quoter:q,Quoter,1,venue-1,0xsubmit,KURU.MONUSDC,buy,99.98,1000,1000,0,0,Midpoint:fair,100,true,,98.5,9,100.5,19"
+            "101,,,,,,accepted,,Strategy:s,42,Quoter:q,Quoter,1,venue-1,,0xsubmit,KURU.MONUSDC,buy,99.98,1000,1000,0,0,Midpoint:fair,100,true,,98.5,9,100.5,19"
         ));
         assert!(!responses.contains("99,10,101,20"));
     }

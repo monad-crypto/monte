@@ -1289,7 +1289,7 @@ class SignalViewerTests(unittest.TestCase):
 
                 first_fill = fills[0]
                 self.assertEqual(first_fill["timestamp_ns"], 1782694801376586299)
-                self.assertEqual(first_fill["transaction_hash"], "sim-fill-1")
+                self.assertEqual(first_fill["fill_id"], "sim-fill-1")
                 self.assertEqual(first_fill["internal_order_id"], "2")
                 self.assertEqual(first_fill["side"], "sell")
                 self.assertAlmostEqual(first_fill["price"], 0.018766)
@@ -1332,7 +1332,7 @@ class SignalViewerTests(unittest.TestCase):
                     "accepted",
                 )
                 self.assertEqual(
-                    served_trace["simulation_fills"][0]["transaction_hash"],
+                    served_trace["simulation_fills"][0]["fill_id"],
                     "sim-fill-1",
                 )
             finally:

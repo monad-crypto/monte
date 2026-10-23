@@ -56,6 +56,7 @@ _FILL_LIST_FIELDS = (
     "timestamp_ns",
     "timestamp_iso",
     "internal_order_id",
+    "fill_id",
     "transaction_hash",
     "venue_order_id",
     "side",
@@ -95,6 +96,7 @@ _FILL_ROW_FIELDS = (
     "actor_type",
     "internal_order_id",
     "venue_order_id",
+    "fill_id",
     "transaction_hash",
     "instrument",
     "side",
@@ -685,7 +687,8 @@ def _arg_parser() -> argparse.ArgumentParser:
         metavar="INTERNAL_ORDER_ID",
         help=(
             "center the visible window on the first matching simulation fill; "
-            "matches internal_order_id, transaction_hash, or venue_order_id"
+            "matches internal_order_id, fill_id, transaction_hash, or "
+            "venue_order_id"
         ),
     )
     parser.add_argument(
@@ -781,7 +784,12 @@ def _fill_timestamp_ns(request: SimulationViewerRequest, fill_id: str) -> int:
         raise ValueError("--around-fill requires a fills/responses CSV")
     return _matching_csv_timestamp_ns(
         fills_csv,
-        match_fields=("internal_order_id", "transaction_hash", "venue_order_id"),
+        match_fields=(
+            "internal_order_id",
+            "fill_id",
+            "transaction_hash",
+            "venue_order_id",
+        ),
         match_value=fill_id,
         description=f"fill {fill_id}",
         require_fill=True,
