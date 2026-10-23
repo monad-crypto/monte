@@ -27,6 +27,11 @@ order sending, order events, rejects, and shutdown, see
   - [Run](#run)
   - [Smoke Test](#smoke-test)
   - [Records](#records)
+- [Live Mode](#live-mode)
+  - [Strategy Directory](#strategy-directory)
+  - [Secrets](#secrets)
+  - [One Wallet Per Strategy](#one-wallet-per-strategy)
+  - [Check Before Trading](#check-before-trading)
 - [Kuru Live](#kuru-live)
 - [Kuru2 Live](#kuru2-live)
 - [Crystal Live](#crystal-live)
@@ -95,11 +100,17 @@ Shadow live writes action records to the configured `post_trade.jsonl_path`.
 Because it never creates fills, fill records should remain empty unless a later
 shadow execution model explicitly adds simulated fills.
 
-## Kuru Live
+## Live Mode
 
-Real Kuru execution uses the same market-data loop as shadow mode, but swaps in
-the on-chain Kuru client. Keep each strategy's runtime config and secrets in a
-dedicated host-local directory:
+Every venue runs on one live loop: NATS market data, strategy control and
+status, post-trade records, the reject policies, and graceful shutdown, as
+[Prod Strategy Architecture](../architecture/prod-strategy-architecture.md)
+describes. The venue sections below cover only what differs.
+
+### Strategy Directory
+
+Keep each strategy's runtime config and secrets in a dedicated host-local
+directory:
 
 ```text
 /data/runtime/kuru_xaut0usdc/qty_0p002_edge_2bps/
@@ -119,24 +130,67 @@ guardrails. It does not embed or point at `strategy.json`; pass the strategy fil
 to `algo_mm_bot` with `--strategy`.
 
 `secrets.env` is host-local and should be owned by the strategy service user
-with restrictive permissions, for example `0600`. It should contain the private
-execution settings for that strategy:
+with restrictive permissions, for example `0600`.
+
+### Secrets
+
+`--secrets-env` loads `secrets.env` over the process environment. The names are
+the same on every venue:
+
+| Variable | Venues | Required | When unset |
+| --- | --- | --- | --- |
+| `STRATEGY_PRIVATE_KEY` | All | Yes | |
+| `RPC_URL` | Kuru, Kuru2, Crystal | Yes | |
+| `MAX_FEE_PER_GAS_WEI` | Kuru, Kuru2, Crystal | No | Network gas price |
+| `MAX_PRIORITY_FEE_PER_GAS_WEI` | Kuru, Kuru2, Crystal | No | Network gas price |
+
+So an on-chain strategy needs only:
 
 ```text
 STRATEGY_PRIVATE_KEY=...
-KURU_RPC_URL=https://...
-KURU_CHAIN_ID=...
+RPC_URL=https://...
 ```
 
-Every strategy trades with its own wallet. `STRATEGY_PRIVATE_KEY` has the same
-name on every venue and has no fallback to a shared key. Two strategies on one
-wallet race for nonces and net their positions into one balance, so neither
-knows what it holds. Live startup takes an exclusive lock on the signer address
-under `/run/lock/algo-mm-wallets` (override with `ALGO_MM_WALLET_LOCK_DIR`).
-A second strategy started with the same key, or a startup check run while that
-wallet's strategy is live, refuses to start and names the holder.
+and a HelloTrade strategy only the key.
 
-Run live mode with the strategy secret file explicitly:
+Monad charges `gas_limit * min(max_fee, base_fee + priority_fee)`. With both
+fees unset the bot pays the network gas price (`eth_gasPrice`, refreshed every
+second). `MAX_FEE_PER_GAS_WEI` alone caps that: the bot pays the network price,
+never more than the cap. Set both to fix the fees; startup rejects a priority
+fee above the max fee.
+
+The venue-prefixed names these replace (`KURU_RPC_URL`, `CRYSTAL_RPC_URL`,
+`KURU_MAX_FEE_PER_GAS_WEI`, `CRYSTAL_MAX_PRIORITY_FEE_PER_GAS_WEI`, and so on)
+are still read, with a warning to rename them. Both names set to different
+values is a startup error. Optional venue tuning, such as Kuru gas limits, is
+in each venue's section.
+
+### One Wallet Per Strategy
+
+Every strategy trades with its own wallet. `STRATEGY_PRIVATE_KEY` has no
+fallback to a shared key. Two strategies on one wallet race for nonces and net
+their positions into one balance, so neither knows what it holds. Live startup
+takes an exclusive lock on the signer address under `/run/lock/algo-mm-wallets`
+(override with `ALGO_MM_WALLET_LOCK_DIR`). A second strategy started with the
+same key, or a startup check run while that wallet's strategy is live, refuses
+to start and names the holder.
+
+### Check Before Trading
+
+Check the setup offline, then against the venue:
+
+```sh
+algo_mm_bot --config runtime.json --strategy strategy.json --dry-run
+algo_mm_bot --config runtime.json --strategy strategy.json \
+  --secrets-env secrets.env --live --max-messages 0
+```
+
+The first builds the strategy and opens the post-trade output, without secrets
+or network. The second loads the secrets, takes the wallet lock, and runs the
+venue's startup checks, without sending an order or connecting to NATS. Each
+venue section says what its startup checks.
+
+Then run live mode with the strategy's secrets file:
 
 ```sh
 target/release/algo_mm_bot \
@@ -148,9 +202,19 @@ target/release/algo_mm_bot \
   --nats-url nats://127.0.0.1:4222
 ```
 
-Use `--max-messages 0` as a no-NATS assembly check. With a Kuru venue this still
-loads the secret file, connects to RPC, and fetches Kuru market parameters, so it
-is a useful credentials/config smoke test before sending orders.
+## Kuru Live
+
+`--live` trades Kuru when `runtime.json` names a `Kuru` venue, swapping the
+on-chain Kuru client in for shadow mode's local one. Its startup check connects
+to the RPC and fetches the market's parameters.
+
+Optional Kuru tuning in `secrets.env`:
+
+- `KURU_CHAIN_ID`: read from the RPC (`eth_chainId`) when unset.
+- `KURU_GAS_LIMIT`: the gas limit for a single submit or cancel (default
+  375,000 and 315,000). Batches size their own limit and ignore it.
+- `KURU_RECEIPT_POLL_LIMIT`: the most pending receipts polled per round
+  (default 256).
 
 After any stop other than a clean graceful shutdown, check the account's resting
 orders on the book and cancel any the bot does not know about. A new process
@@ -161,9 +225,8 @@ does not learn about orders from an earlier run. See
 
 `--live` trades KURU2, Kuru's second-generation spot protocol on Monad, when
 `runtime.json` names a `Kuru2` venue. It is the Kuru runtime with a different
-order encoding: the same live loop, transport, secrets, guardrails, and
-shutdown as [Kuru Live](#kuru-live), and it starts in `Stopped` mode unless
-`--initial-strategy-mode normal` is passed.
+order encoding: the same transport, secrets, guardrails, and shutdown as
+[Kuru Live](#kuru-live).
 
 ```json
 {
@@ -189,20 +252,10 @@ shutdown as [Kuru Live](#kuru-live), and it starts in `Stopped` mode unless
 - `tick_size` must be a whole multiple of the chain tick, for example
   `0.000001` on MON/USDC.
 
-`secrets.env` uses Kuru's variables:
-
-```text
-STRATEGY_PRIVATE_KEY=...
-KURU_RPC_URL=https://...
-KURU_MAX_FEE_PER_GAS_WEI=...
-```
-
-As on Kuru, the strategy needs its own wallet and live startup takes an
-exclusive lock on the signer address. `RPC_URL` is accepted in place of
-`KURU_RPC_URL`. Gas limits are set per call rather than from `KURU_GAS_LIMIT`:
-`KURU2_PACKED_BASE_GAS` (default 420,000) plus `KURU2_PACKED_OP_GAS` (100,000)
-per order in a packed call, and `KURU2_IOC_GAS` (600,000) for an IOC. Monad
-charges the limit, not gas used.
+Gas limits are set per call rather than from `KURU_GAS_LIMIT`, by optional
+`secrets.env` variables: `KURU2_PACKED_BASE_GAS` (default 420,000) plus
+`KURU2_PACKED_OP_GAS` (100,000) per order in a packed call, and
+`KURU2_IOC_GAS` (600,000) for an IOC. Monad charges the limit, not gas used.
 
 Funds live in AccountCore (`0x264123a9B96Cc1193944cC25C188f1bD3dFa670e`), not
 in the wallet. Deposit through AccountCore before the first run; the bot never
@@ -214,9 +267,7 @@ the account, and refuses to start if the signer may not trade it, the market is
 not active, or `tick_size` is off the chain tick. It also reads which of the
 account's 62 order slots in the market already hold orders. It does not cancel
 those orders or manage them, and their slots stay unused until market data
-shows them leaving the book. `--dry-run` checks the config offline;
-`--live --max-messages 0` also runs these startup checks, without sending a
-transaction or connecting to NATS.
+shows them leaving the book.
 
 Resting orders and cancels go out as one `replaceBySlotPacked` call per batch,
 on slots the venue picks. A slot is reused only after its order has left the
@@ -240,11 +291,7 @@ orders are freed. Fill ids are
 
 ## Crystal Live
 
-`--live` trades Crystal when `runtime.json` names a Crystal venue. It shares the
-Kuru live loop: NATS market data, strategy control and status subjects,
-post-trade records, the cancel-reject policy, and graceful shutdown all behave
-as described in [Kuru Live](#kuru-live). It starts in `Stopped` mode unless
-`--initial-strategy-mode normal` is passed. Use the same directory layout:
+`--live` trades Crystal when `runtime.json` names a Crystal venue:
 
 ```json
 {
@@ -279,30 +326,10 @@ as described in [Kuru Live](#kuru-live). It starts in `Stopped` mode unless
 - Every `Quoter` must set `post_only: true`; validation refuses a Crystal
   strategy that does not.
 
-`secrets.env`:
-
-```text
-CRYSTAL_RPC_URL=https://...
-STRATEGY_PRIVATE_KEY=...
-CRYSTAL_MAX_FEE_PER_GAS_WEI=...
-CRYSTAL_MAX_PRIORITY_FEE_PER_GAS_WEI=...
-```
-
-`RPC_URL` is accepted in place of `CRYSTAL_RPC_URL`. As on Kuru, the strategy
-needs its own wallet. The venue also stops if the account nonce moves under it,
-so a manual transaction from the same wallet ends the run.
-
-Before trading, check the setup offline and then against the chain:
-
-```sh
-algo_mm_bot --config runtime.json --strategy strategy.json --dry-run
-algo_mm_bot --config runtime.json --strategy strategy.json \
-  --secrets-env secrets.env --live --max-messages 0
-```
-
-The second command reads market parameters and runs every startup check without
-sending a transaction or connecting to NATS. Startup refuses an account with
-resting Crystal cloid orders or pending transactions.
+The venue stops if the account nonce moves under it, so a manual transaction
+from the same wallet ends the run. Its startup check reads the market
+parameters and refuses an account with resting Crystal cloid orders or pending
+transactions.
 
 A Quoter in `modify` mode reprices with one `replaceOrder` transaction, which
 cancels the old order and rests the new one under the same cloid. Both are
@@ -334,11 +361,9 @@ fatal exit. No funded order has been placed through the adapter yet.
 ## HelloTrade Live
 
 `--live` trades a HelloTrade perpetual when `runtime.json` names a HelloTrade
-venue. It shares the Kuru live loop as Crystal does: NATS market data, strategy
-control and status, post-trade records, the cancel-reject policy, and graceful
-shutdown behave as described in [Kuru Live](#kuru-live). Orders are signed with
-the strategy key (EIP-712) and sent over HelloTrade's trading websocket; no
-gas is spent.
+venue. Orders are signed with the strategy key (EIP-712) and sent over
+HelloTrade's trading websocket; no gas is spent, so `secrets.env` holds only
+`STRATEGY_PRIVATE_KEY`.
 
 ```json
 {
@@ -376,29 +401,15 @@ gas is spent.
   cancelled by HelloTrade and reported as a rejection, which counts toward the
   [submit-reject policy](../architecture/prod-strategy-architecture.md#submit-rejects).
 
-`secrets.env` holds only the key:
-
-```text
-STRATEGY_PRIVATE_KEY=...
-```
-
 The wallet needs HelloTrade app access (an applied invite code), or
 authentication fails with error 4015. HelloTrade also refuses trading
 connections from some regions (`region_restricted`); run the strategy from a
-host it allows. As on every venue, the strategy needs its own wallet.
+host it allows.
 
-Check the setup offline and then against HelloTrade:
-
-```sh
-algo_mm_bot --config runtime.json --strategy strategy.json --dry-run
-algo_mm_bot --config runtime.json --strategy strategy.json \
-  --secrets-env secrets.env --live --max-messages 0
-```
-
-The second command reads the instrument, checks the account, and opens an
-authenticated session without sending an order or connecting to NATS. Startup
-refuses an account that already has resting orders on the instrument: the
-strategy could neither track their fills nor cancel them.
+Its startup check reads the instrument, checks the account, and opens an
+authenticated session. Startup refuses an account that already has resting
+orders on the instrument: the strategy could neither track their fills nor
+cancel them.
 
 Each order carries a trader order ID the strategy chooses (centiseconds since
 2026, so a restart never reuses one), and cancels name it, so an order can be
