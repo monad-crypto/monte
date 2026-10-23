@@ -16,6 +16,7 @@ use algo_mm_engine::{BookSnapshot, MarketDataPacket, MarketDataUpdate};
 use algo_mm_feed::{BookOrder, BookUpdate, FeedBookLevel, MultiLevelBookUpdate, TradeUpdate};
 use anyhow::{Context, Result, bail};
 use apache_avro::types::Value as AvroValue;
+use std::cmp::Ordering;
 use std::path::Path;
 
 #[cfg(feature = "profiling")]
@@ -181,36 +182,42 @@ impl LevelBookState {
         }
     }
 
-    fn size_at(&self, side: Side, price: f64) -> f64 {
+    /// Where `price` sits on a side: `Ok` is the level resting there, `Err`
+    /// the index it would be inserted at. Each side stays in book order with
+    /// one level per price, so this is a binary search and its `Ok` index is
+    /// also the level index the venues do not send.
+    fn search(&self, side: Side, price: f64) -> Result<usize, usize> {
         self.levels(side)
-            .iter()
-            .find(|existing| existing.price == price)
-            .map(|level| level.size)
-            .unwrap_or(0.0)
+            .binary_search_by(|level| level_order(side, level.price, price))
+    }
+
+    fn size_at(&self, side: Side, price: f64) -> f64 {
+        match self.search(side, price) {
+            Ok(index) => self.levels(side)[index].size,
+            Err(_) => 0.0,
+        }
     }
 
     fn level_index_at(&self, side: Side, price: f64) -> Option<usize> {
-        self.levels(side)
-            .iter()
-            .position(|level| level.price == price)
+        self.search(side, price).ok()
     }
 
     fn set_level(&mut self, side: Side, level: Level) {
+        let found = self.search(side, level.price);
         let levels = match side {
             Side::Buy => &mut self.bids,
             Side::Sell => &mut self.asks,
         };
-        if level.size <= 0.0 {
-            levels.retain(|existing| existing.price != level.price);
-        } else if let Some(existing) = levels
-            .iter_mut()
-            .find(|existing| existing.price == level.price)
-        {
-            existing.size = level.size;
-        } else {
-            levels.push(level);
+        match found {
+            // A price keeps its place when only its size changes, so neither
+            // branch has to re-sort the side.
+            Ok(index) if level.size <= 0.0 => {
+                levels.remove(index);
+            }
+            Ok(index) => levels[index].size = level.size,
+            Err(_) if level.size <= 0.0 => {}
+            Err(index) => levels.insert(index, level),
         }
-        self.sort();
     }
 
     fn feed_levels(&self, side: Side, order_id_prefix: &str) -> Vec<FeedBookLevel> {
@@ -228,19 +235,26 @@ impl LevelBookState {
             .collect()
     }
 
+    /// Puts a snapshot's levels in book order, keeping one level per price so
+    /// that later changes can binary search each side.
     fn sort(&mut self) {
-        self.bids.sort_by(|left, right| {
-            right
-                .price
-                .partial_cmp(&left.price)
-                .unwrap_or(std::cmp::Ordering::Equal)
-        });
-        self.asks.sort_by(|left, right| {
-            left.price
-                .partial_cmp(&right.price)
-                .unwrap_or(std::cmp::Ordering::Equal)
-        });
+        self.bids
+            .sort_by(|left, right| level_order(Side::Buy, left.price, right.price));
+        self.bids.dedup_by_key(|level| level.price);
+        self.asks
+            .sort_by(|left, right| level_order(Side::Sell, left.price, right.price));
+        self.asks.dedup_by_key(|level| level.price);
     }
+}
+
+/// Book order for one side: bids from the highest price down, asks from the
+/// lowest price up.
+fn level_order(side: Side, left: f64, right: f64) -> Ordering {
+    let order = match side {
+        Side::Buy => right.partial_cmp(&left),
+        Side::Sell => left.partial_cmp(&right),
+    };
+    order.unwrap_or(Ordering::Equal)
 }
 
 fn read_event_file(
