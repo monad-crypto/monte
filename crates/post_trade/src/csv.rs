@@ -855,7 +855,8 @@ fn write_response_event_csv_row(
     context.write_display_internal_order_id(row, internal_order_id)?;
     row.field_option_str(venue_order_id)?;
     row.field_option_str(transaction_hash)?;
-    for _ in 0..12 {
+    // instrument through fill_edge_bps: this row knows none of them.
+    for _ in 0..11 {
         row.empty_field()?;
     }
     row.field_option_display(response_bbo.and_then(|bbo| bbo.best_bid_price))?;
@@ -1095,6 +1096,32 @@ mod tests {
         ResponseLifecycleTimestamps, SignalId, StrategyId, VenueOrderId,
     };
     use algo_mm_execution::SubmitOrderRequest;
+
+    /// A response the writer has no action for still has to fill the header's
+    /// columns: a row that is one field long shifts every column after it.
+    #[test]
+    fn every_response_row_is_as_wide_as_the_header() {
+        let mut writer = CsvPostTradeWriter::create_in_memory().unwrap();
+        writer
+            .write_response(&PostTradeResponseRecord::CancelAccepted {
+                timestamp: 1,
+                prod_strategy_id: 0,
+                internal_order_id: "Strategy:s|Quoter:q|buy|1".to_owned(),
+                transaction_hash: Some("0xcancel".to_owned()),
+                bbo: None,
+                timing: ResponseLifecycleTimestamps::default(),
+            })
+            .unwrap();
+
+        let (_, responses) = writer.into_strings();
+        for line in responses.lines() {
+            assert_eq!(
+                line.split(',').count(),
+                RESPONSES_CSV_HEADER.len(),
+                "{line}"
+            );
+        }
+    }
 
     #[test]
     fn streaming_csv_writer_writes_actions_and_order_responses() {
