@@ -1,3 +1,5 @@
+pub mod build_info;
+
 use serde::{Deserialize, Serialize};
 use std::fmt;
 use std::time::{SystemTime, UNIX_EPOCH};

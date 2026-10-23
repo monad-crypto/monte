@@ -44,8 +44,10 @@ pub(super) fn run_live<V: LiveVenue>(
         ));
     }
 
+    let startup_line = algo_mm_core::startup_line!();
+    println!("{startup_line}");
     println!(
-        "live venue={} git_commit={GIT_COMMIT} connecting to {} subscribed to {}",
+        "live venue={} connecting to {} subscribed to {}",
         runtime.runner.venue.venue_label(),
         settings.nats_label,
         subjects.join(",")
@@ -55,10 +57,9 @@ pub(super) fn run_live<V: LiveVenue>(
     let mut stats = ShadowLiveStats::default();
     let comms = start_strategy_comms(config, prod_strategy_id, &settings)?;
     runtime.strategy_log.attach(&comms);
-    runtime.strategy_log.info(
-        now_timestamp_ns(),
-        format!("started at git commit {GIT_COMMIT}"),
-    );
+    runtime
+        .strategy_log
+        .info(now_timestamp_ns(), format!("started {startup_line}"));
     runtime.publish_status_force(&comms, now_timestamp_ns());
 
     loop {

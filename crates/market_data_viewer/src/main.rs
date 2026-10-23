@@ -20,10 +20,7 @@ fn main() -> Result<()> {
         println!("{}", usage());
         return Ok(());
     }
-    println!(
-        "market data viewer git_commit={}",
-        env!("ALGO_MM_GIT_COMMIT")
-    );
+    println!("{}", algo_mm_core::startup_line!());
 
     let shared = SharedState::new(config.clone());
     let worker_state = shared.clone();

@@ -106,6 +106,7 @@ dependencies = [
 name = "algo-mm-market-data-recorder"
 version = "0.1.0"
 dependencies = [
+ "algo-mm-core",
  "algo-mm-market-data",
  "anyhow",
  "tokio",
