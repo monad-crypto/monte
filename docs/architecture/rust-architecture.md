@@ -20,7 +20,7 @@ See [Crate layout](../../crates/README.md) for all workspace members.
 | `strategy` | Actor dispatch, positions, PnL, risk gates, and the runner |
 | `simulator` | Historical order execution and queue models |
 | `post_trade` | Action and fill records and output sinks |
-| `venues` | Kuru, KURU2, Crystal, and HelloTrade execution adapters |
+| `venues` | Kuru, KURU2, Crystal, Perpl, and HelloTrade execution adapters |
 | `market_data` | Venue schemas, parsers, replay readers, and live envelopes |
 | `market_data_recorder` | Live recording entry points |
 | `market_data_backfill` | Backfill and file-finalization entry points |
@@ -102,7 +102,7 @@ See [Strategies](../concepts/strategies/README.md).
 | Signal sampling | Segments | No actors or orders |
 | Simulation | Segments | Exchange simulator |
 | Shadow live | Core NATS | Local acknowledgements without fills |
-| Live | Core NATS | Signed orders to the configured venue (Kuru, KURU2, Crystal, or HelloTrade) |
+| Live | Core NATS | Signed orders to the configured venue (Kuru, KURU2, Crystal, Perpl, or HelloTrade) |
 
 Simulation supports multiple instruments and multiple independent strategy cases.
 Batch cases share data decoding and signal evaluation.

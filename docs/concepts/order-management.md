@@ -25,7 +25,7 @@ Actor <--ActorOrderEvent-- OrderManager <--OrderEvent-- ExecutionVenue
 | Name | Whose ID | Example |
 | --- | --- | --- |
 | Internal order ID (`internal_order_id`) | Ours, assigned by the order manager. Venues never see it. | `Strategy:s\|Quoter:q\|buy\|2` |
-| Venue order ID (`venue_order_id`) | The venue's ID for one of our orders, from its ack. | A Kuru order ID, a Crystal cloid, `sim-3` |
+| Venue order ID (`venue_order_id`) | The venue's ID for one of our orders, from its ack. | A Kuru order ID, a Crystal cloid, a Perpl order ID, `sim-3` |
 | Order ID (`order_id`) | Any order in market data, ours or anyone's. | A book order in a Kuru update |
 
 Every order has its own internal order ID, including the new order a modify
@@ -90,7 +90,7 @@ answers it. Nothing is queued. When the answer arrives, the Actor decides again
 what it wants.
 
 The submit can still be in flight when the cancel is sent. Whether a
-`PendingSubmit` order can be cancelled depends on how the venue cancels. Kuru, KURU2, and Crystal cancel by venue order ID, which only the ack
+`PendingSubmit` order can be cancelled depends on how the venue cancels. Kuru, KURU2, Crystal, and Perpl cancel by venue order ID, which only the ack
 provides, so their Actors see `can_cancel_pending_submit = false`, leave pending
 orders alone, and reconsider once the ack arrives. The simulator cancels by
 internal order ID and can cancel an order before it is acknowledged, including
@@ -116,6 +116,7 @@ modifies: the Actor asks for one, and the venue decides how to send it.
 | --- | --- |
 | Simulator | One modify, visible after `modify_latency_to_md_ms`. |
 | Crystal | One `replaceOrder` transaction. The new order keeps the parent's cloid and takes it over when the replace executes: fills before then are the parent's, fills after are the new order's. |
+| Perpl | One `Change` request. The new order keeps the parent's exchange order ID and takes it over when the change executes, as on Crystal. |
 | Kuru, KURU2 | The cancel and the submit, in one atomic batch when the new order is post-only. |
 | Shadow | Local cancel and submit acknowledgements. |
 

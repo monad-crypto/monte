@@ -231,10 +231,11 @@ For details on running and exposing the viewer, see
 The on-chain execution path is the most venue-specific part of the current
 architecture, but the core decision is general: transaction submission and
 receipt polling are separated from the strategy loop. This section describes
-the Kuru path. The live bot also trades KURU2 and Crystal; see
+the Kuru path. The live bot also trades KURU2, Crystal, and Perpl; see
 [Running Live Strategies](../operations/live-strategies.md) for how their order
-entry differs. Crystal sends and allocates nonces the same way, through the
-shared `evm::sync_send`, but signs on its venue thread.
+entry differs. Crystal and Perpl send and allocate nonces the same way, through
+the shared `evm::sync_send`, but sign on their venue thread (`evm::transport`
+and `evm::live`).
 
 ### Sending
 

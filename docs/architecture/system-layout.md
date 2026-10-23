@@ -79,7 +79,7 @@ Publication does not prove that an Avro record has reached durable storage.
 A consumer must not treat Core NATS as an archive or replay service.
 
 The bot supports shadow execution and live execution on Kuru, KURU2, Crystal,
-and HelloTrade.
+Perpl, and HelloTrade.
 `--live` trades whichever venue the runtime config names.
 See [Running live strategies](../operations/live-strategies.md).
 

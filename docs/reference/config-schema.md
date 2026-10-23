@@ -73,13 +73,13 @@ in a separate strategy JSON file and pass it on the command line with
 | Field | Required | Meaning |
 | --- | --- | --- |
 | `strategy_id` | yes | Strategy identifier in `StrategyName:identifier` form. |
-| `venue` | yes | Venue config, tagged by `type`: `Kuru`, `Kuru2`, `Crystal`, or `HelloTrade`. |
+| `venue` | yes | Venue config, tagged by `type`: `Kuru`, `Kuru2`, `Crystal`, `Perpl`, or `HelloTrade`. |
 | `post_trade` | no | Post-trade output config, such as `jsonl_path`. |
 
 `venue` is tagged by `type`. The Kuru venue accepts fields such as
 `instrument`, `tick_size`, `market_address`, and `symbol`. `Kuru2` takes the
 same fields, with `symbol` optional, plus an optional AccountCore `account_id`,
-and rejects unknown fields. `Crystal` and `HelloTrade` have their own fields. See
+and rejects unknown fields. `Crystal`, `Perpl`, and `HelloTrade` have their own fields. See
 [Running Live Strategies](../operations/live-strategies.md) for each venue.
 `tick_size` is exchange/market metadata for the executable instrument; the
 runtime uses it to round Actor order prices to valid exchange ticks.

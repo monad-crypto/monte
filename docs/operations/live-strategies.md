@@ -9,7 +9,7 @@ modes:
 | Live | `--live` | Signed and sent to the venue `runtime.json` names: on chain, or over HelloTrade's websocket. |
 
 There is no per-exchange flag. `--live` reads `venue.type` from `runtime.json`
-(`Kuru`, `Kuru2`, `Crystal`, or `HelloTrade`) and sets up that venue's order entry and fill
+(`Kuru`, `Kuru2`, `Crystal`, `Perpl`, or `HelloTrade`) and sets up that venue's order entry and fill
 handling.
 
 Both modes use the same runtime config, signal graph, actor logic, post-trade
@@ -35,6 +35,7 @@ order sending, order events, rejects, and shutdown, see
 - [Kuru Live](#kuru-live)
 - [Kuru2 Live](#kuru2-live)
 - [Crystal Live](#crystal-live)
+- [Perpl Live](#perpl-live)
 - [HelloTrade Live](#hellotrade-live)
 - [Strategy Log File](#strategy-log-file)
 
@@ -140,9 +141,9 @@ the same on every venue:
 | Variable | Venues | Required | When unset |
 | --- | --- | --- | --- |
 | `STRATEGY_PRIVATE_KEY` | All | Yes | |
-| `RPC_URL` | Kuru, Kuru2, Crystal | Yes | |
-| `MAX_FEE_PER_GAS_WEI` | Kuru, Kuru2, Crystal | No | Network gas price |
-| `MAX_PRIORITY_FEE_PER_GAS_WEI` | Kuru, Kuru2, Crystal | No | Network gas price |
+| `RPC_URL` | Kuru, Kuru2, Crystal, Perpl | Yes | |
+| `MAX_FEE_PER_GAS_WEI` | Kuru, Kuru2, Crystal, Perpl | No | Network gas price |
+| `MAX_PRIORITY_FEE_PER_GAS_WEI` | Kuru, Kuru2, Crystal, Perpl | No | Network gas price |
 
 So an on-chain strategy needs only:
 
@@ -374,6 +375,96 @@ A failed poll is retried; 20 consecutive failures stop the runner.
 Once the venue is unhealthy it refuses every request, including shutdown
 cancels, so a fatal error can leave orders resting. Check the account after any
 fatal exit. No funded order has been placed through the adapter yet.
+
+## Perpl Live
+
+`--live` trades a Perpl perpetual when `runtime.json` names a Perpl venue:
+
+```json
+{
+  "strategy_id": "Strategy:perpl_mon",
+  "venue": {
+    "type": "Perpl",
+    "instrument": "PERPL.MONAUSDP",
+    "tick_size": 0.000001,
+    "leverage": 5,
+    "max_order_quantity": 10000,
+    "max_order_quote_notional": 200
+  },
+  "post_trade": {"jsonl_path": "/data/post_trade/perpl_mon/events.jsonl"}
+}
+```
+
+- `leverage` is required: every order is placed at it, and it sets the
+  collateral each order locks. It must be a whole number of hundredths (5,
+  2.5). The exchange reads zero as its own maximum, so there is no default; a
+  leverage above the market's cap comes back as an order rejection.
+- The market ID (`perpId`) is not configured: it comes from the Perpl market
+  list the recorder and replay use
+  (`crates/market_data/config/perpl-market-data.json`), so order entry trades
+  the book the strategy reads. Startup refuses an instrument not on the list,
+  and one whose symbol on chain does not begin the instrument's (`MON` for
+  `PERPL.MONAUSDP`).
+- Price, size, and collateral decimals are read from the exchange at startup.
+  `tick_size` must land on the price grid; a price or size with more decimals
+  than the market allows is rejected, never rounded.
+- Optional: `exchange_address` (defaults to Perpl's mainnet exchange),
+  `pending_timeout_secs` (30; it must exceed 22, the longest a send can run),
+  and `shutdown_grace_secs` (30). Unknown fields are rejected.
+- Every `Quoter` must set `post_only: true`; validation refuses a Perpl
+  strategy that does not. IOCs take liquidity.
+
+The wallet needs a Perpl account with collateral deposited; the venue neither
+creates one nor deposits. Its startup check reads the market, refuses a paused
+market, and refuses an account that does not exist, is frozen, or has
+collateral locked by resting orders on any market, as well as pending
+transactions. Use a wallet that trades only this strategy. The venue stops if
+the account nonce moves under it.
+
+Every order opens or adds to a position on its side, which also reduces or
+flips a position on the other side; the venue sends no reduce-only orders and
+sets no expiry. Each request is one `execOrders` transaction holding one
+order, sent with `revertOnFail` false, so a request the exchange refuses does
+not revert: it logs why (for example `OrderPostFailed` for a post-only order
+that would cross), and that reason comes back in the rejection. A reverted
+transaction, such as one out of gas, is also a rejection. Both count toward the
+[submit-reject policy](../architecture/prod-strategy-architecture.md#submit-rejects).
+
+A Quoter in `modify` mode reprices with one `Change` request, which moves the
+resting order to the new price and size under the same exchange order ID.
+Both orders are reported once the change's block executes; until then neither
+can be cancelled or modified again. The old order owns the ID until the change
+executes: a fill before it is the old order's, one after it the new order's. A
+change that would cross fails and leaves the old order resting, which comes
+back as a rejected new order.
+
+The exchange numbers resting orders itself and reuses a number once its order
+leaves the book, so the venue finds an order by number only while it rests. A
+cancel that lands after the order filled, on a later order of this account
+that took its number, cancels that one instead, which is reported as its
+expiry. A change that lands that way would move the later order, which the
+venue cannot report, so it stops the strategy.
+
+At run time Perpl runs on the same on-chain transport and worker as Crystal:
+sends, polling in chain order, the 250 ms poll interval, retries, and reorg
+handling are as described under [Crystal Live](#crystal-live). Gas limits are
+fixed per call from mainnet simulation (450,000 to place, 400,000 to change,
+300,000 to cancel, 1,500,000 for an IOC, which matches at most 8 makers).
+
+Perpl's events index no field, so polling reads every maker fill and order
+removal on the exchange and keeps this account's. Maker fills carry their fee.
+An IOC is accepted when its transaction executes and reports one fill per
+maker it took, with the taker fee split between them by size; whatever it did
+not fill expires. An order the exchange removes without a request (a clearing,
+a failed maker settlement, or an admin or liquidator cancel) is reported as
+expired, after any fill the same transaction logs for it.
+
+Once the venue is unhealthy it refuses every request, including shutdown
+cancels, so a fatal error can leave orders resting. Check the account after any
+fatal exit. The venue's calls have run against the mainnet exchange in
+simulation (`eth_simulateV1`, from a funded account, through an ignored test in
+`crates/venues/src/perpl/simulate_tests.rs`), but no funded order has been
+placed through the adapter yet.
 
 ## HelloTrade Live
 

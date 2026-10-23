@@ -82,7 +82,8 @@ small and dependency-light.
 JSON-facing configuration types and validation. Runtime configuration is exposed
 as `RuntimeConfig`; venue settings are typed as `VenueConfig` variants:
 `Kuru` and `Kuru2` (both `KuruVenueConfig`), `Crystal`
-(`CrystalVenueConfig`), and `HelloTrade` (`HelloTradeVenueConfig`).
+(`CrystalVenueConfig`), `Perpl` (`PerplVenueConfig`), and `HelloTrade`
+(`HelloTradeVenueConfig`).
 
 ### `feed`
 
@@ -167,7 +168,10 @@ the workspace's normalized execution/feed traits and types. Kuru lives at
 `venues::kuru`, and KURU2 order entry at `venues::kuru::v2`, which reuses Kuru's
 transport. `venues::kuru2::packed` is the KURU2 packed-event codec, shared with
 the KURU2 venue parser in `market_data::kuru2`. Crystal lives at
-`venues::crystal` and HelloTrade at `venues::hellotrade`.
+`venues::crystal`, Perpl at `venues::perpl`, and HelloTrade at
+`venues::hellotrade`. Crystal and Perpl share the on-chain transport
+(`venues::evm::transport`) and the worker that runs it off the strategy thread
+(`venues::evm::live`).
 The bot JSON selects one of them through `venue.type`.
 Other live adapters should use modules in this crate.
 
