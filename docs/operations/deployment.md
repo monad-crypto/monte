@@ -12,6 +12,7 @@
   - [Missing segment files](#missing-segment-files)
   - [Unresolved markets](#unresolved-markets)
 - [Host Deployment](#host-deployment)
+  - [Running commit](#running-commit)
 - [Architecture Reference](#architecture-reference)
 
 ## Generate Services
@@ -167,6 +168,20 @@ queued. Local catalog scans and manifest imports reject unresolved markets.
 
 For host bootstrapping and installation, see the deployment host helpers in
 `src/algo_trading/deployment/hosts.py`.
+
+### Running commit
+
+The recorders, `algo_mm_bot`, and the market data viewer are stamped at build
+time with the commit they were built from, and log it at startup as
+`git_commit=<12-char hash>`. The hash has a `-dirty` suffix when `crates/` or
+the workspace manifests had uncommitted changes, and is `unknown` for a build
+outside a git checkout. `algo_mm_bot` also posts it to the strategy log, so the
+viewer shows it. Rebuilding does not change what a running service reports;
+only a restart does. To see which commit a service is running:
+
+```sh
+journalctl -u algo-mm-recorder-kuru -o cat --no-pager | grep git_commit= | tail -1
+```
 
 ## Architecture Reference
 
