@@ -1358,19 +1358,22 @@ fn market_data_engine_removes_the_stale_side_when_a_batch_moves_both() {
 }
 
 /// A batch whose own levels cross says both sides at once, so neither is
-/// evidence. Removing on it would take the levels the batch just rested, and
-/// a side emptied that way is not crossed, so the crossed-book hold would not
-/// catch it either. Nothing is removed and the book is left to that hold.
+/// evidence. Removing on it would take the levels the batch just rested:
+/// everything on the other side from the touch up to the crossing price, here
+/// the asks at 101 and 102 but not the one at 104. What was left would no
+/// longer cross, so the crossed-book hold would not catch it, and the book
+/// would look healthy with its levels nearest the touch gone — which is where
+/// a strategy prices. Nothing is removed and the book is left to that hold.
 #[test]
 fn market_data_engine_trusts_no_side_of_a_batch_that_crosses_itself() {
     for batch in [
         [(Side::Buy, 103.0), (Side::Sell, 102.0)],
         [(Side::Sell, 102.0), (Side::Buy, 103.0)],
     ] {
-        let (bids, asks, removals) = level_batch_outcome(&[100.0], &[101.0], &batch);
+        let (bids, asks, removals) = level_batch_outcome(&[100.0], &[101.0, 104.0], &batch);
         assert_eq!(
             (bids, asks, removals),
-            (vec![103.0, 100.0], vec![101.0, 102.0], 0),
+            (vec![103.0, 100.0], vec![101.0, 102.0, 104.0], 0),
             "every level survives and the book stays crossed"
         );
     }

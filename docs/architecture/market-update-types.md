@@ -188,10 +188,13 @@ Evidence only ever comes from a level the batch itself rests, so a stale level
 never removes a fresh one: whichever way the market moved, what goes is the
 level the move left behind. The exception is a batch whose own levels cross,
 which no venue sends and which says both sides at once. Removing on it would
-take the levels the batch just rested, and a side emptied that way is no longer
-crossed, so the [crossed-book hold](feed-validity.md#crossed) would not catch
-the wreckage either. Such a batch is applied and then left alone, so the book
-stays crossed and that hold does catch it.
+take the levels the batch just rested: everything on the other side from the
+touch up to the crossing price, and the whole side where nothing on it sits
+beyond that price. What was left would no longer cross, so the
+[crossed-book hold](feed-validity.md#crossed) would not catch it either, and
+the book would look healthy with its levels nearest the touch gone — which is
+where a strategy prices. Such a batch is applied and then left alone, so the
+book stays crossed and that hold does catch it.
 
 `Feed::apply_book_update_uncrossed` and
 `Feed::apply_multi_level_book_update_uncrossed` apply the rule, from the same

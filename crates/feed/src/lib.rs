@@ -459,9 +459,11 @@ impl Feed {
             .collect::<Vec<_>>();
         // A batch that crosses itself says both sides at once and so says
         // nothing about which one is stale. Removing on it would take the
-        // levels the batch itself just rested, and a side emptied that way is
-        // no longer crossed, so the crossed-book hold would not catch the
-        // wreckage either. Leave the book to that hold instead.
+        // levels the batch itself just rested: everything on the other side
+        // from the touch up to the crossing price. What was left would no
+        // longer cross, so the crossed-book hold would not catch it either,
+        // and the book would look healthy with its levels nearest the touch
+        // gone. Leave it crossed for that hold instead.
         if evidence_crosses_itself(&evidence) {
             return Vec::new();
         }
