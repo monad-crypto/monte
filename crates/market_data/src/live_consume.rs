@@ -488,7 +488,19 @@ fn parse_normalized_update(
             )])
         }
         "perplmakerorderfilled" => {
-            let order_book_update = order_book_update_from_value(value, timestamp_ns)?;
+            let mut order_book_update = order_book_update_from_value(value, timestamp_ns)?;
+            let account_id = required_u64(value, &["account_id", "accountId"])?;
+            // Recorders before `maker_order_id` wrote the exchange's order
+            // number over `order_id`, the book's `account:order` key, so their
+            // fills named an order no book holds. Rebuild the key from it.
+            let order_id = match optional_u64(value, &["maker_order_id", "makerOrderId"])? {
+                Some(order_id) => order_id,
+                None => {
+                    let order_id = required_u64(value, &["order_id", "orderId"])?;
+                    order_book_update.order_id = format!("{account_id}:{order_id}").into();
+                    order_id
+                }
+            };
             let taker_side = side_from_value(value, &["taker_side", "takerSide"])?;
             let price = required_f64(value, &["price"])?;
             let filled_lot = required_f64(value, &["filled_lot", "filledLot"])?;
@@ -497,8 +509,8 @@ fn parse_normalized_update(
                 PerplMakerOrderFilledUpdate {
                     order_book_update,
                     trade_update: TradeUpdate::new(timestamp_ns, taker_side, price, filled_lot),
-                    order_id: required_u64(value, &["order_id", "orderId"])?,
-                    account_id: required_u64(value, &["account_id", "accountId"])?,
+                    order_id,
+                    account_id,
                     maker_side: side_from_value(value, &["maker_side", "makerSide"])?,
                     taker_side,
                     price_raw: required_string(value, &["price_raw", "priceRaw"])?,

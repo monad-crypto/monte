@@ -709,7 +709,9 @@ fn update_json(update: LiveMarketDataUpdate) -> JsonValue {
         LiveMarketDataUpdate::PerplMakerOrderFilled { update } => {
             let mut value =
                 typed_order_update_json("PerplMakerOrderFilled", &update.order_book_update);
-            value.insert("order_id".to_string(), json!(update.order_id));
+            // `order_id` is the book's key, `account:order`; the exchange's own
+            // number for the order goes beside it, never over it.
+            value.insert("maker_order_id".to_string(), json!(update.order_id));
             value.insert("account_id".to_string(), json!(update.account_id));
             value.insert(
                 "maker_side".to_string(),
@@ -1434,6 +1436,161 @@ mod tests {
         };
         assert_eq!(update.order_id.as_str(), "25:14");
         assert_eq!(update.book_update.qty_after, 8.0);
+    }
+
+    fn perpl_envelope(updates: Vec<MarketDataUpdate>, sequence: i64) -> JsonValue {
+        let timestamp = 1_792_783_860_000_000_000_i64;
+        market_data_envelope(
+            LiveEnvelopeMeta::new(
+                "perpl",
+                "BTCAUSDP",
+                sequence,
+                "session-1",
+                timestamp,
+                timestamp,
+            ),
+            live_updates_from_market_data_updates(updates),
+        )
+    }
+
+    /// Account 8's bid, exchange order 42, after a fill of `filled` from 0.00123.
+    fn perpl_maker_fill(filled: f64) -> MarketDataUpdate {
+        let left = 0.00123 - filled;
+        MarketDataUpdate::perpl_maker_order_filled(
+            "PERPL.BTCAUSDP",
+            algo_mm_engine::PerplMakerOrderFilledUpdate {
+                order_book_update: OrderBookUpdate::new(
+                    BookUpdate::new(1_792_783_860_000_000_000, Side::Buy, 81252.6, 0.00123, left),
+                    "8:42",
+                    left,
+                ),
+                trade_update: TradeUpdate::new(
+                    1_792_783_860_000_000_000,
+                    Side::Sell,
+                    81252.6,
+                    filled,
+                ),
+                order_id: 42,
+                account_id: 8,
+                maker_side: Side::Buy,
+                taker_side: Side::Sell,
+                price_raw: "812526".into(),
+                price: 81252.6,
+                filled_lot_raw: format!("{}", (filled * 1e5).round()),
+                filled_lot: filled,
+                remaining_lot: Some(left),
+            },
+        )
+    }
+
+    fn parsed_perpl_fill(envelope: &JsonValue) -> algo_mm_engine::PerplMakerOrderFilledUpdate {
+        let parsed = parse_market_data_envelope(envelope.to_string().as_bytes())
+            .unwrap()
+            .unwrap();
+        let packet = parsed.packet.unwrap();
+        let MarketDataUpdatePayload::TradeOrder(TradeOrderUpdate::Perpl(fill)) =
+            &packet.updates()[0].payload
+        else {
+            panic!("expected a Perpl maker fill");
+        };
+        fill.clone()
+    }
+
+    /// A maker fill names the filled order by the book's `account:order` key,
+    /// as the placement did, with the exchange's own order number beside it.
+    #[test]
+    fn perpl_maker_fill_keeps_the_book_order_key_through_the_live_envelope() {
+        let envelope = perpl_envelope(vec![perpl_maker_fill(0.0005)], 1);
+        assert_eq!(envelope["updates"][0]["order_id"], json!("8:42"));
+        assert_eq!(envelope["updates"][0]["maker_order_id"], json!(42));
+        let fill = parsed_perpl_fill(&envelope);
+        assert_eq!(fill.order_book_update.order_id.as_str(), "8:42");
+        assert_eq!((fill.account_id, fill.order_id), (8, 42));
+    }
+
+    /// Recorders before `maker_order_id` wrote the exchange's order number over
+    /// the book key; a consumer rebuilds the key from the fill's account.
+    #[test]
+    fn perpl_maker_fill_from_an_older_recorder_still_names_the_book_order() {
+        let mut envelope = perpl_envelope(vec![perpl_maker_fill(0.0005)], 1);
+        let update = envelope["updates"][0].as_object_mut().unwrap();
+        update.remove("maker_order_id");
+        update.insert("order_id".into(), json!(42));
+        let fill = parsed_perpl_fill(&envelope);
+        assert_eq!(fill.order_book_update.order_id.as_str(), "8:42");
+        assert_eq!((fill.account_id, fill.order_id), (8, 42));
+    }
+
+    /// The live feed must shrink and then drop a resting Perpl order as it
+    /// fills. Before the fix it kept the order at full size, the fill landed on
+    /// an order `42` no book held, and the stale order stayed until a trade
+    /// through it was taken as proof it had gone.
+    #[test]
+    fn perpl_maker_fills_from_the_live_envelope_fill_the_resting_order() {
+        let instrument = InstrumentId::from("PERPL.BTCAUSDP");
+        let mut engine = algo_mm_engine::MarketDataEngine::from_signal_configs(
+            &[],
+            vec![instrument.clone()],
+            &algo_mm_signals::SignalRegistry::new(),
+        )
+        .unwrap();
+        let placed = MarketDataUpdate::perpl_order_update(
+            "PERPL.BTCAUSDP",
+            PerplSourceEventType::OrderPlaced,
+            OrderBookUpdate::new(
+                BookUpdate::new(1_792_783_859_000_000_000, Side::Buy, 81252.6, 0.0, 0.00123),
+                "8:42",
+                0.00123,
+            ),
+        );
+        let mut partial = perpl_maker_fill(0.0005);
+        let mut full = perpl_maker_fill(0.00123);
+        if let MarketDataUpdatePayload::TradeOrder(TradeOrderUpdate::Perpl(fill)) =
+            &mut full.payload
+        {
+            fill.order_book_update.book_update.qty_before = 0.00073;
+            fill.order_book_update.book_update.qty_after = 0.0;
+            fill.order_book_update.order_qty_after = 0.0;
+            fill.trade_update.size = 0.00073;
+        }
+        if let MarketDataUpdatePayload::TradeOrder(TradeOrderUpdate::Perpl(fill)) =
+            &mut partial.payload
+        {
+            fill.remaining_lot = Some(0.00073);
+        }
+        let resting = |engine: &algo_mm_engine::MarketDataEngine| -> Vec<(String, f64)> {
+            engine.feeds[&instrument]
+                .buy_book()
+                .levels()
+                .iter()
+                .flat_map(|level| {
+                    level.orders.iter().map(|order| {
+                        (
+                            order.order_id.as_ref().unwrap().to_string(),
+                            (order.quantity * 1e5).round() / 1e5,
+                        )
+                    })
+                })
+                .collect()
+        };
+        for (sequence, update) in [(1, placed), (2, partial)] {
+            let envelope = perpl_envelope(vec![update], sequence);
+            let parsed = parse_market_data_envelope(envelope.to_string().as_bytes())
+                .unwrap()
+                .unwrap();
+            for update in parsed.packet.unwrap().into_updates() {
+                engine.on_update(update);
+            }
+        }
+        assert_eq!(resting(&engine), [("8:42".to_owned(), 0.00073)]);
+        let envelope = perpl_envelope(vec![full], 3);
+        let parsed = parse_market_data_envelope(envelope.to_string().as_bytes())
+            .unwrap()
+            .unwrap();
+        for update in parsed.packet.unwrap().into_updates() {
+            engine.on_update(update);
+        }
+        assert!(resting(&engine).is_empty(), "{:?}", resting(&engine));
     }
 
     #[test]
