@@ -1,22 +1,11 @@
 use super::abi::{address, read_uint, signature};
 use super::{Result, error};
+use crate::evm::transport::ChainLog;
 use algo_mm_core::Side;
-use serde::Deserialize;
 
 pub(crate) const ORDERS: &str = "OrdersUpdated(address,address,bytes)";
 pub(crate) const FILL: &str = "Fill(address,address,uint256,uint256)";
 pub(crate) const TRADE: &str = "Trade(address,address,bool,uint256,uint256,uint256,uint256)";
-
-#[derive(Clone, Debug, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct CrystalLog {
-    pub address: String,
-    pub topics: Vec<String>,
-    pub data: String,
-    pub log_index: String,
-    #[serde(default)]
-    pub removed: bool,
-}
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum CrystalEvent {
@@ -44,7 +33,7 @@ pub enum CrystalEvent {
 }
 
 pub(crate) fn decode(
-    log: &CrystalLog,
+    log: &ChainLog,
     router: &str,
     market: &str,
     owner: &str,

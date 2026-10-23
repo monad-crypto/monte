@@ -1,7 +1,7 @@
 use super::super::tests::{
     Mock, OWNER, PRICE, QUOTE, full_fill, order_log, params, receipt, replace, submit,
 };
-use super::super::{CrystalReceipt, DEFAULT_ROUTER, Result, SendWaker};
+use super::super::{ChainReceipt, DEFAULT_ROUTER, Result, SendWaker};
 use super::*;
 use algo_mm_core::{ActionLifecycleTimestamps, Side, VenueOrderId};
 use algo_mm_execution::{
@@ -9,16 +9,17 @@ use algo_mm_execution::{
 };
 use std::sync::{Arc, Mutex};
 use std::thread;
+use std::time::{Duration, Instant};
 
 /// The scripted transport, shared so a test can feed it while the worker runs.
 #[derive(Clone, Default)]
 struct Shared(Arc<Mutex<Mock>>);
 
-impl CrystalTransport for Shared {
+impl ChainTransport for Shared {
     fn send(&mut self, data: Vec<u8>, gas_limit: u64) -> Result<String> {
         self.0.lock().unwrap().send(data, gas_limit)
     }
-    fn poll(&mut self) -> Result<Vec<CrystalReceipt>> {
+    fn poll(&mut self) -> Result<Vec<ChainReceipt>> {
         self.0.lock().unwrap().poll()
     }
     fn send_timings(&mut self) -> Vec<(String, ActionLifecycleTimestamps)> {

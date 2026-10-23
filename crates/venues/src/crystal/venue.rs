@@ -1,6 +1,6 @@
 mod reconcile;
 use super::{
-    CrystalCall, CrystalEvent, CrystalMarketParams, CrystalReceipt, CrystalTransport, Result, error,
+    ChainReceipt, ChainTransport, CrystalCall, CrystalEvent, CrystalMarketParams, Result, error,
 };
 use algo_mm_core::{InternalOrderId, OrderType, Side, TimeInForce, VenueOrderId};
 use algo_mm_execution::{
@@ -58,7 +58,7 @@ pub struct CrystalExecutionVenue<T> {
     timings: Vec<TimedActionLifecycle>,
 }
 
-impl<T: CrystalTransport> CrystalExecutionVenue<T> {
+impl<T: ChainTransport> CrystalExecutionVenue<T> {
     pub fn new(
         transport: T,
         params: CrystalMarketParams,
@@ -202,7 +202,7 @@ impl<T: CrystalTransport> CrystalExecutionVenue<T> {
     }
 }
 
-impl<T: CrystalTransport> ExecutionVenue for CrystalExecutionVenue<T> {
+impl<T: ChainTransport> ExecutionVenue for CrystalExecutionVenue<T> {
     fn submit(&mut self, request: SubmitOrderRequest) -> Result<()> {
         self.check_health()?;
         if request.instrument != self.params.instrument {

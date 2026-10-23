@@ -1,220 +1,48 @@
-//! Crystal order entry off the strategy thread.
-//!
-//! [`CrystalExecutionVenue`] signs on the calling thread, sends each transaction
-//! on its own thread, and makes several blocking RPC calls per poll.
-//! [`CrystalLiveVenue`] owns it on a worker thread, so the strategy only
-//! enqueues requests and drains events, as it does with Kuru's async client.
-//! The worker polls when a send returns, so a receipt is applied as soon as
-//! polling reaches its block, and otherwise on an interval for other users'
-//! fills. It times every request, so the strategy's action records carry the
-//! send times.
-//!
-//! A request the venue refuses before sending (off tick, below minimum size,
-//! order not live) comes back as a rejection event, not an error (for a
-//! replace, a rejected new order and a parent left resting): the transport
-//! guarantees a send error means nothing was submitted, so the order manager
-//! can safely treat it as rejected. Only an unhealthy venue is fatal, and so is
-//! a run of consecutive poll failures.
+//! Crystal order entry off the strategy thread, on the shared on-chain worker
+//! (see [`crate::evm::live`]).
 
-use super::{CrystalExecutionVenue, CrystalTransport, error};
-use crate::worker::{
-    COMMAND_CAPACITY, CommandQueue, QueueError, WorkerCommand, WorkerOutput, WorkerVenue,
-    now_timestamp_ns,
-};
-use algo_mm_core::ActionLifecycleTimestamps;
-use algo_mm_execution::{ExecutionError, ExecutionVenue};
-use std::sync::mpsc::{self, Receiver, RecvTimeoutError, SyncSender, TrySendError};
-use std::sync::{Arc, Weak};
-use std::time::{Duration, Instant};
+use super::{ChainTransport, CrystalExecutionVenue};
+use crate::evm::live::{PolledVenue, spawn_live_venue};
+use crate::evm::transport::SendWaker;
+use crate::worker::WorkerVenue;
+use algo_mm_core::InternalOrderId;
+use algo_mm_execution::{ExecutionError, OrderEvent, TimedActionLifecycle};
 
-/// How soon to poll again when the last poll left blocks it could load.
-const CATCH_UP_INTERVAL: Duration = Duration::from_millis(25);
+pub use crate::evm::live::LiveSettings as CrystalLiveSettings;
 
-#[derive(Clone, Copy, Debug)]
-pub struct CrystalLiveSettings {
-    /// How often the worker polls for other users' fills of this account's
-    /// orders, when no send has returned.
-    pub poll_interval: Duration,
-    /// Consecutive failed polls tolerated before the venue reports fatal. The
-    /// transport rereads the same blocks after a failure, so nothing is lost
-    /// while it retries; the bound keeps a dead RPC from going unnoticed.
-    pub max_consecutive_poll_failures: u32,
-}
-
-impl Default for CrystalLiveSettings {
-    fn default() -> Self {
-        Self {
-            poll_interval: Duration::from_millis(250),
-            max_consecutive_poll_failures: 20,
-        }
-    }
-}
-
-/// A Crystal venue whose RPC runs on its own thread. See the module docs.
+/// A Crystal venue whose RPC runs on its own thread.
 pub type CrystalLiveVenue = WorkerVenue;
 
 /// Start `venue` on a worker thread.
 pub fn spawn_crystal_live_venue<T>(
-    mut venue: CrystalExecutionVenue<T>,
+    venue: CrystalExecutionVenue<T>,
     settings: CrystalLiveSettings,
 ) -> Result<CrystalLiveVenue, ExecutionError>
 where
-    T: CrystalTransport + Send + 'static,
+    T: ChainTransport + Send + 'static,
 {
-    let (inputs, input_rx) = mpsc::sync_channel(COMMAND_CAPACITY);
-    let inputs = Arc::new(inputs);
-    // Weak, so dropping the venue still closes the queue and stops the worker.
-    let waker: Weak<SyncSender<Input>> = Arc::downgrade(&inputs);
-    venue.transport_mut().on_send_done(Arc::new(move || {
-        if let Some(inputs) = waker.upgrade() {
-            // A full queue already keeps the worker busy; its next poll
-            // collects the send.
-            let _ = inputs.try_send(Input::SendDone);
-        }
-    }));
-    WorkerVenue::spawn("Crystal", "crystal-venue", Inbox(inputs), move |output| {
-        Worker {
-            venue,
-            settings,
-            output,
-            poll_failures: 0,
-        }
-        .run(input_rx)
-    })
-    .map(WorkerVenue::deferring_action_records)
+    spawn_live_venue("Crystal", "crystal-venue", venue, settings)
 }
 
-enum Input {
-    Command(Box<WorkerCommand>),
-    /// A send returned; its receipt may be ready to apply.
-    SendDone,
-}
-
-/// The strategy's end of the worker's queue.
-struct Inbox(Arc<SyncSender<Input>>);
-
-impl CommandQueue for Inbox {
-    fn try_push(&self, command: WorkerCommand) -> Result<(), QueueError> {
-        self.0
-            .try_send(Input::Command(Box::new(command)))
-            .map_err(|error| match error {
-                TrySendError::Full(_) => QueueError::Full,
-                TrySendError::Disconnected(_) => QueueError::Disconnected,
-            })
-    }
-}
-
-struct Worker<T> {
-    venue: CrystalExecutionVenue<T>,
-    settings: CrystalLiveSettings,
-    output: WorkerOutput,
-    poll_failures: u32,
-}
-
-impl<T: CrystalTransport> Worker<T> {
-    fn run(mut self, inputs: Receiver<Input>) {
-        let mut next_poll = Instant::now();
-        loop {
-            let wait = next_poll.saturating_duration_since(Instant::now());
-            match inputs.recv_timeout(wait) {
-                Err(RecvTimeoutError::Disconnected) => return,
-                Ok(Input::Command(command)) => self.handle(*command),
-                Ok(Input::SendDone) => next_poll = Instant::now(),
-                Err(RecvTimeoutError::Timeout) => {}
-            }
-            if Instant::now() >= next_poll {
-                self.poll();
-                let interval = if self.venue.transport().behind() {
-                    CATCH_UP_INTERVAL.min(self.settings.poll_interval)
-                } else {
-                    self.settings.poll_interval
-                };
-                next_poll = Instant::now() + interval;
-            }
-        }
+impl<T: ChainTransport> PolledVenue for CrystalExecutionVenue<T> {
+    fn try_poll(&mut self) -> Result<Vec<OrderEvent>, ExecutionError> {
+        CrystalExecutionVenue::try_poll(self)
     }
 
-    fn report_timings(&mut self) {
-        for timed in self.venue.take_action_timings() {
-            self.output.time(timed.internal_order_id, timed.timing);
-        }
+    fn take_action_timings(&mut self) -> Vec<TimedActionLifecycle> {
+        CrystalExecutionVenue::take_action_timings(self)
     }
 
-    /// Time a request answered without a send, so the strategy writes its
-    /// action record.
-    fn answered_locally(&self, command: &WorkerCommand) {
-        self.output.time(
-            command.internal_order_id().clone(),
-            ActionLifecycleTimestamps::default(),
-        );
+    fn has_left_book(&self, id: &InternalOrderId) -> bool {
+        CrystalExecutionVenue::has_left_book(self, id)
     }
 
-    fn handle(&mut self, command: WorkerCommand) {
-        if self.output.is_stopped() {
-            self.answered_locally(&command);
-            return;
-        }
-        if let WorkerCommand::Replace(request) = &command {
-            let replacement = request.replacement();
-            // The parent's fill can be confirmed here before the strategy
-            // sees it; that is not a problem with the new order.
-            if self.venue.has_left_book(&replacement.parent) {
-                self.output
-                    .emit(replacement.parent_gone(now_timestamp_ns(), None));
-                self.answered_locally(&command);
-                return;
-            }
-        }
-        let result = match &command {
-            WorkerCommand::Submit(request) => self.venue.submit(request.clone()),
-            WorkerCommand::Replace(request) => self.venue.replace(request.clone()),
-            WorkerCommand::Cancel(request) => self.venue.cancel(request.clone()),
-        };
-        let Err(reason) = result else {
-            return;
-        };
-        if let Err(fatal) = self.venue.check_health() {
-            self.output.stop(fatal);
-        } else {
-            self.output
-                .emit_all(command.rejected(now_timestamp_ns(), reason.message().to_owned()));
-        }
-        // Nothing was sent either way.
-        self.answered_locally(&command);
+    fn behind(&self) -> bool {
+        self.transport().behind()
     }
 
-    fn poll(&mut self) {
-        if self.output.is_stopped() {
-            // Sends in flight at the fatal still return; time them so their
-            // action records are written.
-            self.report_timings();
-            return;
-        }
-        let polled = self.venue.try_poll();
-        self.report_timings();
-        match polled {
-            Ok(events) => {
-                self.poll_failures = 0;
-                self.output.emit_all(events);
-            }
-            Err(failure) => {
-                self.poll_failures += 1;
-                eprintln!(
-                    "crystal poll failed ({} in a row): {failure}",
-                    self.poll_failures
-                );
-                if self.poll_failures >= self.settings.max_consecutive_poll_failures {
-                    self.output.stop(error(format!(
-                        "Crystal polling failed {} times in a row: {failure}",
-                        self.poll_failures
-                    )));
-                    return;
-                }
-            }
-        }
-        if let Err(fatal) = self.venue.check_health() {
-            self.output.stop(fatal);
-        }
+    fn on_send_done(&mut self, waker: SendWaker) {
+        self.transport_mut().on_send_done(waker);
     }
 }
 

@@ -2,20 +2,37 @@ use super::*;
 use crate::mock_rpc::mock_rpc;
 use std::sync::mpsc;
 
-fn client(url: String) -> CrystalRpcTransport {
+const CONTRACT: &str = "0x508254c838B2e936B0631440c5C6E3AB3a4a98BD";
+const EVENT_A: &str = "0x00000000000000000000000000000000000000000000000000000000000000a1";
+const EVENT_B: &str = "0x00000000000000000000000000000000000000000000000000000000000000b2";
+const MARKET: &str = "0x00000000000000000000000039fae95717cfd4bda22317f1c124660a166b6bec";
+
+fn client(url: String) -> RpcTransport {
     // Public test key, used only against the in-process mock RPC server.
     let key = format!("{:064x}", 1);
-    let config = CrystalRpcConfig {
+    let config = RpcTransportConfig {
         rpc_url: url,
         private_key_hex: String::new(),
-        router_address: super::super::DEFAULT_ROUTER.into(),
         fees: FeeCaps::fixed(10, 1),
         pending_timeout: Duration::from_secs(60),
     };
     let signer = EvmLocalSigner::from_private_key_hex(&key).unwrap();
-    let mut client =
-        CrystalRpcTransport::unchecked(config, signer, super::super::MON_USDC_MARKET.into())
-            .unwrap();
+    // Crystal's shape: either of two events, then the market, then the owner.
+    let owner = address_topic(&signer.address_hex()).unwrap();
+    let topics = LogTopics(vec![
+        vec![EVENT_A.into(), EVENT_B.into()],
+        vec![MARKET.into()],
+        vec![owner],
+    ]);
+    let mut client = RpcTransport::unchecked(
+        "Test",
+        MONAD_CHAIN_ID,
+        config,
+        signer,
+        CONTRACT.into(),
+        topics,
+    )
+    .unwrap();
     client.sender.start_nonces_at(0);
     client.head = 9;
     client.next_block = 10;
@@ -26,7 +43,7 @@ fn client(url: String) -> CrystalRpcTransport {
 }
 
 /// Report each finished send on a channel, so a test can wait for it.
-fn on_send_done(client: &mut CrystalRpcTransport) -> mpsc::Receiver<()> {
+fn on_send_done(client: &mut RpcTransport) -> mpsc::Receiver<()> {
     let (done_tx, done_rx) = mpsc::channel();
     let done_tx = std::sync::Mutex::new(done_tx);
     client.on_send_done(std::sync::Arc::new(move || {
@@ -197,9 +214,9 @@ fn a_block_missing_our_own_logs_is_retried() {
         ("eth_getLogs", json!({"result":[]})),
     ]);
     let mut client = client(url);
-    let filter = client.log_filter().unwrap();
+    let filter = client.log_filter();
     let mut receipt = executed(&hash, 10, "0x1");
-    receipt["logs"] = json!([{"address": super::super::DEFAULT_ROUTER,
+    receipt["logs"] = json!([{"address": CONTRACT,
         "topics": [filter[0][1], filter[1], filter[2]]}]);
     client
         .pending
@@ -226,9 +243,9 @@ fn our_unfiltered_logs_do_not_hold_polling() {
         ("eth_getLogs", json!({"result":[]})),
     ]);
     let mut client = client(url);
-    let filter = client.log_filter().unwrap();
+    let filter = client.log_filter();
     let mut receipt = executed(&hash, 10, "0x1");
-    receipt["logs"] = json!([{"address": super::super::DEFAULT_ROUTER,
+    receipt["logs"] = json!([{"address": CONTRACT,
         "topics": [filter[0][1], filter[1], format!("0x{:064x}", 9)],
         "data": "0x", "logIndex": "0x0"}]);
     client
@@ -466,58 +483,20 @@ fn a_reorg_stops_before_loading_new_events() {
     server.join().unwrap();
 }
 
-fn word(value: u128) -> String {
-    format!("{value:064x}")
-}
-
-fn address_word(address: &str) -> String {
-    format!("{:0>64}", address.trim_start_matches("0x"))
-}
-
-/// `getMarket` decodes by position: quote token, base token, market type, then
-/// scale factor, tick, max price, and min size at words 5 to 8.
+/// The filter takes one value as a string, several as an array, and any as
+/// null; a log matches when every constrained position does.
 #[test]
-fn fetches_market_parameters_from_the_router() {
-    let quote = "0x00000000000000000000000000000000000000aa";
-    let base = "0x00000000000000000000000000000000000000bb";
-    let mut words = vec![
-        address_word(quote),
-        address_word(base),
-        word(1),
-        word(0),
-        word(0),
-        word(1_000_000_000_000_000_000_000),
-        word(1),
-        word(1_000_000_000_000_000),
-        word(5_000_000),
-    ];
-    words.resize(14, word(0));
-    let (url, server) = mock_rpc(vec![
-        (
-            "eth_call",
-            json!({"result": format!("0x{}", words.concat())}),
-        ),
-        ("eth_call", json!({"result": format!("0x{}", word(6))})),
-        ("eth_call", json!({"result": format!("0x{}", word(18))})),
+fn log_topics_match_as_get_logs_filters() {
+    let topics = LogTopics(vec![
+        vec![EVENT_A.into(), EVENT_B.into()],
+        vec![],
+        vec![MARKET.into()],
     ]);
-
-    let params = CrystalMarketParams::fetch(
-        &url,
-        super::super::DEFAULT_ROUTER,
-        super::super::MON_USDC_MARKET,
-        InstrumentId::from("CRYSTAL.MONUSDC"),
-    )
-    .unwrap();
-
-    assert_eq!(params.quote_decimals, 6);
-    assert_eq!(params.base_decimals, 18);
-    assert_eq!(params.market_type, 1);
-    assert_eq!(params.scale_factor, 1_000_000_000_000_000_000_000);
-    assert_eq!(params.tick_size, 1);
-    assert_eq!(params.max_price, 1_000_000_000_000_000);
-    assert_eq!(params.min_size, 5_000_000);
-    let calls = server.join().unwrap();
-    // The decimals reads go to the token contracts the market names.
-    assert_eq!(calls[1][0]["to"], quote);
-    assert_eq!(calls[2][0]["to"], base);
+    assert_eq!(topics.to_json(), json!([[EVENT_A, EVENT_B], null, MARKET]));
+    let upper = MARKET.to_ascii_uppercase().replace("0X", "0x");
+    assert!(topics.matches(&json!([EVENT_B, "0x01", upper])));
+    assert!(!topics.matches(&json!([EVENT_B, "0x01", EVENT_A])));
+    assert!(!topics.matches(&json!([EVENT_B])));
+    // Topic-0 alone, as Perpl filters.
+    assert!(LogTopics(vec![vec![EVENT_A.into()]]).matches(&json!([EVENT_A, MARKET])));
 }

@@ -6,7 +6,7 @@ pub(super) fn apply(
     params: &CrystalMarketParams,
     router: &str,
     owner: &str,
-    receipt: CrystalReceipt,
+    receipt: ChainReceipt,
 ) -> Result<Vec<OrderEvent>> {
     let pending = state.pending.remove(&receipt.transaction_hash);
     let timestamp = receipt.timestamp;
