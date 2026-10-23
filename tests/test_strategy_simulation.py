@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from collections import Counter
 import csv
 import os
 import json
@@ -693,6 +694,106 @@ class StrategySimulationTests(unittest.TestCase):
             self.assertEqual(len(cancel_action_ids), 7)
             self.assertEqual(len(cancel_accepted_ids - cancel_action_ids), 172)
 
+    def test_kuru_coinbase_levels_quoter_simulation_matches_fixtures(self) -> None:
+        cargo = shutil.which("cargo")
+        if cargo is None:
+            self.skipTest("cargo is required to run the Rust simulation backend")
+
+        expected_dir = (
+            self.FIXTURES / "simulations/kuru_coinbase_levels_2026-06-29_010000_011457"
+        )
+        with TemporaryDirectory() as tmp:
+            output = SimulationOutput(
+                actions_csv=Path(tmp) / "actions.csv",
+                responses_csv=Path(tmp) / "responses.csv",
+            )
+
+            simulation = self._levels_simulation(output)
+            depth_id = simulation.strategy.actors[1].id
+            result = simulation.run(self.REPO_ROOT, cargo=cargo)
+
+            strategy_json = json.loads((Path(tmp) / "strategy.json").read_text())
+            self.assertNotIn("num_levels", strategy_json["actors"][0])
+            self.assertEqual(strategy_json["actors"][1]["num_levels"], 3)
+            self.assertEqual(strategy_json["actors"][1]["level_spacing"], 0.00001)
+            self.load_result_fixture(expected_dir, json.dumps(result.summary))
+            self.assert_summary_pnl_identity(result.summary)
+            self.assert_matches_path(output.actions_csv, expected_dir / "actions.csv")
+            self.assert_matches_path(output.responses_csv, expected_dir / "responses.csv")
+            self.assert_matches_path(output.states_csv_path, expected_dir / "states.csv")
+            with output.actions_csv.open() as handle:
+                action_rows = list(csv.DictReader(handle))
+            with output.responses_csv.open() as handle:
+                response_rows = list(csv.DictReader(handle))
+
+        depth_actions = [row for row in action_rows if row["actor_id"] == depth_id]
+        depth_submits = [row for row in depth_actions if row["action_type"] == "submit"]
+        self.assertEqual(
+            {row["action_type"] for row in depth_actions}, {"submit", "cancel"}
+        )
+        # Every depth order sits on the 10-tick grid.
+        for row in depth_submits:
+            levels = float(row["price"]) / 0.00001
+            self.assertAlmostEqual(levels, round(levels), places=6, msg=row)
+
+        # Replay the depth quoter's orders. An order counts toward its side
+        # from its submit until its cancel is sent or it leaves the book;
+        # neither side ever holds more than three.
+        closed_responses = {"cancel_accepted", "rejected", "expired"}
+        events = [
+            (int(row["timestamp"]), 1, row["action_type"], row)
+            for row in depth_actions
+        ] + [
+            (int(row["timestamp"]), 0, row["response_type"], row)
+            for row in response_rows
+            if row["actor_id"] == depth_id
+        ]
+        live: dict[str, set[str]] = {"buy": set(), "sell": set()}
+        cycle_counts: dict[tuple[int, str], dict[str, int]] = {}
+        for timestamp, _, kind, row in sorted(events, key=lambda e: e[:2]):
+            orders = live[row["side"]]
+            order_id = row["internal_order_id"]
+            if kind == "submit":
+                orders.add(order_id)
+            elif kind == "cancel" or kind in closed_responses:
+                orders.discard(order_id)
+            elif kind == "fill" and float(row["remaining_quantity"]) == 0:
+                orders.discard(order_id)
+            if kind in ("submit", "cancel"):
+                counts = cycle_counts.setdefault((timestamp, row["side"]), {})
+                counts[kind] = counts.get(kind, 0) + 1
+            self.assertLessEqual(len(orders), 3, (timestamp, row))
+
+        # (cancels, submits) per side per decision. Moving out by one level
+        # cancels the innermost order and leaves num_levels - 1, which
+        # moving back in tops up with one submit and no cancel; moving in
+        # from a full ladder cancels the order left outside it. Only a ladder
+        # short of num_levels - 1 is refilled outward, and only an emptied
+        # one is rebuilt to num_levels.
+        moves = Counter(
+            (counts.get("cancel", 0), counts.get("submit", 0))
+            for counts in cycle_counts.values()
+        )
+        self.assertEqual(
+            moves,
+            {
+                (0, 3): 2,  # the opening ladders
+                (1, 0): 6,  # out by one, or a sell pulled at max_position
+                (0, 1): 12,  # back in from num_levels - 1, or a refill
+                (1, 1): 20,  # in by one from a full ladder
+                (2, 1): 4,  # out by two from a full ladder
+                (2, 2): 1,  # in by two
+                (2, 3): 1,  # every order stale: rebuilt
+            },
+        )
+        # The depth quoter only moves when its grid level changes, so it
+        # sends far fewer messages than the tight single-level quoter.
+        cancels = Counter(
+            row["actor_id"] for row in action_rows if row["action_type"] == "cancel"
+        )
+        self.assertEqual(cancels[depth_id], 38)
+        self.assertEqual(sum(cancels.values()) - cancels[depth_id], 195)
+
     def test_kuru_coinbase_multi_strategy_simulation_keeps_liquidity_separate(self) -> None:
         cargo = shutil.which("cargo")
         if cargo is None:
@@ -1321,6 +1422,57 @@ class StrategySimulationTests(unittest.TestCase):
                 submit_latency_to_md_ms=400,
                 cancel_latency_to_md_ms=400,
                 modify_latency_to_md_ms=800,
+            ),
+            instruments=["KURU.MONUSDC", "COINBASE.MONUSD"],
+            tick_sizes={"KURU.MONUSDC": 0.000001},
+        )
+
+    def _levels_simulation(self, output: SimulationOutput) -> StrategySimulation:
+        """A tight single-level Quoter beside a three-level depth Quoter.
+
+        The depth Quoter quotes wider, on a 10-tick level spacing, with a
+        maintain and improve band wide enough that the Coinbase midpoint
+        flickering by one of its ticks does not move the ladder.
+        """
+        valuation = Midpoint("COINBASE.MONUSD")
+        common_params = {
+            "valuation": valuation,
+            "instrument": "KURU.MONUSDC",
+            "quantity": 1000,
+            "max_position": 20_000,
+            "prop_skew_entry": 0,
+            "prop_skew_exit": 0,
+            "price_change_mode": "cancel_and_submit",
+        }
+        tight = Quoter(baseline_edge_bps=1, prop_maintain=0, **common_params)
+        depth = Quoter(
+            baseline_edge_bps=4,
+            prop_maintain=0.5,
+            prop_improve=1,
+            num_levels=3,
+            level_spacing=0.00001,
+            **common_params,
+        )
+        strategy = Strategy(
+            actors=[tight, depth],
+            pnl_mark_signal=valuation,
+            pnl_monitor_params={
+                "drawdown_reduce": 500,
+                "drawdown_shutdown": 1000,
+                "pnl_mark_resume_delay_seconds": 0,
+            },
+            max_short_position=20_000,
+        )
+        return StrategySimulation(
+            strategy=strategy,
+            market_data_root=self.FIXTURES / "market_data",
+            start_ns=self.START_NS,
+            end_ns=self.END_NS,
+            output=output,
+            simulator=SimulatorConfig(
+                "KURU.MONUSDC",
+                submit_latency_to_md_ms=400,
+                cancel_latency_to_md_ms=400,
             ),
             instruments=["KURU.MONUSDC", "COINBASE.MONUSD"],
             tick_sizes={"KURU.MONUSDC": 0.000001},
