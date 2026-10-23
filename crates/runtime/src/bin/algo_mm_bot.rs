@@ -60,6 +60,8 @@ use live::run_live;
 use live::{CancelRejectPolicy, live_error_after_shutdown_result};
 use worker_live::worker_live_runtime;
 
+/// The commit this binary was built from; see `crates/build_git_commit.rs`.
+const GIT_COMMIT: &str = env!("ALGO_MM_GIT_COMMIT");
 const SHUTDOWN_POLL_INTERVAL: Duration = Duration::from_millis(250);
 const STRATEGY_STATUS_INTERVAL: Duration = Duration::from_millis(250);
 const LIVE_NATS_POLL_TIMEOUT: Duration = Duration::from_millis(100);
@@ -524,7 +526,7 @@ fn run_shadow_live(
     }
 
     println!(
-        "shadow-live connecting to {} subscribed to {}",
+        "shadow-live git_commit={GIT_COMMIT} connecting to {} subscribed to {}",
         settings.nats_label,
         subjects.join(",")
     );
@@ -533,6 +535,10 @@ fn run_shadow_live(
     let mut stats = ShadowLiveStats::default();
     let comms = start_strategy_comms(config, prod_strategy_id, &settings)?;
     runtime.strategy_log.attach(&comms);
+    runtime.strategy_log.info(
+        now_timestamp_ns(),
+        format!("started at git commit {GIT_COMMIT}"),
+    );
     runtime.publish_status_force(&comms, now_timestamp_ns());
 
     // However the loop ends, the strategy log's tail is only worth having if it

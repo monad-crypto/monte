@@ -1,5 +1,11 @@
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
+    eprintln!(
+        "{} git_commit={}",
+        env!("CARGO_BIN_NAME"),
+        env!("ALGO_MM_GIT_COMMIT")
+    );
+
     // A read-only report of what a live resume would recover, for when recording
     // says it is starting from an empty book and does not say why.
     if std::env::args().any(|arg| arg == "--explain-seed") {
