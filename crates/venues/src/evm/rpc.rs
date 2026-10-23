@@ -10,12 +10,13 @@ use std::time::Duration;
 /// A failed JSON-RPC call. `may_be_live` is set when the request may have
 /// reached the node without a usable answer, so a sent transaction must still
 /// be polled. `code` is the JSON-RPC error code when the node answered with an
-/// error.
+/// error, and `data` its error data, such as a revert's.
 #[derive(Debug)]
 pub(crate) struct RpcCallError {
     pub(crate) message: String,
     pub(crate) may_be_live: bool,
     pub(crate) code: Option<i64>,
+    pub(crate) data: Option<Value>,
 }
 
 impl From<RpcCallError> for EvmError {
@@ -40,6 +41,8 @@ struct Envelope<T> {
 struct NodeError {
     code: i64,
     message: String,
+    #[serde(default)]
+    data: Option<Value>,
 }
 
 /// One JSON-RPC call; `Ok(None)` when the node answers with a null result.
@@ -64,6 +67,7 @@ pub(crate) fn post_json_rpc_with_timeout<T: for<'de> Deserialize<'de>>(
         message,
         may_be_live,
         code: None,
+        data: None,
     };
     let payload = json!({"jsonrpc": "2.0", "id": 1, "method": method, "params": params});
     let mut request = http.post(url).json(&payload);
@@ -100,6 +104,7 @@ pub(crate) fn post_json_rpc_with_timeout<T: for<'de> Deserialize<'de>>(
             ),
             may_be_live: false,
             code: Some(node_error.code),
+            data: node_error.data,
         });
     }
     Ok(envelope.result)
@@ -168,5 +173,24 @@ impl JsonRpc {
             json!([{"to": to, "data": hex_data(data)}, "latest"]),
         )?;
         decode_hex_data(&result)
+    }
+
+    /// [`Self::eth_call`], with a revert that carries data, such as a custom
+    /// error, as `Ok(Err(data))`.
+    pub(crate) fn try_eth_call(
+        &self,
+        to: &str,
+        data: &[u8],
+    ) -> Result<Result<Vec<u8>, Vec<u8>>, EvmError> {
+        let params = json!([{"to": to, "data": hex_data(data)}, "latest"]);
+        match self.nullable::<String>("eth_call", params) {
+            Ok(Some(result)) => Ok(Ok(decode_hex_data(&result)?)),
+            Ok(None) => Err(EvmError::new("rpc eth_call returned no result")),
+            Err(RpcCallError {
+                data: Some(Value::String(revert)),
+                ..
+            }) => Ok(Err(decode_hex_data(&revert)?)),
+            Err(error) => Err(error.into()),
+        }
     }
 }

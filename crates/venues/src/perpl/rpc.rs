@@ -3,7 +3,7 @@
 use super::abi::{read_u64, read_u128};
 use super::events::others_topics;
 use super::{PerplMarketParams, Result, error};
-use crate::evm::abi::{address_word, encode_call, uint_word};
+use crate::evm::abi::{address_word, encode_call, function_selector, uint_word};
 use crate::evm::fees::FeeCaps;
 use crate::evm::hex::parse_contract_address;
 use crate::evm::transport::{
@@ -133,22 +133,35 @@ struct ChainAccount {
     frozen: bool,
 }
 
+/// What `getAccountByAddr` reverts with for an address with no account.
+const ACCOUNT_DOES_NOT_EXIST: &str = "AccountDoesNotExist(address)";
+
 impl ChainAccount {
-    fn read(transport: &RpcTransport, owner: &str) -> Result<Self> {
+    /// `None` when the address has no account.
+    fn read(rpc: &JsonRpc, exchange: &str, owner: &str) -> Result<Option<Self>> {
         let owner = parse_contract_address(owner)?;
-        let data = transport.eth_call(&encode_call(
-            "getAccountByAddr(address)",
-            &[address_word(&owner)],
-        ))?;
+        let call = encode_call("getAccountByAddr(address)", &[address_word(&owner)]);
+        let data = match rpc.try_eth_call(exchange, &call)? {
+            Ok(data) => data,
+            Err(revert) if revert.starts_with(&function_selector(ACCOUNT_DOES_NOT_EXIST)) => {
+                return Ok(None);
+            }
+            Err(revert) => {
+                return Err(error(format!(
+                    "Perpl getAccountByAddr reverted with 0x{}",
+                    hex::encode(revert)
+                )));
+            }
+        };
         if data.len() != 9 * 32 {
             return Err(error("Perpl getAccountByAddr ABI mismatch"));
         }
         let words: Vec<_> = data.chunks_exact(32).collect();
-        Ok(Self {
+        Ok(Some(Self {
             id: read_u64(words[0])?,
             locked_balance: read_u128(words[2])?,
             frozen: read_u64(words[3])? != 0,
-        })
+        }))
     }
 }
 
@@ -193,12 +206,18 @@ pub(super) fn connect(
     if perpetual.status == PAUSED {
         return Err(error(format!("Perpl market {} is paused", params.perp_id)));
     }
-    let account = ChainAccount::read(&transport, &transport.address())?;
-    if account.id == 0 {
-        return Err(error(
-            "this key has no Perpl account; create one and deposit collateral first",
-        ));
-    }
+    let account = ChainAccount::read(
+        transport.json_rpc(),
+        &exchange_address,
+        &transport.address(),
+    )?
+    .filter(|account| account.id != 0)
+    .ok_or_else(|| {
+        error(format!(
+            "{} has no Perpl account; create one and deposit collateral first",
+            transport.address()
+        ))
+    })?;
     if account.frozen {
         return Err(error(format!("Perpl account {} is frozen", account.id)));
     }
@@ -282,6 +301,34 @@ mod tests {
                 collateral_decimals: 6,
             }
         );
+        server.join().unwrap();
+    }
+
+    /// The exchange reverts with `AccountDoesNotExist` rather than return an
+    /// empty account.
+    #[test]
+    fn an_address_with_no_account_reads_as_none() {
+        let owner = "0x000000000000000000000000000000000000dead";
+        let revert = format!(
+            "0x{}{}",
+            hex::encode(function_selector(ACCOUNT_DOES_NOT_EXIST)),
+            &word(0xdead)
+        );
+        let (url, server) = mock_rpc(vec![
+            (
+                "eth_call",
+                json!({"error": {"code": 3, "message": "execution reverted", "data": revert}}),
+            ),
+            (
+                "eth_call",
+                json!({"error": {"code": 3, "message": "execution reverted", "data": "0x12345678"}}),
+            ),
+        ]);
+        let rpc = JsonRpc::new(url, None).unwrap();
+        let exchange = super::super::DEFAULT_EXCHANGE;
+        assert!(ChainAccount::read(&rpc, exchange, owner).unwrap().is_none());
+        // Any other revert is an error, not a missing account.
+        assert!(ChainAccount::read(&rpc, exchange, owner).is_err());
         server.join().unwrap();
     }
 
