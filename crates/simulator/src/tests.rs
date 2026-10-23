@@ -4,7 +4,7 @@ use algo_mm_core::{
     ActorId, InstrumentId, InternalOrderId, OrderId, OrderType, Side, TimeInForce, Timestamp,
     VenueOrderId,
 };
-use algo_mm_engine::{BookSnapshot, KuruTradeOrderUpdate, MarketDataUpdate};
+use algo_mm_engine::{BookSnapshot, KuruTradeOrderUpdate, MarketDataUpdate, PerplSourceEventType};
 use algo_mm_execution::{
     CANCEL_BATCH_ROLLBACK_REASON, CancelOrderRequest, ExecutionVenue, FillLiquidity, Gateway,
     GenericCancel, GenericOrder, GenericReplace, OrderEvent, REPLACED_ORDER_GONE_REASON,
@@ -586,6 +586,100 @@ fn post_only_submit_rejects_instead_of_crossing_resting_liquidity() {
 }
 
 #[test]
+fn trade_removes_stale_real_orders_so_post_only_bids_rest() {
+    // A book snapshot can carry an order whose removal was missed: here an ask
+    // at 50 under a market trading near 100. The strategy's feed drops it at
+    // the first trade, so the simulator must too, or every post-only bid above
+    // 50 is rejected for crossing it.
+    let mut simulator = perpl_simulator();
+    simulator.on_book_snapshot(&BookSnapshot::new(
+        0,
+        PERPL,
+        vec![FeedBookLevel::new(99.0, vec![BookOrder::new("bid", 1.0)])],
+        vec![
+            FeedBookLevel::new(50.0, vec![BookOrder::new("stale-ask", 1.0)]),
+            FeedBookLevel::new(101.0, vec![BookOrder::new("ask", 1.0)]),
+        ],
+    ));
+    simulator
+        .submit(post_only_bid("before-trade", 1, 100.0))
+        .unwrap();
+    simulator.advance_to(1);
+    assert_eq!(
+        simulator.poll_order_events(),
+        vec![OrderEvent::Rejected {
+            timestamp: 1,
+            internal_order_id: InternalOrderId::from("before-trade"),
+            reason: RejectReason::PostOnlyWouldCrossRestingLiquidity
+                .id()
+                .to_owned(),
+            transaction_hash: None,
+        }]
+    );
+
+    simulator.on_market_data_update(&MarketDataUpdate::trade_update(
+        PERPL,
+        TradeUpdate::new(2, Side::Buy, 101.0, 0.5),
+    ));
+    assert!(simulator.real_queue(Side::Sell, 50.0).is_empty());
+    assert_eq!(
+        simulator.real_queue(Side::Sell, 101.0),
+        vec![OrderId::from("ask")]
+    );
+    assert_eq!(
+        simulator.real_queue(Side::Buy, 99.0),
+        vec![OrderId::from("bid")]
+    );
+
+    simulator
+        .submit(post_only_bid("after-trade", 3, 100.0))
+        .unwrap();
+    simulator.advance_to(3);
+    assert_eq!(
+        simulator.poll_order_events(),
+        vec![OrderEvent::Accepted {
+            timestamp: 3,
+            internal_order_id: InternalOrderId::from("after-trade"),
+            venue_order_id: VenueOrderId::from("sim-1"),
+            transaction_hash: None,
+        }]
+    );
+}
+
+#[test]
+fn resting_order_removes_stale_real_orders_on_the_other_side() {
+    let mut simulator = perpl_simulator();
+    simulator.on_book_snapshot(&BookSnapshot::new(
+        0,
+        PERPL,
+        vec![
+            FeedBookLevel::new(150.0, vec![BookOrder::new("stale-bid", 1.0)]),
+            FeedBookLevel::new(99.0, vec![BookOrder::new("bid", 1.0)]),
+        ],
+        vec![FeedBookLevel::new(101.0, vec![BookOrder::new("ask", 1.0)])],
+    ));
+    simulator.on_market_data_update(&MarketDataUpdate::perpl_order_update(
+        PERPL,
+        PerplSourceEventType::OrderPlaced,
+        OrderBookUpdate::new(
+            BookUpdate::new(2, Side::Sell, 102.0, 0.0, 2.0),
+            "new-ask",
+            2.0,
+        ),
+    ));
+
+    assert!(simulator.real_queue(Side::Buy, 150.0).is_empty());
+    assert_eq!(
+        simulator.real_queue(Side::Buy, 99.0),
+        vec![OrderId::from("bid")]
+    );
+    assert_eq!(
+        simulator.real_queue(Side::Sell, 102.0),
+        vec![OrderId::from("new-ask")]
+    );
+}
+
+#[test]
 fn post_only_submit_reports_crossing_simulated_only_liquidity() {
     let mut simulator = simulator(0, 0);
     let passive_order_id = InternalOrderId::from("passive-sell");
@@ -1029,6 +1123,21 @@ fn market_data_update_entrypoint_processes_order_stream() {
         simulator.real_queue(Side::Buy, 100.0),
         vec![OrderId::from("real-a")]
     );
+}
+
+const PERPL: &str = "PERPL.BTCAUSDP";
+
+fn perpl_simulator() -> OrderBookExchangeSimulator {
+    OrderBookExchangeSimulator::new(PERPL, OrderBookExchangeSimulatorConfig::new(0, 0))
+}
+
+fn post_only_bid(internal_order_id: &str, timestamp: Timestamp, price: f64) -> SubmitOrderRequest {
+    SubmitOrderRequest {
+        timestamp,
+        post_only: true,
+        price,
+        ..submit_request(internal_order_id, PERPL, Side::Buy)
+    }
 }
 
 fn simulator(

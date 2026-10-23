@@ -15,16 +15,18 @@ use algo_mm_core::{
     InstrumentId, InternalOrderId, OrderId, OrderType, Side, TimeInForce, Timestamp, VenueOrderId,
 };
 use algo_mm_engine::{
-    BookSnapshot, MarketDataPacket, MarketDataUpdate, MarketDataUpdatePayload, TradeOrderUpdate,
+    BookSnapshot, MarketDataPacket, MarketDataUpdate, MarketDataUpdatePayload, SourceExchange,
+    TradeOrderUpdate,
 };
 use algo_mm_execution::{
     CancelOrderRequest, ExecutionError, ExecutionVenue, FillLiquidity, Gateway, GenericCancel,
     GenericOrder, GenericReplace, OrderEvent, ReplaceOrderRequest, SubmitOrderRequest,
 };
-use algo_mm_feed::{BookOrder, FeedBookLevel, OrderBookUpdate, TradeUpdate};
+use algo_mm_feed::{BookOrder, CrossingEvidence, FeedBookLevel, OrderBookUpdate, TradeUpdate};
 use std::{
     collections::{BTreeMap, BTreeSet, VecDeque},
     io,
+    ops::Bound,
     path::Path,
 };
 
@@ -116,6 +118,9 @@ enum CrossedRealLiquidity {
 pub struct OrderBookExchangeSimulator {
     instrument: InstrumentId,
     config: OrderBookExchangeSimulatorConfig,
+    /// Whether the venue is order-by-order, so updates remove the real orders
+    /// they prove stale, as the strategy's feed does.
+    removes_stale_orders: bool,
     next_request_sequence: u64,
     next_exchange_order_sequence: u64,
     next_fill_sequence: u64,
@@ -143,8 +148,10 @@ impl OrderBookExchangeSimulator {
         config: OrderBookExchangeSimulatorConfig,
     ) -> Self {
         config.assert_valid();
+        let instrument = instrument.into();
         Self {
-            instrument: instrument.into(),
+            removes_stale_orders: SourceExchange::from_instrument(&instrument).is_order_by_order(),
+            instrument,
             config,
             next_request_sequence: 1,
             next_exchange_order_sequence: 1,
@@ -484,14 +491,48 @@ impl OrderBookExchangeSimulator {
             self.on_book_snapshot(snapshot);
             return;
         }
-        if self.on_trade_order_update(update) {
-            return;
+        if !self.on_trade_order_update(update) {
+            if let Some(trade) = update.as_trade_update() {
+                self.on_trade_update(update.instrument(), trade);
+            }
+            if let Some(order_update) = update.as_order_book_update() {
+                self.on_order_book_update(update.instrument(), order_update);
+            }
         }
-        if let Some(trade) = update.as_trade_update() {
-            self.on_trade_update(update.instrument(), trade);
+        if self.removes_stale_orders {
+            for evidence in update.crossing_evidence().into_iter().flatten() {
+                self.remove_real_orders_crossed_by(evidence);
+            }
         }
-        if let Some(order_update) = update.as_order_book_update() {
-            self.on_order_book_update(update.instrument(), order_update);
+    }
+
+    /// Drop the real orders `evidence` proves stale, by the rule the
+    /// strategy's feed applies (`Feed::remove_stale_orders`). Without it a
+    /// stale order the feed no longer shows would keep rejecting post-only
+    /// orders that cross it and absorb fills ahead of ours. Simulated orders
+    /// queued behind a removed order move up, as on a cancel.
+    fn remove_real_orders_crossed_by(&mut self, evidence: CrossingEvidence) {
+        // Level keys sort by side, then price, so the orders evidence at P can
+        // cross are the bids above P and the asks below it.
+        let (CrossingEvidence::Trade { price } | CrossingEvidence::RestingOrder { price, .. }) =
+            evidence;
+        let first_ask = LevelKey::new(Side::Sell, 0.0);
+        let bids_above = (
+            Bound::Excluded(LevelKey::new(Side::Buy, price)),
+            Bound::Excluded(first_ask),
+        );
+        let asks_below = (
+            Bound::Included(first_ask),
+            Bound::Excluded(LevelKey::new(Side::Sell, price)),
+        );
+        let stale = [bids_above, asks_below]
+            .into_iter()
+            .flat_map(|range| self.real_queues.range(range))
+            .filter(|(key, _)| evidence.crosses(key.side(), key.price()))
+            .flat_map(|(key, queue)| queue.iter().map(|order_id| (order_id.clone(), *key)))
+            .collect::<Vec<_>>();
+        for (order_id, key) in stale {
+            self.remove_real_order_from_key(&order_id, key);
         }
     }
 

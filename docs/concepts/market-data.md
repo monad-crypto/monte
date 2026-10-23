@@ -178,6 +178,9 @@ The removal happens in the consumer's feed (`Feed::remove_stale_orders`), which
 signal sampling, simulation, and live trading all share, so replay and live
 remove the same orders without any correction being published. The live runtime
 logs each removal as a `WARN` line in the strategy log, which the viewer shows.
+The exchange simulator keeps its own copy of the book for queue positions and
+applies the same rule to it, so a stale order cannot reject a simulated
+post-only order or take a fill after the feed has dropped it.
 Every order-by-order recorder also removes these orders from the state used
 for new snapshots and checkpoints, by the same rule, so later snapshots do not
 restore them.

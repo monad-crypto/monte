@@ -48,6 +48,14 @@ If a real order is removed, simulated orders attached behind it are reanchored
 behind the previous real order at that level. If there was no previous real
 order, they become front-of-level orders.
 
+On order-by-order venues, each update also removes the real orders it proves
+stale, by the rule the strategy's feed applies (see
+[Removing stale orders](../../docs/concepts/market-data.md#removing-stale-orders-in-order-by-order-sources)):
+a trade at P removes real bids above P and real asks below P, and an order left
+resting at P removes real orders on the other side that cross it. Without this,
+a stale order that a book snapshot carried would stay in the simulator's book
+after the feed dropped it, rejecting every post-only order that crosses it.
+
 ## Passive Fills
 
 Passive simulated orders fill from source trades in two ways.
