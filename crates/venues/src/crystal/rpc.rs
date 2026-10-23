@@ -8,7 +8,7 @@ use crate::evm::fees::{FeeCaps, GasFees};
 use crate::evm::hex::parse_hex_u64;
 use crate::evm::nonce::{NonceSequence, is_nonce_error};
 pub(super) use crate::evm::rpc::JsonRpc;
-use crate::evm::sync_send::{SendOutcome, SignedTransaction, SyncSender};
+use crate::evm::sync_send::{MAX_SEND_DURATION, SendOutcome, SignedTransaction, SyncSender};
 use crate::kuru::{Eip1559Transaction, EvmLocalSigner};
 use algo_mm_core::{ActionLifecycleTimestamps, InstrumentId};
 use algo_mm_execution::ExecutionError;
@@ -170,8 +170,14 @@ impl CrystalRpcTransport {
     pub fn new(config: CrystalRpcConfig, params: &CrystalMarketParams) -> Result<Self> {
         params.validate()?;
         address(&config.router_address)?;
-        if config.fees.validate().is_err() || config.pending_timeout.is_zero() {
+        if config.fees.validate().is_err() {
             return Err(error("invalid Crystal RPC limits"));
+        }
+        if config.pending_timeout <= MAX_SEND_DURATION {
+            return Err(error(format!(
+                "Crystal pending timeout must exceed {}s, the longest a send can run",
+                MAX_SEND_DURATION.as_secs()
+            )));
         }
         let signer = EvmLocalSigner::from_private_key_hex(&config.private_key_hex)
             .map_err(|_| error("invalid EVM signing key"))?;
@@ -352,6 +358,36 @@ impl CrystalRpcTransport {
         self.fault.clone().map_or(Ok(()), Err)
     }
 
+    /// The `eth_getLogs` topics for this account's order events on this market:
+    /// any of the three event signatures, then the market, then the owner.
+    fn log_filter(&self) -> Result<Value> {
+        let signatures: Vec<_> = [ORDERS, FILL, TRADE]
+            .iter()
+            .map(|s| format!("0x{}", hex::encode(signature(s))))
+            .collect();
+        Ok(json!([
+            signatures,
+            format!("0x{}", hex::encode(address(&self.market)?)),
+            format!("0x{}", hex::encode(address(&self.address())?)),
+        ]))
+    }
+
+    /// Whether `eth_getLogs` with `filter` returns `log`.
+    fn matches_filter(&self, log: &Value, filter: &Value) -> bool {
+        let same = |a: &Value, b: &Value| {
+            a.as_str()
+                .zip(b.as_str())
+                .is_some_and(|(a, b)| a.eq_ignore_ascii_case(b))
+        };
+        let topics = &log["topics"];
+        same(&log["address"], &json!(self.config.router_address))
+            && filter[0]
+                .as_array()
+                .is_some_and(|signatures| signatures.iter().any(|s| same(&topics[0], s)))
+            && same(&topics[1], &filter[1])
+            && same(&topics[2], &filter[2])
+    }
+
     /// Ask for the receipts of sends that got none, and check every pending
     /// transaction's deadline. Returns the receipts by block, and the last
     /// block polling may load without passing a transaction still unaccounted
@@ -486,31 +522,67 @@ impl CrystalTransport for CrystalRpcTransport {
         let stop = limit.min(self.next_block.saturating_add(MAX_BLOCKS_PER_POLL - 1));
         let mut output = Vec::new();
         let mut anchor = self.anchor.clone();
+        let mut loaded = None;
+        // Set when a block is not ready on the node that answered, to retry soon.
+        let mut retry = false;
         for block in self.next_block..=stop {
             let header = self.rpc(
                 "eth_getBlockByNumber",
                 json!([format!("0x{block:x}"), false]),
             )?;
+            if header.is_null() {
+                // Behind a load balancer, this node has not seen the head yet.
+                retry = true;
+                break;
+            }
             let hash = string(&header, "hash")?;
-            if let Some((_, prev)) = &anchor {
-                if string(&header, "parentHash")? != prev {
-                    return Err(error("Crystal block parent mismatch"));
+            if let Some((_, prev)) = &anchor
+                && string(&header, "parentHash")? != prev
+            {
+                return Err(error("Crystal block parent mismatch"));
+            }
+            let receipts = pending_by_block.remove(&block).unwrap_or_default();
+            let stale: Vec<String> = receipts
+                .iter()
+                .filter(|receipt| receipt["blockHash"].as_str() != Some(hash))
+                .filter_map(|receipt| receipt["transactionHash"].as_str().map(str::to_owned))
+                .collect();
+            if !stale.is_empty() {
+                // The node that ran the send saw another block at this height.
+                // Ask for those receipts again rather than trust either.
+                for hash in stale {
+                    if let Some(pending) = self.pending.get_mut(&hash) {
+                        pending.state = SendState::Unconfirmed;
+                    }
                 }
+                retry = true;
+                break;
             }
             let timestamp = parse_hex_u64(string(&header, "timestamp")?)?
                 .checked_mul(1_000_000_000)
                 .ok_or_else(|| error("timestamp overflow"))?;
-            let topics: Vec<_> = [ORDERS, FILL, TRADE]
-                .iter()
-                .map(|s| format!("0x{}", hex::encode(signature(s))))
-                .collect();
-            let logs = self.rpc("eth_getLogs",json!([{"address":self.config.router_address,"blockHash":hash,"topics":[topics,
-                format!("0x{}",hex::encode(address(&self.market)?)),format!("0x{}",hex::encode(address(&self.address())?))]}]))?;
-            let mut transactions: BTreeMap<u64, CrystalReceipt> = BTreeMap::new();
-            for log in logs
+            let filter = self.log_filter()?;
+            let logs = self.rpc(
+                "eth_getLogs",
+                json!([{"address": self.config.router_address, "blockHash": hash, "topics": filter}]),
+            )?;
+            let logs = logs
                 .as_array()
-                .ok_or_else(|| error("invalid Crystal logs result"))?
-            {
+                .ok_or_else(|| error("invalid Crystal logs result"))?;
+            // A node answers `[]` for a block hash it does not have, so an empty
+            // answer is only trusted once the block is behind the head, and
+            // never when this account's own receipt has a log it should match.
+            let ours_logged = receipts.iter().any(|receipt| {
+                receipt["logs"]
+                    .as_array()
+                    .is_some_and(|logs| logs.iter().any(|log| self.matches_filter(log, &filter)))
+            });
+            if logs.is_empty() && (block >= head || ours_logged) {
+                retry = ours_logged;
+                break;
+            }
+            let mut transactions: BTreeMap<u64, CrystalReceipt> = BTreeMap::new();
+            for log in logs {
                 if string(log, "blockHash")? != hash {
                     return Err(error("Crystal log block mismatch"));
                 }
@@ -532,10 +604,7 @@ impl CrystalTransport for CrystalRpcTransport {
                         .map_err(|_| error("invalid Crystal log"))?,
                 );
             }
-            for receipt in pending_by_block.remove(&block).unwrap_or_default() {
-                if string(&receipt, "blockHash")? != hash {
-                    return Err(error("Crystal receipt block mismatch"));
-                }
+            for receipt in receipts {
                 let position = parse_hex_u64(string(&receipt, "transactionIndex")?)?;
                 let status = parse_hex_u64(string(&receipt, "status")?)?;
                 if status > 1 {
@@ -560,6 +629,7 @@ impl CrystalTransport for CrystalRpcTransport {
                 output.push(receipt);
             }
             anchor = Some((block, hash.to_owned()));
+            loaded = Some(block);
         }
         // Do not advance any cursor or drop pending hashes until the full poll
         // succeeds. This permits retries without losing earlier blocks.
@@ -567,13 +637,18 @@ impl CrystalTransport for CrystalRpcTransport {
             self.pending.remove(&receipt.transaction_hash);
         }
         self.anchor = anchor;
-        if stop >= self.next_block {
-            self.next_block = stop.checked_add(1).ok_or_else(|| error("block overflow"))?;
+        if let Some(block) = loaded {
+            self.next_block = block
+                .checked_add(1)
+                .ok_or_else(|| error("block overflow"))?;
         }
-        // More can load now if this poll hit its block cap, or a receipt is
-        // for a block this node has not reached. A send still in flight wakes
-        // the worker itself when it returns.
-        self.behind = stop < limit || pending_by_block.keys().any(|&block| block > head);
+        // More can load now if this poll hit its block cap, a block was not
+        // ready on the node that answered, or a receipt is for a block this
+        // node has not reached. A send still in flight wakes the worker itself
+        // when it returns.
+        self.behind = retry
+            || (loaded == Some(stop) && stop < limit)
+            || pending_by_block.keys().any(|&block| block > head);
         Ok(output)
     }
 

@@ -313,7 +313,8 @@ orders are freed. Fill ids are
   balances and `false` from the wallet through a router approval; the two need
   different funding, so neither is a default.
 - Optional: `router_address` (defaults to Crystal's mainnet router),
-  `pending_timeout_secs` (30), and `shutdown_grace_secs` (30). Unknown fields
+  `pending_timeout_secs` (30; it must exceed 22, the longest a send can run),
+  and `shutdown_grace_secs` (30). Unknown fields
   are rejected, including `confirmations` and `gas_limit_cap`, which older
   configs set: Crystal no longer waits for confirmations or estimates gas.
 - Market parameters (scale factor, tick, minimum size, token decimals) are read
@@ -362,7 +363,9 @@ Unlike Kuru, the runner does not derive fills from market-data trades, which
 would count each fill twice. Polling loads blocks in order and never past one
 that a send still in flight could land in, so the venue applies its own
 receipts and other users' fills in chain order. It polls when a send returns,
-and otherwise every 250 ms.
+and otherwise every 250 ms. A node answers an empty log list for a block it
+does not have yet, so an empty answer for the newest block waits for the next
+block, and a block missing this account's own logs is read again.
 
 Orders are reported as soon as their block executes, without waiting for
 confirmations. A reorg after that is not undone: polling detects it and fails.

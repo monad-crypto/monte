@@ -134,6 +134,12 @@ impl<T: CrystalTransport> Worker<T> {
         }
     }
 
+    fn report_timings(&mut self) {
+        for timed in self.venue.take_action_timings() {
+            self.output.time(timed.internal_order_id, timed.timing);
+        }
+    }
+
     /// Time a request answered without a send, so the strategy writes its
     /// action record.
     fn answered_locally(&self, command: &WorkerCommand) {
@@ -145,6 +151,7 @@ impl<T: CrystalTransport> Worker<T> {
 
     fn handle(&mut self, command: WorkerCommand) {
         if self.output.is_stopped() {
+            self.answered_locally(&command);
             return;
         }
         if let WorkerCommand::Replace(request) = &command {
@@ -168,21 +175,23 @@ impl<T: CrystalTransport> Worker<T> {
         };
         if let Err(fatal) = self.venue.check_health() {
             self.output.stop(fatal);
-            return;
+        } else {
+            self.output
+                .emit_all(command.rejected(now_timestamp_ns(), reason.message().to_owned()));
         }
-        self.output
-            .emit_all(command.rejected(now_timestamp_ns(), reason.message().to_owned()));
+        // Nothing was sent either way.
         self.answered_locally(&command);
     }
 
     fn poll(&mut self) {
         if self.output.is_stopped() {
+            // Sends in flight at the fatal still return; time them so their
+            // action records are written.
+            self.report_timings();
             return;
         }
         let polled = self.venue.try_poll();
-        for timed in self.venue.take_action_timings() {
-            self.output.time(timed.internal_order_id, timed.timing);
-        }
+        self.report_timings();
         match polled {
             Ok(events) => {
                 self.poll_failures = 0;

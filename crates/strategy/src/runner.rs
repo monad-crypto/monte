@@ -294,8 +294,10 @@ where
     pub fn poll_venue(
         &mut self,
     ) -> Result<Vec<StrategyEngineOrderEventCycle>, StrategyRunnerError<S::Error>> {
-        self.venue.check_health()?;
+        // Before the health check: a venue that has failed can still have
+        // timed requests whose records are waiting.
         self.write_ready_deferred_action_records()?;
+        self.venue.check_health()?;
         let mut cycles = Vec::new();
         let timed_events = self.venue.poll_with_timing();
         self.write_ready_deferred_action_records()?;
@@ -312,8 +314,10 @@ where
         fair_values: &BTreeMap<SignalId, SignalSnapshot>,
         books: &BTreeMap<InstrumentId, BookEvent>,
     ) -> Result<Vec<StrategyEngineOrderEventCycle>, StrategyRunnerError<S::Error>> {
-        self.venue.check_health()?;
+        // Before the health check: a venue that has failed can still have
+        // timed requests whose records are waiting.
         self.write_ready_deferred_action_records()?;
+        self.venue.check_health()?;
         let mut cycles = Vec::new();
         let timed_events = self.venue.poll_with_timing();
         self.write_ready_deferred_action_records()?;

@@ -13,6 +13,7 @@ use algo_mm_signals::SignalRegistry;
 #[derive(Default)]
 struct PartialVenue {
     timings: Vec<TimedActionLifecycle>,
+    unhealthy: bool,
 }
 
 impl ExecutionVenue for PartialVenue {
@@ -30,6 +31,12 @@ impl ExecutionVenue for PartialVenue {
     }
     fn poll_action_lifecycle_timestamps(&mut self) -> Vec<TimedActionLifecycle> {
         std::mem::take(&mut self.timings)
+    }
+    fn check_health(&mut self) -> Result<(), ExecutionError> {
+        if self.unhealthy {
+            return Err(ExecutionError::new("venue failed"));
+        }
+        Ok(())
     }
     fn send_batch(&mut self, requests: &[OrderRequest]) -> Result<(), BatchSendError> {
         // The buy-side transaction is queued; the sell-side transaction fails.
@@ -179,7 +186,9 @@ fn partial_batch_failure_preserves_both_legs_until_timing_arrives() {
             },
         ));
     }
-    runner.poll_venue().unwrap();
+    // The venue failing after it timed the sends must not lose their records.
+    runner.venue.unhealthy = true;
+    assert!(runner.poll_venue().is_err());
     assert!(runner.pending_action_records.is_empty());
     let written = runner.post_trade_sink.records();
     assert_eq!(written.len(), 2);

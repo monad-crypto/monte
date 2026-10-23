@@ -78,12 +78,15 @@ fn a_sync_receipt_is_returned_once_polling_reaches_its_block() {
 
     // The send went unanswered, so polling asks for the receipt by hash.
     let (url, server) = mock_rpc(vec![
-        ("eth_blockNumber", json!({"result":"0xa"})),
+        ("eth_blockNumber", json!({"result":"0xb"})),
         (
             "eth_getTransactionReceipt",
             json!({"result": executed(&hash, 10, "0x1")}),
         ),
         ("eth_getBlockByNumber", header(10)),
+        ("eth_getLogs", json!({"result":[]})),
+        // The head block's empty answer waits for the next block.
+        ("eth_getBlockByNumber", header(11)),
         ("eth_getLogs", json!({"result":[]})),
     ]);
     client.rpc = JsonRpc::new(url, None).unwrap();
@@ -104,8 +107,10 @@ fn a_sync_receipt_is_returned_once_polling_reaches_its_block() {
 fn a_receipt_from_the_send_needs_no_receipt_call() {
     let hash = format!("0x{:064x}", 7);
     let (url, server) = mock_rpc(vec![
-        ("eth_blockNumber", json!({"result":"0xa"})),
+        ("eth_blockNumber", json!({"result":"0xb"})),
         ("eth_getBlockByNumber", header(10)),
+        ("eth_getLogs", json!({"result":[]})),
+        ("eth_getBlockByNumber", header(11)),
         ("eth_getLogs", json!({"result":[]})),
     ]);
     let mut client = client(url);
@@ -133,12 +138,15 @@ fn a_receipt_from_the_send_needs_no_receipt_call() {
 fn a_partial_sync_receipt_is_fetched_in_full() {
     let hash = format!("0x{:064x}", 7);
     let (url, server) = mock_rpc(vec![
-        ("eth_blockNumber", json!({"result":"0xa"})),
+        ("eth_blockNumber", json!({"result":"0xb"})),
         (
             "eth_getTransactionReceipt",
             json!({"result": executed(&hash, 10, "0x1")}),
         ),
         ("eth_getBlockByNumber", header(10)),
+        ("eth_getLogs", json!({"result":[]})),
+        // The head block's empty answer waits for the next block.
+        ("eth_getBlockByNumber", header(11)),
         ("eth_getLogs", json!({"result":[]})),
     ]);
     let mut client = client(url);
@@ -158,6 +166,115 @@ fn a_partial_sync_receipt_is_fetched_in_full() {
     let receipts = client.poll().unwrap();
     assert_eq!(receipts.len(), 1);
     assert!(receipts[0].success);
+    server.join().unwrap();
+}
+
+/// A node answers `[]` for a block hash it does not have, so an empty answer
+/// for the head block waits for the next one.
+#[test]
+fn empty_logs_are_trusted_only_behind_the_head() {
+    let (url, server) = mock_rpc(vec![
+        ("eth_blockNumber", json!({"result":"0xa"})),
+        ("eth_getBlockByNumber", header(10)),
+        ("eth_getLogs", json!({"result":[]})),
+    ]);
+    let mut client = client(url);
+    assert!(client.poll().unwrap().is_empty());
+    assert_eq!(client.next_block, 10);
+    // Nothing to retry soon: the next block or a returned send moves it on.
+    assert!(!client.behind());
+    server.join().unwrap();
+}
+
+/// Our own receipt has logs in a block, so a node answering `[]` for it has not
+/// caught up, however far behind the head the block is.
+#[test]
+fn a_block_missing_our_own_logs_is_retried() {
+    let hash = format!("0x{:064x}", 7);
+    let (url, server) = mock_rpc(vec![
+        ("eth_blockNumber", json!({"result":"0xc"})),
+        ("eth_getBlockByNumber", header(10)),
+        ("eth_getLogs", json!({"result":[]})),
+    ]);
+    let mut client = client(url);
+    let filter = client.log_filter().unwrap();
+    let mut receipt = executed(&hash, 10, "0x1");
+    receipt["logs"] = json!([{"address": super::super::DEFAULT_ROUTER,
+        "topics": [filter[0][1], filter[1], filter[2]]}]);
+    client
+        .pending
+        .insert(hash.clone(), pending(9, SendState::Executed(receipt)));
+    assert!(client.poll().unwrap().is_empty());
+    assert_eq!(client.next_block, 10);
+    assert!(client.pending.contains_key(&hash));
+    assert!(client.behind());
+    server.join().unwrap();
+}
+
+/// Our receipt's other router events (here another owner's) are not in the
+/// filtered answer, so they do not make an empty one suspect.
+#[test]
+fn our_unfiltered_logs_do_not_hold_polling() {
+    let hash = format!("0x{:064x}", 7);
+    let (url, server) = mock_rpc(vec![
+        ("eth_blockNumber", json!({"result":"0xc"})),
+        ("eth_getBlockByNumber", header(10)),
+        ("eth_getLogs", json!({"result":[]})),
+        ("eth_getBlockByNumber", header(11)),
+        ("eth_getLogs", json!({"result":[]})),
+        ("eth_getBlockByNumber", header(12)),
+        ("eth_getLogs", json!({"result":[]})),
+    ]);
+    let mut client = client(url);
+    let filter = client.log_filter().unwrap();
+    let mut receipt = executed(&hash, 10, "0x1");
+    receipt["logs"] = json!([{"address": super::super::DEFAULT_ROUTER,
+        "topics": [filter[0][1], filter[1], format!("0x{:064x}", 9)],
+        "data": "0x", "logIndex": "0x0"}]);
+    client
+        .pending
+        .insert(hash.clone(), pending(9, SendState::Executed(receipt)));
+    let receipts = client.poll().unwrap();
+    assert_eq!(receipts.len(), 1);
+    assert_eq!(client.next_block, 12);
+    server.join().unwrap();
+}
+
+/// The node that ran the send saw a different block at that height: ask for the
+/// receipt again instead of stopping on the mismatch.
+#[test]
+fn a_receipt_from_another_block_at_its_height_is_refetched() {
+    let hash = format!("0x{:064x}", 7);
+    let (url, server) = mock_rpc(vec![
+        ("eth_blockNumber", json!({"result":"0xc"})),
+        ("eth_getBlockByNumber", header(10)),
+    ]);
+    let mut client = client(url);
+    let mut receipt = executed(&hash, 10, "0x1");
+    receipt["blockHash"] = json!("0xreplaced");
+    client
+        .pending
+        .insert(hash.clone(), pending(9, SendState::Executed(receipt)));
+    assert!(client.poll().unwrap().is_empty());
+    assert_eq!(client.next_block, 10);
+    assert!(matches!(
+        client.pending[&hash].state,
+        SendState::Unconfirmed
+    ));
+    assert!(client.behind());
+    server.join().unwrap();
+}
+
+#[test]
+fn a_block_the_node_has_not_seen_is_retried() {
+    let (url, server) = mock_rpc(vec![
+        ("eth_blockNumber", json!({"result":"0xc"})),
+        ("eth_getBlockByNumber", json!({"result": null})),
+    ]);
+    let mut client = client(url);
+    assert!(client.poll().unwrap().is_empty());
+    assert_eq!(client.next_block, 10);
+    assert!(client.behind());
     server.join().unwrap();
 }
 

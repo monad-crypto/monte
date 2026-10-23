@@ -35,7 +35,10 @@ pub(crate) const SYNC_SEND_TIMEOUT_CODE: i64 = 4;
 /// How long to wait for in-flight sends to finish before refreshing the nonce.
 /// A send that got no answer makes a second call to resend, so it ends within
 /// two `SYNC_SEND_TIMEOUT`s; the slack covers thread scheduling.
-const QUIESCE_TIMEOUT: Duration = SYNC_SEND_TIMEOUT
+const QUIESCE_TIMEOUT: Duration = MAX_SEND_DURATION;
+/// The longest a send can run: the sync call and one resend, each bounded by
+/// `SYNC_SEND_TIMEOUT`, plus slack for thread scheduling.
+pub(crate) const MAX_SEND_DURATION: Duration = SYNC_SEND_TIMEOUT
     .saturating_mul(2)
     .saturating_add(Duration::from_secs(2));
 const QUIESCE_POLL: Duration = Duration::from_millis(5);
