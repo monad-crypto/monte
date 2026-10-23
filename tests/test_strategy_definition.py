@@ -161,6 +161,37 @@ class StrategyDefinitionTests(unittest.TestCase):
         self.assertEqual(improved_quoter.to_json()["prop_improve"], 0.5)
         self.assertNotEqual(default_quoter.id, improved_quoter.id)
 
+    def test_quoter_levels_serialize_only_when_set(self) -> None:
+        params = {
+            "valuation": Midpoint("COINBASE.MONUSD"),
+            "instrument": "KURU.MONUSDC",
+            "quantity": 1000,
+            "max_position": 100_000,
+            "baseline_edge_bps": 2,
+            "prop_skew_entry": 0.5,
+            "prop_skew_exit": 0.25,
+            "prop_maintain": 0.3,
+        }
+        default_quoter = Quoter(**params)
+        depth_quoter = Quoter(num_levels=3, level_spacing=0.00002, **params)
+
+        self.assertNotIn("num_levels", default_quoter.to_json())
+        self.assertNotIn("level_spacing", default_quoter.to_json())
+        self.assertEqual(depth_quoter.to_json()["num_levels"], 3)
+        self.assertEqual(depth_quoter.to_json()["level_spacing"], 0.00002)
+        self.assertNotEqual(default_quoter.id, depth_quoter.id)
+        with self.assertRaisesRegex(ValueError, "level_spacing is required"):
+            Quoter(num_levels=3, **params)
+        with self.assertRaisesRegex(ValueError, "modify is not supported"):
+            Quoter(
+                num_levels=3,
+                level_spacing=0.00002,
+                price_change_mode="modify",
+                **params,
+            )
+        with self.assertRaisesRegex(ValueError, "positive integer"):
+            Quoter(num_levels=0, **params)
+
     def test_actor_ids_are_deterministic(self) -> None:
         valuation = Midpoint("OKX.MONUSDT")
         first = Quoter(

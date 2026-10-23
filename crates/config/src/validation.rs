@@ -426,6 +426,7 @@ pub(crate) fn validate_actors(
             validate_optional_non_negative_param(&actor.params, &owner, "prop_improve", errors);
             validate_quoter_price_change_mode(&actor.params, &owner, errors);
             validate_optional_bool_param(&actor.params, &owner, "post_only", errors);
+            validate_quoter_levels(&actor.params, &owner, errors);
         }
     }
 }
@@ -1450,6 +1451,55 @@ fn validate_quoter_price_change_mode(
             "must be one of cancel_then_submit, cancel_and_submit, submit_then_cancel, modify",
         )),
         None => errors.push(ValidationError::new(path, "must be a string")),
+    }
+}
+
+/// The strategy build also checks `level_spacing` against the tick size,
+/// which a strategy config does not carry.
+fn validate_quoter_levels(
+    params: &Map<String, Value>,
+    owner: &str,
+    errors: &mut Vec<ValidationError>,
+) {
+    let num_levels = match params.get("num_levels") {
+        None => 1,
+        Some(value) => match value.as_u64() {
+            Some(num_levels) if num_levels >= 1 => num_levels,
+            _ => {
+                errors.push(ValidationError::new(
+                    format!("{owner}.num_levels"),
+                    "must be a positive integer",
+                ));
+                return;
+            }
+        },
+    };
+    let level_spacing = match params.get("level_spacing") {
+        None | Some(Value::Null) => None,
+        Some(value) => match value.as_f64() {
+            Some(spacing) if spacing.is_finite() && spacing > 0.0 => Some(spacing),
+            _ => {
+                errors.push(ValidationError::new(
+                    format!("{owner}.level_spacing"),
+                    "must be a positive number",
+                ));
+                return;
+            }
+        },
+    };
+    if num_levels > 1 {
+        if level_spacing.is_none() {
+            errors.push(ValidationError::new(
+                format!("{owner}.level_spacing"),
+                "is required when num_levels is greater than 1",
+            ));
+        }
+        if params.get("price_change_mode").and_then(Value::as_str) == Some("modify") {
+            errors.push(ValidationError::new(
+                format!("{owner}.price_change_mode"),
+                "modify is not supported when num_levels is greater than 1",
+            ));
+        }
     }
 }
 

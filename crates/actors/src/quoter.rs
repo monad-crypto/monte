@@ -1,5 +1,8 @@
+mod levels;
+
 use algo_mm_core::{ActorId, Side};
 
+use self::levels::side_orders;
 use crate::helpers::{
     clipped_quantity, edge_bps, round_down_to_tick, round_up_to_tick, side_allowed, skewed_edges,
 };
@@ -24,6 +27,8 @@ pub struct Quoter {
     prop_improve: f64,
     price_change_mode: QuoterPriceChangeMode,
     post_only: bool,
+    num_levels: usize,
+    level_spacing: Option<f64>,
 }
 
 impl Quoter {
@@ -72,7 +77,23 @@ impl Quoter {
             prop_improve,
             price_change_mode,
             post_only,
+            num_levels: 1,
+            level_spacing: None,
         }
+    }
+
+    /// Quote `num_levels` orders per side, on prices that are multiples of
+    /// `level_spacing` (the tick size when `None`). More than one level needs
+    /// a `level_spacing` and a price change mode other than `Modify`; the
+    /// strategy build checks both.
+    pub fn with_levels(mut self, num_levels: usize, level_spacing: Option<f64>) -> Self {
+        self.num_levels = num_levels.max(1);
+        self.level_spacing = level_spacing;
+        self
+    }
+
+    fn price_grid(&self, ctx: &ActorContext) -> f64 {
+        self.level_spacing.unwrap_or(ctx.tick_size)
     }
 }
 
@@ -100,24 +121,26 @@ impl Actor for Quoter {
             ctx.instrument_position,
             ctx.global_position,
         ) {
-            let price = round_down_to_tick(
-                fair_value * (1.0 - edges.buy_edge_bps / 10_000.0),
-                ctx.tick_size,
-            );
-            let quantity = clipped_quantity(
-                Side::Buy,
-                self.params.quantity,
-                ctx.mode,
-                ctx.instrument_position,
-            );
-            self.sync_limit_side(
-                ctx,
-                Side::Buy,
-                price,
-                quantity,
-                edges.buy_edge_bps,
-                &mut intents,
-            );
+            let raw_price = fair_value * (1.0 - edges.buy_edge_bps / 10_000.0);
+            if self.num_levels > 1 {
+                self.sync_levels(ctx, Side::Buy, raw_price, edges.buy_edge_bps, &mut intents);
+            } else {
+                let price = round_down_to_tick(raw_price, self.price_grid(ctx));
+                let quantity = clipped_quantity(
+                    Side::Buy,
+                    self.params.quantity,
+                    ctx.mode,
+                    ctx.instrument_position,
+                );
+                self.sync_limit_side(
+                    ctx,
+                    Side::Buy,
+                    price,
+                    quantity,
+                    edges.buy_edge_bps,
+                    &mut intents,
+                );
+            }
         } else {
             self.cancel_side(ctx, Side::Buy, &mut intents);
         }
@@ -129,24 +152,32 @@ impl Actor for Quoter {
             ctx.instrument_position,
             ctx.global_position,
         ) {
-            let price = round_up_to_tick(
-                fair_value * (1.0 + edges.sell_edge_bps / 10_000.0),
-                ctx.tick_size,
-            );
-            let quantity = clipped_quantity(
-                Side::Sell,
-                self.params.quantity,
-                ctx.mode,
-                ctx.instrument_position,
-            );
-            self.sync_limit_side(
-                ctx,
-                Side::Sell,
-                price,
-                quantity,
-                edges.sell_edge_bps,
-                &mut intents,
-            );
+            let raw_price = fair_value * (1.0 + edges.sell_edge_bps / 10_000.0);
+            if self.num_levels > 1 {
+                self.sync_levels(
+                    ctx,
+                    Side::Sell,
+                    raw_price,
+                    edges.sell_edge_bps,
+                    &mut intents,
+                );
+            } else {
+                let price = round_up_to_tick(raw_price, self.price_grid(ctx));
+                let quantity = clipped_quantity(
+                    Side::Sell,
+                    self.params.quantity,
+                    ctx.mode,
+                    ctx.instrument_position,
+                );
+                self.sync_limit_side(
+                    ctx,
+                    Side::Sell,
+                    price,
+                    quantity,
+                    edges.sell_edge_bps,
+                    &mut intents,
+                );
+            }
         } else {
             self.cancel_side(ctx, Side::Sell, &mut intents);
         }
@@ -163,6 +194,9 @@ impl Actor for Quoter {
     }
 
     fn on_order_event(&self, ctx: &ActorContext, event: &ActorOrderEvent) -> Vec<OrderIntent> {
+        if self.num_levels > 1 {
+            return self.on_levels_order_event(ctx, event);
+        }
         match event.event {
             ActorOrderEventKind::Accepted
                 if self.price_change_mode == QuoterPriceChangeMode::SubmitThenCancel =>
@@ -252,6 +286,10 @@ impl Quoter {
     }
 
     fn cancel_side(&self, ctx: &ActorContext, side: Side, intents: &mut Vec<OrderIntent>) {
+        if self.num_levels > 1 {
+            self.cancel_level_orders(ctx, side_orders(ctx, side), intents);
+            return;
+        }
         if ctx.resting_orders.iter().any(|order| {
             order.side == side
                 && cancelable_resting_status(order.status, ctx.can_cancel_pending_submit)

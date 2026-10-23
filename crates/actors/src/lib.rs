@@ -1010,6 +1010,230 @@ mod tests {
     }
 
     #[test]
+    fn quoter_rounds_outward_to_level_spacing() {
+        let quoter = sample_quoter().with_levels(1, Some(0.05));
+
+        assert_eq!(
+            quoter.on_signal_update(&ctx(0.0, StrategyMode::Normal, true, vec![])),
+            vec![
+                submit_limit(Side::Buy, 1999.0 * 0.05),
+                submit_limit(Side::Sell, 2001.0 * 0.05),
+            ]
+        );
+    }
+
+    #[test]
+    fn quoter_submits_every_level_innermost_first() {
+        let quoter = sample_quoter().with_levels(3, Some(0.05));
+
+        assert_eq!(
+            quoter.on_signal_update(&ctx(0.0, StrategyMode::Normal, true, vec![])),
+            vec![
+                submit_limit(Side::Buy, 1999.0 * 0.05),
+                submit_limit(Side::Buy, 1998.0 * 0.05),
+                submit_limit(Side::Buy, 1997.0 * 0.05),
+                submit_limit(Side::Sell, 2001.0 * 0.05),
+                submit_limit(Side::Sell, 2002.0 * 0.05),
+                submit_limit(Side::Sell, 2003.0 * 0.05),
+            ]
+        );
+    }
+
+    #[test]
+    fn quoter_levels_move_outward_by_canceling_the_innermost_order() {
+        let quoter = sample_quoter().with_levels(3, Some(0.05));
+        let buys = level_orders(Side::Buy, &[1999.0, 1998.0, 1997.0]);
+        let mut context = ctx(0.0, StrategyMode::Normal, true, buys.clone());
+        // At 99.94 the 99.95 bid has negative edge; the submit price rounds
+        // down to 99.90, which already rests. The two orders left are
+        // num_levels - 1, so the outermost level is not refilled.
+        context.fair_value.value = SignalValue::Number(99.94);
+
+        assert_eq!(
+            side_intents(&quoter.on_signal_update(&context), Side::Buy, &buys),
+            vec![cancel_order(&buys[0])]
+        );
+    }
+
+    #[test]
+    fn quoter_levels_move_back_inward_without_a_cancel() {
+        let quoter = sample_quoter().with_levels(3, Some(0.05));
+        let buys = level_orders(Side::Buy, &[1998.0, 1997.0]);
+        let context = ctx(0.0, StrategyMode::Normal, true, buys.clone());
+
+        assert_eq!(
+            side_intents(&quoter.on_signal_update(&context), Side::Buy, &buys),
+            vec![submit_limit(Side::Buy, 1999.0 * 0.05)]
+        );
+    }
+
+    #[test]
+    fn quoter_levels_refill_outward_only_to_num_levels_minus_one() {
+        let quoter = sample_quoter().with_levels(4, Some(0.05));
+        let buys = level_orders(Side::Buy, &[1999.0, 1998.0, 1997.0, 1996.0]);
+        let mut context = ctx(0.0, StrategyMode::Normal, true, buys.clone());
+        // At 99.89 the bid rounds down to 99.85: the ladder moves out two
+        // levels, leaving two of four orders, so one outer level is added.
+        context.fair_value.value = SignalValue::Number(99.89);
+
+        assert_eq!(
+            side_intents(&quoter.on_signal_update(&context), Side::Buy, &buys),
+            vec![
+                cancel_order(&buys[0]),
+                cancel_order(&buys[1]),
+                submit_limit(Side::Buy, 1995.0 * 0.05),
+            ]
+        );
+    }
+
+    #[test]
+    fn quoter_levels_hold_with_num_levels_minus_one_orders() {
+        let quoter = sample_quoter().with_levels(3, Some(0.05));
+        let buys = level_orders(Side::Buy, &[1999.0, 1998.0]);
+        let mut context = ctx(0.0, StrategyMode::Normal, true, buys.clone());
+        // The 99.95 bid keeps enough edge at 99.962, so the ladder holds with
+        // num_levels - 1 orders rather than adding the outermost level.
+        context.fair_value.value = SignalValue::Number(99.962);
+
+        assert!(side_intents(&quoter.on_signal_update(&context), Side::Buy, &buys).is_empty());
+    }
+
+    #[test]
+    fn quoter_levels_move_inward_by_canceling_the_outermost_order() {
+        let quoter = sample_quoter().with_levels(3, Some(0.05));
+        let buys = level_orders(Side::Buy, &[1998.0, 1997.0, 1996.0]);
+        let context = ctx(0.0, StrategyMode::Normal, true, buys.clone());
+
+        assert_eq!(
+            side_intents(&quoter.on_signal_update(&context), Side::Buy, &buys),
+            vec![
+                cancel_order(&buys[2]),
+                submit_limit(Side::Buy, 1999.0 * 0.05),
+            ]
+        );
+    }
+
+    #[test]
+    fn quoter_levels_hold_while_the_innermost_order_keeps_enough_edge() {
+        let quoter = sample_quoter().with_levels(3, Some(0.05));
+        let buys = level_orders(Side::Buy, &[1999.0, 1998.0, 1997.0]);
+        let mut context = ctx(0.0, StrategyMode::Normal, true, buys.clone());
+        // The 99.95 bid keeps 1.2 bps of the 2 bps submit edge, above the
+        // 1 bps prop_maintain floor, though a new bid would round to 99.90.
+        context.fair_value.value = SignalValue::Number(99.962);
+
+        assert!(side_intents(&quoter.on_signal_update(&context), Side::Buy, &buys).is_empty());
+    }
+
+    #[test]
+    fn quoter_levels_refill_the_inside_after_a_fill() {
+        let quoter = sample_quoter().with_levels(3, Some(0.05));
+        let buys = level_orders(Side::Buy, &[1998.0, 1997.0]);
+        let context = ctx(0.0, StrategyMode::Normal, true, buys.clone());
+
+        assert_eq!(
+            side_intents(&quoter.on_signal_update(&context), Side::Buy, &buys),
+            vec![submit_limit(Side::Buy, 1999.0 * 0.05)]
+        );
+    }
+
+    #[test]
+    fn quoter_levels_wait_for_cancels_before_submitting_in_cancel_then_submit_mode() {
+        let quoter = Quoter::with_price_change_mode(
+            sample_actor_params("Quoter:q1"),
+            0.5,
+            QuoterPriceChangeMode::CancelThenSubmit,
+        )
+        .with_levels(3, Some(0.05));
+        let mut buys = level_orders(Side::Buy, &[1998.0, 1997.0, 1996.0]);
+        let context = ctx(0.0, StrategyMode::Normal, true, buys.clone());
+        assert_eq!(
+            side_intents(&quoter.on_signal_update(&context), Side::Buy, &buys),
+            vec![cancel_order(&buys[2])]
+        );
+
+        buys[2].status = ActorOrderStatus::PendingCancel;
+        let context = ctx(0.0, StrategyMode::Normal, true, buys.clone());
+        assert!(side_intents(&quoter.on_signal_update(&context), Side::Buy, &buys).is_empty());
+
+        buys.pop();
+        let context = ctx(0.0, StrategyMode::Normal, true, buys.clone());
+        assert_eq!(
+            side_intents(&quoter.on_signal_update(&context), Side::Buy, &buys),
+            vec![submit_limit(Side::Buy, 1999.0 * 0.05)]
+        );
+    }
+
+    #[test]
+    fn quoter_levels_cancel_only_once_replacements_rest_in_submit_then_cancel_mode() {
+        let quoter = Quoter::with_price_change_mode(
+            sample_actor_params("Quoter:q1"),
+            0.5,
+            QuoterPriceChangeMode::SubmitThenCancel,
+        )
+        .with_levels(3, Some(0.05));
+        let mut buys = level_orders(Side::Buy, &[1998.0, 1997.0, 1996.0]);
+        let context = ctx(0.0, StrategyMode::Normal, true, buys.clone());
+        assert_eq!(
+            side_intents(&quoter.on_signal_update(&context), Side::Buy, &buys),
+            vec![submit_limit(Side::Buy, 1999.0 * 0.05)]
+        );
+
+        let mut inner = level_orders(Side::Buy, &[1999.0]).remove(0);
+        inner.status = ActorOrderStatus::PendingSubmit;
+        buys.insert(0, inner);
+        let context = ctx(0.0, StrategyMode::Normal, true, buys.clone());
+        assert!(side_intents(&quoter.on_signal_update(&context), Side::Buy, &buys).is_empty());
+
+        buys[0].status = ActorOrderStatus::Resting;
+        let context = ctx(0.0, StrategyMode::Normal, true, buys.clone());
+        assert_eq!(
+            side_intents(&quoter.on_signal_update(&context), Side::Buy, &buys),
+            vec![cancel_order(&buys[3])]
+        );
+    }
+
+    #[test]
+    fn quoter_levels_split_the_position_in_reduce_position_mode() {
+        let quoter = sample_quoter().with_levels(3, Some(0.05));
+
+        assert_eq!(
+            quoter.on_signal_update(&ctx(1500.0, StrategyMode::ReducePosition, true, vec![])),
+            vec![
+                OrderIntent::SubmitLimit {
+                    actor_id: ActorId::from("Quoter:q1"),
+                    instrument: InstrumentId::from("KURU.MONUSDC"),
+                    side: Side::Sell,
+                    price: 2001.0 * 0.05,
+                    quantity: 1000.0,
+                    post_only: false,
+                },
+                OrderIntent::SubmitLimit {
+                    actor_id: ActorId::from("Quoter:q1"),
+                    instrument: InstrumentId::from("KURU.MONUSDC"),
+                    side: Side::Sell,
+                    price: 2002.0 * 0.05,
+                    quantity: 500.0,
+                    post_only: false,
+                },
+            ]
+        );
+    }
+
+    #[test]
+    fn quoter_levels_cancel_every_order_on_a_disallowed_side() {
+        let quoter = sample_quoter().with_levels(2, Some(0.05));
+        let buys = level_orders(Side::Buy, &[1999.0, 1998.0]);
+        let intents =
+            quoter.on_signal_update(&ctx(100_000.0, StrategyMode::Normal, true, buys.clone()));
+
+        assert_eq!(
+            side_intents(&intents, Side::Buy, &buys),
+            vec![cancel_order(&buys[0]), cancel_order(&buys[1])]
+        );
+    }
+
+    #[test]
     fn aggressor_submits_iocs_when_book_crosses_required_edge() {
         let aggressor = sample_aggressor();
         let mut context = ctx(0.0, StrategyMode::Normal, true, vec![]);
@@ -1165,6 +1389,56 @@ mod tests {
             status: ActorOrderStatus::Resting,
             parent_internal_order_id: None,
         }
+    }
+
+    fn submit_limit(side: Side, price: f64) -> OrderIntent {
+        OrderIntent::SubmitLimit {
+            actor_id: ActorId::from("Quoter:q1"),
+            instrument: InstrumentId::from("KURU.MONUSDC"),
+            side,
+            price,
+            quantity: 1000.0,
+            post_only: false,
+        }
+    }
+
+    fn cancel_order(order: &RestingOrder) -> OrderIntent {
+        OrderIntent::CancelOrder {
+            actor_id: ActorId::from("Quoter:q1"),
+            instrument: InstrumentId::from("KURU.MONUSDC"),
+            internal_order_id: order.internal_order_id.clone(),
+        }
+    }
+
+    /// Resting orders at the given multiples of a 0.05 level spacing.
+    fn level_orders(side: Side, indexes: &[f64]) -> Vec<RestingOrder> {
+        indexes
+            .iter()
+            .map(|index| resting_order(side, index * 0.05, 1000.0))
+            .collect()
+    }
+
+    /// The intents for one side: its submits, and cancels of its orders.
+    fn side_intents(
+        intents: &[OrderIntent],
+        side: Side,
+        orders: &[RestingOrder],
+    ) -> Vec<OrderIntent> {
+        intents
+            .iter()
+            .filter(|intent| match intent {
+                OrderIntent::SubmitLimit {
+                    side: intent_side, ..
+                } => *intent_side == side,
+                OrderIntent::CancelOrder {
+                    internal_order_id, ..
+                } => orders
+                    .iter()
+                    .any(|order| order.internal_order_id == *internal_order_id),
+                _ => true,
+            })
+            .cloned()
+            .collect()
     }
 
     fn crossed_book() -> BookEvent {

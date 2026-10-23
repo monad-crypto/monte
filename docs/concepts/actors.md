@@ -11,6 +11,7 @@ Actors turn signal-derived fair value into orders.
   - [Position skew (`prop_skew_entry` and `prop_skew_exit`)](#position-skew-prop_skew_entry-and-prop_skew_exit)
   - [Position limits](#position-limits)
   - [Submit vs maintenance edges](#submit-vs-maintenance-edges)
+  - [Levels (`num_levels` and `level_spacing`)](#levels-num_levels-and-level_spacing)
 - [Aggressor](#aggressor)
   - [Position skew (`prop_skew_entry` and `prop_skew_exit`)](#position-skew-prop_skew_entry-and-prop_skew_exit-1)
 - [Global Position](#global-position)
@@ -113,6 +114,8 @@ Each Quoter has these parameters:
 - prop_improve
 - price_change_mode
 - post_only
+- num_levels
+- level_spacing
 
 Parameter meanings:
 
@@ -144,6 +147,11 @@ Parameter meanings:
   [Order Management](order-management.md#modifies).
 - `post_only` defaults to `False`. When set to `True`, submitted limit orders
   are marked post-only at venues that support it.
+- `num_levels` defaults to `1`: how many orders the Quoter rests on each side.
+- `level_spacing` defaults to the tick size: the price grid the Quoter's orders
+  sit on, and the distance between its levels. It must be a multiple of the
+  instrument's tick size, and is required when `num_levels` is greater than 1.
+  See [Levels](#levels-num_levels-and-level_spacing).
 
 With the `fair_value` Signal above, a passive quote layer can be constructed as:
 
@@ -288,6 +296,72 @@ replacement. Once the replacement is accepted, it cancels stale same-side orders
 by internal order ID.
 
 The maintenance range reduces cancel and replacement requests.
+
+### Levels (`num_levels` and `level_spacing`)
+
+With `level_spacing` set, every price the Quoter places is a multiple of it.
+With `num_levels = 1` that only changes the rounding: the bid rounds down, and
+the ask up, to a multiple of `level_spacing` instead of a tick.
+
+With `num_levels > 1` the Quoter rests a ladder on each side. The innermost
+level is the usual price rounded outward to the grid, and each further level is
+one `level_spacing` wider:
+
+```text
+bid_levels = [bid_inner, bid_inner - level_spacing, ..., bid_inner - (num_levels - 1) * level_spacing]
+ask_levels = [ask_inner, ask_inner + level_spacing, ..., ask_inner + (num_levels - 1) * level_spacing]
+```
+
+The maintenance rules above apply to the innermost resting order. While it
+stays inside the band, the ladder holds.
+
+A ladder holds `num_levels` or `num_levels - 1` orders, so that fair value
+moving back and forth by one level does not keep canceling and resubmitting the
+outermost order, which is usually the least valuable one:
+
+- When the innermost order no longer has enough edge, the ladder moves out. The
+  orders at the new levels usually already rest, so the Quoter cancels the
+  innermost order. If `num_levels - 1` orders are left, it submits nothing on
+  the outside; if fewer are left, it submits outer levels to get back to
+  `num_levels - 1`.
+- When the innermost order has more edge than `prop_improve` allows and a
+  tighter level is available, the ladder moves in: the Quoter submits the new
+  inner level. From `num_levels - 1` orders that is all it does; from a full
+  ladder it also cancels the order left outside the outermost level.
+- A fill at the inside is treated the same way: the next order becomes the
+  innermost if it is inside the band, otherwise the Quoter refills the inside.
+- A side with no order on the ladder, such as the first quote, is built to
+  `num_levels`.
+
+In `ReducePosition` the levels together never exceed the position: inner
+levels get the full `quantity` until the position is used up.
+
+`price_change_mode` sequences the cancels and submits of a ladder move:
+`cancel_then_submit` submits only once no cancel on that side is in flight, and
+`submit_then_cancel` cancels only once every level rests. `modify` is not
+supported with more than one level, because a modify names a side, not the
+order at one end of the ladder.
+
+A common setup is two Quoters on one instrument: one with `num_levels = 1` that
+quotes tightly, and one with several levels on a wider `level_spacing` that
+provides depth. Because the depth Quoter only moves when its innermost level
+changes grid level, it sends far fewer cancels and submits.
+
+```python
+depth_quoter = Quoter(
+    valuation=fair_value,
+    instrument="KURU.MONUSDC",
+    quantity=1_000,
+    max_position=100_000,
+    baseline_edge_bps=4,
+    prop_skew_entry=0.5,
+    prop_skew_exit=0.25,
+    prop_maintain=0.5,
+    prop_improve=1,
+    num_levels=3,
+    level_spacing=0.00001,
+)
+```
 
 ## Aggressor
 

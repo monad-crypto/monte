@@ -1605,6 +1605,52 @@ fn scalar_starting_position_is_rejected_alongside_starting_positions() {
     ));
 }
 
+fn quoter_levels_config(levels: &str) -> StrategyConfig {
+    let quoter = quoter_config_json("Quoter:levels", "KURU.MONUSDC").replace(
+        "\"prop_maintain\": 0.3",
+        &format!("\"prop_maintain\": 0.3, {levels}"),
+    );
+    starting_position_config(&[quoter], r#""starting_position": 0"#)
+}
+
+#[test]
+fn quoter_levels_build_on_a_multiple_of_the_tick_size() {
+    let config = quoter_levels_config(r#""num_levels": 3, "level_spacing": 0.05"#);
+    let runtime = StrategyRuntime::from_config(&config, &RuntimeBuildOptions::new(0.01)).unwrap();
+    let fair_values = BTreeMap::from([(SignalId::from("Midpoint:fair"), fair_value(100.0, true))]);
+
+    let buy_prices: Vec<f64> = runtime
+        .collect_actor_intents_from_snapshots(&fair_values, &books())
+        .iter()
+        .filter_map(|intent| match intent {
+            OrderIntent::SubmitLimit {
+                side: Side::Buy,
+                price,
+                ..
+            } => Some(*price),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        buy_prices,
+        vec![1999.0 * 0.05, 1998.0 * 0.05, 1997.0 * 0.05]
+    );
+}
+
+#[test]
+fn quoter_level_spacing_must_be_a_multiple_of_the_tick_size() {
+    let config = quoter_levels_config(r#""num_levels": 3, "level_spacing": 0.015"#);
+
+    let error = StrategyRuntime::from_config(&config, &RuntimeBuildOptions::new(0.01))
+        .err()
+        .unwrap();
+
+    assert_eq!(
+        error.to_string(),
+        "Quoter:levels.level_spacing: must be a multiple of the tick size 0.01"
+    );
+}
+
 #[test]
 fn from_config_builds_runtime_with_actor_valuations() {
     let config = StrategyConfig::from_json(

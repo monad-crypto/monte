@@ -617,6 +617,45 @@ fn rejects_invalid_quoter_price_change_mode() {
 }
 
 #[test]
+fn rejects_quoter_levels_without_level_spacing() {
+    let json = VALID_STRATEGY.replace(
+        "\"prop_maintain\": 0.3",
+        "\"prop_maintain\": 0.3, \"num_levels\": 3",
+    );
+
+    assert_validation_message_contains(
+        StrategyConfig::from_json(&json),
+        "Quoter:q1.level_spacing: is required when num_levels is greater than 1",
+    );
+}
+
+#[test]
+fn rejects_quoter_levels_with_modify() {
+    let json = VALID_STRATEGY.replace(
+        "\"prop_maintain\": 0.3",
+        "\"prop_maintain\": 0.3, \"num_levels\": 3, \"level_spacing\": 0.02, \"price_change_mode\": \"modify\"",
+    );
+
+    assert_validation_message_contains(
+        StrategyConfig::from_json(&json),
+        "Quoter:q1.price_change_mode: modify is not supported when num_levels is greater than 1",
+    );
+}
+
+#[test]
+fn rejects_invalid_quoter_num_levels() {
+    let json = VALID_STRATEGY.replace(
+        "\"prop_maintain\": 0.3",
+        "\"prop_maintain\": 0.3, \"num_levels\": 0",
+    );
+
+    assert_validation_message_contains(
+        StrategyConfig::from_json(&json),
+        "Quoter:q1.num_levels: must be a positive integer",
+    );
+}
+
+#[test]
 fn rejects_invalid_quoter_post_only() {
     let json = VALID_STRATEGY.replace(
         "\"prop_maintain\": 0.3",

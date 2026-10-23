@@ -172,6 +172,8 @@ class Quoter(Actor):
     prop_improve: int | float
     price_change_mode: str
     post_only: bool
+    num_levels: int
+    level_spacing: int | float | None
 
     def __init__(
         self,
@@ -191,7 +193,18 @@ class Quoter(Actor):
         global_position_projector: GlobalPositionProjector | str | None = None,
         global_position_projector_output_index: int | None = None,
         prop_improve: int | float = 0,
+        num_levels: int = 1,
+        level_spacing: int | float | None = None,
     ) -> None:
+        if isinstance(num_levels, bool) or not isinstance(num_levels, int) or num_levels < 1:
+            raise ValueError("num_levels must be a positive integer")
+        if level_spacing is not None and not level_spacing > 0:
+            raise ValueError("level_spacing must be positive")
+        if num_levels > 1:
+            if level_spacing is None:
+                raise ValueError("level_spacing is required when num_levels > 1")
+            if price_change_mode == "modify":
+                raise ValueError("price_change_mode modify is not supported when num_levels > 1")
         (
             global_position_projector,
             max_global_position,
@@ -218,6 +231,8 @@ class Quoter(Actor):
         object.__setattr__(self, "prop_improve", prop_improve)
         object.__setattr__(self, "price_change_mode", price_change_mode)
         object.__setattr__(self, "post_only", post_only)
+        object.__setattr__(self, "num_levels", num_levels)
+        object.__setattr__(self, "level_spacing", level_spacing)
         object.__setattr__(self, "max_global_position", max_global_position)
         object.__setattr__(self, "prop_skew_global_entry", prop_skew_global_entry)
         object.__setattr__(self, "prop_skew_global_exit", prop_skew_global_exit)
@@ -240,6 +255,10 @@ class Quoter(Actor):
             payload["prop_improve"] = self.prop_improve
         if self.post_only:
             payload["post_only"] = True
+        if self.num_levels != 1:
+            payload["num_levels"] = self.num_levels
+        if self.level_spacing is not None:
+            payload["level_spacing"] = self.level_spacing
         return payload
 
 

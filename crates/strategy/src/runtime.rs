@@ -848,14 +848,18 @@ fn build_actor_slot(
     let actor: Box<dyn Actor> = match actor_type.as_str() {
         "Quoter" => {
             let owner = actor_owner(config, index);
+            let price_change_mode = optional_quoter_price_change_mode(&config.params, &owner)?;
+            let (num_levels, level_spacing) =
+                quoter_levels(&config.params, &owner, price_change_mode, tick_size)?;
             Box::new(
                 algo_mm_actors::Quoter::with_price_change_mode_prop_improve_and_post_only(
                     params,
                     required_numeric_param(&config.params, &owner, "prop_maintain")?,
                     optional_numeric_param(&config.params, &owner, "prop_improve", 0.0)?,
-                    optional_quoter_price_change_mode(&config.params, &owner)?,
+                    price_change_mode,
                     optional_bool_param(&config.params, "post_only"),
-                ),
+                )
+                .with_levels(num_levels, level_spacing),
             )
         }
         "Aggressor" => Box::new(algo_mm_actors::Aggressor::new(params)),
@@ -1197,6 +1201,59 @@ fn optional_quoter_price_change_mode(
                     .to_owned(),
         }),
     }
+}
+
+/// A Quoter's `num_levels` (default 1) and `level_spacing`. More than one
+/// level needs a spacing; a spacing must be a whole number of ticks.
+fn quoter_levels(
+    params: &Map<String, Value>,
+    owner: &str,
+    price_change_mode: QuoterPriceChangeMode,
+    tick_size: f64,
+) -> Result<(usize, Option<f64>), StrategyBuildError> {
+    let invalid = |field, message: &str| StrategyBuildError::InvalidField {
+        owner: owner.to_owned(),
+        field,
+        message: message.to_owned(),
+    };
+    let num_levels = match params.get("num_levels") {
+        None => 1,
+        Some(value) => match value.as_u64() {
+            Some(num_levels) if num_levels >= 1 => num_levels as usize,
+            _ => return Err(invalid("num_levels", "must be a positive integer")),
+        },
+    };
+    let level_spacing = match params.get("level_spacing") {
+        None | Some(Value::Null) => None,
+        Some(value) => match value.as_f64() {
+            Some(spacing) if spacing.is_finite() && spacing > 0.0 => Some(spacing),
+            _ => return Err(invalid("level_spacing", "must be a positive number")),
+        },
+    };
+    if let Some(spacing) = level_spacing {
+        let ticks = spacing / tick_size;
+        if ticks.round() < 1.0 || (ticks - ticks.round()).abs() > 1e-6 {
+            return Err(invalid(
+                "level_spacing",
+                &format!("must be a multiple of the tick size {tick_size}"),
+            ));
+        }
+    }
+    if num_levels > 1 {
+        if level_spacing.is_none() {
+            return Err(invalid(
+                "level_spacing",
+                "is required when num_levels is greater than 1",
+            ));
+        }
+        if price_change_mode == QuoterPriceChangeMode::Modify {
+            return Err(invalid(
+                "price_change_mode",
+                "modify is not supported when num_levels is greater than 1",
+            ));
+        }
+    }
+    Ok((num_levels, level_spacing))
 }
 
 fn optional_bool_param(params: &Map<String, Value>, field: &str) -> bool {
