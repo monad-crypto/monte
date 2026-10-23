@@ -154,9 +154,11 @@ level feed removes the levels a delta crosses. Either way the book uncrosses in
 the same update that would have crossed it.
 
 What still reaches the hold is a trade on a level venue, which names no level
-and so proves nothing, and a book a snapshot seeds crossed. Such a book stays
-crossed until an update happens to correct it, since the live runtime does not
-resync from recorder snapshots after seeding.
+and so proves nothing; a level batch whose own levels cross, which says both
+sides at once and so leaves neither to trust, and is deliberately applied and
+left crossed for this hold; and a book a snapshot seeds crossed. Such a book
+stays crossed until an update happens to correct it, since the live runtime
+does not resync from recorder snapshots after seeding.
 
 ### Gapped
 
