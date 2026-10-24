@@ -113,6 +113,10 @@ class SignalSamplingSpec:
     _output_path: str | None = field(default=None, repr=False)
     output_format: str | None = None
     name: str | None = None
+    #: What each feed does with its market data, keyed by instrument, e.g.
+    #: ``{"COINBASE.ETHUSD": {"max_book_depth_bps": 200}}``, so a sample is
+    #: taken against the same book a strategy would price against.
+    feed_settings: Mapping[str, Mapping[str, Any]] | None = None
 
     def __init__(
         self,
@@ -126,6 +130,7 @@ class SignalSamplingSpec:
         output_path: str | Path | None = None,
         output_format: str | None = None,
         name: str | None = None,
+        feed_settings: Mapping[str, Mapping[str, Any]] | None = None,
     ) -> None:
         object.__setattr__(self, "signals", signals)
         object.__setattr__(self, "samplers", samplers)
@@ -141,6 +146,7 @@ class SignalSamplingSpec:
         )
         object.__setattr__(self, "output_format", output_format)
         object.__setattr__(self, "name", name)
+        object.__setattr__(self, "feed_settings", feed_settings)
         self.__post_init__()
 
     def __post_init__(self) -> None:
@@ -174,6 +180,11 @@ class SignalSamplingSpec:
                 self.lookaheads,
             ),
         }
+        if self.feed_settings:
+            spec["feed_settings"] = {
+                instrument: dict(settings)
+                for instrument, settings in self.feed_settings.items()
+            }
         if lookaheads:
             spec["lookaheads"] = lookaheads
         if self.init_ts is not None:

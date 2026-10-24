@@ -20,6 +20,10 @@ class Strategy:
     starting_position: int | float = 0
     max_short_position: int | float | None = None
     feeds: Sequence[Mapping[str, Any]] | None = None
+    #: What each feed does with its market data, keyed by instrument, e.g.
+    #: ``{"COINBASE.ETHUSD": {"max_book_depth_bps": 200}}``. Instruments left
+    #: out take the defaults.
+    feed_settings: Mapping[str, Mapping[str, Any]] | None = None
     pnl_mark_signal: PnlMarkSignal | None = None
     starting_positions: Mapping[str, int | float] | None = None
     global_position_projectors: Sequence[GlobalPositionProjector] | None = None
@@ -38,6 +42,11 @@ class Strategy:
             "starting_position": self.starting_position,
             "pnl_monitor_params": dict(self.pnl_monitor_params),
         }
+        if self.feed_settings:
+            payload["feed_settings"] = {
+                instrument: dict(settings)
+                for instrument, settings in self.feed_settings.items()
+            }
         if projector_objects:
             payload["global_position_projectors"] = [
                 projector.to_json() for projector in projector_objects
@@ -78,6 +87,8 @@ class Strategy:
         for signal in signals:
             instruments.update(signal.required_instruments)
         return [{"instrument": instrument} for instrument in sorted(instruments)]
+
+
 
 
 def _pnl_mark_signal_to_json(pnl_mark_signal: PnlMarkSignal) -> str | JsonObject:

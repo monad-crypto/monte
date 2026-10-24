@@ -1,9 +1,10 @@
 use crate::market_data::*;
-use algo_mm_config::{FeedConfig, SignalConfig};
+use algo_mm_config::{FeedConfig, FeedSettings, SignalConfig};
 use algo_mm_core::{BookEvent, InstrumentId, SignalId, Timestamp};
 use algo_mm_feed::{
-    BookUpdate, CrossingEvidence, Feed, FeedBookUpdate, FeedMultiLevelBookUpdate, FeedTradeUpdate,
-    MultiLevelBookUpdate, OrderBookUpdate, StaleOrderRemoval, TradeUpdate,
+    BookUpdate, CrossingEvidence, DEFAULT_MAX_BOOK_DEPTH_BPS, Feed, FeedBookUpdate,
+    FeedMultiLevelBookUpdate, FeedTradeUpdate, MultiLevelBookUpdate, OrderBookUpdate,
+    StaleOrderRemoval, TradeUpdate,
 };
 use algo_mm_signals::{
     BuildError as SignalGraphBuildError, SignalGraph, SignalNotification, SignalRegistry,
@@ -372,6 +373,9 @@ pub struct MarketDataEngine {
     /// `take_stale_order_removals`, kept only once a consumer asks to log
     /// them so a long replay does not accumulate them.
     stale_order_removals: Option<Vec<StaleOrderRemoval>>,
+    /// What each level venue's feed keeps, from the strategy's feed configs.
+    /// An instrument absent here takes `DEFAULT_MAX_BOOK_DEPTH_BPS`.
+    max_book_depth_bps: BTreeMap<InstrumentId, Option<f64>>,
     #[cfg(feature = "profiling")]
     profile: MarketDataEngineProfile,
 }
@@ -387,6 +391,7 @@ impl MarketDataEngine {
             stale_feeds: BTreeSet::new(),
             gapped_feeds: BTreeSet::new(),
             stale_order_removals: None,
+            max_book_depth_bps: BTreeMap::new(),
             #[cfg(feature = "profiling")]
             profile: MarketDataEngineProfile::default(),
         };
@@ -437,9 +442,42 @@ impl MarketDataEngine {
     }
 
     fn insert_empty_feed(&mut self, instrument: InstrumentId) {
-        let mut feed = Feed::new(instrument.clone());
+        let mut feed = Feed::new(instrument.clone())
+            .with_max_book_depth_bps(self.max_book_depth_bps_for(&instrument));
         self.signal_graph.apply_feed_subscriptions(&mut feed);
         self.feeds.insert(instrument, feed);
+    }
+
+    /// What a level venue's feed keeps: the strategy's depth for that
+    /// instrument, else `DEFAULT_MAX_BOOK_DEPTH_BPS`. An order venue keeps
+    /// every level, whose ids the simulator queues against.
+    ///
+    /// A strategy reading deeper than the default, which a `PriceForNotional`
+    /// with a large `target_notional` and no `max_depth_bps` can, says so with
+    /// its own depth or with `0` for every level.
+    fn max_book_depth_bps_for(&self, instrument: &InstrumentId) -> Option<f64> {
+        if !is_level_venue(instrument) {
+            return None;
+        }
+        match self.max_book_depth_bps.get(instrument) {
+            Some(configured) => *configured,
+            None => Some(DEFAULT_MAX_BOOK_DEPTH_BPS),
+        }
+    }
+
+    /// Set before the feeds are built, from the strategy's feed configs.
+    pub fn set_max_book_depth_bps(
+        &mut self,
+        max_book_depth_bps: BTreeMap<InstrumentId, Option<f64>>,
+    ) {
+        self.max_book_depth_bps = max_book_depth_bps;
+        let instruments: Vec<InstrumentId> = self.feeds.keys().cloned().collect();
+        for instrument in instruments {
+            let limit = self.max_book_depth_bps_for(&instrument);
+            if let Some(feed) = self.feeds.get_mut(&instrument) {
+                feed.set_max_book_depth_bps(limit);
+            }
+        }
     }
 
     pub fn ensure_feed(&mut self, instrument: impl Into<InstrumentId>) {
@@ -749,7 +787,11 @@ impl MarketDataEngine {
         );
         #[cfg(feature = "profiling")]
         let mutate_start = self.profile.enabled().then(Instant::now);
-        let mut feed = Feed::from_levels(instrument, snapshot.bids, snapshot.asks);
+        // A snapshot replaces the book, so the feed's own settings have to
+        // be carried over rather than rebuilt at their defaults.
+        let max_book_depth_bps = self.max_book_depth_bps_for(&instrument);
+        let mut feed = Feed::from_levels(instrument, snapshot.bids, snapshot.asks)
+            .with_max_book_depth_bps(max_book_depth_bps);
         self.signal_graph.apply_feed_subscriptions(&mut feed);
         #[cfg(feature = "profiling")]
         if let Some(mutate_start) = mutate_start {
@@ -1179,6 +1221,33 @@ fn feed_instruments_from_config(feeds: &[FeedConfig]) -> Vec<InstrumentId> {
         .collect()
 }
 
+/// Whether the instrument's venue streams absolute level quantities, so its
+/// feed holds a whole book of them and a depth cap applies. The order-by-order
+/// venues are left whole: their levels carry the venue order ids the simulator
+/// queues against.
+pub fn is_level_venue(instrument: &InstrumentId) -> bool {
+    matches!(
+        instrument
+            .as_str()
+            .split_once('.')
+            .map(|(exchange, _)| exchange),
+        Some("BINANCE" | "BYBIT" | "COINBASE" | "LIGHTER" | "OKX")
+    )
+}
+
+/// Each instrument's `max_book_depth_bps`, where `0` means keep every level.
+pub fn max_book_depth_bps_from_settings(
+    feed_settings: &BTreeMap<InstrumentId, FeedSettings>,
+) -> BTreeMap<InstrumentId, Option<f64>> {
+    feed_settings
+        .iter()
+        .filter_map(|(instrument, settings)| {
+            let configured = settings.max_book_depth_bps?;
+            Some((instrument.clone(), (configured > 0.0).then_some(configured)))
+        })
+        .collect()
+}
+
 fn trade_update_cleans_book(instrument: &InstrumentId) -> bool {
     matches!(
         instrument
@@ -1215,4 +1284,72 @@ fn remove_stale_orders(
         .flatten()
         .filter_map(|evidence| feed.remove_stale_orders(timestamp, evidence))
         .collect()
+}
+
+#[cfg(test)]
+mod depth_cap_tests {
+    use super::*;
+    use algo_mm_config::FeedConfig;
+    use serde_json::json;
+
+    fn engine(instrument: &str, settings: Option<f64>) -> MarketDataEngine {
+        let feeds: Vec<FeedConfig> =
+            vec![serde_json::from_value(json!({"instrument": instrument})).expect("feed")];
+        let mut engine = MarketDataEngine::from_signal_configs_and_feeds(
+            &[],
+            &feeds,
+            &SignalRegistry::with_builtins(),
+        )
+        .expect("engine");
+        if let Some(bps) = settings {
+            engine.set_max_book_depth_bps(max_book_depth_bps_from_settings(&BTreeMap::from([(
+                InstrumentId::from(instrument),
+                FeedSettings {
+                    max_book_depth_bps: Some(bps),
+                },
+            )])));
+        }
+        engine
+    }
+
+    /// A level venue a strategy says nothing about takes the default.
+    #[test]
+    fn a_level_venue_feed_takes_the_default() {
+        assert_eq!(
+            engine("COINBASE.ETHUSD", None)
+                .max_book_depth_bps_for(&InstrumentId::from("COINBASE.ETHUSD")),
+            Some(DEFAULT_MAX_BOOK_DEPTH_BPS)
+        );
+    }
+
+    /// An order-by-order venue keeps every level, asked or not, because its
+    /// levels carry the venue order ids the simulator queues against.
+    #[test]
+    fn an_order_venue_feed_keeps_every_level() {
+        assert_eq!(
+            engine("KURU2.WETHUSDC", Some(50.0))
+                .max_book_depth_bps_for(&InstrumentId::from("KURU2.WETHUSDC")),
+            None
+        );
+    }
+
+    /// A setting reaches the feed it names.
+    #[test]
+    fn a_configured_depth_reaches_the_feed() {
+        assert_eq!(
+            engine("COINBASE.ETHUSD", Some(500.0))
+                .max_book_depth_bps_for(&InstrumentId::from("COINBASE.ETHUSD")),
+            Some(500.0)
+        );
+    }
+
+    /// `0` asks for every level, overriding the default.
+    #[test]
+    fn a_depth_of_zero_keeps_every_level() {
+        assert_eq!(
+            engine("COINBASE.ETHUSD", Some(0.0))
+                .max_book_depth_bps_for(&InstrumentId::from("COINBASE.ETHUSD")),
+            None
+        );
+    }
 }

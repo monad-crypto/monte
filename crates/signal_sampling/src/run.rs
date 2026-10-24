@@ -6,7 +6,7 @@ use crate::{
 };
 use algo_mm_config::SignalSamplingConfig;
 use algo_mm_core::Timestamp;
-use algo_mm_engine::{MarketDataEngine, VenueEventLoop};
+use algo_mm_engine::{MarketDataEngine, VenueEventLoop, max_book_depth_bps_from_settings};
 use algo_mm_market_data::replay::{HistoricalMarketDataReader, HistoricalReplayRun};
 use algo_mm_signals::SignalRegistry;
 use anyhow::{Result, bail};
@@ -48,8 +48,11 @@ impl HistoricalSignalSamplingRun {
         let instruments = feed_instruments_from_config(&config)?;
         #[cfg(feature = "profiling")]
         let profiling_enabled = profiling_enabled_from_env();
-        let market_data =
+        let mut market_data =
             MarketDataEngine::from_signal_configs(&config.signals, instruments.clone(), &registry)?;
+        // A sampling spec carries feeds like a strategy does, so a sample is
+        // taken against the same book depth the strategy would price against.
+        market_data.set_max_book_depth_bps(max_book_depth_bps_from_settings(&config.feed_settings));
         #[cfg(feature = "profiling")]
         let market_data = {
             let mut market_data = market_data;

@@ -192,6 +192,38 @@ class StrategyDefinitionTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "positive integer"):
             Quoter(num_levels=0, **params)
 
+    def test_feed_settings_serialize_only_when_set(self) -> None:
+        valuation = Midpoint("COINBASE.MONUSD")
+        quoter = Quoter(
+            valuation=valuation,
+            instrument="KURU.MONUSDC",
+            quantity=1000,
+            max_position=100_000,
+            baseline_edge_bps=2,
+            prop_skew_entry=0.5,
+            prop_skew_exit=0.25,
+            prop_maintain=0.3,
+        )
+
+        plain = Strategy(actors=[quoter], pnl_monitor_params={}).to_dict()
+        self.assertNotIn("feed_settings", plain)
+
+        configured = Strategy(
+            actors=[quoter],
+            pnl_monitor_params={},
+            feed_settings={"COINBASE.MONUSD": {"max_book_depth_bps": 0}},
+        ).to_dict()
+
+        self.assertEqual(
+            configured["feed_settings"],
+            {"COINBASE.MONUSD": {"max_book_depth_bps": 0}},
+        )
+        # The feeds themselves stay generated, carrying no settings.
+        self.assertEqual(
+            configured["feeds"],
+            [{"instrument": "COINBASE.MONUSD"}, {"instrument": "KURU.MONUSDC"}],
+        )
+
     def test_actor_ids_are_deterministic(self) -> None:
         valuation = Midpoint("OKX.MONUSDT")
         first = Quoter(

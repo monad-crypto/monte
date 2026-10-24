@@ -1,5 +1,5 @@
 use crate::{
-    ActorConfig, CrystalVenueConfig, FeedConfig, GlobalPositionProjectorConfig,
+    ActorConfig, CrystalVenueConfig, FeedConfig, FeedSettings, GlobalPositionProjectorConfig,
     HelloTradeVenueConfig, KuruVenueConfig, LookaheadConfig, PerplVenueConfig, PnlMarkSignalConfig,
     PnlMonitorParams, PostTradeConfig, SamplerConfig, SignalConfig, StrategyConfig, VenueConfig,
 };
@@ -817,6 +817,36 @@ pub(crate) fn validate_feeds(feeds: &[FeedConfig], errors: &mut Vec<ValidationEr
             "instrument",
             errors,
         );
+    }
+}
+
+/// A feed setting names an instrument the strategy has a feed for, and asks
+/// for a depth that can be kept.
+pub(crate) fn validate_feed_settings(
+    feed_settings: &BTreeMap<InstrumentId, FeedSettings>,
+    feeds: &[FeedConfig],
+    errors: &mut Vec<ValidationError>,
+) {
+    let subscribed: BTreeSet<&str> = feeds
+        .iter()
+        .filter_map(|feed| feed.params.get("instrument").and_then(Value::as_str))
+        .collect();
+    for (instrument, settings) in feed_settings {
+        let owner = format!("feed_settings.{instrument}");
+        if !subscribed.contains(instrument.as_str()) {
+            errors.push(ValidationError::new(
+                owner.clone(),
+                "names an instrument with no feed",
+            ));
+        }
+        if let Some(bps) = settings.max_book_depth_bps
+            && !(bps.is_finite() && bps >= 0.0)
+        {
+            errors.push(ValidationError::new(
+                format!("{owner}.max_book_depth_bps"),
+                "must be a non-negative number of basis points, or 0 to keep every level",
+            ));
+        }
     }
 }
 

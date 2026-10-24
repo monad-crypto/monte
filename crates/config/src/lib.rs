@@ -6,7 +6,7 @@ use std::collections::BTreeMap;
 mod validation;
 
 use validation::{
-    AllowNegative, finish_validation, validate_actors, validate_feeds,
+    AllowNegative, finish_validation, validate_actors, validate_feed_settings, validate_feeds,
     validate_global_position_projectors, validate_lookaheads, validate_optional_number,
     validate_output_format, validate_output_signals, validate_pnl_mark_signal,
     validate_pnl_monitor_params, validate_post_trade, validate_samplers, validate_signals,
@@ -329,11 +329,25 @@ pub struct StrategyConfig {
     pub starting_positions: BTreeMap<InstrumentId, f64>,
     #[serde(default)]
     pub max_short_position: Option<f64>,
+    #[serde(default)]
+    pub feed_settings: BTreeMap<InstrumentId, FeedSettings>,
     /// Written `pnl_valuation` before the glossary rename; strategy files on
     /// hosts may still say so, and both are read until they are rewritten.
     #[serde(default, alias = "pnl_valuation")]
     pub pnl_mark_signal: Option<PnlMarkSignalConfig>,
     pub pnl_monitor_params: PnlMonitorParams,
+}
+
+/// What a feed does with its market data, beyond subscribing to it. Keyed by
+/// instrument so the feeds themselves stay generated.
+#[derive(Clone, Debug, Default, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct FeedSettings {
+    /// How far from the midpoint a level venue's feed keeps book levels, in
+    /// basis points. `0` keeps every level. Order-by-order venues keep every
+    /// level whatever this says.
+    #[serde(default)]
+    pub max_book_depth_bps: Option<f64>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -400,6 +414,7 @@ impl StrategyConfig {
             &mut errors,
         );
         validate_feeds(&self.feeds, &mut errors);
+        validate_feed_settings(&self.feed_settings, &self.feeds, &mut errors);
         validate_optional_number(
             self.starting_position,
             "starting_position",
@@ -485,6 +500,8 @@ pub struct SignalSamplingConfig {
     #[serde(default)]
     pub feeds: Vec<FeedConfig>,
     #[serde(default)]
+    pub feed_settings: BTreeMap<InstrumentId, FeedSettings>,
+    #[serde(default)]
     pub init_ts: Option<Value>,
     #[serde(default)]
     pub start_ts: Option<Value>,
@@ -520,6 +537,7 @@ impl SignalSamplingConfig {
             &mut errors,
         );
         validate_feeds(&self.feeds, &mut errors);
+        validate_feed_settings(&self.feed_settings, &self.feeds, &mut errors);
         validate_output_format(self.output_format.as_deref(), &mut errors);
         finish_validation(errors)
     }

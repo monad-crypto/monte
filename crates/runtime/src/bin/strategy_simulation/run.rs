@@ -18,7 +18,9 @@ use crate::{
 };
 use algo_mm_config::SignalConfig;
 use algo_mm_core::{InstrumentId, SignalId, Timestamp};
-use algo_mm_engine::{EventLoopClockConfig, MarketDataEngine, VenueEventLoop};
+use algo_mm_engine::{
+    EventLoopClockConfig, MarketDataEngine, VenueEventLoop, max_book_depth_bps_from_settings,
+};
 use algo_mm_market_data::replay::{HistoricalMarketDataReader, HistoricalReplayRun};
 use algo_mm_signals::SignalRegistry;
 use algo_mm_simulator::{
@@ -211,11 +213,14 @@ fn run_multi_simulation(
     let init_ns = init_ns(spec);
     let registry = SignalRegistry::with_builtins();
     let signal_configs = combined_signal_configs(&spec.strategy_cases)?;
-    let market_data = MarketDataEngine::from_signal_configs(
+    let mut market_data = MarketDataEngine::from_signal_configs(
         &signal_configs,
         spec.instruments.clone(),
         &registry,
     )?;
+    // The shared engine holds the books every case reads, so it has to keep
+    // what the cases' feed configs ask it to keep.
+    market_data.set_max_book_depth_bps(combined_max_book_depth_bps(&spec.strategy_cases));
     #[cfg(feature = "profiling")]
     let market_data = {
         let mut market_data = market_data;
@@ -618,6 +623,32 @@ fn simulator_fill_lookahead_groups_ns(spec: &SimulationSpec) -> Vec<Timestamp> {
 
 fn max_fill_lookahead_ns(groups_ns: &[Timestamp]) -> Timestamp {
     groups_ns.iter().copied().max().unwrap_or(0)
+}
+
+/// Each instrument's `max_book_depth_bps` across the cases. Cases that
+/// disagree are not merged: the tighter cap wins, so no case is handed a book
+/// shallower than it asked for.
+fn combined_max_book_depth_bps(
+    cases: &[SimulationStrategyCaseSpec],
+) -> BTreeMap<InstrumentId, Option<f64>> {
+    let mut combined: BTreeMap<InstrumentId, Option<f64>> = BTreeMap::new();
+    for case in cases {
+        for (instrument, limit) in max_book_depth_bps_from_settings(&case.strategy.feed_settings) {
+            match combined.entry(instrument) {
+                Entry::Vacant(entry) => {
+                    entry.insert(limit);
+                }
+                Entry::Occupied(mut entry) => {
+                    let widest = match (*entry.get(), limit) {
+                        (None, _) | (_, None) => None,
+                        (Some(left), Some(right)) => Some(left.max(right)),
+                    };
+                    entry.insert(widest);
+                }
+            }
+        }
+    }
+    combined
 }
 
 fn combined_signal_configs(cases: &[SimulationStrategyCaseSpec]) -> Result<Vec<SignalConfig>> {

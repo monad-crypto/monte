@@ -15,6 +15,21 @@ use side_levels::SideLevels;
 
 const TRADE_IMPACT_QTY_EPSILON: f64 = 1e-9;
 
+/// How far from the midpoint a level venue's feed keeps levels, in basis
+/// points, unless its strategy says otherwise with `max_book_depth_bps`.
+///
+/// Wide enough for signals that read near the touch, and far short of the
+/// whole book a venue streams: a Coinbase ETH-USD book runs to about 19,500
+/// levels, the furthest beyond a hundred times the midpoint. A strategy that
+/// reads deeper than this, which a `PriceForNotional` with a large
+/// `target_notional` and no `max_depth_bps` can, sets its own depth or sets
+/// `0` to keep every level.
+pub const DEFAULT_MAX_BOOK_DEPTH_BPS: f64 = 200.0;
+
+/// A side is never cut below this many levels, however wide it is. A thin
+/// side is cheap to hold whole and is the one a cut would hurt.
+const MIN_RETAINED_LEVELS: usize = 20;
+
 /// Level updates a feed applies before it counts as seeded, for venues that
 /// send a snapshot only on subscribe. See `Feed::is_valid`.
 pub const LEVEL_UPDATES_TO_SEED: u32 = 30;
@@ -133,6 +148,14 @@ impl BuyBook {
         self.levels.aggregate()
     }
 
+    /// Drop the tail further than `max_bps` from `midpoint`.
+    fn trim_beyond(&mut self, midpoint: f64, max_bps: f64) {
+        let keep = retained_level_count(self.levels.levels(), midpoint, max_bps);
+        if keep < self.levels.levels().len() {
+            self.levels.levels_mut().truncate(keep);
+        }
+    }
+
     fn sort(&mut self) {
         let levels = self.levels.levels_mut();
         levels.sort_by(|left, right| level_order(Side::Buy, left.price, right.price));
@@ -195,6 +218,14 @@ impl SellBook {
         self.levels.aggregate()
     }
 
+    /// Drop the tail further than `max_bps` from `midpoint`.
+    fn trim_beyond(&mut self, midpoint: f64, max_bps: f64) {
+        let keep = retained_level_count(self.levels.levels(), midpoint, max_bps);
+        if keep < self.levels.levels().len() {
+            self.levels.levels_mut().truncate(keep);
+        }
+    }
+
     fn sort(&mut self) {
         let levels = self.levels.levels_mut();
         levels.sort_by(|left, right| level_order(Side::Sell, left.price, right.price));
@@ -254,6 +285,9 @@ pub struct Feed {
     subscriptions: FeedSubscriptions,
     valid: bool,
     level_updates: u32,
+    /// `None` keeps every level, which is what an order feed always does:
+    /// its levels carry the venue order ids the simulator queues against.
+    max_book_depth_bps: Option<f64>,
 }
 
 impl Feed {
@@ -266,7 +300,23 @@ impl Feed {
             subscriptions: FeedSubscriptions::default(),
             valid: false,
             level_updates: 0,
+            max_book_depth_bps: None,
         }
+    }
+
+    /// How far from the midpoint this feed keeps levels. `None` keeps every
+    /// level, which a strategy asks for with `max_book_depth_bps: 0`.
+    pub fn with_max_book_depth_bps(mut self, max_book_depth_bps: Option<f64>) -> Self {
+        self.set_max_book_depth_bps(max_book_depth_bps);
+        self
+    }
+
+    /// Applies at once, so a book already held deeper than the new setting,
+    /// which is what a snapshot carries, is brought down to it rather than
+    /// waiting for its next change.
+    pub fn set_max_book_depth_bps(&mut self, max_book_depth_bps: Option<f64>) {
+        self.max_book_depth_bps = max_book_depth_bps;
+        self.trim_to_depth();
     }
 
     /// A feed holding a whole book, which is what a snapshot carries, so the
@@ -284,6 +334,7 @@ impl Feed {
             subscriptions: FeedSubscriptions::default(),
             valid: true,
             level_updates: 0,
+            max_book_depth_bps: None,
         }
     }
 
@@ -366,6 +417,7 @@ impl Feed {
             Side::Buy => self.buy_book.set_level_quantity(price, qty_after),
             Side::Sell => self.sell_book.set_level_quantity(price, qty_after),
         };
+        self.trim_to_depth();
         BookUpdate {
             timestamp,
             side,
@@ -402,6 +454,11 @@ impl Feed {
     }
 
     pub fn apply_book_update(&mut self, update: &BookUpdate) {
+        self.apply_book_update_untrimmed(update);
+        self.trim_to_depth();
+    }
+
+    fn apply_book_update_untrimmed(&mut self, update: &BookUpdate) {
         self.level_updates = self.level_updates.saturating_add(1);
         if self.level_updates >= LEVEL_UPDATES_TO_SEED {
             self.valid = true;
@@ -423,8 +480,36 @@ impl Feed {
 
     pub fn apply_multi_level_book_update(&mut self, update: &MultiLevelBookUpdate) {
         for level_update in &update.updates {
-            self.apply_book_update(level_update);
+            self.apply_book_update_untrimmed(level_update);
         }
+        self.trim_to_depth();
+    }
+
+    /// Drop the levels this feed holds further than `max_book_depth_bps` from
+    /// the midpoint.
+    ///
+    /// A book is left whole when the feed keeps every level, when it is
+    /// one-sided and so has no midpoint, and when it is crossed, because then
+    /// distance from the midpoint does not grow steadily down a side and the
+    /// levels past the cap are no longer its tail.
+    fn trim_to_depth(&mut self) {
+        let Some(max_bps) = self.max_book_depth_bps else {
+            return;
+        };
+        let (Some(bid), Some(ask)) = (self.buy_book.best(), self.sell_book.best()) else {
+            return;
+        };
+        if bid.price > ask.price {
+            return;
+        }
+        // Not finite covers a midpoint that is NaN, which no comparison
+        // against it would reject.
+        let midpoint = (bid.price + ask.price) / 2.0;
+        if !midpoint.is_finite() || midpoint <= 0.0 {
+            return;
+        }
+        self.buy_book.trim_beyond(midpoint, max_bps);
+        self.sell_book.trim_beyond(midpoint, max_bps);
     }
 
     /// Apply `update` and drop whatever it crosses on the other side. A level
@@ -1055,6 +1140,20 @@ impl FeedTradeUpdate {
     }
 }
 
+/// How many of a side's leading levels to keep: those within `max_bps` of the
+/// midpoint, and never fewer than `MIN_RETAINED_LEVELS`.
+///
+/// A side runs from the touch outwards, so distance from the midpoint only
+/// grows along it and the levels to drop are its tail.
+fn retained_level_count(levels: &[FeedBookLevel], midpoint: f64, max_bps: f64) -> usize {
+    if levels.len() <= MIN_RETAINED_LEVELS {
+        return levels.len();
+    }
+    levels
+        .partition_point(|level| ((level.price - midpoint).abs() / midpoint) * 10_000.0 <= max_bps)
+        .max(MIN_RETAINED_LEVELS)
+}
+
 /// Book order for one side: bids from the highest price down, asks from the
 /// lowest price up.
 fn level_order(side: Side, left: f64, right: f64) -> Ordering {
@@ -1155,6 +1254,145 @@ fn set_order_quantity(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A book arriving whole, which is what a snapshot carries, is brought
+    /// down to the cap at once rather than waiting for its next change. The
+    /// snapshot path rebuilds a feed, so it has to carry the setting over.
+    #[test]
+    fn setting_a_cap_trims_a_book_already_held() {
+        let bids: Vec<FeedBookLevel> = (0..60)
+            .map(|i| FeedBookLevel::aggregate(100.0 - (i as f64 * 0.05), 1.0))
+            .collect();
+        let feed = Feed::from_levels(
+            "COINBASE.ETHUSD",
+            bids,
+            vec![FeedBookLevel::aggregate(100.5, 1.0)],
+        );
+        assert_eq!(feed.buy_book().levels().len(), 60);
+
+        let feed = feed.with_max_book_depth_bps(Some(200.0));
+
+        assert!(
+            feed.buy_book().levels().len() < 60,
+            "a cap must reach a book already held: {}",
+            feed.buy_book().levels().len()
+        );
+    }
+
+    /// Levels far from the midpoint are dropped, those within the cap kept.
+    #[test]
+    fn a_level_feed_drops_levels_past_its_depth_cap() {
+        let mut feed = Feed::new("COINBASE.ETHUSD").with_max_book_depth_bps(Some(200.0));
+        // 60 bids in 0.05 steps below 100.00, against a 100.50 ask: about 36
+        // fall within 200 bps of the 100.25 midpoint, comfortably above the
+        // floor, so the cap and not the floor does the cutting.
+        for i in 0..60 {
+            feed.update_level_quantity(1, Side::Buy, 100.0 - (i as f64 * 0.05), 1.0);
+        }
+        feed.update_level_quantity(1, Side::Sell, 100.5, 1.0);
+
+        let bids = feed.buy_book().levels();
+        assert!(
+            bids.len() < 60,
+            "far levels should be dropped: {}",
+            bids.len()
+        );
+        assert!(
+            bids.len() > MIN_RETAINED_LEVELS,
+            "the cap, not the floor, should be cutting: {}",
+            bids.len()
+        );
+        let midpoint = (bids[0].price + 100.5) / 2.0;
+        for level in bids {
+            let bps = ((level.price - midpoint).abs() / midpoint) * 10_000.0;
+            assert!(bps <= 200.0, "kept a level {bps} bps out");
+        }
+    }
+
+    /// A side at or under the floor is kept whole however wide it is.
+    #[test]
+    fn a_thin_side_is_never_cut() {
+        let mut feed = Feed::new("COINBASE.ETHUSD").with_max_book_depth_bps(Some(200.0));
+        // Ten bids spread far past the cap, and an ask to give a midpoint.
+        for i in 0..10 {
+            feed.update_level_quantity(1, Side::Buy, 100.0 - (i as f64 * 10.0), 1.0);
+        }
+        feed.update_level_quantity(1, Side::Sell, 101.0, 1.0);
+
+        assert_eq!(feed.buy_book().levels().len(), 10);
+    }
+
+    /// With no ask there is no midpoint, so nothing is measured or dropped.
+    #[test]
+    fn a_one_sided_book_is_never_cut() {
+        let mut feed = Feed::new("COINBASE.ETHUSD").with_max_book_depth_bps(Some(200.0));
+        for i in 0..40 {
+            feed.update_level_quantity(1, Side::Buy, 100.0 - (i as f64 * 10.0), 1.0);
+        }
+
+        assert_eq!(feed.buy_book().levels().len(), 40);
+    }
+
+    /// A crossed book is left whole: distance from the midpoint no longer
+    /// grows steadily down a side, so its far levels are not its tail.
+    #[test]
+    fn a_crossed_book_is_never_cut() {
+        let mut feed = Feed::new("COINBASE.ETHUSD").with_max_book_depth_bps(Some(200.0));
+        for i in 0..40 {
+            feed.update_level_quantity(1, Side::Buy, 100.0 - (i as f64 * 10.0), 1.0);
+        }
+        for i in 0..40 {
+            feed.update_level_quantity(1, Side::Sell, 90.0 + (i as f64 * 10.0), 1.0);
+        }
+        assert!(feed.is_crossed());
+
+        assert_eq!(feed.buy_book().levels().len(), 40);
+        assert_eq!(feed.sell_book().levels().len(), 40);
+    }
+
+    /// `max_book_depth_bps: 0` in a strategy reaches the feed as no cap.
+    #[test]
+    fn a_feed_with_no_cap_keeps_every_level() {
+        let mut feed = Feed::new("COINBASE.ETHUSD").with_max_book_depth_bps(None);
+        for i in 0..40 {
+            feed.update_level_quantity(1, Side::Buy, 100.0 - (i as f64 * 10.0), 1.0);
+        }
+        feed.update_level_quantity(1, Side::Sell, 101.0, 1.0);
+
+        assert_eq!(feed.buy_book().levels().len(), 40);
+    }
+
+    /// An order feed keeps every level: its levels carry the venue order ids
+    /// the simulator queues against.
+    #[test]
+    fn an_order_feed_keeps_every_level() {
+        let mut feed = Feed::new("KURU.MONUSDC").with_max_book_depth_bps(Some(200.0));
+        for i in 0..40 {
+            feed.update_order_quantity(
+                1,
+                Side::Buy,
+                100.0 - (i as f64 * 10.0),
+                format!("b{i}"),
+                1.0,
+            );
+        }
+        feed.update_order_quantity(1, Side::Sell, 101.0, "a0", 1.0);
+
+        assert_eq!(feed.buy_book().levels().len(), 40);
+    }
+
+    /// The touch stays put when the tail is cut.
+    #[test]
+    fn trimming_leaves_the_touch_alone() {
+        let mut feed = Feed::new("COINBASE.ETHUSD").with_max_book_depth_bps(Some(200.0));
+        for i in 0..40 {
+            feed.update_level_quantity(1, Side::Buy, 100.0 - (i as f64 * 0.5), 1.0);
+        }
+        feed.update_level_quantity(1, Side::Sell, 100.5, 2.0);
+
+        assert_eq!(feed.best_bid(), Some(AggregateBookLevel::new(100.0, 1.0)));
+        assert_eq!(feed.best_ask(), Some(AggregateBookLevel::new(100.5, 2.0)));
+    }
 
     /// A side read twice with nothing changed in between hands back the same
     /// allocation, which is what makes building a `BookEvent` cheap.

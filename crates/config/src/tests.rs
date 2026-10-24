@@ -85,6 +85,47 @@ fn parses_valid_strategy_json() {
 }
 
 #[test]
+fn rejects_a_negative_max_book_depth_bps() {
+    let json = VALID_STRATEGY.replace(
+        "      \"pnl_monitor_params\": {",
+        "      \"feed_settings\": {\"COINBASE.MONUSD\": {\"max_book_depth_bps\": -1}},\n      \"pnl_monitor_params\": {",
+    );
+
+    assert_validation_message_contains(
+        StrategyConfig::from_json(&json),
+        "feed_settings.COINBASE.MONUSD.max_book_depth_bps: must be a non-negative number",
+    );
+}
+
+#[test]
+fn rejects_a_feed_setting_for_an_instrument_with_no_feed() {
+    let json = VALID_STRATEGY.replace(
+        "      \"pnl_monitor_params\": {",
+        "      \"feed_settings\": {\"BINANCE.NOPE\": {\"max_book_depth_bps\": 200}},\n      \"pnl_monitor_params\": {",
+    );
+
+    assert_validation_message_contains(
+        StrategyConfig::from_json(&json),
+        "feed_settings.BINANCE.NOPE: names an instrument with no feed",
+    );
+}
+
+#[test]
+fn parses_feed_settings_with_zero_for_every_level() {
+    let json = VALID_STRATEGY.replace(
+        "      \"pnl_monitor_params\": {",
+        "      \"feed_settings\": {\"COINBASE.MONUSD\": {\"max_book_depth_bps\": 0}},\n      \"pnl_monitor_params\": {",
+    );
+
+    let config = StrategyConfig::from_json(&json).expect("valid");
+
+    assert_eq!(
+        config.feed_settings[&InstrumentId::from("COINBASE.MONUSD")].max_book_depth_bps,
+        Some(0.0)
+    );
+}
+
+#[test]
 fn parses_strategy_pnl_mark_signal() {
     let json = VALID_STRATEGY.replace(
         "      \"pnl_monitor_params\": {",

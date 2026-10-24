@@ -49,10 +49,66 @@ It has these top-level keys:
 - `starting_positions`: optional instrument-to-position map, in each
   instrument's base units.
 - `feeds`: generated feed subscriptions.
+- `feed_settings`: optional instrument-to-settings map for what those feeds do
+  with their market data; see [Feed settings](#feed-settings).
 - `global_position_projectors`: optional position conversion definitions.
 - `pnl_mark_signal`: optional signal ID or instrument-to-signal-ID map.
   Without it, the runtime selects the first actor valuation for each instrument.
 - `pnl_monitor_params`: PnL monitor parameters.
+
+### Feed settings
+
+`feed_settings` maps an instrument to what its feed does with market data,
+beyond subscribing to it. The feeds themselves stay generated.
+
+```json
+"feed_settings": {
+  "COINBASE.ETHUSD": { "max_book_depth_bps": 200 }
+}
+```
+
+#### `max_book_depth_bps`
+
+A venue that streams absolute level quantities, which is Binance, Bybit,
+Coinbase, Lighter and OKX, sends its whole book. Most of it is far from the
+touch and no strategy prices against it, but holding it is not free: every
+change near the touch shifts the side, and every read of the book copies it. A
+Coinbase ETH-USD book runs to about 19,500 levels, the furthest of them beyond
+a hundred times the midpoint.
+
+Levels further than `max_book_depth_bps` from the midpoint are dropped as they
+fall out of range. It defaults to 200, and `0` keeps every level.
+Order-by-order venues keep every level whatever this says: their levels carry
+the venue order ids the simulator queues against.
+
+A side is left whole when it holds 20 levels or fewer, when the book is
+one-sided and so has no midpoint, and when the book is crossed, since then
+distance from the midpoint does not grow steadily down a side.
+
+**Raise it when the strategy's signals read deeper than it.**
+`PriceForNotional`, `PriceForSize` and `PriceForRestingQuantity` walk the book
+until they have filled their target, and one with a large `target_notional` and
+no `max_depth_bps` walks as far as it needs to, which no venue bounds. Reading
+past the kept depth is not an error, it is a different answer.
+
+As a sense of scale, on Coinbase ETH-USD 25 bps of depth was about 170 levels,
+while a strategy marking a $250,000 notional on Coinbase MON-USD reaches past
+400 bps. Set it wider than the deepest read and confirm against the simulation
+fixtures, which will show any price that moved.
+
+In the Python helper library, `Strategy` and `SignalSamplingSpec` both take
+`feed_settings` directly:
+
+```python
+Strategy(
+    actors=[tight_quoter, depth_quoter],
+    pnl_monitor_params={...},
+    feed_settings={"COINBASE.ETHUSD": {"max_book_depth_bps": 200}},
+)
+```
+
+A sampling spec takes the same map, so a sample is taken against the same book
+depth the strategy prices against.
 
 In the Python helper library, `Strategy` is constructed from Actors and PnL
 monitor parameters, plus an optional `pnl_mark_signal`. It does not take an
