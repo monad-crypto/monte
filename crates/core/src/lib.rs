@@ -2,6 +2,7 @@ pub mod build_info;
 
 use serde::{Deserialize, Serialize};
 use std::fmt;
+use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 macro_rules! id_type {
@@ -116,11 +117,16 @@ impl BookLevel {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+/// A book as the strategy prices against it.
+///
+/// The levels are shared rather than owned: a feed hands out the side it
+/// already holds, so building one of these is a pair of reference counts
+/// instead of a copy of the whole book.
+#[derive(Clone, Debug, PartialEq)]
 pub struct BookEvent {
     pub instrument: InstrumentId,
-    pub bids: Vec<BookLevel>,
-    pub asks: Vec<BookLevel>,
+    pub bids: Arc<Vec<BookLevel>>,
+    pub asks: Arc<Vec<BookLevel>>,
 }
 
 impl BookEvent {
@@ -129,10 +135,19 @@ impl BookEvent {
         bids: impl Into<Vec<BookLevel>>,
         asks: impl Into<Vec<BookLevel>>,
     ) -> Self {
+        Self::from_shared(instrument, Arc::new(bids.into()), Arc::new(asks.into()))
+    }
+
+    /// Takes the sides as they already rest, without copying them.
+    pub fn from_shared(
+        instrument: impl Into<InstrumentId>,
+        bids: Arc<Vec<BookLevel>>,
+        asks: Arc<Vec<BookLevel>>,
+    ) -> Self {
         Self {
             instrument: instrument.into(),
-            bids: bids.into(),
-            asks: asks.into(),
+            bids,
+            asks,
         }
     }
 

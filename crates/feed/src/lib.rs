@@ -6,8 +6,11 @@ use std::fmt;
 use std::ops::{Bound, RangeBounds};
 use std::sync::Arc;
 
+mod side_levels;
 mod stale_orders;
 pub use stale_orders::{OrderKeyedBook, remove_orders_crossed_by};
+
+use side_levels::SideLevels;
 
 const TRADE_IMPACT_QTY_EPSILON: f64 = 1e-9;
 
@@ -76,33 +79,33 @@ impl From<AggregateBookLevel> for FeedBookLevel {
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct BuyBook {
-    levels: Arc<Vec<FeedBookLevel>>,
+    levels: SideLevels,
 }
 
 impl BuyBook {
     pub fn new(levels: impl Into<Vec<FeedBookLevel>>) -> Self {
         let mut book = Self {
-            levels: Arc::new(levels.into()),
+            levels: SideLevels::new(levels.into()),
         };
         book.sort();
         book
     }
 
     pub fn levels(&self) -> &[FeedBookLevel] {
-        self.levels.as_slice()
+        self.levels.levels()
     }
 
     pub fn best(&self) -> Option<&FeedBookLevel> {
-        self.levels.first()
+        self.levels.levels().first()
     }
 
     pub fn quantity_at(&self, price: f64) -> f64 {
-        quantity_at(&self.levels, Side::Buy, price)
+        quantity_at(self.levels.levels(), Side::Buy, price)
     }
 
     pub fn set_level_quantity(&mut self, price: f64, quantity: f64) -> (f64, f64) {
         let before = self.quantity_at(price);
-        set_level_quantity(Arc::make_mut(&mut self.levels), Side::Buy, price, quantity);
+        set_level_quantity(self.levels.levels_mut(), Side::Buy, price, quantity);
         (before, quantity.max(0.0))
     }
 
@@ -114,7 +117,7 @@ impl BuyBook {
     ) -> (f64, f64) {
         let before = self.quantity_at(price);
         set_order_quantity(
-            Arc::make_mut(&mut self.levels),
+            self.levels.levels_mut(),
             Side::Buy,
             price,
             order_id,
@@ -123,15 +126,14 @@ impl BuyBook {
         (before, self.quantity_at(price))
     }
 
-    pub fn aggregate_levels(&self) -> Vec<AggregateBookLevel> {
-        self.levels
-            .iter()
-            .map(FeedBookLevel::aggregate_level)
-            .collect()
+    /// The side as prices and aggregate quantities, shared rather than
+    /// copied: callers only read it, and it is rebuilt when the side changes.
+    pub fn aggregate_levels(&self) -> Arc<Vec<AggregateBookLevel>> {
+        self.levels.aggregate()
     }
 
     fn sort(&mut self) {
-        let levels = Arc::make_mut(&mut self.levels);
+        let levels = self.levels.levels_mut();
         levels.sort_by(|left, right| level_order(Side::Buy, left.price, right.price));
         merge_duplicate_prices(levels);
     }
@@ -139,33 +141,33 @@ impl BuyBook {
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct SellBook {
-    levels: Arc<Vec<FeedBookLevel>>,
+    levels: SideLevels,
 }
 
 impl SellBook {
     pub fn new(levels: impl Into<Vec<FeedBookLevel>>) -> Self {
         let mut book = Self {
-            levels: Arc::new(levels.into()),
+            levels: SideLevels::new(levels.into()),
         };
         book.sort();
         book
     }
 
     pub fn levels(&self) -> &[FeedBookLevel] {
-        self.levels.as_slice()
+        self.levels.levels()
     }
 
     pub fn best(&self) -> Option<&FeedBookLevel> {
-        self.levels.first()
+        self.levels.levels().first()
     }
 
     pub fn quantity_at(&self, price: f64) -> f64 {
-        quantity_at(&self.levels, Side::Sell, price)
+        quantity_at(self.levels.levels(), Side::Sell, price)
     }
 
     pub fn set_level_quantity(&mut self, price: f64, quantity: f64) -> (f64, f64) {
         let before = self.quantity_at(price);
-        set_level_quantity(Arc::make_mut(&mut self.levels), Side::Sell, price, quantity);
+        set_level_quantity(self.levels.levels_mut(), Side::Sell, price, quantity);
         (before, quantity.max(0.0))
     }
 
@@ -177,7 +179,7 @@ impl SellBook {
     ) -> (f64, f64) {
         let before = self.quantity_at(price);
         set_order_quantity(
-            Arc::make_mut(&mut self.levels),
+            self.levels.levels_mut(),
             Side::Sell,
             price,
             order_id,
@@ -186,15 +188,14 @@ impl SellBook {
         (before, self.quantity_at(price))
     }
 
-    pub fn aggregate_levels(&self) -> Vec<AggregateBookLevel> {
-        self.levels
-            .iter()
-            .map(FeedBookLevel::aggregate_level)
-            .collect()
+    /// The side as prices and aggregate quantities, shared rather than
+    /// copied: callers only read it, and it is rebuilt when the side changes.
+    pub fn aggregate_levels(&self) -> Arc<Vec<AggregateBookLevel>> {
+        self.levels.aggregate()
     }
 
     fn sort(&mut self) {
-        let levels = Arc::make_mut(&mut self.levels);
+        let levels = self.levels.levels_mut();
         levels.sort_by(|left, right| level_order(Side::Sell, left.price, right.price));
         merge_duplicate_prices(levels);
     }
@@ -533,8 +534,8 @@ impl Feed {
         }
         if let Some(sequence) = update.queue_sequence {
             let levels = match book_update.side {
-                Side::Buy => Arc::make_mut(&mut self.buy_book.levels),
-                Side::Sell => Arc::make_mut(&mut self.sell_book.levels),
+                Side::Buy => self.buy_book.levels.levels_mut(),
+                Side::Sell => self.sell_book.levels.levels_mut(),
             };
             if let Some(level) = levels.iter_mut().find(|l| l.price == book_update.price) {
                 if let Some(order) = level
@@ -569,12 +570,14 @@ impl Feed {
         let stale_bids = self
             .buy_book
             .levels
+            .levels()
             .iter()
             .take_while(|level| evidence.crosses(Side::Buy, level.price))
             .count();
         let stale_asks = self
             .sell_book
             .levels
+            .levels()
             .iter()
             .take_while(|level| evidence.crosses(Side::Sell, level.price))
             .count();
@@ -583,15 +586,11 @@ impl Feed {
         }
         let bids = match stale_bids {
             0 => Vec::new(),
-            count => Arc::make_mut(&mut self.buy_book.levels)
-                .drain(..count)
-                .collect(),
+            count => self.buy_book.levels.levels_mut().drain(..count).collect(),
         };
         let asks = match stale_asks {
             0 => Vec::new(),
-            count => Arc::make_mut(&mut self.sell_book.levels)
-                .drain(..count)
-                .collect(),
+            count => self.sell_book.levels.levels_mut().drain(..count).collect(),
         };
         Some(StaleOrderRemoval {
             timestamp,
@@ -633,7 +632,7 @@ impl Feed {
     }
 
     pub fn to_book_event(&self) -> BookEvent {
-        BookEvent::new(
+        BookEvent::from_shared(
             self.instrument.clone(),
             self.buy_book.aggregate_levels(),
             self.sell_book.aggregate_levels(),
@@ -1156,6 +1155,92 @@ fn set_order_quantity(
 mod tests {
     use super::*;
 
+    /// A side read twice with nothing changed in between hands back the same
+    /// allocation, which is what makes building a `BookEvent` cheap.
+    #[test]
+    fn an_unchanged_side_shares_its_aggregate() {
+        let feed = Feed::from_levels(
+            "KURU.MONUSDC",
+            vec![FeedBookLevel::aggregate(100.0, 5.0)],
+            vec![FeedBookLevel::aggregate(101.0, 2.0)],
+        );
+
+        let first = feed.to_book_event();
+        let second = feed.to_book_event();
+
+        assert!(Arc::ptr_eq(&first.bids, &second.bids));
+        assert!(Arc::ptr_eq(&first.asks, &second.asks));
+    }
+
+    /// A level update must be visible to the next read: the aggregate a
+    /// `BookEvent` carries cannot outlive the levels it came from.
+    #[test]
+    fn a_level_update_is_visible_to_the_next_read() {
+        let mut feed = Feed::new("KURU.MONUSDC");
+        feed.update_level_quantity(1, Side::Buy, 100.0, 5.0);
+        let before = feed.to_book_event();
+        assert_eq!(before.best_bid(), Some(AggregateBookLevel::new(100.0, 5.0)));
+
+        feed.update_level_quantity(2, Side::Buy, 100.0, 9.0);
+        let after = feed.to_book_event();
+
+        assert_eq!(after.best_bid(), Some(AggregateBookLevel::new(100.0, 9.0)));
+        // The earlier event keeps the book it was handed, unchanged.
+        assert_eq!(before.best_bid(), Some(AggregateBookLevel::new(100.0, 5.0)));
+    }
+
+    /// A better price arriving must reorder what the next read calls best.
+    #[test]
+    fn a_new_best_level_is_visible_to_the_next_read() {
+        let mut feed = Feed::new("KURU.MONUSDC");
+        feed.update_level_quantity(1, Side::Buy, 100.0, 5.0);
+        assert_eq!(
+            feed.to_book_event().best_bid(),
+            Some(AggregateBookLevel::new(100.0, 5.0))
+        );
+
+        feed.update_level_quantity(2, Side::Buy, 101.0, 1.0);
+
+        assert_eq!(
+            feed.to_book_event().best_bid(),
+            Some(AggregateBookLevel::new(101.0, 1.0))
+        );
+    }
+
+    /// A level emptied to nothing must leave the next read as well.
+    #[test]
+    fn a_removed_level_is_gone_from_the_next_read() {
+        let mut feed = Feed::new("KURU.MONUSDC");
+        feed.update_level_quantity(1, Side::Buy, 100.0, 5.0);
+        feed.update_level_quantity(2, Side::Buy, 99.0, 3.0);
+        assert_eq!(feed.to_book_event().bids.len(), 2);
+
+        feed.update_level_quantity(3, Side::Buy, 100.0, 0.0);
+        let after = feed.to_book_event();
+
+        assert_eq!(after.bids.len(), 1);
+        assert_eq!(after.best_bid(), Some(AggregateBookLevel::new(99.0, 3.0)));
+    }
+
+    /// An order-level change moves the level's aggregate quantity, so it has
+    /// to reach the next read too.
+    #[test]
+    fn an_order_update_is_visible_to_the_next_read() {
+        let mut feed = Feed::new("KURU.MONUSDC");
+        feed.update_order_quantity(1, Side::Buy, 100.0, "a", 4.0);
+        assert_eq!(
+            feed.to_book_event().best_bid(),
+            Some(AggregateBookLevel::new(100.0, 4.0))
+        );
+
+        feed.update_order_quantity(2, Side::Buy, 100.0, "b", 6.0);
+
+        assert_eq!(
+            feed.to_book_event().best_bid(),
+            Some(AggregateBookLevel::new(100.0, 10.0))
+        );
+    }
+
     #[test]
     fn books_sort_levels_best_to_worst() {
         let feed = Feed::from_levels(
@@ -1470,11 +1555,16 @@ mod tests {
             ),
             None
         );
-        assert!(Arc::ptr_eq(&feed.buy_book.levels, &shared.buy_book.levels));
-        assert!(Arc::ptr_eq(
-            &feed.sell_book.levels,
-            &shared.sell_book.levels
-        ));
+        assert!(
+            feed.buy_book
+                .levels
+                .shares_levels_with(&shared.buy_book.levels)
+        );
+        assert!(
+            feed.sell_book
+                .levels
+                .shares_levels_with(&shared.sell_book.levels)
+        );
     }
 
     #[test]
