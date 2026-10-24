@@ -450,7 +450,7 @@ function renderStrategyRow(strategy) {
   const row = `<tr class="strategy-row${logSelected ? " selected-log" : ""}">
     <td class="col-strategy">
       <div class="strategy-identity">
-        <span class="strategy-title">${id}</span>
+        <span class="strategy-title" title="${id}">${escapeHtml(strategyDisplayName(strategy.strategy_id))}</span>
         <span class="mode-badge">${escapeHtml(strategy.mode)}</span>
         ${feedsBadge}
       </div>
@@ -477,6 +477,11 @@ function renderStrategyRow(strategy) {
     </td>
   </tr>`;
   return detailsOpen ? row + renderStrategyDetailRow(strategy, draft, telemetry, busy) : row;
+}
+
+/// Every strategy ID starts with `Strategy:`, so the grid leaves it off.
+function strategyDisplayName(strategyId) {
+  return String(strategyId).replace(/^Strategy:/, "");
 }
 
 // Instruments trade in different units, so each position is shown on its own
