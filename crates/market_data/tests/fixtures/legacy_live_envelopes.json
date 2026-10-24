@@ -1,0 +1,508 @@
+[
+  {
+    "channel": "default",
+    "event_ts_ns": 1792783860000000000,
+    "exchange": "KURU",
+    "feed_id": "KURU.MONUSDC.default",
+    "instrument": "MONUSDC",
+    "market_type": null,
+    "normalized_ts_ns": 1792783860000000000,
+    "packet_type": "Data",
+    "published_ts_ns": 1792783860000000000,
+    "publisher_sequence": 1,
+    "publisher_session_id": "session-1",
+    "received_ts_ns": 1792783860000000000,
+    "schema_version": 1,
+    "source": {},
+    "updates": [
+      {
+        "blockchain_attrs": {
+          "block_number": 115981310,
+          "log_index": 17,
+          "transaction_hash": "0x0000000000000000000000000000000000000000000000000000000000000abc",
+          "transaction_index": 4
+        },
+        "flipped_id": 124,
+        "flipped_price": 0.0216,
+        "flipped_price_raw": 21600,
+        "order_id": 123,
+        "order_qty_after": 4.0,
+        "owner": "0x1111111111111111111111111111111111111111",
+        "previous_order_price": 0.5215,
+        "previous_order_side": "buy",
+        "price": 0.0215,
+        "price_raw": 21500,
+        "qty_after": 7.5,
+        "qty_before": 7.5,
+        "queue_sequence": 10827,
+        "side": "buy",
+        "size": 4.0,
+        "size_raw": "4000",
+        "source_event_type": "FlipOrderCreated",
+        "type": "KuruAddOrder"
+      }
+    ]
+  },
+  {
+    "channel": "default",
+    "event_ts_ns": 1792783860000000000,
+    "exchange": "KURU",
+    "feed_id": "KURU.MONUSDC.default",
+    "instrument": "MONUSDC",
+    "market_type": null,
+    "normalized_ts_ns": 1792783860000000000,
+    "packet_type": "Data",
+    "published_ts_ns": 1792783860000000000,
+    "publisher_sequence": 1,
+    "publisher_session_id": "session-1",
+    "received_ts_ns": 1792783860000000000,
+    "schema_version": 1,
+    "source": {},
+    "updates": [
+      {
+        "blockchain_attrs": {
+          "block_number": 115981310,
+          "log_index": 17,
+          "transaction_hash": "0x0000000000000000000000000000000000000000000000000000000000000abc",
+          "transaction_index": 4
+        },
+        "order_id": 125,
+        "order_qty_after": 0.0,
+        "owner": "0x1111111111111111111111111111111111111111",
+        "previous_order_price": 0.5216,
+        "previous_order_side": "sell",
+        "price": 0.0216,
+        "price_raw": 21600,
+        "qty_after": 3.5,
+        "qty_before": 7.5,
+        "queue_sequence": 10827,
+        "side": "sell",
+        "size": 4.0,
+        "size_raw": "4000",
+        "type": "KuruCancelOrder"
+      }
+    ]
+  },
+  {
+    "channel": "default",
+    "event_ts_ns": 1792783860000000000,
+    "exchange": "KURU",
+    "feed_id": "KURU.MONUSDC.default",
+    "instrument": "MONUSDC",
+    "market_type": null,
+    "normalized_ts_ns": 1792783860000000000,
+    "packet_type": "Data",
+    "published_ts_ns": 1792783860000000000,
+    "publisher_sequence": 1,
+    "publisher_session_id": "session-1",
+    "received_ts_ns": 1792783860000000000,
+    "schema_version": 1,
+    "source": {},
+    "updates": [
+      {
+        "blockchain_attrs": {
+          "block_number": 115981310,
+          "log_index": 17,
+          "transaction_hash": "0x0000000000000000000000000000000000000000000000000000000000000abc",
+          "transaction_index": 4
+        },
+        "filled_size": 2.5,
+        "filled_size_raw": "2500",
+        "maker": "0x1111111111111111111111111111111111111111",
+        "maker_side": "sell",
+        "notional": 0.054,
+        "order_id": 126,
+        "order_qty_after": 1.5,
+        "previous_order_price": 0.5216,
+        "previous_order_side": "sell",
+        "price": 0.0216,
+        "price_raw": "21600",
+        "qty_after": 5.0,
+        "qty_before": 7.5,
+        "queue_sequence": 10827,
+        "remaining_size": 1.5,
+        "remaining_size_raw": "1500",
+        "side": "sell",
+        "taker": "0x2222222222222222222222222222222222222222",
+        "taker_side": "buy",
+        "type": "KuruTradeOrder"
+      }
+    ]
+  },
+  {
+    "channel": "default",
+    "event_ts_ns": 1792783860000000000,
+    "exchange": "KURU2",
+    "feed_id": "KURU2.MONUSDC.default",
+    "instrument": "MONUSDC",
+    "market_type": null,
+    "normalized_ts_ns": 1792783860000000000,
+    "packet_type": "Data",
+    "published_ts_ns": 1792783860000000000,
+    "publisher_sequence": 1,
+    "publisher_session_id": "session-1",
+    "received_ts_ns": 1792783860000000000,
+    "schema_version": 1,
+    "source": {},
+    "updates": [
+      {
+        "blockchain_attrs": {
+          "block_number": 115981310,
+          "log_index": 17,
+          "transaction_hash": "0x0000000000000000000000000000000000000000000000000000000000000abc",
+          "transaction_index": 4
+        },
+        "filled_size": 2.5,
+        "filled_size_raw": "2500",
+        "maker_account_id": 3,
+        "maker_fee_pps": 12,
+        "maker_fee_quote": 0.0001,
+        "maker_order_id": 77,
+        "maker_side": "buy",
+        "notional": 0.05375,
+        "order_id": "77",
+        "order_qty_after": 1.5,
+        "previous_order_price": 0.5215,
+        "previous_order_side": "buy",
+        "price": 0.0215,
+        "price_raw": 21500,
+        "qty_after": 5.0,
+        "qty_before": 7.5,
+        "queue_sequence": 10827,
+        "remaining_size": 1.5,
+        "remaining_size_raw": "1500",
+        "side": "buy",
+        "taker_account_id": 4,
+        "taker_side": "sell",
+        "trade_id": 9001,
+        "type": "Kuru2TradeOrder"
+      }
+    ]
+  },
+  {
+    "channel": "default",
+    "event_ts_ns": 1792783860000000000,
+    "exchange": "PERPL",
+    "feed_id": "PERPL.BTCAUSDP.default",
+    "instrument": "BTCAUSDP",
+    "market_type": null,
+    "normalized_ts_ns": 1792783860000000000,
+    "packet_type": "Data",
+    "published_ts_ns": 1792783860000000000,
+    "publisher_sequence": 1,
+    "publisher_session_id": "session-1",
+    "received_ts_ns": 1792783860000000000,
+    "schema_version": 1,
+    "source": {},
+    "updates": [
+      {
+        "blockchain_attrs": {
+          "block_number": 115981310,
+          "log_index": 17,
+          "transaction_hash": "0x0000000000000000000000000000000000000000000000000000000000000abc",
+          "transaction_index": 4
+        },
+        "order_id": "8:42",
+        "order_qty_after": 4.0,
+        "previous_order_price": 81253.1,
+        "previous_order_side": "buy",
+        "price": 81252.6,
+        "qty_after": 7.5,
+        "qty_before": 7.5,
+        "queue_sequence": 10827,
+        "side": "buy",
+        "source_event_type": "OrderChanged",
+        "type": "PerplOrderUpdate"
+      }
+    ]
+  },
+  {
+    "channel": "default",
+    "event_ts_ns": 1792783860000000000,
+    "exchange": "PERPL",
+    "feed_id": "PERPL.BTCAUSDP.default",
+    "instrument": "BTCAUSDP",
+    "market_type": null,
+    "normalized_ts_ns": 1792783860000000000,
+    "packet_type": "Data",
+    "published_ts_ns": 1792783860000000000,
+    "publisher_sequence": 1,
+    "publisher_session_id": "session-1",
+    "received_ts_ns": 1792783860000000000,
+    "schema_version": 1,
+    "source": {},
+    "updates": [
+      {
+        "account_id": 8,
+        "blockchain_attrs": {
+          "block_number": 115981310,
+          "log_index": 17,
+          "transaction_hash": "0x0000000000000000000000000000000000000000000000000000000000000abc",
+          "transaction_index": 4
+        },
+        "filled_lot": 2.5,
+        "filled_lot_raw": "250000",
+        "maker_order_id": 42,
+        "maker_side": "buy",
+        "order_id": "8:42",
+        "order_qty_after": 1.5,
+        "previous_order_price": 81253.1,
+        "previous_order_side": "buy",
+        "price": 81252.6,
+        "price_raw": "812526",
+        "qty_after": 5.0,
+        "qty_before": 7.5,
+        "queue_sequence": 10827,
+        "remaining_lot": 1.5,
+        "side": "buy",
+        "taker_side": "sell",
+        "type": "PerplMakerOrderFilled"
+      }
+    ]
+  },
+  {
+    "channel": "default",
+    "event_ts_ns": 1792783860000000000,
+    "exchange": "DRAKE",
+    "feed_id": "DRAKE.BTCAUSDP.default",
+    "instrument": "BTCAUSDP",
+    "market_type": null,
+    "normalized_ts_ns": 1792783860000000000,
+    "packet_type": "Data",
+    "published_ts_ns": 1792783860000000000,
+    "publisher_sequence": 1,
+    "publisher_session_id": "session-1",
+    "received_ts_ns": 1792783860000000000,
+    "schema_version": 1,
+    "source": {},
+    "updates": [
+      {
+        "blockchain_attrs": {
+          "block_number": 115981310,
+          "log_index": 17,
+          "transaction_hash": "0x0000000000000000000000000000000000000000000000000000000000000abc",
+          "transaction_index": 4
+        },
+        "order_id": 55,
+        "order_qty_after": 4.0,
+        "portfolio": "0xportfolio",
+        "previous_order_price": 81250.5,
+        "previous_order_side": "buy",
+        "price": 81250.0,
+        "price_raw": "8125000",
+        "qty_after": 7.5,
+        "qty_before": 7.5,
+        "queue_sequence": 10827,
+        "side": "buy",
+        "size": 4.0,
+        "size_raw": "400",
+        "type": "DrakeAddOrder"
+      }
+    ]
+  },
+  {
+    "channel": "default",
+    "event_ts_ns": 1792783860000000000,
+    "exchange": "DRAKE",
+    "feed_id": "DRAKE.BTCAUSDP.default",
+    "instrument": "BTCAUSDP",
+    "market_type": null,
+    "normalized_ts_ns": 1792783860000000000,
+    "packet_type": "Data",
+    "published_ts_ns": 1792783860000000000,
+    "publisher_sequence": 1,
+    "publisher_session_id": "session-1",
+    "received_ts_ns": 1792783860000000000,
+    "schema_version": 1,
+    "source": {},
+    "updates": [
+      {
+        "blockchain_attrs": {
+          "block_number": 115981310,
+          "log_index": 17,
+          "transaction_hash": "0x0000000000000000000000000000000000000000000000000000000000000abc",
+          "transaction_index": 4
+        },
+        "order_id": 55,
+        "order_qty_after": 3.0,
+        "portfolio": "0xportfolio",
+        "previous_order_price": 81251.5,
+        "previous_order_side": "buy",
+        "price": 81251.0,
+        "price_raw": "8125100",
+        "qty_after": 6.5,
+        "qty_before": 7.5,
+        "queue_sequence": 10827,
+        "side": "buy",
+        "size": 3.0,
+        "size_raw": "300",
+        "type": "DrakeChangeOrder"
+      }
+    ]
+  },
+  {
+    "channel": "default",
+    "event_ts_ns": 1792783860000000000,
+    "exchange": "DRAKE",
+    "feed_id": "DRAKE.BTCAUSDP.default",
+    "instrument": "BTCAUSDP",
+    "market_type": null,
+    "normalized_ts_ns": 1792783860000000000,
+    "packet_type": "Data",
+    "published_ts_ns": 1792783860000000000,
+    "publisher_sequence": 1,
+    "publisher_session_id": "session-1",
+    "received_ts_ns": 1792783860000000000,
+    "schema_version": 1,
+    "source": {},
+    "updates": [
+      {
+        "blockchain_attrs": {
+          "block_number": 115981310,
+          "log_index": 17,
+          "transaction_hash": "0x0000000000000000000000000000000000000000000000000000000000000abc",
+          "transaction_index": 4
+        },
+        "order_id": 55,
+        "order_qty_after": 0.0,
+        "portfolio": "0xportfolio",
+        "previous_order_price": 81251.5,
+        "previous_order_side": "buy",
+        "price": 81251.0,
+        "price_raw": "8125100",
+        "qty_after": 3.5,
+        "qty_before": 7.5,
+        "queue_sequence": 10827,
+        "side": "buy",
+        "size": 3.0,
+        "size_raw": "300",
+        "source_event_type": "OrderRejectedAndRemoved",
+        "type": "DrakeCancelOrder"
+      }
+    ]
+  },
+  {
+    "channel": "default",
+    "event_ts_ns": 1792783860000000000,
+    "exchange": "DRAKE",
+    "feed_id": "DRAKE.BTCAUSDP.default",
+    "instrument": "BTCAUSDP",
+    "market_type": null,
+    "normalized_ts_ns": 1792783860000000000,
+    "packet_type": "Data",
+    "published_ts_ns": 1792783860000000000,
+    "publisher_sequence": 1,
+    "publisher_session_id": "session-1",
+    "received_ts_ns": 1792783860000000000,
+    "schema_version": 1,
+    "source": {},
+    "updates": [
+      {
+        "blockchain_attrs": {
+          "block_number": 115981310,
+          "log_index": 17,
+          "transaction_hash": "0x0000000000000000000000000000000000000000000000000000000000000abc",
+          "transaction_index": 4
+        },
+        "filled_size": 2.5,
+        "filled_size_raw": "250",
+        "maker_side": "sell",
+        "order_id": 56,
+        "order_qty_after": 1.5,
+        "portfolio": "0xportfolio",
+        "previous_order_price": 81260.5,
+        "previous_order_side": "sell",
+        "price": 81260.0,
+        "price_raw": "8126000",
+        "qty_after": 5.0,
+        "qty_before": 7.5,
+        "queue_sequence": 10827,
+        "remaining_size": 1.5,
+        "remaining_size_raw": "150",
+        "side": "sell",
+        "taker_side": "buy",
+        "type": "DrakeMakerOrderMatched"
+      }
+    ]
+  },
+  {
+    "channel": "default",
+    "event_ts_ns": 1792783860000000000,
+    "exchange": "KURU2",
+    "feed_id": "KURU2.MONUSDC.default",
+    "instrument": "MONUSDC",
+    "market_type": null,
+    "normalized_ts_ns": 1792783860000000000,
+    "packet_type": "Data",
+    "published_ts_ns": 1792783860000000000,
+    "publisher_sequence": 1,
+    "publisher_session_id": "session-1",
+    "received_ts_ns": 1792783860000000000,
+    "schema_version": 1,
+    "source": {},
+    "updates": [
+      {
+        "order_id": "78",
+        "order_qty_after": 4.0,
+        "price": 0.0215,
+        "qty_after": 7.5,
+        "qty_before": 3.5,
+        "side": "buy",
+        "type": "OrderBookDelta"
+      }
+    ]
+  },
+  {
+    "channel": "default",
+    "event_ts_ns": 1792783860000000000,
+    "exchange": "KURU2",
+    "feed_id": "KURU2.MONUSDC.default",
+    "instrument": "MONUSDC",
+    "market_type": null,
+    "normalized_ts_ns": 1792783860000000000,
+    "packet_type": "Data",
+    "published_ts_ns": 1792783860000000000,
+    "publisher_sequence": 1,
+    "publisher_session_id": "session-1",
+    "received_ts_ns": 1792783860000000000,
+    "schema_version": 1,
+    "source": {},
+    "updates": [
+      {
+        "asks": [
+          {
+            "orders": [
+              {
+                "order_id": "13",
+                "quantity": 4.0,
+                "queue_sequence": null
+              }
+            ],
+            "price": 0.0216,
+            "quantity": 4.0
+          }
+        ],
+        "bids": [
+          {
+            "orders": [
+              {
+                "order_id": "11",
+                "quantity": 2.0,
+                "queue_sequence": null
+              },
+              {
+                "order_id": "12",
+                "quantity": 3.0,
+                "queue_sequence": null
+              }
+            ],
+            "price": 0.0215,
+            "quantity": 5.0
+          }
+        ],
+        "recorder": true,
+        "type": "BookSnapshot"
+      }
+    ]
+  }
+]

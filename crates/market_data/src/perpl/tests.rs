@@ -1,8 +1,9 @@
 use super::*;
-use crate::live_publish::{LiveMarketDataUpdate, live_updates_from_market_data_updates};
 use crate::onchain::BlockOutput;
 use algo_mm_core::Side as CoreSide;
-use algo_mm_engine::PerplSourceEventType;
+use algo_mm_engine::{
+    MarketDataUpdatePayload, PerplSourceEventType, SourceEventType, TradeOrderUpdate,
+};
 
 fn word(value: u64) -> Vec<u8> {
     let mut out = vec![0u8; 32];
@@ -701,17 +702,15 @@ fn runtime_prunes_orders_expired_before_block() {
     assert_eq!(updates.len(), 1);
     assert!(!runtime.orders.contains_key(&OrderKey::new(25, 14)));
     assert!(runtime.orders.contains_key(&OrderKey::new(25, 15)));
-    let updates = live_updates_from_market_data_updates(updates);
-    assert!(matches!(
-        &updates[0],
-        LiveMarketDataUpdate::PerplOrderUpdate {
-            source_event_type: PerplSourceEventType::OrderExpired,
-            update,
-        } if update.book_update.side == CoreSide::Buy
-            && update.book_update.price == 6_302.75
-            && update.order_id.as_str() == "25:14"
-            && update.order_qty_after == 0.0
-    ));
+    assert_eq!(
+        updates[0].header.source_event_type,
+        SourceEventType::Perpl(PerplSourceEventType::OrderExpired)
+    );
+    let update = updates[0].as_order_book_update().unwrap();
+    assert_eq!(update.book_update.side, CoreSide::Buy);
+    assert_eq!(update.book_update.price, 6_302.75);
+    assert_eq!(update.order_id.as_str(), "25:14");
+    assert_eq!(update.order_qty_after, 0.0);
 }
 
 #[test]
@@ -773,10 +772,9 @@ fn live_maker_fill_trade_uses_taker_side() {
         )
         .unwrap();
 
-    let updates = live_updates_from_market_data_updates(updates);
     assert!(matches!(
-        &updates[0],
-        LiveMarketDataUpdate::PerplMakerOrderFilled { update }
+        &updates[0].payload,
+        MarketDataUpdatePayload::TradeOrder(TradeOrderUpdate::Perpl(update))
             if update.taker_side == algo_mm_core::Side::Sell
     ));
 }

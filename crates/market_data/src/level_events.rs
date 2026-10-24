@@ -127,7 +127,6 @@ impl<T> LevelPayload<T> {
     pub(crate) fn live_updates(self, trade_side: ArchivedTradeSide) -> Vec<LiveMarketDataUpdate> {
         match self {
             Self::Snapshot { bids, asks } => vec![LiveMarketDataUpdate::BookSnapshot {
-                recorder: false,
                 bids: live_levels(bids),
                 asks: live_levels(asks),
             }],

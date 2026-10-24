@@ -84,11 +84,18 @@ The implemented JSON envelope has these fields:
 - `packet_type`: the publisher writes `Data`.
 - `event_ts_ns`, `received_ts_ns`, `normalized_ts_ns`, and `published_ts_ns`.
 - `source`: optional source sequence metadata.
-- `updates`: ordered typed update objects.
+- `updates`: ordered update objects, each with a `type`.
 
+A recorder that builds `MarketDataUpdate`s (every on-chain venue, and
+HelloTrade) sends each one whole as a `MarketDataUpdate` update: its serde
+form, so the consumer rebuilds exactly the update replay builds, with no
+per-venue code on either side. The level venues (Binance, Bybit, Coinbase,
+Databento, Hyperliquid, Lighter, OKX) send hand-written `BookSnapshot`,
+`BookDelta`, `Trade`, and `Status` updates.
 See [live_publish.rs](../../crates/market_data/src/live_publish.rs) for serialization.
 See [live_consume.rs](../../crates/market_data/src/live_consume.rs) for decoding.
-The consumer supports generic book and trade updates plus typed venue updates.
+The consumer also reads the typed venue updates and `OrderBookDelta`s that
+recorders sent before, until every recorder has been redeployed.
 A `Status` update is telemetry and does not become an engine update.
 
 Envelopes retain decoded venue quantities.

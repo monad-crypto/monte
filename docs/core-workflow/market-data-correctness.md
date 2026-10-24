@@ -92,6 +92,28 @@ validation should report the rate and examples.
 - combined trade/order events preserve both sides of the source event: the
   trade print and the corresponding book mutation.
 
+### Live Stream
+
+A live consumer must see the same updates replay does. A recorder builds its
+updates with the normalizer replay uses, and publishes each one whole: the
+`MarketDataUpdate` serde form, which the consumer deserializes back. Hand-written
+per-venue JSON is how this went wrong before: an encoder and decoder written
+field by field lose whatever one side skips, with no error. Crystal fills
+reached no live book, KURU2 and Crystal order updates arrived as anonymous
+changes without their source event type or blockchain attributes, and Perpl
+fills wrote the venue's order number over the book key.
+
+- every normalized update reaches the live stream through
+  `live_updates_from_market_data_updates`, never through per-venue JSON.
+- `every_update_round_trips_through_the_live_envelope` requires each update,
+  header and all, to come back exactly as it went in. A new update shape is
+  not done until it has a case there with every optional field set.
+- raw on-chain amounts wider than `u64` serialize as decimal strings
+  (`decimal_string`), since a JSON number would round them.
+- a consumer that cannot parse an envelope drops it, leaving a sequence gap
+  that holds its feed invalid. Deploy consumers that read a changed update
+  type before the recorders that write it.
+
 ## Trade Direction Checks
 
 Trade direction is a common normalization bug. A useful automatic check is to
@@ -211,6 +233,8 @@ Before accepting a new feed:
 - inspect trade-direction mismatch examples against the pre-trade book.
 - compare basic volume and update-rate statistics with source expectations.
 - verify replay determinism.
+- confirm every update the recorder emits round-trips through the live stream
+  exactly (see [Live Stream](#live-stream)).
 - add or update signal sampling tests that make the feed behavior reviewable.
 
 See [Market Data](../concepts/market-data.md),

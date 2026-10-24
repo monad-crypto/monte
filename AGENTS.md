@@ -94,6 +94,17 @@
   the strategy reads as lost messages, which holds its feed invalid; publish
   the envelope even when the message normalizes to no updates, which consumers
   parse to no packet. See `docs/architecture/feed-validity.md`.
+- Every update a recorder normalizes must come off the live stream exactly as
+  replay builds it. Build `MarketDataUpdate`s with the same normalizer replay
+  uses and publish them with `live_updates_from_market_data_updates`, which
+  sends each one whole through its serde derive; do not write per-venue JSON
+  for them. A new field or variant on `MarketDataUpdate` needs a serde derive
+  and, for a raw amount wider than `u64`, `crate::decimal_string`. Add a case
+  for it, with every optional field set, to
+  `every_update_round_trips_through_the_live_envelope`. A consumer drops an
+  envelope it cannot parse, which holds its feed invalid, so a change to these
+  types ships to consumers before the recorders that publish it. See the live
+  stream section of `docs/core-workflow/market-data-correctness.md`.
 - Make `classify_partition` in `src/algo_trading/market_data/catalog.py` map the
   recorder's on-disk path layout to an instrument. Spool ingestion leaves
   unmapped events queued. Check in the market config the mapping needs under

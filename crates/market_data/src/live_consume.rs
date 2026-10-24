@@ -12,6 +12,7 @@ use algo_mm_feed::{
     BlockchainAttrs, BookUpdate, FeedBookLevel, MultiLevelBookUpdate, OrderBookUpdate, TradeUpdate,
 };
 use anyhow::{Context, Result, anyhow, bail};
+use serde::Deserialize;
 use serde_json::Value as JsonValue;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::TcpStream;
@@ -346,6 +347,13 @@ fn parse_normalized_update(
 ) -> Result<Vec<MarketDataUpdate>> {
     let update_type = update_type(value)?;
     match update_type.as_str() {
+        "marketdataupdate" => {
+            let update = field(value, &["update"])
+                .ok_or_else(|| anyhow!("MarketDataUpdate is missing its update"))?;
+            Ok(vec![
+                MarketDataUpdate::deserialize(update).context("invalid MarketDataUpdate")?,
+            ])
+        }
         "booksnapshot" => {
             let bids = book_levels(value, &["bids"])?;
             let asks = book_levels(value, &["asks"])?;
@@ -360,6 +368,10 @@ fn parse_normalized_update(
             let update = book_update_from_value(value, timestamp_ns)?;
             Ok(vec![MarketDataUpdate::book_update(instrument, update)])
         }
+        // From here to `trade`: what recorders published before they sent
+        // `MarketDataUpdate`s whole, along with the snapshot's `recorder` flag
+        // above. Kept so a consumer can read a recorder not yet redeployed;
+        // remove once every recorder has been.
         "orderbookdelta" => {
             let update = order_book_update_from_value(value, timestamp_ns)?;
             Ok(vec![MarketDataUpdate::new(

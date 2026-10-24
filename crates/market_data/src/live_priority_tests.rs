@@ -1,33 +1,34 @@
 use super::*;
 use crate::live_consume::parse_market_data_envelope;
 use algo_mm_core::Side;
-use algo_mm_feed::{BookOrder, BookUpdate, Feed, OrderBookUpdate};
+use algo_mm_engine::{BookSnapshot, MarketDataUpdate, PerplSourceEventType};
+use algo_mm_feed::{BookOrder, BookUpdate, Feed, FeedBookLevel, OrderBookUpdate};
 
 #[test]
 fn perpl_snapshot_and_priority_survive_live_transport() {
-    let mut level = LiveBookLevel::new(100.0, 30.0);
     let mut first = BookOrder::new("7:50", 10.0);
     first.queue_sequence = Some(1);
     let mut second = BookOrder::new("7:2", 20.0);
     second.queue_sequence = Some(2);
-    level.orders = vec![first, second];
     let mut changed = OrderBookUpdate::new(
         BookUpdate::new(2, Side::Buy, 100.0, 30.0, 35.0),
         "7:50",
         15.0,
     );
     changed.queue_sequence = Some(3);
-    let updates = vec![
-        LiveMarketDataUpdate::BookSnapshot {
-            recorder: false,
-            bids: vec![level],
-            asks: vec![],
-        },
-        LiveMarketDataUpdate::PerplOrderUpdate {
-            source_event_type: PerplSourceEventType::OrderChanged,
-            update: changed,
-        },
-    ];
+    let updates = live_updates_from_market_data_updates(vec![
+        MarketDataUpdate::book_snapshot(BookSnapshot::new(
+            2,
+            "PERPL.MONAUSDP",
+            vec![FeedBookLevel::new(100.0, vec![first, second])],
+            Vec::<FeedBookLevel>::new(),
+        )),
+        MarketDataUpdate::perpl_order_update(
+            "PERPL.MONAUSDP",
+            PerplSourceEventType::OrderChanged,
+            changed,
+        ),
+    ]);
     let envelope = market_data_envelope(
         LiveEnvelopeMeta::new("perpl", "MONAUSDP", 1, "test", 2, 2),
         updates,

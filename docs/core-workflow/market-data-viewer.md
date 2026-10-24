@@ -193,8 +193,10 @@ The viewer accepts the implemented normalized live envelope:
 }
 ```
 
-Generic update types include `BookSnapshot`, `BookDelta`, `OrderBookDelta`,
-`Trade`, and `Status`. The consumer also accepts typed Kuru, KURU2, Perpl, and Drake updates.
+Update types are `MarketDataUpdate` (a whole normalized update, which every
+on-chain venue and HelloTrade send), `BookSnapshot`, `BookDelta`, `Trade`, and
+`Status`. The consumer also accepts the typed Kuru, KURU2, Perpl, and Drake
+updates and `OrderBookDelta`s that recorders sent before.
 See [live_consume.rs](../../crates/market_data/src/live_consume.rs) for all variants.
 `Status` updates do not change the engine book.
 The parser accepts snake-case spellings such as `book_delta`.
