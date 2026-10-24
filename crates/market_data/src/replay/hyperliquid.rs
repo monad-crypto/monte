@@ -420,6 +420,131 @@ fn better_price(side: Side, candidate: f64, current: f64) -> bool {
 mod tests {
     use super::*;
 
+    fn level(price: f64, size: f64) -> HyperliquidLevel {
+        HyperliquidLevel { price, size }
+    }
+
+    fn prices(levels: &[HyperliquidLevel]) -> Vec<f64> {
+        levels.iter().map(|level| level.price).collect()
+    }
+
+    fn sizes(levels: &[HyperliquidLevel]) -> Vec<f64> {
+        levels.iter().map(|level| level.size).collect()
+    }
+
+    /// A snapshot replaces both sides and orders each best first.
+    #[test]
+    fn snapshot_orders_each_side_best_first() {
+        let mut book = HyperliquidBookState::default();
+        let updates = book
+            .apply_to_updates(
+                HyperliquidRawEvent {
+                    timestamp_ns: 1,
+                    kind: HyperliquidRawEventKind::L2Book {
+                        bids: vec![level(99.0, 1.0), level(101.0, 2.0), level(100.0, 3.0)],
+                        asks: vec![level(104.0, 1.0), level(102.0, 2.0), level(103.0, 3.0)],
+                    },
+                },
+                InstrumentId::from("HYPERLIQUID.BTCUSDCP"),
+            )
+            .unwrap();
+
+        assert_eq!(updates.len(), 1);
+        assert_eq!(prices(&book.bids), vec![101.0, 100.0, 99.0]);
+        assert_eq!(prices(&book.asks), vec![102.0, 103.0, 104.0]);
+    }
+
+    /// A BBO inside the book drops everything resting better than it.
+    #[test]
+    fn bbo_drops_levels_better_than_the_new_top() {
+        let mut book = HyperliquidBookState::default();
+        book.bids = vec![level(101.0, 1.0), level(100.0, 2.0), level(99.0, 3.0)];
+        book.asks = vec![level(102.0, 1.0), level(103.0, 2.0)];
+
+        let changed = book.apply_bbo_level(Side::Buy, Some(level(100.5, 5.0)));
+
+        assert!(changed);
+        assert_eq!(prices(&book.bids), vec![100.5, 100.0, 99.0]);
+        assert_eq!(sizes(&book.bids), vec![5.0, 2.0, 3.0]);
+    }
+
+    /// The ask side drops levels below a new best ask, keeping ascending order.
+    #[test]
+    fn bbo_drops_ask_levels_better_than_the_new_top() {
+        let mut book = HyperliquidBookState::default();
+        book.asks = vec![level(102.0, 1.0), level(103.0, 2.0), level(104.0, 3.0)];
+
+        let changed = book.apply_bbo_level(Side::Sell, Some(level(103.5, 7.0)));
+
+        assert!(changed);
+        assert_eq!(prices(&book.asks), vec![103.5, 104.0]);
+        assert_eq!(sizes(&book.asks), vec![7.0, 3.0]);
+    }
+
+    /// Re-sending the resting top level changes nothing and reports no change.
+    #[test]
+    fn bbo_repeating_the_top_level_reports_no_change() {
+        let mut book = HyperliquidBookState::default();
+        book.bids = vec![level(101.0, 1.0), level(100.0, 2.0)];
+
+        let changed = book.apply_bbo_level(Side::Buy, Some(level(101.0, 1.0)));
+
+        assert!(!changed);
+        assert_eq!(prices(&book.bids), vec![101.0, 100.0]);
+        assert_eq!(sizes(&book.bids), vec![1.0, 2.0]);
+    }
+
+    /// Resizing the resting top level reports a change and keeps its place.
+    #[test]
+    fn bbo_resizing_the_top_level_reports_a_change() {
+        let mut book = HyperliquidBookState::default();
+        book.bids = vec![level(101.0, 1.0), level(100.0, 2.0)];
+
+        let changed = book.apply_bbo_level(Side::Buy, Some(level(101.0, 4.0)));
+
+        assert!(changed);
+        assert_eq!(prices(&book.bids), vec![101.0, 100.0]);
+        assert_eq!(sizes(&book.bids), vec![4.0, 2.0]);
+    }
+
+    /// A level sent with no size leaves the book rather than resting at zero.
+    /// The levels better than it go too, as they do for any BBO, so a zero at
+    /// the top of a two level side empties it.
+    #[test]
+    fn bbo_with_zero_size_removes_the_level() {
+        let mut book = HyperliquidBookState::default();
+        book.bids = vec![level(101.0, 1.0), level(100.0, 2.0), level(99.0, 3.0)];
+
+        let changed = book.apply_bbo_level(Side::Buy, Some(level(100.0, 0.0)));
+
+        assert!(changed);
+        assert_eq!(prices(&book.bids), vec![99.0]);
+    }
+
+    /// A BBO worse than everything resting takes its place in book order.
+    #[test]
+    fn bbo_below_the_book_is_inserted_in_order() {
+        let mut book = HyperliquidBookState::default();
+        book.bids = vec![level(101.0, 1.0), level(100.0, 2.0)];
+
+        let changed = book.apply_bbo_level(Side::Buy, Some(level(99.5, 6.0)));
+
+        assert!(changed);
+        assert_eq!(prices(&book.bids), vec![99.5]);
+        assert_eq!(sizes(&book.bids), vec![6.0]);
+    }
+
+    /// An absent BBO clears the side, and clearing an empty side is no change.
+    #[test]
+    fn bbo_absent_clears_the_side_once() {
+        let mut book = HyperliquidBookState::default();
+        book.bids = vec![level(101.0, 1.0)];
+
+        assert!(book.apply_bbo_level(Side::Buy, None));
+        assert!(book.bids.is_empty());
+        assert!(!book.apply_bbo_level(Side::Buy, None));
+    }
+
     #[test]
     fn canonical_config_includes_requested_perp_markets() {
         let source = HyperliquidHistoricalSource::new(None).unwrap();
