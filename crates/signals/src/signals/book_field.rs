@@ -81,14 +81,17 @@ impl Signal for BookFieldSignal {
 }
 
 impl BookFieldSignal {
+    /// Reads the one level asked for. Aggregating the whole side first would
+    /// walk and allocate every level of a book to answer for one of them,
+    /// which on a deep venue book costs far more than the read itself.
     fn update_from_book(&mut self, feed: &Feed) -> SignalUpdate {
         let levels = match self.side {
-            BookFieldSide::Bid => feed.buy_book().aggregate_levels(),
-            BookFieldSide::Ask => feed.sell_book().aggregate_levels(),
+            BookFieldSide::Bid => feed.buy_book().levels(),
+            BookFieldSide::Ask => feed.sell_book().levels(),
         };
         let next = levels.get(self.level).map(|level| match self.field {
             BookFieldKind::Price => level.price,
-            BookFieldKind::Quantity => level.quantity,
+            BookFieldKind::Quantity => level.quantity(),
         });
         self.set_number_and_validity(next)
     }
