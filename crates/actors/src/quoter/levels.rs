@@ -15,10 +15,7 @@
 
 use algo_mm_core::Side;
 
-use super::{
-    QuoterPriceChangeMode, active_replacement_status, cancelable_resting_status, improves_quote,
-    nearly_equal,
-};
+use super::{QuoterPriceChangeMode, active_replacement_status, improves_quote, nearly_equal};
 use crate::helpers::{clipped_quantity, edge_bps};
 use crate::{
     Actor, ActorContext, ActorOrderEvent, ActorOrderEventKind, ActorOrderStatus, OrderIntent,
@@ -81,7 +78,7 @@ impl Quoter {
                 let cancel_in_flight = side_orders(ctx, side)
                     .any(|order| order.status == ActorOrderStatus::PendingCancel);
                 let waiting = !stale.is_empty() || cancel_in_flight;
-                self.cancel_level_orders(ctx, stale.into_iter(), intents);
+                self.cancel_orders(ctx, stale.into_iter(), intents);
                 if !waiting {
                     self.submit_levels(ctx, side, &missing, intents);
                 }
@@ -94,13 +91,13 @@ impl Quoter {
                     .filter(|(_, kept)| **kept)
                     .all(|(order, _)| order.status == ActorOrderStatus::Resting);
                 if submitted == 0 && kept_all_resting {
-                    self.cancel_level_orders(ctx, stale, intents);
+                    self.cancel_orders(ctx, stale, intents);
                 }
             }
             // The strategy build refuses `Modify` with more than one level:
             // a modify names a side, not the order at one end of the ladder.
             QuoterPriceChangeMode::CancelAndSubmit | QuoterPriceChangeMode::Modify => {
-                self.cancel_level_orders(ctx, stale, intents);
+                self.cancel_orders(ctx, stale, intents);
                 self.submit_levels(ctx, side, &missing, intents);
             }
         }
@@ -123,23 +120,6 @@ impl Quoter {
                 self.on_signal_update(ctx)
             }
             _ => Vec::new(),
-        }
-    }
-
-    pub(super) fn cancel_level_orders<'a>(
-        &self,
-        ctx: &ActorContext,
-        orders: impl Iterator<Item = &'a RestingOrder>,
-        intents: &mut Vec<OrderIntent>,
-    ) {
-        for order in orders {
-            if cancelable_resting_status(order.status, ctx.can_cancel_pending_submit) {
-                intents.push(OrderIntent::CancelOrder {
-                    actor_id: self.params.id.clone(),
-                    instrument: self.params.instrument.clone(),
-                    internal_order_id: order.internal_order_id.clone(),
-                });
-            }
         }
     }
 

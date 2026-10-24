@@ -92,6 +92,16 @@ impl Quoter {
         self
     }
 
+    fn side_allowed(&self, ctx: &ActorContext, side: Side) -> bool {
+        side_allowed(
+            side,
+            &self.params,
+            ctx.mode,
+            ctx.instrument_position,
+            ctx.global_position,
+        )
+    }
+
     fn price_grid(&self, ctx: &ActorContext) -> f64 {
         self.level_spacing.unwrap_or(ctx.tick_size)
     }
@@ -114,13 +124,7 @@ impl Actor for Quoter {
         let mut intents = Vec::new();
         let edges = skewed_edges(&self.params, ctx.instrument_position, ctx.global_position);
 
-        if side_allowed(
-            Side::Buy,
-            &self.params,
-            ctx.mode,
-            ctx.instrument_position,
-            ctx.global_position,
-        ) {
+        if self.side_allowed(ctx, Side::Buy) {
             let raw_price = fair_value * (1.0 - edges.buy_edge_bps / 10_000.0);
             if self.num_levels > 1 {
                 self.sync_levels(ctx, Side::Buy, raw_price, edges.buy_edge_bps, &mut intents);
@@ -145,13 +149,7 @@ impl Actor for Quoter {
             self.cancel_side(ctx, Side::Buy, &mut intents);
         }
 
-        if side_allowed(
-            Side::Sell,
-            &self.params,
-            ctx.mode,
-            ctx.instrument_position,
-            ctx.global_position,
-        ) {
+        if self.side_allowed(ctx, Side::Sell) {
             let raw_price = fair_value * (1.0 + edges.sell_edge_bps / 10_000.0);
             if self.num_levels > 1 {
                 self.sync_levels(
@@ -198,8 +196,11 @@ impl Actor for Quoter {
             return self.on_levels_order_event(ctx, event);
         }
         match event.event {
+            // A side no longer allowed, such as at max position, goes through
+            // `on_signal_update`, which cancels the acknowledged order too.
             ActorOrderEventKind::Accepted
-                if self.price_change_mode == QuoterPriceChangeMode::SubmitThenCancel =>
+                if self.price_change_mode == QuoterPriceChangeMode::SubmitThenCancel
+                    && self.side_allowed(ctx, event.side) =>
             {
                 let intents = self.cancel_other_orders_after_ack(ctx, event);
                 if intents.is_empty() {
@@ -285,20 +286,27 @@ impl Quoter {
         }
     }
 
+    /// Cancels every cancelable order on `side`. A side can hold more than
+    /// one order even with a single level, such as a replacement and the
+    /// order it replaces.
     fn cancel_side(&self, ctx: &ActorContext, side: Side, intents: &mut Vec<OrderIntent>) {
-        if self.num_levels > 1 {
-            self.cancel_level_orders(ctx, side_orders(ctx, side), intents);
-            return;
-        }
-        if ctx.resting_orders.iter().any(|order| {
-            order.side == side
-                && cancelable_resting_status(order.status, ctx.can_cancel_pending_submit)
-        }) {
-            intents.push(OrderIntent::Cancel {
-                actor_id: self.params.id.clone(),
-                instrument: self.params.instrument.clone(),
-                side,
-            });
+        self.cancel_orders(ctx, side_orders(ctx, side), intents);
+    }
+
+    fn cancel_orders<'a>(
+        &self,
+        ctx: &ActorContext,
+        orders: impl Iterator<Item = &'a RestingOrder>,
+        intents: &mut Vec<OrderIntent>,
+    ) {
+        for order in orders {
+            if cancelable_resting_status(order.status, ctx.can_cancel_pending_submit) {
+                intents.push(OrderIntent::CancelOrder {
+                    actor_id: self.params.id.clone(),
+                    instrument: self.params.instrument.clone(),
+                    internal_order_id: order.internal_order_id.clone(),
+                });
+            }
         }
     }
 

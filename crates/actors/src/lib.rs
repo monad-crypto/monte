@@ -318,26 +318,72 @@ mod tests {
     #[test]
     fn quoter_cancels_position_increasing_side_at_max_position() {
         let quoter = sample_quoter();
+        let buy = resting_order(Side::Buy, 99.98, 1000.0);
+        let sell = resting_order(Side::Sell, 100.02, 1000.0);
+        let resting = vec![buy.clone(), sell.clone()];
+
+        assert_eq!(
+            quoter.on_signal_update(&ctx(100_000.0, StrategyMode::Normal, true, resting.clone())),
+            vec![cancel_order(&buy)]
+        );
+        assert_eq!(
+            quoter.on_signal_update(&ctx(-100_000.0, StrategyMode::Normal, true, resting)),
+            vec![cancel_order(&sell)]
+        );
+    }
+
+    #[test]
+    fn quoter_cancels_every_position_increasing_order_at_max_position() {
+        let quoter = Quoter::with_price_change_mode(
+            sample_actor_params("Quoter:q1"),
+            0.5,
+            QuoterPriceChangeMode::SubmitThenCancel,
+        );
+        let old_buy = resting_order(Side::Buy, 100.0, 1000.0);
+        let new_buy = resting_order(Side::Buy, 99.98, 1000.0);
         let resting = vec![
-            resting_order(Side::Buy, 99.98, 1000.0),
+            old_buy.clone(),
+            new_buy.clone(),
             resting_order(Side::Sell, 100.02, 1000.0),
         ];
 
         assert_eq!(
-            quoter.on_signal_update(&ctx(100_000.0, StrategyMode::Normal, true, resting.clone())),
-            vec![OrderIntent::Cancel {
-                actor_id: ActorId::from("Quoter:q1"),
-                instrument: InstrumentId::from("KURU.MONUSDC"),
-                side: Side::Buy,
-            }]
+            quoter.on_signal_update(&ctx(100_000.0, StrategyMode::Normal, true, resting)),
+            vec![cancel_order(&old_buy), cancel_order(&new_buy)]
         );
+    }
+
+    #[test]
+    fn submit_then_cancel_quoter_cancels_bid_acked_at_max_position() {
+        let quoter = Quoter::with_price_change_mode(
+            sample_actor_params("Quoter:q1"),
+            0.5,
+            QuoterPriceChangeMode::SubmitThenCancel,
+        );
+        let old_buy = resting_order(Side::Buy, 100.0, 1000.0);
+        let new_buy = resting_order(Side::Buy, 99.98, 1000.0);
+        let resting = vec![
+            old_buy.clone(),
+            new_buy.clone(),
+            resting_order(Side::Sell, 100.02, 1000.0),
+        ];
+
         assert_eq!(
-            quoter.on_signal_update(&ctx(-100_000.0, StrategyMode::Normal, true, resting)),
-            vec![OrderIntent::Cancel {
-                actor_id: ActorId::from("Quoter:q1"),
-                instrument: InstrumentId::from("KURU.MONUSDC"),
-                side: Side::Sell,
-            }]
+            quoter.on_order_event(
+                &ctx(100_000.0, StrategyMode::Normal, true, resting),
+                &ActorOrderEvent {
+                    timestamp: 10,
+                    internal_order_id: new_buy.internal_order_id.clone(),
+                    actor_id: ActorId::from("Quoter:q1"),
+                    instrument: InstrumentId::from("KURU.MONUSDC"),
+                    side: Side::Buy,
+                    status: ActorOrderStatus::Resting,
+                    remaining_quantity: 1000.0,
+                    filled_quantity: 0.0,
+                    event: ActorOrderEventKind::Accepted,
+                },
+            ),
+            vec![cancel_order(&old_buy), cancel_order(&new_buy)]
         );
     }
 
@@ -375,32 +421,17 @@ mod tests {
             sample_actor_params("Quoter:q1").with_global_skew(100.0, 0.0, 0.0),
             0.5,
         );
-        let resting = vec![
-            resting_order(Side::Buy, 99.98, 1000.0),
-            resting_order(Side::Sell, 100.02, 1000.0),
-        ];
+        let buy = resting_order(Side::Buy, 99.98, 1000.0);
+        let sell = resting_order(Side::Sell, 100.02, 1000.0);
+        let resting = vec![buy.clone(), sell.clone()];
         let mut context = ctx(0.0, StrategyMode::Normal, true, resting.clone());
         context.global_position = Some(100.0);
 
-        assert_eq!(
-            quoter.on_signal_update(&context),
-            vec![OrderIntent::Cancel {
-                actor_id: ActorId::from("Quoter:q1"),
-                instrument: InstrumentId::from("KURU.MONUSDC"),
-                side: Side::Buy,
-            }]
-        );
+        assert_eq!(quoter.on_signal_update(&context), vec![cancel_order(&buy)]);
 
         context.global_position = Some(-100.0);
         context.resting_orders = resting;
-        assert_eq!(
-            quoter.on_signal_update(&context),
-            vec![OrderIntent::Cancel {
-                actor_id: ActorId::from("Quoter:q1"),
-                instrument: InstrumentId::from("KURU.MONUSDC"),
-                side: Side::Sell,
-            }]
-        );
+        assert_eq!(quoter.on_signal_update(&context), vec![cancel_order(&sell)]);
     }
 
     #[test]
