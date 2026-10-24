@@ -236,6 +236,22 @@ body[data-tab="combined"] .log-body { height: 70vh; }
   font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
 }
 .strategy-grid th.num, .strategy-grid th.col-instruments { font-family: inherit; }
+/* Column headers sort their table; they read as header text, not buttons. */
+.sort-button {
+  background: none;
+  border: 0;
+  border-radius: 0;
+  color: inherit;
+  font-weight: inherit;
+  gap: 4px;
+  height: auto;
+  min-width: 0;
+  padding: 0;
+}
+.sort-button:hover:not(:disabled) { background: none; color: var(--text); }
+th[aria-sort] .sort-button { color: var(--text); }
+th[aria-sort="ascending"] .sort-button::after { content: "▲"; font-size: 9px; }
+th[aria-sort="descending"] .sort-button::after { content: "▼"; font-size: 9px; }
 .strategy-grid tr.selected-log > td { background: var(--accent-soft); }
 .strategy-grid .empty-row td {
   color: var(--muted);

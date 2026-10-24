@@ -47,6 +47,13 @@ position per instrument, fair value, open orders, submits, cancels, a mode contr
 values. A strategy publishing fresh telemetry shows as Online; one that stops publishing
 stays listed as Stale, then Offline.
 
+Click a column header to sort the grid by it, and click it again to reverse
+the order. Rows with no value in that column, such as an invalid fair value,
+sort last either way. Positions compare instrument by instrument in the order
+the column lists them, since they are in different units. The sort is kept in
+the `sort` URL parameter, for example `?sort=-pnl` for PnL descending. The actor
+table under **Risk** sorts the same way, but its order is not kept in the URL.
+
 Each row's **Log** button switches the log viewer below the grid to that
 strategy; pressing it again on the strategy already showing collapses the
 viewer. Submit, cancel, and modify acks take the ladder's side colours, bid

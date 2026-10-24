@@ -2,6 +2,7 @@ const URL_PARAM_LEVELS = "levels";
 const URL_PARAM_MARKETS = "markets";
 const URL_PARAM_TAB = "tab";
 const URL_PARAM_LOG = "log";
+const URL_PARAM_SORT = "sort";
 const TABS = ["markets", "strategies", "combined"];
 const LOG_LINE_LIMIT = 2000;
 // Every venue that reports a transaction hash is on Monad mainnet.
@@ -32,6 +33,10 @@ let activeTab = initialTab();
 let logStrategyId = new URLSearchParams(window.location.search).get(URL_PARAM_LOG) || "";
 let logLines = [];
 let logRequestToken = 0;
+let strategySort = initialStrategySort();
+// Actor tables open and close with their Risk rows, so their order is not kept
+// in the URL.
+let actorSort = { key: "", descending: false };
 
 const els = {
   form: document.getElementById("add-form"),
@@ -39,6 +44,7 @@ const els = {
   options: document.getElementById("feed-options"),
   levelsInput: document.getElementById("levels-input"),
   strategyPanel: document.getElementById("strategy-panel"),
+  strategyGridHead: document.getElementById("strategy-grid-head"),
   strategyCount: document.getElementById("strategy-count"),
   tabs: document.querySelectorAll(".tab[data-tab]"),
   panels: document.querySelectorAll(".tab-panel[data-tabs]"),
@@ -174,7 +180,21 @@ els.strategyPanel.addEventListener("pointerdown", event => {
   }
 });
 
+els.strategyGridHead.addEventListener("click", event => {
+  const button = event.target.closest("button[data-strategy-sort]");
+  if (!button) return;
+  strategySort = nextSort(strategySort, button.dataset.strategySort);
+  syncUrlParams();
+  renderStrategyPanel({ force: true });
+});
+
 els.strategyPanel.addEventListener("click", event => {
+  const sortButton = event.target.closest("button[data-actor-sort]");
+  if (sortButton) {
+    actorSort = nextSort(actorSort, sortButton.dataset.actorSort);
+    renderStrategyPanel({ force: true });
+    return;
+  }
   const button = event.target.closest("button[data-strategy-action]");
   if (!button) return;
   const strategyId = button.dataset.strategyId;
@@ -281,7 +301,12 @@ function renderStrategyPanel({ force = false } = {}) {
     return;
   }
   strategyPanelRenderDeferred = false;
-  const items = Array.from(strategies.values()).sort((a, b) => a.strategy_id.localeCompare(b.strategy_id));
+  const items = sortRows(
+    Array.from(strategies.values()).sort((a, b) => a.strategy_id.localeCompare(b.strategy_id)),
+    STRATEGY_SORT_VALUES,
+    strategySort,
+  );
+  renderStrategySortHeaders();
   els.strategyPanel.innerHTML = items.length > 0
     ? items.map(renderStrategyRow).join("")
     : `<tr class="empty-row"><td colspan="${STRATEGY_GRID_COLUMNS}">No strategy has published status yet</td></tr>`;
@@ -298,6 +323,98 @@ function markStrategyPanelInteraction() {
 }
 
 const STRATEGY_GRID_COLUMNS = 11;
+
+const TELEMETRY_SORT_ORDER = { Online: 0, Stale: 1, Offline: 2, Unknown: 3 };
+
+// What each sortable column orders by. A value of null (an invalid mark, no
+// PnL yet) sorts last in either direction.
+const STRATEGY_SORT_VALUES = {
+  strategy: strategy => strategy.strategy_id,
+  instruments: strategy => strategyInstruments(strategy).join(","),
+  telemetry: strategy => TELEMETRY_SORT_ORDER[strategyTelemetryStatus(strategy).label],
+  pnl: strategy => finiteOrNull(strategy.pnl),
+  // Positions are in different units, so they compare instrument by
+  // instrument in the order the column lists them, never summed.
+  positions: strategy => {
+    const positions = new Map((strategy.positions || [])
+      .map(position => [canonicalInstrument(position.instrument), position.position]));
+    return strategyInstruments(strategy).map(instrument => finiteOrNull(positions.get(instrument) ?? 0));
+  },
+  fair_value: strategy => strategy.pnl_mark_valid ? finiteOrNull(strategy.fair_value) : null,
+  open_orders: strategy => (strategy.active_orders || []).length,
+  submits: strategy => finiteOrNull(strategy.submit_actions_sent ?? 0),
+  cancels: strategy => finiteOrNull(strategy.cancel_actions_sent ?? 0),
+};
+
+const ACTOR_SORT_VALUES = {
+  actor: actor => actor.actor_id,
+  instrument: actor => actor.instrument,
+  valuation: actor => actor.valuation,
+  fair_value: actor => actor.fair_value_is_valid ? finiteOrNull(actor.fair_value_number) : null,
+};
+
+function initialStrategySort() {
+  const value = new URLSearchParams(window.location.search).get(URL_PARAM_SORT) || "";
+  const descending = value.startsWith("-");
+  return { key: descending ? value.slice(1) : value, descending };
+}
+
+/// A first click sorts a column ascending; clicking it again reverses it.
+function nextSort(sort, key) {
+  return sort.key === key ? { key, descending: !sort.descending } : { key, descending: false };
+}
+
+/// Rows keep their incoming order when the sort is unset, unknown, or tied.
+function sortRows(rows, sortValues, sort) {
+  if (!Object.hasOwn(sortValues, sort.key)) return rows;
+  const value = sortValues[sort.key];
+  const keyed = rows.map(row => ({ row, value: value(row) }));
+  keyed.sort((a, b) => {
+    if (a.value == null || b.value == null) {
+      return (a.value == null) - (b.value == null);
+    }
+    const order = compareSortValues(a.value, b.value);
+    return sort.descending ? -order : order;
+  });
+  return keyed.map(entry => entry.row);
+}
+
+function compareSortValues(a, b) {
+  if (Array.isArray(a)) {
+    for (let index = 0; index < Math.max(a.length, b.length); index += 1) {
+      if (a[index] == null || b[index] == null) {
+        if (a[index] !== b[index]) return (a[index] == null) - (b[index] == null);
+        continue;
+      }
+      const order = compareSortValues(a[index], b[index]);
+      if (order !== 0) return order;
+    }
+    return 0;
+  }
+  if (typeof a === "number") return a - b;
+  return String(a).localeCompare(String(b), undefined, { numeric: true });
+}
+
+function finiteOrNull(value) {
+  const number = Number(value);
+  return value == null || !Number.isFinite(number) ? null : number;
+}
+
+function sortAttributes(sort, key) {
+  return sort.key === key ? ` aria-sort="${sort.descending ? "descending" : "ascending"}"` : "";
+}
+
+/// The strategy grid's head is static, so its sort marks are set in place.
+function renderStrategySortHeaders() {
+  for (const button of els.strategyGridHead.querySelectorAll("button[data-strategy-sort]")) {
+    const th = button.closest("th");
+    if (button.dataset.strategySort === strategySort.key) {
+      th.setAttribute("aria-sort", strategySort.descending ? "descending" : "ascending");
+    } else {
+      th.removeAttribute("aria-sort");
+    }
+  }
+}
 
 function renderStrategyRow(strategy) {
   const id = escapeHtml(strategy.strategy_id);
@@ -375,7 +492,7 @@ function renderStrategyPositions(strategy, instruments) {
 
 function renderStrategyDetailRow(strategy, draft, telemetry, busy) {
   const id = escapeHtml(strategy.strategy_id);
-  const actors = (strategy.actors || []).map(actor => `<tr>
+  const actors = sortRows(strategy.actors || [], ACTOR_SORT_VALUES, actorSort).map(actor => `<tr>
     <td>${escapeHtml(actor.actor_id)}</td>
     <td>${escapeHtml(actor.instrument)}</td>
     <td>${escapeHtml(actor.valuation)}</td>
@@ -402,7 +519,9 @@ function renderStrategyDetailRow(strategy, draft, telemetry, busy) {
         <button type="button" data-strategy-id="${id}" data-strategy-action="reset-hwm"${busy}>Reset HWM</button>
       </div>
       ${actors ? `<table class="actor-table">
-        <thead><tr><th>Actor</th><th>Instrument</th><th>Valuation</th><th>Fair Value</th></tr></thead>
+        <thead><tr>${[["actor", "Actor"], ["instrument", "Instrument"], ["valuation", "Valuation"], ["fair_value", "Fair Value"]]
+          .map(([key, label]) => `<th${sortAttributes(actorSort, key)}><button type="button" class="sort-button" data-actor-sort="${key}">${label}</button></th>`)
+          .join("")}</tr></thead>
         <tbody>${actors}</tbody>
       </table>` : ""}
     </td>
@@ -987,6 +1106,11 @@ function syncUrlParams() {
     url.searchParams.set(URL_PARAM_LOG, logStrategyId);
   } else {
     url.searchParams.delete(URL_PARAM_LOG);
+  }
+  if (Object.hasOwn(STRATEGY_SORT_VALUES, strategySort.key)) {
+    url.searchParams.set(URL_PARAM_SORT, `${strategySort.descending ? "-" : ""}${strategySort.key}`);
+  } else {
+    url.searchParams.delete(URL_PARAM_SORT);
   }
   const markets = Array.from(ladders);
   if (markets.length > 0) {
