@@ -2,8 +2,9 @@ use algo_mm_core::{InstrumentId, Side, Timestamp};
 use algo_mm_feed::{
     BookUpdate, CrossingEvidence, FeedBookLevel, MultiLevelBookUpdate, OrderBookUpdate, TradeUpdate,
 };
+use serde::{Deserialize, Serialize};
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct BookSnapshot {
     pub timestamp: Timestamp,
     pub instrument: InstrumentId,
@@ -33,7 +34,7 @@ impl BookSnapshot {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum SourceExchange {
     Binance,
     Bybit,
@@ -96,7 +97,7 @@ impl SourceExchange {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum GenericSourceEventType {
     /// A venue snapshot: a full book image the venue sent.
     BookSnapshot,
@@ -107,7 +108,7 @@ pub enum GenericSourceEventType {
     PublicTrade,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum KuruSourceEventType {
     OrderBookSnapshot,
     OrderCreated,
@@ -117,7 +118,7 @@ pub enum KuruSourceEventType {
     Trade,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Kuru2SourceEventType {
     OrderBookSnapshot,
     /// A live `BookUpdatesPacked` record: an order now rests on the book.
@@ -132,7 +133,7 @@ pub enum Kuru2SourceEventType {
     PassiveBandUpdated,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum PerplSourceEventType {
     OrderBookSnapshot,
     OrderPlaced,
@@ -151,7 +152,7 @@ pub enum PerplSourceEventType {
     MakerOrderSettlementFailed,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum CrystalSourceEventType {
     OrderBookSnapshot,
     /// A resting limit order was placed (`OrdersUpdated` add entry).
@@ -165,7 +166,7 @@ pub enum CrystalSourceEventType {
     Fill,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum DrakeSourceEventType {
     OrderBookSnapshot,
     LimitOrderCreated,
@@ -176,7 +177,7 @@ pub enum DrakeSourceEventType {
     MakerOrderMatched,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum SourceEventType {
     Generic(GenericSourceEventType),
     Kuru(KuruSourceEventType),
@@ -186,7 +187,7 @@ pub enum SourceEventType {
     Crystal(CrystalSourceEventType),
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct MarketUpdateHeader {
     pub timestamp_ns: Timestamp,
     pub instrument: InstrumentId,
@@ -218,7 +219,7 @@ impl MarketUpdateHeader {
     }
 }
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub enum MarketDataUpdatePayload {
     Snapshot(SnapshotUpdate),
     Level(LevelUpdate),
@@ -229,45 +230,45 @@ pub enum MarketDataUpdatePayload {
     OrderLifecycle(OrderLifecycleUpdate),
 }
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub enum SnapshotUpdate {
     BookSnapshot(BookSnapshot),
 }
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub enum LevelUpdate {
     BookUpdate(BookUpdate),
     MultiLevelBookUpdate(MultiLevelBookUpdate),
 }
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub enum OrderUpdate {
     Add(AddOrderUpdate),
     Change(ChangeOrderUpdate),
     Cancel(CancelOrderUpdate),
 }
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub enum AddOrderUpdate {
     Kuru(KuruAddOrderUpdate),
     Drake(DrakeAddOrderUpdate),
     BookUpdate(OrderBookUpdate),
 }
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub enum ChangeOrderUpdate {
     Drake(DrakeChangeOrderUpdate),
     BookUpdate(OrderBookUpdate),
 }
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub enum CancelOrderUpdate {
     Kuru(KuruCancelOrderUpdate),
     Drake(DrakeCancelOrderUpdate),
     BookUpdate(OrderBookUpdate),
 }
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub enum TradeOrderUpdate {
     Kuru(KuruTradeOrderUpdate),
     Kuru2(Kuru2TradeOrderUpdate),
@@ -276,20 +277,20 @@ pub enum TradeOrderUpdate {
     Crystal(CrystalTradeOrderUpdate),
 }
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub enum PublicTradeUpdate {
     TradeUpdate(TradeUpdate),
 }
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub enum AccountTradeUpdate {
     TradeUpdate(TradeUpdate),
 }
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub enum OrderLifecycleUpdate {}
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct KuruAddOrderUpdate {
     pub order_book_update: OrderBookUpdate,
     pub order_id: i64,
@@ -304,7 +305,7 @@ pub struct KuruAddOrderUpdate {
     pub flipped_price: f64,
 }
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct KuruCancelOrderUpdate {
     pub order_book_update: OrderBookUpdate,
     pub order_id: i64,
@@ -316,7 +317,7 @@ pub struct KuruCancelOrderUpdate {
     pub size: f64,
 }
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct KuruTradeOrderUpdate {
     pub order_book_update: OrderBookUpdate,
     pub trade_update: TradeUpdate,
@@ -340,7 +341,7 @@ pub struct KuruTradeOrderUpdate {
 /// record mutates the book and prints a trade atomically. A taker that sweeps
 /// several resting orders produces one of these per maker order. Passive-band
 /// fills are not maker orders and print as plain trades instead.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Kuru2TradeOrderUpdate {
     pub order_book_update: OrderBookUpdate,
     pub trade_update: TradeUpdate,
@@ -355,10 +356,12 @@ pub struct Kuru2TradeOrderUpdate {
     pub taker_side: Side,
     pub price_raw: u64,
     pub price: f64,
+    #[serde(with = "crate::decimal_string")]
     pub filled_size_raw: u128,
     pub filled_size: f64,
     /// Maker order size remaining after the fill. Zero when the order left the
     /// book, including a dust remainder it could not execute.
+    #[serde(with = "crate::decimal_string")]
     pub remaining_size_raw: u128,
     pub remaining_size: f64,
     pub notional: f64,
@@ -368,7 +371,7 @@ pub struct Kuru2TradeOrderUpdate {
     pub maker_fee_quote: f64,
 }
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct PerplMakerOrderFilledUpdate {
     pub order_book_update: OrderBookUpdate,
     pub trade_update: TradeUpdate,
@@ -383,7 +386,7 @@ pub struct PerplMakerOrderFilledUpdate {
     pub remaining_lot: Option<f64>,
 }
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct DrakeAddOrderUpdate {
     pub order_book_update: OrderBookUpdate,
     pub order_id: u64,
@@ -395,7 +398,7 @@ pub struct DrakeAddOrderUpdate {
     pub size: f64,
 }
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct DrakeChangeOrderUpdate {
     pub order_book_update: OrderBookUpdate,
     pub order_id: u64,
@@ -407,7 +410,7 @@ pub struct DrakeChangeOrderUpdate {
     pub size: f64,
 }
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct DrakeCancelOrderUpdate {
     pub order_book_update: OrderBookUpdate,
     pub order_id: u64,
@@ -419,7 +422,7 @@ pub struct DrakeCancelOrderUpdate {
     pub size: f64,
 }
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct DrakeTradeOrderUpdate {
     pub order_book_update: OrderBookUpdate,
     pub trade_update: TradeUpdate,
@@ -441,7 +444,7 @@ pub struct DrakeTradeOrderUpdate {
 /// print, so a single source event mutates the book and prints a trade
 /// atomically. Crystal exposes per-maker fills, so a taker that sweeps several
 /// resting orders produces one of these updates per consumed maker order.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct CrystalTradeOrderUpdate {
     pub order_book_update: OrderBookUpdate,
     pub trade_update: TradeUpdate,
@@ -450,17 +453,21 @@ pub struct CrystalTradeOrderUpdate {
     pub maker: String,
     pub maker_side: Side,
     pub taker_side: Side,
+    #[serde(with = "crate::decimal_string")]
     pub price_raw: u128,
     pub price: f64,
+    #[serde(with = "crate::decimal_string")]
     pub filled_size_raw: u128,
     pub filled_size: f64,
     /// Maker order size remaining after the fill. Zero when the maker order was
     /// fully consumed and removed.
+    #[serde(with = "crate::decimal_string")]
     pub remaining_size_raw: u128,
     pub remaining_size: f64,
     pub notional: f64,
     /// What the maker received, in the opposite denomination to
     /// `filled_size_raw`. `None` for data recorded before Crystal stored it.
+    #[serde(with = "crate::decimal_string::option")]
     pub received_size_raw: Option<u128>,
     /// The maker fee in quote units: what the maker gave up less what it got
     /// back, valued at the fill price. Negative is a rebate. `None` when
@@ -472,7 +479,7 @@ pub struct CrystalTradeOrderUpdate {
 ///
 /// Multiple updates that share a timestamp are grouped into a [`MarketDataPacket`] by the parsing
 /// layer; downstream code applies them in order before flushing end-of-packet signal updates.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct MarketDataUpdate {
     pub header: MarketUpdateHeader,
     pub payload: MarketDataUpdatePayload,

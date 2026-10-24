@@ -1,6 +1,7 @@
 use algo_mm_core::{
     BookEvent, BookLevel as AggregateBookLevel, InstrumentId, OrderId, Side, SignalId, Timestamp,
 };
+use serde::{Deserialize, Serialize};
 use std::cmp::Ordering;
 use std::fmt;
 use std::ops::{Bound, RangeBounds};
@@ -15,7 +16,7 @@ const TRADE_IMPACT_QTY_EPSILON: f64 = 1e-9;
 /// send a snapshot only on subscribe. See `Feed::is_valid`.
 pub const LEVEL_UPDATES_TO_SEED: u32 = 30;
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct BookOrder {
     pub order_id: Option<OrderId>,
     pub quantity: f64,
@@ -41,7 +42,7 @@ impl BookOrder {
     }
 }
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct FeedBookLevel {
     pub price: f64,
     pub orders: Vec<BookOrder>,
@@ -821,7 +822,7 @@ impl StaleOrderRemoval {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 pub struct TradeUpdate {
     pub timestamp: Timestamp,
     pub side: Side,
@@ -840,7 +841,7 @@ impl TradeUpdate {
     }
 }
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct BookUpdate {
     pub timestamp: Timestamp,
     pub side: Side,
@@ -885,7 +886,7 @@ impl BookUpdate {
     }
 }
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct MultiLevelBookUpdate {
     pub timestamp: Timestamp,
     pub updates: Vec<BookUpdate>,
@@ -901,7 +902,7 @@ impl MultiLevelBookUpdate {
     }
 }
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct OrderBookUpdate {
     pub book_update: BookUpdate,
     pub order_id: OrderId,
@@ -939,7 +940,7 @@ impl OrderBookUpdate {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct BlockchainAttrs {
     /// EVM block number containing the source market-data log.
     pub block_number: u64,

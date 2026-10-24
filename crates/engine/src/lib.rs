@@ -1,3 +1,4 @@
+mod decimal_string;
 pub mod event_loop;
 pub mod market_data;
 pub mod market_data_engine;

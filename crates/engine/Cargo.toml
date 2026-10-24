@@ -17,4 +17,5 @@ algo-mm-config.workspace = true
 algo-mm-core.workspace = true
 algo-mm-feed.workspace = true
 algo-mm-signals.workspace = true
+serde.workspace = true
 serde_json.workspace = true
