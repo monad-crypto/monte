@@ -84,8 +84,7 @@ around a single underlying Signal:
   levels and adds `_d<bps>` to the feature name. It defaults to 25; pass
   `None` to walk the whole book.
 - `PriceForSizeFitSignal`: size-aware book price for a target base quantity,
-  backed by `PriceForSize`, with an optional `max_depth_bps` that behaves the
-  same way but defaults to `None`.
+  backed by `PriceForSize`, with the same `max_depth_bps` and default.
 - `PriceForRestingQuantityFitSignal`: book price inferred from resting quantity
   across one or more levels, backed by `PriceForRestingQuantity`. The underlying
   signal requires `max_depth_bps`, and can optionally cap resting quantity with
@@ -163,10 +162,10 @@ depth.
 PriceForNotional("KURU.XAUT0USDC", 1_000, metric="mean", max_depth_bps=25)
 ```
 
-`PriceForNotionalFitSignal`, the relative-price fit signals, and the
-`get_pfn_signals`, `get_pfs_signals`, and relative-price helpers in
-`algo_trading.signal_families` default to `max_depth_bps=25`, so their feature
-names carry `_d25`. Large walks on deep books can reach past
+`PriceForNotionalFitSignal`, `PriceForSizeFitSignal`, the relative-price fit
+signals, and the `get_pfn_signals`, `get_pfs_signals`, and relative-price
+helpers in `algo_trading.signal_families` default to `max_depth_bps=25`, so
+their feature names carry `_d25`. Large walks on deep books can reach past
 25 bps: 50k MON walks often do. That depth is then priced at the limit, so pass
 a wider limit for those sizes, or `max_depth_bps=None` to walk the whole book.
 

@@ -106,7 +106,7 @@ class PriceForSizeFitSignal(FitSignal):
     quantity: int | float
     metric: str = "mean"
     invalid_if_out_of_size: bool = False
-    max_depth_bps: int | float | None = None
+    max_depth_bps: int | float | None = BOOK_WALK_MAX_DEPTH_BPS
 
     price_centered: ClassVar[bool] = True
 

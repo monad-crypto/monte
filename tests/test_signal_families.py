@@ -193,7 +193,10 @@ class SignalFamiliesTests(unittest.TestCase):
         )
         self.assertEqual(
             get_pfs_signals("OKX.MONUSDT", quantities=[25], max_depth_bps=None),
-            [PriceForSizeFitSignal("OKX.MONUSDT", 25)],
+            [PriceForSizeFitSignal("OKX.MONUSDT", 25, max_depth_bps=None)],
+        )
+        self.assertEqual(
+            PriceForSizeFitSignal("OKX.MONUSDT", 25, metric="ask"), fit_signals[0]
         )
         self.assertTrue(all(signal.price_centered for signal in fit_signals))
         with self.assertRaisesRegex(ValueError, "quantities"):
