@@ -97,13 +97,12 @@ impl BuyBook {
     }
 
     pub fn quantity_at(&self, price: f64) -> f64 {
-        quantity_at(&self.levels, price)
+        quantity_at(&self.levels, Side::Buy, price)
     }
 
     pub fn set_level_quantity(&mut self, price: f64, quantity: f64) -> (f64, f64) {
         let before = self.quantity_at(price);
-        set_level_quantity(Arc::make_mut(&mut self.levels), price, quantity);
-        self.sort();
+        set_level_quantity(Arc::make_mut(&mut self.levels), Side::Buy, price, quantity);
         (before, quantity.max(0.0))
     }
 
@@ -114,8 +113,13 @@ impl BuyBook {
         quantity: f64,
     ) -> (f64, f64) {
         let before = self.quantity_at(price);
-        set_order_quantity(Arc::make_mut(&mut self.levels), price, order_id, quantity);
-        self.sort();
+        set_order_quantity(
+            Arc::make_mut(&mut self.levels),
+            Side::Buy,
+            price,
+            order_id,
+            quantity,
+        );
         (before, self.quantity_at(price))
     }
 
@@ -127,12 +131,9 @@ impl BuyBook {
     }
 
     fn sort(&mut self) {
-        Arc::make_mut(&mut self.levels).sort_by(|left, right| {
-            right
-                .price
-                .partial_cmp(&left.price)
-                .unwrap_or(Ordering::Equal)
-        });
+        let levels = Arc::make_mut(&mut self.levels);
+        levels.sort_by(|left, right| level_order(Side::Buy, left.price, right.price));
+        merge_duplicate_prices(levels);
     }
 }
 
@@ -159,13 +160,12 @@ impl SellBook {
     }
 
     pub fn quantity_at(&self, price: f64) -> f64 {
-        quantity_at(&self.levels, price)
+        quantity_at(&self.levels, Side::Sell, price)
     }
 
     pub fn set_level_quantity(&mut self, price: f64, quantity: f64) -> (f64, f64) {
         let before = self.quantity_at(price);
-        set_level_quantity(Arc::make_mut(&mut self.levels), price, quantity);
-        self.sort();
+        set_level_quantity(Arc::make_mut(&mut self.levels), Side::Sell, price, quantity);
         (before, quantity.max(0.0))
     }
 
@@ -176,8 +176,13 @@ impl SellBook {
         quantity: f64,
     ) -> (f64, f64) {
         let before = self.quantity_at(price);
-        set_order_quantity(Arc::make_mut(&mut self.levels), price, order_id, quantity);
-        self.sort();
+        set_order_quantity(
+            Arc::make_mut(&mut self.levels),
+            Side::Sell,
+            price,
+            order_id,
+            quantity,
+        );
         (before, self.quantity_at(price))
     }
 
@@ -189,11 +194,9 @@ impl SellBook {
     }
 
     fn sort(&mut self) {
-        Arc::make_mut(&mut self.levels).sort_by(|left, right| {
-            left.price
-                .partial_cmp(&right.price)
-                .unwrap_or(Ordering::Equal)
-        });
+        let levels = Arc::make_mut(&mut self.levels);
+        levels.sort_by(|left, right| level_order(Side::Sell, left.price, right.price));
+        merge_duplicate_prices(levels);
     }
 }
 
@@ -1052,42 +1055,74 @@ impl FeedTradeUpdate {
     }
 }
 
-fn quantity_at(levels: &[FeedBookLevel], price: f64) -> f64 {
-    levels
-        .iter()
-        .find(|level| level.price == price)
-        .map(FeedBookLevel::quantity)
-        .unwrap_or(0.0)
+/// Book order for one side: bids from the highest price down, asks from the
+/// lowest price up.
+fn level_order(side: Side, left: f64, right: f64) -> Ordering {
+    let order = match side {
+        Side::Buy => right.partial_cmp(&left),
+        Side::Sell => left.partial_cmp(&right),
+    };
+    order.unwrap_or(Ordering::Equal)
 }
 
-fn set_level_quantity(levels: &mut Vec<FeedBookLevel>, price: f64, quantity: f64) {
-    if quantity <= 0.0 {
-        levels.retain(|level| level.price != price);
-        return;
-    }
+/// Where `price` sits on a side: `Ok` is the level resting there, `Err` the
+/// index it would be inserted at. Each side holds one level per price in book
+/// order, so this is a binary search rather than a scan of the whole book.
+fn level_search(levels: &[FeedBookLevel], side: Side, price: f64) -> Result<usize, usize> {
+    levels.binary_search_by(|level| level_order(side, level.price, price))
+}
 
-    if let Some(level) = levels.iter_mut().find(|level| level.price == price) {
-        level.orders = vec![BookOrder::aggregate(quantity)];
-    } else {
-        levels.push(FeedBookLevel::aggregate(price, quantity));
+/// Levels reach a book one per price. Merging any repeat keeps that true,
+/// which is what lets every later change binary search its side.
+fn merge_duplicate_prices(levels: &mut Vec<FeedBookLevel>) {
+    levels.dedup_by(|later, earlier| {
+        if earlier.price != later.price {
+            return false;
+        }
+        earlier.orders.append(&mut later.orders);
+        true
+    });
+}
+
+fn quantity_at(levels: &[FeedBookLevel], side: Side, price: f64) -> f64 {
+    match level_search(levels, side, price) {
+        Ok(index) => levels[index].quantity(),
+        Err(_) => 0.0,
+    }
+}
+
+fn set_level_quantity(levels: &mut Vec<FeedBookLevel>, side: Side, price: f64, quantity: f64) {
+    match level_search(levels, side, price) {
+        // A price keeps its slot when only its quantity changes, so no change
+        // has to re-sort the side.
+        Ok(index) if quantity <= 0.0 => {
+            levels.remove(index);
+        }
+        Ok(index) => levels[index].orders = vec![BookOrder::aggregate(quantity)],
+        Err(_) if quantity <= 0.0 => {}
+        Err(index) => levels.insert(index, FeedBookLevel::aggregate(price, quantity)),
     }
 }
 
 fn set_order_quantity(
     levels: &mut Vec<FeedBookLevel>,
+    side: Side,
     price: f64,
     order_id: &OrderId,
     quantity: f64,
 ) {
     let quantity = quantity.max(0.0);
-    let Some(level_index) = levels.iter().position(|level| level.price == price) else {
-        if quantity > 0.0 {
-            levels.push(FeedBookLevel::new(
-                price,
-                vec![BookOrder::new(order_id.clone(), quantity)],
-            ));
+    let level_index = match level_search(levels, side, price) {
+        Ok(index) => index,
+        Err(index) => {
+            if quantity > 0.0 {
+                levels.insert(
+                    index,
+                    FeedBookLevel::new(price, vec![BookOrder::new(order_id.clone(), quantity)]),
+                );
+            }
+            return;
         }
-        return;
     };
 
     let remove_level = {
@@ -1113,7 +1148,7 @@ fn set_order_quantity(
         level.orders.is_empty()
     };
     if remove_level {
-        levels.retain(|level| level.price != price);
+        levels.remove(level_index);
     }
 }
 
