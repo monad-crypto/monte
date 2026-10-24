@@ -80,10 +80,12 @@ around a single underlying Signal:
 
 - `MidpointFitSignal`: wraps `Midpoint` for one instrument.
 - `PriceForNotionalFitSignal`: size-aware book price for a target quote
-  notional, backed by `PriceForNotional`. Optional `max_depth_bps` ignores
-  far-away levels and adds `_d<bps>` to the feature name.
+  notional, backed by `PriceForNotional`. `max_depth_bps` ignores far-away
+  levels and adds `_d<bps>` to the feature name. It defaults to 25; pass
+  `None` to walk the whole book.
 - `PriceForSizeFitSignal`: size-aware book price for a target base quantity,
-  backed by `PriceForSize`, with the same optional `max_depth_bps`.
+  backed by `PriceForSize`, with an optional `max_depth_bps` that behaves the
+  same way but defaults to `None`.
 - `PriceForRestingQuantityFitSignal`: book price inferred from resting quantity
   across one or more levels, backed by `PriceForRestingQuantity`. The underlying
   signal requires `max_depth_bps`, and can optionally cap resting quantity with
@@ -96,9 +98,10 @@ These fit signals build a more nontrivial signal graph from lower-level Signals:
 - `SpreadFilteredMidpointFitSignal`: midpoint that becomes invalid when the
   relative spread is too wide.
 - `StaticRatioRelativePriceFitSignal`: traded-instrument price adjusted by a
-  fixed ratio to a reference instrument.
+  fixed ratio to a reference instrument. Both book walks are limited by
+  `max_depth_bps`, which defaults to 25 and adds `_d<bps>` to the feature name.
 - `AutoRatioRelativePriceFitSignal`: traded-instrument price adjusted by an
-  observed ratio to a reference instrument.
+  observed ratio to a reference instrument, with the same `max_depth_bps`.
 - `EventWeightedEMATradePriceFitSignal`: event-clocked, quantity-weighted trade
   price EMA.
 - `VolumeClockedEMATradePriceFitSignal`: trade price EMA whose decay advances
@@ -160,9 +163,10 @@ depth.
 PriceForNotional("KURU.XAUT0USDC", 1_000, metric="mean", max_depth_bps=25)
 ```
 
-`get_pfn_signals` and `get_pfs_signals` in `algo_trading.signal_families.book`
-default to `max_depth_bps=25`, so
-their feature names carry `_d25`. Large walks on deep books can reach past
+`PriceForNotionalFitSignal`, the relative-price fit signals, and the
+`get_pfn_signals`, `get_pfs_signals`, and relative-price helpers in
+`algo_trading.signal_families` default to `max_depth_bps=25`, so their feature
+names carry `_d25`. Large walks on deep books can reach past
 25 bps: 50k MON walks often do. That depth is then priced at the limit, so pass
 a wider limit for those sizes, or `max_depth_bps=None` to walk the whole book.
 

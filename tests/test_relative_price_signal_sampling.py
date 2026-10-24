@@ -2,7 +2,9 @@
 
 Both legs walk $10,000 of book. Around 15:00 UTC on 2026-06-28 the Kuru MON
 book often holds less than that within 25 bps of the best price, so the traded
-leg's walk reaches past 25 bps while the Bybit leg's does not.
+leg's walk reaches past 25 bps while the Bybit leg's does not. The default
+max_depth_bps=25 prices that depth at the limit; the max_depth_bps=None
+variants walk the whole book.
 """
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -39,6 +41,15 @@ def relative_price_signals():
         ).get_signal(),
         AutoRatioRelativePriceFitSignal(
             INSTRUMENT, REF_INSTRUMENT, NOTIONAL, NOTIONAL, 20,
+        ).get_signal(),
+        PriceForNotional(
+            INSTRUMENT, NOTIONAL, 'mean', invalid_if_out_of_size=False, max_depth_bps=25,
+        ),
+        StaticRatioRelativePriceFitSignal(
+            INSTRUMENT, REF_INSTRUMENT, NOTIONAL, NOTIONAL, 20, max_depth_bps=None,
+        ).get_signal(),
+        AutoRatioRelativePriceFitSignal(
+            INSTRUMENT, REF_INSTRUMENT, NOTIONAL, NOTIONAL, 20, max_depth_bps=None,
         ).get_signal(),
     ]
 

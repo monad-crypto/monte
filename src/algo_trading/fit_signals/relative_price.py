@@ -4,6 +4,7 @@ from dataclasses import dataclass
 from typing import ClassVar
 
 from algo_trading.fit_signals.base import FitSignal
+from algo_trading.fit_signals.book import BOOK_WALK_MAX_DEPTH_BPS, _depth_suffix
 from algo_trading.signals import (
     Constant,
     EMA,
@@ -25,13 +26,14 @@ class StaticRatioRelativePriceFitSignal(FitSignal):
     ema_length: int | float
     ratio: int | float = 1
     clock_interval_seconds: int | float = 0.5
+    max_depth_bps: int | float | None = BOOK_WALK_MAX_DEPTH_BPS
 
     price_centered: ClassVar[bool] = True
 
     @property
     def name(self) -> str:
         return (
-            "rel_px_fixed_%s_%s_vs_%s_%s_ema%s_ratio%s"
+            "rel_px_fixed_%s_%s_vs_%s_%s_ema%s_ratio%s%s"
             % (
                 self.instrument,
                 self.traded_size,
@@ -39,6 +41,7 @@ class StaticRatioRelativePriceFitSignal(FitSignal):
                 self.ref_size,
                 self.ema_length,
                 self.ratio,
+                _depth_suffix(self.max_depth_bps),
             )
         )
 
@@ -50,6 +53,7 @@ class StaticRatioRelativePriceFitSignal(FitSignal):
             self.ref_size,
             "mean",
             invalid_if_out_of_size=False,
+            max_depth_bps=self.max_depth_bps,
         )
         ref_short = EMA(input=ref_price, clock=clock, length=short_length)
         trade_price = PriceForNotional(
@@ -57,6 +61,7 @@ class StaticRatioRelativePriceFitSignal(FitSignal):
             self.traded_size,
             "mean",
             invalid_if_out_of_size=False,
+            max_depth_bps=self.max_depth_bps,
         )
         trade_short = EMA(input=trade_price, clock=clock, length=short_length)
         return Expression(
@@ -77,13 +82,14 @@ class AutoRatioRelativePriceFitSignal(FitSignal):
     ema_length_benchmark: int | float = 20
     tol: int | float = 0.00001
     clock_interval_seconds: int | float = 0.5
+    max_depth_bps: int | float | None = BOOK_WALK_MAX_DEPTH_BPS
 
     price_centered: ClassVar[bool] = True
 
     @property
     def name(self) -> str:
         return (
-            "rel_px_auto_%s_%s_vs_%s_%s_ema%s_b%s"
+            "rel_px_auto_%s_%s_vs_%s_%s_ema%s_b%s%s"
             % (
                 self.instrument,
                 self.traded_size,
@@ -91,6 +97,7 @@ class AutoRatioRelativePriceFitSignal(FitSignal):
                 self.ref_size,
                 self.ema_length,
                 self.ema_length_benchmark,
+                _depth_suffix(self.max_depth_bps),
             )
         )
 
@@ -103,6 +110,7 @@ class AutoRatioRelativePriceFitSignal(FitSignal):
             self.ref_size,
             "mean",
             invalid_if_out_of_size=False,
+            max_depth_bps=self.max_depth_bps,
         )
         ref_short = EMA(input=ref_price, clock=clock, length=short_length)
         ref_long = EMA(input=ref_price, clock=clock, length=long_length)
@@ -112,6 +120,7 @@ class AutoRatioRelativePriceFitSignal(FitSignal):
             self.traded_size,
             "mean",
             invalid_if_out_of_size=False,
+            max_depth_bps=self.max_depth_bps,
         )
         trade_short = EMA(input=trade_price, clock=clock, length=short_length)
         trade_long = EMA(input=trade_price, clock=clock, length=long_length)

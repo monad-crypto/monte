@@ -95,8 +95,8 @@ class SignalFamiliesTests(unittest.TestCase):
         self.assertEqual(
             fit_signals,
             [
-                PriceForNotionalFitSignal("OKX.MONUSDT", 2500),
-                PriceForNotionalFitSignal("OKX.MONUSDT", 7500),
+                PriceForNotionalFitSignal("OKX.MONUSDT", 2500, max_depth_bps=None),
+                PriceForNotionalFitSignal("OKX.MONUSDT", 7500, max_depth_bps=None),
             ],
         )
         self.assertEqual(
@@ -138,6 +138,7 @@ class SignalFamiliesTests(unittest.TestCase):
             ],
         )
         self.assertEqual(pfn[0].get_signal().to_json()["max_depth_bps"], 25)
+        self.assertEqual(PriceForNotionalFitSignal("KURU.XAUT0USDC", 1000), pfn[0])
         # Unset depth keeps the original params, so existing signal ids are stable.
         unbounded = PriceForNotional("KURU.XAUT0USDC", 1000, invalid_if_out_of_size=False)
         self.assertNotIn("max_depth_bps", unbounded.to_json())
@@ -383,10 +384,10 @@ class SignalFamiliesTests(unittest.TestCase):
         self.assert_fit_signal_names(
             fit_signals,
             [
-                "rel_px_auto_BINANCE.MONUSDTP_1000_vs_OKX.MONUSDT_5000_ema5_b15",
-                "rel_px_auto_BINANCE.MONUSDTP_1000_vs_OKX.MONUSDT_5000_ema10_b15",
-                "rel_px_auto_BINANCE.MONUSDTP_2000_vs_OKX.MONUSDT_5000_ema5_b15",
-                "rel_px_auto_BINANCE.MONUSDTP_2000_vs_OKX.MONUSDT_5000_ema10_b15",
+                "rel_px_auto_BINANCE.MONUSDTP_1000_vs_OKX.MONUSDT_5000_ema5_b15_d25",
+                "rel_px_auto_BINANCE.MONUSDTP_1000_vs_OKX.MONUSDT_5000_ema10_b15_d25",
+                "rel_px_auto_BINANCE.MONUSDTP_2000_vs_OKX.MONUSDT_5000_ema5_b15_d25",
+                "rel_px_auto_BINANCE.MONUSDTP_2000_vs_OKX.MONUSDT_5000_ema10_b15_d25",
             ],
         )
         self.assertEqual(
@@ -438,7 +439,7 @@ class SignalFamiliesTests(unittest.TestCase):
         relative_price = self.expected_static_ratio_signal(1000, 5)
         self.assert_fit_signal_names(
             fit_signals,
-            ["rel_px_fixed_BINANCE.MONUSDTP_1000_vs_OKX.MONUSDT_5000_ema5_ratio1"],
+            ["rel_px_fixed_BINANCE.MONUSDTP_1000_vs_OKX.MONUSDT_5000_ema5_ratio1_d25"],
         )
         self.assertEqual(
             fit_signals,
@@ -471,7 +472,7 @@ class SignalFamiliesTests(unittest.TestCase):
         )
         self.assert_fit_signal_names(
             custom_ratio_signals,
-            ["rel_px_fixed_BINANCE.MONUSDTP_1000_vs_OKX.MONUSDT_5000_ema5_ratio2"],
+            ["rel_px_fixed_BINANCE.MONUSDTP_1000_vs_OKX.MONUSDT_5000_ema5_ratio2_d25"],
         )
         with self.assertRaisesRegex(ValueError, "ratio"):
             get_relative_price_signals_static_ratio(
@@ -494,10 +495,44 @@ class SignalFamiliesTests(unittest.TestCase):
 
         self.assert_fit_signal_names(
             fit_signals,
-            ["rel_px_fixed_BINANCE.MONUSDTP_1000_vs_OKX.MONUSDT_5000_ema5_ratio1"],
+            ["rel_px_fixed_BINANCE.MONUSDTP_1000_vs_OKX.MONUSDT_5000_ema5_ratio1_d25"],
         )
 
-    def expected_static_ratio_signal(self, traded_size: int, ema_length: int) -> Expression:
+    def test_relative_price_families_pass_max_depth_bps_to_both_walks(self) -> None:
+        static = get_relative_price_signals_static_ratio(
+            "BINANCE.MONUSDTP", "OKX.MONUSDT", [1000], [5000], [5], max_depth_bps=None
+        )
+        auto = get_relative_price_signals_auto_ratio(
+            "BINANCE.MONUSDTP",
+            "OKX.MONUSDT",
+            [1000],
+            [5000],
+            [5],
+            ema_length_benchmark=15,
+            max_depth_bps=50.0,
+        )
+
+        self.assert_fit_signal_names(
+            static + auto,
+            [
+                "rel_px_fixed_BINANCE.MONUSDTP_1000_vs_OKX.MONUSDT_5000_ema5_ratio1",
+                "rel_px_auto_BINANCE.MONUSDTP_1000_vs_OKX.MONUSDT_5000_ema5_b15_d50",
+            ],
+        )
+        self.assertEqual(
+            self.concrete_signals(static + auto),
+            [
+                self.expected_static_ratio_signal(1000, 5, max_depth_bps=None),
+                self.expected_auto_ratio_signal(1000, 5, max_depth_bps=50),
+            ],
+        )
+
+    def expected_static_ratio_signal(
+        self,
+        traded_size: int,
+        ema_length: int,
+        max_depth_bps: int | None = 25,
+    ) -> Expression:
         clock = TimeClock(0.5)
         short_length = Constant(ema_length)
         ref_price = PriceForNotional(
@@ -505,6 +540,7 @@ class SignalFamiliesTests(unittest.TestCase):
             5000,
             "mean",
             invalid_if_out_of_size=False,
+            max_depth_bps=max_depth_bps,
         )
         ref_short = EMA(input=ref_price, clock=clock, length=short_length)
         trade_price = PriceForNotional(
@@ -512,6 +548,7 @@ class SignalFamiliesTests(unittest.TestCase):
             traded_size,
             "mean",
             invalid_if_out_of_size=False,
+            max_depth_bps=max_depth_bps,
         )
         trade_short = EMA(input=trade_price, clock=clock, length=short_length)
         return Expression(
@@ -519,7 +556,12 @@ class SignalFamiliesTests(unittest.TestCase):
             [trade_short, Constant(1), ref_price, ref_short],
         )
 
-    def expected_auto_ratio_signal(self, traded_size: int, ema_length: int) -> Expression:
+    def expected_auto_ratio_signal(
+        self,
+        traded_size: int,
+        ema_length: int,
+        max_depth_bps: int | None = 25,
+    ) -> Expression:
         clock = TimeClock(0.5)
         short_length = Constant(ema_length)
         long_length = Constant(ema_length + 15)
@@ -528,6 +570,7 @@ class SignalFamiliesTests(unittest.TestCase):
             5000,
             "mean",
             invalid_if_out_of_size=False,
+            max_depth_bps=max_depth_bps,
         )
         ref_short = EMA(input=ref_price, clock=clock, length=short_length)
         ref_long = EMA(input=ref_price, clock=clock, length=long_length)
@@ -537,6 +580,7 @@ class SignalFamiliesTests(unittest.TestCase):
             traded_size,
             "mean",
             invalid_if_out_of_size=False,
+            max_depth_bps=max_depth_bps,
         )
         trade_short = EMA(input=trade_price, clock=clock, length=short_length)
         trade_long = EMA(input=trade_price, clock=clock, length=long_length)

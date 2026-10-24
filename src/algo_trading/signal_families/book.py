@@ -3,6 +3,7 @@ from __future__ import annotations
 from collections.abc import Sequence
 
 from algo_trading.fit_signals.book import (
+    BOOK_WALK_MAX_DEPTH_BPS,
     MidpointFitSignal,
     PriceForNotionalFitSignal,
     PriceForRestingQuantityFitSignal,
@@ -13,10 +14,6 @@ from ._validation import positive_number_sequence
 
 PFN_NOTIONALS = (100, 1000, 10000, 50000)
 PFS_QUANTITIES = (100, 1000, 10000, 50000)
-# Book walks ignore levels this far from the best price, so stray far-away
-# orders on thin books cannot distort them. Large walks on deep books can reach
-# past it; pass a wider limit, or None to walk the whole book.
-BOOK_WALK_MAX_DEPTH_BPS = 25
 
 
 def get_midpoint_signal(instrument: str) -> list[MidpointFitSignal]:

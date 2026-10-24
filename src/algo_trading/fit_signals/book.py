@@ -15,6 +15,11 @@ from algo_trading.signals import (
     PriceForSize,
 )
 
+# Book walks ignore levels this far from the best price, so stray far-away
+# orders on thin books cannot distort them. Large walks on deep books can reach
+# past it; pass a wider limit, or None to walk the whole book.
+BOOK_WALK_MAX_DEPTH_BPS = 25
+
 
 def _depth_suffix(max_depth_bps: int | float | None) -> str:
     if max_depth_bps is None:
@@ -72,7 +77,7 @@ class PriceForNotionalFitSignal(FitSignal):
     notional: int | float
     metric: str = "mean"
     invalid_if_out_of_size: bool = False
-    max_depth_bps: int | float | None = None
+    max_depth_bps: int | float | None = BOOK_WALK_MAX_DEPTH_BPS
 
     price_centered: ClassVar[bool] = True
 
