@@ -342,8 +342,8 @@ order's, one after it the new order's. A replace that reverts or changes
 nothing rejects the new order and leaves the old one resting, for the Quoter to
 keep or reprice on its next decision.
 
-At run time the venue runs on its own thread, and transactions go out as on
-Kuru (see
+At run time Crystal order entry runs on its own thread (`crystal-oe`), and
+transactions go out as on Kuru (see
 [Sending](../architecture/prod-strategy-architecture.md#sending) and
 [Nonces](../architecture/prod-strategy-architecture.md#nonces)): each on its
 own thread, through one `eth_sendRawTransactionSync` call, so

@@ -21,7 +21,7 @@ pub fn spawn_perpl_live_venue<T>(
 where
     T: ChainTransport + Send + 'static,
 {
-    spawn_live_venue("Perpl", "perpl-venue", venue, settings)
+    spawn_live_venue("Perpl", "perpl-oe", venue, settings)
 }
 
 impl<T: ChainTransport> PolledVenue for PerplExecutionVenue<T> {

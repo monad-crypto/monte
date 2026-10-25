@@ -101,17 +101,18 @@ changes instead of mutating state concurrently from a control thread.
 
 The live runner separates strategy work from blocking I/O.
 
-| Worker | Responsibility |
-| --- | --- |
-| Main thread | Process market data, signals, actors, controls, and venue events. |
-| Post-trade writer | Write JSONL and CSV records. |
-| Status publisher | Serialize and publish telemetry, and append the strategy log file. |
-| Control listener | Forward operator commands to the main thread. |
-| Kuru signer | Kuru and KURU2: assign nonces and sign transactions. |
-| Send workers | On-chain venues: send transactions concurrently and decode synchronous receipts. |
-| Receipt poller | Kuru and KURU2: resolve sends that did not return a receipt. |
-| Venue worker | Crystal and HelloTrade: run the venue's client, so the main thread only enqueues requests and drains events. Crystal signs and polls logs here. |
-| Gas-price worker | On-chain venues: refresh the cached gas price, unless both fees are fixed. |
+| Worker | Responsibility | Cadence |
+| --- | --- | --- |
+| Main thread | Process market data, signals, actors, controls, and venue events. | Each bus message; wakes after 100 ms of silence to check controls, feed holds, and shutdown. |
+| Post-trade writer | Write JSONL and CSV records. | Each queued record. |
+| Status publisher | Serialize and publish telemetry, and append the strategy log file. | Each queued message: a status at most every 250 ms unless one is forced, and a log batch per runtime step. While disconnected, each message tries one reconnect; if that fails, the message is dropped and the thread pauses 500 ms. |
+| Control listener | Forward operator commands to the main thread. | Each command. If the connection drops, reconnects, retrying every 1 s until it succeeds. |
+| Kuru signer | Kuru and KURU2: assign nonces and sign transactions. | Each order request. |
+| Send workers | On-chain venues: send transactions concurrently and decode synchronous receipts. | One per transaction, alive at most 22 s (send, one resend, slack). |
+| Receipt poller | Kuru and KURU2: resolve sends that did not return a receipt. | Every 50 ms while a send is unresolved; gives up after 30 s. |
+| Order-entry worker (`<venue>-oe`) | Crystal, Perpl, and HelloTrade: run the venue's order-entry client, so the main thread only enqueues requests and drains events. Crystal and Perpl sign here and poll the chain for this account's order events. Market data does not pass through it. | Each request. Crystal and Perpl also poll every 250 ms, at once after a send, and every 25 ms while behind. HelloTrade reads its websocket and sends a heartbeat every 10 s. |
+| Gas-price worker | On-chain venues: refresh the cached gas price, unless both fees are fixed. | 1 s between fetches. |
+| Wallet balances | Runs with a signing key: read the strategy wallet's balances for telemetry. | 30 s between reads. |
 
 The number of send workers varies with the number of in-flight transactions.
 The current ceiling is 256 concurrent sends.
@@ -122,7 +123,7 @@ Queues isolate the main loop from I/O:
 | Queue | Capacity | Full-queue behavior |
 | --- | ---: | --- |
 | Kuru commands | `4096` | Return a venue error. |
-| Venue worker commands | `1024` | Return a venue error. |
+| Order-entry worker commands | `1024` | Return a venue error. |
 | Strategy telemetry | `256` | Drop the status update or log batch. |
 | Strategy controls | `16` | Reject the command. |
 | Post-trade records | Runtime setting | Count the dropped record. |
@@ -234,7 +235,7 @@ receipt polling are separated from the strategy loop. This section describes
 the Kuru path. The live bot also trades KURU2, Crystal, and Perpl; see
 [Running Live Strategies](../operations/live-strategies.md) for how their order
 entry differs. Crystal and Perpl send and allocate nonces the same way, through
-the shared `evm::sync_send`, but sign on their venue thread (`evm::transport`
+the shared `evm::sync_send`, but sign on their order-entry thread (`evm::transport`
 and `evm::live`).
 
 ### Sending

@@ -21,7 +21,7 @@ pub fn spawn_crystal_live_venue<T>(
 where
     T: ChainTransport + Send + 'static,
 {
-    spawn_live_venue("Crystal", "crystal-venue", venue, settings)
+    spawn_live_venue("Crystal", "crystal-oe", venue, settings)
 }
 
 impl<T: ChainTransport> PolledVenue for CrystalExecutionVenue<T> {

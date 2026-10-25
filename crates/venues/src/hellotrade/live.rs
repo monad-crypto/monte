@@ -81,7 +81,7 @@ pub(crate) fn spawn_live_venue(
 ) -> Result<WorkerVenue, ExecutionError> {
     let (commands, command_rx) = mpsc::channel(COMMAND_CAPACITY);
     let (ready_tx, ready_rx) = std_mpsc::sync_channel(1);
-    let venue = WorkerVenue::spawn("HelloTrade", "hellotrade-venue", commands, move |output| {
+    let venue = WorkerVenue::spawn("HelloTrade", "hellotrade-oe", commands, move |output| {
         let runtime = match tokio::runtime::Builder::new_current_thread()
             .enable_all()
             .build()
