@@ -1,4 +1,5 @@
 use super::*;
+use std::fs;
 
 fn event(timestamp_ns: i64, block_number: i64, event_type: StoredEventType) -> StoredEvent {
     StoredEvent {

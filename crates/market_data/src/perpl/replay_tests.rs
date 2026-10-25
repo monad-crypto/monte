@@ -1,8 +1,8 @@
 use super::*;
 use crate::onchain::BlockOutput;
+use algo_mm_core::Side;
 use algo_mm_engine::{PerplSourceEventType, SourceEventType};
 use algo_mm_feed::Feed;
-use apache_avro::Decimal;
 
 const INSTRUMENT: &str = "PERPL.MONAUSDP";
 
@@ -287,24 +287,20 @@ fn same_raw_order_id_from_different_accounts_does_not_collide() {
     assert!(book.orders.contains_key(&OrderKey::new(744, 69)));
 }
 
-fn decimal_value(value: i64) -> AvroValue {
-    AvroValue::Decimal(Decimal::from(BigInt::from(value).to_signed_bytes_be()))
+fn decimal(value: u64) -> UnscaledDecimal {
+    UnscaledDecimal::from(BigInt::from(value))
 }
 
 #[test]
 fn rows_read_remaining_lots_skip_remaining_locks_and_remove_failed_settlements() {
     let fill = book_event_from_row(
-        PayloadKind::MakerOrderFilled,
-        &[
-            ("accountId".to_string(), AvroValue::Long(25)),
-            ("orderId".to_string(), AvroValue::Long(42)),
-            ("priceRaw".to_string(), decimal_value(21_000)),
-            ("filledLotRaw".to_string(), decimal_value(1)),
-            (
-                "remainingLotRaw".to_string(),
-                AvroValue::Union(1, Box::new(decimal_value(12_345))),
-            ),
-        ],
+        ArchivedPayload::MakerOrderFilled(ArchivedMakerFill {
+            account_id: 25,
+            order_id: 42,
+            price_raw: decimal(21_000),
+            filled_lot_raw: decimal(1),
+            remaining_lot_raw: Some(decimal(12_345)),
+        }),
         &None,
     )
     .unwrap();
@@ -315,26 +311,21 @@ fn rows_read_remaining_lots_skip_remaining_locks_and_remove_failed_settlements()
     ));
 
     let remaining_lock = book_event_from_row(
-        PayloadKind::ClearingOrder,
-        &[
-            (
-                "reason".to_string(),
-                AvroValue::String("RemainingLockBeyondBalance".to_string()),
-            ),
-            ("accountId".to_string(), AvroValue::Long(25)),
-            ("orderId".to_string(), AvroValue::Long(42)),
-        ],
+        ArchivedPayload::ClearingOrder(ArchivedClearing {
+            reason: "RemainingLockBeyondBalance".to_string(),
+            account_id: 25,
+            order_id: 42,
+        }),
         &None,
     )
     .unwrap();
     assert!(remaining_lock.is_none());
 
     let failed = book_event_from_row(
-        PayloadKind::MakerOrderSettlementFailed,
-        &[
-            ("accountId".to_string(), AvroValue::Long(25)),
-            ("orderId".to_string(), AvroValue::Long(42)),
-        ],
+        ArchivedPayload::MakerOrderSettlementFailed(ArchivedOrderId {
+            account_id: 25,
+            order_id: 42,
+        }),
         &None,
     )
     .unwrap();
@@ -601,16 +592,24 @@ fn replaying_archived_rows_reproduces_the_recorders_live_updates() {
     let live: Vec<MarketDataUpdate> = output.live.into_iter().map(|(_, update)| update).collect();
     assert!(state.markets[0].orders.is_empty());
 
+    // Archive the rows as the recorder does, and read them back as replay does.
+    let dir = std::env::temp_dir().join(format!("perpl-replay-rows-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("order_events.avro");
+    let mut writer = apache_avro::Writer::new(order_event_schema(), Vec::new());
+    for (_, row) in &output.rows {
+        writer.append(row.clone()).unwrap();
+    }
+    std::fs::write(&path, writer.into_inner().unwrap()).unwrap();
+    let mut events = Vec::new();
+    read_order_event_file(&path, 0, i64::MAX, &mut events, &mut None).unwrap();
+    std::fs::remove_dir_all(&dir).unwrap();
+    assert_eq!(events.len(), output.rows.len());
+
     let mut book = PerplMarketState::default();
     let mut replayed = Vec::new();
-    for (_, row) in &output.rows {
-        let fields = record_fields(row).unwrap();
-        let timestamp_ns = long_field(fields, "timestampNs").unwrap();
-        let attrs = blockchain_attrs(fields).unwrap();
-        let (index, payload) = union_record_field(fields, "payload").unwrap();
-        let kind = PayloadKind::from_union_index(index as usize).unwrap();
-        let book_event = book_event_from_row(kind, payload, &None).unwrap();
-        replayed.extend(replay(&mut book, event_at(timestamp_ns, attrs), book_event));
+    for event in events {
+        replayed.extend(replay(&mut book, event.at, event.book_event));
     }
     assert_eq!(replayed, live);
     let removals: Vec<_> = live

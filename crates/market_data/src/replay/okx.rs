@@ -15,9 +15,6 @@ use super::HistoricalReplayProfile;
 use super::canonical_market_data_config_path;
 
 const ARCHIVE: LevelArchive = LevelArchive {
-    venue: "OKX",
-    received_timestamp_field: 4,
-    payload_field: 8,
     trade_side: ArchivedTradeSide::Aggressor,
 };
 

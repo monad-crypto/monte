@@ -185,7 +185,7 @@ fn archive_rotation_has_book_checkpoint_and_replay_matches() {
 
 #[test]
 fn typed_avro_round_trips_every_payload_without_json_fields() {
-    use apache_avro::{Reader, Writer};
+    use apache_avro::Writer;
     let schema =
         Schema::parse_str(include_str!("../../schemas/hellotrade_market_event.avsc")).unwrap();
     let mut state = MarketState::default();
@@ -228,10 +228,15 @@ fn typed_avro_round_trips_every_payload_without_json_fields() {
         writer.append(value).unwrap();
     }
     let bytes = writer.into_inner().unwrap();
-    let decoded = Reader::new(bytes.as_slice())
+    let path =
+        std::env::temp_dir().join(format!("hellotrade-roundtrip-{}.avro", std::process::id()));
+    std::fs::write(&path, bytes).unwrap();
+    let decoded = crate::avro_decode::read_all::<avro::ArchivedEvent>(&path)
         .unwrap()
-        .map(|row| event::Event::from_avro(&row.unwrap()).unwrap())
+        .into_iter()
+        .map(|row| event::Event::try_from(row).unwrap())
         .collect::<Vec<_>>();
+    std::fs::remove_file(&path).unwrap();
     assert_eq!(events, decoded);
     if let Payload::Book { bids, .. } = &decoded[0].payload {
         assert_eq!(bids[0].number_of_orders, Some(7));

@@ -14,9 +14,6 @@ use super::HistoricalReplayProfile;
 use super::canonical_market_data_config_path;
 
 const ARCHIVE: LevelArchive = LevelArchive {
-    venue: "Coinbase",
-    received_timestamp_field: 4,
-    payload_field: 6,
     trade_side: crate::coinbase::TRADE_SIDE,
 };
 

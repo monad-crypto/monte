@@ -81,13 +81,6 @@ impl PayloadKind {
             .position(|kind| *kind == self)
             .expect("every kind is listed")
     }
-
-    pub(super) fn from_union_index(index: usize) -> Result<Self> {
-        PAYLOAD_KINDS
-            .get(index)
-            .copied()
-            .ok_or_else(|| anyhow!("unsupported Perpl order event payload union index {index}"))
-    }
 }
 
 /// What an event does to the book.

@@ -1,12 +1,11 @@
-use super::avro_cursor::read_records;
 use super::continuation::ReplayContinuation;
+use crate::avro_decode::read_rows;
 use crate::avro_files::{discover_avro_files, ensure_avro_files_cover_end};
 use crate::databento::DatabentoTradeSideInferer;
 use algo_mm_core::{InstrumentId, Side, Timestamp};
 use algo_mm_engine::{BookSnapshot, MarketDataPacket, MarketDataUpdate};
 use algo_mm_feed::{BookOrder, FeedBookLevel, TradeUpdate};
-use anyhow::{Context, Result, anyhow, bail};
-use apache_avro::types::Value as AvroValue;
+use anyhow::{Context, Result, anyhow};
 use serde::Deserialize;
 use std::{
     fs,
@@ -15,10 +14,7 @@ use std::{
 
 #[cfg(feature = "profiling")]
 use super::{HistoricalReplayProfile, record_replay_avro_read, replay_profile_start};
-use super::{
-    canonical_market_data_config_path, collect_packets, double_field_at, long_field_at,
-    record_fields, union_record_field_at,
-};
+use super::{archived_optional_side, canonical_market_data_config_path, collect_packets};
 
 pub(crate) struct DatabentoHistoricalSource {
     markets: Vec<DatabentoMarketConfig>,
@@ -202,7 +198,9 @@ impl DatabentoRawEvent {
     }
 }
 
-#[derive(Clone, Debug)]
+/// The archived payload union, read by branch index in declaration order.
+#[derive(Clone, Debug, Deserialize)]
+#[serde(rename_all_fields = "camelCase")]
 enum DatabentoRawEventKind {
     Bbo {
         bid_price: f64,
@@ -211,10 +209,20 @@ enum DatabentoRawEventKind {
         ask_size: f64,
     },
     Trade {
+        /// `None` for a trade Databento could not attribute.
+        #[serde(deserialize_with = "archived_optional_side")]
         side: Option<Side>,
         price: f64,
         size: f64,
     },
+}
+
+/// An archived record, as far as replay reads it.
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ArchivedRecord {
+    ts_recv_ns: i64,
+    payload: DatabentoRawEventKind,
 }
 
 fn read_event_file(
@@ -223,52 +231,19 @@ fn read_event_file(
     end_ns: i64,
     events: &mut Vec<DatabentoRawEvent>,
 ) -> Result<()> {
-    read_records(path, |value| {
-        let fields = record_fields(&value)?;
+    read_rows(path, |record: ArchivedRecord| {
         // Replay runs on receive time: the clock a live strategy saw,
         // rather than an exchange clock that can lag or jump.
-        let timestamp_ns = long_field_at(fields, 4, "tsRecvNs")?;
+        let timestamp_ns = record.ts_recv_ns;
         if timestamp_ns < start_ns || timestamp_ns >= end_ns {
             return Ok(());
         }
         events.push(DatabentoRawEvent {
             timestamp_ns,
-            kind: event_kind(fields)?,
+            kind: record.payload,
         });
         Ok(())
     })
-}
-
-fn event_kind(fields: &[(String, AvroValue)]) -> Result<DatabentoRawEventKind> {
-    let (payload_index, payload_fields) = union_record_field_at(fields, 8, "payload")?;
-    match payload_index {
-        0 => Ok(DatabentoRawEventKind::Bbo {
-            bid_price: double_field_at(payload_fields, 4, "bidPrice")?,
-            bid_size: double_field_at(payload_fields, 5, "bidSize")?,
-            ask_price: double_field_at(payload_fields, 7, "askPrice")?,
-            ask_size: double_field_at(payload_fields, 8, "askSize")?,
-        }),
-        1 => Ok(DatabentoRawEventKind::Trade {
-            side: optional_side_field_at(payload_fields, 0, "side")?,
-            price: double_field_at(payload_fields, 1, "price")?,
-            size: double_field_at(payload_fields, 2, "size")?,
-        }),
-        other => bail!("unsupported Databento payload union index {other}"),
-    }
-}
-
-fn optional_side_field_at(
-    fields: &[(String, AvroValue)],
-    index: usize,
-    name: &str,
-) -> Result<Option<Side>> {
-    match fields.get(index).map(|(_, value)| value) {
-        Some(AvroValue::Enum(_, value)) if value == "Buy" => Ok(Some(Side::Buy)),
-        Some(AvroValue::Enum(_, value)) if value == "Sell" => Ok(Some(Side::Sell)),
-        Some(AvroValue::Enum(_, value)) if value == "Unknown" => Ok(None),
-        Some(other) => bail!("field {name} expected Buy/Sell/Unknown enum, got {other:?}"),
-        None => bail!("missing field {name}"),
-    }
 }
 
 fn feed_levels(side: Side, price: f64, size: f64) -> Vec<FeedBookLevel> {

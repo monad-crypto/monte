@@ -1,11 +1,10 @@
-use super::avro_cursor::read_records;
 use super::continuation::ReplayContinuation;
+use crate::avro_decode::read_rows;
 use crate::avro_files::{discover_avro_files, ensure_avro_files_cover_end};
 use algo_mm_core::{InstrumentId, Side, Timestamp};
 use algo_mm_engine::{BookSnapshot, MarketDataPacket, MarketDataUpdate};
 use algo_mm_feed::{FeedBookLevel, TradeUpdate};
-use anyhow::{Context, Result, anyhow, bail};
-use apache_avro::types::Value as AvroValue;
+use anyhow::{Context, Result, anyhow};
 use serde::Deserialize;
 use std::{
     fs,
@@ -14,10 +13,7 @@ use std::{
 
 #[cfg(feature = "profiling")]
 use super::{HistoricalReplayProfile, record_replay_avro_read, replay_profile_start};
-use super::{
-    array_field_at, canonical_market_data_config_path, collect_packets, double_field_at, field_at,
-    long_field_at, record_fields, side_field_at, union_record_field_at,
-};
+use super::{archived_side, canonical_market_data_config_path, collect_packets};
 
 pub(crate) struct HyperliquidHistoricalSource {
     markets: Vec<HyperliquidMarketConfig>,
@@ -164,7 +160,8 @@ struct HyperliquidRawEvent {
     kind: HyperliquidRawEventKind,
 }
 
-#[derive(Clone, Debug)]
+/// The archived payload union, read by branch index in declaration order.
+#[derive(Clone, Debug, Deserialize)]
 enum HyperliquidRawEventKind {
     L2Book {
         bids: Vec<HyperliquidLevel>,
@@ -175,13 +172,14 @@ enum HyperliquidRawEventKind {
         ask: Option<HyperliquidLevel>,
     },
     Trade {
+        #[serde(deserialize_with = "archived_side")]
         side: Side,
         price: f64,
         size: f64,
     },
 }
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Deserialize)]
 struct HyperliquidLevel {
     price: f64,
     size: f64,
@@ -317,71 +315,32 @@ impl HyperliquidBookState {
     }
 }
 
+/// An archived record, as far as replay reads it.
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ArchivedRecord {
+    received_timestamp_ns: i64,
+    payload: HyperliquidRawEventKind,
+}
+
 fn read_event_file(
     path: &Path,
     start_ns: i64,
     end_ns: i64,
     events: &mut Vec<HyperliquidRawEvent>,
 ) -> Result<()> {
-    read_records(path, |value| {
-        let fields = record_fields(&value)?;
+    read_rows(path, |record: ArchivedRecord| {
         // Replay runs on receive time: the clock a live strategy saw,
         // rather than an exchange clock that can lag or jump.
-        let timestamp_ns = long_field_at(fields, 3, "receivedTimestampNs")?;
+        let timestamp_ns = record.received_timestamp_ns;
         if timestamp_ns < start_ns || timestamp_ns >= end_ns {
             return Ok(());
         }
         events.push(HyperliquidRawEvent {
             timestamp_ns,
-            kind: event_kind(fields)?,
+            kind: record.payload,
         });
         Ok(())
-    })
-}
-
-fn event_kind(fields: &[(String, AvroValue)]) -> Result<HyperliquidRawEventKind> {
-    let (payload_index, payload_fields) = union_record_field_at(fields, 4, "payload")?;
-    match payload_index {
-        0 => Ok(HyperliquidRawEventKind::L2Book {
-            bids: levels(array_field_at(payload_fields, 0, "bids")?)?,
-            asks: levels(array_field_at(payload_fields, 1, "asks")?)?,
-        }),
-        1 => Ok(HyperliquidRawEventKind::Bbo {
-            bid: optional_level(payload_fields, 0, "bid")?,
-            ask: optional_level(payload_fields, 1, "ask")?,
-        }),
-        2 => Ok(HyperliquidRawEventKind::Trade {
-            side: side_field_at(payload_fields, 0, "side")?,
-            price: double_field_at(payload_fields, 1, "price")?,
-            size: double_field_at(payload_fields, 2, "size")?,
-        }),
-        other => bail!("unsupported Hyperliquid payload union index {other}"),
-    }
-}
-
-fn levels(values: &[AvroValue]) -> Result<Vec<HyperliquidLevel>> {
-    values
-        .iter()
-        .map(|value| level(record_fields(value)?))
-        .collect()
-}
-
-fn optional_level(
-    fields: &[(String, AvroValue)],
-    index: usize,
-    name: &str,
-) -> Result<Option<HyperliquidLevel>> {
-    match field_at(fields, index, name)? {
-        AvroValue::Union(0, value) if matches!(value.as_ref(), AvroValue::Null) => Ok(None),
-        AvroValue::Union(1, value) => Ok(Some(level(record_fields(value)?)?)),
-        other => bail!("field {name} expected optional Hyperliquid level, got {other:?}"),
-    }
-}
-
-fn level(fields: &[(String, AvroValue)]) -> Result<HyperliquidLevel> {
-    Ok(HyperliquidLevel {
-        price: double_field_at(fields, 0, "price")?,
-        size: double_field_at(fields, 1, "size")?,
     })
 }
 

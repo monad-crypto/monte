@@ -7,31 +7,24 @@
 //! venue sent them, and level changes with the quantity after and nothing
 //! else. The feed builds the book from them, as it does live.
 
-use super::avro_cursor::read_records;
 use super::continuation::ReplayContinuation;
+use crate::avro_decode::read_rows;
 use crate::avro_files::{discover_avro_files, ensure_avro_files_cover_end};
 use crate::level_events::{ArchivedTradeSide, Level, LevelChange};
 use algo_mm_core::{InstrumentId, Side, Timestamp};
 use algo_mm_engine::{BookSnapshot, MarketDataPacket, MarketDataUpdate};
 use algo_mm_feed::{BookUpdate, FeedBookLevel, MultiLevelBookUpdate, TradeUpdate};
-use anyhow::{Context, Result, bail};
-use apache_avro::types::Value as AvroValue;
+use anyhow::{Context, Result};
+use serde::Deserialize;
 use std::path::Path;
 
+use super::{ArchivedSide, collect_packets};
 #[cfg(feature = "profiling")]
 use super::{HistoricalReplayProfile, record_replay_avro_read, replay_profile_start};
-use super::{
-    array_field_at, collect_packets, double_field_at, long_field_at, record_fields, side_field_at,
-    union_record_field_at,
-};
 
-/// Where a venue's event stream differs: its record layout and the side its
-/// trades carry.
+/// Where a venue's event stream differs: the side its trades carry. Records
+/// are read by field name, so each venue's own fields need no layout here.
 pub(super) struct LevelArchive {
-    /// The venue as error messages name it.
-    pub venue: &'static str,
-    pub received_timestamp_field: usize,
-    pub payload_field: usize,
     pub trade_side: ArchivedTradeSide,
 }
 
@@ -138,6 +131,44 @@ fn feed_levels(levels: Vec<Level>) -> Vec<FeedBookLevel> {
         .collect()
 }
 
+/// An archived record, as far as replay reads it.
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ArchivedRecord {
+    received_timestamp_ns: i64,
+    payload: ArchivedPayload,
+}
+
+/// The payload union, read by branch index: snapshot, level changes, trade.
+#[derive(Deserialize)]
+enum ArchivedPayload {
+    Snapshot {
+        bids: Vec<ArchivedLevel>,
+        asks: Vec<ArchivedLevel>,
+    },
+    L2Update {
+        changes: Vec<ArchivedLevelChange>,
+    },
+    Trade {
+        side: ArchivedSide,
+        price: f64,
+        size: f64,
+    },
+}
+
+#[derive(Deserialize)]
+struct ArchivedLevel {
+    price: f64,
+    size: f64,
+}
+
+#[derive(Deserialize)]
+struct ArchivedLevelChange {
+    side: ArchivedSide,
+    price: f64,
+    size: f64,
+}
+
 fn read_event_file(
     archive: &LevelArchive,
     path: &Path,
@@ -145,72 +176,51 @@ fn read_event_file(
     end_ns: i64,
     events: &mut Vec<LevelEvent>,
 ) -> Result<()> {
-    read_records(path, |value| {
-        let fields = record_fields(&value)?;
+    read_rows(path, |record: ArchivedRecord| {
         // Replay runs on receive time: the clock a live strategy saw,
         // rather than an exchange clock that can lag or jump.
-        let timestamp_ns = long_field_at(
-            fields,
-            archive.received_timestamp_field,
-            "receivedTimestampNs",
-        )?;
+        let timestamp_ns = record.received_timestamp_ns;
         if timestamp_ns < start_ns || timestamp_ns >= end_ns {
             return Ok(());
         }
         events.push(LevelEvent {
             timestamp_ns,
-            kind: event_kind(archive, fields)?,
+            kind: event_kind(archive, record.payload),
         });
         Ok(())
     })
 }
 
-fn event_kind(archive: &LevelArchive, fields: &[(String, AvroValue)]) -> Result<LevelEventKind> {
-    let (payload_index, payload_fields) =
-        union_record_field_at(fields, archive.payload_field, "payload")?;
-    match payload_index {
-        0 => Ok(LevelEventKind::Snapshot {
-            bids: levels(array_field_at(payload_fields, 0, "bids")?)?,
-            asks: levels(array_field_at(payload_fields, 1, "asks")?)?,
-        }),
-        1 => Ok(LevelEventKind::L2Update {
-            changes: level_changes(array_field_at(payload_fields, 0, "changes")?)?,
-        }),
-        2 => {
-            let side = side_field_at(payload_fields, 0, "side")?;
-            Ok(LevelEventKind::Trade {
-                side: archive.trade_side.aggressor_side(side),
-                price: double_field_at(payload_fields, 1, "price")?,
-                size: double_field_at(payload_fields, 2, "size")?,
-            })
-        }
-        other => bail!("unsupported {} payload union index {other}", archive.venue),
+fn event_kind(archive: &LevelArchive, payload: ArchivedPayload) -> LevelEventKind {
+    match payload {
+        ArchivedPayload::Snapshot { bids, asks } => LevelEventKind::Snapshot {
+            bids: levels(bids),
+            asks: levels(asks),
+        },
+        ArchivedPayload::L2Update { changes } => LevelEventKind::L2Update {
+            changes: changes
+                .into_iter()
+                .map(|change| LevelChange {
+                    side: change.side.into(),
+                    price: change.price,
+                    size: change.size,
+                })
+                .collect(),
+        },
+        ArchivedPayload::Trade { side, price, size } => LevelEventKind::Trade {
+            side: archive.trade_side.aggressor_side(side.into()),
+            price,
+            size,
+        },
     }
 }
 
-fn levels(values: &[AvroValue]) -> Result<Vec<Level>> {
-    values
-        .iter()
-        .map(|value| {
-            let fields = record_fields(value)?;
-            Ok(Level {
-                price: double_field_at(fields, 0, "price")?,
-                size: double_field_at(fields, 1, "size")?,
-            })
-        })
-        .collect()
-}
-
-fn level_changes(values: &[AvroValue]) -> Result<Vec<LevelChange>> {
-    values
-        .iter()
-        .map(|value| {
-            let fields = record_fields(value)?;
-            Ok(LevelChange {
-                side: side_field_at(fields, 0, "side")?,
-                price: double_field_at(fields, 1, "price")?,
-                size: double_field_at(fields, 2, "size")?,
-            })
+fn levels(levels: Vec<ArchivedLevel>) -> Vec<Level> {
+    levels
+        .into_iter()
+        .map(|level| Level {
+            price: level.price,
+            size: level.size,
         })
         .collect()
 }

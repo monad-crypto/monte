@@ -13,10 +13,9 @@ use algo_mm_venues::kuru2::packed::{
     BookRecord, BookRecordKind, Outcome, PassiveBand, TradeRecord,
 };
 use anyhow::{Context, Result, bail};
-use apache_avro::{Reader, Schema};
+use apache_avro::Schema;
 use serde::{Deserialize, Serialize};
 use std::{
-    fs,
     path::{Path, PathBuf},
     sync::LazyLock,
 };
@@ -330,15 +329,7 @@ pub(crate) fn snapshot_partition_root(root: &Path, market_address: &str) -> Path
 }
 
 fn read_rows<T: for<'de> Deserialize<'de>>(path: &Path, label: &str) -> Result<Vec<T>> {
-    let file =
-        fs::File::open(path).with_context(|| format!("failed to open {}", path.display()))?;
-    let reader = Reader::new(file).with_context(|| format!("failed to read {}", path.display()))?;
-    let mut rows = Vec::new();
-    for value in reader {
-        let value = value.with_context(|| format!("failed to decode {}", path.display()))?;
-        rows.push(apache_avro::from_value(&value).with_context(|| format!("invalid {label}"))?);
-    }
-    Ok(rows)
+    crate::avro_decode::read_all(path).with_context(|| format!("invalid {label}"))
 }
 
 /// `market_address`'s newest archived snapshot at or before `target_ns`, which

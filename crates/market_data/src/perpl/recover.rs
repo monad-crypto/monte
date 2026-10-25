@@ -5,12 +5,11 @@
 //! minute of blocks after it. (The chain's own book is readable, through
 //! `getOrderIdIndex` and `getOrder`, but recovery does not use it.)
 use super::*;
+use crate::avro_decode::{Hex, RawBytes, read_rows};
 use crate::avro_files::discover_avro_files_at_or_before;
 use crate::onchain::files::newest_event_block_before;
 use crate::onchain::{Seed, SeedBlock};
-use algo_mm_venues::evm::hex::hex_data;
-use apache_avro::{Reader, types::Value as AvroValue};
-use std::fs::File;
+use serde::Deserialize;
 use std::path::{Path, PathBuf};
 
 pub(super) fn market_data_partition_root(root: &Path, dataset: &str, market_id: u64) -> PathBuf {
@@ -19,109 +18,101 @@ pub(super) fn market_data_partition_root(root: &Path, dataset: &str, market_id: 
         .join(market_id.to_string())
 }
 
-/// The inverse of `OrderType::book_order_avro_enum`.
-fn parse_book_order_type(name: &str) -> Result<OrderType> {
-    Ok(match name {
-        "OpenLong" => OrderType::OpenLong,
-        "OpenShort" => OrderType::OpenShort,
-        "CloseLong" => OrderType::CloseLong,
-        "CloseShort" => OrderType::CloseShort,
-        "Cancel" => OrderType::Cancel,
-        other => bail!("a resting order cannot have type {other}"),
-    })
-}
-
-fn field<'a>(fields: &'a [(String, AvroValue)], name: &str) -> Option<&'a AvroValue> {
-    fields
-        .iter()
-        .find_map(|(key, value)| (key == name).then_some(value))
-}
-
-fn long(fields: &[(String, AvroValue)], name: &str) -> Result<i64> {
-    match field(fields, name) {
-        Some(AvroValue::Long(value)) => Ok(*value),
-        other => bail!("snapshot field {name} is not a long: {other:?}"),
-    }
-}
-
-fn optional_long(fields: &[(String, AvroValue)], name: &str) -> Option<i64> {
-    match field(fields, name) {
-        Some(AvroValue::Union(_, value)) => match value.as_ref() {
-            AvroValue::Long(value) => Some(*value),
-            _ => None,
-        },
-        Some(AvroValue::Long(value)) => Some(*value),
-        _ => None,
-    }
-}
-
-/// A `fixed` field that may be wrapped in a nullable union.
-fn optional_fixed(fields: &[(String, AvroValue)], name: &str) -> Option<Vec<u8>> {
-    match field(fields, name) {
-        Some(AvroValue::Union(_, value)) => match value.as_ref() {
-            AvroValue::Fixed(_, bytes) => Some(bytes.clone()),
-            _ => None,
-        },
-        Some(AvroValue::Fixed(_, bytes)) => Some(bytes.clone()),
-        _ => None,
-    }
-}
-
-fn decimal(fields: &[(String, AvroValue)], name: &str) -> Result<BigUint> {
-    match field(fields, name) {
-        Some(AvroValue::Decimal(value)) => {
-            let bytes: Vec<u8> = value.try_into().context("decimal is not bytes")?;
-            Ok(BigUint::from_bytes_be(&bytes))
-        }
-        other => bail!("snapshot field {name} is not a decimal: {other:?}"),
-    }
+/// An archived snapshot, as recovery reads it.
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(super) struct ArchivedSnapshot {
+    snapshot_timestamp_ns: i64,
+    /// Absent from files written before it existed.
+    snapshot_block_number: Option<i64>,
+    last_block_number: Option<i64>,
+    last_transaction_hash: Option<Hex>,
+    last_log_index: Option<i64>,
+    #[serde(default)]
+    bids: Vec<ArchivedOrder>,
+    #[serde(default)]
+    asks: Vec<ArchivedOrder>,
 }
 
 /// One resting order, as the snapshot recorded it.
-fn active_order(value: &AvroValue, config: &MarketConfig) -> Result<ActiveOrder> {
-    let AvroValue::Record(fields) = value else {
-        bail!("snapshot order is not a record");
-    };
-    let order_type = match field(fields, "orderType") {
-        Some(AvroValue::Enum(_, name)) => parse_book_order_type(name)?,
-        other => bail!("snapshot order type is not an enum: {other:?}"),
-    };
-    let side = order_type
-        .side()
-        .context("a resting order's type must have a side")?;
-    Ok(ActiveOrder {
-        order_id: u64::try_from(long(fields, "orderId")?)?,
-        account_id: u64::try_from(long(fields, "accountId")?)?,
-        order_type,
-        side,
-        price: scaled_biguint_to_f64(&decimal(fields, "priceRaw")?, config.price_decimals)?,
-        lot: scaled_biguint_to_f64(&decimal(fields, "lotRaw")?, config.size_decimals)?,
-        price_raw: decimal(fields, "priceRaw")?,
-        lot_raw: decimal(fields, "lotRaw")?,
-        expiry_block: optional_long(fields, "expiryBlock")
-            .map(u64::try_from)
-            .transpose()?,
-        queue_sequence: u64::try_from(long(fields, "queueSequence")?)?,
-        last_block_number: u64::try_from(long(fields, "lastBlockNumber")?)?,
-        last_log_index: u64::try_from(long(fields, "lastLogIndex")?)?,
-    })
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ArchivedOrder {
+    order_id: u64,
+    account_id: u64,
+    order_type: ArchivedOrderType,
+    /// Unsigned, unlike the order events' decimals.
+    price_raw: RawBytes,
+    lot_raw: RawBytes,
+    expiry_block: Option<u64>,
+    queue_sequence: u64,
+    last_block_number: u64,
+    last_log_index: u64,
 }
 
-/// The market's last event position as a snapshot records it.
-/// `lastBlockNumber` is a nullable union, like `lastLogIndex`; reading it as a
-/// plain long failed and fell back to 0, so every recovered book claimed block
-/// 0 and wrote that back into the next snapshot of a quiet market.
-pub(super) fn snapshot_position(fields: &[(String, AvroValue)]) -> Result<PersistedPosition> {
-    Ok(PersistedPosition {
-        block_number: u64::try_from(optional_long(fields, "lastBlockNumber").unwrap_or(0))?,
-        log_index: u64::try_from(optional_long(fields, "lastLogIndex").unwrap_or(0))?,
-        // The snapshot records it, and the next snapshot this writer
-        // publishes parses it back, so dropping it here made the
-        // first write after a resume fail.
-        transaction_hash_hex: optional_fixed(fields, "lastTransactionHash")
-            .map(hex_data)
-            .unwrap_or_default(),
-    })
+/// The inverse of `OrderType::book_order_avro_enum`.
+#[derive(Deserialize)]
+enum ArchivedOrderType {
+    OpenLong,
+    OpenShort,
+    CloseLong,
+    CloseShort,
+    Cancel,
+    Unknown,
+}
+
+impl ArchivedOrder {
+    fn active_order(self, config: &MarketConfig) -> Result<ActiveOrder> {
+        let order_type = match self.order_type {
+            ArchivedOrderType::OpenLong => OrderType::OpenLong,
+            ArchivedOrderType::OpenShort => OrderType::OpenShort,
+            ArchivedOrderType::CloseLong => OrderType::CloseLong,
+            ArchivedOrderType::CloseShort => OrderType::CloseShort,
+            ArchivedOrderType::Cancel => OrderType::Cancel,
+            ArchivedOrderType::Unknown => bail!("a resting order cannot have type Unknown"),
+        };
+        let side = order_type
+            .side()
+            .context("a resting order's type must have a side")?;
+        let price_raw = BigUint::from_bytes_be(self.price_raw.as_slice());
+        let lot_raw = BigUint::from_bytes_be(self.lot_raw.as_slice());
+        Ok(ActiveOrder {
+            order_id: self.order_id,
+            account_id: self.account_id,
+            order_type,
+            side,
+            price: scaled_biguint_to_f64(&price_raw, config.price_decimals)?,
+            lot: scaled_biguint_to_f64(&lot_raw, config.size_decimals)?,
+            price_raw,
+            lot_raw,
+            expiry_block: self.expiry_block,
+            queue_sequence: self.queue_sequence,
+            last_block_number: self.last_block_number,
+            last_log_index: self.last_log_index,
+        })
+    }
+}
+
+impl ArchivedSnapshot {
+    /// The market's last event position as the snapshot records it.
+    /// `lastBlockNumber` is a nullable union, like `lastLogIndex`; reading it
+    /// as a plain long failed and fell back to 0, so every recovered book
+    /// claimed block 0 and wrote that back into the next snapshot of a quiet
+    /// market.
+    pub(super) fn position(&self) -> Result<PersistedPosition> {
+        Ok(PersistedPosition {
+            block_number: u64::try_from(self.last_block_number.unwrap_or(0))?,
+            log_index: u64::try_from(self.last_log_index.unwrap_or(0))?,
+            // The snapshot records it, and the next snapshot this writer
+            // publishes parses it back, so dropping it here made the
+            // first write after a resume fail.
+            transaction_hash_hex: self
+                .last_transaction_hash
+                .as_ref()
+                .map(Hex::to_hex)
+                .unwrap_or_default(),
+        })
+    }
 }
 
 /// The newest snapshot for `market_id` at or before `target_ns`, as a book
@@ -137,36 +128,29 @@ pub(super) fn newest_snapshot(
     for path in discover_avro_files_at_or_before(&partition, target_ns)? {
         let mut newest: Option<(PerplMarketState, Option<u64>, i64)> = None;
         let mut newest_ns = i64::MIN;
-        for value in Reader::new(File::open(&path)?)? {
-            let AvroValue::Record(fields) = value? else {
-                continue;
-            };
-            let stamp = long(&fields, "snapshotTimestampNs")?;
+        read_rows(&path, |snapshot: ArchivedSnapshot| {
+            let stamp = snapshot.snapshot_timestamp_ns;
             if stamp > target_ns || stamp < newest_ns {
-                continue;
+                return Ok(());
             }
             let mut book = PerplMarketState {
                 market_id,
                 ..Default::default()
             };
-            for side in ["bids", "asks"] {
-                let Some(AvroValue::Array(orders)) = field(&fields, side) else {
-                    continue;
-                };
-                for order in orders {
-                    let order = active_order(order, config)?;
-                    book.next_queue_sequence =
-                        book.next_queue_sequence.max(order.queue_sequence + 1);
-                    book.orders.insert(order.key(), order);
-                }
+            book.last_position = Some(snapshot.position()?);
+            for order in snapshot.bids.into_iter().chain(snapshot.asks) {
+                let order = order.active_order(config)?;
+                book.next_queue_sequence = book.next_queue_sequence.max(order.queue_sequence + 1);
+                book.orders.insert(order.key(), order);
             }
-            book.last_position = Some(snapshot_position(&fields)?);
-            let snapshot_block = optional_long(&fields, "snapshotBlockNumber")
+            let snapshot_block = snapshot
+                .snapshot_block_number
                 .map(u64::try_from)
                 .transpose()?;
             newest_ns = stamp;
             newest = Some((book, snapshot_block, stamp));
-        }
+            Ok(())
+        })?;
         if newest.is_some() {
             return Ok(newest);
         }

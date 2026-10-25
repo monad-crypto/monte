@@ -75,34 +75,24 @@ fn l2_update_with_no_changes_emits_no_updates() {
     );
 }
 
-fn trade_record(side: &str) -> Vec<(String, AvroValue)> {
-    let payload = AvroValue::Record(vec![
-        ("side".to_string(), AvroValue::Enum(0, side.to_string())),
-        ("price".to_string(), AvroValue::Double(101.0)),
-        ("size".to_string(), AvroValue::Double(3.0)),
-    ]);
-    vec![(
-        "payload".to_string(),
-        AvroValue::Union(2, Box::new(payload)),
-    )]
+fn trade(side: ArchivedSide) -> ArchivedPayload {
+    ArchivedPayload::Trade {
+        side,
+        price: 101.0,
+        size: 3.0,
+    }
 }
 
 fn archive(trade_side: ArchivedTradeSide) -> LevelArchive {
-    LevelArchive {
-        venue: "Test",
-        received_timestamp_field: 0,
-        payload_field: 0,
-        trade_side,
-    }
+    LevelArchive { trade_side }
 }
 
 #[test]
 fn trade_keeps_an_archived_aggressor_side() {
     let kind = event_kind(
         &archive(ArchivedTradeSide::Aggressor),
-        &trade_record("Sell"),
-    )
-    .unwrap();
+        trade(ArchivedSide::Sell),
+    );
     assert!(matches!(
         kind,
         LevelEventKind::Trade {
@@ -116,7 +106,10 @@ fn trade_keeps_an_archived_aggressor_side() {
 #[test]
 fn trade_inverts_an_archived_maker_side() {
     // A resting sell was lifted: the aggressor bought.
-    let kind = event_kind(&archive(ArchivedTradeSide::Maker), &trade_record("Sell")).unwrap();
+    let kind = event_kind(
+        &archive(ArchivedTradeSide::Maker),
+        trade(ArchivedSide::Sell),
+    );
     assert!(matches!(
         kind,
         LevelEventKind::Trade {
@@ -124,7 +117,7 @@ fn trade_inverts_an_archived_maker_side() {
             ..
         }
     ));
-    let kind = event_kind(&archive(ArchivedTradeSide::Maker), &trade_record("Buy")).unwrap();
+    let kind = event_kind(&archive(ArchivedTradeSide::Maker), trade(ArchivedSide::Buy));
     assert!(matches!(
         kind,
         LevelEventKind::Trade {

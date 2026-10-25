@@ -4,7 +4,6 @@
 //! Signal sampling and historical strategy simulations should use this shared path
 //! so exchange parsing and book reconstruction stay consistent.
 
-pub(crate) mod avro_cursor;
 mod binance;
 mod bybit;
 mod coinbase;
@@ -28,9 +27,7 @@ use algo_mm_engine::{MarketDataPacket, MarketDataUpdate};
 use algo_mm_feed::BlockchainAttrs;
 #[cfg(feature = "profiling")]
 use algo_mm_signals::TimedCounter;
-use algo_mm_venues::evm::hex::hex_data;
-use anyhow::{Context, Result, anyhow, bail};
-use apache_avro::types::Value as AvroValue;
+use anyhow::{Result, anyhow, bail};
 use binance::BinanceHistoricalSource;
 use bybit::BybitHistoricalSource;
 use coinbase::CoinbaseHistoricalSource;
@@ -894,39 +891,6 @@ where
     Ok(packets)
 }
 
-pub(crate) fn blockchain_attrs(fields: &[(String, AvroValue)]) -> Result<BlockchainAttrs> {
-    let block_number = u64::try_from(long_field(fields, "blockNumber")?)
-        .context("blockNumber must be non-negative")?;
-    let transaction_index = optional_long_field(fields, "transactionIndex")?
-        .map(|value| u64::try_from(value).context("transactionIndex must be non-negative"))
-        .transpose()?;
-    let log_index =
-        u64::try_from(long_field(fields, "logIndex")?).context("logIndex must be non-negative")?;
-    let transaction_hash = fixed_hex_field(fields, "transactionHash")?;
-    Ok(BlockchainAttrs::new_optional(
-        block_number,
-        transaction_index,
-        log_index,
-    ))
-    .map(|attrs| attrs.with_transaction_hash(transaction_hash))
-}
-
-pub(crate) fn optional_chain_position(
-    fields: &[(String, AvroValue)],
-) -> Result<Option<ChainPosition>> {
-    let Some(block_number) = optional_long_field(fields, "lastBlockNumber")? else {
-        return Ok(None);
-    };
-    let Some(log_index) = optional_long_field(fields, "lastLogIndex")? else {
-        return Ok(None);
-    };
-    Ok(Some(ChainPosition {
-        block_number: u64::try_from(block_number)
-            .context("lastBlockNumber must be non-negative")?,
-        log_index: u64::try_from(log_index).context("lastLogIndex must be non-negative")?,
-    }))
-}
-
 pub(crate) fn is_after_seed_position(
     seed_position: Option<ChainPosition>,
     attrs: Option<&BlockchainAttrs>,
@@ -953,158 +917,54 @@ pub(crate) fn replay_incremental_start_ns(
     }
 }
 
-pub(crate) fn record_fields(value: &AvroValue) -> Result<&[(String, AvroValue)]> {
-    match value {
-        AvroValue::Record(fields) => Ok(fields),
-        other => bail!("expected record, got {other:?}"),
-    }
-}
-
-fn field<'a>(fields: &'a [(String, AvroValue)], name: &str) -> Result<&'a AvroValue> {
-    fields
-        .iter()
-        .find_map(|(field_name, value)| (field_name == name).then_some(value))
-        .ok_or_else(|| anyhow!("missing field {name}"))
-}
-
-fn field_at<'a>(
-    fields: &'a [(String, AvroValue)],
-    index: usize,
-    name: &str,
-) -> Result<&'a AvroValue> {
-    if let Some((field_name, value)) = fields.get(index) {
-        if field_name == name {
-            return Ok(value);
-        }
-    }
-    field(fields, name)
-}
-
-pub(crate) fn long_field(fields: &[(String, AvroValue)], name: &str) -> Result<i64> {
-    match field(fields, name)? {
-        AvroValue::Long(value) => Ok(*value),
-        other => bail!("field {name} expected long, got {other:?}"),
-    }
-}
-
-fn long_field_at(fields: &[(String, AvroValue)], index: usize, name: &str) -> Result<i64> {
-    match field_at(fields, index, name)? {
-        AvroValue::Long(value) => Ok(*value),
-        other => bail!("field {name} expected long, got {other:?}"),
-    }
-}
-
-fn fixed_hex_field(fields: &[(String, AvroValue)], name: &str) -> Result<String> {
-    match field(fields, name)? {
-        AvroValue::Fixed(_, bytes) => Ok(hex_data(bytes)),
-        other => bail!("field {name} expected fixed bytes, got {other:?}"),
-    }
-}
-
-fn double_field_at(fields: &[(String, AvroValue)], index: usize, name: &str) -> Result<f64> {
-    match field_at(fields, index, name)? {
-        AvroValue::Double(value) => Ok(*value),
-        other => bail!("field {name} expected double, got {other:?}"),
-    }
-}
-
-pub(crate) fn optional_long_field(
-    fields: &[(String, AvroValue)],
-    name: &str,
-) -> Result<Option<i64>> {
-    match fields
-        .iter()
-        .find_map(|(field_name, value)| (field_name == name).then_some(value))
-    {
-        Some(AvroValue::Long(value)) => Ok(Some(*value)),
-        Some(AvroValue::Union(_, value)) if matches!(value.as_ref(), AvroValue::Null) => Ok(None),
-        Some(AvroValue::Union(_, value)) => match value.as_ref() {
-            AvroValue::Long(value) => Ok(Some(*value)),
-            other => bail!("field {name} expected optional long, got {other:?}"),
-        },
-        Some(other) => bail!("field {name} expected long, got {other:?}"),
-        None => Ok(None),
-    }
-}
-
-pub(crate) fn array_field<'a>(
-    fields: &'a [(String, AvroValue)],
-    name: &str,
-) -> Result<&'a [AvroValue]> {
-    match field(fields, name)? {
-        AvroValue::Array(values) => Ok(values),
-        other => bail!("field {name} expected array, got {other:?}"),
-    }
-}
-
-fn array_field_at<'a>(
-    fields: &'a [(String, AvroValue)],
-    index: usize,
-    name: &str,
-) -> Result<&'a [AvroValue]> {
-    match field_at(fields, index, name)? {
-        AvroValue::Array(values) => Ok(values),
-        other => bail!("field {name} expected array, got {other:?}"),
-    }
-}
-
-pub(crate) fn union_record_field<'a>(
-    fields: &'a [(String, AvroValue)],
-    name: &str,
-) -> Result<(u32, &'a [(String, AvroValue)])> {
-    match field(fields, name)? {
-        AvroValue::Union(index, value) => Ok((*index, record_fields(value)?)),
-        other => bail!("field {name} expected union record, got {other:?}"),
-    }
-}
-
-fn union_record_field_at<'a>(
-    fields: &'a [(String, AvroValue)],
-    index: usize,
-    name: &str,
-) -> Result<(u32, &'a [(String, AvroValue)])> {
-    match field_at(fields, index, name)? {
-        AvroValue::Union(index, value) => Ok((*index, record_fields(value)?)),
-        other => bail!("field {name} expected union record, got {other:?}"),
-    }
-}
-
-pub(crate) fn side_field(fields: &[(String, AvroValue)], name: &str) -> Result<Side> {
-    match field(fields, name)? {
-        AvroValue::Enum(_, value) if value == "Buy" => Ok(Side::Buy),
-        AvroValue::Enum(_, value) if value == "Sell" => Ok(Side::Sell),
-        other => bail!("field {name} expected Buy/Sell enum, got {other:?}"),
-    }
-}
-
-fn side_field_at(fields: &[(String, AvroValue)], index: usize, name: &str) -> Result<Side> {
-    match field_at(fields, index, name)? {
-        AvroValue::Enum(_, value) if value == "Buy" => Ok(Side::Buy),
-        AvroValue::Enum(_, value) if value == "Sell" => Ok(Side::Sell),
-        other => bail!("field {name} expected Buy/Sell enum, got {other:?}"),
-    }
-}
-
-pub(crate) fn decimal_field(fields: &[(String, AvroValue)], name: &str) -> Result<BigInt> {
-    match field(fields, name)? {
-        AvroValue::Decimal(value) => Ok(BigInt::from(value.clone())),
-        other => bail!("field {name} expected decimal, got {other:?}"),
-    }
-}
-
-pub(crate) fn decimal_to_f64(
-    fields: &[(String, AvroValue)],
-    name: &str,
-    scale: i32,
-) -> Result<f64> {
-    scaled_decimal_to_f64(&decimal_field(fields, name)?, scale)
-}
-
 pub(crate) fn scaled_decimal_to_f64(value: &BigInt, scale: i32) -> Result<f64> {
     let value = value
         .to_f64()
         .ok_or_else(|| anyhow!("decimal value does not fit in f64"))?;
     Ok(value / 10_f64.powi(scale))
+}
+
+/// A side as the archive schemas spell it. Any other symbol, such as
+/// `Reserved0`, fails to decode.
+#[derive(Clone, Copy, Debug, serde::Deserialize)]
+pub(crate) enum ArchivedSide {
+    Buy,
+    Sell,
+}
+
+impl From<ArchivedSide> for Side {
+    fn from(side: ArchivedSide) -> Self {
+        match side {
+            ArchivedSide::Buy => Side::Buy,
+            ArchivedSide::Sell => Side::Sell,
+        }
+    }
+}
+
+/// Read an archived `Buy`/`Sell` enum as a `Side`.
+pub(crate) fn archived_side<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> std::result::Result<Side, D::Error> {
+    <ArchivedSide as serde::Deserialize>::deserialize(deserializer).map(Side::from)
+}
+
+/// Read an archived side that may be null or `Unknown` as an optional `Side`.
+pub(crate) fn archived_optional_side<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> std::result::Result<Option<Side>, D::Error> {
+    #[derive(serde::Deserialize)]
+    enum MaybeSide {
+        Buy,
+        Sell,
+        Unknown,
+    }
+    Ok(
+        match <Option<MaybeSide> as serde::Deserialize>::deserialize(deserializer)? {
+            Some(MaybeSide::Buy) => Some(Side::Buy),
+            Some(MaybeSide::Sell) => Some(Side::Sell),
+            Some(MaybeSide::Unknown) | None => None,
+        },
+    )
 }
 
 #[cfg(test)]

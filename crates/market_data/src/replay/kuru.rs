@@ -1,4 +1,5 @@
 use super::continuation::ReplayContinuation;
+use crate::avro_decode::{Hex, UnscaledDecimal, read_rows, read_rows_while};
 use crate::avro_files::{
     discover_avro_files, discover_avro_files_at_or_before, ensure_avro_files_cover_end,
     ensure_avro_files_cover_start,
@@ -7,23 +8,19 @@ use crate::kuru::normalize::{
     KuruBookEventKind, KuruBookState, KuruIncrementalAction, KuruOrderCanceledAction,
     KuruOrderCreatedAction, KuruRestingOrder, KuruTradeAction,
 };
-use crate::replay::avro_cursor::read_records;
 use algo_mm_core::{InstrumentId, Side, Timestamp};
 use algo_mm_engine::{KuruSourceEventType, MarketDataPacket};
 use algo_mm_feed::BlockchainAttrs;
 use anyhow::{Context, Result, anyhow, bail};
-use apache_avro::{Reader, types::Value as AvroValue};
 use serde::Deserialize;
 use std::{
-    fs::{self, File},
+    fs,
     path::{Path, PathBuf},
 };
 
 use super::{
-    ChainPosition, array_field, blockchain_attrs, canonical_market_data_config_path,
-    collect_packets, decimal_field, decimal_to_f64, fixed_hex_field, is_after_seed_position,
-    long_field, optional_chain_position, optional_long_field, record_fields,
-    replay_incremental_start_ns, side_field, union_record_field,
+    ChainPosition, archived_side, canonical_market_data_config_path, collect_packets,
+    is_after_seed_position, replay_incremental_start_ns,
 };
 #[cfg(feature = "profiling")]
 use super::{HistoricalReplayProfile, record_replay_avro_read, replay_profile_start};
@@ -258,43 +255,75 @@ fn read_latest_snapshot_file(
     target_ns: i64,
     latest: &mut Option<KuruRawBookEvent>,
 ) -> Result<()> {
-    let file = File::open(path).with_context(|| format!("failed to open {}", path.display()))?;
-    let reader = Reader::new(file).with_context(|| format!("failed to read {}", path.display()))?;
-    for value in reader {
-        let value = value.with_context(|| format!("failed to decode {}", path.display()))?;
-        let fields = record_fields(&value)?;
-        let timestamp_ns = long_field(fields, "snapshotTimestampNs")?;
+    read_rows_while(path, |row: ArchivedSnapshot| {
+        let timestamp_ns = row.snapshot_timestamp_ns;
         if timestamp_ns < start_ns {
-            continue;
+            return Ok(true);
         }
         if timestamp_ns > target_ns {
-            break;
+            return Ok(false);
         }
-        let mut orders = Vec::new();
-        orders.extend(snapshot_orders(array_field(fields, "bids")?, Side::Buy)?);
-        orders.extend(snapshot_orders(array_field(fields, "asks")?, Side::Sell)?);
+        let chain_position = row
+            .last_block_number
+            .zip(row.last_log_index)
+            .map(|(block_number, log_index)| -> Result<ChainPosition> {
+                Ok(ChainPosition {
+                    block_number: u64::try_from(block_number)
+                        .context("lastBlockNumber must be non-negative")?,
+                    log_index: u64::try_from(log_index)
+                        .context("lastLogIndex must be non-negative")?,
+                })
+            })
+            .transpose()?;
+        let mut orders = snapshot_orders(row.bids, Side::Buy)?;
+        orders.extend(snapshot_orders(row.asks, Side::Sell)?);
         *latest = Some(KuruRawBookEvent {
             timestamp_ns,
             blockchain_attrs: None,
-            chain_position: optional_chain_position(fields)?,
+            chain_position,
             kind: KuruBookEventKind::Snapshot { orders },
         });
-    }
-    Ok(())
+        Ok(true)
+    })
 }
 
-fn snapshot_orders(values: &[AvroValue], side: Side) -> Result<Vec<KuruRestingOrder>> {
-    let mut orders = Vec::new();
-    for value in values {
-        let fields = record_fields(value)?;
-        orders.push(KuruRestingOrder {
-            order_id: long_field(fields, "orderId")?,
-            side,
-            price: decimal_to_f64(fields, "price", 6)?,
-            size: decimal_to_f64(fields, "size", 6)?,
-        });
-    }
-    Ok(orders)
+/// Archived prices and sizes carry six decimal places.
+const PRICE_SCALE: i32 = 6;
+
+/// An archived book snapshot, as far as replay reads it.
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ArchivedSnapshot {
+    snapshot_timestamp_ns: i64,
+    last_block_number: Option<i64>,
+    last_log_index: Option<i64>,
+    bids: Vec<ArchivedSnapshotOrder>,
+    asks: Vec<ArchivedSnapshotOrder>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ArchivedSnapshotOrder {
+    order_id: i64,
+    price: UnscaledDecimal,
+    size: UnscaledDecimal,
+}
+
+fn snapshot_orders(
+    orders: Vec<ArchivedSnapshotOrder>,
+    side: Side,
+) -> Result<Vec<KuruRestingOrder>> {
+    orders
+        .into_iter()
+        .map(|order| {
+            Ok(KuruRestingOrder {
+                order_id: order.order_id,
+                side,
+                price: order.price.scaled(PRICE_SCALE)?,
+                size: order.size.scaled(PRICE_SCALE)?,
+            })
+        })
+        .collect()
 }
 
 fn read_incremental_file(
@@ -303,120 +332,168 @@ fn read_incremental_file(
     end_ns: i64,
     events: &mut Vec<KuruRawBookEvent>,
 ) -> Result<()> {
-    read_records(path, |value| {
-        let fields = record_fields(&value)?;
-        let timestamp_ns = long_field(fields, "timestampNs")?;
-        if timestamp_ns < start_ns || timestamp_ns >= end_ns {
+    read_rows(path, |row: ArchivedRecord| {
+        if row.timestamp_ns < start_ns || row.timestamp_ns >= end_ns {
             return Ok(());
         }
-        let blockchain_attrs = blockchain_attrs(fields)?;
+        let blockchain_attrs =
+            BlockchainAttrs::new_optional(row.block_number, row.transaction_index, row.log_index)
+                .with_transaction_hash(row.transaction_hash.to_hex());
         events.push(KuruRawBookEvent {
-            timestamp_ns,
+            timestamp_ns: row.timestamp_ns,
             chain_position: Some(ChainPosition::from_attrs(&blockchain_attrs)),
             blockchain_attrs: Some(blockchain_attrs),
             kind: KuruBookEventKind::Incremental {
-                action: incremental_action(fields)?,
+                action: incremental_action(row.source_event_type, row.payload)?,
             },
         });
         Ok(())
     })
 }
 
-fn incremental_action(fields: &[(String, AvroValue)]) -> Result<KuruIncrementalAction> {
-    let (payload_index, payload_fields) = union_record_field(fields, "payload")?;
-    match payload_index {
-        0 => {
-            let source_event_type = source_event_type_field(fields, payload_index)?;
-            Ok(KuruIncrementalAction::OrderCreated(
-                KuruOrderCreatedAction {
-                    source_event_type,
-                    resting_order: KuruRestingOrder {
-                        order_id: long_field(payload_fields, "orderId")?,
-                        side: side_field(payload_fields, "side")?,
-                        price: decimal_to_f64(payload_fields, "price", 6)?,
-                        size: decimal_to_f64(payload_fields, "size", 6)?,
-                    },
-                    owner: fixed_hex_field(payload_fields, "owner")?,
-                    price_raw: long_field(payload_fields, "priceRaw")?,
-                    size_raw: decimal_string_field(payload_fields, "sizeRaw")?,
-                    flipped_id: optional_long_field(payload_fields, "flippedId")?.unwrap_or(0),
-                    flipped_price_raw: optional_long_field(payload_fields, "flippedPriceRaw")?
-                        .unwrap_or(0),
-                    flipped_price: optional_decimal_to_f64(payload_fields, "flippedPrice", 6)?
-                        .unwrap_or(0.0),
-                },
-            ))
+/// An archived incremental record, as far as replay reads it.
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ArchivedRecord {
+    /// Absent from rows written before flip orders were told apart.
+    source_event_type: Option<ArchivedSourceEventType>,
+    block_number: u64,
+    transaction_index: Option<u64>,
+    log_index: u64,
+    timestamp_ns: i64,
+    transaction_hash: Hex,
+    payload: ArchivedPayload,
+}
+
+#[derive(Clone, Copy, Deserialize)]
+enum ArchivedSourceEventType {
+    OrderCreated,
+    FlipOrderCreated,
+    FlippedOrderCreated,
+    OrderCanceled,
+    Trade,
+}
+
+impl From<ArchivedSourceEventType> for KuruSourceEventType {
+    fn from(source: ArchivedSourceEventType) -> Self {
+        match source {
+            ArchivedSourceEventType::OrderCreated => Self::OrderCreated,
+            ArchivedSourceEventType::FlipOrderCreated => Self::FlipOrderCreated,
+            ArchivedSourceEventType::FlippedOrderCreated => Self::FlippedOrderCreated,
+            ArchivedSourceEventType::OrderCanceled => Self::OrderCanceled,
+            ArchivedSourceEventType::Trade => Self::Trade,
         }
-        1 => Ok(KuruIncrementalAction::OrderCanceled(
-            KuruOrderCanceledAction {
-                order_id: long_field(payload_fields, "orderId")?,
-                side: side_field(payload_fields, "side")?,
-                price: decimal_to_f64(payload_fields, "price", 6)?,
-                owner: fixed_hex_field(payload_fields, "owner")?,
-                price_raw: long_field(payload_fields, "priceRaw")?,
-                size_raw: decimal_string_field(payload_fields, "sizeRaw")?,
-                size: decimal_to_f64(payload_fields, "size", 6)?,
-            },
-        )),
-        2 => Ok(KuruIncrementalAction::Trade(KuruTradeAction {
-            order_id: long_field(payload_fields, "orderId")?,
-            taker_side: side_field(payload_fields, "side")?,
-            price: decimal_to_f64(payload_fields, "price", 6)?,
-            maker: fixed_hex_field(payload_fields, "maker")?,
-            taker: fixed_hex_field(payload_fields, "taker")?,
-            price_raw: decimal_string_field(payload_fields, "priceRaw")?,
-            filled_size_raw: decimal_string_field(payload_fields, "filledSizeRaw")?,
-            filled_size: decimal_to_f64(payload_fields, "filledSize", 6)?,
-            remaining_size_raw: decimal_string_field(payload_fields, "remainingSizeRaw")?,
-            remaining_size: decimal_to_f64(payload_fields, "remainingSize", 6)?,
-            notional: decimal_to_f64(payload_fields, "notional", 6)?,
-        })),
-        other => bail!("unsupported Kuru incremental payload union index {other}"),
     }
 }
 
-fn source_event_type_field(
-    fields: &[(String, AvroValue)],
-    payload_index: u32,
-) -> Result<KuruSourceEventType> {
-    let Some(value) = fields
-        .iter()
-        .find_map(|(field_name, value)| (field_name == "sourceEventType").then_some(value))
-    else {
-        return Ok(match payload_index {
-            0 => KuruSourceEventType::OrderCreated,
-            1 => KuruSourceEventType::OrderCanceled,
-            2 => KuruSourceEventType::Trade,
-            _ => bail!("unsupported Kuru payload union index {payload_index}"),
-        });
-    };
-    let AvroValue::Enum(_, symbol) = value else {
-        bail!("field sourceEventType expected enum, got {value:?}");
-    };
-    match symbol.as_str() {
-        "OrderCreated" => Ok(KuruSourceEventType::OrderCreated),
-        "FlipOrderCreated" => Ok(KuruSourceEventType::FlipOrderCreated),
-        "FlippedOrderCreated" => Ok(KuruSourceEventType::FlippedOrderCreated),
-        "OrderCanceled" => Ok(KuruSourceEventType::OrderCanceled),
-        "Trade" => Ok(KuruSourceEventType::Trade),
-        other => bail!("unsupported Kuru sourceEventType {other}"),
-    }
+/// The payload union, read by branch index in schema order.
+#[derive(Deserialize)]
+enum ArchivedPayload {
+    OrderCreated(ArchivedOrderCreated),
+    OrderCanceled(ArchivedOrderCanceled),
+    Trade(ArchivedTrade),
 }
 
-fn decimal_string_field(fields: &[(String, AvroValue)], name: &str) -> Result<String> {
-    Ok(decimal_field(fields, name)?.to_str_radix(10))
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ArchivedOrderCreated {
+    order_id: i64,
+    owner: Hex,
+    #[serde(deserialize_with = "archived_side")]
+    side: Side,
+    price_raw: i64,
+    price: UnscaledDecimal,
+    size_raw: UnscaledDecimal,
+    size: UnscaledDecimal,
+    /// The flip fields are absent from rows written before flip orders.
+    flipped_id: Option<i64>,
+    flipped_price_raw: Option<i64>,
+    flipped_price: Option<UnscaledDecimal>,
 }
 
-fn optional_decimal_to_f64(
-    fields: &[(String, AvroValue)],
-    name: &str,
-    scale: i32,
-) -> Result<Option<f64>> {
-    if fields.iter().any(|(field_name, _)| field_name == name) {
-        decimal_to_f64(fields, name, scale).map(Some)
-    } else {
-        Ok(None)
-    }
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ArchivedOrderCanceled {
+    order_id: i64,
+    owner: Hex,
+    #[serde(deserialize_with = "archived_side")]
+    side: Side,
+    price_raw: i64,
+    price: UnscaledDecimal,
+    size_raw: UnscaledDecimal,
+    size: UnscaledDecimal,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ArchivedTrade {
+    order_id: i64,
+    /// The taker's side.
+    #[serde(deserialize_with = "archived_side")]
+    side: Side,
+    maker: Hex,
+    taker: Hex,
+    price_raw: UnscaledDecimal,
+    price: UnscaledDecimal,
+    filled_size_raw: UnscaledDecimal,
+    filled_size: UnscaledDecimal,
+    remaining_size_raw: UnscaledDecimal,
+    remaining_size: UnscaledDecimal,
+    notional: UnscaledDecimal,
+}
+
+fn incremental_action(
+    source_event_type: Option<ArchivedSourceEventType>,
+    payload: ArchivedPayload,
+) -> Result<KuruIncrementalAction> {
+    Ok(match payload {
+        ArchivedPayload::OrderCreated(order) => {
+            KuruIncrementalAction::OrderCreated(KuruOrderCreatedAction {
+                source_event_type: source_event_type
+                    .map_or(KuruSourceEventType::OrderCreated, KuruSourceEventType::from),
+                resting_order: KuruRestingOrder {
+                    order_id: order.order_id,
+                    side: order.side,
+                    price: order.price.scaled(PRICE_SCALE)?,
+                    size: order.size.scaled(PRICE_SCALE)?,
+                },
+                owner: order.owner.to_hex(),
+                price_raw: order.price_raw,
+                size_raw: order.size_raw.to_decimal_string(),
+                flipped_id: order.flipped_id.unwrap_or(0),
+                flipped_price_raw: order.flipped_price_raw.unwrap_or(0),
+                flipped_price: order
+                    .flipped_price
+                    .map(|price| price.scaled(PRICE_SCALE))
+                    .transpose()?
+                    .unwrap_or(0.0),
+            })
+        }
+        ArchivedPayload::OrderCanceled(order) => {
+            KuruIncrementalAction::OrderCanceled(KuruOrderCanceledAction {
+                order_id: order.order_id,
+                side: order.side,
+                price: order.price.scaled(PRICE_SCALE)?,
+                owner: order.owner.to_hex(),
+                price_raw: order.price_raw,
+                size_raw: order.size_raw.to_decimal_string(),
+                size: order.size.scaled(PRICE_SCALE)?,
+            })
+        }
+        ArchivedPayload::Trade(trade) => KuruIncrementalAction::Trade(KuruTradeAction {
+            order_id: trade.order_id,
+            taker_side: trade.side,
+            price: trade.price.scaled(PRICE_SCALE)?,
+            maker: trade.maker.to_hex(),
+            taker: trade.taker.to_hex(),
+            price_raw: trade.price_raw.to_decimal_string(),
+            filled_size_raw: trade.filled_size_raw.to_decimal_string(),
+            filled_size: trade.filled_size.scaled(PRICE_SCALE)?,
+            remaining_size_raw: trade.remaining_size_raw.to_decimal_string(),
+            remaining_size: trade.remaining_size.scaled(PRICE_SCALE)?,
+            notional: trade.notional.scaled(PRICE_SCALE)?,
+        }),
+    })
 }
 
 fn market_data_partition_root(

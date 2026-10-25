@@ -271,12 +271,18 @@ fn a_snapshot_position_round_trips_through_recovery() {
     let config = test_market();
     market.market_id = config.id;
 
-    let Value::Record(fields) =
-        build_snapshot_avro(1_782_061_500_000_000_000, 108_316_540, &market, &config).unwrap()
-    else {
-        panic!("expected a record");
-    };
-    let position = recover::snapshot_position(&fields).unwrap();
+    let row =
+        build_snapshot_avro(1_782_061_500_000_000_000, 108_316_540, &market, &config).unwrap();
+    let mut writer = apache_avro::Writer::new(snapshot_schema(), Vec::new());
+    writer.append(row).unwrap();
+    let path = std::env::temp_dir().join(format!(
+        "perpl-snapshot-position-{}.avro",
+        std::process::id()
+    ));
+    std::fs::write(&path, writer.into_inner().unwrap()).unwrap();
+    let snapshots = crate::avro_decode::read_all::<recover::ArchivedSnapshot>(&path).unwrap();
+    std::fs::remove_file(&path).unwrap();
+    let position = snapshots[0].position().unwrap();
     assert_eq!(position.block_number, 108_316_532);
     assert_eq!(position.log_index, 110);
     assert_eq!(

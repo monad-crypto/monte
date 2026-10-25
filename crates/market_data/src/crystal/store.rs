@@ -9,10 +9,9 @@
 //! Sizes are stored as raw venue units (decimal strings), so decoding is exact;
 //! the replay layer converts to base units using the market's decimals.
 use anyhow::{Context, Result};
-use apache_avro::{Reader, Schema};
+use apache_avro::Schema;
 use serde::{Deserialize, Serialize};
 use std::{
-    fs,
     path::{Path, PathBuf},
     sync::LazyLock,
 };
@@ -240,28 +239,11 @@ pub(crate) fn snapshot_partition_root(root: &Path, market_address: &str) -> Path
 }
 
 pub(crate) fn read_incremental_file(path: &Path) -> Result<Vec<StoredEvent>> {
-    let file =
-        fs::File::open(path).with_context(|| format!("failed to open {}", path.display()))?;
-    let reader = Reader::new(file).with_context(|| format!("failed to read {}", path.display()))?;
-    let mut events = Vec::new();
-    for value in reader {
-        let value = value.with_context(|| format!("failed to decode {}", path.display()))?;
-        events.push(apache_avro::from_value(&value).context("invalid CrystalMarketEvent")?);
-    }
-    Ok(events)
+    crate::avro_decode::read_all(path).context("invalid CrystalMarketEvent")
 }
 
 pub(crate) fn read_snapshot_file(path: &Path) -> Result<Vec<StoredSnapshot>> {
-    let file =
-        fs::File::open(path).with_context(|| format!("failed to open {}", path.display()))?;
-    let reader = Reader::new(file).with_context(|| format!("failed to read {}", path.display()))?;
-    let mut snapshots = Vec::new();
-    for value in reader {
-        let value = value.with_context(|| format!("failed to decode {}", path.display()))?;
-        snapshots
-            .push(apache_avro::from_value(&value).context("invalid CrystalOrderBookSnapshot")?);
-    }
-    Ok(snapshots)
+    crate::avro_decode::read_all(path).context("invalid CrystalOrderBookSnapshot")
 }
 
 /// Write `rows` as one `dataset` file for tests, the way recording publishes it.

@@ -6,22 +6,21 @@
 //! feed published. Rows map to book events through the same effect table the
 //! recorder uses.
 use super::*;
+use crate::avro_decode::{Hex, UnscaledDecimal, read_rows};
 use crate::avro_files::{
     discover_avro_files, ensure_avro_files_cover_end, ensure_avro_files_cover_start,
 };
-use crate::replay::avro_cursor::read_records;
 use crate::replay::continuation::ReplayContinuation;
 use crate::replay::{
-    ChainPosition, blockchain_attrs, canonical_market_data_config_path, collect_packets,
-    decimal_field, is_after_seed_position, long_field, optional_long_field, record_fields,
-    replay_incremental_start_ns, side_field, union_record_field,
+    ChainPosition, canonical_market_data_config_path, collect_packets, is_after_seed_position,
+    replay_incremental_start_ns,
 };
 #[cfg(feature = "profiling")]
 use crate::replay::{HistoricalReplayProfile, record_replay_avro_read, replay_profile_start};
-use algo_mm_core::{InstrumentId, Side, Timestamp};
+use algo_mm_core::{InstrumentId, Timestamp};
 use algo_mm_engine::{MarketDataPacket, MarketDataUpdate};
 use algo_mm_feed::BlockchainAttrs;
-use apache_avro::types::Value as AvroValue;
+use serde::de::IgnoredAny;
 
 pub(crate) struct PerplHistoricalSource {
     markets: Vec<MarketConfig>,
@@ -211,34 +210,29 @@ fn read_order_event_file(
     events: &mut Vec<ReplayEvent>,
     request_context: &mut Option<(Option<String>, Option<u64>)>,
 ) -> Result<()> {
-    read_records(path, |value| {
-        let fields = record_fields(&value)?;
-        let timestamp_ns = long_field(fields, "timestampNs")?;
-        if timestamp_ns < start_ns || timestamp_ns >= end_ns {
+    read_rows(path, |row: ArchivedOrderEvent| {
+        if row.timestamp_ns < start_ns || row.timestamp_ns >= end_ns {
             return Ok(());
         }
-        let attrs = blockchain_attrs(fields)?;
+        let attrs =
+            BlockchainAttrs::new_optional(row.block_number, row.transaction_index, row.log_index)
+                .with_transaction_hash(row.transaction_hash.to_hex());
         if request_context
             .as_ref()
             .is_some_and(|(tx, _)| *tx != attrs.transaction_hash)
         {
             *request_context = None;
         }
-        let (index, payload) = union_record_field(fields, "payload")?;
-        let kind = PayloadKind::from_union_index(index as usize)?;
-        match kind {
-            PayloadKind::OrderRequest => {
-                *request_context = Some((
-                    attrs.transaction_hash.clone(),
-                    optional_u64(payload, "expiryBlock")?,
-                ));
+        match &row.payload {
+            ArchivedPayload::OrderRequest(request) => {
+                *request_context = Some((attrs.transaction_hash.clone(), request.expiry_block));
             }
-            PayloadKind::OrderBatchCompleted => *request_context = None,
+            ArchivedPayload::OrderBatchCompleted(_) => *request_context = None,
             _ => {}
         }
-        let book_event = book_event_from_row(kind, payload, request_context)?;
+        let book_event = book_event_from_row(row.payload, request_context)?;
         events.push(ReplayEvent {
-            at: event_at(timestamp_ns, attrs),
+            at: event_at(row.timestamp_ns, attrs),
             book_event,
         });
         Ok(())
@@ -254,78 +248,140 @@ fn event_at(timestamp_ns: i64, attrs: BlockchainAttrs) -> EventAt {
     }
 }
 
-fn optional_u64(fields: &[(String, AvroValue)], name: &str) -> Result<Option<u64>> {
-    optional_long_field(fields, name)?
-        .map(|value| u64::try_from(value).with_context(|| format!("{name} must be non-negative")))
-        .transpose()
+/// An archived order event, as far as replay reads it.
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ArchivedOrderEvent {
+    block_number: u64,
+    transaction_index: Option<u64>,
+    log_index: u64,
+    timestamp_ns: i64,
+    transaction_hash: Hex,
+    payload: ArchivedPayload,
 }
 
-fn u64_field(fields: &[(String, AvroValue)], name: &str) -> Result<u64> {
-    u64::try_from(long_field(fields, name)?).with_context(|| format!("{name} must be non-negative"))
+/// The payload union, read by branch index in `PayloadKind` order. Branches
+/// that never change the book are skipped unread.
+#[derive(Deserialize)]
+enum ArchivedPayload {
+    OrderRequest(ArchivedOrderRequest),
+    OrderPlaced(ArchivedOrder),
+    OrderChanged(ArchivedOrder),
+    OrderCancelled(ArchivedOrderId),
+    OrderCancelledByAuthority(ArchivedOrderId),
+    MakerOrderFilled(ArchivedMakerFill),
+    TakerOrderFilled(IgnoredAny),
+    ClearingOrder(ArchivedClearing),
+    OrderPostFailed(IgnoredAny),
+    UnableToCancelOrder(IgnoredAny),
+    MakerOrderSettlementFailed(ArchivedOrderId),
+    OrderBatchCompleted(IgnoredAny),
+    PositionClosed(IgnoredAny),
+    OrderExpired(ArchivedOrderId),
 }
 
-fn biguint_field(fields: &[(String, AvroValue)], name: &str) -> Result<BigUint> {
-    decimal_field(fields, name)?
+impl ArchivedPayload {
+    fn kind(&self) -> PayloadKind {
+        match self {
+            Self::OrderRequest(_) => PayloadKind::OrderRequest,
+            Self::OrderPlaced(_) => PayloadKind::OrderPlaced,
+            Self::OrderChanged(_) => PayloadKind::OrderChanged,
+            Self::OrderCancelled(_) => PayloadKind::OrderCancelled,
+            Self::OrderCancelledByAuthority(_) => PayloadKind::OrderCancelledByAuthority,
+            Self::MakerOrderFilled(_) => PayloadKind::MakerOrderFilled,
+            Self::TakerOrderFilled(_) => PayloadKind::TakerOrderFilled,
+            Self::ClearingOrder(_) => PayloadKind::ClearingOrder,
+            Self::OrderPostFailed(_) => PayloadKind::OrderPostFailed,
+            Self::UnableToCancelOrder(_) => PayloadKind::UnableToCancelOrder,
+            Self::MakerOrderSettlementFailed(_) => PayloadKind::MakerOrderSettlementFailed,
+            Self::OrderBatchCompleted(_) => PayloadKind::OrderBatchCompleted,
+            Self::PositionClosed(_) => PayloadKind::PositionClosed,
+            Self::OrderExpired(_) => PayloadKind::OrderExpired,
+        }
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ArchivedOrderRequest {
+    expiry_block: Option<u64>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ArchivedOrder {
+    account_id: u64,
+    order_id: u64,
+    side: ArchivedSide,
+    price_raw: UnscaledDecimal,
+    lot_raw: UnscaledDecimal,
+    /// The outer `None` is a row written before the payload recorded its own
+    /// expiry; the inner one is an order with no expiry.
+    #[serde(default, deserialize_with = "present")]
+    expiry_block: Option<Option<u64>>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ArchivedOrderId {
+    account_id: u64,
+    order_id: u64,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ArchivedMakerFill {
+    account_id: u64,
+    order_id: u64,
+    price_raw: UnscaledDecimal,
+    filled_lot_raw: UnscaledDecimal,
+    /// Older rows leave it out.
+    remaining_lot_raw: Option<UnscaledDecimal>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ArchivedClearing {
+    reason: String,
+    account_id: u64,
+    order_id: u64,
+}
+
+#[derive(Deserialize)]
+enum ArchivedSide {
+    Buy,
+    Sell,
+}
+
+/// A field the writer schema has, as `Some` even when its value is null.
+fn present<'de, D, T>(deserializer: D) -> Result<Option<T>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+    T: Deserialize<'de>,
+{
+    T::deserialize(deserializer).map(Some)
+}
+
+fn biguint(value: UnscaledDecimal, name: &str) -> Result<BigUint> {
+    value
+        .value()
         .to_biguint()
         .with_context(|| format!("{name} must be non-negative"))
 }
 
-/// An archived decimal that older rows leave out.
-fn optional_biguint_field(fields: &[(String, AvroValue)], name: &str) -> Result<Option<BigUint>> {
-    let Some(value) = fields
-        .iter()
-        .find_map(|(field, value)| (field == name).then_some(value))
-    else {
-        return Ok(None);
-    };
-    let decimal = match value {
-        AvroValue::Null => return Ok(None),
-        AvroValue::Union(_, inner) => match inner.as_ref() {
-            AvroValue::Null => return Ok(None),
-            inner => inner,
-        },
-        other => other,
-    };
-    let AvroValue::Decimal(decimal) = decimal else {
-        bail!("field {name} expected an optional decimal, got {value:?}");
-    };
-    let raw: BigInt = decimal.clone().into();
-    raw.to_biguint()
-        .map(Some)
-        .with_context(|| format!("{name} must be non-negative"))
-}
-
-fn string_field(fields: &[(String, AvroValue)], name: &str) -> Result<String> {
-    match fields
-        .iter()
-        .find_map(|(field, value)| (field == name).then_some(value))
-    {
-        Some(AvroValue::String(value)) => Ok(value.clone()),
-        Some(AvroValue::Enum(_, value)) => Ok(value.clone()),
-        Some(other) => bail!("field {name} expected string, got {other:?}"),
-        None => bail!("missing field {name}"),
-    }
-}
-
-/// An archived row's change to the book, by the recorder's effect table.
-fn book_event_from_row(
-    kind: PayloadKind,
-    fields: &[(String, AvroValue)],
-    request_context: &Option<(Option<String>, Option<u64>)>,
-) -> Result<Option<BookEvent>> {
-    let remaining_lock = kind == PayloadKind::ClearingOrder
-        && string_field(fields, "reason")? == "RemainingLockBeyondBalance";
-    let order = |placed: bool| -> Result<BookOrder> {
-        let account_id = u64_field(fields, "accountId")?;
-        let order_id = u64_field(fields, "orderId")?;
-        let side = match side_field(fields, "side")? {
-            Side::Buy => BookSide::Buy,
-            Side::Sell => BookSide::Sell,
+impl ArchivedOrder {
+    fn book_order(
+        self,
+        placed: bool,
+        request_context: &Option<(Option<String>, Option<u64>)>,
+    ) -> Result<BookOrder> {
+        let side = match self.side {
+            ArchivedSide::Buy => BookSide::Buy,
+            ArchivedSide::Sell => BookSide::Sell,
         };
-        let has_expiry = fields.iter().any(|(name, _)| name == "expiryBlock");
-        let expiry_block = match (placed, has_expiry) {
-            (true, false) => request_context.as_ref().and_then(|(_, expiry)| *expiry),
-            _ => optional_u64(fields, "expiryBlock")?,
+        let expiry_block = match (placed, self.expiry_block) {
+            (true, None) => request_context.as_ref().and_then(|(_, expiry)| *expiry),
+            (_, expiry) => expiry.flatten(),
         };
         // Rows do not record the order type, and replay never reads it; name
         // the plain open on the order's side.
@@ -334,31 +390,66 @@ fn book_event_from_row(
             BookSide::Sell => OrderType::OpenShort,
         };
         Ok(BookOrder {
-            account_id,
-            order_id,
+            account_id: self.account_id,
+            order_id: self.order_id,
             order_type,
             side,
-            price_raw: biguint_field(fields, "priceRaw")?,
-            lot_raw: biguint_field(fields, "lotRaw")?,
+            price_raw: biguint(self.price_raw, "priceRaw")?,
+            lot_raw: biguint(self.lot_raw, "lotRaw")?,
             expiry_block,
         })
-    };
-    Ok(match book_effect(kind, remaining_lock) {
-        BookEffect::Place => Some(BookEvent::Place(order(true)?)),
-        BookEffect::Change => Some(BookEvent::Change(order(false)?)),
-        BookEffect::Remove(source) => Some(BookEvent::Remove {
-            account_id: u64_field(fields, "accountId")?,
-            order_id: u64_field(fields, "orderId")?,
+    }
+}
+
+/// An archived row's change to the book, by the recorder's effect table.
+fn book_event_from_row(
+    payload: ArchivedPayload,
+    request_context: &Option<(Option<String>, Option<u64>)>,
+) -> Result<Option<BookEvent>> {
+    let remaining_lock = matches!(
+        &payload,
+        ArchivedPayload::ClearingOrder(clearing) if clearing.reason == "RemainingLockBeyondBalance"
+    );
+    let kind = payload.kind();
+    Ok(match (book_effect(kind, remaining_lock), payload) {
+        (BookEffect::Place, ArchivedPayload::OrderPlaced(order)) => {
+            Some(BookEvent::Place(order.book_order(true, request_context)?))
+        }
+        (BookEffect::Change, ArchivedPayload::OrderChanged(order)) => {
+            Some(BookEvent::Change(order.book_order(false, request_context)?))
+        }
+        (
+            BookEffect::Remove(source),
+            ArchivedPayload::OrderCancelled(order)
+            | ArchivedPayload::OrderCancelledByAuthority(order)
+            | ArchivedPayload::MakerOrderSettlementFailed(order)
+            | ArchivedPayload::OrderExpired(order),
+        ) => Some(BookEvent::Remove {
+            account_id: order.account_id,
+            order_id: order.order_id,
             source,
         }),
-        BookEffect::MakerFill => Some(BookEvent::MakerFill {
-            account_id: u64_field(fields, "accountId")?,
-            order_id: u64_field(fields, "orderId")?,
-            price_raw: biguint_field(fields, "priceRaw")?,
-            filled_lot_raw: biguint_field(fields, "filledLotRaw")?,
-            remaining_lot_raw: optional_biguint_field(fields, "remainingLotRaw")?,
-        }),
-        BookEffect::None => None,
+        (BookEffect::Remove(source), ArchivedPayload::ClearingOrder(clearing)) => {
+            Some(BookEvent::Remove {
+                account_id: clearing.account_id,
+                order_id: clearing.order_id,
+                source,
+            })
+        }
+        (BookEffect::MakerFill, ArchivedPayload::MakerOrderFilled(fill)) => {
+            Some(BookEvent::MakerFill {
+                account_id: fill.account_id,
+                order_id: fill.order_id,
+                price_raw: biguint(fill.price_raw, "priceRaw")?,
+                filled_lot_raw: biguint(fill.filled_lot_raw, "filledLotRaw")?,
+                remaining_lot_raw: fill
+                    .remaining_lot_raw
+                    .map(|raw| biguint(raw, "remainingLotRaw"))
+                    .transpose()?,
+            })
+        }
+        (BookEffect::None, _) => None,
+        (effect, _) => bail!("Perpl {kind:?} row has no reader for {effect:?}"),
     })
 }
 

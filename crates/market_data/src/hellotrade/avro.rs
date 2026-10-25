@@ -3,8 +3,9 @@ use super::{
     event::{Direction, Event, Level, Payload},
     metadata::Instrument,
 };
-use anyhow::{Result, bail, ensure};
+use anyhow::{Result, ensure};
 use apache_avro::types::Value as V;
+use serde::Deserialize;
 
 fn record(fields: Vec<(&str, V)>) -> V {
     V::Record(fields.into_iter().map(|(k, v)| (k.into(), v)).collect())
@@ -76,46 +77,6 @@ impl Event {
             ("payload", V::Union(index, Box::new(payload))),
         ])
     }
-    pub fn from_avro(value: &V) -> Result<Self> {
-        let fields = Fields::new(value)?;
-        let V::Union(index, payload) = fields.get("payload")? else {
-            bail!("HelloTrade payload must be a union");
-        };
-        let p = Fields::new(payload)?;
-        let payload = match index {
-            0 => Payload::Book {
-                bids: decode_levels(p.get("bids")?)?,
-                asks: decode_levels(p.get("asks")?)?,
-            },
-            1 => Payload::Trade {
-                price: p.double("price")?,
-                quantity: p.double("quantity")?,
-                snapshot: p.boolean("isSnapshot")?,
-                side: match p.option("inferredSide")? {
-                    None => None,
-                    Some(V::Enum(0, s)) if s == "Buy" => Some(Direction::Buy),
-                    Some(V::Enum(1, s)) if s == "Sell" => Some(Direction::Sell),
-                    _ => bail!("invalid inferred side"),
-                },
-            },
-            2 => Payload::SnapshotEnd,
-            3 => Payload::Correction {
-                price: p.double("price")?,
-                quantity: p.double("quantity")?,
-            },
-            4 => Payload::Instrument(decode_metadata(&p)?),
-            _ => bail!("unsupported HelloTrade payload {index}"),
-        };
-        Ok(Self {
-            timestamp_ns: fields.long("timestampNs")?,
-            source_timestamp_ns: fields.long("sourceTimestampNs")?,
-            raw_symbol: fields.string("rawSymbol")?,
-            sequence: fields.long("sequenceNumber")?,
-            session: fields.string("sessionId")?,
-            checkpoint: fields.boolean("checkpoint")?,
-            payload,
-        })
-    }
 }
 fn metadata(m: &Instrument) -> V {
     record(vec![
@@ -140,121 +101,144 @@ fn metadata(m: &Instrument) -> V {
         ("storkIndex", optional(m.stork_index.clone(), V::String)),
     ])
 }
-fn decode_metadata(p: &Fields<'_>) -> Result<Instrument> {
-    Ok(Instrument {
-        id: p.long("id")?,
-        activity_status: p.string("activityStatus")?,
-        quote_currency: p.string("quoteCurrency")?,
-        price_precision: p.int("pricePrecision")?,
-        quantity_precision: p.int("quantityPrecision")?,
-        min_quantity: p.optional_double("minQuantity")?,
-        max_quantity: p.optional_double("maxQuantity")?,
-        quantity_increment: p.optional_double("quantityIncrement")?,
-        max_order_value: p.optional_double("maxOrderValue")?,
-        max_depth: p.optional_double("maxDepth")?,
-        funding_max: p.optional_double("fundingMax")?,
-        funding_min: p.optional_double("fundingMin")?,
-        interest_rate: p.optional_double("interestRate")?,
-        max_leverage: p.optional_double("maxLeverage")?,
-        stork_mark: p.optional_string("storkMark")?,
-        stork_index: p.optional_string("storkIndex")?,
-    })
+/// An archived event, as replay reads it back.
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct ArchivedEvent {
+    timestamp_ns: i64,
+    source_timestamp_ns: i64,
+    raw_symbol: String,
+    sequence_number: i64,
+    session_id: String,
+    checkpoint: bool,
+    payload: ArchivedPayload,
 }
-fn decode_levels(value: &V) -> Result<Vec<Level>> {
-    let V::Array(items) = value else {
-        bail!("expected book levels array");
-    };
+
+/// The payload union, read by branch index in `to_avro` order.
+#[derive(Deserialize)]
+#[serde(rename_all_fields = "camelCase")]
+enum ArchivedPayload {
+    Book {
+        bids: Vec<ArchivedLevel>,
+        asks: Vec<ArchivedLevel>,
+    },
+    Trade {
+        price: f64,
+        quantity: f64,
+        inferred_side: Option<Direction>,
+        is_snapshot: bool,
+    },
+    SnapshotEnd {},
+    Correction {
+        price: f64,
+        quantity: f64,
+    },
+    Instrument(Box<ArchivedInstrument>),
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ArchivedLevel {
+    price: f64,
+    quantity: f64,
+    number_of_orders: Option<i64>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ArchivedInstrument {
+    id: i64,
+    activity_status: String,
+    quote_currency: String,
+    price_precision: i32,
+    quantity_precision: i32,
+    min_quantity: Option<f64>,
+    max_quantity: Option<f64>,
+    quantity_increment: Option<f64>,
+    max_order_value: Option<f64>,
+    max_depth: Option<f64>,
+    funding_max: Option<f64>,
+    funding_min: Option<f64>,
+    interest_rate: Option<f64>,
+    max_leverage: Option<f64>,
+    stork_mark: Option<String>,
+    stork_index: Option<String>,
+}
+
+impl TryFrom<ArchivedEvent> for Event {
+    type Error = anyhow::Error;
+
+    fn try_from(row: ArchivedEvent) -> Result<Self> {
+        let payload = match row.payload {
+            ArchivedPayload::Book { bids, asks } => Payload::Book {
+                bids: archived_levels(bids)?,
+                asks: archived_levels(asks)?,
+            },
+            ArchivedPayload::Trade {
+                price,
+                quantity,
+                inferred_side,
+                is_snapshot,
+            } => Payload::Trade {
+                price: finite(price, "price")?,
+                quantity: finite(quantity, "quantity")?,
+                side: inferred_side,
+                snapshot: is_snapshot,
+            },
+            ArchivedPayload::SnapshotEnd {} => Payload::SnapshotEnd,
+            ArchivedPayload::Correction { price, quantity } => Payload::Correction {
+                price: finite(price, "price")?,
+                quantity: finite(quantity, "quantity")?,
+            },
+            ArchivedPayload::Instrument(m) => Payload::Instrument(Instrument {
+                id: m.id,
+                activity_status: m.activity_status,
+                quote_currency: m.quote_currency,
+                price_precision: m.price_precision,
+                quantity_precision: m.quantity_precision,
+                min_quantity: optional_finite(m.min_quantity, "minQuantity")?,
+                max_quantity: optional_finite(m.max_quantity, "maxQuantity")?,
+                quantity_increment: optional_finite(m.quantity_increment, "quantityIncrement")?,
+                max_order_value: optional_finite(m.max_order_value, "maxOrderValue")?,
+                max_depth: optional_finite(m.max_depth, "maxDepth")?,
+                funding_max: optional_finite(m.funding_max, "fundingMax")?,
+                funding_min: optional_finite(m.funding_min, "fundingMin")?,
+                interest_rate: optional_finite(m.interest_rate, "interestRate")?,
+                max_leverage: optional_finite(m.max_leverage, "maxLeverage")?,
+                stork_mark: m.stork_mark,
+                stork_index: m.stork_index,
+            }),
+        };
+        Ok(Self {
+            timestamp_ns: row.timestamp_ns,
+            source_timestamp_ns: row.source_timestamp_ns,
+            raw_symbol: row.raw_symbol,
+            sequence: row.sequence_number,
+            session: row.session_id,
+            checkpoint: row.checkpoint,
+            payload,
+        })
+    }
+}
+
+fn archived_levels(items: Vec<ArchivedLevel>) -> Result<Vec<Level>> {
     items
-        .iter()
-        .map(|value| {
-            let f = Fields::new(value)?;
-            let number_of_orders = match f.option("numberOfOrders")? {
-                None => None,
-                Some(V::Long(n)) => Some(*n),
-                _ => bail!("invalid order count"),
-            };
+        .into_iter()
+        .map(|level| {
             Ok(Level {
-                price: f.double("price")?,
-                quantity: f.double("quantity")?,
-                number_of_orders,
+                price: finite(level.price, "price")?,
+                quantity: finite(level.quantity, "quantity")?,
+                number_of_orders: level.number_of_orders,
             })
         })
         .collect()
 }
-struct Fields<'a>(&'a [(String, V)]);
-impl<'a> Fields<'a> {
-    fn new(v: &'a V) -> Result<Self> {
-        if let V::Record(fields) = v {
-            Ok(Self(fields))
-        } else {
-            bail!("expected HelloTrade record")
-        }
-    }
-    fn get(&self, name: &str) -> Result<&'a V> {
-        self.0
-            .iter()
-            .find(|(k, _)| k == name)
-            .map(|(_, v)| v)
-            .ok_or_else(|| anyhow::anyhow!("missing HelloTrade {name}"))
-    }
-    fn long(&self, n: &str) -> Result<i64> {
-        if let V::Long(v) = self.get(n)? {
-            Ok(*v)
-        } else {
-            bail!("expected long {n}")
-        }
-    }
-    fn int(&self, n: &str) -> Result<i32> {
-        if let V::Int(v) = self.get(n)? {
-            Ok(*v)
-        } else {
-            bail!("expected int {n}")
-        }
-    }
-    fn boolean(&self, n: &str) -> Result<bool> {
-        if let V::Boolean(v) = self.get(n)? {
-            Ok(*v)
-        } else {
-            bail!("expected bool {n}")
-        }
-    }
-    fn string(&self, n: &str) -> Result<String> {
-        if let V::String(v) = self.get(n)? {
-            Ok(v.clone())
-        } else {
-            bail!("expected string {n}")
-        }
-    }
-    fn double(&self, n: &str) -> Result<f64> {
-        if let V::Double(v) = self.get(n)? {
-            ensure!(v.is_finite(), "non-finite {n}");
-            Ok(*v)
-        } else {
-            bail!("expected double {n}")
-        }
-    }
-    fn option(&self, n: &str) -> Result<Option<&'a V>> {
-        match self.get(n)? {
-            V::Union(0, v) if matches!(v.as_ref(), V::Null) => Ok(None),
-            V::Union(1, v) => Ok(Some(v)),
-            _ => bail!("expected optional {n}"),
-        }
-    }
-    fn optional_double(&self, n: &str) -> Result<Option<f64>> {
-        match self.option(n)? {
-            None => Ok(None),
-            Some(V::Double(v)) => {
-                ensure!(v.is_finite(), "non-finite {n}");
-                Ok(Some(*v))
-            }
-            _ => bail!("expected optional double {n}"),
-        }
-    }
-    fn optional_string(&self, n: &str) -> Result<Option<String>> {
-        match self.option(n)? {
-            None => Ok(None),
-            Some(V::String(v)) => Ok(Some(v.clone())),
-            _ => bail!("expected optional string {n}"),
-        }
-    }
+
+fn finite(value: f64, name: &str) -> Result<f64> {
+    ensure!(value.is_finite(), "non-finite {name}");
+    Ok(value)
+}
+
+fn optional_finite(value: Option<f64>, name: &str) -> Result<Option<f64>> {
+    value.map(|value| finite(value, name)).transpose()
 }

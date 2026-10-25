@@ -1,10 +1,11 @@
-use super::avro_cursor::read_records;
 use super::collect_packets;
 use super::continuation::ReplayContinuation;
 #[cfg(feature = "profiling")]
 use super::{HistoricalReplayProfile, record_replay_avro_read, replay_profile_start};
+use crate::avro_decode::read_rows;
 use crate::avro_files::{discover_avro_files, ensure_avro_files_cover_end};
 use crate::hellotrade::{
+    avro::ArchivedEvent,
     config::Config,
     event::{Event, Payload},
 };
@@ -58,8 +59,8 @@ impl HelloTradeHistoricalSource {
         let mut last = -1;
         let mut cancellations = 0;
         for path in paths {
-            read_records(&path, |value| {
-                let event = Event::from_avro(&value)?;
+            read_rows(&path, |row: ArchivedEvent| {
+                let event = Event::try_from(row)?;
                 ensure!(
                     event.timestamp_ns >= last,
                     "HelloTrade timestamp mismatch or regression in {}",
