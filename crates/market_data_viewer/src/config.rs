@@ -16,6 +16,11 @@ pub(crate) struct ViewerConfig {
     pub(crate) strategy_subjects: Vec<String>,
     pub(crate) book_depth: usize,
     pub(crate) allowed_origins: Vec<String>,
+    /// Serve the page from the source tree on every load, for UI development.
+    pub(crate) ui_from_source: bool,
+    /// Refuse strategy control requests, so a viewer on a production NATS
+    /// cannot change a live strategy.
+    pub(crate) read_only: bool,
     pub(crate) show_help: bool,
 }
 
@@ -41,6 +46,8 @@ impl ViewerConfig {
                 .transpose()?
                 .unwrap_or(DEFAULT_BOOK_DEPTH),
             allowed_origins: parse_allowed_origins_env().unwrap_or_default(),
+            ui_from_source: false,
+            read_only: false,
             show_help: false,
         };
         config.nats_addr = nats_addr_from_url(&config.nats_label)?;
@@ -76,6 +83,12 @@ impl ViewerConfig {
                     config
                         .allowed_origins
                         .push(next_arg(&mut args, "--allowed-origin")?);
+                }
+                "--ui-from-source" => {
+                    config.ui_from_source = true;
+                }
+                "--read-only" => {
+                    config.read_only = true;
                 }
                 "--help" | "-h" => {
                     config.show_help = true;
@@ -161,5 +174,5 @@ fn nats_addr_from_url(value: &str) -> Result<String> {
 }
 
 pub(crate) fn usage() -> &'static str {
-    "usage: market_data_viewer [--bind HOST:PORT] [--nats-url nats://HOST:PORT] [--clear-subjects] [--subject SUBJECT] [--clear-strategy-subjects] [--strategy-subject SUBJECT] [--book-depth N] [--allowed-origin ORIGIN]"
+    "usage: market_data_viewer [--bind HOST:PORT] [--nats-url nats://HOST:PORT] [--clear-subjects] [--subject SUBJECT] [--clear-strategy-subjects] [--strategy-subject SUBJECT] [--book-depth N] [--allowed-origin ORIGIN] [--ui-from-source] [--read-only]"
 }

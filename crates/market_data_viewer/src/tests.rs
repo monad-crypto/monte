@@ -1,14 +1,17 @@
 use crate::apply::apply_envelope;
 use crate::config::ViewerConfig;
 use crate::control::apply_control_response_status;
-use crate::http::{cors_headers, query_param};
+use crate::http::{cors_headers, handle_http_client, query_param};
 use crate::state::{LOG_EVENT_BACKLOG, SharedState, ViewerStrategy};
 use crate::strategy_log::StrategyLogBatch;
+use crate::ui::{INDEX_HTML, index_html_from_source};
 use algo_mm_core::InstrumentId;
 use algo_mm_engine::MarketDataEngine;
 use algo_mm_market_data::live_consume::parse_market_data_envelope;
 use algo_mm_signals::{SignalGraph, SignalRegistry};
 use serde_json::json;
+use std::io::{Read, Write};
+use std::net::{TcpListener, TcpStream};
 use std::sync::Arc;
 use std::sync::mpsc::TryRecvError;
 
@@ -118,6 +121,8 @@ fn parses_cli_subjects_and_nats_url() {
         "25".to_owned(),
         "--allowed-origin".to_owned(),
         "https://viewer.example.com".to_owned(),
+        "--ui-from-source".to_owned(),
+        "--read-only".to_owned(),
     ])
     .unwrap();
 
@@ -130,6 +135,8 @@ fn parses_cli_subjects_and_nats_url() {
     );
     assert_eq!(config.book_depth, 25);
     assert_eq!(config.allowed_origins, vec!["https://viewer.example.com"]);
+    assert!(config.ui_from_source);
+    assert!(config.read_only);
 }
 
 #[test]
@@ -142,6 +149,8 @@ fn cors_headers_require_an_allowed_origin() {
         strategy_subjects: vec!["strategy.*.status".to_owned()],
         book_depth: 50,
         allowed_origins: Vec::new(),
+        ui_from_source: false,
+        read_only: false,
         show_help: false,
     };
 
@@ -251,6 +260,30 @@ fn reads_percent_encoded_query_params() {
 }
 
 #[test]
+fn the_page_from_source_matches_the_embedded_page() {
+    assert_eq!(index_html_from_source().unwrap(), *INDEX_HTML);
+}
+
+#[test]
+fn a_read_only_viewer_refuses_strategy_control() {
+    let config = ViewerConfig {
+        read_only: true,
+        ..test_config()
+    };
+    let body = r#"{"strategy_id":"Strategy:test","command":"set_mode","mode":"Stopped"}"#;
+    let response = http_exchange(
+        config,
+        &format!(
+            "POST /strategy-control HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Length: {}\r\n\r\n{body}",
+            body.len()
+        ),
+    );
+
+    assert!(response.starts_with("HTTP/1.1 403 Forbidden\r\n"));
+    assert!(response.contains(r#""accepted":false"#));
+}
+
+#[test]
 fn keeps_strategy_log_lines_for_history_requests() {
     let shared = SharedState::new(test_config());
     let rx = shared.subscribe();
@@ -325,6 +358,19 @@ fn strategy_log_batch(sequence: u64) -> StrategyLogBatch {
     .unwrap()
 }
 
+/// Sends one raw request through the viewer's HTTP handler and returns the
+/// whole response.
+fn http_exchange(config: ViewerConfig, request: &str) -> String {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let mut client = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
+    let (server, _) = listener.accept().unwrap();
+    client.write_all(request.as_bytes()).unwrap();
+    handle_http_client(server, SharedState::new(config.clone()), config).unwrap();
+    let mut response = String::new();
+    client.read_to_string(&mut response).unwrap();
+    response
+}
+
 fn test_config() -> ViewerConfig {
     ViewerConfig {
         bind_addr: "127.0.0.1:8787".to_owned(),
@@ -334,6 +380,8 @@ fn test_config() -> ViewerConfig {
         strategy_subjects: vec!["strategy.*.status".to_owned()],
         book_depth: 50,
         allowed_origins: Vec::new(),
+        ui_from_source: false,
+        read_only: false,
         show_help: false,
     }
 }

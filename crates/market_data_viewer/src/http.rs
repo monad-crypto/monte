@@ -1,7 +1,7 @@
 use crate::config::ViewerConfig;
 use crate::control::send_strategy_control;
 use crate::state::{SharedState, sse_event};
-use crate::ui::INDEX_HTML;
+use crate::ui::{INDEX_HTML, index_html_from_source};
 use anyhow::{Context, Result, bail};
 use std::io::{BufRead, BufReader, Write};
 use std::net::{TcpListener, TcpStream};
@@ -35,7 +35,7 @@ pub(crate) fn serve_http(config: ViewerConfig, shared: SharedState) -> Result<()
     Ok(())
 }
 
-fn handle_http_client(
+pub(crate) fn handle_http_client(
     mut stream: TcpStream,
     shared: SharedState,
     config: ViewerConfig,
@@ -67,6 +67,19 @@ fn handle_http_client(
     }
     if request.method == "POST" {
         return match request.path.as_str() {
+            "/strategy-control" if config.read_only => {
+                let body = serde_json::to_vec(&serde_json::json!({
+                    "accepted": false,
+                    "message": "strategy control is disabled: the viewer runs with --read-only",
+                }))?;
+                send_response_with_headers(
+                    &mut stream,
+                    "403 Forbidden",
+                    "application/json; charset=utf-8",
+                    &body,
+                    &cors_headers,
+                )
+            }
             "/strategy-control" => match send_strategy_control(&config, &shared, &request.body) {
                 Ok(body) => send_response_with_headers(
                     &mut stream,
@@ -106,6 +119,20 @@ fn handle_http_client(
         );
     }
     match request.path.as_str() {
+        "/" | "/index.html" if config.ui_from_source => match index_html_from_source() {
+            Ok(page) => send_response(
+                &mut stream,
+                "200 OK",
+                "text/html; charset=utf-8",
+                page.as_bytes(),
+            ),
+            Err(error) => send_response(
+                &mut stream,
+                "500 Internal Server Error",
+                "text/plain; charset=utf-8",
+                format!("{error:#}\n").as_bytes(),
+            ),
+        },
         "/" | "/index.html" => send_response(
             &mut stream,
             "200 OK",

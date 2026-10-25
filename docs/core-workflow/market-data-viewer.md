@@ -38,6 +38,32 @@ both picker filters. Selections are saved as repeated `exchange` and `family` UR
 parameters, for example `?exchange=HELLOTRADE&family=BTC&family=Other`. An empty
 selection is represented by an empty parameter; absent parameters also start empty. Both forms mean all values for that filter.
 
+## Develop the UI Against Live Data
+
+The page is compiled into the binary, so a UI change normally needs a rebuild
+and a restart, and a restart loses the books and strategy log lines the viewer
+has collected. To work on it locally, forward the production NATS port and run
+your checkout with `--ui-from-source`:
+
+```sh
+ssh -N -L 4222:127.0.0.1:4222 prod
+
+cargo run -p algo-mm-market-data-viewer --bin market_data_viewer -- \
+  --nats-url nats://127.0.0.1:4222 --ui-from-source --read-only
+```
+
+`--ui-from-source` reads the page's files (`crates/market_data_viewer/src/ui/`
+and `apps/market-data-viewer/market-filters.*`) from the source tree the binary
+was built from on every page load, so a CSS, JavaScript, or HTML edit shows on
+the next browser refresh. Backend changes still need a rebuild.
+
+Keep `--read-only` whenever the viewer reads a production NATS. Strategy
+controls on the Strategies tab are sent over NATS to the running bots; with
+`--read-only` the viewer refuses them instead.
+
+Subscribing to `md.*.*.*` sends every feed over the tunnel. If that is slow,
+narrow it with `--clear-subjects --subject 'md.kuru.*.*'`.
+
 ## Strategies Tab
 
 The **Markets** tab holds the ladders above. The **Strategies** tab shows one row
@@ -97,6 +123,10 @@ Useful options:
   the strategy subjects.
 - `--allowed-origin ORIGIN` adds a browser origin; pass it more than once for
   several.
+- `--ui-from-source` serves the page from the source tree instead of the
+  copy built into the binary. See
+  [Develop the UI Against Live Data](#develop-the-ui-against-live-data).
+- `--read-only` refuses strategy control requests.
 
 The same values can be configured with environment variables:
 
