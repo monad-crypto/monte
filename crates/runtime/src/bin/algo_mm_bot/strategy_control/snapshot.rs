@@ -12,6 +12,7 @@ pub(crate) struct StrategyStatusContext {
     pub(crate) session_id: String,
     pub(crate) status_subject: String,
     pub(crate) control_subject: String,
+    pub(crate) wallet_monitor: Option<algo_mm_runtime::wallet_telemetry::WalletMonitor>,
 }
 
 #[derive(Clone, Copy, Debug, Default)]
@@ -31,6 +32,8 @@ pub(crate) struct StrategyStatusSnapshot {
     pub(crate) control_subject: String,
     pub(crate) timestamp_ns: Timestamp,
     pub(crate) sequence: u64,
+    #[serde(default)]
+    pub(crate) wallet: Option<algo_mm_runtime::wallet_telemetry::WalletSnapshot>,
     pub(crate) mode: String,
     pub(crate) positions: Vec<StrategyPositionSnapshot>,
     pub(crate) pnl: Option<f64>,
@@ -124,6 +127,7 @@ pub(crate) fn build_status_snapshot(
         control_subject: context.control_subject.clone(),
         timestamp_ns,
         sequence,
+        wallet: context.wallet_monitor.as_ref().map(|monitor| monitor.snapshot()),
         mode: strategy_mode_text(engine.strategy.state.mode).to_owned(),
         positions: positions(engine),
         pnl: last_metrics.map(|metrics| metrics.pnl),

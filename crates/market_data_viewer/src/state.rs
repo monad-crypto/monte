@@ -276,6 +276,8 @@ pub(crate) struct ViewerStrategy {
     pub(crate) sequence: u64,
     #[serde(default)]
     pub(crate) received_unix_ms: u128,
+    #[serde(default)]
+    pub(crate) wallet: Option<serde_json::Value>,
     pub(crate) mode: String,
     #[serde(default)]
     pub(crate) positions: Vec<ViewerStrategyPosition>,

@@ -90,6 +90,7 @@ impl StrategyComms {
             session_id,
             status_subject,
             control_subject,
+            wallet_monitor: None,
         };
         let log_subject = default_log_subject(&context.strategy_id);
 

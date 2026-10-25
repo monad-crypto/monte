@@ -754,3 +754,13 @@ body.resizing-strategies .strategy-divider::before {
 }
 .strategies-panel:not([open]) + .strategy-divider { display: none; }
 body.resizing-strategies { cursor: row-resize; user-select: none; }
+
+.wallet-risk {
+  display: flex;
+  align-items: end;
+  gap: 24px;
+  margin-bottom: 12px;
+}
+.wallet-risk .metric { flex: 0 0 auto; }
+.wallet-address { color: var(--accent); font-family: ui-monospace, monospace; }
+.wallet-update { font-size: 11px; }

@@ -687,14 +687,16 @@ fn start_strategy_comms(
     prod_strategy_id: u64,
     settings: &ShadowLiveSettings,
 ) -> Result<strategy_control::StrategyComms, CliError> {
-    Ok(strategy_control::StrategyComms::start(
+    let mut comms = strategy_control::StrategyComms::start(
         settings.nats_addr.clone(),
         strategy_id_for_config(config)?,
         prod_strategy_id,
         settings.strategy_status_subject.clone(),
         settings.strategy_control_subject.clone(),
         strategy_log_dir(config, settings),
-    ))
+    );
+    comms.context.wallet_monitor = algo_mm_runtime::wallet_telemetry::WalletMonitor::start(config);
+    Ok(comms)
 }
 
 /// Where this run's strategy log file goes. `--strategy-log-dir` wins; `none`

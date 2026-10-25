@@ -588,6 +588,28 @@ function renderStrategyPositions(strategy, instruments) {
     .join("");
 }
 
+function renderWalletRisk(strategy) {
+  const wallet = strategy.wallet;
+  if (!wallet || !/^0x[0-9a-fA-F]{40}$/.test(wallet.address || "")) {
+    return '<div class="wallet-risk muted">Wallet information unavailable</div>';
+  }
+  const sampled = Number(wallet.updated_unix_ms);
+  const stale = !sampled || currentViewerUnixMs() - sampled > 90000;
+  const unavailable = Boolean(wallet.error) || stale;
+  const balances = (wallet.balances || []).map(balance => `<div class="metric">
+    <span class="metric-label">${escapeHtml(balance.asset)} · ${escapeHtml(balance.kind)}</span>
+    <span class="metric-value">${unavailable ? "unavailable" : escapeHtml(balance.amount)}</span>
+  </div>`).join("");
+  return `<div class="wallet-risk">
+    <div class="metric"><span class="metric-label">Wallet</span>
+      <a class="wallet-address" href="https://monadscan.com/address/${wallet.address}" target="_blank" rel="noopener noreferrer">${wallet.address}</a>
+    </div>
+    ${balances}
+    <span class="muted wallet-update">${unavailable ? (sampled ? "Balances unavailable · last update " + new Date(sampled).toISOString() : wallet.error ? "Balances unavailable" : "Waiting for balances")
+      : "Updated " + new Date(sampled).toISOString().slice(11, 19) + " UTC"}</span>
+  </div>`;
+}
+
 function renderStrategyDetailRow(strategy, draft, telemetry, busy) {
   const id = escapeHtml(strategy.strategy_id);
   const actors = sortRows(strategy.actors || [], ACTOR_SORT_VALUES, actorSort).map(actor => `<tr>
@@ -598,6 +620,7 @@ function renderStrategyDetailRow(strategy, draft, telemetry, busy) {
   </tr>`).join("");
   return `<tr class="strategy-detail-row">
     <td colspan="${STRATEGY_GRID_COLUMNS}">
+      ${renderWalletRisk(strategy)}
       <div class="strategy-risk-row">
       <div class="strategy-metrics">
         ${metric("Seq", formatInteger(strategy.sequence))}

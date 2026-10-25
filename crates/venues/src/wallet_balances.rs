@@ -1,0 +1,544 @@
+//! Read-only funding information for strategy telemetry. No signing or sends.
+//! Contract layouts follow the venue SDKs; amounts stay decimal strings.
+use crate::evm::{
+    EvmError,
+    abi::{Word, address_word, encode_call, uint_word},
+    hex::{hex_data, parse_address},
+    rpc::JsonRpc,
+};
+use num_bigint::{BigInt, BigUint, Sign};
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+use std::time::Duration;
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct WalletBalance {
+    pub asset: String,
+    pub amount: String,
+    pub kind: String,
+}
+
+#[derive(Clone)]
+pub enum BalanceSource {
+    Kuru {
+        market: String,
+    },
+    Kuru2 {
+        market: String,
+        account_id: Option<u64>,
+    },
+    Crystal {
+        market: String,
+        router: String,
+        deposited: bool,
+    },
+    Perpl {
+        exchange: String,
+        market_id: u64,
+        instrument: String,
+    },
+    HelloTrade {
+        api_url: String,
+        native_id: String,
+    },
+}
+
+/// Owns no private key. Reads use a separate client and a bounded timeout.
+pub struct BalanceReader {
+    rpc: Option<JsonRpc>,
+    source: BalanceSource,
+    owner: String,
+}
+
+type Result<T> = std::result::Result<T, EvmError>;
+
+impl BalanceReader {
+    pub fn new(source: BalanceSource, owner: String, rpc_url: Option<String>) -> Result<Self> {
+        parse_address(&owner)?;
+        let rpc = rpc_url
+            .map(|url| JsonRpc::new(url, Some(Duration::from_secs(5))))
+            .transpose()?;
+        Ok(Self { rpc, source, owner })
+    }
+
+    pub fn read(&self) -> Result<Vec<WalletBalance>> {
+        if let BalanceSource::HelloTrade { api_url, native_id } = &self.source {
+            let response: Value = reqwest::blocking::Client::builder()
+                .timeout(Duration::from_secs(5))
+                .build()
+                .and_then(|client| {
+                    client
+                        .get(format!("{}/account_summary", api_url.trim_end_matches('/')))
+                        .query(&[("wallet", &self.owner)])
+                        .send()
+                })
+                .and_then(reqwest::blocking::Response::error_for_status)
+                .and_then(reqwest::blocking::Response::json)
+                .map_err(|e| {
+                    EvmError::new(format!("HelloTrade balance request: {}", e.without_url()))
+                })?;
+            return hello_balances(&response, native_id);
+        }
+        self.rpc
+            .as_ref()
+            .ok_or_else(|| EvmError::new("Balance RPC is not configured"))?;
+        let owner = address_word(&parse_address(&self.owner)?);
+        match &self.source {
+            BalanceSource::Kuru { market } => {
+                let params = self.call(market, "getMarketParams()", &[])?;
+                // base token / decimals are words 2/3; quote are 4/5.
+                let margin = self.address(market, "marginAccount()")?;
+                let mut balances = Vec::new();
+                for index in [2, 4] {
+                    let token = word_address(&params, index)?;
+                    let raw = self.call(
+                        &margin,
+                        "getBalance(address,address)",
+                        &[owner, address_word(&parse_address(&token)?)],
+                    )?;
+                    balances.push(self.token_balance(&token, &raw, "deposited available")?);
+                }
+                Ok(balances)
+            }
+            BalanceSource::Kuru2 { market, account_id } => {
+                let core = self.address(market, "accountCore()")?;
+                let account = match account_id {
+                    Some(id) => uint_word((*id).into()),
+                    None => word(&self.call(&core, "rootAccountIdOf(address)", &[owner])?, 0)?
+                        .try_into()
+                        .unwrap(),
+                };
+                let mut balances = Vec::new();
+                for name in ["baseToken()", "quoteToken()"] {
+                    let token = self.address(market, name)?;
+                    let args = [account, address_word(&parse_address(&token)?)];
+                    let free = self.call(&core, "getBalance(uint40,address)", &args)?;
+                    // getBalance is the free balance; reserved funds remain deposited.
+                    let reserved =
+                        self.call(&core, "getSpotReservedBalance(uint40,address)", &args)?;
+                    let total = BigUint::from_bytes_be(word(&free, 0)?)
+                        + BigUint::from_bytes_be(word(&reserved, 0)?);
+                    balances.push(self.token_amount(&token, total, "deposited")?);
+                }
+                Ok(balances)
+            }
+            BalanceSource::Crystal {
+                market,
+                router,
+                deposited,
+            } => {
+                let params = self.call(
+                    router,
+                    "getMarket(address)",
+                    &[address_word(&parse_address(market)?)],
+                )?;
+                let mut balances = Vec::new();
+                for index in [1, 0] {
+                    let token = word_address(&params, index)?;
+                    let raw = if *deposited {
+                        self.call(
+                            router,
+                            "getDepositedBalance(address,address)",
+                            &[owner, address_word(&parse_address(&token)?)],
+                        )?
+                    } else {
+                        self.call(&token, "balanceOf(address)", &[owner])?
+                    };
+                    balances.push(self.token_balance(
+                        &token,
+                        &raw,
+                        if *deposited { "deposited" } else { "wallet" },
+                    )?);
+                }
+                Ok(balances)
+            }
+            BalanceSource::Perpl {
+                exchange,
+                market_id,
+                instrument,
+            } => {
+                let account = self.call(exchange, "getAccountByAddr(address)", &[owner])?;
+                let account_id: Word = word(&account, 0)?.try_into().unwrap();
+                let info = self.call(exchange, "getExchangeInfo()", &[])?;
+                let token = word_address(&info, 4)?;
+                let decimals = small_uint(word(&info, 3)?)?;
+                let mut collateral = BigUint::from_bytes_be(word(&account, 1)?);
+                let mut position = None;
+                // AccountInfo carries the position bitmap in four static ABI words.
+                for id in position_ids(&account)? {
+                    let data = self.call(
+                        exchange,
+                        "getPosition(uint256,uint256)",
+                        &[uint_word(id.into()), account_id],
+                    )?;
+                    collateral += BigUint::from_bytes_be(word(&data, 4)?);
+                    if id == *market_id {
+                        position = Some(data);
+                    }
+                }
+                let params = self.call(
+                    exchange,
+                    "getPerpetualInfo(uint256)",
+                    &[uint_word((*market_id).into())],
+                )?;
+                let tuple = small_uint(word(&params, 0)?)? as usize;
+                let fields = params
+                    .get(tuple..)
+                    .ok_or_else(|| EvmError::new("Invalid perpetual parameters"))?;
+                let lot_decimals = small_uint(word(fields, 3)?)?;
+                let (size, negative) = match position {
+                    Some(data) => (
+                        BigUint::from_bytes_be(word(&data, 6)?),
+                        small_uint(word(&data, 3)?)? == 1,
+                    ),
+                    None => (BigUint::from(0u8), false),
+                };
+                let amount = decimal_amount(size, lot_decimals)?;
+                let base = instrument
+                    .split_once('.')
+                    .map_or(instrument.as_str(), |(_, s)| s)
+                    .split("AUSDP")
+                    .next()
+                    .unwrap_or(instrument.as_str())
+                    .to_owned();
+                Ok(vec![
+                    WalletBalance {
+                        asset: self.symbol(&token)?,
+                        amount: decimal_amount(collateral, decimals)?,
+                        kind: "deposited collateral".into(),
+                    },
+                    WalletBalance {
+                        asset: base,
+                        amount: if negative && amount != "0" {
+                            format!("-{amount}")
+                        } else {
+                            amount
+                        },
+                        kind: "position".into(),
+                    },
+                ])
+            }
+            BalanceSource::HelloTrade { .. } => unreachable!(),
+        }
+    }
+
+    fn call(&self, contract: &str, signature: &str, args: &[Word]) -> Result<Vec<u8>> {
+        self.rpc
+            .as_ref()
+            .ok_or_else(|| EvmError::new("Balance RPC is not configured"))?
+            .eth_call(contract, &encode_call(signature, args))
+    }
+    fn address(&self, contract: &str, signature: &str) -> Result<String> {
+        word_address(&self.call(contract, signature, &[])?, 0)
+    }
+    fn symbol(&self, token: &str) -> Result<String> {
+        if parse_address(token)? == [0; 20] {
+            return Ok("MON".into());
+        }
+        let bytes = self.call(token, "symbol()", &[])?;
+        let text = if bytes.len() == 32 {
+            bytes.as_slice()
+        } else {
+            let offset = small_uint(word(&bytes, 0)?)? as usize;
+            let length_word = bytes
+                .get(offset..offset + 32)
+                .ok_or_else(|| EvmError::new("Invalid token symbol"))?;
+            let length = small_uint(length_word)? as usize;
+            bytes
+                .get(offset + 32..offset + 32 + length)
+                .ok_or_else(|| EvmError::new("Invalid token symbol"))?
+        };
+        String::from_utf8(text.iter().copied().take_while(|b| *b != 0).collect())
+            .map_err(|_| EvmError::new("Invalid token symbol"))
+    }
+    fn token_balance(&self, token: &str, raw: &[u8], kind: &str) -> Result<WalletBalance> {
+        self.token_amount(token, BigUint::from_bytes_be(word(raw, 0)?), kind)
+    }
+    fn token_amount(&self, token: &str, raw: BigUint, kind: &str) -> Result<WalletBalance> {
+        let decimals = if parse_address(token)? == [0; 20] {
+            18
+        } else {
+            small_uint(word(&self.call(token, "decimals()", &[])?, 0)?)?
+        };
+        Ok(WalletBalance {
+            asset: self.symbol(token)?,
+            amount: decimal_amount(raw, decimals)?,
+            kind: kind.into(),
+        })
+    }
+}
+
+fn word(bytes: &[u8], index: usize) -> Result<&[u8]> {
+    bytes
+        .get(index * 32..(index + 1) * 32)
+        .ok_or_else(|| EvmError::new("Balance response ABI mismatch"))
+}
+fn word_address(bytes: &[u8], index: usize) -> Result<String> {
+    Ok(hex_data(&word(bytes, index)?[12..]))
+}
+fn small_uint(word: &[u8]) -> Result<u32> {
+    if word.len() != 32 || word[..28].iter().any(|b| *b != 0) {
+        return Err(EvmError::new("Balance response integer out of range"));
+    }
+    Ok(u32::from_be_bytes(word[28..].try_into().unwrap()))
+}
+fn decimal_amount(raw: BigUint, decimals: u32) -> Result<String> {
+    if decimals > 36 {
+        return Err(EvmError::new("Token decimals out of range"));
+    }
+    let digits = raw.to_string();
+    if decimals == 0 {
+        return Ok(digits);
+    }
+    let digits = format!("{digits:0>width$}", width = decimals as usize + 1);
+    let split = digits.len() - decimals as usize;
+    let fraction = digits[split..].trim_end_matches('0');
+    Ok(if fraction.is_empty() {
+        digits[..split].into()
+    } else {
+        format!("{}.{fraction}", &digits[..split])
+    })
+}
+fn position_ids(account: &[u8]) -> Result<Vec<u64>> {
+    let mut ids = Vec::new();
+    for (bank, offset, count) in [(5, 0, 253), (6, 253, 256), (7, 509, 256), (8, 765, 256)] {
+        let bytes = word(account, bank)?;
+        for bit in 0..count {
+            if bytes[31 - bit / 8] & (1 << (bit % 8)) != 0 {
+                ids.push((offset + bit) as u64);
+            }
+        }
+    }
+    Ok(ids)
+}
+// Use fixed-point arithmetic when adding positions from separate margin accounts.
+fn decimal_units(text: &str) -> Result<BigInt> {
+    let unsigned = text
+        .strip_prefix('-')
+        .or_else(|| text.strip_prefix('+'))
+        .unwrap_or(text);
+    let (whole, fraction) = unsigned.split_once('.').unwrap_or((unsigned, ""));
+    if whole.is_empty()
+        || fraction.len() > 36
+        || !whole
+            .bytes()
+            .chain(fraction.bytes())
+            .all(|b| b.is_ascii_digit())
+    {
+        return Err(EvmError::new("HelloTrade position invalid"));
+    }
+    let digits = format!("{whole}{fraction:0<36}");
+    let amount = BigInt::parse_bytes(digits.as_bytes(), 10)
+        .ok_or_else(|| EvmError::new("HelloTrade position invalid"))?;
+    Ok(if text.starts_with('-') {
+        -amount
+    } else {
+        amount
+    })
+}
+fn hello_balances(response: &Value, native_id: &str) -> Result<Vec<WalletBalance>> {
+    let numeric = |value: &Value| -> Result<String> {
+        let text = value
+            .as_str()
+            .ok_or_else(|| EvmError::new("HelloTrade balance missing"))?;
+        if !text.parse::<f64>().is_ok_and(f64::is_finite) {
+            return Err(EvmError::new("HelloTrade balance invalid"));
+        }
+        Ok(text.into())
+    };
+    let positions = response["assetPositions"]
+        .as_array()
+        .ok_or_else(|| EvmError::new("HelloTrade positions missing"))?;
+    let mut size = BigInt::from(0);
+    for position in positions.iter().filter(|p| p["instrument"] == native_id) {
+        size += decimal_units(&numeric(&position["szi"])?)?;
+    }
+    Ok(vec![
+        WalletBalance {
+            asset: "USDC".into(),
+            amount: numeric(&response["marginSummary"]["totalRawUsd"])?,
+            kind: "deposited collateral".into(),
+        },
+        WalletBalance {
+            asset: native_id.into(),
+            amount: {
+                let amount = decimal_amount(size.magnitude().clone(), 36)?;
+                if size.sign() == Sign::Minus {
+                    format!("-{amount}")
+                } else {
+                    amount
+                }
+            },
+            kind: "position".into(),
+        },
+    ])
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn token_amounts_keep_precision_and_reject_invalid_decimals() {
+        assert_eq!(
+            decimal_amount(BigUint::from(1u8), 18).unwrap(),
+            "0.000000000000000001"
+        );
+        assert_eq!(
+            decimal_amount(BigUint::from(12345678901234567890u128), 6).unwrap(),
+            "12345678901234.56789"
+        );
+        assert_eq!(decimal_amount(BigUint::from(0u8), 18).unwrap(), "0");
+        assert!(decimal_amount(BigUint::from(1u8), 255).is_err());
+        assert!(small_uint(&[255; 32]).is_err());
+        assert!(word(&[0; 31], 0).is_err());
+    }
+
+    #[test]
+    fn perpl_bitmap_accounts_for_bank_boundaries_and_reserved_bits() {
+        let mut account = vec![0; 9 * 32];
+        account[5 * 32 + 31] = 2; // perp 1
+        account[5 * 32] = 0xf0; // perp 252; upper three bits are not IDs
+        account[6 * 32 + 31] = 1; // perp 253
+        account[7 * 32 + 31] = 1; // perp 509
+        account[8 * 32 + 31] = 1; // perp 765
+        assert_eq!(position_ids(&account).unwrap(), vec![1, 252, 253, 509, 765]);
+    }
+
+    #[test]
+    fn hello_uses_deposited_collateral_not_equity_or_withdrawable() {
+        let data = json!({
+            "marginSummary": {"totalRawUsd":"10600.00","accountValue":"10650.00"},
+            "withdrawable":"9900.00",
+            "assetPositions":[
+                {"instrument":"BTC","szi":"-0.1"},
+                {"instrument":"BTC","szi":"0.025"},
+                {"instrument":"ETH","szi":"25"}
+            ]
+        });
+        let balances = hello_balances(&data, "BTC").unwrap();
+        assert_eq!(balances[0].amount, "10600.00");
+        assert_eq!(balances[1].amount, "-0.075");
+        assert_eq!(hello_balances(&data, "MON").unwrap()[1].amount, "0");
+        assert!(hello_balances(&json!({}), "MON").is_err());
+        assert!(
+            hello_balances(
+                &json!({"marginSummary":{"totalRawUsd":"NaN"},"assetPositions":[]}),
+                "MON"
+            )
+            .is_err()
+        );
+    }
+
+    #[test]
+    fn crystal_deposits_include_locked_tokens_without_reading_wallet_balances() {
+        let owner = "0x1111111111111111111111111111111111111111";
+        let router = "0x2222222222222222222222222222222222222222";
+        let market = "0x3333333333333333333333333333333333333333";
+        let base = "0x4444444444444444444444444444444444444444";
+        let quote = "0x5555555555555555555555555555555555555555";
+        let reply =
+            |words: Vec<Word>| json!({"jsonrpc":"2.0","id":1,"result":hex_data(words.concat())});
+        let symbol = |name: &[u8]| {
+            let mut result = [0; 32];
+            result[..name.len()].copy_from_slice(name);
+            result
+        };
+        let (url, server) = crate::mock_rpc::mock_rpc(vec![
+            (
+                "eth_call",
+                reply(vec![
+                    address_word(&parse_address(quote).unwrap()),
+                    address_word(&parse_address(base).unwrap()),
+                ]),
+            ),
+            (
+                "eth_call",
+                reply(vec![
+                    uint_word(3000000),
+                    uint_word(1000000),
+                    uint_word(2000000),
+                ]),
+            ),
+            ("eth_call", reply(vec![uint_word(6)])),
+            ("eth_call", reply(vec![symbol(b"MON")])),
+            (
+                "eth_call",
+                reply(vec![
+                    uint_word(7000000),
+                    uint_word(5000000),
+                    uint_word(2000000),
+                ]),
+            ),
+            ("eth_call", reply(vec![uint_word(6)])),
+            ("eth_call", reply(vec![symbol(b"USDC")])),
+        ]);
+        let reader = BalanceReader::new(
+            BalanceSource::Crystal {
+                market: market.into(),
+                router: router.into(),
+                deposited: true,
+            },
+            owner.into(),
+            Some(url),
+        )
+        .unwrap();
+        let balances = reader.read().unwrap();
+        assert_eq!(balances[0].amount, "3");
+        assert_eq!(balances[1].amount, "7");
+        assert!(balances.iter().all(|b| b.kind == "deposited"));
+        let calls = server.join().unwrap();
+        assert_eq!(calls[1][0]["to"], router);
+        assert_eq!(
+            calls[1][0]["data"],
+            hex_data(encode_call(
+                "getDepositedBalance(address,address)",
+                &[
+                    address_word(&parse_address(owner).unwrap()),
+                    address_word(&parse_address(base).unwrap())
+                ]
+            ))
+        );
+    }
+}
+
+#[cfg(test)]
+mod live_tests {
+    use super::*;
+    /// Read-only contract compatibility check. Uses public addresses, no key.
+    #[test]
+    #[ignore = "requires a Monad RPC"]
+    fn read_public_accounts() {
+        let rpc =
+            std::env::var("WALLET_RPC_URL").unwrap_or_else(|_| "https://rpc.monad.xyz".into());
+        let owner = "0x2ac5ab63587d12f547ae04437a18cfe0eb8f8935";
+        let sources = [
+            BalanceSource::Kuru {
+                market: "0x065c9d28e428a0db40191a54d33d5b7c71a9c394".into(),
+            },
+            BalanceSource::Kuru2 {
+                market: "0xc9dE998e272d59a19CEA3783C8dd44f87A86405D".into(),
+                account_id: Some(1),
+            },
+            BalanceSource::Crystal {
+                market: "0x39fAE95717cfD4bdA22317F1c124660A166b6BEc".into(),
+                router: crate::crystal::DEFAULT_ROUTER.into(),
+                deposited: true,
+            },
+            BalanceSource::Perpl {
+                exchange: crate::perpl::DEFAULT_EXCHANGE.into(),
+                market_id: 10,
+                instrument: "PERPL.MONAUSDP".into(),
+            },
+        ];
+        for (index, source) in sources.into_iter().enumerate() {
+            let balances = BalanceReader::new(source, owner.into(), Some(rpc.clone()))
+                .unwrap()
+                .read()
+                .unwrap_or_else(|e| panic!("venue {index}: {e}"));
+            assert_eq!(balances.len(), 2);
+            assert!(balances.iter().all(|b| !b.asset.is_empty()));
+        }
+    }
+}

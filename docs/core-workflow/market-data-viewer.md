@@ -75,6 +75,20 @@ position per instrument, fair value, open orders, submits, cancels, a mode contr
 values. A strategy publishing fresh telemetry shows as Online; one that stops publishing
 stays listed as Stale, then Offline.
 
+**Risk** also shows the strategy wallet, with a Monadscan link, and its funding
+balances. Kuru shows available deposits; KURU2 includes reserved deposits.
+Crystal shows deposits or wallet balances, as selected by the strategy config.
+Perpl and HelloTrade show deposited collateral and the signed base-asset position.
+Perpl collateral includes margin held in open positions. HelloTrade collateral
+excludes unrealized PnL. These are account balances, not funds allocated only to
+this strategy.
+
+The bot reads balances in a separate thread, with a 30-second pause between
+reads. The view shows the last update time. Failed reads and samples older than
+90 seconds show as unavailable. Bots without a signing key cannot report a
+wallet. Existing bots and viewer backends must be rebuilt and restarted to send
+and receive the new wallet fields; a browser refresh alone is not sufficient.
+
 Click a column header to sort the grid by it, and click it again to reverse
 the order. Rows with no value in that column, such as an invalid fair value,
 sort last either way. Positions compare instrument by instrument in the order
