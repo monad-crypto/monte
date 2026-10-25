@@ -1,0 +1,210 @@
+{
+  "actors": [
+    {
+      "id": "Quoter:e93bf0f6380de553",
+      "type": "Quoter",
+      "valuation": "LinearCombination:82959af22703b54f",
+      "instrument": "HELLOTRADE.BTCUSDCP",
+      "quantity": 0.001,
+      "max_position": 0.004,
+      "baseline_edge_bps": 0.5,
+      "prop_skew_entry": 0.3,
+      "prop_skew_exit": 0.15,
+      "prop_maintain": 0.5,
+      "price_change_mode": "cancel_and_submit",
+      "prop_improve": 1.0,
+      "post_only": true
+    }
+  ],
+  "signals": [
+    {
+      "id": "BookField:5d5c3804d08803c0",
+      "type": "BookField",
+      "instrument": "COINBASE.BTCUSD",
+      "side": "bid",
+      "field": "price",
+      "level": 0
+    },
+    {
+      "id": "BookField:5c1190b579848dd8",
+      "type": "BookField",
+      "instrument": "COINBASE.BTCUSD",
+      "side": "ask",
+      "field": "price",
+      "level": 0
+    },
+    {
+      "id": "Expression:7d5b5ea9b99cdffa",
+      "type": "Expression",
+      "expression": "(s1 - s0) * 2 / (s1 + s0) <= 0.0005",
+      "signals": [
+        "BookField:5d5c3804d08803c0",
+        "BookField:5c1190b579848dd8"
+      ]
+    },
+    {
+      "id": "Midpoint:d31493b6c7335f9c",
+      "type": "Midpoint",
+      "instrument": "COINBASE.BTCUSD"
+    },
+    {
+      "id": "Invalid:44136fa355b3678a",
+      "type": "Invalid"
+    },
+    {
+      "id": "Cond:092eba9a08e0cdb9",
+      "type": "Cond",
+      "condition": "Expression:7d5b5ea9b99cdffa",
+      "signal_if_true": "Midpoint:d31493b6c7335f9c",
+      "signal_if_false": "Invalid:44136fa355b3678a"
+    },
+    {
+      "id": "PriceForNotional:e626c4e94daf54fc",
+      "type": "PriceForNotional",
+      "instrument": "COINBASE.BTCUSD",
+      "target_notional": 50000,
+      "metric": "mean",
+      "invalid_if_out_of_size": false,
+      "max_depth_bps": 25
+    },
+    {
+      "id": "PriceForNotional:2349cf22ddbd3035",
+      "type": "PriceForNotional",
+      "instrument": "COINBASE.BTCUSD",
+      "target_notional": 250000,
+      "metric": "mean",
+      "invalid_if_out_of_size": false,
+      "max_depth_bps": 25
+    },
+    {
+      "id": "PriceForNotional:618624d8a3ce5473",
+      "type": "PriceForNotional",
+      "instrument": "COINBASE.BTCUSD",
+      "target_notional": 10000,
+      "metric": "mean",
+      "invalid_if_out_of_size": false
+    },
+    {
+      "id": "TimeClock:b6b9bfeea7537735",
+      "type": "TimeClock",
+      "interval_seconds": 0.5
+    },
+    {
+      "id": "Constant:49c987621f206f09",
+      "type": "Constant",
+      "value": 2
+    },
+    {
+      "id": "EMA:7f027a1daebb78db",
+      "type": "EMA",
+      "input": "PriceForNotional:618624d8a3ce5473",
+      "clock": "TimeClock:b6b9bfeea7537735",
+      "length": "Constant:49c987621f206f09"
+    },
+    {
+      "id": "Constant:48208f9428d64634",
+      "type": "Constant",
+      "value": 1
+    },
+    {
+      "id": "PriceForNotional:9752ada4b5c02854",
+      "type": "PriceForNotional",
+      "instrument": "BINANCE.BTCUSDTP",
+      "target_notional": 250000,
+      "metric": "mean",
+      "invalid_if_out_of_size": false
+    },
+    {
+      "id": "EMA:f2f88e5a1fb763dc",
+      "type": "EMA",
+      "input": "PriceForNotional:9752ada4b5c02854",
+      "clock": "TimeClock:b6b9bfeea7537735",
+      "length": "Constant:49c987621f206f09"
+    },
+    {
+      "id": "Expression:32c2382b3e725adb",
+      "type": "Expression",
+      "expression": "s0 + s1 * (s2 - s3)",
+      "signals": [
+        "EMA:7f027a1daebb78db",
+        "Constant:48208f9428d64634",
+        "PriceForNotional:9752ada4b5c02854",
+        "EMA:f2f88e5a1fb763dc"
+      ]
+    },
+    {
+      "id": "Constant:e6c58fba679eee5e",
+      "type": "Constant",
+      "value": 20
+    },
+    {
+      "id": "EMA:f4f80b865a22ed67",
+      "type": "EMA",
+      "input": "PriceForNotional:618624d8a3ce5473",
+      "clock": "TimeClock:b6b9bfeea7537735",
+      "length": "Constant:e6c58fba679eee5e"
+    },
+    {
+      "id": "EMA:fc1e360b2b8d9e86",
+      "type": "EMA",
+      "input": "PriceForNotional:9752ada4b5c02854",
+      "clock": "TimeClock:b6b9bfeea7537735",
+      "length": "Constant:e6c58fba679eee5e"
+    },
+    {
+      "id": "Expression:62ebff179ba551e7",
+      "type": "Expression",
+      "expression": "s0 + s1 * (s2 - s3)",
+      "signals": [
+        "EMA:f4f80b865a22ed67",
+        "Constant:48208f9428d64634",
+        "PriceForNotional:9752ada4b5c02854",
+        "EMA:fc1e360b2b8d9e86"
+      ]
+    },
+    {
+      "id": "LinearCombination:82959af22703b54f",
+      "type": "LinearCombination",
+      "weights": [
+        0.42074065955662,
+        0.20441748708648103,
+        0.055726480672531255,
+        0.16027352215702234,
+        0.15878185052734542
+      ],
+      "signals": [
+        "Cond:092eba9a08e0cdb9",
+        "PriceForNotional:e626c4e94daf54fc",
+        "PriceForNotional:2349cf22ddbd3035",
+        "Expression:32c2382b3e725adb",
+        "Expression:62ebff179ba551e7"
+      ]
+    },
+    {
+      "id": "Cond:38080a2557c7d2d2",
+      "type": "Cond",
+      "condition": "Expression:7d5b5ea9b99cdffa",
+      "signal_if_true": "PriceForNotional:e626c4e94daf54fc",
+      "signal_if_false": "Invalid:44136fa355b3678a"
+    }
+  ],
+  "feeds": [
+    {
+      "instrument": "BINANCE.BTCUSDTP"
+    },
+    {
+      "instrument": "COINBASE.BTCUSD"
+    },
+    {
+      "instrument": "HELLOTRADE.BTCUSDCP"
+    }
+  ],
+  "starting_position": 0,
+  "pnl_monitor_params": {
+    "drawdown_reduce": 10,
+    "drawdown_shutdown": 20,
+    "pnl_mark_resume_delay_seconds": 0
+  },
+  "max_short_position": 0.005,
+  "pnl_mark_signal": "Cond:38080a2557c7d2d2"
+}
