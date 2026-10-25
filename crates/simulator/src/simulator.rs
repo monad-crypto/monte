@@ -1,3 +1,5 @@
+mod level_queue;
+
 use crate::{
     config::OrderBookExchangeSimulatorConfig,
     csv::write_csv,
@@ -26,6 +28,8 @@ use algo_mm_feed::{
     BookOrder, CrossingEvidence, FeedBookLevel, OrderBookUpdate, OrderKeyedBook, TradeUpdate,
     remove_orders_crossed_by,
 };
+pub(crate) use level_queue::LevelQueuePosition;
+use level_queue::{LevelBook, QueueModel};
 use std::{
     collections::{BTreeMap, BTreeSet, VecDeque},
     io,
@@ -154,6 +158,9 @@ enum CrossedRealLiquidity {
 pub struct OrderBookExchangeSimulator {
     instrument: InstrumentId,
     config: OrderBookExchangeSimulatorConfig,
+    queue_model: QueueModel,
+    /// The venue's levels, on a level venue. Empty otherwise.
+    level_book: LevelBook,
     /// Whether the venue is order-by-order, so updates remove the real orders
     /// they prove stale, as the strategy's feed does.
     removes_stale_orders: bool,
@@ -187,6 +194,9 @@ impl OrderBookExchangeSimulator {
         let instrument = instrument.into();
         Self {
             removes_stale_orders: SourceExchange::from_instrument(&instrument).is_order_by_order(),
+            queue_model: QueueModel::for_instrument(&instrument)
+                .unwrap_or(QueueModel::OrderByOrder),
+            level_book: LevelBook::default(),
             instrument,
             config,
             next_request_sequence: 1,
@@ -209,6 +219,14 @@ impl OrderBookExchangeSimulator {
             order_log: Vec::new(),
             fill_log: Vec::new(),
         }
+    }
+
+    /// Whether the simulator can place an order of ours in this
+    /// instrument's queues: an order-by-order venue, or an enabled level
+    /// venue (see `QueueModel::for_instrument`). Anywhere else an order would
+    /// join an empty queue and fill on every trade at its price.
+    pub fn simulates(instrument: &InstrumentId) -> bool {
+        QueueModel::for_instrument(instrument).is_some()
     }
 
     pub fn instrument(&self) -> &InstrumentId {
@@ -551,6 +569,10 @@ impl OrderBookExchangeSimulator {
             return;
         }
         self.advance_to(snapshot.timestamp);
+        if self.queue_model == QueueModel::Levels {
+            self.apply_level_image(snapshot);
+            return;
+        }
         self.real_queues.clear();
         self.real_order_locations.clear();
         self.real_orders.clear();
@@ -574,6 +596,10 @@ impl OrderBookExchangeSimulator {
         }
         self.advance_to(update.timestamp);
         let resting_side = opposite_side(update.side);
+        if self.queue_model == QueueModel::Levels {
+            self.fill_level_trade(update.timestamp, resting_side, update.price, update.size);
+            return;
+        }
         self.fill_trade_through_orders(update.timestamp, resting_side, update.price);
         self.fill_front_orders(update.timestamp, resting_side, update.price, update.size);
     }
@@ -1131,7 +1157,7 @@ impl OrderBookExchangeSimulator {
         }
         if pending.post_only
             && let Some(crossed_liquidity) =
-                self.crossed_real_liquidity(pending.order.side, pending.order.price)
+                self.crossed_liquidity(pending.order.side, pending.order.price)
         {
             let reject_reason = post_only_reject_reason(crossed_liquidity);
             let local_order_id = pending.order.local_order_id.clone();
@@ -1152,11 +1178,8 @@ impl OrderBookExchangeSimulator {
             return;
         }
         let exchange_order_id = self.next_exchange_order_id();
-        let key = LevelKey::new(pending.order.side, pending.order.price);
-        let attached_behind_order_id = self
-            .real_queues
-            .get(&key)
-            .and_then(|queue| queue.back().cloned());
+        let (attached_behind_order_id, level_queue) =
+            self.queue_back(LevelKey::new(pending.order.side, pending.order.price));
         let order = SimulatedOrder {
             local_order_id: pending.order.local_order_id.clone(),
             exchange_order_id: exchange_order_id.clone(),
@@ -1165,6 +1188,7 @@ impl OrderBookExchangeSimulator {
             size: pending.order.size,
             remaining_size: pending.order.size,
             attached_behind_order_id,
+            level_queue,
             accepted_timestamp: pending.visible_timestamp,
             sequence: self.next_exchange_order_sequence - 1,
         };
@@ -1201,12 +1225,28 @@ impl OrderBookExchangeSimulator {
             if remaining_size <= QTY_EPSILON {
                 break;
             }
-            let Some((real_order_id, resting_price)) =
-                self.next_crossed_real_order(side, limit_price)
-            else {
+            let fill = match self.queue_model {
+                QueueModel::OrderByOrder => self.next_crossed_real_order(side, limit_price).map(
+                    |(real_order_id, resting_price)| {
+                        (
+                            self.aggress_real_order(&real_order_id, remaining_size),
+                            resting_price,
+                        )
+                    },
+                ),
+                QueueModel::Levels => {
+                    self.level_book
+                        .next_crossed_level(side, limit_price)
+                        .map(|(key, available)| {
+                            let quantity = available.min(remaining_size);
+                            self.level_book.aggress(key, quantity);
+                            (quantity, key.price())
+                        })
+                }
+            };
+            let Some((fill_quantity, resting_price)) = fill else {
                 break;
             };
-            let fill_quantity = self.aggress_real_order(&real_order_id, remaining_size);
             if fill_quantity <= QTY_EPSILON {
                 break;
             }
@@ -1300,6 +1340,130 @@ impl OrderBookExchangeSimulator {
             }
         }
         None
+    }
+
+    fn crossed_liquidity(
+        &self,
+        taker_side: Side,
+        limit_price: f64,
+    ) -> Option<CrossedRealLiquidity> {
+        match self.queue_model {
+            QueueModel::OrderByOrder => self.crossed_real_liquidity(taker_side, limit_price),
+            QueueModel::Levels => self.level_book.crossed_liquidity(taker_side, limit_price),
+        }
+    }
+
+    /// Where a new order at `key` joins: behind the last real order there on
+    /// an order-by-order venue, behind the level's quantity on a level venue.
+    fn queue_back(&self, key: LevelKey) -> (Option<OrderId>, Option<LevelQueuePosition>) {
+        match self.queue_model {
+            QueueModel::OrderByOrder => (
+                self.real_queues
+                    .get(&key)
+                    .and_then(|queue| queue.back().cloned()),
+                None,
+            ),
+            QueueModel::Levels => (
+                None,
+                Some(LevelQueuePosition::joining(
+                    self.level_book.visible_quantity(key),
+                )),
+            ),
+        }
+    }
+
+    /// A level venue's book image: each order of ours updates its place in
+    /// its own level's queue. Levels without one are not looked at.
+    fn apply_level_image(&mut self, snapshot: &BookSnapshot) {
+        self.level_book.apply_image(snapshot);
+        let exponent = self.config.level_cancel_ahead_exponent;
+        for order in self.live_orders.values_mut() {
+            let Some(position) = order.level_queue.as_mut() else {
+                continue;
+            };
+            if let Some(quantity) = self
+                .level_book
+                .visible_quantity(LevelKey::new(order.side, order.price))
+            {
+                position.on_level(quantity, exponent);
+            }
+        }
+    }
+
+    /// A trade on a level venue. A trade priced through orders of ours fills
+    /// them best price first, up to the trade's quantity: the venue's taker
+    /// would have reached our better price before the one it printed at. A
+    /// trade at an order's price takes the quantity ahead of it first.
+    fn fill_level_trade(
+        &mut self,
+        timestamp: Timestamp,
+        resting_side: Side,
+        price: f64,
+        quantity: f64,
+    ) {
+        let mut crossed = self
+            .live_orders
+            .iter()
+            .filter(|(_, order)| {
+                order.side == resting_side
+                    && trade_price_crosses_order(order.side, price, order.price)
+            })
+            .map(|(local_order_id, order)| {
+                (
+                    LevelKey::new(order.side, order.price),
+                    order.sequence,
+                    local_order_id.clone(),
+                )
+            })
+            .collect::<Vec<_>>();
+        // Keys ascend with price on both sides: bids go in reverse, best first.
+        crossed.sort_by(|left, right| match resting_side {
+            Side::Buy => right.0.cmp(&left.0).then(left.1.cmp(&right.1)),
+            Side::Sell => left.0.cmp(&right.0).then(left.1.cmp(&right.1)),
+        });
+        let mut remaining = quantity;
+        for (key, _, local_order_id) in crossed {
+            if remaining <= QTY_EPSILON {
+                break;
+            }
+            remaining -= self.fill_simulated_order(
+                timestamp,
+                &local_order_id,
+                key.price(),
+                remaining,
+                FillLiquidity::Passive,
+            );
+        }
+
+        let key = LevelKey::new(resting_side, price);
+        let mut at_price = self
+            .live_orders
+            .iter()
+            .filter(|(_, order)| LevelKey::new(order.side, order.price) == key)
+            .map(|(local_order_id, order)| (order.sequence, local_order_id.clone()))
+            .collect::<Vec<_>>();
+        at_price.sort_by_key(|(sequence, _)| *sequence);
+        // Each order's queue is real quantity only, so a trade that reaches
+        // two of ours fills the earlier one first. What the trade filled
+        // through above is not there to fill again.
+        let mut filled = quantity - remaining;
+        for (_, local_order_id) in at_price {
+            let Some(reached) = self
+                .live_orders
+                .get_mut(&local_order_id)
+                .and_then(|order| order.level_queue.as_mut())
+                .map(|position| position.on_trade(quantity))
+            else {
+                continue;
+            };
+            filled += self.fill_simulated_order(
+                timestamp,
+                &local_order_id,
+                price,
+                reached.min(quantity) - filled,
+                FillLiquidity::Passive,
+            );
+        }
     }
 
     fn crossed_real_liquidity(
@@ -1421,7 +1585,7 @@ impl OrderBookExchangeSimulator {
         let exchange_order_id = parent.exchange_order_id.clone();
         if pending.post_only
             && let Some(crossed_liquidity) =
-                self.crossed_real_liquidity(replace.order.side, replace.order.price)
+                self.crossed_liquidity(replace.order.side, replace.order.price)
         {
             let reject_reason = post_only_reject_reason(crossed_liquidity);
             if self.retain_logs {
@@ -1438,7 +1602,8 @@ impl OrderBookExchangeSimulator {
         }
 
         self.live_orders.remove(&replace.parent.local_order_id);
-        let key = LevelKey::new(replace.order.side, replace.order.price);
+        let (attached_behind_order_id, level_queue) =
+            self.queue_back(LevelKey::new(replace.order.side, replace.order.price));
         let order = SimulatedOrder {
             local_order_id: replace.order.local_order_id.clone(),
             exchange_order_id: exchange_order_id.clone(),
@@ -1446,10 +1611,8 @@ impl OrderBookExchangeSimulator {
             price: replace.order.price,
             size: replace.order.size,
             remaining_size: replace.order.size,
-            attached_behind_order_id: self
-                .real_queues
-                .get(&key)
-                .and_then(|queue| queue.back().cloned()),
+            attached_behind_order_id,
+            level_queue,
             accepted_timestamp: timestamp,
             sequence: pending.sequence,
         };

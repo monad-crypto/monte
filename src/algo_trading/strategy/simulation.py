@@ -19,6 +19,9 @@ class SimulatorConfig:
     cancel_latency_to_md_ms: int = 0
     modify_latency_to_md_ms: int | None = None
     fill_delta_vs_md_ms: int = 0
+    # On a level venue, the share of a level's cancel that was ahead of an
+    # order is (ahead / level) ** exponent; None keeps the simulator's 2.
+    level_cancel_ahead_exponent: float | None = None
 
     def to_dict(self) -> JsonObject:
         payload: JsonObject = {
@@ -29,6 +32,8 @@ class SimulatorConfig:
         }
         if self.modify_latency_to_md_ms is not None:
             payload["modify_latency_to_md_ms"] = self.modify_latency_to_md_ms
+        if self.level_cancel_ahead_exponent is not None:
+            payload["level_cancel_ahead_exponent"] = self.level_cancel_ahead_exponent
         return payload
 
 

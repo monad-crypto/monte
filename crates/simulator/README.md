@@ -8,10 +8,12 @@ cancels, and fills.
 The simulator is deterministic for a fixed market-data input, simulator config,
 strategy config, and software version.
 
-It simulates order-by-order venues only: Kuru, KURU2, Perpl, Drake and Crystal.
-Queue position is what a simulated order's fills turn on, and only those venues
-name the resting orders to queue behind. Strategy simulation rejects a
-simulator on any other instrument.
+It simulates order-by-order venues (Kuru, KURU2, Perpl, Drake and Crystal) and
+level venues. Queue position is what a simulated order's fills turn on. An
+order-by-order venue names the resting orders to queue behind; on a level venue
+the simulator estimates the quantity ahead from the levels instead (see
+[Level Venues](#level-venues), which also lists the level venues enabled).
+Strategy simulation rejects a simulator on any other instrument.
 
 ## Timing
 
@@ -129,6 +131,77 @@ If packet 3 reports trades totaling size `4` against source orders `A` and `C`,
 the simulator consumes `A = 3`, then `O2` eats the next `1` and fills for `1`.
 `O2` remains live with size `1`.
 
+## Level Venues
+
+A level venue sends aggregate quantities per price level, not orders, so it
+never says which order left a level. A simulated order there keeps an estimate
+of the real quantity ahead of it instead of a place behind a named order.
+
+The model needs two things from a venue: each book message shows the levels'
+quantities, and a trade arrives before the book message that shows its effect.
+Then a level's change between two book messages is its trades plus its net
+cancels and joins.
+
+An order of ours keeps two numbers: the real quantity ahead of it, and the
+level's real quantity as last shown, less the trades at its price since. Our
+own orders are never part of either.
+
+- It joins behind the level's whole quantity. An order priced better than any
+  level is at the front.
+- A trade at its price takes the quantity ahead first. The part of the trade
+  past it fills the order, and the earlier of two orders of ours at one price
+  fills first.
+- A trade priced through orders of ours fills them best price first, up to the
+  trade's quantity: the taker would have met our better price before the one it
+  printed at, but only for the size it traded. Filling the whole order on a
+  tiny print would invent volume.
+- When a book message arrives, the level's drop that trades since the last one
+  do not explain was canceled. A rise is orders joining behind ours.
+- The share of a cancel that was ahead of ours is `(ahead / level) ^ k`, with
+  `k` the simulator's `level_cancel_ahead_exponent`, 2 by default. Above 1 it is
+  below the share ahead everywhere: with the default, a tenth of the level ahead
+  takes a hundredth of a cancel and half of it a quarter. Cancels come more from
+  the back of a queue, where the newest orders are. `k = 1` spreads them evenly.
+  The share is bounded by the queue: no more than was ahead, and at least
+  whatever was more than the quantity behind. A cancel with nothing behind ours
+  was all ahead of it.
+- A level missing from a book message that shows prices beyond it emptied, and
+  puts ours at the front. An order beyond the deepest level shown is out of
+  view: its place is unknown until its level is shown, and then it joins the
+  back.
+- Only levels with an order of ours on them are looked at.
+
+This splits a cancel by a fraction where the venue removed whole orders, each
+either ahead of ours or behind it. The levels give no way to tell which.
+
+A book message showing the other side priced through a resting order of ours
+does not fill it, though on the venue the order that got there would have
+traded with ours. The simulator only fills from trades.
+
+Crossing and post-only checks use the levels: an order crossing them takes the
+best levels first, at their prices. What our orders took stays taken while
+later book messages still show it, and comes back only as far as a level grows
+past it.
+
+A modify is a new order at the back of its level, as on any venue.
+
+### Enabled Venues
+
+Only HelloTrade is enabled (`QueueModel::for_instrument` in
+`src/simulator/level_queue.rs`). It sends an image of its visible levels on
+every book message, and in a recorded minute all 18 live trades came 5 to 100
+ms ahead of the image they changed. Its 1e-8 BTC prints, twice a minute, are
+the tiny trades the trade-through cap is for. A HelloTrade level is almost
+always one order at a price with eight decimals, so an order of ours on a
+coarser tick is usually at the front of its own level. Live HelloTrade order
+entry sends a modify as a cancel and a new order, so it keeps no priority
+there either.
+
+Enabling another venue takes checking how its trades are ordered against its
+book messages. Binance, Bybit, Coinbase, Lighter and OKX send level changes
+rather than images, which the simulator does not apply yet; Hyperliquid sends
+images of only 20 levels.
+
 ## Crossing Submissions
 
 When an accepted simulated limit order crosses existing real liquidity, the
@@ -193,4 +266,5 @@ case therefore does not reduce liquidity available to another case.
 - Fees are recorded as zero in simulator-generated fills.
 - Simulated orders do not match against other simulated orders.
 - Exact same-price queue simulation requires stable source order ids in the
-  market-data feed.
+  market-data feed. On a level venue it is the estimate described in
+  [Level Venues](#level-venues).

@@ -24,7 +24,8 @@ use algo_mm_engine::{
 use algo_mm_market_data::replay::{HistoricalMarketDataReader, HistoricalReplayRun};
 use algo_mm_signals::SignalRegistry;
 use algo_mm_simulator::{
-    MultiInstrumentOrderBookExchangeSimulator, OrderBookExchangeSimulatorConfig,
+    DEFAULT_LEVEL_CANCEL_AHEAD_EXPONENT, MultiInstrumentOrderBookExchangeSimulator,
+    OrderBookExchangeSimulatorConfig,
 };
 use algo_mm_strategy::{RuntimeBuildOptions, StrategyEngine, StrategyRunner};
 use anyhow::{Context, Result, bail};
@@ -576,7 +577,12 @@ fn simulator_from_spec(spec: &SimulationSpec) -> Result<MultiInstrumentOrderBook
                     .modify_latency_to_md_ms
                     .unwrap_or(simulator.cancel_latency_to_md_ms),
             )
-            .with_fill_delta_vs_md_ms(simulator.fill_delta_vs_md_ms),
+            .with_fill_delta_vs_md_ms(simulator.fill_delta_vs_md_ms)
+            .with_level_cancel_ahead_exponent(
+                simulator
+                    .level_cancel_ahead_exponent
+                    .unwrap_or(DEFAULT_LEVEL_CANCEL_AHEAD_EXPONENT),
+            ),
         )
     }))
     .map_err(anyhow::Error::from)

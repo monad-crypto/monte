@@ -3,29 +3,57 @@ use std::{error::Error, fmt};
 
 const NS_PER_MS: Timestamp = 1_000_000;
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+/// The default `level_cancel_ahead_exponent`: a cancel from the front tenth
+/// of a level is a hundredth of the cancels, from the front half a quarter.
+pub const DEFAULT_LEVEL_CANCEL_AHEAD_EXPONENT: f64 = 2.0;
+
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct OrderBookExchangeSimulatorConfig {
     pub submit_latency_to_md_ms: u64,
     pub cancel_latency_to_md_ms: u64,
     pub modify_latency_to_md_ms: u64,
     pub fill_delta_vs_md_ms: i64,
+    /// On a level venue, the share of a level's canceled quantity that was
+    /// ahead of an order of ours is `(ahead / level) ^ exponent`. 1 spreads
+    /// cancels evenly through the queue; above 1 puts them toward the back.
+    /// See "Level Venues" in the README.
+    pub level_cancel_ahead_exponent: f64,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct OrderBookExchangeSimulatorConfigError {
-    field: &'static str,
-    latency_ms: u64,
-    required_ms: u64,
-    fill_delta_vs_md_ms: i64,
+    kind: ConfigErrorKind,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+enum ConfigErrorKind {
+    LatencyBelowLookahead {
+        field: &'static str,
+        latency_ms: u64,
+        required_ms: u64,
+        fill_delta_vs_md_ms: i64,
+    },
+    LevelCancelAheadExponent(f64),
 }
 
 impl fmt::Display for OrderBookExchangeSimulatorConfigError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(
-            f,
-            "{} must be at least {} when fill_delta_vs_md_ms is {}; got {}",
-            self.field, self.required_ms, self.fill_delta_vs_md_ms, self.latency_ms
-        )
+        match self.kind {
+            ConfigErrorKind::LatencyBelowLookahead {
+                field,
+                latency_ms,
+                required_ms,
+                fill_delta_vs_md_ms,
+            } => write!(
+                f,
+                "{field} must be at least {required_ms} when fill_delta_vs_md_ms is \
+                 {fill_delta_vs_md_ms}; got {latency_ms}"
+            ),
+            ConfigErrorKind::LevelCancelAheadExponent(exponent) => write!(
+                f,
+                "level_cancel_ahead_exponent must be positive and finite; got {exponent}"
+            ),
+        }
     }
 }
 
@@ -38,7 +66,13 @@ impl OrderBookExchangeSimulatorConfig {
             cancel_latency_to_md_ms,
             modify_latency_to_md_ms: cancel_latency_to_md_ms,
             fill_delta_vs_md_ms: 0,
+            level_cancel_ahead_exponent: DEFAULT_LEVEL_CANCEL_AHEAD_EXPONENT,
         }
+    }
+
+    pub fn with_level_cancel_ahead_exponent(mut self, exponent: f64) -> Self {
+        self.level_cancel_ahead_exponent = exponent;
+        self
     }
 
     pub fn with_fill_delta_vs_md_ms(mut self, fill_delta_vs_md_ms: i64) -> Self {
@@ -52,6 +86,12 @@ impl OrderBookExchangeSimulatorConfig {
     }
 
     pub fn validate(self) -> Result<(), OrderBookExchangeSimulatorConfigError> {
+        let exponent = self.level_cancel_ahead_exponent;
+        if !(exponent.is_finite() && exponent > 0.0) {
+            return Err(OrderBookExchangeSimulatorConfigError {
+                kind: ConfigErrorKind::LevelCancelAheadExponent(exponent),
+            });
+        }
         let Some(required_ms) = self.negative_fill_delta_ms() else {
             return Ok(());
         };
@@ -115,10 +155,12 @@ impl OrderBookExchangeSimulatorConfig {
             return Ok(());
         }
         Err(OrderBookExchangeSimulatorConfigError {
-            field,
-            latency_ms,
-            required_ms,
-            fill_delta_vs_md_ms: self.fill_delta_vs_md_ms,
+            kind: ConfigErrorKind::LatencyBelowLookahead {
+                field,
+                latency_ms,
+                required_ms,
+                fill_delta_vs_md_ms: self.fill_delta_vs_md_ms,
+            },
         })
     }
 

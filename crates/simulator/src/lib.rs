@@ -9,7 +9,10 @@ mod reject_reason;
 mod simulator;
 mod util;
 
-pub use config::{OrderBookExchangeSimulatorConfig, OrderBookExchangeSimulatorConfigError};
+pub use config::{
+    DEFAULT_LEVEL_CANCEL_AHEAD_EXPONENT, OrderBookExchangeSimulatorConfig,
+    OrderBookExchangeSimulatorConfigError,
+};
 pub use multi::MultiInstrumentOrderBookExchangeSimulator;
 pub use orders::{
     SimulatedCancelRequest, SimulatedExchangeOrder, SimulatedOrder, SimulatedReplaceRequest,

@@ -1,6 +1,6 @@
 use algo_mm_config::StrategyConfig;
 use algo_mm_core::{InstrumentId, Timestamp};
-use algo_mm_engine::SourceExchange;
+use algo_mm_simulator::OrderBookExchangeSimulator;
 use anyhow::{Context, Result, bail};
 use serde::Deserialize;
 use std::{
@@ -119,16 +119,17 @@ impl SimulationSpec {
         if self.simulators.is_empty() {
             bail!("simulation requires at least one simulator");
         }
-        // The simulator queues behind venue order ids, which only an
-        // order-by-order venue has: anywhere else its orders would join an
-        // empty queue and fill on every trade at their price. A venue this
-        // build does not know is rejected for the same reason: whatever it
-        // sends, nothing here can place an order in its queue.
-        if let Some(simulator) = self.simulators.iter().find(|simulator| {
-            !SourceExchange::from_instrument(&simulator.instrument).is_order_by_order()
-        }) {
+        // The simulator queues behind venue order ids on an order-by-order
+        // venue, and behind a level's quantity on an enabled level venue. Anywhere else its orders would
+        // join an empty queue and fill on every trade at their price. A venue
+        // this build does not know is rejected for the same reason.
+        if let Some(simulator) = self
+            .simulators
+            .iter()
+            .find(|simulator| !OrderBookExchangeSimulator::simulates(&simulator.instrument))
+        {
             bail!(
-                "cannot simulate {}: the simulator models order-by-order venues only",
+                "cannot simulate {}: the simulator models order-by-order venues and enabled level venues only",
                 simulator.instrument
             );
         }
@@ -227,6 +228,9 @@ pub(crate) struct SimulatorSpec {
     pub(crate) modify_latency_to_md_ms: Option<u64>,
     #[serde(default)]
     pub(crate) fill_delta_vs_md_ms: i64,
+    /// See `OrderBookExchangeSimulatorConfig::level_cancel_ahead_exponent`.
+    #[serde(default)]
+    pub(crate) level_cancel_ahead_exponent: Option<f64>,
 }
 
 #[derive(Clone, Debug, Deserialize)]
@@ -453,15 +457,15 @@ mod tests {
         std::fs::remove_dir_all(dir).unwrap();
     }
 
-    /// Binance sends levels; Hyperliquid sends a top-N book; HelloTrade is a
-    /// venue this build has no `SourceExchange` for. None of them names the
-    /// orders the simulator would have to queue behind.
+    /// Binance sends level changes and Hyperliquid a top-N book, neither of
+    /// which the simulator reads queue changes from; NEWVENUE is a venue this
+    /// build has no `SourceExchange` for.
     #[test]
-    fn rejects_a_simulator_on_a_venue_that_is_not_order_by_order() {
+    fn rejects_a_simulator_on_a_venue_it_cannot_queue_on() {
         for instrument in [
             "BINANCE.MONUSDTP",
             "HYPERLIQUID.MONUSDCP",
-            "HELLOTRADE.MONUSD",
+            "NEWVENUE.MONUSD",
         ] {
             let message = simulation_error(instrument);
             assert!(
@@ -472,8 +476,9 @@ mod tests {
     }
 
     #[test]
-    fn accepts_a_simulator_on_an_order_by_order_venue() {
+    fn accepts_a_simulator_on_an_order_by_order_or_enabled_level_venue() {
         assert!(simulation_spec("PERPL.MONAUSDP").is_ok());
+        assert!(simulation_spec("HELLOTRADE.BTCUSDCP").is_ok());
     }
 
     /// A simulation on KURU plus `instrument`, both simulated.

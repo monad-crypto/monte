@@ -173,6 +173,12 @@ class StrategySimulationTests(unittest.TestCase):
             ],
             125,
         )
+        self.assertEqual(
+            SimulatorConfig(
+                "HELLOTRADE.BTCUSDCP", level_cancel_ahead_exponent=1.5
+            ).to_dict()["level_cancel_ahead_exponent"],
+            1.5,
+        )
 
     def test_kuru_perpl_global_position_simulation_serializes(self) -> None:
         valuation = Midpoint("COINBASE.MONUSD")
