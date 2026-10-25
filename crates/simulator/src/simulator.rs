@@ -1464,6 +1464,7 @@ impl OrderBookExchangeSimulator {
                 FillLiquidity::Passive,
             );
         }
+        self.level_book.apply_trade(resting_side, price, quantity);
     }
 
     fn crossed_real_liquidity(

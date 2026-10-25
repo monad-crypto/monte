@@ -166,6 +166,32 @@ impl LevelBook {
         });
     }
 
+    /// A trade on `resting_side` at `price`. It took the levels priced better
+    /// than it and `quantity` of its own, which the next image will show, so
+    /// they are gone until then: a new order of ours joins behind what is left,
+    /// and a post-only order is not rejected against liquidity already traded.
+    pub(super) fn apply_trade(&mut self, resting_side: Side, price: f64, quantity: f64) {
+        let better = match resting_side {
+            Side::Buy => (Bound::Excluded(price), Bound::Unbounded),
+            Side::Sell => (Bound::Unbounded, Bound::Excluded(price)),
+        };
+        let traded_through = self
+            .quantities
+            .range(LevelKey::range(resting_side, better))
+            .map(|(key, _)| *key)
+            .collect::<Vec<_>>();
+        for key in traded_through {
+            self.quantities.remove(&key);
+        }
+        let key = LevelKey::new(resting_side, price);
+        if let Some(level) = self.quantities.get_mut(&key) {
+            *level -= quantity;
+            if *level <= QTY_EPSILON {
+                self.quantities.remove(&key);
+            }
+        }
+    }
+
     /// The level's real quantity, zero for an empty level in view, or `None`
     /// for a price beyond the deepest level the last image showed.
     pub(super) fn visible_quantity(&self, key: LevelKey) -> Option<f64> {
@@ -397,6 +423,25 @@ mod tests {
             book.next_crossed_level(Side::Buy, 101.0),
             Some((LevelKey::new(Side::Sell, 101.0), 3.0))
         );
+    }
+
+    #[test]
+    fn a_trade_takes_the_levels_it_printed_through_until_the_next_image() {
+        let mut book = LevelBook::default();
+        book.apply_image(&image(
+            &[(99.0, 1.0)],
+            &[(101.0, 0.5), (102.0, 2.0), (103.0, 4.0)],
+        ));
+        book.apply_trade(Side::Sell, 102.0, 0.5);
+        let ask = |book: &LevelBook, price| book.visible_quantity(LevelKey::new(Side::Sell, price));
+        assert_eq!(ask(&book, 101.0), Some(0.0));
+        assert_eq!(ask(&book, 102.0), Some(1.5));
+        assert_eq!(ask(&book, 103.0), Some(4.0));
+        assert_eq!(book.crossed_liquidity(Side::Buy, 101.5), None);
+        book.apply_trade(Side::Sell, 102.0, 1.5);
+        assert_eq!(ask(&book, 102.0), Some(0.0));
+        book.apply_image(&image(&[(99.0, 1.0)], &[(101.0, 0.5)]));
+        assert_eq!(ask(&book, 101.0), Some(0.5));
     }
 
     #[test]

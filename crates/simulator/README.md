@@ -183,6 +183,11 @@ best levels first, at their prices. What our orders took stays taken while
 later book messages still show it, and comes back only as far as a level grows
 past it.
 
+A trade also takes the levels priced better than it, and its quantity from its
+own level, until the next book message. A new order of ours joins behind what
+is left, and a post-only order is not rejected against liquidity a trade
+already took.
+
 A modify is a new order at the back of its level, as on any venue.
 
 ### Enabled Venues
