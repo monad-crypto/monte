@@ -12,3 +12,6 @@ path = "src/lib.rs"
 [dependencies]
 algo-mm-core.workspace = true
 serde.workspace = true
+
+[dev-dependencies]
+serde_json.workspace = true

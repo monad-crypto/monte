@@ -7,8 +7,10 @@ use std::fmt;
 use std::ops::{Bound, RangeBounds};
 use std::sync::Arc;
 
+mod book_orders;
 mod side_levels;
 mod stale_orders;
+pub use book_orders::BookOrders;
 pub use stale_orders::{OrderKeyedBook, remove_orders_crossed_by};
 
 use side_levels::SideLevels;
@@ -63,14 +65,14 @@ impl BookOrder {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct FeedBookLevel {
     pub price: f64,
-    pub orders: Vec<BookOrder>,
+    pub orders: BookOrders,
 }
 
 impl FeedBookLevel {
     pub fn new(price: f64, orders: impl Into<Vec<BookOrder>>) -> Self {
         Self {
             price,
-            orders: orders.into(),
+            orders: BookOrders::from(orders.into()),
         }
     }
 
@@ -1203,7 +1205,7 @@ fn set_level_quantity(levels: &mut Vec<FeedBookLevel>, side: Side, price: f64, q
         Ok(index) if quantity <= 0.0 => {
             levels.remove(index);
         }
-        Ok(index) => levels[index].orders = vec![BookOrder::aggregate(quantity)],
+        Ok(index) => levels[index].orders = vec![BookOrder::aggregate(quantity)].into(),
         Err(_) if quantity <= 0.0 => {}
         Err(index) => levels.insert(index, FeedBookLevel::aggregate(price, quantity)),
     }
