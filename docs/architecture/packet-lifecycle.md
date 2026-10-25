@@ -176,9 +176,10 @@ During market update processing, signal sampling does this:
 2. Advance instrument-scoped event-clock lookaheads
    (`TradeCountLookahead`, `BBOPriceChangeLookahead`, and
    `BBOQuantityChangeLookahead`) plus `VolumeLookahead` instances that match the
-   cycles. A BBO change is read from the Feed: each book cycle compares the
-   Feed's best bid and offer with what they were after the previous cycle, and
-   a multi-level book cycle is checked once, after the whole batch.
+   cycles. A BBO change is read from the Feed: each book cycle, including a
+   synthetic one after a trade cleans the book, compares the Feed's best bid
+   and offer with what they were after the previous cycle, and a multi-level
+   book cycle is checked once, after the whole batch.
 3. Deliver each cycle to `BookSampler` and `TradeSampler`. Default samplers
    remember whether any cycle in the packet matched; `intra_packet` samplers
    sample immediately. For aggregate venues that publish multi-level book

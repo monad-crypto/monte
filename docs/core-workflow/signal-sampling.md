@@ -31,9 +31,12 @@ from algo_trading.signal_sampling import (
 ```
 
 - `BookSampler`: samples book updates for one instrument. It can match every
-  book update, best price changes only, or best price/quantity changes. By
-  default, matching book updates are coalesced into one row at the end of the
-  packet; set `intra_packet=True` to write one row for each matching
+  book update, best price changes only, or best price/quantity changes. The
+  best price and best price/quantity modes read the feed, so a trade that
+  cleans the book and moves its best bid or offer counts as a change in that
+  trade's packet; matching every book update counts source book updates only.
+  By default, matching book updates are coalesced into one row at the end of
+  the packet; set `intra_packet=True` to write one row for each matching
   market-data update. On aggregate venues that publish multi-level book
   batches, the batch is one market-data update even when it touches many price
   levels.
@@ -87,12 +90,13 @@ from algo_trading.signal_sampling import (
   `length` future trades for `instrument`.
 - `BBOPriceChangeLookahead(signal, instrument, length)`: snapshots `signal`
   after `length` future packets that contain a best bid or offer price change
-  for `instrument`. Synthetic book updates are ignored.
+  for `instrument`, as the feed holds it, including a change made by a trade
+  that cleans the book.
 - `BBOQuantityChangeLookahead(signal, instrument, length)`: snapshots `signal`
   after `length` future packets that change the price or quantity of the best
   bid or offer for `instrument`, as the feed holds it, whether a book snapshot,
-  a level change, or an order update made the change. Synthetic book updates
-  are ignored.
+  a level change, an order update, or a trade that cleans the book made the
+  change.
 - `VolumeLookahead(signal, instrument, volume)`: snapshots `signal` after
   cumulative future trade volume for `instrument` reaches `volume`.
 - `SignalLookahead(observation_signal, clock_signal, threshold_signal)`:

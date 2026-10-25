@@ -145,13 +145,12 @@ impl BookSamplerState {
         if feed.instrument() != &self.instrument {
             return false;
         }
-        // Synthetic book callbacks refresh book-dependent signals after local
-        // trade cleaning, but they are not source book events to sample on.
-        if is_synthetic {
-            return false;
-        }
         let should_sample = match &self.mode {
-            BookSamplerMode::AnyBookUpdate => true,
+            // A synthetic cycle, such as the book a trade has cleaned, has no
+            // source book update, so it is not one to sample on.
+            BookSamplerMode::AnyBookUpdate => !is_synthetic,
+            // The BBO modes read the feed, so a synthetic cycle that moves the
+            // BBO is a BBO change in its packet like any other.
             BookSamplerMode::BboPrice | BookSamplerMode::BboPriceOrQuantity => {
                 let bbo = BookBbo {
                     bid: feed.best_bid().map(|level| (level.price, level.quantity)),

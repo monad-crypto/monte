@@ -710,15 +710,14 @@ impl SignalSamplingProcess {
         if !self.has_bbo_price_change_lookaheads && !self.has_bbo_quantity_change_lookaheads {
             return;
         }
-        let (feed, is_synthetic): (&Feed, bool) = match cycle {
-            MarketDataEngineCycle::Book { update, .. } => (&update.feed, update.is_synthetic),
-            MarketDataEngineCycle::MultiLevelBook { update, .. } => (&update.feed, false),
+        // A synthetic cycle, the book a trade has cleaned, counts like any
+        // other: the BBO it leaves is this packet's BBO change.
+        let feed: &Feed = match cycle {
+            MarketDataEngineCycle::Book { update, .. } => &update.feed,
+            MarketDataEngineCycle::MultiLevelBook { update, .. } => &update.feed,
             MarketDataEngineCycle::Trade { .. } => {
                 return;
             }
-        };
-        if is_synthetic {
-            return;
         };
 
         let bbo = SampleBbo {

@@ -64,7 +64,7 @@ Available lookaheads from `algo_trading.signal_sampling` are:
 | `VolumeLookahead(signal, instrument, volume)` | Once cumulative future trade volume reaches the threshold. |
 | `SignalLookahead(observation_signal, clock_signal, threshold_signal)` | Once a custom clock reaches its value at sampling plus the threshold captured at sampling. Use a clock that advances monotonically. |
 
-For instrument-based clocks, the instrument advancing the clock can differ from the instrument underlying the observed signal. BBO lookaheads ignore synthetic book updates.
+For instrument-based clocks, the instrument advancing the clock can differ from the instrument underlying the observed signal. BBO lookaheads read the feed, so a trade that cleans the book and moves the BBO counts as a BBO change.
 
 Several horizons can help explore how information propagates. Treat choosing among them as model selection. Exclude unfulfilled future labels separately for each horizon rather than discarding otherwise usable observations from every fit.
 
