@@ -50,6 +50,7 @@ pub enum SourceExchange {
     Perpl,
     Drake,
     Crystal,
+    HelloTrade,
     Other(String),
 }
 
@@ -71,6 +72,7 @@ impl SourceExchange {
             Some("PERPL") => Self::Perpl,
             Some("DRAKE") => Self::Drake,
             Some("CRYSTAL") => Self::Crystal,
+            Some("HELLOTRADE") => Self::HelloTrade,
             Some(other) => Self::Other(other.to_owned()),
             None => Self::Other(String::new()),
         }
@@ -88,6 +90,7 @@ impl SourceExchange {
             | Self::Hyperliquid
             | Self::Lighter
             | Self::Okx
+            | Self::HelloTrade
             | Self::Other(_) => false,
         }
     }
@@ -105,6 +108,7 @@ impl SourceExchange {
             | Self::Hyperliquid
             | Self::Lighter
             | Self::Okx
+            | Self::HelloTrade
             | Self::Other(_) => false,
         }
     }
@@ -127,6 +131,7 @@ impl SourceExchange {
             | Self::Perpl
             | Self::Drake
             | Self::Crystal
+            | Self::HelloTrade
             | Self::Other(_) => false,
         }
     }
@@ -147,6 +152,7 @@ impl SourceExchange {
             | Self::Perpl
             | Self::Drake
             | Self::Crystal
+            | Self::HelloTrade
             | Self::Other(_) => false,
         }
     }
@@ -1213,12 +1219,24 @@ mod tests {
     /// gets the handling that assumes least about what it sends.
     #[test]
     fn an_unknown_venue_answers_no_to_every_question() {
-        let unknown = exchange("HELLOTRADE.MONUSD");
-        assert_eq!(unknown, SourceExchange::Other("HELLOTRADE".to_owned()));
+        let unknown = exchange("NEWVENUE.MONUSD");
+        assert_eq!(unknown, SourceExchange::Other("NEWVENUE".to_owned()));
         assert!(!unknown.is_onchain());
         assert!(!unknown.is_order_by_order());
         assert!(!unknown.caps_book_depth());
         assert!(!unknown.trades_lead_the_book());
+    }
+
+    /// HelloTrade sends a book image of aggregate levels, so it answers as
+    /// an unknown venue did before it had a variant.
+    #[test]
+    fn hellotrade_sends_levels_and_is_not_capped() {
+        let hellotrade = exchange("HELLOTRADE.BTCUSDCP");
+        assert_eq!(hellotrade, SourceExchange::HelloTrade);
+        assert!(!hellotrade.is_onchain());
+        assert!(!hellotrade.is_order_by_order());
+        assert!(!hellotrade.caps_book_depth());
+        assert!(!hellotrade.trades_lead_the_book());
     }
 
     #[test]

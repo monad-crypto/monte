@@ -163,7 +163,8 @@ Replay and the strategy keep a level venue's book only within
 [Feed settings](strategies/README.md#feed-settings). That leaves Coinbase,
 Lighter, and OKX MON books much shallower than the venue sends.
 
-Databento and HelloTrade resolve to `SourceExchange::Other`.
+Databento resolves to `SourceExchange::Other`. HelloTrade has its own variant,
+which answers no to every question above.
 
 Relevant public documentation:
 

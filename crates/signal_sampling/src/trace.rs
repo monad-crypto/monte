@@ -580,6 +580,7 @@ fn trace_source_exchange(exchange: &SourceExchange) -> String {
         SourceExchange::Perpl => "PERPL".to_owned(),
         SourceExchange::Drake => "DRAKE".to_owned(),
         SourceExchange::Crystal => "CRYSTAL".to_owned(),
+        SourceExchange::HelloTrade => "HELLOTRADE".to_owned(),
         SourceExchange::Other(value) if value.is_empty() => "UNKNOWN".to_owned(),
         SourceExchange::Other(value) => value.clone(),
     }
