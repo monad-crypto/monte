@@ -118,9 +118,11 @@ impl LevelQueuePosition {
         if canceled > QTY_EPSILON {
             let behind = (level_quantity - ahead).max(0.0);
             let share = cancel_share_ahead(ahead / level_quantity, exponent);
-            let canceled_ahead =
-                (share * canceled).clamp((canceled - behind).max(0.0), canceled.min(ahead));
-            ahead -= canceled_ahead;
+            let most = canceled.min(ahead);
+            // `canceled - behind` is `ahead - quantity`, which rounding can put
+            // a hair above `ahead`.
+            let least = (canceled - behind).clamp(0.0, most);
+            ahead -= (share * canceled).clamp(least, most);
         }
         *self = Self::InView {
             ahead: ahead.clamp(0.0, quantity),
@@ -322,6 +324,15 @@ mod tests {
         let mut position = in_view(3.0, 10.0);
         assert_eq!(position.on_trade(5.0), 2.0);
         assert_eq!(position, in_view(0.0, 5.0));
+    }
+
+    /// `level - (level - ahead)` rounds above `ahead` here; the bounds on the
+    /// share canceled ahead must still hold.
+    #[test]
+    fn an_emptied_level_survives_rounding_in_the_quantity_behind() {
+        let mut position = in_view(7e-5, 0.0020300000000000006);
+        position.on_level(0.0, EXPONENT);
+        assert_eq!(position, in_view(0.0, 0.0));
     }
 
     #[test]
