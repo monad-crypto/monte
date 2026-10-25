@@ -93,9 +93,11 @@ After each packet, the strategy runner:
 4. Polls venue events without blocking on RPC work.
 5. Publishes strategy status if the status interval has elapsed.
 
-The main loop also drains pending control commands before blocking on the next
-live bus message. This keeps operator commands serialized with strategy state
-changes instead of mutating state concurrently from a control thread.
+The main loop also drains pending control commands and venue events before
+blocking on the next live bus message, so it takes them within 100 ms even
+while the feed is quiet. This keeps operator commands, acks, and fills
+serialized with strategy state changes instead of mutating state concurrently
+from a control or venue thread.
 
 ## 5. Threading Model
 
@@ -103,7 +105,7 @@ The live runner separates strategy work from blocking I/O.
 
 | Worker | Responsibility | Cadence |
 | --- | --- | --- |
-| Main thread | Process market data, signals, actors, controls, and venue events. | Each bus message; wakes after 100 ms of silence to check controls, feed holds, and shutdown. |
+| Main thread | Process market data, signals, actors, controls, and venue events. | Each bus message; wakes after 100 ms of silence to take controls and venue events and check feed holds and shutdown. |
 | Post-trade writer | Write JSONL and CSV records. | Each queued record. |
 | Status publisher | Serialize and publish telemetry, and append the strategy log file. | Each queued message: a status at most every 250 ms unless one is forced, and a log batch per runtime step. While disconnected, each message tries one reconnect; if that fails, the message is dropped and the thread pauses 500 ms. |
 | Control listener | Forward operator commands to the main thread. | Each command. If the connection drops, reconnects, retrying every 1 s until it succeeds. |
@@ -326,7 +328,8 @@ arrive at execution. Simulation fills are also driven by market data, so live
 and simulation share a fill source.
 
 Receipt events reach the main thread over a channel. The main loop drains it
-without blocking after every market-data packet and every control command.
+without blocking after every market-data packet and every control command, and
+before each wait for the next message.
 
 ### Actions In Flight
 

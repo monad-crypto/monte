@@ -132,6 +132,26 @@ impl StrategyComms {
             context,
         }
     }
+
+    /// Comms with no NATS behind them: telemetry goes nowhere and no command
+    /// ever arrives.
+    #[cfg(test)]
+    pub(crate) fn offline(strategy_id: &str) -> Self {
+        let (sender, _) = mpsc::sync_channel(TELEMETRY_QUEUE_CAPACITY);
+        let (_, control_rx) = mpsc::sync_channel(CONTROL_QUEUE_CAPACITY);
+        Self {
+            telemetry: StrategyTelemetryHandle { sender },
+            control_rx,
+            context: StrategyStatusContext {
+                strategy_id: strategy_id.to_owned(),
+                prod_strategy_id: 0,
+                session_id: new_strategy_session_id(strategy_id),
+                status_subject: default_status_subject(strategy_id),
+                control_subject: default_control_subject(strategy_id),
+                wallet_monitor: None,
+            },
+        }
+    }
 }
 
 impl StrategyTelemetryHandle {

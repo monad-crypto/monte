@@ -66,19 +66,8 @@ pub(super) fn run_live<V: LiveVenue>(
         if shutdown_requested() {
             return graceful_shutdown(&mut runtime, &mut stats, "signal");
         }
-        if let Err(error) = drain_controls(&mut runtime, &comms, &mut stats) {
-            return Err(stop_after_error(
-                &mut runtime,
-                &mut stats,
-                "control_error",
-                error,
-            ));
-        }
-        if let Some(summary) = maybe_handle_cancel_reject_policy(&mut runtime, &mut stats)? {
+        if let Some(summary) = between_messages(&mut runtime, &comms, &mut stats)? {
             return Ok(summary);
-        }
-        if runtime.release_expired_feed_holds(now_timestamp_ns()) {
-            runtime.publish_status_if_due(&comms, now_timestamp_ns());
         }
 
         let message = match client.next_message_timeout(LIVE_NATS_POLL_TIMEOUT) {
@@ -160,6 +149,33 @@ pub(super) fn run_live<V: LiveVenue>(
             return graceful_shutdown(&mut runtime, &mut stats, "signal");
         }
     }
+}
+
+/// The work each pass of the loop does before waiting for the next message,
+/// so it also runs every `LIVE_NATS_POLL_TIMEOUT` while the feed is quiet: the
+/// venue's fills, acks, and failures arrive on its own threads, and waiting
+/// for the next packet to take them would hold them back as long as the feed
+/// stays quiet. Returns a summary when the cancel-reject policy ends the run.
+fn between_messages<V: LiveVenue>(
+    runtime: &mut LiveRuntime<V>,
+    comms: &strategy_control::StrategyComms,
+    stats: &mut ShadowLiveStats,
+) -> Result<Option<String>, CliError> {
+    if let Err(error) = drain_controls(runtime, comms, stats) {
+        return Err(stop_after_error(runtime, stats, "control_error", error));
+    }
+    match drain_venue(runtime, stats) {
+        Ok(true) => runtime.publish_status_if_due(comms, now_timestamp_ns()),
+        Ok(false) => {}
+        Err(error) => return Err(stop_after_error(runtime, stats, "venue_error", error)),
+    }
+    if let Some(summary) = maybe_handle_cancel_reject_policy(runtime, stats)? {
+        return Ok(Some(summary));
+    }
+    if runtime.release_expired_feed_holds(now_timestamp_ns()) {
+        runtime.publish_status_if_due(comms, now_timestamp_ns());
+    }
+    Ok(None)
 }
 
 fn stop_after_error<V: LiveVenue>(
@@ -257,17 +273,20 @@ fn maybe_handle_cancel_reject_policy<V: LiveVenue>(
     Ok(None)
 }
 
+/// Returns whether the venue had any events.
 fn drain_venue<V: LiveVenue>(
     runtime: &mut LiveRuntime<V>,
     stats: &mut ShadowLiveStats,
-) -> Result<(), CliError> {
+) -> Result<bool, CliError> {
+    let mut took_events = false;
     loop {
         let cycles = runtime
             .poll_venue()
             .map_err(|error| CliError::Live(format!("{error:?}")))?;
         if cycles.is_empty() {
-            return Ok(());
+            return Ok(took_events);
         }
+        took_events = true;
         stats.record_order_event_cycles(&cycles);
     }
 }
@@ -752,3 +771,7 @@ impl<V: LiveVenue> EventLoopHandler for LiveRuntimeLoopHandler<'_, V> {
         Ok(())
     }
 }
+
+#[cfg(test)]
+#[path = "live_tests.rs"]
+mod tests;

@@ -3327,7 +3327,7 @@ mod tests {
         }
     }
 
-    fn runtime_config_json() -> &'static str {
+    pub(super) fn runtime_config_json() -> &'static str {
         r#"
         {
           "strategy_id": "Strategy:test",
