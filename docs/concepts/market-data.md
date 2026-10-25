@@ -187,7 +187,15 @@ observe a book closer to the tradable state.
 feed's local book before dispatching the trade callback. A buy trade reduces the
 displayed ask quantity at the trade price, and a sell trade reduces the displayed
 bid quantity at the trade price, clamping the level to zero when the printed
-trade size exhausts it. When this correction changes the book, the engine
+trade size exhausts it. A trade also clears every level it printed through,
+whatever its size: with the best offer at 100, a buy at 101 removes all the
+offers at 100, since the venue matched them before reaching 101. This is the
+rule order-by-order sources apply to a trade (see
+[Removing Stale Orders](#removing-stale-orders-in-order-by-order-sources)), so it
+also removes any bid resting above a trade or ask below it; these removals are
+not reported, since a trade printing through the touch is the expected gap on
+these feeds rather than a missed message. When this correction changes the
+book, the engine
 dispatches the trade callback first, then a synthetic book callback so signals
 subscribed to book updates can refresh from the cleaned `Feed`. The synthetic
 `FeedBookUpdate` has `is_synthetic = true` and `update = None`; consumers that

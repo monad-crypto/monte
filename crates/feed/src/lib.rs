@@ -687,33 +687,39 @@ impl Feed {
         })
     }
 
+    /// Apply a trade the venue printed before the book message showing it.
+    ///
+    /// The trade reduces the level at its price. It also proves every level
+    /// it printed through is gone: a buy at 101 lifted all the offers below
+    /// 101, whatever size the print itself shows. Those levels are removed by
+    /// the rule `remove_stale_orders` applies, and not reported, since on a
+    /// venue whose trades lead its book a trade through the touch is the
+    /// expected gap rather than a missed removal. Returns whether the book
+    /// changed.
     pub fn apply_trade_impact(&mut self, update: &TradeUpdate) -> bool {
         if update.size <= 0.0 {
             return false;
         }
-        let resting_side = trade_impacted_resting_side(update.side);
-        match resting_side {
-            Side::Buy => {
-                let qty_before = self.buy_book.quantity_at(update.price);
-                if qty_before <= 0.0 {
-                    return false;
-                }
-                self.buy_book.set_level_quantity(
-                    update.price,
-                    trade_impacted_quantity_after(qty_before, update.size),
-                );
-            }
-            Side::Sell => {
-                let qty_before = self.sell_book.quantity_at(update.price);
-                if qty_before <= 0.0 {
-                    return false;
-                }
-                self.sell_book.set_level_quantity(
-                    update.price,
-                    trade_impacted_quantity_after(qty_before, update.size),
-                );
-            }
+        let cleared_through = self
+            .remove_stale_orders(
+                update.timestamp,
+                CrossingEvidence::Trade {
+                    price: update.price,
+                },
+            )
+            .is_some();
+        let qty_before = match trade_impacted_resting_side(update.side) {
+            Side::Buy => self.buy_book.quantity_at(update.price),
+            Side::Sell => self.sell_book.quantity_at(update.price),
+        };
+        if qty_before <= 0.0 {
+            return cleared_through;
         }
+        let qty_after = trade_impacted_quantity_after(qty_before, update.size);
+        match trade_impacted_resting_side(update.side) {
+            Side::Buy => self.buy_book.set_level_quantity(update.price, qty_after),
+            Side::Sell => self.sell_book.set_level_quantity(update.price, qty_after),
+        };
         true
     }
 
@@ -1643,17 +1649,60 @@ mod tests {
     }
 
     #[test]
-    fn feed_trade_impact_ignores_absent_resting_level() {
+    fn feed_trade_impact_ignores_a_trade_inside_the_book() {
         let mut feed = Feed::from_levels(
             "OKX.MONUSDTP",
             vec![FeedBookLevel::aggregate(100.0, 2.0)],
-            vec![FeedBookLevel::aggregate(101.0, 3.0)],
+            vec![FeedBookLevel::aggregate(102.0, 3.0)],
         );
 
-        assert!(!feed.apply_trade_impact(&TradeUpdate::new(2, Side::Buy, 102.0, 1.0)));
+        assert!(!feed.apply_trade_impact(&TradeUpdate::new(2, Side::Buy, 101.0, 1.0)));
 
         assert_eq!(feed.buy_book().quantity_at(100.0), 2.0);
-        assert_eq!(feed.sell_book().quantity_at(101.0), 3.0);
+        assert_eq!(feed.sell_book().quantity_at(102.0), 3.0);
+    }
+
+    /// Issue #185: best bid 99, best offer 100, a buy at 101. Every offer at
+    /// 100 is gone, even though the print's size alone would leave some.
+    #[test]
+    fn feed_trade_impact_clears_every_level_a_trade_printed_through() {
+        let mut feed = Feed::from_levels(
+            "BYBIT.MONUSDTP",
+            vec![FeedBookLevel::aggregate(99.0, 2.0)],
+            vec![
+                FeedBookLevel::aggregate(100.0, 5.0),
+                FeedBookLevel::aggregate(101.0, 3.0),
+                FeedBookLevel::aggregate(102.0, 4.0),
+            ],
+        );
+
+        assert!(feed.apply_trade_impact(&TradeUpdate::new(2, Side::Buy, 101.0, 1.0)));
+
+        assert_eq!(feed.sell_book().quantity_at(100.0), 0.0);
+        assert_eq!(feed.sell_book().quantity_at(101.0), 2.0);
+        assert_eq!(feed.sell_book().quantity_at(102.0), 4.0);
+        assert_eq!(feed.buy_book().quantity_at(99.0), 2.0);
+    }
+
+    #[test]
+    fn feed_trade_impact_clears_levels_through_a_trade_with_none_at_its_price() {
+        let mut feed = Feed::from_levels(
+            "BINANCE.MONUSDTP",
+            vec![
+                FeedBookLevel::aggregate(101.0, 2.0),
+                FeedBookLevel::aggregate(100.0, 2.0),
+                FeedBookLevel::aggregate(98.0, 1.0),
+            ],
+            vec![FeedBookLevel::aggregate(102.0, 3.0)],
+        );
+
+        assert!(feed.apply_trade_impact(&TradeUpdate::new(2, Side::Sell, 99.0, 1.0)));
+
+        assert!(
+            feed.buy_book().quantity_at(101.0) == 0.0 && feed.buy_book().quantity_at(100.0) == 0.0
+        );
+        assert_eq!(feed.buy_book().quantity_at(98.0), 1.0);
+        assert_eq!(feed.sell_book().quantity_at(102.0), 3.0);
     }
 
     #[test]
