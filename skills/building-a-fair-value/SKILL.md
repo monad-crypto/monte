@@ -60,7 +60,7 @@ Available lookaheads from `algo_trading.signal_sampling` are:
 | `TimeLookahead(signal, seconds)` | After the specified elapsed time. |
 | `TradeCountLookahead(signal, instrument, length)` | After the specified number of future trades. |
 | `BBOPriceChangeLookahead(signal, instrument, length)` | After the specified number of future packets containing best-price changes. |
-| `BBOQuantityChangeLookahead(signal, instrument, length)` | After the specified number of future packets containing best-quantity updates. |
+| `BBOQuantityChangeLookahead(signal, instrument, length)` | After the specified number of future packets containing best-price or best-quantity changes. |
 | `VolumeLookahead(signal, instrument, volume)` | Once cumulative future trade volume reaches the threshold. |
 | `SignalLookahead(observation_signal, clock_signal, threshold_signal)` | Once a custom clock reaches its value at sampling plus the threshold captured at sampling. Use a clock that advances monotonically. |
 
