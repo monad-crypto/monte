@@ -88,10 +88,9 @@ recompute from the final Feed state, not one recompute per touched level.
 
 Synthetic book callbacks can be emitted after trade cleaning. They refresh
 book-derived Signals from the locally cleaned Feed, but they are not source
-venue book messages. Signal sampling's BBO samplers and lookaheads count one
-that moves the best bid or offer as a BBO change, and a `BookSampler` matching
-every book update ignores them; custom Signals should decide explicitly whether
-synthetic callbacks should count as market events.
+venue book messages. Signal sampling counts each one as a book update, and as
+a BBO change when it moves the best bid or offer; custom Signals should decide
+explicitly whether synthetic callbacks should count as market events.
 
 ## Dependency Callbacks
 

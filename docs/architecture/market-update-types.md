@@ -147,8 +147,9 @@ alone. A
 cancel or a full fill leaves nothing resting and removes nothing. A fill's trade
 price is applied with the maker's book change, so the book cycle for the fill
 already shows the repaired book. A trade without a book change (a KURU2 passive
-fill, or a fill on an order the recorder does not know) is followed by a
-synthetic book cycle.
+fill, or a fill on an order the recorder does not know) that removes stale
+orders is followed by a synthetic book cycle carrying that removal. A synthetic
+book cycle only ever follows a trade that changed the book.
 
 No update is published for a removal; each consumer works it out from the same
 updates. The live runtime prints each removal and writes it to the strategy log

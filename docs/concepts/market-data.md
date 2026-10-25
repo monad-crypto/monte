@@ -192,11 +192,11 @@ dispatches the trade callback first, then a synthetic book callback so signals
 subscribed to book updates can refresh from the cleaned `Feed`. The synthetic
 `FeedBookUpdate` has `is_synthetic = true` and `update = None`; consumers that
 need source update fields must skip synthetic updates before reading `update`.
-Signal sampling's BBO samplers and lookaheads read the cleaned `Feed`, so a
-trade that moves the best bid or offer counts as a BBO change in the trade's
-own packet. A `BookSampler` matching every book update ignores synthetic
-callbacks. The next exchange book message remains the next source-of-truth book
-update.
+Signal sampling counts a synthetic callback as a book update in the trade's
+own packet: `BookSampler` matching every book update samples it, and the BBO
+samplers and lookaheads read the cleaned `Feed`, so a trade that moves the best
+bid or offer counts as a BBO change. The next exchange book message remains the
+next source-of-truth book update.
 
 **Where it applies.** Enabled for `BINANCE`, `BYBIT`, `LIGHTER`, and `OKX`,
 where the empirical timing analysis shows trades reliably lead the next matching

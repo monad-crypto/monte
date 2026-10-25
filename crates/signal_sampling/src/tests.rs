@@ -686,7 +686,7 @@ fn trade_order_update_samples_once_after_all_emitted_cycles() {
 
 /// A trade on an order-keyed venue proves the resting orders that cross its
 /// price stale. Their removal reaches the feed as a synthetic book cycle after
-/// the trade, which the BBO samplers read as a BBO change.
+/// the trade, which every book sampler counts as a book change.
 #[test]
 fn book_samplers_on_a_trade_that_removes_stale_orders() {
     let json = r#"{
@@ -750,7 +750,7 @@ fn book_samplers_on_a_trade_that_removes_stale_orders() {
 
     assert_eq!(
         signal_sampling.to_csv(),
-        "timestamp,BookSampler:any,BookSampler:bbo,best_bid_price_0\n100,1,1,10.000000\n200,0,1,\n"
+        "timestamp,BookSampler:any,BookSampler:bbo,best_bid_price_0\n100,1,1,10.000000\n200,1,1,\n"
     );
 }
 

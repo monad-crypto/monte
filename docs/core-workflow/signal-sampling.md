@@ -31,10 +31,10 @@ from algo_trading.signal_sampling import (
 ```
 
 - `BookSampler`: samples book updates for one instrument. It can match every
-  book update, best price changes only, or best price/quantity changes. The
-  best price and best price/quantity modes read the feed, so a trade that
-  cleans the book and moves its best bid or offer counts as a change in that
-  trade's packet; matching every book update counts source book updates only.
+  book update, best price changes only, or best price/quantity changes. A
+  trade that changes the book, by cleaning a level or proving resting orders
+  stale, counts as a book update in that trade's packet, and as a best price or
+  best price/quantity change when it moves the best bid or offer.
   By default, matching book updates are coalesced into one row at the end of
   the packet; set `intra_packet=True` to write one row for each matching
   market-data update. On aggregate venues that publish multi-level book
