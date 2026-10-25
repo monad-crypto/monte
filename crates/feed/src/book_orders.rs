@@ -19,6 +19,10 @@ use std::sync::Arc;
 pub struct BookOrders(Arc<[BookOrder]>);
 
 impl BookOrders {
+    /// Appends one order, rebuilding the shared slice. Building a level from
+    /// scratch gathers its orders into a `Vec` and goes through
+    /// `FeedBookLevel::new` instead, which rebuilds once rather than once per
+    /// order.
     pub fn push(&mut self, order: BookOrder) {
         self.edit(|orders| orders.push(order));
     }

@@ -245,19 +245,21 @@ impl DrakeOrderBookState {
     }
 
     fn feed_levels(&self, side: Side) -> Vec<FeedBookLevel> {
-        let mut levels: Vec<FeedBookLevel> = Vec::new();
+        // Gather each level's orders before building it: a level holds its
+        // orders in a shared slice, which one `push` at a time rebuilds per
+        // order.
+        let mut levels: Vec<(f64, Vec<BookOrder>)> = Vec::new();
         for order in self.orders.values().filter(|order| order.side == side) {
-            if let Some(level) = levels.iter_mut().find(|level| level.price == order.price) {
-                level
-                    .orders
-                    .push(BookOrder::new(order.order_id.to_string(), order.size));
-            } else {
-                levels.push(FeedBookLevel::new(
-                    order.price,
-                    vec![BookOrder::new(order.order_id.to_string(), order.size)],
-                ));
+            let book_order = BookOrder::new(order.order_id.to_string(), order.size);
+            match levels.iter_mut().find(|(price, _)| *price == order.price) {
+                Some((_, orders)) => orders.push(book_order),
+                None => levels.push((order.price, vec![book_order])),
             }
         }
+        let mut levels: Vec<FeedBookLevel> = levels
+            .into_iter()
+            .map(|(price, orders)| FeedBookLevel::new(price, orders))
+            .collect();
         match side {
             Side::Buy => levels.sort_by(|left, right| {
                 right

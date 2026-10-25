@@ -575,19 +575,25 @@ impl PerplMarketState {
         let levels = |side| {
             let mut orders: Vec<_> = self.orders.values().filter(|o| o.side == side).collect();
             orders.sort_by_key(|o| (o.queue_sequence, o.account_id, o.order_id));
-            let mut levels: BTreeMap<&BigUint, FeedBookLevel> = BTreeMap::new();
+            // Gather each level's orders before building it: a level holds
+            // its orders in a shared slice, which one `push` at a time
+            // rebuilds per order.
+            let mut levels: BTreeMap<&BigUint, (f64, Vec<FeedBookOrder>)> = BTreeMap::new();
             for order in orders {
                 levels
                     .entry(&order.price_raw)
-                    .or_insert_with(|| FeedBookLevel::new(order.price, Vec::new()))
-                    .orders
+                    .or_insert_with(|| (order.price, Vec::new()))
+                    .1
                     .push(FeedBookOrder {
                         order_id: Some(perpl_order_id(order.account_id, order.order_id).into()),
                         quantity: order.lot,
                         queue_sequence: Some(order.queue_sequence),
                     });
             }
-            let mut levels: Vec<_> = levels.into_values().collect();
+            let mut levels: Vec<_> = levels
+                .into_values()
+                .map(|(price, orders)| FeedBookLevel::new(price, orders))
+                .collect();
             if side == BookSide::Buy {
                 levels.reverse();
             }

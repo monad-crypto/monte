@@ -265,20 +265,27 @@ impl DrakeMarketState {
         let levels = |side| -> Result<Vec<FeedBookLevel>> {
             let mut orders: Vec<_> = self.orders.values().filter(|o| o.side == side).collect();
             orders.sort_by_key(|o| o.queue_sequence);
-            let mut levels: BTreeMap<BigUint, FeedBookLevel> = BTreeMap::new();
+            // Gather each level's orders before building it: a level holds
+            // its orders in a shared slice, which one `push` at a time
+            // rebuilds per order.
+            let mut levels: BTreeMap<BigUint, (f64, Vec<algo_mm_feed::BookOrder>)> =
+                BTreeMap::new();
             for order in orders {
                 let price = scaled_biguint_to_f64(&order.price_raw, &config.price_scale)?;
                 let quantity = scaled_biguint_to_f64(&order.size_raw, &config.size_scale)?;
                 let level = levels
                     .entry(order.price_raw.clone())
-                    .or_insert_with(|| FeedBookLevel::new(price, Vec::new()));
-                level.orders.push(algo_mm_feed::BookOrder {
+                    .or_insert_with(|| (price, Vec::new()));
+                level.1.push(algo_mm_feed::BookOrder {
                     order_id: Some(order.order_id.to_string().into()),
                     quantity,
                     queue_sequence: Some(order.queue_sequence),
                 });
             }
-            let mut levels: Vec<_> = levels.into_values().collect();
+            let mut levels: Vec<_> = levels
+                .into_values()
+                .map(|(price, orders)| FeedBookLevel::new(price, orders))
+                .collect();
             if side == Side::Buy {
                 levels.reverse();
             }

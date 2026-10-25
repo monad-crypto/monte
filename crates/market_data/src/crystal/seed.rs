@@ -176,18 +176,28 @@ pub(super) fn seed_snapshot(
         Side::Sell => order.size_raw as f64 / 10_f64.powi(market.base_decimals as i32),
     };
     let build = |side: Side| -> Vec<FeedBookLevel> {
-        let mut levels: Vec<FeedBookLevel> = Vec::new();
+        // Gather each level's orders before building it: a level holds its
+        // orders in a shared slice, which one `push` at a time rebuilds per
+        // order.
+        let mut levels: Vec<(f64, Vec<BookOrder>)> = Vec::new();
         for order in orders.iter().filter(|order| order.side == side) {
             let price = market.price(order.price_raw);
             let book_order = BookOrder::new(
                 format!("{}:{}", order.price_raw, order.order_id),
                 base(order, price),
             );
-            match levels.iter_mut().find(|level| level.price == price) {
-                Some(level) => level.orders.push(book_order),
-                None => levels.push(FeedBookLevel::new(price, vec![book_order])),
+            match levels
+                .iter_mut()
+                .find(|(level_price, _)| *level_price == price)
+            {
+                Some((_, orders)) => orders.push(book_order),
+                None => levels.push((price, vec![book_order])),
             }
         }
+        let mut levels: Vec<FeedBookLevel> = levels
+            .into_iter()
+            .map(|(price, orders)| FeedBookLevel::new(price, orders))
+            .collect();
         match side {
             Side::Buy => levels.sort_by(|a, b| b.price.total_cmp(&a.price)),
             Side::Sell => levels.sort_by(|a, b| a.price.total_cmp(&b.price)),
