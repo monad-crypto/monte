@@ -89,8 +89,10 @@ from algo_trading.signal_sampling import (
   after `length` future packets that contain a best bid or offer price change
   for `instrument`. Synthetic book updates are ignored.
 - `BBOQuantityChangeLookahead(signal, instrument, length)`: snapshots `signal`
-  after `length` future packets that contain a size update on the best bid or
-  offer for `instrument`. Synthetic book updates are ignored.
+  after `length` future packets that change the price or quantity of the best
+  bid or offer for `instrument`, as the feed holds it, whether a book snapshot,
+  a level change, or an order update made the change. Synthetic book updates
+  are ignored.
 - `VolumeLookahead(signal, instrument, volume)`: snapshots `signal` after
   cumulative future trade volume for `instrument` reaches `volume`.
 - `SignalLookahead(observation_signal, clock_signal, threshold_signal)`:

@@ -6,12 +6,12 @@ use crate::{
     samplers::SamplerNode,
 };
 use algo_mm_config::SignalSamplingConfig;
-use algo_mm_core::{InstrumentId, Side, SignalId, Timestamp};
+use algo_mm_core::{InstrumentId, SignalId, Timestamp};
 use algo_mm_engine::{
     ClockTick, EventLoopClockConfig, EventLoopHandler, MarketDataEngine, MarketDataEngineCycle,
     MarketDataPacket,
 };
-use algo_mm_feed::{BookUpdate, Feed};
+use algo_mm_feed::Feed;
 use algo_mm_signals::SignalNotification;
 use anyhow::{Result, anyhow, bail};
 #[cfg(feature = "profiling")]
@@ -257,13 +257,6 @@ impl SampleBbo {
     pub(crate) fn same_prices(&self, other: &Self) -> bool {
         self.bid.map(|(price, _)| price) == other.bid.map(|(price, _)| price)
             && self.ask.map(|(price, _)| price) == other.ask.map(|(price, _)| price)
-    }
-
-    pub(crate) fn best_price(&self, side: Side) -> Option<f64> {
-        match side {
-            Side::Buy => self.bid.map(|(price, _)| price),
-            Side::Sell => self.ask.map(|(price, _)| price),
-        }
     }
 
     pub(crate) fn has_level(&self) -> bool {
@@ -717,19 +710,9 @@ impl SignalSamplingProcess {
         if !self.has_bbo_price_change_lookaheads && !self.has_bbo_quantity_change_lookaheads {
             return;
         }
-        let (feed, is_synthetic, book_updates): (&Feed, bool, &[BookUpdate]) = match cycle {
-            MarketDataEngineCycle::Book { update, .. } => (
-                &update.feed,
-                update.is_synthetic,
-                update
-                    .update
-                    .as_ref()
-                    .map(std::slice::from_ref)
-                    .unwrap_or(&[]),
-            ),
-            MarketDataEngineCycle::MultiLevelBook { update, .. } => {
-                (&update.feed, false, update.updates.as_slice())
-            }
+        let (feed, is_synthetic): (&Feed, bool) = match cycle {
+            MarketDataEngineCycle::Book { update, .. } => (&update.feed, update.is_synthetic),
+            MarketDataEngineCycle::MultiLevelBook { update, .. } => (&update.feed, false),
             MarketDataEngineCycle::Trade { .. } => {
                 return;
             }
@@ -750,18 +733,11 @@ impl SignalSamplingProcess {
             .as_ref()
             .map(|last| !last.same_prices(&bbo))
             .unwrap_or(true);
-        let quantity_changed = if book_updates.is_empty() {
-            previous.is_none() && bbo.has_level()
-        } else {
-            book_updates.iter().any(|book_update| {
-                book_update.qty_before != book_update.qty_after
-                    && (book_update.level == Some(0)
-                        || previous
-                            .as_ref()
-                            .and_then(|last| last.best_price(book_update.side))
-                            == Some(book_update.price)
-                        || bbo.best_price(book_update.side) == Some(book_update.price))
-            })
+        // Read from the feed, as BookSampler's quantity mode is, so a book
+        // snapshot counts as well as a level or order change.
+        let quantity_changed = match &previous {
+            Some(last) => last != &bbo,
+            None => bbo.has_level(),
         };
 
         if self.has_bbo_price_change_lookaheads
