@@ -77,7 +77,7 @@ not interchangeable. On the live stream a book snapshot carries
 | --- | --- | --- |
 | Produced by | our on-chain recorder, `venue.live_snapshot()` | the venue itself |
 | Venues | order-keyed only | level venues |
-| Cadence | every round UTC minute | the venue's own; Binance partial depth ~10/s, Bybit and OKX on subscribe |
+| Cadence | every round UTC minute | the venue's own: every book message on Binance, Hyperliquid, Databento, and HelloTrade; only on subscribe on Bybit, Coinbase, OKX, and Lighter |
 | Purpose | seed and resync a consumer | that venue's normal way of publishing a book |
 
 A book snapshot is published **in band**, on the instrument's own subject,

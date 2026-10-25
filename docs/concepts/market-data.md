@@ -10,6 +10,8 @@ the same feed and signal path.
 - [Instruments](#instruments)
 - [Packets And Updates](#packets-and-updates)
 - [Exchange Feed Semantics](#exchange-feed-semantics)
+  - [What a recorder's listeners receive](#what-a-recorders-listeners-receive)
+  - [How far a book reaches](#how-far-a-book-reaches)
 - [Feed State](#feed-state)
 - [Adjusting Books for Trades](#adjusting-books-for-trades)
 - [Removing Stale Orders in Order-by-Order Sources](#removing-stale-orders-in-order-by-order-sources)
@@ -54,8 +56,10 @@ drives the corrections described in later sections. It was last reviewed on
 Sources fall into two feed models:
 
 - **Coalesced level books (centralized exchanges).** The book is published as
-  aggregate price levels: an initial snapshot followed by incremental level
-  updates, throttled or coalesced to a cadence. Public trades arrive on a
+  aggregate price levels, throttled or coalesced to a cadence: either a whole
+  top-of-book snapshot in every message, or one snapshot followed by level
+  updates. [What a recorder's listeners receive](#what-a-recorders-listeners-receive)
+  says which venue does which. Public trades arrive on a
   separate stream. Because the two streams are independent, a trade can arrive
   before the next book update that removes or reduces the displayed level. This
   is the timing gap that [Adjusting Books for Trades](#adjusting-books-for-trades)
@@ -72,24 +76,82 @@ Sources fall into two feed models:
   Crystal use this model. Because events can in principle be missed, these feeds get the
   [stale-order safeguard](#removing-stale-orders-in-order-by-order-sources).
 
-| Venue | Instrument examples | Feed model | Feeds / channels used | Publish behavior |
-| --- | --- | --- | --- | --- |
-| Binance | `BINANCE.MONUSDTP` | Coalesced level book | Multiple streams on one connection: partial depth and trades. Current code uses top-20 depth at `100ms`. | Partial-depth streams publish the top levels as a pulsed snapshot at a fixed cadence. Trade streams publish raw trades separately. |
-| Bybit | `BYBIT.MONUSDTP` | Coalesced level book | `orderbook.50.<symbol>` and `publicTrade.<symbol>`. | A level-50 snapshot followed by incremental deltas, pushed at high frequency when the book changes. Trade messages are pushed separately and may contain multiple trades. |
-| Coinbase | `COINBASE.MONUSD` | Coalesced level book | `level2`, `market_trades`, and `heartbeats`. | `level2` provides a snapshot plus absolute-quantity level updates and guarantees delivery of book updates. `market_trades` is a separate trade feed batched on a short interval. Coinbase trade `side` is the maker side. |
-| Hyperliquid | `HYPERLIQUID.MONUSDCP` | Snapshot/block level book | `l2Book`, `bbo`, and `trades`. | `l2Book` publishes full book snapshots and is snapshot/block oriented. `bbo` only publishes when the BBO changes on a block. Trades arrive on a separate feed. |
-| Lighter | `LIGHTER.MONUSDCP` | Coalesced level book | `order_book/{market_index}` and `trade/{market_index}`. | Order-book changes are batched at a short interval. Trade data is published separately; observed data often has a book update in the same packet or immediately after a trade. |
-| OKX | `OKX.MONUSDTP` | Coalesced level book | `books` and `trades`. | `books` publishes an initial 400-depth snapshot and then absolute level updates at a short fixed cadence. Trades are pushed whenever trades occur and may be aggregated. |
-| Crystal | `CRYSTAL.MONUSDC` | Order-by-order (on-chain) | Monad `monadNewHeads` (finalized blocks); on-chain `OrdersUpdated` and `Fill` logs. | Decodes per-order place/cancel/decrease from `OrdersUpdated` and combined trade+order updates from each `Fill` (the aggregate `Trade` log is dropped). Replay seeds from periodic per-order snapshots reconstructed by an on-chain FIFO linked-list walk. |
-| Drake | `DRAKE.MONAUSDP` | Order-by-order (on-chain) | Monad `monadNewHeads` (finalized blocks); on-chain order events. | Same shape as Kuru and Perpl: typed order add/change/cancel deltas plus combined fills. |
-| Kuru | `KURU.MONUSDC` | Order-by-order (on-chain) | Monad `monadNewHeads` (finalized blocks); on-chain order and trade events. | Emits incremental `OrderBookUpdate` deltas per source event (create, flip-create, cancel, trade) and pulsed full snapshots at minute boundaries. A trade arrives combined with its book delta in one update. |
-| Perpl | `PERPL.MONAUSDP` | Order-by-order (on-chain) | Monad `monadNewHeads` (finalized blocks); on-chain order lifecycle events. | Emits incremental order deltas per source event (placement, change, cancellation, authority cancel, expiry) plus periodic snapshots. Maker fills arrive as a combined order-and-trade update. Note `OrderExpired` is a source-driven event, distinct from the inferred stale-order removal below. |
+### What a recorder's listeners receive
 
+A recorder publishes on `md.<exchange>.<instrument>.<channel>`, one envelope
+for each message it takes from a venue, or for each finalized block on chain.
+Every book message is one of three kinds:
 
-Two additional sources have recorders but are not in the table above:
-**Databento** (top-of-book L1 plus trades) and **HelloTrade** (public snapshots
-plus trades over WebSocket). Both produce the same normalized packets and
-resolve to `SourceExchange::Other`.
+- **Book snapshot.** The whole book, as far as it reaches. A listener replaces
+  whatever book it held.
+- **Level delta.** One price level's new absolute quantity; `0` removes the
+  level. It carries no before-quantity, so it only means something against a
+  book the listener already holds.
+- **Order update.** One resting order placed, changed, or removed. On-chain
+  venues only.
+
+Trades are separate messages, except on chain, where a fill arrives combined
+with the order change it causes.
+
+The centralized venues differ mainly in whether a listener ever gets a whole
+book after the recorder starts:
+
+| Venue | Venue channels | Book messages | Whole book | Book messages a second | Trades |
+| --- | --- | --- | --- | --- | --- |
+| Binance | `<symbol>@depth20@100ms` and `<symbol>@trade` | A snapshot of the top 20 levels a side, every time | Every book message | At most 10; about 9 on ETH perp, 3 on MON perp | Each trade separately |
+| Hyperliquid | `l2Book`, `bbo`, and `trades` | A snapshot of the top 20 levels a side, every time. `bbo` reaches listeners as a status message with no prices | Every book message | About 4 on ETH, 2 on MON | A separate feed |
+| Databento | `MBP-1` and `Trades` | A snapshot of the best bid and ask, every time | Every book message | Not measured | A separate feed |
+| HelloTrade | `orderbook` and `trades` | A snapshot of about 10 levels a side, every time | Every book message | About 0.2 on BTC | A separate feed |
+| Bybit | `orderbook.50.<symbol>` and `publicTrade.<symbol>` | One snapshot of 50 levels a side, then level deltas | Only when the recorder subscribes | About 30 on ETH perp, 5 on MON perp | A message may hold several trades |
+| Coinbase | `level2`, `market_trades`, and `heartbeats` | One snapshot of the whole book, then level deltas. The venue guarantees delivery of book updates | Only when the recorder subscribes | About 15 on ETH, 4 on MON | Batched on a short interval. Coinbase trade `side` is the maker side |
+| OKX | `books` and `trades` | One snapshot of 400 levels a side, then level deltas. Before 2026-07-04 the recorder used `books5`: a snapshot of 5 levels a side every time | Only when the recorder subscribes | About 10 on ETH swap, 3 on MON swap | May be aggregated |
+| Lighter | `order_book/{market_index}` and `trade/{market_index}` | One snapshot of the book, not capped by the subscription, then level deltas | Only when the recorder subscribes | About 15 on ETH, 1 on MON | Often in the same packet as, or just before, the book update it causes |
+
+A recorder subscribes when it starts. It exits when its WebSocket closes, and
+systemd restarts it 5 seconds later, so a dropped connection also brings a new
+snapshot. Between those, Bybit, Coinbase, OKX, and Lighter send no snapshot: a
+listener that starts later never sees one and builds its book from level deltas
+alone. See [How each venue seeds](../architecture/market-data-feeds.md#how-each-venue-seeds).
+
+The on-chain venues send order updates, plus a book snapshot the recorder
+builds itself (marked `"recorder": true`, holding each order) when it starts,
+when a market joins, and on every UTC minute:
+
+| Venue | Chain events decoded | Book messages |
+| --- | --- | --- |
+| Crystal | `OrdersUpdated` and `Fill` logs | Order updates for place, cancel, and decrease, and a combined trade and order update for each `Fill`; the aggregate `Trade` log is dropped. With no archived snapshot to resume from, the recorder builds its book by walking the chain's FIFO order lists |
+| Drake | Order events | Order updates for add, change, and cancel, plus combined fills |
+| Kuru | Order and trade events | An `OrderBookUpdate` per source event: create, flip-create, cancel, and trade, with a trade combined with its order change |
+| Perpl | Order lifecycle events | Order updates for placement, change, cancellation, authority cancel, and expiry, plus maker fills as combined trade and order updates. `OrderExpired` comes from the venue, unlike the inferred stale-order removal below |
+
+Rates were measured on 2026-10-24 recordings, as were the depths below.
+
+### How far a book reaches
+
+The number of levels is set by the venue, but how far they reach from the
+midpoint depends on the symbol. Levels a side, and the distance of the
+farthest level from the midpoint:
+
+| Venue | BTC | ETH | MON |
+| --- | --- | --- | --- |
+| Binance perp | 20, about 1 bp | 20, about 1 bp | 20, about 90 bps |
+| Bybit perp | 50, about 2 bps | 50, about 2 bps | 50, about 240 bps |
+| Coinbase | about 20,500; bids reach near zero | 6,500 bids and 13,100 asks; bids reach near zero | 450 bids and 800 asks; bids reach about 7,700 bps |
+| Hyperliquid perp | 20, about 2 bps | 20, about 8 bps | 20, about 15 to 19 bps |
+| Lighter perp | 385 or more, 1,200 bps or more | 290 or more, 500 bps or more | 22 or more, 460 bps or more |
+| OKX swap | 400, about 7 bps | 400, about 17 bps | 400, about 2,100 to 2,800 bps |
+| OKX spot | 400, about 16 to 21 bps | 400, about 32 to 37 bps | 340 to 400, about 4,500 to 9,500 bps |
+
+Coinbase and OKX figures come from the snapshot sent when the recorder last
+subscribed. Lighter sent no snapshot in the measured window, so its figures
+count only the levels that changed and are lower bounds.
+
+Replay and the strategy keep a level venue's book only within
+`max_book_depth_bps` of the midpoint, 200 bps by default; see
+[Feed settings](strategies/README.md#feed-settings). That leaves Coinbase,
+Lighter, and OKX MON books much shallower than the venue sends.
+
+Databento and HelloTrade resolve to `SourceExchange::Other`.
 
 Relevant public documentation:
 
