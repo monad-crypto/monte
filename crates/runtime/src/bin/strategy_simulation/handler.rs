@@ -15,7 +15,7 @@ use algo_mm_strategy::{
     StrategyEngineCycle, StrategyEngineOrderEventCycle, StrategyMetrics, StrategyRunner,
 };
 use anyhow::{Result, anyhow};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 pub(crate) struct SimulationReplayHandler {
     pub(crate) runner:
@@ -476,6 +476,9 @@ impl SimulationStrategyCase {
 pub(crate) struct MultiSimulationReplayHandler {
     pub(crate) market_data: MarketDataEngine,
     pub(crate) cases: Vec<SimulationStrategyCase>,
+    /// Every signal any case reads, deduped once. Cases in a sweep mostly
+    /// share ids, and `snapshots()` runs on every packet and venue poll.
+    fair_value_signal_ids: Vec<SignalId>,
     pub(crate) start_ns: Timestamp,
     pub(crate) packets_in_window: usize,
     #[cfg(feature = "profiling")]
@@ -495,9 +498,17 @@ impl MultiSimulationReplayHandler {
         let mut profile = SimulationHandlerProfile::default();
         #[cfg(feature = "profiling")]
         profile.set_enabled(profile_enabled);
+        let fair_value_signal_ids = cases
+            .iter()
+            .flat_map(|case| case.runner.engine.fair_value_signal_ids())
+            .cloned()
+            .collect::<BTreeSet<_>>()
+            .into_iter()
+            .collect();
         Self {
             market_data,
             cases,
+            fair_value_signal_ids,
             start_ns,
             packets_in_window: 0,
             #[cfg(feature = "profiling")]
@@ -507,11 +518,8 @@ impl MultiSimulationReplayHandler {
 
     /// Snapshots of the signals any case reads, not the whole graph.
     pub(crate) fn fair_value_snapshots(&self) -> BTreeMap<SignalId, SignalSnapshot> {
-        self.market_data.signal_snapshots_for(
-            self.cases
-                .iter()
-                .flat_map(|case| case.runner.engine.fair_value_signal_ids()),
-        )
+        self.market_data
+            .signal_snapshots_for(&self.fair_value_signal_ids)
     }
 
     fn snapshots(&mut self) -> BTreeMap<SignalId, SignalSnapshot> {
