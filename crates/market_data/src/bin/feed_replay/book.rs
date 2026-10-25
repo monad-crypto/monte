@@ -48,18 +48,10 @@ pub(crate) fn feed_book_level_to_string(level_idx: usize, level: &FeedBookLevel)
     }
 }
 
+/// A level venue's levels hold one unnamed order standing for the whole
+/// level, so there are no orders to list.
 fn is_level_granularity(level: &FeedBookLevel) -> bool {
-    level.orders.iter().all(|order| match &order.order_id {
-        Some(order_id) => is_synthetic_level_order_id(order_id.as_str()),
-        None => true,
-    })
-}
-
-fn is_synthetic_level_order_id(order_id: &str) -> bool {
-    matches!(
-        order_id.split_once(':').map(|(prefix, _)| prefix),
-        Some("binance-level" | "bybit-level" | "coinbase-level" | "lighter-level" | "okx-level")
-    )
+    level.orders.iter().all(|order| order.order_id.is_none())
 }
 
 fn order_details(level: &FeedBookLevel) -> String {
@@ -88,20 +80,10 @@ mod tests {
     use algo_mm_feed::BookOrder;
 
     #[test]
-    fn feed_book_level_to_string_omits_synthetic_level_orders() {
+    fn feed_book_level_to_string_omits_aggregate_orders() {
         let aggregate = FeedBookLevel::aggregate(10.0, 2.0);
-        let synthetic = FeedBookLevel::new(
-            10.0,
-            vec![BookOrder::new("binance-level:10.000000000000", 2.0)],
-        );
-        let lighter_synthetic = FeedBookLevel::new(
-            10.0,
-            vec![BookOrder::new("lighter-level:10.000000000000", 2.0)],
-        );
 
         assert!(!feed_book_level_to_string(0, &aggregate).contains("orders=["));
-        assert!(!feed_book_level_to_string(0, &synthetic).contains("orders=["));
-        assert!(!feed_book_level_to_string(0, &lighter_synthetic).contains("orders=["));
     }
 
     #[test]

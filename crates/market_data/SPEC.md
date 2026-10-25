@@ -157,8 +157,8 @@ close on even interval boundaries, and closed files are finalized from
 Coinbase's `side`/`price_level`/`new_quantity` price-level updates, where
 `new_quantity` is the new aggregate quantity at that price and zero removes the
 level. Coinbase public `level2` data does not expose order ids or per-order
-quantities, so replay uses one synthetic order per aggregate price level when
-feeding the common book API.
+quantities, so replay gives each price level one unnamed aggregate order, as
+the live stream does.
 
 `Trade` rows are public trade prints from the `market_trades` feed. Coinbase
 documents the market-trade `side` field as the maker side, and the

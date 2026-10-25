@@ -4,7 +4,7 @@
 //! Each records a book snapshot, absolute level changes, and trades, and
 //! their schemas share that payload union; only a trade's extra fields
 //! differ by venue. Replay reads the same payload back in
-//! `replay::level_book`.
+//! `replay::level_archive`.
 
 use crate::live_publish::{LiveBookLevel, LiveMarketDataUpdate};
 use crate::recorder_common::side_avro_enum;
@@ -121,9 +121,9 @@ impl<T: TradeExtra> LevelPayload<T> {
 }
 
 impl<T> LevelPayload<T> {
-    /// The live stream carries the venue's levels as sent, without the
-    /// before quantity or level index replay synthesizes: a live consumer's
-    /// feed works those out from its own book.
+    /// The live stream carries the venue's levels as sent, without a before
+    /// quantity or level index, and replay builds the same updates
+    /// (`LevelEvent::into_updates`).
     pub(crate) fn live_updates(self, trade_side: ArchivedTradeSide) -> Vec<LiveMarketDataUpdate> {
         match self {
             Self::Snapshot { bids, asks } => vec![LiveMarketDataUpdate::BookSnapshot {

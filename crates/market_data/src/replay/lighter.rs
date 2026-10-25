@@ -1,5 +1,5 @@
 use super::continuation::ReplayContinuation;
-use super::level_book::{LevelArchive, load_level_packets};
+use super::level_archive::{LevelArchive, load_level_packets};
 use crate::level_events::ArchivedTradeSide;
 use algo_mm_core::{InstrumentId, Timestamp};
 use algo_mm_engine::MarketDataPacket;
@@ -16,7 +16,6 @@ use super::canonical_market_data_config_path;
 
 const ARCHIVE: LevelArchive = LevelArchive {
     venue: "Lighter",
-    order_id_prefix: "lighter-level",
     received_timestamp_field: 6,
     payload_field: 10,
     trade_side: ArchivedTradeSide::Aggressor,

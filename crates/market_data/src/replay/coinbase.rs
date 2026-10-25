@@ -1,5 +1,5 @@
 use super::continuation::ReplayContinuation;
-use super::level_book::{LevelArchive, load_level_packets};
+use super::level_archive::{LevelArchive, load_level_packets};
 use algo_mm_core::{InstrumentId, Timestamp};
 use algo_mm_engine::MarketDataPacket;
 use anyhow::{Context, Result, anyhow};
@@ -15,7 +15,6 @@ use super::canonical_market_data_config_path;
 
 const ARCHIVE: LevelArchive = LevelArchive {
     venue: "Coinbase",
-    order_id_prefix: "coinbase-level",
     received_timestamp_field: 4,
     payload_field: 6,
     trade_side: crate::coinbase::TRADE_SIDE,

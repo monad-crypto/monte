@@ -1,5 +1,6 @@
 use algo_mm_config::StrategyConfig;
 use algo_mm_core::{InstrumentId, Timestamp};
+use algo_mm_engine::is_level_venue;
 use anyhow::{Context, Result, bail};
 use serde::Deserialize;
 use std::{
@@ -117,6 +118,19 @@ impl SimulationSpec {
         }
         if self.simulators.is_empty() {
             bail!("simulation requires at least one simulator");
+        }
+        // The simulator queues behind venue order ids, which a level venue
+        // does not have: its orders would join an empty queue and fill on
+        // every trade at their price.
+        if let Some(simulator) = self
+            .simulators
+            .iter()
+            .find(|simulator| is_level_venue(&simulator.instrument))
+        {
+            bail!(
+                "cannot simulate {}: the simulator models order-by-order venues only",
+                simulator.instrument
+            );
         }
         Ok(())
     }
@@ -436,6 +450,43 @@ mod tests {
         let message = format!("{error:#}");
 
         assert!(message.contains("unknown field `pnl_mark_signal`"));
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn rejects_a_simulator_on_a_level_venue() {
+        let dir = test_dir("rejects-level-venue-simulator");
+        let strategy_path = dir.join("strategy.json");
+        let simulation_path = dir.join("simulation.json");
+        std::fs::write(&strategy_path, minimal_strategy_json()).unwrap();
+        std::fs::write(
+            &simulation_path,
+            r#"{
+              "strategy_path": "strategy.json",
+              "market_data_root": "/data/market_data",
+              "instruments": ["KURU.MONUSDC", "BINANCE.MONUSDTP"],
+              "start_ns": 1,
+              "end_ns": 2,
+              "default_tick_size": 0.000001,
+              "simulators": [
+                {"instrument": "KURU.MONUSDC"},
+                {"instrument": "BINANCE.MONUSDTP"}
+              ],
+              "output": {
+                "actions_csv": "actions.csv",
+                "responses_csv": "responses.csv"
+              }
+            }"#,
+        )
+        .unwrap();
+
+        let error = SimulationSpec::from_path(&simulation_path).unwrap_err();
+        let message = format!("{error:#}");
+
+        assert!(
+            message.contains("cannot simulate BINANCE.MONUSDTP"),
+            "{message}"
+        );
         std::fs::remove_dir_all(dir).unwrap();
     }
 
