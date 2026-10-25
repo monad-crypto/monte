@@ -3,6 +3,7 @@
 //! them from the source tree on every page load instead.
 
 use anyhow::{Context, Result};
+use std::borrow::Cow;
 use std::fs;
 use std::path::Path;
 use std::sync::LazyLock;
@@ -59,6 +60,19 @@ pub(crate) static INDEX_HTML: LazyLock<String> = LazyLock::new(|| {
         })
         .collect()
 });
+
+/// Show the mode from server configuration, independent of browser state.
+pub(crate) fn with_read_only_tag(page: &str, read_only: bool) -> Cow<'_, str> {
+    if read_only {
+        Cow::Owned(page.replacen(
+            "class=\"read-only-tag\" hidden",
+            "class=\"read-only-tag\"",
+            1,
+        ))
+    } else {
+        Cow::Borrowed(page)
+    }
+}
 
 /// The page as the source tree this binary was built from has it now, so a UI
 /// edit shows on the next refresh without a rebuild or restart.

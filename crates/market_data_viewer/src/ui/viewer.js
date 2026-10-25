@@ -265,7 +265,7 @@ els.strategyPanel.addEventListener("change", event => {
 });
 
 els.strategyPanel.addEventListener("pointerdown", event => {
-  if (event.target.closest("[data-strategy-control], button[data-strategy-action]")) {
+  if (event.target.closest("[data-strategy-control], button, a[href]")) {
     markStrategyPanelInteraction();
   }
 });
@@ -402,7 +402,8 @@ function renderStrategyPanel({ force = false } = {}) {
 
 function strategyPanelHasActiveControl() {
   const active = document.activeElement;
-  return Boolean(active && els.strategyPanel.contains(active) && active.closest("[data-strategy-control]"))
+  // Keep links in the DOM through pointer clicks and keyboard activation.
+  return Boolean(active && els.strategyPanel.contains(active) && active.closest("[data-strategy-control], a[href]"))
     || Date.now() < strategyPanelInteractionUntil;
 }
 
@@ -544,7 +545,7 @@ function renderStrategyRow(strategy) {
     </td>
     <td>
       <div class="strategy-identity">
-        <span class="mode-badge">${escapeHtml(strategy.mode)}</span>
+        <span class="mode-badge${strategy.mode === "Stopped" ? " stopped" : ""}">${escapeHtml(strategy.mode)}</span>
         ${feedsBadge}
       </div>
     </td>
@@ -990,24 +991,46 @@ function renderLadder(instrument) {
   // Until a snapshot arrives the ladder holds only what was published since
   // this viewer connected, so it reads as a thin book rather than the market.
   const unseeded = book != null && book.valid === false;
-  const body = book ? renderBookRows(book) : `<div class="waiting">waiting for data</div>`;
+  const orderLevels = orderLevelsForInstrument(instrument);
+  const body = book ? renderBookRows(book, orderLevels) : `<div class="waiting">waiting for data</div>`;
   return `<section class="ladder${unseeded ? " unseeded" : ""}">
     <div class="ladder-header">
       <div class="instrument">${escapeHtml(instrument)}</div>
       <button class="remove" type="button" data-instrument="${escapeHtml(instrument)}" title="Remove ladder" aria-label="Remove ladder">×</button>
       <div class="ladder-meta">${escapeHtml(meta || feed.feed_id || "")}</div>
+      ${hasRunningStrategyOnExchange(instrument) ? renderOrderTotals(orderLevels) : ""}
     </div>
     ${unseeded ? `<div class="unseeded-note">not seeded &middot; waiting for a snapshot</div>` : ""}
     ${body}
   </section>`;
 }
 
-function renderBookRows(book) {
+function hasRunningStrategyOnExchange(instrument) {
+  const exchange = canonicalInstrument(instrument).split(".")[0];
+  return Array.from(strategies.values()).some(strategy =>
+    strategyTelemetryStatus(strategy).label === "Online"
+    && strategyInstruments(strategy).some(value => value.split(".")[0] === exchange));
+}
+
+function renderOrderTotals(orderLevels) {
+  const totals = { buy: { count: 0, quantity: 0 }, sell: { count: 0, quantity: 0 } };
+  for (const [key, level] of orderLevels) {
+    const total = totals[key.split("|")[0]];
+    if (!total) continue;
+    total.count += level.count;
+    total.quantity += level.quantity;
+  }
+  return `<div class="ladder-order-totals" title="Open strategy orders across all price levels; quantities are remaining base-asset amounts. Includes submitted orders and pending cancels.">
+    <span class="bid-order-total" aria-label="Bids">${totals.buy.count} orders · ${escapeHtml(formatQuantity(totals.buy.quantity))} qty</span>
+    <span class="ask-order-total" aria-label="Offers">${totals.sell.count} orders · ${escapeHtml(formatQuantity(totals.sell.quantity))} qty</span>
+  </div>`;
+}
+
+function renderBookRows(book, orderLevels) {
   const depth = maxLevels || serverBookDepth;
   const asks = (book.asks || []).slice(0, depth).reverse();
   const bids = (book.bids || []).slice(0, depth);
   const levels = [...asks, ...bids];
-  const orderLevels = orderLevelsForInstrument(book.instrument);
   const hasOrders = orderLevels.size > 0;
   const qtyFractionDigits = maxFractionDigits(levels, level => formatQuantity(level.quantity));
   const priceFractionDigits = maxFractionDigits(levels, level => formatPrice(level.price));

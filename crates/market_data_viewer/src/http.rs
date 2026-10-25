@@ -1,7 +1,7 @@
 use crate::config::ViewerConfig;
 use crate::control::send_strategy_control;
 use crate::state::{SharedState, sse_event};
-use crate::ui::{INDEX_HTML, index_html_from_source};
+use crate::ui::{INDEX_HTML, index_html_from_source, with_read_only_tag};
 use anyhow::{Context, Result, bail};
 use std::io::{BufRead, BufReader, Write};
 use std::net::{TcpListener, TcpStream};
@@ -124,7 +124,7 @@ pub(crate) fn handle_http_client(
                 &mut stream,
                 "200 OK",
                 "text/html; charset=utf-8",
-                page.as_bytes(),
+                with_read_only_tag(&page, config.read_only).as_bytes(),
             ),
             Err(error) => send_response(
                 &mut stream,
@@ -137,7 +137,7 @@ pub(crate) fn handle_http_client(
             &mut stream,
             "200 OK",
             "text/html; charset=utf-8",
-            INDEX_HTML.as_bytes(),
+            with_read_only_tag(&INDEX_HTML, config.read_only).as_bytes(),
         ),
         "/state.json" => {
             let body = serde_json::to_vec(&shared.snapshot())?;

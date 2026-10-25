@@ -80,9 +80,21 @@ header {
   font-size: 11px;
 }
 h1 {
+  display: flex;
+  align-items: center;
+  gap: 10px;
   font-size: 15px;
   font-weight: 650;
   margin: 0;
+}
+.read-only-tag {
+  border: 1px solid currentColor;
+  border-radius: 4px;
+  color: var(--warn);
+  font-size: 10px;
+  letter-spacing: 0.05em;
+  padding: 2px 6px;
+  white-space: nowrap;
 }
 button, input, select {
   font: inherit;
@@ -280,6 +292,11 @@ th[aria-sort="descending"] .sort-button::after { content: "▼"; font-size: 9px;
   font-size: 11px;
   font-weight: 750;
   padding: 3px 8px;
+}
+.mode-badge.stopped {
+  background: var(--ask-soft);
+  border-color: var(--ask);
+  color: var(--ask);
 }
 .mode-badge.warn {
   background: transparent;
@@ -559,6 +576,16 @@ button.active {
   gap: 8px;
   grid-column: 1 / -1;
 }
+.ladder-order-totals {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 16px;
+  grid-column: 1 / -1;
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+}
+.bid-order-total { color: var(--bid); }
+.ask-order-total { color: var(--ask); }
 /* A book built from incremental updates alone, with no snapshot behind it. */
 .ladder.unseeded {
   border-color: var(--warn);
