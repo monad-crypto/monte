@@ -51,8 +51,8 @@ impl ExecutionVenue for PartialVenue {
     }
 }
 
-#[test]
-fn partial_batch_failure_preserves_both_legs_until_timing_arrives() {
+/// A Quoter on `KURU.MONUSDC` priced from `REF.MONUSDC`.
+fn engine() -> StrategyEngine {
     let config = StrategyConfig::from_json(
         r#"
         {
@@ -95,15 +95,18 @@ fn partial_batch_failure_preserves_both_legs_until_timing_arrives() {
         "#,
     )
     .unwrap();
-    let engine = StrategyEngine::from_config(
+    StrategyEngine::from_config(
         &config,
         &RuntimeBuildOptions::new(0.01).with_strategy_id("Strategy:runner"),
         &SignalRegistry::with_builtins(),
     )
-    .unwrap();
+    .unwrap()
+}
 
+#[test]
+fn partial_batch_failure_preserves_both_legs_until_timing_arrives() {
     let mut runner = StrategyRunner::new(
-        engine,
+        engine(),
         PartialVenue::default(),
         InMemoryPostTradeSink::new(),
     );
@@ -199,4 +202,52 @@ fn partial_batch_failure_preserves_both_legs_until_timing_arrives() {
         assert_eq!(record.internal_order_id.as_ref().unwrap().as_str(), id);
         assert_eq!(record.lifecycle_timestamps.rpc_submit_done_ts, Some(20));
     }
+}
+
+/// Counts how often the runner reads the venue's action timings.
+#[derive(Default)]
+struct CountingVenue {
+    timing_reads: usize,
+}
+
+impl ExecutionVenue for CountingVenue {
+    fn submit(&mut self, _: SubmitOrderRequest) -> Result<(), ExecutionError> {
+        unreachable!()
+    }
+    fn cancel(&mut self, _: CancelOrderRequest) -> Result<(), ExecutionError> {
+        unreachable!()
+    }
+    fn poll(&mut self) -> Vec<OrderEvent> {
+        Vec::new()
+    }
+    fn defers_action_records_until_timing(&self) -> bool {
+        true
+    }
+    fn poll_action_lifecycle_timestamps(&mut self) -> Vec<TimedActionLifecycle> {
+        self.timing_reads += 1;
+        Vec::new()
+    }
+}
+
+/// The live loop polls the venue at least twice per market-data message, and
+/// nearly every poll finds nothing; such a poll reads the timings once.
+#[test]
+fn a_poll_with_no_events_reads_timings_once() {
+    let mut runner = StrategyRunner::new(
+        engine(),
+        CountingVenue::default(),
+        InMemoryPostTradeSink::new(),
+    );
+
+    assert!(runner.poll_venue().unwrap().is_empty());
+    assert_eq!(runner.venue.timing_reads, 1);
+
+    let (fair_values, books) = (BTreeMap::new(), BTreeMap::new());
+    assert!(
+        runner
+            .poll_venue_with_context(&fair_values, &books)
+            .unwrap()
+            .is_empty()
+    );
+    assert_eq!(runner.venue.timing_reads, 2);
 }

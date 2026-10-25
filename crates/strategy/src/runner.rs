@@ -300,11 +300,17 @@ where
         self.venue.check_health()?;
         let mut cycles = Vec::new();
         let timed_events = self.venue.poll_with_timing();
-        self.write_ready_deferred_action_records()?;
-        for timed_event in timed_events {
-            cycles.push(self.on_timed_order_event(timed_event)?);
+        // With no events there is nothing to write records ahead of and nothing
+        // sent, so the read above covers this poll.
+        if !timed_events.is_empty() {
+            // A timing that arrived since that read can be for one of these
+            // events, and its action record goes before the event's response.
+            self.write_ready_deferred_action_records()?;
+            for timed_event in timed_events {
+                cycles.push(self.on_timed_order_event(timed_event)?);
+            }
+            self.write_ready_deferred_action_records()?;
         }
-        self.write_ready_deferred_action_records()?;
         self.venue.check_health()?;
         Ok(cycles)
     }
@@ -320,11 +326,21 @@ where
         self.venue.check_health()?;
         let mut cycles = Vec::new();
         let timed_events = self.venue.poll_with_timing();
-        self.write_ready_deferred_action_records()?;
-        for timed_event in timed_events {
-            cycles.push(self.on_timed_order_event_with_context(timed_event, fair_values, books)?);
+        // With no events there is nothing to write records ahead of and nothing
+        // sent, so the read above covers this poll.
+        if !timed_events.is_empty() {
+            // A timing that arrived since that read can be for one of these
+            // events, and its action record goes before the event's response.
+            self.write_ready_deferred_action_records()?;
+            for timed_event in timed_events {
+                cycles.push(self.on_timed_order_event_with_context(
+                    timed_event,
+                    fair_values,
+                    books,
+                )?);
+            }
+            self.write_ready_deferred_action_records()?;
         }
-        self.write_ready_deferred_action_records()?;
         self.venue.check_health()?;
         Ok(cycles)
     }
