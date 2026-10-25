@@ -1,20 +1,6 @@
 <body>
 <header>
   <h1>Market Data Viewer</h1>
-  <nav class="tabs" role="tablist" aria-label="View">
-    <button type="button" class="tab" role="tab" data-tab="markets">Markets</button>
-    <button type="button" class="tab" role="tab" data-tab="strategies">Strategies <span class="tab-count" id="strategy-count"></span></button>
-    <button type="button" class="tab" role="tab" data-tab="combined">Combined</button>
-  </nav>
-  <form class="add-form market-only" id="add-form">
-    <input id="instrument-input" list="feed-options" autocomplete="off" placeholder="KURU.MONUSDC">
-    <datalist id="feed-options"></datalist>
-    <button type="submit" title="Add ladder" aria-label="Add ladder">+</button>
-  </form>
-  <label class="levels-control market-only" title="Max book levels">
-    Levels
-    <input class="levels-input" id="levels-input" type="number" min="1" max="200" step="1" inputmode="numeric" aria-label="Max book levels">
-  </label>
   <div class="status">
     <span class="status-dot" id="status-dot"></span>
     <span id="status-text">starting</span>
@@ -22,14 +8,14 @@
   </div>
 </header>
 <main>
-  <!-- Each panel lists the tabs it shows in. Combined puts the strategy grid on
-       top and the lower box below it: markets, with the log on the right. -->
-  <section class="tab-panel" id="strategies-panel" data-tabs="strategies combined" hidden>
-    <div class="strategy-grid-scroll">
+  <details class="strategies-panel" id="strategies-panel" open>
+    <summary>Strategies <span class="strategy-count" id="strategy-count"></span></summary>
+    <div class="strategy-grid-scroll" id="strategy-grid-scroll">
       <table class="strategy-grid">
         <thead id="strategy-grid-head">
           <tr>
             <th class="col-strategy"><button type="button" class="sort-button" data-strategy-sort="strategy">Strategy</button></th>
+            <th><button type="button" class="sort-button" data-strategy-sort="state">State</button></th>
             <th class="col-instruments"><button type="button" class="sort-button" data-strategy-sort="instruments">Instruments</button></th>
             <th><button type="button" class="sort-button" data-strategy-sort="telemetry">Telemetry</button></th>
             <th class="num"><button type="button" class="sort-button" data-strategy-sort="pnl">PnL</button></th>
@@ -45,13 +31,35 @@
         <tbody id="strategy-panel"></tbody>
       </table>
     </div>
-  </section>
+  </details>
+  <div id="strategy-divider" class="strategy-divider" role="separator" tabindex="0"
+       aria-label="Resize strategy table" aria-orientation="horizontal"
+       aria-controls="strategy-grid-scroll" title="Drag to resize; double-click to reset"></div>
   <div class="lower-box">
-    <section class="tab-panel markets-panel" id="markets-panel" data-tabs="markets combined">
-      <div class="available" id="available"></div>
+    <section class="markets-panel" id="markets-panel">
+      <div class="market-toolbar">
+  <div class="market-filter instrument-picker" id="instrument-picker">
+    <div class="filter-trigger">
+      <button type="button" id="instrument-toggle" aria-expanded="false" aria-controls="instrument-menu">Add instrument ▾</button>
+    </div>
+    <div class="filter-menu" id="instrument-menu" hidden>
+      <input type="search" id="instrument-input" autocomplete="off" placeholder="Search instruments" aria-label="Search instruments">
+      <div id="instrument-options"></div>
+    </div>
+  </div>
+        <div class="toolbar-spacer" aria-hidden="true"></div>
+        <div class="available" id="available"></div>
+        <div class="toolbar-spacer" aria-hidden="true"></div>
+        <div class="levels-control" role="group" aria-label="Book levels">
+          <span>Levels</span>
+          <button type="button" id="levels-decrease" aria-label="Show fewer levels">−</button>
+          <input class="levels-input" id="levels-input" type="number" min="1" max="200" step="1" inputmode="numeric" aria-label="Max book levels">
+          <button type="button" id="levels-increase" aria-label="Show more levels">+</button>
+        </div>
+      </div>
       <div class="ladders" id="ladders"></div>
     </section>
-    <section class="tab-panel log-viewer" id="log-viewer" data-tabs="strategies combined" hidden>
+    <section class="log-viewer" id="log-viewer" hidden>
       <div class="log-header">
         <span class="log-title" id="log-title">Log</span>
         <label class="log-option"><input type="checkbox" id="log-errors-only"> Errors only</label>

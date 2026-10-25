@@ -1,9 +1,8 @@
 const URL_PARAM_LEVELS = "levels";
 const URL_PARAM_MARKETS = "markets";
-const URL_PARAM_TAB = "tab";
+const URL_PARAM_STRATEGIES = "strategies";
 const URL_PARAM_LOG = "log";
 const URL_PARAM_SORT = "sort";
-const TABS = ["markets", "strategies", "combined"];
 const LOG_LINE_LIMIT = 2000;
 // Every venue that reports a transaction hash is on Monad mainnet.
 const TX_EXPLORER_URL = "https://monadvision.com/tx/";
@@ -24,12 +23,10 @@ let serverBookDepth = 50;
 let maxLevels = initialMaxLevels();
 let maxLevelsIsUserSet = urlHasParam(URL_PARAM_LEVELS);
 let viewerClockOffsetMs = 0;
-let renderedDatalistKey = "";
-let pendingAvailableRender = false;
+let renderedInstrumentKey = "";
 let emptyLaddersRendered = false;
 let strategyPanelRenderDeferred = false;
 let strategyPanelInteractionUntil = 0;
-let activeTab = initialTab();
 let logStrategyId = new URLSearchParams(window.location.search).get(URL_PARAM_LOG) || "";
 let logLines = [];
 let logRequestToken = 0;
@@ -39,15 +36,16 @@ let strategySort = initialStrategySort();
 let actorSort = { key: "", descending: false };
 
 const els = {
-  form: document.getElementById("add-form"),
+  instrumentPicker: document.getElementById("instrument-picker"),
+  instrumentToggle: document.getElementById("instrument-toggle"),
+  instrumentMenu: document.getElementById("instrument-menu"),
   input: document.getElementById("instrument-input"),
-  options: document.getElementById("feed-options"),
+  options: document.getElementById("instrument-options"),
   levelsInput: document.getElementById("levels-input"),
   strategyPanel: document.getElementById("strategy-panel"),
   strategyGridHead: document.getElementById("strategy-grid-head"),
   strategyCount: document.getElementById("strategy-count"),
-  tabs: document.querySelectorAll(".tab[data-tab]"),
-  panels: document.querySelectorAll(".tab-panel[data-tabs]"),
+  strategiesPanel: document.getElementById("strategies-panel"),
   logViewer: document.getElementById("log-viewer"),
   logTitle: document.getElementById("log-title"),
   logBody: document.getElementById("log-body"),
@@ -70,56 +68,86 @@ els.themeToggle.addEventListener("click", () => {
   const current = document.documentElement.dataset.theme === "dark" ? "dark" : "light";
   applyTheme(current === "dark" ? "light" : "dark");
 });
-applyTheme("light");
+applyTheme("dark");
 
 window.setInterval(() => {
-  if (strategies.size > 0 && showsStrategies()) {
+  if (strategies.size > 0 && els.strategiesPanel.open) {
     renderStrategyPanel();
   }
 }, 1000);
 
-for (const tab of els.tabs) {
-  tab.addEventListener("click", () => selectTab(tab.dataset.tab));
+els.strategiesPanel.open = new URLSearchParams(window.location.search).get(URL_PARAM_STRATEGIES) !== "collapsed";
+els.strategiesPanel.addEventListener("toggle", () => {
+  syncUrlParams();
+  if (els.strategiesPanel.open) renderStrategyPanel();
+});
+
+const strategyDivider = document.getElementById("strategy-divider");
+const strategyGridScroll = document.getElementById("strategy-grid-scroll");
+let strategyResize = null;
+
+function strategyHeightLimit() {
+  return Math.max(80, window.innerHeight - 180);
 }
+
+function setStrategyHeight(height) {
+  const bounded = Math.round(Math.max(80, Math.min(strategyHeightLimit(), height)));
+  els.strategiesPanel.style.setProperty("--strategy-table-height", `${bounded}px`);
+  updateStrategyDivider();
+}
+
+function updateStrategyDivider() {
+  strategyDivider.setAttribute("aria-valuemin", "80");
+  strategyDivider.setAttribute("aria-valuemax", String(strategyHeightLimit()));
+  strategyDivider.setAttribute("aria-valuenow", String(Math.round(strategyGridScroll.getBoundingClientRect().height)));
+}
+
+strategyDivider.addEventListener("pointerdown", event => {
+  if (event.button !== 0) return;
+  event.preventDefault();
+  strategyDivider.focus();
+  strategyResize = { pointerId: event.pointerId, y: event.clientY, height: strategyGridScroll.getBoundingClientRect().height };
+  strategyDivider.setPointerCapture(event.pointerId);
+  document.body.classList.add("resizing-strategies");
+});
+strategyDivider.addEventListener("pointermove", event => {
+  if (strategyResize?.pointerId !== event.pointerId) return;
+  setStrategyHeight(strategyResize.height + event.clientY - strategyResize.y);
+});
+function finishStrategyResize(event) {
+  if (strategyResize?.pointerId !== event.pointerId) return;
+  strategyResize = null;
+  document.body.classList.remove("resizing-strategies");
+  if (strategyDivider.hasPointerCapture(event.pointerId)) strategyDivider.releasePointerCapture(event.pointerId);
+}
+strategyDivider.addEventListener("pointerup", finishStrategyResize);
+strategyDivider.addEventListener("pointercancel", finishStrategyResize);
+strategyDivider.addEventListener("lostpointercapture", finishStrategyResize);
+strategyDivider.addEventListener("dblclick", () => {
+  els.strategiesPanel.style.removeProperty("--strategy-table-height");
+  updateStrategyDivider();
+});
+strategyDivider.addEventListener("keydown", event => {
+  if (!["ArrowUp", "ArrowDown", "Home", "End"].includes(event.key)) return;
+  event.preventDefault();
+  const height = strategyGridScroll.getBoundingClientRect().height;
+  setStrategyHeight(event.key === "Home" ? 80 : event.key === "End" ? strategyHeightLimit()
+    : height + (event.key === "ArrowDown" ? 20 : -20));
+});
+new ResizeObserver(updateStrategyDivider).observe(strategyGridScroll);
+window.addEventListener("resize", () => {
+  if (els.strategiesPanel.style.getPropertyValue("--strategy-table-height")) {
+    setStrategyHeight(parseFloat(els.strategiesPanel.style.getPropertyValue("--strategy-table-height")));
+  } else updateStrategyDivider();
+});
 
 els.logErrorsOnly.addEventListener("change", () => renderLog());
 els.logFollow.addEventListener("change", () => {
   if (els.logFollow.checked) scrollLogToEnd();
 });
 
-function selectTab(tab, { sync = true } = {}) {
-  activeTab = TABS.includes(tab) ? tab : TABS[0];
-  document.body.dataset.tab = activeTab;
-  for (const button of els.tabs) {
-    const selected = button.dataset.tab === activeTab;
-    button.classList.toggle("selected", selected);
-    button.setAttribute("aria-selected", String(selected));
-  }
-  updatePanelVisibility();
-  if (sync) syncUrlParams();
-  render();
-}
-
-function showsStrategies() {
-  return activeTab === "strategies" || activeTab === "combined";
-}
-
-function showsMarkets() {
-  return activeTab === "markets" || activeTab === "combined";
-}
-
-/// A panel shows on the tabs it lists; the log viewer also needs a strategy
-/// whose log is selected.
 function updatePanelVisibility() {
-  for (const panel of els.panels) {
-    const onTab = panel.dataset.tabs.split(" ").includes(activeTab);
-    panel.hidden = !onTab || (panel === els.logViewer && !logStrategyId);
-  }
-}
-
-function initialTab() {
-  const tab = new URLSearchParams(window.location.search).get(URL_PARAM_TAB);
-  return TABS.includes(tab) ? tab : TABS[0];
+  els.logViewer.hidden = !logStrategyId;
 }
 
 els.levelsInput.value = String(maxLevels);
@@ -132,21 +160,83 @@ els.levelsInput.addEventListener("input", () => {
   renderLadders();
 });
 
-els.form.addEventListener("submit", event => {
-  event.preventDefault();
-  const instrument = canonicalInstrument(els.input.value);
-  if (!instrument) return;
-  ladders.add(instrument);
+for (const [id, change] of [["levels-decrease", -1], ["levels-increase", 1]]) {
+  document.getElementById(id).addEventListener("click", () => {
+    els.levelsInput.value = String(Math.min(MAX_LEVELS, Math.max(MIN_LEVELS, maxLevels + change)));
+    els.levelsInput.dispatchEvent(new Event("input"));
+  });
+}
+
+function closeInstrumentMenu({ focus = false } = {}) {
+  els.instrumentMenu.hidden = true;
+  els.instrumentToggle.setAttribute("aria-expanded", "false");
+  if (focus) els.instrumentToggle.focus();
+}
+
+function renderInstrumentOptions() {
+  const query = els.input.value.trim().toUpperCase();
+  const instruments = Array.from(feeds.keys()).sort().filter(instrument => instrument.includes(query));
+  const key = JSON.stringify([query, instruments]);
+  if (key === renderedInstrumentKey) return;
+  renderedInstrumentKey = key;
+  els.options.innerHTML = instruments.map(instrument =>
+    `<button type="button" class="instrument-option" data-instrument="${escapeHtml(instrument)}">${escapeHtml(instrument)}</button>`
+  ).join("") || '<div class="filter-no-matches">No matching instruments</div>';
+}
+
+function positionInstrumentMenu() {
+  if (els.instrumentMenu.hidden) return;
+  els.instrumentMenu.style.left = "0px";
+  const rect = els.instrumentMenu.getBoundingClientRect();
+  els.instrumentMenu.style.left = `${Math.min(0, window.innerWidth - rect.right - 12)}px`;
+  els.instrumentMenu.style.maxHeight = `${Math.max(120, window.innerHeight - rect.top - 12)}px`;
+}
+
+els.instrumentToggle.addEventListener("click", () => {
+  if (!els.instrumentMenu.hidden) {
+    closeInstrumentMenu();
+    return;
+  }
+  marketFilters.close();
   els.input.value = "";
+  renderInstrumentOptions();
+  els.instrumentMenu.hidden = false;
+  els.instrumentToggle.setAttribute("aria-expanded", "true");
+  positionInstrumentMenu();
+  els.input.focus();
+});
+els.input.addEventListener("input", renderInstrumentOptions);
+els.options.addEventListener("click", event => {
+  const button = event.target.closest("button[data-instrument]");
+  if (!button) return;
+  ladders.add(button.dataset.instrument);
   syncUrlParams();
   renderLadders();
+  closeInstrumentMenu({ focus: true });
 });
-
-els.input.addEventListener("blur", () => {
-  if (pendingAvailableRender) {
-    renderAvailable();
+els.instrumentPicker.addEventListener("keydown", event => {
+  if (event.key === "Escape") {
+    event.preventDefault();
+    closeInstrumentMenu({ focus: true });
+  } else if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+    if (els.instrumentMenu.hidden) return;
+    const options = [...els.options.querySelectorAll("button")];
+    const index = options.indexOf(document.activeElement);
+    const next = event.key === "ArrowDown" ? index + 1 : index < 0 ? options.length - 1 : index - 1;
+    event.preventDefault();
+    (options[next] || els.input).focus();
+  } else if (event.key === "Enter" && event.target === els.input) {
+    event.preventDefault();
+    els.options.querySelector("button")?.click();
   }
 });
+document.addEventListener("click", event => {
+  if (!els.instrumentPicker.contains(event.target)) closeInstrumentMenu();
+});
+els.instrumentPicker.addEventListener("focusout", event => {
+  if (!els.instrumentPicker.contains(event.relatedTarget)) closeInstrumentMenu();
+});
+window.addEventListener("resize", positionInstrumentMenu);
 
 els.available.addEventListener("click", event => {
   const button = event.target.closest("button[data-feed]");
@@ -286,13 +376,11 @@ function shouldApplyStrategyStatus(existing, incoming) {
 function render() {
   renderStatus();
   els.strategyCount.textContent = strategies.size > 0 ? String(strategies.size) : "";
-  if (showsStrategies()) {
+  if (els.strategiesPanel.open) {
     renderStrategyPanel();
   }
-  if (showsMarkets()) {
-    renderAvailable();
-    renderLadders();
-  }
+  renderAvailable();
+  renderLadders();
 }
 
 function renderStrategyPanel({ force = false } = {}) {
@@ -322,7 +410,7 @@ function markStrategyPanelInteraction() {
   strategyPanelInteractionUntil = Date.now() + 1000;
 }
 
-const STRATEGY_GRID_COLUMNS = 11;
+const STRATEGY_GRID_COLUMNS = 12;
 
 const TELEMETRY_SORT_ORDER = { Online: 0, Stale: 1, Offline: 2, Unknown: 3 };
 
@@ -330,6 +418,7 @@ const TELEMETRY_SORT_ORDER = { Online: 0, Stale: 1, Offline: 2, Unknown: 3 };
 // PnL yet) sorts last in either direction.
 const STRATEGY_SORT_VALUES = {
   strategy: strategy => strategy.strategy_id,
+  state: strategy => strategy.mode,
   instruments: strategy => strategyInstruments(strategy).join(","),
   telemetry: strategy => TELEMETRY_SORT_ORDER[strategyTelemetryStatus(strategy).label],
   pnl: strategy => finiteOrNull(strategy.pnl),
@@ -451,6 +540,10 @@ function renderStrategyRow(strategy) {
     <td class="col-strategy">
       <div class="strategy-identity">
         <span class="strategy-title" title="${id}">${escapeHtml(strategyDisplayName(strategy.strategy_id))}</span>
+      </div>
+    </td>
+    <td>
+      <div class="strategy-identity">
         <span class="mode-badge">${escapeHtml(strategy.mode)}</span>
         ${feedsBadge}
       </div>
@@ -505,6 +598,7 @@ function renderStrategyDetailRow(strategy, draft, telemetry, busy) {
   </tr>`).join("");
   return `<tr class="strategy-detail-row">
     <td colspan="${STRATEGY_GRID_COLUMNS}">
+      <div class="strategy-risk-row">
       <div class="strategy-metrics">
         ${metric("Seq", formatInteger(strategy.sequence))}
         ${metric("Last Seen", telemetry.ageLabel)}
@@ -522,6 +616,7 @@ function renderStrategyDetailRow(strategy, draft, telemetry, busy) {
         </div>
         <button type="button" data-strategy-id="${id}" data-strategy-action="set-drawdown"${busy}>Apply</button>
         <button type="button" data-strategy-id="${id}" data-strategy-action="reset-hwm"${busy}>Reset HWM</button>
+      </div>
       </div>
       ${actors ? `<table class="actor-table">
         <thead><tr>${[["actor", "Actor"], ["instrument", "Instrument"], ["valuation", "Valuation"], ["fair_value", "Fair Value"]]
@@ -543,20 +638,15 @@ function strategyInstruments(strategy) {
   return Array.from(new Set(instruments.map(canonicalInstrument).filter(Boolean))).sort();
 }
 
-/// The Strategies tab has no ladders, so pulling them up from there moves to
-/// Combined, where they show under the strategy grid.
+/// Show the strategy instruments below the strategy table.
 function showStrategyLadders(strategyId) {
   const strategy = strategies.get(strategyId);
   if (!strategy) return;
   for (const instrument of strategyInstruments(strategy)) {
     ladders.add(instrument);
   }
-  if (showsMarkets()) {
-    syncUrlParams();
-    renderLadders();
-  } else {
-    selectTab("combined");
-  }
+  syncUrlParams();
+  renderLadders();
 }
 
 /// Pressing Log on the strategy already showing collapses the viewer.
@@ -832,14 +922,7 @@ function renderStatus() {
 
 function renderAvailable() {
   const instruments = Array.from(feeds.keys()).sort();
-  const feedListKey = instruments.join("\n");
-  if (feedListKey !== renderedDatalistKey && document.activeElement === els.input) {
-    pendingAvailableRender = true;
-  } else if (feedListKey !== renderedDatalistKey) {
-    els.options.innerHTML = instruments.map(instrument => `<option value="${escapeHtml(instrument)}"></option>`).join("");
-    renderedDatalistKey = feedListKey;
-    pendingAvailableRender = false;
-  }
+  renderInstrumentOptions();
 
   marketFilters.update(instruments);
 }
@@ -1106,7 +1189,9 @@ function syncUrlParams() {
   if (levels) {
     url.searchParams.set(URL_PARAM_LEVELS, String(levels));
   }
-  url.searchParams.set(URL_PARAM_TAB, activeTab);
+  url.searchParams.delete("tab");
+  if (els.strategiesPanel.open) url.searchParams.delete(URL_PARAM_STRATEGIES);
+  else url.searchParams.set(URL_PARAM_STRATEGIES, "collapsed");
   if (logStrategyId) {
     url.searchParams.set(URL_PARAM_LOG, logStrategyId);
   } else {
@@ -1151,7 +1236,8 @@ events.addEventListener("strategies", event => applySnapshot(JSON.parse(event.da
 events.addEventListener("strategy_log", event => applyStrategyLog(JSON.parse(event.data)));
 events.addEventListener("open", () => loadLogHistory());
 
-selectTab(activeTab, { sync: false });
+updatePanelVisibility();
+render();
 renderLog();
 events.onerror = () => {
   latestStatus = { connection: "disconnected", message: "event stream reconnecting" };

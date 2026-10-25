@@ -23,26 +23,26 @@
   --shadow: rgba(17, 24, 39, 0.08);
   --level-height: 23px;
 }
-:root[data-theme="dark"] {
+:root:not([data-theme="light"]) {
   color-scheme: dark;
-  --bg: #0f172a;
-  --panel: #111827;
-  --line: #334155;
-  --soft-line: #243247;
-  --text: #e5e7eb;
-  --muted: #94a3b8;
+  --bg: #000000;
+  --panel: #16161a;
+  --line: #26262b;
+  --soft-line: #26262b;
+  --text: #fbfaf9;
+  --muted: #c7c7d6;
   --bid: #93c5fd;
   --bid-soft: rgba(147, 197, 253, 0.16);
   --ask: #fca5a5;
   --ask-soft: rgba(252, 165, 165, 0.16);
-  --accent: #93c5fd;
-  --accent-soft: #1e3a5f;
+  --accent: #8270ff;
+  --accent-soft: #1c1449;
   --good: #5eead4;
   --warn: #fbbf24;
   --log-error: #f97316;
-  --button-bg: #172033;
-  --row-bg: #111827;
-  --nav-bg: #172033;
+  --button-bg: #0f0f12;
+  --row-bg: #16161a;
+  --nav-bg: #0f0f12;
   --shadow: rgba(0, 0, 0, 0.28);
 }
 * { box-sizing: border-box; }
@@ -67,28 +67,18 @@ header {
   top: 0;
   z-index: 4;
 }
-.tabs {
-  display: flex;
-  gap: 4px;
-}
-.tab {
-  background: transparent;
-  border-color: transparent;
-  color: var(--muted);
+.strategies-panel > summary {
+  cursor: pointer;
+  padding: 8px 0;
   font-weight: 650;
 }
-.tab.selected {
-  background: var(--accent-soft);
-  border-color: var(--accent);
-  color: var(--text);
-}
-.tab-count {
+.strategies-panel { margin-bottom: 12px; }
+.strategy-count {
   color: var(--muted);
   margin-left: 4px;
   font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
   font-size: 11px;
 }
-body[data-tab="strategies"] .market-only { display: none; }
 h1 {
   font-size: 15px;
   font-weight: 650;
@@ -138,14 +128,25 @@ select {
 }
 .levels-input {
   min-width: 0;
-  text-align: right;
-  width: 74px;
+  text-align: center;
+  width: 50px;
+  appearance: textfield;
 }
-.add-form {
-  align-items: center;
-  display: flex;
-  gap: 7px;
+.instrument-picker .filter-menu { width: 320px; }
+.instrument-picker input[type=search] { margin-bottom: 6px; }
+.instrument-option {
+  display: block;
+  width: 100%;
+  height: auto;
+  padding: 8px;
+  text-align: left;
+  border: 0;
+  background: transparent;
 }
+.instrument-option:hover, .instrument-option:focus-visible {
+  background: var(--accent-soft);
+}
+
 .status {
   align-items: center;
   color: var(--muted);
@@ -170,8 +171,7 @@ select {
 main {
   padding: 12px;
 }
-/* Markets and, when a strategy's log is open, the log beside it. On the
-   Strategies tab only the log shows here, below the grid. */
+/* Markets and, when a strategy log is open, the log beside them. */
 .lower-box {
   align-items: start;
   display: flex;
@@ -179,7 +179,7 @@ main {
 }
 .lower-box > .markets-panel { flex: 2 1 0; min-width: 0; }
 .lower-box > .log-viewer { flex: 1 1 0; min-width: 0; }
-body[data-tab="combined"] .markets-panel {
+.markets-panel {
   background: var(--panel);
   border: 1px solid var(--line);
   border-radius: 8px;
@@ -188,11 +188,11 @@ body[data-tab="combined"] .markets-panel {
 }
 /* Beside the markets the log keeps to the viewport, so it stays in view while
    the ladders scroll. */
-body[data-tab="combined"] .lower-box > .log-viewer {
+.lower-box > .log-viewer {
   position: sticky;
   top: 12px;
 }
-body[data-tab="combined"] .log-body { height: 70vh; }
+.log-body { height: 70vh; }
 .available {
   display: grid;
   gap: 6px;
@@ -328,10 +328,29 @@ button.active {
   background: var(--bg);
   padding: 10px 14px 12px;
 }
-.strategy-detail-row .strategy-metrics {
-  grid-template-columns: repeat(4, minmax(92px, max-content));
-  gap: 4px 28px;
-  margin-bottom: 10px;
+/* Keep risk metrics and controls together on one horizontal row. */
+.strategy-risk-row {
+  display: flex;
+  align-items: end;
+  gap: 28px;
+}
+.strategy-risk-row .strategy-metrics,
+.strategy-risk-row .strategy-controls {
+  display: flex;
+  align-items: end;
+  flex-wrap: nowrap;
+  gap: 16px;
+  margin: 0;
+}
+.strategy-risk-row .metric,
+.strategy-risk-row .strategy-control {
+  display: grid;
+  gap: 4px;
+  white-space: nowrap;
+}
+.strategy-risk-row .strategy-control input {
+  min-width: 8ch;
+  width: 10ch;
 }
 .strategy-metrics {
   display: grid;
@@ -440,8 +459,8 @@ button.active {
   border-collapse: separate;
   margin-top: 8px;
   border-spacing: 0;
-  table-layout: fixed;
-  width: 100%;
+  table-layout: auto;
+  width: auto;
 }
 .actor-table th,
 .actor-table td {
@@ -680,3 +699,58 @@ button.active {
     width: 100%;
   }
 }
+
+
+.levels-input::-webkit-inner-spin-button,
+.levels-input::-webkit-outer-spin-button { appearance: none; margin: 0; }
+.levels-control button { width: 30px; padding: 0; }
+.market-toolbar {
+  display: grid;
+  grid-template-columns: auto minmax(16px, 1fr) auto minmax(16px, 1fr) auto;
+  align-items: center;
+  row-gap: 10px;
+  margin-bottom: 12px;
+}
+.market-toolbar .available { display: contents; }
+.market-toolbar .market-filters { grid-column: 3; grid-row: 1; }
+.market-toolbar .feed-selector { grid-column: 1 / -1; grid-row: 2; }
+.market-toolbar .feed-selector:empty { display: none; }
+.market-toolbar > .toolbar-spacer:nth-child(2) { grid-column: 2; }
+.market-toolbar > .toolbar-spacer:nth-child(4) { grid-column: 4; }
+.market-toolbar > .levels-control { grid-column: 5; grid-row: 1; }
+.market-toolbar > .instrument-picker { grid-column: 1; grid-row: 1; }
+.market-toolbar > .toolbar-spacer { grid-row: 1; }
+@media (max-width: 800px) {
+  .market-toolbar { display: flex; flex-wrap: wrap; gap: 12px; }
+  .market-toolbar .toolbar-spacer { flex: 1; }
+  .market-toolbar .feed-selector { flex-basis: 100%; order: 1; }
+}
+
+/* The table scrolls within the height selected with the divider. */
+.strategies-panel { margin-bottom: 0; }
+.strategies-panel .strategy-grid-scroll {
+  height: var(--strategy-table-height, auto);
+  overflow: auto;
+  margin-bottom: 0;
+}
+.strategy-divider {
+  height: 14px;
+  margin: 2px 0 8px;
+  display: flex;
+  align-items: center;
+  cursor: row-resize;
+  touch-action: none;
+}
+.strategy-divider::before {
+  content: "";
+  width: 100%;
+  height: 2px;
+  background: var(--line);
+}
+.strategy-divider:hover::before,
+.strategy-divider:focus-visible::before,
+body.resizing-strategies .strategy-divider::before {
+  background: var(--accent);
+}
+.strategies-panel:not([open]) + .strategy-divider { display: none; }
+body.resizing-strategies { cursor: row-resize; user-select: none; }

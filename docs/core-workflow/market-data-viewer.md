@@ -58,16 +58,18 @@ was built from on every page load, so a CSS, JavaScript, or HTML edit shows on
 the next browser refresh. Backend changes still need a rebuild.
 
 Keep `--read-only` whenever the viewer reads a production NATS. Strategy
-controls on the Strategies tab are sent over NATS to the running bots; with
+controls in the strategy table are sent over NATS to the running bots; with
 `--read-only` the viewer refuses them instead.
 
 Subscribing to `md.*.*.*` sends every feed over the tunnel. If that is slow,
 narrow it with `--clear-subjects --subject 'md.kuru.*.*'`.
 
-## Strategies Tab
+## Strategy Table
 
-The **Markets** tab holds the ladders above. The **Strategies** tab shows one row
-per strategy that has published `strategy_status`: telemetry freshness, PnL,
+The page shows the strategy table above the market ladders, with the selected
+log beside the ladders. Click **Strategies** to collapse or expand the table.
+The table starts expanded; `?strategies=collapsed` preserves a collapsed view.
+It shows one row per strategy that has published `strategy_status`: telemetry freshness, PnL,
 position per instrument, fair value, open orders, submits, cancels, a mode control, and a
 **Risk** toggle for drawdown limits, high-water mark reset, and per-actor fair
 values. A strategy publishing fresh telemetry shows as Online; one that stops publishing
@@ -106,7 +108,7 @@ viewer started are not shown; the bot's own
 complete record of a run. `GET /strategy-log?strategy_id=...` returns the
 stored lines, and the `strategy_log` server-sent event streams new ones.
 The viewer notes skipped batch sequence numbers and bot restarts in the log.
-The selected tab and log are kept in the `tab` and `log` URL parameters.
+The selected log is kept in the `log` URL parameter.
 
 Useful options:
 
@@ -143,7 +145,7 @@ The same values can be configured with environment variables:
 ## Private Vercel Frontend
 
 The repo also includes a static Vercel frontend under `apps/market-data-viewer/`.
-It has the Markets ladders only; the Strategies tab is served only by the
+It has the market ladders only; the strategy table is served only by the
 viewer server's own page.
 Keep the Rust backend on Hetzner and expose it through an authenticated
 Cloudflare Access/Tunnel hostname rather than a public port:
