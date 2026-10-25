@@ -605,6 +605,10 @@ function renderWalletRisk(strategy) {
       <a class="wallet-address" href="https://monadscan.com/address/${wallet.address}" target="_blank" rel="noopener noreferrer">${wallet.address}</a>
     </div>
     ${balances}
+    ${wallet.deposit_value ? `<div class="metric">
+      <span class="metric-label">Deposit value (${escapeHtml(wallet.deposit_value.currency)})</span>
+      <span class="metric-value">${unavailable || !Number.isFinite(wallet.deposit_value.amount) ? "unavailable" : escapeHtml(formatMaybeNumber(wallet.deposit_value.amount))}</span>
+    </div>` : ""}
     <span class="muted wallet-update">${unavailable ? (sampled ? "Balances unavailable · last update " + new Date(sampled).toISOString() : wallet.error ? "Balances unavailable" : "Waiting for balances")
       : "Updated " + new Date(sampled).toISOString().slice(11, 19) + " UTC"}</span>
   </div>`;

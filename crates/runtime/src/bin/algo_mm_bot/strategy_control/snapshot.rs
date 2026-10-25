@@ -127,7 +127,7 @@ pub(crate) fn build_status_snapshot(
         control_subject: context.control_subject.clone(),
         timestamp_ns,
         sequence,
-        wallet: context.wallet_monitor.as_ref().map(|monitor| monitor.snapshot()),
+        wallet: context.wallet_monitor.as_ref().map(|monitor| monitor.snapshot(engine)),
         mode: strategy_mode_text(engine.strategy.state.mode).to_owned(),
         positions: positions(engine),
         pnl: last_metrics.map(|metrics| metrics.pnl),

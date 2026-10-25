@@ -1,5 +1,7 @@
 //! Periodic read-only wallet telemetry, independent of order processing.
 use algo_mm_config::{HelloTradeNetworkConfig, RuntimeConfig, VenueConfig};
+use algo_mm_core::InstrumentId;
+use algo_mm_strategy::StrategyEngine;
 use algo_mm_venues::{
     evm::fees,
     hellotrade::HelloTradeNetwork,
@@ -16,11 +18,62 @@ pub struct WalletSnapshot {
     pub balances: Vec<WalletBalance>,
     pub updated_unix_ms: Option<u64>,
     pub error: Option<String>,
+    #[serde(default)]
+    pub deposit_value: Option<DepositValue>,
+}
+
+/// Value in the quote (spot) or collateral (perpetual) currency, not assumed USD.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct DepositValue {
+    pub currency: String,
+    pub amount: Option<f64>,
+}
+
+impl WalletSnapshot {
+    fn value_deposits(&mut self, mark: Option<f64>, now_ms: u64) {
+        let fresh = self.error.is_none()
+            && self
+                .updated_unix_ms
+                .is_some_and(|sample| now_ms.saturating_sub(sample) <= 90_000);
+        let number = |balance: &WalletBalance| {
+            balance
+                .amount
+                .parse::<f64>()
+                .ok()
+                .filter(|value| value.is_finite() && *value >= 0.0)
+        };
+        self.deposit_value = match self.balances.as_slice() {
+            [collateral, position]
+                if collateral.kind == "deposited collateral" && position.kind == "position" =>
+            {
+                Some(DepositValue {
+                    currency: collateral.asset.clone(),
+                    amount: fresh.then(|| number(collateral)).flatten(),
+                })
+            }
+            [base, quote] if base.kind == "deposited" && quote.kind == "deposited" => {
+                let amount = if fresh {
+                    mark.filter(|price| price.is_finite() && *price > 0.0)
+                        .zip(number(base))
+                        .zip(number(quote))
+                        .map(|((price, base), quote)| base * price + quote)
+                        .filter(|value| value.is_finite())
+                } else {
+                    None
+                };
+                Some(DepositValue {
+                    currency: quote.asset.clone(),
+                    amount,
+                })
+            }
+            _ => None,
+        };
+    }
 }
 
 /// The worker owns only a Weak reference; dropping the strategy ends polling.
 #[derive(Clone, Debug)]
-pub struct WalletMonitor(Arc<Mutex<WalletSnapshot>>);
+pub struct WalletMonitor(Arc<Mutex<WalletSnapshot>>, Option<InstrumentId>);
 
 impl WalletMonitor {
     pub fn start(config: &RuntimeConfig) -> Option<Self> {
@@ -33,8 +86,15 @@ impl WalletMonitor {
             balances: Vec::new(),
             updated_unix_ms: None,
             error: None,
+            deposit_value: None,
         }));
         let weak = Arc::downgrade(&state);
+        let instrument = match &config.venue {
+            VenueConfig::Kuru(v) | VenueConfig::Kuru2(v) => v.instrument.clone(),
+            VenueConfig::Crystal(v) => v.instrument.clone(),
+            VenueConfig::Perpl(v) => v.instrument.clone(),
+            VenueConfig::HelloTrade(v) => v.instrument.clone(),
+        };
         let config = config.clone();
         std::thread::Builder::new()
             .name("wallet-balances".into())
@@ -76,11 +136,24 @@ impl WalletMonitor {
                 }
             })
             .ok()?;
-        Some(Self(state))
+        Some(Self(state, instrument))
     }
 
-    pub fn snapshot(&self) -> WalletSnapshot {
-        self.0.lock().unwrap_or_else(|e| e.into_inner()).clone()
+    pub fn snapshot(&self, engine: &StrategyEngine) -> WalletSnapshot {
+        let mut snapshot = self.0.lock().unwrap_or_else(|e| e.into_inner()).clone();
+        let mark = if engine.feeds_valid() {
+            self.1
+                .as_ref()
+                .and_then(|instrument| engine.pnl_mark_values()?.get(instrument).copied())
+        } else {
+            None
+        };
+        let now_ms = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_millis() as u64;
+        snapshot.value_deposits(mark, now_ms);
+        snapshot
     }
 }
 
@@ -145,4 +218,87 @@ fn balance_reader(config: &RuntimeConfig, address: String) -> Result<BalanceRead
         )
     };
     BalanceReader::new(source, address, rpc_url).map_err(|e| e.to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn wallet(perpetual: bool) -> WalletSnapshot {
+        let balances = if perpetual {
+            [
+                ("USDC", "125", "deposited collateral"),
+                ("MON", "-1000", "position"),
+            ]
+        } else {
+            [("MON", "1000", "deposited"), ("USDC", "25", "deposited")]
+        };
+        WalletSnapshot {
+            address: String::new(),
+            balances: balances
+                .into_iter()
+                .map(|(asset, amount, kind)| WalletBalance {
+                    asset: asset.into(),
+                    amount: amount.into(),
+                    kind: kind.into(),
+                })
+                .collect(),
+            updated_unix_ms: Some(1000),
+            error: None,
+            deposit_value: None,
+        }
+    }
+
+    #[test]
+    fn deposits_use_current_mark_and_quote_currency() {
+        let mut snapshot = wallet(false);
+        snapshot.value_deposits(Some(0.026), 2000);
+        let value = snapshot.deposit_value.as_ref().unwrap();
+        assert_eq!(value.currency, "USDC");
+        assert_eq!(value.amount, Some(51.0));
+        snapshot.value_deposits(Some(0.027), 2000);
+        assert_eq!(snapshot.deposit_value.unwrap().amount, Some(52.0));
+    }
+
+    #[test]
+    fn invalid_marks_or_balances_cannot_produce_a_value() {
+        for mark in [
+            None,
+            Some(f64::NAN),
+            Some(f64::INFINITY),
+            Some(0.0),
+            Some(-1.0),
+        ] {
+            let mut snapshot = wallet(false);
+            snapshot.value_deposits(mark, 2000);
+            assert_eq!(snapshot.deposit_value.unwrap().amount, None);
+        }
+        for amount in ["NaN", "invalid", "-1", "inf"] {
+            let mut snapshot = wallet(false);
+            snapshot.balances[0].amount = amount.into();
+            snapshot.value_deposits(Some(1.0), 2000);
+            assert_eq!(snapshot.deposit_value.unwrap().amount, None);
+        }
+    }
+
+    #[test]
+    fn stale_or_failed_reads_do_not_keep_a_value() {
+        for perpetual in [false, true] {
+            let mut snapshot = wallet(perpetual);
+            snapshot.value_deposits(Some(1.0), 91_001);
+            assert_eq!(snapshot.deposit_value.as_ref().unwrap().amount, None);
+            snapshot.error = Some("Balance refresh failed".into());
+            snapshot.value_deposits(Some(1.0), 2000);
+            assert_eq!(snapshot.deposit_value.unwrap().amount, None);
+        }
+    }
+
+    #[test]
+    fn perpetual_value_excludes_position_notional_and_needs_no_mark() {
+        let mut snapshot = wallet(true);
+        snapshot.value_deposits(None, 2000);
+        let value = snapshot.deposit_value.unwrap();
+        assert_eq!(value.currency, "USDC");
+        assert_eq!(value.amount, Some(125.0));
+    }
 }

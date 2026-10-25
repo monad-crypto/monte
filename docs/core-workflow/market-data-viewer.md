@@ -83,6 +83,15 @@ Perpl collateral includes margin held in open positions. HelloTrade collateral
 excludes unrealized PnL. These are account balances, not funds allocated only to
 this strategy.
 
+For spot deposits, **Deposit value** is base deposits multiplied by the
+instrument's current `pnl_mark_signal`, plus quote deposits. The label names
+the quote currency; it does not assume USD. KURU2 deposits include funds
+reserved for orders. The bot calculates the value for each status message.
+An invalid mark or feed, or stale or failed balance reads, makes the value
+unavailable. For perpetual venues, this metric is collateral only; it does
+not add position notional or unrealized PnL. Kuru V1 available balances and
+Crystal wallet balances do not show a total deposit value.
+
 The bot reads balances in a separate thread, with a 30-second pause between
 reads. The view shows the last update time. Failed reads and samples older than
 90 seconds show as unavailable. Bots without a signing key cannot report a
