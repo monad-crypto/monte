@@ -80,20 +80,75 @@ impl SourceExchange {
     /// the block that contains them; everywhere else the honest clock is when
     /// the feed was received, which is what a live strategy actually had.
     pub fn is_onchain(&self) -> bool {
-        matches!(
-            self,
-            Self::Kuru | Self::Kuru2 | Self::Perpl | Self::Drake | Self::Crystal
-        )
+        match self {
+            Self::Kuru | Self::Kuru2 | Self::Perpl | Self::Drake | Self::Crystal => true,
+            Self::Binance
+            | Self::Bybit
+            | Self::Coinbase
+            | Self::Hyperliquid
+            | Self::Lighter
+            | Self::Okx
+            | Self::Other(_) => false,
+        }
     }
 
     /// Whether this venue's book is keyed by order. Only such a book can say
     /// which orders a trade or a newly resting order proves stale; see
-    /// `Feed::remove_stale_orders`.
+    /// `Feed::remove_stale_orders`, and only such a book has the ids the
+    /// simulator queues an order of ours behind.
     pub fn is_order_by_order(&self) -> bool {
-        matches!(
-            self,
-            Self::Kuru | Self::Kuru2 | Self::Perpl | Self::Drake | Self::Crystal
-        )
+        match self {
+            Self::Kuru | Self::Kuru2 | Self::Perpl | Self::Drake | Self::Crystal => true,
+            Self::Binance
+            | Self::Bybit
+            | Self::Coinbase
+            | Self::Hyperliquid
+            | Self::Lighter
+            | Self::Okx
+            | Self::Other(_) => false,
+        }
+    }
+
+    /// Whether this venue streams absolute level quantities for a book deep
+    /// enough that a feed of it is worth capping, rather than the shallow
+    /// image Hyperliquid and Binance send on every message. A Coinbase
+    /// ETH-USD book runs to about 19,500 levels. See
+    /// `max_book_depth_bps` in `docs/concepts/strategies/README.md`.
+    ///
+    /// Binance is here for its history rather than its depth: it sends 20
+    /// levels a side, which `MIN_RETAINED_LEVELS` never cuts, so the cap it
+    /// takes does nothing.
+    pub fn caps_book_depth(&self) -> bool {
+        match self {
+            Self::Binance | Self::Bybit | Self::Coinbase | Self::Lighter | Self::Okx => true,
+            Self::Hyperliquid
+            | Self::Kuru
+            | Self::Kuru2
+            | Self::Perpl
+            | Self::Drake
+            | Self::Crystal
+            | Self::Other(_) => false,
+        }
+    }
+
+    /// Whether this venue's public trades lead the book update that takes the
+    /// liquidity they traded, so a feed applies the trade to its own book
+    /// rather than waiting. Measured per venue over recorded MON data, not a
+    /// venue guarantee: see `crates/market_data/handling-leading-trades.md`.
+    /// An order-by-order venue needs none of it, since its order events
+    /// already carry the book change.
+    pub fn trades_lead_the_book(&self) -> bool {
+        match self {
+            Self::Binance | Self::Bybit | Self::Lighter | Self::Okx => true,
+            Self::Coinbase
+            | Self::Hyperliquid
+            | Self::Kuru
+            | Self::Kuru2
+            | Self::Perpl
+            | Self::Drake
+            | Self::Crystal
+            | Self::Other(_) => false,
+        }
     }
 }
 
@@ -1120,5 +1175,59 @@ impl MarketDataPacket {
 
     pub fn is_empty(&self) -> bool {
         false
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn exchange(instrument: &str) -> SourceExchange {
+        SourceExchange::from_instrument(&InstrumentId::from(instrument))
+    }
+
+    /// Every venue question is a `match` over the enum, so a venue added to
+    /// it has to answer all of them. These pin the answers that are easy to
+    /// get wrong from the venue's name alone.
+    #[test]
+    fn hyperliquid_sends_levels_but_is_not_capped() {
+        let hyperliquid = exchange("HYPERLIQUID.MONUSDCP");
+        assert!(!hyperliquid.is_order_by_order());
+        assert!(!hyperliquid.caps_book_depth());
+        assert!(!hyperliquid.trades_lead_the_book());
+    }
+
+    /// Coinbase and Binance are both capped but split on leading trades, so
+    /// neither question follows from the other.
+    #[test]
+    fn coinbase_and_binance_are_capped_but_split_on_leading_trades() {
+        let coinbase = exchange("COINBASE.ETHUSD");
+        let binance = exchange("BINANCE.MONUSDTP");
+        assert!(coinbase.caps_book_depth());
+        assert!(binance.caps_book_depth());
+        assert!(!coinbase.trades_lead_the_book());
+        assert!(binance.trades_lead_the_book());
+    }
+
+    /// A venue this build has no variant for answers no to everything: it
+    /// gets the handling that assumes least about what it sends.
+    #[test]
+    fn an_unknown_venue_answers_no_to_every_question() {
+        let unknown = exchange("HELLOTRADE.MONUSD");
+        assert_eq!(unknown, SourceExchange::Other("HELLOTRADE".to_owned()));
+        assert!(!unknown.is_onchain());
+        assert!(!unknown.is_order_by_order());
+        assert!(!unknown.caps_book_depth());
+        assert!(!unknown.trades_lead_the_book());
+    }
+
+    #[test]
+    fn an_onchain_venue_is_order_by_order() {
+        for instrument in ["KURU.MONUSDC", "KURU2.WETHUSDC", "PERPL.MONAUSDP"] {
+            let exchange = exchange(instrument);
+            assert!(exchange.is_onchain(), "{instrument}");
+            assert!(exchange.is_order_by_order(), "{instrument}");
+            assert!(!exchange.caps_book_depth(), "{instrument}");
+        }
     }
 }

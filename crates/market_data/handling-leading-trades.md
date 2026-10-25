@@ -21,8 +21,8 @@ The conclusion from the sampled MON data is:
   normalized order events already carry the book-state changes from the source
   event.
 
-The enabled venues are listed in `trade_update_cleans_book`
-(`crates/engine/src/market_data_engine.rs`). When local trade handling changes
+The enabled venues are listed in `SourceExchange::trades_lead_the_book`
+(`crates/engine/src/market_data.rs`). When local trade handling changes
 the book, `MarketDataEngine` dispatches the trade callback first, then emits a
 synthetic book callback so book-derived Signals refresh from the cleaned
 `Feed`. Synthetic book callbacks have `FeedBookUpdate::is_synthetic` set and no

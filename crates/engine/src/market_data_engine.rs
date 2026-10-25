@@ -448,15 +448,15 @@ impl MarketDataEngine {
         self.feeds.insert(instrument, feed);
     }
 
-    /// What a level venue's feed keeps: the strategy's depth for that
-    /// instrument, else `DEFAULT_MAX_BOOK_DEPTH_BPS`. An order venue keeps
-    /// every level, whose ids the simulator queues against.
+    /// What a capped venue's feed keeps: the strategy's depth for that
+    /// instrument, else `DEFAULT_MAX_BOOK_DEPTH_BPS`. Every other venue keeps
+    /// every level; see `SourceExchange::caps_book_depth`.
     ///
     /// A strategy reading deeper than the default, which a `PriceForNotional`
     /// with a large `target_notional` and no `max_depth_bps` can, says so with
     /// its own depth or with `0` for every level.
     fn max_book_depth_bps_for(&self, instrument: &InstrumentId) -> Option<f64> {
-        if !is_level_venue(instrument) {
+        if !SourceExchange::from_instrument(instrument).caps_book_depth() {
             return None;
         }
         match self.max_book_depth_bps.get(instrument) {
@@ -703,7 +703,7 @@ impl MarketDataEngine {
         #[cfg(feature = "profiling")]
         let mut feed_clone_elapsed: Option<Duration> = None;
         let (feed, book_cleaned, removals) = {
-            let clean_book = trade_update_cleans_book(&instrument);
+            let clean_book = SourceExchange::from_instrument(&instrument).trades_lead_the_book();
             let feed = self.feed_mut(instrument);
             #[cfg(feature = "profiling")]
             let mutate_start = profiling_enabled.then(Instant::now);
@@ -1221,20 +1221,6 @@ fn feed_instruments_from_config(feeds: &[FeedConfig]) -> Vec<InstrumentId> {
         .collect()
 }
 
-/// Whether the instrument's venue streams absolute level quantities, so its
-/// feed holds a whole book of them and a depth cap applies. The order-by-order
-/// venues are left whole: their levels carry the venue order ids the simulator
-/// queues against.
-pub fn is_level_venue(instrument: &InstrumentId) -> bool {
-    matches!(
-        instrument
-            .as_str()
-            .split_once('.')
-            .map(|(exchange, _)| exchange),
-        Some("BINANCE" | "BYBIT" | "COINBASE" | "LIGHTER" | "OKX")
-    )
-}
-
 /// Each instrument's `max_book_depth_bps`, where `0` means keep every level.
 pub fn max_book_depth_bps_from_settings(
     feed_settings: &BTreeMap<InstrumentId, FeedSettings>,
@@ -1246,16 +1232,6 @@ pub fn max_book_depth_bps_from_settings(
             Some((instrument.clone(), (configured > 0.0).then_some(configured)))
         })
         .collect()
-}
-
-fn trade_update_cleans_book(instrument: &InstrumentId) -> bool {
-    matches!(
-        instrument
-            .as_str()
-            .split_once('.')
-            .map(|(exchange, _)| exchange),
-        Some("BINANCE" | "BYBIT" | "LIGHTER" | "OKX")
-    )
 }
 
 const NO_EVIDENCE: [Option<CrossingEvidence>; 2] = [None, None];
@@ -1312,9 +1288,9 @@ mod depth_cap_tests {
         engine
     }
 
-    /// A level venue a strategy says nothing about takes the default.
+    /// A capped venue a strategy says nothing about takes the default.
     #[test]
-    fn a_level_venue_feed_takes_the_default() {
+    fn a_capped_venue_feed_takes_the_default() {
         assert_eq!(
             engine("COINBASE.ETHUSD", None)
                 .max_book_depth_bps_for(&InstrumentId::from("COINBASE.ETHUSD")),
@@ -1322,10 +1298,9 @@ mod depth_cap_tests {
         );
     }
 
-    /// An order-by-order venue keeps every level, asked or not, because its
-    /// levels carry the venue order ids the simulator queues against.
+    /// An uncapped venue keeps every level, asked or not.
     #[test]
-    fn an_order_venue_feed_keeps_every_level() {
+    fn an_uncapped_venue_feed_keeps_every_level() {
         assert_eq!(
             engine("KURU2.WETHUSDC", Some(50.0))
                 .max_book_depth_bps_for(&InstrumentId::from("KURU2.WETHUSDC")),
