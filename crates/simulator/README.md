@@ -192,20 +192,30 @@ A modify is a new order at the back of its level, as on any venue.
 
 ### Enabled Venues
 
-Only HelloTrade is enabled (`QueueModel::for_instrument` in
-`src/simulator/level_queue.rs`). It sends an image of its visible levels on
-every book message, and in a recorded minute all 18 live trades came 5 to 100
-ms ahead of the image they changed. Its 1e-8 BTC prints, twice a minute, are
-the tiny trades the trade-through cap is for. A HelloTrade level is almost
-always one order at a price with eight decimals, so an order of ours on a
-coarser tick is usually at the front of its own level. Live HelloTrade order
-entry sends a modify as a cancel and a new order, so it keeps no priority
-there either.
+The venues enabled are listed in `QueueModel::for_instrument`
+(`src/simulator/level_queue.rs`):
+
+- HelloTrade. It sends an image of its visible levels on every book message.
+  Over 2026-10-20 to 10-22, 8,233 of its BTC trades came 50 ms (median) before
+  the image that showed them, and 89 after. Its 1e-8 BTC prints, twice a
+  minute, are the tiny trades the trade-through cap is for. A HelloTrade level
+  is almost always one order at a price with eight decimals, so an order of
+  ours on a coarser tick is usually at the front of its own level. Live
+  HelloTrade order entry sends a modify as a cancel and a new order, so it
+  keeps no priority there either.
+- Binance spot. It sends an image of 20 levels every 100 ms. In 30 minutes of
+  BTCUSDT on 2026-10-25, 21,213 trades that cleared a level came before the
+  image without it, and 301 after. Twenty levels cover about $4 of a BTCUSDT
+  book, so an order of ours a few bps away is often out of view.
+
+Binance perpetuals are not enabled: in 30 minutes of BTCUSDT perp, 8,295 of
+52,550 trades that cleared a level came after the image without it, 63 ms later
+(median), and the model would count each of those twice.
 
 Enabling another venue takes checking how its trades are ordered against its
-book messages. Binance, Bybit, Coinbase, Lighter and OKX send level changes
-rather than images, which the simulator does not apply yet; Hyperliquid sends
-images of only 20 levels.
+book messages. Bybit, Coinbase, Lighter and OKX send level changes rather than
+images, which the simulator does not apply yet; Hyperliquid sends images of
+only 20 levels.
 
 ## Crossing Submissions
 

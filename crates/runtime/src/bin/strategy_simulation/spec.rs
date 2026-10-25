@@ -457,9 +457,9 @@ mod tests {
         std::fs::remove_dir_all(dir).unwrap();
     }
 
-    /// Binance sends level changes and Hyperliquid a top-N book, neither of
-    /// which the simulator reads queue changes from; NEWVENUE is a venue this
-    /// build has no `SourceExchange` for.
+    /// Binance perpetual trades too often arrive after the image that shows
+    /// them, Hyperliquid's levels are not enabled, and NEWVENUE is a venue
+    /// this build has no `SourceExchange` for.
     #[test]
     fn rejects_a_simulator_on_a_venue_it_cannot_queue_on() {
         for instrument in [
@@ -479,6 +479,7 @@ mod tests {
     fn accepts_a_simulator_on_an_order_by_order_or_enabled_level_venue() {
         assert!(simulation_spec("PERPL.MONAUSDP").is_ok());
         assert!(simulation_spec("HELLOTRADE.BTCUSDCP").is_ok());
+        assert!(simulation_spec("BINANCE.BTCUSDT").is_ok());
     }
 
     /// A simulation on KURU plus `instrument`, both simulated.
