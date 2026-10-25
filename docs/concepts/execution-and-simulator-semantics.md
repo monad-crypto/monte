@@ -94,6 +94,7 @@ Each simulator config has one executable instrument and these timing fields:
 | `cancel_latency_to_md_ms` | `0` | Delay from a Strategy cancel decision to when the cancel reaches the simulated exchange. |
 | `modify_latency_to_md_ms` | `cancel_latency_to_md_ms` | Delay from a Strategy modify decision to when the modify reaches the simulated exchange. |
 | `fill_delta_vs_md_ms` | `0` | Timestamp delta between the market-data event that caused a fill and the fill response timestamp visible to the Strategy. May be positive or negative. |
+| `level_cancel_ahead_exponent` | `2` | On a level venue, the share of a level's cancel taken from ahead of a simulated order is `(ahead / level) ^ exponent`. See [Submit, Cancel, Modify, And Fill Behavior](#submit-cancel-modify-and-fill-behavior). |
 
 The `*_latency_to_md_ms` fields are nonnegative request delays. If a submit is
 sent at timestamp `t` with `submit_latency_to_md_ms = 400`, the order can be
@@ -172,8 +173,16 @@ Fills are driven by market data:
   orders.
 - Trades at a simulated order's price can fill the order when its queue
   attachment is no longer ahead of it.
-- Order-book venues such as Kuru and Perpl use order-level queue information
-  when available.
+- Order-by-order venues (Kuru, KURU2, Perpl, Drake, Crystal) queue a
+  simulated order behind the venue's named orders.
+- Level venues send levels rather than orders. A simulated order keeps an
+  estimate of the real quantity ahead of it: trades at its price take that
+  first, a level's drop that trades do not explain is a cancel split by
+  `level_cancel_ahead_exponent`, and a rise joins behind. A trade priced
+  through it fills it only up to the trade's quantity. The
+  [simulator README](../../crates/simulator/README.md#level-venues) has the
+  full rules and the level venues enabled.
+- Strategy simulation rejects a simulator on any other venue.
 - Fully filled orders are removed from the simulator, and pending cancels for
   that order are removed.
 

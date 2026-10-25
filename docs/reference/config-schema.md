@@ -188,6 +188,12 @@ Simulator timing fields:
 | `cancel_latency_to_md_ms` | `0` | Delay from Strategy cancel decision to simulated exchange visibility. |
 | `modify_latency_to_md_ms` | `cancel_latency_to_md_ms` | Delay for modify-style requests. |
 | `fill_delta_vs_md_ms` | `0` | Timestamp delta between the market-data event that caused a fill and when the fill response is visible to Strategy. Negative values use simulator lookahead and require submit, cancel, and modify latencies to be at least `-fill_delta_vs_md_ms`. |
+| `level_cancel_ahead_exponent` | `2` | Level venues only. The share of a level's canceled quantity taken from ahead of a simulated order is `(ahead / level) ^ exponent`. Must be positive and finite; `1` spreads cancels evenly through the queue. |
+
+`instrument` must be on an order-by-order venue (Kuru, KURU2, Perpl, Drake,
+Crystal) or an enabled level venue (see
+[Level Venues](../../crates/simulator/README.md#level-venues)); strategy
+simulation rejects any other.
 
 See [Execution And Simulator Semantics](../concepts/execution-and-simulator-semantics.md)
 for how these fields interact with replay timestamps, fills, and response CSVs.
