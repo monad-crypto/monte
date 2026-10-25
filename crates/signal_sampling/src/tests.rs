@@ -12,7 +12,7 @@ use algo_mm_engine::{
     BookSnapshot, KuruTradeOrderUpdate, MarketDataEngine, MarketDataPacket, MarketDataUpdate,
     VenueEventLoop,
 };
-use algo_mm_feed::{BookUpdate, FeedBookLevel, OrderBookUpdate, TradeUpdate};
+use algo_mm_feed::{BookOrder, BookUpdate, FeedBookLevel, OrderBookUpdate, TradeUpdate};
 use algo_mm_signals::SignalRegistry;
 use std::collections::BTreeSet;
 
@@ -681,6 +681,76 @@ fn trade_order_update_samples_once_after_all_emitted_cycles() {
     assert_eq!(
         signal_sampling.to_csv(),
         "timestamp,BookSampler:any,TradeSampler:any,best_bid_quantity_0,trade_signed_quantity\n100,1,1,2.000000,2.000000\n"
+    );
+}
+
+/// A trade on an order-keyed venue proves the resting orders that cross its
+/// price stale. Their removal reaches the feed as a synthetic book cycle after
+/// the trade, which the BBO samplers read as a BBO change.
+#[test]
+fn book_samplers_on_a_trade_that_removes_stale_orders() {
+    let json = r#"{
+          "samplers": [
+            {
+              "id": "BookSampler:any",
+              "type": "BookSampler",
+              "instrument": "KURU.MONUSDC"
+            },
+            {
+              "id": "BookSampler:bbo",
+              "type": "BookSampler",
+              "instrument": "KURU.MONUSDC",
+              "bbo_quantity_only": true
+            }
+          ],
+          "signals": [
+            {
+              "id": "BookField:bid_price",
+              "type": "BookField",
+              "instrument": "KURU.MONUSDC",
+              "side": "bid",
+              "field": "price",
+              "level": 0
+            }
+          ],
+          "output_signals": ["BookField:bid_price"],
+          "feeds": [{ "instrument": "KURU.MONUSDC" }],
+          "start_ts": 0,
+          "end_ts": 1000,
+          "output_format": "csv"
+        }"#;
+    let config = SignalSamplingConfig::from_json(json).unwrap();
+    let mut market_data = MarketDataEngine::from_signal_configs(
+        &config.signals,
+        BTreeSet::from([InstrumentId::from("KURU.MONUSDC")]),
+        &SignalRegistry::with_builtins(),
+    )
+    .unwrap();
+    let mut signal_sampling = SignalSamplingProcess::new(&config, 0, 1000).unwrap();
+
+    apply_packet_to_sampling(
+        MarketDataPacket::new(vec![MarketDataUpdate::book_snapshot(BookSnapshot::new(
+            100,
+            "KURU.MONUSDC",
+            vec![FeedBookLevel::new(10.0, vec![BookOrder::new("bid-1", 2.0)])],
+            vec![FeedBookLevel::new(12.0, vec![BookOrder::new("ask-1", 1.0)])],
+        ))]),
+        &mut market_data,
+        &mut signal_sampling,
+    );
+    finish_packet_sampling(100, &mut market_data, &mut signal_sampling);
+
+    // A sell at 9 would have filled the bid at 10, so that bid is stale.
+    apply_packet_to_sampling(
+        MarketDataPacket::trade_update("KURU.MONUSDC", TradeUpdate::new(200, Side::Sell, 9.0, 1.0)),
+        &mut market_data,
+        &mut signal_sampling,
+    );
+    finish_packet_sampling(200, &mut market_data, &mut signal_sampling);
+
+    assert_eq!(
+        signal_sampling.to_csv(),
+        "timestamp,BookSampler:any,BookSampler:bbo,best_bid_price_0\n100,1,1,10.000000\n200,0,1,\n"
     );
 }
 
