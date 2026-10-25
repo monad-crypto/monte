@@ -4,7 +4,8 @@ On Binance a trade cleans the level it prints at, and that change reaches the
 feed as a synthetic book cycle after the trade. This fixture samples every book
 update, at the end of the packet and within it, so whether such a cycle counts
 shows here. The order-keyed case, a trade that proves resting orders stale, is
-covered by a unit test in crates/signal_sampling: no fixture window holds one.
+covered by a unit test in crates/signal_sampling: no fixture window holds one
+in a packet without a book update of its own.
 """
 from pathlib import Path
 from tempfile import TemporaryDirectory
