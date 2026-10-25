@@ -8,6 +8,11 @@ cancels, and fills.
 The simulator is deterministic for a fixed market-data input, simulator config,
 strategy config, and software version.
 
+It simulates order-by-order venues only: Kuru, KURU2, Perpl, Drake and Crystal.
+Queue position is what a simulated order's fills turn on, and only those venues
+name the resting orders to queue behind. Strategy simulation rejects a
+simulator on any other instrument.
+
 ## Timing
 
 Order requests are applied in market-data time:

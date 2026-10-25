@@ -1,6 +1,6 @@
 use algo_mm_config::StrategyConfig;
 use algo_mm_core::{InstrumentId, Timestamp};
-use algo_mm_engine::is_level_venue;
+use algo_mm_engine::SourceExchange;
 use anyhow::{Context, Result, bail};
 use serde::Deserialize;
 use std::{
@@ -119,14 +119,14 @@ impl SimulationSpec {
         if self.simulators.is_empty() {
             bail!("simulation requires at least one simulator");
         }
-        // The simulator queues behind venue order ids, which a level venue
-        // does not have: its orders would join an empty queue and fill on
-        // every trade at their price.
-        if let Some(simulator) = self
-            .simulators
-            .iter()
-            .find(|simulator| is_level_venue(&simulator.instrument))
-        {
+        // The simulator queues behind venue order ids, which only an
+        // order-by-order venue has: anywhere else its orders would join an
+        // empty queue and fill on every trade at their price. A venue this
+        // build does not know is rejected for the same reason: whatever it
+        // sends, nothing here can place an order in its queue.
+        if let Some(simulator) = self.simulators.iter().find(|simulator| {
+            !SourceExchange::from_instrument(&simulator.instrument).is_order_by_order()
+        }) {
             bail!(
                 "cannot simulate {}: the simulator models order-by-order venues only",
                 simulator.instrument
@@ -453,41 +453,65 @@ mod tests {
         std::fs::remove_dir_all(dir).unwrap();
     }
 
+    /// Binance sends levels; Hyperliquid sends a top-N book; HelloTrade is a
+    /// venue this build has no `SourceExchange` for. None of them names the
+    /// orders the simulator would have to queue behind.
     #[test]
-    fn rejects_a_simulator_on_a_level_venue() {
-        let dir = test_dir("rejects-level-venue-simulator");
+    fn rejects_a_simulator_on_a_venue_that_is_not_order_by_order() {
+        for instrument in [
+            "BINANCE.MONUSDTP",
+            "HYPERLIQUID.MONUSDCP",
+            "HELLOTRADE.MONUSD",
+        ] {
+            let message = simulation_error(instrument);
+            assert!(
+                message.contains(&format!("cannot simulate {instrument}")),
+                "{message}"
+            );
+        }
+    }
+
+    #[test]
+    fn accepts_a_simulator_on_an_order_by_order_venue() {
+        assert!(simulation_spec("PERPL.MONAUSDP").is_ok());
+    }
+
+    /// A simulation on KURU plus `instrument`, both simulated.
+    fn simulation_spec(instrument: &str) -> Result<SimulationSpec> {
+        let dir = test_dir("second-simulator-venue");
         let strategy_path = dir.join("strategy.json");
         let simulation_path = dir.join("simulation.json");
         std::fs::write(&strategy_path, minimal_strategy_json()).unwrap();
         std::fs::write(
             &simulation_path,
-            r#"{
+            format!(
+                r#"{{
               "strategy_path": "strategy.json",
               "market_data_root": "/data/market_data",
-              "instruments": ["KURU.MONUSDC", "BINANCE.MONUSDTP"],
+              "instruments": ["KURU.MONUSDC", "{instrument}"],
               "start_ns": 1,
               "end_ns": 2,
               "default_tick_size": 0.000001,
               "simulators": [
-                {"instrument": "KURU.MONUSDC"},
-                {"instrument": "BINANCE.MONUSDTP"}
+                {{"instrument": "KURU.MONUSDC"}},
+                {{"instrument": "{instrument}"}}
               ],
-              "output": {
+              "output": {{
                 "actions_csv": "actions.csv",
                 "responses_csv": "responses.csv"
-              }
-            }"#,
+              }}
+            }}"#
+            ),
         )
         .unwrap();
 
-        let error = SimulationSpec::from_path(&simulation_path).unwrap_err();
-        let message = format!("{error:#}");
-
-        assert!(
-            message.contains("cannot simulate BINANCE.MONUSDTP"),
-            "{message}"
-        );
+        let spec = SimulationSpec::from_path(&simulation_path);
         std::fs::remove_dir_all(dir).unwrap();
+        spec
+    }
+
+    fn simulation_error(instrument: &str) -> String {
+        format!("{:#}", simulation_spec(instrument).unwrap_err())
     }
 
     fn minimal_strategy_json() -> &'static str {
