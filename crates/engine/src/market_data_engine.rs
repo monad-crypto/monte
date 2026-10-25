@@ -1105,10 +1105,14 @@ impl MarketDataEngine {
         self.signal_graph.signal_snapshot_by_index(index)
     }
 
-    pub fn signal_snapshots(&self) -> BTreeMap<SignalId, SignalSnapshot> {
-        self.signal_graph
-            .topological_order()
-            .iter()
+    /// Snapshots of just `ids`, skipping any the graph does not have. Callers
+    /// pass the signals they read rather than copying the whole graph, which
+    /// on every update cost more than the reads themselves.
+    pub fn signal_snapshots_for<'a>(
+        &self,
+        ids: impl IntoIterator<Item = &'a SignalId>,
+    ) -> BTreeMap<SignalId, SignalSnapshot> {
+        ids.into_iter()
             .filter_map(|id| {
                 self.signal_graph
                     .signal_snapshot(id)

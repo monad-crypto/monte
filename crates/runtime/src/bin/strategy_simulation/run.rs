@@ -285,7 +285,7 @@ fn run_multi_simulation(
         #[cfg(feature = "profiling")]
         let final_poll_start = profile_start(profile.enabled());
         {
-            let final_fair_values = handler.market_data.signal_snapshots();
+            let final_fair_values = handler.fair_value_snapshots();
             let final_books = handler.market_data.aggregate_books();
             for case in &mut handler.cases {
                 case.runner.venue.advance_to(spec.end_ns);
@@ -354,7 +354,7 @@ fn run_multi_simulation(
         ensure_feeds_seeded(&format!("strategy case {}", case.name), unseeded)?;
     }
 
-    let final_fair_values = handler.market_data.signal_snapshots();
+    let final_fair_values = handler.fair_value_snapshots();
     let mut summaries = BTreeMap::new();
     for (case_spec, case) in spec.strategy_cases.iter().zip(handler.cases.iter_mut()) {
         #[cfg(feature = "profiling")]

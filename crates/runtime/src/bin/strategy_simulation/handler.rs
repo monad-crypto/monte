@@ -505,10 +505,19 @@ impl MultiSimulationReplayHandler {
         }
     }
 
+    /// Snapshots of the signals any case reads, not the whole graph.
+    pub(crate) fn fair_value_snapshots(&self) -> BTreeMap<SignalId, SignalSnapshot> {
+        self.market_data.signal_snapshots_for(
+            self.cases
+                .iter()
+                .flat_map(|case| case.runner.engine.fair_value_signal_ids()),
+        )
+    }
+
     fn snapshots(&mut self) -> BTreeMap<SignalId, SignalSnapshot> {
         #[cfg(feature = "profiling")]
         let start = profile_start(self.profile.enabled());
-        let snapshots = self.market_data.signal_snapshots();
+        let snapshots = self.fair_value_snapshots();
         #[cfg(feature = "profiling")]
         record_profile_counter(&mut self.profile.shared_signal_snapshots, start);
         snapshots

@@ -1015,8 +1015,18 @@ impl StrategyEngine {
         metrics
     }
 
+    /// The signals a cycle reads from its fair values: every PnL mark and
+    /// every Actor's valuation. May repeat an id.
+    pub fn fair_value_signal_ids(&self) -> impl Iterator<Item = &SignalId> {
+        self.pnl_mark_signals
+            .values()
+            .chain(self.strategy.actors().iter().map(|slot| &slot.valuation))
+    }
+
     pub fn pnl_mark_values(&self) -> Option<BTreeMap<InstrumentId, f64>> {
-        let snapshots = self.market_data.signal_snapshots();
+        let snapshots = self
+            .market_data
+            .signal_snapshots_for(self.pnl_mark_signals.values());
         self.pnl_mark_values_from(&snapshots)
     }
 
@@ -1045,7 +1055,9 @@ impl StrategyEngine {
     fn signal_snapshots(&mut self) -> BTreeMap<SignalId, SignalSnapshot> {
         #[cfg(feature = "profiling")]
         let start = profile_start(self.profile.enabled());
-        let snapshots = self.market_data.signal_snapshots();
+        let snapshots = self
+            .market_data
+            .signal_snapshots_for(self.fair_value_signal_ids());
         #[cfg(feature = "profiling")]
         record_profile_counter(&mut self.profile.signal_snapshots, start);
         snapshots
