@@ -82,8 +82,9 @@ A recorder publishes on `md.<exchange>.<instrument>.<channel>`, one envelope
 for each message it takes from a venue, or for each finalized block on chain.
 Every book message is one of three kinds:
 
-- **Book snapshot.** The whole book, as far as it reaches. A listener replaces
-  whatever book it held.
+- **Book snapshot.** A book image: every level the subscription carries,
+  which is the venue's whole book on some of them and its top few on others. A
+  listener replaces whatever book it held.
 - **Level delta.** One price level's new absolute quantity; `0` removes the
   level. It carries no before-quantity, so it only means something against a
   book the listener already holds.
@@ -93,19 +94,30 @@ Every book message is one of three kinds:
 Trades are separate messages, except on chain, where a fill arrives combined
 with the order change it causes.
 
-The centralized venues differ mainly in whether a listener ever gets a whole
-book after the recorder starts:
+The centralized venues differ mainly in whether a listener that joins after the
+recorder started ever gets a book image to start from. An image is only ever as
+deep as the subscription, which is the whole book on Coinbase and Lighter but
+the top 20 levels on Binance, so a venue that sends one every message is not
+thereby sending a whole book.
 
-| Venue | Venue channels | Book messages | Whole book | Book messages a second | Trades |
+| Venue | Venue channels | Book messages | Book image sent | Book msgs/s | Trades/msg |
 | --- | --- | --- | --- | --- | --- |
-| Binance | `<symbol>@depth20@100ms` and `<symbol>@trade` | A snapshot of the top 20 levels a side, every time | Every book message | At most 10; about 9 on ETH perp, 3 on MON perp | Each trade separately |
-| Hyperliquid | `l2Book`, `bbo`, and `trades` | A snapshot of the top 20 levels a side, every time. `bbo` reaches listeners as a status message with no prices | Every book message | About 4 on ETH, 2 on MON | A separate feed |
-| Databento | `MBP-1` and `Trades` | A snapshot of the best bid and ask, every time | Every book message | Not measured | A separate feed |
-| HelloTrade | `orderbook` and `trades` | A snapshot of about 10 levels a side, every time | Every book message | About 0.2 on BTC | A separate feed |
-| Bybit | `orderbook.50.<symbol>` and `publicTrade.<symbol>` | One snapshot of 50 levels a side, then level deltas | Only when the recorder subscribes | About 30 on ETH perp, 5 on MON perp | A message may hold several trades |
-| Coinbase | `level2`, `market_trades`, and `heartbeats` | One snapshot of the whole book, then level deltas. The venue guarantees delivery of book updates | Only when the recorder subscribes | About 15 on ETH, 4 on MON | Batched on a short interval. Coinbase trade `side` is the maker side |
-| OKX | `books` and `trades` | One snapshot of 400 levels a side, then level deltas. Before 2026-07-04 the recorder used `books5`: a snapshot of 5 levels a side every time | Only when the recorder subscribes | About 10 on ETH swap, 3 on MON swap | May be aggregated |
-| Lighter | `order_book/{market_index}` and `trade/{market_index}` | One snapshot of the book, not capped by the subscription, then level deltas | Only when the recorder subscribes | About 15 on ETH, 1 on MON | Often in the same packet as, or just before, the book update it causes |
+| Binance | `<symbol>@depth20@100ms` and `<symbol>@trade` | A snapshot of the top 20 levels a side, every time | Every book message | At most 10; about 9 on ETH perp, 3 on MON perp | One |
+| Hyperliquid | `l2Book`, `bbo`, and `trades` | A snapshot of the top 20 levels a side, every time. `bbo` reaches listeners as a status message with no prices | Every book message | About 4 on ETH, 2 on MON | Several |
+| Databento | `MBP-1` and `Trades` | A snapshot of the best bid and ask, every time | Every book message | Not measured | One |
+| HelloTrade | `orderbook` and `trades` | A snapshot of about 10 levels a side, every time | Every book message | About 0.2 on BTC | One |
+| Bybit | `orderbook.50.<symbol>` and `publicTrade.<symbol>` | One snapshot of 50 levels a side, then level deltas | On subscribe only | About 30 on ETH perp, 5 on MON perp | Several |
+| Coinbase | `level2`, `market_trades`, and `heartbeats` | One snapshot of the whole book, then level deltas. The venue guarantees delivery of book updates | On subscribe only | About 15 on ETH, 4 on MON | Several, batched on a short interval |
+| OKX | `books` and `trades` | One snapshot of 400 levels a side, then level deltas. Before 2026-07-04 the recorder used `books5`: a snapshot of 5 levels a side every time | On subscribe only | About 10 on ETH swap, 3 on MON swap | Several |
+| Lighter | `order_book/{market_index}` and `trade/{market_index}` | One snapshot of the book, not capped by the subscription, then level deltas | On subscribe only | About 15 on ETH, 1 on MON | Several, with liquidations in the same message |
+
+Two trade details the table has no room for. Coinbase's trade `side` is the
+maker side rather than the aggressor's, and replay inverts it
+(`coinbase::TRADE_SIDE`). A Lighter trade often reaches replay in the same
+packet as, or just before, the book update it causes; Binance, Bybit, Lighter
+and OKX are the venues where that happens often enough that the feed applies
+the trade to its own book, which
+[Adjusting Books for Trades](#adjusting-books-for-trades) covers.
 
 A recorder subscribes when it starts. It exits when its WebSocket closes, and
 systemd restarts it 5 seconds later, so a dropped connection also brings a new
