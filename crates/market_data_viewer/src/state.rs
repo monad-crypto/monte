@@ -1,7 +1,7 @@
 use crate::config::ViewerConfig;
 use crate::strategy_log::{StrategyLogBatch, StrategyLogs, ViewerLogLine};
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::mpsc::{self, Receiver, SyncSender, TrySendError};
 use std::sync::{Arc, Mutex};
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -13,13 +13,52 @@ pub(crate) const LOG_EVENT_BACKLOG: usize = 1024;
 #[derive(Clone)]
 pub(crate) struct SharedState {
     inner: Arc<Mutex<ViewerState>>,
+    interests: Arc<Mutex<BTreeMap<String, usize>>>,
 }
 
 impl SharedState {
     pub(crate) fn new(config: ViewerConfig) -> Self {
         Self {
             inner: Arc::new(Mutex::new(ViewerState::new(config))),
+            interests: Arc::default(),
         }
+    }
+
+    pub(crate) fn open_ladders(&self, instruments: BTreeSet<String>) -> LadderInterest {
+        let mut interests = self.interests.lock().expect("viewer interests poisoned");
+        for instrument in &instruments {
+            *interests.entry(instrument.clone()).or_default() += 1;
+        }
+        LadderInterest {
+            shared: self.clone(),
+            instruments,
+        }
+    }
+
+    pub(crate) fn requested_instruments(&self) -> BTreeSet<String> {
+        self.interests
+            .lock()
+            .expect("viewer interests poisoned")
+            .keys()
+            .cloned()
+            .collect()
+    }
+
+    pub(crate) fn clear_books_except(&self, instruments: &BTreeSet<String>) {
+        let mut state = self.inner.lock().expect("viewer state poisoned");
+        state
+            .books
+            .retain(|instrument, _| instruments.contains(instrument));
+        state
+            .feeds
+            .retain(|instrument, _| instruments.contains(instrument));
+        state.changed("books");
+    }
+
+    pub(crate) fn set_subjects(&self, subjects: Vec<String>) {
+        let mut state = self.inner.lock().expect("viewer state poisoned");
+        state.status.subjects = subjects;
+        state.changed("status");
     }
 
     pub(crate) fn snapshot(&self) -> ViewerSnapshot {
@@ -137,6 +176,30 @@ impl SharedState {
     }
 }
 
+/// An SSE connection owns its ladder requests, including on write failure.
+pub(crate) struct LadderInterest {
+    shared: SharedState,
+    instruments: BTreeSet<String>,
+}
+
+impl Drop for LadderInterest {
+    fn drop(&mut self) {
+        let mut interests = self
+            .shared
+            .interests
+            .lock()
+            .expect("viewer interests poisoned");
+        for instrument in &self.instruments {
+            if let Some(count) = interests.get_mut(instrument) {
+                *count -= 1;
+                if *count == 0 {
+                    interests.remove(instrument);
+                }
+            }
+        }
+    }
+}
+
 fn should_apply_strategy_status(
     existing: Option<&ViewerStrategy>,
     incoming: &ViewerStrategy,
@@ -173,7 +236,7 @@ impl ViewerState {
                 connection: "starting".to_owned(),
                 message: "starting viewer".to_owned(),
                 nats_url: config.nats_label.clone(),
-                subjects: config.subjects.clone(),
+                subjects: Vec::new(),
                 updated_unix_ms: unix_time_ms(),
             },
             config,
@@ -196,6 +259,10 @@ impl ViewerState {
 
     pub(crate) fn snapshot(&self) -> ViewerSnapshot {
         ViewerSnapshot {
+            available_instruments:
+                algo_mm_market_data::instrument_metadata::InstrumentMetadataCatalog::configured()
+                    .map(|catalog| catalog.instruments().map(str::to_owned).collect())
+                    .unwrap_or_default(),
             sequence: self.snapshot_sequence,
             now_unix_ms: unix_time_ms(),
             book_depth: self.config.book_depth,
@@ -209,6 +276,7 @@ impl ViewerState {
 
 #[derive(Clone, Serialize)]
 pub(crate) struct ViewerSnapshot {
+    pub(crate) available_instruments: Vec<String>,
     pub(crate) sequence: u64,
     pub(crate) now_unix_ms: u128,
     pub(crate) book_depth: usize,

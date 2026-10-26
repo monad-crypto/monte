@@ -3,8 +3,9 @@
 `market_data_viewer` is a lightweight realtime order-book viewer for the
 recorders' live stream. It subscribes to Core NATS market-data subjects, applies
 normalized envelopes through `MarketDataEngine`, and serves a browser UI with
-zero ladders at startup. Users add one or more ladders from the browser as feed
-data arrives.
+zero ladders at startup. Users add ladders from the browser. The instrument picker uses the local
+instrument metadata catalog and instruments reported by strategy status. It does
+not subscribe to book data to find instruments.
 
 ## Run Locally
 
@@ -61,8 +62,22 @@ Keep `--read-only` whenever the viewer reads a production NATS. Strategy
 controls in the strategy table are sent over NATS to the running bots; with
 `--read-only` the viewer refuses them instead.
 
-Subscribing to `md.*.*.*` sends every feed over the tunnel. If that is slow,
-narrow it with `--clear-subjects --subject 'md.kuru.*.*'`.
+The viewer subscribes only to instruments with open ladders. It combines requests
+from all connected browser tabs. When the last tab closes a ladder, the viewer
+removes that NATS subscription after it detects the closed connection (normally
+within a few seconds). With no open ladders, it requests no book data.
+
+`--subject` and `MARKET_DATA_VIEWER_SUBJECTS` limit which subjects ladders can
+request. The default `md.*.*.*` allows all instruments but does not subscribe to
+them. Use `--clear-subjects --subject 'md.kuru.*.*'` to allow only Kuru ladders.
+Strategy status and log subscriptions remain separate.
+
+Each `/events` connection supplies a comma-separated `instruments` query
+parameter. A connection without this parameter requests no books. Both viewer
+web apps send this parameter when the ladder selection changes. Restart the
+viewer server and refresh open browser tabs after this update. A newly opened
+ladder, or a NATS reconnect, waits for a new book snapshot before its book is
+valid. Other NATS clients can still request data through the same tunnel.
 
 ## Strategy Table
 

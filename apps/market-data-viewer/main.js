@@ -100,6 +100,10 @@ function applySnapshot(snapshot) {
     }
   }
   latestStatus = snapshot.status || latestStatus;
+  for (const instrument of snapshot.available_instruments || []) {
+    if (!feeds.has(instrument)) feeds.set(instrument, { instrument, feed_id: instrument, channel: "default" });
+  }
+  books.clear();
   for (const feed of snapshot.feeds || []) {
     feeds.set(feed.instrument, feed);
   }
@@ -290,6 +294,7 @@ function parseMaxLevels(value) {
 }
 
 function syncUrlParams() {
+  syncLadderSubscriptions();
   const url = new URL(window.location.href);
   const levels = maxLevels || serverBookDepth;
   if (levels) {
@@ -329,11 +334,24 @@ function backendPath(path) {
   return `${backendUrl}${path}`;
 }
 
-const events = new EventSource(backendPath("/events"), { withCredentials });
-events.addEventListener("snapshot", event => applySnapshot(JSON.parse(event.data)));
-events.addEventListener("books", event => applySnapshot(JSON.parse(event.data)));
-events.addEventListener("status", event => applySnapshot(JSON.parse(event.data)));
-events.onerror = () => {
-  latestStatus = { connection: "disconnected", message: "event stream reconnecting" };
-  renderStatus();
-};
+let events;
+let subscribedLadders;
+function syncLadderSubscriptions() {
+  const selection = Array.from(ladders).sort().join(",");
+  if (selection === subscribedLadders) return;
+  subscribedLadders = selection;
+  if (events) events.close();
+  for (const instrument of books.keys()) {
+    if (!ladders.has(instrument)) books.delete(instrument);
+  }
+  const path = `/events?instruments=${encodeURIComponent(selection)}`;
+  events = new EventSource(backendPath(path), { withCredentials });
+  events.addEventListener("snapshot", event => applySnapshot(JSON.parse(event.data)));
+  events.addEventListener("books", event => applySnapshot(JSON.parse(event.data)));
+  events.addEventListener("status", event => applySnapshot(JSON.parse(event.data)));
+  events.onerror = () => {
+    latestStatus = { connection: "disconnected", message: "event stream reconnecting" };
+    renderStatus();
+  };
+}
+syncLadderSubscriptions();

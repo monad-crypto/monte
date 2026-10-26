@@ -411,3 +411,196 @@ fn strategy_status(session_id: &str, sequence: u64, mode: &str) -> ViewerStrateg
     }))
     .unwrap()
 }
+
+#[test]
+fn ladder_interests_are_shared_across_tabs_and_released_on_drop() {
+    let shared = SharedState::new(test_config());
+    let first = shared.open_ladders(["KURU.MONUSDC".to_owned()].into());
+    let second =
+        shared.open_ladders(["KURU.MONUSDC".to_owned(), "COINBASE.BTCUSD".to_owned()].into());
+    assert_eq!(shared.requested_instruments().len(), 2);
+    drop(first);
+    assert_eq!(shared.requested_instruments().len(), 2);
+    drop(second);
+    assert!(shared.requested_instruments().is_empty());
+    assert!(!shared.snapshot().available_instruments.is_empty());
+}
+
+#[test]
+fn ladder_subjects_intersect_config_without_broad_subscriptions() {
+    use crate::nats::ladder_subjects;
+    assert_eq!(
+        ladder_subjects("KURU.MONUSDC", &["md.*.*.*".into()]),
+        vec!["md.kuru.monusdc.*"]
+    );
+    assert!(ladder_subjects("COINBASE.BTCUSD", &["md.kuru.*.*".into()]).is_empty());
+    assert_eq!(
+        ladder_subjects("KURU.MONUSDC", &["md.kuru.monusdc.default".into()]),
+        vec!["md.kuru.monusdc.default"]
+    );
+    assert_eq!(
+        ladder_subjects("KURU.MONUSDC", &["md.>".into(), "md.kuru.*.default".into()]),
+        vec!["md.kuru.monusdc.*"]
+    );
+    assert!(ladder_subjects("KURU.MONUSDC", &["strategy.>".into()]).is_empty());
+}
+
+#[test]
+fn idle_nats_connection_tracks_ladders_and_reseeds_reopened_books() {
+    use std::io::{BufRead, BufReader};
+    use std::time::{Duration, Instant};
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let mut config = test_config();
+    config.nats_addr = listener.local_addr().unwrap().to_string();
+    let shared = SharedState::new(config.clone());
+    let worker_state = shared.clone();
+    let worker = std::thread::spawn(move || crate::nats::run_nats_once(&config, &worker_state));
+    let (mut socket, _) = listener.accept().unwrap();
+    socket
+        .set_read_timeout(Some(Duration::from_secs(3)))
+        .unwrap();
+    socket.write_all(b"INFO {}\r\n").unwrap();
+    let mut reader = BufReader::new(socket.try_clone().unwrap());
+    let read_line = |reader: &mut BufReader<TcpStream>| {
+        let mut line = String::new();
+        reader.read_line(&mut line).unwrap();
+        line.trim().to_owned()
+    };
+    assert!(read_line(&mut reader).starts_with("CONNECT "));
+    // No SUB before a browser asks for a ladder.
+    assert_eq!(read_line(&mut reader), "PING");
+    let first = shared.open_ladders(["KURU.MONUSDC".to_owned()].into());
+    assert_eq!(read_line(&mut reader), "SUB md.kuru.monusdc.* 1");
+    let second = shared.open_ladders(["KURU.MONUSDC".to_owned()].into());
+    drop(first);
+    // PING/PONG makes any unintended UNSUB visible before PONG.
+    socket.write_all(b"PING\r\n").unwrap();
+    assert_eq!(read_line(&mut reader), "PONG");
+
+    let publish = |socket: &mut TcpStream, snapshot: bool, sid: u64| {
+        let updates = if snapshot {
+            json!([{"type":"BookSnapshot", "bids":[{"price":1.0,"quantity":2.0}], "asks":[]}])
+        } else {
+            json!([{"type":"BookDelta", "side":"bid", "price":1.1,"qty_after":3.0}])
+        };
+        let payload = json!({"schema_version":1, "feed_id":"KURU.MONUSDC.default", "exchange":"KURU", "instrument":"MONUSDC", "channel":"default", "updates":updates}).to_string();
+        write!(
+            socket,
+            "MSG md.kuru.monusdc.default {sid} {}\r\n{payload}\r\n",
+            payload.len()
+        )
+        .unwrap();
+    };
+    let wait_for_book = |valid: bool| {
+        let deadline = Instant::now() + Duration::from_secs(3);
+        loop {
+            let books = shared.snapshot().books;
+            if let Some(book) = books.first() {
+                assert_eq!(book.valid, valid);
+                return;
+            }
+            assert!(Instant::now() < deadline, "book was not received");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    };
+    publish(&mut socket, true, 1);
+    wait_for_book(true);
+    drop(second);
+    assert_eq!(read_line(&mut reader), "UNSUB 1");
+    // Wait until the same subscription update has also removed the cached book.
+    let deadline = Instant::now() + Duration::from_secs(3);
+    while !shared.snapshot().books.is_empty() {
+        assert!(Instant::now() < deadline);
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    let reopened = shared.open_ladders(["KURU.MONUSDC".to_owned()].into());
+    assert_eq!(read_line(&mut reader), "SUB md.kuru.monusdc.* 2");
+    publish(&mut socket, true, 1); // queued data from the closed subscription
+    publish(&mut socket, false, 2);
+    wait_for_book(false);
+    drop(reopened);
+    assert_eq!(read_line(&mut reader), "UNSUB 2");
+    socket.shutdown(std::net::Shutdown::Both).unwrap();
+    assert!(worker.join().unwrap().is_err());
+}
+
+#[test]
+fn events_reject_wildcards_in_instrument_requests() {
+    let response = http_exchange(
+        test_config(),
+        "GET /events?instruments=KURU.* HTTP/1.1\r\nHost: localhost\r\n\r\n",
+    );
+    assert!(response.starts_with("HTTP/1.1 400"));
+}
+
+#[test]
+fn closing_event_connection_releases_its_ladders() {
+    use std::time::{Duration, Instant};
+    let config = test_config();
+    let shared = SharedState::new(config.clone());
+    let worker_state = shared.clone();
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let address = listener.local_addr().unwrap();
+    let worker = std::thread::spawn(move || {
+        let (stream, _) = listener.accept().unwrap();
+        handle_http_client(stream, worker_state, config)
+    });
+    let mut socket = TcpStream::connect(address).unwrap();
+    socket
+        .set_read_timeout(Some(Duration::from_secs(3)))
+        .unwrap();
+    socket
+        .write_all(b"GET /events?instruments=KURU.MONUSDC HTTP/1.1\r\nHost: localhost\r\n\r\n")
+        .unwrap();
+    let mut received = [0; 4096];
+    assert!(socket.read(&mut received).unwrap() > 0);
+    assert!(shared.requested_instruments().contains("KURU.MONUSDC"));
+    socket.shutdown(std::net::Shutdown::Both).unwrap();
+    drop(socket);
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while !shared.requested_instruments().is_empty() {
+        assert!(
+            Instant::now() < deadline,
+            "disconnected browser kept its ladders"
+        );
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    assert!(worker.join().unwrap().is_err());
+}
+
+#[test]
+fn nats_idle_timeout_preserves_partial_protocol_lines() {
+    use algo_mm_market_data::live_consume::NatsClient;
+    use std::io::{BufRead, BufReader};
+    use std::time::Duration;
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let address = listener.local_addr().unwrap().to_string();
+    let (tx, rx) = std::sync::mpsc::channel();
+    let server = std::thread::spawn(move || {
+        let (mut socket, _) = listener.accept().unwrap();
+        socket.write_all(b"INFO {}\r\n").unwrap();
+        let mut reader = BufReader::new(socket.try_clone().unwrap());
+        for _ in 0..2 {
+            let mut line = String::new();
+            reader.read_line(&mut line).unwrap();
+        }
+        socket.write_all(b"MSG md.kuru.").unwrap();
+        rx.recv().unwrap();
+        socket.write_all(b"monusdc.default 1 2\r\n{}\r\n").unwrap();
+    });
+    let mut client = NatsClient::connect(&address, "test", &[]).unwrap();
+    assert!(
+        client
+            .next_message_timeout(Duration::from_millis(100))
+            .unwrap()
+            .is_none()
+    );
+    tx.send(()).unwrap();
+    let message = client
+        .next_message_timeout(Duration::from_secs(3))
+        .unwrap()
+        .unwrap();
+    assert_eq!(message.subject, "md.kuru.monusdc.default");
+    assert_eq!(message.payload, b"{}");
+    server.join().unwrap();
+}

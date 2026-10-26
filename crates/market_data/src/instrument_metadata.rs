@@ -70,6 +70,10 @@ impl InstrumentMetadataCatalog {
             .map_err(|e| anyhow!("{e}"))
     }
 
+    pub fn instruments(&self) -> impl Iterator<Item = &str> {
+        self.instruments.keys().map(String::as_str)
+    }
+
     pub fn get(&self, instrument: &str) -> Result<InstrumentMetadata> {
         self.instruments
             .get(instrument)

@@ -9,7 +9,7 @@ use std::sync::mpsc;
 use std::thread;
 use std::time::{Duration, Instant};
 
-const SSE_KEEPALIVE_INTERVAL: Duration = Duration::from_secs(15);
+const SSE_KEEPALIVE_INTERVAL: Duration = Duration::from_secs(1);
 const SSE_UPDATE_INTERVAL: Duration = Duration::from_millis(50);
 /// A client that cannot take a write for this long is dropped. It reconnects
 /// and starts from a fresh snapshot.
@@ -160,7 +160,38 @@ pub(crate) fn handle_http_client(
                 &cors_headers,
             )
         }
-        "/events" => send_sse(stream, shared, &cors_headers),
+        "/events" => {
+            let raw = query_param(&request.query, "instruments").unwrap_or_default();
+            let instruments: std::collections::BTreeSet<String> = raw
+                .split(',')
+                .filter(|value| !value.is_empty())
+                .map(str::to_owned)
+                .collect();
+            if instruments.len() > 256
+                || instruments.iter().any(|instrument| {
+                    instrument.len() > 128
+                        || !instrument.split_once('.').is_some_and(|(venue, symbol)| {
+                            !venue.is_empty()
+                                && !symbol.is_empty()
+                                && !symbol.contains('.')
+                                && venue
+                                    .chars()
+                                    .chain(symbol.chars())
+                                    .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-')
+                        })
+                })
+            {
+                return send_response_with_headers(
+                    &mut stream,
+                    "400 Bad Request",
+                    "text/plain",
+                    b"invalid instruments\n",
+                    &cors_headers,
+                );
+            }
+            let _interest = shared.open_ladders(instruments);
+            send_sse(stream, shared, &cors_headers)
+        }
         "/healthz" => send_response(&mut stream, "200 OK", "text/plain; charset=utf-8", b"ok\n"),
         _ => send_response(
             &mut stream,

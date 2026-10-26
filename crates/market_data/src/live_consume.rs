@@ -40,6 +40,7 @@ pub struct EnvelopeMeta {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct NatsMessage {
+    pub subscription_id: u64,
     pub subject: String,
     pub reply: Option<String>,
     pub payload: Vec<u8>,
@@ -48,6 +49,7 @@ pub struct NatsMessage {
 pub struct NatsClient {
     reader: BufReader<TcpStream>,
     writer: TcpStream,
+    pending_line: String,
 }
 
 impl NatsClient {
@@ -63,6 +65,7 @@ impl NatsClient {
         let mut client = Self {
             reader: BufReader::new(stream),
             writer,
+            pending_line: String::new(),
         };
         client.read_info_line()?;
         client.write_line(&format!(
@@ -77,6 +80,21 @@ impl NatsClient {
         Ok(client)
     }
 
+    /// Add or remove a subscription without interrupting other instruments.
+    pub fn subscribe(&mut self, subject: &str, sid: u64) -> Result<()> {
+        anyhow::ensure!(
+            !subject.is_empty() && !subject.chars().any(char::is_whitespace),
+            "invalid NATS subject"
+        );
+        self.write_line(&format!("SUB {subject} {sid}"))?;
+        self.flush()
+    }
+
+    pub fn unsubscribe(&mut self, sid: u64) -> Result<()> {
+        self.write_line(&format!("UNSUB {sid}"))?;
+        self.flush()
+    }
+
     pub fn next_message(&mut self) -> Result<NatsMessage> {
         self.next_message_inner(false)
             .map(|message| message.expect("blocking NATS read cannot idle-timeout"))
@@ -89,8 +107,7 @@ impl NatsClient {
 
     fn next_message_inner(&mut self, allow_idle_timeout: bool) -> Result<Option<NatsMessage>> {
         loop {
-            let mut line = String::new();
-            let bytes = match self.reader.read_line(&mut line) {
+            let bytes = match self.reader.read_line(&mut self.pending_line) {
                 Ok(bytes) => bytes,
                 Err(error) if allow_idle_timeout && is_timeout_error(&error) => return Ok(None),
                 Err(error) => return Err(error).context("failed to read NATS protocol line"),
@@ -98,6 +115,7 @@ impl NatsClient {
             if bytes == 0 {
                 bail!("NATS connection closed");
             }
+            let line = std::mem::take(&mut self.pending_line);
             let line = line.trim_end_matches(['\r', '\n']);
             if line == "PING" {
                 self.write_line("PONG")?;
@@ -201,6 +219,7 @@ impl NatsClient {
             bail!("invalid NATS payload terminator");
         }
         Ok(Some(NatsMessage {
+            subscription_id: parts[2].parse().context("invalid NATS subscription ID")?,
             subject,
             reply,
             payload,

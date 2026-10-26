@@ -349,6 +349,10 @@ function applySnapshot(snapshot) {
     }
   }
   latestStatus = snapshot.status || latestStatus;
+  for (const instrument of snapshot.available_instruments || []) {
+    if (!feeds.has(instrument)) feeds.set(instrument, { instrument, feed_id: instrument, channel: "default" });
+  }
+  books.clear();
   for (const feed of snapshot.feeds || []) {
     feeds.set(feed.instrument, feed);
   }
@@ -361,6 +365,9 @@ function applySnapshot(snapshot) {
   for (const strategy of snapshot.strategies || []) {
     if (shouldApplyStrategyStatus(strategies.get(strategy.strategy_id), strategy)) {
       strategies.set(strategy.strategy_id, strategy);
+      for (const instrument of strategyInstruments(strategy)) {
+        if (!feeds.has(instrument)) feeds.set(instrument, { instrument, feed_id: instrument });
+      }
       syncStrategyDraft(strategy);
     }
   }
@@ -1234,6 +1241,7 @@ function parseMaxLevels(value) {
 }
 
 function syncUrlParams() {
+  syncLadderSubscriptions();
   const url = new URL(window.location.href);
   const levels = maxLevels || serverBookDepth;
   if (levels) {
@@ -1278,18 +1286,31 @@ function escapeHtml(value) {
   }[ch]));
 }
 
-const events = new EventSource("/events");
-events.addEventListener("snapshot", event => applySnapshot(JSON.parse(event.data)));
-events.addEventListener("books", event => applySnapshot(JSON.parse(event.data)));
-events.addEventListener("status", event => applySnapshot(JSON.parse(event.data)));
-events.addEventListener("strategies", event => applySnapshot(JSON.parse(event.data)));
-events.addEventListener("strategy_log", event => applyStrategyLog(JSON.parse(event.data)));
-events.addEventListener("open", () => loadLogHistory());
+let events;
+let subscribedLadders;
+function syncLadderSubscriptions() {
+  const selection = Array.from(ladders).sort().join(",");
+  if (selection === subscribedLadders) return;
+  subscribedLadders = selection;
+  if (events) events.close();
+  for (const instrument of books.keys()) {
+    if (!ladders.has(instrument)) books.delete(instrument);
+  }
+  const path = `/events?instruments=${encodeURIComponent(selection)}`;
+  events = new EventSource(path);
+  events.addEventListener("snapshot", event => applySnapshot(JSON.parse(event.data)));
+  events.addEventListener("books", event => applySnapshot(JSON.parse(event.data)));
+  events.addEventListener("status", event => applySnapshot(JSON.parse(event.data)));
+  events.addEventListener("strategies", event => applySnapshot(JSON.parse(event.data)));
+  events.addEventListener("strategy_log", event => applyStrategyLog(JSON.parse(event.data)));
+  events.addEventListener("open", () => loadLogHistory());
 
+  events.onerror = () => {
+    latestStatus = { connection: "disconnected", message: "event stream reconnecting" };
+    renderStatus();
+  };
+}
+syncLadderSubscriptions();
 updatePanelVisibility();
 render();
 renderLog();
-events.onerror = () => {
-  latestStatus = { connection: "disconnected", message: "event stream reconnecting" };
-  renderStatus();
-};
