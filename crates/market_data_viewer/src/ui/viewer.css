@@ -563,6 +563,13 @@ button.active {
   grid-template-columns: 1fr auto;
   padding: 9px 10px;
 }
+.ladder-drag-handle {
+  cursor: grab;
+  touch-action: none;
+  user-select: none;
+}
+.ladder-dragging { opacity: 0.6; border-color: var(--accent); }
+.ladder-dragging .ladder-drag-handle { cursor: grabbing; }
 .instrument {
   font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
   font-size: 13px;

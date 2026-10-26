@@ -13,6 +13,7 @@ const strategyControlDrafts = new Map();
 const strategyControlBusy = new Set();
 const strategyDetailsOpen = new Map();
 const ladders = new Set(initialMarkets());
+let ladderDrag = null;
 const MIN_LEVELS = 1;
 const MAX_LEVELS = 200;
 const DEFAULT_LEVELS = 15;
@@ -324,9 +325,55 @@ els.strategyPanel.addEventListener("focusout", () => {
 });
 
 els.ladders.addEventListener("pointerdown", event => {
-  if (event.button !== 0) return;
+  if (event.button !== 0 || ladderDrag) return;
+  const handle = event.target.closest(".ladder-drag-handle");
+  if (handle) {
+    event.preventDefault();
+    ladderDrag = {
+      pointerId: event.pointerId,
+      x: event.clientX,
+      y: event.clientY,
+      element: handle.closest(".ladder"),
+      moved: false,
+    };
+    els.ladders.setPointerCapture(event.pointerId);
+    return;
+  }
   removeLadderFromEvent(event);
 });
+
+els.ladders.addEventListener("pointermove", event => {
+  if (ladderDrag?.pointerId !== event.pointerId) return;
+  if (!ladderDrag.moved && Math.hypot(event.clientX - ladderDrag.x, event.clientY - ladderDrag.y) < 5) return;
+  ladderDrag.moved = true;
+  ladderDrag.element.classList.add("ladder-dragging");
+  const target = document.elementFromPoint(event.clientX, event.clientY)?.closest(".ladder");
+  if (!target || target === ladderDrag.element || target.parentElement !== els.ladders) return;
+  const children = Array.from(els.ladders.children);
+  const after = children.indexOf(ladderDrag.element) < children.indexOf(target);
+  els.ladders.insertBefore(ladderDrag.element, after ? target.nextSibling : target);
+});
+
+function finishLadderDrag(event) {
+  if (ladderDrag?.pointerId !== event.pointerId) return;
+  const { pointerId, moved } = ladderDrag;
+  ladderDrag = null;
+  if (moved && event.type === "pointerup") {
+    const ordered = Array.from(els.ladders.children, element => element.dataset.instrument);
+    // Preserve any ladders added while live rendering was paused.
+    const added = Array.from(ladders).filter(instrument => !ordered.includes(instrument));
+    const remaining = ordered.filter(instrument => ladders.has(instrument));
+    ladders.clear();
+    [...remaining, ...added].forEach(instrument => ladders.add(instrument));
+    syncUrlParams();
+  }
+  if (els.ladders.hasPointerCapture(pointerId)) els.ladders.releasePointerCapture(pointerId);
+  renderLadders();
+}
+
+els.ladders.addEventListener("pointerup", finishLadderDrag);
+els.ladders.addEventListener("pointercancel", finishLadderDrag);
+els.ladders.addEventListener("lostpointercapture", finishLadderDrag);
 
 els.ladders.addEventListener("click", event => {
   removeLadderFromEvent(event);
@@ -956,6 +1003,8 @@ function renderAvailable() {
 }
 
 function renderLadders() {
+  // Keep the pressed handle and ladder nodes stable during live updates.
+  if (ladderDrag) return;
   const instruments = Array.from(ladders);
   if (instruments.length === 0) {
     if (!emptyLaddersRendered) {
@@ -993,9 +1042,9 @@ function renderLadder(instrument) {
   const unseeded = book != null && book.valid === false;
   const orderLevels = orderLevelsForInstrument(instrument);
   const body = book ? renderBookRows(book, orderLevels) : `<div class="waiting">waiting for data</div>`;
-  return `<section class="ladder${unseeded ? " unseeded" : ""}">
+  return `<section class="ladder${unseeded ? " unseeded" : ""}" data-instrument="${escapeHtml(instrument)}">
     <div class="ladder-header">
-      <div class="instrument">${escapeHtml(instrument)}</div>
+      <div class="instrument ladder-drag-handle" title="Drag to reorder ladders">${escapeHtml(instrument)}</div>
       <button class="remove" type="button" data-instrument="${escapeHtml(instrument)}" title="Remove ladder" aria-label="Remove ladder">×</button>
       <div class="ladder-meta">${escapeHtml(meta || feed.feed_id || "")}</div>
       ${hasRunningStrategyOnExchange(instrument) ? renderOrderTotals(orderLevels) : ""}
