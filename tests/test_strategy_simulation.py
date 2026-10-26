@@ -1375,31 +1375,33 @@ class StrategySimulationTests(unittest.TestCase):
             self.assertEqual(fill["remaining_quantity"], "0.0008")
 
     def test_binance_btcusdt_simulation_matches_fixtures(self) -> None:
-        """A Quoter on BINANCE.BTCUSDT, a level venue, valued off OKX.BTCUSDT.
+        """A Quoter on BINANCE.BTCUSDT, a level venue, at 1 bp either side of
+        Binance's own midpoint, 0.001 BTC a side.
 
-        The valuation is OKX's last trade price less a 60 s EMA of its gap to
-        Binance's midpoint; it quotes 0.001 BTC at 0.5 bps either side. Over
-        the minute BTC rises about $33, from 80502.58 to 80536.01, and the
-        Quoter ends 0.002 short. Nine fills come from Binance trades printing
-        through our asks, each for no more than the trade's quantity. One order joins behind 6 BTC at its price and sees a trade
-        there that does not reach it. One post-only ask priced through the best
-        bid is rejected.
+        Sixteen fills over the minute. Twelve come from trades printing through
+        a bid and an ask, each for no more than the trade's quantity. Four come
+        from trades at an ask's own price: the image showed nothing there, so
+        a real order joined behind ours, and ours, ahead of it, fills first.
         """
         cargo = shutil.which("cargo")
         if cargo is None:
             self.skipTest("cargo is required to run the Rust simulation backend")
 
-        expected_dir = (
-            self.FIXTURES / "simulations/binance_btcusdt_okx_2026-10-25_223800_223900"
-        )
+        expected_dir = self.FIXTURES / "simulations/binance_btcusdt_2026-10-25_222120_222220"
         expected_config = json.loads((expected_dir / "simulation.json").read_text())
         expected_strategy_path = expected_dir / "strategy.json"
         expected_strategy = json.loads(expected_strategy_path.read_text())
         self.assertEqual(expected_config["simulator"]["instrument"], "BINANCE.BTCUSDT")
-        quoter = expected_strategy["actors"][0]
+        self.assertEqual(expected_config["instruments"], ["BINANCE.BTCUSDT"])
+        (quoter,) = expected_strategy["actors"]
         self.assertEqual(quoter["instrument"], "BINANCE.BTCUSDT")
         self.assertEqual(quoter["quantity"], 0.001)
-        self.assertEqual(quoter["baseline_edge_bps"], 0.5)
+        self.assertEqual(quoter["baseline_edge_bps"], 1)
+        (valuation,) = [
+            signal for signal in expected_strategy["signals"] if signal["id"] == quoter["valuation"]
+        ]
+        self.assertEqual(valuation["type"], "Midpoint")
+        self.assertEqual(valuation["instrument"], "BINANCE.BTCUSDT")
 
         with TemporaryDirectory() as tmp:
             tmp_path = Path(tmp)
@@ -1446,10 +1448,10 @@ class StrategySimulationTests(unittest.TestCase):
             expected_result = self.load_result_fixture(expected_dir, completed.stdout)
             self.assert_summary_pnl_identity(expected_result)
             stats = expected_result["instr_stats"]["BINANCE.BTCUSDT"]
-            self.assertEqual(stats["num_fills"], 9)
-            self.assertAlmostEqual(stats["pass_volume"], 0.002)
+            self.assertEqual(stats["num_fills"], 16)
+            self.assertAlmostEqual(stats["pass_volume"], 0.00177)
             self.assertEqual(stats["aggr_volume"], 0.0)
-            self.assertEqual(stats["num_submit_rejects"], 1)
+            self.assertEqual(stats["num_submit_rejects"], 0)
             self.assert_matches_fixture(tmp_path, expected_dir, "actions.csv")
             self.assert_matches_fixture(tmp_path, expected_dir, "responses.csv")
             self.assert_matches_fixture(tmp_path, expected_dir, "states.csv")
@@ -1465,14 +1467,11 @@ class StrategySimulationTests(unittest.TestCase):
                 order = accepted[fill["internal_order_id"]]
                 self.assertEqual(fill["side"], order["side"])
                 self.assertEqual(fill["price"], order["price"])
+            self.assertEqual({fill["side"] for fill in fills}, {"buy", "sell"})
             filled = Counter()
             for fill in fills:
                 filled[fill["internal_order_id"]] += float(fill["quantity"])
             self.assertLessEqual(max(filled.values()), 0.001 + 1e-12)
-            (reject,) = [row for row in responses if row["response_type"] == "rejected"]
-            self.assertEqual(reject["response_detail"], "post_only_would_cross_resting_liquidity")
-            self.assertEqual(reject["side"], "sell")
-            self.assertLessEqual(float(reject["price"]), float(reject["best_bid_price"]))
 
     def test_kuru_monusdc_20260628_simulation_rejects_cutoff_tail(self) -> None:
         cargo = shutil.which("cargo")

@@ -1,0 +1,38 @@
+{
+  "actors": [
+    {
+      "id": "Quoter:e796b84080aedb26",
+      "type": "Quoter",
+      "valuation": "Midpoint:8ded1aca1b8d5e05",
+      "instrument": "BINANCE.BTCUSDT",
+      "quantity": 0.001,
+      "max_position": 0.005,
+      "baseline_edge_bps": 1,
+      "prop_skew_entry": 0,
+      "prop_skew_exit": 0,
+      "prop_maintain": 0.5,
+      "price_change_mode": "cancel_and_submit",
+      "post_only": true
+    }
+  ],
+  "signals": [
+    {
+      "id": "Midpoint:8ded1aca1b8d5e05",
+      "type": "Midpoint",
+      "instrument": "BINANCE.BTCUSDT"
+    }
+  ],
+  "feeds": [
+    {
+      "instrument": "BINANCE.BTCUSDT"
+    }
+  ],
+  "starting_position": 0,
+  "pnl_monitor_params": {
+    "drawdown_reduce": 50,
+    "drawdown_shutdown": 100,
+    "pnl_mark_resume_delay_seconds": 0
+  },
+  "max_short_position": 0.005,
+  "pnl_mark_signal": "Midpoint:8ded1aca1b8d5e05"
+}

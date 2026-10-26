@@ -1,0 +1,22 @@
+{
+  "closed_usd": 74.89263769999997,
+  "instr_stats": {
+    "BINANCE.BTCUSDT": {
+      "aggr_volume": 0.0,
+      "ending_mark_price": 80498.005,
+      "ending_position": -0.00093,
+      "max_position": 0.0,
+      "min_position": -0.0013499999999999999,
+      "num_cancel_attempts": 178,
+      "num_cancel_rejects": 0,
+      "num_cancel_successes": 177,
+      "num_fills": 16,
+      "num_submit_attempts": 180,
+      "num_submit_rejects": 0,
+      "num_submit_successes": 180,
+      "pass_volume": 0.0017699999999999997,
+      "volume": 0.0017699999999999997
+    }
+  },
+  "pnl": 0.02949304999995661
+}
