@@ -1,0 +1,22 @@
+{
+  "closed_usd": 79.55210000000004,
+  "instr_stats": {
+    "BYBIT.BTCUSDT": {
+      "aggr_volume": 0.0,
+      "ending_mark_price": 79633.15,
+      "ending_position": -0.001,
+      "max_position": 0.0,
+      "min_position": -0.003,
+      "num_cancel_attempts": 60,
+      "num_cancel_rejects": 0,
+      "num_cancel_successes": 45,
+      "num_fills": 12,
+      "num_submit_attempts": 60,
+      "num_submit_rejects": 8,
+      "num_submit_successes": 52,
+      "pass_volume": 0.007,
+      "volume": 0.007
+    }
+  },
+  "pnl": -0.0810499999999621
+}

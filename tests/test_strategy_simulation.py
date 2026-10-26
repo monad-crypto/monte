@@ -1594,6 +1594,211 @@ class StrategySimulationTests(unittest.TestCase):
                 else:
                     self.assertLessEqual(float(reject["price"]), float(reject["best_bid_price"]))
 
+    def run_level_venue_quoter(self, fixture: str, instrument: str) -> tuple[dict, list[dict]]:
+        """Run a level venue's Quoter fixture: 0.25 bp either side of the
+        venue's own midpoint, 0.001 BTC a side, over 02:30:20-02:31:20 UTC on
+        2026-10-26. Replay starts at the recording's start, so the book is
+        seeded from the snapshot the venue sent on subscribe.
+
+        Checks what holds on every level venue, and returns the instrument's
+        stats and the responses for the venue's own checks: fills come at the
+        order's price and side, for no more than its size, and only post-only
+        orders crossing the book are rejected.
+        """
+        cargo = shutil.which("cargo")
+        if cargo is None:
+            self.skipTest("cargo is required to run the Rust simulation backend")
+
+        expected_dir = self.FIXTURES / "simulations" / f"{fixture}_2026-10-26_023020_023120"
+        expected_config = json.loads((expected_dir / "simulation.json").read_text())
+        expected_strategy_path = expected_dir / "strategy.json"
+        expected_strategy = json.loads(expected_strategy_path.read_text())
+        self.assertEqual(expected_config["simulator"]["instrument"], instrument)
+        self.assertEqual(expected_config["instruments"], [instrument])
+        self.assertLess(expected_config["init_ns"], expected_config["start_ns"])
+        (quoter,) = expected_strategy["actors"]
+        self.assertEqual(quoter["instrument"], instrument)
+        self.assertEqual(quoter["quantity"], 0.001)
+        self.assertEqual(quoter["baseline_edge_bps"], 0.25)
+        (valuation,) = [
+            signal for signal in expected_strategy["signals"] if signal["id"] == quoter["valuation"]
+        ]
+        self.assertEqual(valuation["type"], "Midpoint")
+        self.assertEqual(valuation["instrument"], instrument)
+
+        with TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            config = dict(expected_config)
+            config["market_data_root"] = str(self.FIXTURES / "market_data")
+            config["output"] = {
+                "actions_csv": str(tmp_path / "actions.csv"),
+                "responses_csv": str(tmp_path / "responses.csv"),
+                "states_csv": str(tmp_path / "states.csv"),
+            }
+            config_path = tmp_path / "simulation.json"
+            config_path.write_text(
+                json.dumps(config, indent=2, sort_keys=True) + "\n",
+                encoding="utf-8",
+            )
+            shutil.copyfile(expected_strategy_path, tmp_path / "strategy.json")
+
+            completed = subprocess.run(
+                [
+                    cargo,
+                    "run",
+                    "-q",
+                    "-p",
+                    "algo-mm-runtime",
+                    "--bin",
+                    "strategy_simulation",
+                    "--",
+                    "--config",
+                    str(config_path),
+                ],
+                cwd=self.REPO_ROOT,
+                text=True,
+                capture_output=True,
+                check=False,
+            )
+            self.assertEqual(
+                completed.returncode,
+                0,
+                "strategy simulation failed\n"
+                f"stdout:\n{completed.stdout}\n"
+                f"stderr:\n{completed.stderr}",
+            )
+
+            expected_result = self.load_result_fixture(expected_dir, completed.stdout)
+            self.assert_summary_pnl_identity(expected_result)
+            self.assert_matches_fixture(tmp_path, expected_dir, "actions.csv")
+            self.assert_matches_fixture(tmp_path, expected_dir, "responses.csv")
+            self.assert_matches_fixture(tmp_path, expected_dir, "states.csv")
+            with (tmp_path / "responses.csv").open() as handle:
+                responses = list(csv.DictReader(handle))
+
+        stats = expected_result["instr_stats"][instrument]
+        self.assertEqual(stats["aggr_volume"], 0.0)
+        accepted = {
+            row["internal_order_id"]: row for row in responses if row["response_type"] == "accepted"
+        }
+        fills = [row for row in responses if row["response_type"] == "fill"]
+        self.assertEqual(len(fills), stats["num_fills"])
+        self.assertEqual({fill["side"] for fill in fills}, {"buy", "sell"})
+        filled = Counter()
+        for fill in fills:
+            order = accepted[fill["internal_order_id"]]
+            self.assertEqual(fill["side"], order["side"])
+            self.assertEqual(fill["price"], order["price"])
+            filled[fill["internal_order_id"]] += float(fill["quantity"])
+        self.assertLessEqual(max(filled.values()), 0.001 + 1e-12)
+        for reject in (row for row in responses if row["response_type"] == "rejected"):
+            self.assertEqual(reject["response_detail"], "post_only_would_cross_resting_liquidity")
+            if reject["side"] == "buy":
+                self.assertGreaterEqual(float(reject["price"]), float(reject["best_ask_price"]))
+            else:
+                self.assertLessEqual(float(reject["price"]), float(reject["best_bid_price"]))
+        return stats, responses
+
+    @staticmethod
+    def fills_at(responses: list[dict], price: str) -> list[dict]:
+        return [row for row in responses if row["response_type"] == "fill" and row["price"] == price]
+
+    def test_bybit_btcusdt_simulation_matches_fixtures(self) -> None:
+        """BYBIT.BTCUSDT, a level venue that sends changes to its levels after
+        the trades that move them.
+
+        12 fills, 7 orders filled in full, 11 of the fills from trades
+        printing through our quotes. At 02:30:37.250 a bid at 79624.1 that
+        joined at the front of an empty level 21 ms earlier fills on a
+        0.001256 sell there.
+        """
+        stats, responses = self.run_level_venue_quoter("bybit_btcusdt", "BYBIT.BTCUSDT")
+        self.assertEqual(stats["num_fills"], 12)
+        self.assertAlmostEqual(stats["pass_volume"], 0.007)
+        self.assertEqual(stats["num_submit_rejects"], 8)
+        (queued,) = self.fills_at(responses, "79624.1")
+        self.assertEqual((queued["side"], queued["quantity"]), ("buy", "0.001"))
+
+    def test_bybit_btcusdtp_simulation_matches_fixtures(self) -> None:
+        """BYBIT.BTCUSDTP, Bybit's BTC perpetual. Its book is dense enough
+        that 6 of our 20 orders join behind real quantity, but the minute is
+        quiet at 0.25 bp: two trades print through our quotes, one each side.
+        """
+        stats, responses = self.run_level_venue_quoter("bybit_btcusdtp", "BYBIT.BTCUSDTP")
+        self.assertEqual(stats["num_fills"], 2)
+        self.assertAlmostEqual(stats["pass_volume"], 0.002)
+        self.assertEqual(stats["num_submit_rejects"], 6)
+
+    def test_coinbase_btcusd_simulation_matches_fixtures(self) -> None:
+        """COINBASE.BTCUSD, a level venue whose changes usually show a trade
+        before the trade itself arrives, by 14 ms at the median.
+
+        7 fills, 0.0042716 BTC. At 02:30:27.294 a 0.00262 buy prints at our
+        ask at 79483.02 after the change that showed it, and fills it in full:
+        nothing real was ahead of it. A bid at 79511.54 fills on a 0.00503
+        sell at its price at 02:30:37.233.
+        """
+        stats, responses = self.run_level_venue_quoter("coinbase_btcusd", "COINBASE.BTCUSD")
+        self.assertEqual(stats["num_fills"], 7)
+        self.assertAlmostEqual(stats["pass_volume"], 0.0042716)
+        self.assertEqual(stats["num_submit_rejects"], 5)
+        (ask,) = self.fills_at(responses, "79483.02")
+        self.assertEqual((ask["side"], ask["quantity"]), ("sell", "0.001"))
+
+    def test_hyperliquid_btcusdcp_simulation_matches_fixtures(self) -> None:
+        """HYPERLIQUID.BTCUSDCP, a level venue that sends an image of 20
+        levels a side, each block's a tenth of a millisecond before that
+        block's trades.
+
+        10 fills on a $1 tick. 32 of 79 orders join behind real quantity. At
+        02:30:53.438 the image shows 0.00398 gone from ahead of one of our
+        asks and the 0.00398 trade that took it follows: it is counted once,
+        not as a cancel and again as a trade.
+        """
+        stats, responses = self.run_level_venue_quoter(
+            "hyperliquid_btcusdcp", "HYPERLIQUID.BTCUSDCP"
+        )
+        self.assertEqual(stats["num_fills"], 10)
+        self.assertAlmostEqual(stats["pass_volume"], 0.00718)
+        self.assertEqual(stats["num_submit_rejects"], 4)
+
+    def test_lighter_btcusdcp_simulation_matches_fixtures(self) -> None:
+        """LIGHTER.BTCUSDCP, a level venue that sends changes after its
+        trades. Its touch is often 0.0002 BTC, so sells sweep several levels
+        and fill our bids from trades priced through them: all 22 fills.
+        One sweep at 02:30:36.027 fills a bid at 79598.3 in six trades.
+        """
+        stats, responses = self.run_level_venue_quoter("lighter_btcusdcp", "LIGHTER.BTCUSDCP")
+        self.assertEqual(stats["num_fills"], 22)
+        self.assertAlmostEqual(stats["pass_volume"], 0.01178)
+        self.assertEqual(stats["num_submit_rejects"], 5)
+        swept = self.fills_at(responses, "79598.3")
+        self.assertEqual(len(swept), 6)
+        self.assertEqual(swept[-1]["remaining_quantity"], "0")
+
+    def test_okx_btcusdt_simulation_matches_fixtures(self) -> None:
+        """OKX.BTCUSDT, a level venue that sends changes after its trades.
+        Its prints are small: 15 fills over 11 orders, 1 filled in full.
+        """
+        stats, _ = self.run_level_venue_quoter("okx_btcusdt", "OKX.BTCUSDT")
+        self.assertEqual(stats["num_fills"], 15)
+        self.assertAlmostEqual(stats["pass_volume"], 0.00158931)
+        self.assertEqual(stats["num_submit_rejects"], 8)
+
+    def test_okx_btcusdtp_simulation_matches_fixtures(self) -> None:
+        """OKX.BTCUSDTP, OKX's BTC swap, quantities in BTC rather than
+        contracts. 73 fills over 18 orders; 64 of 235 orders join behind real
+        quantity. Three fills come from trades at the order's own price once
+        the quantity ahead had gone: 0.0001 at 79569.3, and 0.0002 at 79558.8
+        and at 79556.6.
+        """
+        stats, responses = self.run_level_venue_quoter("okx_btcusdtp", "OKX.BTCUSDTP")
+        self.assertEqual(stats["num_fills"], 73)
+        self.assertAlmostEqual(stats["pass_volume"], 0.0161)
+        self.assertEqual(stats["num_submit_rejects"], 9)
+        for price, quantity in [("79569.3", "0.0001"), ("79558.8", "0.0002"), ("79556.6", "0.0002")]:
+            self.assertIn(quantity, [fill["quantity"] for fill in self.fills_at(responses, price)])
+
     def test_kuru_monusdc_20260628_simulation_rejects_cutoff_tail(self) -> None:
         cargo = shutil.which("cargo")
         if cargo is None:
