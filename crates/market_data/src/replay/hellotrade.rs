@@ -77,7 +77,7 @@ impl HelloTradeHistoricalSource {
                 );
                 last = event.timestamp_ns;
                 if event.timestamp_ns < start {
-                    if matches!(event.payload, Payload::Book { .. }) {
+                    if !continuing && matches!(event.payload, Payload::Book { .. }) {
                         seed = Some(event.clone());
                     }
                 } else if event.timestamp_ns < end {
