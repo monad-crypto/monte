@@ -1932,6 +1932,58 @@ output_path.write_text("timestamp,value\\n1,2\\n")
             self.assertIn("EOPSignalSampler:", lines[0])
             self.assert_matches_fixture(output, fixture_stem)
 
+    def test_binance_eth_perp_zero_price_trades_csv_signal_sampling_uses_rust_engine(
+        self,
+    ) -> None:
+        # The USD-M trade stream prints the odd trade with a zero price and
+        # size; this window holds four of them.
+        instrument = "BINANCE.ETHUSDTP"
+        bp = BookField(instrument, "bid", "price", 0)
+        bq = BookField(instrument, "bid", "quantity", 0)
+        aq = BookField(instrument, "ask", "quantity", 0)
+        ap = BookField(instrument, "ask", "price", 0)
+        trade_sqty = TradeAttrImpulse(instrument, "signed_quantity")
+        trade_price = TradeAttrImpulse(instrument, "price")
+        packet_count = TradePacketAccumulatorImpulse(instrument, "count")
+        packet_avg_price = TradePacketAccumulatorImpulse(instrument, "average_price")
+        signals = [
+            bp,
+            bq,
+            aq,
+            ap,
+            trade_sqty,
+            trade_price,
+            packet_count,
+            packet_avg_price,
+        ]
+        fixture_stem = "binance_perp_ethusdt_zero_price_trades_2026-06-29_055950_055957"
+
+        with TemporaryDirectory() as tmpdir:
+            output_path = Path(tmpdir) / "samples.csv"
+            spec = SignalSamplingSpec(
+                signals=signals,
+                output_signals=signals,
+                samplers=[
+                    TradeSampler(instrument, intra_packet=True),
+                ],
+                start_ts="2026-06-29T05:59:50 GMT",
+                end_ts="2026-06-29T05:59:57 GMT",
+                output_path=str(output_path),
+                output_format="csv",
+            )
+
+            SignalSampling.run(
+                spec,
+                env={
+                    "MARKET_DATA_ROOT": self.FIXTURES / "market_data",
+                },
+            )
+
+            output = output_path.read_text()
+            lines = output.splitlines()
+            self.assertGreaterEqual(len(lines) - 1, 200)
+            self.assert_matches_fixture(output, fixture_stem)
+
     def test_binance_mon_hold_last_trade_price_csv_signal_sampling_uses_rust_engine(
         self,
     ) -> None:
