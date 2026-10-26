@@ -18,7 +18,13 @@ use std::io::{BufRead, BufReader, Read, Write};
 use std::net::TcpStream;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-const NATS_PAYLOAD_READ_TIMEOUT: Duration = Duration::from_secs(30);
+/// How long the rest of a message may take once its `MSG` line has been read.
+/// The idle timeout only bounds waiting for a message to start, so a payload
+/// split across slow reads must not fail halfway through. The default is short
+/// because a caller that polls between messages, such as the live bot loop,
+/// cannot do its other work until the payload lands; a client on a slow link
+/// raises it with `set_payload_read_timeout`.
+const DEFAULT_PAYLOAD_READ_TIMEOUT: Duration = Duration::from_secs(2);
 
 #[derive(Clone, Debug)]
 pub struct ParsedEnvelope {
@@ -52,6 +58,7 @@ pub struct NatsClient {
     reader: BufReader<TcpStream>,
     writer: TcpStream,
     pending_line: String,
+    payload_read_timeout: Duration,
 }
 
 impl NatsClient {
@@ -68,6 +75,7 @@ impl NatsClient {
             reader: BufReader::new(stream),
             writer,
             pending_line: String::new(),
+            payload_read_timeout: DEFAULT_PAYLOAD_READ_TIMEOUT,
         };
         client.read_info_line()?;
         client.write_line(&format!(
@@ -95,6 +103,14 @@ impl NatsClient {
     pub fn unsubscribe(&mut self, sid: u64) -> Result<()> {
         self.write_line(&format!("UNSUB {sid}"))?;
         self.flush()
+    }
+
+    /// Raise the bound on a payload that arrives in pieces, for a client
+    /// reading over a slow link. A caller that polls between messages waits
+    /// this long before a connection that stalls mid-message is an error, so
+    /// leave it alone unless the link needs it.
+    pub fn set_payload_read_timeout(&mut self, timeout: Duration) {
+        self.payload_read_timeout = timeout;
     }
 
     pub fn next_message(&mut self) -> Result<NatsMessage> {
@@ -127,10 +143,8 @@ impl NatsClient {
             if line == "PONG" || line == "+OK" || line.starts_with("INFO ") {
                 continue;
             }
-            // The idle timeout only bounds waiting for a message to start. A
-            // payload split across slow reads must not fail halfway through.
             if allow_idle_timeout && line.starts_with("MSG ") {
-                self.set_read_timeout(Some(NATS_PAYLOAD_READ_TIMEOUT))?;
+                self.set_read_timeout(Some(self.payload_read_timeout))?;
             }
             if let Some(message) = self.read_message(line)? {
                 return Ok(Some(message));

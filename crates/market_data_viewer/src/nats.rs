@@ -10,6 +10,11 @@ use anyhow::Result;
 use std::thread;
 use std::time::Duration;
 
+/// The viewer commonly reads a production NATS through an SSH tunnel, where
+/// a payload can arrive well after its `MSG` line. It has no other work to do
+/// between messages, so waiting is free here.
+const TUNNELED_PAYLOAD_READ_TIMEOUT: Duration = Duration::from_secs(30);
+
 pub(crate) fn nats_worker(config: ViewerConfig, shared: SharedState) {
     loop {
         shared.set_connection(
@@ -75,6 +80,7 @@ pub(crate) fn ladder_subjects(instrument: &str, allowed: &[String]) -> Vec<Strin
 
 pub(crate) fn run_nats_once(config: &ViewerConfig, shared: &SharedState) -> Result<()> {
     let mut client = NatsClient::connect(&config.nats_addr, "algo-mm-market-data-viewer", &[])?;
+    client.set_payload_read_timeout(TUNNELED_PAYLOAD_READ_TIMEOUT);
     let mut engines = std::collections::BTreeMap::<String, MarketDataEngine>::new();
     let mut subscriptions = std::collections::BTreeMap::<String, u64>::new();
     let mut disallowed = std::collections::BTreeSet::<String>::new();

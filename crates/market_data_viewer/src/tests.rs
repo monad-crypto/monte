@@ -673,3 +673,40 @@ fn nats_idle_timeout_waits_for_a_payload_split_across_reads() {
     assert_eq!(message.payload, b"{\"\"}");
     server.join().unwrap();
 }
+
+#[test]
+fn a_payload_that_never_lands_fails_at_the_payload_read_timeout() {
+    use algo_mm_market_data::live_consume::NatsClient;
+    use std::io::{BufRead, BufReader};
+    use std::time::Duration;
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let address = listener.local_addr().unwrap().to_string();
+    let (tx, rx) = std::sync::mpsc::channel();
+    let server = std::thread::spawn(move || {
+        let (mut socket, _) = listener.accept().unwrap();
+        socket.write_all(b"INFO {}\r\n").unwrap();
+        let mut reader = BufReader::new(socket.try_clone().unwrap());
+        for _ in 0..2 {
+            let mut line = String::new();
+            reader.read_line(&mut line).unwrap();
+        }
+        // The MSG line arrives and the rest of the message never does, as on a
+        // connection that dies mid-message.
+        socket
+            .write_all(b"MSG md.kuru.monusdc.default 1 4\r\n{\"")
+            .unwrap();
+        rx.recv().unwrap();
+    });
+    let mut client = NatsClient::connect(&address, "test", &[]).unwrap();
+    client.set_payload_read_timeout(Duration::from_millis(100));
+    let error = loop {
+        match client.next_message_timeout(Duration::from_millis(10)) {
+            Ok(Some(_)) => panic!("a payload that never lands must not parse"),
+            Ok(None) => {}
+            Err(error) => break format!("{error:#}"),
+        }
+    };
+    assert!(error.contains("failed to read NATS payload"), "{error}");
+    tx.send(()).unwrap();
+    server.join().unwrap();
+}
