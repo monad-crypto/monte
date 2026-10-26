@@ -9,11 +9,12 @@ The simulator is deterministic for a fixed market-data input, simulator config,
 strategy config, and software version.
 
 It simulates order-by-order venues (Kuru, KURU2, Perpl, Drake and Crystal) and
-level venues. Queue position is what a simulated order's fills turn on. An
+level venues (Binance, Bybit, Coinbase, HelloTrade, Hyperliquid, Lighter and
+OKX). Queue position is what a simulated order's fills turn on. An
 order-by-order venue names the resting orders to queue behind; on a level venue
 the simulator estimates the quantity ahead from the levels instead (see
-[Level Venues](#level-venues), which also lists the level venues enabled).
-Strategy simulation rejects a simulator on any other instrument.
+[Level Venues](#level-venues)). Strategy simulation rejects a simulator on any
+other instrument, including Databento, which sends only the top of the book.
 
 ## Timing
 
@@ -137,10 +138,19 @@ A level venue sends aggregate quantities per price level, not orders, so it
 never says which order left a level. A simulated order there keeps an estimate
 of the real quantity ahead of it instead of a place behind a named order.
 
-The model needs two things from a venue: each book message shows the levels'
-quantities, and a trade arrives before the book message that shows its effect.
-Then a level's change between two book messages is its trades plus its net
-cancels and joins.
+The model needs each book message to show the quantities of the levels it
+covers, and to know how a venue's trades are ordered against the book messages
+that show them. When a trade arrives first, a level's change between two book
+messages is its trades plus its net cancels and joins. A venue whose book can
+show a trade first is handled below.
+
+A venue sends its levels one of two ways. Binance, HelloTrade and Hyperliquid
+send an image of every level they show on each book message. Bybit, Coinbase,
+Lighter and OKX send changes: the new quantity of each level that moved, after
+the whole book once on subscribe. On those, a level keeps the quantity its last change
+gave it, and a level a change leaves resting removes the levels on the other
+side that it crosses, as the strategy's feed does
+(`Feed::apply_multi_level_book_update_uncrossed`).
 
 An order of ours keeps two numbers: the real quantity ahead of it, and the
 level's real quantity as last shown, less the trades at its price since. Our
@@ -170,7 +180,8 @@ own orders are never part of either.
 - A level missing from a book message that shows prices beyond it emptied, and
   puts ours at the front. An order beyond the deepest level shown is out of
   view: its place is unknown until its level is shown, and then it joins the
-  back.
+  back. On a venue that sends changes, the deepest level shown is the deepest
+  one the book holds.
 - Only levels with an order of ours on them are looked at.
 
 This splits a cancel by a fraction where the venue removed whole orders, each
@@ -186,16 +197,47 @@ later book messages still show it, and comes back only as far as a level grows
 past it.
 
 A trade also takes the levels priced better than it, and its quantity from its
-own level, until the next book message. A new order of ours joins behind what
-is left, and a post-only order is not rejected against liquidity a trade
-already took.
+own level, until the next book message shows them: on an image venue the next
+image, on a venue that sends changes the next change to that level. A new order
+of ours joins behind what is left, and a post-only order is not rejected
+against liquidity a trade already took. On a venue that sends changes, a trade
+no change shows within a second was one the book had already shown, and the
+level stands as last shown. Changes follow their trades within 150 ms on Bybit,
+OKX and Lighter, and 600 ms on Coinbase.
+
+### Books That Lead Their Trades
+
+On Coinbase and Hyperliquid the book message that shows a trade often arrives
+before the trade. Read as above, its drop would be a cancel, taking a share of
+the quantity ahead of ours, and the trade that follows would take the quantity
+ahead again. So on those venues a drop no trade has explained is kept for a
+short window, the venue's book lead:
+
+- An order of ours counts the drop as a cancel, as anywhere, and remembers how
+  much of it came from ahead.
+- A trade at its price within the window that the drop explains is the trade
+  the book already showed. For an order that was there for the drop, the trade
+  took the front of the queue instead: the share counted as a cancel ahead
+  goes back, and the trade takes the quantity ahead first and fills the order
+  with whatever it gets past it. An order that joined after the drop joined
+  behind the level without it, so the trade moves it nowhere.
+- A trade the book fully showed does not take its quantity from the level
+  again, or the levels priced better than it: the book already shows them.
+  Only the part of a trade past the drop does.
+- Once the window passes, a drop stays a cancel, and a later trade at the price
+  is one the book has not shown.
 
 A modify is a new order at the back of its level, as on any venue.
 
 ### Enabled Venues
 
-The venues enabled are listed in `QueueModel::for_instrument`
-(`src/simulator/level_queue.rs`):
+Each level venue's book messages and book lead are set in
+`QueueModel::for_instrument` (`src/simulator/level_queue.rs`). The trade
+ordering below compares each trade with the book message whose drop at the
+trade's price equals the trades there since the level last changed (a trade
+leads) or the trades there before it next changes (the book leads). The BTC
+figures are from 5.5 minutes recorded on 2026-10-26 from 02:30:07 UTC, the
+recording the simulation fixtures cut from.
 
 - HelloTrade. It sends an image of its visible levels on every book message.
   Over 2026-10-20 to 10-22, 8,233 of its BTC trades came 50 ms (median) before
@@ -220,11 +262,30 @@ The venues enabled are listed in `QueueModel::for_instrument`
   trade with a zero price and size, 9 of the 12,644 in the perpetual
   fixture's minute; the simulator ignores those rather than read one as a
   print through everything better, which is a whole side of the book.
+- Bybit, spot and perpetual. It sends changes, every 20 ms, after the trades
+  they show: 502 of 523 matched spot BTCUSDT trades and 3,211 of 3,491
+  perpetual ones came first, and their changes followed within 31 ms.
+- OKX, spot and swap. It sends changes, every 100 ms, after its trades: all
+  399 matched spot BTC-USDT trades came first, and 3,264 of 3,545 swap ones.
+  Their changes followed within about 100 ms. The 281 swap matches the other way came 250 ms
+  apart at the median, too slow to be the book leading rather than a cancel
+  and a later trade at the same price. Recordings before the `books` channel
+  sent five-level images instead; the simulator reads those as images.
+- Lighter. It sends changes after its trades: 2,589 of 2,592 matched BTC
+  trades came first, their changes within 143 ms.
+- Coinbase. It sends changes, and its book leads: 436 of 598 matched BTC-USD
+  trades came after the change that showed them, by 14 ms at the median and
+  under 90 ms for 99 in 100; 29% and 40% in 70 seconds of BTC-USD and ETH-USD
+  in the older fixtures. Its book lead is 100 ms. The other 162 trades came
+  first, their changes up to 600 ms after.
+- Hyperliquid. It sends an image of 20 levels a side, in whole dollars on BTC,
+  and its book leads: each block's image comes about a tenth of a
+  millisecond before that block's trades, for all 205 matched BTC trades. Its
+  book lead is 5 ms.
 
 Enabling another venue takes checking how its trades are ordered against its
-book messages. Bybit, Coinbase, Lighter and OKX send level changes rather than
-images, which the simulator does not apply yet; Hyperliquid sends images of
-only 20 levels.
+book messages. Databento sends only its best level, so an order of ours off
+the touch would always be out of view.
 
 ## Crossing Submissions
 

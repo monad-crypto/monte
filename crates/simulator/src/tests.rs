@@ -11,8 +11,8 @@ use algo_mm_execution::{
     ReplaceOrderRequest, SubmitOrderRequest,
 };
 use algo_mm_feed::{
-    BookOrder, BookUpdate, CrossingEvidence, FeedBookLevel, OrderBookUpdate, OrderKeyedBook,
-    TradeUpdate,
+    BookOrder, BookUpdate, CrossingEvidence, FeedBookLevel, MultiLevelBookUpdate, OrderBookUpdate,
+    OrderKeyedBook, TradeUpdate,
 };
 use std::fs;
 
@@ -1388,18 +1388,26 @@ fn ahead(simulator: &OrderBookExchangeSimulator, local_order_id: &str) -> Option
 }
 
 #[test]
-fn level_venues_enabled_are_hellotrade_and_binance() {
-    assert!(OrderBookExchangeSimulator::simulates(&InstrumentId::from(
-        HELLOTRADE
-    )));
+fn every_level_venue_is_simulated() {
+    for instrument in [
+        HELLOTRADE,
+        "BINANCE.BTCUSDT",
+        "BINANCE.BTCUSDTP",
+        "BYBIT.BTCUSDT",
+        "BYBIT.BTCUSDTP",
+        "COINBASE.BTCUSD",
+        "HYPERLIQUID.BTCUSDCP",
+        "LIGHTER.BTCUSDCP",
+        "OKX.BTCUSDT",
+        "OKX.BTCUSDTP",
+    ] {
+        assert!(
+            OrderBookExchangeSimulator::simulates(&InstrumentId::from(instrument)),
+            "{instrument}"
+        );
+    }
     assert!(!OrderBookExchangeSimulator::simulates(&InstrumentId::from(
-        "COINBASE.BTCUSD"
-    )));
-    assert!(OrderBookExchangeSimulator::simulates(&InstrumentId::from(
-        "BINANCE.BTCUSDT"
-    )));
-    assert!(OrderBookExchangeSimulator::simulates(&InstrumentId::from(
-        "BINANCE.BTCUSDTP"
+        "DATABENTO.SPY"
     )));
 }
 
@@ -1675,4 +1683,215 @@ fn level_cancel_ahead_exponent_must_be_positive_and_finite() {
             .validate()
             .is_ok()
     );
+}
+
+const BYBIT: &str = "BYBIT.BTCUSDTP";
+const COINBASE: &str = "COINBASE.BTCUSD";
+const MS: Timestamp = 1_000_000;
+
+fn level_simulator(instrument: &str) -> OrderBookExchangeSimulator {
+    OrderBookExchangeSimulator::new(instrument, OrderBookExchangeSimulatorConfig::new(0, 0))
+}
+
+/// One venue message changing each `(side, price, quantity)` level.
+fn level_changes(
+    simulator: &mut OrderBookExchangeSimulator,
+    timestamp: Timestamp,
+    changes: &[(Side, f64, f64)],
+) {
+    let instrument = simulator.instrument().clone();
+    simulator.on_market_data_update(&MarketDataUpdate::multi_level_book_update(
+        instrument,
+        MultiLevelBookUpdate::new(
+            timestamp,
+            changes
+                .iter()
+                .map(|(side, price, quantity)| {
+                    BookUpdate::new(timestamp, *side, *price, 0.0, *quantity)
+                })
+                .collect(),
+        ),
+    ));
+}
+
+fn level_trade(
+    simulator: &mut OrderBookExchangeSimulator,
+    timestamp: Timestamp,
+    taker_side: Side,
+    price: f64,
+    quantity: f64,
+) {
+    let instrument = simulator.instrument().clone();
+    simulator.on_market_data_update(&MarketDataUpdate::trade_update(
+        instrument,
+        TradeUpdate::new(timestamp, taker_side, price, quantity),
+    ));
+}
+
+/// A bid for 2 at 100 behind 5, on a book of a bid at 100 and an ask at 101.
+fn bid_behind_five(instrument: &str) -> OrderBookExchangeSimulator {
+    let mut simulator = level_simulator(instrument);
+    level_changes(
+        &mut simulator,
+        MS,
+        &[(Side::Buy, 100.0, 5.0), (Side::Sell, 101.0, 1.0)],
+    );
+    simulator
+        .submit_order(2 * MS, GenericOrder::new("bid", Side::Buy, 100.0, 2.0))
+        .unwrap();
+    simulator.advance_to(2 * MS);
+    simulator.poll_events();
+    assert_eq!(ahead(&simulator, "bid"), Some(5.0));
+    simulator
+}
+
+/// A venue that sends changes moves an order's queue only by the changes to
+/// its own level, and a change that follows a trade is not a cancel.
+#[test]
+fn level_changes_move_the_queue_of_their_own_level() {
+    let mut simulator = bid_behind_five(BYBIT);
+    level_changes(&mut simulator, 3 * MS, &[(Side::Sell, 101.0, 2.0)]);
+    assert_eq!(ahead(&simulator, "bid"), Some(5.0));
+
+    // 3 joins behind us, then 4 is canceled: (5/8)^2 of it was ahead.
+    level_changes(&mut simulator, 4 * MS, &[(Side::Buy, 100.0, 8.0)]);
+    level_changes(&mut simulator, 5 * MS, &[(Side::Buy, 100.0, 4.0)]);
+    let expected = 5.0 - 4.0 * 25.0 / 64.0;
+    assert!((ahead(&simulator, "bid").unwrap() - expected).abs() < 1e-9);
+
+    level_trade(&mut simulator, 6 * MS, Side::Sell, 100.0, 2.0);
+    level_changes(&mut simulator, 7 * MS, &[(Side::Buy, 100.0, 2.0)]);
+    assert!((ahead(&simulator, "bid").unwrap() - (expected - 2.0)).abs() < 1e-9);
+    assert!(filled_quantities(&simulator.poll_events()).is_empty());
+
+    level_trade(&mut simulator, 8 * MS, Side::Sell, 100.0, 2.0);
+    let fills = filled_quantities(&simulator.poll_events());
+    assert_eq!(fills.len(), 1);
+    assert!((fills[0].1 - (2.0 - (expected - 2.0))).abs() < 1e-9);
+}
+
+/// A level a change leaves resting proves nothing on the other side rests
+/// through it, as the strategy's feed reads it: the stale ask goes, and a
+/// post-only bid priced at it rests.
+#[test]
+fn a_level_change_removes_the_levels_it_crosses() {
+    let mut simulator = level_simulator(BYBIT);
+    level_changes(
+        &mut simulator,
+        MS,
+        &[(Side::Buy, 100.0, 5.0), (Side::Sell, 101.0, 1.0)],
+    );
+    level_changes(&mut simulator, 2 * MS, &[(Side::Buy, 101.5, 1.0)]);
+    simulator
+        .submit(SubmitOrderRequest {
+            timestamp: 3 * MS,
+            post_only: true,
+            price: 101.0,
+            ..submit_request("bid", BYBIT, Side::Buy)
+        })
+        .unwrap();
+    simulator.advance_to(3 * MS);
+    let events = simulator.poll_events();
+    assert!(
+        events
+            .iter()
+            .any(|event| matches!(event, OrderEvent::Accepted { .. })),
+        "{events:?}"
+    );
+    assert_eq!(ahead(&simulator, "bid"), Some(0.0));
+}
+
+/// A trade takes its levels until a change shows them, or for a second if
+/// none comes: the book had already shown it.
+#[test]
+fn a_trade_takes_a_changed_level_until_a_change_shows_it() {
+    let mut simulator = level_simulator(BYBIT);
+    level_changes(
+        &mut simulator,
+        MS,
+        &[(Side::Buy, 100.0, 5.0), (Side::Sell, 101.0, 4.0)],
+    );
+    level_trade(&mut simulator, 2 * MS, Side::Sell, 100.0, 3.0);
+    let join = |simulator: &mut OrderBookExchangeSimulator, id: &str, timestamp| {
+        simulator
+            .submit_order(timestamp, GenericOrder::new(id, Side::Buy, 100.0, 1.0))
+            .unwrap();
+        simulator.advance_to(timestamp);
+        ahead(simulator, id)
+    };
+    assert_eq!(join(&mut simulator, "soon", 3 * MS), Some(2.0));
+    // An unrelated message a second later: the trade was in the book.
+    level_changes(&mut simulator, 1_003 * MS, &[(Side::Sell, 101.0, 3.0)]);
+    assert_eq!(join(&mut simulator, "late", 1_004 * MS), Some(5.0));
+}
+
+/// On a venue whose book leads its trades, a drop the book shows and a trade
+/// then explains took the front of the queue, not a share of it. Read as a
+/// cancel and then a trade, the trade would take the 6 from the 3.96 left
+/// ahead and fill the whole bid.
+#[test]
+fn a_trade_the_book_already_showed_takes_the_front_of_the_queue() {
+    let mut simulator = bid_behind_five(COINBASE);
+    level_changes(&mut simulator, 3 * MS, &[(Side::Buy, 100.0, 12.0)]);
+    // The book shows 6 gone, then the trade that took it.
+    level_changes(&mut simulator, 4 * MS, &[(Side::Buy, 100.0, 6.0)]);
+    let canceled_ahead = 6.0 * 25.0 / 144.0;
+    assert!((ahead(&simulator, "bid").unwrap() - (5.0 - canceled_ahead)).abs() < 1e-9);
+    level_trade(&mut simulator, 20 * MS, Side::Sell, 100.0, 6.0);
+    let fills = filled_quantities(&simulator.poll_events());
+    assert_eq!(fills.len(), 1);
+    assert!((fills[0].1 - 1.0).abs() < 1e-9, "{fills:?}");
+    assert_eq!(ahead(&simulator, "bid"), Some(0.0));
+}
+
+/// A drop the book showed before an order of ours joined was never behind
+/// it, so the trade that explains it moves the order nowhere.
+#[test]
+fn a_shown_trade_from_before_an_order_joined_does_not_move_it() {
+    let mut simulator = level_simulator(COINBASE);
+    level_changes(
+        &mut simulator,
+        MS,
+        &[(Side::Buy, 100.0, 5.0), (Side::Sell, 101.0, 1.0)],
+    );
+    level_changes(&mut simulator, 2 * MS, &[(Side::Buy, 100.0, 3.0)]);
+    simulator
+        .submit_order(3 * MS, GenericOrder::new("bid", Side::Buy, 100.0, 1.0))
+        .unwrap();
+    simulator.advance_to(3 * MS);
+    simulator.poll_events();
+    level_trade(&mut simulator, 10 * MS, Side::Sell, 100.0, 2.0);
+    assert_eq!(ahead(&simulator, "bid"), Some(3.0));
+    assert!(filled_quantities(&simulator.poll_events()).is_empty());
+    // Past the book lead, a trade is new and takes the front of the queue.
+    level_changes(&mut simulator, 50 * MS, &[(Side::Buy, 100.0, 2.0)]);
+    let ahead_after_cancel = ahead(&simulator, "bid").unwrap();
+    level_trade(&mut simulator, 200 * MS, Side::Sell, 100.0, 1.0);
+    assert!((ahead(&simulator, "bid").unwrap() - (ahead_after_cancel - 1.0)).abs() < 1e-9);
+}
+
+/// Hyperliquid's images lead its trades the same way.
+#[test]
+fn a_hyperliquid_trade_its_image_already_showed_takes_the_front_of_the_queue() {
+    let mut simulator = level_simulator("HYPERLIQUID.BTCUSDCP");
+    let image = |simulator: &mut OrderBookExchangeSimulator, timestamp, bid: f64| {
+        simulator.on_market_data_update(&MarketDataUpdate::book_snapshot(BookSnapshot::new(
+            timestamp,
+            "HYPERLIQUID.BTCUSDCP",
+            vec![FeedBookLevel::aggregate(100.0, bid)],
+            vec![FeedBookLevel::aggregate(101.0, 1.0)],
+        )));
+    };
+    image(&mut simulator, MS, 5.0);
+    simulator
+        .submit_order(2 * MS, GenericOrder::new("bid", Side::Buy, 100.0, 2.0))
+        .unwrap();
+    simulator.advance_to(2 * MS);
+    simulator.poll_events();
+    image(&mut simulator, 3 * MS, 12.0);
+    image(&mut simulator, 4 * MS, 6.0);
+    level_trade(&mut simulator, 4 * MS + 100_000, Side::Sell, 100.0, 6.0);
+    let fills = filled_quantities(&simulator.poll_events());
+    assert_eq!(fills.len(), 1);
+    assert!((fills[0].1 - 1.0).abs() < 1e-9, "{fills:?}");
 }

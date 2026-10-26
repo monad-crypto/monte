@@ -120,16 +120,16 @@ impl SimulationSpec {
             bail!("simulation requires at least one simulator");
         }
         // The simulator queues behind venue order ids on an order-by-order
-        // venue, and behind a level's quantity on an enabled level venue. Anywhere else its orders would
-        // join an empty queue and fill on every trade at their price. A venue
-        // this build does not know is rejected for the same reason.
+        // venue, and behind a level's quantity on a level venue. On a venue
+        // this build does not know, its orders would join an empty queue and
+        // fill on every trade at their price.
         if let Some(simulator) = self
             .simulators
             .iter()
             .find(|simulator| !OrderBookExchangeSimulator::simulates(&simulator.instrument))
         {
             bail!(
-                "cannot simulate {}: the simulator models order-by-order venues and enabled level venues only",
+                "cannot simulate {}: the simulator models order-by-order and level venues only",
                 simulator.instrument
             );
         }
@@ -457,11 +457,11 @@ mod tests {
         std::fs::remove_dir_all(dir).unwrap();
     }
 
-    /// Bybit sends level changes, Hyperliquid's levels are not enabled, and
-    /// NEWVENUE is a venue this build has no `SourceExchange` for.
+    /// NEWVENUE is a venue this build has no `SourceExchange` for, and
+    /// Databento sends only the top of the book.
     #[test]
     fn rejects_a_simulator_on_a_venue_it_cannot_queue_on() {
-        for instrument in ["BYBIT.MONUSDTP", "HYPERLIQUID.MONUSDCP", "NEWVENUE.MONUSD"] {
+        for instrument in ["NEWVENUE.MONUSD", "DATABENTO.SPY"] {
             let message = simulation_error(instrument);
             assert!(
                 message.contains(&format!("cannot simulate {instrument}")),
@@ -471,11 +471,22 @@ mod tests {
     }
 
     #[test]
-    fn accepts_a_simulator_on_an_order_by_order_or_enabled_level_venue() {
-        assert!(simulation_spec("PERPL.MONAUSDP").is_ok());
-        assert!(simulation_spec("HELLOTRADE.BTCUSDCP").is_ok());
-        assert!(simulation_spec("BINANCE.BTCUSDT").is_ok());
-        assert!(simulation_spec("BINANCE.BTCUSDTP").is_ok());
+    fn accepts_a_simulator_on_an_order_by_order_or_level_venue() {
+        for instrument in [
+            "PERPL.MONAUSDP",
+            "HELLOTRADE.BTCUSDCP",
+            "BINANCE.BTCUSDT",
+            "BINANCE.BTCUSDTP",
+            "BYBIT.BTCUSDT",
+            "BYBIT.BTCUSDTP",
+            "COINBASE.BTCUSD",
+            "HYPERLIQUID.BTCUSDCP",
+            "LIGHTER.BTCUSDCP",
+            "OKX.BTCUSDT",
+            "OKX.BTCUSDTP",
+        ] {
+            assert!(simulation_spec(instrument).is_ok(), "{instrument}");
+        }
     }
 
     /// A simulation on KURU plus `instrument`, both simulated.

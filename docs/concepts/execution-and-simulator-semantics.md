@@ -175,14 +175,19 @@ Fills are driven by market data:
   attachment is no longer ahead of it.
 - Order-by-order venues (Kuru, KURU2, Perpl, Drake, Crystal) queue a
   simulated order behind the venue's named orders.
-- Level venues send levels rather than orders. A simulated order keeps an
-  estimate of the real quantity ahead of it: trades at its price take that
-  first, a level's drop that trades do not explain is a cancel split by
-  `level_cancel_ahead_exponent`, and a rise joins behind. A trade priced
-  through it fills it only up to the trade's quantity. The
+- Level venues (Binance, Bybit, Coinbase, HelloTrade, Hyperliquid, Lighter,
+  OKX) send levels rather than orders, as images of every level or as changes
+  to the levels that moved. A simulated order keeps an estimate of the real
+  quantity ahead of it: trades at its price take that first, a level's drop
+  that trades do not explain is a cancel split by
+  `level_cancel_ahead_exponent`, and a rise joins behind. On Coinbase and
+  Hyperliquid, whose book can show a trade before the trade arrives, a trade
+  that follows the drop it explains takes the front of the queue instead. A
+  trade priced through it fills it only up to the trade's quantity. The
   [simulator README](../../crates/simulator/README.md#level-venues) has the
-  full rules and the level venues enabled.
-- Strategy simulation rejects a simulator on any other venue.
+  full rules and each venue's measurements.
+- Strategy simulation rejects a simulator on any other venue, including
+  Databento.
 - Fully filled orders are removed from the simulator, and pending cancels for
   that order are removed.
 

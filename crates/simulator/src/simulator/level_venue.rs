@@ -6,13 +6,28 @@ use crate::util::{QTY_EPSILON, trade_price_crosses_order};
 use algo_mm_core::{Side, Timestamp};
 use algo_mm_engine::BookSnapshot;
 use algo_mm_execution::FillLiquidity;
+use algo_mm_feed::BookUpdate;
 
 impl OrderBookExchangeSimulator {
     /// A level venue's book image: each order of ours updates its place in
     /// its own level's queue. Levels without one are not looked at.
     pub(super) fn apply_level_image(&mut self, snapshot: &BookSnapshot) {
         self.level_book.apply_image(snapshot);
+        self.update_level_queues(snapshot.timestamp);
+    }
+
+    /// A message from a level venue that sends changes to the levels that
+    /// moved rather than images.
+    pub(super) fn apply_level_changes(&mut self, timestamp: Timestamp, changes: &[BookUpdate]) {
+        self.level_book.apply_changes(timestamp, changes);
+        self.update_level_queues(timestamp);
+    }
+
+    /// Each order of ours reads its level as the book now shows it. A level
+    /// the message did not move reads as it did, and moves nothing.
+    fn update_level_queues(&mut self, timestamp: Timestamp) {
         let exponent = self.config.level_cancel_ahead_exponent;
+        let book_lead_ns = self.level_book.feed().book_lead_ns;
         for order in self.live_orders.values_mut() {
             let Some(position) = order.level_queue.as_mut() else {
                 continue;
@@ -21,7 +36,7 @@ impl OrderBookExchangeSimulator {
                 .level_book
                 .visible_quantity(LevelKey::new(order.side, order.price))
             {
-                position.on_level(quantity, exponent);
+                position.on_level(quantity, exponent, timestamp, book_lead_ns);
             }
         }
     }
@@ -90,6 +105,10 @@ impl OrderBookExchangeSimulator {
         }
 
         let key = LevelKey::new(resting_side, price);
+        // On a venue whose book can lead its trades, the part of the trade
+        // the book already showed is in the levels and queues as a cancel.
+        let shown = self.level_book.take_shown_drop(timestamp, key, quantity);
+        let book_lead_ns = self.level_book.feed().book_lead_ns;
         let mut at_price = self
             .live_orders
             .iter()
@@ -106,7 +125,10 @@ impl OrderBookExchangeSimulator {
                 .live_orders
                 .get_mut(&local_order_id)
                 .and_then(|order| order.level_queue.as_mut())
-                .map(|position| position.on_trade(quantity))
+                .map(|position| {
+                    position.on_shown_trade(shown, timestamp, book_lead_ns)
+                        + position.on_trade(quantity - shown)
+                })
             else {
                 continue;
             };
@@ -118,6 +140,7 @@ impl OrderBookExchangeSimulator {
                 FillLiquidity::Passive,
             );
         }
-        self.level_book.apply_trade(resting_side, price, quantity);
+        self.level_book
+            .apply_trade(timestamp, resting_side, price, quantity - shown);
     }
 }

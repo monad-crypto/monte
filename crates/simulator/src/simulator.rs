@@ -18,8 +18,8 @@ use algo_mm_core::{
     InstrumentId, InternalOrderId, OrderId, OrderType, Side, TimeInForce, Timestamp, VenueOrderId,
 };
 use algo_mm_engine::{
-    BookSnapshot, MarketDataPacket, MarketDataUpdate, MarketDataUpdatePayload, SourceExchange,
-    TradeOrderUpdate,
+    BookSnapshot, LevelUpdate, MarketDataPacket, MarketDataUpdate, MarketDataUpdatePayload,
+    SourceExchange, TradeOrderUpdate,
 };
 use algo_mm_execution::{
     CancelOrderRequest, ExecutionError, ExecutionVenue, FillLiquidity, Gateway, GenericCancel,
@@ -30,7 +30,7 @@ use algo_mm_feed::{
     remove_orders_crossed_by,
 };
 pub(crate) use level_queue::LevelQueuePosition;
-use level_queue::{LevelBook, QueueModel};
+use level_queue::{LevelBook, LevelFeed, QueueModel};
 use std::{
     collections::{BTreeMap, BTreeSet, VecDeque},
     io,
@@ -193,11 +193,15 @@ impl OrderBookExchangeSimulator {
     ) -> Self {
         config.assert_valid();
         let instrument = instrument.into();
+        let queue_model =
+            QueueModel::for_instrument(&instrument).unwrap_or(QueueModel::OrderByOrder);
         Self {
             removes_stale_orders: SourceExchange::from_instrument(&instrument).is_order_by_order(),
-            queue_model: QueueModel::for_instrument(&instrument)
-                .unwrap_or(QueueModel::OrderByOrder),
-            level_book: LevelBook::default(),
+            queue_model,
+            level_book: LevelBook::new(match queue_model {
+                QueueModel::Levels(feed) => feed,
+                QueueModel::OrderByOrder => LevelFeed::default(),
+            }),
             instrument,
             config,
             next_request_sequence: 1,
@@ -546,6 +550,19 @@ impl OrderBookExchangeSimulator {
             self.on_book_snapshot(snapshot);
             return;
         }
+        if matches!(self.queue_model, QueueModel::Levels(_)) {
+            match &update.payload {
+                MarketDataUpdatePayload::Level(LevelUpdate::BookUpdate(change)) => {
+                    self.apply_level_changes(change.timestamp, std::slice::from_ref(change));
+                    return;
+                }
+                MarketDataUpdatePayload::Level(LevelUpdate::MultiLevelBookUpdate(changes)) => {
+                    self.apply_level_changes(changes.timestamp, &changes.updates);
+                    return;
+                }
+                _ => {}
+            }
+        }
         if !self.on_trade_order_update(update) {
             if let Some(trade) = update.as_trade_update() {
                 self.on_trade_update(update.instrument(), trade);
@@ -570,7 +587,7 @@ impl OrderBookExchangeSimulator {
             return;
         }
         self.advance_to(snapshot.timestamp);
-        if self.queue_model == QueueModel::Levels {
+        if matches!(self.queue_model, QueueModel::Levels(_)) {
             self.apply_level_image(snapshot);
             return;
         }
@@ -597,7 +614,7 @@ impl OrderBookExchangeSimulator {
         }
         self.advance_to(update.timestamp);
         let resting_side = opposite_side(update.side);
-        if self.queue_model == QueueModel::Levels {
+        if matches!(self.queue_model, QueueModel::Levels(_)) {
             self.fill_level_trade(update.timestamp, resting_side, update.price, update.size);
             return;
         }
@@ -1235,7 +1252,7 @@ impl OrderBookExchangeSimulator {
                         )
                     },
                 ),
-                QueueModel::Levels => {
+                QueueModel::Levels(_) => {
                     self.level_book
                         .next_crossed_level(side, limit_price)
                         .map(|(key, available)| {
@@ -1350,7 +1367,7 @@ impl OrderBookExchangeSimulator {
     ) -> Option<CrossedRealLiquidity> {
         match self.queue_model {
             QueueModel::OrderByOrder => self.crossed_real_liquidity(taker_side, limit_price),
-            QueueModel::Levels => self.level_book.crossed_liquidity(taker_side, limit_price),
+            QueueModel::Levels(_) => self.level_book.crossed_liquidity(taker_side, limit_price),
         }
     }
 
@@ -1364,7 +1381,7 @@ impl OrderBookExchangeSimulator {
                     .and_then(|queue| queue.back().cloned()),
                 None,
             ),
-            QueueModel::Levels => (
+            QueueModel::Levels(_) => (
                 None,
                 Some(LevelQueuePosition::joining(
                     self.level_book.visible_quantity(key),

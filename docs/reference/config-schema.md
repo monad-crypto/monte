@@ -191,7 +191,8 @@ Simulator timing fields:
 | `level_cancel_ahead_exponent` | `2` | Level venues only. The share of a level's canceled quantity taken from ahead of a simulated order is `(ahead / level) ^ exponent`. Must be positive and finite; `1` spreads cancels evenly through the queue. |
 
 `instrument` must be on an order-by-order venue (Kuru, KURU2, Perpl, Drake,
-Crystal) or an enabled level venue (see
+Crystal) or a level venue (Binance, Bybit, Coinbase, HelloTrade, Hyperliquid,
+Lighter, OKX; see
 [Level Venues](../../crates/simulator/README.md#level-venues)); strategy
 simulation rejects any other.
 
