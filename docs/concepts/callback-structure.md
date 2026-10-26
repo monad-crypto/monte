@@ -49,10 +49,10 @@ Use this table when deciding how a new Signal should update.
 | --- | --- | --- | --- |
 | Reads the current book for an instrument when source book data changes | `book_update_subscriptions()` | `on_book_update`; optionally `on_multi_level_book_update` | `Midpoint`, `BookField`, `PriceForSize`, `PriceForNotional` |
 | Reads trade prints for an instrument | `trade_update_subscriptions()` | `on_trade_update` | `TradeAttrImpulse`, trade counters |
-| Recomputes from other Signal values | `dependencies()` | `on_signal_update` and often `on_signal_valid_update` | `Expression`, `LinearCombination`, `Hold`, `EMA` |
-| Emits a packet-final value after all updates in the packet | `before_end_of_packet_subscribed()` and `dependencies()` for inputs | `on_before_end_of_packet` | `Accumulator` |
+| Recomputes from other Signal values | `dependencies()` and `resolve_dependencies()` | `on_signal_update` and often `on_signal_valid_update` | `Expression`, `LinearCombination`, `Hold`, `EMA` |
+| Emits a packet-final value after all updates in the packet | `before_end_of_packet_subscribed()`, plus `dependencies()` and `resolve_dependencies()` for inputs | `on_before_end_of_packet` | `Accumulator` |
 | Emits an event inside the packet, then resets before the next packet | `after_packet_subscribed()` | `on_after_packet` | `TradeAttrImpulse`, `TradePacketAccumulatorImpulse` |
-| Reacts to cleanup-driven changes from upstream impulses | `dependencies()` | `on_after_packet_signal_changed` | clocked or impulse-driven derived Signals |
+| Reacts to cleanup-driven changes from upstream impulses | `dependencies()` and `resolve_dependencies()` | `on_after_packet_signal_changed` | clocked or impulse-driven derived Signals |
 | Reacts to synthetic wall-clock events | `time_clock_subscribed()` | `on_time_clock` and `on_time_clock_cleanup` | `TimeClock` |
 
 Dependencies and feed subscriptions are separate. A Signal that depends on
@@ -103,6 +103,12 @@ runtime uses that list to:
 1. Validate that all inputs exist.
 2. Topologically order the graph.
 3. Schedule the derived Signal when an input returns dirty flags.
+
+A derived Signal also stores each input it reads as a `Dependency` and resolves
+it in `resolve_dependencies()`, which the graph calls once after building the
+context and before any callback. A resolved `Dependency` carries that Signal's
+index in `SignalContext`, so a callback reads the snapshot `Vec` directly
+instead of searching the context's `BTreeMap<SignalId, usize>` on every read.
 
 During the dependency phase, each scheduled Signal can receive two callbacks in
 one visit:
@@ -258,6 +264,10 @@ fn dependencies(&self) -> &[SignalId] {
     &self.dependencies
 }
 
+fn resolve_dependencies(&mut self, ctx: &SignalContext) {
+    self.input.resolve(ctx);
+}
+
 fn on_signal_update(&mut self, ctx: &SignalContext) -> SignalUpdate {
     self.recompute(ctx)
 }
@@ -267,9 +277,11 @@ fn on_signal_valid_update(&mut self, ctx: &SignalContext) -> SignalUpdate {
 }
 ```
 
-Inside `recompute`, read each input with `ctx.number(&id)` and
-`ctx.is_valid(&id)`. Do not read a Signal from context unless it appears in
-`dependencies()`.
+Inside `recompute`, read each input with `ctx.valid_number(&self.input)`, which
+returns the number only when that dependency is valid. Use
+`ctx.dependency_snapshot(&self.input)` when the Signal needs a non-numeric
+`SignalValue`, and `ctx.dependency_is_valid(&self.input)` when it needs validity
+alone. Do not read a Signal from context unless it appears in `dependencies()`.
 
 ### Packet-Final Signal
 
@@ -296,6 +308,9 @@ same packet.
   trade or book event payload, subscribe to that feed directly.
 - **Subscribing to a feed is not a dependency.** If you read another Signal
   from `SignalContext`, list it in `dependencies()`.
+- **Every `Dependency` needs resolving.** `resolve_dependencies()` defaults to
+  doing nothing, so a Signal that stores a `Dependency` and does not override it
+  panics the first time a callback reads that input.
 - **Context is a snapshot.** During a callback, use `self` for your own current
   mutable state. Use `SignalContext` for other Signals' last refreshed outputs.
 - **Validity changes need callbacks too.** If an input becomes invalid, a

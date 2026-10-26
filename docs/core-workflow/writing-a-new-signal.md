@@ -26,6 +26,8 @@ it provides:
 
 - `id()`: the deterministic Signal id from config.
 - `dependencies()`: Signal ids this Signal reads from `SignalContext`.
+- `resolve_dependencies()`: resolves each stored `Dependency`, for a Signal that
+  reads other Signals.
 - `value()` and `is_valid()`: the current output slot.
 
 Most Signals also store parsed config fields, subscription lists, current value,
@@ -107,6 +109,33 @@ Dependencies have three effects:
 - When a dependency returns a dirty `SignalUpdate`, the dependent is scheduled
   for the appropriate Signal callback.
 
+The Signal also stores each of those ids as a `Dependency`, alongside the
+`dependencies()` list the runtime wires the graph from:
+
+```rust
+input: Dependency::new(input),
+clock: Dependency::new(clock),
+length: Dependency::new(length),
+dependencies,
+```
+
+Then implement `resolve_dependencies`, which the graph calls once after building
+the context and before any callback:
+
+```rust
+fn resolve_dependencies(&mut self, ctx: &SignalContext) {
+    self.input.resolve(ctx);
+    self.clock.resolve(ctx);
+    self.length.resolve(ctx);
+}
+```
+
+Resolving caches each input's index in `SignalContext`, so callbacks read
+`ctx.valid_number(&self.input)`, `ctx.dependency_snapshot(&self.input)`, or
+`ctx.dependency_is_valid(&self.input)` instead of searching the context by id.
+`resolve_dependencies` defaults to doing nothing, so a stored `Dependency` that
+the Signal never resolves panics the first time a callback reads it.
+
 For market-data callbacks, dependencies affect ordering but do not by
 themselves subscribe the dependent to the feed. If Signal `B` depends on Signal
 `A`, and both subscribe to the same `on_book_update`, `A` is visited first, then
@@ -185,7 +214,8 @@ When adding a Signal:
 
 1. Add the Rust implementation under `crates/signals/src/signals/`.
 2. Register the constructor in `SignalRegistry`.
-3. Parse all Signal-id parameters into `dependencies()`.
+3. Parse all Signal-id parameters into `dependencies()`, store each one the
+   Signal reads as a `Dependency`, and resolve them in `resolve_dependencies()`.
 4. Add feed or packet subscriptions only for callbacks the Signal truly needs.
 5. Return precise `SignalUpdate` flags whenever value or validity changes.
 6. Add a Python wrapper that emits deterministic config and ids.
