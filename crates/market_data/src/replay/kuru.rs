@@ -1,5 +1,6 @@
 use super::continuation::ReplayContinuation;
-use crate::avro_decode::{Hex, UnscaledDecimal, read_rows, read_rows_while};
+use super::segments::Segments;
+use crate::avro_decode::{Hex, UnscaledDecimal, read_rows_while};
 use crate::avro_files::{
     discover_avro_files, discover_avro_files_at_or_before, ensure_avro_files_cover_end,
     ensure_avro_files_cover_start,
@@ -88,9 +89,10 @@ impl KuruHistoricalSource {
         let incremental_start_ns = replay_incremental_start_ns(seed_position, snapshot_start_ns);
 
         let mut local_state = KuruBookState::default();
-        let book = match continuation {
-            Some(state) => state.book::<KuruBookState>(),
-            None => &mut local_state,
+        let mut transient = Segments::transient();
+        let (book, segments) = match continuation {
+            Some(state) => state.book_and_segments::<KuruBookState>(),
+            None => (&mut local_state, &mut transient),
         };
         let mut packets = Vec::new();
         #[cfg(feature = "profiling")]
@@ -120,6 +122,7 @@ impl KuruHistoricalSource {
         #[cfg(feature = "profiling")]
         let incremental_read_start = replay_profile_start(profile.as_deref());
         self.read_incrementals(
+            segments,
             market_data_root,
             &market.address,
             incremental_start_ns,
@@ -175,6 +178,7 @@ impl KuruHistoricalSource {
 
     fn read_incrementals(
         &self,
+        segments: &mut Segments,
         market_data_root: &Path,
         market_address: &str,
         start_ns: i64,
@@ -193,8 +197,9 @@ impl KuruHistoricalSource {
         if require_end_coverage {
             ensure_avro_files_cover_end(&paths, end_ns, dataset_name)?;
         }
-        for path in paths {
-            read_incremental_file(&path, start_ns, end_ns, events)?;
+        segments.retain(&paths);
+        for path in &paths {
+            read_incrementals(segments.rows(path)?, start_ns, end_ns, events)?;
         }
         Ok(())
     }
@@ -326,15 +331,15 @@ fn snapshot_orders(
         .collect()
 }
 
-fn read_incremental_file(
-    path: &Path,
+fn read_incrementals(
+    rows: &[ArchivedRecord],
     start_ns: i64,
     end_ns: i64,
     events: &mut Vec<KuruRawBookEvent>,
 ) -> Result<()> {
-    read_rows(path, |row: ArchivedRecord| {
+    for row in rows {
         if row.timestamp_ns < start_ns || row.timestamp_ns >= end_ns {
-            return Ok(());
+            continue;
         }
         let blockchain_attrs =
             BlockchainAttrs::new_optional(row.block_number, row.transaction_index, row.log_index)
@@ -344,11 +349,11 @@ fn read_incremental_file(
             chain_position: Some(ChainPosition::from_attrs(&blockchain_attrs)),
             blockchain_attrs: Some(blockchain_attrs),
             kind: KuruBookEventKind::Incremental {
-                action: incremental_action(row.source_event_type, row.payload)?,
+                action: incremental_action(row.source_event_type, &row.payload)?,
             },
         });
-        Ok(())
-    })
+    }
+    Ok(())
 }
 
 /// An archived incremental record, as far as replay reads it.
@@ -444,7 +449,7 @@ struct ArchivedTrade {
 
 fn incremental_action(
     source_event_type: Option<ArchivedSourceEventType>,
-    payload: ArchivedPayload,
+    payload: &ArchivedPayload,
 ) -> Result<KuruIncrementalAction> {
     Ok(match payload {
         ArchivedPayload::OrderCreated(order) => {
@@ -464,6 +469,7 @@ fn incremental_action(
                 flipped_price_raw: order.flipped_price_raw.unwrap_or(0),
                 flipped_price: order
                     .flipped_price
+                    .as_ref()
                     .map(|price| price.scaled(PRICE_SCALE))
                     .transpose()?
                     .unwrap_or(0.0),

@@ -8,7 +8,7 @@
 //! else. The feed builds the book from them, as it does live.
 
 use super::continuation::ReplayContinuation;
-use crate::avro_decode::read_rows;
+use super::segments::Segments;
 use crate::avro_files::{discover_avro_files, ensure_avro_files_cover_end};
 use crate::level_events::{ArchivedTradeSide, Level, LevelChange};
 use algo_mm_core::{InstrumentId, Side, Timestamp};
@@ -28,8 +28,8 @@ pub(super) struct LevelArchive {
     pub trade_side: ArchivedTradeSide,
 }
 
-/// The continuation is unused: each event replays on its own, so a chunk
-/// needs nothing from the one before it.
+/// Each event replays on its own, so a chunk needs nothing parsed from the
+/// one before it; the continuation only keeps the segments chunks share.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn load_level_packets(
     archive: &LevelArchive,
@@ -38,7 +38,7 @@ pub(super) fn load_level_packets(
     start_ns: Timestamp,
     end_ns: Timestamp,
     require_end_coverage: bool,
-    _continuation: Option<&mut ReplayContinuation>,
+    continuation: Option<&mut ReplayContinuation>,
     #[cfg(feature = "profiling")] mut profile: Option<&mut HistoricalReplayProfile>,
 ) -> Result<Vec<MarketDataPacket>> {
     let start_ns = i64::try_from(start_ns).context("start_ts exceeds i64")?;
@@ -49,9 +49,15 @@ pub(super) fn load_level_packets(
     if require_end_coverage {
         ensure_avro_files_cover_end(&paths, end_ns, instrument.as_str())?;
     }
+    let mut transient = Segments::transient();
+    let segments = match continuation {
+        Some(state) => state.segments(),
+        None => &mut transient,
+    };
+    segments.retain(&paths);
     let mut events = Vec::new();
-    for path in paths {
-        read_event_file(archive, &path, start_ns, end_ns, &mut events)?;
+    for path in &paths {
+        read_events(archive, segments.rows(path)?, start_ns, end_ns, &mut events);
     }
     #[cfg(feature = "profiling")]
     record_replay_avro_read(profile.as_deref_mut(), avro_start, events.len());
@@ -169,29 +175,28 @@ struct ArchivedLevelChange {
     size: f64,
 }
 
-fn read_event_file(
+fn read_events(
     archive: &LevelArchive,
-    path: &Path,
+    records: &[ArchivedRecord],
     start_ns: i64,
     end_ns: i64,
     events: &mut Vec<LevelEvent>,
-) -> Result<()> {
-    read_rows(path, |record: ArchivedRecord| {
+) {
+    for record in records {
         // Replay runs on receive time: the clock a live strategy saw,
         // rather than an exchange clock that can lag or jump.
         let timestamp_ns = record.received_timestamp_ns;
         if timestamp_ns < start_ns || timestamp_ns >= end_ns {
-            return Ok(());
+            continue;
         }
         events.push(LevelEvent {
             timestamp_ns,
-            kind: event_kind(archive, record.payload),
+            kind: event_kind(archive, &record.payload),
         });
-        Ok(())
-    })
+    }
 }
 
-fn event_kind(archive: &LevelArchive, payload: ArchivedPayload) -> LevelEventKind {
+fn event_kind(archive: &LevelArchive, payload: &ArchivedPayload) -> LevelEventKind {
     match payload {
         ArchivedPayload::Snapshot { bids, asks } => LevelEventKind::Snapshot {
             bids: levels(bids),
@@ -199,7 +204,7 @@ fn event_kind(archive: &LevelArchive, payload: ArchivedPayload) -> LevelEventKin
         },
         ArchivedPayload::L2Update { changes } => LevelEventKind::L2Update {
             changes: changes
-                .into_iter()
+                .iter()
                 .map(|change| LevelChange {
                     side: change.side.into(),
                     price: change.price,
@@ -208,16 +213,16 @@ fn event_kind(archive: &LevelArchive, payload: ArchivedPayload) -> LevelEventKin
                 .collect(),
         },
         ArchivedPayload::Trade { side, price, size } => LevelEventKind::Trade {
-            side: archive.trade_side.aggressor_side(side.into()),
-            price,
-            size,
+            side: archive.trade_side.aggressor_side((*side).into()),
+            price: *price,
+            size: *size,
         },
     }
 }
 
-fn levels(levels: Vec<ArchivedLevel>) -> Vec<Level> {
+fn levels(levels: &[ArchivedLevel]) -> Vec<Level> {
     levels
-        .into_iter()
+        .iter()
         .map(|level| Level {
             price: level.price,
             size: level.size,

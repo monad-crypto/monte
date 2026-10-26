@@ -229,12 +229,14 @@ A replay or output error can leave a partial CSV on disk. Treat output as comple
 only when the command exits successfully. `csv_total` and `csv_rows` now measure
 incremental serialization during replay as well as the final drain.
 
-Each window rescans the archive files it overlaps and keeps a record only when
-that record's own timestamp falls in the window. Archives are not sorted -- live
-recordings interleave streams keyed by venue event time -- so a record's window
-can never be inferred from its position in the file. The cost of that guarantee
-is rereading a segment once per window it spans; with one-minute windows and
-fifteen-minute segments that is fifteen decodes of each segment.
+Each window walks every record of the archive files it overlaps and keeps a
+record only when that record's own timestamp falls in the window. Archives are
+not sorted -- live recordings interleave streams keyed by venue event time -- so
+a record's window can never be inferred from its position in the file. Each
+feed decodes a segment once and keeps its rows until the windows move past it,
+so a fifteen-minute segment is decoded once, not once per one-minute window it
+spans. A feed therefore holds the decoded rows of the one or two segments its
+current window overlaps.
 
 Within a window records still replay in file order, so where an archive is out
 of order the window size is observable: a record whose timestamp sits just

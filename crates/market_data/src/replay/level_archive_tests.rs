@@ -91,7 +91,7 @@ fn archive(trade_side: ArchivedTradeSide) -> LevelArchive {
 fn trade_keeps_an_archived_aggressor_side() {
     let kind = event_kind(
         &archive(ArchivedTradeSide::Aggressor),
-        trade(ArchivedSide::Sell),
+        &trade(ArchivedSide::Sell),
     );
     assert!(matches!(
         kind,
@@ -108,7 +108,7 @@ fn trade_inverts_an_archived_maker_side() {
     // A resting sell was lifted: the aggressor bought.
     let kind = event_kind(
         &archive(ArchivedTradeSide::Maker),
-        trade(ArchivedSide::Sell),
+        &trade(ArchivedSide::Sell),
     );
     assert!(matches!(
         kind,
@@ -117,7 +117,10 @@ fn trade_inverts_an_archived_maker_side() {
             ..
         }
     ));
-    let kind = event_kind(&archive(ArchivedTradeSide::Maker), trade(ArchivedSide::Buy));
+    let kind = event_kind(
+        &archive(ArchivedTradeSide::Maker),
+        &trade(ArchivedSide::Buy),
+    );
     assert!(matches!(
         kind,
         LevelEventKind::Trade {

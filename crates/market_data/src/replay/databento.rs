@@ -1,5 +1,5 @@
 use super::continuation::ReplayContinuation;
-use crate::avro_decode::read_rows;
+use super::segments::Segments;
 use crate::avro_files::{discover_avro_files, ensure_avro_files_cover_end};
 use crate::databento::DatabentoTradeSideInferer;
 use algo_mm_core::{InstrumentId, Side, Timestamp};
@@ -46,7 +46,7 @@ impl DatabentoHistoricalSource {
         start_ns: Timestamp,
         end_ns: Timestamp,
         require_end_coverage: bool,
-        continuation: Option<&mut ReplayContinuation>,
+        mut continuation: Option<&mut ReplayContinuation>,
         #[cfg(feature = "profiling")] mut profile: Option<&mut HistoricalReplayProfile>,
     ) -> Result<Vec<MarketDataPacket>> {
         let market = self.market_for_instrument(instrument)?;
@@ -57,7 +57,13 @@ impl DatabentoHistoricalSource {
         let raw_events_before = raw_events.len();
         #[cfg(feature = "profiling")]
         let avro_start = replay_profile_start(profile.as_deref());
+        let mut transient = Segments::transient();
+        let segments = match continuation.as_deref_mut() {
+            Some(state) => state.segments(),
+            None => &mut transient,
+        };
         self.read_events(
+            segments,
             market_data_root,
             &market.raw_symbol,
             start_ns_i64,
@@ -89,8 +95,10 @@ impl DatabentoHistoricalSource {
         )
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn read_events(
         &self,
+        segments: &mut Segments,
         market_data_root: &Path,
         raw_symbol: &str,
         start_ns: i64,
@@ -104,8 +112,9 @@ impl DatabentoHistoricalSource {
         if require_end_coverage {
             ensure_avro_files_cover_end(&paths, end_ns, dataset_name)?;
         }
-        for path in paths {
-            read_event_file(&path, start_ns, end_ns, events)?;
+        segments.retain(&paths);
+        for path in &paths {
+            read_events(segments.rows(path)?, start_ns, end_ns, events);
         }
         Ok(())
     }
@@ -225,25 +234,24 @@ struct ArchivedRecord {
     payload: DatabentoRawEventKind,
 }
 
-fn read_event_file(
-    path: &Path,
+fn read_events(
+    records: &[ArchivedRecord],
     start_ns: i64,
     end_ns: i64,
     events: &mut Vec<DatabentoRawEvent>,
-) -> Result<()> {
-    read_rows(path, |record: ArchivedRecord| {
+) {
+    for record in records {
         // Replay runs on receive time: the clock a live strategy saw,
         // rather than an exchange clock that can lag or jump.
         let timestamp_ns = record.ts_recv_ns;
         if timestamp_ns < start_ns || timestamp_ns >= end_ns {
-            return Ok(());
+            continue;
         }
         events.push(DatabentoRawEvent {
             timestamp_ns,
-            kind: record.payload,
+            kind: record.payload.clone(),
         });
-        Ok(())
-    })
+    }
 }
 
 fn feed_levels(side: Side, price: f64, size: f64) -> Vec<FeedBookLevel> {

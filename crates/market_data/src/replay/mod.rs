@@ -17,6 +17,7 @@ mod level_archive;
 mod lighter;
 mod okx;
 pub(crate) mod onchain;
+pub(crate) mod segments;
 
 use crate::crystal::replay::CrystalHistoricalSource;
 use crate::kuru2::replay::Kuru2HistoricalSource;

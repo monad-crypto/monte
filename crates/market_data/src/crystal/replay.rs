@@ -9,13 +9,14 @@ use super::CrystalMarket;
 use super::normalize::CrystalBookState;
 use super::seed::{SeedOrder, seed_snapshot};
 use super::store::{
-    StoredEvent, StoredSnapshot, from_stored_event, incremental_partition_root,
-    read_incremental_file, read_snapshot_file, snapshot_partition_root,
+    StoredEvent, StoredSnapshot, from_stored_event, incremental_partition_root, read_snapshot_file,
+    snapshot_partition_root,
 };
 use crate::avro_files::discover_avro_files_at_or_before;
 use crate::replay::canonical_market_data_config_path;
 use crate::replay::continuation::ReplayContinuation;
 use crate::replay::onchain::{OnchainReplay, Seeded, load_packets};
+use crate::replay::segments::Segments;
 use algo_mm_core::{InstrumentId, Side, Timestamp};
 use algo_mm_engine::{MarketDataPacket, MarketDataUpdate};
 use anyhow::{Context, Result};
@@ -44,8 +45,8 @@ impl OnchainReplay for CrystalReplay {
         incremental_partition_root(root, &self.address)
     }
 
-    fn read_rows(&self, path: &Path) -> Result<Vec<StoredEvent>> {
-        read_incremental_file(path)
+    fn read_rows<'s>(&self, segments: &'s mut Segments, path: &Path) -> Result<&'s [StoredEvent]> {
+        segments.rows(path).context("invalid CrystalMarketEvent")
     }
 
     fn newest_snapshot(&self, root: &Path, target_ns: i64) -> Result<Option<StoredSnapshot>> {

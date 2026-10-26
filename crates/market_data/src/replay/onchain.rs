@@ -13,6 +13,7 @@
 //!   position across calls, so each window returns only its new packets.
 use super::collect_packets;
 use super::continuation::ReplayContinuation;
+use super::segments::Segments;
 use crate::avro_files::{discover_avro_files, ensure_avro_files_cover_end};
 use algo_mm_core::{InstrumentId, Timestamp};
 use algo_mm_engine::{MarketDataPacket, MarketDataUpdate};
@@ -51,7 +52,7 @@ impl<B, P> Default for OnchainReplayState<B, P> {
 /// One venue's market, as replay sees it.
 pub(crate) trait OnchainReplay {
     /// One archived incremental record.
-    type Row;
+    type Row: Clone + Send + 'static;
     /// One archived book snapshot.
     type Snapshot;
     type Book: Send + 'static;
@@ -70,7 +71,9 @@ pub(crate) trait OnchainReplay {
     const VENUE: &'static str;
 
     fn incremental_root(&self, root: &Path) -> PathBuf;
-    fn read_rows(&self, path: &Path) -> Result<Vec<Self::Row>>;
+    /// Every record in the segment at `path`, in file order, decoded through
+    /// `segments`.
+    fn read_rows<'s>(&self, segments: &'s mut Segments, path: &Path) -> Result<&'s [Self::Row]>;
     fn newest_snapshot(&self, root: &Path, target_ns: i64) -> Result<Option<Self::Snapshot>>;
 
     fn seed(&self, snapshot: Self::Snapshot) -> Result<Seeded<Self::Book, Self::Position>>;
@@ -101,10 +104,12 @@ pub(crate) fn load_packets<V: OnchainReplay>(
     // chain position carry across windows.
     let mut local = OnchainReplayState::default();
     let mut continuation = continuation;
-    let state: &mut OnchainReplayState<V::Book, V::Position> = match continuation.as_deref_mut() {
-        Some(carried) => carried.book(),
-        None => &mut local,
-    };
+    let mut transient = Segments::transient();
+    let (state, segments): (&mut OnchainReplayState<V::Book, V::Position>, _) =
+        match continuation.as_deref_mut() {
+            Some(carried) => carried.book_and_segments(),
+            None => (&mut local, &mut transient),
+        };
 
     let mut incremental_start = start;
     if !continuing {
@@ -137,22 +142,25 @@ pub(crate) fn load_packets<V: OnchainReplay>(
     // A restart can re-cut a window from the same block, so two files may hold
     // the same log. A log's records are always published together, so keep
     // each log from the first file that has it.
+    let floor = state.last_position;
+    segments.retain(&files);
     let mut rows = Vec::new();
     let mut published = HashSet::new();
     for path in &files {
-        let file_rows = venue.read_rows(path)?;
+        let file_rows = venue.read_rows(segments, path)?;
         let file_logs: HashSet<V::Log> = file_rows.iter().map(V::row_log).collect();
         rows.extend(
             file_rows
-                .into_iter()
-                .filter(|row| !published.contains(&V::row_log(row))),
+                .iter()
+                .filter(|row| {
+                    !published.contains(&V::row_log(row))
+                        && floor.is_none_or(|floor| V::row_position(row) > floor)
+                        && V::row_timestamp_ns(row) < end
+                })
+                .cloned(),
         );
         published.extend(file_logs);
     }
-    let floor = state.last_position;
-    rows.retain(|row| {
-        floor.is_none_or(|floor| V::row_position(row) > floor) && V::row_timestamp_ns(row) < end
-    });
     // Stable, and that matters: a venue whose position is not unique per
     // record relies on this to keep one log's records in archived order.
     rows.sort_by_key(V::row_position);

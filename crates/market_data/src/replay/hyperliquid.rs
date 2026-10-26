@@ -1,5 +1,5 @@
 use super::continuation::ReplayContinuation;
-use crate::avro_decode::read_rows;
+use super::segments::Segments;
 use crate::avro_files::{discover_avro_files, ensure_avro_files_cover_end};
 use algo_mm_core::{InstrumentId, Side, Timestamp};
 use algo_mm_engine::{BookSnapshot, MarketDataPacket, MarketDataUpdate};
@@ -45,7 +45,7 @@ impl HyperliquidHistoricalSource {
         start_ns: Timestamp,
         end_ns: Timestamp,
         require_end_coverage: bool,
-        continuation: Option<&mut ReplayContinuation>,
+        mut continuation: Option<&mut ReplayContinuation>,
         #[cfg(feature = "profiling")] mut profile: Option<&mut HistoricalReplayProfile>,
     ) -> Result<Vec<MarketDataPacket>> {
         let market = self.market_for_instrument(instrument)?;
@@ -56,7 +56,13 @@ impl HyperliquidHistoricalSource {
         let raw_events_before = raw_events.len();
         #[cfg(feature = "profiling")]
         let avro_start = replay_profile_start(profile.as_deref());
+        let mut transient = Segments::transient();
+        let segments = match continuation.as_deref_mut() {
+            Some(state) => state.segments(),
+            None => &mut transient,
+        };
         self.read_events(
+            segments,
             market_data_root,
             &market.coin,
             start_ns_i64,
@@ -87,8 +93,10 @@ impl HyperliquidHistoricalSource {
         )
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn read_events(
         &self,
+        segments: &mut Segments,
         market_data_root: &Path,
         coin: &str,
         start_ns: i64,
@@ -102,8 +110,9 @@ impl HyperliquidHistoricalSource {
         if require_end_coverage {
             ensure_avro_files_cover_end(&paths, end_ns, dataset_name)?;
         }
-        for path in paths {
-            read_event_file(&path, start_ns, end_ns, events)?;
+        segments.retain(&paths);
+        for path in &paths {
+            read_events(segments.rows(path)?, start_ns, end_ns, events);
         }
         Ok(())
     }
@@ -323,25 +332,24 @@ struct ArchivedRecord {
     payload: HyperliquidRawEventKind,
 }
 
-fn read_event_file(
-    path: &Path,
+fn read_events(
+    records: &[ArchivedRecord],
     start_ns: i64,
     end_ns: i64,
     events: &mut Vec<HyperliquidRawEvent>,
-) -> Result<()> {
-    read_rows(path, |record: ArchivedRecord| {
+) {
+    for record in records {
         // Replay runs on receive time: the clock a live strategy saw,
         // rather than an exchange clock that can lag or jump.
         let timestamp_ns = record.received_timestamp_ns;
         if timestamp_ns < start_ns || timestamp_ns >= end_ns {
-            return Ok(());
+            continue;
         }
         events.push(HyperliquidRawEvent {
             timestamp_ns,
-            kind: record.payload,
+            kind: record.payload.clone(),
         });
-        Ok(())
-    })
+    }
 }
 
 fn market_data_partition_root(market_data_root: &Path, coin: &str) -> PathBuf {

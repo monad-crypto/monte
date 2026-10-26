@@ -353,6 +353,7 @@ pub(crate) fn newest_snapshot_at_or_before(
     Ok(None)
 }
 
+#[cfg(test)]
 pub(crate) fn read_incremental_file(path: &Path) -> Result<Vec<StoredEvent>> {
     read_rows(path, "Kuru2MarketEvent")
 }

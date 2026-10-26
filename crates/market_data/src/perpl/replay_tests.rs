@@ -294,7 +294,7 @@ fn decimal(value: u64) -> UnscaledDecimal {
 #[test]
 fn rows_read_remaining_lots_skip_remaining_locks_and_remove_failed_settlements() {
     let fill = book_event_from_row(
-        ArchivedPayload::MakerOrderFilled(ArchivedMakerFill {
+        &ArchivedPayload::MakerOrderFilled(ArchivedMakerFill {
             account_id: 25,
             order_id: 42,
             price_raw: decimal(21_000),
@@ -311,7 +311,7 @@ fn rows_read_remaining_lots_skip_remaining_locks_and_remove_failed_settlements()
     ));
 
     let remaining_lock = book_event_from_row(
-        ArchivedPayload::ClearingOrder(ArchivedClearing {
+        &ArchivedPayload::ClearingOrder(ArchivedClearing {
             reason: "RemainingLockBeyondBalance".to_string(),
             account_id: 25,
             order_id: 42,
@@ -322,7 +322,7 @@ fn rows_read_remaining_lots_skip_remaining_locks_and_remove_failed_settlements()
     assert!(remaining_lock.is_none());
 
     let failed = book_event_from_row(
-        ArchivedPayload::MakerOrderSettlementFailed(ArchivedOrderId {
+        &ArchivedPayload::MakerOrderSettlementFailed(ArchivedOrderId {
             account_id: 25,
             order_id: 42,
         }),
@@ -436,7 +436,14 @@ fn legacy_placement_recovers_expiry_from_request() {
         "../../tests/fixtures/perpl_position_closed/market_data/perpl/order_events/10/2026/07/15/1784073600000000000_1784073661000000000.avro",
     );
     let mut events = Vec::new();
-    read_order_event_file(&path, 0, i64::MAX, &mut events, &mut None).unwrap();
+    read_order_event_rows(
+        Segments::transient().rows(&path).unwrap(),
+        0,
+        i64::MAX,
+        &mut events,
+        &mut None,
+    )
+    .unwrap();
     let expiry = events.iter().find_map(|event| match &event.book_event {
         Some(BookEvent::Place(order)) if order.account_id == 777 && order.order_id == 37 => {
             Some(order.expiry_block)
@@ -602,7 +609,14 @@ fn replaying_archived_rows_reproduces_the_recorders_live_updates() {
     }
     std::fs::write(&path, writer.into_inner().unwrap()).unwrap();
     let mut events = Vec::new();
-    read_order_event_file(&path, 0, i64::MAX, &mut events, &mut None).unwrap();
+    read_order_event_rows(
+        Segments::transient().rows(&path).unwrap(),
+        0,
+        i64::MAX,
+        &mut events,
+        &mut None,
+    )
+    .unwrap();
     std::fs::remove_dir_all(&dir).unwrap();
     assert_eq!(events.len(), output.rows.len());
 

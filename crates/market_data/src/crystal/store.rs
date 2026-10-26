@@ -238,6 +238,7 @@ pub(crate) fn snapshot_partition_root(root: &Path, market_address: &str) -> Path
     partition_root(root, "snapshot", market_address)
 }
 
+#[cfg(test)]
 pub(crate) fn read_incremental_file(path: &Path) -> Result<Vec<StoredEvent>> {
     crate::avro_decode::read_all(path).context("invalid CrystalMarketEvent")
 }

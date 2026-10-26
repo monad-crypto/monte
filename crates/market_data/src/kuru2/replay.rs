@@ -3,11 +3,12 @@ use super::Kuru2Config;
 use super::book::Kuru2Book;
 use super::store::{
     StoredEvent, StoredSnapshot, from_stored_event, incremental_partition_root,
-    newest_snapshot_at_or_before, read_incremental_file,
+    newest_snapshot_at_or_before,
 };
 use crate::replay::canonical_market_data_config_path;
 use crate::replay::continuation::ReplayContinuation;
 use crate::replay::onchain::{OnchainReplay, Seeded, load_packets};
+use crate::replay::segments::Segments;
 use algo_mm_core::{InstrumentId, Timestamp};
 use algo_mm_engine::{MarketDataPacket, MarketDataUpdate};
 use anyhow::{Context, Result};
@@ -36,8 +37,8 @@ impl OnchainReplay for Kuru2Replay {
         incremental_partition_root(root, &self.address)
     }
 
-    fn read_rows(&self, path: &Path) -> Result<Vec<StoredEvent>> {
-        read_incremental_file(path)
+    fn read_rows<'s>(&self, segments: &'s mut Segments, path: &Path) -> Result<&'s [StoredEvent]> {
+        segments.rows(path).context("invalid Kuru2MarketEvent")
     }
 
     fn newest_snapshot(&self, root: &Path, target_ns: i64) -> Result<Option<StoredSnapshot>> {

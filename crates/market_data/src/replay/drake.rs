@@ -1,4 +1,5 @@
 use super::continuation::ReplayContinuation;
+use super::segments::Segments;
 mod files;
 mod state;
 mod types;
@@ -82,9 +83,10 @@ impl DrakeHistoricalSource {
             .unwrap_or(start_ns_i64);
 
         let mut local_state = DrakeOrderBookState::default();
-        let book = match continuation {
-            Some(state) => state.book::<DrakeOrderBookState>(),
-            None => &mut local_state,
+        let mut transient = Segments::transient();
+        let (book, segments) = match continuation {
+            Some(state) => state.book_and_segments::<DrakeOrderBookState>(),
+            None => (&mut local_state, &mut transient),
         };
         let mut packets = Vec::new();
         #[cfg(feature = "profiling")]
@@ -109,6 +111,7 @@ impl DrakeHistoricalSource {
         #[cfg(feature = "profiling")]
         let event_read_start = replay_profile_start(profile.as_deref());
         read_order_events(
+            segments,
             market_data_root,
             market.id,
             event_start_ns,

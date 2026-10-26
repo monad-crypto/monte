@@ -1,8 +1,8 @@
 use super::collect_packets;
 use super::continuation::ReplayContinuation;
+use super::segments::Segments;
 #[cfg(feature = "profiling")]
 use super::{HistoricalReplayProfile, record_replay_avro_read, replay_profile_start};
-use crate::avro_decode::read_rows;
 use crate::avro_files::{discover_avro_files, ensure_avro_files_cover_end};
 use crate::hellotrade::{
     avro::ArchivedEvent,
@@ -52,15 +52,20 @@ impl HelloTradeHistoricalSource {
         if require_end_coverage {
             ensure_avro_files_cover_end(&paths, end, instrument.as_str())?;
         }
+        let mut transient = Segments::transient();
+        let segments = match continuation {
+            Some(state) => state.segments(),
+            None => &mut transient,
+        };
+        segments.retain(&paths);
         let mut events = Vec::new();
         let mut seed = None;
-        // Every window rescans the files it overlaps, so the ordering guard stays
-        // per call; a carried-over value would trip on the rescan's first record.
+        // Every window walks all the rows of the files it overlaps, so the ordering
+        // guard stays per call; a carried-over value would trip on the first row.
         let mut last = -1;
         let mut cancellations = 0;
-        for path in paths {
-            read_rows(&path, |row: ArchivedEvent| {
-                let event = Event::try_from(row)?;
+        for path in &paths {
+            for event in segments.rows_as(path, |row: ArchivedEvent| Event::try_from(row))? {
                 ensure!(
                     event.timestamp_ns >= last,
                     "HelloTrade timestamp mismatch or regression in {}",
@@ -73,7 +78,7 @@ impl HelloTradeHistoricalSource {
                 last = event.timestamp_ns;
                 if event.timestamp_ns < start {
                     if matches!(event.payload, Payload::Book { .. }) {
-                        seed = Some(event);
+                        seed = Some(event.clone());
                     }
                 } else if event.timestamp_ns < end {
                     if matches!(event.payload, Payload::Correction { .. }) {
@@ -81,11 +86,10 @@ impl HelloTradeHistoricalSource {
                         // earlier trades, and a cancellation is not a sell print.
                         cancellations += 1;
                     } else {
-                        events.push(event);
+                        events.push(event.clone());
                     }
                 }
-                Ok(())
-            })?;
+            }
         }
         if cancellations > 0 {
             eprintln!(

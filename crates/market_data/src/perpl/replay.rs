@@ -6,11 +6,12 @@
 //! feed published. Rows map to book events through the same effect table the
 //! recorder uses.
 use super::*;
-use crate::avro_decode::{Hex, UnscaledDecimal, read_rows};
+use crate::avro_decode::{Hex, UnscaledDecimal};
 use crate::avro_files::{
     discover_avro_files, ensure_avro_files_cover_end, ensure_avro_files_cover_start,
 };
 use crate::replay::continuation::ReplayContinuation;
+use crate::replay::segments::Segments;
 use crate::replay::{
     ChainPosition, canonical_market_data_config_path, collect_packets, is_after_seed_position,
     replay_incremental_start_ns,
@@ -84,9 +85,10 @@ impl PerplHistoricalSource {
 
         let mut local = PerplReplayState::default();
         let mut continuation = continuation;
-        let state: &mut PerplReplayState = match continuation.as_deref_mut() {
-            Some(state) => state.book::<PerplReplayState>(),
-            None => &mut local,
+        let mut transient = Segments::transient();
+        let (state, segments) = match continuation.as_deref_mut() {
+            Some(state) => state.book_and_segments::<PerplReplayState>(),
+            None => (&mut local, &mut transient),
         };
         let mut packets = Vec::new();
         let mut seed_position = None;
@@ -102,6 +104,7 @@ impl PerplHistoricalSource {
         #[cfg(feature = "profiling")]
         let event_read_start = replay_profile_start(profile.as_deref());
         let mut events = read_order_events(
+            segments,
             market_data_root,
             config,
             replay_incremental_start_ns(seed_position, snapshot_start_ns),
@@ -177,7 +180,9 @@ fn apply_event(
     Ok(updates)
 }
 
+#[allow(clippy::too_many_arguments)]
 fn read_order_events(
+    segments: &mut Segments,
     root: &Path,
     config: &MarketConfig,
     start_ns: i64,
@@ -195,24 +200,31 @@ fn read_order_events(
     if require_end_coverage {
         ensure_avro_files_cover_end(&paths, end_ns, dataset_name)?;
     }
+    segments.retain(&paths);
     let mut events = Vec::new();
-    for path in paths {
-        read_order_event_file(&path, start_ns, end_ns, &mut events, request_context)?;
+    for path in &paths {
+        read_order_event_rows(
+            segments.rows(path)?,
+            start_ns,
+            end_ns,
+            &mut events,
+            request_context,
+        )?;
     }
     Ok(events)
 }
 
 /// Read one archived order-event file's rows in `[start_ns, end_ns)`.
-fn read_order_event_file(
-    path: &Path,
+fn read_order_event_rows(
+    rows: &[ArchivedOrderEvent],
     start_ns: i64,
     end_ns: i64,
     events: &mut Vec<ReplayEvent>,
     request_context: &mut Option<(Option<String>, Option<u64>)>,
 ) -> Result<()> {
-    read_rows(path, |row: ArchivedOrderEvent| {
+    for row in rows {
         if row.timestamp_ns < start_ns || row.timestamp_ns >= end_ns {
-            return Ok(());
+            continue;
         }
         let attrs =
             BlockchainAttrs::new_optional(row.block_number, row.transaction_index, row.log_index)
@@ -230,13 +242,13 @@ fn read_order_event_file(
             ArchivedPayload::OrderBatchCompleted(_) => *request_context = None,
             _ => {}
         }
-        let book_event = book_event_from_row(row.payload, request_context)?;
+        let book_event = book_event_from_row(&row.payload, request_context)?;
         events.push(ReplayEvent {
             at: event_at(row.timestamp_ns, attrs),
             book_event,
         });
-        Ok(())
-    })
+    }
+    Ok(())
 }
 
 fn event_at(timestamp_ns: i64, attrs: BlockchainAttrs) -> EventAt {
@@ -362,7 +374,7 @@ where
     T::deserialize(deserializer).map(Some)
 }
 
-fn biguint(value: UnscaledDecimal, name: &str) -> Result<BigUint> {
+fn biguint(value: &UnscaledDecimal, name: &str) -> Result<BigUint> {
     value
         .value()
         .to_biguint()
@@ -371,7 +383,7 @@ fn biguint(value: UnscaledDecimal, name: &str) -> Result<BigUint> {
 
 impl ArchivedOrder {
     fn book_order(
-        self,
+        &self,
         placed: bool,
         request_context: &Option<(Option<String>, Option<u64>)>,
     ) -> Result<BookOrder> {
@@ -394,8 +406,8 @@ impl ArchivedOrder {
             order_id: self.order_id,
             order_type,
             side,
-            price_raw: biguint(self.price_raw, "priceRaw")?,
-            lot_raw: biguint(self.lot_raw, "lotRaw")?,
+            price_raw: biguint(&self.price_raw, "priceRaw")?,
+            lot_raw: biguint(&self.lot_raw, "lotRaw")?,
             expiry_block,
         })
     }
@@ -403,11 +415,11 @@ impl ArchivedOrder {
 
 /// An archived row's change to the book, by the recorder's effect table.
 fn book_event_from_row(
-    payload: ArchivedPayload,
+    payload: &ArchivedPayload,
     request_context: &Option<(Option<String>, Option<u64>)>,
 ) -> Result<Option<BookEvent>> {
     let remaining_lock = matches!(
-        &payload,
+        payload,
         ArchivedPayload::ClearingOrder(clearing) if clearing.reason == "RemainingLockBeyondBalance"
     );
     let kind = payload.kind();
@@ -440,10 +452,11 @@ fn book_event_from_row(
             Some(BookEvent::MakerFill {
                 account_id: fill.account_id,
                 order_id: fill.order_id,
-                price_raw: biguint(fill.price_raw, "priceRaw")?,
-                filled_lot_raw: biguint(fill.filled_lot_raw, "filledLotRaw")?,
+                price_raw: biguint(&fill.price_raw, "priceRaw")?,
+                filled_lot_raw: biguint(&fill.filled_lot_raw, "filledLotRaw")?,
                 remaining_lot_raw: fill
                     .remaining_lot_raw
+                    .as_ref()
                     .map(|raw| biguint(raw, "remainingLotRaw"))
                     .transpose()?,
             })

@@ -1,7 +1,8 @@
-use crate::avro_decode::{Hex, UnscaledDecimal, read_rows, read_rows_while};
+use crate::avro_decode::{Hex, UnscaledDecimal, read_rows_while};
 use crate::avro_files::{
     discover_avro_files, discover_avro_files_at_or_before, ensure_avro_files_cover_end,
 };
+use crate::replay::segments::Segments;
 use algo_mm_core::Side;
 use algo_mm_engine::DrakeSourceEventType;
 use algo_mm_feed::BlockchainAttrs;
@@ -108,7 +109,9 @@ fn snapshot_orders(orders: Vec<ArchivedSnapshotOrder>, side: Side) -> Result<Vec
         .collect()
 }
 
+#[allow(clippy::too_many_arguments)]
 pub(super) fn read_order_events(
+    segments: &mut Segments,
     market_data_root: &Path,
     market_id: u64,
     start_ns: i64,
@@ -122,24 +125,25 @@ pub(super) fn read_order_events(
     if require_end_coverage {
         ensure_avro_files_cover_end(&paths, end_ns, dataset_name)?;
     }
-    for path in paths {
-        read_order_event_file(&path, start_ns, end_ns, events)?;
+    segments.retain(&paths);
+    for path in &paths {
+        read_order_event_rows(segments.rows(path)?, start_ns, end_ns, events)?;
     }
     Ok(())
 }
 
-fn read_order_event_file(
-    path: &Path,
+fn read_order_event_rows(
+    rows: &[ArchivedOrderEvent],
     start_ns: i64,
     end_ns: i64,
     events: &mut Vec<DrakeRawEvent>,
 ) -> Result<()> {
-    read_rows(path, |row: ArchivedOrderEvent| {
+    for row in rows {
         if row.timestamp_ns < start_ns || row.timestamp_ns >= end_ns {
-            return Ok(());
+            continue;
         }
-        let Some(kind) = order_event_kind(row.payload)? else {
-            return Ok(());
+        let Some(kind) = order_event_kind(&row.payload)? else {
+            continue;
         };
         let blockchain_attrs =
             BlockchainAttrs::new_optional(row.block_number, row.transaction_index, row.log_index)
@@ -150,8 +154,8 @@ fn read_order_event_file(
             blockchain_attrs: Some(blockchain_attrs),
             kind,
         });
-        Ok(())
-    })
+    }
+    Ok(())
 }
 
 /// Archived prices and sizes carry six decimal places.
@@ -242,7 +246,7 @@ struct ArchivedStateChanged {
     new_state: i64,
 }
 
-fn order_event_kind(payload: ArchivedPayload) -> Result<Option<DrakeRawEventKind>> {
+fn order_event_kind(payload: &ArchivedPayload) -> Result<Option<DrakeRawEventKind>> {
     Ok(match payload {
         ArchivedPayload::LimitOrderCreated(order) => {
             Some(DrakeRawEventKind::LimitOrderCreated(DrakeOrder {
@@ -257,7 +261,7 @@ fn order_event_kind(payload: ArchivedPayload) -> Result<Option<DrakeRawEventKind
         }
         ArchivedPayload::LimitOrderModified(order) => Some(DrakeRawEventKind::LimitOrderModified {
             order_id: order.order_id,
-            portfolio: order.portfolio.map(|portfolio| portfolio.to_hex()),
+            portfolio: order.portfolio.as_ref().map(Hex::to_hex),
             side: order.side,
             price_raw: order.new_limit_price_raw.to_decimal_string(),
             price: order.new_limit_price.scaled(PRICE_SCALE)?,
@@ -289,6 +293,7 @@ fn order_event_kind(payload: ArchivedPayload) -> Result<Option<DrakeRawEventKind
                 .map(UnscaledDecimal::to_decimal_string),
             remaining_size: fill
                 .remaining_size
+                .as_ref()
                 .map(|size| size.scaled(PRICE_SCALE))
                 .transpose()?,
         }),
@@ -328,7 +333,7 @@ mod tests {
             order_id,
             side,
             source_event_type,
-        }) = order_event_kind(ArchivedPayload::OrderStateChanged(ArchivedStateChanged {
+        }) = order_event_kind(&ArchivedPayload::OrderStateChanged(ArchivedStateChanged {
             order_id: 40,
             side: Some(Side::Buy),
             new_state: 3,
@@ -345,7 +350,7 @@ mod tests {
 
     #[test]
     fn nonterminal_order_state_changed_is_not_a_replay_update() {
-        let kind = order_event_kind(ArchivedPayload::OrderStateChanged(ArchivedStateChanged {
+        let kind = order_event_kind(&ArchivedPayload::OrderStateChanged(ArchivedStateChanged {
             order_id: 40,
             side: None,
             new_state: 1,
