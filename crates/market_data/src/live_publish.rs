@@ -202,11 +202,22 @@ pub fn live_updates_from_market_data_updates(
 pub struct LiveBookLevel {
     pub price: f64,
     pub quantity: f64,
+    /// The venue's count of orders at the level, where it reports one.
+    pub order_count: Option<u32>,
 }
 
 impl LiveBookLevel {
     pub fn new(price: f64, quantity: f64) -> Self {
-        Self { price, quantity }
+        Self {
+            price,
+            quantity,
+            order_count: None,
+        }
+    }
+
+    pub fn with_order_count(mut self, order_count: Option<u32>) -> Self {
+        self.order_count = order_count;
+        self
     }
 }
 
@@ -444,7 +455,11 @@ fn wire_update(update: LiveMarketDataUpdate) -> WireUpdate {
 }
 
 fn level_json(level: LiveBookLevel) -> JsonValue {
-    json!({ "price": level.price, "quantity": level.quantity })
+    let mut value = json!({ "price": level.price, "quantity": level.quantity });
+    if let Some(order_count) = level.order_count {
+        value["order_count"] = json!(order_count);
+    }
+    value
 }
 
 fn subject_token(value: &str) -> String {
@@ -610,6 +625,27 @@ mod tests {
             .unwrap();
         assert_eq!(parsed.meta.publisher_sequence, Some(41));
         assert!(parsed.packet.is_none());
+    }
+
+    /// A level venue's order count crosses the level snapshot format, and a
+    /// level without one comes back without one.
+    #[test]
+    fn level_order_counts_survive_a_publish_and_consume_round_trip() {
+        let envelope = market_data_envelope(
+            LiveEnvelopeMeta::new("HYPERLIQUID", "BTCUSDCP", 1, "session-1", 11, 12),
+            vec![LiveMarketDataUpdate::BookSnapshot {
+                bids: vec![LiveBookLevel::new(100.0, 2.0).with_order_count(Some(3))],
+                asks: vec![LiveBookLevel::new(101.0, 4.0)],
+            }],
+        );
+
+        let parsed = parse_market_data_envelope(envelope.to_string().as_bytes())
+            .unwrap()
+            .unwrap();
+        let packet = parsed.packet.unwrap();
+        let snapshot = packet.updates()[0].as_book_snapshot().unwrap();
+        assert_eq!(snapshot.bids[0].order_count, Some(3));
+        assert_eq!(snapshot.asks[0].order_count, None);
     }
 
     #[test]

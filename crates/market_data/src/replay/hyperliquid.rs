@@ -192,6 +192,8 @@ enum HyperliquidRawEventKind {
 struct HyperliquidLevel {
     price: f64,
     size: f64,
+    #[serde(rename = "numOrders")]
+    num_orders: i64,
 }
 
 #[derive(Default)]
@@ -216,8 +218,8 @@ impl HyperliquidBookState {
                 Ok(vec![MarketDataUpdate::book_snapshot(BookSnapshot::new(
                     timestamp,
                     instrument,
-                    self.feed_levels(Side::Buy),
-                    self.feed_levels(Side::Sell),
+                    self.feed_levels(Side::Buy)?,
+                    self.feed_levels(Side::Sell)?,
                 ))])
             }
             HyperliquidRawEventKind::Bbo { bid, ask } => {
@@ -227,8 +229,8 @@ impl HyperliquidBookState {
                     Ok(vec![MarketDataUpdate::book_snapshot(BookSnapshot::new(
                         timestamp,
                         instrument,
-                        self.feed_levels(Side::Buy),
-                        self.feed_levels(Side::Sell),
+                        self.feed_levels(Side::Buy)?,
+                        self.feed_levels(Side::Sell)?,
                     ))])
                 } else {
                     Ok(Vec::new())
@@ -291,6 +293,7 @@ impl HyperliquidBookState {
             .find(|existing| existing.price == level.price)
         {
             existing.size = level.size;
+            existing.num_orders = level.num_orders;
         } else {
             levels.push(level);
         }
@@ -298,14 +301,19 @@ impl HyperliquidBookState {
         before
     }
 
-    fn feed_levels(&self, side: Side) -> Vec<FeedBookLevel> {
+    fn feed_levels(&self, side: Side) -> Result<Vec<FeedBookLevel>> {
         let levels = match side {
             Side::Buy => &self.bids,
             Side::Sell => &self.asks,
         };
         levels
             .iter()
-            .map(|level| FeedBookLevel::aggregate(level.price, level.size))
+            .map(|level| {
+                let order_count = u32::try_from(level.num_orders)
+                    .context("Hyperliquid level order count out of range")?;
+                Ok(FeedBookLevel::aggregate(level.price, level.size)
+                    .with_order_count(Some(order_count)))
+            })
             .collect()
     }
 
@@ -388,7 +396,11 @@ mod tests {
     use super::*;
 
     fn level(price: f64, size: f64) -> HyperliquidLevel {
-        HyperliquidLevel { price, size }
+        HyperliquidLevel {
+            price,
+            size,
+            num_orders: 1,
+        }
     }
 
     fn prices(levels: &[HyperliquidLevel]) -> Vec<f64> {
@@ -419,6 +431,53 @@ mod tests {
         assert_eq!(updates.len(), 1);
         assert_eq!(prices(&book.bids), vec![101.0, 100.0, 99.0]);
         assert_eq!(prices(&book.asks), vec![102.0, 103.0, 104.0]);
+    }
+
+    /// Every level carries the order count Hyperliquid reported for it, and a
+    /// BBO that resizes a resting level replaces its count too.
+    #[test]
+    fn snapshots_carry_the_reported_order_counts() {
+        let counted = |price, size, num_orders| HyperliquidLevel {
+            price,
+            size,
+            num_orders,
+        };
+        let instrument = InstrumentId::from("HYPERLIQUID.BTCUSDCP");
+        let mut book = HyperliquidBookState::default();
+        book.apply_to_updates(
+            HyperliquidRawEvent {
+                timestamp_ns: 1,
+                kind: HyperliquidRawEventKind::L2Book {
+                    bids: vec![counted(101.0, 2.0, 3), counted(100.0, 1.0, 1)],
+                    asks: vec![counted(102.0, 4.0, 5)],
+                },
+            },
+            instrument.clone(),
+        )
+        .unwrap();
+
+        let updates = book
+            .apply_to_updates(
+                HyperliquidRawEvent {
+                    timestamp_ns: 2,
+                    kind: HyperliquidRawEventKind::Bbo {
+                        bid: Some(counted(101.0, 6.0, 4)),
+                        ask: Some(counted(102.0, 4.0, 5)),
+                    },
+                },
+                instrument,
+            )
+            .unwrap();
+
+        let snapshot = updates[0].as_book_snapshot().unwrap();
+        let counts = |levels: &[FeedBookLevel]| {
+            levels
+                .iter()
+                .map(|level| level.order_count)
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(counts(&snapshot.bids), [Some(4), Some(1)]);
+        assert_eq!(counts(&snapshot.asks), [Some(5)]);
     }
 
     /// A BBO inside the book drops everything resting better than it.

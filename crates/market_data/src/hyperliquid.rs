@@ -407,14 +407,8 @@ impl MarketRuntime {
         .with_market_type("perp");
         let updates = match event.payload {
             HyperliquidPayload::L2Book { bids, asks } => vec![LiveMarketDataUpdate::BookSnapshot {
-                bids: bids
-                    .into_iter()
-                    .map(|level| LiveBookLevel::new(level.price, level.size))
-                    .collect(),
-                asks: asks
-                    .into_iter()
-                    .map(|level| LiveBookLevel::new(level.price, level.size))
-                    .collect(),
+                bids: bids.into_iter().map(HyperliquidLevel::live).collect(),
+                asks: asks.into_iter().map(HyperliquidLevel::live).collect(),
             }],
             HyperliquidPayload::Bbo { .. } => vec![LiveMarketDataUpdate::Status {
                 message: "bbo".to_string(),
@@ -666,6 +660,11 @@ impl HyperliquidLevel {
             size: parse_decimal_f64(VENUE, &value.size, "level sz")?,
             num_orders: value.num_orders,
         })
+    }
+
+    fn live(self) -> LiveBookLevel {
+        LiveBookLevel::new(self.price, self.size)
+            .with_order_count(u32::try_from(self.num_orders).ok())
     }
 }
 

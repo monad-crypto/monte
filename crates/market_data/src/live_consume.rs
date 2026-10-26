@@ -717,7 +717,13 @@ fn book_levels(value: &JsonValue, keys: &[&str]) -> Result<Vec<FeedBookLevel>> {
                     .collect::<Result<Vec<_>>>()?;
                 Ok(FeedBookLevel::new(price, orders))
             } else {
-                Ok(FeedBookLevel::aggregate(price, quantity))
+                let order_count = level
+                    .get("order_count")
+                    .and_then(JsonValue::as_u64)
+                    .map(u32::try_from)
+                    .transpose()
+                    .context("book level order_count out of range")?;
+                Ok(FeedBookLevel::aggregate(price, quantity).with_order_count(order_count))
             }
         })
         .collect()
