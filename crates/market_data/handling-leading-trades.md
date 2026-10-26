@@ -14,7 +14,9 @@ strategy logic observe a feed view closer to the tradable state.
 The conclusion from the sampled MON data is:
 
 - Enable local leading-trade handling for `BINANCE`, `BYBIT`, `LIGHTER`, and
-  `OKX`, where trades often lead the next matching book reduction.
+  `OKX`, where trades often lead the next matching book reduction, and for
+  `HELLOTRADE`, measured separately on BTC (see
+  [HelloTrade](#hellotrade)).
 - Leave it disabled for `COINBASE` and `HYPERLIQUID`, where the observed
   relationship is less consistently a clean leading-trade pattern.
 - It is not needed for order-by-order venues such as `KURU` and `PERPL`, where
@@ -193,3 +195,20 @@ book update in the same timestamped packet or within a few milliseconds.
    trade 15:35:49.295  dt=0.143 ms  Sell 4963.9 @ 0.020140
    book  15:35:49.295               bids 4963.9 -> 0
 ```
+
+### HelloTrade
+
+HelloTrade has no MON market, so it was measured on BTC, over every live trade
+priced at the best bid or offer it printed against, matched to the level in the
+next book image. HelloTrade sends a book image about every 100 ms and
+trades without an aggressor side; the side here is the recorder's
+(`infer_side`), which a trade at the touch takes from the touch.
+
+| Sample | Trade leads exact/batch | Partial next decrease | Already zero before trade | p10 ms | p50 ms | p90 ms |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| `tests/fixtures/hellotrade/messages.jsonl`, 2026-09-21, 11 markets | 23 | 0 | 0 | 15.9 | 42.6 | 88.0 |
+| `HELLOTRADE.BTCUSDCP` simulation fixture, 2026-10-22 | 25 | 0 | 0 | 21.6 | 48.2 | 94.8 |
+
+Every trade at the touch was taken off its level by the next image, within one
+image interval, so the image lags the trade rather than the other way round.
+The samples are small, about a minute each, because HelloTrade trades rarely.

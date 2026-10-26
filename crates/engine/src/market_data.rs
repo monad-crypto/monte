@@ -138,13 +138,13 @@ impl SourceExchange {
 
     /// Whether this venue's public trades lead the book update that takes the
     /// liquidity they traded, so a feed applies the trade to its own book
-    /// rather than waiting. Measured per venue over recorded MON data, not a
+    /// rather than waiting. Measured per venue over recorded data, not a
     /// venue guarantee: see `crates/market_data/handling-leading-trades.md`.
     /// An order-by-order venue needs none of it, since its order events
     /// already carry the book change.
     pub fn trades_lead_the_book(&self) -> bool {
         match self {
-            Self::Binance | Self::Bybit | Self::Lighter | Self::Okx => true,
+            Self::Binance | Self::Bybit | Self::HelloTrade | Self::Lighter | Self::Okx => true,
             Self::Coinbase
             | Self::Hyperliquid
             | Self::Kuru
@@ -152,7 +152,6 @@ impl SourceExchange {
             | Self::Perpl
             | Self::Drake
             | Self::Crystal
-            | Self::HelloTrade
             | Self::Other(_) => false,
         }
     }
@@ -1227,16 +1226,16 @@ mod tests {
         assert!(!unknown.trades_lead_the_book());
     }
 
-    /// HelloTrade sends a book image of aggregate levels, so it answers as
-    /// an unknown venue did before it had a variant.
+    /// HelloTrade sends a shallow book image of aggregate levels, so it is
+    /// not capped, but its trades lead the next image.
     #[test]
-    fn hellotrade_sends_levels_and_is_not_capped() {
+    fn hellotrade_sends_levels_and_is_not_capped_but_trades_lead() {
         let hellotrade = exchange("HELLOTRADE.BTCUSDCP");
         assert_eq!(hellotrade, SourceExchange::HelloTrade);
         assert!(!hellotrade.is_onchain());
         assert!(!hellotrade.is_order_by_order());
         assert!(!hellotrade.caps_book_depth());
-        assert!(!hellotrade.trades_lead_the_book());
+        assert!(hellotrade.trades_lead_the_book());
     }
 
     #[test]

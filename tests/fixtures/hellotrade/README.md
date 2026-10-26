@@ -24,6 +24,9 @@ snapshot and normalized live trade, with BP, BQ, AQ, AP, signed trade quantity,
 and trade price. Initial trade history and snapshot-end markers produce no
 trade signals. Each instrument's replay ends at its segment's window end, so
 its last event is included.
+HelloTrade trades lead its book, so each live trade row also counts as a book
+update (`book` is 1): the feed takes the trade off its level, and the row's BBO
+is that cleaned book, which the next image confirms.
 Every recorded book value, trade price, and trade quantity magnitude has been
 checked against the original wire message with the same receive timestamp.
 

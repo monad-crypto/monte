@@ -114,8 +114,8 @@ thereby sending a whole book.
 Two trade details the table has no room for. Coinbase's trade `side` is the
 maker side rather than the aggressor's, and replay inverts it
 (`coinbase::TRADE_SIDE`). A Lighter trade often reaches replay in the same
-packet as, or just before, the book update it causes; Binance, Bybit, Lighter
-and OKX are the venues where that happens often enough that the feed applies
+packet as, or just before, the book update it causes; Binance, Bybit,
+HelloTrade, Lighter and OKX are the venues where that happens often enough that the feed applies
 the trade to its own book, which
 [Adjusting Books for Trades](#adjusting-books-for-trades) covers.
 
@@ -219,9 +219,9 @@ samplers and lookaheads read the cleaned `Feed`, so a trade that moves the best
 bid or offer counts as a BBO change. The next exchange book message remains the
 next source-of-truth book update.
 
-**Where it applies.** Enabled for `BINANCE`, `BYBIT`, `LIGHTER`, and `OKX`,
-where the empirical timing analysis shows trades reliably lead the next matching
-book reduction. It is disabled for Coinbase and Hyperliquid, where the observed
+**Where it applies.** Enabled for `BINANCE`, `BYBIT`, `HELLOTRADE`, `LIGHTER`,
+and `OKX`, where the empirical timing analysis shows trades reliably lead the
+next matching book reduction. It is disabled for Coinbase and Hyperliquid, where the observed
 relationship is less consistently a clean leading-trade pattern, and it is
 unnecessary for the order-by-order sources (Kuru, KURU2, Perpl, Drake, Crystal), whose
 normalized updates already carry the book-state changes from the source events.
