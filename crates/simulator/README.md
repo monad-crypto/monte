@@ -66,7 +66,8 @@ after the feed dropped it, rejecting every post-only order that crosses it.
 
 ## Passive Fills
 
-Passive simulated orders fill from source trades in two ways.
+Passive simulated orders fill from source trades in two ways. On a level
+venue a book message can fill them too; see [Level Venues](#level-venues).
 
 First, a trade-through fills our order when the trade is worse than our resting
 price:
@@ -206,14 +207,27 @@ own orders are never part of either.
 This splits a cancel by a fraction where the venue removed whole orders, each
 either ahead of ours or behind it. The levels give no way to tell which.
 
-A book message showing the other side priced through a resting order of ours
-does not fill it, though on the venue the order that got there would have
-traded with ours. The simulator only fills from trades.
+A book message showing the other side at or through the price of a resting
+order of ours fills it, at its own price: on the venue, the order resting
+there would have traded with ours on its way in rather than rest. No trade
+prints for it, since the venue had no order of ours to trade with.
+
+- It fills only what those levels hold. Each order of ours fills from the
+  level nearest its price first, best-priced order first, so a level further
+  through is left for an order of ours that it crosses and the nearer ones do
+  not.
+- What it fills is taken from those levels, as an aggressive order of ours
+  takes it (below), so a later message still showing it fills nothing more.
+- A book whose own best bid is at or above its best ask fills nothing: it
+  says nothing about which side is stale, and the real orders ahead of ours
+  would have met the crossing order first.
 
 Crossing and post-only checks use the levels: an order crossing them takes the
-best levels first, at their prices. What our orders took stays taken while
-later book messages still show it, and comes back only as far as a level grows
-past it.
+best levels first, at their prices. What our orders took, crossing on submit
+or filled by a book message, stays taken while later book messages still show
+it, and comes back only as far as a level grows past it. A post-only order
+crossing only liquidity ours already took is rejected with
+`post_only_would_cross_simulated_liquidity`.
 
 A trade also takes the levels priced better than it, and its quantity from its
 own level, until the next book message shows them: on an image venue the next

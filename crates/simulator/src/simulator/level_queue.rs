@@ -530,6 +530,30 @@ impl LevelBook {
             .find(|(_, available)| *available > QTY_EPSILON)
     }
 
+    /// The level crossing an order of ours resting on `side` at `price` that
+    /// is nearest its price and still has quantity our orders have not
+    /// taken, and that quantity.
+    pub(super) fn nearest_level_crossing(&self, side: Side, price: f64) -> Option<(LevelKey, f64)> {
+        self.crossed_levels(side, price)
+            .map(|(key, quantity)| (key, quantity - self.aggressed_at(key)))
+            .filter(|(_, available)| *available > QTY_EPSILON)
+            .last()
+    }
+
+    /// Whether the venue's own best bid is at or above its best ask.
+    pub(super) fn crosses_itself(&self) -> bool {
+        let best_bid = self
+            .quantities
+            .range(LevelKey::range(
+                Side::Buy,
+                (Bound::Unbounded, Bound::Unbounded),
+            ))
+            .rev()
+            .find(|(key, _)| self.level(**key).is_some());
+        best_bid
+            .is_some_and(|(key, _)| self.crossed_levels(Side::Buy, key.price()).next().is_some())
+    }
+
     pub(super) fn crossed_liquidity(
         &self,
         taker_side: Side,

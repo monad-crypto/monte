@@ -1984,3 +1984,119 @@ fn a_hyperliquid_trade_its_image_already_showed_takes_the_front_of_the_queue() {
     assert_eq!(fills.len(), 1);
     assert!((fills[0].1 - 1.0).abs() < 1e-9, "{fills:?}");
 }
+
+/// An image showing the asks at or through a bid of ours fills it at its
+/// price: the seller resting there would have traded with it on the way in.
+/// It fills only what those levels hold, and a later image still showing
+/// them fills nothing more.
+#[test]
+fn an_image_priced_through_an_order_fills_it_up_to_the_quantity_shown() {
+    let mut simulator = hellotrade_simulator();
+    hellotrade_image(&mut simulator, 1, &[(100.0, 5.0)], &[(101.0, 1.0)]);
+    simulator
+        .submit_order(2, GenericOrder::new("bid", Side::Buy, 100.0, 3.0))
+        .unwrap();
+    simulator.advance_to(2);
+    simulator.poll_events();
+
+    hellotrade_image(
+        &mut simulator,
+        3,
+        &[(99.0, 4.0)],
+        &[(99.5, 0.5), (100.0, 1.0), (100.5, 2.0)],
+    );
+    let events = simulator.poll_events();
+    let fills = events
+        .iter()
+        .filter_map(|event| match event {
+            OrderEvent::Filled {
+                price,
+                quantity,
+                liquidity,
+                ..
+            } => Some((*price, *quantity, *liquidity)),
+            _ => None,
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(
+        fills,
+        vec![
+            (100.0, 1.0, FillLiquidity::Passive),
+            (100.0, 0.5, FillLiquidity::Passive)
+        ]
+    );
+
+    hellotrade_image(
+        &mut simulator,
+        4,
+        &[(99.0, 4.0)],
+        &[(99.5, 0.5), (100.0, 1.0), (100.5, 2.0)],
+    );
+    assert!(filled_quantities(&simulator.poll_events()).is_empty());
+    // A level growing past what we took is a new seller crossing us.
+    hellotrade_image(
+        &mut simulator,
+        5,
+        &[(99.0, 4.0)],
+        &[(99.5, 0.75), (100.0, 1.0), (100.5, 2.0)],
+    );
+    assert_eq!(
+        filled_quantities(&simulator.poll_events()),
+        vec![("bid".to_owned(), 0.25)]
+    );
+}
+
+/// The better order of ours fills first, from the level nearest its price,
+/// leaving the deeper one for an order of ours the nearer one does not cross.
+#[test]
+fn a_book_cross_fills_the_best_order_from_the_level_nearest_it() {
+    let mut simulator = hellotrade_simulator();
+    hellotrade_image(&mut simulator, 1, &[(99.0, 5.0)], &[(101.0, 1.0)]);
+    simulator
+        .submit_order(2, GenericOrder::new("worse", Side::Buy, 99.8, 1.0))
+        .unwrap();
+    simulator
+        .submit_order(2, GenericOrder::new("better", Side::Buy, 100.0, 1.0))
+        .unwrap();
+    simulator.advance_to(2);
+    simulator.poll_events();
+
+    hellotrade_image(
+        &mut simulator,
+        3,
+        &[(99.0, 5.0)],
+        &[(99.5, 1.0), (99.9, 1.0)],
+    );
+    assert_eq!(
+        filled_quantities(&simulator.poll_events()),
+        vec![("better".to_owned(), 1.0), ("worse".to_owned(), 1.0)]
+    );
+}
+
+/// A venue that sends changes fills the same way: an ask change through a
+/// bid of ours removes the stale real bids and fills ours.
+#[test]
+fn a_level_change_priced_through_an_order_fills_it() {
+    let mut simulator = bid_behind_five(BYBIT);
+    level_changes(&mut simulator, 3 * MS, &[(Side::Sell, 99.9, 1.5)]);
+    assert_eq!(
+        filled_quantities(&simulator.poll_events()),
+        vec![("bid".to_owned(), 1.5)]
+    );
+    assert_eq!(ahead(&simulator, "bid"), Some(0.0));
+}
+
+/// A book whose own levels cross says nothing about which side is stale, so
+/// it fills nothing: the ask would have met the real bid ahead of ours first.
+#[test]
+fn a_book_crossing_itself_fills_nothing() {
+    let mut simulator = hellotrade_simulator();
+    hellotrade_image(&mut simulator, 1, &[(100.0, 5.0)], &[(101.0, 1.0)]);
+    simulator
+        .submit_order(2, GenericOrder::new("bid", Side::Buy, 100.0, 1.0))
+        .unwrap();
+    simulator.advance_to(2);
+    simulator.poll_events();
+    hellotrade_image(&mut simulator, 3, &[(100.0, 5.0)], &[(99.5, 1.0)]);
+    assert!(filled_quantities(&simulator.poll_events()).is_empty());
+}

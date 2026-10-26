@@ -905,13 +905,22 @@ impl OrderBookExchangeSimulator {
         resting_side: Side,
         trade_price: f64,
     ) -> Vec<(LevelKey, InternalOrderId)> {
-        let mut crossed = self
+        self.orders_best_first(resting_side, |order| {
+            trade_price_crosses_order(order.side, trade_price, order.price)
+        })
+    }
+
+    /// Our orders on `side` that `include` picks, best price first and in
+    /// sequence order within a price.
+    fn orders_best_first(
+        &self,
+        side: Side,
+        include: impl Fn(&SimulatedOrder) -> bool,
+    ) -> Vec<(LevelKey, InternalOrderId)> {
+        let mut orders = self
             .live_orders
             .iter()
-            .filter(|(_, order)| {
-                order.side == resting_side
-                    && trade_price_crosses_order(order.side, trade_price, order.price)
-            })
+            .filter(|(_, order)| order.side == side && include(order))
             .map(|(local_order_id, order)| {
                 (
                     LevelKey::new(order.side, order.price),
@@ -921,11 +930,11 @@ impl OrderBookExchangeSimulator {
             })
             .collect::<Vec<_>>();
         // Keys ascend with price on both sides: bids go in reverse, best first.
-        crossed.sort_by(|left, right| match resting_side {
+        orders.sort_by(|left, right| match side {
             Side::Buy => right.0.cmp(&left.0).then(left.1.cmp(&right.1)),
             Side::Sell => left.0.cmp(&right.0).then(left.1.cmp(&right.1)),
         });
-        crossed
+        orders
             .into_iter()
             .map(|(key, _, local_order_id)| (key, local_order_id))
             .collect()

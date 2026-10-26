@@ -10,7 +10,7 @@
       "num_cancel_attempts": 60,
       "num_cancel_rejects": 0,
       "num_cancel_successes": 45,
-      "num_fills": 12,
+      "num_fills": 10,
       "num_submit_attempts": 60,
       "num_submit_rejects": 8,
       "num_submit_successes": 52,

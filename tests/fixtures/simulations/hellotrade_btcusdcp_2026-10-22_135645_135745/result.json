@@ -1,22 +1,22 @@
 {
-  "closed_usd": 16.33296,
+  "closed_usd": -156.53022027999998,
   "instr_stats": {
     "HELLOTRADE.BTCUSDCP": {
       "aggr_volume": 0.0,
       "ending_mark_price": 81678.01922393734,
-      "ending_position": -0.0002,
-      "max_position": 0.0,
-      "min_position": -0.0002,
-      "num_cancel_attempts": 185,
+      "ending_position": 0.0019165999999999999,
+      "max_position": 0.0019165999999999999,
+      "min_position": 0.0,
+      "num_cancel_attempts": 179,
       "num_cancel_rejects": 0,
-      "num_cancel_successes": 183,
-      "num_fills": 1,
-      "num_submit_attempts": 188,
+      "num_cancel_successes": 177,
+      "num_fills": 9,
+      "num_submit_attempts": 181,
       "num_submit_rejects": 3,
-      "num_submit_successes": 185,
-      "pass_volume": 0.0002,
-      "volume": 0.0002
+      "num_submit_successes": 178,
+      "pass_volume": 0.0023166000000000003,
+      "volume": 0.0023166000000000003
     }
   },
-  "pnl": -0.002643844787471039
+  "pnl": 0.01387136459831595
 }

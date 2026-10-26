@@ -14,6 +14,7 @@ impl OrderBookExchangeSimulator {
     pub(super) fn apply_level_image(&mut self, snapshot: &BookSnapshot) {
         self.level_book.apply_image(snapshot);
         self.update_level_queues(snapshot.timestamp);
+        self.fill_level_crosses(snapshot.timestamp);
     }
 
     /// A message from a level venue that sends changes to the levels that
@@ -21,6 +22,7 @@ impl OrderBookExchangeSimulator {
     pub(super) fn apply_level_changes(&mut self, timestamp: Timestamp, changes: &[BookUpdate]) {
         self.level_book.apply_changes(timestamp, changes);
         self.update_level_queues(timestamp);
+        self.fill_level_crosses(timestamp);
     }
 
     /// Each order of ours reads its level as the book now shows it. A level
@@ -37,6 +39,49 @@ impl OrderBookExchangeSimulator {
                 .visible_quantity(LevelKey::new(order.side, order.price))
             {
                 position.on_level(quantity, exponent, timestamp, book_lead_ns);
+            }
+        }
+    }
+
+    /// A book message showing the other side at or through the price of an
+    /// order of ours fills it there, best price first: on the venue, the
+    /// order resting there would have traded with ours on its way in rather
+    /// than rest. It fills only what those levels hold, and takes that from
+    /// them as our aggressive orders do, so a later message still showing it
+    /// fills nothing more. Each order fills from the level nearest its price
+    /// first, leaving the levels further through it to orders of ours that
+    /// they cross and the nearer ones do not. A book whose own levels cross
+    /// says nothing about which side is stale, so it fills nothing.
+    fn fill_level_crosses(&mut self, timestamp: Timestamp) {
+        if self.level_book.crosses_itself() {
+            return;
+        }
+        for side in [Side::Buy, Side::Sell] {
+            let crossed = self.orders_best_first(side, |order| {
+                self.level_book
+                    .nearest_level_crossing(side, order.price)
+                    .is_some()
+            });
+            for (key, local_order_id) in crossed {
+                while let Some(remaining) = self
+                    .live_orders
+                    .get(&local_order_id)
+                    .map(|order| order.remaining_size)
+                    && let Some((level, available)) =
+                        self.level_book.nearest_level_crossing(side, key.price())
+                {
+                    let filled = self.fill_simulated_order(
+                        timestamp,
+                        &local_order_id,
+                        key.price(),
+                        available.min(remaining),
+                        FillLiquidity::Passive,
+                    );
+                    if filled <= QTY_EPSILON {
+                        break;
+                    }
+                    self.level_book.aggress(level, filled);
+                }
             }
         }
     }

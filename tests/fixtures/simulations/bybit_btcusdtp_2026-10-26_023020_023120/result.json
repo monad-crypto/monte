@@ -11,8 +11,8 @@
       "num_cancel_rejects": 0,
       "num_cancel_successes": 18,
       "num_fills": 2,
-      "num_submit_attempts": 26,
-      "num_submit_rejects": 6,
+      "num_submit_attempts": 27,
+      "num_submit_rejects": 7,
       "num_submit_successes": 20,
       "pass_volume": 0.002,
       "volume": 0.002
