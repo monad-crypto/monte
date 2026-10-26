@@ -64,8 +64,8 @@ impl Event {
                 vec![MarketDataUpdate::book_snapshot(BookSnapshot::new(
                     timestamp,
                     instrument,
-                    feed_levels(bids)?,
-                    feed_levels(asks)?,
+                    feed_levels(bids),
+                    feed_levels(asks),
                 ))]
             }
             Payload::Trade {
@@ -206,12 +206,18 @@ impl MarketState {
         side
     }
 }
-fn feed_levels(levels: &[Level]) -> Result<Vec<FeedBookLevel>> {
+/// A count the venue never sends, or sends outside the range a level holds,
+/// reads as unknown rather than failing the book: nothing prices against it,
+/// and `None` is the state every level already takes once the feed changes
+/// its quantity.
+fn feed_levels(levels: &[Level]) -> Vec<FeedBookLevel> {
     levels
         .iter()
         .map(|l| {
-            let order_count = l.number_of_orders.map(u32::try_from).transpose()?;
-            Ok(FeedBookLevel::aggregate(l.price, l.quantity).with_order_count(order_count))
+            let order_count = l
+                .number_of_orders
+                .and_then(|count| u32::try_from(count).ok());
+            FeedBookLevel::aggregate(l.price, l.quantity).with_order_count(order_count)
         })
         .collect()
 }

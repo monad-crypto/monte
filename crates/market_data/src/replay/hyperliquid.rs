@@ -218,8 +218,8 @@ impl HyperliquidBookState {
                 Ok(vec![MarketDataUpdate::book_snapshot(BookSnapshot::new(
                     timestamp,
                     instrument,
-                    self.feed_levels(Side::Buy)?,
-                    self.feed_levels(Side::Sell)?,
+                    self.feed_levels(Side::Buy),
+                    self.feed_levels(Side::Sell),
                 ))])
             }
             HyperliquidRawEventKind::Bbo { bid, ask } => {
@@ -229,8 +229,8 @@ impl HyperliquidBookState {
                     Ok(vec![MarketDataUpdate::book_snapshot(BookSnapshot::new(
                         timestamp,
                         instrument,
-                        self.feed_levels(Side::Buy)?,
-                        self.feed_levels(Side::Sell)?,
+                        self.feed_levels(Side::Buy),
+                        self.feed_levels(Side::Sell),
                     ))])
                 } else {
                     Ok(Vec::new())
@@ -301,7 +301,11 @@ impl HyperliquidBookState {
         before
     }
 
-    fn feed_levels(&self, side: Side) -> Result<Vec<FeedBookLevel>> {
+    /// A count outside the range a level holds reads as unknown rather than
+    /// failing the segment: nothing prices against it, and `None` is the state
+    /// every level already takes once the feed changes its quantity. The live
+    /// recorder degrades the same way.
+    fn feed_levels(&self, side: Side) -> Vec<FeedBookLevel> {
         let levels = match side {
             Side::Buy => &self.bids,
             Side::Sell => &self.asks,
@@ -309,10 +313,8 @@ impl HyperliquidBookState {
         levels
             .iter()
             .map(|level| {
-                let order_count = u32::try_from(level.num_orders)
-                    .context("Hyperliquid level order count out of range")?;
-                Ok(FeedBookLevel::aggregate(level.price, level.size)
-                    .with_order_count(Some(order_count)))
+                FeedBookLevel::aggregate(level.price, level.size)
+                    .with_order_count(u32::try_from(level.num_orders).ok())
             })
             .collect()
     }
@@ -478,6 +480,38 @@ mod tests {
         };
         assert_eq!(counts(&snapshot.bids), [Some(4), Some(1)]);
         assert_eq!(counts(&snapshot.asks), [Some(5)]);
+    }
+
+    /// The archived count is a `long`, so one outside the range a level holds
+    /// reads as unknown. Failing the segment would lose a whole replay window
+    /// over a field nothing prices against, and the recorder keeps going.
+    #[test]
+    fn an_out_of_range_order_count_reads_as_unknown() {
+        let mut book = HyperliquidBookState::default();
+        let updates = book
+            .apply_to_updates(
+                HyperliquidRawEvent {
+                    timestamp_ns: 1,
+                    kind: HyperliquidRawEventKind::L2Book {
+                        bids: vec![HyperliquidLevel {
+                            price: 101.0,
+                            size: 2.0,
+                            num_orders: -1,
+                        }],
+                        asks: vec![HyperliquidLevel {
+                            price: 102.0,
+                            size: 4.0,
+                            num_orders: i64::from(u32::MAX) + 1,
+                        }],
+                    },
+                },
+                InstrumentId::from("HYPERLIQUID.BTCUSDCP"),
+            )
+            .unwrap();
+
+        let snapshot = updates[0].as_book_snapshot().unwrap();
+        assert_eq!(snapshot.bids[0].order_count, None);
+        assert_eq!(snapshot.asks[0].order_count, None);
     }
 
     /// A BBO inside the book drops everything resting better than it.

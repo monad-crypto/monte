@@ -61,13 +61,18 @@ fn book_levels_keep_the_venues_order_count() {
     let event = parse(
         &mut MarketState::default(),
         book(
-            json!([{"price":"99","quantity":"2","numberOfOrders":"7"}]),
+            json!([
+                {"price":"99","quantity":"2","numberOfOrders":"7"},
+                // Wider than a level's count holds: unknown, not a failed book.
+                {"price":"98","quantity":"1","numberOfOrders":"4294967296"},
+            ]),
             json!([{"price":"101","quantity":"3"}]),
         ),
     );
     let updates = event.updates("HELLOTRADE.BTCUSDCP").unwrap();
     let snapshot = updates[0].as_book_snapshot().unwrap();
     assert_eq!(snapshot.bids[0].order_count, Some(7));
+    assert_eq!(snapshot.bids[1].order_count, None);
     assert_eq!(snapshot.asks[0].order_count, None);
 }
 #[test]
