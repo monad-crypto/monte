@@ -21,6 +21,12 @@ use trace::HistoricalSignalTraceRun;
 
 const CSV_WRITE_BUFFER_BYTES: usize = 1024 * 1024;
 
+// Replay allocates and frees many small objects, which jemalloc handles much
+// faster than glibc's allocator. Set here, not in a library, so the live bot
+// keeps the system allocator.
+#[global_allocator]
+static GLOBAL: tikv_jemallocator::Jemalloc = tikv_jemallocator::Jemalloc;
+
 fn main() -> Result<()> {
     dotenvy::dotenv().ok();
 
