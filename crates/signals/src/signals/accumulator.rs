@@ -19,16 +19,16 @@ use algo_mm_core::SignalId;
 use serde_json::Value;
 
 use crate::{
-    BuildError, MutableSignalState, Signal, SignalContext, SignalUpdate, SignalValue, required_id,
-    required_signal_id_param,
+    BuildError, Dependency, MutableSignalState, Signal, SignalContext, SignalUpdate, SignalValue,
+    required_id, required_signal_id_param,
 };
 
 #[derive(Clone, Debug)]
 struct AccumulatorSignal {
     id: SignalId,
-    input_signal: SignalId,
-    snap_signal: SignalId,
-    reset_signal: Option<SignalId>,
+    input_signal: Dependency,
+    snap_signal: Dependency,
+    reset_signal: Option<Dependency>,
     dependencies: Vec<SignalId>,
     value: SignalValue,
     is_valid: bool,
@@ -45,6 +45,14 @@ impl Signal for AccumulatorSignal {
 
     fn before_end_of_packet_subscribed(&self) -> bool {
         true
+    }
+
+    fn resolve_dependencies(&mut self, ctx: &SignalContext) {
+        self.input_signal.resolve(ctx);
+        self.snap_signal.resolve(ctx);
+        if let Some(reset_signal) = &mut self.reset_signal {
+            reset_signal.resolve(ctx);
+        }
     }
 
     fn on_before_end_of_packet(&mut self, ctx: &SignalContext) -> SignalUpdate {
@@ -64,7 +72,7 @@ impl Signal for AccumulatorSignal {
         };
         let mut next = self.value.as_f64().unwrap_or(0.0);
         if snap {
-            let Some(input) = valid_number(ctx, &self.input_signal) else {
+            let Some(input) = ctx.valid_number(&self.input_signal) else {
                 return self.set_number_and_validity(None);
             };
             next += input;
@@ -104,9 +112,9 @@ pub(crate) fn build_accumulator_signal(
 
     Ok(Box::new(AccumulatorSignal {
         id: required_id(config)?,
-        input_signal,
-        snap_signal,
-        reset_signal,
+        input_signal: Dependency::new(input_signal),
+        snap_signal: Dependency::new(snap_signal),
+        reset_signal: reset_signal.map(Dependency::new),
         dependencies,
         value: SignalValue::default(),
         is_valid: true,
@@ -128,12 +136,8 @@ fn optional_signal_id_param(
     }
 }
 
-fn nonzero(ctx: &SignalContext, id: &SignalId) -> Option<bool> {
-    valid_number(ctx, id).map(|value| value != 0.0)
-}
-
-fn valid_number(ctx: &SignalContext, id: &SignalId) -> Option<f64> {
-    ctx.is_valid(id).then(|| ctx.number(id)).flatten()
+fn nonzero(ctx: &SignalContext, dependency: &Dependency) -> Option<bool> {
+    ctx.valid_number(dependency).map(|value| value != 0.0)
 }
 
 #[cfg(test)]

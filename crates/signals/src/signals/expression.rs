@@ -23,8 +23,8 @@ use algo_mm_config::SignalConfig;
 use algo_mm_core::SignalId;
 
 use crate::{
-    BuildError, MutableSignalState, Signal, SignalContext, SignalUpdate, SignalValue, required_id,
-    required_signal_id_array_param, required_string_param,
+    BuildError, Dependency, MutableSignalState, Signal, SignalContext, SignalUpdate, SignalValue,
+    required_id, required_signal_id_array_param, required_string_param,
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -106,6 +106,7 @@ enum Token {
 struct ExpressionSignal {
     id: SignalId,
     expression: Expr,
+    inputs: Vec<Dependency>,
     dependencies: Vec<SignalId>,
     value: SignalValue,
     is_valid: bool,
@@ -118,6 +119,12 @@ impl Signal for ExpressionSignal {
 
     fn dependencies(&self) -> &[SignalId] {
         &self.dependencies
+    }
+
+    fn resolve_dependencies(&mut self, ctx: &SignalContext) {
+        for input in &mut self.inputs {
+            input.resolve(ctx);
+        }
     }
 
     fn on_signal_update(&mut self, ctx: &SignalContext) -> SignalUpdate {
@@ -143,7 +150,7 @@ impl Signal for ExpressionSignal {
 
 impl ExpressionSignal {
     fn recompute(&mut self, ctx: &SignalContext) -> SignalUpdate {
-        match self.expression.eval(ctx, &self.dependencies) {
+        match self.expression.eval(ctx, &self.inputs) {
             Some(value) => self.set_number_and_validity(Some(value)),
             None => self.set_number_and_validity(None),
         }
@@ -161,16 +168,10 @@ impl MutableSignalState for ExpressionSignal {
 }
 
 impl Expr {
-    fn eval(&self, ctx: &SignalContext, dependencies: &[SignalId]) -> Option<f64> {
+    fn eval(&self, ctx: &SignalContext, dependencies: &[Dependency]) -> Option<f64> {
         match self {
             Self::Number(value) => Some(*value),
-            Self::Var(index) => {
-                let dependency = dependencies.get(*index)?;
-                if !ctx.is_valid(dependency) {
-                    return None;
-                }
-                ctx.number(dependency)
-            }
+            Self::Var(index) => ctx.valid_number(dependencies.get(*index)?),
             Self::Neg(expr) => Some(-expr.eval(ctx, dependencies)?),
             Self::Not(expr) => Some(if expr.eval(ctx, dependencies)? == 0.0 {
                 1.0
@@ -295,6 +296,7 @@ pub(crate) fn build_expression_signal(
     Ok(Box::new(ExpressionSignal {
         id: required_id(config)?,
         expression: parsed,
+        inputs: dependencies.iter().cloned().map(Dependency::new).collect(),
         dependencies,
         value: SignalValue::default(),
         is_valid: false,

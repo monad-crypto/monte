@@ -59,6 +59,33 @@ pub struct SignalSnapshot {
     pub is_valid: bool,
 }
 
+/// A signal's read of another signal: the dependency's id and, once the graph
+/// is built, its index in the `SignalContext`. Reading through the index costs
+/// a `Vec` access instead of an id lookup, which matters because ids sharing
+/// long prefixes (`Expression:...`) make each map comparison a long `memcmp`.
+#[derive(Clone, Debug)]
+pub struct Dependency {
+    id: SignalId,
+    index: usize,
+}
+
+impl Dependency {
+    pub fn new(id: SignalId) -> Self {
+        Self {
+            id,
+            index: usize::MAX,
+        }
+    }
+
+    /// Panics if `ctx` has no signal with this id. The graph checks that every
+    /// dependency exists before it resolves any.
+    pub fn resolve(&mut self, ctx: &SignalContext) {
+        self.index = ctx
+            .signal_index(&self.id)
+            .unwrap_or_else(|| panic!("dependency {:?} is not in the signal graph", self.id));
+    }
+}
+
 #[derive(Debug)]
 pub struct SignalContext {
     signal_indices: BTreeMap<SignalId, usize>,
@@ -104,6 +131,21 @@ impl SignalContext {
 
     pub fn snapshot_by_index(&self, index: usize) -> Option<&SignalSnapshot> {
         self.snapshots.get(index)
+    }
+
+    /// Panics if `dependency` was never resolved.
+    pub fn dependency_snapshot(&self, dependency: &Dependency) -> &SignalSnapshot {
+        &self.snapshots[dependency.index]
+    }
+
+    pub fn dependency_is_valid(&self, dependency: &Dependency) -> bool {
+        self.dependency_snapshot(dependency).is_valid
+    }
+
+    /// The dependency's numeric value if it is valid, else `None`.
+    pub fn valid_number(&self, dependency: &Dependency) -> Option<f64> {
+        let snapshot = self.dependency_snapshot(dependency);
+        snapshot.is_valid.then(|| snapshot.value.as_f64()).flatten()
     }
 
     pub fn number(&self, id: &SignalId) -> Option<f64> {

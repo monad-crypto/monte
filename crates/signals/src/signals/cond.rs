@@ -18,16 +18,16 @@ use algo_mm_config::SignalConfig;
 use algo_mm_core::SignalId;
 
 use crate::{
-    BuildError, MutableSignalState, Signal, SignalContext, SignalUpdate, SignalValue, required_id,
-    required_signal_id_param,
+    BuildError, Dependency, MutableSignalState, Signal, SignalContext, SignalUpdate, SignalValue,
+    required_id, required_signal_id_param,
 };
 
 #[derive(Clone, Debug)]
 struct CondSignal {
     id: SignalId,
-    condition: SignalId,
-    signal_if_true: SignalId,
-    signal_if_false: SignalId,
+    condition: Dependency,
+    signal_if_true: Dependency,
+    signal_if_false: Dependency,
     dependencies: Vec<SignalId>,
     value: SignalValue,
     is_valid: bool,
@@ -40,6 +40,12 @@ impl Signal for CondSignal {
 
     fn dependencies(&self) -> &[SignalId] {
         &self.dependencies
+    }
+
+    fn resolve_dependencies(&mut self, ctx: &SignalContext) {
+        self.condition.resolve(ctx);
+        self.signal_if_true.resolve(ctx);
+        self.signal_if_false.resolve(ctx);
     }
 
     fn on_signal_update(&mut self, ctx: &SignalContext) -> SignalUpdate {
@@ -65,10 +71,7 @@ impl Signal for CondSignal {
 
 impl CondSignal {
     fn recompute(&mut self, ctx: &SignalContext) -> SignalUpdate {
-        if !ctx.is_valid(&self.condition) {
-            return self.set_number_and_validity(None);
-        }
-        let Some(condition) = ctx.number(&self.condition) else {
+        let Some(condition) = ctx.valid_number(&self.condition) else {
             return self.set_number_and_validity(None);
         };
         let selected = if condition != 0.0 {
@@ -76,10 +79,7 @@ impl CondSignal {
         } else {
             &self.signal_if_false
         };
-        if !ctx.is_valid(selected) {
-            return self.set_number_and_validity(None);
-        }
-        self.set_number_and_validity(ctx.number(selected))
+        self.set_number_and_validity(ctx.valid_number(selected))
     }
 }
 
@@ -105,9 +105,9 @@ pub(crate) fn build_cond_signal(config: &SignalConfig) -> Result<Box<dyn Signal>
 
     Ok(Box::new(CondSignal {
         id: required_id(config)?,
-        condition,
-        signal_if_true,
-        signal_if_false,
+        condition: Dependency::new(condition),
+        signal_if_true: Dependency::new(signal_if_true),
+        signal_if_false: Dependency::new(signal_if_false),
         dependencies,
         value: SignalValue::default(),
         is_valid: false,

@@ -19,16 +19,16 @@ use algo_mm_config::SignalConfig;
 use algo_mm_core::SignalId;
 
 use crate::{
-    BuildError, MutableSignalState, Signal, SignalContext, SignalUpdate, SignalValue, required_id,
-    required_signal_id_param,
+    BuildError, Dependency, MutableSignalState, Signal, SignalContext, SignalUpdate, SignalValue,
+    required_id, required_signal_id_param,
 };
 
 #[derive(Clone, Debug)]
 struct EmaSignal {
     id: SignalId,
-    input: SignalId,
-    clock: SignalId,
-    length: SignalId,
+    input: Dependency,
+    clock: Dependency,
+    length: Dependency,
     dependencies: Vec<SignalId>,
     value: SignalValue,
     is_valid: bool,
@@ -41,6 +41,12 @@ impl Signal for EmaSignal {
 
     fn dependencies(&self) -> &[SignalId] {
         &self.dependencies
+    }
+
+    fn resolve_dependencies(&mut self, ctx: &SignalContext) {
+        self.input.resolve(ctx);
+        self.clock.resolve(ctx);
+        self.length.resolve(ctx);
     }
 
     fn on_signal_update(&mut self, ctx: &SignalContext) -> SignalUpdate {
@@ -79,19 +85,12 @@ impl EmaSignal {
             return SignalUpdate::none();
         }
 
-        let Some(input) = ctx.number(&self.input).filter(|value| value.is_finite()) else {
+        let Some(input) = valid_finite_number(ctx, &self.input) else {
             return self.set_number_and_validity(None);
         };
-        if !ctx.is_valid(&self.input) {
-            return self.set_number_and_validity(None);
-        }
-
-        let Some(length) = ctx.number(&self.length).filter(|value| value.is_finite()) else {
+        let Some(length) = valid_finite_number(ctx, &self.length) else {
             return self.set_number_and_validity(None);
         };
-        if !ctx.is_valid(&self.length) {
-            return self.set_number_and_validity(None);
-        }
 
         let next = if self.is_valid {
             let Some(previous) = self.value.as_f64() else {
@@ -107,25 +106,12 @@ impl EmaSignal {
     }
 
     fn clock_active(&self, ctx: &SignalContext) -> bool {
-        ctx.is_valid(&self.clock)
-            && ctx
-                .number(&self.clock)
-                .filter(|value| value.is_finite())
-                .map(|value| value != 0.0)
-                .unwrap_or(false)
+        valid_finite_number(ctx, &self.clock).is_some_and(|value| value != 0.0)
     }
 
     fn dependencies_usable(&self, ctx: &SignalContext) -> bool {
-        ctx.is_valid(&self.input)
-            && ctx
-                .number(&self.input)
-                .map(|value| value.is_finite())
-                .unwrap_or(false)
-            && ctx.is_valid(&self.length)
-            && ctx
-                .number(&self.length)
-                .map(|value| value.is_finite())
-                .unwrap_or(false)
+        valid_finite_number(ctx, &self.input).is_some()
+            && valid_finite_number(ctx, &self.length).is_some()
     }
 }
 
@@ -147,13 +133,18 @@ pub(crate) fn build_ema_signal(config: &SignalConfig) -> Result<Box<dyn Signal>,
 
     Ok(Box::new(EmaSignal {
         id: required_id(config)?,
-        input,
-        clock,
-        length,
+        input: Dependency::new(input),
+        clock: Dependency::new(clock),
+        length: Dependency::new(length),
         dependencies,
         value: SignalValue::default(),
         is_valid: false,
     }))
+}
+
+fn valid_finite_number(ctx: &SignalContext, dependency: &Dependency) -> Option<f64> {
+    ctx.valid_number(dependency)
+        .filter(|value| value.is_finite())
 }
 
 #[cfg(test)]

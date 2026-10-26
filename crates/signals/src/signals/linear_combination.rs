@@ -16,7 +16,7 @@ use algo_mm_config::SignalConfig;
 use algo_mm_core::SignalId;
 
 use crate::{
-    BuildError, MutableSignalState, Signal, SignalContext, SignalUpdate, SignalValue,
+    BuildError, Dependency, MutableSignalState, Signal, SignalContext, SignalUpdate, SignalValue,
     required_f64_array_param, required_id, required_signal_id_array_param,
 };
 
@@ -24,6 +24,7 @@ use crate::{
 struct LinearCombinationSignal {
     id: SignalId,
     weights: Vec<f64>,
+    inputs: Vec<Dependency>,
     dependencies: Vec<SignalId>,
     value: SignalValue,
     is_valid: bool,
@@ -36,6 +37,12 @@ impl Signal for LinearCombinationSignal {
 
     fn dependencies(&self) -> &[SignalId] {
         &self.dependencies
+    }
+
+    fn resolve_dependencies(&mut self, ctx: &SignalContext) {
+        for input in &mut self.inputs {
+            input.resolve(ctx);
+        }
     }
 
     fn on_signal_update(&mut self, ctx: &SignalContext) -> SignalUpdate {
@@ -64,18 +71,15 @@ impl Signal for LinearCombinationSignal {
 
 impl LinearCombinationSignal {
     fn all_dependencies_valid(&self, ctx: &SignalContext) -> bool {
-        self.dependencies
+        self.inputs
             .iter()
-            .all(|dependency| ctx.is_valid(dependency))
+            .all(|input| ctx.dependency_is_valid(input))
     }
 
     fn recompute(&mut self, ctx: &SignalContext) -> SignalUpdate {
         let mut total = 0.0;
-        for (weight, dependency) in self.weights.iter().zip(&self.dependencies) {
-            if !ctx.is_valid(dependency) {
-                return self.set_number_and_validity(None);
-            }
-            let Some(value) = ctx.number(dependency) else {
+        for (weight, input) in self.weights.iter().zip(&self.inputs) {
+            let Some(value) = ctx.valid_number(input) else {
                 return self.set_number_and_validity(None);
             };
             total += weight * value;
@@ -110,6 +114,7 @@ pub(crate) fn build_linear_combination_signal(
     Ok(Box::new(LinearCombinationSignal {
         id: required_id(config)?,
         weights,
+        inputs: dependencies.iter().cloned().map(Dependency::new).collect(),
         dependencies,
         value: SignalValue::default(),
         is_valid: false,

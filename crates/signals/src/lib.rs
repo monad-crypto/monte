@@ -28,7 +28,7 @@ mod context;
 mod profile;
 mod signals;
 
-pub use context::{SignalContext, SignalSnapshot, SignalUpdate, SignalValue};
+pub use context::{Dependency, SignalContext, SignalSnapshot, SignalUpdate, SignalValue};
 use profile::SignalEventKind;
 #[cfg(feature = "profiling")]
 pub use profile::{SignalEventPhaseProfile, SignalGraphProfile, SignalProfile, TimedCounter};
@@ -73,6 +73,10 @@ pub trait Signal {
     fn time_clock_subscribed(&self) -> bool {
         false
     }
+
+    /// Resolves each `Dependency` the signal reads through. The graph calls this
+    /// once, after building its context and before any callback.
+    fn resolve_dependencies(&mut self, _ctx: &SignalContext) {}
 
     fn on_book_update(&mut self, _ctx: &SignalContext, _event: &FeedBookUpdate) -> SignalUpdate {
         SignalUpdate::none()
@@ -249,7 +253,10 @@ impl SignalGraph {
         let time_clock_subscribers = Self::build_time_clock_subscribers(&signals, &order);
         let feed_subscriptions = Self::build_feed_subscriptions(&signals, &order);
         let context = Self::build_context(&signals, &order, &signal_indices);
-        let signals = Self::build_ordered_signals(signals, &order);
+        let mut signals = Self::build_ordered_signals(signals, &order);
+        for signal in &mut signals {
+            signal.resolve_dependencies(&context);
+        }
         let mut runtime = Self {
             signals,
             context,

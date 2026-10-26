@@ -18,15 +18,15 @@ use algo_mm_config::SignalConfig;
 use algo_mm_core::SignalId;
 
 use crate::{
-    BuildError, MutableSignalState, Signal, SignalContext, SignalUpdate, SignalValue, required_id,
-    required_signal_id_param,
+    BuildError, Dependency, MutableSignalState, Signal, SignalContext, SignalUpdate, SignalValue,
+    required_id, required_signal_id_param,
 };
 
 #[derive(Clone, Debug)]
 struct HoldSignal {
     id: SignalId,
-    input_signal: SignalId,
-    update_signal: SignalId,
+    input_signal: Dependency,
+    update_signal: Dependency,
     dependencies: Vec<SignalId>,
     value: SignalValue,
     is_valid: bool,
@@ -39,6 +39,11 @@ impl Signal for HoldSignal {
 
     fn dependencies(&self) -> &[SignalId] {
         &self.dependencies
+    }
+
+    fn resolve_dependencies(&mut self, ctx: &SignalContext) {
+        self.input_signal.resolve(ctx);
+        self.update_signal.resolve(ctx);
     }
 
     fn on_signal_update(&mut self, ctx: &SignalContext) -> SignalUpdate {
@@ -68,9 +73,7 @@ impl HoldSignal {
             return SignalUpdate::none();
         }
 
-        let Some(input) = ctx.snapshot(&self.input_signal) else {
-            return self.set_value_and_validity(None);
-        };
+        let input = ctx.dependency_snapshot(&self.input_signal);
         if !input.is_valid {
             return self.set_value_and_validity(None);
         }
@@ -78,12 +81,8 @@ impl HoldSignal {
     }
 
     fn update_active(&self, ctx: &SignalContext) -> bool {
-        ctx.is_valid(&self.update_signal)
-            && ctx
-                .number(&self.update_signal)
-                .filter(|value| value.is_finite())
-                .map(|value| value != 0.0)
-                .unwrap_or(false)
+        ctx.valid_number(&self.update_signal)
+            .is_some_and(|value| value.is_finite() && value != 0.0)
     }
 }
 
@@ -104,8 +103,8 @@ pub(crate) fn build_hold_signal(config: &SignalConfig) -> Result<Box<dyn Signal>
 
     Ok(Box::new(HoldSignal {
         id: required_id(config)?,
-        input_signal,
-        update_signal,
+        input_signal: Dependency::new(input_signal),
+        update_signal: Dependency::new(update_signal),
         dependencies,
         value: SignalValue::default(),
         is_valid: false,

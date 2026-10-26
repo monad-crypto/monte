@@ -17,17 +17,17 @@ use algo_mm_config::SignalConfig;
 use algo_mm_core::SignalId;
 
 use crate::{
-    BuildError, MutableSignalState, Signal, SignalContext, SignalUpdate, SignalValue, required_id,
-    required_signal_id_param,
+    BuildError, Dependency, MutableSignalState, Signal, SignalContext, SignalUpdate, SignalValue,
+    required_id, required_signal_id_param,
 };
 
 #[derive(Clone, Debug)]
 struct WeightedEmaSignal {
     id: SignalId,
-    input: SignalId,
-    weight: SignalId,
-    clock: SignalId,
-    length: SignalId,
+    input: Dependency,
+    weight: Dependency,
+    clock: Dependency,
+    length: Dependency,
     dependencies: Vec<SignalId>,
     numerator: f64,
     denominator: f64,
@@ -42,6 +42,13 @@ impl Signal for WeightedEmaSignal {
 
     fn dependencies(&self) -> &[SignalId] {
         &self.dependencies
+    }
+
+    fn resolve_dependencies(&mut self, ctx: &SignalContext) {
+        self.input.resolve(ctx);
+        self.weight.resolve(ctx);
+        self.clock.resolve(ctx);
+        self.length.resolve(ctx);
     }
 
     fn on_signal_update(&mut self, ctx: &SignalContext) -> SignalUpdate {
@@ -113,12 +120,7 @@ impl WeightedEmaSignal {
     }
 
     fn clock_active(&self, ctx: &SignalContext) -> bool {
-        ctx.is_valid(&self.clock)
-            && ctx
-                .number(&self.clock)
-                .filter(|value| value.is_finite())
-                .map(|value| value != 0.0)
-                .unwrap_or(false)
+        valid_finite_number(ctx, &self.clock).is_some_and(|value| value != 0.0)
     }
 
     fn dependencies_usable(&self, ctx: &SignalContext) -> bool {
@@ -149,10 +151,10 @@ pub(crate) fn build_weighted_ema_signal(
 
     Ok(Box::new(WeightedEmaSignal {
         id: required_id(config)?,
-        input,
-        weight,
-        clock,
-        length,
+        input: Dependency::new(input),
+        weight: Dependency::new(weight),
+        clock: Dependency::new(clock),
+        length: Dependency::new(length),
         dependencies,
         numerator: 0.0,
         denominator: 0.0,
@@ -161,10 +163,8 @@ pub(crate) fn build_weighted_ema_signal(
     }))
 }
 
-fn valid_finite_number(ctx: &SignalContext, id: &SignalId) -> Option<f64> {
-    ctx.is_valid(id)
-        .then(|| ctx.number(id))
-        .flatten()
+fn valid_finite_number(ctx: &SignalContext, dependency: &Dependency) -> Option<f64> {
+    ctx.valid_number(dependency)
         .filter(|value| value.is_finite())
 }
 

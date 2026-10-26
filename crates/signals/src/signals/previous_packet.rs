@@ -19,14 +19,14 @@ use algo_mm_config::SignalConfig;
 use algo_mm_core::SignalId;
 
 use crate::{
-    BuildError, MutableSignalState, Signal, SignalContext, SignalUpdate, SignalValue, required_id,
-    required_signal_id_param,
+    BuildError, Dependency, MutableSignalState, Signal, SignalContext, SignalUpdate, SignalValue,
+    required_id, required_signal_id_param,
 };
 
 #[derive(Clone, Debug)]
 struct PreviousPacketSignal {
     id: SignalId,
-    input_signal: SignalId,
+    input_signal: Dependency,
     dependencies: Vec<SignalId>,
     value: SignalValue,
     is_valid: bool,
@@ -49,6 +49,10 @@ impl Signal for PreviousPacketSignal {
 
     fn before_end_of_packet_subscribed(&self) -> bool {
         true
+    }
+
+    fn resolve_dependencies(&mut self, ctx: &SignalContext) {
+        self.input_signal.resolve(ctx);
     }
 
     fn on_signal_update(&mut self, ctx: &SignalContext) -> SignalUpdate {
@@ -79,12 +83,9 @@ impl Signal for PreviousPacketSignal {
 
 impl PreviousPacketSignal {
     fn capture_pending(&mut self, ctx: &SignalContext) -> SignalUpdate {
-        if let Some(snapshot) = ctx.snapshot(&self.input_signal) {
-            self.pending_value = snapshot.value.clone();
-            self.pending_is_valid = snapshot.is_valid;
-        } else {
-            self.pending_is_valid = false;
-        }
+        let snapshot = ctx.dependency_snapshot(&self.input_signal);
+        self.pending_value = snapshot.value.clone();
+        self.pending_is_valid = snapshot.is_valid;
         SignalUpdate::none()
     }
 }
@@ -107,7 +108,7 @@ pub(crate) fn build_previous_packet_signal(
     Ok(Box::new(PreviousPacketSignal {
         id: required_id(config)?,
         dependencies: vec![input_signal.clone()],
-        input_signal,
+        input_signal: Dependency::new(input_signal),
         value: SignalValue::default(),
         is_valid: false,
         pending_value: SignalValue::default(),

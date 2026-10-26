@@ -20,16 +20,16 @@ use algo_mm_config::SignalConfig;
 use algo_mm_core::SignalId;
 
 use crate::{
-    BuildError, MutableSignalState, Signal, SignalContext, SignalUpdate, SignalValue, required_id,
-    required_signal_id_param,
+    BuildError, Dependency, MutableSignalState, Signal, SignalContext, SignalUpdate, SignalValue,
+    required_id, required_signal_id_param,
 };
 
 #[derive(Clone, Debug)]
 struct VolumeClockedEmaSignal {
     id: SignalId,
-    input: SignalId,
-    weight: SignalId,
-    half_life: SignalId,
+    input: Dependency,
+    weight: Dependency,
+    half_life: Dependency,
     dependencies: Vec<SignalId>,
     value: SignalValue,
     is_valid: bool,
@@ -42,6 +42,12 @@ impl Signal for VolumeClockedEmaSignal {
 
     fn dependencies(&self) -> &[SignalId] {
         &self.dependencies
+    }
+
+    fn resolve_dependencies(&mut self, ctx: &SignalContext) {
+        self.input.resolve(ctx);
+        self.weight.resolve(ctx);
+        self.half_life.resolve(ctx);
     }
 
     fn on_signal_update(&mut self, ctx: &SignalContext) -> SignalUpdate {
@@ -123,19 +129,17 @@ pub(crate) fn build_volume_clocked_ema_signal(
 
     Ok(Box::new(VolumeClockedEmaSignal {
         id: required_id(config)?,
-        input,
-        weight,
-        half_life,
+        input: Dependency::new(input),
+        weight: Dependency::new(weight),
+        half_life: Dependency::new(half_life),
         dependencies,
         value: SignalValue::default(),
         is_valid: false,
     }))
 }
 
-fn valid_finite_number(ctx: &SignalContext, id: &SignalId) -> Option<f64> {
-    ctx.is_valid(id)
-        .then(|| ctx.number(id))
-        .flatten()
+fn valid_finite_number(ctx: &SignalContext, dependency: &Dependency) -> Option<f64> {
+    ctx.valid_number(dependency)
         .filter(|value| value.is_finite())
 }
 
