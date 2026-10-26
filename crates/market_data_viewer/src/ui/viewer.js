@@ -1,4 +1,6 @@
 const URL_PARAM_LEVELS = "levels";
+// The server shows this tag only when --read-only is active.
+const viewerReadOnly = document.querySelector(".read-only-tag")?.hidden === false;
 const URL_PARAM_MARKETS = "markets";
 const URL_PARAM_STRATEGIES = "strategies";
 const URL_PARAM_LOG = "log";
@@ -606,7 +608,7 @@ function renderStrategyRow(strategy) {
     <td class="num">${escapeHtml(formatInteger(strategy.cancel_actions_sent ?? 0))}</td>
     <td class="col-controls">
       <div class="strategy-row-controls">
-        <select data-strategy-id="${id}" data-strategy-control="mode" aria-label="Mode"${busy}>
+        <select data-strategy-id="${id}" data-strategy-control="mode" aria-label="Mode"${viewerReadOnly ? ' disabled title="Run mode cannot be changed in read-only mode"' : busy}>
           ${["Normal", "ReducePosition", "Stopped"].map(mode => `<option value="${mode}"${draft.mode === mode ? " selected" : ""}>${mode}</option>`).join("")}
         </select>
         <button type="button" class="${detailsOpen ? "active" : ""}" data-strategy-id="${id}" data-strategy-action="details" aria-expanded="${detailsOpen}">Risk</button>
