@@ -64,9 +64,10 @@ pub(crate) enum LevelPayload<T> {
     },
 }
 
-/// Whether a trade printed anything. Binance's USD-M trade stream sends the
-/// odd trade with a zero price and size, which says nothing about the market;
-/// the live stream and replay both drop one, so trade signals never see it.
+/// Whether a trade printed anything. Binance's USD-M trade stream sends
+/// `X: NA` trades with a zero price and size, which recordings from before
+/// 2026-10-26 hold; the live stream and replay both drop one, so trade
+/// signals never see it.
 pub(crate) fn is_print(price: f64, size: f64) -> bool {
     price > 0.0 && size > 0.0
 }

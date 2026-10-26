@@ -113,10 +113,12 @@ thereby sending a whole book.
 
 Three trade details the table has no room for. Coinbase's trade `side` is the
 maker side rather than the aggressor's, and replay inverts it
-(`coinbase::TRADE_SIDE`). Binance's USD-M trade stream sends the odd trade
-with a zero price and size, about 8 to 20 a minute on BTC and ETH perps; the
-recorder drops it, and replay drops any an archive from before 2026-10-26
-holds (`level_events::is_print`). A Lighter trade often reaches replay in the same
+(`coinbase::TRADE_SIDE`). Binance's USD-M trade stream sends about 8 trades
+a minute per symbol with trade type `X: NA` and a zero price and size; the
+recorder keeps only `X: MARKET` trades, and replay drops any trade without a
+positive price and size (`level_events::is_print`), which covers recordings
+from before 2026-10-26. [Binance Streams](../reference/binance-streams.md)
+lists every field Binance sends and which the recorder keeps. A Lighter trade often reaches replay in the same
 packet as, or just before, the book update it causes; Binance, Bybit,
 HelloTrade, Lighter and OKX are the venues where that happens often enough that the feed applies
 the trade to its own book, which

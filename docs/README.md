@@ -45,6 +45,8 @@ consumer builds a book from it, and how instruments are identified.
 - [Market Update Types](architecture/market-update-types.md)
 - [Instruments](reference/instruments.md)
 - [Instrument Metadata](reference/instrument-metadata.md)
+- [Binance Streams](reference/binance-streams.md): every field on the Binance
+  streams and which the recorder keeps.
 
 ## Order Entry
 

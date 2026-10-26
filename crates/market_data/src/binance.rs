@@ -346,7 +346,7 @@ impl CategoryApp {
         let price = parse_decimal_f64(VENUE, &trade.price, "trade price")?;
         let size = parse_decimal_f64(VENUE, &trade.quantity, "trade quantity")?;
         // Neither archived nor published, so it takes no sequence number.
-        if !is_print(price, size) {
+        if !trade.is_market() || !is_print(price, size) {
             return Ok(());
         }
         market.append_event(BinanceEvent {
@@ -746,6 +746,19 @@ struct WsTrade {
     trade_time_ms: i64,
     #[serde(rename = "m")]
     buyer_is_maker: bool,
+    /// USD-M only: `MARKET` for an order-book trade. `NA` trades carry a zero
+    /// price and size; insurance fund and ADL trades are not order-book trades
+    /// either. See `docs/reference/binance-streams.md`.
+    #[serde(rename = "X", default)]
+    trade_type: Option<String>,
+}
+
+impl WsTrade {
+    fn is_market(&self) -> bool {
+        self.trade_type
+            .as_deref()
+            .is_none_or(|kind| kind == "MARKET")
+    }
 }
 
 /// One background rotating writer for a Binance market.
@@ -878,6 +891,28 @@ mod tests {
                 },
             },
         ]
+    }
+
+    fn ws_trade(json: &str) -> WsTrade {
+        serde_json::from_str(json).unwrap()
+    }
+
+    #[test]
+    fn only_market_trades_are_recorded() {
+        let usdm = |kind: &str| {
+            ws_trade(&format!(
+                r#"{{"e":"trade","E":1,"T":1,"s":"ETHUSDT","t":7,"p":"0","q":"0","X":"{kind}","m":false,"st":1}}"#
+            ))
+        };
+        assert!(usdm("MARKET").is_market());
+        assert!(!usdm("NA").is_market());
+        assert!(!usdm("INSURANCE_FUND").is_market());
+        assert!(!usdm("ADL").is_market());
+        // Spot trades carry no trade type.
+        let spot = ws_trade(
+            r#"{"e":"trade","E":1,"s":"BTCUSDT","t":7,"p":"1","q":"1","T":1,"m":false,"M":true}"#,
+        );
+        assert!(spot.is_market());
     }
 
     #[test]
