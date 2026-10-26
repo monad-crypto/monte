@@ -803,7 +803,13 @@ impl HistoricalReplayRun {
     }
 
     pub fn load_packet_stream(&self) -> Result<HistoricalReplayPacketStream> {
-        self.load_packet_stream_for_range(self.init_ns, self.end_ns, self.require_end_coverage)
+        self.load_packet_stream_for_range(
+            self.init_ns,
+            self.end_ns,
+            self.require_end_coverage,
+            #[cfg(feature = "profiling")]
+            true,
+        )
     }
 
     /// Read bounded windows while preserving each feed's parser and book state,
@@ -816,9 +822,17 @@ impl HistoricalReplayRun {
             // Only the last window checks that every feed's data reaches the
             // end, which would surface a short archive after the whole run.
             // Read that window once up front, the way a single-window replay
-            // checks before it starts, and drop what it loads.
+            // checks before it starts, and drop what it loads. Its profile is
+            // dropped too: the run replays that window again, and counting
+            // both would report it twice.
             let last_window_start_ns = self.end_ns.saturating_sub(chunk_ns).max(self.init_ns);
-            self.load_packet_stream_for_range(last_window_start_ns, self.end_ns, true)?;
+            self.load_packet_stream_for_range(
+                last_window_start_ns,
+                self.end_ns,
+                true,
+                #[cfg(feature = "profiling")]
+                false,
+            )?;
         }
         HistoricalReplayChunkedPacketStream::new(self, chunk_ns)
     }
@@ -833,9 +847,10 @@ impl HistoricalReplayRun {
         init_ns: Timestamp,
         end_ns: Timestamp,
         require_end_coverage: bool,
+        #[cfg(feature = "profiling")] record_profile: bool,
     ) -> Result<HistoricalReplayPacketStream> {
         #[cfg(feature = "profiling")]
-        let profiling_enabled = self.profile.borrow().enabled();
+        let profiling_enabled = record_profile && self.profile.borrow().enabled();
 
         let streams = thread::scope(|scope| {
             let mut handles = Vec::with_capacity(self.instruments.len());
