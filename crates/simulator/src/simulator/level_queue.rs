@@ -8,7 +8,7 @@ use super::{CrossedRealLiquidity, LevelKey};
 use crate::util::QTY_EPSILON;
 use algo_mm_core::{Side, Timestamp};
 use algo_mm_engine::{BookSnapshot, SourceExchange};
-use algo_mm_feed::{BookUpdate, CrossingEvidence, FeedBookLevel};
+use algo_mm_feed::{BookUpdate, CrossingEvidence, FeedBookLevel, evidence_crosses_itself};
 use std::{collections::BTreeMap, ops::Bound};
 
 /// How the simulator places an order of ours in a level's queue.
@@ -50,8 +50,8 @@ impl QueueModel {
     }
 }
 
-/// Hyperliquid sends a block's book image a tenth of a millisecond before
-/// that block's trades.
+/// Hyperliquid sends a block's book image about a tenth of a millisecond
+/// before that block's trades, so 5 ms covers the lead with room to spare.
 const HYPERLIQUID_BOOK_LEAD_NS: Timestamp = 5 * NS_PER_MS;
 /// Coinbase's book shows most trades before the trade arrives: by 14 ms at the
 /// median, and under 90 ms for 99 in 100.
@@ -349,7 +349,7 @@ impl LevelBook {
             .collect::<Vec<_>>();
         // A message whose own levels cross says both sides at once, and so
         // nothing about which is stale. The feed leaves it crossed too.
-        if crosses_itself(&evidence) {
+        if evidence_crosses_itself(&evidence) {
             return;
         }
         for evidence in evidence {
@@ -560,23 +560,6 @@ impl LevelBook {
                 Box::new(levels(Side::Buy, (Bound::Included(limit_price), Bound::Unbounded)).rev())
             }
         }
-    }
-}
-
-/// Whether a message's resting levels cross each other: a bid above an ask.
-fn crosses_itself(evidence: &[CrossingEvidence]) -> bool {
-    let prices = |want: Side| {
-        evidence.iter().filter_map(move |evidence| match *evidence {
-            CrossingEvidence::RestingOrder { side, price } if side == want => Some(price),
-            _ => None,
-        })
-    };
-    match (
-        prices(Side::Buy).reduce(f64::max),
-        prices(Side::Sell).reduce(f64::min),
-    ) {
-        (Some(best_bid), Some(best_ask)) => best_bid > best_ask,
-        _ => false,
     }
 }
 

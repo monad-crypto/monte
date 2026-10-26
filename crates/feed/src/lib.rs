@@ -847,7 +847,7 @@ impl fmt::Display for CrossingEvidence {
 
 /// Whether a batch's own resting levels cross each other, which no venue
 /// sends and which leaves no side to trust. Strict, so a locked batch is fine.
-fn evidence_crosses_itself(evidence: &[CrossingEvidence]) -> bool {
+pub fn evidence_crosses_itself(evidence: &[CrossingEvidence]) -> bool {
     let price_on = |want: Side| {
         evidence.iter().filter_map(move |evidence| match *evidence {
             CrossingEvidence::RestingOrder { side, price } if side == want => Some(price),
