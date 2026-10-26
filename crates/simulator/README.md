@@ -82,9 +82,13 @@ price, up to the trade's quantity: the taker would have met our better price
 before the one it printed at, but only for the size it traded. Filling the whole
 order on a small print would invent volume. What a print spends on orders of
 ours above its price is not there to spend again on ours at its price, so no
-print fills more of ours than it traded. The real order a trade names still
-gives up everything the trade took from it, so the simulator's book keeps
-following the source feed.
+print fills more of ours than it traded. That budget is only for orders of
+ours: the queue walk at the price the trade printed at still starts from the
+whole trade quantity, so the real order a trade names gives up as much as it
+would have with no order of ours priced above it, and the simulator's book
+keeps following the source feed. A simulated order ahead of that real order in
+the queue still absorbs part of the trade before it, as
+[Same-Price Corner Case](#same-price-corner-case) below describes.
 
 Second, a same-price trade can fill simulated orders only when queue position
 says the trade reached them. For order-identified trade updates, such as Kuru

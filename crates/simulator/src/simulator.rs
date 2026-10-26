@@ -969,11 +969,13 @@ impl OrderBookExchangeSimulator {
         }
     }
 
-    /// Walks the level's queue for a trade of `quantity`. Real orders are
-    /// reduced by what the trade really took from them, while orders of ours
-    /// share `simulated_quantity` with whatever the trade already filled
-    /// through a better price of ours, so one print cannot fill more of ours
-    /// than it traded.
+    /// Walks the level's queue for a trade of `quantity`. Fills of ours are
+    /// capped at `simulated_quantity`, what the trade did not spend through a
+    /// better price of ours, so one print cannot fill more of ours than it
+    /// traded. The walk itself still starts from the whole `quantity`, so
+    /// what the trade spent through a better price takes nothing from the
+    /// real orders here; a simulated order ahead of one still eats the trade
+    /// before it, as it always has.
     fn fill_queue_at_trade_price(
         &mut self,
         timestamp: Timestamp,
