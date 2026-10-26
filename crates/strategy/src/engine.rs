@@ -84,8 +84,14 @@ enum CycleNotifications<'a> {
     Omit(&'a [SignalNotification]),
 }
 
+/// Where a cycle gets its books. A batch run shares one `MarketDataEngine`
+/// with the other strategies, and that engine, not this strategy's own, is the
+/// one applying the updates the cycle is reacting to.
 enum CycleBooks<'a> {
-    Borrowed(&'a BTreeMap<InstrumentId, BookEvent>),
+    Shared {
+        books: &'a BTreeMap<InstrumentId, BookEvent>,
+        market_data: &'a MarketDataEngine,
+    },
     Deferred,
 }
 
@@ -207,13 +213,9 @@ impl StrategyEngine {
         self.feeds_valid_with(&self.market_data)
     }
 
-    /// The same question against a market data engine shared with other
-    /// strategies, which is the one actually applying the updates. Only this
-    /// strategy's own feeds are considered.
-    pub fn feeds_valid_in(&self, shared: &MarketDataEngine) -> bool {
-        self.feeds_valid_with(shared)
-    }
-
+    /// The same question against the engine actually applying the updates,
+    /// which for a strategy in a batch run is the one it shares with the
+    /// others. Only this strategy's own feeds are considered.
     fn feeds_valid_with(&self, market_data: &MarketDataEngine) -> bool {
         self.market_data
             .feeds
@@ -380,7 +382,7 @@ impl StrategyEngine {
         signal_notifications: &[SignalNotification],
         fair_values: &BTreeMap<SignalId, SignalSnapshot>,
         books: &BTreeMap<InstrumentId, BookEvent>,
-        feeds_valid: bool,
+        shared_market_data: &MarketDataEngine,
     ) -> Result<StrategyEngineCycle, OrderManagerError> {
         if timestamp < start_ns {
             return Ok(StrategyEngineCycle {
@@ -395,13 +397,17 @@ impl StrategyEngine {
         }
 
         let force_actor_evaluation = !self.strategy.state.launch_fair_value_initialized;
+        let feeds_valid = self.feeds_valid_with(shared_market_data);
         self.collect_cycle_from(
             CycleNotifications::Omit(signal_notifications),
             timestamp,
             force_actor_evaluation,
             ActionTriggerType::MarketData,
             fair_values,
-            CycleBooks::Borrowed(books),
+            CycleBooks::Shared {
+                books,
+                market_data: shared_market_data,
+            },
             feeds_valid,
         )
     }
@@ -413,7 +419,7 @@ impl StrategyEngine {
         signal_notifications: &[SignalNotification],
         fair_values: &BTreeMap<SignalId, SignalSnapshot>,
         books: &BTreeMap<InstrumentId, BookEvent>,
-        feeds_valid: bool,
+        shared_market_data: &MarketDataEngine,
     ) -> Result<StrategyEngineCycle, OrderManagerError> {
         if timestamp < start_ns {
             return Ok(StrategyEngineCycle {
@@ -428,13 +434,17 @@ impl StrategyEngine {
         }
 
         let force_actor_evaluation = !self.strategy.state.launch_fair_value_initialized;
+        let feeds_valid = self.feeds_valid_with(shared_market_data);
         self.collect_cycle_from(
             CycleNotifications::Omit(signal_notifications),
             timestamp,
             force_actor_evaluation,
             ActionTriggerType::TimeClock,
             fair_values,
-            CycleBooks::Borrowed(books),
+            CycleBooks::Shared {
+                books,
+                market_data: shared_market_data,
+            },
             feeds_valid,
         )
     }
@@ -448,12 +458,13 @@ impl StrategyEngine {
         trigger_type: ActionTriggerType,
         fair_values: &BTreeMap<SignalId, SignalSnapshot>,
         books: &BTreeMap<InstrumentId, BookEvent>,
-        feeds_valid: bool,
+        shared_market_data: &MarketDataEngine,
     ) -> Result<(), OrderManagerError> {
         if timestamp < start_ns {
             cycle.end_of_packet_signal_notifications = Vec::new();
             return Ok(());
         }
+        let feeds_valid = self.feeds_valid_with(shared_market_data);
         self.collect_signal_tail_from(
             timestamp,
             cycle,
@@ -562,26 +573,26 @@ impl StrategyEngine {
             .collect()
     }
 
-    /// Track which of this strategy's books are crossed, and cancel every open
+    /// Track which of this strategy's feeds are crossed, and cancel every open
     /// order when one becomes crossed: prices from a book that cannot exist
     /// are not to be quoted against. The feed is invalid until it uncrosses,
-    /// so no Actor quotes meanwhile.
+    /// so no Actor quotes meanwhile. The question is asked of the feeds rather
+    /// than of `books`, which holds only the instruments Actors quote.
     fn cancel_all_on_newly_crossed_feed(
         &mut self,
         timestamp: Timestamp,
         fair_values: &BTreeMap<SignalId, SignalSnapshot>,
         books: &CycleBooks<'_>,
     ) -> Result<CycleActions, OrderManagerError> {
+        let market_data = match books {
+            CycleBooks::Shared { market_data, .. } => *market_data,
+            CycleBooks::Deferred => &self.market_data,
+        };
         let crossed = self
             .market_data
             .feeds
             .keys()
-            .filter(|instrument| match books {
-                CycleBooks::Borrowed(books) => {
-                    books.get(*instrument).is_some_and(BookEvent::is_crossed)
-                }
-                CycleBooks::Deferred => self.market_data.feed_is_crossed(instrument),
-            })
+            .filter(|instrument| market_data.feed_is_crossed(instrument))
             .cloned()
             .collect::<BTreeSet<_>>();
         let newly_crossed = !crossed.is_subset(&self.crossed_feeds);
@@ -591,7 +602,7 @@ impl StrategyEngine {
         }
         let owned_books;
         let books = match books {
-            CycleBooks::Borrowed(books) => *books,
+            CycleBooks::Shared { books, .. } => *books,
             CycleBooks::Deferred => {
                 owned_books = self.aggregate_books();
                 &owned_books
@@ -787,7 +798,7 @@ impl StrategyEngine {
         }
         let owned_books;
         let books = match books {
-            CycleBooks::Borrowed(books) => books,
+            CycleBooks::Shared { books, .. } => books,
             CycleBooks::Deferred => {
                 owned_books = self.aggregate_books();
                 &owned_books
@@ -1081,7 +1092,14 @@ impl StrategyEngine {
     /// placed by Actors; crossed feeds are checked on the feeds themselves.
     pub fn actor_books(&self) -> BTreeMap<InstrumentId, BookEvent> {
         self.market_data
-            .aggregate_books_for(self.strategy.actors().iter().map(|slot| &slot.instrument))
+            .aggregate_books_for(self.actor_instruments())
+    }
+
+    /// The instruments this strategy's Actors quote, which is every instrument
+    /// a cycle's books are looked up by. A batch run collects these across its
+    /// strategies to build the one book map they share.
+    pub fn actor_instruments(&self) -> impl Iterator<Item = &InstrumentId> {
+        self.strategy.actors().iter().map(|slot| &slot.instrument)
     }
 
     fn aggregate_books(&mut self) -> BTreeMap<InstrumentId, BookEvent> {

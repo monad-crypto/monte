@@ -3426,6 +3426,76 @@ fn stopped_runner_cancels_late_accepted_venue_order_id_submit() {
     assert_eq!(runner.venue.requests().len(), 3);
 }
 
+/// A batch run's strategies share one book map, and it holds only the
+/// instruments their Actors quote, so a crossed reference feed has no book in
+/// it. The crossed-book hold still has to fire, which it does because the
+/// shared cycle asks the shared engine's feeds rather than the map.
+#[test]
+fn a_shared_cycle_holds_for_a_crossed_feed_the_shared_books_omit() {
+    let config = quoter_with_reference_feed_config("");
+    let options = RuntimeBuildOptions::new(0.01).with_strategy_id("Strategy:shared");
+    let registry = SignalRegistry::with_builtins();
+    let mut engine = StrategyEngine::from_config(&config, &options, &registry).unwrap();
+    // The engine a batch run shares with its other strategies, which is the one
+    // applying the updates; each strategy's own engine stays unseeded.
+    let mut shared =
+        MarketDataEngine::from_signal_configs_and_feeds(&config.signals, &config.feeds, &registry)
+            .unwrap();
+    for instrument in ["KURU.MONUSDC", "REF.MONUSDC"] {
+        shared.on_book_snapshot(BookSnapshot::new(
+            1,
+            instrument,
+            [FeedBookLevel::aggregate(99.0, 10_000.0)],
+            [FeedBookLevel::aggregate(101.0, 10_000.0)],
+        ));
+    }
+    let shared_cycle = |engine: &mut StrategyEngine, timestamp, shared: &MarketDataEngine| {
+        let fair_values = shared.signal_snapshots_for(engine.fair_value_signal_ids());
+        let books = shared.aggregate_books_for(engine.actor_instruments());
+        assert_eq!(
+            books.keys().collect::<Vec<_>>(),
+            vec![&InstrumentId::from("KURU.MONUSDC")],
+            "the shared map holds a book only for the instrument the Quoter quotes"
+        );
+        engine
+            .on_shared_market_data_cycle(timestamp, 0, &[], &fair_values, &books, shared)
+            .unwrap()
+    };
+
+    let quotes = shared_cycle(&mut engine, 2, &shared);
+    assert_eq!(quotes.order_requests.len(), 2, "the Quoter is quoting");
+    assert!(engine.crossed_feeds().is_empty());
+
+    // A snapshot whose bid sits above its ask crosses the reference feed, which
+    // no Actor quotes and which therefore has no book in the shared map.
+    shared.on_book_snapshot(BookSnapshot::new(
+        3,
+        "REF.MONUSDC",
+        [FeedBookLevel::aggregate(101.5, 10_000.0)],
+        [FeedBookLevel::aggregate(101.0, 10_000.0)],
+    ));
+
+    let crossed = shared_cycle(&mut engine, 4, &shared);
+
+    assert_eq!(
+        engine
+            .crossed_feeds()
+            .iter()
+            .map(ToString::to_string)
+            .collect::<Vec<_>>(),
+        ["REF.MONUSDC"]
+    );
+    assert!(
+        crossed
+            .order_requests
+            .iter()
+            .all(|request| matches!(request, OrderRequest::Cancel(_))),
+        "the crossed feed cancels rather than requotes, got {:?}",
+        crossed.order_requests
+    );
+    assert_eq!(crossed.order_requests.len(), 2);
+}
+
 /// A crossed book stops the strategy: the quotes cannot be cancelled before
 /// their acks, so each is cancelled as its ack arrives rather than quoted
 /// against, until the book uncrosses.
@@ -3600,13 +3670,10 @@ fn runner_with_two_pending_quotes(
     runner_with_quotes(options, "")
 }
 
-/// A runner whose Quoter has just sent its first bid and ask. `quoter_fields`
-/// adds JSON fields to the Quoter's config.
-fn runner_with_quotes(
-    options: RuntimeBuildOptions,
-    quoter_fields: &str,
-) -> StrategyRunner<RecordingExecutionVenue, InMemoryPostTradeSink> {
-    let config = StrategyConfig::from_json(&format!(
+/// A Quoter on KURU.MONUSDC valued off a reference feed the Quoter does not
+/// quote. `quoter_fields` adds JSON fields to the Quoter's config.
+fn quoter_with_reference_feed_config(quoter_fields: &str) -> StrategyConfig {
+    StrategyConfig::from_json(&format!(
         r#"
         {{
           "actors": [
@@ -3648,7 +3715,15 @@ fn runner_with_quotes(
         }}
         "#,
     ))
-    .unwrap();
+    .unwrap()
+}
+
+/// A runner whose Quoter has just sent its first bid and ask.
+fn runner_with_quotes(
+    options: RuntimeBuildOptions,
+    quoter_fields: &str,
+) -> StrategyRunner<RecordingExecutionVenue, InMemoryPostTradeSink> {
+    let config = quoter_with_reference_feed_config(quoter_fields);
     let engine =
         StrategyEngine::from_config(&config, &options, &SignalRegistry::with_builtins()).unwrap();
     let mut runner = StrategyRunner::new(

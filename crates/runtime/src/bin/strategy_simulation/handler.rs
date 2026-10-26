@@ -497,6 +497,10 @@ pub(crate) struct MultiSimulationReplayHandler {
     /// Every signal any case reads, deduped once. Cases in a sweep mostly
     /// share ids, and `snapshots()` runs on every packet and venue poll.
     fair_value_signal_ids: Vec<SignalId>,
+    /// Every instrument any case's Actors quote, deduped once, for the same
+    /// reason: `books()` runs just as often, and a reference feed's book is
+    /// never looked up.
+    actor_instruments: Vec<InstrumentId>,
     pub(crate) start_ns: Timestamp,
     pub(crate) packets_in_window: usize,
     #[cfg(feature = "profiling")]
@@ -523,10 +527,18 @@ impl MultiSimulationReplayHandler {
             .collect::<BTreeSet<_>>()
             .into_iter()
             .collect();
+        let actor_instruments = cases
+            .iter()
+            .flat_map(|case| case.runner.engine.actor_instruments())
+            .cloned()
+            .collect::<BTreeSet<_>>()
+            .into_iter()
+            .collect();
         Self {
             market_data,
             cases,
             fair_value_signal_ids,
+            actor_instruments,
             start_ns,
             packets_in_window: 0,
             #[cfg(feature = "profiling")]
@@ -549,10 +561,15 @@ impl MultiSimulationReplayHandler {
         snapshots
     }
 
+    /// The books of the instruments any case's Actors quote, which is every
+    /// instrument a case looks a book up by. Crossed feeds are checked on the
+    /// shared feeds, so a reference feed needs no book here.
     fn books(&mut self) -> BTreeMap<InstrumentId, BookEvent> {
         #[cfg(feature = "profiling")]
         let start = profile_start(self.profile.enabled());
-        let books = self.market_data.aggregate_books();
+        let books = self
+            .market_data
+            .aggregate_books_for(self.actor_instruments.iter());
         #[cfg(feature = "profiling")]
         record_profile_counter(&mut self.profile.shared_books, start);
         books
@@ -689,7 +706,6 @@ impl LookaheadReplayHandler for MultiSimulationReplayHandler {
         let books = self.books();
         let mut cycles = Vec::with_capacity(self.cases.len());
         for case in &mut self.cases {
-            let feeds_valid = case.runner.engine.feeds_valid_in(&self.market_data);
             let cycle = case
                 .runner
                 .on_shared_time_clock_cycle(
@@ -698,7 +714,7 @@ impl LookaheadReplayHandler for MultiSimulationReplayHandler {
                     &signal_notifications,
                     &fair_values,
                     &books,
-                    feeds_valid,
+                    &self.market_data,
                 )
                 .map_err(|error| {
                     anyhow!(
@@ -720,7 +736,6 @@ impl LookaheadReplayHandler for MultiSimulationReplayHandler {
             let tail_fair_values = self.snapshots();
             let tail_books = self.books();
             for (case, cycle) in self.cases.iter_mut().zip(cycles.iter_mut()) {
-                let feeds_valid = case.runner.engine.feeds_valid_in(&self.market_data);
                 case.runner
                     .on_shared_signal_tail(
                         tick.timestamp_ns,
@@ -730,7 +745,7 @@ impl LookaheadReplayHandler for MultiSimulationReplayHandler {
                         ActionTriggerType::TimeClock,
                         &tail_fair_values,
                         &tail_books,
-                        feeds_valid,
+                        &self.market_data,
                     )
                     .map_err(|error| {
                         anyhow!(
@@ -766,7 +781,6 @@ impl LookaheadReplayHandler for MultiSimulationReplayHandler {
         let books = self.books();
         let mut cycles = Vec::with_capacity(self.cases.len());
         for case in &mut self.cases {
-            let feeds_valid = case.runner.engine.feeds_valid_in(&self.market_data);
             let cycle = case
                 .runner
                 .on_shared_market_data_cycle(
@@ -775,7 +789,7 @@ impl LookaheadReplayHandler for MultiSimulationReplayHandler {
                     &signal_notifications,
                     &fair_values,
                     &books,
-                    feeds_valid,
+                    &self.market_data,
                 )
                 .map_err(|error| {
                     anyhow!(
@@ -797,7 +811,6 @@ impl LookaheadReplayHandler for MultiSimulationReplayHandler {
             let tail_fair_values = self.snapshots();
             let tail_books = self.books();
             for (case, cycle) in self.cases.iter_mut().zip(cycles.iter_mut()) {
-                let feeds_valid = case.runner.engine.feeds_valid_in(&self.market_data);
                 case.runner
                     .on_shared_signal_tail(
                         timestamp,
@@ -807,7 +820,7 @@ impl LookaheadReplayHandler for MultiSimulationReplayHandler {
                         ActionTriggerType::EndOfPacket,
                         &tail_fair_values,
                         &tail_books,
-                        feeds_valid,
+                        &self.market_data,
                     )
                     .map_err(|error| {
                         anyhow!(
@@ -854,7 +867,6 @@ impl EventLoopHandler for MultiSimulationReplayHandler {
         let books = self.books();
         let mut cycles = Vec::with_capacity(self.cases.len());
         for case in &mut self.cases {
-            let feeds_valid = case.runner.engine.feeds_valid_in(&self.market_data);
             let cycle = case
                 .runner
                 .on_shared_time_clock_cycle(
@@ -863,7 +875,7 @@ impl EventLoopHandler for MultiSimulationReplayHandler {
                     &signal_notifications,
                     &fair_values,
                     &books,
-                    feeds_valid,
+                    &self.market_data,
                 )
                 .map_err(|error| {
                     anyhow!(
@@ -885,7 +897,6 @@ impl EventLoopHandler for MultiSimulationReplayHandler {
             let tail_fair_values = self.snapshots();
             let tail_books = self.books();
             for (case, cycle) in self.cases.iter_mut().zip(cycles.iter_mut()) {
-                let feeds_valid = case.runner.engine.feeds_valid_in(&self.market_data);
                 case.runner
                     .on_shared_signal_tail(
                         tick.timestamp_ns,
@@ -895,7 +906,7 @@ impl EventLoopHandler for MultiSimulationReplayHandler {
                         ActionTriggerType::TimeClock,
                         &tail_fair_values,
                         &tail_books,
-                        feeds_valid,
+                        &self.market_data,
                     )
                     .map_err(|error| {
                         anyhow!(
@@ -948,7 +959,6 @@ impl EventLoopHandler for MultiSimulationReplayHandler {
         let books = self.books();
         let mut cycles = Vec::with_capacity(self.cases.len());
         for case in &mut self.cases {
-            let feeds_valid = case.runner.engine.feeds_valid_in(&self.market_data);
             let cycle = case
                 .runner
                 .on_shared_market_data_cycle(
@@ -957,7 +967,7 @@ impl EventLoopHandler for MultiSimulationReplayHandler {
                     &signal_notifications,
                     &fair_values,
                     &books,
-                    feeds_valid,
+                    &self.market_data,
                 )
                 .map_err(|error| {
                     anyhow!(
@@ -979,7 +989,6 @@ impl EventLoopHandler for MultiSimulationReplayHandler {
             let tail_fair_values = self.snapshots();
             let tail_books = self.books();
             for (case, cycle) in self.cases.iter_mut().zip(cycles.iter_mut()) {
-                let feeds_valid = case.runner.engine.feeds_valid_in(&self.market_data);
                 case.runner
                     .on_shared_signal_tail(
                         timestamp,
@@ -989,7 +998,7 @@ impl EventLoopHandler for MultiSimulationReplayHandler {
                         ActionTriggerType::EndOfPacket,
                         &tail_fair_values,
                         &tail_books,
-                        feeds_valid,
+                        &self.market_data,
                     )
                     .map_err(|error| {
                         anyhow!(
