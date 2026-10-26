@@ -411,7 +411,7 @@ function markStrategyPanelInteraction() {
   strategyPanelInteractionUntil = Date.now() + 1000;
 }
 
-const STRATEGY_GRID_COLUMNS = 12;
+const STRATEGY_GRID_COLUMNS = 14;
 
 const TELEMETRY_SORT_ORDER = { Online: 0, Stale: 1, Offline: 2, Unknown: 3 };
 
@@ -434,6 +434,8 @@ const STRATEGY_SORT_VALUES = {
   open_orders: strategy => (strategy.active_orders || []).length,
   submits: strategy => finiteOrNull(strategy.submit_actions_sent ?? 0),
   cancels: strategy => finiteOrNull(strategy.cancel_actions_sent ?? 0),
+  fills: strategy => finiteOrNull(strategy.fills ?? 0),
+  volume: strategy => finiteOrNull(strategy.fill_volume_quote ?? 0),
 };
 
 const ACTOR_SORT_VALUES = {
@@ -557,6 +559,8 @@ function renderStrategyRow(strategy) {
     <td class="num">${(strategy.active_orders || []).length}</td>
     <td class="num">${escapeHtml(formatInteger(strategy.submit_actions_sent ?? 0))}</td>
     <td class="num">${escapeHtml(formatInteger(strategy.cancel_actions_sent ?? 0))}</td>
+    <td class="num">${escapeHtml(formatInteger(strategy.fills ?? 0))}</td>
+    <td class="num">${escapeHtml(formatMaybeNumber(strategy.fill_volume_quote ?? 0))}</td>
     <td class="col-controls">
       <div class="strategy-row-controls">
         <select data-strategy-id="${id}" data-strategy-control="mode" aria-label="Mode"${busy}>

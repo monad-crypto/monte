@@ -19,6 +19,9 @@ pub(crate) struct StrategyStatusContext {
 pub(crate) struct StrategyActionDiagnostics {
     pub(crate) submit_actions_sent: u64,
     pub(crate) cancel_actions_sent: u64,
+    pub(crate) fills: u64,
+    /// Quote amount filled, `price * quantity` summed over every fill.
+    pub(crate) fill_volume_quote: f64,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -45,6 +48,8 @@ pub(crate) struct StrategyStatusSnapshot {
     pub(crate) fair_value: Option<f64>,
     pub(crate) submit_actions_sent: u64,
     pub(crate) cancel_actions_sent: u64,
+    pub(crate) fills: u64,
+    pub(crate) fill_volume_quote: f64,
     /// False while a feed is still waiting for its first snapshot, which is
     /// also why the strategy is submitting nothing.
     pub(crate) feeds_valid: bool,
@@ -127,7 +132,10 @@ pub(crate) fn build_status_snapshot(
         control_subject: context.control_subject.clone(),
         timestamp_ns,
         sequence,
-        wallet: context.wallet_monitor.as_ref().map(|monitor| monitor.snapshot(engine)),
+        wallet: context
+            .wallet_monitor
+            .as_ref()
+            .map(|monitor| monitor.snapshot(engine)),
         mode: strategy_mode_text(engine.strategy.state.mode).to_owned(),
         positions: positions(engine),
         pnl: last_metrics.map(|metrics| metrics.pnl),
@@ -139,6 +147,8 @@ pub(crate) fn build_status_snapshot(
         fair_value: last_metrics.map(|metrics| metrics.fair_value),
         submit_actions_sent: action_diagnostics.submit_actions_sent,
         cancel_actions_sent: action_diagnostics.cancel_actions_sent,
+        fills: action_diagnostics.fills,
+        fill_volume_quote: action_diagnostics.fill_volume_quote,
         feeds_valid: engine.feeds_valid(),
         feeds: feed_snapshots(engine),
         actors: actor_snapshots(engine),

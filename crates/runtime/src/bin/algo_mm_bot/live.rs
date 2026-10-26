@@ -718,6 +718,7 @@ impl<V: LiveVenue> LiveRuntime<V> {
         }
         for cycle in cycles {
             record_action_diagnostics(&mut self.action_diagnostics, &cycle.action_records);
+            record_fill_diagnostics(&mut self.action_diagnostics, cycle);
             self.last_metrics = cycle.metrics;
         }
         self.strategy_log.publish(order_event_cycle_log_entries(

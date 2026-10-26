@@ -795,6 +795,21 @@ fn record_action_diagnostics(
     }
 }
 
+/// Counted from the fills the order manager applied, so a duplicate the venue
+/// resends is not counted twice.
+fn record_fill_diagnostics(
+    diagnostics: &mut strategy_control::StrategyActionDiagnostics,
+    cycle: &StrategyEngineOrderEventCycle,
+) {
+    if let Some(OrderEvent::Filled {
+        price, quantity, ..
+    }) = &cycle.applied_order_event
+    {
+        diagnostics.fills = diagnostics.fills.saturating_add(1);
+        diagnostics.fill_volume_quote += price * quantity;
+    }
+}
+
 struct ShadowRuntime {
     runner: StrategyRunner<ShadowExecutionVenue, RuntimePostTradeSink>,
     event_loop: VenueEventLoop,
@@ -1048,6 +1063,7 @@ impl ShadowRuntime {
         }
         for cycle in cycles {
             record_action_diagnostics(&mut self.action_diagnostics, &cycle.action_records);
+            record_fill_diagnostics(&mut self.action_diagnostics, cycle);
             self.last_metrics = cycle.metrics;
         }
         self.strategy_log.publish(order_event_cycle_log_entries(
@@ -3089,6 +3105,32 @@ mod tests {
             policy.stop_reason(),
             Some("cancel_rejected_limit internal_order_id=client-1 rejects=6".to_owned())
         );
+    }
+
+    #[test]
+    fn fill_diagnostics_count_only_applied_fills() {
+        let filled = |price: f64, quantity: f64| OrderEvent::Filled {
+            timestamp: 10,
+            internal_order_id: "client-1".into(),
+            fill_id: "fill-1".to_owned(),
+            liquidity: algo_mm_execution::FillLiquidity::Passive,
+            side: algo_mm_core::Side::Buy,
+            price,
+            quantity,
+            fee_quote: 0.0,
+            transaction_hash: None,
+        };
+        let mut diagnostics = strategy_control::StrategyActionDiagnostics::default();
+        for cycle in [
+            order_event_cycle(Some(filled(2.0, 3.0))),
+            order_event_cycle(None),
+            order_event_cycle(Some(cancel_rejected("client-1"))),
+            order_event_cycle(Some(filled(4.0, 0.5))),
+        ] {
+            record_fill_diagnostics(&mut diagnostics, &cycle);
+        }
+        assert_eq!(diagnostics.fills, 2);
+        assert_eq!(diagnostics.fill_volume_quote, 8.0);
     }
 
     #[test]
