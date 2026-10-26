@@ -184,8 +184,12 @@ own orders are never part of either.
   one the book holds.
 - An image reaches only so deep, so a level past its edge did not empty: it
   holds what it last showed, less the trades since, until an image reaches it
-  again. Otherwise every move of the touch would read the far end of the book
-  as canceled, and on a venue whose book leads its trades as traded.
+  again. Nothing about it moved, so an order of ours on it keeps the quantity
+  it had ahead, and one joining there joins behind what the level last held
+  rather than resting out of view. Read the other way, every move of the touch
+  would take the far end of the book as canceled, and on a venue whose book
+  leads its trades as traded. Contrast the level above: one the image does
+  reach and leaves out emptied, and puts ours at the front.
 - Only levels with an order of ours on them are looked at.
 
 This splits a cancel by a fraction where the venue removed whole orders, each

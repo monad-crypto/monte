@@ -183,6 +183,8 @@ Fills are driven by market data:
   `level_cancel_ahead_exponent`, and a rise joins behind. On Coinbase and
   Hyperliquid, whose book can show a trade before the trade arrives, a trade
   that follows the drop it explains takes the front of the queue instead. A
+  level an image stops reaching is out of view rather than empty: it holds
+  what it last showed, and an order on it keeps its place in the queue. A
   trade priced through it fills it only up to the trade's quantity. The
   [simulator README](../../crates/simulator/README.md#level-venues) has the
   full rules and each venue's measurements.
