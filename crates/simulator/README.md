@@ -203,14 +203,18 @@ The venues enabled are listed in `QueueModel::for_instrument`
   ours on a coarser tick is usually at the front of its own level. Live
   HelloTrade order entry sends a modify as a cancel and a new order, so it
   keeps no priority there either.
-- Binance spot. It sends an image of 20 levels every 100 ms. In 30 minutes of
+- Binance, spot and perpetual. It sends an image of 20 levels every 100 ms.
+  A perpetual's image carries the exchange's transaction time, in
+  milliseconds, as its trades do: in 30 minutes of BTCUSDT perp on
+  2026-10-22, no image stamped after a trade arrived before that trade, out of
+  218,780 trades, and 470 (0.21%) arrived after an image stamped in the same
+  millisecond. Spot images carry no exchange time; in 30 minutes of spot
   BTCUSDT on 2026-10-25, 21,213 trades that cleared a level came before the
-  image without it, and 301 after. Twenty levels cover about $4 of a BTCUSDT
-  book, so an order of ours a few bps away is often out of view.
-
-Binance perpetuals are not enabled: in 30 minutes of BTCUSDT perp, 8,295 of
-52,550 trades that cleared a level came after the image without it, 63 ms later
-(median), and the model would count each of those twice.
+  image without it. Trades also often print at a level no image showed,
+  posted and traded between two images; the model fills an order of ours
+  resting there first, as it was there first. Twenty levels cover about $4 of
+  a BTCUSDT book either side: an order of ours 0.25 bp from the midpoint is in
+  view in 99% of images, at 0.5 bp in about a third.
 
 Enabling another venue takes checking how its trades are ordered against its
 book messages. Bybit, Coinbase, Lighter and OKX send level changes rather than

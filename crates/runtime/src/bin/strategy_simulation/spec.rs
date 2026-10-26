@@ -457,16 +457,11 @@ mod tests {
         std::fs::remove_dir_all(dir).unwrap();
     }
 
-    /// Binance perpetual trades too often arrive after the image that shows
-    /// them, Hyperliquid's levels are not enabled, and NEWVENUE is a venue
-    /// this build has no `SourceExchange` for.
+    /// Bybit sends level changes, Hyperliquid's levels are not enabled, and
+    /// NEWVENUE is a venue this build has no `SourceExchange` for.
     #[test]
     fn rejects_a_simulator_on_a_venue_it_cannot_queue_on() {
-        for instrument in [
-            "BINANCE.MONUSDTP",
-            "HYPERLIQUID.MONUSDCP",
-            "NEWVENUE.MONUSD",
-        ] {
+        for instrument in ["BYBIT.MONUSDTP", "HYPERLIQUID.MONUSDCP", "NEWVENUE.MONUSD"] {
             let message = simulation_error(instrument);
             assert!(
                 message.contains(&format!("cannot simulate {instrument}")),
@@ -480,6 +475,7 @@ mod tests {
         assert!(simulation_spec("PERPL.MONAUSDP").is_ok());
         assert!(simulation_spec("HELLOTRADE.BTCUSDCP").is_ok());
         assert!(simulation_spec("BINANCE.BTCUSDT").is_ok());
+        assert!(simulation_spec("BINANCE.BTCUSDTP").is_ok());
     }
 
     /// A simulation on KURU plus `instrument`, both simulated.

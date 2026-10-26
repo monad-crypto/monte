@@ -1388,7 +1388,7 @@ fn ahead(simulator: &OrderBookExchangeSimulator, local_order_id: &str) -> Option
 }
 
 #[test]
-fn level_venues_enabled_are_hellotrade_and_binance_spot() {
+fn level_venues_enabled_are_hellotrade_and_binance() {
     assert!(OrderBookExchangeSimulator::simulates(&InstrumentId::from(
         HELLOTRADE
     )));
@@ -1398,7 +1398,7 @@ fn level_venues_enabled_are_hellotrade_and_binance_spot() {
     assert!(OrderBookExchangeSimulator::simulates(&InstrumentId::from(
         "BINANCE.BTCUSDT"
     )));
-    assert!(!OrderBookExchangeSimulator::simulates(&InstrumentId::from(
+    assert!(OrderBookExchangeSimulator::simulates(&InstrumentId::from(
         "BINANCE.BTCUSDTP"
     )));
 }

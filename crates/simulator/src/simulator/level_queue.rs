@@ -33,13 +33,7 @@ impl QueueModel {
             | SourceExchange::Perpl
             | SourceExchange::Drake
             | SourceExchange::Crystal => Some(Self::OrderByOrder),
-            SourceExchange::HelloTrade => Some(Self::Levels),
-            // Spot only: replay names a Binance perpetual with a `P` suffix,
-            // and its trades reach us after the image that shows them too
-            // often to enable. See "Enabled Venues" in the README.
-            SourceExchange::Binance => {
-                (!instrument.as_str().ends_with('P')).then_some(Self::Levels)
-            }
+            SourceExchange::HelloTrade | SourceExchange::Binance => Some(Self::Levels),
             SourceExchange::Bybit
             | SourceExchange::Coinbase
             | SourceExchange::Hyperliquid
