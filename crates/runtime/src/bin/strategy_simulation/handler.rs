@@ -97,7 +97,13 @@ impl SimulationReplayHandler {
         if cycles.is_empty() {
             return Ok(());
         }
-        let books = self.runner.engine.market_data.aggregate_books();
+        // Recording an order event reads a book only to resolve the order's
+        // own BBO, so the reference feeds' books need not be built.
+        #[cfg(feature = "profiling")]
+        let books_start = profile_start(self.profile.enabled());
+        let books = self.runner.engine.actor_books();
+        #[cfg(feature = "profiling")]
+        record_profile_counter(&mut self.profile.order_event_books, books_start);
         for cycle in cycles {
             self.record_order_event_cycle(&cycle, fallback_timestamp, &books)?;
         }
@@ -198,7 +204,13 @@ impl LookaheadReplayHandler for SimulationReplayHandler {
         if events.is_empty() {
             return Ok(());
         }
-        let books = self.runner.engine.market_data.aggregate_books();
+        // Recording an order event reads a book only to resolve the order's
+        // own BBO, so the reference feeds' books need not be built.
+        #[cfg(feature = "profiling")]
+        let books_start = profile_start(self.profile.enabled());
+        let books = self.runner.engine.actor_books();
+        #[cfg(feature = "profiling")]
+        record_profile_counter(&mut self.profile.order_event_books, books_start);
         for event in events {
             let cycle = self
                 .runner

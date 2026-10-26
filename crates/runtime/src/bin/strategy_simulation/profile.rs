@@ -82,6 +82,7 @@ pub(crate) struct SimulationHandlerProfile {
     pub(crate) order_event_cycles: u64,
     pub(crate) shared_signal_snapshots: TimedCounter,
     pub(crate) shared_books: TimedCounter,
+    pub(crate) order_event_books: TimedCounter,
     pub(crate) empty_signal_tails: u64,
 }
 
@@ -149,6 +150,7 @@ impl SimulationHandlerProfile {
             &self.shared_signal_snapshots,
         );
         write_profile_counter_line(&mut output, "shared_books", &self.shared_books);
+        write_profile_counter_line(&mut output, "order_event_books", &self.order_event_books);
         output
     }
 }

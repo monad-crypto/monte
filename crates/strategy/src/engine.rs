@@ -1079,12 +1079,15 @@ impl StrategyEngine {
     /// The books of the instruments Actors quote. Every reader looks a book
     /// up by an Actor's instrument or by an order's, and orders are only
     /// placed by Actors; crossed feeds are checked on the feeds themselves.
+    pub fn actor_books(&self) -> BTreeMap<InstrumentId, BookEvent> {
+        self.market_data
+            .aggregate_books_for(self.strategy.actors().iter().map(|slot| &slot.instrument))
+    }
+
     fn aggregate_books(&mut self) -> BTreeMap<InstrumentId, BookEvent> {
         #[cfg(feature = "profiling")]
         let start = profile_start(self.profile.enabled());
-        let books = self
-            .market_data
-            .aggregate_books_for(self.strategy.actors().iter().map(|slot| &slot.instrument));
+        let books = self.actor_books();
         #[cfg(feature = "profiling")]
         record_profile_counter(&mut self.profile.aggregate_books, start);
         books
