@@ -293,12 +293,9 @@ impl LevelBook {
         let deepest_bid = insert_side(&mut quantities, Side::Buy, &snapshot.bids);
         let deepest_ask = insert_side(&mut quantities, Side::Sell, &snapshot.asks);
         if self.feed.book_lead_ns > 0 {
-            let shown = self
-                .quantities
-                .keys()
-                .chain(quantities.keys())
-                .copied()
-                .collect::<Vec<_>>();
+            // Only a level the last image showed can have dropped, and each of
+            // them once: a price new to this image had nothing to lose.
+            let shown = self.quantities.keys().copied().collect::<Vec<_>>();
             for key in shown {
                 let quantity = quantities.get(&key).copied().unwrap_or(0.0);
                 self.record_drop(snapshot.timestamp, key, quantity);
@@ -368,6 +365,9 @@ impl LevelBook {
                 for key in stale {
                     self.quantities.remove(&key);
                     self.traded.remove(&key);
+                    // The level is gone, so what our orders took from it is
+                    // too, as it is when a change or an image empties one.
+                    self.aggressed.remove(&key);
                 }
             }
         }
@@ -612,6 +612,19 @@ mod tests {
         book_lead_ns: 0,
     };
 
+    /// Images from a venue whose book can lead its trades, as Hyperliquid's
+    /// does.
+    const LEADING_IMAGES: LevelFeed = LevelFeed {
+        images: true,
+        book_lead_ns: 5 * NS_PER_MS,
+    };
+
+    /// Changes from a venue whose trades lead its book, as Bybit's do.
+    const CHANGES: LevelFeed = LevelFeed {
+        images: false,
+        book_lead_ns: 0,
+    };
+
     fn in_view(ahead: f64, level_quantity: f64) -> LevelQueuePosition {
         LevelQueuePosition::in_view(ahead, level_quantity)
     }
@@ -760,6 +773,49 @@ mod tests {
         assert_eq!(ask(&book, 102.0), Some(0.0));
         book.apply_image(&image(&[(99.0, 1.0)], &[(101.0, 0.5)]));
         assert_eq!(ask(&book, 101.0), Some(0.5));
+    }
+
+    /// A level in both the last image and the new one dropped once, however
+    /// many of them hold it. Counted twice, a trade of 10 would read as all
+    /// drop, and the 4 of it the book has not shown would move nothing.
+    #[test]
+    fn a_drop_between_two_images_is_counted_once() {
+        let mut book = LevelBook::new(LEADING_IMAGES);
+        let bid_image = |timestamp, quantity| {
+            BookSnapshot::new(
+                timestamp,
+                "HYPERLIQUID.BTCUSDCP",
+                vec![FeedBookLevel::aggregate(100.0, quantity)],
+                vec![FeedBookLevel::aggregate(101.0, 1.0)],
+            )
+        };
+        book.apply_image(&bid_image(0, 12.0));
+        book.apply_image(&bid_image(NS_PER_MS, 6.0));
+        let key = LevelKey::new(Side::Buy, 100.0);
+        assert_eq!(book.take_shown_drop(NS_PER_MS, key, 10.0), 6.0);
+    }
+
+    /// A level a crossing change proves stale takes what our orders took
+    /// from it with it, as a level a change empties does.
+    #[test]
+    fn a_stale_level_takes_the_quantity_our_orders_aggressed() {
+        let change = |side, price, quantity| BookUpdate::new(0, side, price, 0.0, quantity);
+        let mut book = LevelBook::new(CHANGES);
+        book.apply_changes(0, &[change(Side::Sell, 101.0, 2.0)]);
+        book.aggress(LevelKey::new(Side::Sell, 101.0), 0.5);
+        assert_eq!(
+            book.next_crossed_level(Side::Buy, 101.0),
+            Some((LevelKey::new(Side::Sell, 101.0), 1.5))
+        );
+        // A bid resting above the ask proves the ask is gone.
+        book.apply_changes(NS_PER_MS, &[change(Side::Buy, 101.5, 1.0)]);
+        assert_eq!(book.next_crossed_level(Side::Buy, 101.0), None);
+        // It comes back: the new quantity is real, none of it ours.
+        book.apply_changes(2 * NS_PER_MS, &[change(Side::Sell, 101.0, 2.0)]);
+        assert_eq!(
+            book.next_crossed_level(Side::Buy, 101.0),
+            Some((LevelKey::new(Side::Sell, 101.0), 2.0))
+        );
     }
 
     #[test]
