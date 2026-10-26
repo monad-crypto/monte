@@ -481,7 +481,7 @@ class StrategySimulationTests(unittest.TestCase):
                     instrument: stats["num_submit_rejects"]
                     for instrument, stats in expected_result["instr_stats"].items()
                 },
-                {"KURU.MONUSDC": 3, "PERPL.MONAUSDP": 0},
+                {"KURU.MONUSDC": 3, "PERPL.MONAUSDP": 1},
             )
             self.assertEqual(
                 {
@@ -505,7 +505,7 @@ class StrategySimulationTests(unittest.TestCase):
                     detail: reject_details.count(detail)
                     for detail in set(reject_details)
                 },
-                {"post_only_would_cross_resting_liquidity": 3},
+                {"post_only_would_cross_resting_liquidity": 4},
             )
 
     def test_kuru_coinbase_quoter_simulation_matches_fixtures(self) -> None:
@@ -538,12 +538,12 @@ class StrategySimulationTests(unittest.TestCase):
             )
             self.assert_summary_pnl_identity(result.summary)
             stats = result.summary["instr_stats"]["KURU.MONUSDC"]
-            self.assertEqual(stats["num_submit_attempts"], 222)
+            self.assertEqual(stats["num_submit_attempts"], 217)
             self.assertEqual(stats["num_cancel_successes"], 190)
-            self.assertEqual(stats["num_fills"], 31)
-            self.assertEqual(stats["ending_position"], -3_000.0)
+            self.assertEqual(stats["num_fills"], 29)
+            self.assertEqual(stats["ending_position"], -3_244.5174890000003)
             self.assertEqual(stats["ending_mark_price"], 0.018755)
-            self.assertAlmostEqual(result.summary["pnl"], 0.003000000000007219)
+            self.assertAlmostEqual(result.summary["pnl"], 0.0009522991709829398)
             self.assert_matches_path(output.actions_csv, expected_dir / "actions.csv")
             self.assert_matches_path(output.responses_csv, expected_dir / "responses.csv")
             self.assert_matches_path(output.states_csv_path, expected_dir / "states.csv")
@@ -571,9 +571,9 @@ class StrategySimulationTests(unittest.TestCase):
             with output.responses_csv.open() as handle:
                 response_rows = list(csv.DictReader(handle))
             response_types = [row["response_type"] for row in response_rows]
-            self.assertEqual(response_types.count("accepted"), 222)
+            self.assertEqual(response_types.count("accepted"), 217)
             self.assertEqual(response_types.count("cancel_accepted"), 190)
-            self.assertEqual(response_types.count("fill"), 31)
+            self.assertEqual(response_types.count("fill"), 29)
             accepted = next(
                 row for row in response_rows if row["response_type"] == "accepted"
             )
@@ -622,19 +622,19 @@ class StrategySimulationTests(unittest.TestCase):
             )
             self.assert_summary_pnl_identity(result.summary)
             stats = result.summary["instr_stats"]["KURU.MONUSDC"]
-            # A modify is a submit attempt and a cancel attempt: 18 plain
+            # A modify is a submit attempt and a cancel attempt: 17 plain
             # submits and 7 plain cancels alongside 174 modifies.
-            self.assertEqual(stats["num_submit_attempts"], 192)
+            self.assertEqual(stats["num_submit_attempts"], 191)
             self.assertEqual(stats["num_cancel_attempts"], 181)
-            # Five rejected new orders: three post-only crossings and two
+            # Four rejected new orders: three post-only crossings and one
             # whose parent had already left the book. Only the first three
             # count toward the submit-reject policy, but the summary counts
             # every rejected response.
-            self.assertEqual(stats["num_submit_rejects"], 5)
+            self.assertEqual(stats["num_submit_rejects"], 4)
             self.assertEqual(stats["num_cancel_rejects"], 0)
             self.assertEqual(stats["num_fills"], 7)
             self.assertEqual(stats["aggr_volume"], 0.0)
-            self.assertEqual(stats["ending_position"], -3_000.0)
+            self.assertEqual(stats["ending_position"], -3_979.942348)
             self.assert_matches_path(output.actions_csv, expected_dir / "actions.csv")
             self.assert_matches_path(output.responses_csv, expected_dir / "responses.csv")
             self.assert_matches_path(output.states_csv_path, expected_dir / "states.csv")
@@ -682,7 +682,7 @@ class StrategySimulationTests(unittest.TestCase):
                 },
                 {
                     "post_only_would_cross_resting_liquidity": 3,
-                    "replaced order already left the book": 2,
+                    "replaced order already left the book": 1,
                 },
             )
             # Each modify cancels its parent, so almost every cancel
@@ -698,7 +698,7 @@ class StrategySimulationTests(unittest.TestCase):
                 if row["response_type"] == "cancel_accepted"
             }
             self.assertEqual(len(cancel_action_ids), 7)
-            self.assertEqual(len(cancel_accepted_ids - cancel_action_ids), 172)
+            self.assertEqual(len(cancel_accepted_ids - cancel_action_ids), 173)
 
     def test_kuru_coinbase_levels_quoter_simulation_matches_fixtures(self) -> None:
         cargo = shutil.which("cargo")
@@ -785,11 +785,11 @@ class StrategySimulationTests(unittest.TestCase):
             {
                 (0, 3): 2,  # the opening ladders
                 (1, 0): 6,  # out by one, or a sell pulled at max_position
-                (0, 1): 12,  # back in from num_levels - 1, or a refill
-                (1, 1): 20,  # in by one from a full ladder
-                (2, 1): 4,  # out by two from a full ladder
+                (0, 1): 8,  # back in from num_levels - 1, or a refill
+                (1, 1): 21,  # in by one from a full ladder
+                (2, 1): 3,  # out by two from a full ladder
                 (2, 2): 1,  # in by two
-                (2, 3): 1,  # every order stale: rebuilt
+                (2, 3): 2,  # every order stale: rebuilt
             },
         )
         # The depth quoter only moves when its grid level changes, so it
@@ -797,7 +797,7 @@ class StrategySimulationTests(unittest.TestCase):
         cancels = Counter(
             row["actor_id"] for row in action_rows if row["action_type"] == "cancel"
         )
-        self.assertEqual(cancels[depth_id], 38)
+        self.assertEqual(cancels[depth_id], 39)
         self.assertEqual(sum(cancels.values()) - cancels[depth_id], 195)
 
     def test_kuru_coinbase_multi_strategy_simulation_keeps_liquidity_separate(self) -> None:
@@ -983,18 +983,18 @@ class StrategySimulationTests(unittest.TestCase):
             )
             self.assert_summary_pnl_identity(result.summary)
             stats = result.summary["instr_stats"]["PERPL.MONAUSDP"]
-            self.assertEqual(stats["num_submit_attempts"], 579)
-            self.assertEqual(stats["num_cancel_successes"], 556)
+            self.assertEqual(stats["num_submit_attempts"], 598)
+            self.assertEqual(stats["num_cancel_successes"], 576)
             self.assertEqual(stats["num_fills"], 21)
-            self.assertEqual(stats["ending_position"], 100.0)
+            self.assertEqual(stats["ending_position"], 8.0)
             self.assertEqual(stats["ending_mark_price"], 0.018885)
-            self.assertAlmostEqual(result.summary["pnl"], -0.06829999999999958)
+            self.assertAlmostEqual(result.summary["pnl"], -0.06737999999999988)
             self.assert_matches_path(output.actions_csv, expected_dir / "actions.csv")
             self.assert_matches_path(output.responses_csv, expected_dir / "responses.csv")
             self.assert_matches_path(output.states_csv_path, expected_dir / "states.csv")
             with output.actions_csv.open() as handle:
                 action_rows = list(csv.DictReader(handle))
-            self.assertEqual(len(action_rows), 1136)
+            self.assertEqual(len(action_rows), 1175)
             self.assertEqual({row["actor_type"] for row in action_rows}, {"Quoter"})
             self.assertEqual({row["prod_strategy_id"] for row in action_rows}, {"0"})
             self.assertEqual({row["instrument"] for row in action_rows}, {"PERPL.MONAUSDP"})
@@ -1027,8 +1027,8 @@ class StrategySimulationTests(unittest.TestCase):
             with output.responses_csv.open() as handle:
                 response_rows = list(csv.DictReader(handle))
             response_types = [row["response_type"] for row in response_rows]
-            self.assertEqual(response_types.count("accepted"), 579)
-            self.assertEqual(response_types.count("cancel_accepted"), 556)
+            self.assertEqual(response_types.count("accepted"), 598)
+            self.assertEqual(response_types.count("cancel_accepted"), 576)
             self.assertEqual(response_types.count("fill"), 21)
             self.assertEqual({row["prod_strategy_id"] for row in response_rows}, {"0"})
             accepted = next(
@@ -1116,12 +1116,12 @@ class StrategySimulationTests(unittest.TestCase):
             expected_result = self.load_result_fixture(expected_dir, completed.stdout)
             self.assert_summary_pnl_identity(expected_result)
             stats = expected_result["instr_stats"]["KURU.MONUSDC"]
-            self.assertEqual(stats["num_submit_attempts"], 1066)
-            self.assertEqual(stats["num_cancel_successes"], 1046)
-            self.assertEqual(stats["num_fills"], 22)
-            self.assertEqual(stats["ending_position"], -116_946.857478)
+            self.assertEqual(stats["num_submit_attempts"], 1022)
+            self.assertEqual(stats["num_cancel_successes"], 1009)
+            self.assertEqual(stats["num_fills"], 24)
+            self.assertEqual(stats["ending_position"], -113_332.436153)
             self.assertEqual(stats["ending_mark_price"], 0.0188635)
-            self.assertAlmostEqual(expected_result["pnl"], -7.2513345853367355)
+            self.assertAlmostEqual(expected_result["pnl"], -7.5842082847461825)
             self.assert_matches_fixture(tmp_path, expected_dir, "actions.csv")
             self.assert_matches_fixture(tmp_path, expected_dir, "responses.csv")
             self.assert_matches_fixture(tmp_path, expected_dir, "states.csv")
@@ -1230,25 +1230,25 @@ class StrategySimulationTests(unittest.TestCase):
                 expected_summary["strategies"]["edge_3"]["instr_stats"]["KURU.MONUSDC"][
                     "num_submit_attempts"
                 ],
-                171,
+                172,
             )
             self.assertEqual(
                 expected_summary["strategies"]["edge_3_prop_improve_0_2"]["instr_stats"][
                     "KURU.MONUSDC"
                 ]["num_submit_attempts"],
-                123,
+                125,
             )
             self.assertEqual(
                 expected_summary["strategies"]["edge_3_submit_then_cancel"]["instr_stats"][
                     "KURU.MONUSDC"
                 ]["num_submit_attempts"],
-                128,
+                129,
             )
             self.assertEqual(
                 expected_summary["strategies"]["edge_5"]["instr_stats"]["KURU.MONUSDC"][
                     "num_submit_attempts"
                 ],
-                227,
+                236,
             )
             for case_name in [
                 "edge_3",

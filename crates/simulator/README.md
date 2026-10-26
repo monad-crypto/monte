@@ -76,8 +76,11 @@ price:
 - A simulated buy order fills when a sell trade prints below the buy order's
   price.
 
-Trade-through fills execute at the simulated order's limit price and fill the
-remaining size of every crossed simulated order in simulator sequence order.
+Trade-through fills execute at the simulated order's limit price. They fill
+crossed simulated orders best price first, in simulator sequence order within a
+price, up to the trade's quantity: the taker would have met our better price
+before the one it printed at, but only for the size it traded. Filling the whole
+order on a small print would invent volume.
 
 Second, a same-price trade can fill simulated orders only when queue position
 says the trade reached them. For order-identified trade updates, such as Kuru

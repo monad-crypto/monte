@@ -203,6 +203,8 @@ fn front_order_fills_from_trade_without_creating_market_data() {
     );
 }
 
+/// A taker printing at a worse price would have met our better one first,
+/// but only for the size it traded.
 #[test]
 fn passive_order_fills_when_trade_prints_through_its_price() {
     let mut simulator = simulator(0, 0);
@@ -230,12 +232,52 @@ fn passive_order_fills_when_trade_prints_through_its_price() {
             liquidity: FillLiquidity::Passive,
             side: Side::Sell,
             price: 100.0,
-            quantity: 10.0,
+            quantity: 4.0,
             fee_quote: 0.0,
             transaction_hash: None,
         }]
     );
-    assert!(simulator.live_order(&local_order_id).is_none());
+    assert_eq!(
+        simulator
+            .live_order(&local_order_id)
+            .unwrap()
+            .remaining_size,
+        6.0
+    );
+}
+
+#[test]
+fn trade_through_fills_best_price_first_up_to_the_trade_quantity() {
+    let mut simulator = simulator(0, 0);
+    simulator
+        .submit_order(1, GenericOrder::new("ask-1", Side::Sell, 100.5, 3.0))
+        .unwrap();
+    simulator
+        .submit_order(1, GenericOrder::new("ask-2", Side::Sell, 100.0, 3.0))
+        .unwrap();
+    simulator
+        .submit_order(1, GenericOrder::new("ask-3", Side::Sell, 100.0, 3.0))
+        .unwrap();
+    simulator.advance_to(1);
+    simulator.poll_events();
+
+    simulator.on_trade_update(
+        &InstrumentId::from("KURU.MONUSDC"),
+        &TradeUpdate::new(2, Side::Buy, 101.0, 4.0),
+    );
+    assert_eq!(
+        filled_quantities(&simulator.poll_events()),
+        vec![("ask-2".to_owned(), 3.0), ("ask-3".to_owned(), 1.0)]
+    );
+
+    simulator.on_trade_update(
+        &InstrumentId::from("KURU.MONUSDC"),
+        &TradeUpdate::new(3, Side::Buy, 101.0, 4.0),
+    );
+    assert_eq!(
+        filled_quantities(&simulator.poll_events()),
+        vec![("ask-3".to_owned(), 2.0), ("ask-1".to_owned(), 2.0)]
+    );
 }
 
 #[test]

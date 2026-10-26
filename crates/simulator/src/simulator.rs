@@ -618,7 +618,7 @@ impl OrderBookExchangeSimulator {
             self.fill_level_trade(update.timestamp, resting_side, update.price, update.size);
             return;
         }
-        self.fill_trade_through_orders(update.timestamp, resting_side, update.price);
+        self.fill_trade_through_orders(update.timestamp, resting_side, update.price, update.size);
         self.fill_front_orders(update.timestamp, resting_side, update.price, update.size);
     }
 
@@ -668,7 +668,12 @@ impl OrderBookExchangeSimulator {
     ) {
         self.advance_to(trade_update.timestamp);
         let resting_side = opposite_side(trade_update.side);
-        self.fill_trade_through_orders(trade_update.timestamp, resting_side, trade_update.price);
+        self.fill_trade_through_orders(
+            trade_update.timestamp,
+            resting_side,
+            trade_update.price,
+            trade_update.size,
+        );
         self.fill_queue_at_trade_price(
             trade_update.timestamp,
             resting_side,
@@ -859,36 +864,62 @@ impl OrderBookExchangeSimulator {
         }
     }
 
+    /// A trade priced through orders of ours fills them best price first, up
+    /// to the trade's quantity: the taker would have met our better price
+    /// before the one it printed at, but only for the size it traded.
     fn fill_trade_through_orders(
         &mut self,
         timestamp: Timestamp,
         resting_side: Side,
         trade_price: f64,
+        trade_quantity: f64,
     ) {
-        let mut candidates = self
-            .live_orders
-            .iter()
-            .filter_map(|(local_order_id, order)| {
-                (order.side == resting_side
-                    && trade_price_crosses_order(order.side, trade_price, order.price))
-                .then_some((order.sequence, local_order_id.clone(), order.price))
-            })
-            .collect::<Vec<_>>();
-        candidates.sort_by_key(|(sequence, _, _)| *sequence);
-        for (_, local_order_id, order_price) in candidates {
-            let remaining_size = self
-                .live_orders
-                .get(&local_order_id)
-                .map(|order| order.remaining_size)
-                .unwrap_or(0.0);
-            self.fill_simulated_order(
+        let mut remaining = trade_quantity;
+        for (key, local_order_id) in self.orders_traded_through(resting_side, trade_price) {
+            if remaining <= QTY_EPSILON {
+                break;
+            }
+            remaining -= self.fill_simulated_order(
                 timestamp,
                 &local_order_id,
-                order_price,
-                remaining_size,
+                key.price(),
+                remaining,
                 FillLiquidity::Passive,
             );
         }
+    }
+
+    /// Our orders on `resting_side` that a trade at `trade_price` printed
+    /// through, best price first and in sequence order within a price.
+    fn orders_traded_through(
+        &self,
+        resting_side: Side,
+        trade_price: f64,
+    ) -> Vec<(LevelKey, InternalOrderId)> {
+        let mut crossed = self
+            .live_orders
+            .iter()
+            .filter(|(_, order)| {
+                order.side == resting_side
+                    && trade_price_crosses_order(order.side, trade_price, order.price)
+            })
+            .map(|(local_order_id, order)| {
+                (
+                    LevelKey::new(order.side, order.price),
+                    order.sequence,
+                    local_order_id.clone(),
+                )
+            })
+            .collect::<Vec<_>>();
+        // Keys ascend with price on both sides: bids go in reverse, best first.
+        crossed.sort_by(|left, right| match resting_side {
+            Side::Buy => right.0.cmp(&left.0).then(left.1.cmp(&right.1)),
+            Side::Sell => left.0.cmp(&right.0).then(left.1.cmp(&right.1)),
+        });
+        crossed
+            .into_iter()
+            .map(|(key, _, local_order_id)| (key, local_order_id))
+            .collect()
     }
 
     fn fill_front_orders(

@@ -2,7 +2,7 @@
 //! See "Level Venues" in the README.
 
 use super::{LevelKey, LevelQueuePosition, OrderBookExchangeSimulator};
-use crate::util::{QTY_EPSILON, trade_price_crosses_order};
+use crate::util::QTY_EPSILON;
 use algo_mm_core::{Side, Timestamp};
 use algo_mm_engine::BookSnapshot;
 use algo_mm_execution::FillLiquidity;
@@ -59,31 +59,12 @@ impl OrderBookExchangeSimulator {
         if !(price > 0.0 && quantity > 0.0) {
             return;
         }
-        let mut crossed = self
-            .live_orders
-            .iter()
-            .filter(|(_, order)| {
-                order.side == resting_side
-                    && trade_price_crosses_order(order.side, price, order.price)
-            })
-            .map(|(local_order_id, order)| {
-                (
-                    LevelKey::new(order.side, order.price),
-                    order.sequence,
-                    local_order_id.clone(),
-                )
-            })
-            .collect::<Vec<_>>();
-        // Keys ascend with price on both sides: bids go in reverse, best first.
-        crossed.sort_by(|left, right| match resting_side {
-            Side::Buy => right.0.cmp(&left.0).then(left.1.cmp(&right.1)),
-            Side::Sell => left.0.cmp(&right.0).then(left.1.cmp(&right.1)),
-        });
+        let crossed = self.orders_traded_through(resting_side, price);
         // The taker took these levels on its way to the price it printed at,
         // as `LevelBook::apply_trade` records for the levels themselves, so
         // nothing real is left ahead of an order of ours on them. This holds
         // whether or not the trade had the quantity left to fill the order.
-        for (_, _, local_order_id) in &crossed {
+        for (_, local_order_id) in &crossed {
             if let Some(order) = self.live_orders.get_mut(local_order_id)
                 && let Some(position) = order.level_queue.as_mut()
             {
@@ -91,7 +72,7 @@ impl OrderBookExchangeSimulator {
             }
         }
         let mut remaining = quantity;
-        for (key, _, local_order_id) in crossed {
+        for (key, local_order_id) in crossed {
             if remaining <= QTY_EPSILON {
                 break;
             }
