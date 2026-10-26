@@ -618,8 +618,13 @@ impl OrderBookExchangeSimulator {
             self.fill_level_trade(update.timestamp, resting_side, update.price, update.size);
             return;
         }
-        self.fill_trade_through_orders(update.timestamp, resting_side, update.price, update.size);
-        self.fill_front_orders(update.timestamp, resting_side, update.price, update.size);
+        let remaining = self.fill_trade_through_orders(
+            update.timestamp,
+            resting_side,
+            update.price,
+            update.size,
+        );
+        self.fill_front_orders(update.timestamp, resting_side, update.price, remaining);
     }
 
     fn on_trade_order_update(&mut self, update: &MarketDataUpdate) -> bool {
@@ -668,7 +673,7 @@ impl OrderBookExchangeSimulator {
     ) {
         self.advance_to(trade_update.timestamp);
         let resting_side = opposite_side(trade_update.side);
-        self.fill_trade_through_orders(
+        let simulated_quantity = self.fill_trade_through_orders(
             trade_update.timestamp,
             resting_side,
             trade_update.price,
@@ -679,6 +684,7 @@ impl OrderBookExchangeSimulator {
             resting_side,
             trade_update.price,
             trade_update.size,
+            simulated_quantity,
             traded_order_id,
         );
         self.apply_trade_order_source_update(order_update);
@@ -866,14 +872,16 @@ impl OrderBookExchangeSimulator {
 
     /// A trade priced through orders of ours fills them best price first, up
     /// to the trade's quantity: the taker would have met our better price
-    /// before the one it printed at, but only for the size it traded.
+    /// before the one it printed at, but only for the size it traded. Returns
+    /// what is left of the trade for orders of ours at the price it printed
+    /// at, so one print cannot fill more of ours than it traded.
     fn fill_trade_through_orders(
         &mut self,
         timestamp: Timestamp,
         resting_side: Side,
         trade_price: f64,
         trade_quantity: f64,
-    ) {
+    ) -> f64 {
         let mut remaining = trade_quantity;
         for (key, local_order_id) in self.orders_traded_through(resting_side, trade_price) {
             if remaining <= QTY_EPSILON {
@@ -887,6 +895,7 @@ impl OrderBookExchangeSimulator {
                 FillLiquidity::Passive,
             );
         }
+        remaining
     }
 
     /// Our orders on `resting_side` that a trade at `trade_price` printed
@@ -960,12 +969,18 @@ impl OrderBookExchangeSimulator {
         }
     }
 
+    /// Walks the level's queue for a trade of `quantity`. Real orders are
+    /// reduced by what the trade really took from them, while orders of ours
+    /// share `simulated_quantity` with whatever the trade already filled
+    /// through a better price of ours, so one print cannot fill more of ours
+    /// than it traded.
     fn fill_queue_at_trade_price(
         &mut self,
         timestamp: Timestamp,
         resting_side: Side,
         price: f64,
         quantity: f64,
+        simulated_quantity: f64,
         target_order_id: Option<&OrderId>,
     ) {
         if quantity <= QTY_EPSILON {
@@ -974,6 +989,7 @@ impl OrderBookExchangeSimulator {
         let key = LevelKey::new(resting_side, price);
         let entries = self.level_queue_entries(key);
         let mut remaining_trade_size = quantity;
+        let mut remaining_simulated_size = simulated_quantity;
         for entry in entries {
             if remaining_trade_size <= QTY_EPSILON {
                 break;
@@ -984,10 +1000,11 @@ impl OrderBookExchangeSimulator {
                         timestamp,
                         &local_order_id,
                         price,
-                        remaining_trade_size,
+                        remaining_trade_size.min(remaining_simulated_size),
                         FillLiquidity::Passive,
                     );
                     remaining_trade_size -= fill_quantity;
+                    remaining_simulated_size -= fill_quantity;
                 }
                 QueueEntry::Real(order_id) => {
                     if target_order_id.is_none()

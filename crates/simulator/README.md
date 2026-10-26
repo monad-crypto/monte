@@ -80,7 +80,11 @@ Trade-through fills execute at the simulated order's limit price. They fill
 crossed simulated orders best price first, in simulator sequence order within a
 price, up to the trade's quantity: the taker would have met our better price
 before the one it printed at, but only for the size it traded. Filling the whole
-order on a small print would invent volume.
+order on a small print would invent volume. What a print spends on orders of
+ours above its price is not there to spend again on ours at its price, so no
+print fills more of ours than it traded. The real order a trade names still
+gives up everything the trade took from it, so the simulator's book keeps
+following the source feed.
 
 Second, a same-price trade can fill simulated orders only when queue position
 says the trade reached them. For order-identified trade updates, such as Kuru

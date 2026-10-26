@@ -280,6 +280,53 @@ fn trade_through_fills_best_price_first_up_to_the_trade_quantity() {
     );
 }
 
+/// A print fills our better price and the price it printed at out of one
+/// quantity, so it cannot fill more of ours than it traded.
+#[test]
+fn trade_through_and_same_price_fills_share_the_trade_quantity() {
+    let mut simulator = simulator(0, 0);
+    simulator
+        .submit_order(1, GenericOrder::new("ask-through", Side::Sell, 100.0, 10.0))
+        .unwrap();
+    simulator
+        .submit_order(1, GenericOrder::new("ask-at", Side::Sell, 101.0, 10.0))
+        .unwrap();
+    simulator.advance_to(1);
+    simulator.poll_order_events();
+
+    simulator.on_trade_update(
+        &InstrumentId::from("KURU.MONUSDC"),
+        &TradeUpdate::new(2, Side::Buy, 101.0, 4.0),
+    );
+    assert_eq!(
+        filled_quantities(&simulator.poll_order_events()),
+        vec![("ask-through".to_owned(), 4.0)]
+    );
+}
+
+/// The same holds for an order-identified trade, and the real order it names
+/// still gives up everything the trade really took from it.
+#[test]
+fn order_trade_through_leaves_nothing_for_our_order_at_the_trade_price() {
+    let mut simulator = simulator(0, 0);
+    simulator
+        .submit_order(1, GenericOrder::new("sim-through", Side::Sell, 99.0, 10.0))
+        .unwrap();
+    simulator
+        .submit_order(1, GenericOrder::new("sim-at", Side::Sell, 100.0, 10.0))
+        .unwrap();
+    simulator.advance_to(1);
+    simulator.poll_order_events();
+    add_real_order(&mut simulator, 2, Side::Sell, 100.0, "A", 3.0);
+
+    simulator.on_market_data_update(&kuru_trade_order_update(3, Side::Buy, 100.0, 4.0, "A", 0.0));
+    assert_eq!(
+        filled_quantities(&simulator.poll_order_events()),
+        vec![("sim-through".to_owned(), 4.0)]
+    );
+    assert!(simulator.real_queue(Side::Sell, 100.0).is_empty());
+}
+
 #[test]
 fn fill_event_waits_for_positive_fill_delta() {
     let mut simulator = OrderBookExchangeSimulator::new(
