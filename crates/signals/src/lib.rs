@@ -76,6 +76,12 @@ pub trait Signal {
 
     /// Resolves each `Dependency` the signal reads through. The graph calls this
     /// once, after building its context and before any callback.
+    ///
+    /// Resolved indices hold for the graph's lifetime because the graph never
+    /// adds, removes, or reorders signals. Any change that rebuilds the
+    /// context's index map must call this again on every signal: indices
+    /// follow topological order, so one insertion can shift the rest, and a
+    /// stale index reads the wrong signal rather than panicking.
     fn resolve_dependencies(&mut self, _ctx: &SignalContext) {}
 
     fn on_book_update(&mut self, _ctx: &SignalContext, _event: &FeedBookUpdate) -> SignalUpdate {
