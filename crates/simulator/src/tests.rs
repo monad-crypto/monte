@@ -1467,6 +1467,53 @@ fn hellotrade_trade_through_fills_up_to_the_trade_quantity() {
     assert!((fills[1].1 - 0.00050001).abs() < 1e-12);
 }
 
+/// A taker that printed through our prices took what rested on them on the
+/// way, whether or not it had the quantity left to fill our order there.
+#[test]
+fn hellotrade_trade_through_clears_the_quantity_ahead() {
+    let mut simulator = hellotrade_simulator();
+    hellotrade_image(
+        &mut simulator,
+        1,
+        &[(100.0, 5.0), (99.0, 4.0), (98.0, 1.0)],
+        &[(101.0, 1.0)],
+    );
+    simulator
+        .submit_order(2, GenericOrder::new("top", Side::Buy, 100.0, 10.0))
+        .unwrap();
+    simulator
+        .submit_order(2, GenericOrder::new("next", Side::Buy, 99.0, 10.0))
+        .unwrap();
+    simulator.advance_to(2);
+    simulator.poll_events();
+    assert_eq!(ahead(&simulator, "top"), Some(5.0));
+    assert_eq!(ahead(&simulator, "next"), Some(4.0));
+
+    // The print at 98.5 only has the quantity to fill the better order.
+    hellotrade_trade(&mut simulator, 3, Side::Sell, 98.5, 1.0);
+    assert_eq!(
+        filled_quantities(&simulator.poll_events()),
+        vec![("top".to_owned(), 1.0)]
+    );
+    assert_eq!(ahead(&simulator, "top"), Some(0.0));
+    assert_eq!(ahead(&simulator, "next"), Some(0.0));
+
+    // The next image's quantity joined behind us, so the trade that takes it
+    // reaches our order.
+    hellotrade_image(
+        &mut simulator,
+        4,
+        &[(100.0, 2.0), (99.0, 4.0), (98.0, 1.0)],
+        &[(101.0, 1.0)],
+    );
+    assert_eq!(ahead(&simulator, "top"), Some(0.0));
+    hellotrade_trade(&mut simulator, 5, Side::Sell, 100.0, 2.0);
+    assert_eq!(
+        filled_quantities(&simulator.poll_events()),
+        vec![("top".to_owned(), 2.0)]
+    );
+}
+
 /// An order at a better price than any level is at the front; one beyond
 /// the deepest level shown waits to see its level before it has a place.
 #[test]

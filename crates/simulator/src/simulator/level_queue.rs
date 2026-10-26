@@ -80,6 +80,15 @@ impl LevelQueuePosition {
         }
     }
 
+    /// The order's level was traded through, so the taker took everything
+    /// real on it on the way to the price it printed at.
+    pub(super) fn cleared() -> Self {
+        Self::InView {
+            ahead: 0.0,
+            level_quantity: 0.0,
+        }
+    }
+
     /// A trade of `quantity` at the order's price. It takes the quantity
     /// ahead first; returns how much of it reached the order.
     pub(super) fn on_trade(&mut self, quantity: f64) -> f64 {

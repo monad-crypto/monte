@@ -1391,9 +1391,10 @@ impl OrderBookExchangeSimulator {
     }
 
     /// A trade on a level venue. A trade priced through orders of ours fills
-    /// them best price first, up to the trade's quantity: the venue's taker
-    /// would have reached our better price before the one it printed at. A
-    /// trade at an order's price takes the quantity ahead of it first.
+    /// them best price first, up to the trade's quantity, and clears the
+    /// quantity ahead of them: the venue's taker would have reached our
+    /// better price, and taken what rested there, before the one it printed
+    /// at. A trade at an order's price takes the quantity ahead of it first.
     fn fill_level_trade(
         &mut self,
         timestamp: Timestamp,
@@ -1427,6 +1428,17 @@ impl OrderBookExchangeSimulator {
             Side::Buy => right.0.cmp(&left.0).then(left.1.cmp(&right.1)),
             Side::Sell => left.0.cmp(&right.0).then(left.1.cmp(&right.1)),
         });
+        // The taker took these levels on its way to the price it printed at,
+        // as `LevelBook::apply_trade` records for the levels themselves, so
+        // nothing real is left ahead of an order of ours on them. This holds
+        // whether or not the trade had the quantity left to fill the order.
+        for (_, _, local_order_id) in &crossed {
+            if let Some(order) = self.live_orders.get_mut(local_order_id)
+                && let Some(position) = order.level_queue.as_mut()
+            {
+                *position = LevelQueuePosition::cleared();
+            }
+        }
         let mut remaining = quantity;
         for (key, _, local_order_id) in crossed {
             if remaining <= QTY_EPSILON {

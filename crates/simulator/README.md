@@ -154,7 +154,9 @@ own orders are never part of either.
 - A trade priced through orders of ours fills them best price first, up to the
   trade's quantity: the taker would have met our better price before the one it
   printed at, but only for the size it traded. Filling the whole order on a
-  tiny print would invent volume.
+  tiny print would invent volume. It leaves nothing ahead of them either: the
+  taker took what rested at those prices on the way, whether or not it had the
+  quantity left to fill ours.
 - When a book message arrives, the level's drop that trades since the last one
   do not explain was canceled. A rise is orders joining behind ours.
 - The share of a cancel that was ahead of ours is `(ahead / level) ^ k`, with
