@@ -1,14 +1,14 @@
 {
   "default_tick_size": 0.01,
-  "end_ns": 1792966939000000000,
+  "end_ns": 1792966999000000000,
   "instruments": [
     "BINANCE.BTCUSDT"
   ],
   "market_data_root": "tests/fixtures/market_data",
   "output": {
-    "actions_csv": "tests/fixtures/simulations/binance_btcusdt_2026-10-25_222120_222220/actions.csv",
-    "responses_csv": "tests/fixtures/simulations/binance_btcusdt_2026-10-25_222120_222220/responses.csv",
-    "states_csv": "tests/fixtures/simulations/binance_btcusdt_2026-10-25_222120_222220/states.csv"
+    "actions_csv": "tests/fixtures/simulations/binance_btcusdt_2026-10-25_222220_222320/actions.csv",
+    "responses_csv": "tests/fixtures/simulations/binance_btcusdt_2026-10-25_222220_222320/responses.csv",
+    "states_csv": "tests/fixtures/simulations/binance_btcusdt_2026-10-25_222220_222320/states.csv"
   },
   "simulator": {
     "cancel_latency_to_md_ms": 50,
@@ -16,7 +16,7 @@
     "instrument": "BINANCE.BTCUSDT",
     "submit_latency_to_md_ms": 50
   },
-  "start_ns": 1792966880000000000,
+  "start_ns": 1792966940000000000,
   "strategy_path": "strategy.json",
   "tick_sizes": {
     "BINANCE.BTCUSDT": 0.01

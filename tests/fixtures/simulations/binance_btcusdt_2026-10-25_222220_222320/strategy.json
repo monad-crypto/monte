@@ -1,13 +1,13 @@
 {
   "actors": [
     {
-      "id": "Quoter:e796b84080aedb26",
+      "id": "Quoter:f02028919c2a42bc",
       "type": "Quoter",
       "valuation": "Midpoint:8ded1aca1b8d5e05",
       "instrument": "BINANCE.BTCUSDT",
       "quantity": 0.001,
       "max_position": 0.005,
-      "baseline_edge_bps": 1,
+      "baseline_edge_bps": 0.25,
       "prop_skew_entry": 0,
       "prop_skew_exit": 0,
       "prop_maintain": 0.5,
