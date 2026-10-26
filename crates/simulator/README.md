@@ -214,7 +214,10 @@ The venues enabled are listed in `QueueModel::for_instrument`
   posted and traded between two images; the model fills an order of ours
   resting there first, as it was there first. Twenty levels cover about $4 of
   a BTCUSDT book either side: an order of ours 0.25 bp from the midpoint is in
-  view in 99% of images, at 0.5 bp in about a third.
+  view in 99% of images, at 0.5 bp in about a third. It also prints the odd
+  trade with a zero price and size, 9 of the 12,644 in the perpetual
+  fixture's minute; the simulator ignores those rather than read one as a
+  print through everything better, which is a whole side of the book.
 
 Enabling another venue takes checking how its trades are ordered against its
 book messages. Bybit, Coinbase, Lighter and OKX send level changes rather than

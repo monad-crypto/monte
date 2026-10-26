@@ -1401,6 +1401,12 @@ impl OrderBookExchangeSimulator {
         price: f64,
         quantity: f64,
     ) {
+        // Binance has printed trades with a zero price and size, which say
+        // nothing about the book: taking them at face value would clear
+        // every level priced better, which is all of one side.
+        if !(price > 0.0 && quantity > 0.0) {
+            return;
+        }
         let mut crossed = self
             .live_orders
             .iter()

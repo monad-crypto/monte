@@ -1577,6 +1577,39 @@ fn hellotrade_post_only_and_crossing_orders_use_the_levels() {
     )));
 }
 
+/// Binance has printed trades with a zero price and size. One taken at face
+/// value would clear every level priced better, which is all of one side.
+#[test]
+fn a_level_trade_with_no_price_or_quantity_leaves_the_book_alone() {
+    let mut simulator = hellotrade_simulator();
+    hellotrade_image(&mut simulator, 1, &[(100.0, 5.0)], &[(101.0, 1.0)]);
+    simulator
+        .submit_order(2, GenericOrder::new("bid", Side::Buy, 100.0, 1.0))
+        .unwrap();
+    simulator.advance_to(2);
+    simulator.poll_events();
+
+    hellotrade_trade(&mut simulator, 3, Side::Sell, 0.0, 0.0);
+    assert_eq!(ahead(&simulator, "bid"), Some(5.0));
+    assert!(filled_quantities(&simulator.poll_events()).is_empty());
+
+    // The bids it would have cleared still reject a post-only sell.
+    simulator
+        .submit(SubmitOrderRequest {
+            timestamp: 3,
+            post_only: true,
+            price: 100.0,
+            ..submit_request("post-only", HELLOTRADE, Side::Sell)
+        })
+        .unwrap();
+    simulator.advance_to(3);
+    assert!(simulator.poll_events().iter().any(|event| matches!(
+        event,
+        OrderEvent::Rejected { reason, .. }
+            if reason == RejectReason::PostOnlyWouldCrossRestingLiquidity.id()
+    )));
+}
+
 #[test]
 fn level_cancel_ahead_exponent_must_be_positive_and_finite() {
     for exponent in [0.0, -1.0, f64::NAN, f64::INFINITY] {
