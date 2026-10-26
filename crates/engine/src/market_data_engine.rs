@@ -1129,6 +1129,29 @@ impl MarketDataEngine {
             .collect()
     }
 
+    /// `aggregate_books` for only the named instruments. A side's levels are
+    /// rebuilt whenever it changes, so building a deep book nobody reads costs
+    /// more than the reads themselves.
+    pub fn aggregate_books_for<'a>(
+        &self,
+        instruments: impl IntoIterator<Item = &'a InstrumentId>,
+    ) -> BTreeMap<InstrumentId, BookEvent> {
+        let mut books = BTreeMap::new();
+        for instrument in instruments {
+            if books.contains_key(instrument) {
+                continue;
+            }
+            if let Some(feed) = self
+                .feeds
+                .get(instrument)
+                .filter(|feed| feed.has_book_data())
+            {
+                books.insert(instrument.clone(), feed.to_book_event());
+            }
+        }
+        books
+    }
+
     /// Whether `instrument`'s feed can be priced against: seeded, not marked
     /// stale, not marked gapped, and not crossed. An unknown instrument has no
     /// feed, so it is not valid. docs/architecture/feed-validity.md lists every
@@ -1329,6 +1352,67 @@ mod depth_cap_tests {
             engine("COINBASE.ETHUSD", Some(0.0))
                 .max_book_depth_bps_for(&InstrumentId::from("COINBASE.ETHUSD")),
             None
+        );
+    }
+}
+
+#[cfg(test)]
+mod aggregate_books_for_tests {
+    use super::*;
+    use crate::BookSnapshot;
+    use algo_mm_config::FeedConfig;
+    use algo_mm_feed::FeedBookLevel;
+    use serde_json::json;
+
+    fn engine(instruments: &[&str]) -> MarketDataEngine {
+        let feeds: Vec<FeedConfig> = instruments
+            .iter()
+            .map(|instrument| {
+                serde_json::from_value(json!({"instrument": instrument})).expect("feed")
+            })
+            .collect();
+        MarketDataEngine::from_signal_configs_and_feeds(
+            &[],
+            &feeds,
+            &SignalRegistry::with_builtins(),
+        )
+        .expect("engine")
+    }
+
+    fn seed(engine: &mut MarketDataEngine, instrument: &str) {
+        engine.on_book_snapshot(BookSnapshot {
+            timestamp: 1,
+            instrument: InstrumentId::from(instrument),
+            bids: vec![FeedBookLevel::aggregate(100.0, 1.0)],
+            asks: vec![FeedBookLevel::aggregate(101.0, 2.0)],
+        });
+    }
+
+    /// Only the named instruments with book data, each once, matching what
+    /// `aggregate_books` holds for them.
+    #[test]
+    fn builds_only_the_named_books() {
+        let mut engine = engine(&["KURU.MONUSDC", "COINBASE.MONUSD", "KURU2.WETHUSDC"]);
+        seed(&mut engine, "KURU.MONUSDC");
+        seed(&mut engine, "COINBASE.MONUSD");
+        let named = [
+            InstrumentId::from("KURU.MONUSDC"),
+            InstrumentId::from("KURU.MONUSDC"),
+            InstrumentId::from("KURU2.WETHUSDC"),
+            InstrumentId::from("UNKNOWN.FEED"),
+        ];
+
+        let books = engine.aggregate_books_for(&named);
+
+        assert_eq!(
+            books.keys().collect::<Vec<_>>(),
+            vec![&InstrumentId::from("KURU.MONUSDC")]
+        );
+        assert_eq!(
+            books.get(&InstrumentId::from("KURU.MONUSDC")),
+            engine
+                .aggregate_books()
+                .get(&InstrumentId::from("KURU.MONUSDC"))
         );
     }
 }
