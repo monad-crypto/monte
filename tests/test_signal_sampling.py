@@ -1936,7 +1936,7 @@ output_path.write_text("timestamp,value\\n1,2\\n")
         self,
     ) -> None:
         # The USD-M trade stream prints the odd trade with a zero price and
-        # size; this window holds four of them.
+        # size; this window holds four of them, which replay drops.
         instrument = "BINANCE.ETHUSDTP"
         bp = BookField(instrument, "bid", "price", 0)
         bq = BookField(instrument, "bid", "quantity", 0)

@@ -10,7 +10,7 @@
 use super::continuation::ReplayContinuation;
 use super::segments::Segments;
 use crate::avro_files::{discover_avro_files, ensure_partition_covers_end};
-use crate::level_events::{ArchivedTradeSide, Level, LevelChange};
+use crate::level_events::{ArchivedTradeSide, Level, LevelChange, is_print};
 use algo_mm_core::{InstrumentId, Side, Timestamp};
 use algo_mm_engine::{BookSnapshot, MarketDataPacket, MarketDataUpdate};
 use algo_mm_feed::{BookUpdate, FeedBookLevel, MultiLevelBookUpdate, TradeUpdate};
@@ -120,6 +120,7 @@ impl LevelEvent {
                     MultiLevelBookUpdate::new(timestamp, updates),
                 )])
             }
+            LevelEventKind::Trade { price, size, .. } if !is_print(price, size) => Ok(Vec::new()),
             LevelEventKind::Trade { side, price, size } => {
                 Ok(vec![MarketDataUpdate::trade_update(
                     instrument,

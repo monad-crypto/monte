@@ -1,6 +1,6 @@
 use crate::background_avro_writer::BackgroundAvroWriter;
 use crate::config_refresh::{recv_refresh, spawn_config_watcher};
-use crate::level_events::{ArchivedTradeSide, Level, LevelPayload, TradeExtra};
+use crate::level_events::{ArchivedTradeSide, Level, LevelPayload, TradeExtra, is_print};
 use crate::live_publish::{BestEffortNatsPublisher, LiveEnvelopeMeta, new_publisher_session_id};
 use crate::recorder_common::{
     AvroCodecChoice, ShutdownSignal, env_var_any, now_timestamp_ns, optional_long_value,
@@ -343,6 +343,12 @@ impl CategoryApp {
         if timestamp_ns < self.min_event_timestamp_ns {
             return Ok(());
         }
+        let price = parse_decimal_f64(VENUE, &trade.price, "trade price")?;
+        let size = parse_decimal_f64(VENUE, &trade.quantity, "trade quantity")?;
+        // Neither archived nor published, so it takes no sequence number.
+        if !is_print(price, size) {
+            return Ok(());
+        }
         market.append_event(BinanceEvent {
             timestamp_ns,
             received_timestamp_ns,
@@ -351,8 +357,8 @@ impl CategoryApp {
             source_sequence: Some(trade.trade_id),
             payload: BinancePayload::Trade {
                 side: side_from_buyer_is_maker(trade.buyer_is_maker),
-                price: parse_decimal_f64(VENUE, &trade.price, "trade price")?,
-                size: parse_decimal_f64(VENUE, &trade.quantity, "trade quantity")?,
+                price,
+                size,
                 trade_id: trade.trade_id.to_string(),
                 extra: BinanceTradeExtra {
                     buyer_is_maker: trade.buyer_is_maker,

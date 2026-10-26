@@ -75,6 +75,18 @@ fn l2_update_with_no_changes_emits_no_updates() {
     );
 }
 
+#[test]
+fn trade_with_no_price_or_size_emits_no_updates() {
+    assert!(
+        updates(LevelEventKind::Trade {
+            side: Side::Buy,
+            price: 0.0,
+            size: 0.0,
+        })
+        .is_empty()
+    );
+}
+
 fn trade(side: ArchivedSide) -> ArchivedPayload {
     ArchivedPayload::Trade {
         side,

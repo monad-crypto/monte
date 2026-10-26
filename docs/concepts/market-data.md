@@ -111,9 +111,12 @@ thereby sending a whole book.
 | OKX | `books` and `trades` | One snapshot of 400 levels a side, then level deltas. Before 2026-07-04 the recorder used `books5`: a snapshot of 5 levels a side every time | On subscribe only | About 10 on ETH swap, 3 on MON swap | Several |
 | Lighter | `order_book/{market_index}` and `trade/{market_index}` | One snapshot of the book, not capped by the subscription, then level deltas | On subscribe only | About 15 on ETH, 1 on MON | Several, with liquidations in the same message |
 
-Two trade details the table has no room for. Coinbase's trade `side` is the
+Three trade details the table has no room for. Coinbase's trade `side` is the
 maker side rather than the aggressor's, and replay inverts it
-(`coinbase::TRADE_SIDE`). A Lighter trade often reaches replay in the same
+(`coinbase::TRADE_SIDE`). Binance's USD-M trade stream sends the odd trade
+with a zero price and size, about 8 to 20 a minute on BTC and ETH perps; the
+recorder drops it, and replay drops any an archive from before 2026-10-26
+holds (`level_events::is_print`). A Lighter trade often reaches replay in the same
 packet as, or just before, the book update it causes; Binance, Bybit,
 HelloTrade, Lighter and OKX are the venues where that happens often enough that the feed applies
 the trade to its own book, which

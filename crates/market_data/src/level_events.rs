@@ -64,6 +64,13 @@ pub(crate) enum LevelPayload<T> {
     },
 }
 
+/// Whether a trade printed anything. Binance's USD-M trade stream sends the
+/// odd trade with a zero price and size, which says nothing about the market;
+/// the live stream and replay both drop one, so trade signals never see it.
+pub(crate) fn is_print(price: f64, size: f64) -> bool {
+    price > 0.0 && size > 0.0
+}
+
 /// A venue's trade fields beyond side, price, size and trade id.
 pub(crate) trait TradeExtra {
     fn avro_fields(self) -> Vec<(String, Value)>;
@@ -140,6 +147,7 @@ impl<T> LevelPayload<T> {
                     level: None,
                 })
                 .collect(),
+            Self::Trade { price, size, .. } if !is_print(price, size) => Vec::new(),
             Self::Trade {
                 side,
                 price,
@@ -226,6 +234,22 @@ mod tests {
         assert_eq!(
             live_trade_side(trade(Side::Buy).live_updates(maker)),
             LiveSide::Sell
+        );
+    }
+
+    #[test]
+    fn live_trade_with_no_price_or_size_publishes_nothing() {
+        let payload = LevelPayload::Trade {
+            side: Side::Buy,
+            price: 0.0,
+            size: 0.0,
+            trade_id: "1".to_string(),
+            extra: (),
+        };
+        assert!(
+            payload
+                .live_updates(ArchivedTradeSide::Aggressor)
+                .is_empty()
         );
     }
 
