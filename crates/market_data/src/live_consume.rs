@@ -18,6 +18,8 @@ use std::io::{BufRead, BufReader, Read, Write};
 use std::net::TcpStream;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
+const NATS_PAYLOAD_READ_TIMEOUT: Duration = Duration::from_secs(30);
+
 #[derive(Clone, Debug)]
 pub struct ParsedEnvelope {
     pub meta: EnvelopeMeta,
@@ -124,6 +126,11 @@ impl NatsClient {
             }
             if line == "PONG" || line == "+OK" || line.starts_with("INFO ") {
                 continue;
+            }
+            // The idle timeout only bounds waiting for a message to start. A
+            // payload split across slow reads must not fail halfway through.
+            if allow_idle_timeout && line.starts_with("MSG ") {
+                self.set_read_timeout(Some(NATS_PAYLOAD_READ_TIMEOUT))?;
             }
             if let Some(message) = self.read_message(line)? {
                 return Ok(Some(message));

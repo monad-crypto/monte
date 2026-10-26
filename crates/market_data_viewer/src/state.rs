@@ -61,8 +61,16 @@ impl SharedState {
         state.changed("status");
     }
 
+    /// The full snapshot, for `/state.json` and a client's first SSE event.
+    /// Only this one lists `available_instruments`: the catalog never changes,
+    /// so the streamed snapshots leave it out.
     pub(crate) fn snapshot(&self) -> ViewerSnapshot {
-        self.inner.lock().expect("viewer state poisoned").snapshot()
+        let mut snapshot = self.inner.lock().expect("viewer state poisoned").snapshot();
+        snapshot.available_instruments =
+            algo_mm_market_data::instrument_metadata::InstrumentMetadataCatalog::configured()
+                .map(|catalog| catalog.instruments().map(str::to_owned).collect())
+                .unwrap_or_default();
+        snapshot
     }
 
     /// Subscribe to strategy log events. Snapshots are not queued: clients poll
@@ -259,10 +267,7 @@ impl ViewerState {
 
     pub(crate) fn snapshot(&self) -> ViewerSnapshot {
         ViewerSnapshot {
-            available_instruments:
-                algo_mm_market_data::instrument_metadata::InstrumentMetadataCatalog::configured()
-                    .map(|catalog| catalog.instruments().map(str::to_owned).collect())
-                    .unwrap_or_default(),
+            available_instruments: Vec::new(),
             sequence: self.snapshot_sequence,
             now_unix_ms: unix_time_ms(),
             book_depth: self.config.book_depth,
@@ -276,6 +281,7 @@ impl ViewerState {
 
 #[derive(Clone, Serialize)]
 pub(crate) struct ViewerSnapshot {
+    #[serde(skip_serializing_if = "Vec::is_empty")]
     pub(crate) available_instruments: Vec<String>,
     pub(crate) sequence: u64,
     pub(crate) now_unix_ms: u128,

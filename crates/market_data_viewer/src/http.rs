@@ -3,13 +3,15 @@ use crate::control::send_strategy_control;
 use crate::state::{SharedState, sse_event};
 use crate::ui::{INDEX_HTML, index_html_from_source, with_read_only_tag};
 use anyhow::{Context, Result, bail};
-use std::io::{BufRead, BufReader, Write};
+use std::collections::BTreeSet;
+use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{TcpListener, TcpStream};
-use std::sync::mpsc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, mpsc};
 use std::thread;
 use std::time::{Duration, Instant};
 
-const SSE_KEEPALIVE_INTERVAL: Duration = Duration::from_secs(1);
+const SSE_KEEPALIVE_INTERVAL: Duration = Duration::from_secs(15);
 const SSE_UPDATE_INTERVAL: Duration = Duration::from_millis(50);
 /// A client that cannot take a write for this long is dropped. It reconnects
 /// and starts from a fresh snapshot.
@@ -162,33 +164,7 @@ pub(crate) fn handle_http_client(
         }
         "/events" => {
             let raw = query_param(&request.query, "instruments").unwrap_or_default();
-            let instruments: std::collections::BTreeSet<String> = raw
-                .split(',')
-                .filter(|value| !value.is_empty())
-                .map(str::to_owned)
-                .collect();
-            if instruments.len() > 256
-                || instruments.iter().any(|instrument| {
-                    instrument.len() > 128
-                        || !instrument.split_once('.').is_some_and(|(venue, symbol)| {
-                            !venue.is_empty()
-                                && !symbol.is_empty()
-                                && !symbol.contains('.')
-                                && venue
-                                    .chars()
-                                    .chain(symbol.chars())
-                                    .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-')
-                        })
-                })
-            {
-                return send_response_with_headers(
-                    &mut stream,
-                    "400 Bad Request",
-                    "text/plain",
-                    b"invalid instruments\n",
-                    &cors_headers,
-                );
-            }
+            let instruments = ladder_instruments(&raw);
             let _interest = shared.open_ladders(instruments);
             send_sse(stream, shared, &cors_headers)
         }
@@ -370,6 +346,39 @@ fn percent_decode(value: &str) -> String {
     String::from_utf8_lossy(&decoded).into_owned()
 }
 
+/// The ladders an `/events` request asks for. Malformed names are dropped
+/// rather than refusing the stream: EventSource does not retry a non-200
+/// response, so one stale name would cost the tab everything else it shows.
+pub(crate) fn ladder_instruments(raw: &str) -> BTreeSet<String> {
+    let valid = |part: &str| {
+        !part.is_empty()
+            && part.len() <= 64
+            && part
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-')
+    };
+    raw.split(',')
+        .filter(|instrument| {
+            instrument
+                .split_once('.')
+                .is_some_and(|(venue, symbol)| valid(venue) && valid(symbol))
+        })
+        // Envelopes name instruments in upper case; match them.
+        .map(str::to_ascii_uppercase)
+        .take(256)
+        .collect()
+}
+
+struct ShutdownOnDrop(Option<TcpStream>);
+
+impl Drop for ShutdownOnDrop {
+    fn drop(&mut self) {
+        if let Some(stream) = &self.0 {
+            let _ = stream.shutdown(std::net::Shutdown::Both);
+        }
+    }
+}
+
 fn send_sse(mut stream: TcpStream, shared: SharedState, cors_headers: &str) -> Result<()> {
     stream
         .set_nodelay(true)
@@ -392,9 +401,25 @@ fn send_sse(mut stream: TcpStream, shared: SharedState, cors_headers: &str) -> R
         .flush()
         .context("failed to flush initial SSE snapshot")?;
 
+    // EventSource never sends after its request, so the read side ending means
+    // the tab is gone. Notice that within an update interval, instead of at the
+    // next write, so its ladders are released promptly.
+    let closed = Arc::new(AtomicBool::new(false));
+    // However this stream ends, wake the reader so its thread exits too.
+    let _shutdown = ShutdownOnDrop(stream.try_clone().ok());
+    {
+        let mut reader = stream.try_clone().context("failed to clone SSE stream")?;
+        let closed = closed.clone();
+        thread::spawn(move || {
+            let mut buffer = [0_u8; 256];
+            while matches!(reader.read(&mut buffer), Ok(read) if read > 0) {}
+            closed.store(true, Ordering::Relaxed);
+        });
+    }
+
     let mut next_snapshot = Instant::now() + SSE_UPDATE_INTERVAL;
     let mut last_keepalive = Instant::now();
-    loop {
+    while !closed.load(Ordering::Relaxed) {
         match rx.recv_timeout(next_snapshot.saturating_duration_since(Instant::now())) {
             Ok(event) => {
                 stream

@@ -64,8 +64,7 @@ controls in the strategy table are sent over NATS to the running bots; with
 
 The viewer subscribes only to instruments with open ladders. It combines requests
 from all connected browser tabs. When the last tab closes a ladder, the viewer
-removes that NATS subscription after it detects the closed connection (normally
-within a few seconds). With no open ladders, it requests no book data.
+removes that NATS subscription within a fraction of a second. With no open ladders, it requests no book data.
 
 `--subject` and `MARKET_DATA_VIEWER_SUBJECTS` limit which subjects ladders can
 request. The default `md.*.*.*` allows all instruments but does not subscribe to
@@ -73,7 +72,9 @@ them. Use `--clear-subjects --subject 'md.kuru.*.*'` to allow only Kuru ladders.
 Strategy status and log subscriptions remain separate.
 
 Each `/events` connection supplies a comma-separated `instruments` query
-parameter. A connection without this parameter requests no books. Both viewer
+parameter. A connection without this parameter requests no books. Names are
+case-insensitive; a malformed name is ignored rather than failing the
+connection. The status line names any ladder the `--subject` list excludes. Both viewer
 web apps send this parameter when the ladder selection changes. Restart the
 viewer server and refresh open browser tabs after this update. A newly opened
 ladder, or a NATS reconnect, waits for a new book snapshot before its book is

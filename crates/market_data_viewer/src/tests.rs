@@ -1,7 +1,7 @@
 use crate::apply::apply_envelope;
 use crate::config::ViewerConfig;
 use crate::control::apply_control_response_status;
-use crate::http::{cors_headers, handle_http_client, query_param};
+use crate::http::{cors_headers, handle_http_client, ladder_instruments, query_param};
 use crate::state::{LOG_EVENT_BACKLOG, SharedState, ViewerStrategy};
 use crate::strategy_log::StrategyLogBatch;
 use crate::ui::{INDEX_HTML, index_html_from_source};
@@ -427,6 +427,35 @@ fn ladder_interests_are_shared_across_tabs_and_released_on_drop() {
 }
 
 #[test]
+fn streamed_snapshots_leave_out_the_instrument_catalog() {
+    let shared = SharedState::new(test_config());
+    shared.set_connection("connected", "test");
+    let (_, event) = shared.snapshot_event_since(0).unwrap();
+    assert!(!event.contains("available_instruments"));
+}
+
+#[test]
+fn subscription_status_names_ladders_the_subjects_exclude() {
+    use crate::nats::subscription_message;
+    let ladders = [
+        ("COINBASE.BTCUSD".to_owned(), vec![]),
+        (
+            "KURU.MONUSDC".to_owned(),
+            vec!["md.kuru.monusdc.*".to_owned()],
+        ),
+    ]
+    .into();
+    assert_eq!(
+        subscription_message(&ladders, &["COINBASE.BTCUSD".to_owned()].into()),
+        "waiting for data on 1 ladders; not allowed by --subject: COINBASE.BTCUSD"
+    );
+    assert_eq!(
+        subscription_message(&Default::default(), &Default::default()),
+        "waiting for open ladders"
+    );
+}
+
+#[test]
 fn ladder_subjects_intersect_config_without_broad_subscriptions() {
     use crate::nats::ladder_subjects;
     assert_eq!(
@@ -525,12 +554,14 @@ fn idle_nats_connection_tracks_ladders_and_reseeds_reopened_books() {
 }
 
 #[test]
-fn events_reject_wildcards_in_instrument_requests() {
-    let response = http_exchange(
-        test_config(),
-        "GET /events?instruments=KURU.* HTTP/1.1\r\nHost: localhost\r\n\r\n",
+fn events_drop_malformed_instruments_and_keep_the_rest() {
+    // A wildcard, a name without a venue, and an extra dot never subscribe,
+    // but the valid ladders beside them still do.
+    assert_eq!(
+        ladder_instruments("KURU.*,BTC,,KURU.MON.USDC,kuru.monusdc,COINBASE.BTC-USD"),
+        ["COINBASE.BTC-USD".to_owned(), "KURU.MONUSDC".to_owned()].into()
     );
-    assert!(response.starts_with("HTTP/1.1 400"));
+    assert_eq!(ladder_instruments(&vec!["A.B"; 300].join(",")).len(), 1);
 }
 
 #[test]
@@ -557,7 +588,8 @@ fn closing_event_connection_releases_its_ladders() {
     assert!(shared.requested_instruments().contains("KURU.MONUSDC"));
     socket.shutdown(std::net::Shutdown::Both).unwrap();
     drop(socket);
-    let deadline = Instant::now() + Duration::from_secs(5);
+    // Released by noticing the close, well before the next keepalive write.
+    let deadline = Instant::now() + Duration::from_secs(1);
     while !shared.requested_instruments().is_empty() {
         assert!(
             Instant::now() < deadline,
@@ -565,7 +597,8 @@ fn closing_event_connection_releases_its_ladders() {
         );
         std::thread::sleep(Duration::from_millis(20));
     }
-    assert!(worker.join().unwrap().is_err());
+    // Whether a write raced the close and failed does not matter here.
+    let _ = worker.join().unwrap();
 }
 
 #[test]
@@ -602,5 +635,41 @@ fn nats_idle_timeout_preserves_partial_protocol_lines() {
         .unwrap();
     assert_eq!(message.subject, "md.kuru.monusdc.default");
     assert_eq!(message.payload, b"{}");
+    server.join().unwrap();
+}
+
+#[test]
+fn nats_idle_timeout_waits_for_a_payload_split_across_reads() {
+    use algo_mm_market_data::live_consume::NatsClient;
+    use std::io::{BufRead, BufReader};
+    use std::time::Duration;
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let address = listener.local_addr().unwrap().to_string();
+    let server = std::thread::spawn(move || {
+        let (mut socket, _) = listener.accept().unwrap();
+        socket.write_all(b"INFO {}\r\n").unwrap();
+        let mut reader = BufReader::new(socket.try_clone().unwrap());
+        for _ in 0..2 {
+            let mut line = String::new();
+            reader.read_line(&mut line).unwrap();
+        }
+        socket
+            .write_all(b"MSG md.kuru.monusdc.default 1 4\r\n{\"")
+            .unwrap();
+        // Longer than the idle timeout, as over a slow tunnel.
+        std::thread::sleep(Duration::from_millis(300));
+        socket.write_all(b"\"}\r\n").unwrap();
+    });
+    let mut client = NatsClient::connect(&address, "test", &[]).unwrap();
+    let message = loop {
+        if let Some(message) = client
+            .next_message_timeout(Duration::from_millis(100))
+            .unwrap()
+        {
+            break message;
+        }
+    };
+    assert_eq!(message.subject, "md.kuru.monusdc.default");
+    assert_eq!(message.payload, b"{\"\"}");
     server.join().unwrap();
 }

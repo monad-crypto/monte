@@ -77,7 +77,9 @@ pub(crate) fn run_nats_once(config: &ViewerConfig, shared: &SharedState) -> Resu
     let mut client = NatsClient::connect(&config.nats_addr, "algo-mm-market-data-viewer", &[])?;
     let mut engines = std::collections::BTreeMap::<String, MarketDataEngine>::new();
     let mut subscriptions = std::collections::BTreeMap::<String, u64>::new();
+    let mut disallowed = std::collections::BTreeSet::<String>::new();
     let mut next_sid = 1;
+    let mut last_parse_error: Option<std::time::Instant> = None;
     let mut last_check = std::time::Instant::now() - Duration::from_secs(1);
     shared.set_subjects(Vec::new());
     shared.set_connection("connected", "waiting for open ladders");
@@ -85,10 +87,17 @@ pub(crate) fn run_nats_once(config: &ViewerConfig, shared: &SharedState) -> Resu
         if last_check.elapsed() >= Duration::from_millis(100) {
             last_check = std::time::Instant::now();
             let requested = shared.requested_instruments();
-            let desired: std::collections::BTreeSet<_> = requested
+            let ladders: std::collections::BTreeMap<_, _> = requested
                 .iter()
-                .flat_map(|instrument| ladder_subjects(instrument, &config.subjects))
+                .map(|instrument| {
+                    (
+                        instrument.clone(),
+                        ladder_subjects(instrument, &config.subjects),
+                    )
+                })
                 .collect();
+            let desired: std::collections::BTreeSet<_> =
+                ladders.values().flatten().cloned().collect();
             let removed: Vec<_> = subscriptions
                 .keys()
                 .filter(|subject| !desired.contains(*subject))
@@ -97,12 +106,22 @@ pub(crate) fn run_nats_once(config: &ViewerConfig, shared: &SharedState) -> Resu
             let changed = !removed.is_empty()
                 || desired
                     .iter()
-                    .any(|subject| !subscriptions.contains_key(subject));
+                    .any(|subject| !subscriptions.contains_key(subject))
+                || ladders.len() != engines.len() + disallowed.len();
             for subject in removed {
                 client.unsubscribe(subscriptions.remove(&subject).unwrap())?;
             }
-            engines.retain(|instrument, _| requested.contains(instrument));
-            for instrument in &requested {
+            // A ladder the configured subjects exclude never receives data;
+            // report it rather than keep an engine for it.
+            disallowed = ladders
+                .iter()
+                .filter(|(_, subjects)| subjects.is_empty())
+                .map(|(instrument, _)| instrument.clone())
+                .collect();
+            engines.retain(|instrument, _| {
+                ladders.contains_key(instrument) && !disallowed.contains(instrument)
+            });
+            for instrument in ladders.keys().filter(|i| !disallowed.contains(*i)) {
                 engines.entry(instrument.clone()).or_insert_with(|| {
                     let registry = SignalRegistry::with_builtins();
                     let graph =
@@ -120,9 +139,7 @@ pub(crate) fn run_nats_once(config: &ViewerConfig, shared: &SharedState) -> Resu
             if changed {
                 shared.clear_books_except(&requested);
                 shared.set_subjects(subscriptions.keys().cloned().collect());
-                if subscriptions.is_empty() {
-                    shared.set_connection("connected", "waiting for open ladders");
-                }
+                shared.set_connection("connected", subscription_message(&ladders, &disallowed));
             }
         }
         let Some(message) = client.next_message_timeout(Duration::from_millis(100))? else {
@@ -145,12 +162,44 @@ pub(crate) fn run_nats_once(config: &ViewerConfig, shared: &SharedState) -> Resu
                 }
             }
             Ok(None) => {}
-            Err(error) => eprintln!(
-                "failed to parse market data envelope on {}: {error:#}",
-                message.subject
-            ),
+            Err(error) => {
+                eprintln!(
+                    "failed to parse market data envelope on {}: {error:#}",
+                    message.subject
+                );
+                // Show it too, or a feed that never parses looks like a quiet
+                // one. Once a second is enough to notice without flooding.
+                if last_parse_error.is_none_or(|at| at.elapsed() >= Duration::from_secs(1)) {
+                    last_parse_error = Some(std::time::Instant::now());
+                    shared.set_connection(
+                        "connected",
+                        format!("bad envelope on {}: {error:#}", message.subject),
+                    );
+                }
+            }
         }
     }
+}
+
+pub(crate) fn subscription_message(
+    ladders: &std::collections::BTreeMap<String, Vec<String>>,
+    disallowed: &std::collections::BTreeSet<String>,
+) -> String {
+    let mut message = if ladders.is_empty() {
+        "waiting for open ladders".to_owned()
+    } else {
+        format!(
+            "waiting for data on {} ladders",
+            ladders.len() - disallowed.len()
+        )
+    };
+    if !disallowed.is_empty() {
+        message.push_str(&format!(
+            "; not allowed by --subject: {}",
+            disallowed.iter().cloned().collect::<Vec<_>>().join(", ")
+        ));
+    }
+    message
 }
 
 pub(crate) fn strategy_nats_worker(config: ViewerConfig, shared: SharedState) {
