@@ -65,10 +65,12 @@ pub(crate) enum LevelPayload<T> {
 }
 
 /// Whether a trade printed anything. A trade with no price or size says
-/// nothing about the market; the live stream and replay both drop one, so
-/// trade signals never see it. Binance's USD-M trade stream sends such a
-/// trade as `X: NA`, which recordings from before 2026-10-26 hold without a
-/// trade type to recognise it by.
+/// nothing about the market, and a signal that took its price for a real one
+/// would be wrong; the live stream and replay both drop one on every venue
+/// here, so trade signals never see it. Binance's USD-M trade stream sends
+/// such a trade as `X: NA`, which recordings from before 2026-10-26 hold
+/// without a trade type to recognise it by, and Lighter sends deleveraging
+/// records at a zero price.
 pub(crate) fn is_print(price: f64, size: f64) -> bool {
     price > 0.0 && size > 0.0
 }
@@ -263,6 +265,8 @@ mod tests {
         );
     }
 
+    /// The `()` extra stands for a venue that sends no trade type of its
+    /// own, so this is the rule as Lighter's deleveraging records meet it.
     #[test]
     fn live_trade_with_no_price_or_size_publishes_nothing() {
         let payload = LevelPayload::Trade {

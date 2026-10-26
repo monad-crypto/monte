@@ -46,9 +46,12 @@ emits:
 - `update_count`: market-data update count in the hour.
 
 Zero-quantity trade observations are ignored when computing trade statistics.
-Price ranges otherwise retain source-reported prices, including zero-price
-deleveraging records published by Lighter; a zero minimum on that venue does not
-necessarily represent an ordinary market execution.
+Trades with no price or size never reach the sampler at all: the normalizer
+drops them on every level venue (`level_events::is_print`), so Binance's USD-M
+`X: NA` trades and Lighter's zero-price deleveraging records count towards no
+statistic. Price ranges otherwise retain source-reported prices. Hours computed
+before 2026-10-26 include those records, so a zero `min_trade_price` on Lighter,
+or a trade count above what the venue printed, dates from before the filter.
 
 The output schema is:
 

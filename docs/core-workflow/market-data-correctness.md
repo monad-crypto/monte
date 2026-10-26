@@ -36,7 +36,9 @@ A normalized market-data feed is correct when:
 These are validation requirements, not a claim that every adapter enforces them.
 Document source exceptions before applying a check.
 WebSocket archives can contain regressing event timestamps across streams.
-Lighter can report zero-price deleveraging records.
+Lighter archives zero-price deleveraging records, and Binance USD-M archives
+zero-price `X: NA` trades; the normalizer drops both, so they reach no
+consumer (`level_events::is_print`).
 HelloTrade reports trade corrections that replay cannot retract.
 See [Live recording setup](../../crates/market_data/RECORDER_SETUP.md).
 

@@ -113,13 +113,18 @@ thereby sending a whole book.
 
 Three trade details the table has no room for. Coinbase's trade `side` is the
 maker side rather than the aggressor's, and replay inverts it
-(`coinbase::TRADE_SIDE`). Binance's USD-M trade stream sends about 8 trades
-a minute per symbol with trade type `X: NA` and a zero price and size. The
-recorder archives every trade and the normalizer drops the ones that did not
-print on the book, so replay and the live stream agree: a trade whose
-archived `tradeType` is not `MARKET` (`level_events::is_book_trade_type`),
-and, for recordings from before 2026-10-26 that carry no trade type, any
-trade without a positive price and size (`level_events::is_print`).
+(`coinbase::TRADE_SIDE`). Not every trade a venue sends printed on its order
+book: Binance's USD-M trade stream sends about 8 trades a minute per symbol
+with trade type `X: NA` and a zero price and size, and Lighter sends
+deleveraging records at a zero price. A recorder archives every trade it
+receives and the normalizer drops the ones that did not print, so replay and
+the live stream agree. Two rules drop them. Any trade without a positive
+price and size goes, on every level venue (`level_events::is_print`), since
+a signal that took its price for a real one would be wrong. A Binance trade
+whose archived `tradeType` is not `MARKET` goes as well
+(`level_events::is_book_trade_type`), which catches the `INSURANCE_FUND` and
+`ADL` trades that do carry a price; recordings from before 2026-10-26 hold no
+trade type, so only the first rule applies to them.
 [Binance Streams](../reference/binance-streams.md) lists every field Binance
 sends and what the recorder does with it.
 A Lighter trade often reaches replay in the same
