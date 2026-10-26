@@ -1188,7 +1188,7 @@ mod tests {
                 MarketDataUpdate::book_snapshot(BookSnapshot::new(
                     T,
                     InstrumentId::from("HELLOTRADE.BTCUSDCP"),
-                    vec![FeedBookLevel::aggregate(81250.0, 5.0)],
+                    vec![FeedBookLevel::aggregate(81250.0, 5.0).with_order_count(Some(3))],
                     vec![FeedBookLevel::aggregate(81251.0, 4.0)],
                 )),
             ),

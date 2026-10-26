@@ -64,12 +64,8 @@ impl Event {
                 vec![MarketDataUpdate::book_snapshot(BookSnapshot::new(
                     timestamp,
                     instrument,
-                    bids.iter()
-                        .map(|l| FeedBookLevel::aggregate(l.price, l.quantity))
-                        .collect::<Vec<_>>(),
-                    asks.iter()
-                        .map(|l| FeedBookLevel::aggregate(l.price, l.quantity))
-                        .collect::<Vec<_>>(),
+                    feed_levels(bids)?,
+                    feed_levels(asks)?,
                 ))]
             }
             Payload::Trade {
@@ -209,6 +205,15 @@ impl MarketState {
         }
         side
     }
+}
+fn feed_levels(levels: &[Level]) -> Result<Vec<FeedBookLevel>> {
+    levels
+        .iter()
+        .map(|l| {
+            let order_count = l.number_of_orders.map(u32::try_from).transpose()?;
+            Ok(FeedBookLevel::aggregate(l.price, l.quantity).with_order_count(order_count))
+        })
+        .collect()
 }
 fn decimal(value: &Value) -> Result<f64> {
     let number = value

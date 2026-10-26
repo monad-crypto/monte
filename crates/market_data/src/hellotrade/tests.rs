@@ -57,6 +57,20 @@ fn snapshot_boundaries_corrections_and_side_inference() {
     );
 }
 #[test]
+fn book_levels_keep_the_venues_order_count() {
+    let event = parse(
+        &mut MarketState::default(),
+        book(
+            json!([{"price":"99","quantity":"2","numberOfOrders":"7"}]),
+            json!([{"price":"101","quantity":"3"}]),
+        ),
+    );
+    let updates = event.updates("HELLOTRADE.BTCUSDCP").unwrap();
+    let snapshot = updates[0].as_book_snapshot().unwrap();
+    assert_eq!(snapshot.bids[0].order_count, Some(7));
+    assert_eq!(snapshot.asks[0].order_count, None);
+}
+#[test]
 fn empty_or_crossed_books_do_not_seed_a_false_side() {
     let mut s = MarketState::default();
     parse(&mut s, trade("0"));

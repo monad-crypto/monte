@@ -66,6 +66,12 @@ impl BookOrder {
 pub struct FeedBookLevel {
     pub price: f64,
     pub orders: BookOrders,
+    /// How many orders rest at this level, as an aggregate venue that counts
+    /// them reports it. `None` where the venue does not, and once the feed
+    /// changes the level's quantity itself, since a trade or level update
+    /// does not say how many orders it took.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub order_count: Option<u32>,
 }
 
 impl FeedBookLevel {
@@ -73,11 +79,17 @@ impl FeedBookLevel {
         Self {
             price,
             orders: BookOrders::from(orders.into()),
+            order_count: None,
         }
     }
 
     pub fn aggregate(price: f64, quantity: f64) -> Self {
         Self::new(price, vec![BookOrder::aggregate(quantity)])
+    }
+
+    pub fn with_order_count(mut self, order_count: Option<u32>) -> Self {
+        self.order_count = order_count;
+        self
     }
 
     pub fn quantity(&self) -> f64 {
@@ -1187,6 +1199,10 @@ fn merge_duplicate_prices(levels: &mut Vec<FeedBookLevel>) {
             return false;
         }
         earlier.orders.append(&mut later.orders);
+        earlier.order_count = earlier
+            .order_count
+            .zip(later.order_count)
+            .map(|(a, b)| a + b);
         true
     });
 }
@@ -1205,7 +1221,7 @@ fn set_level_quantity(levels: &mut Vec<FeedBookLevel>, side: Side, price: f64, q
         Ok(index) if quantity <= 0.0 => {
             levels.remove(index);
         }
-        Ok(index) => levels[index].orders = vec![BookOrder::aggregate(quantity)].into(),
+        Ok(index) => levels[index] = FeedBookLevel::aggregate(price, quantity),
         Err(_) if quantity <= 0.0 => {}
         Err(index) => levels.insert(index, FeedBookLevel::aggregate(price, quantity)),
     }
@@ -1235,6 +1251,7 @@ fn set_order_quantity(
     let remove_level = {
         let level = &mut levels[level_index];
         level.orders.retain(|order| order.order_id.is_some());
+        level.order_count = None;
         if quantity <= 0.0 {
             level
                 .orders
@@ -1543,6 +1560,26 @@ mod tests {
         let mut anonymous = BuyBook::new(vec![FeedBookLevel::aggregate(100.0, 10.0)]);
         anonymous.set_order_quantity(100.0, &OrderId::from("b"), 0.0);
         assert_eq!(anonymous.quantity_at(100.0), 0.0);
+    }
+
+    /// A venue's order count describes the level it sent. A partial fill
+    /// does not say how many orders it took, so the count goes with it.
+    #[test]
+    fn changing_a_levels_quantity_drops_its_order_count() {
+        let counted = |price, quantity, count| {
+            FeedBookLevel::aggregate(price, quantity).with_order_count(Some(count))
+        };
+        let mut feed = Feed::from_levels(
+            "HELLOTRADE.BTCUSDCP",
+            vec![counted(100.0, 5.0, 3)],
+            vec![counted(101.0, 2.0, 1), counted(102.0, 4.0, 2)],
+        );
+
+        feed.apply_trade_impact(&TradeUpdate::new(2, Side::Buy, 101.0, 1.0));
+
+        assert_eq!(feed.sell_book().levels()[0].order_count, None);
+        assert_eq!(feed.sell_book().levels()[1].order_count, Some(2));
+        assert_eq!(feed.buy_book().levels()[0].order_count, Some(3));
     }
 
     #[test]
