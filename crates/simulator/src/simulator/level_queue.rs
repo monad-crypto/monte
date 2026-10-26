@@ -289,22 +289,36 @@ impl LevelBook {
     }
 
     pub(super) fn apply_image(&mut self, snapshot: &BookSnapshot) {
-        let mut quantities = BTreeMap::new();
-        let deepest_bid = insert_side(&mut quantities, Side::Buy, &snapshot.bids);
-        let deepest_ask = insert_side(&mut quantities, Side::Sell, &snapshot.asks);
+        let mut shown = BTreeMap::new();
+        let deepest_bid = insert_side(&mut shown, Side::Buy, &snapshot.bids);
+        let deepest_ask = insert_side(&mut shown, Side::Sell, &snapshot.asks);
+        // An image reaches only so deep, so a price past its edge is out of
+        // view rather than empty: that level keeps what it last showed, less
+        // what trades took from it since, until an image reaches it again. A
+        // venue that sends changes has no such edge: its snapshot is the
+        // whole book, so every level it holds is covered.
+        let images = self.feed.images;
+        let past_the_edge =
+            move |key: &LevelKey| images && !image_reaches(*key, deepest_bid, deepest_ask);
+        let covered = covered_keys(
+            &self.quantities,
+            images.then_some((deepest_bid, deepest_ask)),
+        );
         if self.feed.book_lead_ns > 0 {
-            // Only a level the last image showed can have dropped, and each of
-            // them once: a price new to this image had nothing to lose.
-            let shown = self.quantities.keys().copied().collect::<Vec<_>>();
-            for key in shown {
-                let quantity = quantities.get(&key).copied().unwrap_or(0.0);
-                self.record_drop(snapshot.timestamp, key, quantity);
+            // Only a level the image covers can have dropped, and each of
+            // them once: a price new to the image had nothing to lose.
+            for key in &covered {
+                let quantity = shown.get(key).copied().unwrap_or(0.0);
+                self.record_drop(snapshot.timestamp, *key, quantity);
             }
         }
-        self.quantities = quantities;
+        for key in &covered {
+            self.quantities.remove(key);
+        }
+        self.quantities.extend(&shown);
         self.deepest_bid = deepest_bid;
         self.deepest_ask = deepest_ask;
-        self.traded.clear();
+        self.traded.retain(|key, _| past_the_edge(key));
         let quantities = &self.quantities;
         self.aggressed.retain(|key, aggressed| {
             *aggressed = aggressed.min(quantities.get(key).copied().unwrap_or(0.0));
@@ -584,6 +598,40 @@ fn insert_side(
     deepest
 }
 
+/// Whether an image whose sides reach `deepest_bid` and `deepest_ask` covers
+/// `key`'s price. A side it showed empty covers every price on it.
+fn image_reaches(key: LevelKey, deepest_bid: Option<f64>, deepest_ask: Option<f64>) -> bool {
+    match key.side() {
+        Side::Buy => deepest_bid.is_none_or(|deepest| key.price() >= deepest),
+        Side::Sell => deepest_ask.is_none_or(|deepest| key.price() <= deepest),
+    }
+}
+
+/// The levels `image_reaches` covers, as one range a side rather than a walk
+/// of a book that can hold far more than an image shows. Every level, for a
+/// snapshot that is the whole book rather than an image.
+fn covered_keys(
+    quantities: &BTreeMap<LevelKey, f64>,
+    edges: Option<(Option<f64>, Option<f64>)>,
+) -> Vec<LevelKey> {
+    let Some((deepest_bid, deepest_ask)) = edges else {
+        return quantities.keys().copied().collect();
+    };
+    let covered = |side, deepest| {
+        let prices = match (side, deepest) {
+            (_, None) => (Bound::Unbounded, Bound::Unbounded),
+            (Side::Buy, Some(deepest)) => (Bound::Included(deepest), Bound::Unbounded),
+            (Side::Sell, Some(deepest)) => (Bound::Unbounded, Bound::Included(deepest)),
+        };
+        quantities
+            .range(LevelKey::range(side, prices))
+            .map(|(key, _)| *key)
+    };
+    covered(Side::Buy, deepest_bid)
+        .chain(covered(Side::Sell, deepest_ask))
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -756,6 +804,67 @@ mod tests {
         assert_eq!(ask(&book, 102.0), Some(0.0));
         book.apply_image(&image(&[(99.0, 1.0)], &[(101.0, 0.5)]));
         assert_eq!(ask(&book, 101.0), Some(0.5));
+    }
+
+    /// An image reaches only so deep, so a level it no longer covers did not
+    /// empty: it is out of view, and holds what it last showed less the
+    /// trades since. One the image still covers and leaves out did empty.
+    #[test]
+    fn a_level_past_the_edge_of_an_image_keeps_what_it_held() {
+        let mut book = LevelBook::new(IMAGES);
+        book.apply_image(&image(
+            &[(99.0, 1.0), (98.0, 2.0)],
+            &[(101.0, 3.0), (102.0, 4.0)],
+        ));
+        book.apply_trade(0, Side::Sell, 102.0, 1.0);
+        // The touch moves up, taking 98 and 101 past the image's edges.
+        book.apply_image(&image(&[(100.0, 5.0), (99.0, 1.0)], &[(102.0, 3.0)]));
+        let bid = |book: &LevelBook, price| book.visible_quantity(LevelKey::new(Side::Buy, price));
+        let ask = |book: &LevelBook, price| book.visible_quantity(LevelKey::new(Side::Sell, price));
+        assert_eq!(bid(&book, 98.0), Some(2.0), "past the edge, so still 2");
+        assert_eq!(ask(&book, 102.0), Some(3.0), "covered, so the image wins");
+        // 103 was never shown, so it stays out of view rather than empty.
+        assert_eq!(ask(&book, 103.0), None);
+        // The level comes back into view empty: the image covers it now.
+        book.apply_image(&image(&[(99.0, 1.0), (97.0, 6.0)], &[(102.0, 3.0)]));
+        assert_eq!(bid(&book, 98.0), Some(0.0));
+    }
+
+    /// Nor is a level past the edge a drop on a venue whose book leads its
+    /// trades. Counted as one, a trade there would read as already shown and
+    /// move neither the levels it printed through nor an order of ours.
+    #[test]
+    fn a_level_past_the_edge_of_an_image_is_not_a_drop() {
+        let mut book = LevelBook::new(LEADING_IMAGES);
+        let bids = |bids: &[(f64, f64)]| {
+            BookSnapshot::new(
+                NS_PER_MS,
+                "HYPERLIQUID.BTCUSDCP",
+                bids.iter()
+                    .map(|(price, quantity)| FeedBookLevel::aggregate(*price, *quantity))
+                    .collect::<Vec<_>>(),
+                vec![FeedBookLevel::aggregate(105.0, 1.0)],
+            )
+        };
+        book.apply_image(&bids(&[(100.0, 5.0), (99.0, 7.0)]));
+        // The touch moves up, so 99 leaves the image untouched.
+        book.apply_image(&bids(&[(101.0, 3.0), (100.0, 5.0)]));
+        let key = LevelKey::new(Side::Buy, 99.0);
+        assert_eq!(book.take_shown_drop(NS_PER_MS, key, 7.0), 0.0);
+    }
+
+    /// What a trade took from a level stays taken while the level is out of
+    /// view: an image that no longer reaches it has not shown it refilled.
+    #[test]
+    fn a_trade_through_a_level_holds_past_the_edge_of_a_later_image() {
+        let mut book = LevelBook::new(IMAGES);
+        book.apply_image(&image(&[], &[(101.0, 3.0), (102.0, 4.0), (103.0, 5.0)]));
+        book.apply_trade(0, Side::Sell, 102.0, 4.0);
+        book.apply_image(&image(&[], &[(100.0, 1.0)]));
+        let ask = |price| book.visible_quantity(LevelKey::new(Side::Sell, price));
+        assert_eq!(ask(101.0), None, "printed through, and out of view");
+        assert_eq!(ask(102.0), None, "traded out, and out of view");
+        assert_eq!(ask(103.0), Some(5.0), "untouched past the edge");
     }
 
     /// A level in both the last image and the new one dropped once, however
