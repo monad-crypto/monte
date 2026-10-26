@@ -163,6 +163,7 @@ mod tests {
             "COINBASE.ETHUSD",
             "COINBASE.SOLUSD",
             "COINBASE.HYPEUSD",
+            "COINBASE.USDTUSD",
         ] {
             assert!(
                 source

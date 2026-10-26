@@ -193,6 +193,7 @@ mod tests {
             "BINANCE.BTCUSDT",
             "BINANCE.ETHUSDT",
             "BINANCE.SOLUSDT",
+            "BINANCE.USDCUSDT",
             "BINANCE.BTCUSDTP",
             "BINANCE.ETHUSDTP",
             "BINANCE.MONUSDTP",

@@ -25,6 +25,9 @@
     "BINANCE.SOLUSDTP": {
       "quantity_multiplier": 1
     },
+    "BINANCE.USDCUSDT": {
+      "quantity_multiplier": 1
+    },
     "BINANCE.XAUTUSDT": {
       "quantity_multiplier": 1
     },
@@ -80,6 +83,9 @@
       "quantity_multiplier": 1
     },
     "COINBASE.SOLUSD": {
+      "quantity_multiplier": 1
+    },
+    "COINBASE.USDTUSD": {
       "quantity_multiplier": 1
     },
     "CRYSTAL.MONUSDC": {

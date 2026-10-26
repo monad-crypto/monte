@@ -523,6 +523,10 @@ impl CoinbaseMarketDataConfigFile {
                         product_id: Some("HYPE-USD".to_string()),
                         symbol: Some("HYPEUSD".to_string()),
                     },
+                    CoinbaseMarketDataConfigMarket {
+                        product_id: Some("USDT-USD".to_string()),
+                        symbol: Some("USDTUSD".to_string()),
+                    },
                 ],
             });
         };
