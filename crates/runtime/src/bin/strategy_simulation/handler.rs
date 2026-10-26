@@ -94,6 +94,9 @@ impl SimulationReplayHandler {
             .map_err(|error| anyhow!("failed to poll simulator {context}: {error:?}"))?;
         #[cfg(feature = "profiling")]
         record_profile_counter(&mut self.profile.venue_poll, poll_start);
+        if cycles.is_empty() {
+            return Ok(());
+        }
         let books = self.runner.engine.market_data.aggregate_books();
         for cycle in cycles {
             self.record_order_event_cycle(&cycle, fallback_timestamp, &books)?;
@@ -192,6 +195,9 @@ impl LookaheadReplayHandler for SimulationReplayHandler {
         let events = self.runner.venue.poll_until(timestamp);
         #[cfg(feature = "profiling")]
         record_profile_counter(&mut self.profile.venue_poll, poll_start);
+        if events.is_empty() {
+            return Ok(());
+        }
         let books = self.runner.engine.market_data.aggregate_books();
         for event in events {
             let cycle = self
