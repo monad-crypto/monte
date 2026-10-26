@@ -7,15 +7,14 @@ use crate::{
 use algo_mm_config::SignalSamplingConfig;
 use algo_mm_core::Timestamp;
 use algo_mm_engine::{MarketDataEngine, VenueEventLoop, max_book_depth_bps_from_settings};
-use algo_mm_market_data::replay::{HistoricalMarketDataReader, HistoricalReplayRun};
+use algo_mm_market_data::replay::{
+    CONTINUOUS_REPLAY_WINDOW_NS, HistoricalMarketDataReader, HistoricalReplayRun,
+};
 use algo_mm_signals::SignalRegistry;
 use anyhow::{Result, bail};
 #[cfg(feature = "profiling")]
 use std::time::Instant;
 use std::{io::Write, path::PathBuf};
-
-// Read one-minute input windows while keeping sampling and signal state alive.
-const REPLAY_CHUNK_NS: Timestamp = 60 * 1_000_000_000;
 
 pub(crate) struct HistoricalSignalSamplingRun {
     replay: HistoricalReplayRun,
@@ -139,7 +138,7 @@ impl HistoricalSignalSamplingRun {
     }
 
     pub(crate) fn write_csv<W: Write>(&mut self, writer: &mut W) -> Result<()> {
-        self.run_sampling_chunked(REPLAY_CHUNK_NS, Some(writer))?;
+        self.run_sampling_chunked(CONTINUOUS_REPLAY_WINDOW_NS, Some(writer))?;
         // End-of-run finalization leaves unfulfilled event lookaheads blank.
         self.signal_sampling.write_ready_csv(writer, true)?;
         Ok(())

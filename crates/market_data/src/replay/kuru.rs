@@ -2,8 +2,8 @@ use super::continuation::ReplayContinuation;
 use super::segments::Segments;
 use crate::avro_decode::{Hex, UnscaledDecimal, read_rows_while};
 use crate::avro_files::{
-    discover_avro_files, discover_avro_files_at_or_before, ensure_avro_files_cover_end,
-    ensure_avro_files_cover_start,
+    discover_avro_files, discover_avro_files_at_or_before, ensure_avro_files_cover_start,
+    ensure_partition_covers_end,
 };
 use crate::kuru::normalize::{
     KuruBookEventKind, KuruBookState, KuruIncrementalAction, KuruOrderCanceledAction,
@@ -195,7 +195,7 @@ impl KuruHistoricalSource {
             ensure_avro_files_cover_start(&paths, start_ns, dataset_name)?;
         }
         if require_end_coverage {
-            ensure_avro_files_cover_end(&paths, end_ns, dataset_name)?;
+            ensure_partition_covers_end(&partition_root, &paths, end_ns, dataset_name)?;
         }
         segments.retain(&paths);
         for path in &paths {

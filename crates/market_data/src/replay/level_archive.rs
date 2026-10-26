@@ -9,7 +9,7 @@
 
 use super::continuation::ReplayContinuation;
 use super::segments::Segments;
-use crate::avro_files::{discover_avro_files, ensure_avro_files_cover_end};
+use crate::avro_files::{discover_avro_files, ensure_partition_covers_end};
 use crate::level_events::{ArchivedTradeSide, Level, LevelChange};
 use algo_mm_core::{InstrumentId, Side, Timestamp};
 use algo_mm_engine::{BookSnapshot, MarketDataPacket, MarketDataUpdate};
@@ -47,7 +47,7 @@ pub(super) fn load_level_packets(
     let avro_start = replay_profile_start(profile.as_deref());
     let paths = discover_avro_files(partition_root, start_ns, end_ns)?;
     if require_end_coverage {
-        ensure_avro_files_cover_end(&paths, end_ns, instrument.as_str())?;
+        ensure_partition_covers_end(partition_root, &paths, end_ns, instrument.as_str())?;
     }
     let mut transient = Segments::transient();
     let segments = match continuation {

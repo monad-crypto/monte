@@ -14,7 +14,7 @@
 use super::collect_packets;
 use super::continuation::ReplayContinuation;
 use super::segments::Segments;
-use crate::avro_files::{discover_avro_files, ensure_avro_files_cover_end};
+use crate::avro_files::{discover_avro_files, ensure_partition_covers_end};
 use algo_mm_core::{InstrumentId, Timestamp};
 use algo_mm_engine::{MarketDataPacket, MarketDataUpdate};
 use anyhow::{Context, Result, ensure};
@@ -129,9 +129,10 @@ pub(crate) fn load_packets<V: OnchainReplay>(
         .as_mut()
         .with_context(|| format!("{} replay state was not seeded", V::VENUE))?;
 
-    let files = discover_avro_files(&venue.incremental_root(root), incremental_start, end)?;
+    let incremental_root = venue.incremental_root(root);
+    let files = discover_avro_files(&incremental_root, incremental_start, end)?;
     if require_end_coverage && !continuing {
-        ensure_avro_files_cover_end(&files, end, instrument.as_str())?;
+        ensure_partition_covers_end(&incremental_root, &files, end, instrument.as_str())?;
     }
     ensure!(
         continuing || !files.is_empty() || state.last_position.is_some(),

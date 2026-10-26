@@ -21,7 +21,9 @@ use algo_mm_core::{InstrumentId, SignalId, Timestamp};
 use algo_mm_engine::{
     EventLoopClockConfig, MarketDataEngine, VenueEventLoop, max_book_depth_bps_from_settings,
 };
-use algo_mm_market_data::replay::{HistoricalMarketDataReader, HistoricalReplayRun};
+use algo_mm_market_data::replay::{
+    CONTINUOUS_REPLAY_WINDOW_NS, HistoricalMarketDataReader, HistoricalReplayRun,
+};
 use algo_mm_signals::SignalRegistry;
 use algo_mm_simulator::{
     DEFAULT_LEVEL_CANCEL_AHEAD_EXPONENT, MultiInstrumentOrderBookExchangeSimulator,
@@ -33,7 +35,6 @@ use std::collections::{BTreeMap, BTreeSet, btree_map::Entry};
 
 const DEFAULT_INIT_LOOKBACK_NS: Timestamp = 10 * 1_000_000_000;
 const NS_PER_MS: Timestamp = 1_000_000;
-const DEFAULT_REPLAY_CHUNK_NS: Timestamp = 24 * 60 * 60 * 1_000_000_000;
 
 pub(crate) fn run_simulation(
     spec: SimulationSpec,
@@ -106,7 +107,8 @@ fn run_single_simulation(
     let run_summary = if max_fill_lookahead_ns == 0 {
         #[cfg(feature = "profiling")]
         let replay_load_start = profile_start(profile.enabled());
-        let mut packet_stream = replay.load_chunked_packet_stream(DEFAULT_REPLAY_CHUNK_NS)?;
+        let mut packet_stream =
+            replay.load_continuous_packet_stream(CONTINUOUS_REPLAY_WINDOW_NS)?;
         #[cfg(feature = "profiling")]
         record_profile_counter(&mut profile.replay_load_total, replay_load_start);
         #[cfg(feature = "profiling")]
@@ -267,7 +269,8 @@ fn run_multi_simulation(
     let run_summary = if max_fill_lookahead_ns == 0 {
         #[cfg(feature = "profiling")]
         let replay_load_start = profile_start(profile.enabled());
-        let mut packet_stream = replay.load_chunked_packet_stream(DEFAULT_REPLAY_CHUNK_NS)?;
+        let mut packet_stream =
+            replay.load_continuous_packet_stream(CONTINUOUS_REPLAY_WINDOW_NS)?;
         #[cfg(feature = "profiling")]
         record_profile_counter(&mut profile.replay_load_total, replay_load_start);
         #[cfg(feature = "profiling")]

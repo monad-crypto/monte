@@ -474,6 +474,32 @@ pub fn ensure_avro_files_cover_end(
     bail!("data for {dataset_name} cuts off before replay end {end_ns}{latest_text}")
 }
 
+/// [`ensure_avro_files_cover_end`] for `files` discovered under
+/// `partition_root`. A short replay window can overlap no segment at all, so
+/// on failure this names the newest finalized segment anywhere before
+/// `end_ns`. Only `files` decide whether the end is covered: an older segment
+/// left open would otherwise count as reaching any end.
+pub fn ensure_partition_covers_end(
+    partition_root: &Path,
+    files: &[PathBuf],
+    end_ns: i64,
+    dataset_name: &str,
+) -> Result<()> {
+    let Err(error) = ensure_avro_files_cover_end(files, end_ns, dataset_name) else {
+        return Ok(());
+    };
+    let mut finalized = discover_avro_files_at_or_before(partition_root, end_ns)?;
+    finalized
+        .retain(|path| parse_avro_file_name(path).is_some_and(|window| window.stop_ns.is_some()));
+    finalized.extend_from_slice(files);
+    // A finalized segment reaching the end would have been among `files`.
+    Err(
+        ensure_avro_files_cover_end(&finalized, end_ns, dataset_name)
+            .err()
+            .unwrap_or(error),
+    )
+}
+
 pub fn discover_avro_files_at_or_before(
     partition_root: &Path,
     target_ns: i64,
@@ -819,6 +845,31 @@ mod tests {
                 .to_string()
                 .contains("latest discovered segment ends at 299")
         );
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    /// A replay window can overlap no segment, so the error looks back for the
+    /// newest finalized one; an old segment left open must not count as
+    /// reaching the end.
+    #[test]
+    fn partition_coverage_names_the_newest_segment_and_ignores_open_ones() {
+        let root = unique_temp_dir("algo-mm-avro-partition-end");
+        let day = root.join("1970/01/01");
+        fs::create_dir_all(&day).unwrap();
+        for name in ["50.avro", "100_199.avro", "200_299.avro"] {
+            fs::write(day.join(name), b"").unwrap();
+        }
+
+        // The last window, [340, 350), overlaps no segment.
+        let error = ensure_partition_covers_end(&root, &[], 350, "feed").unwrap_err();
+        assert!(
+            error.to_string().contains(
+                "data for feed cuts off before replay end 350; latest discovered segment ends at 299"
+            ),
+            "{error}"
+        );
+        // Files the window found still decide coverage.
+        ensure_partition_covers_end(&root, &[day.join("200_299.avro")], 250, "feed").unwrap();
         fs::remove_dir_all(root).unwrap();
     }
 

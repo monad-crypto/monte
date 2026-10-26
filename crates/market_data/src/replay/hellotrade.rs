@@ -3,7 +3,7 @@ use super::continuation::ReplayContinuation;
 use super::segments::Segments;
 #[cfg(feature = "profiling")]
 use super::{HistoricalReplayProfile, record_replay_avro_read, replay_profile_start};
-use crate::avro_files::{discover_avro_files, ensure_avro_files_cover_end};
+use crate::avro_files::{discover_avro_files, ensure_partition_covers_end};
 use crate::hellotrade::{
     avro::ArchivedEvent,
     config::Config,
@@ -44,13 +44,10 @@ impl HelloTradeHistoricalSource {
         let end = i64::try_from(end)?;
         #[cfg(feature = "profiling")]
         let timer = replay_profile_start(profile.as_deref());
-        let paths = discover_avro_files(
-            &root.join("hellotrade/events").join(&market.raw_symbol),
-            start,
-            end,
-        )?;
+        let partition_root = root.join("hellotrade/events").join(&market.raw_symbol);
+        let paths = discover_avro_files(&partition_root, start, end)?;
         if require_end_coverage {
-            ensure_avro_files_cover_end(&paths, end, instrument.as_str())?;
+            ensure_partition_covers_end(&partition_root, &paths, end, instrument.as_str())?;
         }
         let mut transient = Segments::transient();
         let segments = match continuation {

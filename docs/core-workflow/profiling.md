@@ -207,11 +207,15 @@ when you need to decide which repo subsystem deserves that deeper inspection.
 ## Signal sampling input memory
 
 CSV signal sampling runs read historical input in one-minute windows through
-`HistoricalReplayRun::load_continuous_packet_stream`. The initial window also
+`HistoricalReplayRun::load_continuous_packet_stream`, and strategy simulation
+reads its input the same way, unless a simulator models fill lookahead
+(`fill_delta_vs_md_ms` above zero), which needs the whole range at once. The initial window also
 loads any bootstrap data needed to reconstruct the book. Each feed retains its
 parser/book state between windows, and the sampling run retains its signal, sampler,
 and lookahead state; later windows do not reapply seed snapshots. Consumed input
-packets are released as replay proceeds.
+packets are released as replay proceeds. Each feed reads its windows on its own
+thread, up to two windows ahead of the replay, so loading the next windows
+overlaps processing the current one.
 
 CSV output is also incremental: after each packet or clock callback, completed rows
 are written in row order through the buffered writer and released. Without
@@ -222,8 +226,11 @@ lookaheads beyond the sampling end remain blank and do not delay writing.
 This is not a hard bound on total signal sampling memory. An unresolved trade-count,
 BBO-change, volume, or signal lookahead can hold up the front of the output queue,
 retaining later rows and pending lookahead state until completion. At completion,
-unfulfilled lookahead cells remain blank. Strategy simulation continues to use
-its existing replay paths.
+unfulfilled lookahead cells remain blank.
+
+Before any window is read, a replay that requires its data to reach the end
+checks the last window once, so an archive that stops short fails at the start
+of the run rather than after it.
 
 A replay or output error can leave a partial CSV on disk. Treat output as complete
 only when the command exits successfully. `csv_total` and `csv_rows` now measure
@@ -244,7 +251,8 @@ before a boundary replays ahead of the later-timestamped records it trails in
 the file, instead of behind them. Only websocket venues are affected --
 binance, bybit, coinbase, databento, hyperliquid and lighter archives interleave
 streams, while on-chain venues are block ordered. Compare sample tables at one chunk
-size, not across sizes.
+size, not across sizes. Signal sampling and strategy simulation share the window
+size (`CONTINUOUS_REPLAY_WINDOW_NS`), so both replay these records in the same order.
 
 When profiling, `replay_load_total` includes the lazy iterator reads, and
 packet/update counts are collected after replay completes.

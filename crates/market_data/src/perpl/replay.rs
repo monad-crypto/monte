@@ -8,7 +8,7 @@
 use super::*;
 use crate::avro_decode::{Hex, UnscaledDecimal};
 use crate::avro_files::{
-    discover_avro_files, ensure_avro_files_cover_end, ensure_avro_files_cover_start,
+    discover_avro_files, ensure_avro_files_cover_start, ensure_partition_covers_end,
 };
 use crate::replay::continuation::ReplayContinuation;
 use crate::replay::segments::Segments;
@@ -198,7 +198,7 @@ fn read_order_events(
         ensure_avro_files_cover_start(&paths, start_ns, dataset_name)?;
     }
     if require_end_coverage {
-        ensure_avro_files_cover_end(&paths, end_ns, dataset_name)?;
+        ensure_partition_covers_end(&partition, &paths, end_ns, dataset_name)?;
     }
     segments.retain(&paths);
     let mut events = Vec::new();

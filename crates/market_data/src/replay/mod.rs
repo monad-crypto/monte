@@ -48,7 +48,7 @@ use std::cell::RefCell;
 use std::fmt::Write as _;
 #[cfg(feature = "profiling")]
 use std::time::{Duration, Instant};
-use std::{env, path::PathBuf, thread};
+use std::{env, path::PathBuf, sync::mpsc, thread};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) struct ChainPosition {
@@ -70,6 +70,11 @@ impl ChainPosition {
 }
 
 const SNAPSHOT_INCREMENTAL_LOOKBACK_NS: i64 = 10 * 1_000_000_000;
+
+/// The window a continuous replay reads at a time. Signal sampling and
+/// strategy simulation share it: within a window a feed replays in file order,
+/// so where an archive is out of order the window size shows in the output.
+pub const CONTINUOUS_REPLAY_WINDOW_NS: Timestamp = 60 * 1_000_000_000;
 
 pub(crate) fn canonical_market_data_config_path(file_name: &str) -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))
@@ -312,17 +317,102 @@ impl Iterator for HistoricalReplayPacketStream {
     }
 }
 
-pub struct HistoricalReplayChunkedPacketStream<'a> {
-    replay: &'a HistoricalReplayRun,
-    chunk_ns: Timestamp,
-    next_start_ns: Timestamp,
+/// How many windows each feed's reader may load ahead of the consumer: enough
+/// to keep loading off the consumer's path while it works on the current
+/// window, so memory stays a few windows per feed.
+const WINDOWS_READ_AHEAD: usize = 2;
+
+/// The windows a continuous replay reads, in order: `chunk_ns` long from
+/// `init_ns`, the last one cut at `end_ns`.
+fn replay_windows(
+    init_ns: Timestamp,
     end_ns: Timestamp,
+    chunk_ns: Timestamp,
+) -> impl Iterator<Item = (Timestamp, Timestamp)> {
+    let mut next_start_ns = init_ns;
+    std::iter::from_fn(move || {
+        let start_ns = next_start_ns;
+        let window_end_ns = start_ns.saturating_add(chunk_ns).min(end_ns);
+        if window_end_ns <= start_ns {
+            return None;
+        }
+        next_start_ns = window_end_ns;
+        Some((start_ns, window_end_ns))
+    })
+}
+
+/// One thread per feed, reading a continuous replay's windows in order ahead
+/// of the consumer. Each carries its feed's continuation from one window to the
+/// next, exactly as reading every feed afresh for each window would, so each
+/// window's packets are the same; loading just overlaps the consumer's work on
+/// earlier windows instead of stopping it.
+struct WindowReaders {
+    feeds: Vec<mpsc::Receiver<Result<InstrumentReplayLoad>>>,
+}
+
+impl WindowReaders {
+    fn spawn(replay: &HistoricalReplayRun, chunk_ns: Timestamp) -> Result<Self> {
+        #[cfg(feature = "profiling")]
+        let profiling_enabled = replay.profile.borrow().enabled();
+        let mut feeds = Vec::with_capacity(replay.instruments.len());
+        for instrument in &replay.instruments {
+            let (sender, receiver) = mpsc::sync_channel(WINDOWS_READ_AHEAD);
+            let reader = replay.reader.clone();
+            let instrument = instrument.clone();
+            let (init_ns, end_ns) = (replay.init_ns, replay.end_ns);
+            let require_end_coverage = replay.require_end_coverage;
+            thread::Builder::new()
+                .name(format!("replay {instrument}"))
+                .spawn(move || {
+                    let mut continuation = ReplayContinuation::default();
+                    for (start_ns, window_end_ns) in replay_windows(init_ns, end_ns, chunk_ns) {
+                        let load = load_instrument_replay_stream(
+                            reader.clone(),
+                            instrument.clone(),
+                            start_ns,
+                            window_end_ns,
+                            require_end_coverage && window_end_ns == end_ns,
+                            Some(&mut continuation),
+                            #[cfg(feature = "profiling")]
+                            profiling_enabled,
+                        );
+                        let failed = load.is_err();
+                        // A dropped consumer stops the reader.
+                        if sender.send(load).is_err() || failed {
+                            return;
+                        }
+                    }
+                })
+                .map_err(|error| anyhow!("failed to start historical replay reader: {error}"))?;
+            feeds.push(receiver);
+        }
+        Ok(Self { feeds })
+    }
+
+    /// Every feed's load of the next window, in feed order.
+    fn next_window(&self) -> Result<Vec<InstrumentReplayLoad>> {
+        self.feeds
+            .iter()
+            .map(|feed| {
+                feed.recv()
+                    .map_err(|_| anyhow!("historical replay reader stopped"))?
+            })
+            .collect()
+    }
+}
+
+/// A continuous replay's packets, window by window.
+pub struct HistoricalReplayChunkedPacketStream<'a> {
+    /// Collects each window's load profile.
+    #[cfg_attr(not(feature = "profiling"), allow(dead_code))]
+    replay: &'a HistoricalReplayRun,
+    windows: Box<dyn Iterator<Item = (Timestamp, Timestamp)>>,
     first_chunk: bool,
     current_chunk: std::vec::IntoIter<MarketDataPacket>,
     packet_count: usize,
     update_count: usize,
     error: Option<anyhow::Error>,
-    continuations: Option<Vec<ReplayContinuation>>,
+    readers: WindowReaders,
 }
 
 impl<'a> HistoricalReplayChunkedPacketStream<'a> {
@@ -332,15 +422,13 @@ impl<'a> HistoricalReplayChunkedPacketStream<'a> {
         }
         Ok(Self {
             replay,
-            chunk_ns,
-            next_start_ns: replay.init_ns,
-            end_ns: replay.end_ns,
+            windows: Box::new(replay_windows(replay.init_ns, replay.end_ns, chunk_ns)),
             first_chunk: true,
             current_chunk: Vec::new().into_iter(),
             packet_count: 0,
             update_count: 0,
             error: None,
-            continuations: None,
+            readers: WindowReaders::spawn(replay, chunk_ns)?,
         })
     }
 
@@ -361,27 +449,16 @@ impl<'a> HistoricalReplayChunkedPacketStream<'a> {
     }
 
     fn load_next_chunk(&mut self) -> Result<bool> {
-        while self.next_start_ns < self.end_ns {
-            let chunk_start_ns = self.next_start_ns;
-            let chunk_end_ns = chunk_start_ns
-                .saturating_add(self.chunk_ns)
-                .min(self.end_ns);
-            if chunk_end_ns <= chunk_start_ns {
-                self.next_start_ns = self.end_ns;
-                return Ok(false);
-            }
-            self.next_start_ns = chunk_end_ns;
+        for (chunk_start_ns, chunk_end_ns) in self.windows.by_ref() {
             let first_chunk = self.first_chunk;
             self.first_chunk = false;
-            let require_end_coverage =
-                self.replay.require_end_coverage && chunk_end_ns == self.end_ns;
-
-            let stream = self.replay.load_packet_stream_for_range(
-                chunk_start_ns,
-                chunk_end_ns,
-                require_end_coverage,
-                self.continuations.as_deref_mut(),
-            )?;
+            let mut streams = Vec::with_capacity(self.readers.feeds.len());
+            for load in self.readers.next_window()? {
+                #[cfg(feature = "profiling")]
+                self.replay.profile.borrow_mut().merge_from(load.profile);
+                streams.push(load.packets);
+            }
+            let stream = HistoricalReplayPacketStream::new(streams);
             let packets = stream
                 .filter(|packet| {
                     let timestamp = packet.timestamp();
@@ -726,35 +803,24 @@ impl HistoricalReplayRun {
     }
 
     pub fn load_packet_stream(&self) -> Result<HistoricalReplayPacketStream> {
-        self.load_packet_stream_for_range(
-            self.init_ns,
-            self.end_ns,
-            self.require_end_coverage,
-            None,
-        )
+        self.load_packet_stream_for_range(self.init_ns, self.end_ns, self.require_end_coverage)
     }
 
-    pub fn load_chunked_packet_stream(
-        &self,
-        chunk_ns: Timestamp,
-    ) -> Result<HistoricalReplayChunkedPacketStream<'_>> {
-        HistoricalReplayChunkedPacketStream::new(self, chunk_ns)
-    }
-
-    /// Read bounded windows while preserving each feed's parser and book state.
-    /// Unlike independently seeded chunks, this never reapplies bootstrap snapshots.
+    /// Read bounded windows while preserving each feed's parser and book state,
+    /// so later windows never reapply bootstrap snapshots.
     pub fn load_continuous_packet_stream(
         &self,
         chunk_ns: Timestamp,
     ) -> Result<HistoricalReplayChunkedPacketStream<'_>> {
-        let mut stream = HistoricalReplayChunkedPacketStream::new(self, chunk_ns)?;
-        stream.continuations = Some(
-            self.instruments
-                .iter()
-                .map(|_| ReplayContinuation::default())
-                .collect(),
-        );
-        Ok(stream)
+        if self.require_end_coverage {
+            // Only the last window checks that every feed's data reaches the
+            // end, which would surface a short archive after the whole run.
+            // Read that window once up front, the way a single-window replay
+            // checks before it starts, and drop what it loads.
+            let last_window_start_ns = self.end_ns.saturating_sub(chunk_ns).max(self.init_ns);
+            self.load_packet_stream_for_range(last_window_start_ns, self.end_ns, true)?;
+        }
+        HistoricalReplayChunkedPacketStream::new(self, chunk_ns)
     }
 
     /// Load per-feed packet streams and return a lazy k-way timestamp merge iterator.
@@ -767,18 +833,13 @@ impl HistoricalReplayRun {
         init_ns: Timestamp,
         end_ns: Timestamp,
         require_end_coverage: bool,
-        continuations: Option<&mut [ReplayContinuation]>,
     ) -> Result<HistoricalReplayPacketStream> {
         #[cfg(feature = "profiling")]
         let profiling_enabled = self.profile.borrow().enabled();
 
         let streams = thread::scope(|scope| {
             let mut handles = Vec::with_capacity(self.instruments.len());
-            let states = match continuations {
-                Some(states) => states.iter_mut().map(Some).collect::<Vec<_>>(),
-                None => self.instruments.iter().map(|_| None).collect(),
-            };
-            for (instrument, continuation) in self.instruments.iter().zip(states) {
+            for instrument in &self.instruments {
                 let reader = self.reader.clone();
                 let instrument = instrument.clone();
                 handles.push(scope.spawn(move || {
@@ -788,7 +849,7 @@ impl HistoricalReplayRun {
                         init_ns,
                         end_ns,
                         require_end_coverage,
-                        continuation,
+                        None,
                         #[cfg(feature = "profiling")]
                         profiling_enabled,
                     )

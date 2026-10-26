@@ -1,6 +1,6 @@
 use super::continuation::ReplayContinuation;
 use super::segments::Segments;
-use crate::avro_files::{discover_avro_files, ensure_avro_files_cover_end};
+use crate::avro_files::{discover_avro_files, ensure_partition_covers_end};
 use crate::databento::DatabentoTradeSideInferer;
 use algo_mm_core::{InstrumentId, Side, Timestamp};
 use algo_mm_engine::{BookSnapshot, MarketDataPacket, MarketDataUpdate};
@@ -110,7 +110,7 @@ impl DatabentoHistoricalSource {
         let partition_root = market_data_partition_root(market_data_root, raw_symbol);
         let paths = discover_avro_files(&partition_root, start_ns, end_ns)?;
         if require_end_coverage {
-            ensure_avro_files_cover_end(&paths, end_ns, dataset_name)?;
+            ensure_partition_covers_end(&partition_root, &paths, end_ns, dataset_name)?;
         }
         segments.retain(&paths);
         for path in &paths {

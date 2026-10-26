@@ -1,6 +1,6 @@
 use super::continuation::ReplayContinuation;
 use super::segments::Segments;
-use crate::avro_files::{discover_avro_files, ensure_avro_files_cover_end};
+use crate::avro_files::{discover_avro_files, ensure_partition_covers_end};
 use algo_mm_core::{InstrumentId, Side, Timestamp};
 use algo_mm_engine::{BookSnapshot, MarketDataPacket, MarketDataUpdate};
 use algo_mm_feed::{FeedBookLevel, TradeUpdate};
@@ -108,7 +108,7 @@ impl HyperliquidHistoricalSource {
         let partition_root = market_data_partition_root(market_data_root, coin);
         let paths = discover_avro_files(&partition_root, start_ns, end_ns)?;
         if require_end_coverage {
-            ensure_avro_files_cover_end(&paths, end_ns, dataset_name)?;
+            ensure_partition_covers_end(&partition_root, &paths, end_ns, dataset_name)?;
         }
         segments.retain(&paths);
         for path in &paths {

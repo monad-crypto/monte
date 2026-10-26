@@ -1,6 +1,6 @@
 use crate::avro_decode::{Hex, UnscaledDecimal, read_rows_while};
 use crate::avro_files::{
-    discover_avro_files, discover_avro_files_at_or_before, ensure_avro_files_cover_end,
+    discover_avro_files, discover_avro_files_at_or_before, ensure_partition_covers_end,
 };
 use crate::replay::segments::Segments;
 use algo_mm_core::Side;
@@ -123,7 +123,7 @@ pub(super) fn read_order_events(
     let partition_root = market_data_partition_root(market_data_root, "order_events", market_id);
     let paths = discover_avro_files(&partition_root, start_ns, end_ns)?;
     if require_end_coverage {
-        ensure_avro_files_cover_end(&paths, end_ns, dataset_name)?;
+        ensure_partition_covers_end(&partition_root, &paths, end_ns, dataset_name)?;
     }
     segments.retain(&paths);
     for path in &paths {
