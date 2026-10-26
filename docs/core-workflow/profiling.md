@@ -208,14 +208,14 @@ when you need to decide which repo subsystem deserves that deeper inspection.
 
 CSV signal sampling runs read historical input in one-minute windows through
 `HistoricalReplayRun::load_continuous_packet_stream`, and strategy simulation
-reads its input the same way, unless a simulator models fill lookahead
-(`fill_delta_vs_md_ms` above zero), which needs the whole range at once. The initial window also
-loads any bootstrap data needed to reconstruct the book. Each feed retains its
-parser/book state between windows, and the sampling run retains its signal, sampler,
-and lookahead state; later windows do not reapply seed snapshots. Consumed input
-packets are released as replay proceeds. Each feed reads its windows on its own
-thread, up to two windows ahead of the replay, so loading the next windows
-overlaps processing the current one.
+reads its input the same way, unless a simulator models fill lookahead (a
+negative `fill_delta_vs_md_ms`), which needs the whole range at once. The
+initial window also loads any bootstrap data needed to reconstruct the book.
+Each feed retains its parser/book state between windows, and the sampling run
+retains its signal, sampler, and lookahead state; later windows do not reapply
+seed snapshots. Consumed input packets are released as replay proceeds. Each
+feed reads its windows on its own thread, up to two windows ahead of the
+replay, so loading the next windows overlaps processing the current one.
 
 CSV output is also incremental: after each packet or clock callback, completed rows
 are written in row order through the buffered writer and released. Without

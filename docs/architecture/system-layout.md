@@ -61,7 +61,7 @@ The merge preserves the packet order within each input stream.
 
 CSV signal sampling and strategy simulation load input in the same one-minute windows.
 Window boundaries can affect replay order when an archive has timestamp regressions.
-Simulations that model fill lookahead (`fill_delta_vs_md_ms` above zero) still load their whole range at once.
+Simulations that model fill lookahead (a negative `fill_delta_vs_md_ms`) still load their whole range at once.
 See [Signal sampling input memory](../core-workflow/profiling.md#signal-sampling-input-memory).
 
 Live recording and backfill use the same venue archive schemas.
