@@ -15,6 +15,8 @@ use super::canonical_market_data_config_path;
 
 const ARCHIVE: LevelArchive = LevelArchive {
     trade_side: crate::coinbase::TRADE_SIDE,
+    // The venue's trades all printed on the book.
+    book_trade_type: None,
 };
 
 pub(crate) struct CoinbaseHistoricalSource {

@@ -19,6 +19,10 @@ mod okx;
 pub(crate) mod onchain;
 pub(crate) mod segments;
 
+/// For the Binance recorder's own round-trip test.
+#[cfg(test)]
+pub(crate) use binance::replay_archive_file as replay_binance_archive_file;
+
 use crate::crystal::replay::CrystalHistoricalSource;
 use crate::kuru2::replay::Kuru2HistoricalSource;
 use crate::perpl::replay::PerplHistoricalSource;

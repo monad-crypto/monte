@@ -82,9 +82,74 @@ fn trade_with_no_price_or_size_emits_no_updates() {
             side: Side::Buy,
             price: 0.0,
             size: 0.0,
+            book_trade: true,
         })
         .is_empty()
     );
+}
+
+#[test]
+fn trade_that_did_not_print_on_the_book_emits_no_updates() {
+    assert!(
+        updates(LevelEventKind::Trade {
+            side: Side::Buy,
+            price: 101.0,
+            size: 3.0,
+            book_trade: false,
+        })
+        .is_empty()
+    );
+}
+
+#[test]
+fn an_archived_trade_type_decides_whether_a_trade_printed() {
+    let book_trade = |kind: Option<&str>| {
+        let payload = ArchivedPayload::Trade {
+            side: ArchivedSide::Buy,
+            price: 101.0,
+            size: 3.0,
+            trade_type: kind.map(archived_trade_type),
+        };
+        match event_kind(&archive(ArchivedTradeSide::Aggressor), &payload) {
+            LevelEventKind::Trade { book_trade, .. } => book_trade,
+            _ => panic!("expected a trade"),
+        }
+    };
+    // An archive from before the recorder wrote a trade type.
+    assert!(book_trade(None));
+    assert!(book_trade(Some("MARKET")));
+    assert!(!book_trade(Some("NA")));
+    assert!(!book_trade(Some("INSURANCE_FUND")));
+    assert!(!book_trade(Some("ADL")));
+}
+
+#[test]
+fn a_venue_with_no_book_trade_type_keeps_every_trade() {
+    // Lighter archives `tradeType` values such as `liquidation`; reading one
+    // as Binance's would drop the trade.
+    let payload = ArchivedPayload::Trade {
+        side: ArchivedSide::Buy,
+        price: 101.0,
+        size: 3.0,
+        trade_type: Some(archived_trade_type("liquidation")),
+    };
+    match event_kind(&archive_without_a_book_trade_type(), &payload) {
+        LevelEventKind::Trade { book_trade, .. } => assert!(book_trade),
+        other => panic!("expected a trade, got {other:?}"),
+    }
+}
+
+#[test]
+fn a_trade_type_too_long_to_hold_inline_matches_nothing() {
+    assert!(!archived_trade_type(&"M".repeat(64)).matches("MARKET"));
+    assert!(!archived_trade_type(&"MARKET".repeat(8)).matches("MARKET"));
+}
+
+/// An archived trade type as the Avro decoder hands it over: an Avro string.
+fn archived_trade_type(kind: &str) -> ArchivedTradeType {
+    let value: serde::de::value::StrDeserializer<'_, serde::de::value::Error> =
+        serde::de::IntoDeserializer::into_deserializer(kind);
+    ArchivedTradeType::deserialize(value).unwrap()
 }
 
 fn trade(side: ArchivedSide) -> ArchivedPayload {
@@ -92,11 +157,24 @@ fn trade(side: ArchivedSide) -> ArchivedPayload {
         side,
         price: 101.0,
         size: 3.0,
+        trade_type: None,
     }
 }
 
 fn archive(trade_side: ArchivedTradeSide) -> LevelArchive {
-    LevelArchive { trade_side }
+    LevelArchive {
+        trade_side,
+        book_trade_type: Some("MARKET"),
+    }
+}
+
+/// A venue whose archived `tradeType` says nothing about whether the trade
+/// printed on the book, as Lighter's does not.
+fn archive_without_a_book_trade_type() -> LevelArchive {
+    LevelArchive {
+        trade_side: ArchivedTradeSide::Aggressor,
+        book_trade_type: None,
+    }
 }
 
 #[test]
@@ -110,7 +188,8 @@ fn trade_keeps_an_archived_aggressor_side() {
         LevelEventKind::Trade {
             side: Side::Sell,
             price: 101.0,
-            size: 3.0
+            size: 3.0,
+            book_trade: true,
         }
     ));
 }

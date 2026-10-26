@@ -16,6 +16,9 @@ use super::canonical_market_data_config_path;
 
 const ARCHIVE: LevelArchive = LevelArchive {
     trade_side: ArchivedTradeSide::Aggressor,
+    // Lighter archives a `tradeType` of its own, which says nothing about
+    // whether the trade printed on the book. All of its trades did.
+    book_trade_type: None,
 };
 
 pub(crate) struct LighterHistoricalSource {

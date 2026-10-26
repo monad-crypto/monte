@@ -167,12 +167,17 @@ pub(crate) fn json_scalar_to_string(value: &JsonValue) -> String {
     }
 }
 
-/// A nullable `long`, as every recording schema declares it: `["null", "long"]`.
-pub(crate) fn optional_long_value(value: Option<i64>) -> Value {
+/// A nullable field, as every recording schema declares it: `["null", T]`.
+pub(crate) fn optional_value(value: Option<Value>) -> Value {
     match value {
-        Some(value) => Value::Union(1, Box::new(Value::Long(value))),
+        Some(value) => Value::Union(1, Box::new(value)),
         None => Value::Union(0, Box::new(Value::Null)),
     }
+}
+
+/// A nullable `long`, as every recording schema declares it: `["null", "long"]`.
+pub(crate) fn optional_long_value(value: Option<i64>) -> Value {
+    optional_value(value.map(Value::Long))
 }
 
 /// The recording schemas' side enums, whose symbols are `[Reserved0, Buy, Sell]`.

@@ -1,8 +1,10 @@
 use super::continuation::ReplayContinuation;
 use super::level_archive::{LevelArchive, load_level_packets};
-use crate::level_events::ArchivedTradeSide;
+use crate::level_events::{ArchivedTradeSide, BOOK_TRADE_TYPE};
 use algo_mm_core::{InstrumentId, Timestamp};
 use algo_mm_engine::MarketDataPacket;
+#[cfg(test)]
+use algo_mm_engine::MarketDataUpdate;
 use anyhow::{Context, Result, anyhow, bail};
 use serde::Deserialize;
 use std::{
@@ -16,7 +18,19 @@ use super::canonical_market_data_config_path;
 
 const ARCHIVE: LevelArchive = LevelArchive {
     trade_side: ArchivedTradeSide::Aggressor,
+    // Binance's USD-M `X`, archived as `tradeType`.
+    book_trade_type: Some(BOOK_TRADE_TYPE),
 };
+
+/// Replay a Binance archive file through this venue's own archive config,
+/// for the recorder's round-trip test.
+#[cfg(test)]
+pub(crate) fn replay_archive_file(
+    path: &Path,
+    instrument: &InstrumentId,
+) -> Result<Vec<MarketDataUpdate>> {
+    super::level_archive::replay_archive_file(&ARCHIVE, path, instrument)
+}
 
 pub(crate) struct BinanceHistoricalSource {
     markets: Vec<BinanceMarketConfig>,

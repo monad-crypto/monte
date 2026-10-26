@@ -25,6 +25,12 @@
       "doc": "Binance update id or event-local sequence when present."
     },
     {
+      "name": "eventTimestampNs",
+      "type": ["null", "long"],
+      "default": null,
+      "doc": "Binance `E`, when Binance sent the message, converted from milliseconds to Unix epoch nanoseconds. Absent on the spot book stream, which sends no event time."
+    },
+    {
       "name": "timestampNs",
       "type": "long",
       "doc": "Binance event time converted from milliseconds to Unix epoch nanoseconds when present; otherwise local receive time."
@@ -43,6 +49,24 @@
       "name": "symbol",
       "type": "string",
       "doc": "Binance symbol, for example MONUSDT."
+    },
+    {
+      "name": "firstUpdateId",
+      "type": ["null", "long"],
+      "default": null,
+      "doc": "USD-M book stream `U`, the first book update id the snapshot covers."
+    },
+    {
+      "name": "previousFinalUpdateId",
+      "type": ["null", "long"],
+      "default": null,
+      "doc": "USD-M book stream `pu`, the previous message's `u`. A value that is not the previous message's sourceSequence means a book message was lost."
+    },
+    {
+      "name": "st",
+      "type": ["null", "int"],
+      "default": null,
+      "doc": "Binance's undocumented `st` field, sent on both USD-M streams. Observed always 1."
     },
     {
       "name": "payload",
@@ -133,6 +157,18 @@
               "name": "buyerIsMaker",
               "type": "boolean",
               "doc": "Binance `m` field from the public trade payload."
+            },
+            {
+              "name": "tradeType",
+              "type": ["null", "string"],
+              "default": null,
+              "doc": "USD-M `X`. `MARKET` is an order-book trade; `NA`, `INSURANCE_FUND` and `ADL` are not, and replay drops them. Absent on spot, whose trades are all order-book trades."
+            },
+            {
+              "name": "ignore",
+              "type": ["null", "boolean"],
+              "default": null,
+              "doc": "Spot `M`, which Binance documents as \"Ignore\". Observed always true."
             }
           ]
         }

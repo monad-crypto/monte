@@ -16,6 +16,8 @@ use super::canonical_market_data_config_path;
 
 const ARCHIVE: LevelArchive = LevelArchive {
     trade_side: ArchivedTradeSide::Aggressor,
+    // The venue's trades all printed on the book.
+    book_trade_type: None,
 };
 
 pub(crate) struct OkxHistoricalSource {

@@ -1,10 +1,10 @@
 use crate::background_avro_writer::BackgroundAvroWriter;
 use crate::config_refresh::{recv_refresh, spawn_config_watcher};
-use crate::level_events::{ArchivedTradeSide, Level, LevelPayload, TradeExtra, is_print};
+use crate::level_events::{ArchivedTradeSide, Level, LevelPayload, TradeExtra, is_book_trade_type};
 use crate::live_publish::{BestEffortNatsPublisher, LiveEnvelopeMeta, new_publisher_session_id};
 use crate::recorder_common::{
     AvroCodecChoice, ShutdownSignal, env_var_any, now_timestamp_ns, optional_long_value,
-    parse_decimal_f64, parse_segment_duration_env, timestamp_ms_to_ns,
+    optional_value, parse_decimal_f64, parse_segment_duration_env, timestamp_ms_to_ns,
 };
 use crate::rotating_writer::{RotatingAvroWriter, RotatingWriterSpec};
 use algo_mm_core::Side;
@@ -15,7 +15,7 @@ use futures_util::{Sink, SinkExt, StreamExt, future::try_join_all};
 use serde::Deserialize;
 use serde_json::{Value as JsonValue, json};
 use std::{
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     env,
     fs::{self},
     path::PathBuf,
@@ -28,6 +28,25 @@ use tokio_tungstenite::{
 
 /// The venue as error messages name it.
 const VENUE: &str = "Binance";
+/// Every field the spot and USD-M book streams send, archived or dropped.
+const DEPTH_FIELDS: &[&str] = &[
+    "e",
+    "E",
+    "T",
+    "s",
+    "ps",
+    "U",
+    "u",
+    "pu",
+    "b",
+    "a",
+    "bids",
+    "asks",
+    "lastUpdateId",
+    "st",
+];
+/// Every field the spot and USD-M trade streams send, archived or dropped.
+const TRADE_FIELDS: &[&str] = &["e", "E", "T", "s", "t", "p", "q", "m", "M", "X", "st"];
 const BINANCE_DATA_DIR_NAME: &str = "binance";
 const DEFAULT_SPOT_WS_URL: &str = "wss://stream.binance.com:9443";
 const DEFAULT_USDM_WS_URL: &str = "wss://fstream.binance.com/public";
@@ -64,6 +83,8 @@ struct CategoryApp {
     subscription_request_id: u64,
     publisher: BestEffortNatsPublisher,
     publisher_session_id: String,
+    /// Stream field names already reported by [`CategoryApp::warn_unknown_fields`].
+    reported_unknown_fields: HashSet<String>,
 }
 
 impl CategoryApp {
@@ -113,6 +134,7 @@ impl CategoryApp {
                 markets,
                 min_event_timestamp_ns,
                 subscription_request_id: 0,
+                reported_unknown_fields: HashSet::new(),
                 publisher: publisher.clone(),
                 publisher_session_id: publisher_session_id.clone(),
             });
@@ -290,11 +312,31 @@ impl CategoryApp {
             .with_context(|| format!("bad Binance websocket message {text}"))?;
         let stream = envelope.stream.to_ascii_lowercase();
         if stream.contains("@depth") {
+            self.warn_unknown_fields("depth", &envelope.data, DEPTH_FIELDS);
             self.handle_depth(stream, envelope.data)
         } else if stream.contains("@trade") {
+            self.warn_unknown_fields("trade", &envelope.data, TRADE_FIELDS);
             self.handle_trade(envelope.data)
         } else {
             Ok(())
+        }
+    }
+
+    /// Report a field Binance has started sending that the recorder does not
+    /// know, once per stream and name. Every field it does know is archived
+    /// (`schemas/binance_market_event.avsc`) or listed as dropped in
+    /// `docs/reference/binance-streams.md`, so a new one is worth a look.
+    fn warn_unknown_fields(&mut self, stream: &str, data: &JsonValue, known: &[&str]) {
+        for name in unknown_fields(data, known) {
+            if self
+                .reported_unknown_fields
+                .insert(format!("{}/{stream}/{name}", self.category.as_str()))
+            {
+                eprintln!(
+                    "Binance {} {stream} stream sent unknown field {name}",
+                    self.category.as_str()
+                );
+            }
         }
     }
 
@@ -317,6 +359,10 @@ impl CategoryApp {
         };
         market.append_event(BinanceEvent {
             timestamp_ns,
+            event_timestamp_ns: data
+                .event_time_ms
+                .map(|value| timestamp_ms_to_ns(VENUE, value))
+                .transpose()?,
             received_timestamp_ns,
             category: self.category,
             symbol,
@@ -324,6 +370,9 @@ impl CategoryApp {
                 .last_update_id
                 .or(data.final_update_id)
                 .or(data.update_id),
+            first_update_id: data.update_id,
+            previous_final_update_id: data.previous_final_update_id,
+            st: data.st,
             payload: BinancePayload::Snapshot {
                 bids: levels_from_ws(data.bids, "depth bid")?,
                 asks: levels_from_ws(data.asks, "depth ask")?,
@@ -343,25 +392,32 @@ impl CategoryApp {
         if timestamp_ns < self.min_event_timestamp_ns {
             return Ok(());
         }
-        let price = parse_decimal_f64(VENUE, &trade.price, "trade price")?;
-        let size = parse_decimal_f64(VENUE, &trade.quantity, "trade quantity")?;
-        // Neither archived nor published, so it takes no sequence number.
-        if !trade.is_market() || !is_print(price, size) {
-            return Ok(());
-        }
+        // Every trade is archived and numbered, including the ones that did
+        // not print on the book: the filter lives where replay can apply it
+        // too (`LevelPayload::live_updates`), so a recording outlives a
+        // change to it.
         market.append_event(BinanceEvent {
             timestamp_ns,
+            event_timestamp_ns: trade
+                .event_time_ms
+                .map(|value| timestamp_ms_to_ns(VENUE, value))
+                .transpose()?,
             received_timestamp_ns,
             category: self.category,
             symbol,
             source_sequence: Some(trade.trade_id),
+            first_update_id: None,
+            previous_final_update_id: None,
+            st: trade.st,
             payload: BinancePayload::Trade {
                 side: side_from_buyer_is_maker(trade.buyer_is_maker),
-                price,
-                size,
+                price: parse_decimal_f64(VENUE, &trade.price, "trade price")?,
+                size: parse_decimal_f64(VENUE, &trade.quantity, "trade quantity")?,
                 trade_id: trade.trade_id.to_string(),
                 extra: BinanceTradeExtra {
                     buyer_is_maker: trade.buyer_is_maker,
+                    trade_type: trade.trade_type,
+                    ignore: trade.ignore,
                 },
             },
         })
@@ -659,10 +715,14 @@ impl BinanceCategory {
 #[derive(Clone)]
 struct BinanceEvent {
     timestamp_ns: i64,
+    event_timestamp_ns: Option<i64>,
     received_timestamp_ns: i64,
     category: BinanceCategory,
     symbol: String,
     source_sequence: Option<i64>,
+    first_update_id: Option<i64>,
+    previous_final_update_id: Option<i64>,
+    st: Option<i32>,
     payload: BinancePayload,
 }
 
@@ -677,6 +737,10 @@ impl BinanceEvent {
                 "sourceSequence".to_string(),
                 optional_long_value(self.source_sequence),
             ),
+            (
+                "eventTimestampNs".to_string(),
+                optional_long_value(self.event_timestamp_ns),
+            ),
             ("timestampNs".to_string(), Value::Long(self.timestamp_ns)),
             (
                 "receivedTimestampNs".to_string(),
@@ -687,6 +751,15 @@ impl BinanceEvent {
                 Value::String(self.category.as_str().to_string()),
             ),
             ("symbol".to_string(), Value::String(self.symbol)),
+            (
+                "firstUpdateId".to_string(),
+                optional_long_value(self.first_update_id),
+            ),
+            (
+                "previousFinalUpdateId".to_string(),
+                optional_long_value(self.previous_final_update_id),
+            ),
+            ("st".to_string(), optional_value(self.st.map(Value::Int))),
             ("payload".to_string(), payload),
         ])
     }
@@ -697,14 +770,32 @@ type BinancePayload = LevelPayload<BinanceTradeExtra>;
 #[derive(Clone)]
 struct BinanceTradeExtra {
     buyer_is_maker: bool,
+    /// USD-M `X`; `None` on spot, which sends no trade type.
+    trade_type: Option<String>,
+    /// Spot `M`; `None` on USD-M, which does not send it.
+    ignore: Option<bool>,
 }
 
 impl TradeExtra for BinanceTradeExtra {
     fn avro_fields(self) -> Vec<(String, Value)> {
-        vec![(
-            "buyerIsMaker".to_string(),
-            Value::Boolean(self.buyer_is_maker),
-        )]
+        vec![
+            (
+                "buyerIsMaker".to_string(),
+                Value::Boolean(self.buyer_is_maker),
+            ),
+            (
+                "tradeType".to_string(),
+                optional_value(self.trade_type.map(Value::String)),
+            ),
+            (
+                "ignore".to_string(),
+                optional_value(self.ignore.map(Value::Boolean)),
+            ),
+        ]
+    }
+
+    fn is_book_trade(&self) -> bool {
+        is_book_trade_type(self.trade_type.as_deref())
     }
 }
 
@@ -730,12 +821,18 @@ struct WsDepth {
     bids: Vec<[String; 2]>,
     #[serde(rename = "asks", alias = "a", default)]
     asks: Vec<[String; 2]>,
+    #[serde(rename = "pu", default)]
+    previous_final_update_id: Option<i64>,
+    #[serde(rename = "st", default)]
+    st: Option<i32>,
 }
 
 #[derive(Deserialize)]
 struct WsTrade {
     #[serde(rename = "s")]
     symbol: String,
+    #[serde(rename = "E", default)]
+    event_time_ms: Option<i64>,
     #[serde(rename = "t")]
     trade_id: i64,
     #[serde(rename = "p")]
@@ -751,14 +848,11 @@ struct WsTrade {
     /// either. See `docs/reference/binance-streams.md`.
     #[serde(rename = "X", default)]
     trade_type: Option<String>,
-}
-
-impl WsTrade {
-    fn is_market(&self) -> bool {
-        self.trade_type
-            .as_deref()
-            .is_none_or(|kind| kind == "MARKET")
-    }
+    /// Spot only: Binance documents it as "Ignore".
+    #[serde(rename = "M", default)]
+    ignore: Option<bool>,
+    #[serde(rename = "st", default)]
+    st: Option<i32>,
 }
 
 /// One background rotating writer for a Binance market.
@@ -818,6 +912,16 @@ fn side_from_buyer_is_maker(buyer_is_maker: bool) -> Side {
     }
 }
 
+/// The names in `data` that are not in `known`.
+fn unknown_fields<'a>(data: &'a JsonValue, known: &[&str]) -> Vec<&'a str> {
+    data.as_object()
+        .into_iter()
+        .flat_map(|fields| fields.keys())
+        .map(String::as_str)
+        .filter(|name| !known.contains(name))
+        .collect()
+}
+
 fn stream_symbol(stream: &str) -> Result<String> {
     let symbol = stream
         .split_once('@')
@@ -847,10 +951,14 @@ mod tests {
         vec![
             BinanceEvent {
                 timestamp_ns: 1_000,
+                event_timestamp_ns: Some(1_500),
                 received_timestamp_ns: 2_000,
                 category: BinanceCategory::Usdm,
                 symbol: "MONUSDT".to_string(),
                 source_sequence: Some(42),
+                first_update_id: Some(40),
+                previous_final_update_id: Some(39),
+                st: Some(1),
                 payload: BinancePayload::Snapshot {
                     bids: vec![
                         Level {
@@ -876,10 +984,14 @@ mod tests {
             },
             BinanceEvent {
                 timestamp_ns: 1_000,
+                event_timestamp_ns: Some(1_500),
                 received_timestamp_ns: 2_000,
                 category: BinanceCategory::Usdm,
                 symbol: "MONUSDT".to_string(),
                 source_sequence: Some(42),
+                first_update_id: None,
+                previous_final_update_id: None,
+                st: Some(1),
                 payload: BinancePayload::Trade {
                     side: Side::Sell,
                     price: 100.5,
@@ -887,6 +999,78 @@ mod tests {
                     trade_id: "t1".to_string(),
                     extra: BinanceTradeExtra {
                         buyer_is_maker: true,
+                        trade_type: Some("MARKET".to_string()),
+                        ignore: None,
+                    },
+                },
+            },
+            // A trade Binance did not print a price or size for.
+            BinanceEvent {
+                timestamp_ns: 1_000,
+                event_timestamp_ns: Some(1_500),
+                received_timestamp_ns: 2_000,
+                category: BinanceCategory::Usdm,
+                symbol: "MONUSDT".to_string(),
+                source_sequence: Some(43),
+                first_update_id: None,
+                previous_final_update_id: None,
+                st: Some(1),
+                payload: BinancePayload::Trade {
+                    side: Side::Buy,
+                    price: 0.0,
+                    size: 0.0,
+                    trade_id: "t2".to_string(),
+                    extra: BinanceTradeExtra {
+                        buyer_is_maker: false,
+                        trade_type: Some("NA".to_string()),
+                        ignore: None,
+                    },
+                },
+            },
+            // A trade with a price and a size that still did not print on the
+            // book, so only its trade type can tell.
+            BinanceEvent {
+                timestamp_ns: 1_000,
+                event_timestamp_ns: Some(1_500),
+                received_timestamp_ns: 2_000,
+                category: BinanceCategory::Usdm,
+                symbol: "MONUSDT".to_string(),
+                source_sequence: Some(44),
+                first_update_id: None,
+                previous_final_update_id: None,
+                st: Some(1),
+                payload: BinancePayload::Trade {
+                    side: Side::Buy,
+                    price: 99.0,
+                    size: 2.0,
+                    trade_id: "t3".to_string(),
+                    extra: BinanceTradeExtra {
+                        buyer_is_maker: false,
+                        trade_type: Some("INSURANCE_FUND".to_string()),
+                        ignore: None,
+                    },
+                },
+            },
+            // Spot: no trade type, no `st`, and `M` in place of `X`.
+            BinanceEvent {
+                timestamp_ns: 1_000,
+                event_timestamp_ns: Some(1_500),
+                received_timestamp_ns: 2_000,
+                category: BinanceCategory::Spot,
+                symbol: "MONUSDT".to_string(),
+                source_sequence: Some(42),
+                first_update_id: None,
+                previous_final_update_id: None,
+                st: None,
+                payload: BinancePayload::Trade {
+                    side: Side::Buy,
+                    price: 100.5,
+                    size: 1.5,
+                    trade_id: "t4".to_string(),
+                    extra: BinanceTradeExtra {
+                        buyer_is_maker: false,
+                        trade_type: None,
+                        ignore: Some(true),
                     },
                 },
             },
@@ -897,22 +1081,113 @@ mod tests {
         serde_json::from_str(json).unwrap()
     }
 
+    fn trade_extra(trade: WsTrade) -> BinanceTradeExtra {
+        BinanceTradeExtra {
+            buyer_is_maker: trade.buyer_is_maker,
+            trade_type: trade.trade_type,
+            ignore: trade.ignore,
+        }
+    }
+
     #[test]
-    fn only_market_trades_are_recorded() {
+    fn only_market_trades_print_on_the_book() {
         let usdm = |kind: &str| {
-            ws_trade(&format!(
+            trade_extra(ws_trade(&format!(
                 r#"{{"e":"trade","E":1,"T":1,"s":"ETHUSDT","t":7,"p":"0","q":"0","X":"{kind}","m":false,"st":1}}"#
-            ))
+            )))
         };
-        assert!(usdm("MARKET").is_market());
-        assert!(!usdm("NA").is_market());
-        assert!(!usdm("INSURANCE_FUND").is_market());
-        assert!(!usdm("ADL").is_market());
-        // Spot trades carry no trade type.
-        let spot = ws_trade(
+        assert!(usdm("MARKET").is_book_trade());
+        assert!(!usdm("NA").is_book_trade());
+        assert!(!usdm("INSURANCE_FUND").is_book_trade());
+        assert!(!usdm("ADL").is_book_trade());
+        // Spot trades carry no trade type, so they all print.
+        let spot = trade_extra(ws_trade(
             r#"{"e":"trade","E":1,"s":"BTCUSDT","t":7,"p":"1","q":"1","T":1,"m":false,"M":true}"#,
+        ));
+        assert!(spot.is_book_trade());
+        assert_eq!(spot.ignore, Some(true));
+    }
+
+    #[test]
+    fn the_known_field_lists_cover_every_field_the_streams_send() {
+        let message = |json: &str| serde_json::from_str::<JsonValue>(json).unwrap();
+        for json in [
+            r#"{"e":"trade","E":1,"T":1,"s":"ETHUSDT","t":7,"p":"1","q":"1","X":"MARKET","m":false,"st":1}"#,
+            r#"{"e":"trade","E":1,"s":"BTCUSDT","t":7,"p":"1","q":"1","T":1,"m":false,"M":true}"#,
+        ] {
+            assert!(
+                unknown_fields(&message(json), TRADE_FIELDS).is_empty(),
+                "{json}"
+            );
+        }
+        for json in [
+            r#"{"e":"depthUpdate","E":1,"T":1,"s":"ETHUSDT","ps":"ETHUSDT","U":10,"u":12,"pu":9,"b":[],"a":[],"st":1}"#,
+            r#"{"lastUpdateId":10,"bids":[],"asks":[]}"#,
+        ] {
+            assert!(
+                unknown_fields(&message(json), DEPTH_FIELDS).is_empty(),
+                "{json}"
+            );
+        }
+        assert_eq!(
+            unknown_fields(&message(r#"{"e":"trade","zz":1}"#), TRADE_FIELDS),
+            vec!["zz"]
         );
-        assert!(spot.is_market());
+    }
+
+    #[test]
+    fn usdm_streams_archive_the_fields_the_recorder_reads() {
+        let trade = ws_trade(
+            r#"{"e":"trade","E":2,"T":1,"s":"ETHUSDT","t":7,"p":"1","q":"1","X":"MARKET","m":false,"st":1}"#,
+        );
+        assert_eq!(trade.event_time_ms, Some(2));
+        assert_eq!(trade.st, Some(1));
+        let depth: WsDepth = serde_json::from_str(
+            r#"{"e":"depthUpdate","E":2,"T":1,"s":"ETHUSDT","U":10,"u":12,"pu":9,"b":[],"a":[],"st":1}"#,
+        )
+        .unwrap();
+        assert_eq!(depth.update_id, Some(10));
+        assert_eq!(depth.previous_final_update_id, Some(9));
+        assert_eq!(depth.st, Some(1));
+    }
+
+    #[test]
+    fn an_archived_trade_replays_only_when_it_printed_on_the_book() {
+        use algo_mm_core::InstrumentId;
+
+        let schema =
+            Schema::parse_str(include_str!("../schemas/binance_market_event.avsc")).unwrap();
+        let dir = std::env::temp_dir().join(format!(
+            "binance-archive-{}-{}",
+            std::process::id(),
+            now_timestamp_ns().unwrap()
+        ));
+        fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("events.avro");
+        let mut writer = apache_avro::Writer::with_codec(&schema, Vec::new(), Codec::Null);
+        for (sequence_number, event) in sample_events().into_iter().enumerate() {
+            writer
+                .append(event.to_avro(sequence_number as i64))
+                .unwrap();
+        }
+        fs::write(&path, writer.into_inner().unwrap()).unwrap();
+
+        let updates = crate::replay::replay_binance_archive_file(
+            &path,
+            &InstrumentId::from("BINANCE.MONUSDTP"),
+        )
+        .unwrap();
+        fs::remove_dir_all(&dir).unwrap();
+
+        // The snapshot, the `MARKET` trade and the spot trade; the `NA` and
+        // `INSURANCE_FUND` trades print nothing.
+        assert_eq!(updates.len(), 3, "{updates:?}");
+        assert!(updates[0].as_book_snapshot().is_some());
+        let prices = updates[1..]
+            .iter()
+            .map(|update| update.as_trade_update().unwrap().price)
+            .collect::<Vec<_>>();
+        assert_eq!(prices, vec![100.5, 100.5]);
     }
 
     #[test]

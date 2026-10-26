@@ -22,10 +22,16 @@ use super::{ArchivedSide, collect_packets};
 #[cfg(feature = "profiling")]
 use super::{HistoricalReplayProfile, record_replay_avro_read, replay_profile_start};
 
-/// Where a venue's event stream differs: the side its trades carry. Records
-/// are read by field name, so each venue's own fields need no layout here.
+/// Where a venue's event stream differs: the side its trades carry, and what
+/// its archived trade type means. Records are read by field name, so each
+/// venue's own fields need no layout here.
 pub(super) struct LevelArchive {
     pub trade_side: ArchivedTradeSide,
+    /// The archived `tradeType` of a trade that printed on the order book,
+    /// for a venue whose trade type says whether one did. `None` where it
+    /// does not: Lighter archives a `tradeType` of its own, and reading it
+    /// as this one would drop its trades.
+    pub book_trade_type: Option<&'static str>,
 }
 
 /// Each event replays on its own, so a chunk needs nothing parsed from the
@@ -92,6 +98,9 @@ pub(super) enum LevelEventKind {
         side: Side,
         price: f64,
         size: f64,
+        /// Whether the venue's archived trade type says the trade printed on
+        /// the order book. True for an archive that carries no trade type.
+        book_trade: bool,
     },
 }
 
@@ -120,13 +129,18 @@ impl LevelEvent {
                     MultiLevelBookUpdate::new(timestamp, updates),
                 )])
             }
-            LevelEventKind::Trade { price, size, .. } if !is_print(price, size) => Ok(Vec::new()),
-            LevelEventKind::Trade { side, price, size } => {
-                Ok(vec![MarketDataUpdate::trade_update(
-                    instrument,
-                    TradeUpdate::new(timestamp, side, price, size),
-                )])
-            }
+            LevelEventKind::Trade {
+                price,
+                size,
+                book_trade,
+                ..
+            } if !is_print(price, size) || !book_trade => Ok(Vec::new()),
+            LevelEventKind::Trade {
+                side, price, size, ..
+            } => Ok(vec![MarketDataUpdate::trade_update(
+                instrument,
+                TradeUpdate::new(timestamp, side, price, size),
+            )]),
         }
     }
 }
@@ -160,7 +174,54 @@ enum ArchivedPayload {
         side: ArchivedSide,
         price: f64,
         size: f64,
+        /// The venue's own trade type, which only
+        /// [`LevelArchive::book_trade_type`] gives a meaning.
+        #[serde(rename = "tradeType", default)]
+        trade_type: Option<ArchivedTradeType>,
     },
+}
+
+/// How much of an archived `tradeType` is held inline. Every value a venue
+/// sends is far shorter; a longer one cannot equal a venue's own value, and
+/// [`ArchivedTradeType::matches`] says so from the length alone.
+const TRADE_TYPE_BYTES: usize = 24;
+
+/// An archived `tradeType`, held inline so that reading one allocates
+/// nothing.
+#[derive(Clone, Copy)]
+struct ArchivedTradeType {
+    len: usize,
+    bytes: [u8; TRADE_TYPE_BYTES],
+}
+
+impl ArchivedTradeType {
+    fn matches(&self, expected: &str) -> bool {
+        self.len == expected.len()
+            && self.len <= TRADE_TYPE_BYTES
+            && self.bytes[..self.len] == *expected.as_bytes()
+    }
+}
+
+impl<'de> Deserialize<'de> for ArchivedTradeType {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        struct TradeTypeVisitor;
+        impl serde::de::Visitor<'_> for TradeTypeVisitor {
+            type Value = ArchivedTradeType;
+            fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                f.write_str("an archived trade type")
+            }
+            fn visit_str<E: serde::de::Error>(self, value: &str) -> Result<Self::Value, E> {
+                let mut bytes = [0; TRADE_TYPE_BYTES];
+                let kept = value.len().min(TRADE_TYPE_BYTES);
+                bytes[..kept].copy_from_slice(&value.as_bytes()[..kept]);
+                Ok(ArchivedTradeType {
+                    len: value.len(),
+                    bytes,
+                })
+            }
+        }
+        deserializer.deserialize_str(TradeTypeVisitor)
+    }
 }
 
 #[derive(Deserialize)]
@@ -213,12 +274,43 @@ fn event_kind(archive: &LevelArchive, payload: &ArchivedPayload) -> LevelEventKi
                 })
                 .collect(),
         },
-        ArchivedPayload::Trade { side, price, size } => LevelEventKind::Trade {
+        ArchivedPayload::Trade {
+            side,
+            price,
+            size,
+            trade_type,
+        } => LevelEventKind::Trade {
             side: archive.trade_side.aggressor_side((*side).into()),
             price: *price,
             size: *size,
+            book_trade: match archive.book_trade_type {
+                Some(expected) => trade_type.is_none_or(|kind| kind.matches(expected)),
+                None => true,
+            },
         },
     }
+}
+
+/// Replay an archive file as [`load_level_packets`] does, for a recorder's
+/// own round-trip test: what the recorder wrote, read back the way replay
+/// reads it, so a field the two name differently fails here.
+#[cfg(test)]
+pub(super) fn replay_archive_file(
+    archive: &LevelArchive,
+    path: &Path,
+    instrument: &InstrumentId,
+) -> Result<Vec<MarketDataUpdate>> {
+    let mut updates = Vec::new();
+    for record in crate::avro_decode::read_all::<ArchivedRecord>(path)? {
+        updates.extend(
+            LevelEvent {
+                timestamp_ns: record.received_timestamp_ns,
+                kind: event_kind(archive, &record.payload),
+            }
+            .into_updates(instrument.clone())?,
+        );
+    }
+    Ok(updates)
 }
 
 fn levels(levels: &[ArchivedLevel]) -> Vec<Level> {
