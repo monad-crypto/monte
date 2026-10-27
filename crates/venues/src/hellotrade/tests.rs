@@ -682,15 +682,19 @@ impl MockVenue {
 
     /// The next request of type `kind`, skipping others.
     fn expect(&self, kind: &str) -> Value {
-        let deadline = Instant::now() + Duration::from_secs(5);
+        self.try_expect(kind, Duration::from_secs(5))
+            .unwrap_or_else(|| panic!("no {kind} request"))
+    }
+
+    /// The next request of type `kind` within `limit`, skipping others, for
+    /// a test that has to allow for one not coming.
+    fn try_expect(&self, kind: &str, limit: Duration) -> Option<Value> {
+        let deadline = Instant::now() + limit;
         loop {
             let left = deadline.saturating_duration_since(Instant::now());
-            let message = self
-                .received
-                .recv_timeout(left)
-                .unwrap_or_else(|_| panic!("no {kind} request"));
+            let message = self.received.recv_timeout(left).ok()?;
             if message["type"] == kind {
-                return message;
+                return Some(message);
             }
         }
     }
@@ -942,10 +946,21 @@ fn a_lost_connection_reconnects_and_settles_the_missed_fills() {
     );
     assert!(venue.check_health().is_ok());
 
-    venue
-        .submit(submit("o3", Side::Buy, 65000.0, 0.01))
-        .unwrap();
-    assert!(mock.expect("placeOrder")["traderOrderId"].as_u64().unwrap() > id);
+    // Recovery refuses whatever queued while it ran, and the strategy cannot
+    // tell when it ended, so the quote it sends on seeing the fills may still
+    // be refused; the one after that trades.
+    let mut placed = None;
+    for index in 3..6 {
+        venue
+            .submit(submit(&format!("o{index}"), Side::Buy, 65000.0, 0.01))
+            .unwrap();
+        placed = mock.try_expect("placeOrder", Duration::from_secs(1));
+        if placed.is_some() {
+            break;
+        }
+    }
+    let placed = placed.expect("the venue trades again once it has recovered");
+    assert!(placed["traderOrderId"].as_u64().unwrap() > id);
     assert!(venue.check_health().is_ok());
 }
 
