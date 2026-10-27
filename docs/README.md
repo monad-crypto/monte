@@ -104,6 +104,7 @@ them.
 
 - [Deployment](operations/deployment.md)
 - [Running Live Strategies](operations/live-strategies.md)
+- [Tracking Production Strategies](operations/strategy-repo.md)
 - [Data Dashboard](operations/dashboard.md)
 - [Market Data Correctness](core-workflow/market-data-correctness.md)
 - [Market Stats](core-workflow/market-stats.md)

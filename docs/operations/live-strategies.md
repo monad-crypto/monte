@@ -133,6 +133,9 @@ to `algo_mm_bot` with `--strategy`.
 `secrets.env` is host-local and should be owned by the strategy service user
 with restrictive permissions, for example `0600`.
 
+Version-control `strategy.json` and `runtime.json`, never `secrets.env`, in a
+team repo; see [Tracking Production Strategies](strategy-repo.md).
+
 ### Secrets
 
 `--secrets-env` loads `secrets.env` over the process environment. The names are

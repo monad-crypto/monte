@@ -195,7 +195,9 @@ trade. The prediction target and execution instrument can be different.
 The Rust production process loads the JSON configuration, subscribes to live
 market data, evaluates the valuation, and submits orders to the configured
 venue. See [Running Live Strategies](operations/live-strategies.md) and
-[Deployment](operations/deployment.md) for the commands and service setup.
+[Deployment](operations/deployment.md) for the commands and service setup, and
+[Tracking Production Strategies](operations/strategy-repo.md) for keeping each
+prod strategy's configs and history in a team repo.
 
 ## What runs where
 

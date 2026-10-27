@@ -32,7 +32,7 @@ explicit.
 
 The core repo stores libraries, runtime code, tests, and reusable build helpers.
 Team-specific production artifacts should live outside this repo in the owning
-team repo.
+team repo; see [Tracking Production Strategies](../operations/strategy-repo.md).
 
 Production deployment uses three separate artifact classes:
 
