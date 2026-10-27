@@ -227,7 +227,7 @@ main {
 .strategy-grid {
   border-collapse: separate;
   border-spacing: 0;
-  min-width: 100%;
+  width: max-content;
 }
 .strategy-grid th {
   background: var(--nav-bg);
@@ -239,7 +239,7 @@ main {
 }
 .strategy-grid th, .strategy-grid td {
   border-bottom: 1px solid var(--soft-line);
-  padding: 6px 10px;
+  padding: 6px 6px;
   vertical-align: middle;
 }
 .strategy-grid td {
@@ -254,6 +254,7 @@ main {
   font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
 }
 .strategy-grid th.num, .strategy-grid th.col-instruments { font-family: inherit; }
+.strategy-grid td.col-errors.has-errors { color: var(--warn); }
 /* Column headers sort their table; they read as header text, not buttons. */
 .sort-button {
   background: none;

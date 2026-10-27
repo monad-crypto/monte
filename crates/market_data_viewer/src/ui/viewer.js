@@ -11,6 +11,8 @@ const TX_EXPLORER_URL = "https://monadvision.com/tx/";
 const books = new Map();
 const feeds = new Map();
 const strategies = new Map();
+// Unread errors received by this page; opening a log acknowledges them.
+const strategyErrorCounts = new Map();
 const strategyControlDrafts = new Map();
 const strategyControlBusy = new Set();
 const strategyDetailsOpen = new Map();
@@ -467,7 +469,7 @@ function markStrategyPanelInteraction() {
   strategyPanelInteractionUntil = Date.now() + 1000;
 }
 
-const STRATEGY_GRID_COLUMNS = 14;
+const STRATEGY_GRID_COLUMNS = 15;
 
 const TELEMETRY_SORT_ORDER = { Online: 0, Stale: 1, Offline: 2, Unknown: 3 };
 
@@ -492,6 +494,7 @@ const STRATEGY_SORT_VALUES = {
   cancels: strategy => finiteOrNull(strategy.cancel_actions_sent ?? 0),
   fills: strategy => finiteOrNull(strategy.fills ?? 0),
   volume: strategy => finiteOrNull(strategy.fill_volume_quote ?? 0),
+  errors: strategy => strategyErrorCounts.get(strategy.strategy_id) || 0,
 };
 
 const ACTOR_SORT_VALUES = {
@@ -617,6 +620,7 @@ function renderStrategyRow(strategy) {
     <td class="num">${escapeHtml(formatInteger(strategy.cancel_actions_sent ?? 0))}</td>
     <td class="num">${escapeHtml(formatInteger(strategy.fills ?? 0))}</td>
     <td class="num">${escapeHtml(formatMaybeNumber(strategy.fill_volume_quote ?? 0))}</td>
+    <td class="num col-errors${strategyErrorCounts.get(strategy.strategy_id) > 0 ? " has-errors" : ""}">${strategyErrorCounts.get(strategy.strategy_id) || 0}</td>
     <td class="col-controls">
       <div class="strategy-row-controls">
         <select data-strategy-id="${id}" data-strategy-control="mode" aria-label="Mode"${viewerReadOnly ? ' disabled title="Run mode cannot be changed in read-only mode"' : busy}>
@@ -740,6 +744,7 @@ function showStrategyLadders(strategyId) {
 /// Pressing Log on the strategy already showing collapses the viewer.
 async function selectLogStrategy(strategyId) {
   logStrategyId = strategyId === logStrategyId ? "" : strategyId;
+  if (logStrategyId) strategyErrorCounts.delete(logStrategyId);
   logLines = [];
   // A stale request must not repopulate a viewer the user just closed.
   logRequestToken += 1;
@@ -770,8 +775,16 @@ async function loadLogHistory() {
 }
 
 function applyStrategyLog(update) {
-  if (!logStrategyId || update.strategy_id !== logStrategyId) return;
   const lines = update.lines || [];
+  if (update.strategy_id !== logStrategyId) {
+    const errors = lines.filter(line => line.level === "error").length;
+    if (errors > 0) {
+      strategyErrorCounts.set(update.strategy_id,
+        (strategyErrorCounts.get(update.strategy_id) || 0) + errors);
+      if (els.strategiesPanel.open) renderStrategyPanel();
+    }
+    return;
+  }
   logLines = logLines.concat(lines).slice(-LOG_LINE_LIMIT);
   const shown = lines.filter(logLineVisible);
   if (shown.length === 0) return;
