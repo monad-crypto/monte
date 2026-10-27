@@ -16,6 +16,7 @@ pub use venue::CrystalExecutionVenue;
 use crate::evm::transport::ChainLog;
 pub use crate::evm::transport::MONAD_CHAIN_ID;
 use crate::evm::transport::{ChainReceipt, ChainTransport};
+use crate::resting_at_startup::cancel_resting_at_startup;
 use algo_mm_execution::ExecutionError;
 
 pub const DEFAULT_ROUTER: &str = "0x508254c838B2e936B0631440c5C6E3AB3a4a98BD";
@@ -26,15 +27,23 @@ fn error(message: impl Into<String>) -> ExecutionError {
 }
 
 impl CrystalExecutionVenue<CrystalRpcTransport> {
-    /// Build a venue whose event owner and router are tied to the RPC signer.
-    /// This performs read-only startup checks; it does not submit transactions.
+    /// Build a venue whose event owner and router are tied to the RPC signer,
+    /// after cancelling the orders the account already rests in this market.
     pub fn from_rpc(
         config: CrystalRpcConfig,
         params: CrystalMarketParams,
         deposited_balances: bool,
     ) -> Result<Self> {
         let router = config.router_address.clone();
-        let transport = rpc::connect(config, &params)?;
+        let mut transport = rpc::connect(config, &params)?;
+        cancel_resting_at_startup(
+            &mut rpc::RestingCloids {
+                transport: &mut transport,
+                market: &params.market_address,
+                deposited_balances,
+            },
+            "Crystal",
+        )?;
         let owner = transport.address();
         Self::new(transport, params, router, owner, deposited_balances)
     }

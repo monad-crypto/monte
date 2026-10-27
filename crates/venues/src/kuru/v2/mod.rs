@@ -20,7 +20,7 @@ mod startup;
 
 pub(super) use receipt::events_from_receipt;
 pub use receipt::fill_id;
-pub use startup::fetch_kuru2_params;
+pub use startup::{cancel_kuru2_resting_at_startup, fetch_kuru2_params};
 
 use super::*;
 use crate::kuru2::packed::{

@@ -10,7 +10,28 @@
 //! refetching would hand those live nonces out a second time. Only a node's
 //! nonce error invalidates the whole sequence.
 
+use super::EvmError;
+use super::rpc::JsonRpc;
+use serde_json::json;
 use std::collections::BTreeSet;
+
+/// The account's next nonce, refusing an account with any transaction still
+/// pending. Every venue checks this at startup: a transaction a previous run
+/// left pending can still land after this run starts, placing an order nothing
+/// here knows of, after the startup cancels have already looked.
+pub(crate) fn next_nonce_none_pending(
+    rpc: &JsonRpc,
+    owner: &str,
+    venue: &str,
+) -> Result<u64, EvmError> {
+    let next = rpc.hex_u64("eth_getTransactionCount", json!([owner, "pending"]))?;
+    if next != rpc.hex_u64("eth_getTransactionCount", json!([owner, "latest"]))? {
+        return Err(EvmError::new(format!(
+            "{venue} account has pending transactions; reconcile them before starting"
+        )));
+    }
+    Ok(next)
+}
 
 #[derive(Debug, Default)]
 pub(crate) struct NonceSequence {

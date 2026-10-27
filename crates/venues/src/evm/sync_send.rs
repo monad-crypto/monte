@@ -42,6 +42,9 @@ pub(crate) const MAX_SEND_DURATION: Duration = SYNC_SEND_TIMEOUT
     .saturating_mul(2)
     .saturating_add(Duration::from_secs(2));
 const QUIESCE_POLL: Duration = Duration::from_millis(5);
+/// How often [`SyncSender::send_and_await_receipt`] asks for a receipt the
+/// send did not return.
+const UNCONFIRMED_RECEIPT_POLL: Duration = Duration::from_millis(250);
 /// Ceiling on concurrent send threads. A hung endpoint holds each one for the
 /// sync send plus the resend, so prod's 6 actions per 0.5 s tops out near 240;
 /// this only trips when sends have stopped completing.
@@ -193,9 +196,57 @@ impl SyncSender {
             })
     }
 
+    /// Send one signed transaction and block until it has a receipt, for
+    /// startup work before the venue's own sending starts (see
+    /// [`crate::resting_at_startup`]). A send that got no receipt is asked for
+    /// by hash until `wait` runs out; a refused one is an error. The receipt's
+    /// status is not checked: the caller reads the chain again.
+    pub(crate) fn send_and_await_receipt(
+        &self,
+        signed: SignedTransaction,
+        label: &str,
+        wait: Duration,
+    ) -> Result<(), EvmError> {
+        let venue = self.venue;
+        let hash = signed.hash.clone();
+        let (done_tx, done_rx) = std::sync::mpsc::channel();
+        self.send::<serde_json::Value>(signed, label.to_owned(), move |outcome, _| {
+            let _ = done_tx.send(outcome);
+        })?;
+        let outcome = done_rx
+            .recv_timeout(MAX_SEND_DURATION)
+            .map_err(|_| EvmError::new(format!("{venue} {label} send did not return")))?;
+        match outcome {
+            SendOutcome::Receipt(_) => Ok(()),
+            SendOutcome::Refused(error) => Err(EvmError::new(format!(
+                "{venue} {label} refused: {}",
+                error.message
+            ))),
+            SendOutcome::Unconfirmed => {
+                let deadline = Instant::now() + wait;
+                loop {
+                    let receipt = self.rpc.nullable::<serde_json::Value>(
+                        "eth_getTransactionReceipt",
+                        json!([hash]),
+                    )?;
+                    if receipt.is_some() {
+                        return Ok(());
+                    }
+                    if Instant::now() >= deadline {
+                        return Err(EvmError::new(format!(
+                            "{venue} {label} ({hash}) has no receipt after {wait:?}; \
+                             reconcile it before restarting"
+                        )));
+                    }
+                    thread::sleep(UNCONFIRMED_RECEIPT_POLL);
+                }
+            }
+        }
+    }
+
     /// Block until no send is in flight. Bounded: a send that outlives
     /// `QUIESCE_TIMEOUT` has already broken the timeout the HTTP client enforces.
-    fn await_quiesced(&self) {
+    pub(crate) fn await_quiesced(&self) {
         let deadline = Instant::now() + QUIESCE_TIMEOUT;
         while self.in_flight.load(Ordering::SeqCst) > 0 {
             if Instant::now() >= deadline {

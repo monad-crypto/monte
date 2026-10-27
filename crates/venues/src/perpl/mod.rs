@@ -16,6 +16,7 @@ pub use rpc::{PerplRpcConfig, PerplRpcTransport};
 pub use venue::PerplExecutionVenue;
 
 use crate::evm::transport::{ChainReceipt, ChainTransport};
+use crate::resting_at_startup::cancel_resting_at_startup;
 use algo_mm_execution::ExecutionError;
 
 /// The mainnet exchange, an upgradeable proxy.
@@ -27,15 +28,25 @@ fn error(message: impl Into<String>) -> ExecutionError {
 
 impl PerplExecutionVenue<PerplRpcTransport> {
     /// Build a venue for the RPC signer's exchange account, with orders at
-    /// `leverage_hdths` (the leverage in hundredths). This performs read-only
-    /// startup checks; it does not submit transactions.
+    /// `leverage_hdths` (the leverage in hundredths), after cancelling the
+    /// orders the account already rests on this perpetual.
     pub fn from_rpc(
         config: PerplRpcConfig,
         params: PerplMarketParams,
         leverage_hdths: u128,
     ) -> Result<Self> {
         let exchange = config.exchange_address.clone();
-        let (transport, account_id) = rpc::connect(config, &params)?;
+        let (mut transport, account_id) = rpc::connect(config, &params)?;
+        cancel_resting_at_startup(
+            &mut rpc::RestingPerplOrders {
+                transport: &mut transport,
+                perp_id: params.perp_id,
+                account_id,
+                leverage_hdths,
+            },
+            "Perpl",
+        )?;
+        rpc::check_unlocked(&transport, &exchange)?;
         Self::new(transport, params, exchange, account_id, leverage_hdths)
     }
 }

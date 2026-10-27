@@ -10,7 +10,6 @@
 //! and reports a fatal.
 
 use super::*;
-use crate::evm::nonce::NonceSequence;
 use crate::evm::sync_send::{SendOutcome, SyncSender};
 
 pub(super) fn spawn(
@@ -22,7 +21,7 @@ pub(super) fn spawn(
     action_timing_tx: mpsc::Sender<TimedActionLifecycle>,
     fatal_tx: mpsc::Sender<KuruClientError>,
 ) -> JoinHandle<()> {
-    let sender = SyncSender::new("Kuru", client.rpc.url(), NonceSequence::default())
+    let sender = SyncSender::new("Kuru", client.rpc.url(), client.live_nonces())
         .expect("failed to build Kuru sync send HTTP client");
     let outcomes = KuruSendOutcomes {
         rpc: sender.rpc().clone(),

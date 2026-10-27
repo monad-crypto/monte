@@ -36,9 +36,9 @@ pub fn hellotrade_shutdown_grace(venue: &HelloTradeVenueConfig) -> Duration {
         .map_or(DEFAULT_SHUTDOWN_GRACE, Duration::from_secs)
 }
 
-/// Connect to HelloTrade and start the venue. Sends no order: startup reads
-/// the instrument, refuses an account with resting orders on it, and opens an
-/// authenticated session.
+/// Connect to HelloTrade and start the venue. Startup cancels the orders the
+/// account already rests on the instrument, reads the instrument, and opens an
+/// authenticated session; it places no order.
 pub fn build_hellotrade_live_venue(
     config: &RuntimeConfig,
 ) -> Result<WorkerLiveExecutionVenue, RuntimeBuildError> {

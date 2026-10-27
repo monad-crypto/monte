@@ -2,13 +2,14 @@
 
 use super::abi::{read_u64, read_u128};
 use super::events::others_topics;
-use super::{PerplMarketParams, Result, error};
+use super::{PerplCall, PerplMarketParams, Result, error};
 use crate::evm::abi::{address_word, encode_call, function_selector, uint_word};
 use crate::evm::fees::FeeCaps;
 use crate::evm::hex::parse_contract_address;
 use crate::evm::transport::{
     JsonRpc, LogTopics, MONAD_CHAIN_ID, RPC_TIMEOUT, RpcTransport, RpcTransportConfig,
 };
+use crate::resting_at_startup::RestingAtStartup;
 use algo_mm_core::InstrumentId;
 use std::time::Duration;
 
@@ -168,9 +169,9 @@ impl ChainAccount {
 /// Connect, then check the perpetual's units against `params` and the
 /// signer's exchange account. Returns the transport and the account's ID.
 ///
-/// Refuses an account that does not exist, is frozen, or has collateral
-/// locked by resting orders on any perpetual: order entry must start from an
-/// empty book. Does not create an account, deposit, or submit any transaction.
+/// Refuses an account that does not exist or is frozen. Does not create an
+/// account, deposit, or submit any transaction; the orders it already rests
+/// are cancelled afterwards, through [`RestingPerplOrders`].
 pub(super) fn connect(
     config: PerplRpcConfig,
     params: &PerplMarketParams,
@@ -221,13 +222,147 @@ pub(super) fn connect(
     if account.frozen {
         return Err(error(format!("Perpl account {} is frozen", account.id)));
     }
+    Ok((transport, account.id))
+}
+
+/// Refuse an account whose collateral is still locked once its orders are
+/// cancelled: order entry must start from an empty book, and a lock its order
+/// locks do not explain is for an operator to look at.
+pub(super) fn check_unlocked(transport: &RpcTransport, exchange: &str) -> Result<()> {
+    let account = ChainAccount::read(transport.json_rpc(), exchange, &transport.address())?
+        .ok_or_else(|| error("Perpl account disappeared during startup"))?;
     if account.locked_balance != 0 {
         return Err(error(format!(
-            "Perpl account {} has resting orders (collateral locked); cancel them before starting",
+            "Perpl account {} still has collateral locked after its startup cancels",
             account.id
         )));
     }
-    Ok((transport, account.id))
+    Ok(())
+}
+
+/// Words in one `OrderLock` from `getOrderLocks`: its ID, the next and
+/// previous lock, order type, lot, and the amount it locks.
+const ORDER_LOCK_WORDS: usize = 6;
+/// Words in the `Order` that `getOrder` returns, one per field.
+const ORDER_WORDS: usize = 11;
+
+/// One order the account rests on the strategy's perpetual. The lot is only
+/// printed, so an operator can see what was cancelled.
+#[derive(Debug)]
+#[allow(dead_code)]
+pub(super) struct RestingPerplOrder {
+    order_id: u64,
+    lot: u128,
+}
+
+/// The account's orders at startup, found through its order locks: one per
+/// resting order, on any perpetual, with no walk of the book. A lock's ID is
+/// `perp_id << 16 | order_id`, which the exchange does not document, so each
+/// decoded order is read back and must belong to this account before it is
+/// cancelled. An order on another perpetual stops startup instead.
+pub(super) struct RestingPerplOrders<'a> {
+    pub(super) transport: &'a mut RpcTransport,
+    pub(super) perp_id: u64,
+    pub(super) account_id: u64,
+    pub(super) leverage_hdths: u128,
+}
+
+impl RestingAtStartup for RestingPerplOrders<'_> {
+    type Order = RestingPerplOrder;
+
+    fn resting_orders(&mut self) -> Result<Vec<RestingPerplOrder>> {
+        let data = self.transport.eth_call(&encode_call(
+            "getOrderLocks(uint256)",
+            &[uint_word(u128::from(self.account_id))],
+        ))?;
+        let transport = &self.transport;
+        orders_from_locks(
+            &decode_order_locks(&data)?,
+            self.perp_id,
+            self.account_id,
+            |perp_id, order_id| {
+                transport.eth_call(&encode_call(
+                    "getOrder(uint256,uint256)",
+                    &[
+                        uint_word(u128::from(perp_id)),
+                        uint_word(u128::from(order_id)),
+                    ],
+                ))
+            },
+        )
+    }
+
+    fn cancel(&mut self, orders: &[RestingPerplOrder]) -> Result<()> {
+        let calls = orders
+            .iter()
+            .map(|order| {
+                let call = PerplCall::Cancel {
+                    order_id: order.order_id,
+                };
+                // No request of this run shares the transaction, so its
+                // description ID ties the log to nothing.
+                (
+                    call.encode(self.perp_id, 0, self.leverage_hdths),
+                    call.gas_limit(),
+                )
+            })
+            .collect();
+        self.transport.send_and_await_receipts(calls)
+    }
+}
+
+/// The orders behind `locks`, each read back with `read_order(perp_id,
+/// order_id)` and checked to be this account's.
+fn orders_from_locks(
+    locks: &[(u64, u128)],
+    perp_id: u64,
+    account_id: u64,
+    mut read_order: impl FnMut(u64, u64) -> Result<Vec<u8>>,
+) -> Result<Vec<RestingPerplOrder>> {
+    locks
+        .iter()
+        .map(|&(lock_id, lot)| {
+            let (lock_perp, order_id) = (lock_id >> 16, lock_id & 0xffff);
+            if lock_perp != perp_id {
+                return Err(error(format!(
+                    "Perpl account {account_id} rests order {order_id} on perpetual {lock_perp}, \
+                     not this strategy's {perp_id}; one wallet trades one strategy"
+                )));
+            }
+            let order = read_order(lock_perp, order_id)?;
+            let words: Vec<_> = order.chunks_exact(32).collect();
+            if words.len() != ORDER_WORDS
+                || read_u64(words[0])? != account_id
+                || read_u64(words[7])? != order_id
+            {
+                return Err(error(format!(
+                    "Perpl order lock {lock_id} is not account {account_id}'s order {order_id} \
+                     on perpetual {perp_id}; the lock ID encoding may have changed"
+                )));
+            }
+            Ok(RestingPerplOrder { order_id, lot })
+        })
+        .collect()
+}
+
+/// `OrderLock[]` as `(orderLockId, lotLNS)` pairs.
+fn decode_order_locks(data: &[u8]) -> Result<Vec<(u64, u128)>> {
+    let word = |index: usize| {
+        let start = index.checked_mul(32).ok_or_else(|| error("ABI overflow"))?;
+        data.get(start..start + 32)
+            .ok_or_else(|| error("Perpl getOrderLocks response is short"))
+    };
+    let offset = usize::try_from(read_u64(word(0)?)?)
+        .map_err(|_| error("Perpl getOrderLocks offset exceeds usize"))?
+        / 32;
+    let count = usize::try_from(read_u64(word(offset)?)?)
+        .map_err(|_| error("Perpl getOrderLocks length exceeds usize"))?;
+    (0..count)
+        .map(|index| {
+            let base = offset + 1 + index * ORDER_LOCK_WORDS;
+            Ok((read_u64(word(base)?)?, read_u128(word(base + 4)?)?))
+        })
+        .collect()
 }
 
 /// Logs from any account that can concern this one's orders. None of Perpl's
@@ -349,5 +484,68 @@ mod tests {
         .unwrap_err();
         assert!(error.to_string().contains("is BTC"), "{error}");
         server.join().unwrap();
+    }
+
+    /// `getOrderLocks`: the array's offset, its length, then each lock.
+    fn order_locks(locks: &[(u64, u128)]) -> Vec<u8> {
+        let mut words = vec![uint_word(32), uint_word(locks.len() as u128)];
+        for &(lock_id, lot) in locks {
+            words.extend([u128::from(lock_id), 0, 0, 1, lot, 0].map(uint_word));
+        }
+        words.concat()
+    }
+
+    /// `getOrder` for `account_id`'s `order_id`, one word per field.
+    fn order(account_id: u64, order_id: u64) -> Vec<u8> {
+        let mut words = vec![uint_word(0); ORDER_WORDS];
+        words[0] = uint_word(u128::from(account_id));
+        words[7] = uint_word(u128::from(order_id));
+        words.concat()
+    }
+
+    /// Lock IDs are `perp_id << 16 | order_id`, as mainnet showed for every
+    /// resting account on the books checked.
+    #[test]
+    fn finds_the_orders_behind_the_account_order_locks() {
+        let locks = decode_order_locks(&order_locks(&[(65_538, 20), (65_548, 30)])).unwrap();
+        assert_eq!(locks, [(65_538, 20), (65_548, 30)]);
+        let mut read = Vec::new();
+        let orders = orders_from_locks(&locks, 1, 8100, |perp_id, order_id| {
+            read.push((perp_id, order_id));
+            Ok(order(8100, order_id))
+        })
+        .unwrap();
+        assert_eq!(read, [(1, 2), (1, 12)]);
+        assert_eq!(
+            orders
+                .iter()
+                .map(|order| order.order_id)
+                .collect::<Vec<_>>(),
+            [2, 12]
+        );
+        assert!(decode_order_locks(&order_locks(&[])).unwrap().is_empty());
+    }
+
+    #[test]
+    fn an_order_on_another_perpetual_stops_startup() {
+        let error = orders_from_locks(&[((10 << 16) | 4, 1)], 1, 8100, |_, _| {
+            panic!("an order elsewhere is not read")
+        })
+        .unwrap_err();
+        assert!(error.message().contains("on perpetual 10"), "{error:?}");
+    }
+
+    /// A lock that does not decode to this account's order means the
+    /// undocumented encoding changed: refuse rather than cancel blind.
+    #[test]
+    fn a_lock_that_reads_back_as_someone_else_order_stops_startup() {
+        let error = orders_from_locks(&[(65_538, 1)], 1, 8100, |_, order_id| {
+            Ok(order(8200, order_id))
+        })
+        .unwrap_err();
+        assert!(
+            error.message().contains("encoding may have changed"),
+            "{error:?}"
+        );
     }
 }

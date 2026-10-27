@@ -5,9 +5,10 @@ use crate::evm::abi::{
 };
 use crate::evm::fees::{self, FeeCaps, GasFees};
 use crate::evm::hex::{decode_hex_data, parse_evm_address, parse_hex_u64};
+use crate::evm::nonce::{NonceSequence, next_nonce_none_pending};
 use crate::evm::rpc::{JsonRpc, RpcCallError};
 pub(crate) use crate::evm::signer::{Eip1559Transaction, EvmLocalSigner};
-use crate::evm::sync_send::SignedTransaction;
+use crate::evm::sync_send::{SignedTransaction, SyncSender};
 use algo_mm_core::{
     ActionLifecycleTimestamps, InstrumentId, InternalOrderId, OrderType,
     ResponseLifecycleTimestamps, Side, TimeInForce, Timestamp, VenueOrderId,
@@ -1054,6 +1055,9 @@ pub enum KuruOnchainAction {
 
 const KURU_SUBMIT_GAS_LIMIT: u64 = 375_000;
 const KURU_CANCEL_GAS_LIMIT: u64 = 315_000;
+/// How long a startup call that got no receipt is asked for by hash, as long
+/// as the on-chain venues' default pending timeout.
+const STARTUP_RECEIPT_WAIT: Duration = Duration::from_secs(30);
 const KURU_TRADE_TOPIC0: &str =
     "0xf16924fba1c18c108912fcacaac7450c98eb3f2d8c0a3cdf3df7066c08f21581";
 const KURU_TRADE_PRICE_PRECISION: f64 = 1_000_000_000_000_000_000.0;
@@ -1712,6 +1716,10 @@ pub struct KuruRpcTransactionClient {
     gas_limit: Option<u64>,
     fees: GasFees,
     poll_limit: usize,
+    /// The nonce after this client's startup calls. The live sender starts
+    /// from it, rather than from a node's pending count, which can lag a
+    /// transaction just sent (see `evm::nonce`).
+    startup_next_nonce: Option<u64>,
 }
 
 impl KuruRpcTransactionClient {
@@ -1730,6 +1738,7 @@ impl KuruRpcTransactionClient {
             gas_limit: config.gas_limit,
             fees,
             poll_limit: config.poll_limit.max(1),
+            startup_next_nonce: None,
         })
     }
 
@@ -1780,6 +1789,49 @@ impl KuruRpcTransactionClient {
             base_asset_decimals,
             quote_asset_decimals,
         ))
+    }
+
+    /// Send one call to `to` and block until it has a receipt, for startup
+    /// work before the venue's own sender starts (see
+    /// [`crate::resting_at_startup`]). The first refuses an account with
+    /// transactions still pending, as every venue does at startup; later ones
+    /// continue the local sequence.
+    pub(crate) fn send_startup_call(
+        &mut self,
+        to: &str,
+        data: Vec<u8>,
+        gas_limit: u64,
+        label: &str,
+    ) -> Result<(), KuruClientError> {
+        let nonce = match self.startup_next_nonce {
+            Some(nonce) => nonce,
+            None => next_nonce_none_pending(&self.rpc, &self.signer.address_hex(), "Kuru")?,
+        };
+        let request = KuruTransactionRequest {
+            timestamp: now_timestamp_ns(),
+            internal_order_id: InternalOrderId::new(label),
+            action: KuruOnchainAction::Cancel,
+            to: to.to_owned(),
+            data,
+            value: 0,
+            gas_limit: Some(gas_limit),
+        };
+        let signed = self.sign_transaction(&request, nonce)?;
+        // Taken once signed: a send that may have reached the node holds it.
+        self.startup_next_nonce = Some(nonce + 1);
+        SyncSender::new("Kuru", self.rpc.url(), NonceSequence::default())?.send_and_await_receipt(
+            signed,
+            label,
+            STARTUP_RECEIPT_WAIT,
+        )?;
+        Ok(())
+    }
+
+    /// The nonce sequence the live sender continues: after the startup calls,
+    /// else fetched on its first send.
+    fn live_nonces(&self) -> NonceSequence {
+        self.startup_next_nonce
+            .map_or_else(NonceSequence::default, NonceSequence::starting_at)
     }
 
     fn fetch_pending_nonce(&self) -> Result<u64, KuruClientError> {

@@ -500,3 +500,46 @@ fn log_topics_match_as_get_logs_filters() {
     // Topic-0 alone, as Perpl filters.
     assert!(LogTopics(vec![vec![EVENT_A.into()]]).matches(&json!([EVENT_A, MARKET])));
 }
+
+/// The hash `client` gives its first send of `data`: signing is deterministic,
+/// so a test can script the receipt before the send.
+fn first_send_hash(data: Vec<u8>, gas_limit: u64) -> String {
+    let client = client("http://127.0.0.1:1".into());
+    let (max_fee_per_gas, max_priority_fee_per_gas) = client.fees.current();
+    let transaction = Eip1559Transaction {
+        chain_id: MONAD_CHAIN_ID,
+        nonce: 0,
+        max_priority_fee_per_gas,
+        max_fee_per_gas,
+        gas_limit,
+        to: parse_contract_address(CONTRACT).unwrap(),
+        value: 0,
+        data,
+    };
+    SignedTransaction::new(client.signer.sign_eip1559(&transaction).unwrap(), 0).hash
+}
+
+/// Startup cancels return once polling has their receipts, and nothing they
+/// polled reaches the venue, which starts reading after them.
+#[test]
+fn startup_sends_wait_for_their_receipts() {
+    let hash = first_send_hash(vec![1], 250_000);
+    let (url, server) = mock_rpc(vec![
+        (
+            "eth_sendRawTransactionSync",
+            json!({"result": executed(&hash, 10, "0x1")}),
+        ),
+        ("eth_blockNumber", json!({"result":"0xb"})),
+        ("eth_getBlockByNumber", header(10)),
+        ("eth_getLogs", json!({"result":[]})),
+        ("eth_getBlockByNumber", header(11)),
+        ("eth_getLogs", json!({"result":[]})),
+    ]);
+    let mut client = client(url);
+    client
+        .send_and_await_receipts(vec![(vec![1], 250_000)])
+        .unwrap();
+    assert!(client.pending.is_empty());
+    assert_eq!(client.next_block, 11);
+    server.join().unwrap();
+}

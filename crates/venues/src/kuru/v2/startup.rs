@@ -2,10 +2,12 @@
 use super::*;
 use crate::evm::abi::{encode_call, uint_word};
 use crate::kuru2::views::{self, MarketParams};
+use crate::resting_at_startup::{RestingAtStartup, cancel_resting_at_startup};
 
 /// Read what a KURU2 market and account need before trading: the market's
-/// scales and minimum, which account to trade, that the signer may trade it,
-/// and which slots already hold orders.
+/// scales and minimum, which account to trade, and that the signer may trade
+/// it. Read-only; once every check has passed, the caller cancels what the
+/// account rests with [`cancel_kuru2_resting_at_startup`].
 pub fn fetch_kuru2_params(
     client: &KuruRpcTransactionClient,
     market_address: &str,
@@ -102,28 +104,6 @@ pub fn fetch_kuru2_params(
         )));
     }
 
-    let mut occupants = Vec::new();
-    for slot in 0..slots::MAX_SLOTS {
-        let order_id = word(
-            &call(
-                views::GET_ORDER_ID,
-                &[u128::from(account_id), u128::from(slot)],
-            )?,
-            0,
-            "getOrderId",
-        )?;
-        if order_id != 0 {
-            occupants.push((slot, order_id as u64));
-        }
-    }
-    if !occupants.is_empty() {
-        eprintln!(
-            "KURU2 account {account_id} already rests {} orders in {market_address}; \
-             their slots stay unused until they leave the book: {occupants:?}",
-            occupants.len()
-        );
-    }
-
     let mut params = KuruOrderBookParams::new(
         price_precision,
         size_precision,
@@ -137,7 +117,175 @@ pub fn fetch_kuru2_params(
         tick_size,
         min_quote_notional,
         gas,
-        SlotBook::with_occupants(&occupants),
+        SlotBook::with_occupants(&[]),
     )));
     Ok(params)
+}
+
+/// Cancel the orders the account already rests in the market, so every slot
+/// starts free (see [`crate::resting_at_startup`]). Refuses an account with
+/// transactions pending: one a previous run left could still place an order
+/// after the cancels have looked.
+pub fn cancel_kuru2_resting_at_startup(
+    client: &mut KuruRpcTransactionClient,
+    params: &KuruOrderBookParams,
+) -> Result<(), KuruClientError> {
+    let KuruProtocol::V2(context) = &params.protocol else {
+        return Err(KuruClientError::new("not a KURU2 market"));
+    };
+    next_nonce_none_pending(&client.rpc, &client.address_hex(), "KURU2")?;
+    cancel_resting_at_startup(
+        &mut RestingSlots {
+            client,
+            market_address: &context.market_address,
+            account_id: context.account_id,
+            gas: context.gas,
+        },
+        "KURU2",
+    )
+    .map_err(|error| KuruClientError::new(error.message()))?;
+    Ok(())
+}
+
+/// An order the account rests in the market, by the slot that holds it.
+#[derive(Debug)]
+#[allow(dead_code)]
+struct OccupiedSlot {
+    slot: u8,
+    order_id: u64,
+}
+
+/// The account's slots in the market at startup, cancelled with one
+/// `replaceBySlotPacked` of empty ops. Slots are per account and market, and
+/// only this market's are read: unlike the other venues, an order the account
+/// rests in another KURU2 market does not stop startup.
+struct RestingSlots<'a> {
+    client: &'a mut KuruRpcTransactionClient,
+    market_address: &'a str,
+    account_id: u64,
+    gas: Kuru2Gas,
+}
+
+impl RestingAtStartup for RestingSlots<'_> {
+    type Order = OccupiedSlot;
+
+    fn resting_orders(&mut self) -> Result<Vec<OccupiedSlot>, ExecutionError> {
+        let mut occupied = Vec::new();
+        for slot in 0..slots::MAX_SLOTS {
+            let data = self.client.rpc.eth_call(
+                self.market_address,
+                &encode_call(
+                    views::GET_ORDER_ID,
+                    &[
+                        uint_word(u128::from(self.account_id)),
+                        uint_word(u128::from(slot)),
+                    ],
+                ),
+            )?;
+            let order_id = data
+                .get(..32)
+                .and_then(word_to_u128)
+                .and_then(|id| u64::try_from(id).ok())
+                .ok_or_else(|| ExecutionError::new("KURU2 getOrderId is missing or too large"))?;
+            if order_id != 0 {
+                occupied.push(OccupiedSlot { slot, order_id });
+            }
+        }
+        Ok(occupied)
+    }
+
+    fn cancel(&mut self, orders: &[OccupiedSlot]) -> Result<(), ExecutionError> {
+        let ops: Vec<_> = orders
+            .iter()
+            .map(|order| packed_op(order.slot, 0, 0, 0))
+            .collect();
+        let id = InternalOrderId::new("startup-cancel");
+        let data = encode_replace(self.account_id, &ops, &client_order_id_word(&[&id]));
+        self.client
+            .send_startup_call(
+                self.market_address,
+                data,
+                self.gas.packed(ops.len()),
+                "startup cancel",
+            )
+            .map_err(|error| ExecutionError::new(error.to_string()))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::mock_rpc::mock_rpc;
+    use serde_json::{Value, json};
+
+    const MARKET: &str = "0x2222222222222222222222222222222222222222";
+
+    /// `getOrderId` for every slot: the given orders, and zero elsewhere.
+    fn slot_reads(occupied: &[(u8, u64)]) -> Vec<(&'static str, Value)> {
+        (0..slots::MAX_SLOTS)
+            .map(|slot| {
+                let order_id = occupied
+                    .iter()
+                    .find(|(occupied, _)| *occupied == slot)
+                    .map_or(0, |(_, order_id)| *order_id);
+                ("eth_call", json!({"result": format!("0x{order_id:064x}")}))
+            })
+            .collect()
+    }
+
+    /// Orders an earlier run left resting: cancelled in one packed call, then
+    /// read back gone.
+    #[test]
+    fn cancels_the_slots_the_account_rests() {
+        let mut script = slot_reads(&[(4, 700_001), (11, 700_002)]);
+        script.extend([
+            ("eth_getTransactionCount", json!({"result": "0x5"})),
+            ("eth_getTransactionCount", json!({"result": "0x5"})),
+            (
+                "eth_sendRawTransactionSync",
+                json!({"result": {"status": "0x1"}}),
+            ),
+        ]);
+        script.extend(slot_reads(&[]));
+        let (url, server) = mock_rpc(script);
+        // Public test key, used only against the in-process mock RPC server.
+        let mut client = KuruRpcTransactionClient::try_new(
+            KuruRpcTransactionClientConfig::new(url, format!("{:064x}", 1))
+                .with_chain_id(143)
+                .with_fees(10, 1),
+        )
+        .unwrap();
+        let gas = Kuru2Gas::default();
+        let cancelled = cancel_resting_at_startup(
+            &mut RestingSlots {
+                client: &mut client,
+                market_address: MARKET,
+                account_id: 7,
+                gas,
+            },
+            "KURU2",
+        )
+        .unwrap();
+        assert_eq!(cancelled, 2);
+        let params = server.join().unwrap();
+        // The send is the call after the slot reads and the nonce checks, and
+        // carries an empty op for exactly the two occupied slots.
+        let raw = params[usize::from(slots::MAX_SLOTS) + 2][0]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        let id = InternalOrderId::new("startup-cancel");
+        let data = encode_replace(
+            7,
+            &[packed_op(4, 0, 0, 0), packed_op(11, 0, 0, 0)],
+            &client_order_id_word(&[&id]),
+        );
+        assert!(raw.contains(&hex::encode(data)), "{raw}");
+        // The live sender continues after the cancel's nonce rather than ask a
+        // node that may not have seen it yet.
+        let next = client
+            .live_nonces()
+            .allocate(|| -> Result<u64, ()> { panic!("the nonce is known") });
+        assert_eq!(next, Ok(6));
+    }
 }

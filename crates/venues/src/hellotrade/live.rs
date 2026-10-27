@@ -1,8 +1,9 @@
 //! HelloTrade order entry over its trading websocket, on a worker thread.
 //!
-//! Startup reads the instrument's units from the public `instruments`
-//! channel, refuses an account that already has resting orders on it, then
-//! authenticates and subscribes to execution reports. After that the worker
+//! Startup cancels the orders the account already rests on the instrument
+//! (see [`crate::resting_at_startup`]), reads the instrument's units from the
+//! public `instruments` channel, then authenticates and subscribes to
+//! execution reports. After that the worker
 //! sends the strategy's requests as they come and turns replies and execution
 //! reports into order events. Nothing paces requests here: one over the
 //! venue's rate limit comes back as a rejection like any other.
@@ -21,6 +22,7 @@ use super::instrument::{Instrument, OrderUnits};
 use super::orders::{CancelAction, HelloTradeFeeRates, HelloTradeOrders};
 use super::signing::HelloTradeSigner;
 use crate::evm::eip712::Eip712Domain;
+use crate::resting_at_startup::{RestingAtStartup, cancel_resting_at_startup};
 use crate::worker::{COMMAND_CAPACITY, WorkerCommand, WorkerOutput, WorkerVenue, now_timestamp_ns};
 use algo_mm_core::InstrumentId;
 use algo_mm_execution::ExecutionError;
@@ -69,8 +71,13 @@ pub fn connect_hellotrade_live_venue(
 ) -> Result<WorkerVenue, ExecutionError> {
     let signer = HelloTradeSigner::new(&config.private_key_hex, &config.vault_domain)
         .map_err(ExecutionError::new)?;
-    check_no_resting_orders(&config.api_url, &signer.account_hex(), &config.native_id)
-        .map_err(ExecutionError::new)?;
+    cancel_resting_at_startup(
+        &mut RestingHelloTradeOrders {
+            config: &config,
+            signer: &signer,
+        },
+        "HelloTrade",
+    )?;
     spawn_live_venue(config, signer)
 }
 
@@ -398,33 +405,80 @@ pub(super) async fn fetch_instrument(url: &str, native_id: &str) -> Result<Instr
 
 /// Refuse to start over resting orders: this strategy did not place them, so
 /// it could neither track their fills nor cancel them on shutdown.
-fn check_no_resting_orders(api_url: &str, account: &str, native_id: &str) -> Result<(), String> {
-    let url = format!(
-        "{}/open_orders?wallet={}",
-        api_url.trim_end_matches('/'),
-        account.to_ascii_lowercase()
-    );
-    let response: Value = reqwest::blocking::Client::builder()
-        .timeout(HANDSHAKE_TIMEOUT)
-        .build()
-        .and_then(|client| client.get(&url).send())
-        .and_then(reqwest::blocking::Response::error_for_status)
-        .and_then(reqwest::blocking::Response::json)
-        .map_err(|error| format!("HelloTrade open orders: {error}"))?;
-    let orders = response["orders"]
-        .as_array()
-        .ok_or_else(|| format!("HelloTrade open orders: unexpected reply {response}"))?;
-    let resting = orders
-        .iter()
-        .filter(|order| order["instrument"] == native_id)
-        .count();
-    if resting > 0 {
-        return Err(format!(
-            "account {account} already has {resting} resting HelloTrade {native_id} orders; \
-             cancel them before starting"
-        ));
+/// One order the account rests, as `open_orders` lists it; only printed.
+#[derive(Debug)]
+#[allow(dead_code)]
+pub(super) struct RestingHelloTradeOrder(Value);
+
+/// The account's orders at startup: listed by the REST `open_orders`, and
+/// cancelled with one signed `cancelAll` for the instrument over a session of
+/// their own, before the worker opens its own. An order on another instrument
+/// stops startup instead.
+pub(super) struct RestingHelloTradeOrders<'a> {
+    pub(super) config: &'a HelloTradeLiveConfig,
+    pub(super) signer: &'a HelloTradeSigner,
+}
+
+impl RestingAtStartup for RestingHelloTradeOrders<'_> {
+    type Order = RestingHelloTradeOrder;
+
+    fn resting_orders(&mut self) -> Result<Vec<RestingHelloTradeOrder>, ExecutionError> {
+        let account = self.signer.account_hex().to_ascii_lowercase();
+        let url = format!(
+            "{}/open_orders?wallet={account}",
+            self.config.api_url.trim_end_matches('/')
+        );
+        let response: Value = reqwest::blocking::Client::builder()
+            .timeout(HANDSHAKE_TIMEOUT)
+            .build()
+            .and_then(|client| client.get(&url).send())
+            .and_then(reqwest::blocking::Response::error_for_status)
+            .and_then(reqwest::blocking::Response::json)
+            .map_err(|error| ExecutionError::new(format!("HelloTrade open orders: {error}")))?;
+        let orders = response["orders"].as_array().ok_or_else(|| {
+            ExecutionError::new(format!(
+                "HelloTrade open orders: unexpected reply {response}"
+            ))
+        })?;
+        let native_id = self.config.native_id.as_str();
+        if let Some(other) = orders.iter().find(|order| order["instrument"] != native_id) {
+            return Err(ExecutionError::new(format!(
+                "account {account} rests a HelloTrade {} order, not this strategy's {native_id}; \
+                 one wallet trades one strategy",
+                other["instrument"]
+            )));
+        }
+        Ok(orders.iter().cloned().map(RestingHelloTradeOrder).collect())
     }
-    Ok(())
+
+    fn cancel(&mut self, _orders: &[RestingHelloTradeOrder]) -> Result<(), ExecutionError> {
+        let config = self.config;
+        let signer = self.signer.clone();
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .map_err(|error| {
+                ExecutionError::new(format!("cannot start the async runtime: {error}"))
+            })?;
+        runtime
+            .block_on(async {
+                let instrument =
+                    fetch_instrument(&config.market_data_url, &config.native_id).await?;
+                let mut orders = HelloTradeOrders::new(
+                    config.instrument.clone(),
+                    OrderUnits::new(&config.native_id, &instrument)?,
+                    signer,
+                    config.fees.clone(),
+                    now_timestamp_ns(),
+                );
+                let mut socket = open_session(&config.trading_url, &mut orders, false).await?;
+                let message = orders.cancel_all(now_timestamp_ns())?;
+                let result = cancel_all(&mut socket, &message).await;
+                let _ = socket.close(None).await;
+                result
+            })
+            .map_err(ExecutionError::new)
+    }
 }
 
 pub(super) async fn connect(url: &str) -> Result<Socket, String> {

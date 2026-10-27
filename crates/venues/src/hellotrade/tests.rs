@@ -1,6 +1,6 @@
 use super::HelloTradeNetwork;
 use super::instrument::{Instrument, OrderUnits};
-use super::live::{HelloTradeLiveConfig, spawn_live_venue};
+use super::live::{HelloTradeLiveConfig, RestingHelloTradeOrders, spawn_live_venue};
 use super::orders::{CancelAction, HelloTradeFeeRates, HelloTradeOrders};
 use super::signing::{HelloTradeSigner, OrderFields};
 use algo_mm_core::{ActorId, InstrumentId, OrderType, Side, TimeInForce, Timestamp};
@@ -1154,4 +1154,77 @@ async fn best_btc_quotes(url: &str) -> (f64, f64) {
         let _ = socket.close(None).await;
         return (price("bids"), price("asks"));
     }
+}
+
+/// A local stand-in for HelloTrade's REST `open_orders`: answers each request
+/// with the next of `replies`, one connection each.
+fn open_orders(replies: Vec<Value>) -> String {
+    use std::io::{Read, Write};
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!("http://{}", listener.local_addr().unwrap());
+    thread::spawn(move || {
+        for reply in replies {
+            let (mut stream, _) = listener.accept().unwrap();
+            let mut request = Vec::new();
+            let mut byte = [0];
+            while !request.ends_with(b"\r\n\r\n") {
+                stream.read_exact(&mut byte).unwrap();
+                request.push(byte[0]);
+            }
+            assert!(String::from_utf8(request).unwrap().starts_with(&format!(
+                "GET /open_orders?wallet={}",
+                ACCOUNT.to_ascii_lowercase()
+            )));
+            let body = reply.to_string();
+            write!(
+                stream,
+                "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nConnection: close\r\nContent-Length: {}\r\n\r\n{body}",
+                body.len()
+            )
+            .unwrap();
+        }
+    });
+    url
+}
+
+/// An order left by an earlier run is cancelled over a session of its own,
+/// and startup goes on once the account reads back empty.
+#[test]
+fn startup_cancels_the_orders_the_account_already_rests() {
+    let mock = MockVenue::start();
+    let mut config = live_config(&mock.url);
+    config.api_url = open_orders(vec![
+        json!({"orders": [{"instrument": "BTC", "orderId": 9_001}]}),
+        json!({"orders": []}),
+    ]);
+    let signer = signer();
+    let cancelled = crate::resting_at_startup::cancel_resting_at_startup(
+        &mut RestingHelloTradeOrders {
+            config: &config,
+            signer: &signer,
+        },
+        "HelloTrade",
+    )
+    .unwrap();
+    assert_eq!(cancelled, 1);
+    mock.expect("authenticate");
+    let cancel_all = mock.expect("cancelAll");
+    assert_eq!(cancel_all["instrument"], "BTC");
+    assert_eq!(cancel_all["targetScope"], "Instrument");
+}
+
+#[test]
+fn an_order_on_another_instrument_stops_startup() {
+    let mut config = live_config("ws://127.0.0.1:9");
+    config.api_url = open_orders(vec![json!({"orders": [{"instrument": "ETH"}]})]);
+    let signer = signer();
+    let error = crate::resting_at_startup::cancel_resting_at_startup(
+        &mut RestingHelloTradeOrders {
+            config: &config,
+            signer: &signer,
+        },
+        "HelloTrade",
+    )
+    .unwrap_err();
+    assert!(error.message().contains("\"ETH\" order"), "{error:?}");
 }

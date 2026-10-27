@@ -29,9 +29,9 @@ pub fn perpl_shutdown_grace(venue: &PerplVenueConfig) -> Duration {
     onchain::shutdown_grace(venue.shutdown_grace_secs)
 }
 
-/// Connect to Perpl and start the venue. Read-only until the strategy sends
-/// an order: the startup checks refuse an account that is missing, frozen, or
-/// has resting orders, and an account with pending transactions.
+/// Connect to Perpl and start the venue. Refuses an account that is missing,
+/// frozen, or has pending transactions, and cancels the orders it already
+/// rests on the perpetual before the strategy sends any.
 pub fn build_perpl_live_venue(
     config: &RuntimeConfig,
 ) -> Result<WorkerLiveExecutionVenue, RuntimeBuildError> {

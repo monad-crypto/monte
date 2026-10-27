@@ -9,7 +9,7 @@
 use super::abi::address_word;
 use super::fees::{FeeCaps, GasFees};
 use super::hex::{parse_contract_address, parse_hex_u64};
-use super::nonce::{NonceSequence, is_nonce_error};
+use super::nonce::{NonceSequence, is_nonce_error, next_nonce_none_pending};
 pub(crate) use super::rpc::JsonRpc;
 use super::signer::{Eip1559Transaction, EvmLocalSigner};
 use super::sync_send::{MAX_SEND_DURATION, SendOutcome, SignedTransaction, SyncSender};
@@ -35,6 +35,8 @@ const OUTSIDE_SENDER_CHECK: Duration = Duration::from_secs(5);
 pub(crate) const OUTSIDE_SENDER: &str = "account nonce used outside this transport";
 /// Blocks one poll loads at most, so catching up never stalls the worker.
 const MAX_BLOCKS_PER_POLL: u64 = 32;
+/// How often startup polls for the receipts of its own cancels.
+const STARTUP_RECEIPT_POLL: Duration = Duration::from_millis(100);
 
 #[derive(Clone, Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -217,13 +219,7 @@ impl RpcTransport {
         if client.number("eth_chainId", json!([]))? != chain_id {
             return Err(error(format!("{venue} RPC is not chain {chain_id}")));
         }
-        let owner = client.address();
-        let next_nonce = client.number("eth_getTransactionCount", json!([owner, "pending"]))?;
-        if next_nonce != client.number("eth_getTransactionCount", json!([owner, "latest"]))? {
-            return Err(error(format!(
-                "{venue} account has pending transactions; reconcile them before starting"
-            )));
-        }
+        let next_nonce = next_nonce_none_pending(&client.rpc, &client.address(), venue)?;
         client.sender.start_nonces_at(next_nonce);
         // Start after the startup head. Replaying older events could collide
         // with order identifiers this run hands out, even though those old
@@ -289,6 +285,41 @@ impl RpcTransport {
     /// A read-only call to the venue's contract.
     pub(crate) fn eth_call(&self, data: &[u8]) -> Result<Vec<u8>> {
         Ok(self.rpc.eth_call(&self.contract, data)?)
+    }
+
+    /// Send each `(data, gas_limit)` call and poll until every one has a
+    /// receipt, for startup work done before the venue reads events (see
+    /// [`crate::resting_at_startup`]). Everything polled meanwhile is dropped:
+    /// it concerns orders resting from before this run, which the strategy
+    /// never placed. A reverted call is not an error here; the caller reads
+    /// the account again to see what it did.
+    pub(crate) fn send_and_await_receipts(&mut self, calls: Vec<(Vec<u8>, u64)>) -> Result<()> {
+        let mut waiting = calls
+            .into_iter()
+            .map(|(data, gas_limit)| self.send(data, gas_limit))
+            .collect::<Result<Vec<_>>>()?;
+        // Each sync send returns with its receipt, so polling finds them all
+        // at once after the sends return. `poll` fails once a send outlives
+        // `pending_timeout`; the deadline also bounds blocks that never load.
+        self.sender.await_quiesced();
+        let deadline = Instant::now() + self.config.pending_timeout + MAX_SEND_DURATION;
+        while !waiting.is_empty() {
+            for receipt in self.poll()? {
+                waiting.retain(|hash| !hash.eq_ignore_ascii_case(&receipt.transaction_hash));
+            }
+            if waiting.is_empty() {
+                break;
+            }
+            if Instant::now() >= deadline {
+                return Err(error(format!(
+                    "{} startup transactions {waiting:?} not loaded by polling in time; \
+                     reconcile them before restarting",
+                    self.venue
+                )));
+            }
+            std::thread::sleep(STARTUP_RECEIPT_POLL);
+        }
+        Ok(())
     }
 
     fn outside_sender(&self, detail: impl std::fmt::Display) -> ExecutionError {

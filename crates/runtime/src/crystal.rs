@@ -28,9 +28,9 @@ pub fn crystal_shutdown_grace(venue: &CrystalVenueConfig) -> Duration {
     onchain::shutdown_grace(venue.shutdown_grace_secs)
 }
 
-/// Connect to Crystal and start the venue. Read-only until the strategy sends
-/// an order: the startup checks refuse an account with resting cloid orders or
-/// pending transactions.
+/// Connect to Crystal and start the venue. Refuses an account with pending
+/// transactions, and cancels the cloid orders it already rests in the market
+/// before the strategy sends any.
 pub fn build_crystal_live_venue(
     config: &RuntimeConfig,
 ) -> Result<WorkerLiveExecutionVenue, RuntimeBuildError> {

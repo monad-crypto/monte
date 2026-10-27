@@ -4,9 +4,10 @@ pub mod hellotrade;
 pub mod kuru;
 pub mod kuru2;
 pub mod perpl;
+mod resting_at_startup;
 pub mod strategy_key;
-pub mod wallet_balances;
 mod units;
+pub mod wallet_balances;
 mod worker;
 
 pub use worker::WorkerVenue;

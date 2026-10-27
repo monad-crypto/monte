@@ -32,6 +32,7 @@ order sending, order events, rejects, and shutdown, see
   - [Secrets](#secrets)
   - [One Wallet Per Strategy](#one-wallet-per-strategy)
   - [Check Before Trading](#check-before-trading)
+  - [Orders Resting At Startup](#orders-resting-at-startup)
 - [Kuru Live](#kuru-live)
 - [Kuru2 Live](#kuru2-live)
 - [Crystal Live](#crystal-live)
@@ -206,6 +207,34 @@ target/release/algo_mm_bot \
   --nats-url nats://127.0.0.1:4222
 ```
 
+### Orders Resting At Startup
+
+A run that stops without its cancels landing, such as a fatal venue error
+while the RPC is down, leaves its orders on the book. Before a KURU2, Crystal,
+Perpl, or HelloTrade strategy trades, startup cancels every order its account
+rests in the strategy's market, reads the account again, and refuses to start
+unless it is empty. It cancels up to three rounds, a second apart, since a
+cancel can miss an order a fill changed meanwhile; orders that keep coming back
+stop startup. The log names what it cancelled:
+
+```text
+KURU2: cancelling 2 orders resting at startup: [OccupiedSlot { slot: 4, order_id: 700001 }, ...]
+KURU2: no orders rest after 2 startup cancels
+```
+
+Startup still refuses, without cancelling anything, in two cases that are for
+an operator to look at:
+
+- **An order in another market.** One wallet trades one strategy, so an order
+  elsewhere means the wallet is shared or misconfigured. KURU2 reads only the
+  strategy's own market, so it does not catch this.
+- **A pending transaction.** One the earlier run sent can still land after the
+  cancels have looked, placing an order nothing knows of. Reconcile it first.
+
+Kuru (the first protocol) does not do this yet; see [Kuru Live](#kuru-live).
+The policy lives in `crates/venues/src/resting_at_startup.rs`; each venue
+supplies only how to read its resting orders and how to cancel them.
+
 ## Kuru Live
 
 `--live` trades Kuru when `runtime.json` names a `Kuru` venue, swapping the
@@ -268,10 +297,10 @@ deposits. The signer must be authorized to trade the account: AccountCore's
 
 At startup the venue reads the market's scales and minimum notional, resolves
 the account, and refuses to start if the signer may not trade it, the market is
-not active, or `tick_size` is off the chain tick. It also reads which of the
-account's 62 order slots in the market already hold orders. It does not cancel
-those orders or manage them, and their slots stay unused until market data
-shows them leaving the book.
+not active, or `tick_size` is off the chain tick. It then reads the account's
+62 order slots in the market and cancels any that hold an order, in one
+`replaceBySlotPacked` (see [Orders Resting At Startup](#orders-resting-at-startup)),
+so every slot starts free.
 
 Resting orders and cancels go out as one `replaceBySlotPacked` call per batch,
 on slots the venue picks. A slot is reused only after its order has left the
@@ -333,8 +362,10 @@ orders are freed. Fill ids are
 
 The venue stops if the account nonce moves under it, so a manual transaction
 from the same wallet ends the run. Its startup check reads the market
-parameters and refuses an account with resting Crystal cloid orders or pending
-transactions.
+parameters, refuses an account with pending transactions, and cancels the
+account's cloid orders in the market (see
+[Orders Resting At Startup](#orders-resting-at-startup)). The router lists cloid
+orders across markets, so one in another market stops startup instead.
 
 A Quoter in `modify` mode reprices with one `replaceOrder` transaction, which
 cancels the old order and rests the new one under the same cloid. Both are
@@ -376,8 +407,9 @@ confirmations. A reorg after that is not undone: polling detects it and fails.
 A failed poll is retried; 20 consecutive failures stop the runner.
 
 Once the venue is unhealthy it refuses every request, including shutdown
-cancels, so a fatal error can leave orders resting. Check the account after any
-fatal exit. No funded order has been placed through the adapter yet.
+cancels, so a fatal error can leave orders resting. The next start cancels
+them; check the account if the strategy stays down. No funded order has been
+placed through the adapter yet.
 
 ## Perpl Live
 
@@ -419,10 +451,14 @@ fatal exit. No funded order has been placed through the adapter yet.
 
 The wallet needs a Perpl account with collateral deposited; the venue neither
 creates one nor deposits. Its startup check reads the market, refuses a paused
-market, and refuses an account that does not exist, is frozen, or has
-collateral locked by resting orders on any market, as well as pending
-transactions. Use a wallet that trades only this strategy. The venue stops if
-the account nonce moves under it.
+market, and refuses an account that does not exist, is frozen, or has pending
+transactions. It then cancels the account's orders on the perpetual (see
+[Orders Resting At Startup](#orders-resting-at-startup)), found through its order
+locks: a lock's ID is `perp_id << 16 | order_id`, which the exchange does not
+document, so each order is read back with `getOrder` and must be the account's
+before it is cancelled. An order on another perpetual, or collateral still
+locked after the cancels, stops startup. Use a wallet that trades only this
+strategy. The venue stops if the account nonce moves under it.
 
 Every order opens or adds to a position on its side, which also reduces or
 flips a position on the other side; the venue sends no reduce-only orders and
@@ -463,8 +499,8 @@ a failed maker settlement, or an admin or liquidator cancel) is reported as
 expired, after any fill the same transaction logs for it.
 
 Once the venue is unhealthy it refuses every request, including shutdown
-cancels, so a fatal error can leave orders resting. Check the account after any
-fatal exit.
+cancels, so a fatal error can leave orders resting. The next start cancels
+them; check the account if the strategy stays down.
 
 Two sets of ignored tests check the venue against the mainnet exchange.
 `crates/venues/src/perpl/simulate_tests.rs` runs its calls in simulation
@@ -523,10 +559,12 @@ authentication fails with error 4015. HelloTrade also refuses trading
 connections from some regions (`region_restricted`); run the strategy from a
 host it allows.
 
-Its startup check reads the instrument, checks the account, and opens an
-authenticated session. Startup refuses an account that already has resting
-orders on the instrument: the strategy could neither track their fills nor
-cancel them.
+Its startup check cancels the account's orders on the instrument (see
+[Orders Resting At Startup](#orders-resting-at-startup)): it lists them with the
+REST `open_orders`, sends one signed `cancelAll` for the instrument over a
+session of its own, and reads the account again. An order on another
+instrument stops startup instead. It then reads the instrument and opens the
+authenticated session the strategy trades on.
 
 Each order carries a trader order ID the strategy chooses (centiseconds since
 2026, so a restart never reuses one), and cancels name it, so an order can be

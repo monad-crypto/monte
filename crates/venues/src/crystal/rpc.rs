@@ -2,11 +2,12 @@
 
 use super::abi::{address, call, read_uint, signature, uint};
 use super::events::{FILL, ORDERS, TRADE};
-use super::{CrystalMarketParams, MONAD_CHAIN_ID, Result, error};
+use super::{CrystalCall, CrystalMarketParams, MONAD_CHAIN_ID, Result, error};
 use crate::evm::fees::FeeCaps;
 use crate::evm::transport::{
     JsonRpc, LogTopics, RPC_TIMEOUT, RpcTransport, RpcTransportConfig, address_topic,
 };
+use crate::resting_at_startup::RestingAtStartup;
 use algo_mm_core::InstrumentId;
 use std::time::Duration;
 
@@ -99,8 +100,9 @@ impl CrystalMarketParams {
 }
 
 /// Connect, then check the market metadata and token decimals against
-/// `params` and refuse an account with existing cloid orders. Does not
-/// approve tokens, deposit, or submit any transaction.
+/// `params`. Does not approve tokens, deposit, or submit any transaction;
+/// orders the account already rests are cancelled afterwards, through
+/// [`RestingCloids`].
 pub(super) fn connect(
     config: CrystalRpcConfig,
     params: &CrystalMarketParams,
@@ -130,33 +132,110 @@ pub(super) fn connect(
     if !ChainMarket::read(transport.json_rpc(), &router_address, &market)?.matches(params) {
         return Err(error("Crystal market parameters differ from chain"));
     }
-    let owner = transport.address();
-    let user = transport.eth_call(&call("addressToUserId(address)", &[address(&owner)?]))?;
-    if read_uint(&user)? != 0 {
-        let data = transport.eth_call(&call(
+    Ok(transport)
+}
+
+/// Words in one `ICrystal.Order` as `getAllOrdersByCloid` returns it:
+/// `isBuy`, `market`, then six integers, each padded to a word.
+const ORDER_WORDS: usize = 8;
+
+/// One order the account rests, as the router lists it by cloid. Side, price,
+/// and size are only printed, so an operator can see what was cancelled.
+#[derive(Debug)]
+#[allow(dead_code)]
+pub(super) struct RestingCloid {
+    cloid: u16,
+    is_buy: bool,
+    price: u128,
+    size: u128,
+}
+
+/// The account's orders on the router at startup, cancelled by cloid in the
+/// strategy's market. The router lists cloid orders across every market, so
+/// one elsewhere stops startup instead.
+pub(super) struct RestingCloids<'a> {
+    pub(super) transport: &'a mut RpcTransport,
+    pub(super) market: &'a str,
+    pub(super) deposited_balances: bool,
+}
+
+impl RestingAtStartup for RestingCloids<'_> {
+    type Order = RestingCloid;
+
+    fn resting_orders(&mut self) -> Result<Vec<RestingCloid>> {
+        let owner = self.transport.address();
+        let user = self
+            .transport
+            .eth_call(&call("addressToUserId(address)", &[address(&owner)?]))?;
+        if read_uint(&user)? == 0 {
+            // No router user yet, so no order either.
+            return Ok(Vec::new());
+        }
+        let data = self.transport.eth_call(&call(
             "getAllOrdersByCloid(address,uint256)",
             &[address(&owner)?, uint(1024)],
         ))?;
-        let offset = data
-            .get(..32)
-            .ok_or_else(|| error("invalid existing-order response"))?;
-        let offset = usize::try_from(read_uint(offset)?)
-            .map_err(|_| error("invalid existing-order offset"))?;
-        let length = data
-            .get(
-                offset
-                    ..offset
-                        .checked_add(32)
-                        .ok_or_else(|| error("ABI overflow"))?,
-            )
-            .ok_or_else(|| error("invalid existing-order list"))?;
-        if read_uint(length)? != 0 {
-            return Err(error(
-                "Crystal account has existing cloid orders; reconcile them before starting",
-            ));
+        let orders = decode_cloid_orders(&data)?;
+        if let Some((cloid, market, _)) = orders
+            .iter()
+            .find(|(_, market, _)| !market.eq_ignore_ascii_case(self.market))
+        {
+            return Err(error(format!(
+                "Crystal account rests cloid {cloid} in market {market}, not this strategy's \
+                 {}; one wallet trades one strategy",
+                self.market
+            )));
         }
+        Ok(orders.into_iter().map(|(_, _, order)| order).collect())
     }
-    Ok(transport)
+
+    fn cancel(&mut self, orders: &[RestingCloid]) -> Result<()> {
+        let calls = orders
+            .iter()
+            .map(|order| {
+                let call = CrystalCall::Cancel { cloid: order.cloid };
+                Ok((
+                    call.encode(self.market, self.deposited_balances)?,
+                    call.gas_limit(),
+                ))
+            })
+            .collect::<Result<Vec<_>>>()?;
+        self.transport.send_and_await_receipts(calls)
+    }
+}
+
+/// `(uint256[] cloids, ICrystal.Order[] userOrders)`, as `(cloid, market,
+/// order)` with the market lowercase.
+fn decode_cloid_orders(data: &[u8]) -> Result<Vec<(u16, String, RestingCloid)>> {
+    let word = |index: usize| {
+        let start = index.checked_mul(32).ok_or_else(|| error("ABI overflow"))?;
+        data.get(start..start + 32)
+            .ok_or_else(|| error("Crystal getAllOrdersByCloid response is short"))
+    };
+    let at = |index: usize| -> Result<usize> {
+        usize::try_from(read_uint(word(index)?)?).map_err(|_| error("ABI offset exceeds usize"))
+    };
+    let cloids = at(0)? / 32;
+    let orders = at(1)? / 32;
+    let count = at(cloids)?;
+    if at(orders)? != count {
+        return Err(error("Crystal getAllOrdersByCloid lists differ in length"));
+    }
+    (0..count)
+        .map(|index| {
+            let cloid = u16::try_from(at(cloids + 1 + index)?)
+                .map_err(|_| error("Crystal cloid exceeds u16"))?;
+            let base = orders + 1 + index * ORDER_WORDS;
+            let market = format!("0x{}", hex::encode(&word(base + 1)?[12..]));
+            let order = RestingCloid {
+                cloid,
+                is_buy: read_uint(word(base)?)? != 0,
+                price: read_uint(word(base + 2)?)?,
+                size: read_uint(word(base + 3)?)?,
+            };
+            Ok((cloid, market, order))
+        })
+        .collect()
 }
 
 /// This account's order events on this market: any of the three event
@@ -252,5 +331,47 @@ mod tests {
         // The decimals reads go to the token contracts the market names.
         assert_eq!(calls[1][0]["to"], quote);
         assert_eq!(calls[2][0]["to"], base);
+    }
+
+    /// `getAllOrdersByCloid`'s return: the cloid list, then the orders, each
+    /// `(isBuy, market, price, size, orderType, userId, fillBefore, fillAfter)`.
+    fn cloid_orders(orders: &[(u16, bool, &str, u128, u128)]) -> Vec<u8> {
+        let word = |value: u128| uint(value).to_vec();
+        let mut data = word(0x40);
+        data.extend(word(((3 + orders.len()) * 32) as u128));
+        data.extend(word(orders.len() as u128));
+        for (cloid, ..) in orders {
+            data.extend(word(u128::from(*cloid)));
+        }
+        data.extend(word(orders.len() as u128));
+        for (_, is_buy, market, price, size) in orders {
+            data.extend(word(u128::from(*is_buy)));
+            data.extend(address(market).unwrap());
+            for value in [*price, *size, 0, 7, 0, 0] {
+                data.extend(word(value));
+            }
+        }
+        data
+    }
+
+    #[test]
+    fn decodes_the_cloid_orders_the_router_lists() {
+        let other = "0x1111111111111111111111111111111111111111";
+        let data = cloid_orders(&[
+            (3, true, super::super::MON_USDC_MARKET, 21_300, 300),
+            (17, false, other, 21_500, 5),
+        ]);
+        let orders = decode_cloid_orders(&data).unwrap();
+        assert_eq!(orders.len(), 2);
+        let (cloid, market, order) = &orders[0];
+        assert_eq!(*cloid, 3);
+        assert!(market.eq_ignore_ascii_case(super::super::MON_USDC_MARKET));
+        assert!(order.is_buy);
+        assert_eq!((order.price, order.size), (21_300, 300));
+        assert_eq!(orders[1].0, 17);
+        assert_eq!(orders[1].1, other);
+        assert!(!orders[1].2.is_buy);
+        // A response cut short of its last order is refused, not read short.
+        assert!(decode_cloid_orders(&data[..data.len() - ORDER_WORDS * 32]).is_err());
     }
 }

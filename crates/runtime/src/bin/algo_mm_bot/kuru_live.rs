@@ -22,8 +22,9 @@ pub(super) fn kuru_live_runtime(
 }
 
 /// Build the KURU2 runtime: Kuru's runtime, sending KURU2 calls. Startup
-/// reads the market's scales, resolves and checks the trading account, and
-/// finds the slots that already hold orders.
+/// reads the market's scales, resolves and checks the trading account, and,
+/// once every check has passed, cancels the orders the account already rests
+/// in the market.
 pub(super) fn kuru2_live_runtime(
     config: &RuntimeConfig,
     sink: RuntimePostTradeSink,
@@ -39,6 +40,7 @@ pub(super) fn kuru2_live_runtime(
             Kuru2Gas::from_env()?,
         )?;
         check_kuru2_tick_size(&params, tick_size)?;
+        cancel_kuru2_resting_at_startup(tx_client, &params)?;
         Ok(params)
     })
 }
@@ -69,15 +71,18 @@ fn kuru_protocol_live_runtime(
     config: &RuntimeConfig,
     sink: RuntimePostTradeSink,
     prod_strategy_id: u64,
-    params: impl FnOnce(&KuruRpcTransactionClient, &KuruMarket) -> Result<KuruOrderBookParams, CliError>,
+    params: impl FnOnce(
+        &mut KuruRpcTransactionClient,
+        &KuruMarket,
+    ) -> Result<KuruOrderBookParams, CliError>,
 ) -> Result<LiveRuntime<KuruLiveVenue>, CliError> {
     let signal_registry = SignalRegistry::with_builtins();
     let market = build_kuru_market(&config.venue)?;
-    let tx_client = KuruRpcTransactionClient::from_env()?;
+    let mut tx_client = KuruRpcTransactionClient::from_env()?;
     // Both protocols trade from the signer's wallet, so both claim it before
     // reading anything from chain.
     algo_mm_runtime::wallet_lock::claim(&tx_client.address_hex())?;
-    let params = params(&tx_client, &market)?;
+    let params = params(&mut tx_client, &market)?;
     let onchain_client = KuruAsyncExecutionClient::new(tx_client, params);
     let runner = build_guarded_kuru_runner_with_prod_strategy_id(
         config,
