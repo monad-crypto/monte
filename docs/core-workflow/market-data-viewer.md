@@ -80,6 +80,12 @@ viewer server and refresh open browser tabs after this update. A newly opened
 ladder, or a NATS reconnect, waits for a new book snapshot before its book is
 valid. Other NATS clients can still request data through the same tunnel.
 
+`/events` sends at most 5 snapshots a second, and each carries every open book
+and every strategy. When the browser accepts gzip, as every browser does for
+`EventSource`, the stream is one gzip stream flushed after each event.
+Consecutive snapshots are nearly identical, so it is about 60 times smaller,
+which keeps a slow SSH tunnel from queueing seconds of stale snapshots.
+
 ## Strategy Table
 
 The page shows the strategy table above the market ladders, with the selected

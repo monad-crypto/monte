@@ -1,7 +1,9 @@
 use crate::apply::apply_envelope;
 use crate::config::ViewerConfig;
 use crate::control::apply_control_response_status;
-use crate::http::{cors_headers, handle_http_client, ladder_instruments, query_param};
+use crate::http::{
+    accepts_gzip_encoding, cors_headers, handle_http_client, ladder_instruments, query_param,
+};
 use crate::state::{LOG_EVENT_BACKLOG, SharedState, ViewerStrategy};
 use crate::strategy_log::StrategyLogBatch;
 use crate::ui::{INDEX_HTML, index_html_from_source};
@@ -599,6 +601,105 @@ fn closing_event_connection_releases_its_ladders() {
     }
     // Whether a write raced the close and failed does not matter here.
     let _ = worker.join().unwrap();
+}
+
+/// Opens `/events` on a fresh handler and reads the response headers.
+fn open_event_stream(
+    accept_encoding: Option<&str>,
+) -> (
+    std::io::BufReader<TcpStream>,
+    String,
+    std::thread::JoinHandle<anyhow::Result<()>>,
+) {
+    use std::io::BufRead;
+    let config = test_config();
+    let shared = SharedState::new(config.clone());
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let address = listener.local_addr().unwrap();
+    let worker = std::thread::spawn(move || {
+        let (stream, _) = listener.accept().unwrap();
+        handle_http_client(stream, shared, config)
+    });
+    let mut socket = TcpStream::connect(address).unwrap();
+    socket
+        .set_read_timeout(Some(std::time::Duration::from_secs(3)))
+        .unwrap();
+    let encoding = accept_encoding
+        .map(|value| format!("Accept-Encoding: {value}\r\n"))
+        .unwrap_or_default();
+    write!(
+        socket,
+        "GET /events?instruments=KURU.MONUSDC HTTP/1.1\r\nHost: localhost\r\n{encoding}\r\n"
+    )
+    .unwrap();
+    let mut reader = std::io::BufReader::new(socket);
+    let mut headers = String::new();
+    loop {
+        let mut line = String::new();
+        reader.read_line(&mut line).unwrap();
+        if line == "\r\n" {
+            break;
+        }
+        headers.push_str(&line);
+    }
+    (reader, headers, worker)
+}
+
+/// Reads up to the end of the first SSE event of a plain stream.
+fn read_first_event(mut body: impl Read) -> String {
+    let mut event = Vec::new();
+    let mut byte = [0_u8; 1];
+    while !event.ends_with(b"\n\n") {
+        body.read_exact(&mut byte).unwrap();
+        event.push(byte[0]);
+    }
+    String::from_utf8(event).unwrap()
+}
+
+#[test]
+fn event_stream_is_gzipped_when_the_browser_accepts_it() {
+    let (mut reader, headers, worker) = open_event_stream(Some("gzip, deflate, br, zstd"));
+    assert!(headers.contains("Content-Encoding: gzip\r\n"), "{headers}");
+    // The stream never ends, so decode what has arrived, as a browser does.
+    // The initial snapshot must decode whole from the flushed bytes alone.
+    let mut compressed = Vec::new();
+    let event = loop {
+        let mut chunk = [0_u8; 4096];
+        let read = reader.read(&mut chunk).unwrap();
+        assert!(read > 0, "stream closed before the first event");
+        compressed.extend_from_slice(&chunk[..read]);
+        let mut decoded = Vec::new();
+        let _ = flate2::read::GzDecoder::new(compressed.as_slice()).read_to_end(&mut decoded);
+        if let Some(end) = decoded.windows(2).position(|window| window == b"\n\n") {
+            break String::from_utf8(decoded[..end + 2].to_vec()).unwrap();
+        }
+    };
+    assert!(event.starts_with("event: snapshot\ndata: {"), "{event}");
+    drop(reader);
+    // Whether a write raced the close and failed does not matter here.
+    let _ = worker.join().unwrap();
+}
+
+#[test]
+fn event_stream_is_plain_without_gzip_in_accept_encoding() {
+    for accept_encoding in [None, Some("br"), Some("gzip;q=0, br")] {
+        let (reader, headers, worker) = open_event_stream(accept_encoding);
+        assert!(!headers.contains("Content-Encoding"), "{headers}");
+        let mut reader = reader;
+        let event = read_first_event(&mut reader);
+        assert!(event.starts_with("event: snapshot\ndata: {"), "{event}");
+        drop(reader);
+        let _ = worker.join().unwrap();
+    }
+}
+
+#[test]
+fn parses_gzip_from_accept_encoding() {
+    assert!(accepts_gzip_encoding("gzip"));
+    assert!(accepts_gzip_encoding("deflate, GZIP;q=0.5, br"));
+    assert!(!accepts_gzip_encoding("br, zstd"));
+    assert!(!accepts_gzip_encoding("gzip;q=0"));
+    assert!(!accepts_gzip_encoding("x-gzip"));
 }
 
 #[test]

@@ -49,6 +49,7 @@ apache-avro = { version = "0.18", features = ["zstandard"] }
 chrono = { version = "0.4", features = ["clock", "serde"] }
 databento = { version = "0.61", default-features = false, features = ["live"] }
 dotenvy = "0.15"
+flate2 = "1"
 futures-util = "0.3"
 hex = "0.4"
 k256 = "0.13"
