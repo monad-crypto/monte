@@ -1,6 +1,9 @@
 use super::HelloTradeNetwork;
 use super::instrument::{Instrument, OrderUnits};
-use super::live::{HelloTradeLiveConfig, RestingHelloTradeOrders, spawn_live_venue};
+use super::live::{
+    HelloTradeLiveConfig, RecoveryLimits, RestingHelloTradeOrders, spawn_live_venue,
+    spawn_live_venue_with,
+};
 use super::orders::{CancelAction, HelloTradeFeeRates, HelloTradeOrders};
 use super::signing::{HelloTradeSigner, OrderFields};
 use algo_mm_core::{ActorId, InstrumentId, OrderType, Side, TimeInForce, Timestamp};
@@ -8,6 +11,7 @@ use algo_mm_execution::{
     CancelOrderRequest, ExecutionVenue, FillLiquidity, OrderEvent, SubmitOrderRequest,
 };
 use serde_json::{Value, json};
+use std::collections::HashMap;
 use std::sync::mpsc as std_mpsc;
 use std::sync::{Arc, Mutex};
 use std::thread;
@@ -499,6 +503,134 @@ fn what_the_order_state_cannot_explain_is_fatal() {
     assert!(events(&mut orders, funding).is_empty());
 }
 
+/// An order's record in the REST order history.
+fn history(
+    trader_order_id: u64,
+    status: &str,
+    filled: &str,
+    average: &str,
+    remaining: &str,
+) -> Value {
+    json!({
+        "orderId": 9_001, "traderOrderId": trader_order_id, "instrument": "BTC",
+        "status": status, "side": "Buy", "price": "65000.5", "quantity": "0.015",
+        "filledQuantity": filled, "filledPrice": average, "remainingOpenQuantity": remaining,
+    })
+}
+
+#[test]
+fn settling_reports_the_missed_fills_at_their_average_price() {
+    let mut orders = orders();
+    let id = placed(&mut orders, "o1");
+    events(&mut orders, executed(id, "0.005", "0.01", 77));
+    assert_eq!(orders.position(), 500_000);
+
+    // The history lags: an order it still shows live is read again later.
+    let resting = history(id, "Active", "0.005", "65000.5", "0.01");
+    assert_eq!(orders.settle(id, &resting, NOW).unwrap(), None);
+    let partly = history(id, "Executed", "0.008", "65000.5", "0.007");
+    assert_eq!(orders.settle(id, &partly, NOW).unwrap(), None);
+
+    // 0.005 more filled while the reports were lost; with the 0.005 at
+    // 65000.5 already reported, an average of 65000 puts it at 64999.5.
+    let ended = history(id, "Cancelled", "0.01", "65000", "0");
+    let settled = orders.settle(id, &ended, NOW).unwrap().unwrap();
+    assert!(
+        matches!(
+            settled.as_slice(),
+            [
+                OrderEvent::Filled { internal_order_id, fill_id, liquidity: FillLiquidity::Passive, side: Side::Buy, price, quantity, fee_quote, .. },
+                OrderEvent::Expired { .. },
+            ] if internal_order_id.as_str() == "o1"
+                && fill_id == &format!("settled:{id}:1000000")
+                && (*price - 64999.5).abs() < 1e-6
+                && *quantity == 0.005
+                && *fee_quote == 0.0
+        ),
+        "{settled:?}"
+    );
+    assert_eq!(orders.position(), 1_000_000);
+    assert!(!orders.has_open_orders());
+}
+
+#[test]
+fn settling_ends_an_order_as_the_strategy_asked_or_by_its_last_fill() {
+    let mut orders = orders();
+    let cancelled = placed(&mut orders, "o1");
+    events(&mut orders, report("Add", cancelled, json!({})));
+    assert!(matches!(
+        orders.cancel(&cancel("o1", Side::Buy), NOW),
+        CancelAction::Send(_)
+    ));
+    let record = history(cancelled, "Cancelled", "0", "0", "0");
+    assert!(matches!(
+        orders
+            .settle(cancelled, &record, NOW)
+            .unwrap()
+            .unwrap()
+            .as_slice(),
+        [OrderEvent::CancelAccepted { .. }]
+    ));
+
+    // Placed but never acknowledged, then fully filled in the gap.
+    let filled = placed(&mut orders, "o2");
+    let record = history(filled, "Executed", "0.015", "65000.5", "0");
+    assert!(matches!(
+        orders.settle(filled, &record, NOW).unwrap().unwrap().as_slice(),
+        [OrderEvent::Accepted { .. }, OrderEvent::Filled { quantity, .. }] if *quantity == 0.015
+    ));
+    assert_eq!(orders.position(), 1_500_000);
+
+    let crossed = placed(&mut orders, "o3");
+    let mut record = history(crossed, "Cancelled", "0", "0", "0");
+    record["cancelReason"] = json!("PostOnly");
+    assert!(matches!(
+        orders.settle(crossed, &record, NOW).unwrap().unwrap().as_slice(),
+        [OrderEvent::Rejected { reason, .. }] if reason.contains("post-only")
+    ));
+}
+
+#[test]
+fn settling_refuses_a_history_that_contradicts_the_reports() {
+    let mut orders = orders();
+    let id = placed(&mut orders, "o1");
+    events(&mut orders, executed(id, "0.005", "0.01", 77));
+    let record = history(id, "Cancelled", "0.004", "65000.5", "0");
+    assert!(orders.settle(id, &record, NOW).is_err());
+}
+
+#[test]
+fn an_order_the_history_never_shows_was_lost_only_if_unacknowledged() {
+    let mut orders = orders();
+    let message = orders
+        .submit(&submit("o1", Side::Buy, 65000.5, 0.015), NOW)
+        .unwrap();
+    let unacknowledged = message["traderOrderId"].as_u64().unwrap();
+    assert!(matches!(
+        orders.lose(unacknowledged, NOW).unwrap(),
+        OrderEvent::Rejected { internal_order_id, .. } if internal_order_id.as_str() == "o1"
+    ));
+
+    let acknowledged = placed(&mut orders, "o2");
+    assert!(orders.lose(acknowledged, NOW).is_err());
+}
+
+#[test]
+fn reads_the_position_from_the_account_summary() {
+    let orders = orders();
+    let summary = json!({"assetPositions": [
+        {"instrument": "ETH", "szi": "3"},
+        {"instrument": "BTC", "szi": "-0.01234567"},
+    ]});
+    assert_eq!(orders.summary_position(&summary), Ok(-1_234_567));
+    assert_eq!(orders.position_text(-1_234_567), "-0.01234567");
+    assert_eq!(
+        orders.summary_position(&json!({"assetPositions": []})),
+        Ok(0)
+    );
+    assert!(orders.summary_position(&json!({})).is_err());
+}
+
 /// A local stand-in for HelloTrade's trading and market-data websockets. It
 /// answers the session handshake and cancel-alls itself, and hands every
 /// other request to the test, which scripts the replies.
@@ -610,17 +742,78 @@ async fn serve(
     }
 }
 
-fn live_config(url: &str) -> HelloTradeLiveConfig {
+/// A local stand-in for HelloTrade's REST reads: answers each path with its
+/// scripted reply, which a test can change while the venue runs. The account
+/// starts flat.
+struct RestMock {
+    url: String,
+    replies: Arc<Mutex<HashMap<&'static str, Value>>>,
+}
+
+impl RestMock {
+    fn start() -> Self {
+        use std::io::{BufRead, BufReader, Write};
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}", listener.local_addr().unwrap());
+        let replies = Arc::new(Mutex::new(HashMap::from([(
+            "account_summary",
+            json!({"assetPositions": []}),
+        )])));
+        let shared = replies.clone();
+        thread::spawn(move || {
+            for stream in listener.incoming() {
+                let mut stream = stream.unwrap();
+                let mut reader = BufReader::new(stream.try_clone().unwrap());
+                let mut request_line = String::new();
+                reader.read_line(&mut request_line).unwrap();
+                loop {
+                    let mut header = String::new();
+                    if reader.read_line(&mut header).unwrap() <= 2 {
+                        break;
+                    }
+                }
+                let path = request_line.split(' ').nth(1).unwrap_or_default();
+                let route = path.trim_start_matches('/').split('?').next().unwrap();
+                let reply = shared.lock().unwrap().get(route).cloned();
+                let (status, body) = match reply {
+                    Some(body) => ("200 OK", body.to_string()),
+                    None => ("404 Not Found", "{}".to_owned()),
+                };
+                let _ = write!(
+                    stream,
+                    "HTTP/1.1 {status}\r\nContent-Type: application/json\r\nConnection: close\r\nContent-Length: {}\r\n\r\n{body}",
+                    body.len()
+                );
+            }
+        });
+        Self { url, replies }
+    }
+
+    fn reply(&self, route: &'static str, body: Value) {
+        self.replies.lock().unwrap().insert(route, body);
+    }
+}
+
+fn live_config(url: &str, rest: &RestMock) -> HelloTradeLiveConfig {
     HelloTradeLiveConfig {
         instrument: instrument(),
         native_id: "BTC".to_owned(),
         tick_size: 0.5,
         trading_url: url.to_owned(),
         market_data_url: url.to_owned(),
-        api_url: "http://127.0.0.1:9".to_owned(),
+        api_url: rest.url.clone(),
         vault_domain: HelloTradeNetwork::Mainnet.vault_domain(),
         private_key_hex: KEY.to_owned(),
         fees: HelloTradeFeeRates::default(),
+    }
+}
+
+/// Recovery fast enough for a test, polling the mock often.
+fn test_limits(settle: Duration) -> RecoveryLimits {
+    RecoveryLimits {
+        reconnect: Duration::from_secs(2),
+        settle,
+        poll: Duration::from_millis(10),
     }
 }
 
@@ -640,10 +833,35 @@ fn wait_for(
     panic!("timed out; events so far: {events:?}");
 }
 
+/// Open the venue, place `o1`, and fill 0.005 of it; returns its trader order ID.
+fn trading_with_a_partial_fill(
+    mock: &MockVenue,
+    rest: &RestMock,
+    settle: Duration,
+) -> (crate::worker::WorkerVenue, u64) {
+    let mut venue =
+        spawn_live_venue_with(live_config(&mock.url, rest), signer(), test_limits(settle)).unwrap();
+    mock.expect("subscribeTrading");
+    venue
+        .submit(submit("o1", Side::Buy, 65000.5, 0.015))
+        .unwrap();
+    let id = mock.expect("placeOrder")["traderOrderId"].as_u64().unwrap();
+    mock.send(json!({"type": "orderPlaced", "traderOrderId": id, "orderId": 9_001}));
+    mock.send(report("Add", id, json!({})));
+    mock.send(executed(id, "0.005", "0.01", 77));
+    let events = wait_for(&mut venue, |events| events.len() >= 2);
+    assert!(matches!(
+        events.as_slice(),
+        [OrderEvent::Accepted { .. }, OrderEvent::Filled { quantity, .. }] if *quantity == 0.005
+    ));
+    (venue, id)
+}
+
 #[test]
-fn the_live_venue_trades_and_cancels_everything_when_the_connection_drops() {
+fn the_live_venue_trades_and_replaces() {
     let mock = MockVenue::start();
-    let mut venue = spawn_live_venue(live_config(&mock.url), signer()).unwrap();
+    let rest = RestMock::start();
+    let mut venue = spawn_live_venue(live_config(&mock.url, &rest), signer()).unwrap();
     mock.expect("subscribe");
     let authenticate = mock.expect("authenticate");
     assert!(
@@ -657,40 +875,146 @@ fn the_live_venue_trades_and_cancels_everything_when_the_connection_drops() {
     venue
         .submit(submit("o1", Side::Buy, 65000.5, 0.015))
         .unwrap();
-    let place = mock.expect("placeOrder");
-    let id = place["traderOrderId"].as_u64().unwrap();
-    mock.send(json!({"type": "orderPlaced", "traderOrderId": id, "orderId": 9_001}));
-    mock.send(report("Add", id, json!({})));
-    mock.send(executed(id, "0.005", "0.01", 77));
-    let events = wait_for(&mut venue, |events| events.len() >= 2);
-    assert!(matches!(
-        events.as_slice(),
-        [OrderEvent::Accepted { .. }, OrderEvent::Filled { quantity, .. }] if *quantity == 0.005
-    ));
-
+    let id = mock.expect("placeOrder")["traderOrderId"].as_u64().unwrap();
     // A replace goes out as a cancel, then the new order.
     let replace = algo_mm_execution::ReplaceOrderRequest {
         cancel: cancel("o1", Side::Buy),
         submit: submit("o2", Side::Buy, 65001.0, 0.01),
     };
+    mock.send(json!({"type": "orderPlaced", "traderOrderId": id, "orderId": 9_001}));
+    mock.send(report("Add", id, json!({})));
+    wait_for(&mut venue, |events| !events.is_empty());
     venue.replace(replace).unwrap();
     assert_eq!(mock.expect("cancelOrder")["traderOrderId"], id);
     assert!(mock.expect("placeOrder")["traderOrderId"].as_u64().unwrap() > id);
+}
 
+/// A dropped connection is recovered: the venue reconnects, cancels
+/// everything, waits out the order history's lag, and reports the fill the
+/// lost reports carried. Trading then resumes on the new connection.
+#[test]
+fn a_lost_connection_reconnects_and_settles_the_missed_fills() {
+    let mock = MockVenue::start();
+    let rest = RestMock::start();
+    let (mut venue, id) = trading_with_a_partial_fill(&mock, &rest, Duration::from_secs(5));
+
+    // The history still shows the order resting, as it does for a few
+    // seconds after the cancel-all.
+    rest.reply(
+        "historic/orders",
+        json!({"orders": [history(id, "Active", "0.005", "65000.5", "0.01")]}),
+    );
     mock.close();
-    let deadline = Instant::now() + Duration::from_secs(5);
-    while venue.check_health().is_ok() {
-        assert!(Instant::now() < deadline, "the venue stayed healthy");
-        thread::sleep(Duration::from_millis(2));
-    }
-    // A fresh session cancels whatever was left resting.
     mock.expect("authenticate");
+    mock.expect("subscribeTrading");
     let cancel_all = mock.expect("cancelAll");
     assert_eq!(cancel_all["instrument"], "BTC");
     assert_eq!(cancel_all["targetScope"], "Instrument");
+
+    // Requests meanwhile are refused, not queued.
+    venue
+        .submit(submit("o2", Side::Buy, 65000.0, 0.01))
+        .unwrap();
+    let refused = wait_for(&mut venue, |events| !events.is_empty());
+    assert!(matches!(
+        refused.as_slice(),
+        [OrderEvent::Rejected { internal_order_id, reason, .. }]
+            if internal_order_id.as_str() == "o2" && reason.contains("reconnecting")
+    ));
+
+    // 0.005 more filled before the cancel-all landed.
+    rest.reply(
+        "account_summary",
+        json!({"assetPositions": [{"instrument": "BTC", "szi": "0.01"}]}),
+    );
+    rest.reply(
+        "historic/orders",
+        json!({"orders": [history(id, "Cancelled", "0.01", "65000", "0")]}),
+    );
+    let settled = wait_for(&mut venue, |events| events.len() >= 2);
+    assert!(
+        matches!(
+            settled.as_slice(),
+            [OrderEvent::Filled { price, quantity, .. }, OrderEvent::Expired { .. }]
+                if (*price - 64999.5).abs() < 1e-6 && *quantity == 0.005
+        ),
+        "{settled:?}"
+    );
+    assert!(venue.check_health().is_ok());
+
+    venue
+        .submit(submit("o3", Side::Buy, 65000.0, 0.01))
+        .unwrap();
+    assert!(mock.expect("placeOrder")["traderOrderId"].as_u64().unwrap() > id);
+    assert!(venue.check_health().is_ok());
+}
+
+/// A position the reported fills do not add up to means a fill went missing,
+/// so recovery gives up, and the venue stops as it would on any fatal.
+#[test]
+fn a_position_the_fills_do_not_explain_stops_the_venue() {
+    let mock = MockVenue::start();
+    let rest = RestMock::start();
+    let (mut venue, id) = trading_with_a_partial_fill(&mock, &rest, Duration::from_millis(200));
+    rest.reply(
+        "historic/orders",
+        json!({"orders": [history(id, "Cancelled", "0.005", "65000.5", "0")]}),
+    );
+    rest.reply(
+        "account_summary",
+        json!({"assetPositions": [{"instrument": "BTC", "szi": "0.02"}]}),
+    );
+    mock.close();
+
+    let deadline = Instant::now() + Duration::from_secs(5);
+    let error = loop {
+        venue.poll();
+        if let Err(error) = venue.check_health() {
+            break error;
+        }
+        assert!(Instant::now() < deadline, "the venue stayed healthy");
+        thread::sleep(Duration::from_millis(2));
+    };
+    assert!(error.message().contains("position is 0.02"), "{error}");
+    // The recovery's cancel-all, then the fatal's own on a fresh session.
+    mock.expect("cancelAll");
+    mock.expect("cancelAll");
     assert!(
         venue
-            .submit(submit("o3", Side::Buy, 65000.0, 0.01))
+            .submit(submit("o4", Side::Buy, 65000.0, 0.01))
+            .is_err()
+    );
+}
+
+/// An order the history keeps showing live after the cancel-all reached the
+/// venue, so it cannot be written off as lost.
+#[test]
+fn an_order_the_history_never_shows_ended_stops_the_venue() {
+    let mock = MockVenue::start();
+    let rest = RestMock::start();
+    let (mut venue, id) = trading_with_a_partial_fill(&mock, &rest, Duration::from_millis(200));
+    rest.reply(
+        "historic/orders",
+        json!({"orders": [history(id, "Active", "0.005", "65000.5", "0.01")]}),
+    );
+    mock.close();
+
+    let deadline = Instant::now() + Duration::from_secs(5);
+    let error = loop {
+        venue.poll();
+        if let Err(error) = venue.check_health() {
+            break error;
+        }
+        assert!(Instant::now() < deadline, "the venue stayed healthy");
+        thread::sleep(Duration::from_millis(2));
+    };
+    assert!(error.message().contains("still shows"), "{error}");
+    // The recovery's cancel-all, then the fatal's own on a fresh session.
+    mock.expect("cancelAll");
+    mock.expect("cancelAll");
+    assert!(
+        venue
+            .submit(submit("o4", Side::Buy, 65000.0, 0.01))
             .is_err()
     );
 }
@@ -700,7 +1024,8 @@ fn the_live_venue_trades_and_cancels_everything_when_the_connection_drops() {
 #[test]
 fn the_live_venue_sends_a_burst_at_once_and_cancels_on_drop() {
     let mock = MockVenue::start();
-    let mut venue = spawn_live_venue(live_config(&mock.url), signer()).unwrap();
+    let rest = RestMock::start();
+    let mut venue = spawn_live_venue(live_config(&mock.url, &rest), signer()).unwrap();
     mock.expect("subscribeTrading");
     let started = Instant::now();
     let mut ids = Vec::new();
@@ -733,7 +1058,7 @@ fn the_live_venue_sends_a_burst_at_once_and_cancels_on_drop() {
 #[test]
 fn startup_fails_for_an_unlisted_instrument() {
     let mock = MockVenue::start();
-    let mut config = live_config(&mock.url);
+    let mut config = live_config(&mock.url, &RestMock::start());
     config.native_id = "DOGE".to_owned();
     let error = spawn_live_venue(config, signer()).err().unwrap();
     assert!(
@@ -745,7 +1070,7 @@ fn startup_fails_for_an_unlisted_instrument() {
 #[test]
 fn startup_fails_for_a_tick_off_the_price_grid() {
     let mock = MockVenue::start();
-    let mut config = live_config(&mock.url);
+    let mut config = live_config(&mock.url, &RestMock::start());
     config.tick_size = 0.000000001;
     let error = spawn_live_venue(config, signer()).err().unwrap();
     assert!(error.message().contains("price grid"), "{error}");
@@ -770,7 +1095,7 @@ fn live_deployment_accepts_our_authentication_signature() {
         Ok("testnet") => HelloTradeNetwork::Testnet,
         _ => HelloTradeNetwork::Mainnet,
     };
-    let mut config = live_config(network.trading_url());
+    let mut config = live_config(network.trading_url(), &RestMock::start());
     config.market_data_url = network.market_data_url().to_owned();
     config.private_key_hex = key.clone();
     let signer = HelloTradeSigner::new(&key, &network.vault_domain()).unwrap();
@@ -1009,7 +1334,7 @@ fn live_deployment_round_trips_an_order_through_the_venue() {
         Ok("testnet") => HelloTradeNetwork::Testnet,
         _ => HelloTradeNetwork::Mainnet,
     };
-    let mut config = live_config(network.trading_url());
+    let mut config = live_config(network.trading_url(), &RestMock::start());
     config.market_data_url = network.market_data_url().to_owned();
     config.api_url = network.api_url().to_owned();
     config.vault_domain = network.vault_domain();
@@ -1075,7 +1400,7 @@ fn live_deployment_rejects_a_crossing_post_only_order() {
     let quantity = (6.0 / ask * 1e8).ceil() / 1e8;
     println!("best bid {bid}, best ask {ask}; buying {quantity} post-only at {ask}");
 
-    let mut config = live_config(network.trading_url());
+    let mut config = live_config(network.trading_url(), &RestMock::start());
     config.market_data_url = network.market_data_url().to_owned();
     config.api_url = network.api_url().to_owned();
     config.vault_domain = network.vault_domain();
@@ -1192,7 +1517,7 @@ fn open_orders(replies: Vec<Value>) -> String {
 #[test]
 fn startup_cancels_the_orders_the_account_already_rests() {
     let mock = MockVenue::start();
-    let mut config = live_config(&mock.url);
+    let mut config = live_config(&mock.url, &RestMock::start());
     config.api_url = open_orders(vec![
         json!({"orders": [{"instrument": "BTC", "orderId": 9_001}]}),
         json!({"orders": []}),
@@ -1215,7 +1540,7 @@ fn startup_cancels_the_orders_the_account_already_rests() {
 
 #[test]
 fn an_order_on_another_instrument_stops_startup() {
-    let mut config = live_config("ws://127.0.0.1:9");
+    let mut config = live_config("ws://127.0.0.1:9", &RestMock::start());
     config.api_url = open_orders(vec![json!({"orders": [{"instrument": "ETH"}]})]);
     let signer = signer();
     let error = crate::resting_at_startup::cancel_resting_at_startup(

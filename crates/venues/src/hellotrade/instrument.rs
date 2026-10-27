@@ -169,6 +169,18 @@ impl OrderUnits {
         Ok(raw)
     }
 
+    /// A quantity the venue reports, e.g. a fill or a position, in units of
+    /// the instrument's quantity precision. Unlike [`Self::quantity`], this
+    /// checks no order limits: the venue already applied them.
+    pub(crate) fn reported_quantity(&self, text: &str) -> Result<u64, String> {
+        let value = text
+            .parse::<f64>()
+            .map_err(|error| format!("quantity {text:?}: {error}"))?;
+        let raw = to_raw(value, self.quantity_decimals)
+            .map_err(|error| format!("quantity {text}: {error}"))?;
+        u64::try_from(raw).map_err(|_| format!("quantity {text} is too large"))
+    }
+
     pub(crate) fn price_text(&self, raw: u128) -> String {
         decimal_text(raw, self.price_decimals)
     }

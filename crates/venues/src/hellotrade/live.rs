@@ -2,8 +2,8 @@
 //!
 //! Startup cancels the orders the account already rests on the instrument
 //! (see [`crate::resting_at_startup`]), reads the instrument's units from the
-//! public `instruments` channel, then authenticates and subscribes to
-//! execution reports. After that the worker
+//! public `instruments` channel and the account's position, then
+//! authenticates and subscribes to execution reports. After that the worker
 //! sends the strategy's requests as they come and turns replies and execution
 //! reports into order events. Nothing paces requests here: one over the
 //! venue's rate limit comes back as a rejection like any other.
@@ -12,11 +12,14 @@
 //! `replaceOrder` keeps the order's IDs, which the order manager's separate
 //! parent and child orders cannot follow.
 //!
-//! Anything the order state cannot account for is fatal, and so is a lost or
-//! silent connection: missed execution reports would leave the position
-//! wrong. On a fatal, the worker cancels every order on the instrument, over a
-//! fresh session if the old one is gone, so nothing is left resting while the
-//! strategy shuts down.
+//! A lost or silent connection is recovered: the worker reconnects, cancels
+//! every order, and settles them from the venue's order history and account
+//! (see [`recovery`]). Anything the order state cannot account for is fatal,
+//! and so is a recovery that fails. On a fatal, the worker cancels every order
+//! on the instrument, over a fresh session if the old one is gone, so nothing
+//! is left resting while the strategy shuts down.
+
+mod recovery;
 
 use super::instrument::{Instrument, OrderUnits};
 use super::orders::{CancelAction, HelloTradeFeeRates, HelloTradeOrders};
@@ -27,6 +30,8 @@ use crate::worker::{COMMAND_CAPACITY, WorkerCommand, WorkerOutput, WorkerVenue, 
 use algo_mm_core::InstrumentId;
 use algo_mm_execution::ExecutionError;
 use futures_util::{SinkExt, StreamExt};
+pub(crate) use recovery::RecoveryLimits;
+use recovery::Rest;
 use serde_json::{Value, json};
 use std::collections::VecDeque;
 use std::future::Future;
@@ -86,6 +91,14 @@ pub(crate) fn spawn_live_venue(
     config: HelloTradeLiveConfig,
     signer: HelloTradeSigner,
 ) -> Result<WorkerVenue, ExecutionError> {
+    spawn_live_venue_with(config, signer, RecoveryLimits::default())
+}
+
+pub(crate) fn spawn_live_venue_with(
+    config: HelloTradeLiveConfig,
+    signer: HelloTradeSigner,
+    limits: RecoveryLimits,
+) -> Result<WorkerVenue, ExecutionError> {
     let (commands, command_rx) = mpsc::channel(COMMAND_CAPACITY);
     let (ready_tx, ready_rx) = std_mpsc::sync_channel(1);
     let venue = WorkerVenue::spawn("HelloTrade", "hellotrade-oe", commands, move |output| {
@@ -99,7 +112,9 @@ pub(crate) fn spawn_live_venue(
                 return;
             }
         };
-        runtime.block_on(run_worker(config, signer, command_rx, output, ready_tx));
+        runtime.block_on(run_worker(
+            config, signer, limits, command_rx, output, ready_tx,
+        ));
     })?;
     match ready_rx.recv_timeout(STARTUP_TIMEOUT) {
         Ok(Ok(())) => Ok(venue),
@@ -111,11 +126,13 @@ pub(crate) fn spawn_live_venue(
 async fn run_worker(
     config: HelloTradeLiveConfig,
     signer: HelloTradeSigner,
+    limits: RecoveryLimits,
     commands: mpsc::Receiver<WorkerCommand>,
     output: WorkerOutput,
     ready: std_mpsc::SyncSender<Result<(), String>>,
 ) {
     let startup = async {
+        let rest = Rest::new(&config.api_url, signer.account_hex().to_ascii_lowercase())?;
         let instrument = fetch_instrument(&config.market_data_url, &config.native_id).await?;
         let units = OrderUnits::new(&config.native_id, &instrument)?;
         units.check_tick_size(config.tick_size)?;
@@ -126,11 +143,14 @@ async fn run_worker(
             config.fees,
             now_timestamp_ns(),
         );
+        // Nothing rests yet, so nothing can move the position before the
+        // session opens.
+        orders.set_position(rest.position(&orders).await?);
         let socket = open_session(&config.trading_url, &mut orders, true).await?;
-        Ok::<_, String>((orders, socket))
+        Ok::<_, String>((rest, orders, socket))
     }
     .await;
-    let (orders, socket) = match startup {
+    let (rest, orders, socket) = match startup {
         Ok(session) => {
             let _ = ready.send(Ok(()));
             session
@@ -142,6 +162,8 @@ async fn run_worker(
     };
     Session {
         trading_url: config.trading_url,
+        rest,
+        limits,
         orders,
         socket,
         commands,
@@ -156,6 +178,8 @@ async fn run_worker(
 enum SessionEnd {
     /// The strategy dropped the venue.
     Shutdown,
+    /// The connection was lost or went silent; recovery may resume trading.
+    Disconnected(String),
     Fatal {
         error: ExecutionError,
         /// The socket can still carry a cancel-all.
@@ -165,6 +189,8 @@ enum SessionEnd {
 
 struct Session {
     trading_url: String,
+    rest: Rest,
+    limits: RecoveryLimits,
     orders: HelloTradeOrders,
     socket: Socket,
     commands: mpsc::Receiver<WorkerCommand>,
@@ -176,7 +202,15 @@ struct Session {
 
 impl Session {
     async fn run(mut self) {
-        match self.trade().await {
+        let mut end = self.trade().await;
+        while let SessionEnd::Disconnected(reason) = end {
+            end = match self.recover(reason).await {
+                Ok(()) => self.trade().await,
+                Err(end) => end,
+            };
+        }
+        match end {
+            SessionEnd::Disconnected(_) => unreachable!("recovered above"),
             SessionEnd::Shutdown => {
                 // Graceful shutdown cancels each order; this catches any left.
                 if self.orders.has_open_orders() {
@@ -224,13 +258,13 @@ impl Session {
                 },
                 _ = heartbeat.tick() => {
                     if self.last_frame.elapsed() > SILENCE_LIMIT {
-                        return fatal_disconnected(format!(
+                        return disconnected(format!(
                             "HelloTrade sent nothing for {}s",
                             SILENCE_LIMIT.as_secs()
                         ));
                     }
                     if let Err(error) = self.socket.send(Message::Ping(Vec::new().into())).await {
-                        return fatal_disconnected(format!("HelloTrade ping failed: {error}"));
+                        return disconnected(format!("HelloTrade ping failed: {error}"));
                     }
                 }
             }
@@ -270,22 +304,20 @@ impl Session {
                     .socket
                     .send(Message::Pong(payload))
                     .await
-                    .map_err(|error| {
-                        fatal_disconnected(format!("HelloTrade pong failed: {error}"))
-                    });
+                    .map_err(|error| disconnected(format!("HelloTrade pong failed: {error}")));
             }
             Some(Ok(Message::Close(frame))) => {
-                return Err(fatal_disconnected(format!(
+                return Err(disconnected(format!(
                     "HelloTrade closed the connection: {frame:?}"
                 )));
             }
             Some(Ok(_)) => return Ok(()),
             Some(Err(error)) => {
-                return Err(fatal_disconnected(format!(
+                return Err(disconnected(format!(
                     "HelloTrade connection failed: {error}"
                 )));
             }
-            None => return Err(fatal_disconnected("HelloTrade connection ended".to_owned())),
+            None => return Err(disconnected("HelloTrade connection ended".to_owned())),
         };
         let message: Value = serde_json::from_str(&text).map_err(|error| SessionEnd::Fatal {
             error: ExecutionError::new(format!("HelloTrade sent invalid JSON ({error}): {text}")),
@@ -306,9 +338,7 @@ impl Session {
     async fn flush(&mut self) -> Result<(), SessionEnd> {
         while let Some(message) = self.outbox.pop_front() {
             if let Err(error) = send_json(&mut self.socket, &message).await {
-                return Err(fatal_disconnected(format!(
-                    "HelloTrade send failed: {error}"
-                )));
+                return Err(disconnected(format!("HelloTrade send failed: {error}")));
             }
         }
         Ok(())
@@ -336,11 +366,8 @@ async fn cancel_all_on_new_session(
     result
 }
 
-fn fatal_disconnected(message: String) -> SessionEnd {
-    SessionEnd::Fatal {
-        error: ExecutionError::new(message),
-        connected: false,
-    }
+fn disconnected(message: String) -> SessionEnd {
+    SessionEnd::Disconnected(message)
 }
 
 async fn cancel_all(socket: &mut Socket, message: &Value) -> Result<(), String> {

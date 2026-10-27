@@ -15,6 +15,12 @@
 //! only the trader order ID, is never ambiguous: a cancel requested before
 //! the venue has processed the order's placement (its reply or any execution
 //! report for it) waits until it has.
+//!
+//! Each order also counts what it has filled, and the state counts the
+//! account's position, so that after a lost connection the venue's order
+//! history and account can settle what the missed reports would have said.
+
+mod settle;
 
 use super::instrument::OrderUnits;
 use super::signing::{HelloTradeSigner, NonceClock, OrderFields};
@@ -74,10 +80,14 @@ enum CancelState {
 struct Order {
     internal_order_id: InternalOrderId,
     side: Side,
+    post_only: bool,
     /// The placement has had no reply yet.
     placing: bool,
     accepted: bool,
     cancel: CancelState,
+    /// Filled so far, in quantity units, and its quote notional.
+    filled: u64,
+    filled_notional: f64,
 }
 
 /// What a venue message implies: order events, and requests now due.
@@ -110,6 +120,9 @@ pub(crate) struct HelloTradeOrders {
     /// range is an order that has already ended, not someone else's.
     first_trader_order_id: u64,
     next_trader_order_id: u64,
+    /// The account's signed position, in quantity units: as read at startup,
+    /// then moved by every fill reported.
+    position: i128,
 }
 
 impl HelloTradeOrders {
@@ -131,11 +144,61 @@ impl HelloTradeOrders {
             trader_order_ids: HashMap::new(),
             first_trader_order_id: first,
             next_trader_order_id: first,
+            position: 0,
         }
     }
 
     pub(crate) fn has_open_orders(&self) -> bool {
         !self.orders.is_empty()
+    }
+
+    /// The trader order IDs of every open order.
+    pub(crate) fn open_orders(&self) -> Vec<u64> {
+        let mut ids: Vec<u64> = self.orders.keys().copied().collect();
+        ids.sort_unstable();
+        ids
+    }
+
+    pub(crate) fn position(&self) -> i128 {
+        self.position
+    }
+
+    /// This instrument's position in an `account_summary` reply, in quantity
+    /// units. No entry means no position.
+    pub(crate) fn summary_position(&self, summary: &Value) -> Result<i128, String> {
+        let positions = summary["assetPositions"]
+            .as_array()
+            .ok_or_else(|| format!("account summary without assetPositions: {summary}"))?;
+        let mut total = 0i128;
+        for position in positions {
+            if position["instrument"].as_str() != Some(self.units.native_id.as_str()) {
+                continue;
+            }
+            let size = position["szi"]
+                .as_str()
+                .ok_or_else(|| format!("account position without szi: {position}"))?;
+            let (negative, magnitude) = match size.strip_prefix('-') {
+                Some(magnitude) => (true, magnitude),
+                None => (false, size),
+            };
+            let lots = i128::from(self.units.reported_quantity(magnitude)?);
+            total += if negative { -lots } else { lots };
+        }
+        Ok(total)
+    }
+
+    /// Start counting from the account's position as the venue reports it.
+    pub(crate) fn set_position(&mut self, position: i128) {
+        self.position = position;
+    }
+
+    pub(crate) fn position_text(&self, position: i128) -> String {
+        let text = self.units.quantity_text(position.unsigned_abs() as u64);
+        if position < 0 {
+            format!("-{text}")
+        } else {
+            text
+        }
     }
 
     /// The signed `placeOrder` for `request`, or why it cannot be sent.
@@ -203,9 +266,12 @@ impl HelloTradeOrders {
             Order {
                 internal_order_id: request.internal_order_id.clone(),
                 side: request.side,
+                post_only: request.post_only,
                 placing: true,
                 accepted: false,
                 cancel: CancelState::None,
+                filled: 0,
+                filled_notional: 0.0,
             },
         );
         Ok(message)
@@ -462,6 +528,22 @@ impl HelloTradeOrders {
         match kind {
             "Executed" => {
                 let fill = fill_event(self.fees, order, report, timestamp)?;
+                let OrderEvent::Filled {
+                    side,
+                    price,
+                    quantity,
+                    ..
+                } = &fill
+                else {
+                    unreachable!("fill_event makes fills");
+                };
+                let lots = report["lastFilledQuantity"]
+                    .as_str()
+                    .ok_or_else(|| fatal(format!("HelloTrade fill without quantity: {report}")))
+                    .and_then(|text| self.units.reported_quantity(text).map_err(fatal))?;
+                order.filled += lots;
+                order.filled_notional += price * quantity;
+                self.position += signed(*side, lots);
                 reaction.events.push(fill);
                 if decimal(report, "remainingOpenQuantity")? <= 0.0 {
                     self.remove(trader_order_id);
@@ -565,6 +647,14 @@ fn fill_event(
         fee_quote: price * quantity * rate,
         transaction_hash: None,
     })
+}
+
+/// `quantity` as a change in position.
+fn signed(side: Side, quantity: u64) -> i128 {
+    match side {
+        Side::Buy => i128::from(quantity),
+        Side::Sell => -i128::from(quantity),
+    }
 }
 
 fn trader_order_id_floor(now: Timestamp) -> u64 {
