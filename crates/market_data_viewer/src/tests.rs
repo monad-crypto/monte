@@ -16,6 +16,7 @@ use std::io::{Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::sync::Arc;
 use std::sync::mpsc::TryRecvError;
+use std::time::Duration;
 
 #[test]
 fn parses_book_snapshot_envelope() {
@@ -415,8 +416,26 @@ fn strategy_status(session_id: &str, sequence: u64, mode: &str) -> ViewerStrateg
 }
 
 #[test]
+fn a_ladder_stays_requested_for_the_grace_after_its_last_stream_closes() {
+    let shared = SharedState::new(test_config()).with_release_grace(Duration::from_millis(300));
+    let first = shared.open_ladders(["KURU.MONUSDC".to_owned()].into());
+    // The page reopens its stream to add a ladder; over a tunnel the new
+    // request lands after the old stream is gone.
+    drop(first);
+    assert!(shared.requested_instruments().contains("KURU.MONUSDC"));
+    let reopened =
+        shared.open_ladders(["KURU.MONUSDC".to_owned(), "BINANCE.BTCUSDTP".to_owned()].into());
+    std::thread::sleep(Duration::from_millis(400));
+    assert_eq!(shared.requested_instruments().len(), 2);
+    drop(reopened);
+    assert_eq!(shared.requested_instruments().len(), 2);
+    std::thread::sleep(Duration::from_millis(400));
+    assert!(shared.requested_instruments().is_empty());
+}
+
+#[test]
 fn ladder_interests_are_shared_across_tabs_and_released_on_drop() {
-    let shared = SharedState::new(test_config());
+    let shared = SharedState::new(test_config()).with_release_grace(Duration::ZERO);
     let first = shared.open_ladders(["KURU.MONUSDC".to_owned()].into());
     let second =
         shared.open_ladders(["KURU.MONUSDC".to_owned(), "COINBASE.BTCUSD".to_owned()].into());
@@ -483,7 +502,7 @@ fn idle_nats_connection_tracks_ladders_and_reseeds_reopened_books() {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let mut config = test_config();
     config.nats_addr = listener.local_addr().unwrap().to_string();
-    let shared = SharedState::new(config.clone());
+    let shared = SharedState::new(config.clone()).with_release_grace(Duration::ZERO);
     let worker_state = shared.clone();
     let worker = std::thread::spawn(move || crate::nats::run_nats_once(&config, &worker_state));
     let (mut socket, _) = listener.accept().unwrap();
@@ -570,7 +589,7 @@ fn events_drop_malformed_instruments_and_keep_the_rest() {
 fn closing_event_connection_releases_its_ladders() {
     use std::time::{Duration, Instant};
     let config = test_config();
-    let shared = SharedState::new(config.clone());
+    let shared = SharedState::new(config.clone()).with_release_grace(Duration::ZERO);
     let worker_state = shared.clone();
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let address = listener.local_addr().unwrap();

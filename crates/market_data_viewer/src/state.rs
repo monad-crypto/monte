@@ -4,16 +4,32 @@ use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::mpsc::{self, Receiver, SyncSender, TrySendError};
 use std::sync::{Arc, Mutex};
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 /// Log events a client may have queued before it is dropped. It reconnects and
 /// reloads history, so a stalled client never holds more than this.
 pub(crate) const LOG_EVENT_BACKLOG: usize = 1024;
 
+/// How long a ladder stays subscribed after its last event stream closes. A
+/// page reopens its stream to change ladders, and over a tunnel the new
+/// request arrives after the old one is gone. Without this the gap dropped
+/// every open book, and each ladder showed reset until its venue sent another
+/// snapshot, up to a minute for an on-chain venue.
+const LADDER_RELEASE_GRACE: Duration = Duration::from_secs(10);
+
 #[derive(Clone)]
 pub(crate) struct SharedState {
     inner: Arc<Mutex<ViewerState>>,
-    interests: Arc<Mutex<BTreeMap<String, usize>>>,
+    interests: Arc<Mutex<LadderInterests>>,
+    release_grace: Duration,
+}
+
+#[derive(Default)]
+struct LadderInterests {
+    /// Open event streams per instrument.
+    open: BTreeMap<String, usize>,
+    /// When the last stream for an instrument closed.
+    released: BTreeMap<String, Instant>,
 }
 
 impl SharedState {
@@ -21,13 +37,21 @@ impl SharedState {
         Self {
             inner: Arc::new(Mutex::new(ViewerState::new(config))),
             interests: Arc::default(),
+            release_grace: LADDER_RELEASE_GRACE,
         }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn with_release_grace(mut self, grace: Duration) -> Self {
+        self.release_grace = grace;
+        self
     }
 
     pub(crate) fn open_ladders(&self, instruments: BTreeSet<String>) -> LadderInterest {
         let mut interests = self.interests.lock().expect("viewer interests poisoned");
         for instrument in &instruments {
-            *interests.entry(instrument.clone()).or_default() += 1;
+            *interests.open.entry(instrument.clone()).or_default() += 1;
+            interests.released.remove(instrument);
         }
         LadderInterest {
             shared: self.clone(),
@@ -35,11 +59,17 @@ impl SharedState {
         }
     }
 
+    /// Instruments an open event stream wants, or one closed within the grace.
     pub(crate) fn requested_instruments(&self) -> BTreeSet<String> {
-        self.interests
-            .lock()
-            .expect("viewer interests poisoned")
+        let mut interests = self.interests.lock().expect("viewer interests poisoned");
+        let grace = self.release_grace;
+        interests
+            .released
+            .retain(|_, released| released.elapsed() < grace);
+        interests
+            .open
             .keys()
+            .chain(interests.released.keys())
             .cloned()
             .collect()
     }
@@ -198,10 +228,13 @@ impl Drop for LadderInterest {
             .lock()
             .expect("viewer interests poisoned");
         for instrument in &self.instruments {
-            if let Some(count) = interests.get_mut(instrument) {
+            if let Some(count) = interests.open.get_mut(instrument) {
                 *count -= 1;
                 if *count == 0 {
-                    interests.remove(instrument);
+                    interests.open.remove(instrument);
+                    interests
+                        .released
+                        .insert(instrument.clone(), Instant::now());
                 }
             }
         }

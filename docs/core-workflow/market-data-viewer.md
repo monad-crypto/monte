@@ -64,7 +64,10 @@ controls in the strategy table are sent over NATS to the running bots; with
 
 The viewer subscribes only to instruments with open ladders. It combines requests
 from all connected browser tabs. When the last tab closes a ladder, the viewer
-removes that NATS subscription within a fraction of a second. With no open ladders, it requests no book data.
+removes that NATS subscription 10 seconds later. A page reopens its event
+stream to change ladders, and the grace keeps the ladders it already shows live
+across that gap instead of resetting them. With no open ladders, it requests no
+book data.
 
 `--subject` and `MARKET_DATA_VIEWER_SUBJECTS` limit which subjects ladders can
 request. The default `md.*.*.*` allows all instruments but does not subscribe to
