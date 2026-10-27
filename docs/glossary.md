@@ -221,7 +221,8 @@ Replaces: "strategy position" and `strategy_position`.
 
 **Starting positions**: configured per instrument with `starting_positions`.
 The legacy scalar `starting_position` is accepted only when every actor
-trades one instrument.
+trades one instrument. Live on a perpetual venue, the account's position in the
+venue's instrument replaces the configured one.
 
 **Global position**: positions in several instruments converted into an
 equivalent position by a global position projector, which states the

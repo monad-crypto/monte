@@ -27,6 +27,7 @@ pub mod crystal;
 pub mod hellotrade;
 mod onchain;
 pub mod perpl;
+pub mod venue_position;
 pub mod wallet_lock;
 pub mod wallet_telemetry;
 pub mod worker_venue;

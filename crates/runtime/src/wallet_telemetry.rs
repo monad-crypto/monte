@@ -157,7 +157,10 @@ impl WalletMonitor {
     }
 }
 
-fn balance_reader(config: &RuntimeConfig, address: String) -> Result<BalanceReader, String> {
+pub(crate) fn balance_reader(
+    config: &RuntimeConfig,
+    address: String,
+) -> Result<BalanceReader, String> {
     let required = |value: &Option<String>| {
         value
             .clone()

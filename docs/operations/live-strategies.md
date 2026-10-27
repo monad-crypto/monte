@@ -33,6 +33,7 @@ order sending, order events, rejects, and shutdown, see
   - [One Wallet Per Strategy](#one-wallet-per-strategy)
   - [Check Before Trading](#check-before-trading)
   - [Orders Resting At Startup](#orders-resting-at-startup)
+  - [Position At Startup](#position-at-startup)
 - [Kuru Live](#kuru-live)
 - [Kuru2 Live](#kuru2-live)
 - [Crystal Live](#crystal-live)
@@ -234,6 +235,28 @@ an operator to look at:
 Kuru (the first protocol) does not do this yet; see [Kuru Live](#kuru-live).
 The policy lives in `crates/venues/src/resting_at_startup.rs`; each venue
 supplies only how to read its resting orders and how to cancel them.
+
+### Position At Startup
+
+A strategy counts its position from its own fills, so on its own a restart
+would forget what the last run left on and quote as if flat. Once the resting
+orders are cancelled, a Perpl or HelloTrade strategy reads the account's
+position in its instrument and starts from it: the Quoter's `max_position` and
+skew act on it, and PnL counts it as the starting position. With nothing resting,
+no fill can move the position between the read and the first quote.
+
+The read is the one the dashboard's wallet balances use (HelloTrade's
+`account_summary`, Perpl's `getPosition`). The account's position replaces any
+`starting_position` or `starting_positions` entry the strategy config sets for
+the instrument, and the log says so when they differ:
+
+```text
+HELLOTRADE.BTCUSDCP: starting from the account's position -0.00339206, not the strategy config's 0
+```
+
+A failed read stops startup. Spot venues (Kuru, KURU2, Crystal) start from the
+strategy config: a spot account's token balances are not a position. The step lives
+in `crates/runtime/src/venue_position.rs`.
 
 ## Kuru Live
 
