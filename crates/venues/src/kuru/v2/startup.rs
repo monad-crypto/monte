@@ -133,7 +133,13 @@ pub fn cancel_kuru2_resting_at_startup(
     let KuruProtocol::V2(context) = &params.protocol else {
         return Err(KuruClientError::new("not a KURU2 market"));
     };
-    next_nonce_none_pending(&client.rpc, &client.address_hex(), "KURU2")?;
+    // Kept, so the startup cancels and the live sender continue from it
+    // rather than check again.
+    client.startup_next_nonce = Some(next_nonce_none_pending(
+        &client.rpc,
+        &client.address_hex(),
+        "KURU2",
+    )?);
     cancel_resting_at_startup(
         &mut RestingSlots {
             client,

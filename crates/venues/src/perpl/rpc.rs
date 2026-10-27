@@ -312,37 +312,43 @@ impl RestingAtStartup for RestingPerplOrders<'_> {
 }
 
 /// The orders behind `locks`, each read back with `read_order(perp_id,
-/// order_id)` and checked to be this account's.
+/// order_id)` and checked to be this account's. A lock whose order reads back
+/// empty is skipped: the order filled or was cancelled between the two reads,
+/// or the read reached a node that has applied that and the lock read one
+/// that has not. Were the encoding wrong instead, the lock would never clear,
+/// and [`check_unlocked`] still refuses the account.
 fn orders_from_locks(
     locks: &[(u64, u128)],
     perp_id: u64,
     account_id: u64,
     mut read_order: impl FnMut(u64, u64) -> Result<Vec<u8>>,
 ) -> Result<Vec<RestingPerplOrder>> {
-    locks
-        .iter()
-        .map(|&(lock_id, lot)| {
-            let (lock_perp, order_id) = (lock_id >> 16, lock_id & 0xffff);
-            if lock_perp != perp_id {
-                return Err(error(format!(
-                    "Perpl account {account_id} rests order {order_id} on perpetual {lock_perp}, \
-                     not this strategy's {perp_id}; one wallet trades one strategy"
-                )));
-            }
-            let order = read_order(lock_perp, order_id)?;
-            let words: Vec<_> = order.chunks_exact(32).collect();
-            if words.len() != ORDER_WORDS
-                || read_u64(words[0])? != account_id
-                || read_u64(words[7])? != order_id
-            {
-                return Err(error(format!(
-                    "Perpl order lock {lock_id} is not account {account_id}'s order {order_id} \
-                     on perpetual {perp_id}; the lock ID encoding may have changed"
-                )));
-            }
-            Ok(RestingPerplOrder { order_id, lot })
-        })
-        .collect()
+    let mut orders = Vec::new();
+    for &(lock_id, lot) in locks {
+        let (lock_perp, order_id) = (lock_id >> 16, lock_id & 0xffff);
+        if lock_perp != perp_id {
+            return Err(error(format!(
+                "Perpl account {account_id} rests order {order_id} on perpetual {lock_perp}, \
+                 not this strategy's {perp_id}; one wallet trades one strategy"
+            )));
+        }
+        let order = read_order(lock_perp, order_id)?;
+        let words: Vec<_> = order.chunks_exact(32).collect();
+        if words.len() == ORDER_WORDS && read_u64(words[0])? == 0 {
+            continue;
+        }
+        if words.len() != ORDER_WORDS
+            || read_u64(words[0])? != account_id
+            || read_u64(words[7])? != order_id
+        {
+            return Err(error(format!(
+                "Perpl order lock {lock_id} is not account {account_id}'s order {order_id} \
+                 on perpetual {perp_id}; the lock ID encoding may have changed"
+            )));
+        }
+        orders.push(RestingPerplOrder { order_id, lot });
+    }
+    Ok(orders)
 }
 
 /// `OrderLock[]` as `(orderLockId, lotLNS)` pairs.
@@ -533,6 +539,27 @@ mod tests {
         })
         .unwrap_err();
         assert!(error.message().contains("on perpetual 10"), "{error:?}");
+    }
+
+    /// An order that filled or was cancelled between the lock read and its
+    /// own reads back empty; the next round reads the locks again.
+    #[test]
+    fn a_lock_whose_order_reads_back_empty_is_skipped() {
+        let orders = orders_from_locks(&[(65_538, 1), (65_539, 2)], 1, 8100, |_, order_id| {
+            Ok(if order_id == 2 {
+                vec![0; ORDER_WORDS * 32]
+            } else {
+                order(8100, order_id)
+            })
+        })
+        .unwrap();
+        assert_eq!(
+            orders
+                .iter()
+                .map(|order| order.order_id)
+                .collect::<Vec<_>>(),
+            [3]
+        );
     }
 
     /// A lock that does not decode to this account's order means the

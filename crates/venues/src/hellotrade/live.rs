@@ -320,12 +320,20 @@ impl Session {
     }
 
     async fn cancel_all_on_new_session(&mut self) -> Result<(), String> {
-        let mut socket = open_session(&self.trading_url, &mut self.orders, false).await?;
-        let message = self.orders.cancel_all(now_timestamp_ns())?;
-        let result = cancel_all(&mut socket, &message).await;
-        let _ = socket.close(None).await;
-        result
+        cancel_all_on_new_session(&self.trading_url, &mut self.orders).await
     }
+}
+
+/// Cancel every order for the instrument over a session opened for it alone.
+async fn cancel_all_on_new_session(
+    trading_url: &str,
+    orders: &mut HelloTradeOrders,
+) -> Result<(), String> {
+    let mut socket = open_session(trading_url, orders, false).await?;
+    let message = orders.cancel_all(now_timestamp_ns())?;
+    let result = cancel_all(&mut socket, &message).await;
+    let _ = socket.close(None).await;
+    result
 }
 
 fn fatal_disconnected(message: String) -> SessionEnd {
@@ -403,8 +411,6 @@ pub(super) async fn fetch_instrument(url: &str, native_id: &str) -> Result<Instr
     found
 }
 
-/// Refuse to start over resting orders: this strategy did not place them, so
-/// it could neither track their fills nor cancel them on shutdown.
 /// One order the account rests, as `open_orders` lists it; only printed.
 #[derive(Debug)]
 #[allow(dead_code)]
@@ -471,11 +477,7 @@ impl RestingAtStartup for RestingHelloTradeOrders<'_> {
                     config.fees.clone(),
                     now_timestamp_ns(),
                 );
-                let mut socket = open_session(&config.trading_url, &mut orders, false).await?;
-                let message = orders.cancel_all(now_timestamp_ns())?;
-                let result = cancel_all(&mut socket, &message).await;
-                let _ = socket.close(None).await;
-                result
+                cancel_all_on_new_session(&config.trading_url, &mut orders).await
             })
             .map_err(ExecutionError::new)
     }
