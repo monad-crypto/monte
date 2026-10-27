@@ -386,9 +386,6 @@ function canonicalInstrument(value) {
 }
 
 function applySnapshot(snapshot) {
-  if (snapshot.now_unix_ms != null && Number.isFinite(Number(snapshot.now_unix_ms))) {
-    viewerClockOffsetMs = Date.now() - Number(snapshot.now_unix_ms);
-  }
   serverBookDepth = parseMaxLevels(snapshot.book_depth) || serverBookDepth;
   if (!maxLevelsIsUserSet) {
     maxLevels = Math.min(DEFAULT_LEVELS, serverBookDepth);
@@ -397,21 +394,37 @@ function applySnapshot(snapshot) {
       syncUrlParams();
     }
   }
-  latestStatus = snapshot.status || latestStatus;
   for (const instrument of snapshot.available_instruments || []) {
     if (!feeds.has(instrument)) feeds.set(instrument, { instrument, feed_id: instrument, channel: "default" });
   }
   books.clear();
-  for (const feed of snapshot.feeds || []) {
+  mergeState(snapshot);
+  render();
+}
+
+// A delta carries only what changed since the last event; merge it into the
+// state the initial snapshot built.
+function applyDelta(delta) {
+  for (const instrument of delta.removed_books || []) books.delete(instrument);
+  mergeState(delta);
+  render();
+}
+
+function mergeState(update) {
+  if (update.now_unix_ms != null && Number.isFinite(Number(update.now_unix_ms))) {
+    viewerClockOffsetMs = Date.now() - Number(update.now_unix_ms);
+  }
+  latestStatus = update.status || latestStatus;
+  for (const feed of update.feeds || []) {
     feeds.set(feed.instrument, feed);
   }
-  for (const book of snapshot.books || []) {
+  for (const book of update.books || []) {
     books.set(book.instrument, book);
     if (!feeds.has(book.instrument)) {
       feeds.set(book.instrument, { instrument: book.instrument, feed_id: book.instrument, channel: "default" });
     }
   }
-  for (const strategy of snapshot.strategies || []) {
+  for (const strategy of update.strategies || []) {
     if (shouldApplyStrategyStatus(strategies.get(strategy.strategy_id), strategy)) {
       strategies.set(strategy.strategy_id, strategy);
       for (const instrument of strategyInstruments(strategy)) {
@@ -420,7 +433,6 @@ function applySnapshot(snapshot) {
       syncStrategyDraft(strategy);
     }
   }
-  render();
 }
 
 function shouldApplyStrategyStatus(existing, incoming) {
@@ -1351,12 +1363,10 @@ function syncLadderSubscriptions() {
   for (const instrument of books.keys()) {
     if (!ladders.has(instrument)) books.delete(instrument);
   }
-  const path = `/events?instruments=${encodeURIComponent(selection)}`;
+  const path = `/events?instruments=${encodeURIComponent(selection)}&deltas=1`;
   events = new EventSource(path);
   events.addEventListener("snapshot", event => applySnapshot(JSON.parse(event.data)));
-  events.addEventListener("books", event => applySnapshot(JSON.parse(event.data)));
-  events.addEventListener("status", event => applySnapshot(JSON.parse(event.data)));
-  events.addEventListener("strategies", event => applySnapshot(JSON.parse(event.data)));
+  events.addEventListener("delta", event => applyDelta(JSON.parse(event.data)));
   events.addEventListener("strategy_log", event => applyStrategyLog(JSON.parse(event.data)));
   events.addEventListener("open", () => loadLogHistory());
 

@@ -99,15 +99,28 @@ function applySnapshot(snapshot) {
       syncUrlParams();
     }
   }
-  latestStatus = snapshot.status || latestStatus;
   for (const instrument of snapshot.available_instruments || []) {
     if (!feeds.has(instrument)) feeds.set(instrument, { instrument, feed_id: instrument, channel: "default" });
   }
   books.clear();
-  for (const feed of snapshot.feeds || []) {
+  mergeState(snapshot);
+  render();
+}
+
+// A delta carries only what changed since the last event; merge it into the
+// state the initial snapshot built.
+function applyDelta(delta) {
+  for (const instrument of delta.removed_books || []) books.delete(instrument);
+  mergeState(delta);
+  render();
+}
+
+function mergeState(update) {
+  latestStatus = update.status || latestStatus;
+  for (const feed of update.feeds || []) {
     feeds.set(feed.instrument, feed);
   }
-  for (const book of snapshot.books || []) {
+  for (const book of update.books || []) {
     books.set(book.instrument, book);
     if (!feeds.has(book.instrument)) {
       feeds.set(book.instrument, {
@@ -117,7 +130,6 @@ function applySnapshot(snapshot) {
       });
     }
   }
-  render();
 }
 
 function render() {
@@ -344,11 +356,10 @@ function syncLadderSubscriptions() {
   for (const instrument of books.keys()) {
     if (!ladders.has(instrument)) books.delete(instrument);
   }
-  const path = `/events?instruments=${encodeURIComponent(selection)}`;
+  const path = `/events?instruments=${encodeURIComponent(selection)}&deltas=1`;
   events = new EventSource(backendPath(path), { withCredentials });
   events.addEventListener("snapshot", event => applySnapshot(JSON.parse(event.data)));
-  events.addEventListener("books", event => applySnapshot(JSON.parse(event.data)));
-  events.addEventListener("status", event => applySnapshot(JSON.parse(event.data)));
+  events.addEventListener("delta", event => applyDelta(JSON.parse(event.data)));
   events.onerror = () => {
     latestStatus = { connection: "disconnected", message: "event stream reconnecting" };
     renderStatus();

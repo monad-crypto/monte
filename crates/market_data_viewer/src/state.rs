@@ -46,6 +46,13 @@ impl SharedState {
 
     pub(crate) fn clear_books_except(&self, instruments: &BTreeSet<String>) {
         let mut state = self.inner.lock().expect("viewer state poisoned");
+        let removed: Vec<String> = state
+            .books
+            .keys()
+            .chain(state.feeds.keys())
+            .filter(|instrument| !instruments.contains(*instrument))
+            .cloned()
+            .collect();
         state
             .books
             .retain(|instrument, _| instruments.contains(instrument));
@@ -53,12 +60,19 @@ impl SharedState {
             .feeds
             .retain(|instrument, _| instruments.contains(instrument));
         state.changed("books");
+        for instrument in removed {
+            state.item_versions.remove(&Item::Book(instrument.clone()));
+            state.item_versions.remove(&Item::Feed(instrument.clone()));
+            let version = state.version;
+            state.removed_books.insert(instrument, version);
+        }
     }
 
     pub(crate) fn set_subjects(&self, subjects: Vec<String>) {
         let mut state = self.inner.lock().expect("viewer state poisoned");
         state.status.subjects = subjects;
         state.changed("status");
+        state.touch(Item::Status);
     }
 
     /// The full snapshot, for `/state.json` and a client's first SSE event.
@@ -105,6 +119,20 @@ impl SharedState {
         Some((version, event))
     }
 
+    /// A `delta` event with only what changed after version `seen`, and the
+    /// version it brings the client to. Each book, feed, and strategy is sent
+    /// whole when it changed, so the next version of an item follows close
+    /// behind the last in the stream and gzip still finds it to compress
+    /// against, however large the full state grows.
+    pub(crate) fn delta_event_since(&self, seen: u64) -> Option<(u64, Arc<str>)> {
+        let state = self.inner.lock().expect("viewer state poisoned");
+        if state.version == seen {
+            return None;
+        }
+        let event = sse_json("delta", &state.delta_since(seen));
+        Some((state.version, event.into()))
+    }
+
     /// The current version, for a client about to send its initial snapshot.
     pub(crate) fn version(&self) -> u64 {
         self.inner.lock().expect("viewer state poisoned").version
@@ -116,6 +144,7 @@ impl SharedState {
         state.status.message = message.into();
         state.status.updated_unix_ms = unix_time_ms();
         state.changed("status");
+        state.touch(Item::Status);
     }
 
     pub(crate) fn apply_books(&self, update: AppliedEnvelope) {
@@ -123,14 +152,18 @@ impl SharedState {
         state.status.connection = "connected".to_owned();
         state.status.message = "receiving market data".to_owned();
         state.status.updated_unix_ms = unix_time_ms();
+        state.snapshot_sequence = state.snapshot_sequence.saturating_add(1);
+        state.changed("books");
+        state.touch(Item::Status);
         for book in update.books {
+            state.removed_books.remove(&book.instrument);
+            state.touch(Item::Book(book.instrument.clone()));
             state.books.insert(book.instrument.clone(), book);
         }
         for feed in update.feeds {
+            state.touch(Item::Feed(feed.instrument.clone()));
             state.feeds.insert(feed.instrument.clone(), feed);
         }
-        state.snapshot_sequence = state.snapshot_sequence.saturating_add(1);
-        state.changed("books");
     }
 
     pub(crate) fn apply_strategy(&self, mut strategy: ViewerStrategy) {
@@ -139,11 +172,12 @@ impl SharedState {
             return;
         }
         strategy.received_unix_ms = unix_time_ms();
+        state.snapshot_sequence = state.snapshot_sequence.saturating_add(1);
+        state.changed("strategies");
+        state.touch(Item::Strategy(strategy.strategy_id.clone()));
         state
             .strategies
             .insert(strategy.strategy_id.clone(), strategy);
-        state.snapshot_sequence = state.snapshot_sequence.saturating_add(1);
-        state.changed("strategies");
     }
 
     pub(crate) fn apply_strategy_log(&self, batch: StrategyLogBatch) {
@@ -235,6 +269,19 @@ struct ViewerState {
     /// The SSE event name for the most recent change.
     last_change: &'static str,
     snapshot_event: Option<(u64, Arc<str>)>,
+    /// The version at which each item last changed.
+    item_versions: BTreeMap<Item, u64>,
+    /// Books dropped when no ladder wanted them, and the version they went at.
+    removed_books: BTreeMap<String, u64>,
+}
+
+/// One part of the state a delta sends whole when it changed.
+#[derive(Clone, PartialEq, Eq, PartialOrd, Ord)]
+enum Item {
+    Status,
+    Book(String),
+    Feed(String),
+    Strategy(String),
 }
 
 impl ViewerState {
@@ -257,12 +304,47 @@ impl ViewerState {
             version: 0,
             last_change: "status",
             snapshot_event: None,
+            item_versions: BTreeMap::new(),
+            removed_books: BTreeMap::new(),
         }
     }
 
     fn changed(&mut self, event: &'static str) {
         self.version = self.version.wrapping_add(1);
         self.last_change = event;
+    }
+
+    /// Marks `item` changed at the current version, for deltas.
+    fn touch(&mut self, item: Item) {
+        self.item_versions.insert(item, self.version);
+    }
+
+    fn delta_since(&self, seen: u64) -> ViewerDelta {
+        let mut delta = ViewerDelta {
+            now_unix_ms: unix_time_ms(),
+            status: None,
+            feeds: Vec::new(),
+            books: Vec::new(),
+            strategies: Vec::new(),
+            removed_books: self
+                .removed_books
+                .iter()
+                .filter(|(_, version)| **version > seen)
+                .map(|(instrument, _)| instrument.clone())
+                .collect(),
+        };
+        for (item, version) in &self.item_versions {
+            if *version <= seen {
+                continue;
+            }
+            match item {
+                Item::Status => delta.status = Some(self.status.clone()),
+                Item::Book(instrument) => delta.books.extend(self.books.get(instrument).cloned()),
+                Item::Feed(instrument) => delta.feeds.extend(self.feeds.get(instrument).cloned()),
+                Item::Strategy(id) => delta.strategies.extend(self.strategies.get(id).cloned()),
+            }
+        }
+        delta
     }
 
     pub(crate) fn snapshot(&self) -> ViewerSnapshot {
@@ -290,6 +372,24 @@ pub(crate) struct ViewerSnapshot {
     pub(crate) feeds: Vec<ViewerFeed>,
     pub(crate) books: Vec<ViewerBook>,
     pub(crate) strategies: Vec<ViewerStrategy>,
+}
+
+/// What changed since the version a client last saw. A client merges it into
+/// the state it built from its initial snapshot.
+#[derive(Serialize)]
+pub(crate) struct ViewerDelta {
+    pub(crate) now_unix_ms: u128,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) status: Option<ViewerStatus>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub(crate) feeds: Vec<ViewerFeed>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub(crate) books: Vec<ViewerBook>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub(crate) strategies: Vec<ViewerStrategy>,
+    /// Books the viewer dropped because no open ladder wants them.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub(crate) removed_books: Vec<String>,
 }
 
 #[derive(Clone, Serialize)]

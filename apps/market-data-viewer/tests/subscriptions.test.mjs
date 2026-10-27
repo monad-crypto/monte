@@ -28,12 +28,14 @@ for (const path of ["../main.js", "../../../crates/market_data_viewer/src/ui/vie
         addEventListener(name, callback) { this.handlers.set(name, callback); }
       },
       applySnapshot: value => { received = value; },
+      applyDelta: value => { received = { delta: value }; },
       applyStrategyLog() {}, loadLogHistory() {}, renderStatus() {},
     });
     vm.runInContext(source.slice(start, end), context);
     const sync = () => vm.runInContext("syncLadderSubscriptions()", context);
     sync();
     assert.equal(connections[0].url.searchParams.get("instruments"), "KURU.MONUSDC");
+    assert.equal(connections[0].url.searchParams.get("deltas"), "1");
     sync();
     assert.equal(connections.length, 1);
     ladders.add("COINBASE.BTCUSD");
@@ -52,5 +54,49 @@ for (const path of ["../main.js", "../../../crates/market_data_viewer/src/ui/vie
     assert.equal(connections[1].closed, true);
     connections[2].handlers.get("snapshot")({ data: '{"books":[]}' });
     assert.equal(received.books.length, 0);
+    connections[2].handlers.get("delta")({ data: '{"removed_books":["KURU.MONUSDC"]}' });
+    assert.deepEqual([...received.delta.removed_books], ["KURU.MONUSDC"]);
+  });
+
+  test(`${path}: a delta merges into the state the snapshot built`, () => {
+    const source = readFileSync(new URL(path, import.meta.url), "utf8");
+    const start = source.indexOf("function applySnapshot(");
+    const end = source.indexOf("\nfunction render()", start);
+    const books = new Map();
+    const feeds = new Map();
+    const strategies = new Map();
+    let renders = 0;
+    const context = vm.createContext({
+      books, feeds, strategies, ladders: new Set(),
+      els: { levelsInput: {} }, maxLevelsIsUserSet: true, serverBookDepth: 50,
+      latestStatus: {}, viewerClockOffsetMs: 0,
+      parseMaxLevels: Number, urlHasParam: () => false, syncUrlParams() {},
+      strategyInstruments: () => [], syncStrategyDraft() {},
+      render: () => { renders += 1; },
+    });
+    vm.runInContext(source.slice(start, end), context);
+    const book = (instrument, bid) => ({ instrument, bids: [{ price: bid, quantity: 1 }], asks: [] });
+    context.applySnapshot({
+      book_depth: 50,
+      status: { connection: "connected", message: "snapshot" },
+      books: [book("KURU.MONUSDC", 0.03), book("COINBASE.BTCUSD", 100)],
+      strategies: [{ strategy_id: "Strategy:a", session_id: "s", sequence: 1 }],
+    });
+    // Only the changed book and a newer strategy status arrive.
+    context.applyDelta({
+      books: [book("KURU.MONUSDC", 0.031)],
+      strategies: [{ strategy_id: "Strategy:a", session_id: "s", sequence: 2 }],
+    });
+    assert.equal(books.get("KURU.MONUSDC").bids[0].price, 0.031);
+    assert.equal(books.get("COINBASE.BTCUSD").bids[0].price, 100, "unchanged books stay");
+    assert.equal(vm.runInContext("latestStatus.message", context), "snapshot", "status stays without one");
+    if (path.endsWith("viewer.js")) assert.equal(strategies.get("Strategy:a").sequence, 2);
+    context.applyDelta({ removed_books: ["COINBASE.BTCUSD"], status: { connection: "connected", message: "delta" } });
+    assert.deepEqual([...books.keys()], ["KURU.MONUSDC"]);
+    assert.equal(vm.runInContext("latestStatus.message", context), "delta");
+    // A new snapshot, as after a reconnect, replaces the books outright.
+    context.applySnapshot({ books: [book("COINBASE.BTCUSD", 102)] });
+    assert.deepEqual([...books.keys()], ["COINBASE.BTCUSD"]);
+    assert.equal(renders, 4);
   });
 }

@@ -171,7 +171,10 @@ pub(crate) fn handle_http_client(
             let raw = query_param(&request.query, "instruments").unwrap_or_default();
             let instruments = ladder_instruments(&raw);
             let _interest = shared.open_ladders(instruments);
-            send_sse(stream, shared, &cors_headers, request.accepts_gzip)
+            // A page from before deltas replaces its state with each event, so
+            // only a client that asks for them gets them.
+            let deltas = query_param(&request.query, "deltas").as_deref() == Some("1");
+            send_sse(stream, shared, &cors_headers, request.accepts_gzip, deltas)
         }
         "/healthz" => send_response(&mut stream, "200 OK", "text/plain; charset=utf-8", b"ok\n"),
         _ => send_response(
@@ -410,6 +413,7 @@ fn send_sse(
     shared: SharedState,
     cors_headers: &str,
     gzip: bool,
+    deltas: bool,
 ) -> Result<()> {
     stream
         .set_nodelay(true)
@@ -482,7 +486,12 @@ fn send_sse(
         let now = Instant::now();
         if now >= next_snapshot {
             next_snapshot = now + SSE_UPDATE_INTERVAL;
-            if let Some((version, event)) = shared.snapshot_event_since(seen) {
+            let update = if deltas {
+                shared.delta_event_since(seen)
+            } else {
+                shared.snapshot_event_since(seen)
+            };
+            if let Some((version, event)) = update {
                 body.write_all(event.as_bytes())
                     .context("failed to write SSE event")?;
                 body.flush().context("failed to flush SSE event")?;

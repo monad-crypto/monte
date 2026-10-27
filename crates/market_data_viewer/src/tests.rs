@@ -4,7 +4,9 @@ use crate::control::apply_control_response_status;
 use crate::http::{
     accepts_gzip_encoding, cors_headers, handle_http_client, ladder_instruments, query_param,
 };
-use crate::state::{LOG_EVENT_BACKLOG, SharedState, ViewerStrategy};
+use crate::state::{
+    AppliedEnvelope, LOG_EVENT_BACKLOG, SharedState, ViewerBook, ViewerLevel, ViewerStrategy,
+};
 use crate::strategy_log::StrategyLogBatch;
 use crate::ui::{INDEX_HTML, index_html_from_source};
 use algo_mm_core::InstrumentId;
@@ -326,6 +328,95 @@ fn coalesces_snapshots_into_one_event_per_version() {
     assert!(event.starts_with("event: strategies\n"));
 }
 
+fn apply_book(shared: &SharedState, instrument: &str, bid: f64) {
+    shared.apply_books(AppliedEnvelope {
+        feeds: Vec::new(),
+        books: vec![ViewerBook {
+            instrument: instrument.to_owned(),
+            valid: true,
+            bids: vec![ViewerLevel {
+                price: bid,
+                quantity: 1.0,
+            }],
+            asks: Vec::new(),
+            best_bid: None,
+            best_ask: None,
+            mid: None,
+            spread_bps: None,
+            last_update_ns: None,
+            publisher_sequence: None,
+        }],
+    });
+}
+
+/// The delta after version `seen`, parsed, and the version it brings a client to.
+fn delta_since(shared: &SharedState, seen: u64) -> (u64, serde_json::Value) {
+    let (version, event) = shared.delta_event_since(seen).unwrap();
+    let data = event.strip_prefix("event: delta\ndata: ").unwrap();
+    (version, serde_json::from_str(data.trim_end()).unwrap())
+}
+
+fn delta_books(delta: &serde_json::Value) -> Vec<(String, f64)> {
+    delta["books"]
+        .as_array()
+        .map(|books| {
+            books
+                .iter()
+                .map(|book| {
+                    let instrument = book["instrument"].as_str().unwrap().to_owned();
+                    (instrument, book["bids"][0]["price"].as_f64().unwrap())
+                })
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+#[test]
+fn deltas_send_only_what_changed_since_the_client_last_saw() {
+    let shared = SharedState::new(test_config());
+    apply_book(&shared, "COINBASE.BTCUSD", 100.0);
+    apply_book(&shared, "KURU.MONUSDC", 0.03);
+    shared.apply_strategy(strategy_status("session-1", 1, "normal"));
+    let (caught_up, everything) = delta_since(&shared, 0);
+    assert_eq!(delta_books(&everything).len(), 2);
+    assert_eq!(everything["strategies"].as_array().unwrap().len(), 1);
+    assert!(shared.delta_event_since(caught_up).is_none());
+
+    apply_book(&shared, "KURU.MONUSDC", 0.031);
+    let (book_seen, delta) = delta_since(&shared, caught_up);
+    assert_eq!(delta_books(&delta), [("KURU.MONUSDC".to_owned(), 0.031)]);
+    assert!(delta.get("strategies").is_none());
+    assert!(delta.get("removed_books").is_none());
+
+    shared.apply_strategy(strategy_status("session-1", 2, "normal"));
+    let (_, delta) = delta_since(&shared, book_seen);
+    assert!(delta.get("books").is_none());
+    assert_eq!(delta["strategies"][0]["sequence"], 2);
+    // A client further behind gets everything it missed, each at its latest.
+    let (_, delta) = delta_since(&shared, caught_up);
+    assert_eq!(delta_books(&delta), [("KURU.MONUSDC".to_owned(), 0.031)]);
+    assert_eq!(delta["strategies"][0]["sequence"], 2);
+}
+
+#[test]
+fn deltas_name_books_dropped_with_their_ladders() {
+    let shared = SharedState::new(test_config());
+    apply_book(&shared, "COINBASE.BTCUSD", 100.0);
+    apply_book(&shared, "KURU.MONUSDC", 0.03);
+    let (seen, _) = delta_since(&shared, 0);
+
+    shared.clear_books_except(&["KURU.MONUSDC".to_owned()].into());
+    let (_, delta) = delta_since(&shared, seen);
+    assert_eq!(delta["removed_books"], json!(["COINBASE.BTCUSD"]));
+    assert!(delta.get("books").is_none());
+
+    // Reopened before the client heard of either: it just gets the book.
+    apply_book(&shared, "COINBASE.BTCUSD", 101.0);
+    let (_, delta) = delta_since(&shared, seen);
+    assert!(delta.get("removed_books").is_none());
+    assert_eq!(delta_books(&delta), [("COINBASE.BTCUSD".to_owned(), 101.0)]);
+}
+
 #[test]
 fn drops_a_log_client_that_stops_reading() {
     let shared = SharedState::new(test_config());
@@ -603,22 +694,25 @@ fn closing_event_connection_releases_its_ladders() {
     let _ = worker.join().unwrap();
 }
 
-/// Opens `/events` on a fresh handler and reads the response headers.
+/// Opens `/events?{query}` on a fresh handler and reads the response headers.
 fn open_event_stream(
+    query: &str,
     accept_encoding: Option<&str>,
 ) -> (
     std::io::BufReader<TcpStream>,
     String,
+    SharedState,
     std::thread::JoinHandle<anyhow::Result<()>>,
 ) {
     use std::io::BufRead;
     let config = test_config();
     let shared = SharedState::new(config.clone());
+    let handler_state = shared.clone();
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let address = listener.local_addr().unwrap();
     let worker = std::thread::spawn(move || {
         let (stream, _) = listener.accept().unwrap();
-        handle_http_client(stream, shared, config)
+        handle_http_client(stream, handler_state, config)
     });
     let mut socket = TcpStream::connect(address).unwrap();
     socket
@@ -629,7 +723,7 @@ fn open_event_stream(
         .unwrap_or_default();
     write!(
         socket,
-        "GET /events?instruments=KURU.MONUSDC HTTP/1.1\r\nHost: localhost\r\n{encoding}\r\n"
+        "GET /events?{query} HTTP/1.1\r\nHost: localhost\r\n{encoding}\r\n"
     )
     .unwrap();
     let mut reader = std::io::BufReader::new(socket);
@@ -642,7 +736,7 @@ fn open_event_stream(
         }
         headers.push_str(&line);
     }
-    (reader, headers, worker)
+    (reader, headers, shared, worker)
 }
 
 /// Reads up to the end of the first SSE event of a plain stream.
@@ -658,7 +752,8 @@ fn read_first_event(mut body: impl Read) -> String {
 
 #[test]
 fn event_stream_is_gzipped_when_the_browser_accepts_it() {
-    let (mut reader, headers, worker) = open_event_stream(Some("gzip, deflate, br, zstd"));
+    let (mut reader, headers, _, worker) =
+        open_event_stream("instruments=KURU.MONUSDC", Some("gzip, deflate, br, zstd"));
     assert!(headers.contains("Content-Encoding: gzip\r\n"), "{headers}");
     // The stream never ends, so decode what has arrived, as a browser does.
     // The initial snapshot must decode whole from the flushed bytes alone.
@@ -683,11 +778,30 @@ fn event_stream_is_gzipped_when_the_browser_accepts_it() {
 #[test]
 fn event_stream_is_plain_without_gzip_in_accept_encoding() {
     for accept_encoding in [None, Some("br"), Some("gzip;q=0, br")] {
-        let (reader, headers, worker) = open_event_stream(accept_encoding);
+        let (reader, headers, _, worker) =
+            open_event_stream("instruments=KURU.MONUSDC", accept_encoding);
         assert!(!headers.contains("Content-Encoding"), "{headers}");
         let mut reader = reader;
         let event = read_first_event(&mut reader);
         assert!(event.starts_with("event: snapshot\ndata: {"), "{event}");
+        drop(reader);
+        let _ = worker.join().unwrap();
+    }
+}
+
+#[test]
+fn event_stream_sends_deltas_only_to_a_client_that_asks_for_them() {
+    for (query, expected) in [
+        ("instruments=KURU.MONUSDC&deltas=1", "event: delta\ndata: {"),
+        // A page from before deltas replaces its state with each event.
+        ("instruments=KURU.MONUSDC", "event: books\ndata: {"),
+    ] {
+        let (mut reader, _, shared, worker) = open_event_stream(query, None);
+        let first = read_first_event(&mut reader);
+        assert!(first.starts_with("event: snapshot\n"), "{first}");
+        apply_book(&shared, "KURU.MONUSDC", 0.03);
+        let next = read_first_event(&mut reader);
+        assert!(next.starts_with(expected), "{query}: {next}");
         drop(reader);
         let _ = worker.join().unwrap();
     }

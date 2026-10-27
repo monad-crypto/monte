@@ -80,11 +80,19 @@ viewer server and refresh open browser tabs after this update. A newly opened
 ladder, or a NATS reconnect, waits for a new book snapshot before its book is
 valid. Other NATS clients can still request data through the same tunnel.
 
-`/events` sends at most 5 snapshots a second, and each carries every open book
-and every strategy. When the browser accepts gzip, as every browser does for
-`EventSource`, the stream is one gzip stream flushed after each event.
-Consecutive snapshots are nearly identical, so it is about 60 times smaller,
-which keeps a slow SSH tunnel from queueing seconds of stale snapshots.
+`/events` starts with a `snapshot` event: every open book, feed, and strategy.
+With `deltas=1`, which both web apps send, each later `delta` event, at most 5 a
+second, carries only the books, feeds, strategies, and status that changed
+since the previous event, and lists in `removed_books` the books dropped when
+no ladder wanted them. The page merges it into what it holds. A client without
+`deltas=1`, such as a page loaded before deltas, gets the whole state in every
+event instead.
+
+When the browser accepts gzip, as every browser does for `EventSource`, the
+stream is one gzip stream flushed after each event. Gzip compresses against
+the last 32 KB sent, and a delta sends each item soon after its previous
+version, so the stream stays small however large the full state grows. This
+keeps a slow SSH tunnel from queueing seconds of stale updates.
 
 ## Strategy Table
 
