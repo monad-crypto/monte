@@ -81,10 +81,14 @@ ladder, or a NATS reconnect, waits for a new book snapshot before its book is
 valid. Other NATS clients can still request data through the same tunnel.
 
 `/events` sends at most 5 snapshots a second, and each carries every open book
-and every strategy. When the browser accepts gzip, as every browser does for
-`EventSource`, the stream is one gzip stream flushed after each event.
-Consecutive snapshots are nearly identical, so it is about 60 times smaller,
-which keeps a slow SSH tunnel from queueing seconds of stale snapshots.
+and every strategy. The stream is one compressed stream flushed after each
+event, so consecutive snapshots, which are nearly identical, cost a small
+fraction of their size, and a slow SSH tunnel does not queue seconds of stale
+ones. It is zstd with an 8 MB window when the browser accepts it, as Chrome does,
+including over plain `http://localhost`, and gzip otherwise.
+Gzip only looks back 32 KB, so it stops finding the previous snapshot once one
+grows past that: with 22 busy books (about 70 KB a snapshot) zstd sent 13 KB/s
+where gzip sent 67 KB/s.
 
 ## Strategy Table
 

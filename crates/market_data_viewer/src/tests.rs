@@ -2,7 +2,7 @@ use crate::apply::apply_envelope;
 use crate::config::ViewerConfig;
 use crate::control::apply_control_response_status;
 use crate::http::{
-    accepts_gzip_encoding, cors_headers, handle_http_client, ladder_instruments, query_param,
+    StreamEncoding, cors_headers, handle_http_client, ladder_instruments, query_param,
 };
 use crate::state::{LOG_EVENT_BACKLOG, SharedState, ViewerStrategy};
 use crate::strategy_log::StrategyLogBatch;
@@ -656,24 +656,36 @@ fn read_first_event(mut body: impl Read) -> String {
     String::from_utf8(event).unwrap()
 }
 
-#[test]
-fn event_stream_is_gzipped_when_the_browser_accepts_it() {
-    let (mut reader, headers, worker) = open_event_stream(Some("gzip, deflate, br, zstd"));
-    assert!(headers.contains("Content-Encoding: gzip\r\n"), "{headers}");
-    // The stream never ends, so decode what has arrived, as a browser does.
-    // The initial snapshot must decode whole from the flushed bytes alone.
+/// Reads a compressed stream until the bytes so far decode to a whole first
+/// event. The stream never ends, so this decodes what has arrived, as a
+/// browser does: the initial snapshot must decode from the flushed bytes alone.
+fn read_first_compressed_event(
+    reader: &mut impl Read,
+    decode: impl Fn(&[u8], &mut Vec<u8>),
+) -> String {
     let mut compressed = Vec::new();
-    let event = loop {
+    loop {
         let mut chunk = [0_u8; 4096];
         let read = reader.read(&mut chunk).unwrap();
         assert!(read > 0, "stream closed before the first event");
         compressed.extend_from_slice(&chunk[..read]);
         let mut decoded = Vec::new();
-        let _ = flate2::read::GzDecoder::new(compressed.as_slice()).read_to_end(&mut decoded);
+        decode(&compressed, &mut decoded);
         if let Some(end) = decoded.windows(2).position(|window| window == b"\n\n") {
-            break String::from_utf8(decoded[..end + 2].to_vec()).unwrap();
+            return String::from_utf8(decoded[..end + 2].to_vec()).unwrap();
         }
-    };
+    }
+}
+
+#[test]
+fn event_stream_is_zstd_when_the_browser_accepts_it() {
+    let (mut reader, headers, worker) = open_event_stream(Some("gzip, deflate, br, zstd"));
+    assert!(headers.contains("Content-Encoding: zstd\r\n"), "{headers}");
+    let event = read_first_compressed_event(&mut reader, |compressed, decoded| {
+        // An unfinished frame errors after yielding what it decoded.
+        let mut decoder = zstd::stream::read::Decoder::new(compressed).unwrap();
+        let _ = decoder.read_to_end(decoded);
+    });
     assert!(event.starts_with("event: snapshot\ndata: {"), "{event}");
     drop(reader);
     // Whether a write raced the close and failed does not matter here.
@@ -681,8 +693,20 @@ fn event_stream_is_gzipped_when_the_browser_accepts_it() {
 }
 
 #[test]
-fn event_stream_is_plain_without_gzip_in_accept_encoding() {
-    for accept_encoding in [None, Some("br"), Some("gzip;q=0, br")] {
+fn event_stream_is_gzipped_when_the_browser_accepts_gzip_but_not_zstd() {
+    let (mut reader, headers, worker) = open_event_stream(Some("gzip, deflate, br"));
+    assert!(headers.contains("Content-Encoding: gzip\r\n"), "{headers}");
+    let event = read_first_compressed_event(&mut reader, |compressed, decoded| {
+        let _ = flate2::read::GzDecoder::new(compressed).read_to_end(decoded);
+    });
+    assert!(event.starts_with("event: snapshot\ndata: {"), "{event}");
+    drop(reader);
+    let _ = worker.join().unwrap();
+}
+
+#[test]
+fn event_stream_is_plain_without_a_supported_accept_encoding() {
+    for accept_encoding in [None, Some("br"), Some("gzip;q=0, zstd;q=0, br")] {
         let (reader, headers, worker) = open_event_stream(accept_encoding);
         assert!(!headers.contains("Content-Encoding"), "{headers}");
         let mut reader = reader;
@@ -694,12 +718,14 @@ fn event_stream_is_plain_without_gzip_in_accept_encoding() {
 }
 
 #[test]
-fn parses_gzip_from_accept_encoding() {
-    assert!(accepts_gzip_encoding("gzip"));
-    assert!(accepts_gzip_encoding("deflate, GZIP;q=0.5, br"));
-    assert!(!accepts_gzip_encoding("br, zstd"));
-    assert!(!accepts_gzip_encoding("gzip;q=0"));
-    assert!(!accepts_gzip_encoding("x-gzip"));
+fn negotiates_the_event_stream_encoding() {
+    use StreamEncoding::{Gzip, Identity, Zstd};
+    assert_eq!(StreamEncoding::negotiate("gzip, deflate, br, zstd"), Zstd);
+    assert_eq!(StreamEncoding::negotiate("ZSTD"), Zstd);
+    assert_eq!(StreamEncoding::negotiate("deflate, GZIP;q=0.5, br"), Gzip);
+    assert_eq!(StreamEncoding::negotiate("zstd;q=0, gzip"), Gzip);
+    assert_eq!(StreamEncoding::negotiate("gzip;q=0"), Identity);
+    assert_eq!(StreamEncoding::negotiate("br, x-gzip"), Identity);
 }
 
 #[test]

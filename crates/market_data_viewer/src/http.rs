@@ -21,6 +21,11 @@ const SSE_UPDATE_INTERVAL: Duration = Duration::from_millis(200);
 /// A client that cannot take a write for this long is dropped. It reconnects
 /// and starts from a fresh snapshot.
 const SSE_WRITE_TIMEOUT: Duration = Duration::from_secs(10);
+/// zstd compresses each event against everything sent in this window, 2^23 =
+/// 8 MB, the most a browser decodes for HTTP (RFC 9659). Unlike gzip's 32 KB,
+/// it still reaches the previous snapshot when one grows past 32 KB.
+const ZSTD_WINDOW_LOG: u32 = 23;
+const ZSTD_LEVEL: i32 = 3;
 
 pub(crate) fn serve_http(config: ViewerConfig, shared: SharedState) -> Result<()> {
     let listener = TcpListener::bind(&config.bind_addr)
@@ -171,7 +176,7 @@ pub(crate) fn handle_http_client(
             let raw = query_param(&request.query, "instruments").unwrap_or_default();
             let instruments = ladder_instruments(&raw);
             let _interest = shared.open_ladders(instruments);
-            send_sse(stream, shared, &cors_headers, request.accepts_gzip)
+            send_sse(stream, shared, &cors_headers, request.stream_encoding)
         }
         "/healthz" => send_response(&mut stream, "200 OK", "text/plain; charset=utf-8", b"ok\n"),
         _ => send_response(
@@ -189,7 +194,7 @@ struct HttpRequest {
     query: String,
     host: Option<String>,
     origin: Option<String>,
-    accepts_gzip: bool,
+    stream_encoding: StreamEncoding,
     body: Vec<u8>,
 }
 
@@ -212,7 +217,7 @@ impl HttpRequest {
         let (path, query) = (path.to_owned(), query.to_owned());
         let mut host = None;
         let mut origin = None;
-        let mut accepts_gzip = false;
+        let mut stream_encoding = StreamEncoding::Identity;
         let mut content_length = 0_usize;
         loop {
             let mut line = String::new();
@@ -228,7 +233,7 @@ impl HttpRequest {
                 } else if name.eq_ignore_ascii_case("origin") {
                     origin = Some(value.trim().to_owned());
                 } else if name.eq_ignore_ascii_case("accept-encoding") {
-                    accepts_gzip = accepts_gzip_encoding(value);
+                    stream_encoding = StreamEncoding::negotiate(value);
                 } else if name.eq_ignore_ascii_case("content-length") {
                     content_length = value
                         .trim()
@@ -253,19 +258,49 @@ impl HttpRequest {
             query,
             host,
             origin,
-            accepts_gzip,
+            stream_encoding,
             body,
         })
     }
 }
 
-/// Whether an `Accept-Encoding` value allows gzip: listed, and not with `q=0`.
-pub(crate) fn accepts_gzip_encoding(value: &str) -> bool {
-    value.split(',').any(|coding| {
-        let mut params = coding.split(';').map(str::trim);
+/// How `/events` is compressed: zstd where the browser takes it, as Chrome
+/// does, gzip otherwise.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum StreamEncoding {
+    Zstd,
+    Gzip,
+    Identity,
+}
+
+impl StreamEncoding {
+    /// The best encoding an `Accept-Encoding` value allows.
+    pub(crate) fn negotiate(accept_encoding: &str) -> Self {
+        if accepts_encoding(accept_encoding, "zstd") {
+            Self::Zstd
+        } else if accepts_encoding(accept_encoding, "gzip") {
+            Self::Gzip
+        } else {
+            Self::Identity
+        }
+    }
+
+    fn header(self) -> &'static str {
+        match self {
+            Self::Zstd => "Content-Encoding: zstd\r\n",
+            Self::Gzip => "Content-Encoding: gzip\r\n",
+            Self::Identity => "",
+        }
+    }
+}
+
+/// Whether an `Accept-Encoding` value allows `coding`: listed, and not with `q=0`.
+fn accepts_encoding(value: &str, coding: &str) -> bool {
+    value.split(',').any(|entry| {
+        let mut params = entry.split(';').map(str::trim);
         params
             .next()
-            .is_some_and(|name| name.eq_ignore_ascii_case("gzip"))
+            .is_some_and(|name| name.eq_ignore_ascii_case(coding))
             && !params.any(|param| {
                 param
                     .strip_prefix("q=")
@@ -409,7 +444,7 @@ fn send_sse(
     mut stream: TcpStream,
     shared: SharedState,
     cors_headers: &str,
-    gzip: bool,
+    encoding: StreamEncoding,
 ) -> Result<()> {
     stream
         .set_nodelay(true)
@@ -417,25 +452,28 @@ fn send_sse(
     stream
         .set_write_timeout(Some(SSE_WRITE_TIMEOUT))
         .context("failed to set SSE write timeout")?;
-    // Consecutive snapshots differ in a few fields, so one gzip stream over
-    // the connection sends each in a small fraction of its size, and a slow
-    // tunnel does not queue seconds of them. Each flush is a sync flush, so an
-    // event still reaches the browser whole and at once.
-    let encoding = if gzip {
-        "Content-Encoding: gzip\r\n"
-    } else {
-        ""
-    };
+    // Consecutive snapshots differ in a few fields, so one compressed stream
+    // over the connection sends each in a small fraction of its size, and a
+    // slow tunnel does not queue seconds of them. Each flush ends a block, so
+    // an event still reaches the browser whole and at once.
+    let content_encoding = encoding.header();
     write!(
         stream,
-        "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream; charset=utf-8\r\nCache-Control: no-store\r\n{encoding}Vary: Accept-Encoding\r\nConnection: keep-alive\r\nX-Accel-Buffering: no\r\n{cors_headers}\r\n",
+        "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream; charset=utf-8\r\nCache-Control: no-store\r\n{content_encoding}Vary: Accept-Encoding\r\nConnection: keep-alive\r\nX-Accel-Buffering: no\r\n{cors_headers}\r\n",
     )
     .context("failed to write SSE headers")?;
     let socket = stream.try_clone().context("failed to clone SSE stream")?;
-    let mut body: Box<dyn Write> = if gzip {
-        Box::new(GzEncoder::new(socket, Compression::default()))
-    } else {
-        Box::new(socket)
+    let mut body: Box<dyn Write> = match encoding {
+        StreamEncoding::Zstd => {
+            let mut encoder = zstd::stream::write::Encoder::new(socket, ZSTD_LEVEL)
+                .context("failed to start zstd stream")?;
+            encoder
+                .window_log(ZSTD_WINDOW_LOG)
+                .context("failed to set zstd window")?;
+            Box::new(encoder)
+        }
+        StreamEncoding::Gzip => Box::new(GzEncoder::new(socket, Compression::default())),
+        StreamEncoding::Identity => Box::new(socket),
     };
     let rx = shared.subscribe();
     // Read before the snapshot so a change in between is sent again, not missed.

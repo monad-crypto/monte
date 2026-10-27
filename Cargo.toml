@@ -64,3 +64,4 @@ sha3 = "0.10"
 tikv-jemallocator = "0.6"
 tokio = { version = "1", features = ["net"] }
 tokio-tungstenite = { version = "0.27", features = ["rustls-tls-webpki-roots"] }
+zstd = "0.13"
