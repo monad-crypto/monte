@@ -115,13 +115,13 @@ impl SourceExchange {
 
     /// Whether this venue streams absolute level quantities for a book deep
     /// enough that a feed of it is worth capping, rather than the shallow
-    /// image Hyperliquid and Binance send on every message. A Coinbase
-    /// ETH-USD book runs to about 19,500 levels. See
-    /// `max_book_depth_bps` in `docs/concepts/strategies/README.md`.
+    /// image Hyperliquid sends on every message. A Coinbase ETH-USD book runs
+    /// to about 19,500 levels, and a Binance BTCUSDT perp book from the
+    /// diff-depth recorder to thousands. See `max_book_depth_bps` in
+    /// `docs/concepts/strategies/README.md`.
     ///
-    /// Binance is here for its history rather than its depth: it sends 20
-    /// levels a side, which `MIN_RETAINED_LEVELS` never cuts, so the cap it
-    /// takes does nothing.
+    /// A Binance recording from the 20-level partial stream takes the cap too,
+    /// but `MIN_RETAINED_LEVELS` never cuts it, so it does nothing there.
     pub fn caps_book_depth(&self) -> bool {
         match self {
             Self::Binance | Self::Bybit | Self::Coinbase | Self::Lighter | Self::Okx => true,

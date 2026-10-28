@@ -73,9 +73,10 @@ A venue that streams absolute level quantities, which is Binance, Bybit,
 Coinbase, Lighter and OKX, can send far more book than a strategy prices
 against. Holding it is not free: every change near the touch shifts the side,
 and every read of the book copies it. A Coinbase ETH-USD book runs to about
-19,500 levels, the furthest of them beyond a hundred times the midpoint.
-Binance is the exception that still takes the cap: it sends 20 levels a side,
-which the cap never reaches.
+19,500 levels, the furthest of them beyond a hundred times the midpoint. A
+Binance book from the diff-depth recorder runs to thousands of levels as well;
+one recorded from the 20-level partial stream, until 2026-10-28, is too
+shallow for the cap to reach.
 
 Levels further than `max_book_depth_bps` from the midpoint are dropped as they
 fall out of range. It defaults to 200, and `0` keeps every level.

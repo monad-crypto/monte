@@ -58,7 +58,8 @@ Sources fall into two feed models:
 - **Coalesced level books (centralized exchanges).** The book is published as
   aggregate price levels, throttled or coalesced to a cadence: either a whole
   top-of-book snapshot in every message, or one snapshot followed by level
-  updates. [What a recorder's listeners receive](#what-a-recorders-listeners-receive)
+  updates, which on Binance the recorder follows with an image of its own book
+  every minute. [What a recorder's listeners receive](#what-a-recorders-listeners-receive)
   says which venue does which. Public trades arrive on a
   separate stream. Because the two streams are independent, a trade can arrive
   before the next book update that removes or reduces the displayed level. This
@@ -83,8 +84,9 @@ for each message it takes from a venue, or for each finalized block on chain.
 Every book message is one of three kinds:
 
 - **Book snapshot.** A book image: every level the subscription carries,
-  which is the venue's whole book on some of them and its top few on others. A
-  listener replaces whatever book it held.
+  which is the venue's whole book on some of them and its top few on others,
+  or on Binance every level the recorder holds. A listener replaces whatever
+  book it held.
 - **Level delta.** One price level's new absolute quantity; `0` removes the
   level. It carries no before-quantity, so it only means something against a
   book the listener already holds.
@@ -97,8 +99,10 @@ with the order change it causes.
 The centralized venues differ mainly in whether a listener that joins after the
 recorder started ever gets a book image to start from. An image is only ever as
 deep as the subscription, which is the whole book on Coinbase and Lighter but
-the top 20 levels on Binance, so a venue that sends one every message is not
-thereby sending a whole book.
+the top 20 levels on Hyperliquid, so a venue that sends one every message is
+not thereby sending a whole book. Binance's minute image is as deep as the
+recorder's book: the REST snapshot's 1,000 levels a side, plus every level a
+diff has set since.
 
 | Venue | Venue channels | Book messages | Book image sent | Book msgs/s | Trades/msg |
 | --- | --- | --- | --- | --- | --- |
@@ -150,7 +154,8 @@ when a market joins, and on every UTC minute:
 | Kuru | Order and trade events | An `OrderBookUpdate` per source event: create, flip-create, cancel, and trade, with a trade combined with its order change |
 | Perpl | Order lifecycle events | Order updates for placement, change, cancellation, authority cancel, and expiry, plus maker fills as combined trade and order updates. `OrderExpired` comes from the venue, unlike the inferred stale-order removal below |
 
-Rates were measured on 2026-10-24 recordings, as were the depths below.
+Rates were measured on 2026-10-24 recordings, as were the depths below
+except Binance's.
 
 ### How far a book reaches
 
@@ -160,7 +165,8 @@ farthest level from the midpoint:
 
 | Venue | BTC | ETH | MON |
 | --- | --- | --- | --- |
-| Binance perp | 20, about 1 bp | 20, about 1 bp | 20, about 90 bps |
+| Binance perp | 5,900 to 9,900; the 1,000th about 16 bps; bids reach near zero | 4,900 to 8,700; the 1,000th about 47 bps; bids reach near zero | 660 bids and 1,000 asks; bids reach near zero |
+| Binance spot | 1,100 to 1,800; the 1,000th about 25 to 130 bps; bids reach about 4,500 bps | 1,100 to 2,000; the 1,000th about 80 to 140 bps; bids reach about 4,500 bps | Not recorded |
 | Bybit perp | 50, about 2 bps | 50, about 2 bps | 50, about 240 bps |
 | Coinbase | about 20,500; bids reach near zero | 6,500 bids and 13,100 asks; bids reach near zero | 450 bids and 800 asks; bids reach about 7,700 bps |
 | Hyperliquid perp | 20, about 2 bps | 20, about 8 bps | 20, about 15 to 19 bps |
@@ -172,17 +178,27 @@ Coinbase and OKX figures come from the snapshot sent when the recorder last
 subscribed. Lighter sent no snapshot in the measured window, so its figures
 count only the levels that changed and are lower bounds.
 
+Binance figures come from the recorder's minute images from 22:00 to 22:30
+UTC on 2026-10-28. Past the REST snapshot's 1,000 levels, an image holds only
+the levels a diff has set since, so the counts and reach there are lower
+bounds too. Recordings from the partial stream, until 2026-10-28, hold 20
+levels a side: about 1 bp on BTC and ETH perp and 90 bps on MON perp.
+
 Replay and the strategy keep a level venue's book only within
 `max_book_depth_bps` of the midpoint, 200 bps by default; see
-[Feed settings](strategies/README.md#feed-settings). That leaves Coinbase,
-Lighter, and OKX MON books much shallower than the venue sends.
+[Feed settings](strategies/README.md#feed-settings). That leaves Binance
+books, and Coinbase, Lighter, and OKX MON books, much shallower than the venue
+sends.
 
-Databento resolves to `SourceExchange::Other`. HelloTrade has its own variant,
-which answers no to every question above.
+Databento resolves to `SourceExchange::Other`, so its feed is not capped,
+does not wait for a book image, and applies no trade to its book. HelloTrade has its
+own variant: not capped, but its feed waits for a book image and applies
+leading trades.
 
 Relevant public documentation:
 
 - [Binance Spot WebSocket streams](https://developers.binance.com/docs/binance-spot-api-docs/web-socket-streams)
+- [Binance USD-M Futures: managing a local order book](https://developers.binance.com/docs/derivatives/usds-margined-futures/websocket-market-streams/How-to-manage-a-local-order-book-correctly)
 - [Binance USD-M Futures partial book depth streams](https://developers.binance.com/docs/derivatives/usds-margined-futures/websocket-market-streams/Partial-Book-Depth-Streams)
 - [Bybit public orderbook stream](https://bybit-exchange.github.io/docs/v5/websocket/public/orderbook)
 - [Bybit public trade stream](https://bybit-exchange.github.io/docs/v5/websocket/public/trade)
