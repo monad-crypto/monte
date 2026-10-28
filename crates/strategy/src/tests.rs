@@ -24,16 +24,26 @@ use std::collections::{BTreeMap, BTreeSet};
 /// A strategy evaluates no Actor until each of its feeds has applied one, so a
 /// test that builds its book out of incremental updates has to say where the
 /// book started. Starting empty keeps the updates below the only source of
-/// depth.
+/// depth: a snapshot seeds the feed, then its two levels are taken back out,
+/// which leaves the feed valid holding nothing. An empty snapshot would not
+/// seed it, since that is how a recorder says it has lost the book
+/// (`Feed::from_levels`).
 fn seed_feeds(engine: &mut StrategyEngine) {
+    const SEED_BID: f64 = 1.0;
+    const SEED_ASK: f64 = 2.0;
     let instruments = engine.market_data.feeds.keys().cloned().collect::<Vec<_>>();
     for instrument in instruments {
         engine.market_data.on_book_snapshot(BookSnapshot::new(
             0,
-            instrument,
-            Vec::<FeedBookLevel>::new(),
-            Vec::<FeedBookLevel>::new(),
+            instrument.clone(),
+            vec![FeedBookLevel::aggregate(SEED_BID, 1.0)],
+            vec![FeedBookLevel::aggregate(SEED_ASK, 1.0)],
         ));
+        for (side, price) in [(Side::Buy, SEED_BID), (Side::Sell, SEED_ASK)] {
+            engine
+                .market_data
+                .on_book_update(instrument.clone(), BookUpdate::new(0, side, price, 1.0, 0.0));
+        }
     }
 }
 

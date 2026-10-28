@@ -334,19 +334,26 @@ impl Feed {
     }
 
     /// A feed holding a whole book, which is what a snapshot carries, so the
-    /// result is valid.
+    /// result is valid. A snapshot with no levels on either side carries no
+    /// book at all: a recorder sends one to say the book is unknown, as the
+    /// Binance diff-depth recorder does while it buffers after a lost diff,
+    /// so it leaves the feed unseeded rather than valid with no prices. A
+    /// one-sided book is still a book, and seeds.
     pub fn from_levels(
         instrument: impl Into<InstrumentId>,
         buy_levels: impl Into<Vec<FeedBookLevel>>,
         sell_levels: impl Into<Vec<FeedBookLevel>>,
     ) -> Self {
+        let buy_levels = buy_levels.into();
+        let sell_levels = sell_levels.into();
+        let valid = !buy_levels.is_empty() || !sell_levels.is_empty();
         Self {
             instrument: instrument.into(),
             buy_book: BuyBook::new(buy_levels),
             sell_book: SellBook::new(sell_levels),
             blockchain_attrs: None,
             subscriptions: FeedSubscriptions::default(),
-            valid: true,
+            valid,
             level_updates: 0,
             max_book_depth_bps: None,
         }
@@ -1926,6 +1933,23 @@ mod tests {
             Vec::new(),
         );
         assert!(seeded.is_valid());
+    }
+
+    /// A recorder that has lost its place sends an empty book to say so. It
+    /// carries no prices, so it unseeds the feed rather than leaving it valid
+    /// with nothing to price against, and the next real snapshot seeds again.
+    #[test]
+    fn an_empty_snapshot_leaves_a_feed_unseeded() {
+        let levels = || vec![FeedBookLevel::aggregate(100.0, 5.0)];
+        let feed = Feed::from_levels("BINANCE.BTCUSDTP", levels(), levels());
+        assert!(feed.is_valid());
+
+        let outage = Feed::from_levels("BINANCE.BTCUSDTP", Vec::new(), Vec::new());
+        assert!(!outage.is_valid());
+        assert!(!outage.has_book_data());
+
+        let resynced = Feed::from_levels("BINANCE.BTCUSDTP", levels(), levels());
+        assert!(resynced.is_valid());
     }
 
     /// A venue that snapshots only on subscribe leaves a consumer nothing to
