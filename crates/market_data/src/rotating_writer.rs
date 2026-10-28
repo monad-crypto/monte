@@ -162,6 +162,7 @@ impl RotatingAvroWriter {
             .schema(self.spec.schema)
             .writer(BufWriter::new(file))
             .codec(self.spec.codec)
+            .block_size(crate::avro_files::AVRO_BLOCK_SIZE)
             .marker(rand::random())
             .build();
         let window = [

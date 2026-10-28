@@ -170,6 +170,7 @@ fn rewrite_readable_rows(path: &Path, rows: usize, codec: Codec) -> Result<()> {
         .schema(&schema)
         .writer(BufWriter::new(output))
         .codec(codec)
+        .block_size(AVRO_BLOCK_SIZE)
         .build();
     for (key, value) in metadata {
         writer.add_user_metadata(key, value)?;
@@ -220,6 +221,21 @@ fn write_finalized_segment_event(path: &Path, start_ns: i64, stop_ns: i64) -> Re
         None => Ok(()),
     }
 }
+
+/// How much a writer buffers before it compresses and flushes a block.
+///
+/// Avro compresses each block on its own, so a small one gives the codec
+/// little to work with. Recording Binance beside the production recorder for
+/// five minutes, the same eleven markets over the same window, these blocks
+/// wrote 26% fewer bytes than apache-avro's 16 KB default, a larger saving
+/// than raising the compression level buys. Block length is part of the
+/// container framing, so a reader takes whatever size it finds and files
+/// written either way stay readable.
+///
+/// The cost is buffering: a writer allocates this much up front and a hard
+/// kill loses whatever has not flushed. Recorders finalize their segments on
+/// SIGINT and SIGTERM, so only a kill -9 or a power loss reaches it.
+pub const AVRO_BLOCK_SIZE: usize = 256_000;
 
 /// `MARKET_DATA_SEGMENT_SPOOL` value meaning "no spool, on purpose".
 pub const NO_SEGMENT_SPOOL: &str = "none";

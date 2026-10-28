@@ -62,6 +62,7 @@ impl Archive {
                 .schema(self.schema)
                 .writer(BufWriter::new(file))
                 .codec(self.codec)
+                .block_size(crate::avro_files::AVRO_BLOCK_SIZE)
                 .build();
             for (key, value) in [
                 ("exchange", "hellotrade"),

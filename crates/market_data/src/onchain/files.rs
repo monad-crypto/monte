@@ -83,6 +83,7 @@ fn encode(file: &WindowFile<'_>, codec: Codec) -> Result<Vec<u8>> {
         .schema(file.schema)
         .writer(Vec::new())
         .codec(codec)
+        .block_size(crate::avro_files::AVRO_BLOCK_SIZE)
         .build();
     let window = [
         ("window_start_ns", file.start_ns.to_string()),
