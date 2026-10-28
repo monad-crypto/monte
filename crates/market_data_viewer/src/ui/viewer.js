@@ -604,15 +604,15 @@ function renderStrategyRow(strategy) {
         <span class="strategy-title" title="${id}">${escapeHtml(strategyDisplayName(strategy.strategy_id))}</span>
       </div>
     </td>
-    <td>
+    <td class="col-state">
       <div class="strategy-identity">
         <span class="mode-badge${strategy.mode === "Stopped" ? " stopped" : ""}">${escapeHtml(strategy.mode)}</span>
         ${feedsBadge}
       </div>
     </td>
-    <td class="col-instruments">${instruments.map(instrument => `<div>${escapeHtml(instrument)}</div>`).join("")}</td>
     <td><span class="telemetry-badge ${telemetry.className}" title="${escapeHtml(telemetry.title)}">${escapeHtml(telemetry.label)}</span></td>
-    <td class="num${pnlClass}">${escapeHtml(formatMaybeNumber(strategy.pnl))}</td>
+    <td class="col-instruments">${instruments.map(instrument => `<div>${escapeHtml(instrument)}</div>`).join("")}</td>
+    <td class="num${pnlClass}">${escapeHtml(finiteOrNull(strategy.pnl)?.toFixed(2) ?? "")}</td>
     <td class="num">${renderStrategyPositions(strategy, instruments)}</td>
     <td class="num">${fairValue}</td>
     <td class="num">${(strategy.active_orders || []).length}</td>

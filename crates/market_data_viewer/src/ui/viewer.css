@@ -245,6 +245,13 @@ main {
 .strategy-grid td {
   white-space: nowrap;
 }
+.strategy-grid td.col-state {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 11px;
+  font-weight: 750;
+  /* ReducePosition: 14 characters, plus badge padding/borders and cell padding. */
+  min-width: calc(14ch + 30px);
+}
 .strategy-grid .num {
   font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
   font-variant-numeric: tabular-nums;
@@ -319,8 +326,8 @@ th[aria-sort="descending"] .sort-button::after { content: "▼"; font-size: 9px;
   padding: 3px 8px;
 }
 .telemetry-online {
-  background: rgba(15, 118, 110, 0.12);
-  color: var(--good);
+  background: var(--bid-soft);
+  color: var(--bid);
 }
 .telemetry-stale {
   background: rgba(161, 98, 7, 0.12);
