@@ -1,20 +1,22 @@
 # Binance Streams
 
 Every field Binance sends on the streams the Binance recorder
-(`crates/market_data/src/binance.rs`) subscribes to, and what the recorder
-keeps of each. The field lists and observed values come from 150 seconds of
-BTCUSDT, ETHUSDT and SOLUSDT on both markets, recorded from Hetzner on
-2026-10-26 with the recorder's own endpoints and subscriptions. Binance does
-not document the USD-M `@trade` stream, and documents `X` only for options.
+(`crates/market_data/src/binance/`) subscribes to, and what the recorder
+keeps of each. The trade and partial-depth field lists and observed values
+come from 150 seconds of BTCUSDT, ETHUSDT and SOLUSDT on both markets,
+recorded from Hetzner on 2026-10-26 with the recorder's own endpoints and
+subscriptions. Binance does not document the USD-M `@trade` stream, and
+documents `X` only for options.
 
 Each market subscribes to two streams on one combined connection
 (`/stream?streams=...`), which wraps every message as
-`{"stream": "<name>", "data": {...}}`:
+`{"stream": "<name>", "data": {...}}`. The book stream is the diff-depth
+stream unless `book_stream` is `partial`:
 
-| Market | Endpoint | Streams |
-| --- | --- | --- |
-| Spot | `wss://stream.binance.com:9443` | `<symbol>@depth20@100ms`, `<symbol>@trade` |
-| USD-M | `wss://fstream.binance.com/public` | `<symbol>@depth20@100ms`, `<symbol>@trade` |
+| Market | Endpoint | Streams | REST snapshot |
+| --- | --- | --- | --- |
+| Spot | `wss://stream.binance.com:9443` | `<symbol>@depth@100ms` (or `<symbol>@depth20@100ms`), `<symbol>@trade` | `https://api.binance.com/api/v3/depth` |
+| USD-M | `wss://fstream.binance.com/public` | `<symbol>@depth@100ms` (or `<symbol>@depth20@100ms`), `<symbol>@trade` | `https://fapi.binance.com/fapi/v1/depth` |
 
 "Archived" below means written to the segment, under the record field named;
 the fields are those of
@@ -72,11 +74,69 @@ trades, so they replay as the live stream now carries them. An `ADL` or
 a size, still replays as a print; there is nothing archived to tell it from a
 `MARKET` trade.
 
-## Book (`@depth20@100ms`)
+## Book, diff depth (`@depth@100ms`)
 
-A snapshot of the top 20 levels a side, sent up to every 100 ms. Each message
+The default. Each message carries the levels that changed in the last 100 ms,
+each with its absolute quantity; a quantity of zero removes the level. A REST
+depth snapshot (1,000 levels a side by default) seeds the book they apply to.
+The recorder joins the two by Binance's "How to manage a local order book
+correctly"
+([spot](https://developers.binance.com/docs/binance-spot-api-docs/web-socket-streams),
+[USD-M](https://developers.binance.com/docs/derivatives/usds-margined-futures/websocket-market-streams/How-to-manage-a-local-order-book-correctly)),
+as `binance::book_sync` implements it:
+
+| | Spot | USD-M |
+| --- | --- | --- |
+| Diffs the snapshot already holds | `u <= lastUpdateId` | `u < lastUpdateId`, and the one with `u == lastUpdateId` |
+| First diff applied | `U <= lastUpdateId + 1` and `u > lastUpdateId` | `U <= lastUpdateId <= u` |
+| Each later diff | `U <= previous u + 1` | `pu == previous u` |
+
+A diff that breaks the sequence means one was lost. The recorder then
+archives and publishes an empty `Snapshot`, so a consumer sees no book rather
+than a wrong one, holds the diffs from there on, and fetches a new snapshot,
+retrying from 0.5 s and backing off to 30 s. Nothing is applied to a book
+known to be wrong. A snapshot that does not bridge the held diffs, which is
+too old for them, is fetched again the same way.
+
+What the archive holds, as `binance::diff_book` writes it:
+
+| Record | Payload | `sourceSequence` | `receivedTimestampNs` |
+| --- | --- | --- | --- |
+| A REST snapshot that bridged | `Snapshot`, the snapshot's levels | `lastUpdateId` | When it was accepted |
+| The diffs held for it that follow it | `L2Update` | `u` | When the snapshot was accepted, so they replay in its packet. Their own `E` and `T` are kept |
+| Each diff that continues the book | `L2Update` | `u` | When it arrived |
+| A lost diff | `Snapshot`, empty | null | When the diff that showed the loss arrived |
+| Every round UTC minute in sync | `Snapshot`, the recorder's whole book | The last `u` it holds | When it was written |
+
+Diffs the snapshot already holds, and diffs that arrive before the first
+snapshot bridges, are not archived on their own: what the archive and the live
+stream carry is the book as it is in sync. The minute image lets a replay
+start from the newest one at or before its start (`replay::level_archive`),
+and a live consumer seed within a minute; a venue snapshot is applied
+whenever it arrives, so the image also replaces a consumer's book with the
+recorder's.
+
+| Field | Spot | USD-M | Meaning | Recorder |
+| --- | --- | --- | --- | --- |
+| `e` | yes | yes | Event type, always `depthUpdate` | Dropped |
+| `E` | yes | yes | Event time | Archived as `eventTimestampNs`, and as `timestampNs` if `T` is missing |
+| `T` | no | yes | Transaction time | Archived as `timestampNs` |
+| `s`, `ps` | `s` | both | Symbol, pair | Dropped: the recorder takes the symbol from the stream name |
+| `U` | yes | yes | First update id in the diff | Archived as `firstUpdateId` |
+| `u` | yes | yes | Final update id in the diff | Archived as `sourceSequence` |
+| `pu` | no | yes | The previous diff's `u` | Archived as `previousFinalUpdateId` |
+| `b`, `a` | yes | yes | `[price, quantity]` levels that changed | Archived as `payload.changes`, bids then asks |
+| `st` | no | yes | Undocumented | Archived as `st` |
+
+## Book, partial depth (`@depth20@100ms`)
+
+With `book_stream` `partial`, and in recordings before the diff stream. A
+snapshot of the top 20 levels a side, sent up to every 100 ms. Each message
 replays as a whole book (`Snapshot` payload), so no field links one message
-to the next.
+to the next. Twenty levels can be a small fraction of a basis point of BTC,
+and replay applies each trade to the book before the next message arrives
+(`trades_lead_the_book`). Sampled at `BINANCE.BTCUSDTP` trades over an hour
+of 2026-10-20, a side of its book was empty on a third of the rows.
 
 | Field | Spot | USD-M | Meaning | Observed | Recorder |
 | --- | --- | --- | --- | --- | --- |

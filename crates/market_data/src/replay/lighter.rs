@@ -19,6 +19,8 @@ const ARCHIVE: LevelArchive = LevelArchive {
     // Lighter archives a `tradeType` of its own, which says nothing about
     // whether the trade printed on the book. All of its trades did.
     book_trade_type: None,
+    // It snapshots only on subscribe.
+    seeds_from_snapshot: false,
 };
 
 pub(crate) struct LighterHistoricalSource {

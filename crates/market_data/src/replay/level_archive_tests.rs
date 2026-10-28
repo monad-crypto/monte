@@ -165,6 +165,7 @@ fn archive(trade_side: ArchivedTradeSide) -> LevelArchive {
     LevelArchive {
         trade_side,
         book_trade_type: Some("MARKET"),
+        seeds_from_snapshot: false,
     }
 }
 
@@ -174,6 +175,7 @@ fn archive_without_a_book_trade_type() -> LevelArchive {
     LevelArchive {
         trade_side: ArchivedTradeSide::Aggressor,
         book_trade_type: None,
+        seeds_from_snapshot: false,
     }
 }
 

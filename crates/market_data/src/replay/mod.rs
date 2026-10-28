@@ -19,6 +19,9 @@ mod okx;
 pub(crate) mod onchain;
 pub(crate) mod segments;
 
+/// For the Binance recorder's replay-seeding test.
+#[cfg(test)]
+pub(crate) use binance::load_test_packets as load_binance_test_packets;
 /// For the Binance recorder's own round-trip test.
 #[cfg(test)]
 pub(crate) use binance::replay_archive_file as replay_binance_archive_file;

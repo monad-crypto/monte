@@ -201,8 +201,12 @@ Optional top-level config fields:
 - `websocket_url`
 - `spot_websocket_url`
 - `usdm_websocket_url`
-- `depth_levels`
+- `book_stream`: `diff` (the default) or `partial`; see
+  `docs/reference/binance-streams.md`
+- `depth_levels`, for the partial stream
 - `depth_interval`
+- `spot_rest_url`, `usdm_rest_url`, `depth_snapshot_limit`, for the diff
+  stream's REST snapshots
 
 Env overrides:
 
@@ -210,15 +214,23 @@ Env overrides:
 - `BINANCE_SPOT_WS_URL`
 - `BINANCE_USDM_WS_URL`
 - `BINANCE_PERP_WS_URL`
+- `BINANCE_BOOK_STREAM`
 - `BINANCE_DEPTH_LEVELS`
 - `BINANCE_DEPTH_INTERVAL`
+- `BINANCE_SPOT_REST_URL`
+- `BINANCE_USDM_REST_URL`
+- `BINANCE_DEPTH_SNAPSHOT_LIMIT`
 
 Defaults:
 
 - spot websocket: `wss://stream.binance.com:9443`
 - USD-M websocket: `wss://fstream.binance.com/public`
+- book stream: `diff`
 - depth levels: `20`
 - depth interval: `100ms`
+- spot REST: `https://api.binance.com`
+- USD-M REST: `https://fapi.binance.com`
+- depth snapshot limit: `1000`
 
 Output:
 

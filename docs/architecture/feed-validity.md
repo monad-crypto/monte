@@ -61,8 +61,9 @@ A feed becomes valid, once, in one of two ways:
 
 - **A snapshot.** It replaces the book outright, however deep the
   subscription reaches: Databento's is the best bid and ask alone. This is a
-  venue snapshot (Binance, Hyperliquid, Databento, and HelloTrade send every
-  book update as one), or a
+  venue snapshot (Hyperliquid, Databento, and HelloTrade send every book
+  update as one; Binance's recorder publishes its REST snapshot, and an image
+  of its book every minute), or a
   recorder's book
   snapshot for an order-by-order venue (Kuru, KURU2, Perpl, Drake, Crystal).
   Those recorders publish one at startup, when a market joins, and every

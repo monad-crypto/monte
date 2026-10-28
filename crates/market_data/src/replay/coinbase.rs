@@ -17,6 +17,8 @@ const ARCHIVE: LevelArchive = LevelArchive {
     trade_side: crate::coinbase::TRADE_SIDE,
     // The venue's trades all printed on the book.
     book_trade_type: None,
+    // It snapshots only on subscribe.
+    seeds_from_snapshot: false,
 };
 
 pub(crate) struct CoinbaseHistoricalSource {

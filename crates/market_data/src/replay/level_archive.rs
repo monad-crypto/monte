@@ -6,6 +6,13 @@
 //! stream carries it: a venue snapshot of aggregate levels in the order the
 //! venue sent them, and level changes with the quantity after and nothing
 //! else. The feed builds the book from them, as it does live.
+//!
+//! A venue whose recorder archives a whole book at least every minute
+//! (Binance: every partial-depth message, and the diff-depth recorder's minute
+//! image) seeds replay from the newest snapshot at or before the start, so
+//! the book is whole from the first packet rather than built up from level
+//! changes. That snapshot and the events after it replay from before the
+//! start.
 
 use super::continuation::ReplayContinuation;
 use super::segments::Segments;
@@ -32,7 +39,16 @@ pub(super) struct LevelArchive {
     /// does not: Lighter archives a `tradeType` of its own, and reading it
     /// as this one would drop its trades.
     pub book_trade_type: Option<&'static str>,
+    /// Whether replay starts from the newest archived snapshot at or before
+    /// the start. Only for a venue that archives one at least every minute;
+    /// one that snapshots only on subscribe would read back to it.
+    pub seeds_from_snapshot: bool,
 }
+
+/// How far before the start a seed snapshot is looked for: one segment,
+/// which a snapshot every minute always reaches. An older one, from before a
+/// gap in the recording, would replay the gap as if nothing had happened.
+const SEED_LOOKBACK_NS: i64 = 15 * 60 * 1_000_000_000;
 
 /// Each event replays on its own, so a chunk needs nothing parsed from the
 /// one before it; the continuation only keeps the segments chunks share.
@@ -51,15 +67,22 @@ pub(super) fn load_level_packets(
     let end_ns = i64::try_from(end_ns).context("end_ts exceeds i64")?;
     #[cfg(feature = "profiling")]
     let avro_start = replay_profile_start(profile.as_deref());
-    let paths = discover_avro_files(partition_root, start_ns, end_ns)?;
-    if require_end_coverage {
-        ensure_partition_covers_end(partition_root, &paths, end_ns, instrument.as_str())?;
-    }
+    // A continuing replay's book already holds everything before this window.
+    let continuing = continuation.as_ref().is_some_and(|state| state.initialized);
     let mut transient = Segments::transient();
     let segments = match continuation {
         Some(state) => state.segments(),
         None => &mut transient,
     };
+    let start_ns = if archive.seeds_from_snapshot && !continuing {
+        newest_snapshot_ns(partition_root, segments, start_ns)?.unwrap_or(start_ns)
+    } else {
+        start_ns
+    };
+    let paths = discover_avro_files(partition_root, start_ns, end_ns)?;
+    if require_end_coverage {
+        ensure_partition_covers_end(partition_root, &paths, end_ns, instrument.as_str())?;
+    }
     segments.retain(&paths);
     let mut events = Vec::new();
     for path in &paths {
@@ -76,6 +99,30 @@ pub(super) fn load_level_packets(
         #[cfg(feature = "profiling")]
         profile.as_deref_mut(),
     )
+}
+
+/// The receive time of the newest archived snapshot at or before `start_ns`,
+/// within [`SEED_LOOKBACK_NS`] of it.
+fn newest_snapshot_ns(
+    partition_root: &Path,
+    segments: &mut Segments,
+    start_ns: i64,
+) -> Result<Option<i64>> {
+    let earliest_ns = start_ns.saturating_sub(SEED_LOOKBACK_NS);
+    let mut newest = None;
+    for path in discover_avro_files(partition_root, earliest_ns, start_ns.saturating_add(1))? {
+        newest = segments
+            .rows::<ArchivedRecord>(&path)?
+            .iter()
+            .filter(|record| {
+                matches!(record.payload, ArchivedPayload::Snapshot { .. })
+                    && (earliest_ns..=start_ns).contains(&record.received_timestamp_ns)
+            })
+            .map(|record| record.received_timestamp_ns)
+            .chain(newest)
+            .max();
+    }
+    Ok(newest)
 }
 
 #[derive(Clone, Debug)]

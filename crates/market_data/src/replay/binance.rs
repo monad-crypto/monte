@@ -20,6 +20,9 @@ const ARCHIVE: LevelArchive = LevelArchive {
     trade_side: ArchivedTradeSide::Aggressor,
     // Binance's USD-M `X`, archived as `tradeType`.
     book_trade_type: Some(BOOK_TRADE_TYPE),
+    // Every partial-depth message is a whole book, and the diff-depth
+    // recorder archives its book every minute.
+    seeds_from_snapshot: true,
 };
 
 /// Replay a Binance archive file through this venue's own archive config,
@@ -30,6 +33,31 @@ pub(crate) fn replay_archive_file(
     instrument: &InstrumentId,
 ) -> Result<Vec<MarketDataUpdate>> {
     super::level_archive::replay_archive_file(&ARCHIVE, path, instrument)
+}
+
+/// Load packets from a Binance archive under `market_data_root` as replay
+/// does, for the recorder's replay-seeding test. `continuing` stands for a
+/// later window of a continuous replay.
+#[cfg(test)]
+pub(crate) fn load_test_packets(
+    market_data_root: &Path,
+    instrument: &InstrumentId,
+    start_ns: Timestamp,
+    end_ns: Timestamp,
+    continuing: bool,
+) -> Result<Vec<MarketDataPacket>> {
+    let mut continuation = ReplayContinuation::default();
+    continuation.initialized = continuing;
+    BinanceHistoricalSource::new(None)?.load_packets(
+        market_data_root,
+        instrument,
+        start_ns,
+        end_ns,
+        false,
+        Some(&mut continuation),
+        #[cfg(feature = "profiling")]
+        None,
+    )
 }
 
 pub(crate) struct BinanceHistoricalSource {
