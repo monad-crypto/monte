@@ -296,3 +296,71 @@ The backend canonicalizes `exchange + instrument` into strategy-style
 instrument ids like `KURU.MONUSDC`, then uses `MarketDataEngine::ensure_feed`
 and `MarketDataEngine::on_packet` to maintain the same feed state a strategy
 would consume.
+
+## MDS design implementation
+
+The Rust viewer uses the [MDS-2026 specification](https://github.com/monad-exp/design.md/blob/b65ce60a95624d148a5165803a107a44512d6fa2/design.md)
+(review draft, 12 October 2026). This is a canonical product surface with a
+native HTML/CSS implementation. It does not use or claim conformance with the
+React package. The separate static frontend in `apps/market-data-viewer` is not
+part of this style update; its shared filter component receives scoped styles
+only inside the Rust viewer.
+
+The user monitors strategy status, then inspects market ladders and logs. The
+strategy table stays first. Its columns stay compact and scroll within the
+panel. Markets and the selected log sit beside each other on wide screens and
+stack on narrow screens. Loading, empty, stale, offline, error, and selected
+states remain in the region they describe. Strategy controls keep their existing
+behavior, including the read-only restriction.
+
+| Component | Implementation and source contract |
+|---|---|
+| Page and panels | MDS light/dark semantic colors, four-pixel spacing scale, square structural frames, neutral dividers. Existing dark default is retained. The theme choice is saved in this browser and applied before first paint. |
+| Text and data | Inter for controls and labels; Roboto Mono for numbers and identifiers. Table headings use the canonical Inter 11/14 Regular role. Numeric data uses mono/small 12/16 Medium. No display heading is needed in this monitoring screen, so Britti Sans is not loaded. |
+| Actions | Native Small Secondary button adapter: 32px height, 12px side padding, Roboto Mono Regular 12/16, 8% tracking, 4px radius. Layered wash and shadow values come from the source token stylesheet. No unverified React API is used. |
+| Status | Native Small Status Badge adapter: 19px height, 9/11 Medium text, 1.5px tracking, 12px side insets, square full inside border and 4px corner brackets. Colors follow the [reconciled badge contract](https://github.com/monad-exp/design.md/blob/b65ce60a95624d148a5165803a107a44512d6fa2/docs/design-review/STATUS-BADGE-SPEC.md). |
+| Fields and filters | Native inputs/selects/checkboxes retain browser keyboard behavior. Filters use sentence-case labels, neutral resting borders, purple open/focus borders, and a separate clear control. Selected filter values remain visible in their labels. |
+| Theme control | Phosphor Regular sun/moon icons, 36px button, accessible label for the next theme. |
+
+Product exceptions and remaining limits:
+
+- Online telemetry stays blue in both themes, as requested. It uses MDS semantic
+  info colors, rather than the purple corners and dark white label of the
+  canonical Info Status Badge. This exception is limited to Online telemetry.
+- Bid/ask and log side colors keep their trading meanings. Nonzero unread error
+  counts remain yellow. Zero counts and the Errors heading use normal text.
+- State reserves space for ReducePosition. PnL keeps cent rounding. Existing
+  column order and browser-local error counting remain unchanged.
+- The single-screen header has no invented navigation or footer destinations.
+  Native selects and checkboxes remain platform controls; they are not copies
+  of the React components. Dense order-book rows are a domain-specific table.
+- Touch controls use at least 44px targets. Their visual height also increases
+  in this native adapter, to prevent overlapping hit areas in dense tables.
+- Button press scale uses the guide's 0.97 value. The guide records a separate
+  0.98 library discrepancy; this viewer does not consume that library behavior.
+- Browser inspection is not direct verification against Figma. These adapters
+  should be compared again if an approved native component contract changes.
+
+`src/ui/fonts.css` embeds Latin WOFF2 faces from `@fontsource/inter` 5.2.8 and
+`@fontsource/roboto-mono` 5.2.7. The page makes no external font requests. Other
+characters use the declared system fallbacks. Font and icon licenses are next
+to the stylesheet. The reference below reports the fonts actually loaded by
+the browser; an unused weight can remain unloaded.
+
+Run the isolated component and simulated-data reference with:
+
+```sh
+node apps/market-data-viewer/tests/mds-preview.mjs
+```
+
+Open `http://127.0.0.1:8799/reference?theme=light` or `?theme=dark` for component
+states. `/viewer` shows simulated strategies and books. `/frame?width=390&height=400&theme=dark`
+checks a narrow, short viewport; width 1200 and height 650 are also supported.
+The reference has no NATS connection or strategy control endpoint. Its styles,
+markup, and application scripts come from the production source files.
+
+Validation for this update: 38 viewer Rust tests and five client tests passed.
+Browser checks covered live ladders and logs, both themes, theme persistence,
+Small badge geometry, font loading, keyboard focus, and a 390px layout. Reduced
+motion and forced-color rules are included; native assistive-technology and
+touch-device checks remain manual checks for release.

@@ -28,9 +28,16 @@ const PARTS: &[Part] = &[
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Market Data Viewer</title>
+<script>
+try {
+  const theme = localStorage.getItem("market-data-viewer-theme");
+  if (theme === "light" || theme === "dark") document.documentElement.dataset.theme = theme;
+} catch (_) { /* Storage can be unavailable in private browser contexts. */ }
+</script>
 <style>
 "#,
     ),
+    file_part!("ui/fonts.css"),
     file_part!("ui/viewer.css"),
     file_part!("../../../apps/market-data-viewer/market-filters.css"),
     Part::Markup(

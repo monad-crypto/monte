@@ -4,31 +4,31 @@
   <div class="status">
     <span class="status-dot" id="status-dot"></span>
     <span id="status-text">starting</span>
-    <button class="theme-toggle" id="theme-toggle" title="Toggle dark mode" aria-label="Toggle dark mode">◐</button>
+    <button class="theme-toggle" id="theme-toggle" title="Switch to light mode" aria-label="Switch to light mode"><svg class="theme-sun" aria-hidden="true" width="18" height="18" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" fill="currentColor"><path d="M120,40V16a8,8,0,0,1,16,0V40a8,8,0,0,1-16,0Zm72,88a64,64,0,1,1-64-64A64.07,64.07,0,0,1,192,128Zm-16,0a48,48,0,1,0-48,48A48.05,48.05,0,0,0,176,128ZM58.34,69.66A8,8,0,0,0,69.66,58.34l-16-16A8,8,0,0,0,42.34,53.66Zm0,116.68-16,16a8,8,0,0,0,11.32,11.32l16-16a8,8,0,0,0-11.32-11.32ZM192,72a8,8,0,0,0,5.66-2.34l16-16a8,8,0,0,0-11.32-11.32l-16,16A8,8,0,0,0,192,72Zm5.66,114.34a8,8,0,0,0-11.32,11.32l16,16a8,8,0,0,0,11.32-11.32ZM48,128a8,8,0,0,0-8-8H16a8,8,0,0,0,0,16H40A8,8,0,0,0,48,128Zm80,80a8,8,0,0,0-8,8v24a8,8,0,0,0,16,0V216A8,8,0,0,0,128,208Zm112-88H216a8,8,0,0,0,0,16h24a8,8,0,0,0,0-16Z"/></svg><svg class="theme-moon" aria-hidden="true" width="18" height="18" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" fill="currentColor"><path d="M233.54,142.23a8,8,0,0,0-8-2,88.08,88.08,0,0,1-109.8-109.8,8,8,0,0,0-10-10,104.84,104.84,0,0,0-52.91,37A104,104,0,0,0,136,224a103.09,103.09,0,0,0,62.52-20.88,104.84,104.84,0,0,0,37-52.91A8,8,0,0,0,233.54,142.23ZM188.9,190.34A88,88,0,0,1,65.66,67.11a89,89,0,0,1,31.4-26A106,106,0,0,0,96,56,104.11,104.11,0,0,0,200,160a106,106,0,0,0,14.92-1.06A89,89,0,0,1,188.9,190.34Z"/></svg></button>
   </div>
 </header>
 <main>
   <details class="strategies-panel" id="strategies-panel" open>
     <summary>Strategies <span class="strategy-count" id="strategy-count"></span></summary>
     <div class="strategy-grid-scroll" id="strategy-grid-scroll">
-      <table class="strategy-grid">
+      <table class="strategy-grid" aria-label="Strategy status">
         <thead id="strategy-grid-head">
           <tr>
-            <th class="col-strategy"><button type="button" class="sort-button" data-strategy-sort="strategy">Strategy</button></th>
-            <th class="col-state"><button type="button" class="sort-button" data-strategy-sort="state">State</button></th>
-            <th><button type="button" class="sort-button" data-strategy-sort="telemetry">Telemetry</button></th>
-            <th class="col-instruments"><button type="button" class="sort-button" data-strategy-sort="instruments">Instruments</button></th>
-            <th class="num"><button type="button" class="sort-button" data-strategy-sort="pnl">PnL</button></th>
-            <th class="num"><button type="button" class="sort-button" data-strategy-sort="positions">Positions</button></th>
-            <th class="num"><button type="button" class="sort-button" data-strategy-sort="fair_value">Fair Value</button></th>
-            <th class="num"><button type="button" class="sort-button" data-strategy-sort="open_orders">Open Orders</button></th>
-            <th class="num"><button type="button" class="sort-button" data-strategy-sort="submits">Submits</button></th>
-            <th class="num"><button type="button" class="sort-button" data-strategy-sort="cancels">Cancels</button></th>
-            <th class="num"><button type="button" class="sort-button" data-strategy-sort="fills">Fills</button></th>
-            <th class="num"><button type="button" class="sort-button" data-strategy-sort="volume" title="Quote amount filled">Volume</button></th>
-            <th class="num col-errors"><button type="button" class="sort-button" data-strategy-sort="errors" title="Errors received by this page since the log was last opened">Errors</button></th>
-            <th class="col-controls">Controls</th>
-            <th class="col-log">Log</th>
+            <th scope="col" class="col-strategy"><button type="button" class="sort-button" data-strategy-sort="strategy">Strategy</button></th>
+            <th scope="col" class="col-state"><button type="button" class="sort-button" data-strategy-sort="state">State</button></th>
+            <th scope="col"><button type="button" class="sort-button" data-strategy-sort="telemetry">Telemetry</button></th>
+            <th scope="col" class="col-instruments"><button type="button" class="sort-button" data-strategy-sort="instruments">Instruments</button></th>
+            <th scope="col" class="num"><button type="button" class="sort-button" data-strategy-sort="pnl">PnL</button></th>
+            <th scope="col" class="num"><button type="button" class="sort-button" data-strategy-sort="positions">Positions</button></th>
+            <th scope="col" class="num"><button type="button" class="sort-button" data-strategy-sort="fair_value">Fair Value</button></th>
+            <th scope="col" class="num"><button type="button" class="sort-button" data-strategy-sort="open_orders">Open Orders</button></th>
+            <th scope="col" class="num"><button type="button" class="sort-button" data-strategy-sort="submits">Submits</button></th>
+            <th scope="col" class="num"><button type="button" class="sort-button" data-strategy-sort="cancels">Cancels</button></th>
+            <th scope="col" class="num"><button type="button" class="sort-button" data-strategy-sort="fills">Fills</button></th>
+            <th scope="col" class="num"><button type="button" class="sort-button" data-strategy-sort="volume" title="Quote amount filled">Volume</button></th>
+            <th scope="col" class="num col-errors"><button type="button" class="sort-button" data-strategy-sort="errors" title="Errors received by this page since the log was last opened">Errors</button></th>
+            <th scope="col" class="col-controls">Controls</th>
+            <th scope="col" class="col-log">Log</th>
           </tr>
         </thead>
         <tbody id="strategy-panel"></tbody>
@@ -39,7 +39,7 @@
        aria-label="Resize strategy table" aria-orientation="horizontal"
        aria-controls="strategy-grid-scroll" title="Drag to resize; double-click to reset"></div>
   <div class="lower-box">
-    <section class="markets-panel" id="markets-panel">
+    <section class="markets-panel" id="markets-panel" aria-label="Markets">
       <div class="market-toolbar">
   <div class="market-filter instrument-picker" id="instrument-picker">
     <div class="filter-trigger">
@@ -54,7 +54,7 @@
         <div class="available" id="available"></div>
         <div class="toolbar-spacer" aria-hidden="true"></div>
         <div class="levels-control" role="group" aria-label="Book levels">
-          <span>Levels</span>
+          <label for="levels-input">Levels</label>
           <button type="button" id="levels-decrease" aria-label="Show fewer levels">−</button>
           <input class="levels-input" id="levels-input" type="number" min="1" max="200" step="1" inputmode="numeric" aria-label="Max book levels">
           <button type="button" id="levels-increase" aria-label="Show more levels">+</button>
@@ -62,7 +62,7 @@
       </div>
       <div class="ladders" id="ladders"></div>
     </section>
-    <section class="log-viewer" id="log-viewer" hidden>
+    <section class="log-viewer" id="log-viewer" aria-labelledby="log-title" hidden>
       <div class="log-header">
         <span class="log-title" id="log-title">Log</span>
         <label class="log-option"><input type="checkbox" id="log-errors-only"> Errors only</label>

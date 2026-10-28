@@ -67,13 +67,17 @@ const marketFilters = new window.MarketFilters(els.available);
 
 function applyTheme(theme) {
   document.documentElement.dataset.theme = theme;
+  const label = `Switch to ${theme === "dark" ? "light" : "dark"} mode`;
+  els.themeToggle.setAttribute("aria-label", label);
+  els.themeToggle.title = label;
+  try { localStorage.setItem("market-data-viewer-theme", theme); } catch (_) {}
 }
 
 els.themeToggle.addEventListener("click", () => {
   const current = document.documentElement.dataset.theme === "dark" ? "dark" : "light";
   applyTheme(current === "dark" ? "light" : "dark");
 });
-applyTheme("dark");
+applyTheme(document.documentElement.dataset.theme === "light" ? "light" : "dark");
 
 window.setInterval(() => {
   if (strategies.size > 0 && els.strategiesPanel.open) {
@@ -299,7 +303,7 @@ els.strategyPanel.addEventListener("click", event => {
     return;
   }
   if (action === "ladder") {
-    showStrategyLadders(strategyId);
+    toggleStrategyLadders(strategyId);
     return;
   }
   if (action === "details") {
@@ -575,6 +579,7 @@ function renderStrategyRow(strategy) {
   const detailsOpen = Boolean(strategyDetailsOpen.get(strategy.strategy_id));
   const logSelected = strategy.strategy_id === logStrategyId;
   const instruments = strategyInstruments(strategy);
+  const laddersVisible = strategyLaddersVisible(instruments);
   const pnl = Number(strategy.pnl);
   const pnlClass = !Number.isFinite(pnl) || pnl === 0 ? "" : pnl > 0 ? " pnl-positive" : " pnl-negative";
   const fairValue = strategy.pnl_mark_valid
@@ -627,7 +632,7 @@ function renderStrategyRow(strategy) {
           ${["Normal", "ReducePosition", "Stopped"].map(mode => `<option value="${mode}"${draft.mode === mode ? " selected" : ""}>${mode}</option>`).join("")}
         </select>
         <button type="button" class="${detailsOpen ? "active" : ""}" data-strategy-id="${id}" data-strategy-action="details" aria-expanded="${detailsOpen}">Risk</button>
-        <button type="button" data-strategy-id="${id}" data-strategy-action="ladder"${instruments.length > 0 ? ` title="Show ladders for ${escapeHtml(instruments.join(", "))}"` : " disabled"}>Ladder</button>
+        <button type="button" class="${laddersVisible ? "active" : ""}" aria-pressed="${laddersVisible}" data-strategy-id="${id}" data-strategy-action="ladder"${instruments.length > 0 ? ` title="${laddersVisible ? "Close" : "Show"} ladders for ${escapeHtml(instruments.join(", "))}"` : " disabled"}>Ladder</button>
       </div>
     </td>
     <td class="col-log">
@@ -730,12 +735,30 @@ function strategyInstruments(strategy) {
   return Array.from(new Set(instruments.map(canonicalInstrument).filter(Boolean))).sort();
 }
 
-/// Show the strategy instruments below the strategy table.
-function showStrategyLadders(strategyId) {
+function strategyLaddersVisible(instruments) {
+  return instruments.length > 0 && instruments.every(instrument => ladders.has(instrument));
+}
+
+function syncStrategyLadderButtons() {
+  for (const button of els.strategyPanel.querySelectorAll('[data-strategy-action="ladder"]')) {
+    const strategy = strategies.get(button.dataset.strategyId);
+    const instruments = strategy ? strategyInstruments(strategy) : [];
+    const visible = strategyLaddersVisible(instruments);
+    button.classList.toggle("active", visible);
+    button.setAttribute("aria-pressed", String(visible));
+    if (instruments.length > 0) button.title = `${visible ? "Close" : "Show"} ladders for ${instruments.join(", ")}`;
+  }
+}
+
+/// Close all visible strategy ladders, or show any that are missing.
+function toggleStrategyLadders(strategyId) {
   const strategy = strategies.get(strategyId);
   if (!strategy) return;
-  for (const instrument of strategyInstruments(strategy)) {
-    ladders.add(instrument);
+  const instruments = strategyInstruments(strategy);
+  const visible = strategyLaddersVisible(instruments);
+  for (const instrument of instruments) {
+    if (visible) ladders.delete(instrument);
+    else ladders.add(instrument);
   }
   syncUrlParams();
   renderLadders();
@@ -1029,6 +1052,8 @@ function renderAvailable() {
 }
 
 function renderLadders() {
+  // Update in place so adding/removing a ladder does not replace focused controls.
+  syncStrategyLadderButtons();
   // Keep the pressed handle and ladder nodes stable during live updates.
   if (ladderDrag) return;
   const instruments = Array.from(ladders);
