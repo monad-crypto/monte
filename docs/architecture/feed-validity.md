@@ -72,7 +72,12 @@ unseeds it again, as below.
   live runtime ignores a recorder's later book snapshots. Venue snapshots are
   always applied.
 - **`LEVEL_UPDATES_TO_SEED` (30) level updates**, for venues that send a
-  snapshot only on subscribe (Coinbase, Bybit, OKX, Lighter). A level update
+  snapshot only on subscribe (Coinbase, Bybit, OKX, Lighter), and only those.
+  A venue that sends whole books of its own has one coming within the minute,
+  so its feed waits rather than pricing against the levels that happen to have
+  moved since the consumer connected; Binance's diff-depth stream sends level
+  updates and book images both, and seeds only from the images
+  (`SourceExchange::feed_waits_for_a_snapshot`). A level update
   names an absolute quantity at a price, so enough of them fill in the book
   around the touch. This measures activity, not completeness: a quiet market
   takes longer and arrives with less depth. Order updates from an

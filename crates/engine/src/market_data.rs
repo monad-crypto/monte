@@ -136,6 +136,42 @@ impl SourceExchange {
         }
     }
 
+    /// Whether a feed of this venue has a whole book coming without asking,
+    /// so it waits for that rather than seeding from `LEVEL_UPDATES_TO_SEED`
+    /// level updates, which would price against only the levels that moved
+    /// since the consumer connected. A venue that snapshots on subscribe
+    /// alone (Bybit, Coinbase, Lighter, OKX) has nothing to wait for, so its
+    /// level updates still seed.
+    ///
+    /// This asks what the feed can count on arriving, not who sends it or how
+    /// it is tagged: Hyperliquid and HelloTrade send a whole book as every
+    /// book message, Binance's diff-depth recorder archives an image of its
+    /// own book every minute and publishes it as a venue snapshot, and the
+    /// order-keyed recorders publish one a minute as a recorder snapshot
+    /// (`MarketDataUpdate::is_recorder_book_snapshot`). All three wait. See
+    /// `Feed::is_valid` and `docs/architecture/feed-validity.md`.
+    ///
+    /// Only Binance is held back by this. Every other venue answering true
+    /// publishes no level update for the seeding count to reach: the two
+    /// above send whole books alone, and an order-keyed venue's updates go
+    /// through `Feed::apply_order_book_update`, which never counted. Nor is
+    /// Databento, which has no variant here and sends a whole book as every
+    /// message, so `Other` leaves it where it already was.
+    pub fn feed_waits_for_a_snapshot(&self) -> bool {
+        match self {
+            Self::Binance
+            | Self::Hyperliquid
+            | Self::HelloTrade
+            | Self::Kuru
+            | Self::Kuru2
+            | Self::Perpl
+            | Self::Drake
+            | Self::Crystal => true,
+            // An unknown venue keeps the seeding it had before it was named.
+            Self::Bybit | Self::Coinbase | Self::Lighter | Self::Okx | Self::Other(_) => false,
+        }
+    }
+
     /// Whether this venue's public trades lead the book update that takes the
     /// liquidity they traded, so a feed applies the trade to its own book
     /// rather than waiting. Measured per venue over recorded data, not a

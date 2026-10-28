@@ -443,7 +443,8 @@ impl MarketDataEngine {
 
     fn insert_empty_feed(&mut self, instrument: InstrumentId) {
         let mut feed = Feed::new(instrument.clone())
-            .with_max_book_depth_bps(self.max_book_depth_bps_for(&instrument));
+            .with_max_book_depth_bps(self.max_book_depth_bps_for(&instrument))
+            .with_level_updates_seed(level_updates_seed(&instrument));
         self.signal_graph.apply_feed_subscriptions(&mut feed);
         self.feeds.insert(instrument, feed);
     }
@@ -790,8 +791,9 @@ impl MarketDataEngine {
         // A snapshot replaces the book, so the feed's own settings have to
         // be carried over rather than rebuilt at their defaults.
         let max_book_depth_bps = self.max_book_depth_bps_for(&instrument);
-        let mut feed = Feed::from_levels(instrument, snapshot.bids, snapshot.asks)
-            .with_max_book_depth_bps(max_book_depth_bps);
+        let mut feed = Feed::from_levels(instrument.clone(), snapshot.bids, snapshot.asks)
+            .with_max_book_depth_bps(max_book_depth_bps)
+            .with_level_updates_seed(level_updates_seed(&instrument));
         self.signal_graph.apply_feed_subscriptions(&mut feed);
         #[cfg(feature = "profiling")]
         if let Some(mutate_start) = mutate_start {
@@ -1275,6 +1277,14 @@ fn removes_stale_orders(instrument: &InstrumentId) -> bool {
 /// trades instead; see `removes_stale_orders`.
 fn removes_crossed_levels(instrument: &InstrumentId) -> bool {
     !SourceExchange::from_instrument(instrument).is_order_by_order()
+}
+
+/// Whether level updates may seed the instrument's feed. A feed with a whole
+/// book coming waits for it rather than pricing against the levels that
+/// happen to have moved since the consumer connected. See
+/// `SourceExchange::feed_waits_for_a_snapshot`.
+fn level_updates_seed(instrument: &InstrumentId) -> bool {
+    !SourceExchange::from_instrument(instrument).feed_waits_for_a_snapshot()
 }
 
 fn remove_stale_orders(
