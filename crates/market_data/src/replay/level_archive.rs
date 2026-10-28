@@ -109,20 +109,32 @@ fn newest_snapshot_ns(
     start_ns: i64,
 ) -> Result<Option<i64>> {
     let earliest_ns = start_ns.saturating_sub(SEED_LOOKBACK_NS);
-    let mut newest = None;
-    for path in discover_avro_files(partition_root, earliest_ns, start_ns.saturating_add(1))? {
-        newest = segments
-            .rows::<ArchivedRecord>(&path)?
+    // Read back from the newest segment and stop at the first that holds a
+    // snapshot. Segments of one partition do not overlap in time and come
+    // sorted, so no earlier one can hold a newer snapshot. The lookback spans
+    // a segment boundary, but a recorder writing an image every minute leaves
+    // one in the segment the start is in, so the segment before it is reached
+    // only when the start lands in the moment before that image or the
+    // recorder was out of sync across the boundary. Reading it regardless
+    // decoded a whole segment that `Segments::retain` then dropped.
+    for path in discover_avro_files(partition_root, earliest_ns, start_ns.saturating_add(1))?
+        .iter()
+        .rev()
+    {
+        let newest = segments
+            .rows::<ArchivedRecord>(path)?
             .iter()
             .filter(|record| {
                 matches!(record.payload, ArchivedPayload::Snapshot { .. })
                     && (earliest_ns..=start_ns).contains(&record.received_timestamp_ns)
             })
             .map(|record| record.received_timestamp_ns)
-            .chain(newest)
             .max();
+        if newest.is_some() {
+            return Ok(newest);
+        }
     }
-    Ok(newest)
+    Ok(None)
 }
 
 #[derive(Clone, Debug)]
