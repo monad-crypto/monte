@@ -159,7 +159,8 @@ fn seed_book(
     if let Some(position) = position {
         seed.prune_expired_before(config, position.block_number, snapshot_ns, None)?;
     }
-    let snapshot = MarketDataUpdate::book_snapshot(seed.book_snapshot(config, snapshot_ns)?);
+    let snapshot =
+        MarketDataUpdate::perpl_order_book_snapshot(seed.book_snapshot(config, snapshot_ns)?);
     *book = seed;
     Ok((snapshot, position))
 }
