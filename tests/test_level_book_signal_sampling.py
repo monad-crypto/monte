@@ -32,6 +32,15 @@ CASES = [
         '2026-06-28T14:45:00 GMT', '2026-06-28T15:00:00 GMT', '2026-06-28T15:02:00 GMT',
         None,
     ),
+    # The diff-depth recorder: level changes against a REST snapshot, and an
+    # image of the book every minute. With no warmup, replay seeds from the
+    # snapshot taken when the recording started, 12:58:28.
+    (
+        'binance_perp_monusdt_diff_depth_level_book_2026-10-28_125900_130145',
+        'BINANCE.MONUSDTP',
+        '2026-10-28T12:59:00 GMT', '2026-10-28T12:59:00 GMT', '2026-10-28T13:01:45 GMT',
+        None,
+    ),
     (
         'bybit_perp_monusdt_level_book_2026-06-28_150000_150600',
         'BYBIT.MONUSDTP',
