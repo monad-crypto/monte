@@ -47,6 +47,15 @@ CASES = [
         '2026-06-28T14:45:00 GMT', '2026-06-28T15:00:00 GMT', '2026-06-28T15:06:00 GMT',
         None,
     ),
+    # The recorder merging depths 1, 50, 200 and 1000: level changes to the
+    # merged book, and an image of it every minute. With no warmup, replay
+    # seeds from the 00:16:00 image.
+    (
+        'bybit_perp_btcusdt_merged_level_book_2026-10-29_001645_001745',
+        'BYBIT.BTCUSDTP',
+        '2026-10-29T00:16:45 GMT', '2026-10-29T00:16:45 GMT', '2026-10-29T00:17:45 GMT',
+        None,
+    ),
     (
         'okx_perp_monusdt_level_book_2026-06-04_183000_183100',
         'OKX.MONUSDTP',
