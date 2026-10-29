@@ -110,6 +110,12 @@ the recorder's stop for the last file of a run.
 
 `l2Book` rows are full aggregate book snapshots for the levels Hyperliquid
 publishes. `bbo` rows are top-of-book corrections between `l2Book` snapshots.
+Hyperliquid pushes `l2Book` on a fixed timer of about 5.4 seconds, the same
+for every subscribed coin, while `bbo` arrives about every 130 ms (medians
+from a production BTC segment on 2026-10-28: 168 `l2Book` rows and 4,328
+`bbo` rows in 15 minutes). Levels below the best bid and ask can therefore be
+up to about 5.5 seconds old; use Hyperliquid for top of book and trades, not
+for depth.
 Replay applies each `bbo` atomically to the latest aggregate-book baseline: it
 sets the reported best bid/ask levels and removes any stale levels that would
 otherwise be better than the reported BBO. This keeps top-of-book signals
