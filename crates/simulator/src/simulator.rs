@@ -1046,15 +1046,24 @@ impl OrderBookExchangeSimulator {
             let Some(order) = self.live_orders.get_mut(local_order_id) else {
                 return 0.0;
             };
-            let fill_quantity = order.remaining_size.min(quantity);
+            let mut fill_quantity = order.remaining_size.min(quantity);
             if fill_quantity <= QTY_EPSILON {
                 return 0.0;
             }
-            order.remaining_size = (order.remaining_size - fill_quantity).max(0.0);
-            let fully_filled = order.remaining_size <= QTY_EPSILON;
+            // A fill that leaves only float noise takes the whole order, and
+            // says so: the order manager must see the same full fill we do,
+            // as a venue reports one (Crystal's `remaining == 0`). A trade
+            // size converted from quote, such as 6.324 / 0.02108 for 300,
+            // otherwise leaves the order open there with nothing to close it.
+            let fully_filled = order.remaining_size - fill_quantity <= QTY_EPSILON;
             if fully_filled {
-                order.remaining_size = 0.0;
+                fill_quantity = order.remaining_size;
             }
+            order.remaining_size = if fully_filled {
+                0.0
+            } else {
+                order.remaining_size - fill_quantity
+            };
             Some((
                 fill_quantity,
                 order.side,

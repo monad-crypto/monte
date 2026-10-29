@@ -1158,6 +1158,42 @@ fn replace_of_a_filled_order_rejects_only_the_new_order() {
     );
 }
 
+/// A Crystal bid print is sized in quote, so 300 MON at 0.02108 normalizes to
+/// 6.324 / 0.02108 = 299.99999999999994. Trading through our bid for 300, it
+/// fills all 300 and says so, or the order manager keeps the order open on
+/// the 5.7e-14 left and the modify it was waiting on never resolves.
+#[test]
+fn fill_leaving_only_float_noise_reports_the_whole_order() {
+    let mut simulator = simulator(0, 0);
+    let local_order_id = InternalOrderId::from("local-1");
+    simulator
+        .submit_order(
+            1,
+            GenericOrder::new(local_order_id.clone(), Side::Buy, 0.021083, 300.0),
+        )
+        .unwrap();
+    simulator.advance_to(1);
+    simulator.poll_order_events();
+
+    let trade_size = 6.324 / 0.02108;
+    assert!(trade_size < 300.0);
+    simulator.on_trade_update(
+        &InstrumentId::from("KURU.MONUSDC"),
+        &TradeUpdate::new(2, Side::Sell, 0.02108, trade_size),
+    );
+
+    let events = simulator.poll_order_events();
+    assert!(
+        matches!(
+            events.as_slice(),
+            [OrderEvent::Filled { internal_order_id, quantity, .. }]
+                if internal_order_id == &local_order_id && *quantity == 300.0
+        ),
+        "{events:?}"
+    );
+    assert!(simulator.live_order(&local_order_id).is_none());
+}
+
 #[test]
 fn post_only_replace_that_would_cross_leaves_the_parent_resting() {
     let mut simulator = simulator_with_resting_bid(0);
