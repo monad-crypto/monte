@@ -43,7 +43,7 @@ pub async fn run_from_env() -> Result<()> {
     // a second claim opens a second descriptor and conflicts with our own lock.
     crate::archive_lock::claim(&config.data_dir)?;
     let schema = Box::leak(Box::new(
-        Schema::parse_str(include_str!("../schemas/bybit_market_event.avsc"))
+        Schema::parse_str(include_str!("../../schemas/bybit_market_event.avsc"))
             .context("failed to parse Bybit Avro schema")?,
     ));
     let apps = CategoryApp::from_config(config, schema)?;
@@ -984,7 +984,7 @@ mod tests {
 
     #[test]
     fn recorded_events_match_the_schema() {
-        let schema = Schema::parse_str(include_str!("../schemas/bybit_market_event.avsc")).unwrap();
+        let schema = Schema::parse_str(include_str!("../../schemas/bybit_market_event.avsc")).unwrap();
         for (sequence_number, event) in sample_events().into_iter().enumerate() {
             let value = event.to_avro(sequence_number as i64);
             assert!(value.validate(&schema), "{value:?}");
