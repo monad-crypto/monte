@@ -102,7 +102,8 @@ deep as the subscription, which is the whole book on Coinbase and Lighter but
 the top 20 levels on Hyperliquid, so a venue that sends one every message is
 not thereby sending a whole book. Binance's minute image is as deep as the
 recorder's book: the REST snapshot's 1,000 levels a side, plus every level a
-diff has set since.
+diff has set since. Bybit's is its merged book, which reaches as far as the
+1,000-level depth.
 
 | Venue | Venue channels | Book messages | Book image sent | Book msgs/s | Trades/msg |
 | --- | --- | --- | --- | --- | --- |
@@ -110,7 +111,7 @@ diff has set since.
 | Hyperliquid | `l2Book`, `bbo`, and `trades` | A snapshot of the top 20 levels a side, every time. `bbo` reaches listeners as a status message with no prices | Every book message | About 4 on ETH, 2 on MON | Several |
 | Databento | `MBP-1` and `Trades` | A snapshot of the best bid and ask, every time | Every book message | Not measured | One |
 | HelloTrade | `orderbook` and `trades` | A snapshot of about 10 levels a side, every time | Every book message | About 0.2 on BTC | One |
-| Bybit | `orderbook.50.<symbol>` and `publicTrade.<symbol>` | One snapshot of 50 levels a side, then level deltas | On subscribe only | About 30 on ETH perp, 5 on MON perp | Several |
+| Bybit | `orderbook.<depth>.<symbol>` at depths 1, 50, 200 and 1000, and `publicTrade.<symbol>` | Each depth: one snapshot, then level deltas. The recorder merges the depths into one book and records the level changes to it, plus an image of it every minute. Before 2026-10-29: `orderbook.50` alone | On start, when a depth deeper than 1 restarts, and every minute (before 2026-10-29: on subscribe only) | About 65 merged changes on BTC perp, 50 on ETH perp, 12 on MON perp | Several |
 | Coinbase | `level2`, `market_trades`, and `heartbeats` | One snapshot of the whole book, then level deltas. The venue guarantees delivery of book updates | On subscribe only | About 15 on ETH, 4 on MON | Several, batched on a short interval |
 | OKX | `books` and `trades` | One snapshot of 400 levels a side, then level deltas. Before 2026-07-04 the recorder used `books5`: a snapshot of 5 levels a side every time | On subscribe only | About 10 on ETH swap, 3 on MON swap | Several |
 | Lighter | `order_book/{market_index}` and `trade/{market_index}` | One snapshot of the book, not capped by the subscription, then level deltas | On subscribe only | About 15 on ETH, 1 on MON | Several, with liquidations in the same message |
@@ -139,9 +140,22 @@ the trade to its own book, which
 
 A recorder subscribes when it starts. It exits when its WebSocket closes, and
 systemd restarts it 5 seconds later, so a dropped connection also brings a new
-snapshot. Between those, Bybit, Coinbase, OKX, and Lighter send no snapshot: a
+snapshot. Between those, Coinbase, OKX, and Lighter send no snapshot: a
 listener that starts later never sees one and builds its book from level deltas
-alone. See [How each venue seeds](../architecture/market-data-feeds.md#how-each-venue-seeds).
+alone. Bybit's recorder writes an image of its merged book every minute.
+See [How each venue seeds](../architecture/market-data-feeds.md#how-each-venue-seeds).
+
+Bybit sends its book at fixed depths, each on its own cadence: 1 level every
+10 ms, 50 every 20 ms, 200 every 100 ms, 1000 every 200 ms. The recorder
+subscribes to all four and keeps each depth's book as Bybit sends it, then
+takes each price from the most recently generated book, by Bybit's `seq`, that
+reaches it (`bybit::merged_book`). The deep levels change five times a second,
+and the top of the book every 10 to 20 ms. None of the depths shows Bybit's
+Retail Price Improvement (RPI) orders, which only fill against retail orders
+from Bybit's own interface, so the recorder leaves out the separate
+`orderbook.rpi` stream: they are up to half the size at the best price on
+BTC and ETH spot and most of it on MON, but not liquidity an API order can
+take.
 
 The on-chain venues send order updates, plus a book snapshot the recorder
 builds itself (marked `"recorder": true`, holding each order) when it starts,
@@ -155,7 +169,8 @@ when a market joins, and on every UTC minute:
 | Perpl | Order lifecycle events | Order updates for placement, change, cancellation, authority cancel, and expiry, plus maker fills as combined trade and order updates. `OrderExpired` comes from the venue, unlike the inferred stale-order removal below |
 
 Rates were measured on 2026-10-24 recordings, as were the depths below
-except Binance's.
+except Binance's and Bybit's; Bybit's rates and depths are from its merged
+recorder on 2026-10-29.
 
 ### How far a book reaches
 
@@ -167,7 +182,8 @@ farthest level from the midpoint:
 | --- | --- | --- | --- |
 | Binance perp | 5,900 to 9,900; the 1,000th about 16 bps; bids reach near zero | 4,900 to 8,700; the 1,000th about 47 bps; bids reach near zero | 660 bids and 1,000 asks; bids reach near zero |
 | Binance spot | 1,100 to 1,800; the 1,000th about 25 to 130 bps; bids reach about 4,500 bps | 1,100 to 2,000; the 1,000th about 80 to 140 bps; bids reach about 4,500 bps | Not recorded |
-| Bybit perp | 50, about 2 bps | 50, about 2 bps | 50, about 240 bps |
+| Bybit perp | 1,000, about 25 bps | 1,000, about 60 bps | 572 bids and 1,000 asks; bids reach about 8,800 bps |
+| Bybit spot | 1,000, about 75 to 90 bps | 1,000, about 105 to 145 bps | 321 bids and 1,000 asks; bids reach about 9,900 bps |
 | Coinbase | about 20,500; bids reach near zero | 6,500 bids and 13,100 asks; bids reach near zero | 450 bids and 800 asks; bids reach about 7,700 bps |
 | Hyperliquid perp | 20, about 2 bps | 20, about 8 bps | 20, about 15 to 19 bps |
 | Lighter perp | 385 or more, 1,200 bps or more | 290 or more, 500 bps or more | 22 or more, 460 bps or more |

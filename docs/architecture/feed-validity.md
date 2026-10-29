@@ -64,7 +64,8 @@ unseeds it again, as below.
   subscription reaches: Databento's is the best bid and ask alone. This is a
   venue snapshot (Hyperliquid, Databento, and HelloTrade send every book
   update as one; Binance's recorder publishes its REST snapshot, and an image
-  of its book every minute), or a
+  of its book every minute; Bybit's publishes its merged book whole when it
+  starts, and an image of it every minute), or a
   recorder's book
   snapshot for an order-by-order venue (Kuru, KURU2, Perpl, Drake, Crystal).
   Those recorders publish one at startup, when a market joins, and every
@@ -72,7 +73,9 @@ unseeds it again, as below.
   live runtime ignores a recorder's later book snapshots. Venue snapshots are
   always applied.
 - **`LEVEL_UPDATES_TO_SEED` (30) level updates**, for venues that send a
-  snapshot only on subscribe (Coinbase, Bybit, OKX, Lighter), and only those.
+  snapshot only on subscribe (Coinbase, OKX, Lighter), and only those, plus
+  Bybit: its recorder has sent an image every minute since 2026-10-29, but a
+  replay of an older recording would wait for one that never comes.
   A venue that sends whole books of its own has one coming within the minute,
   so its feed waits rather than pricing against the levels that happen to have
   moved since the consumer connected; Binance's diff-depth stream sends level

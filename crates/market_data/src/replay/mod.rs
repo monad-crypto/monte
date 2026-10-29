@@ -25,6 +25,9 @@ pub(crate) use binance::load_test_packets as load_binance_test_packets;
 /// For the Binance recorder's own round-trip test.
 #[cfg(test)]
 pub(crate) use binance::replay_archive_file as replay_binance_archive_file;
+/// For the Bybit recorder's replay-seeding test.
+#[cfg(test)]
+pub(crate) use bybit::load_test_packets as load_bybit_test_packets;
 
 use crate::crystal::replay::CrystalHistoricalSource;
 use crate::kuru2::replay::Kuru2HistoricalSource;

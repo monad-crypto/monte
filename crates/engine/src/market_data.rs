@@ -140,8 +140,11 @@ impl SourceExchange {
     /// so it waits for that rather than seeding from `LEVEL_UPDATES_TO_SEED`
     /// level updates, which would price against only the levels that moved
     /// since the consumer connected. A venue that snapshots on subscribe
-    /// alone (Bybit, Coinbase, Lighter, OKX) has nothing to wait for, so its
-    /// level updates still seed.
+    /// alone (Coinbase, Lighter, OKX) has nothing to wait for, so its level
+    /// updates still seed. So do Bybit's: its recorder has archived and
+    /// published an image of its merged book every minute since 2026-10-29,
+    /// but a replay of an older recording would wait for one that never
+    /// comes.
     ///
     /// This asks what the feed can count on arriving, not who sends it or how
     /// it is tagged: Hyperliquid and HelloTrade send a whole book as every

@@ -305,7 +305,8 @@ Optional top-level config fields:
 - `websocket_url`
 - `spot_websocket_url`
 - `linear_websocket_url`
-- `orderbook_depth`
+- `orderbook_depths`: the book depths to merge, any of `1`, `50`, `200` and
+  `1000`
 
 Env overrides:
 
@@ -313,13 +314,14 @@ Env overrides:
 - `BYBIT_SPOT_WS_URL`
 - `BYBIT_LINEAR_WS_URL`
 - `BYBIT_PERP_WS_URL`
-- `BYBIT_ORDERBOOK_DEPTH`
+- `BYBIT_ORDERBOOK_DEPTHS`, comma-separated
 
 Defaults:
 
 - spot websocket: `wss://stream.bybit.com/v5/public/spot`
 - linear websocket: `wss://stream.bybit.com/v5/public/linear`
-- order book depth: `50`
+- order book depths: `1,50,200,1000`, merged into one book; see
+  `src/bybit/merged_book.rs`
 
 Output:
 

@@ -31,9 +31,15 @@
       "doc": "Bybit orderbook update id `u` when present."
     },
     {
+      "name": "bookDepth",
+      "type": ["null", "int"],
+      "default": null,
+      "doc": "The orderbook depth (1, 50, 200 or 1000) whose message made this book record; its sourceSequence and updateId are that message's. Null for trades, minute images, and records from before the recorder merged depths (2026-10-29), when every book record came from the single depth subscribed."
+    },
+    {
       "name": "timestampNs",
       "type": "long",
-      "doc": "Bybit event time converted from milliseconds to Unix epoch nanoseconds. Orderbook rows prefer matching-engine `cts` when present and otherwise use message `ts`; trade rows use trade fill time `T`."
+      "doc": "Bybit event time converted from milliseconds to Unix epoch nanoseconds. Orderbook rows prefer matching-engine `cts` when present and otherwise use message `ts`; minute images use the receive time; trade rows use trade fill time `T`."
     },
     {
       "name": "receivedTimestampNs",

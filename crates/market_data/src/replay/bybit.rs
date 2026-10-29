@@ -18,9 +18,33 @@ const ARCHIVE: LevelArchive = LevelArchive {
     trade_side: ArchivedTradeSide::Aggressor,
     // The venue's trades all printed on the book.
     book_trade_type: None,
-    // It snapshots only on subscribe.
-    seeds_from_snapshot: false,
+    // The recorder archives its merged book every minute. A recording from
+    // before it merged depths (2026-10-29) holds a venue snapshot only where
+    // the recorder subscribed, which seeds a replay starting within 15
+    // minutes of it.
+    seeds_from_snapshot: true,
 };
+
+/// Load packets from a Bybit archive under `market_data_root` as replay does,
+/// for the recorder's replay-seeding test.
+#[cfg(test)]
+pub(crate) fn load_test_packets(
+    market_data_root: &Path,
+    instrument: &InstrumentId,
+    start_ns: Timestamp,
+    end_ns: Timestamp,
+) -> Result<Vec<MarketDataPacket>> {
+    BybitHistoricalSource::new(None)?.load_packets(
+        market_data_root,
+        instrument,
+        start_ns,
+        end_ns,
+        false,
+        None,
+        #[cfg(feature = "profiling")]
+        None,
+    )
+}
 
 pub(crate) struct BybitHistoricalSource {
     markets: Vec<BybitMarketConfig>,

@@ -297,7 +297,9 @@ recording the simulation fixtures cut from.
   print through everything better, which is a whole side of the book.
 - Bybit, spot and perpetual. It sends changes, every 20 ms, after the trades
   they show: 502 of 523 matched spot BTCUSDT trades and 3,211 of 3,491
-  perpetual ones came first, and their changes followed within 31 ms.
+  perpetual ones came first, and their changes followed within 31 ms. Those
+  are 50-level recordings; since 2026-10-29 the recorder merges depths, and
+  the top of the book also changes every 10 ms.
 - OKX, spot and swap. It sends changes, every 100 ms, after its trades: all
   399 matched spot BTC-USDT trades came first, and 3,264 of 3,545 swap ones.
   Their changes followed within about 100 ms. The 281 swap matches the other way came 250 ms
