@@ -688,6 +688,7 @@ from the checked-in market data config:
   adds newly configured markets to the running recorder.
 - `BATCH_BLOCKS`: blocks per `eth_getLogs` request (default 100).
 - `AVRO_CODEC`: Avro OCF codec.
+- `AVRO_ZSTD_LEVEL`: optional zstandard level, 1 to 22 (default 3).
 - `MARKET_DATA_SEGMENT_SPOOL`: required; `none` to run unregistered on purpose.
 - `RPC_TIMEOUT_SECS`: HTTP/websocket RPC timeout.
 
@@ -919,6 +920,7 @@ from the checked-in market data config:
 - `SEGMENT_SECONDS`: optional file rotation interval; defaults to 900.
 - `BATCH_BLOCKS`: blocks per log request (default 100).
 - `AVRO_CODEC`: Avro OCF codec.
+- `AVRO_ZSTD_LEVEL`: optional zstandard level, 1 to 22 (default 3).
 - `MARKET_DATA_SEGMENT_SPOOL`: required; `none` to run unregistered on purpose.
 - `PERPL_SEED_FROM_CHAIN`: set `false` to seed from the archive only.
 - `RPC_TIMEOUT_SECS`: HTTP/websocket RPC timeout.
@@ -1101,7 +1103,8 @@ it, mapping `<market_address>` to `CRYSTAL.<symbol>`. Crystal data is stored
 under `MARKET_DATA_ROOT/crystal`.
 
 Runtime controls, beyond the engine's (`START_BLOCK`, `END_BLOCK`, `FOLLOW`,
-`SEGMENT_SECONDS`, `BATCH_BLOCKS`, `AVRO_CODEC`, `MARKET_DATA_SEGMENT_SPOOL`
+`SEGMENT_SECONDS`, `BATCH_BLOCKS`, `AVRO_CODEC`, `AVRO_ZSTD_LEVEL`,
+`MARKET_DATA_SEGMENT_SPOOL`
 (required; `none` to run unregistered on purpose),
 `NATS_URL`):
 
@@ -1247,7 +1250,8 @@ and the segment catalog fall back to it, mapping `<market_address>` to
 `MARKET_DATA_ROOT/kuru2`.
 
 Runtime controls, beyond the engine's (`START_BLOCK`, `END_BLOCK`, `FOLLOW`,
-`SEGMENT_SECONDS`, `BATCH_BLOCKS`, `AVRO_CODEC`, `MARKET_DATA_SEGMENT_SPOOL`
+`SEGMENT_SECONDS`, `BATCH_BLOCKS`, `AVRO_CODEC`, `AVRO_ZSTD_LEVEL`,
+`MARKET_DATA_SEGMENT_SPOOL`
 (required; `none` to run unregistered on purpose),
 `NATS_URL`):
 

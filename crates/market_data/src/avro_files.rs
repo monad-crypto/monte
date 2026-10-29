@@ -226,16 +226,19 @@ fn write_finalized_segment_event(path: &Path, start_ns: i64, stop_ns: i64) -> Re
 ///
 /// Avro compresses each block on its own, so a small one gives the codec
 /// little to work with. Recording Binance beside the production recorder for
-/// five minutes, the same eleven markets over the same window, these blocks
-/// wrote 26% fewer bytes than apache-avro's 16 KB default, a larger saving
-/// than raising the compression level buys. Block length is part of the
-/// container framing, so a reader takes whatever size it finds and files
-/// written either way stay readable.
+/// five minutes, the same eleven markets over the same window, 256 KB blocks
+/// wrote 26% fewer bytes than apache-avro's 16 KB default. A megabyte adds
+/// only about 2% at zstd's default level, but the higher levels set by
+/// `AVRO_ZSTD_LEVEL` use it: rewriting six large exchange segments from
+/// 2026-10-28 at level 19 left 0.670 of their 16 KB-block bytes with 1 MB
+/// blocks, against 0.699 with 256 KB, in two thirds of the CPU time.
+/// Block length is part of the container framing, so a reader takes whatever
+/// size it finds and files written either way stay readable.
 ///
 /// The cost is buffering: a writer allocates this much up front and a hard
 /// kill loses whatever has not flushed. Recorders finalize their segments on
 /// SIGINT and SIGTERM, so only a kill -9 or a power loss reaches it.
-pub const AVRO_BLOCK_SIZE: usize = 256_000;
+pub const AVRO_BLOCK_SIZE: usize = 1_000_000;
 
 /// `MARKET_DATA_SEGMENT_SPOOL` value meaning "no spool, on purpose".
 pub const NO_SEGMENT_SPOOL: &str = "none";

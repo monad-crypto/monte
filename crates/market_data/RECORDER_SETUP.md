@@ -118,9 +118,15 @@ Notes:
   configured markets to the running websocket subscription and opens matching
   recorders. Removing markets or changing websocket/depth settings still requires
   a restart.
-- `AVRO_CODEC` defaults to `zstandard`. Codec support depends on the recorder.
-  The shared recorders accept `zstandard`, `zstd`, `deflate`, and `null`.
-  HelloTrade accepts `zstandard` and `null`.
+- `AVRO_CODEC` defaults to `zstandard`. Every recorder accepts `zstandard`,
+  `zstd`, `deflate`, and `null`.
+- `AVRO_ZSTD_LEVEL` sets the zstandard level, 1 to 22; unset uses zstd's
+  default, 3. Setting it with any other codec is a startup error. Level 19
+  writes about 20% fewer bytes than the default on exchange order books, for
+  roughly ten times the compression CPU (about 0.2 of a core across every
+  recorder in the busiest window measured). Compression runs on each
+  recorder's writer thread, so it never holds up the feed, and zstd reads
+  back at the same speed whatever the level.
 - Prefer venue-specific config variables such as
   `BINANCE_MARKET_DATA_CONFIG` over the generic `MARKET_DATA_CONFIG` when more
   than one recorder is supervised from the same environment.
@@ -376,8 +382,8 @@ The default 11 perpetual markets use USDC-quoted instrument IDs such as
 
 Run `hellotrade_recorder` with `HELLOTRADE_MARKET_DATA_CONFIG`,
 `MARKET_DATA_ROOT`, and `SEGMENT_SECONDS=900`. No API key is required.
-`RUN_SECONDS` bounds a diagnostic run. `AVRO_CODEC` supports `zstandard` and
-`null`. The production service restarts on disconnect or stale feed, and SIGINT
+`RUN_SECONDS` bounds a diagnostic run. `AVRO_CODEC` and `AVRO_ZSTD_LEVEL` work
+as for the other recorders. The production service restarts on disconnect or stale feed, and SIGINT
 flushes and finalizes files. Reconnection skips the initial recent-trade snapshot
 until each symbol's zero-quantity boundary arrives, avoiding duplicate prints.
 

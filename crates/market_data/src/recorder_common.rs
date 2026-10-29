@@ -6,7 +6,7 @@
 
 use algo_mm_core::Side;
 use anyhow::{Context, Result, anyhow, bail, ensure};
-use apache_avro::{Codec, types::Value};
+use apache_avro::{Codec, ZstandardSettings, types::Value};
 use chrono::Utc;
 use serde_json::Value as JsonValue;
 use std::{collections::HashSet, env, time::Duration};
@@ -85,33 +85,64 @@ pub fn env_var_any(keys: &[&str]) -> Option<String> {
 pub enum AvroCodecChoice {
     Null,
     Deflate,
-    Zstandard,
+    /// `level` 0 is zstd's own default, level 3.
+    Zstandard {
+        level: u8,
+    },
 }
+
+/// The highest level zstd accepts.
+const MAX_ZSTD_LEVEL: u8 = 22;
 
 impl AvroCodecChoice {
     pub(crate) fn parse(value: &str) -> Result<Self> {
         match value.trim().to_ascii_lowercase().as_str() {
             "null" => Ok(Self::Null),
             "deflate" => Ok(Self::Deflate),
-            "zstandard" | "zstd" => Ok(Self::Zstandard),
+            "zstandard" | "zstd" => Ok(Self::Zstandard { level: 0 }),
             other => bail!("unsupported AVRO_CODEC {other}"),
         }
     }
 
-    /// `AVRO_CODEC`, defaulting to zstandard.
+    fn parse_zstd_level(value: &str) -> Result<u8> {
+        let level: u8 = value
+            .trim()
+            .parse()
+            .with_context(|| format!("invalid AVRO_ZSTD_LEVEL {value}"))?;
+        if level > MAX_ZSTD_LEVEL {
+            bail!("AVRO_ZSTD_LEVEL {level} is above zstd's maximum, {MAX_ZSTD_LEVEL}");
+        }
+        Ok(level)
+    }
+
+    /// `AVRO_CODEC`, defaulting to zstandard, at `AVRO_ZSTD_LEVEL` when set.
+    /// A level with any other codec is an error rather than ignored.
     pub fn from_env() -> Result<Self> {
-        env::var("AVRO_CODEC")
-            .ok()
-            .map(|value| Self::parse(&value))
-            .transpose()
-            .map(|choice| choice.unwrap_or(Self::Zstandard))
+        Self::from_values(
+            env::var("AVRO_CODEC").ok().as_deref(),
+            env::var("AVRO_ZSTD_LEVEL").ok().as_deref(),
+        )
+    }
+
+    fn from_values(codec: Option<&str>, zstd_level: Option<&str>) -> Result<Self> {
+        let choice = codec
+            .map(Self::parse)
+            .transpose()?
+            .unwrap_or(Self::Zstandard { level: 0 });
+        match (choice, zstd_level) {
+            (_, None) => Ok(choice),
+            (Self::Zstandard { .. }, Some(level)) => Ok(Self::Zstandard {
+                level: Self::parse_zstd_level(level)?,
+            }),
+            (_, Some(_)) => bail!("AVRO_ZSTD_LEVEL is set but AVRO_CODEC is not zstandard"),
+        }
     }
 
     pub fn codec(self) -> Codec {
         match self {
             Self::Null => Codec::Null,
             Self::Deflate => Codec::Deflate,
-            Self::Zstandard => Codec::Zstandard(Default::default()),
+            Self::Zstandard { level } => Codec::Zstandard(ZstandardSettings::new(level)),
         }
     }
 }
@@ -214,13 +245,37 @@ mod tests {
     fn codec_names_are_case_and_alias_tolerant() {
         assert_eq!(
             AvroCodecChoice::parse(" ZSTD ").unwrap(),
-            AvroCodecChoice::Zstandard
+            AvroCodecChoice::Zstandard { level: 0 }
         );
         assert_eq!(
             AvroCodecChoice::parse("Deflate").unwrap(),
             AvroCodecChoice::Deflate
         );
         assert!(AvroCodecChoice::parse("snappy").is_err());
+    }
+
+    #[test]
+    fn zstd_level_applies_only_to_zstandard() {
+        assert_eq!(
+            AvroCodecChoice::from_values(None, None).unwrap(),
+            AvroCodecChoice::Zstandard { level: 0 }
+        );
+        assert_eq!(
+            AvroCodecChoice::from_values(Some("zstandard"), Some("19")).unwrap(),
+            AvroCodecChoice::Zstandard { level: 19 }
+        );
+        assert_eq!(
+            AvroCodecChoice::from_values(None, Some("19"))
+                .unwrap()
+                .codec(),
+            Codec::Zstandard(ZstandardSettings::new(19))
+        );
+        for (codec, level) in [(None, "23"), (None, "high"), (Some("null"), "19")] {
+            assert!(
+                AvroCodecChoice::from_values(codec, Some(level)).is_err(),
+                "{codec:?} {level}"
+            );
+        }
     }
 
     #[test]

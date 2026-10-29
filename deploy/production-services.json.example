@@ -103,7 +103,8 @@
       "config_env": "OKX_MARKET_DATA_CONFIG",
       "config_path": "/srv/algo-mm/crates/market_data/config/okx-market-data.json",
       "extra_env": {
-        "SEGMENT_SECONDS": "900"
+        "SEGMENT_SECONDS": "900",
+        "AVRO_ZSTD_LEVEL": "19"
       }
     },
     {

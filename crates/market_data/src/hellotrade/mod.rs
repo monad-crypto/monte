@@ -12,7 +12,7 @@ use crate::live_publish::{
     live_updates_from_market_data_updates, new_publisher_session_id,
 };
 use anyhow::{Context, Result, bail, ensure};
-use apache_avro::{Codec, Schema};
+use apache_avro::Schema;
 use archive::Archive;
 use config::Config;
 use event::{MarketState, Payload};
@@ -63,11 +63,7 @@ impl Recording {
         let schema = Box::leak(Box::new(Schema::parse_str(include_str!(
             "../../schemas/hellotrade_market_event.avsc"
         ))?));
-        let codec = match env::var("AVRO_CODEC").as_deref().unwrap_or("zstandard") {
-            "null" => Codec::Null,
-            "zstandard" => Codec::Zstandard(Default::default()),
-            other => bail!("unsupported HelloTrade AVRO_CODEC {other}"),
-        };
+        let codec = crate::recorder_common::AvroCodecChoice::from_env()?.codec();
         let mut markets = HashMap::new();
         for market in &config.markets {
             markets.insert(
