@@ -59,12 +59,19 @@ pub(crate) struct SignedTransaction {
     pub(crate) raw: Vec<u8>,
     pub(crate) hash: String,
     pub(crate) nonce: u64,
+    /// What the transaction is charged for, at its effective gas price.
+    pub(crate) gas_limit: u64,
 }
 
 impl SignedTransaction {
-    pub(crate) fn new(raw: Vec<u8>, nonce: u64) -> Self {
+    pub(crate) fn new(raw: Vec<u8>, nonce: u64, gas_limit: u64) -> Self {
         let hash = hex_data(Keccak256::digest(&raw));
-        Self { raw, hash, nonce }
+        Self {
+            raw,
+            hash,
+            nonce,
+            gas_limit,
+        }
     }
 }
 
@@ -199,14 +206,14 @@ impl SyncSender {
     /// Send one signed transaction and block until it has a receipt, for
     /// startup work before the venue's own sending starts (see
     /// [`crate::resting_at_startup`]). A send that got no receipt is asked for
-    /// by hash until `wait` runs out; a refused one is an error. The receipt's
-    /// status is not checked: the caller reads the chain again.
+    /// by hash until `wait` runs out; a refused one is an error. Returns the
+    /// receipt without checking its status: the caller reads the chain again.
     pub(crate) fn send_and_await_receipt(
         &self,
         signed: SignedTransaction,
         label: &str,
         wait: Duration,
-    ) -> Result<(), EvmError> {
+    ) -> Result<serde_json::Value, EvmError> {
         let venue = self.venue;
         let hash = signed.hash.clone();
         let (done_tx, done_rx) = std::sync::mpsc::channel();
@@ -217,7 +224,7 @@ impl SyncSender {
             .recv_timeout(MAX_SEND_DURATION)
             .map_err(|_| EvmError::new(format!("{venue} {label} send did not return")))?;
         match outcome {
-            SendOutcome::Receipt(_) => Ok(()),
+            SendOutcome::Receipt(receipt) => Ok(receipt),
             SendOutcome::Refused(error) => Err(EvmError::new(format!(
                 "{venue} {label} refused: {}",
                 error.message
@@ -229,8 +236,8 @@ impl SyncSender {
                         "eth_getTransactionReceipt",
                         json!([hash]),
                     )?;
-                    if receipt.is_some() {
-                        return Ok(());
+                    if let Some(receipt) = receipt {
+                        return Ok(receipt);
                     }
                     if Instant::now() >= deadline {
                         return Err(EvmError::new(format!(
@@ -342,7 +349,7 @@ mod tests {
     }
 
     fn signed(nonce: u64) -> SignedTransaction {
-        SignedTransaction::new(vec![2, nonce as u8], nonce)
+        SignedTransaction::new(vec![2, nonce as u8], nonce, 21_000)
     }
 
     /// 10, 11 and 12 go out in parallel and 10 is rejected. 11 and 12 are already

@@ -10,6 +10,10 @@ pub(super) trait LiveVenue: ExecutionVenue + Sized {
     /// Names the venue in startup logs, e.g. `kuru`.
     fn venue_label(&self) -> String;
 
+    /// MON the venue's transactions have paid for gas so far; zero on a
+    /// venue that sends none.
+    fn gas_spent_mon(&self) -> f64;
+
     /// Venue bookkeeping a market-data packet implies, applied before the
     /// strategy sees it. Returns the order-event cycles of any fills it
     /// derives, for venues that learn of passive fills from market data.
@@ -646,14 +650,23 @@ impl<V: LiveVenue> LiveRuntime<V> {
         }
     }
 
+    /// The counts kept here, with the gas the venue has spent as of now.
+    fn status_diagnostics(&self) -> strategy_control::StrategyActionDiagnostics {
+        strategy_control::StrategyActionDiagnostics {
+            gas_spent_mon: self.runner.venue.gas_spent_mon(),
+            ..self.action_diagnostics
+        }
+    }
+
     fn publish_status_force(&mut self, comms: &strategy_control::StrategyComms, timestamp: u64) {
+        let diagnostics = self.status_diagnostics();
         let snapshot = next_status_snapshot(
             &self.runner.engine,
             self.last_metrics,
             &mut self.status_sequence,
             comms,
             timestamp,
-            self.action_diagnostics,
+            diagnostics,
         );
         publish_status_snapshot(comms, snapshot, &mut self.last_status_publish);
         self.status_dirty = false;
@@ -687,13 +700,14 @@ impl<V: LiveVenue> LiveRuntime<V> {
             .on_manual_control(timestamp)
             .map_err(|error| format!("{error:?}"))?;
         self.record_market_cycles(std::slice::from_ref(&cycle));
+        let diagnostics = self.status_diagnostics();
         let snapshot = next_status_snapshot(
             &self.runner.engine,
             self.last_metrics,
             &mut self.status_sequence,
             comms,
             timestamp,
-            self.action_diagnostics,
+            diagnostics,
         );
         Ok((
             strategy_control::accepted_response(message, snapshot),
@@ -718,7 +732,7 @@ impl<V: LiveVenue> LiveRuntime<V> {
         }
         for cycle in cycles {
             record_action_diagnostics(&mut self.action_diagnostics, &cycle.action_records);
-            record_fill_diagnostics(&mut self.action_diagnostics, cycle);
+            record_order_event_diagnostics(&mut self.action_diagnostics, cycle);
             self.last_metrics = cycle.metrics;
         }
         self.strategy_log.publish(order_event_cycle_log_entries(

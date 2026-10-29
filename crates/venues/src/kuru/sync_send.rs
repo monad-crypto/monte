@@ -25,6 +25,7 @@ pub(super) fn spawn(
         .expect("failed to build Kuru sync send HTTP client");
     let outcomes = KuruSendOutcomes {
         rpc: sender.rpc().clone(),
+        gas_spent: client.gas_spent.clone(),
         params,
         submitted_tx,
         event_tx,
@@ -52,13 +53,13 @@ pub(super) fn spawn(
                         continue;
                     }
                 };
-                let hash = signed.hash.clone();
+                let (hash, gas_limit) = (signed.hash.clone(), signed.gas_limit);
                 let label = request.request.internal_order_id.to_string();
                 let handler = outcomes.clone();
                 // Failing to start a send must not kill the signer: it would take
                 // graceful-shutdown cancels down with every later send.
                 if let Err(error) = sender.send(signed, label, move |outcome, timing| {
-                    handler.finish(hash, *request, outcome, timing)
+                    handler.finish(hash, gas_limit, *request, outcome, timing)
                 }) {
                     let _ = outcomes.fatal_tx.send(error.into());
                 }
@@ -72,6 +73,7 @@ pub(super) fn spawn(
 struct KuruSendOutcomes {
     /// The sender's client, for reading revert reasons.
     rpc: JsonRpc,
+    gas_spent: GasSpent,
     params: KuruOrderBookParams,
     submitted_tx: mpsc::Sender<SubmittedKuruTransaction>,
     event_tx: mpsc::Sender<TimedKuruOrderEvent>,
@@ -83,12 +85,15 @@ impl KuruSendOutcomes {
     fn finish(
         self,
         tx_hash: String,
+        gas_limit: u64,
         request: PendingKuruTransactionRequest,
         outcome: SendOutcome<KuruRpcTransactionReceipt>,
         action_timing: ActionLifecycleTimestamps,
     ) {
         match outcome {
             SendOutcome::Receipt(receipt) => {
+                self.gas_spent
+                    .charge(gas_limit, receipt.effective_gas_price.as_deref());
                 for internal_order_id in request.pending.internal_order_ids() {
                     let _ = self
                         .action_timing_tx
@@ -112,7 +117,7 @@ impl KuruSendOutcomes {
                     let _ = self.event_tx.send(TimedKuruOrderEvent::new(event, timing));
                 }
             }
-            SendOutcome::Unconfirmed => self.poll(tx_hash, request, action_timing),
+            SendOutcome::Unconfirmed => self.poll(tx_hash, gas_limit, request, action_timing),
             SendOutcome::Refused(error) => {
                 let _ = self.fatal_tx.send(error.into());
             }
@@ -122,6 +127,7 @@ impl KuruSendOutcomes {
     fn poll(
         self,
         tx_hash: String,
+        gas_limit: u64,
         request: PendingKuruTransactionRequest,
         action_timing: ActionLifecycleTimestamps,
     ) {
@@ -131,6 +137,7 @@ impl KuruSendOutcomes {
                 tx_hash,
                 pending: request.pending,
                 action_timing,
+                gas_limit,
             })
             .is_err()
         {
@@ -178,7 +185,7 @@ mod tests {
     }
 
     fn receipt(status: &str) -> Value {
-        json!({"result": {"transactionHash": "0x01", "status": status, "blockNumber": "0x10", "logs": []}})
+        json!({"result": {"transactionHash": "0x01", "status": status, "blockNumber": "0x10", "logs": [], "effectiveGasPrice": "0x64"}})
     }
 
     fn wait_for_events(
@@ -202,6 +209,7 @@ mod tests {
     ) -> KuruSendOutcomes {
         KuruSendOutcomes {
             rpc: JsonRpc::new("http://127.0.0.1:1", None).unwrap(),
+            gas_spent: GasSpent::default(),
             params: KuruOrderBookParams::new(1_000_000, 1_000_000, 6, 6),
             submitted_tx,
             event_tx: mpsc::channel().0,
@@ -235,6 +243,7 @@ mod tests {
 
         outcomes.poll(
             "0x0a".to_owned(),
+            KURU_CANCEL_GAS_LIMIT,
             pending_request(),
             ActionLifecycleTimestamps::default(),
         );
@@ -263,6 +272,10 @@ mod tests {
         assert!(event.timing.receipt_observed_ts.is_some());
         assert_eq!(event.timing.chain_block_ts, None);
         assert_eq!(client.poll_action_lifecycle_timestamps().len(), 1);
+        assert_eq!(
+            client.gas_spent().wei(),
+            u128::from(KURU_CANCEL_GAS_LIMIT) * 100
+        );
         server.join().unwrap();
     }
 
@@ -290,6 +303,10 @@ mod tests {
         let event = wait_for_events(&mut client, 1).remove(0);
 
         assert!(matches!(event.event, KuruOrderEvent::CancelRejected { .. }));
+        assert_eq!(
+            client.gas_spent().wei(),
+            u128::from(KURU_CANCEL_GAS_LIMIT) * 100
+        );
         let params = server.join().unwrap();
         assert_eq!(params[2], params[1], "resends the same signed bytes");
         let raw = decode_hex_data(params[1][0].as_str().unwrap()).unwrap();

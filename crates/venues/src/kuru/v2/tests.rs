@@ -380,6 +380,7 @@ fn receipt(success: bool, logs: Vec<KuruTransactionLog>) -> KuruTransactionRecei
         chain_block_ts: None,
         success,
         logs,
+        effective_gas_price: None,
     }
 }
 

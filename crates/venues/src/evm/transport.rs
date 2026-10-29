@@ -8,6 +8,7 @@
 
 use super::abi::address_word;
 use super::fees::{FeeCaps, GasFees};
+use super::gas_spent::GasSpent;
 use super::hex::{parse_contract_address, parse_hex_u64};
 use super::nonce::{NonceSequence, is_nonce_error, next_nonce_none_pending};
 pub(crate) use super::rpc::JsonRpc;
@@ -88,6 +89,11 @@ pub trait ChainTransport {
     fn behind(&self) -> bool {
         false
     }
+    /// What this transport's sends have spent on gas so far, kept up to date
+    /// as it polls.
+    fn gas_spent(&self) -> GasSpent {
+        GasSpent::default()
+    }
 }
 
 /// Private keys are supplied explicitly; this type deliberately has no Debug.
@@ -136,6 +142,7 @@ struct Pending {
     /// The newest block seen when it was signed. It lands in a later block,
     /// so polling may load up to this one without missing it.
     after_block: u64,
+    gas_limit: u64,
     state: SendState,
 }
 
@@ -181,6 +188,8 @@ pub struct RpcTransport {
     /// The newest block number seen; a transaction signed now lands after it.
     head: u64,
     pending: HashMap<String, Pending>,
+    /// Charged for each of this account's transactions as polling returns it.
+    gas_spent: GasSpent,
     timings: Vec<(String, ActionLifecycleTimestamps)>,
     /// The last poll left blocks it could have loaded for the next one.
     behind: bool,
@@ -266,6 +275,7 @@ impl RpcTransport {
             anchor: None,
             head: 0,
             pending: HashMap::new(),
+            gas_spent: GasSpent::default(),
             timings: Vec::new(),
             behind: false,
             fault: None,
@@ -501,7 +511,7 @@ impl ChainTransport for RpcTransport {
                 return Err(error(format!("{} transaction signing failed", self.venue)));
             }
         };
-        let signed = SignedTransaction::new(raw, nonce);
+        let signed = SignedTransaction::new(raw, nonce, gas_limit);
         let hash = signed.hash.clone();
         let (sent, waker, sent_hash) = (self.sent_tx.clone(), self.waker.clone(), hash.clone());
         let started = self
@@ -528,6 +538,7 @@ impl ChainTransport for RpcTransport {
             Pending {
                 submitted: Instant::now(),
                 after_block: self.head,
+                gas_limit,
                 state: SendState::InFlight,
             },
         );
@@ -667,7 +678,15 @@ impl ChainTransport for RpcTransport {
         // Do not advance any cursor or drop pending hashes until the full poll
         // succeeds. This permits retries without losing earlier blocks.
         for receipt in &output {
-            self.pending.remove(&receipt.transaction_hash);
+            if let Some(Pending {
+                gas_limit,
+                state: SendState::Executed(receipt),
+                ..
+            }) = self.pending.remove(&receipt.transaction_hash)
+            {
+                self.gas_spent
+                    .charge(gas_limit, receipt["effectiveGasPrice"].as_str());
+            }
         }
         self.anchor = anchor;
         if let Some(block) = loaded {
@@ -697,6 +716,10 @@ impl ChainTransport for RpcTransport {
 
     fn behind(&self) -> bool {
         self.behind
+    }
+
+    fn gas_spent(&self) -> GasSpent {
+        self.gas_spent.clone()
     }
 }
 

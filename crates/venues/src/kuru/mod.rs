@@ -4,6 +4,7 @@ use crate::evm::abi::{
     word_to_u64, word_to_u128,
 };
 use crate::evm::fees::{self, FeeCaps, GasFees};
+use crate::evm::gas_spent::GasSpent;
 use crate::evm::hex::{decode_hex_data, parse_evm_address, parse_hex_u64};
 use crate::evm::nonce::{NonceSequence, next_nonce_none_pending};
 use crate::evm::rpc::{JsonRpc, RpcCallError};
@@ -1090,6 +1091,8 @@ pub struct KuruTransactionReceipt {
     pub chain_block_ts: Option<Timestamp>,
     pub success: bool,
     pub logs: Vec<KuruTransactionLog>,
+    /// Wei per gas the transaction paid, as the receipt reports it.
+    pub effective_gas_price: Option<String>,
 }
 
 const KURU_ASYNC_COMMAND_QUEUE_CAPACITY: usize = 4096;
@@ -1110,6 +1113,7 @@ struct SubmittedKuruTransaction {
     tx_hash: String,
     pending: PendingKuruTransaction,
     action_timing: ActionLifecycleTimestamps,
+    gas_limit: u64,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -1119,6 +1123,7 @@ struct PendingSubmittedKuruTransaction {
     action_timing_sent: bool,
     /// When to stop polling and report the transaction as unconfirmed.
     poll_deadline: Instant,
+    gas_limit: u64,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -1140,6 +1145,7 @@ pub struct KuruAsyncExecutionClient {
     event_rx: mpsc::Receiver<TimedKuruOrderEvent>,
     action_timing_rx: mpsc::Receiver<TimedActionLifecycle>,
     fatal_rx: mpsc::Receiver<KuruClientError>,
+    gas_spent: GasSpent,
     _send_handle: JoinHandle<()>,
     _receipt_handle: JoinHandle<()>,
 }
@@ -1147,6 +1153,7 @@ pub struct KuruAsyncExecutionClient {
 impl KuruAsyncExecutionClient {
     pub fn new(transaction_client: KuruRpcTransactionClient, params: KuruOrderBookParams) -> Self {
         let receipt_client = transaction_client.receipt_client();
+        let gas_spent = transaction_client.gas_spent.clone();
         let (command_tx, command_rx) = mpsc::sync_channel(KURU_ASYNC_COMMAND_QUEUE_CAPACITY);
         let (submitted_tx, submitted_rx) = mpsc::channel();
         let (event_tx, event_rx) = mpsc::channel();
@@ -1186,6 +1193,7 @@ impl KuruAsyncExecutionClient {
             event_rx,
             action_timing_rx,
             fatal_rx,
+            gas_spent,
             _send_handle: send_handle,
             _receipt_handle: receipt_handle,
         }
@@ -1213,6 +1221,11 @@ impl Drop for KuruAsyncExecutionClient {
 }
 
 impl KuruAsyncExecutionClient {
+    /// What this client's sends, its startup calls included, have spent on gas.
+    pub fn gas_spent(&self) -> &GasSpent {
+        &self.gas_spent
+    }
+
     /// Answer an action without sending it, timing it so the caller does not
     /// keep holding its action record for a send that never happens.
     fn answer_locally(&mut self, event: KuruOrderEvent) {
@@ -1401,6 +1414,7 @@ fn run_kuru_receipt_worker(
                             action_timing: submitted.action_timing,
                             action_timing_sent: false,
                             poll_deadline: Instant::now() + KURU_RECEIPT_POLL_TIMEOUT,
+                            gas_limit: submitted.gas_limit,
                         },
                     );
                 }
@@ -1437,6 +1451,9 @@ fn run_kuru_receipt_worker(
             match client.transaction_receipt(&tx_hash, receipt_poll_start_ts) {
                 Ok(Some(receipt)) => {
                     if let Some(pending) = pending_by_hash.remove(&tx_hash) {
+                        client
+                            .gas_spent
+                            .charge(pending.gas_limit, receipt.effective_gas_price.as_deref());
                         let timing = ResponseLifecycleTimestamps {
                             receipt_observed_ts: Some(receipt.timestamp),
                             chain_block_ts: receipt.chain_block_ts,
@@ -1525,6 +1542,7 @@ fn drain_submitted_kuru_transactions(
                         action_timing: submitted.action_timing,
                         action_timing_sent: false,
                         poll_deadline: Instant::now() + KURU_RECEIPT_POLL_TIMEOUT,
+                        gas_limit: submitted.gas_limit,
                     },
                 );
             }
@@ -1716,6 +1734,8 @@ pub struct KuruRpcTransactionClient {
     gas_limit: Option<u64>,
     fees: GasFees,
     poll_limit: usize,
+    /// Charged for every transaction this client and its senders land.
+    gas_spent: GasSpent,
     /// The nonce after this client's startup calls. The live sender starts
     /// from it, rather than from a node's pending count, which can lag a
     /// transaction just sent (see `evm::nonce`).
@@ -1738,6 +1758,7 @@ impl KuruRpcTransactionClient {
             gas_limit: config.gas_limit,
             fees,
             poll_limit: config.poll_limit.max(1),
+            gas_spent: GasSpent::default(),
             startup_next_nonce: None,
         })
     }
@@ -1755,7 +1776,7 @@ impl KuruRpcTransactionClient {
     }
 
     fn receipt_client(&self) -> KuruRpcReceiptClient {
-        KuruRpcReceiptClient::new(self.rpc.clone(), self.poll_limit)
+        KuruRpcReceiptClient::new(self.rpc.clone(), self.poll_limit, self.gas_spent.clone())
     }
 
     pub fn fetch_orderbook_params(
@@ -1819,11 +1840,11 @@ impl KuruRpcTransactionClient {
         let signed = self.sign_transaction(&request, nonce)?;
         // Taken once signed: a send that may have reached the node holds it.
         self.startup_next_nonce = Some(nonce + 1);
-        SyncSender::new("Kuru", self.rpc.url(), NonceSequence::default())?.send_and_await_receipt(
-            signed,
-            label,
-            STARTUP_RECEIPT_WAIT,
-        )?;
+        let gas_limit = signed.gas_limit;
+        let receipt = SyncSender::new("Kuru", self.rpc.url(), NonceSequence::default())?
+            .send_and_await_receipt(signed, label, STARTUP_RECEIPT_WAIT)?;
+        self.gas_spent
+            .charge(gas_limit, receipt["effectiveGasPrice"].as_str());
         Ok(())
     }
 
@@ -1879,20 +1900,23 @@ impl KuruRpcTransactionClient {
             data: request.data.clone(),
         };
         let raw = self.signer.sign_eip1559(&transaction)?;
-        Ok(SignedTransaction::new(raw, nonce))
+        Ok(SignedTransaction::new(raw, nonce, gas_limit))
     }
 }
 
 struct KuruRpcReceiptClient {
     rpc: JsonRpc,
     poll_limit: usize,
+    /// Charged for each transaction whose receipt this client finds.
+    gas_spent: GasSpent,
 }
 
 impl KuruRpcReceiptClient {
-    fn new(rpc: JsonRpc, poll_limit: usize) -> Self {
+    fn new(rpc: JsonRpc, poll_limit: usize, gas_spent: GasSpent) -> Self {
         Self {
             rpc,
             poll_limit: poll_limit.max(1),
+            gas_spent,
         }
     }
 
@@ -1946,6 +1970,7 @@ struct KuruRpcTransactionReceipt {
     #[serde(rename = "blockNumber")]
     block_number: Option<String>,
     logs: Vec<KuruRpcLog>,
+    effective_gas_price: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -1966,6 +1991,7 @@ impl KuruRpcTransactionReceipt {
             receipt_poll_start_ts,
             chain_block_ts,
             success: self.status == "0x1",
+            effective_gas_price: self.effective_gas_price,
             logs: self
                 .logs
                 .into_iter()
@@ -2896,6 +2922,7 @@ mod tests {
             action_timing: ActionLifecycleTimestamps::default(),
             action_timing_sent: false,
             poll_deadline: deadline,
+            gas_limit: 0,
         }
     }
 
@@ -3599,6 +3626,7 @@ mod tests {
             chain_block_ts: None,
             success,
             logs,
+            effective_gas_price: None,
         }
     }
 

@@ -20,8 +20,14 @@ pub(crate) struct StrategyActionDiagnostics {
     pub(crate) submit_actions_sent: u64,
     pub(crate) cancel_actions_sent: u64,
     pub(crate) fills: u64,
+    /// Orders the venue rejected, replacement orders included; refused
+    /// cancels are not counted.
+    pub(crate) rejects: u64,
     /// Quote amount filled, `price * quantity` summed over every fill.
     pub(crate) fill_volume_quote: f64,
+    /// MON this run's transactions have paid for gas, read from the venue
+    /// when the status is built.
+    pub(crate) gas_spent_mon: f64,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -49,7 +55,9 @@ pub(crate) struct StrategyStatusSnapshot {
     pub(crate) submit_actions_sent: u64,
     pub(crate) cancel_actions_sent: u64,
     pub(crate) fills: u64,
+    pub(crate) rejects: u64,
     pub(crate) fill_volume_quote: f64,
+    pub(crate) gas_spent_mon: f64,
     /// False while a feed is still waiting for its first snapshot, which is
     /// also why the strategy is submitting nothing.
     pub(crate) feeds_valid: bool,
@@ -148,7 +156,9 @@ pub(crate) fn build_status_snapshot(
         submit_actions_sent: action_diagnostics.submit_actions_sent,
         cancel_actions_sent: action_diagnostics.cancel_actions_sent,
         fills: action_diagnostics.fills,
+        rejects: action_diagnostics.rejects,
         fill_volume_quote: action_diagnostics.fill_volume_quote,
+        gas_spent_mon: action_diagnostics.gas_spent_mon,
         feeds_valid: engine.feeds_valid(),
         feeds: feed_snapshots(engine),
         actors: actor_snapshots(engine),

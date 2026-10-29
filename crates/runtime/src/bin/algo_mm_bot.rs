@@ -795,18 +795,23 @@ fn record_action_diagnostics(
     }
 }
 
-/// Counted from the fills the order manager applied, so a duplicate the venue
-/// resends is not counted twice.
-fn record_fill_diagnostics(
+/// Counted from the events the order manager applied, so a duplicate the
+/// venue resends is not counted twice.
+fn record_order_event_diagnostics(
     diagnostics: &mut strategy_control::StrategyActionDiagnostics,
     cycle: &StrategyEngineOrderEventCycle,
 ) {
-    if let Some(OrderEvent::Filled {
-        price, quantity, ..
-    }) = &cycle.applied_order_event
-    {
-        diagnostics.fills = diagnostics.fills.saturating_add(1);
-        diagnostics.fill_volume_quote += price * quantity;
+    match &cycle.applied_order_event {
+        Some(OrderEvent::Filled {
+            price, quantity, ..
+        }) => {
+            diagnostics.fills = diagnostics.fills.saturating_add(1);
+            diagnostics.fill_volume_quote += price * quantity;
+        }
+        Some(OrderEvent::Rejected { .. }) => {
+            diagnostics.rejects = diagnostics.rejects.saturating_add(1);
+        }
+        _ => {}
     }
 }
 
@@ -1063,7 +1068,7 @@ impl ShadowRuntime {
         }
         for cycle in cycles {
             record_action_diagnostics(&mut self.action_diagnostics, &cycle.action_records);
-            record_fill_diagnostics(&mut self.action_diagnostics, cycle);
+            record_order_event_diagnostics(&mut self.action_diagnostics, cycle);
             self.last_metrics = cycle.metrics;
         }
         self.strategy_log.publish(order_event_cycle_log_entries(
@@ -3108,7 +3113,7 @@ mod tests {
     }
 
     #[test]
-    fn fill_diagnostics_count_only_applied_fills() {
+    fn order_event_diagnostics_count_applied_fills_and_rejects() {
         let filled = |price: f64, quantity: f64| OrderEvent::Filled {
             timestamp: 10,
             internal_order_id: "client-1".into(),
@@ -3126,11 +3131,19 @@ mod tests {
             order_event_cycle(None),
             order_event_cycle(Some(cancel_rejected("client-1"))),
             order_event_cycle(Some(filled(4.0, 0.5))),
+            order_event_cycle(Some(OrderEvent::Rejected {
+                timestamp: 10,
+                internal_order_id: "client-2".into(),
+                reason: "post-only order would cross".to_owned(),
+                transaction_hash: None,
+            })),
         ] {
-            record_fill_diagnostics(&mut diagnostics, &cycle);
+            record_order_event_diagnostics(&mut diagnostics, &cycle);
         }
         assert_eq!(diagnostics.fills, 2);
         assert_eq!(diagnostics.fill_volume_quote, 8.0);
+        // A cancel the venue refused is not a rejected order.
+        assert_eq!(diagnostics.rejects, 1);
     }
 
     #[test]

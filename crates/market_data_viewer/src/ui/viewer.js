@@ -473,7 +473,7 @@ function markStrategyPanelInteraction() {
   strategyPanelInteractionUntil = Date.now() + 1000;
 }
 
-const STRATEGY_GRID_COLUMNS = 15;
+const STRATEGY_GRID_COLUMNS = 17;
 
 const TELEMETRY_SORT_ORDER = { Online: 0, Stale: 1, Offline: 2, Unknown: 3 };
 
@@ -497,7 +497,9 @@ const STRATEGY_SORT_VALUES = {
   submits: strategy => finiteOrNull(strategy.submit_actions_sent ?? 0),
   cancels: strategy => finiteOrNull(strategy.cancel_actions_sent ?? 0),
   fills: strategy => finiteOrNull(strategy.fills ?? 0),
+  rejects: strategy => finiteOrNull(strategy.rejects),
   volume: strategy => finiteOrNull(strategy.fill_volume_quote ?? 0),
+  gas: strategy => finiteOrNull(strategy.gas_spent_mon),
   errors: strategy => strategyErrorCounts.get(strategy.strategy_id) || 0,
 };
 
@@ -624,7 +626,9 @@ function renderStrategyRow(strategy) {
     <td class="num">${escapeHtml(formatInteger(strategy.submit_actions_sent ?? 0))}</td>
     <td class="num">${escapeHtml(formatInteger(strategy.cancel_actions_sent ?? 0))}</td>
     <td class="num">${escapeHtml(formatInteger(strategy.fills ?? 0))}</td>
+    <td class="num">${escapeHtml(formatInteger(strategy.rejects))}</td>
     <td class="num">${escapeHtml(formatMaybeNumber(strategy.fill_volume_quote ?? 0))}</td>
+    <td class="num">${escapeHtml(formatRounded(strategy.gas_spent_mon))}</td>
     <td class="num col-errors${strategyErrorCounts.get(strategy.strategy_id) > 0 ? " has-errors" : ""}">${strategyErrorCounts.get(strategy.strategy_id) || 0}</td>
     <td class="col-controls">
       <div class="strategy-row-controls">
@@ -1262,6 +1266,12 @@ function formatMaybeNumber(value) {
 function formatInteger(value) {
   if (value == null || !Number.isFinite(Number(value))) return "";
   return String(Math.trunc(Number(value)));
+}
+
+/// To the nearest integer, where `formatInteger` truncates.
+function formatRounded(value) {
+  if (value == null || !Number.isFinite(Number(value))) return "";
+  return String(Math.round(Number(value)));
 }
 
 function formatDuration(ms) {

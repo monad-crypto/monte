@@ -7,6 +7,7 @@
 //! they arrive, when each request went out, and, at most once, a fatal error
 //! that latches the venue unhealthy.
 
+use crate::evm::gas_spent::GasSpent;
 use algo_mm_core::{ActionLifecycleTimestamps, InternalOrderId, Timestamp};
 use algo_mm_execution::{
     CancelOrderRequest, ExecutionError, ExecutionVenue, OrderEvent, ReplaceOrderRequest,
@@ -151,6 +152,8 @@ pub struct WorkerVenue {
     defers_action_records: bool,
     fatal: Receiver<ExecutionError>,
     health: Option<ExecutionError>,
+    /// What the worker's sends have spent on gas; zero on a venue without gas.
+    gas_spent: GasSpent,
     worker: Option<JoinHandle<()>>,
 }
 
@@ -184,6 +187,7 @@ impl WorkerVenue {
             defers_action_records: false,
             fatal,
             health: None,
+            gas_spent: GasSpent::default(),
             worker: Some(worker),
         })
     }
@@ -193,6 +197,17 @@ impl WorkerVenue {
     pub(crate) fn deferring_action_records(mut self) -> Self {
         self.defers_action_records = true;
         self
+    }
+
+    /// Report `gas_spent`, which the worker's sends add to.
+    pub(crate) fn with_gas_spent(mut self, gas_spent: GasSpent) -> Self {
+        self.gas_spent = gas_spent;
+        self
+    }
+
+    /// What the worker's sends have spent on gas so far.
+    pub fn gas_spent(&self) -> &GasSpent {
+        &self.gas_spent
     }
 
     /// The venue's name, e.g. `Crystal`.

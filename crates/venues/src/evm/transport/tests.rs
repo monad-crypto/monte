@@ -66,13 +66,15 @@ fn header(block: u64) -> Value {
 
 fn executed(hash: &str, block: u64, status: &str) -> Value {
     json!({"blockNumber":format!("0x{block:x}"),"blockHash":block_hash(block),
-        "transactionIndex":"0x0","transactionHash":hash,"status":status,"logs":[]})
+        "transactionIndex":"0x0","transactionHash":hash,"status":status,"logs":[],
+        "effectiveGasPrice":"0x64"})
 }
 
 fn pending(after_block: u64, state: SendState) -> Pending {
     Pending {
         submitted: Instant::now(),
         after_block,
+        gas_limit: 300_000,
         state,
     }
 }
@@ -91,7 +93,7 @@ fn a_sync_receipt_is_returned_once_polling_reaches_its_block() {
     wait(&done);
     let params = server.join().unwrap();
     let raw = crate::evm::hex::decode_hex_data(params[0][0].as_str().unwrap()).unwrap();
-    assert_eq!(SignedTransaction::new(raw, 0).hash, hash);
+    assert_eq!(SignedTransaction::new(raw, 0, 300_000).hash, hash);
 
     // The send went unanswered, so polling asks for the receipt by hash.
     let (url, server) = mock_rpc(vec![
@@ -112,6 +114,8 @@ fn a_sync_receipt_is_returned_once_polling_reaches_its_block() {
     assert_eq!(receipts[0].transaction_hash, hash);
     assert!(receipts[0].success);
     assert!(client.pending.is_empty());
+    // Charged for its gas limit, not the gas it used.
+    assert_eq!(client.gas_spent().wei(), 300_000 * 100);
     assert_eq!(client.next_block, 11);
     let timings = client.send_timings();
     assert_eq!(timings.len(), 1);
@@ -146,6 +150,8 @@ fn a_receipt_from_the_send_needs_no_receipt_call() {
     assert_eq!(receipts.len(), 1);
     assert!(!receipts[0].success);
     assert!(client.pending.is_empty());
+    // A reverted transaction still pays for its gas.
+    assert_eq!(client.gas_spent().wei(), 300_000 * 100);
     server.join().unwrap();
 }
 
@@ -183,6 +189,7 @@ fn a_partial_sync_receipt_is_fetched_in_full() {
     let receipts = client.poll().unwrap();
     assert_eq!(receipts.len(), 1);
     assert!(receipts[0].success);
+    assert_eq!(client.gas_spent().wei(), 300_000 * 100);
     server.join().unwrap();
 }
 
@@ -516,7 +523,12 @@ fn first_send_hash(data: Vec<u8>, gas_limit: u64) -> String {
         value: 0,
         data,
     };
-    SignedTransaction::new(client.signer.sign_eip1559(&transaction).unwrap(), 0).hash
+    SignedTransaction::new(
+        client.signer.sign_eip1559(&transaction).unwrap(),
+        0,
+        gas_limit,
+    )
+    .hash
 }
 
 /// Startup cancels return once polling has their receipts, and nothing they

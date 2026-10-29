@@ -315,6 +315,7 @@ mod tests {
             chain_block_ts: None,
             success,
             logs,
+            effective_gas_price: None,
         }
     }
 

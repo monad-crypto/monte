@@ -29,6 +29,10 @@ impl LiveVenue for WorkerLiveExecutionVenue {
         self.inner().name().to_ascii_lowercase()
     }
 
+    fn gas_spent_mon(&self) -> f64 {
+        self.inner().gas_spent().mon()
+    }
+
     /// Nothing to do. These venues report maker fills themselves (Crystal and
     /// Perpl from their own log polling, HelloTrade from execution reports), so
     /// deriving fills from market data as Kuru does would count each twice.

@@ -104,6 +104,10 @@ impl LiveVenue for KuruLiveVenue {
         "kuru".to_owned()
     }
 
+    fn gas_spent_mon(&self) -> f64 {
+        self.inner.client().inner().gas_spent().mon()
+    }
+
     /// Forget orders market data explicitly removes, so cancels of them are
     /// expired locally; and turn trades against our orders into passive fills,
     /// which Kuru receipts do not report.

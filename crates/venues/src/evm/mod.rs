@@ -6,6 +6,7 @@
 pub mod abi;
 pub mod eip712;
 pub mod fees;
+pub mod gas_spent;
 pub mod hex;
 pub mod live;
 pub(crate) mod nonce;

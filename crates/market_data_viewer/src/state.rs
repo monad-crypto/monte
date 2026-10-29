@@ -403,8 +403,15 @@ pub(crate) struct ViewerStrategy {
     pub(crate) cancel_actions_sent: u64,
     #[serde(default)]
     pub(crate) fills: u64,
+    /// `None` from a strategy that predates reject reporting.
+    #[serde(default)]
+    pub(crate) rejects: Option<u64>,
     #[serde(default)]
     pub(crate) fill_volume_quote: f64,
+    /// `None` from a strategy that predates gas reporting, so the grid shows
+    /// nothing rather than zero.
+    #[serde(default)]
+    pub(crate) gas_spent_mon: Option<f64>,
     /// A publisher that predates feed validity reports nothing here, and a
     /// strategy it runs is not being held back, so the default is valid.
     #[serde(default = "feeds_valid_default")]

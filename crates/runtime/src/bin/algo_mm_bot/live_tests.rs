@@ -45,6 +45,10 @@ impl LiveVenue for ThreadedVenue {
         "threaded".to_owned()
     }
 
+    fn gas_spent_mon(&self) -> f64 {
+        0.0
+    }
+
     fn on_market_data_packet(
         _runner: &mut LiveRunner<Self>,
         _packet: &MarketDataPacket,

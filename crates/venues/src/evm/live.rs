@@ -15,6 +15,7 @@
 //! can safely treat it as rejected. Only an unhealthy venue is fatal, and so is
 //! a run of consecutive poll failures.
 
+use super::gas_spent::GasSpent;
 use super::transport::SendWaker;
 use crate::worker::{
     COMMAND_CAPACITY, CommandQueue, QueueError, WorkerCommand, WorkerOutput, WorkerVenue,
@@ -66,6 +67,8 @@ pub trait PolledVenue: ExecutionVenue {
     fn behind(&self) -> bool;
     /// Call `waker` whenever a send returns.
     fn on_send_done(&mut self, waker: SendWaker);
+    /// What the venue's sends have spent on gas so far.
+    fn gas_spent(&self) -> GasSpent;
 }
 
 /// Start `venue` on a worker thread named `thread_name`; `name` labels its
@@ -83,6 +86,7 @@ where
     let inputs = Arc::new(inputs);
     // Weak, so dropping the venue still closes the queue and stops the worker.
     let waker: Weak<SyncSender<Input>> = Arc::downgrade(&inputs);
+    let gas_spent = venue.gas_spent();
     venue.on_send_done(Arc::new(move || {
         if let Some(inputs) = waker.upgrade() {
             // A full queue already keeps the worker busy; its next poll
@@ -100,7 +104,7 @@ where
         }
         .run(input_rx)
     })
-    .map(WorkerVenue::deferring_action_records)
+    .map(|worker| worker.deferring_action_records().with_gas_spent(gas_spent))
 }
 
 enum Input {

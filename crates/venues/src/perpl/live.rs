@@ -2,6 +2,7 @@
 //! (see [`crate::evm::live`]).
 
 use super::{ChainTransport, PerplExecutionVenue};
+use crate::evm::gas_spent::GasSpent;
 use crate::evm::live::{PolledVenue, spawn_live_venue};
 use crate::evm::transport::SendWaker;
 use crate::worker::WorkerVenue;
@@ -43,5 +44,9 @@ impl<T: ChainTransport> PolledVenue for PerplExecutionVenue<T> {
 
     fn on_send_done(&mut self, waker: SendWaker) {
         self.transport_mut().on_send_done(waker);
+    }
+
+    fn gas_spent(&self) -> GasSpent {
+        self.transport().gas_spent()
     }
 }
