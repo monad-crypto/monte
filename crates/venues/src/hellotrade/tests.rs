@@ -748,7 +748,7 @@ async fn serve(
 
 /// A local stand-in for HelloTrade's REST reads: answers each path with its
 /// scripted reply, which a test can change while the venue runs. The account
-/// starts flat.
+/// starts flat, and leverage updates are accepted.
 struct RestMock {
     url: String,
     replies: Arc<Mutex<HashMap<&'static str, Value>>>,
@@ -756,13 +756,16 @@ struct RestMock {
 
 impl RestMock {
     fn start() -> Self {
-        use std::io::{BufRead, BufReader, Write};
+        use std::io::{BufRead, BufReader, Read, Write};
         let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         let url = format!("http://{}", listener.local_addr().unwrap());
-        let replies = Arc::new(Mutex::new(HashMap::from([(
-            "account_summary",
-            json!({"assetPositions": []}),
-        )])));
+        let replies = Arc::new(Mutex::new(HashMap::from([
+            ("account_summary", json!({"assetPositions": []})),
+            (
+                "update_leverage",
+                json!({"command_id": 1, "status": "Submitted"}),
+            ),
+        ])));
         let shared = replies.clone();
         thread::spawn(move || {
             for stream in listener.incoming() {
@@ -770,12 +773,20 @@ impl RestMock {
                 let mut reader = BufReader::new(stream.try_clone().unwrap());
                 let mut request_line = String::new();
                 reader.read_line(&mut request_line).unwrap();
+                let mut length = 0;
                 loop {
                     let mut header = String::new();
                     if reader.read_line(&mut header).unwrap() <= 2 {
                         break;
                     }
+                    if let Some((name, value)) = header.split_once(':')
+                        && name.eq_ignore_ascii_case("content-length")
+                    {
+                        length = value.trim().parse().unwrap();
+                    }
                 }
+                // Drain a POST body, so closing does not reset the connection.
+                reader.read_exact(&mut vec![0; length]).unwrap();
                 let path = request_line.split(' ').nth(1).unwrap_or_default();
                 let route = path.trim_start_matches('/').split('?').next().unwrap();
                 let reply = shared.lock().unwrap().get(route).cloned();
@@ -809,6 +820,7 @@ fn live_config(url: &str, rest: &RestMock) -> HelloTradeLiveConfig {
         vault_domain: HelloTradeNetwork::Mainnet.vault_domain(),
         private_key_hex: KEY.to_owned(),
         fees: HelloTradeFeeRates::default(),
+        leverage: 5,
     }
 }
 

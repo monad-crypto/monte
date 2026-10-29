@@ -1435,6 +1435,7 @@ fn hellotrade_runtime_json(venue: &str) -> String {
 const HELLOTRADE_VENUE: &str = r#"    "instrument": "HELLOTRADE.BTCUSDCP",
     "tick_size": 0.5,
     "native_id": "BTC",
+    "leverage": 5,
     "max_order_quantity": 0.1"#;
 
 #[test]

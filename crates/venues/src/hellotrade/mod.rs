@@ -3,8 +3,7 @@
 //! with no gas. See `live.rs` for the session and `orders.rs` for how
 //! requests and execution reports map to order events.
 //!
-//! Orders are cross margin at the account's current leverage; the venue
-//! manages neither.
+//! Orders are cross margin, at the leverage startup sets for the instrument.
 
 mod instrument;
 mod live;

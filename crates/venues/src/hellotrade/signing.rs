@@ -1,5 +1,6 @@
-//! HelloTrade's signed payloads: an EIP-712 `Order` or `OrderCancel` over the
-//! vault domain, or an EIP-191 message for authentication and mass cancels.
+//! HelloTrade's signed payloads: an EIP-712 `Order`, `OrderCancel`, or
+//! `LeverageUpdate` over the vault domain, or an EIP-191 message for
+//! authentication and mass cancels.
 //!
 //! Every request carries `{sig, payload}`: the signature over the struct, and
 //! the struct ABI-encoded behind a one-byte type discriminator.
@@ -13,10 +14,12 @@ use serde_json::{Value, json};
 const ORDER_TYPE: &str = "Order(address account,uint32 market,int256 size,uint256 limitPrice,uint256 nonce,uint256 deadline,uint256 flags)";
 const ORDER_CANCEL_TYPE: &str =
     "OrderCancel(address account,uint32 market,uint64 orderId,uint256 nonce,uint256 deadline)";
+const LEVERAGE_UPDATE_TYPE: &str = "LeverageUpdate(address account,uint32 market,uint32 leverage,uint256 flags,uint256 nonce,uint256 deadline)";
 
 const PLACE_ORDER_PAYLOAD: u8 = 0;
 const ORDER_CANCEL_PAYLOAD: u8 = 1;
 const SIMPLE_SIGNATURE_PAYLOAD: u8 = 2;
+const LEVERAGE_UPDATE_PAYLOAD: u8 = 4;
 
 /// An order's signed fields. `flags` is always 0 here: cross margin, not
 /// reduce-only, unmanaged, `Limit` (post-only is not signed).
@@ -98,6 +101,26 @@ impl HelloTradeSigner {
             uint_word(u128::from(deadline)),
         ];
         self.typed(ORDER_CANCEL_PAYLOAD, ORDER_CANCEL_TYPE, &fields)
+    }
+
+    /// Set the market's cross-margin leverage, signed in hundredths (500 is
+    /// 5x). `flags` 0 selects cross margin.
+    pub(crate) fn leverage_update(
+        &self,
+        market: u32,
+        leverage_hundredths: u32,
+        nonce: u64,
+        deadline: u64,
+    ) -> Result<SignedPayload, String> {
+        let fields = [
+            address_word(&self.account),
+            uint_word(u128::from(market)),
+            uint_word(u128::from(leverage_hundredths)),
+            uint_word(0),
+            uint_word(u128::from(nonce)),
+            uint_word(u128::from(deadline)),
+        ];
+        self.typed(LEVERAGE_UPDATE_PAYLOAD, LEVERAGE_UPDATE_TYPE, &fields)
     }
 
     /// The EIP-191 signature `authenticate` and `cancelAll` carry: it signs

@@ -242,6 +242,11 @@ pub struct HelloTradeVenueConfig {
     /// HelloTrade's symbol for the instrument, e.g. `BTC`.
     #[serde(default)]
     pub native_id: Option<String>,
+    /// Cross-margin leverage, a whole number such as 5 for 5x. Startup sets it
+    /// on the account, so the margin each order reserves does not depend on
+    /// whatever the account was left at. Required.
+    #[serde(default)]
+    pub leverage: Option<f64>,
     /// Defaults to mainnet (production); testnet is HelloTrade's staging.
     #[serde(default)]
     pub network: Option<HelloTradeNetworkConfig>,

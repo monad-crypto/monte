@@ -5,7 +5,7 @@
 //! The only secret is `STRATEGY_PRIVATE_KEY`, from the `--secrets-env` file:
 //! it signs every order, and startup refuses a wallet another live strategy
 //! holds. The wallet needs HelloTrade app access and USDC collateral; the
-//! venue trades cross margin at the account's leverage and sets neither.
+//! venue trades cross margin and sets the instrument's leverage at startup.
 
 use crate::RuntimeBuildError;
 use crate::worker_venue::{WorkerLiveExecutionVenue, guard};
@@ -37,8 +37,8 @@ pub fn hellotrade_shutdown_grace(venue: &HelloTradeVenueConfig) -> Duration {
 }
 
 /// Connect to HelloTrade and start the venue. Startup cancels the orders the
-/// account already rests on the instrument, reads the instrument, and opens an
-/// authenticated session; it places no order.
+/// account already rests on the instrument, reads the instrument, sets its
+/// leverage, and opens an authenticated session; it places no order.
 pub fn build_hellotrade_live_venue(
     config: &RuntimeConfig,
 ) -> Result<WorkerLiveExecutionVenue, RuntimeBuildError> {
@@ -54,6 +54,10 @@ pub fn build_hellotrade_live_venue(
         .native_id
         .clone()
         .ok_or(RuntimeBuildError::MissingField("venue.native_id"))?;
+    // Validation keeps it a whole number in range.
+    let leverage = venue
+        .leverage
+        .ok_or(RuntimeBuildError::MissingField("venue.leverage"))? as u32;
     let network = match venue.network.unwrap_or_default() {
         HelloTradeNetworkConfig::Mainnet => HelloTradeNetwork::Mainnet,
         HelloTradeNetworkConfig::Testnet => HelloTradeNetwork::Testnet,
@@ -76,6 +80,7 @@ pub fn build_hellotrade_live_venue(
             maker: venue.maker_fee_rate.unwrap_or(default_fees.maker),
             taker: venue.taker_fee_rate.unwrap_or(default_fees.taker),
         },
+        leverage,
     })
     .map_err(|error| venue_error(error.to_string()))?;
     Ok(guard(

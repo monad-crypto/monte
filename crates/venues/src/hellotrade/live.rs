@@ -2,10 +2,10 @@
 //!
 //! Startup cancels the orders the account already rests on the instrument
 //! (see [`crate::resting_at_startup`]), reads the instrument's units from the
-//! public `instruments` channel and the account's position, then
-//! authenticates and subscribes to execution reports. After that the worker
-//! sends the strategy's requests as they come and turns replies and execution
-//! reports into order events. Nothing paces requests here: one over the
+//! public `instruments` channel, sets the configured leverage, reads the
+//! account's position, then authenticates and subscribes to execution
+//! reports. After that the worker sends the strategy's requests as they come
+//! and turns replies and execution reports into order events. Nothing paces requests here: one over the
 //! venue's rate limit comes back as a rejection like any other.
 //!
 //! A replace is sent as a cancel and then a new order. HelloTrade's own
@@ -68,6 +68,9 @@ pub struct HelloTradeLiveConfig {
     pub vault_domain: Eip712Domain,
     pub private_key_hex: String,
     pub fees: HelloTradeFeeRates,
+    /// Cross-margin leverage for the instrument, e.g. 5 for 5x. Startup sets
+    /// it on the account, so every order is margined at it.
+    pub leverage: u32,
 }
 
 /// Check the account, open the session, and start the venue. Sends no order.
@@ -136,6 +139,14 @@ async fn run_worker(
         let instrument = fetch_instrument(&config.market_data_url, &config.native_id).await?;
         let units = OrderUnits::new(&config.native_id, &instrument)?;
         units.check_tick_size(config.tick_size)?;
+        if let Some(max) = instrument.max_leverage
+            && f64::from(config.leverage) > max
+        {
+            return Err(format!(
+                "leverage {}x is above HelloTrade's {max}x maximum for {}",
+                config.leverage, config.native_id
+            ));
+        }
         let mut orders = HelloTradeOrders::new(
             config.instrument.clone(),
             units,
@@ -143,6 +154,8 @@ async fn run_worker(
             config.fees,
             now_timestamp_ns(),
         );
+        rest.set_leverage(&mut orders, config.leverage, limits.poll)
+            .await?;
         // Nothing rests yet, so nothing can move the position before the
         // session opens.
         orders.set_position(rest.position(&orders).await?);

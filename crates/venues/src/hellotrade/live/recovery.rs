@@ -60,7 +60,8 @@ impl Default for RecoveryLimits {
 const FIRST_RETRY: Duration = Duration::from_millis(250);
 const LAST_RETRY: Duration = Duration::from_secs(5);
 
-/// HelloTrade's public REST reads for one wallet.
+/// HelloTrade's REST API for one wallet: public reads, and the signed leverage
+/// update.
 pub(crate) struct Rest {
     client: reqwest::Client,
     api_url: String,
@@ -93,6 +94,70 @@ impl Rest {
             .json()
             .await
             .map_err(|error| format!("HelloTrade {path}: {error}"))
+    }
+
+    /// POST `body`; a refusal carries HelloTrade's reason in its body.
+    async fn post(&self, path: &str, body: &Value) -> Result<Value, String> {
+        let url = format!("{}/{path}", self.api_url);
+        let response = self
+            .client
+            .post(&url)
+            .json(body)
+            .send()
+            .await
+            .map_err(|error| format!("HelloTrade {path}: {error}"))?;
+        let status = response.status();
+        let text = response
+            .text()
+            .await
+            .map_err(|error| format!("HelloTrade {path}: {error}"))?;
+        if !status.is_success() {
+            return Err(format!("HelloTrade {path} refused ({status}): {text}"));
+        }
+        serde_json::from_str(&text).map_err(|error| format!("HelloTrade {path}: {error}: {text}"))
+    }
+
+    /// Set the instrument's cross-margin leverage, and wait until the account
+    /// shows it. A flat account lists no leverage, so the update is then
+    /// taken as applied once HelloTrade accepts it.
+    pub(crate) async fn set_leverage(
+        &self,
+        orders: &mut HelloTradeOrders,
+        leverage: u32,
+        poll: Duration,
+    ) -> Result<(), String> {
+        let body = orders.leverage_update(leverage, now_timestamp_ns())?;
+        let instrument = body["instrument"].as_str().unwrap_or_default();
+        let reply = self.post("update_leverage", &body).await?;
+        if reply["status"] != "Submitted" {
+            return Err(format!(
+                "HelloTrade update_leverage: unexpected reply {reply}"
+            ));
+        }
+        let deadline = Instant::now() + HANDSHAKE_TIMEOUT;
+        loop {
+            let summary = self
+                .get(&format!("account_summary?wallet={}", self.wallet))
+                .await?;
+            match orders.summary_leverage(&summary)? {
+                None => {
+                    eprintln!(
+                        "HelloTrade: set {instrument} leverage to {leverage}x; the account has no position to show it"
+                    );
+                    return Ok(());
+                }
+                Some(read) if read == f64::from(leverage) => {
+                    eprintln!("HelloTrade: {instrument} leverage is {leverage}x");
+                    return Ok(());
+                }
+                Some(read) if Instant::now() >= deadline => {
+                    return Err(format!(
+                        "HelloTrade {instrument} leverage is still {read}x, not the configured {leverage}x"
+                    ));
+                }
+                Some(_) => sleep(poll).await,
+            }
+        }
     }
 
     /// The order history's record of an order, if it has one yet.

@@ -934,6 +934,15 @@ fn validate_hellotrade_venue(venue: &HelloTradeVenueConfig, errors: &mut Vec<Val
     );
     validate_positive_option(venue.tick_size, "venue.tick_size", errors);
     validate_required_string_option(venue.native_id.as_deref(), "venue.native_id", errors);
+    // HelloTrade takes whole leverage; its cap is checked at startup.
+    if let Some(leverage) = validate_positive_option(venue.leverage, "venue.leverage", errors)
+        && (leverage.fract() != 0.0 || leverage > f64::from(u32::MAX / 100))
+    {
+        errors.push(ValidationError::new(
+            "venue.leverage",
+            "must be a whole number, e.g. 5",
+        ));
+    }
     for (value, path) in [
         (venue.maker_fee_rate, "venue.maker_fee_rate"),
         (venue.taker_fee_rate, "venue.taker_fee_rate"),

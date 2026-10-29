@@ -549,6 +549,7 @@ HelloTrade's trading websocket; no gas is spent, so `secrets.env` holds only
     "instrument": "HELLOTRADE.BTCUSDCP",
     "tick_size": 0.5,
     "native_id": "BTC",
+    "leverage": 5,
     "max_order_quantity": 0.01,
     "max_order_quote_notional": 1000
   },
@@ -558,6 +559,14 @@ HelloTrade's trading websocket; no gas is spent, so `secrets.env` holds only
 
 - `native_id` is HelloTrade's symbol for the instrument (`BTC` for
   `HELLOTRADE.BTCUSDCP`), as the recorder's market config maps it.
+- `leverage` is required: a whole number (5 for 5x) that startup sets as the
+  instrument's cross-margin leverage, with a signed REST `update_leverage`,
+  before it opens the session. It sets the margin each order reserves, so the
+  account's free collateral divided by it caps how much the strategy can hold
+  and quote; past that, orders are rejected with `4100 Insufficient margin`.
+  On cross margin it does not move the liquidation price. Above the
+  instrument's `maxLeverage` stops startup. When the account holds a position,
+  startup waits until the account summary shows the new leverage.
 - The instrument's numeric ID, price and quantity precision, minimum size, and
   quantity increment are read from HelloTrade's public `instruments` channel
   at startup. `tick_size` must land on that price grid. A price or size with
@@ -570,8 +579,7 @@ HelloTrade's trading websocket; no gas is spent, so `secrets.env` holds only
   defaults are HelloTrade's tier 0, which is charged at execution; higher tiers
   are rebated the next day and do not show in post-trade. Unknown fields are
   rejected.
-- Orders are cross margin at the account's current leverage. The venue sets
-  neither, and does not deposit: fund the wallet and set leverage in
+- Orders are cross margin. The venue does not deposit: fund the wallet in
   HelloTrade first.
 - `post_only` Quoters send HelloTrade post-only orders. One that would cross is
   cancelled by HelloTrade and reported as a rejection, which counts toward the
@@ -586,8 +594,8 @@ Its startup check cancels the account's orders on the instrument (see
 [Orders Resting At Startup](#orders-resting-at-startup)): it lists them with the
 REST `open_orders`, sends one signed `cancelAll` for the instrument over a
 session of its own, and reads the account again. An order on another
-instrument stops startup instead. It then reads the instrument and opens the
-authenticated session the strategy trades on.
+instrument stops startup instead. It then reads the instrument, sets its
+leverage, and opens the authenticated session the strategy trades on.
 
 Each order carries a trader order ID the strategy chooses (centiseconds since
 2026, so a restart never reuses one), and cancels name it, so an order can be

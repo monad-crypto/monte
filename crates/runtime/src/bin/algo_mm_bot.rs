@@ -3220,6 +3220,7 @@ mod tests {
                 "instrument": "HELLOTRADE.BTCUSDCP",
                 "tick_size": 0.5,
                 "native_id": "BTC",
+                "leverage": 5,
                 "max_order_quantity": 0.01,
                 "max_order_quote_notional": 1000
               }},

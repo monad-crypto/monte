@@ -32,10 +32,12 @@ use serde_json::{Value, json};
 use std::collections::HashMap;
 
 /// Signed deadlines, in seconds from now. The venue's minimums are 7 days for
-/// resting orders, and 1 hour for immediate orders and cancels.
+/// resting orders, and 1 hour for immediate orders, cancels, and leverage
+/// updates.
 const RESTING_DEADLINE_SECS: u64 = 30 * 86_400;
 const IMMEDIATE_DEADLINE_SECS: u64 = 2 * 3_600;
 const CANCEL_DEADLINE_SECS: u64 = 2 * 3_600;
+const LEVERAGE_DEADLINE_SECS: u64 = 2 * 3_600;
 /// Authentication and mass cancels only need to survive the round trip.
 const SIMPLE_DEADLINE_SECS: u64 = 300;
 
@@ -187,6 +189,25 @@ impl HelloTradeOrders {
         Ok(total)
     }
 
+    /// This instrument's cross-margin leverage in an `account_summary` reply,
+    /// or `None` while the account holds no position in it: the summary lists
+    /// leverage only beside a position.
+    pub(crate) fn summary_leverage(&self, summary: &Value) -> Result<Option<f64>, String> {
+        let positions = summary["assetPositions"]
+            .as_array()
+            .ok_or_else(|| format!("account summary without assetPositions: {summary}"))?;
+        let Some(position) = positions.iter().find(|position| {
+            position["instrument"].as_str() == Some(self.units.native_id.as_str())
+                && position["marginMode"] == "Cross"
+        }) else {
+            return Ok(None);
+        };
+        position["leverage"]
+            .as_f64()
+            .map(Some)
+            .ok_or_else(|| format!("account position without leverage: {position}"))
+    }
+
     /// Start counting from the account's position as the venue reports it.
     pub(crate) fn set_position(&mut self, position: i128) {
         self.position = position;
@@ -318,6 +339,33 @@ impl HelloTradeOrders {
             "type": "cancelAll",
             "targetScope": "Instrument",
             "instrument": self.units.native_id,
+            "signature": signature.to_json(),
+        }))
+    }
+
+    /// The body of a signed REST `update_leverage` setting this instrument's
+    /// cross-margin leverage. The body takes whole leverage (5 for 5x), not
+    /// the hundredths HelloTrade's docs give: a body of 500 is refused as
+    /// above the instrument's maximum. The signature takes hundredths (500),
+    /// as the signature docs say; mainnet accepts that pair.
+    pub(crate) fn leverage_update(
+        &mut self,
+        leverage: u32,
+        now: Timestamp,
+    ) -> Result<Value, String> {
+        let hundredths = leverage
+            .checked_mul(100)
+            .ok_or_else(|| format!("leverage {leverage} is out of range"))?;
+        let signature = self.signer.leverage_update(
+            self.units.market,
+            hundredths,
+            self.nonces.next(now / 1_000_000),
+            now / 1_000_000_000 + LEVERAGE_DEADLINE_SECS,
+        )?;
+        Ok(json!({
+            "leverage": leverage,
+            "instrument": self.units.native_id,
+            "marginMode": "Cross",
             "signature": signature.to_json(),
         }))
     }

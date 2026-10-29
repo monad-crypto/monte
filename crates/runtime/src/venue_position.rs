@@ -84,7 +84,7 @@ mod tests {
             r#"{{
               "strategy_id": "Strategy:test",
               "venue": {{"type": "HelloTrade", "instrument": "HELLOTRADE.BTCUSDCP",
-                         "tick_size": 0.1, "native_id": "BTC"}},
+                         "tick_size": 0.1, "native_id": "BTC", "leverage": 5}},
               "strategy": {{
                 "actors": [{{"id": "Quoter:q", "type": "Quoter", "valuation": "Midpoint:fair",
                              "instrument": "HELLOTRADE.BTCUSDCP", "quantity": 0.001,
