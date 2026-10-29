@@ -301,6 +301,10 @@ Replaces: `ModifyOrderRequest`, `PendingModify`, `ModifyAccepted`, and
 **Fill**: an execution of one of our orders. **Trade**: a market trade
 print, ours or anyone's.
 
+**Markout**: a fill marked to its instrument's PnL mark signal a fixed time
+(the horizon) after it, in the quote currency: `signed quantity × (mark −
+fill price)`, positive when the market moved our way.
+
 **Quote**: the quote currency only (`quote_pnl`, `fee_quote`). Resting
 orders are orders.
 

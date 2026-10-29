@@ -473,7 +473,9 @@ function markStrategyPanelInteraction() {
   strategyPanelInteractionUntil = Date.now() + 1000;
 }
 
-const STRATEGY_GRID_COLUMNS = 17;
+const MARKOUT_HORIZONS_SECONDS = [1, 2, 4, 8, 16];
+
+const STRATEGY_GRID_COLUMNS = 17 + MARKOUT_HORIZONS_SECONDS.length;
 
 const TELEMETRY_SORT_ORDER = { Online: 0, Stale: 1, Offline: 2, Unknown: 3 };
 
@@ -500,6 +502,8 @@ const STRATEGY_SORT_VALUES = {
   rejects: strategy => finiteOrNull(strategy.rejects),
   volume: strategy => finiteOrNull(strategy.fill_volume_quote ?? 0),
   gas: strategy => finiteOrNull(strategy.gas_spent_mon),
+  ...Object.fromEntries(MARKOUT_HORIZONS_SECONDS
+    .map(seconds => [`markout_${seconds}s`, strategy => strategyMarkout(strategy, seconds)])),
   errors: strategy => strategyErrorCounts.get(strategy.strategy_id) || 0,
 };
 
@@ -629,6 +633,7 @@ function renderStrategyRow(strategy) {
     <td class="num">${escapeHtml(formatInteger(strategy.rejects))}</td>
     <td class="num">${escapeHtml(formatMaybeNumber(strategy.fill_volume_quote ?? 0))}</td>
     <td class="num">${escapeHtml(formatRounded(strategy.gas_spent_mon))}</td>
+    ${MARKOUT_HORIZONS_SECONDS.map(seconds => renderMarkoutCell(strategy, seconds)).join("")}
     <td class="num col-errors${strategyErrorCounts.get(strategy.strategy_id) > 0 ? " has-errors" : ""}">${strategyErrorCounts.get(strategy.strategy_id) || 0}</td>
     <td class="col-controls">
       <div class="strategy-row-controls">
@@ -644,6 +649,19 @@ function renderStrategyRow(strategy) {
     </td>
   </tr>`;
   return detailsOpen ? row + renderStrategyDetailRow(strategy, draft, telemetry, busy) : row;
+}
+
+/// The bot rounds markouts to cents. A strategy built before markouts sends
+/// none, which shows blank and sorts last.
+function strategyMarkout(strategy, seconds) {
+  const markout = (strategy.markouts || []).find(entry => entry.horizon_seconds === seconds);
+  return finiteOrNull(markout?.markout_quote);
+}
+
+function renderMarkoutCell(strategy, seconds) {
+  const markout = strategyMarkout(strategy, seconds);
+  const sign = markout == null || markout === 0 ? "" : markout > 0 ? " pnl-positive" : " pnl-negative";
+  return `<td class="num${sign}">${escapeHtml(markout?.toFixed(2) ?? "")}</td>`;
 }
 
 /// Every strategy ID starts with `Strategy:`, so the grid leaves it off.

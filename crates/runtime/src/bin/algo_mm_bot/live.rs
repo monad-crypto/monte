@@ -452,6 +452,7 @@ pub(super) struct LiveRuntime<V: LiveVenue> {
     last_status_publish: Option<Instant>,
     status_dirty: bool,
     action_diagnostics: strategy_control::StrategyActionDiagnostics,
+    fill_markouts: strategy_control::FillMarkouts,
     cancel_reject_policy: CancelRejectPolicy,
     shutdown_grace: Duration,
     /// Validity as of the last packet, so the seeded transition is logged once.
@@ -482,6 +483,7 @@ impl<V: LiveVenue> LiveRuntime<V> {
             last_status_publish: None,
             status_dirty: false,
             action_diagnostics: strategy_control::StrategyActionDiagnostics::default(),
+            fill_markouts: strategy_control::FillMarkouts::default(),
             cancel_reject_policy: CancelRejectPolicy::default(),
             shutdown_grace,
             feeds_valid: false,
@@ -607,6 +609,9 @@ impl<V: LiveVenue> LiveRuntime<V> {
         // The packet's `now_ns`, cycles, feed checks and logs all read this
         // one time, not the recorder's clock the packet carries.
         let now = self.runner.engine.market_data.set_live_now_ns(received_ns);
+        // Before the packet moves the marks, so a fill whose horizon passed
+        // while waiting for it is marked to the value in effect then.
+        self.fill_markouts.mark_to_engine(now, &self.runner.engine);
         // Marked before the packet is applied, so data the strategy cannot
         // trust never prices an order, and recovering releases the hold in the
         // same cycle.
@@ -780,6 +785,7 @@ impl<V: LiveVenue> LiveRuntime<V> {
             comms,
             timestamp,
             diagnostics,
+            &mut self.fill_markouts,
         );
         publish_status_snapshot(comms, snapshot, &mut self.last_status_publish);
         self.status_dirty = false;
@@ -821,6 +827,7 @@ impl<V: LiveVenue> LiveRuntime<V> {
             comms,
             timestamp,
             diagnostics,
+            &mut self.fill_markouts,
         );
         Ok((
             strategy_control::accepted_response(message, snapshot),
@@ -846,6 +853,8 @@ impl<V: LiveVenue> LiveRuntime<V> {
         for cycle in cycles {
             record_action_diagnostics(&mut self.action_diagnostics, &cycle.action_records);
             record_order_event_diagnostics(&mut self.action_diagnostics, cycle);
+            self.fill_markouts
+                .record_cycle(cycle, &self.runner.engine, now_timestamp_ns());
             self.last_metrics = cycle.metrics;
         }
         self.strategy_log.publish(order_event_cycle_log_entries(

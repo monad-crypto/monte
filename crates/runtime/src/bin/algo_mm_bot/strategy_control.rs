@@ -10,10 +10,13 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 mod log;
 #[path = "strategy_control/log_file.rs"]
 mod log_file;
+#[path = "strategy_control/markouts.rs"]
+mod markouts;
 #[path = "strategy_control/snapshot.rs"]
 mod snapshot;
 pub(crate) use log::{StrategyLog, StrategyLogEntry, order_event_entry};
 pub(crate) use log_file::NO_LOG_DIR;
+pub(crate) use markouts::FillMarkouts;
 pub(crate) use snapshot::StrategyActionDiagnostics;
 pub(crate) use snapshot::{StrategyStatusContext, StrategyStatusSnapshot, build_status_snapshot};
 

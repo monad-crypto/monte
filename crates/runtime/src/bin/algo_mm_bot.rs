@@ -758,8 +758,10 @@ fn next_status_snapshot(
     comms: &strategy_control::StrategyComms,
     timestamp: u64,
     action_diagnostics: strategy_control::StrategyActionDiagnostics,
+    fill_markouts: &mut strategy_control::FillMarkouts,
 ) -> strategy_control::StrategyStatusSnapshot {
     *status_sequence = status_sequence.saturating_add(1);
+    fill_markouts.mark_to_engine(timestamp, engine);
     strategy_control::build_status_snapshot(
         engine,
         &comms.context,
@@ -767,6 +769,7 @@ fn next_status_snapshot(
         timestamp,
         last_metrics,
         action_diagnostics,
+        fill_markouts,
     )
 }
 
@@ -860,6 +863,7 @@ struct ShadowRuntime {
     last_status_publish: Option<Instant>,
     status_dirty: bool,
     action_diagnostics: strategy_control::StrategyActionDiagnostics,
+    fill_markouts: strategy_control::FillMarkouts,
     strategy_log: strategy_control::StrategyLog,
     feed_sequences: FeedSequences,
 }
@@ -890,6 +894,7 @@ impl ShadowRuntime {
             last_status_publish: None,
             status_dirty: false,
             action_diagnostics: strategy_control::StrategyActionDiagnostics::default(),
+            fill_markouts: strategy_control::FillMarkouts::default(),
             strategy_log: strategy_control::StrategyLog::disabled(),
             feed_sequences: FeedSequences::default(),
         })
@@ -977,6 +982,9 @@ impl ShadowRuntime {
         // The packet's `now_ns`, cycles, feed checks and logs all read this
         // one time, not the recorder's clock the packet carries.
         let now = self.runner.engine.market_data.set_live_now_ns(received_ns);
+        // Before the packet moves the marks, so a fill whose horizon passed
+        // while waiting for it is marked to the value in effect then.
+        self.fill_markouts.mark_to_engine(now, &self.runner.engine);
         if let Some(hold) =
             update_feed_age(&mut self.runner.engine.market_data, &packet, envelope, now)
             && let Some(trigger) = report_feed_hold(
@@ -1116,6 +1124,7 @@ impl ShadowRuntime {
             comms,
             timestamp,
             self.action_diagnostics,
+            &mut self.fill_markouts,
         );
         publish_status_snapshot(comms, snapshot, &mut self.last_status_publish);
         self.status_dirty = false;
@@ -1156,6 +1165,7 @@ impl ShadowRuntime {
             comms,
             timestamp,
             self.action_diagnostics,
+            &mut self.fill_markouts,
         );
         Ok((
             strategy_control::accepted_response(message, snapshot),
@@ -1180,6 +1190,8 @@ impl ShadowRuntime {
         for cycle in cycles {
             record_action_diagnostics(&mut self.action_diagnostics, &cycle.action_records);
             record_order_event_diagnostics(&mut self.action_diagnostics, cycle);
+            self.fill_markouts
+                .record_cycle(cycle, &self.runner.engine, now_timestamp_ns());
             self.last_metrics = cycle.metrics;
         }
         self.strategy_log.publish(order_event_cycle_log_entries(

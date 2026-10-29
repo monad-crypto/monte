@@ -145,7 +145,7 @@ beside the ladders.
   `?strategies=collapsed` keeps it collapsed.
 - One row per strategy that has published `strategy_status`: telemetry
   freshness, PnL, position per instrument, fair value, open orders, submits,
-  cancels, a mode control, and a **Risk** toggle.
+  cancels, markouts, a mode control, and a **Risk** toggle.
 - A strategy publishing fresh telemetry shows as Online; one that stops stays
   listed as Stale, then Offline.
 
@@ -159,6 +159,18 @@ beside the ladders.
 - The sort is kept in the `sort` URL parameter, for example `?sort=-pnl` for
   PnL descending. The actor table under **Risk** sorts the same way, but its
   order is not kept in the URL.
+
+### Markouts
+
+**MO 1s** through **MO 16s** are the strategy's markouts at 1, 2, 4, 8, and
+16 seconds since the bot started: each fill marked to its instrument's
+`pnl_mark_signal` that long after the bot applied it, as
+`signed quantity × (mark − fill price)`, summed in the quote currency. Fees are
+not included. A fill counts toward a horizon only once that much time has
+passed, so a fill 3 seconds old is in **MO 1s** and **MO 2s** but not yet in
+**MO 4s**. It is marked to the value in effect when its horizon passed; while
+the mark is invalid it waits and is marked once the mark is valid again. The
+bot rounds each total to two decimals before publishing it.
 
 ### Risk and balances
 

@@ -412,6 +412,8 @@ pub(crate) struct ViewerStrategy {
     /// nothing rather than zero.
     #[serde(default)]
     pub(crate) gas_spent_mon: Option<f64>,
+    #[serde(default)]
+    pub(crate) markouts: Vec<ViewerStrategyMarkout>,
     /// A publisher that predates feed validity reports nothing here, and a
     /// strategy it runs is not being held back, so the default is valid.
     #[serde(default = "feeds_valid_default")]
@@ -438,6 +440,12 @@ pub(crate) struct ViewerStrategyFeed {
     pub(crate) crossed: bool,
     #[serde(default)]
     pub(crate) gapped: bool,
+}
+
+#[derive(Clone, Serialize, Deserialize)]
+pub(crate) struct ViewerStrategyMarkout {
+    pub(crate) horizon_seconds: u64,
+    pub(crate) markout_quote: f64,
 }
 
 #[derive(Clone, Serialize, Deserialize)]

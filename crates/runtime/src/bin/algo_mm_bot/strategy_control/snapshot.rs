@@ -5,6 +5,8 @@ use algo_mm_strategy::{StrategyEngine, StrategyMetrics, StrategyMode};
 use serde::{Deserialize, Serialize};
 use serde_json::Value as JsonValue;
 
+use super::markouts::{FillMarkouts, StrategyMarkoutSnapshot};
+
 #[derive(Clone, Debug)]
 pub(crate) struct StrategyStatusContext {
     pub(crate) strategy_id: String,
@@ -58,6 +60,9 @@ pub(crate) struct StrategyStatusSnapshot {
     pub(crate) rejects: u64,
     pub(crate) fill_volume_quote: f64,
     pub(crate) gas_spent_mon: f64,
+    /// One per horizon in `MARKOUT_HORIZONS_SECONDS`, shortest first.
+    #[serde(default)]
+    pub(crate) markouts: Vec<StrategyMarkoutSnapshot>,
     /// False while a feed is still waiting for its first snapshot, which is
     /// also why the strategy is submitting nothing.
     pub(crate) feeds_valid: bool,
@@ -128,6 +133,7 @@ pub(crate) fn build_status_snapshot(
     timestamp_ns: Timestamp,
     last_metrics: Option<StrategyMetrics>,
     action_diagnostics: StrategyActionDiagnostics,
+    markouts: &FillMarkouts,
 ) -> StrategyStatusSnapshot {
     let drawdown_params = engine.strategy.state.drawdown_params;
     StrategyStatusSnapshot {
@@ -159,6 +165,7 @@ pub(crate) fn build_status_snapshot(
         rejects: action_diagnostics.rejects,
         fill_volume_quote: action_diagnostics.fill_volume_quote,
         gas_spent_mon: action_diagnostics.gas_spent_mon,
+        markouts: markouts.snapshots(),
         feeds_valid: engine.feeds_valid(),
         feeds: feed_snapshots(engine),
         actors: actor_snapshots(engine),
