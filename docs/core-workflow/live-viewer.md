@@ -168,9 +168,12 @@ beside the ladders.
 `signed quantity × (mark − fill price)`, summed in the quote currency. Fees are
 not included. A fill counts toward a horizon only once that much time has
 passed, so a fill 3 seconds old is in **MO 1s** and **MO 2s** but not yet in
-**MO 4s**. It is marked to the value in effect when its horizon passed; while
-the mark is invalid it waits and is marked once the mark is valid again. The
-bot rounds each total to two decimals before publishing it.
+**MO 4s**. A timer clock scores them every 100 ms, which the live loop fires on
+the wall clock and only when no packet is waiting, so a packet never pays for
+scoring and a quiet feed does not hold it up. A fill is marked to the value in
+effect at the first tick at or after its horizon, so a mark is at most one tick
+late; while the mark is invalid it waits and is marked once the mark is valid
+again. The bot rounds each total to two decimals before publishing it.
 
 ### Risk and balances
 

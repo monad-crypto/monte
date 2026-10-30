@@ -9,6 +9,18 @@ pub(crate) const MARKOUT_HORIZONS_SECONDS: [u64; 5] = [1, 2, 4, 8, 16];
 
 const NANOS_PER_SECOND: u64 = 1_000_000_000;
 
+/// The timer clock that scores markouts, so no packet pays for them. The live
+/// loop fires it on the wall clock and only when no packet is waiting, so
+/// scoring never delays one.
+pub(crate) const MARKOUT_TIMER_TOKEN: usize = 0;
+
+/// How often that timer scores. A fill is marked at the first tick at or after
+/// its horizon, so this is also how late a mark can be: a tenth of the 1s
+/// horizon, and less of the longer ones. Scoring a tick costs tens of
+/// nanoseconds when nothing is due, so this can go lower if the 1s column
+/// needs a tighter mark.
+pub(crate) const MARKOUT_TIMER_INTERVAL_NS: Timestamp = NANOS_PER_SECOND / 10;
+
 /// Every fill this session marked to its instrument's PnL mark signal a fixed
 /// time after it, summed in the quote currency at each horizon. A fill counts
 /// toward a horizon only once that much time has passed since it, so the
@@ -89,8 +101,9 @@ impl FillMarkouts {
     }
 
     /// Mark every fill whose horizon has passed by `now_ns` to the engine's
-    /// current PnL marks. Call it before a packet is applied, so a fill is
-    /// marked to the value in effect when its horizon passed.
+    /// current PnL marks. The `MARKOUT_TIMER_TOKEN` tick calls it, so a fill
+    /// is marked to the value in effect at the first tick at or after its
+    /// horizon, and no packet pays for scoring.
     pub(crate) fn mark_to_engine(&mut self, now_ns: Timestamp, engine: &StrategyEngine) {
         self.mark(now_ns, |instrument| pnl_mark(engine, instrument));
     }

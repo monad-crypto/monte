@@ -474,6 +474,13 @@ impl<V: LiveVenue> LiveRuntime<V> {
         runner.enable_wall_clock_lifecycle_timestamps();
         runner.engine.market_data.record_stale_order_removals();
         let clock_config = EventLoopClockConfig::from_signal_configs(&config.strategy.signals)
+            .and_then(|clock_config| {
+                clock_config.with_timer_clock(
+                    strategy_control::MARKOUT_TIMER_TOKEN,
+                    strategy_control::MARKOUT_TIMER_INTERVAL_NS,
+                    None,
+                )
+            })
             .map_err(RuntimeBuildError::from)?;
         Ok(Self {
             runner,
@@ -609,9 +616,6 @@ impl<V: LiveVenue> LiveRuntime<V> {
         // The packet's `now_ns`, cycles, feed checks and logs all read this
         // one time, not the recorder's clock the packet carries.
         let now = self.runner.engine.market_data.set_live_now_ns(received_ns);
-        // Before the packet moves the marks, so a fill whose horizon passed
-        // while waiting for it is marked to the value in effect then.
-        self.fill_markouts.mark_to_engine(now, &self.runner.engine);
         // Marked before the packet is applied, so data the strategy cannot
         // trust never prices an order, and recovering releases the hold in the
         // same cycle.
@@ -637,6 +641,7 @@ impl<V: LiveVenue> LiveRuntime<V> {
         {
             let mut handler = LiveRuntimeLoopHandler {
                 runner: &mut self.runner,
+                fill_markouts: &mut self.fill_markouts,
                 action_lifecycle_timestamps,
                 cycles: Vec::new(),
                 order_event_cycles: Vec::new(),
@@ -688,7 +693,13 @@ impl<V: LiveVenue> LiveRuntime<V> {
     /// only when no packet is waiting.
     fn on_timed_event(&mut self, now: u64) -> Result<Vec<StrategyEngineCycle>, CliError> {
         if live_event_due(self.event_loop.next_live_clock_ns(), now) {
-            return self.on_live_clock(now);
+            let cycles = self.on_live_clock(now)?;
+            // Only a tick that ran a cycle has done what the events below are
+            // for. The markout timer runs none, so it must not take the pass
+            // a released feed hold or a PnL-mark resume is owed.
+            if !cycles.is_empty() {
+                return Ok(cycles);
+            }
         }
         let trigger = if std::mem::take(&mut self.feed_sequences.release_cycle_due) {
             ActionTriggerType::FeedHoldReleased
@@ -713,6 +724,7 @@ impl<V: LiveVenue> LiveRuntime<V> {
         let now = self.runner.engine.market_data.set_live_now_ns(now);
         let mut handler = LiveRuntimeLoopHandler {
             runner: &mut self.runner,
+            fill_markouts: &mut self.fill_markouts,
             action_lifecycle_timestamps: ActionLifecycleTimestamps::default(),
             cycles: Vec::new(),
             order_event_cycles: Vec::new(),
@@ -785,7 +797,7 @@ impl<V: LiveVenue> LiveRuntime<V> {
             comms,
             timestamp,
             diagnostics,
-            &mut self.fill_markouts,
+            &self.fill_markouts,
         );
         publish_status_snapshot(comms, snapshot, &mut self.last_status_publish);
         self.status_dirty = false;
@@ -827,7 +839,7 @@ impl<V: LiveVenue> LiveRuntime<V> {
             comms,
             timestamp,
             diagnostics,
-            &mut self.fill_markouts,
+            &self.fill_markouts,
         );
         Ok((
             strategy_control::accepted_response(message, snapshot),
@@ -875,6 +887,7 @@ impl<V: LiveVenue> LiveRuntime<V> {
 
 struct LiveRuntimeLoopHandler<'a, V: LiveVenue> {
     runner: &'a mut LiveRunner<V>,
+    fill_markouts: &'a mut strategy_control::FillMarkouts,
     action_lifecycle_timestamps: ActionLifecycleTimestamps,
     cycles: Vec<StrategyEngineCycle>,
     order_event_cycles: Vec<StrategyEngineOrderEventCycle>,
@@ -884,6 +897,13 @@ impl<V: LiveVenue> EventLoopHandler for LiveRuntimeLoopHandler<'_, V> {
     type Error = CliError;
 
     fn on_clock_tick(&mut self, tick: ClockTick) -> Result<(), Self::Error> {
+        if tick
+            .timer_tokens
+            .contains(&strategy_control::MARKOUT_TIMER_TOKEN)
+        {
+            self.fill_markouts
+                .mark_to_engine(tick.timestamp_ns, &self.runner.engine);
+        }
         if tick.has_time_clock() {
             self.cycles.push(
                 self.runner

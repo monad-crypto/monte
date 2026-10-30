@@ -16,7 +16,7 @@ mod markouts;
 mod snapshot;
 pub(crate) use log::{StrategyLog, StrategyLogEntry, order_event_entry};
 pub(crate) use log_file::NO_LOG_DIR;
-pub(crate) use markouts::FillMarkouts;
+pub(crate) use markouts::{FillMarkouts, MARKOUT_TIMER_INTERVAL_NS, MARKOUT_TIMER_TOKEN};
 pub(crate) use snapshot::StrategyActionDiagnostics;
 pub(crate) use snapshot::{StrategyStatusContext, StrategyStatusSnapshot, build_status_snapshot};
 

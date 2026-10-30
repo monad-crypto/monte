@@ -160,3 +160,97 @@ fn a_venue_failure_stops_the_run_while_the_feed_is_quiet() {
         "{error}"
     );
 }
+
+/// Markouts are scored by their own timer tick, not by packets: a packet that
+/// moves the marks scores nothing, and the first tick at or after a fill's
+/// horizon scores it. The shorter horizons score before the longer ones.
+#[test]
+fn the_markout_timer_scores_fills_and_packets_do_not() {
+    let venue = ThreadedVenue::default();
+    let mut runtime = quoting_runtime(&venue);
+    let comms = strategy_control::StrategyComms::offline("Strategy:test");
+    let mut stats = ShadowLiveStats::default();
+    let markouts = |runtime: &LiveRuntime<ThreadedVenue>| {
+        runtime
+            .fill_markouts
+            .snapshots()
+            .into_iter()
+            .map(|snapshot| snapshot.markout_quote)
+            .collect::<Vec<_>>()
+    };
+
+    // Fill one resting order far enough from the mark that its markout cannot
+    // round to zero, whichever side the quoter took.
+    let order_id = venue.state().submitted[0].clone();
+    let order = runtime.runner.engine.order_manager.orders()[&order_id].clone();
+    let fill_price = match order.side {
+        algo_mm_core::Side::Buy => 2300.0,
+        algo_mm_core::Side::Sell => 2500.0,
+    };
+    venue.state().events = vec![
+        OrderEvent::Accepted {
+            timestamp: now_timestamp_ns(),
+            internal_order_id: order_id.clone(),
+            venue_order_id: VenueOrderId::from("venue-0"),
+            transaction_hash: None,
+        },
+        OrderEvent::Filled {
+            timestamp: now_timestamp_ns(),
+            internal_order_id: order_id.clone(),
+            fill_id: "fill-0".to_owned(),
+            liquidity: algo_mm_execution::FillLiquidity::Passive,
+            side: order.side,
+            price: fill_price,
+            quantity: order.remaining_quantity,
+            fee_quote: 0.0,
+            transaction_hash: None,
+        },
+    ];
+    let fill_ns = now_timestamp_ns();
+    between_messages(&mut runtime, &comms, &mut stats).unwrap();
+    assert_eq!(markouts(&runtime), [0.0; 5], "no horizon has passed yet");
+
+    // A packet moves the marks and still scores nothing: scoring is the
+    // timer's job, so the trading path never pays for it.
+    for _ in 0..3 {
+        let packet = MarketDataPacket::single(algo_mm_engine::MarketDataUpdate::book_snapshot(
+            algo_mm_engine::BookSnapshot::new(
+                now_timestamp_ns(),
+                "KURU.XAUT0USDC",
+                vec![algo_mm_feed::FeedBookLevel::aggregate(2400.0, 1.0)],
+                vec![algo_mm_feed::FeedBookLevel::aggregate(2401.0, 1.0)],
+            ),
+        ));
+        runtime
+            .on_market_data_packet(
+                packet,
+                now_timestamp_ns(),
+                ActionLifecycleTimestamps::default(),
+                None,
+            )
+            .unwrap();
+    }
+    assert_eq!(
+        markouts(&runtime),
+        [0.0; 5],
+        "a packet must not score markouts"
+    );
+
+    // Tick past the 1s horizon but not the 2s one. Each call fires one tick,
+    // so walk the wall clock forward a tick at a time.
+    let one_second = 1_000_000_000;
+    let deadline = fill_ns + one_second + strategy_control::MARKOUT_TIMER_INTERVAL_NS;
+    let mut now = fill_ns;
+    while now < deadline {
+        now += strategy_control::MARKOUT_TIMER_INTERVAL_NS;
+        runtime.on_live_clock(now).unwrap();
+    }
+
+    let scored = markouts(&runtime);
+    assert_ne!(scored[0], 0.0, "the 1s horizon scored: {scored:?}");
+    assert_eq!(
+        scored[1..],
+        [0.0; 4],
+        "only the 1s horizon has passed: {scored:?}"
+    );
+}

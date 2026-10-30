@@ -758,10 +758,9 @@ fn next_status_snapshot(
     comms: &strategy_control::StrategyComms,
     timestamp: u64,
     action_diagnostics: strategy_control::StrategyActionDiagnostics,
-    fill_markouts: &mut strategy_control::FillMarkouts,
+    fill_markouts: &strategy_control::FillMarkouts,
 ) -> strategy_control::StrategyStatusSnapshot {
     *status_sequence = status_sequence.saturating_add(1);
-    fill_markouts.mark_to_engine(timestamp, engine);
     strategy_control::build_status_snapshot(
         engine,
         &comms.context,
@@ -880,9 +879,13 @@ impl ShadowRuntime {
             &signal_registry,
             prod_strategy_id,
         )?;
-        let event_loop = VenueEventLoop::live(EventLoopClockConfig::from_signal_configs(
-            &config.strategy.signals,
-        )?);
+        let event_loop = VenueEventLoop::live(
+            EventLoopClockConfig::from_signal_configs(&config.strategy.signals)?.with_timer_clock(
+                strategy_control::MARKOUT_TIMER_TOKEN,
+                strategy_control::MARKOUT_TIMER_INTERVAL_NS,
+                None,
+            )?,
+        );
         let mut runner = StrategyRunner::new(engine, ShadowExecutionVenue::default(), sink);
         runner.enable_wall_clock_lifecycle_timestamps();
         runner.engine.market_data.record_stale_order_removals();
@@ -982,9 +985,6 @@ impl ShadowRuntime {
         // The packet's `now_ns`, cycles, feed checks and logs all read this
         // one time, not the recorder's clock the packet carries.
         let now = self.runner.engine.market_data.set_live_now_ns(received_ns);
-        // Before the packet moves the marks, so a fill whose horizon passed
-        // while waiting for it is marked to the value in effect then.
-        self.fill_markouts.mark_to_engine(now, &self.runner.engine);
         if let Some(hold) =
             update_feed_age(&mut self.runner.engine.market_data, &packet, envelope, now)
             && let Some(trigger) = report_feed_hold(
@@ -1007,6 +1007,7 @@ impl ShadowRuntime {
         {
             let mut handler = ShadowRuntimeLoopHandler {
                 runner: &mut self.runner,
+                fill_markouts: &mut self.fill_markouts,
                 action_lifecycle_timestamps,
                 cycles: Vec::new(),
             };
@@ -1060,7 +1061,13 @@ impl ShadowRuntime {
     /// only when no packet is waiting.
     fn on_timed_event(&mut self, now: u64) -> Result<Vec<StrategyEngineCycle>, CliError> {
         if live_event_due(self.event_loop.next_live_clock_ns(), now) {
-            return self.on_live_clock(now);
+            let cycles = self.on_live_clock(now)?;
+            // Only a tick that ran a cycle has done what the events below are
+            // for. The markout timer runs none, so it must not take the pass
+            // a released feed hold or a PnL-mark resume is owed.
+            if !cycles.is_empty() {
+                return Ok(cycles);
+            }
         }
         let trigger = if std::mem::take(&mut self.feed_sequences.release_cycle_due) {
             ActionTriggerType::FeedHoldReleased
@@ -1085,6 +1092,7 @@ impl ShadowRuntime {
         let now = self.runner.engine.market_data.set_live_now_ns(now);
         let mut handler = ShadowRuntimeLoopHandler {
             runner: &mut self.runner,
+            fill_markouts: &mut self.fill_markouts,
             action_lifecycle_timestamps: ActionLifecycleTimestamps::default(),
             cycles: Vec::new(),
         };
@@ -1124,7 +1132,7 @@ impl ShadowRuntime {
             comms,
             timestamp,
             self.action_diagnostics,
-            &mut self.fill_markouts,
+            &self.fill_markouts,
         );
         publish_status_snapshot(comms, snapshot, &mut self.last_status_publish);
         self.status_dirty = false;
@@ -1165,7 +1173,7 @@ impl ShadowRuntime {
             comms,
             timestamp,
             self.action_diagnostics,
-            &mut self.fill_markouts,
+            &self.fill_markouts,
         );
         Ok((
             strategy_control::accepted_response(message, snapshot),
@@ -1203,6 +1211,7 @@ impl ShadowRuntime {
 
 struct ShadowRuntimeLoopHandler<'a> {
     runner: &'a mut StrategyRunner<ShadowExecutionVenue, RuntimePostTradeSink>,
+    fill_markouts: &'a mut strategy_control::FillMarkouts,
     action_lifecycle_timestamps: ActionLifecycleTimestamps,
     cycles: Vec<StrategyEngineCycle>,
 }
@@ -1211,6 +1220,13 @@ impl EventLoopHandler for ShadowRuntimeLoopHandler<'_> {
     type Error = CliError;
 
     fn on_clock_tick(&mut self, tick: ClockTick) -> Result<(), Self::Error> {
+        if tick
+            .timer_tokens
+            .contains(&strategy_control::MARKOUT_TIMER_TOKEN)
+        {
+            self.fill_markouts
+                .mark_to_engine(tick.timestamp_ns, &self.runner.engine);
+        }
         if tick.has_time_clock() {
             self.cycles.push(
                 self.runner
@@ -2463,7 +2479,14 @@ mod tests {
             StrategyMode::NormalPaused
         );
         let deadline_ns = start_ns + 2_000 + 5_000_000_000;
-        assert_eq!(runtime.next_timed_event_ns(), Some(deadline_ns));
+        // The markout timer is always scheduled, so it, not the deadline, is
+        // the earliest timed event. The deadline is what this test is about.
+        assert_eq!(runtime.runner.engine.next_deadline_ns(), Some(deadline_ns));
+        assert!(
+            runtime
+                .next_timed_event_ns()
+                .is_some_and(|ns| ns <= deadline_ns)
+        );
 
         assert!(runtime.on_timed_event(deadline_ns - 1).unwrap().is_empty());
         let cycles = runtime.on_timed_event(deadline_ns).unwrap();
@@ -2478,7 +2501,7 @@ mod tests {
                 .iter()
                 .all(|trigger| *trigger == ActionTriggerType::PnlMarkResume)
         );
-        assert_eq!(runtime.next_timed_event_ns(), None);
+        assert_eq!(runtime.runner.engine.next_deadline_ns(), None);
     }
 
     /// Releasing a feed's hold for lost messages owes the strategy a cycle,
@@ -2518,10 +2541,16 @@ mod tests {
             .unwrap();
         assert!(timed_event_triggers(&cycles).contains(&ActionTriggerType::FeedGap));
         runtime.poll_venue().unwrap();
+        let hold_expiry_ns = start_ns + 1_000 + FEED_GAP_HOLD_NS;
         assert_eq!(
-            runtime.next_wakeup_ns(),
-            Some(start_ns + 1_000 + FEED_GAP_HOLD_NS),
-            "the loop wakes when the hold runs out"
+            runtime.feed_sequences.next_hold_expiry_ns(),
+            Some(hold_expiry_ns)
+        );
+        assert!(
+            runtime
+                .next_wakeup_ns()
+                .is_some_and(|ns| ns <= hold_expiry_ns),
+            "the loop wakes no later than the hold running out"
         );
 
         let released_ns = start_ns + 1_000 + FEED_GAP_HOLD_NS;
@@ -2535,7 +2564,8 @@ mod tests {
                 .iter()
                 .all(|trigger| *trigger == ActionTriggerType::FeedHoldReleased)
         );
-        assert_eq!(runtime.next_timed_event_ns(), None);
+        assert!(!runtime.feed_sequences.release_cycle_due);
+        assert_eq!(runtime.runner.engine.next_deadline_ns(), None);
     }
 
     #[test]
