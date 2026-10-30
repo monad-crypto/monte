@@ -14,10 +14,17 @@ about 2 s ahead of CEX packets that live trading had seen before it.
 
 ## The Matrix
 
+Each cell is the clock a packet's timestamp is on by the time a strategy sees
+it.
+
 |  | **Replay** | **Live trading** |
 |---|---|---|
-| **Off-chain**<br>(Binance, Bybit, Coinbase, Hyperliquid, Lighter, OKX, Databento, HelloTrade) | The row's receive-time field is the packet timestamp, directly. Rows group into packets by it, segments are named by it, and the row filter for a replay range runs on it. | The envelope's `received_ts_ns` is the packet timestamp. Updates are parsed onto it as they are built. |
-| **On-chain**<br>(Crystal, Kuru, KURU2, Perpl, Drake) | Rows are read, filtered, and grouped on **block time**, then restamped onto `receivedTimestampNs` afterwards. A row without one stays on block time. | The envelope's `received_ts_ns` is the packet timestamp, and it is the time the recorder received the block. The updates inside arrive stamped with block time and are moved onto it. |
+| **Off-chain**<br>(Binance, Bybit, Coinbase, Hyperliquid, Lighter, OKX, Databento, HelloTrade) | **Receive time**, read straight off the row's receive-time field. Rows also group into packets by it, segments are named by it, and the replay-range row filter runs on it. | **Receive time**, the envelope's `received_ts_ns`. Updates are parsed onto it as they are built. |
+| **On-chain**<br>(Crystal, Kuru, KURU2, Perpl, Drake) | **Receive time**, from `receivedTimestampNs` — but applied after reading, not during it: rows are read, filtered and grouped on block time, then restamped. **Block time** survives only for a row whose receive time is null. | **Receive time**, the envelope's `received_ts_ns`, which is when the recorder received the block. The updates inside arrive on block time and are moved onto it. |
+
+All four cells run on receive time. The only packets that reach a strategy on
+block time are on-chain replay rows recorded without one — see [Rows Without A
+Receive Time](#rows-without-a-receive-time).
 
 The two off-chain cells are the simple case: one clock, used for everything.
 The two on-chain cells are where the detail is, and the rest of this page is
@@ -47,8 +54,11 @@ would not have been enough; the updates would still have held block time.
 
 ## On-Chain Replay
 
+Packets come out on receive time, but they get there in two steps rather than
+one, and block time is what the first step uses.
+
 Reading is unchanged: segments are still named by block time, and the row
-filter for a replay range still runs on it. Only after rows are read does
+filter for a replay range still runs on it. Only once rows are read does
 `replay::receive_time::restamp` move the packets onto receive time. Keeping
 the file layout on block time is deliberate — a restart re-records its open
 window from the chain, which yields the same blocks but not the same receive
