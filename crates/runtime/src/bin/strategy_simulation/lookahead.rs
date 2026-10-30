@@ -14,6 +14,16 @@ pub(crate) trait LookaheadReplayHandler {
     fn poll_simulator_until(&mut self, context: &str, timestamp: Timestamp) -> Result<()>;
     fn on_public_clock_tick(&mut self, tick: ClockTick) -> Result<()>;
     fn on_public_market_data_packet(&mut self, packet: MarketDataPacket) -> Result<()>;
+
+    /// See `EventLoopHandler::next_deadline_ns`.
+    fn next_deadline_ns(&self) -> Option<Timestamp> {
+        None
+    }
+
+    fn on_public_deadline(&mut self, timestamp: Timestamp) -> Result<()> {
+        let _ = timestamp;
+        Ok(())
+    }
 }
 
 pub(crate) struct SimulatorLookaheadCursor {
@@ -124,6 +134,32 @@ where
         )?;
         self.handler
             .poll_simulator_until("after time clock", timestamp)
+    }
+
+    fn next_deadline_ns(&self) -> Option<Timestamp> {
+        self.handler.next_deadline_ns()
+    }
+
+    /// Like a clock tick: the simulator catches up to the deadline before the
+    /// strategy runs, and takes what it sent after.
+    fn on_deadline(&mut self, timestamp: Timestamp) -> Result<()> {
+        self.cursor.advance_simulator_to_public_time(
+            self.packets,
+            timestamp,
+            self.public_packet_index,
+            self.handler,
+        )?;
+        self.handler
+            .poll_simulator_until("before deadline", timestamp)?;
+        self.handler.on_public_deadline(timestamp)?;
+        self.cursor.advance_simulator_to_public_time(
+            self.packets,
+            timestamp,
+            self.public_packet_index,
+            self.handler,
+        )?;
+        self.handler
+            .poll_simulator_until("after deadline", timestamp)
     }
 
     fn on_market_data_packet(&mut self, packet: MarketDataPacket) -> Result<()> {

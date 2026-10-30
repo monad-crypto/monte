@@ -74,16 +74,15 @@ pub(super) fn run_live<V: LiveVenue>(
             return Ok(summary);
         }
 
-        // A clock tick that has come due fires only once no packet is
+        // A timed event that has come due runs only once no packet is
         // waiting: packets always go first.
         let now = now_timestamp_ns();
-        let next_clock_ns = runtime.event_loop.next_live_clock_ns();
-        if live_clock_due(next_clock_ns, now)
+        if live_event_due(runtime.next_timed_event_ns(), now)
             && !client
                 .has_pending_data()
                 .map_err(|error| CliError::Live(format!("{error:#}")))?
         {
-            let cycles = match runtime.on_live_clock(now) {
+            let cycles = match runtime.on_timed_event(now) {
                 Ok(cycles) => cycles,
                 Err(error) => {
                     return Err(stop_after_error(
@@ -101,7 +100,8 @@ pub(super) fn run_live<V: LiveVenue>(
             continue;
         }
 
-        let message = match client.next_message_timeout(live_poll_timeout(next_clock_ns, now)) {
+        let timeout = live_poll_timeout(runtime.next_wakeup_ns(), now);
+        let message = match client.next_message_timeout(timeout) {
             Ok(Some(message)) => message,
             Ok(None) => continue,
             Err(_) if shutdown_requested() => {
@@ -527,10 +527,11 @@ impl<V: LiveVenue> LiveRuntime<V> {
 
     /// Let go of any feed whose hold for lost messages has run out. Driven by
     /// the loop's clock rather than by arriving data, so a feed that went quiet
-    /// right after its gap still comes back on time. Releasing cancels nothing:
-    /// the strategy requotes on its next packet. Returns whether any feed was
-    /// released, which the loop publishes a status for: this runs on the idle
-    /// path, where no packet follows to carry the change out.
+    /// right after its gap still comes back on time. Releasing cancels nothing;
+    /// the loop then runs a cycle, so the strategy requotes without waiting for
+    /// a packet. Returns whether any feed was released, which the loop
+    /// publishes a status for: this runs on the idle path, where no packet
+    /// follows to carry the change out.
     fn release_expired_feed_holds(&mut self, now_ns: u64) -> bool {
         let released = self
             .feed_sequences
@@ -656,9 +657,53 @@ impl<V: LiveVenue> LiveRuntime<V> {
         Ok(cycles)
     }
 
+    /// When the loop next has a timed event to run with no packet: a clock
+    /// tick, a paused strategy's PnL-mark resume, or the cycle a released feed
+    /// hold is owed, due at once.
+    fn next_timed_event_ns(&self) -> Option<u64> {
+        earliest_ns([
+            self.event_loop.next_live_clock_ns(),
+            self.runner.engine.next_deadline_ns(),
+            self.feed_sequences.release_cycle_due.then_some(0),
+        ])
+    }
+
+    /// When the loop has to wake even with no message: its next timed event,
+    /// or a feed hold running out, which the next pass releases.
+    fn next_wakeup_ns(&self) -> Option<u64> {
+        earliest_ns([
+            self.next_timed_event_ns(),
+            self.feed_sequences.next_hold_expiry_ns(),
+        ])
+    }
+
+    /// Run the timed event due by `now`, the wall clock: a clock tick first,
+    /// whose cycle may also do what the others are for, then the cycle a
+    /// released feed hold is owed, then a PnL-mark resume. The loop calls this
+    /// only when no packet is waiting.
+    fn on_timed_event(&mut self, now: u64) -> Result<Vec<StrategyEngineCycle>, CliError> {
+        if live_event_due(self.event_loop.next_live_clock_ns(), now) {
+            return self.on_live_clock(now);
+        }
+        let trigger = if std::mem::take(&mut self.feed_sequences.release_cycle_due) {
+            ActionTriggerType::FeedHoldReleased
+        } else if live_event_due(self.runner.engine.next_deadline_ns(), now) {
+            ActionTriggerType::PnlMarkResume
+        } else {
+            return Ok(Vec::new());
+        };
+        let now = self.runner.engine.market_data.set_live_now_ns(now);
+        let cycle = self
+            .runner
+            .on_deadline(now, trigger)
+            .map_err(|error| CliError::Live(format!("{error:?}")))?;
+        let cycles = vec![cycle];
+        self.record_market_cycles(&cycles);
+        Ok(cycles)
+    }
+
     /// Fire the earliest clock tick due by `now`, the wall clock, if any. Its
-    /// `now_ns` and cycles read `now` while `TimeClock` sees the scheduled
-    /// time. The loop calls this only when no packet is waiting.
+    /// `now_ns` and cycles read `now`.
     fn on_live_clock(&mut self, now: u64) -> Result<Vec<StrategyEngineCycle>, CliError> {
         let now = self.runner.engine.market_data.set_live_now_ns(now);
         let mut handler = LiveRuntimeLoopHandler {

@@ -58,11 +58,18 @@ The loop owns clock scheduling, not domain behavior:
    before `t`.
 4. It then delivers all market-data packets with timestamp `t`.
 5. After those packets, it emits clock events at exactly `t`.
+6. In time order with all of these, it runs the handler's deadlines
+   (`EventLoopHandler::next_deadline_ns`): moments the strategy needs a cycle
+   with no packet or tick to run one, such as a paused strategy's PnL-mark
+   resume. A clock tick at the same time goes first, since its cycle may
+   resume the strategy already; each deadline runs once.
 
 Replay groups consecutive packets at the same timestamp before that timestamp's clock event.
 Live processing receives one packet per call and emits no clocks with it.
 Clocks fire on the wall clock instead, one tick per call, only once no packet
-is waiting, so a tick that comes due while packets queue fires after them.
+is waiting, so a tick that comes due while packets queue fires after them. The
+live runtime runs its deadlines the same way, alongside the cycle a released
+feed hold is owed.
 Both paths complete a packet before a clock event observes its state.
 
 ### Clock Ticks

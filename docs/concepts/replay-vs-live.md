@@ -52,9 +52,11 @@ timestamp everywhere the strategy reads time: the engine's `now_ns` and
 strategy cycles. The first packet starts the clocks.
 
 Live clocks fire on the wall clock, not with packets. Each pass of the loop
-waits for a message only until the next tick is due, and fires a due tick
-through `VenueEventLoop::process_live_clock` only when no packet is waiting,
-so packets always go first. A tick runs at the time it fired.
+waits for a message only until its next timed event is due, and runs a due one
+only when no packet is waiting, so packets always go first. A timed event is a
+clock tick (through `VenueEventLoop::process_live_clock`), a paused strategy's
+PnL-mark resume, or the cycle a released feed hold is owed. Replay runs the
+resume at the same deadline. Each runs at the time it fired.
 
 Live mode uses the same `MarketDataEngine`, Signal graph, strategy Actors, and
 post-trade recording path as replay. Its terminal consumer routes order

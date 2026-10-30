@@ -562,23 +562,22 @@ fn run_shadow_live_loop(
         if runtime.release_expired_feed_holds(now_timestamp_ns()) {
             runtime.publish_status_if_due(comms, now_timestamp_ns());
         }
-        // A clock tick that has come due fires only once no packet is
+        // A timed event that has come due runs only once no packet is
         // waiting: packets always go first.
         let now = now_timestamp_ns();
-        let next_clock_ns = runtime.event_loop.next_live_clock_ns();
-        if live_clock_due(next_clock_ns, now)
+        if live_event_due(runtime.next_timed_event_ns(), now)
             && !client
                 .has_pending_data()
                 .map_err(|error| CliError::Shadow(format!("{error:#}")))?
         {
-            let cycles = runtime.on_live_clock(now)?;
+            let cycles = runtime.on_timed_event(now)?;
             stats.record_market_cycles(&cycles);
             drain_shadow_venue(runtime, stats)?;
             runtime.publish_status_if_due(comms, now_timestamp_ns());
             continue;
         }
         let Some(message) = client
-            .next_message_timeout(live_poll_timeout(next_clock_ns, now))
+            .next_message_timeout(live_poll_timeout(runtime.next_wakeup_ns(), now))
             .map_err(|error| CliError::Shadow(format!("{error:#}")))?
         else {
             continue;
@@ -671,19 +670,24 @@ fn drain_shadow_controls(
     }
 }
 
-/// Whether a live clock tick has come due by `now_ns`.
-fn live_clock_due(next_clock_ns: Option<u64>, now_ns: u64) -> bool {
-    next_clock_ns.is_some_and(|next_clock_ns| next_clock_ns <= now_ns)
+/// Whether a live timed event has come due by `now_ns`.
+fn live_event_due(next_event_ns: Option<u64>, now_ns: u64) -> bool {
+    next_event_ns.is_some_and(|next_event_ns| next_event_ns <= now_ns)
 }
 
-/// How long the live loop waits for a message: until the next clock tick is
-/// due, so the tick fires on time while the feed is quiet, and never longer
-/// than `LIVE_NATS_POLL_TIMEOUT`, so the work between messages keeps running.
-fn live_poll_timeout(next_clock_ns: Option<u64>, now_ns: u64) -> Duration {
-    next_clock_ns.map_or(LIVE_NATS_POLL_TIMEOUT, |next_clock_ns| {
-        Duration::from_nanos(next_clock_ns.saturating_sub(now_ns))
+/// How long the live loop waits for a message: until it next has to wake, so
+/// a timed event runs on time while the feed is quiet, and never longer than
+/// `LIVE_NATS_POLL_TIMEOUT`, so the work between messages keeps running.
+fn live_poll_timeout(next_wakeup_ns: Option<u64>, now_ns: u64) -> Duration {
+    next_wakeup_ns.map_or(LIVE_NATS_POLL_TIMEOUT, |next_wakeup_ns| {
+        Duration::from_nanos(next_wakeup_ns.saturating_sub(now_ns))
             .clamp(MIN_LIVE_NATS_POLL_TIMEOUT, LIVE_NATS_POLL_TIMEOUT)
     })
+}
+
+/// The earliest of some times.
+fn earliest_ns(times: impl IntoIterator<Item = Option<u64>>) -> Option<u64> {
+    times.into_iter().flatten().min()
 }
 
 fn now_timestamp_ns() -> u64 {
@@ -893,10 +897,11 @@ impl ShadowRuntime {
 
     /// Let go of any feed whose hold for lost messages has run out. Driven by
     /// the loop's clock rather than by arriving data, so a feed that went quiet
-    /// right after its gap still comes back on time. Releasing cancels nothing:
-    /// the strategy requotes on its next packet. Returns whether any feed was
-    /// released, which the loop publishes a status for: this runs on the idle
-    /// path, where no packet follows to carry the change out.
+    /// right after its gap still comes back on time. Releasing cancels nothing;
+    /// the loop then runs a cycle, so the strategy requotes without waiting for
+    /// a packet. Returns whether any feed was released, which the loop
+    /// publishes a status for: this runs on the idle path, where no packet
+    /// follows to carry the change out.
     fn release_expired_feed_holds(&mut self, now_ns: u64) -> bool {
         let released = self
             .feed_sequences
@@ -1021,9 +1026,53 @@ impl ShadowRuntime {
         Ok(cycles)
     }
 
+    /// When the loop next has a timed event to run with no packet: a clock
+    /// tick, a paused strategy's PnL-mark resume, or the cycle a released feed
+    /// hold is owed, due at once.
+    fn next_timed_event_ns(&self) -> Option<u64> {
+        earliest_ns([
+            self.event_loop.next_live_clock_ns(),
+            self.runner.engine.next_deadline_ns(),
+            self.feed_sequences.release_cycle_due.then_some(0),
+        ])
+    }
+
+    /// When the loop has to wake even with no message: its next timed event,
+    /// or a feed hold running out, which the next pass releases.
+    fn next_wakeup_ns(&self) -> Option<u64> {
+        earliest_ns([
+            self.next_timed_event_ns(),
+            self.feed_sequences.next_hold_expiry_ns(),
+        ])
+    }
+
+    /// Run the timed event due by `now`, the wall clock: a clock tick first,
+    /// whose cycle may also do what the others are for, then the cycle a
+    /// released feed hold is owed, then a PnL-mark resume. The loop calls this
+    /// only when no packet is waiting.
+    fn on_timed_event(&mut self, now: u64) -> Result<Vec<StrategyEngineCycle>, CliError> {
+        if live_event_due(self.event_loop.next_live_clock_ns(), now) {
+            return self.on_live_clock(now);
+        }
+        let trigger = if std::mem::take(&mut self.feed_sequences.release_cycle_due) {
+            ActionTriggerType::FeedHoldReleased
+        } else if live_event_due(self.runner.engine.next_deadline_ns(), now) {
+            ActionTriggerType::PnlMarkResume
+        } else {
+            return Ok(Vec::new());
+        };
+        let now = self.runner.engine.market_data.set_live_now_ns(now);
+        let cycles = vec![
+            self.runner
+                .on_deadline(now, trigger)
+                .map_err(runner_error)?,
+        ];
+        self.record_market_cycles(&cycles);
+        Ok(cycles)
+    }
+
     /// Fire the earliest clock tick due by `now`, the wall clock, if any. Its
-    /// `now_ns` and cycles read `now` while `TimeClock` sees the scheduled
-    /// time. The loop calls this only when no packet is waiting.
+    /// `now_ns` and cycles read `now`.
     fn on_live_clock(&mut self, now: u64) -> Result<Vec<StrategyEngineCycle>, CliError> {
         let now = self.runner.engine.market_data.set_live_now_ns(now);
         let mut handler = ShadowRuntimeLoopHandler {
@@ -1328,6 +1377,9 @@ fn session_clause(session: Option<&str>) -> String {
 #[derive(Debug, Default)]
 struct FeedSequences {
     feeds: BTreeMap<InstrumentId, FeedSequence>,
+    /// Set when a hold is released, until the loop runs the strategy cycle
+    /// that prices against the feed again.
+    release_cycle_due: bool,
 }
 
 #[derive(Debug)]
@@ -1405,6 +1457,14 @@ impl FeedSequences {
         })
     }
 
+    /// When the next hold runs out, so the loop wakes for it.
+    fn next_hold_expiry_ns(&self) -> Option<u64> {
+        self.feeds
+            .values()
+            .filter_map(|tracked| tracked.hold_until_ns)
+            .min()
+    }
+
     /// Release every feed whose hold has run out. Driven by the live loop's
     /// own clock rather than by arriving data, so a feed that went quiet right
     /// after its gap is still released on time.
@@ -1422,6 +1482,7 @@ impl FeedSequences {
             if !market_data.set_feed_gapped(instrument, false) {
                 continue;
             }
+            self.release_cycle_due = true;
             released.push(FeedHold {
                 message: format!(
                     "feed {instrument} valid again after its {}s hold for lost messages",
@@ -2332,6 +2393,139 @@ mod tests {
         assert!(!runtime.release_expired_feed_holds(past_hold));
     }
 
+    fn timed_event_triggers(cycles: &[StrategyEngineCycle]) -> Vec<ActionTriggerType> {
+        cycles
+            .iter()
+            .flat_map(|cycle| &cycle.action_records)
+            .map(|record| record.trigger_type)
+            .collect()
+    }
+
+    fn submits(cycles: &[StrategyEngineCycle]) -> usize {
+        cycles
+            .iter()
+            .flat_map(|cycle| &cycle.order_requests)
+            .filter(|request| matches!(request, OrderRequest::Submit(_)))
+            .count()
+    }
+
+    /// A strategy paused for an invalid PnL mark resumes on the loop's own
+    /// clock once the mark has been valid for the resume delay, with no packet
+    /// to run the cycle.
+    #[test]
+    fn a_paused_strategy_resumes_at_its_deadline_without_a_packet() {
+        use algo_mm_engine::MarketDataUpdate;
+        let mut config = RuntimeConfig::from_json(runtime_config_json()).unwrap();
+        config
+            .strategy
+            .pnl_monitor_params
+            .pnl_mark_resume_delay_seconds = Some(5.0);
+        let sink = open_post_trade_sink(&config).unwrap();
+        let mut runtime = ShadowRuntime::from_config(&config, sink, 0).unwrap();
+        runtime.runner.engine.strategy.state.mode = StrategyMode::Normal;
+        let start_ns = now_timestamp_ns();
+        let snapshot = |instrument: &str| {
+            MarketDataPacket::single(MarketDataUpdate::book_snapshot(
+                algo_mm_engine::BookSnapshot::new(
+                    start_ns,
+                    instrument,
+                    vec![algo_mm_feed::FeedBookLevel::aggregate(2400.0, 1.0)],
+                    vec![algo_mm_feed::FeedBookLevel::aggregate(2401.0, 1.0)],
+                ),
+            ))
+        };
+        let lifecycle = ActionLifecycleTimestamps::default();
+
+        // KURU, whose midpoint is the PnL mark, arrives last.
+        for (offset_ns, instrument) in [
+            (0, "OKX.XAUUSDTP"),
+            (1_000, "BINANCE.XAUTUSDTP"),
+            (2_000, "KURU.XAUT0USDC"),
+        ] {
+            runtime
+                .on_market_data_packet(snapshot(instrument), start_ns + offset_ns, lifecycle, None)
+                .unwrap();
+        }
+        assert_eq!(
+            runtime.runner.engine.strategy.state.mode,
+            StrategyMode::NormalPaused
+        );
+        let deadline_ns = start_ns + 2_000 + 5_000_000_000;
+        assert_eq!(runtime.next_timed_event_ns(), Some(deadline_ns));
+
+        assert!(runtime.on_timed_event(deadline_ns - 1).unwrap().is_empty());
+        let cycles = runtime.on_timed_event(deadline_ns).unwrap();
+
+        assert_eq!(
+            runtime.runner.engine.strategy.state.mode,
+            StrategyMode::Normal
+        );
+        assert!(submits(&cycles) > 0, "the resumed strategy quotes");
+        assert!(
+            timed_event_triggers(&cycles)
+                .iter()
+                .all(|trigger| *trigger == ActionTriggerType::PnlMarkResume)
+        );
+        assert_eq!(runtime.next_timed_event_ns(), None);
+    }
+
+    /// Releasing a feed's hold for lost messages owes the strategy a cycle,
+    /// due at once, so it quotes again without waiting for a packet.
+    #[test]
+    fn a_released_feed_hold_runs_a_cycle_that_quotes_again() {
+        use algo_mm_engine::MarketDataUpdate;
+        let mut config = RuntimeConfig::from_json(runtime_config_json()).unwrap();
+        config
+            .strategy
+            .pnl_monitor_params
+            .pnl_mark_resume_delay_seconds = Some(0.0);
+        let sink = open_post_trade_sink(&config).unwrap();
+        let mut runtime = ShadowRuntime::from_config(&config, sink, 0).unwrap();
+        runtime.runner.engine.strategy.state.mode = StrategyMode::Normal;
+        let start_ns = now_timestamp_ns();
+        let envelope = |instrument: &str, sequence: u64| ParsedEnvelope {
+            meta: envelope_meta(instrument, Some(sequence), "session-1"),
+            packet: Some(MarketDataPacket::single(MarketDataUpdate::book_snapshot(
+                algo_mm_engine::BookSnapshot::new(
+                    start_ns,
+                    instrument,
+                    vec![algo_mm_feed::FeedBookLevel::aggregate(2400.0, 1.0)],
+                    vec![algo_mm_feed::FeedBookLevel::aggregate(2401.0, 1.0)],
+                ),
+            ))),
+        };
+        for instrument in ["OKX.XAUUSDTP", "BINANCE.XAUTUSDTP", "KURU.XAUT0USDC"] {
+            runtime
+                .on_envelope(envelope(instrument, 1), start_ns)
+                .unwrap();
+        }
+        runtime.poll_venue().unwrap();
+        // OKX skips two messages: held, and every open order cancelled.
+        let cycles = runtime
+            .on_envelope(envelope("OKX.XAUUSDTP", 4), start_ns + 1_000)
+            .unwrap();
+        assert!(timed_event_triggers(&cycles).contains(&ActionTriggerType::FeedGap));
+        runtime.poll_venue().unwrap();
+        assert_eq!(
+            runtime.next_wakeup_ns(),
+            Some(start_ns + 1_000 + FEED_GAP_HOLD_NS),
+            "the loop wakes when the hold runs out"
+        );
+
+        let released_ns = start_ns + 1_000 + FEED_GAP_HOLD_NS;
+        assert!(runtime.release_expired_feed_holds(released_ns));
+        assert_eq!(runtime.next_timed_event_ns(), Some(0), "due at once");
+        let cycles = runtime.on_timed_event(released_ns).unwrap();
+
+        assert!(submits(&cycles) > 0, "the strategy quotes again");
+        assert!(
+            timed_event_triggers(&cycles)
+                .iter()
+                .all(|trigger| *trigger == ActionTriggerType::FeedHoldReleased)
+        );
+        assert_eq!(runtime.next_timed_event_ns(), None);
+    }
+
     #[test]
     fn data_older_than_thirty_seconds_marks_its_feed_stale_until_it_has_caught_up() {
         let mut market_data = MarketDataEngine::from_signal_configs(
@@ -2636,9 +2830,9 @@ mod tests {
             live_poll_timeout(Some(500), 1_000),
             MIN_LIVE_NATS_POLL_TIMEOUT
         );
-        assert!(!live_clock_due(None, 1_000));
-        assert!(!live_clock_due(Some(1_001), 1_000));
-        assert!(live_clock_due(Some(1_000), 1_000));
+        assert!(!live_event_due(None, 1_000));
+        assert!(!live_event_due(Some(1_001), 1_000));
+        assert!(live_event_due(Some(1_000), 1_000));
     }
 
     /// A packet runs on the one time this process received it: its `now_ns`

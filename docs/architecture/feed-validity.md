@@ -205,7 +205,8 @@ When a strategy's feed skips a sequence, the strategy:
 Updates keep being applied. The feed is valid again 10 seconds later, which
 logs `live feed <instrument> valid again after its 10s hold for lost messages`
 and writes the same as info to the strategy log, and the strategy requotes in
-the mode it was in. The hold is a wait, not a repair: most gaps are one message
+the mode it was in, in a cycle of its own (action trigger `feed_hold_released`)
+once no packet is waiting, rather than at the next packet. The hold is a wait, not a repair: most gaps are one message
 in a busy book, which later updates to the same levels supersede, and a book
 still wrong after the hold shows up as [crossed](#crossed) or [stale](#stale).
 What a gap leaves behind is a level whose removal was lost, and the next update
@@ -216,7 +217,8 @@ lands while a feed is already held is logged in its own right and pushes the
 hold out from when it arrived.
 
 The hold runs on the live loop's own clock rather than on arriving data, so a
-feed that goes quiet right after its gap still comes back on time. The limit is
+feed that goes quiet right after its gap still comes back on time: the loop
+wakes when the hold runs out. The limit is
 `FEED_GAP_HOLD_NS` in `algo_mm_bot`, and shadow live applies the same rule.
 
 The sequence is counted on the envelope rather than on the packet it produces.

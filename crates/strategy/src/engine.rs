@@ -43,6 +43,10 @@ pub struct StrategyEngine {
     pub(crate) feed_invalid_since_seen_valid: bool,
     pub(crate) submit_reject_policy: Option<SubmitRejectPolicy>,
     pub(crate) cancel_recovery: crate::cancel_recovery::CancelRecovery,
+    /// The last deadline a deadline cycle ran for, which `next_deadline_ns`
+    /// never reports again, so a cycle that did not clear it cannot be run
+    /// for it over and over.
+    pub(crate) last_deadline_ns: Option<Timestamp>,
     #[cfg(feature = "profiling")]
     pub(crate) profile: StrategyEngineProfile,
 }
@@ -193,6 +197,7 @@ impl StrategyEngine {
             feeds_seen_valid: false,
             feed_invalid_since_seen_valid: false,
             cancel_recovery: Default::default(),
+            last_deadline_ns: None,
             submit_reject_policy: options.submit_reject_policy.clone().map(|config| {
                 SubmitRejectPolicy::new(
                     config,
@@ -1422,3 +1427,6 @@ fn cycle_signal_notifications(cycle: MarketDataEngineCycle) -> Vec<SignalNotific
 #[cfg(test)]
 #[path = "cancel_recovery_tests.rs"]
 mod cancel_recovery_tests;
+
+#[path = "engine_deadline.rs"]
+mod deadline;

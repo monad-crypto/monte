@@ -154,6 +154,39 @@ where
         Ok(cycle)
     }
 
+    /// A cycle for a deadline that came due with nothing else to run one;
+    /// see `StrategyEngine::on_deadline`.
+    pub fn on_deadline(
+        &mut self,
+        timestamp: Timestamp,
+        trigger_type: ActionTriggerType,
+    ) -> Result<StrategyEngineCycle, StrategyRunnerError<S::Error>> {
+        let cycle = self.engine.on_deadline(timestamp, trigger_type)?;
+        self.handle_market_data_cycle_outputs(&cycle)?;
+        Ok(cycle)
+    }
+
+    pub fn on_shared_deadline_cycle(
+        &mut self,
+        timestamp: Timestamp,
+        trigger_type: ActionTriggerType,
+        signal_notifications: &[SignalNotification],
+        fair_values: &BTreeMap<SignalId, SignalSnapshot>,
+        books: &BTreeMap<InstrumentId, BookEvent>,
+        shared_market_data: &MarketDataEngine,
+    ) -> Result<StrategyEngineCycle, StrategyRunnerError<S::Error>> {
+        let cycle = self.engine.on_shared_deadline_cycle(
+            timestamp,
+            trigger_type,
+            signal_notifications,
+            fair_values,
+            books,
+            shared_market_data,
+        )?;
+        self.handle_market_data_cycle_outputs(&cycle)?;
+        Ok(cycle)
+    }
+
     pub fn on_manual_control(
         &mut self,
         timestamp: Timestamp,

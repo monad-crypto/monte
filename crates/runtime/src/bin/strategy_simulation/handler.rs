@@ -157,6 +157,20 @@ impl SimulationReplayHandler {
         Ok(())
     }
 
+    /// The cycle for a PnL-mark resume that came due, unless an order event
+    /// polled since already ran the mark that resumed the strategy.
+    fn run_deadline_cycle(&mut self, timestamp: Timestamp) -> Result<()> {
+        if !deadline_due(self.runner.engine.next_deadline_ns(), timestamp) {
+            return Ok(());
+        }
+        let cycle = self
+            .runner
+            .on_deadline(timestamp, ActionTriggerType::PnlMarkResume)
+            .map_err(|error| anyhow!("failed to process deadline: {error:?}"))?;
+        self.record_strategy_cycle(timestamp, &cycle);
+        Ok(())
+    }
+
     fn record_latest_pnl_mark_signals(&mut self, valuations: Option<&BTreeMap<InstrumentId, f64>>) {
         if let Some(valuations) = valuations {
             self.last_pnl_marks = Some(valuations.clone());
@@ -266,10 +280,30 @@ impl LookaheadReplayHandler for SimulationReplayHandler {
         record_profile_counter(&mut self.profile.market_data_packets, packet_start);
         Ok(())
     }
+
+    fn next_deadline_ns(&self) -> Option<Timestamp> {
+        self.runner.engine.next_deadline_ns()
+    }
+
+    fn on_public_deadline(&mut self, timestamp: Timestamp) -> Result<()> {
+        self.run_deadline_cycle(timestamp)
+    }
 }
 
 impl EventLoopHandler for SimulationReplayHandler {
     type Error = anyhow::Error;
+
+    fn next_deadline_ns(&self) -> Option<Timestamp> {
+        self.runner.engine.next_deadline_ns()
+    }
+
+    fn on_deadline(&mut self, timestamp: Timestamp) -> Result<()> {
+        self.runner.venue.advance_to(timestamp);
+        self.poll_venue_and_record("before deadline", timestamp)?;
+        self.run_deadline_cycle(timestamp)?;
+        self.runner.venue.advance_to(timestamp);
+        self.poll_venue_and_record("after deadline", timestamp)
+    }
 
     fn on_clock_tick(&mut self, tick: ClockTick) -> Result<()> {
         if !tick.has_time_clock() {
@@ -619,6 +653,54 @@ impl MultiSimulationReplayHandler {
         Ok(())
     }
 
+    /// The earliest deadline of any case.
+    fn next_case_deadline_ns(&self) -> Option<Timestamp> {
+        self.cases
+            .iter()
+            .filter_map(|case| case.runner.engine.next_deadline_ns())
+            .min()
+    }
+
+    /// A cycle for each case whose PnL-mark resume came due by `timestamp`,
+    /// against the shared engine advanced to it. The other cases run nothing,
+    /// as each would alone.
+    fn run_deadline_cycles(&mut self, timestamp: Timestamp) -> Result<()> {
+        let due = self
+            .cases
+            .iter()
+            .map(|case| deadline_due(case.runner.engine.next_deadline_ns(), timestamp))
+            .collect::<Vec<_>>();
+        if !due.contains(&true) {
+            return Ok(());
+        }
+        let signal_notifications = self.market_data.set_now_ns(timestamp);
+        let fair_values = self.snapshots();
+        let books = self.books();
+        for (case, due) in self.cases.iter_mut().zip(due) {
+            if !due {
+                continue;
+            }
+            let cycle = case
+                .runner
+                .on_shared_deadline_cycle(
+                    timestamp,
+                    ActionTriggerType::PnlMarkResume,
+                    &signal_notifications,
+                    &fair_values,
+                    &books,
+                    &self.market_data,
+                )
+                .map_err(|error| {
+                    anyhow!(
+                        "failed to process deadline for strategy case {}: {error:?}",
+                        case.name
+                    )
+                })?;
+            case.record_strategy_cycle(timestamp, &cycle, &fair_values);
+        }
+        Ok(())
+    }
+
     fn record_strategy_cycles(
         &mut self,
         timestamp: Timestamp,
@@ -636,6 +718,14 @@ impl MultiSimulationReplayHandler {
 }
 
 impl LookaheadReplayHandler for MultiSimulationReplayHandler {
+    fn next_deadline_ns(&self) -> Option<Timestamp> {
+        self.next_case_deadline_ns()
+    }
+
+    fn on_public_deadline(&mut self, timestamp: Timestamp) -> Result<()> {
+        self.run_deadline_cycles(timestamp)
+    }
+
     fn on_simulator_market_data_packet(
         &mut self,
         lookahead_ns: Timestamp,
@@ -854,6 +944,22 @@ impl LookaheadReplayHandler for MultiSimulationReplayHandler {
 impl EventLoopHandler for MultiSimulationReplayHandler {
     type Error = anyhow::Error;
 
+    fn next_deadline_ns(&self) -> Option<Timestamp> {
+        self.next_case_deadline_ns()
+    }
+
+    fn on_deadline(&mut self, timestamp: Timestamp) -> Result<()> {
+        for case in &mut self.cases {
+            case.runner.venue.advance_to(timestamp);
+        }
+        self.poll_all_venues("before deadline", timestamp)?;
+        self.run_deadline_cycles(timestamp)?;
+        for case in &mut self.cases {
+            case.runner.venue.advance_to(timestamp);
+        }
+        self.poll_all_venues("after deadline", timestamp)
+    }
+
     fn on_clock_tick(&mut self, tick: ClockTick) -> Result<()> {
         if !tick.has_time_clock() {
             return Ok(());
@@ -1037,6 +1143,11 @@ impl EventLoopHandler for MultiSimulationReplayHandler {
         record_profile_counter(&mut self.profile.market_data_packets, packet_start);
         Ok(())
     }
+}
+
+/// Whether a strategy's deadline has come due by `timestamp`.
+fn deadline_due(deadline_ns: Option<Timestamp>, timestamp: Timestamp) -> bool {
+    deadline_ns.is_some_and(|deadline_ns| deadline_ns <= timestamp)
 }
 
 fn flatten_signal_notifications(cycles: Vec<MarketDataEngineCycle>) -> Vec<SignalNotification> {

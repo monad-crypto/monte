@@ -76,6 +76,20 @@ pub trait EventLoopHandler {
     fn on_clock_tick(&mut self, tick: ClockTick) -> Result<(), Self::Error>;
 
     fn on_market_data_packet(&mut self, packet: MarketDataPacket) -> Result<(), Self::Error>;
+
+    /// When the handler next needs to run with no packet or clock tick to run
+    /// it, such as a paused strategy's PnL-mark resume, or `None`. Replay
+    /// calls `on_deadline` at it, in time order with packets and clock ticks;
+    /// a clock tick at the same time goes first. Live runtimes schedule their
+    /// own.
+    fn next_deadline_ns(&self) -> Option<Timestamp> {
+        None
+    }
+
+    fn on_deadline(&mut self, timestamp_ns: Timestamp) -> Result<(), Self::Error> {
+        let _ = timestamp_ns;
+        Ok(())
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -85,6 +99,9 @@ pub struct VenueEventLoop {
     live_start_pending: bool,
     clock_blueprints: EventLoopClockConfig,
     clocks: Vec<ScheduledClock>,
+    /// The last deadline replay ran, so a handler that still reports it
+    /// afterwards cannot run it again.
+    last_deadline_ns: Option<Timestamp>,
 }
 
 #[derive(Clone, Debug)]
@@ -167,6 +184,7 @@ impl VenueEventLoop {
             live_start_pending: false,
             clocks: scheduled_clocks(&clock_config, start_ns),
             clock_blueprints: clock_config,
+            last_deadline_ns: None,
         })
     }
 
@@ -177,6 +195,7 @@ impl VenueEventLoop {
             live_start_pending: true,
             clocks: Vec::new(),
             clock_blueprints: clock_config,
+            last_deadline_ns: None,
         }
     }
 
@@ -289,13 +308,35 @@ impl VenueEventLoop {
     where
         H: EventLoopHandler,
     {
-        while let Some(timestamp_ns) = self.next_clock_timestamp_before(cutoff_ns, include_cutoff) {
-            let tick = self.advance_clocks_at(timestamp_ns);
-            if !tick.is_empty() {
-                handler.on_clock_tick(tick)?;
+        loop {
+            let clock_ns = self.next_clock_timestamp_before(cutoff_ns, include_cutoff);
+            let deadline_ns = handler.next_deadline_ns().filter(|&deadline_ns| {
+                deadline_ns < self.end_ns
+                    && self.last_deadline_ns.is_none_or(|last| deadline_ns > last)
+                    && if include_cutoff {
+                        deadline_ns <= cutoff_ns
+                    } else {
+                        deadline_ns < cutoff_ns
+                    }
+            });
+            // A clock tick at a deadline goes first: its cycle may already do
+            // what the deadline is for.
+            match deadline_ns.filter(|&deadline| clock_ns.is_none_or(|clock| deadline < clock)) {
+                Some(deadline_ns) => {
+                    self.last_deadline_ns = Some(deadline_ns);
+                    handler.on_deadline(deadline_ns)?;
+                }
+                None => {
+                    let Some(clock_ns) = clock_ns else {
+                        return Ok(());
+                    };
+                    let tick = self.advance_clocks_at(clock_ns);
+                    if !tick.is_empty() {
+                        handler.on_clock_tick(tick)?;
+                    }
+                }
             }
         }
-        Ok(())
     }
 
     fn ensure_live_started(&mut self, timestamp_ns: Timestamp) {
@@ -549,6 +590,65 @@ mod tests {
                 (900_000_000, vec![B]),
                 (1_000_000_000, vec![A]),
                 (1_200_000_000, vec![A, B]),
+            ]
+        );
+    }
+
+    /// Replay runs a handler's deadlines in time order with packets and clock
+    /// ticks, a tick at the same time first, and never runs one deadline
+    /// twice even while the handler still reports it.
+    #[test]
+    fn replay_runs_deadlines_in_time_order_once_each() {
+        struct Deadlines {
+            pending: Vec<Timestamp>,
+            events: Vec<String>,
+        }
+        impl EventLoopHandler for Deadlines {
+            type Error = std::convert::Infallible;
+            fn on_clock_tick(&mut self, tick: ClockTick) -> Result<(), Self::Error> {
+                self.events.push(format!("clock:{}", tick.timestamp_ns));
+                Ok(())
+            }
+            fn on_market_data_packet(
+                &mut self,
+                packet: MarketDataPacket,
+            ) -> Result<(), Self::Error> {
+                self.events.push(format!("packet:{}", packet.timestamp()));
+                Ok(())
+            }
+            fn next_deadline_ns(&self) -> Option<Timestamp> {
+                self.pending.iter().copied().min()
+            }
+            fn on_deadline(&mut self, timestamp_ns: Timestamp) -> Result<(), Self::Error> {
+                self.events.push(format!("deadline:{timestamp_ns}"));
+                // 3_000 stays reported after it runs.
+                self.pending
+                    .retain(|&pending| pending != timestamp_ns || pending == 3_000);
+                Ok(())
+            }
+        }
+        let config = EventLoopClockConfig::default()
+            .with_timer_clock(7, 2_000, None)
+            .unwrap();
+        let mut event_loop = VenueEventLoop::new(0, 6_000, config).unwrap();
+        let mut handler = Deadlines {
+            pending: vec![1_500, 2_000, 3_000, 9_000],
+            events: Vec::new(),
+        };
+
+        event_loop
+            .run_replay(vec![trade_packet(2_500)], &mut handler)
+            .unwrap();
+
+        assert_eq!(
+            handler.events,
+            vec![
+                "deadline:1500",
+                "clock:2000",
+                "deadline:2000",
+                "packet:2500",
+                "deadline:3000",
+                "clock:4000",
             ]
         );
     }

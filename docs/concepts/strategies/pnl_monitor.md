@@ -84,7 +84,10 @@ resting orders and place no new orders. When the PnL mark becomes
 valid again, the Strategy waits for the configured resume delay.
 The default delay is 10 seconds.
 An invalid PnL mark resets that delay.
-After the delay, the Strategy returns to the corresponding active state.
+At the end of the delay, the Strategy returns to the corresponding active state
+and requotes. That happens at the deadline itself, in replay and live alike: if
+no packet or clock tick runs a cycle then, one runs for it, with action trigger
+`pnl_mark_resume`.
 
 `Stopped` means:
 

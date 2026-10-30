@@ -800,6 +800,78 @@ class StrategySimulationTests(unittest.TestCase):
         self.assertEqual(cancels[depth_id], 39)
         self.assertEqual(sum(cancels.values()) - cancels[depth_id], 195)
 
+    def test_a_paused_strategy_resumes_at_its_pnl_mark_resume_deadline(self) -> None:
+        """The run starts paused until Coinbase's midpoint is valid, then waits
+        out a 2 s resume delay. It resumes at exactly that deadline, in a cycle
+        of its own, not at whichever packet follows it; and a batch case with
+        the delay does the same as the run alone, beside a case without it.
+        """
+        cargo = shutil.which("cargo")
+        if cargo is None:
+            self.skipTest("cargo is required to run the Rust simulation backend")
+
+        def outputs(directory: Path) -> SimulationOutput:
+            return SimulationOutput(
+                actions_csv=directory / "actions.csv",
+                responses_csv=directory / "responses.csv",
+            )
+
+        def simulation(output: SimulationOutput, delay_seconds: float) -> StrategySimulation:
+            return self._simulation(
+                output,
+                submit_latency_to_md_ms=400,
+                cancel_latency_to_md_ms=400,
+                pnl_mark_resume_delay_seconds=delay_seconds,
+            )
+
+        def first_normal_ns(output: SimulationOutput) -> int:
+            # States are written as they change, so this is the resume.
+            with output.states_csv_path.open() as handle:
+                return next(
+                    int(row["timestamp"])
+                    for row in csv.DictReader(handle)
+                    if row["state"] == "normal"
+                )
+
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            alone = outputs(root / "alone")
+            simulation(alone, 2).run(self.REPO_ROOT, cargo=cargo)
+            delayed = simulation(outputs(root / "delayed"), 2)
+            immediate = simulation(outputs(root / "immediate"), 0)
+            StrategySimulationBatch(
+                cases=[
+                    SimulationCase("delayed", delayed.strategy, delayed.output),
+                    SimulationCase("immediate", immediate.strategy, immediate.output),
+                ],
+                market_data_root=self.FIXTURES / "market_data",
+                start_ns=self.START_NS,
+                end_ns=self.END_NS,
+                simulator=SimulatorConfig(
+                    "KURU.MONUSDC",
+                    submit_latency_to_md_ms=400,
+                    cancel_latency_to_md_ms=400,
+                ),
+                instruments=["KURU.MONUSDC", "COINBASE.MONUSD"],
+                tick_sizes={"KURU.MONUSDC": 0.000001},
+                config_json=root / "simulation.json",
+            ).run(self.REPO_ROOT, cargo=cargo)
+
+            # With no delay the strategy resumes as soon as the mark is valid.
+            deadline = first_normal_ns(immediate.output) + 2_000_000_000
+            self.assertEqual(first_normal_ns(alone), deadline)
+            with alone.actions_csv.open() as handle:
+                actions = list(csv.DictReader(handle))
+            first_submit = next(row for row in actions if row["action_type"] == "submit")
+            self.assertEqual(first_submit["trigger_type"], "pnl_mark_resume")
+            self.assertEqual(int(first_submit["timestamp"]), deadline)
+            for produced, expected in [
+                (delayed.output.actions_csv, alone.actions_csv),
+                (delayed.output.responses_csv, alone.responses_csv),
+                (delayed.output.states_csv_path, alone.states_csv_path),
+            ]:
+                self.assertEqual(produced.read_text(), expected.read_text(), produced.name)
+
     def test_kuru_coinbase_multi_strategy_simulation_keeps_liquidity_separate(self) -> None:
         cargo = shutil.which("cargo")
         if cargo is None:
@@ -1895,6 +1967,7 @@ class StrategySimulationTests(unittest.TestCase):
         cancel_latency_to_md_ms: int = 0,
         fill_delta_vs_md_ms: int = 0,
         baseline_edge_bps: float = 0.5,
+        pnl_mark_resume_delay_seconds: float = 0,
     ) -> StrategySimulation:
         valuation = Midpoint("COINBASE.MONUSD")
         quoter = Quoter(
@@ -1914,7 +1987,7 @@ class StrategySimulationTests(unittest.TestCase):
             pnl_monitor_params={
                 "drawdown_reduce": 500,
                 "drawdown_shutdown": 1000,
-                "pnl_mark_resume_delay_seconds": 0,
+                "pnl_mark_resume_delay_seconds": pnl_mark_resume_delay_seconds,
             },
             max_short_position=10_000,
         )

@@ -2740,6 +2740,7 @@ fn engine_routes_end_of_packet_actor_decisions_before_impulse_reset() {
         feed_invalid_since_seen_valid: false,
         submit_reject_policy: None,
         cancel_recovery: Default::default(),
+        last_deadline_ns: None,
         #[cfg(feature = "profiling")]
         profile: StrategyEngineProfile::default(),
     };

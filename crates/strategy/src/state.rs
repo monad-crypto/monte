@@ -163,6 +163,20 @@ impl StrategyState {
         };
     }
 
+    /// When a paused strategy resumes, if its PnL marks stay valid until then:
+    /// the resume delay after they became valid. `None` when not paused, or
+    /// while the marks are invalid. The resume itself happens in the first
+    /// mark at or after it, so a caller with nothing else due by then runs a
+    /// cycle at it.
+    pub fn pnl_mark_resume_deadline_ns(&self) -> Option<Timestamp> {
+        if !self.mode.is_paused() {
+            return None;
+        }
+        self.pnl_marks_valid_since.map(|valid_since| {
+            valid_since.saturating_add(self.drawdown_params.pnl_mark_resume_delay_ns)
+        })
+    }
+
     fn pnl_mark_signal_resume_delay_elapsed(&mut self, timestamp: Timestamp) -> bool {
         let valid_since = self.pnl_marks_valid_since.get_or_insert(timestamp);
         timestamp.saturating_sub(*valid_since) >= self.drawdown_params.pnl_mark_resume_delay_ns

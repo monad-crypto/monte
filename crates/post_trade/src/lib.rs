@@ -65,6 +65,12 @@ pub enum ActionTriggerType {
     /// Live only: a feed lost messages on the way here, so its book may be
     /// wrong and every open order was cancelled.
     FeedGap,
+    /// A paused strategy's PnL marks stayed valid for the resume delay, so it
+    /// resumed at that deadline with nothing else to run a cycle.
+    PnlMarkResume,
+    /// Live only: a feed's hold for lost messages ran out, so the strategy
+    /// priced again with nothing else to run a cycle.
+    FeedHoldReleased,
     Accepted,
     Rejected,
     CancelAccepted,
