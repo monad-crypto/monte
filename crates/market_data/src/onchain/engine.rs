@@ -561,7 +561,7 @@ fn set_received_timestamp(row: &mut AvroValue, received_ns: Option<i64>) -> Resu
     };
     match fields
         .iter_mut()
-        .find(|(name, _)| name == RECEIVED_TIMESTAMP_FIELD)
+        .rfind(|(name, _)| name == RECEIVED_TIMESTAMP_FIELD)
     {
         Some((_, field)) => *field = value,
         None => fields.push((RECEIVED_TIMESTAMP_FIELD.to_owned(), value)),
