@@ -370,7 +370,7 @@ fn time_clock_trace_drives_ema_before_cleanup() {
     )
     .unwrap();
     let timestamp_ns = 1_000_000_000;
-    let mut notifications = market_data.on_time_clock(timestamp_ns);
+    let mut notifications = market_data.on_time_clock(timestamp_ns, &[1_000_000_000]);
     notifications.extend(market_data.on_before_end_of_packet());
 
     let ema = market_data

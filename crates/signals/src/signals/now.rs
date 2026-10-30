@@ -134,7 +134,7 @@ mod tests {
         let mut runtime = now_runtime();
         runtime.set_now_ns(5_000);
 
-        let updates = runtime.on_time_clock(100_000_000);
+        let updates = runtime.on_time_clock(100_000_000, &[]);
         assert_notification(&updates, "Now", true, false);
         assert_eq!(now_value(&runtime), Some(SignalValue::Integer(100_000_000)));
 

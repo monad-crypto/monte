@@ -583,13 +583,14 @@ impl SignalSamplingProcess {
         self.fulfill_time_lookaheads_before(tick.timestamp_ns, engine);
 
         let mut sampler_fired = vec![false; self.samplers.len()];
-        for sampler_index in tick.timer_tokens {
+        for &sampler_index in &tick.timer_tokens {
             if let Some(fired) = sampler_fired.get_mut(sampler_index) {
                 *fired = true;
             }
         }
-        if tick.time_clock {
-            let notifications = engine.on_time_clock(tick.timestamp_ns);
+        if tick.has_time_clock() {
+            let notifications =
+                engine.on_time_clock(tick.timestamp_ns, &tick.time_clock_intervals_ns);
             self.record_signal_notifications(&notifications);
             run_before_end_of_packet_sampling(engine, self);
             self.update_end_of_packet_samplers(&mut sampler_fired, engine);
@@ -606,7 +607,7 @@ impl SignalSamplingProcess {
         {
             self.append_row(tick.timestamp_ns, sampler_fired, engine);
         }
-        if tick.time_clock {
+        if tick.has_time_clock() {
             let cleanup_notifications = engine.on_time_clock_cleanup();
             run_after_packet_sampling_with_notifications(engine, self, cleanup_notifications);
         }

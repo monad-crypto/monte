@@ -42,7 +42,7 @@ fn clock_callbacks_write_and_release_rows_during_sampling() {
         }
         .on_clock_tick(ClockTick {
             timestamp_ns: second * SECOND,
-            time_clock: false,
+            time_clock_intervals_ns: Vec::new(),
             timer_tokens: vec![0],
         })
         .unwrap();
@@ -120,7 +120,7 @@ fn clock_callback_propagates_output_errors() {
     }
     .on_clock_tick(ClockTick {
         timestamp_ns: SECOND,
-        time_clock: false,
+        time_clock_intervals_ns: Vec::new(),
         timer_tokens: vec![0],
     })
     .unwrap_err();

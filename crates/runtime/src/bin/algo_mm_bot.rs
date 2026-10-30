@@ -1150,10 +1150,10 @@ impl EventLoopHandler for ShadowRuntimeLoopHandler<'_> {
     type Error = CliError;
 
     fn on_clock_tick(&mut self, tick: ClockTick) -> Result<(), Self::Error> {
-        if tick.time_clock {
+        if tick.has_time_clock() {
             self.cycles.push(
                 self.runner
-                    .on_time_clock(tick.timestamp_ns)
+                    .on_time_clock(tick.timestamp_ns, &tick.time_clock_intervals_ns)
                     .map_err(runner_error)?,
             );
         }
@@ -2551,8 +2551,7 @@ mod tests {
 
     /// Live clocks fire on the wall clock, not with packets: a packet that
     /// arrives after a tick is due leaves it for the loop, which fires it
-    /// stamped with when it did, off the grid, yet `TimeClock` still fires
-    /// because it sees the tick's scheduled time.
+    /// stamped with when it did, off the grid, and `TimeClock` pulses.
     #[test]
     fn a_live_clock_fires_on_the_wall_clock_not_with_a_packet() {
         use algo_mm_engine::MarketDataUpdate;

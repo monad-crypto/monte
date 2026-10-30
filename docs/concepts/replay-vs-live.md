@@ -54,9 +54,7 @@ strategy cycles. The first packet starts the clocks.
 Live clocks fire on the wall clock, not with packets. Each pass of the loop
 waits for a message only until the next tick is due, and fires a due tick
 through `VenueEventLoop::process_live_clock` only when no packet is waiting,
-so packets always go first. A tick runs at the time it fired; only the
-`TimeClock` signal itself still reads the scheduled time, to match its
-interval grid.
+so packets always go first. A tick runs at the time it fired.
 
 Live mode uses the same `MarketDataEngine`, Signal graph, strategy Actors, and
 post-trade recording path as replay. Its terminal consumer routes order

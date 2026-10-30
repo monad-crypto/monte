@@ -39,6 +39,7 @@ pub(crate) use price_for_notional::build_price_for_notional_signal;
 pub(crate) use price_for_resting_quantity::build_price_for_resting_quantity_signal;
 pub(crate) use price_for_size::build_price_for_size_signal;
 pub(crate) use time_clock::build_time_clock_signal;
+pub use time_clock::time_clock_interval_ns;
 pub(crate) use trade_attr_impulse::build_trade_attr_impulse_signal;
 pub(crate) use trade_packet_accumulator_impulse::build_trade_packet_accumulator_impulse_signal;
 pub(crate) use volume_clocked_ema::build_volume_clocked_ema_signal;

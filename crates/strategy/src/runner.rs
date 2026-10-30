@@ -147,8 +147,9 @@ where
     pub fn on_time_clock(
         &mut self,
         timestamp: Timestamp,
+        intervals_ns: &[Timestamp],
     ) -> Result<StrategyEngineCycle, StrategyRunnerError<S::Error>> {
-        let cycle = self.engine.on_time_clock(timestamp)?;
+        let cycle = self.engine.on_time_clock(timestamp, intervals_ns)?;
         self.handle_market_data_cycle_outputs(&cycle)?;
         Ok(cycle)
     }
@@ -165,11 +166,12 @@ where
     pub fn on_time_clock_with_start_time(
         &mut self,
         timestamp: Timestamp,
+        intervals_ns: &[Timestamp],
         start_ns: Timestamp,
     ) -> Result<StrategyEngineCycle, StrategyRunnerError<S::Error>> {
         let cycle = self
             .engine
-            .on_time_clock_with_start_time(timestamp, start_ns)?;
+            .on_time_clock_with_start_time(timestamp, intervals_ns, start_ns)?;
         self.handle_market_data_cycle_outputs(&cycle)?;
         Ok(cycle)
     }

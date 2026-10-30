@@ -1152,12 +1152,16 @@ impl MarketDataEngine {
         self.signal_graph.set_now_ns(now_ns)
     }
 
-    /// A tick scheduled at `timestamp_ns`. Live, `now_ns` reads when this
-    /// process fired it, set through `set_live_now_ns`, while `TimeClock`
-    /// signals still see the scheduled time, which lands on their grid.
-    pub fn on_time_clock(&mut self, timestamp_ns: Timestamp) -> Vec<SignalNotification> {
+    /// A tick scheduled at `timestamp_ns` on which the `TimeClock`s with
+    /// `intervals_ns` fire; only those signals pulse. Live, `now_ns` reads
+    /// when this process fired it, set through `set_live_now_ns`.
+    pub fn on_time_clock(
+        &mut self,
+        timestamp_ns: Timestamp,
+        intervals_ns: &[Timestamp],
+    ) -> Vec<SignalNotification> {
         let now_ns = self.cycle_timestamp(timestamp_ns);
-        self.signal_graph.on_time_clock_at(now_ns, timestamp_ns)
+        self.signal_graph.on_time_clock(now_ns, intervals_ns)
     }
 
     pub fn on_time_clock_cleanup(&mut self) -> Vec<SignalNotification> {
@@ -1578,11 +1582,11 @@ mod now_ns_tests {
         engine.on_after_packet();
         assert_eq!(engine.now_ns(), 1_000);
 
-        assert!(engine.on_time_clock(1_000).is_empty());
+        assert!(engine.on_time_clock(1_000, &[]).is_empty());
         engine.on_time_clock_cleanup();
         assert_eq!(engine.now_ns(), 1_000);
 
-        engine.on_time_clock(2_000);
+        engine.on_time_clock(2_000, &[]);
         assert_eq!(engine.now_ns(), 2_000);
         assert_eq!(now_signal(&engine), Some(2_000));
     }
@@ -1615,10 +1619,10 @@ mod now_ns_tests {
         assert_eq!(now_signal(&engine), Some(6_000));
     }
 
-    /// Live, a tick runs at the time this process fired it, but `TimeClock`
-    /// still sees the scheduled time, so it fires.
+    /// Live, a tick runs at the time this process fired it, off the grid, and
+    /// the `TimeClock` whose interval fired still pulses.
     #[test]
-    fn live_time_clock_fires_on_its_grid_at_the_live_time() {
+    fn live_time_clock_pulses_at_the_live_time() {
         let signals: Vec<SignalConfig> = vec![
             serde_json::from_value(json!({"id": "Now", "type": "Now"})).expect("signal"),
             serde_json::from_value(json!({
@@ -1638,7 +1642,7 @@ mod now_ns_tests {
         .expect("engine");
 
         engine.set_live_now_ns(1_130_000_123);
-        let notifications = engine.on_time_clock(1_100_000_000);
+        let notifications = engine.on_time_clock(1_100_000_000, &[100_000_000]);
         assert!(
             notifications
                 .iter()

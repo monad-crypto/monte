@@ -222,7 +222,7 @@ impl LookaheadReplayHandler for SimulationReplayHandler {
     }
 
     fn on_public_clock_tick(&mut self, tick: ClockTick) -> Result<()> {
-        if !tick.time_clock {
+        if !tick.has_time_clock() {
             return Ok(());
         }
         #[cfg(feature = "profiling")]
@@ -231,7 +231,11 @@ impl LookaheadReplayHandler for SimulationReplayHandler {
         let strategy_start = profile_start(self.profile.enabled());
         let cycle = self
             .runner
-            .on_time_clock_with_start_time(tick.timestamp_ns, self.start_ns)
+            .on_time_clock_with_start_time(
+                tick.timestamp_ns,
+                &tick.time_clock_intervals_ns,
+                self.start_ns,
+            )
             .map_err(|error| anyhow!("failed to process time clock: {error:?}"))?;
         #[cfg(feature = "profiling")]
         record_profile_counter(&mut self.profile.strategy_time_clock, strategy_start);
@@ -268,7 +272,7 @@ impl EventLoopHandler for SimulationReplayHandler {
     type Error = anyhow::Error;
 
     fn on_clock_tick(&mut self, tick: ClockTick) -> Result<()> {
-        if !tick.time_clock {
+        if !tick.has_time_clock() {
             return Ok(());
         }
         #[cfg(feature = "profiling")]
@@ -284,7 +288,11 @@ impl EventLoopHandler for SimulationReplayHandler {
         let strategy_start = profile_start(self.profile.enabled());
         let cycle = self
             .runner
-            .on_time_clock_with_start_time(tick.timestamp_ns, self.start_ns)
+            .on_time_clock_with_start_time(
+                tick.timestamp_ns,
+                &tick.time_clock_intervals_ns,
+                self.start_ns,
+            )
             .map_err(|error| anyhow!("failed to process time clock: {error:?}"))?;
         #[cfg(feature = "profiling")]
         record_profile_counter(&mut self.profile.strategy_time_clock, strategy_start);
@@ -693,7 +701,7 @@ impl LookaheadReplayHandler for MultiSimulationReplayHandler {
     }
 
     fn on_public_clock_tick(&mut self, tick: ClockTick) -> Result<()> {
-        if !tick.time_clock {
+        if !tick.has_time_clock() {
             return Ok(());
         }
 
@@ -701,7 +709,9 @@ impl LookaheadReplayHandler for MultiSimulationReplayHandler {
         let tick_start = profile_start(self.profile.enabled());
         #[cfg(feature = "profiling")]
         let strategy_start = profile_start(self.profile.enabled());
-        let signal_notifications = self.market_data.on_time_clock(tick.timestamp_ns);
+        let signal_notifications = self
+            .market_data
+            .on_time_clock(tick.timestamp_ns, &tick.time_clock_intervals_ns);
         let fair_values = self.snapshots();
         let books = self.books();
         let mut cycles = Vec::with_capacity(self.cases.len());
@@ -845,7 +855,7 @@ impl EventLoopHandler for MultiSimulationReplayHandler {
     type Error = anyhow::Error;
 
     fn on_clock_tick(&mut self, tick: ClockTick) -> Result<()> {
-        if !tick.time_clock {
+        if !tick.has_time_clock() {
             return Ok(());
         }
 
@@ -862,7 +872,9 @@ impl EventLoopHandler for MultiSimulationReplayHandler {
 
         #[cfg(feature = "profiling")]
         let strategy_start = profile_start(self.profile.enabled());
-        let signal_notifications = self.market_data.on_time_clock(tick.timestamp_ns);
+        let signal_notifications = self
+            .market_data
+            .on_time_clock(tick.timestamp_ns, &tick.time_clock_intervals_ns);
         let fair_values = self.snapshots();
         let books = self.books();
         let mut cycles = Vec::with_capacity(self.cases.len());

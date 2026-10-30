@@ -97,9 +97,9 @@ config. This happens once at startup (see also the startup list in
    - `book_update_subscriptions()` and `trade_update_subscriptions()` register
      the signal for feed callbacks on a given instrument. These subscription
      lists are pushed onto each live `Feed`.
-   - `before_end_of_packet_subscribed()`, `after_packet_subscribed()`, and
-     `time_clock_subscribed()` register the signal for the corresponding
-     packet-tail and clock phases. `now_subscribed()` registers it to hear
+   - `before_end_of_packet_subscribed()` and `after_packet_subscribed()`
+     register the signal for the corresponding packet-tail phases, and
+     `time_clock_interval_ns()` for the ticks of the clock with that interval. `now_subscribed()` registers it to hear
      when the event time, `now_ns`, advances.
 
    Feed subscriptions and signal dependencies are separate. A signal that

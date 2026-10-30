@@ -32,6 +32,7 @@ pub use context::{Dependency, SignalContext, SignalSnapshot, SignalUpdate, Signa
 use profile::SignalEventKind;
 #[cfg(feature = "profiling")]
 pub use profile::{SignalEventPhaseProfile, SignalGraphProfile, SignalProfile, TimedCounter};
+pub use signals::time_clock_interval_ns;
 use signals::{
     build_accumulator_signal, build_blockchain_attr_signal, build_book_field_signal,
     build_cond_signal, build_constant_signal, build_ema_signal, build_expression_signal,
@@ -70,8 +71,11 @@ pub trait Signal {
         false
     }
 
-    fn time_clock_subscribed(&self) -> bool {
-        false
+    /// The interval, in nanoseconds, of the time clock this signal pulses
+    /// on, if any. The graph calls `on_time_clock` only on ticks where a clock
+    /// with exactly this interval fires.
+    fn time_clock_interval_ns(&self) -> Option<u64> {
+        None
     }
 
     /// Whether to call `on_now_changed` when the graph's `now_ns` advances to
@@ -126,7 +130,7 @@ pub trait Signal {
         SignalUpdate::none()
     }
 
-    fn on_time_clock(&mut self, _ctx: &SignalContext, _timestamp_ns: u64) -> SignalUpdate {
+    fn on_time_clock(&mut self, _ctx: &SignalContext) -> SignalUpdate {
         SignalUpdate::none()
     }
 
@@ -494,20 +498,19 @@ impl SignalGraph {
         )
     }
 
-    pub fn on_time_clock(&mut self, timestamp_ns: u64) -> Vec<SignalNotification> {
-        self.on_time_clock_at(timestamp_ns, timestamp_ns)
-    }
-
-    /// A time-clock event scheduled at `timestamp_ns` that runs at `now_ns`.
-    /// Live fires a tick on the wall clock, a little after its scheduled time
-    /// or later still if packets were waiting, so `now_ns` is when it fired,
-    /// while subscribers still read the scheduled time, which is what lands
-    /// on their interval grid.
-    pub fn on_time_clock_at(&mut self, now_ns: u64, timestamp_ns: u64) -> Vec<SignalNotification> {
+    /// A time-clock tick at `now_ns` on which the clocks with
+    /// `intervals_ns` fire. Only the subscribers to one of those intervals
+    /// get `on_time_clock`; the rest are not called.
+    pub fn on_time_clock(&mut self, now_ns: u64, intervals_ns: &[u64]) -> Vec<SignalNotification> {
         let mut notifications = self.set_now_ns(now_ns);
         notifications.extend(self.process_subscriber_callbacks(
             |graph| &graph.time_clock_subscribers,
-            |signal, ctx| signal.on_time_clock(ctx, timestamp_ns),
+            |signal, ctx| match signal.time_clock_interval_ns() {
+                Some(interval_ns) if intervals_ns.contains(&interval_ns) => {
+                    signal.on_time_clock(ctx)
+                }
+                _ => SignalUpdate::none(),
+            },
         ));
         notifications
     }
@@ -851,7 +854,7 @@ impl SignalGraph {
             .filter_map(|(index, id)| {
                 signals
                     .get(id)
-                    .is_some_and(|signal| signal.time_clock_subscribed())
+                    .is_some_and(|signal| signal.time_clock_interval_ns().is_some())
                     .then_some(index)
             })
             .collect()

@@ -202,8 +202,11 @@ Signal sampling spec includes `TimeClock` signals, the same event-loop tick also
 advances those clocks on their configured absolute intervals. A synthetic
 time-clock packet runs in this order:
 
-1. `MarketDataEngine::on_time_clock` sets matching `TimeClock` signals to
-   `1.0` and propagates normal Signal dependencies.
+1. `MarketDataEngine::on_time_clock` sets the `TimeClock` signals whose
+   interval fires on this tick to `1.0` and propagates normal Signal
+   dependencies. Clocks whose grids meet fire on one tick: with 200 ms and
+   300 ms clocks, the tick at 600 ms pulses both, the one at 300 ms only the
+   300 ms clock, and the 200 ms signal is not called on it.
 2. `MarketDataEngine::on_before_end_of_packet` runs pre-reset packet-tail
    Signals, so `Accumulator(input_signal=TimeClock, snap_signal=TimeClock)`
    can count the tick.

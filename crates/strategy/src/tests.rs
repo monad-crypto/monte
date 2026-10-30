@@ -2992,7 +2992,7 @@ fn engine_time_clock_updates_clocked_valuation_and_trades_after_start() {
     );
 
     let clock_cycle = engine
-        .on_time_clock_with_start_time(start_ns, start_ns)
+        .on_time_clock_with_start_time(start_ns, &[1_000_000_000], start_ns)
         .unwrap();
 
     assert!(clock_cycle.metrics.is_some());

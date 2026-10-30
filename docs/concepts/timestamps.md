@@ -19,9 +19,7 @@ out of order and the wall clock can be stepped.
 `TimeClock` events fire on the wall clock, whether or not packets arrive: the
 loop waits for a message only until the next tick is due. Packets always go
 first, so a tick fires only once no packet is waiting, which can make it late
-while a backlog drains. A tick runs on the time it fired, read the same way,
-though the `TimeClock` signal still sees the scheduled time, which is what
-lands on its grid.
+while a backlog drains. A tick runs on the time it fired, read the same way.
 
 The packet still carries the recorder's timestamp. Live, only feed age reads
 it: a feed is stale when the strategy receives its data long after the

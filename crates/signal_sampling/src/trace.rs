@@ -320,14 +320,19 @@ impl HistoricalSignalTraceRun {
 
     fn apply_time_clock_to_trace(
         &mut self,
-        timestamp_ns: Timestamp,
+        tick: &ClockTick,
         packet_index: usize,
         frames: &mut Vec<TraceFrame>,
         frame_index: &mut usize,
         book_depth: usize,
         book_depths: &BTreeMap<InstrumentId, usize>,
     ) {
-        let mut notifications = trace_notifications(&self.market_data.on_time_clock(timestamp_ns));
+        let timestamp_ns = tick.timestamp_ns;
+        let mut notifications = trace_notifications(
+            &self
+                .market_data
+                .on_time_clock(timestamp_ns, &tick.time_clock_intervals_ns),
+        );
         notifications.extend(trace_notifications(
             &self.market_data.on_before_end_of_packet(),
         ));
@@ -433,9 +438,9 @@ impl EventLoopHandler for SignalTraceReplayHandler<'_> {
     type Error = anyhow::Error;
 
     fn on_clock_tick(&mut self, tick: ClockTick) -> Result<()> {
-        if tick.time_clock {
+        if tick.has_time_clock() {
             self.run.apply_time_clock_to_trace(
-                tick.timestamp_ns,
+                &tick,
                 self.next_synthetic_packet_index,
                 self.frames,
                 self.frame_index,

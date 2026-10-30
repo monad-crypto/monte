@@ -103,7 +103,7 @@ where
     type Error = anyhow::Error;
 
     fn on_clock_tick(&mut self, tick: ClockTick) -> Result<()> {
-        if !tick.time_clock {
+        if !tick.has_time_clock() {
             return self.handler.on_public_clock_tick(tick);
         }
         let timestamp = tick.timestamp_ns;

@@ -53,7 +53,7 @@ Use this table when deciding how a new Signal should update.
 | Emits a packet-final value after all updates in the packet | `before_end_of_packet_subscribed()`, plus `dependencies()` and `resolve_dependencies()` for inputs | `on_before_end_of_packet` | `Accumulator` |
 | Emits an event inside the packet, then resets before the next packet | `after_packet_subscribed()` | `on_after_packet` | `TradeAttrImpulse`, `TradePacketAccumulatorImpulse` |
 | Reacts to cleanup-driven changes from upstream impulses | `dependencies()` and `resolve_dependencies()` | `on_after_packet_signal_changed` | clocked or impulse-driven derived Signals |
-| Reacts to synthetic wall-clock events | `time_clock_subscribed()` | `on_time_clock` and `on_time_clock_cleanup` | `TimeClock` |
+| Reacts to synthetic wall-clock events | `time_clock_interval_ns()` | `on_time_clock`, only on ticks of a clock with that interval, and `on_time_clock_cleanup` | `TimeClock` |
 | Reads the time of the event being applied | `now_subscribed()` | `on_now_changed`, reading `ctx.now_ns()` | `Now` |
 
 Dependencies and feed subscriptions are separate. A Signal that depends on
@@ -197,9 +197,8 @@ packet. It is event time, not the wall clock, and order events do not move it.
 Live trading reads a different clock: `now_ns` is when this process received
 the packet, set once per packet through `MarketDataEngine::set_live_now_ns`,
 not the recorder's timestamp the packet carries. `TimeClock` events fire on
-the wall clock once no packet is waiting and run at the time they fired, though
-`on_time_clock` still receives each tick's scheduled time. It never steps
-back, even if the wall clock does. Replay has no such clock and
+the wall clock once no packet is waiting and run at the time they fired. It
+never steps back, even if the wall clock does. Replay has no such clock and
 keeps the packets' own timestamps, which are when the recorder received them
 (see [Timestamps](timestamps.md)).
 

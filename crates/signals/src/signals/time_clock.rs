@@ -4,8 +4,8 @@
 //! - `interval_seconds`: positive clock interval in seconds.
 //!
 //! Behavior:
-//! - Emits `1.0` when the runtime receives a time-clock event whose timestamp
-//!   lands on the configured interval grid.
+//! - Emits `1.0` on each tick of the time clock with its interval; the graph
+//!   routes it no other tick.
 //! - Starts valid at `0.0`.
 //! - Resets to `0.0` when the runtime runs time-clock cleanup.
 
@@ -34,16 +34,12 @@ impl Signal for TimeClockSignal {
         &[]
     }
 
-    fn time_clock_subscribed(&self) -> bool {
-        true
+    fn time_clock_interval_ns(&self) -> Option<u64> {
+        Some(self.interval_ns)
     }
 
-    fn on_time_clock(&mut self, _ctx: &SignalContext, timestamp_ns: u64) -> SignalUpdate {
-        if timestamp_ns % self.interval_ns == 0 {
-            self.set_number_and_validity(Some(1.0))
-        } else {
-            SignalUpdate::none()
-        }
+    fn on_time_clock(&mut self, _ctx: &SignalContext) -> SignalUpdate {
+        self.set_number_and_validity(Some(1.0))
     }
 
     fn on_time_clock_cleanup(&mut self, _ctx: &SignalContext) -> SignalUpdate {
@@ -72,6 +68,18 @@ impl MutableSignalState for TimeClockSignal {
 pub(crate) fn build_time_clock_signal(
     config: &SignalConfig,
 ) -> Result<Box<dyn Signal>, BuildError> {
+    Ok(Box::new(TimeClockSignal {
+        id: required_id(config)?,
+        interval_ns: time_clock_interval_ns(config)?,
+        value: SignalValue::Number(0.0),
+        is_valid: true,
+    }))
+}
+
+/// A `TimeClock` config's `interval_seconds` in nanoseconds. The event loop
+/// schedules clocks from this same function, so a tick's interval always
+/// matches the signal it is routed to exactly.
+pub fn time_clock_interval_ns(config: &SignalConfig) -> Result<u64, BuildError> {
     let interval_seconds = required_f64_param(config, "interval_seconds")?;
     if !interval_seconds.is_finite() || interval_seconds <= 0.0 {
         return Err(BuildError::InvalidField {
@@ -88,13 +96,7 @@ pub(crate) fn build_time_clock_signal(
             message: "must map to a positive u64 nanosecond interval".to_owned(),
         });
     }
-
-    Ok(Box::new(TimeClockSignal {
-        id: required_id(config)?,
-        interval_ns: interval_ns as u64,
-        value: SignalValue::Number(0.0),
-        is_valid: true,
-    }))
+    Ok(interval_ns as u64)
 }
 
 #[cfg(test)]
@@ -119,7 +121,7 @@ mod tests {
 
         assert_signal_number_close(&runtime, "TimeClock:100ms", 0.0);
 
-        let updates = runtime.on_time_clock(100_000_000);
+        let updates = runtime.on_time_clock(100_000_000, &[100_000_000]);
         assert_notification(&updates, "TimeClock:100ms", true, false);
         assert_signal_number_close(&runtime, "TimeClock:100ms", 1.0);
 
@@ -128,19 +130,44 @@ mod tests {
         assert_signal_number_close(&runtime, "TimeClock:100ms", 0.0);
     }
 
+    /// Each tick reaches only the clocks whose interval fired on it, whatever
+    /// its timestamp: at 0.3 s only the 300 ms clock pulses, at 0.6 s both.
     #[test]
-    fn time_clock_ignores_non_matching_timestamps() {
+    fn time_clock_pulses_only_on_ticks_of_its_own_interval() {
         let mut runtime = SignalGraph::from_configs(
-            &[signal_config(
-                "TimeClock:100ms",
-                "TimeClock",
-                vec![("interval_seconds", Value::from(0.1))],
-            )],
+            &[
+                signal_config(
+                    "TimeClock:200ms",
+                    "TimeClock",
+                    vec![("interval_seconds", Value::from(0.2))],
+                ),
+                signal_config(
+                    "TimeClock:300ms",
+                    "TimeClock",
+                    vec![("interval_seconds", Value::from(0.3))],
+                ),
+            ],
             &SignalRegistry::with_builtins(),
         )
         .unwrap();
 
-        assert!(runtime.on_time_clock(150_000_000).is_empty());
-        assert_signal_number_close(&runtime, "TimeClock:100ms", 0.0);
+        let updates = runtime.on_time_clock(300_000_123, &[300_000_000]);
+        assert_eq!(updates.len(), 1);
+        assert_notification(&updates, "TimeClock:300ms", true, false);
+        assert_signal_number_close(&runtime, "TimeClock:200ms", 0.0);
+        runtime.on_time_clock_cleanup();
+
+        let updates = runtime.on_time_clock(600_000_456, &[200_000_000, 300_000_000]);
+        assert_notification(&updates, "TimeClock:200ms", true, false);
+        assert_notification(&updates, "TimeClock:300ms", true, false);
+        runtime.on_time_clock_cleanup();
+
+        assert!(
+            runtime
+                .on_time_clock(700_000_000, &[100_000_000])
+                .is_empty()
+        );
+        assert_signal_number_close(&runtime, "TimeClock:200ms", 0.0);
+        assert_signal_number_close(&runtime, "TimeClock:300ms", 0.0);
     }
 }

@@ -830,10 +830,10 @@ impl<V: LiveVenue> EventLoopHandler for LiveRuntimeLoopHandler<'_, V> {
     type Error = CliError;
 
     fn on_clock_tick(&mut self, tick: ClockTick) -> Result<(), Self::Error> {
-        if tick.time_clock {
+        if tick.has_time_clock() {
             self.cycles.push(
                 self.runner
-                    .on_time_clock(tick.timestamp_ns)
+                    .on_time_clock(tick.timestamp_ns, &tick.time_clock_intervals_ns)
                     .map_err(|error| CliError::Live(format!("{error:?}")))?,
             );
         }

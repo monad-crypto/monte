@@ -296,12 +296,15 @@ impl StrategyEngine {
         }
     }
 
+    /// A tick at `timestamp` on which the `TimeClock`s with `intervals_ns`
+    /// fire.
     pub fn on_time_clock(
         &mut self,
         timestamp: Timestamp,
+        intervals_ns: &[Timestamp],
     ) -> Result<StrategyEngineCycle, OrderManagerError> {
         let force_actor_evaluation = !self.strategy.state.launch_fair_value_initialized;
-        let signal_notifications = self.market_data.on_time_clock(timestamp);
+        let signal_notifications = self.market_data.on_time_clock(timestamp, intervals_ns);
         // Live, the tick is stamped with when this process fired it, which
         // `on_time_clock` has just made `now_ns`.
         let timestamp = self.market_data.cycle_timestamp(timestamp);
@@ -327,8 +330,12 @@ impl StrategyEngine {
         )
     }
 
-    pub fn warm_up_time_clock(&mut self, timestamp: Timestamp) -> StrategyEngineCycle {
-        let signal_notifications = self.market_data.on_time_clock(timestamp);
+    pub fn warm_up_time_clock(
+        &mut self,
+        timestamp: Timestamp,
+        intervals_ns: &[Timestamp],
+    ) -> StrategyEngineCycle {
+        let signal_notifications = self.market_data.on_time_clock(timestamp, intervals_ns);
         let end_of_packet_signal_notifications = self.market_data.on_before_end_of_packet();
         self.market_data.on_time_clock_cleanup();
         self.market_data.on_after_packet();
@@ -346,12 +353,13 @@ impl StrategyEngine {
     pub fn on_time_clock_with_start_time(
         &mut self,
         timestamp: Timestamp,
+        intervals_ns: &[Timestamp],
         start_ns: Timestamp,
     ) -> Result<StrategyEngineCycle, OrderManagerError> {
         if timestamp < start_ns {
-            Ok(self.warm_up_time_clock(timestamp))
+            Ok(self.warm_up_time_clock(timestamp, intervals_ns))
         } else {
-            self.on_time_clock(timestamp)
+            self.on_time_clock(timestamp, intervals_ns)
         }
     }
 
