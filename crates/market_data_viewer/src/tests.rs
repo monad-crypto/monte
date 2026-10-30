@@ -785,6 +785,62 @@ fn nats_idle_timeout_preserves_partial_protocol_lines() {
 }
 
 #[test]
+fn nats_reports_pending_data_without_blocking() {
+    use algo_mm_market_data::live_consume::NatsClient;
+    use std::io::{BufRead, BufReader};
+    use std::time::{Duration, Instant};
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let address = listener.local_addr().unwrap().to_string();
+    let (tx, rx) = std::sync::mpsc::channel();
+    let server = std::thread::spawn(move || {
+        let (mut socket, _) = listener.accept().unwrap();
+        socket.write_all(b"INFO {}\r\n").unwrap();
+        let mut reader = BufReader::new(socket.try_clone().unwrap());
+        for _ in 0..2 {
+            let mut line = String::new();
+            reader.read_line(&mut line).unwrap();
+        }
+        rx.recv().unwrap();
+        socket
+            .write_all(b"MSG md.kuru.monusdc.default 1 2\r\n{}\r\n")
+            .unwrap();
+        rx.recv().unwrap();
+    });
+    let mut client = NatsClient::connect(&address, "test", &[]).unwrap();
+
+    let started = Instant::now();
+    assert!(!client.has_pending_data().unwrap());
+    assert!(
+        started.elapsed() < Duration::from_millis(50),
+        "never blocks"
+    );
+
+    tx.send(()).unwrap();
+    let deadline = Instant::now() + Duration::from_secs(3);
+    while !client.has_pending_data().unwrap() {
+        assert!(Instant::now() < deadline, "the message shows as pending");
+    }
+    let message = client
+        .next_message_timeout(Duration::from_secs(3))
+        .unwrap()
+        .unwrap();
+    assert_eq!(message.payload, b"{}");
+    assert!(!client.has_pending_data().unwrap());
+    // The check leaves the socket blocking: a read still waits out its
+    // idle timeout rather than returning at once.
+    let started = Instant::now();
+    assert!(
+        client
+            .next_message_timeout(Duration::from_millis(50))
+            .unwrap()
+            .is_none()
+    );
+    assert!(started.elapsed() >= Duration::from_millis(40));
+    tx.send(()).unwrap();
+    server.join().unwrap();
+}
+
+#[test]
 fn nats_idle_timeout_waits_for_a_payload_split_across_reads() {
     use algo_mm_market_data::live_consume::NatsClient;
     use std::io::{BufRead, BufReader};

@@ -48,10 +48,14 @@ NATS. Recorders publish those envelopes when their live stream is enabled.
 The consumer converts envelopes into `MarketDataPacket`s.
 It passes packets through `VenueEventLoop::process_live_packet` with the time
 this process received each one. That one time stands in for the packet's own
-timestamp everywhere the strategy reads time: clock scheduling, the engine's
-`now_ns`, strategy cycles, and any `TimeClock` event that comes due with the
-packet, which runs at the receive time rather than its scheduled one. Only
-the `TimeClock` signal itself still reads the scheduled time, to match its
+timestamp everywhere the strategy reads time: the engine's `now_ns` and
+strategy cycles. The first packet starts the clocks.
+
+Live clocks fire on the wall clock, not with packets. Each pass of the loop
+waits for a message only until the next tick is due, and fires a due tick
+through `VenueEventLoop::process_live_clock` only when no packet is waiting,
+so packets always go first. A tick runs at the time it fired; only the
+`TimeClock` signal itself still reads the scheduled time, to match its
 interval grid.
 
 Live mode uses the same `MarketDataEngine`, Signal graph, strategy Actors, and

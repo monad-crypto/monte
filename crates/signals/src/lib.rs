@@ -499,9 +499,10 @@ impl SignalGraph {
     }
 
     /// A time-clock event scheduled at `timestamp_ns` that runs at `now_ns`.
-    /// Live notices a tick only when a packet arrives, so `now_ns` is that
-    /// packet's receive time, while subscribers still read the scheduled
-    /// time, which is what lands on their interval grid.
+    /// Live fires a tick on the wall clock, a little after its scheduled time
+    /// or later still if packets were waiting, so `now_ns` is when it fired,
+    /// while subscribers still read the scheduled time, which is what lands
+    /// on their interval grid.
     pub fn on_time_clock_at(&mut self, now_ns: u64, timestamp_ns: u64) -> Vec<SignalNotification> {
         let mut notifications = self.set_now_ns(now_ns);
         notifications.extend(self.process_subscriber_callbacks(

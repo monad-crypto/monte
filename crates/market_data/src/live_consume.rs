@@ -123,6 +123,31 @@ impl NatsClient {
         self.next_message_inner(true)
     }
 
+    /// Whether bytes have arrived that are not read yet, buffered or on the
+    /// socket, without blocking. The live loop asks before it fires a clock
+    /// tick, so a packet that has already arrived always goes first. The bytes
+    /// may be a protocol line such as `PING` rather than a message, which only
+    /// costs the caller a read that finds nothing.
+    pub fn has_pending_data(&mut self) -> Result<bool> {
+        if !self.reader.buffer().is_empty() {
+            return Ok(true);
+        }
+        let stream = self.reader.get_ref();
+        stream
+            .set_nonblocking(true)
+            .context("failed to make the NATS socket nonblocking")?;
+        let peeked = stream.peek(&mut [0_u8; 1]);
+        stream
+            .set_nonblocking(false)
+            .context("failed to make the NATS socket blocking")?;
+        match peeked {
+            // Zero bytes is a closed connection, which the next read reports.
+            Ok(_) => Ok(true),
+            Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => Ok(false),
+            Err(error) => Err(error).context("failed to peek the NATS socket"),
+        }
+    }
+
     fn next_message_inner(&mut self, allow_idle_timeout: bool) -> Result<Option<NatsMessage>> {
         loop {
             let bytes = match self.reader.read_line(&mut self.pending_line) {

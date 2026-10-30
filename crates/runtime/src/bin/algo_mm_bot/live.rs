@@ -74,7 +74,34 @@ pub(super) fn run_live<V: LiveVenue>(
             return Ok(summary);
         }
 
-        let message = match client.next_message_timeout(LIVE_NATS_POLL_TIMEOUT) {
+        // A clock tick that has come due fires only once no packet is
+        // waiting: packets always go first.
+        let now = now_timestamp_ns();
+        let next_clock_ns = runtime.event_loop.next_live_clock_ns();
+        if live_clock_due(next_clock_ns, now)
+            && !client
+                .has_pending_data()
+                .map_err(|error| CliError::Live(format!("{error:#}")))?
+        {
+            let cycles = match runtime.on_live_clock(now) {
+                Ok(cycles) => cycles,
+                Err(error) => {
+                    return Err(stop_after_error(
+                        &mut runtime,
+                        &mut stats,
+                        "time_clock_error",
+                        error,
+                    ));
+                }
+            };
+            if let Some(summary) = after_strategy_cycles(&mut runtime, &comms, &mut stats, &cycles)?
+            {
+                return Ok(summary);
+            }
+            continue;
+        }
+
+        let message = match client.next_message_timeout(live_poll_timeout(next_clock_ns, now)) {
             Ok(Some(message)) => message,
             Ok(None) => continue,
             Err(_) if shutdown_requested() => {
@@ -104,20 +131,11 @@ pub(super) fn run_live<V: LiveVenue>(
                         ));
                     }
                 };
-                stats.record_market_cycles(&cycles);
-                if let Err(error) = drain_venue(&mut runtime, &mut stats) {
-                    return Err(stop_after_error(
-                        &mut runtime,
-                        &mut stats,
-                        "venue_error",
-                        error,
-                    ));
-                }
-                if let Some(summary) = maybe_handle_cancel_reject_policy(&mut runtime, &mut stats)?
+                if let Some(summary) =
+                    after_strategy_cycles(&mut runtime, &comms, &mut stats, &cycles)?
                 {
                     return Ok(summary);
                 }
-                runtime.publish_status_if_due(&comms, now_timestamp_ns());
             }
             Ok(None) => stats.heartbeats += 1,
             Err(error) => {
@@ -155,11 +173,31 @@ pub(super) fn run_live<V: LiveVenue>(
     }
 }
 
+/// What follows the cycles a packet or clock tick ran: count them, take the
+/// venue's replies to the orders they sent, apply the cancel-reject policy,
+/// and publish status. Returns a summary when the policy ends the run.
+fn after_strategy_cycles<V: LiveVenue>(
+    runtime: &mut LiveRuntime<V>,
+    comms: &strategy_control::StrategyComms,
+    stats: &mut ShadowLiveStats,
+    cycles: &[StrategyEngineCycle],
+) -> Result<Option<String>, CliError> {
+    stats.record_market_cycles(cycles);
+    if let Err(error) = drain_venue(runtime, stats) {
+        return Err(stop_after_error(runtime, stats, "venue_error", error));
+    }
+    if let Some(summary) = maybe_handle_cancel_reject_policy(runtime, stats)? {
+        return Ok(Some(summary));
+    }
+    runtime.publish_status_if_due(comms, now_timestamp_ns());
+    Ok(None)
+}
+
 /// The work each pass of the loop does before waiting for the next message,
-/// so it also runs every `LIVE_NATS_POLL_TIMEOUT` while the feed is quiet: the
-/// venue's fills, acks, and failures arrive on its own threads, and waiting
-/// for the next packet to take them would hold them back as long as the feed
-/// stays quiet. Returns a summary when the cancel-reject policy ends the run.
+/// so it also runs at least every `LIVE_NATS_POLL_TIMEOUT` while the feed is
+/// quiet: the venue's fills, acks, and failures arrive on its own threads, and
+/// waiting for the next packet to take them would hold them back as long as
+/// the feed stays quiet. Returns a summary when the cancel-reject policy ends the run.
 fn between_messages<V: LiveVenue>(
     runtime: &mut LiveRuntime<V>,
     comms: &strategy_control::StrategyComms,
@@ -521,12 +559,12 @@ impl<V: LiveVenue> LiveRuntime<V> {
     ) -> Result<Vec<StrategyEngineCycle>, CliError> {
         let mut cycles = Vec::new();
         // Everything this envelope sets off runs on the one time this process
-        // received it, never steps back. See `set_receive_now_ns`.
+        // received it, never steps back. See `set_live_now_ns`.
         let now = self
             .runner
             .engine
             .market_data
-            .set_receive_now_ns(packet_receive_ts);
+            .set_live_now_ns(packet_receive_ts);
         if let Some(hold) =
             self.feed_sequences
                 .observe(&mut self.runner.engine.market_data, &envelope.meta, now)
@@ -565,13 +603,9 @@ impl<V: LiveVenue> LiveRuntime<V> {
         envelope: Option<&EnvelopeMeta>,
     ) -> Result<Vec<StrategyEngineCycle>, CliError> {
         let mut cycles = Vec::new();
-        // The packet's `now_ns`, its clocks, cycles, feed checks and logs all
-        // read this one time, not the recorder's clock the packet carries.
-        let now = self
-            .runner
-            .engine
-            .market_data
-            .set_receive_now_ns(received_ns);
+        // The packet's `now_ns`, cycles, feed checks and logs all read this
+        // one time, not the recorder's clock the packet carries.
+        let now = self.runner.engine.market_data.set_live_now_ns(received_ns);
         // Marked before the packet is applied, so data the strategy cannot
         // trust never prices an order, and recovering releases the hold in the
         // same cycle.
@@ -618,6 +652,25 @@ impl<V: LiveVenue> LiveRuntime<V> {
                 self.strategy_log.info(now, change.message());
             }
         }
+        self.record_market_cycles(&cycles);
+        Ok(cycles)
+    }
+
+    /// Fire the earliest clock tick due by `now`, the wall clock, if any. Its
+    /// `now_ns` and cycles read `now` while `TimeClock` sees the scheduled
+    /// time. The loop calls this only when no packet is waiting.
+    fn on_live_clock(&mut self, now: u64) -> Result<Vec<StrategyEngineCycle>, CliError> {
+        let now = self.runner.engine.market_data.set_live_now_ns(now);
+        let mut handler = LiveRuntimeLoopHandler {
+            runner: &mut self.runner,
+            action_lifecycle_timestamps: ActionLifecycleTimestamps::default(),
+            cycles: Vec::new(),
+            order_event_cycles: Vec::new(),
+        };
+        self.event_loop
+            .process_live_clock(now, &mut handler)
+            .map_err(|error| CliError::Live(format!("{error:?}")))?;
+        let cycles = handler.cycles;
         self.record_market_cycles(&cycles);
         Ok(cycles)
     }

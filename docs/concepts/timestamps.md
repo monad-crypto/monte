@@ -11,13 +11,17 @@
 
 The strategy process reads its own clock once when a packet comes off NATS
 and uses that one time for everything the packet sets off: `now_ns` (the `Now`
-signal), strategy cycles and action records, any `TimeClock` events that came
-due by then (live only notices them when a packet arrives, so they run at this
-time rather than their scheduled one, though the `TimeClock` signal still
-sees the scheduled time, which is what lands on its grid), the feed gap and
-feed age checks, and the cancels and logs they cause. It is held at or after the previous value, so
-it never steps back, even though packets from different recorders arrive out
-of order and the wall clock can be stepped.
+signal), strategy cycles and action records, the feed gap and feed age checks,
+and the cancels and logs they cause. It is held at or after the previous value,
+so it never steps back, even though packets from different recorders arrive
+out of order and the wall clock can be stepped.
+
+`TimeClock` events fire on the wall clock, whether or not packets arrive: the
+loop waits for a message only until the next tick is due. Packets always go
+first, so a tick fires only once no packet is waiting, which can make it late
+while a backlog drains. A tick runs on the time it fired, read the same way,
+though the `TimeClock` signal still sees the scheduled time, which is what
+lands on its grid.
 
 The packet still carries the recorder's timestamp. Live, only feed age reads
 it: a feed is stale when the strategy receives its data long after the
@@ -123,7 +127,7 @@ the chain. See [Feed Validity](../architecture/feed-validity.md).
 | Recorder stamping, archive and live | `crates/market_data/src/onchain/engine.rs` |
 | Replay restamping | `crates/market_data/src/replay/receive_time.rs` |
 | Live envelope parsing and restamping | `crates/market_data/src/live_consume.rs` |
-| Live strategy time | `set_receive_now_ns` in `crates/engine/src/market_data_engine.rs`, set per packet in `crates/runtime/src/bin/algo_mm_bot.rs` and `algo_mm_bot/live.rs` |
+| Live strategy time | `set_live_now_ns` in `crates/engine/src/market_data_engine.rs`, set per packet and clock tick in `crates/runtime/src/bin/algo_mm_bot.rs` and `algo_mm_bot/live.rs` |
 | Feed age | `update_feed_age` in `crates/runtime/src/bin/algo_mm_bot.rs` |
 | Per-venue field table, archive format | `crates/market_data/SPEC.md` |
 

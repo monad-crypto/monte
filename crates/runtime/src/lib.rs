@@ -250,9 +250,15 @@ where
             runner: &mut self.runner,
             cycles: Vec::new(),
         };
+        // No wall-clock loop drives this runtime, so its clocks run on packet
+        // time: the ticks due before the packet, then those due with it.
         let timestamp = packet.timestamp();
         self.event_loop
+            .emit_clocks_before(timestamp, false, &mut handler)?;
+        self.event_loop
             .process_live_packet(packet, timestamp, &mut handler)?;
+        self.event_loop
+            .emit_clocks_before(timestamp, true, &mut handler)?;
         Ok(handler.cycles)
     }
 }

@@ -393,10 +393,11 @@ pub struct MarketDataEngine {
     /// What each level venue's feed keeps, from the strategy's feed configs.
     /// An instrument absent here takes `DEFAULT_MAX_BOOK_DEPTH_BPS`.
     max_book_depth_bps: BTreeMap<InstrumentId, Option<f64>>,
-    /// When this process received the packet being applied, which `now_ns`
-    /// reads in place of the update timestamps. Only the live runtime sets
-    /// it; replay leaves it unset and runs `now_ns` on the packets' own clock.
-    receive_now_ns: Option<Timestamp>,
+    /// This process's clock for the live event being applied: when it
+    /// received the packet, or when it fired the clock tick. `now_ns` reads it
+    /// in place of the event's own timestamp. Only the live runtime sets it;
+    /// replay leaves it unset and runs `now_ns` on the events' own clock.
+    live_now_ns: Option<Timestamp>,
     #[cfg(feature = "profiling")]
     profile: MarketDataEngineProfile,
 }
@@ -413,7 +414,7 @@ impl MarketDataEngine {
             gapped_feeds: BTreeSet::new(),
             stale_order_removals: None,
             max_book_depth_bps: BTreeMap::new(),
-            receive_now_ns: None,
+            live_now_ns: None,
             #[cfg(feature = "profiling")]
             profile: MarketDataEngineProfile::default(),
         };
@@ -559,7 +560,7 @@ impl MarketDataEngine {
         // Advanced before the update is applied, so its callbacks and the
         // packet's tail all read this update's timestamp, or live, the time
         // this process received its packet.
-        let now_ns = self.receive_now_ns.unwrap_or_else(|| update.timestamp());
+        let now_ns = self.live_now_ns.unwrap_or_else(|| update.timestamp());
         let now_notifications = self.signal_graph.set_now_ns(now_ns);
         let first_cycle = cycles.len();
         let instrument = update.header.instrument.clone();
@@ -1126,22 +1127,23 @@ impl MarketDataEngine {
         self.signal_graph.now_ns()
     }
 
-    /// Live only: the packets applied from here on take `now_ns` from
-    /// `received_ns`, the time this process received them, rather than from
-    /// their updates, which carry the recorder's clock. Held at or after the
+    /// Live only: the events applied from here on take `now_ns` from
+    /// `live_ns`, this process's clock when it received the packet or fired
+    /// the clock tick, rather than from the event, which carries the
+    /// recorder's clock or the tick's scheduled time. Held at or after the
     /// current `now_ns`, so a wall clock stepped back never moves it back;
     /// returns the time held.
-    pub fn set_receive_now_ns(&mut self, received_ns: Timestamp) -> Timestamp {
-        let received_ns = received_ns.max(self.now_ns());
-        self.receive_now_ns = Some(received_ns);
-        received_ns
+    pub fn set_live_now_ns(&mut self, live_ns: Timestamp) -> Timestamp {
+        let live_ns = live_ns.max(self.now_ns());
+        self.live_now_ns = Some(live_ns);
+        live_ns
     }
 
     /// The time cycles for an event at `event_ns`, a packet's timestamp or a
-    /// clock tick's scheduled time, are stamped with: live, when this process
-    /// received the packet being handled, or `event_ns` otherwise.
+    /// clock tick's scheduled time, are stamped with: live, this process's
+    /// clock when it took the event, or `event_ns` otherwise.
     pub fn cycle_timestamp(&self, event_ns: Timestamp) -> Timestamp {
-        self.receive_now_ns.unwrap_or(event_ns)
+        self.live_now_ns.unwrap_or(event_ns)
     }
 
     /// Advances `now_ns` for a clock event that carries no packet, such as a
@@ -1150,8 +1152,8 @@ impl MarketDataEngine {
         self.signal_graph.set_now_ns(now_ns)
     }
 
-    /// A tick scheduled at `timestamp_ns`. Live, `now_ns` reads the receive
-    /// time of the packet that brought the tick due, while `TimeClock`
+    /// A tick scheduled at `timestamp_ns`. Live, `now_ns` reads when this
+    /// process fired it, set through `set_live_now_ns`, while `TimeClock`
     /// signals still see the scheduled time, which lands on their grid.
     pub fn on_time_clock(&mut self, timestamp_ns: Timestamp) -> Vec<SignalNotification> {
         let now_ns = self.cycle_timestamp(timestamp_ns);
@@ -1597,26 +1599,26 @@ mod now_ns_tests {
             )
         };
 
-        assert_eq!(engine.set_receive_now_ns(5_000), 5_000);
+        assert_eq!(engine.set_live_now_ns(5_000), 5_000);
         engine.on_packet(trade(1_000));
         assert_eq!(engine.now_ns(), 5_000);
         assert_eq!(now_signal(&engine), Some(5_000));
 
         // Wall clock stepped back: held at 5_000.
-        assert_eq!(engine.set_receive_now_ns(4_000), 5_000);
+        assert_eq!(engine.set_live_now_ns(4_000), 5_000);
         engine.on_packet(trade(9_000));
         assert_eq!(engine.now_ns(), 5_000);
 
-        assert_eq!(engine.set_receive_now_ns(6_000), 6_000);
+        assert_eq!(engine.set_live_now_ns(6_000), 6_000);
         engine.on_packet(trade(2_000));
         assert_eq!(engine.now_ns(), 6_000);
         assert_eq!(now_signal(&engine), Some(6_000));
     }
 
-    /// Live, a tick runs at the receive time of the packet that brought it
-    /// due, but `TimeClock` still sees the scheduled time, so it fires.
+    /// Live, a tick runs at the time this process fired it, but `TimeClock`
+    /// still sees the scheduled time, so it fires.
     #[test]
-    fn live_time_clock_fires_on_its_grid_at_the_receive_time() {
+    fn live_time_clock_fires_on_its_grid_at_the_live_time() {
         let signals: Vec<SignalConfig> = vec![
             serde_json::from_value(json!({"id": "Now", "type": "Now"})).expect("signal"),
             serde_json::from_value(json!({
@@ -1635,7 +1637,7 @@ mod now_ns_tests {
         )
         .expect("engine");
 
-        engine.set_receive_now_ns(1_130_000_123);
+        engine.set_live_now_ns(1_130_000_123);
         let notifications = engine.on_time_clock(1_100_000_000);
         assert!(
             notifications

@@ -225,9 +225,9 @@ impl VenueEventLoop {
         Ok(summary)
     }
 
-    /// Clocks run on `received_ns`, the time this process received the
-    /// packet, rather than on the packet's own timestamp, so they tick on the
-    /// same clock as the live engine's `now_ns`.
+    /// Applies a live packet, received at `received_ns`. The first one starts
+    /// the clocks. It fires none: live clocks fire on the wall clock through
+    /// `process_live_clock`, once no packet is waiting.
     pub fn process_live_packet<H>(
         &mut self,
         packet: MarketDataPacket,
@@ -237,18 +237,48 @@ impl VenueEventLoop {
     where
         H: EventLoopHandler,
     {
-        let timestamp = received_ns;
-        self.ensure_live_started(timestamp);
-        if timestamp >= self.end_ns {
+        self.ensure_live_started(received_ns);
+        if received_ns >= self.end_ns {
             return Ok(EventLoopRunSummary::default());
         }
 
         let mut summary = EventLoopRunSummary::default();
-        self.emit_clocks_before(timestamp, false, handler)?;
-        summary.record_packet(timestamp, self.start_ns);
+        summary.record_packet(received_ns, self.start_ns);
         handler.on_market_data_packet(packet)?;
-        self.emit_clocks_before(timestamp, true, handler)?;
         Ok(summary)
+    }
+
+    /// When the next live clock tick is scheduled, or `None` before the first
+    /// packet has started the clocks.
+    pub fn next_live_clock_ns(&self) -> Option<Timestamp> {
+        if self.live_start_pending {
+            return None;
+        }
+        self.next_clock_timestamp_before(self.end_ns, false)
+    }
+
+    /// Fires the earliest live clock tick scheduled at or before `now_ns`, if
+    /// any, and says whether it did. One tick per call, so the caller can take
+    /// any packet that arrived in the meantime before the next.
+    pub fn process_live_clock<H>(
+        &mut self,
+        now_ns: Timestamp,
+        handler: &mut H,
+    ) -> Result<bool, H::Error>
+    where
+        H: EventLoopHandler,
+    {
+        if self.live_start_pending {
+            return Ok(false);
+        }
+        let Some(timestamp_ns) = self.next_clock_timestamp_before(now_ns, true) else {
+            return Ok(false);
+        };
+        let tick = self.advance_clocks_at(timestamp_ns);
+        if !tick.is_empty() {
+            handler.on_clock_tick(tick)?;
+        }
+        Ok(true)
     }
 
     pub fn emit_clocks_before<H>(
@@ -446,29 +476,40 @@ mod tests {
         );
     }
 
-    /// Live clocks start and tick on when this process received each packet,
-    /// whatever timestamp the packet itself carries.
+    /// Live packets fire no clocks. The first starts them on the grid after
+    /// its receive time, and each `process_live_clock` call fires the
+    /// earliest tick due by then, one at a time.
     #[test]
-    fn live_clocks_run_on_receive_time() {
+    fn live_clocks_fire_on_the_wall_clock_one_tick_at_a_time() {
         let config = EventLoopClockConfig::default()
             .with_timer_clock(7, 1_000, None)
             .unwrap();
         let mut event_loop = VenueEventLoop::live(config);
         let mut handler = RecordingHandler::default();
 
+        assert_eq!(event_loop.next_live_clock_ns(), None);
+        assert!(!event_loop.process_live_clock(5_000, &mut handler).unwrap());
+
         event_loop
             .process_live_packet(trade_packet(50_000), 1_500, &mut handler)
             .unwrap();
+        assert_eq!(event_loop.next_live_clock_ns(), Some(2_000));
+        assert!(!event_loop.process_live_clock(1_999, &mut handler).unwrap());
+
         event_loop
-            .process_live_packet(trade_packet(10_000), 3_000, &mut handler)
+            .process_live_packet(trade_packet(10_000), 3_500, &mut handler)
             .unwrap();
+        assert!(event_loop.process_live_clock(3_500, &mut handler).unwrap());
+        assert!(event_loop.process_live_clock(3_500, &mut handler).unwrap());
+        assert!(!event_loop.process_live_clock(3_500, &mut handler).unwrap());
+        assert_eq!(event_loop.next_live_clock_ns(), Some(4_000));
 
         assert_eq!(
             handler.events,
             vec![
                 "packet:50000",
-                "clock:2000:false:[7]",
                 "packet:10000",
+                "clock:2000:false:[7]",
                 "clock:3000:false:[7]",
             ]
         );

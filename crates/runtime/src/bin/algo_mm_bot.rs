@@ -63,6 +63,9 @@ use worker_live::worker_live_runtime;
 const SHUTDOWN_POLL_INTERVAL: Duration = Duration::from_millis(250);
 const STRATEGY_STATUS_INTERVAL: Duration = Duration::from_millis(250);
 const LIVE_NATS_POLL_TIMEOUT: Duration = Duration::from_millis(100);
+/// The shortest wait the live loop asks of the NATS socket: a read timeout
+/// cannot be zero, and the kernel rounds a short one up to its tick anyway.
+const MIN_LIVE_NATS_POLL_TIMEOUT: Duration = Duration::from_millis(1);
 const SIGINT: i32 = 2;
 const SIGTERM: i32 = 15;
 
@@ -559,8 +562,23 @@ fn run_shadow_live_loop(
         if runtime.release_expired_feed_holds(now_timestamp_ns()) {
             runtime.publish_status_if_due(comms, now_timestamp_ns());
         }
+        // A clock tick that has come due fires only once no packet is
+        // waiting: packets always go first.
+        let now = now_timestamp_ns();
+        let next_clock_ns = runtime.event_loop.next_live_clock_ns();
+        if live_clock_due(next_clock_ns, now)
+            && !client
+                .has_pending_data()
+                .map_err(|error| CliError::Shadow(format!("{error:#}")))?
+        {
+            let cycles = runtime.on_live_clock(now)?;
+            stats.record_market_cycles(&cycles);
+            drain_shadow_venue(runtime, stats)?;
+            runtime.publish_status_if_due(comms, now_timestamp_ns());
+            continue;
+        }
         let Some(message) = client
-            .next_message_timeout(LIVE_NATS_POLL_TIMEOUT)
+            .next_message_timeout(live_poll_timeout(next_clock_ns, now))
             .map_err(|error| CliError::Shadow(format!("{error:#}")))?
         else {
             continue;
@@ -651,6 +669,21 @@ fn drain_shadow_controls(
         drain_shadow_venue(runtime, stats)?;
         runtime.publish_status_if_due(comms, now_timestamp_ns());
     }
+}
+
+/// Whether a live clock tick has come due by `now_ns`.
+fn live_clock_due(next_clock_ns: Option<u64>, now_ns: u64) -> bool {
+    next_clock_ns.is_some_and(|next_clock_ns| next_clock_ns <= now_ns)
+}
+
+/// How long the live loop waits for a message: until the next clock tick is
+/// due, so the tick fires on time while the feed is quiet, and never longer
+/// than `LIVE_NATS_POLL_TIMEOUT`, so the work between messages keeps running.
+fn live_poll_timeout(next_clock_ns: Option<u64>, now_ns: u64) -> Duration {
+    next_clock_ns.map_or(LIVE_NATS_POLL_TIMEOUT, |next_clock_ns| {
+        Duration::from_nanos(next_clock_ns.saturating_sub(now_ns))
+            .clamp(MIN_LIVE_NATS_POLL_TIMEOUT, LIVE_NATS_POLL_TIMEOUT)
+    })
 }
 
 fn now_timestamp_ns() -> u64 {
@@ -892,12 +925,12 @@ impl ShadowRuntime {
     ) -> Result<Vec<StrategyEngineCycle>, CliError> {
         let mut cycles = Vec::new();
         // Everything this envelope sets off runs on the one time this process
-        // received it, never steps back. See `set_receive_now_ns`.
+        // received it, never steps back. See `set_live_now_ns`.
         let now = self
             .runner
             .engine
             .market_data
-            .set_receive_now_ns(packet_receive_ts);
+            .set_live_now_ns(packet_receive_ts);
         if let Some(hold) =
             self.feed_sequences
                 .observe(&mut self.runner.engine.market_data, &envelope.meta, now)
@@ -936,13 +969,9 @@ impl ShadowRuntime {
         envelope: Option<&EnvelopeMeta>,
     ) -> Result<Vec<StrategyEngineCycle>, CliError> {
         let mut cycles = Vec::new();
-        // The packet's `now_ns`, its clocks, cycles, feed checks and logs all
-        // read this one time, not the recorder's clock the packet carries.
-        let now = self
-            .runner
-            .engine
-            .market_data
-            .set_receive_now_ns(received_ns);
+        // The packet's `now_ns`, cycles, feed checks and logs all read this
+        // one time, not the recorder's clock the packet carries.
+        let now = self.runner.engine.market_data.set_live_now_ns(received_ns);
         if let Some(hold) =
             update_feed_age(&mut self.runner.engine.market_data, &packet, envelope, now)
             && let Some(trigger) = report_feed_hold(
@@ -988,6 +1017,24 @@ impl ShadowRuntime {
                 self.strategy_log.info(now, change.message());
             }
         }
+        self.record_market_cycles(&cycles);
+        Ok(cycles)
+    }
+
+    /// Fire the earliest clock tick due by `now`, the wall clock, if any. Its
+    /// `now_ns` and cycles read `now` while `TimeClock` sees the scheduled
+    /// time. The loop calls this only when no packet is waiting.
+    fn on_live_clock(&mut self, now: u64) -> Result<Vec<StrategyEngineCycle>, CliError> {
+        let now = self.runner.engine.market_data.set_live_now_ns(now);
+        let mut handler = ShadowRuntimeLoopHandler {
+            runner: &mut self.runner,
+            action_lifecycle_timestamps: ActionLifecycleTimestamps::default(),
+            cycles: Vec::new(),
+        };
+        self.event_loop
+            .process_live_clock(now, &mut handler)
+            .map_err(|error| CliError::Shadow(format!("{error:?}")))?;
+        let cycles = handler.cycles;
         self.record_market_cycles(&cycles);
         Ok(cycles)
     }
@@ -2502,11 +2549,12 @@ mod tests {
         assert!(open_orders(&runtime) > 0, "the strategy quotes again");
     }
 
-    /// A clock tick that comes due before a packet runs at the packet's
-    /// receive time, which is off the clock's grid, yet `TimeClock` still
-    /// fires: it sees the tick's scheduled time.
+    /// Live clocks fire on the wall clock, not with packets: a packet that
+    /// arrives after a tick is due leaves it for the loop, which fires it
+    /// stamped with when it did, off the grid, yet `TimeClock` still fires
+    /// because it sees the tick's scheduled time.
     #[test]
-    fn a_time_clock_fires_when_the_packet_after_it_arrives_off_grid() {
+    fn a_live_clock_fires_on_the_wall_clock_not_with_a_packet() {
         use algo_mm_engine::MarketDataUpdate;
         let mut config = RuntimeConfig::from_json(runtime_config_json()).unwrap();
         config.strategy.signals.push(
@@ -2537,18 +2585,61 @@ mod tests {
                 .any(|notification| notification.id.as_str() == "TimeClock:100ms")
         };
 
+        // No clock runs before the first packet starts them.
+        assert!(runtime.on_live_clock(grid_ns).unwrap().is_empty());
         let lifecycle = ActionLifecycleTimestamps::default();
         let cycles = runtime
             .on_market_data_packet(snapshot(), grid_ns + 30_000_123, lifecycle, None)
             .unwrap();
-        assert!(!fired(&cycles), "no tick is due yet");
+        assert!(!fired(&cycles));
+        assert_eq!(
+            runtime.event_loop.next_live_clock_ns(),
+            Some(grid_ns + 100_000_000)
+        );
+        assert!(
+            runtime
+                .on_live_clock(grid_ns + 99_999_999)
+                .unwrap()
+                .is_empty()
+        );
 
-        let received_ns = grid_ns + 130_000_123;
+        // A packet that arrives with the tick overdue goes first and fires
+        // nothing.
         let cycles = runtime
-            .on_market_data_packet(snapshot(), received_ns, lifecycle, None)
+            .on_market_data_packet(snapshot(), grid_ns + 100_000_500, lifecycle, None)
             .unwrap();
-        assert!(fired(&cycles), "the tick at +100 ms fires");
-        assert_eq!(runtime.runner.engine.market_data.now_ns(), received_ns);
+        assert!(!fired(&cycles), "packets do not fire clocks");
+
+        let fired_ns = grid_ns + 100_001_000;
+        assert!(fired(&runtime.on_live_clock(fired_ns).unwrap()));
+        assert_eq!(runtime.runner.engine.market_data.now_ns(), fired_ns);
+        assert!(runtime.on_live_clock(fired_ns).unwrap().is_empty());
+        assert_eq!(
+            runtime.event_loop.next_live_clock_ns(),
+            Some(grid_ns + 200_000_000)
+        );
+    }
+
+    /// The loop waits for a message only until the next tick is due, within
+    /// the socket's shortest and its usual timeout.
+    #[test]
+    fn the_live_loop_waits_until_the_next_clock_tick() {
+        assert_eq!(live_poll_timeout(None, 1_000), LIVE_NATS_POLL_TIMEOUT);
+        assert_eq!(
+            live_poll_timeout(Some(1_000 + 30_000_000), 1_000),
+            Duration::from_millis(30)
+        );
+        assert_eq!(
+            live_poll_timeout(Some(1_000 + 500_000_000), 1_000),
+            LIVE_NATS_POLL_TIMEOUT
+        );
+        assert_eq!(
+            live_poll_timeout(Some(500), 1_000),
+            MIN_LIVE_NATS_POLL_TIMEOUT
+        );
+        assert!(!live_clock_due(None, 1_000));
+        assert!(!live_clock_due(Some(1_001), 1_000));
+        assert!(live_clock_due(Some(1_000), 1_000));
     }
 
     /// A packet runs on the one time this process received it: its `now_ns`

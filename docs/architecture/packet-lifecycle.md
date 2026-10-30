@@ -46,7 +46,8 @@ Signal sampling, strategy simulation, and live trading.
 
 Historical runs call `VenueEventLoop::run_replay` with packets produced by
 `HistoricalReplayRun`. Live runtime calls `VenueEventLoop::process_live_packet`
-with one normalized live packet at a time.
+with one normalized live packet at a time, and `process_live_clock` when a
+tick is due on the wall clock and no packet is waiting.
 
 The loop owns clock scheduling, not domain behavior:
 
@@ -59,9 +60,9 @@ The loop owns clock scheduling, not domain behavior:
 5. After those packets, it emits clock events at exactly `t`.
 
 Replay groups consecutive packets at the same timestamp before that timestamp's clock event.
-Live processing receives one packet per call.
-It emits clocks through that packet's timestamp after processing the packet.
-It cannot wait for a later live packet with the same timestamp.
+Live processing receives one packet per call and emits no clocks with it.
+Clocks fire on the wall clock instead, one tick per call, only once no packet
+is waiting, so a tick that comes due while packets queue fires after them.
 Both paths complete a packet before a clock event observes its state.
 
 ## Packet Boundary
