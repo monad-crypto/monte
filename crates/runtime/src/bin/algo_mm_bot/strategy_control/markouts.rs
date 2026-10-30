@@ -41,9 +41,28 @@ fn mark_tolerance_ns(horizon_ns: Timestamp) -> Timestamp {
 /// Fills queue per instrument, so an instrument whose mark is invalid only
 /// ever costs its own fills: one bad feed no longer holds up, and then runs
 /// the tolerance out on, fills the other instruments marked fine.
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug)]
 pub(crate) struct FillMarkouts {
     instruments: BTreeMap<InstrumentId, InstrumentMarkouts>,
+    /// When a queue front next needs looking at, so a tick with nothing to do
+    /// costs one compare rather than a walk of every instrument and horizon.
+    /// `MAX` while nothing is pending, which is what makes the empty case
+    /// fall out rather than need its own check. A value in the past means a
+    /// fill is due whose mark was invalid, so the next tick retries it.
+    ///
+    /// Too low only costs a walk that finds nothing; too high silently stops
+    /// scoring. So it is only ever lowered on a record, or recomputed in full
+    /// at the end of a walk that visited every queue.
+    next_due_ns: Timestamp,
+}
+
+impl Default for FillMarkouts {
+    fn default() -> Self {
+        Self {
+            instruments: BTreeMap::new(),
+            next_due_ns: Timestamp::MAX,
+        }
+    }
 }
 
 #[derive(Clone, Debug, Default)]
@@ -122,6 +141,10 @@ impl FillMarkouts {
         for horizon in &mut instrument.horizons {
             horizon.pending.push_back(fill.clone());
         }
+        // The shortest horizon is the soonest this fill can be due.
+        self.next_due_ns = self
+            .next_due_ns
+            .min(timestamp_ns.saturating_add(MARKOUT_HORIZONS_SECONDS[0] * NANOS_PER_SECOND));
     }
 
     /// Mark every fill whose horizon has passed by `now_ns` to the engine's
@@ -141,6 +164,10 @@ impl FillMarkouts {
     /// The mark is read once per instrument that has a fill due, not once per
     /// fill, so draining a backlog costs one lookup rather than one each.
     fn mark(&mut self, now_ns: Timestamp, pnl_mark: impl Fn(&InstrumentId) -> Option<f64>) {
+        if now_ns < self.next_due_ns {
+            return;
+        }
+        let mut next_due_ns = Timestamp::MAX;
         for (instrument, markouts) in &mut self.instruments {
             let mut mark = None;
             for (seconds, horizon) in MARKOUT_HORIZONS_SECONDS.iter().zip(&mut markouts.horizons) {
@@ -162,8 +189,17 @@ impl FillMarkouts {
                     horizon.markout_quote += fill.signed_quantity * (mark - fill.price);
                     horizon.pending.pop_front();
                 }
+                // Whatever the loop stopped on is when this horizon next has
+                // work: a fill not due yet, or one due whose mark was
+                // invalid, which leaves a past time here so the next tick
+                // retries it. An empty queue contributes nothing, so a fully
+                // drained `FillMarkouts` goes back to `MAX`.
+                if let Some(fill) = horizon.pending.front() {
+                    next_due_ns = next_due_ns.min(fill.timestamp_ns.saturating_add(horizon_ns));
+                }
             }
         }
+        self.next_due_ns = next_due_ns;
     }
 
     /// Fills no horizon could mark in time, for a caller reporting coverage.
@@ -287,6 +323,48 @@ mod tests {
             })
         });
         assert_eq!(quotes(&markouts), [0.25, 0.0, 0.0, 0.0, 0.0]);
+    }
+
+    /// The gate that skips a tick with nothing due has to reopen, or scoring
+    /// stops with nothing to show for it. `MAX` while nothing is pending, the
+    /// soonest horizon once a fill lands, and back to `MAX` when all drain.
+    #[test]
+    fn the_next_due_gate_reopens_for_a_later_fill() {
+        let mut markouts = FillMarkouts::default();
+        assert_eq!(markouts.next_due_ns, Timestamp::MAX, "nothing pending");
+
+        markouts.record_fill(0, "KURU.MONUSDC".into(), Side::Buy, 2.0, 100.0);
+        assert_eq!(markouts.next_due_ns, SECOND, "the 1s horizon is due first");
+
+        // Drain every horizon: 100 * (2.5 - 2) at each.
+        tick_through(&mut markouts, 0, 17 * SECOND, |_| Some(2.5));
+        assert_eq!(quotes(&markouts), [50.0; 5]);
+        assert_eq!(markouts.next_due_ns, Timestamp::MAX, "all drained");
+
+        // A fill recorded long after that still scores.
+        markouts.record_fill(60 * SECOND, "KURU.MONUSDC".into(), Side::Buy, 2.0, 100.0);
+        assert_eq!(markouts.next_due_ns, 61 * SECOND);
+        tick_through(&mut markouts, 60 * SECOND, 61 * SECOND, |_| Some(2.5));
+        assert_eq!(quotes(&markouts)[0], 100.0, "the later fill scored too");
+    }
+
+    /// A due fill whose mark is invalid leaves the gate open, so the next
+    /// tick retries it rather than skipping until something else lands.
+    #[test]
+    fn an_invalid_mark_leaves_the_next_due_gate_open() {
+        let mut markouts = FillMarkouts::default();
+        markouts.record_fill(0, "KURU.MONUSDC".into(), Side::Buy, 2.0, 100.0);
+
+        tick_through(&mut markouts, 0, SECOND, |_| None);
+        assert!(
+            markouts.next_due_ns <= SECOND,
+            "a due but unmarked fill keeps the gate open, got {}",
+            markouts.next_due_ns
+        );
+
+        // The retry marks it, still inside the 1s tolerance.
+        tick_through(&mut markouts, SECOND, SECOND + SECOND / 10, |_| Some(2.5));
+        assert_eq!(quotes(&markouts)[0], 50.0);
     }
 
     #[test]
