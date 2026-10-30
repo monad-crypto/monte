@@ -1,83 +1,67 @@
 # Timestamps
 
-Two clocks matter to a strategy, and in live trading they are different:
+- **Live**: a strategy runs on the time this strategy process received each
+  packet.
+- **Replay**: recorders store the time they received each piece of data, and
+  replay assumes the strategy would have received the packet at that time.
+  For on-chain data that was backfilled rather than received live, the only
+  time stored is the block time, so those packets replay on block time.
 
-- **Packet timestamp**: the time on the packet itself. In both modes and for
-  every venue it is **the time the recorder received the data**. This is what
-  replay orders packets by, and what feed age is measured against.
-- **Strategy time**: the time the strategy runs on, which `now_ns` (the `Now`
-  signal), strategy cycles, action records and `TimeClock` events read. In
-  replay it is the packet timestamp. Live, it is **the time the strategy
-  process itself received the packet**. See [Strategy Time](#strategy-time).
+## Live
 
-Using the recorder's receive time for packets, rather than the time the venue
-says an event happened, means replay orders feeds the way a live system saw
-them. Venue clocks lag, round to the millisecond, and occasionally jump;
-on-chain block time is a whole second assigned by the chain, and the recorder
-cannot see the block until it is finalized, about 2 s later. Replaying a Kuru
-packet on block time sorts it about 2 s ahead of CEX packets that live trading
-had seen before it.
+The strategy process reads its own clock once when a packet comes off NATS
+and uses that one time for everything the packet sets off: `now_ns` (the `Now`
+signal), strategy cycles and action records, any `TimeClock` events that came
+due by then (live only notices them when a packet arrives, so they run at this
+time rather than their scheduled one), the feed gap and feed age checks, and
+the cancels and logs they cause. It is held at or after the previous value, so
+it never steps back, even though packets from different recorders arrive out
+of order and the wall clock can be stepped.
 
-## Strategy Time
+The packet still carries the recorder's timestamp. Live, only feed age reads
+it: a feed is stale when the strategy receives its data long after the
+recorder did. See
+[Where Block Time Still Applies](#where-block-time-still-applies).
 
-|  | **Replay** | **Live trading** |
-|---|---|---|
-| **Strategy time** | The packet timestamp. | When the strategy process received the packet, read once as it comes off NATS. |
+## Replay
 
-Live, the strategy process reads its own clock once per packet and uses that
-one time for everything the packet sets off: `now_ns`, the strategy cycles and
-action records, any `TimeClock` events that came due by then (they run at this
-time, not their scheduled one, since live only notices them when a packet
-arrives), the feed gap and feed age checks, and the cancels and logs they
-cause. It is held at or after the previous value, so it never steps back, even
-though packets from different recorders arrive out of timestamp order and the
-wall clock can be stepped. The packet keeps its recorder timestamp.
-
-Replay has no strategy-side receive time, so strategy time is the packet
-timestamp. The two modes therefore differ by the trip from recorder to
-strategy: replay runs each packet that much earlier than live would have, and
-where two feeds' recorders are on different hosts, packets that arrived within
-that difference can be seen in a different order.
-
-## Packet Timestamp
-
-Each cell is the clock a packet's timestamp is on by the time a strategy sees
-it, by venue kind and mode.
-
-|  | **Replay** | **Live trading** |
-|---|---|---|
-| **Off-chain**<br>(Binance, Bybit, Coinbase, Hyperliquid, Lighter, OKX, Databento, HelloTrade) | **Receive time**, read straight off the row's receive-time field. Rows also group into packets by it, segments are named by it, and the replay-range row filter runs on it. | **Receive time**, the envelope's `received_ts_ns`. Updates are parsed onto it as they are built. |
-| **On-chain**<br>(Crystal, Kuru, KURU2, Perpl, Drake) | **Receive time**, from `receivedTimestampNs` — but applied after reading, not during it: rows are read, filtered and grouped on block time, then restamped. **Block time** survives only for a row whose receive time is null. | **Receive time**, the envelope's `received_ts_ns`, which is when the recorder received the block. The updates inside arrive on block time and are moved onto it. |
-
-All four cells are on the recorder's receive time. The only packets that reach
-a strategy on block time are on-chain replay rows recorded without one — see
-[Rows Without A Receive Time](#rows-without-a-receive-time).
-
-The two off-chain cells are the simple case: one clock, used for everything.
-The two on-chain cells are where the detail is, and the rest of this page is
-about them.
+| Venue kind | Time a packet replays at |
+|---|---|
+| **Off-chain**<br>(Binance, Bybit, Coinbase, Hyperliquid, Lighter, OKX, Databento, HelloTrade) | The recorder's receive time, read straight off each row. Rows group into packets by it, segments are named by it, and the replay-range row filter runs on it. |
+| **On-chain**<br>(Crystal, Kuru, KURU2, Perpl, Drake) | The recorder's receive time, `receivedTimestampNs`, or the **block time** for a row recorded without one (backfilled). Rows are read on block time and restamped afterwards; see [On-Chain Replay](#on-chain-replay). |
 
 For which archived field holds receive time at each venue, see the clock-field
 table in [`crates/market_data/SPEC.md`](../../crates/market_data/SPEC.md)
-("Timestamp Basis"). It is per venue, and two of them are not named what you
-would guess: Databento's `tsRecvNs` is Databento's gateway rather than our
-host, and HelloTrade stores receive time under `timestampNs`.
+("Timestamp Basis"). Two of them are not named what you would guess:
+Databento's `tsRecvNs` is Databento's gateway rather than our host, and
+HelloTrade stores receive time under `timestampNs`.
 
-## On-Chain Live
+Replaying on the recorder's receive time, rather than the time the venue says
+an event happened, orders feeds roughly the way a live strategy saw them.
+Venue clocks lag, round to the millisecond, and occasionally jump; on-chain
+block time is a whole second assigned by the chain, and the recorder cannot see
+the block until it is finalized, about 2 s later. Replaying a Kuru packet on
+block time sorts it about 2 s ahead of CEX packets that live trading had seen
+before it.
+
+What replay cannot reproduce is the trip from recorder to strategy: each packet
+replays that much earlier than a live strategy would have received it, and
+where two feeds' recorders are on different hosts, packets that arrived close
+together can come out in a different order than live saw them.
+
+## Recording On-Chain Receive Time
 
 A recorder following the chain stamps each block as it applies it, straight
-after fetching it. That one time goes two places: onto every archived row of
-the block as `receivedTimestampNs`, and onto the live envelope as
-`received_ts_ns`. Replay and live therefore read the same number.
+after fetching it. That one time goes onto every archived row of the block as
+`receivedTimestampNs` and onto the live envelope as `received_ts_ns`.
 
 The time is strictly increasing within a run, so two blocks never share one.
-That matters because it is what lets replay reconstruct the packet boundaries
-live had — see below.
+That is what lets replay reconstruct the packet boundaries live had — see
+below.
 
 On-chain recorders publish whole `MarketDataUpdate`s, which carry block time
-inside them, so the consumer moves them onto the envelope's receive time
-(`MarketDataUpdate::set_timestamp`). Selecting the envelope timestamp alone
-would not have been enough; the updates would still have held block time.
+inside them, so the live consumer moves them onto the envelope's receive time
+(`MarketDataUpdate::set_timestamp`).
 
 ## On-Chain Replay
 
@@ -116,21 +100,20 @@ Restamping does three things beyond changing the number:
 Those rows replay on block time, subject to the floor above. An archive with
 no receive times anywhere replays exactly as it did before the field existed.
 
-## Two Deliberate Exceptions
+## Where Block Time Still Applies
 
-The recorder's receive time is the packet ordering clock, but it is not the
-answer to every timestamp question.
+Beyond backfilled rows, two things stay on block time for on-chain venues.
 
-**Segment naming and row filtering stay on block time** for on-chain venues,
-as above. A segment's name describes the interval of the clock the file is
-searched by, and for on-chain venues that is block time.
+**Segment naming and row filtering**, as above. A segment's name describes the
+interval of the clock the file is searched by, and for on-chain venues that is
+block time.
 
-**Feed age is measured on block time** for on-chain venues. Feed age is live
-strategy time minus the packet's time, and off-chain that is the packet
-timestamp. A lagging RPC node hands the recorder old blocks, which it receives
-— and stamps — late; by receive time they would look fresh. The staleness check reads the envelope's
-block time (`event_ts_ns`) instead, so a recorder that has fallen behind the
-chain is caught. See [Feed Validity](../architecture/feed-validity.md).
+**Feed age** is the strategy's receive time minus the packet's own time.
+Off-chain that is the recorder's receive time. On-chain it is the block time
+(`event_ts_ns` on the envelope): a lagging RPC node hands the recorder old
+blocks, which it receives, and stamps, late, so by recorder receive time they
+would look fresh. Reading block time catches a recorder that has fallen behind
+the chain. See [Feed Validity](../architecture/feed-validity.md).
 
 ## Where This Lives In Code
 
