@@ -70,19 +70,21 @@ Both paths complete a packet before a clock event observes its state.
 Each distinct `TimeClock` interval is one clock on an absolute grid, so ticks
 come on the union of the grids, and clocks whose grids meet share one tick. A
 tick names the intervals that fire on it, and only the `TimeClock`s with one
-of those intervals are called and pulse. The strategy, though, runs a
-time-clock cycle on every tick, whichever clock fired. With a 200 ms and a
-300 ms `TimeClock`:
+of those intervals are called and pulse. With a 200 ms and a 300 ms
+`TimeClock`:
 
 | Tick (s) | 0.2 | 0.3 | 0.4 | 0.6 | 0.8 | 0.9 | 1.0 | 1.2 |
 |---|---|---|---|---|---|---|---|---|
 | 200 ms `TimeClock` pulses | ✓ | | ✓ | ✓ | ✓ | | ✓ | ✓ |
 | 300 ms `TimeClock` pulses | | ✓ | | ✓ | | ✓ | | ✓ |
-| Strategy time-clock cycle runs | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
+| Strategy time-clock cycle (PnL mark, feed checks) | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
 
-So adding a `TimeClock` for one Signal adds strategy cycles for the whole
-strategy. Ticks before a simulation's start time only warm up Signals and run
-no strategy cycle.
+Every tick runs the strategy's time-clock cycle, whichever clock fired: it
+marks PnL and checks feeds, but Actors re-price only when their valuation
+Signal changed on that tick. A clock no valuation depends on costs that
+bookkeeping on each tick, not quotes or orders. A valuation that depends on
+`Now`, which advances on every tick, re-prices on every tick. Ticks before a
+simulation's start time only warm up Signals and run no strategy cycle.
 
 ## Packet Boundary
 

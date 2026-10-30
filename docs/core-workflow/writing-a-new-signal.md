@@ -182,7 +182,7 @@ callback.
 their clock, so the clock update drives the next part of the graph. See
 [`crates/signals/src/signals/time_clock.rs`](../../crates/signals/src/signals/time_clock.rs),
 and [Clock Ticks](../architecture/packet-lifecycle.md#clock-ticks) for how
-ticks of several intervals interleave and what each costs the strategy.
+ticks of several intervals interleave and what each tick does in the strategy.
 
 `EMA` shows the downstream side of the same pattern. It depends on:
 
