@@ -2,7 +2,7 @@ use algo_mm_core::{InstrumentId, Side, Timestamp};
 use algo_mm_execution::OrderEvent;
 use algo_mm_strategy::{StrategyEngine, StrategyEngineOrderEventCycle};
 use serde::{Deserialize, Serialize};
-use std::collections::VecDeque;
+use std::collections::{BTreeMap, VecDeque};
 
 /// How long after a fill each markout marks it.
 pub(crate) const MARKOUT_HORIZONS_SECONDS: [u64; 5] = [1, 2, 4, 8, 16];
@@ -37,8 +37,17 @@ fn mark_tolerance_ns(horizon_ns: Timestamp) -> Timestamp {
 /// a valid mark was there within `mark_tolerance_ns` of that point; a longer
 /// horizon waits longer, so a fill the mark was briefly invalid through can
 /// reach the longer horizons and not the shorter ones.
+///
+/// Fills queue per instrument, so an instrument whose mark is invalid only
+/// ever costs its own fills: one bad feed no longer holds up, and then runs
+/// the tolerance out on, fills the other instruments marked fine.
 #[derive(Clone, Debug, Default)]
 pub(crate) struct FillMarkouts {
+    instruments: BTreeMap<InstrumentId, InstrumentMarkouts>,
+}
+
+#[derive(Clone, Debug, Default)]
+struct InstrumentMarkouts {
     horizons: [MarkoutHorizon; MARKOUT_HORIZONS_SECONDS.len()],
 }
 
@@ -52,10 +61,10 @@ struct MarkoutHorizon {
     unmarked_fills: u64,
 }
 
+/// The instrument is the key its queue hangs off, so it is not repeated here.
 #[derive(Clone, Debug)]
 struct MarkoutFill {
     timestamp_ns: Timestamp,
-    instrument: InstrumentId,
     /// Positive for a buy, so a mark above the fill price is a gain either way.
     signed_quantity: f64,
     price: f64,
@@ -106,11 +115,11 @@ impl FillMarkouts {
         };
         let fill = MarkoutFill {
             timestamp_ns,
-            instrument,
             signed_quantity,
             price,
         };
-        for horizon in &mut self.horizons {
+        let instrument = self.instruments.entry(instrument).or_default();
+        for horizon in &mut instrument.horizons {
             horizon.pending.push_back(fill.clone());
         }
     }
@@ -123,29 +132,36 @@ impl FillMarkouts {
         self.mark(now_ns, |instrument| pnl_mark(engine, instrument));
     }
 
-    /// A fill whose mark is invalid waits, holding the fills behind it, until
-    /// the mark is valid again or `mark_tolerance_ns` runs out, whichever
-    /// comes first. Giving up bounds both the drift a late mark can add and
-    /// how long one instrument's invalid mark holds back fills on others.
+    /// A fill whose mark is invalid waits, holding the fills behind it on the
+    /// same instrument, until the mark is valid again or `mark_tolerance_ns`
+    /// runs out, whichever comes first. Giving up bounds the drift a late
+    /// mark can add; queueing per instrument keeps one instrument's invalid
+    /// mark off the others.
+    ///
+    /// The mark is read once per instrument that has a fill due, not once per
+    /// fill, so draining a backlog costs one lookup rather than one each.
     fn mark(&mut self, now_ns: Timestamp, pnl_mark: impl Fn(&InstrumentId) -> Option<f64>) {
-        for (seconds, horizon) in MARKOUT_HORIZONS_SECONDS.iter().zip(&mut self.horizons) {
-            let horizon_ns = seconds * NANOS_PER_SECOND;
-            let tolerance_ns = mark_tolerance_ns(horizon_ns);
-            while let Some(fill) = horizon.pending.front() {
-                let due_ns = fill.timestamp_ns.saturating_add(horizon_ns);
-                if now_ns < due_ns {
-                    break;
-                }
-                if now_ns > due_ns.saturating_add(tolerance_ns) {
-                    horizon.unmarked_fills += 1;
+        for (instrument, markouts) in &mut self.instruments {
+            let mut mark = None;
+            for (seconds, horizon) in MARKOUT_HORIZONS_SECONDS.iter().zip(&mut markouts.horizons) {
+                let horizon_ns = seconds * NANOS_PER_SECOND;
+                let tolerance_ns = mark_tolerance_ns(horizon_ns);
+                while let Some(fill) = horizon.pending.front() {
+                    let due_ns = fill.timestamp_ns.saturating_add(horizon_ns);
+                    if now_ns < due_ns {
+                        break;
+                    }
+                    if now_ns > due_ns.saturating_add(tolerance_ns) {
+                        horizon.unmarked_fills += 1;
+                        horizon.pending.pop_front();
+                        continue;
+                    }
+                    let Some(mark) = *mark.get_or_insert_with(|| pnl_mark(instrument)) else {
+                        break;
+                    };
+                    horizon.markout_quote += fill.signed_quantity * (mark - fill.price);
                     horizon.pending.pop_front();
-                    continue;
                 }
-                let Some(mark) = pnl_mark(&fill.instrument) else {
-                    break;
-                };
-                horizon.markout_quote += fill.signed_quantity * (mark - fill.price);
-                horizon.pending.pop_front();
             }
         }
     }
@@ -153,19 +169,28 @@ impl FillMarkouts {
     /// Fills no horizon could mark in time, for a caller reporting coverage.
     #[cfg(test)]
     fn unmarked_fills(&self) -> Vec<u64> {
-        self.horizons
-            .iter()
-            .map(|horizon| horizon.unmarked_fills)
-            .collect()
+        self.fold_horizons(0, |total, horizon| total + horizon.unmarked_fills)
+    }
+
+    /// `f` over every instrument's horizon, one total per horizon.
+    fn fold_horizons<T: Copy>(&self, initial: T, f: impl Fn(T, &MarkoutHorizon) -> T) -> Vec<T> {
+        let mut totals = vec![initial; MARKOUT_HORIZONS_SECONDS.len()];
+        for markouts in self.instruments.values() {
+            for (total, horizon) in totals.iter_mut().zip(&markouts.horizons) {
+                *total = f(*total, horizon);
+            }
+        }
+        totals
     }
 
     pub(crate) fn snapshots(&self) -> Vec<StrategyMarkoutSnapshot> {
+        let quotes = self.fold_horizons(0.0, |total, horizon| total + horizon.markout_quote);
         MARKOUT_HORIZONS_SECONDS
             .iter()
-            .zip(&self.horizons)
-            .map(|(seconds, horizon)| StrategyMarkoutSnapshot {
+            .zip(quotes)
+            .map(|(seconds, markout_quote)| StrategyMarkoutSnapshot {
                 horizon_seconds: *seconds,
-                markout_quote: round_to_cents(horizon.markout_quote),
+                markout_quote: round_to_cents(markout_quote),
             })
             .collect()
     }
@@ -295,31 +320,32 @@ mod tests {
         assert_eq!(markouts.unmarked_fills(), [1, 1, 0, 0, 0]);
     }
 
-    /// An unmarkable fill is given up on rather than marked late, and so is
-    /// anything queued behind it whose own window passed while it waited.
-    /// The queue recovers: a later fill still marks normally.
+    /// An instrument whose mark never comes costs only its own fills: the
+    /// fills behind it on other instruments mark normally rather than waiting
+    /// on it and running their own tolerance out.
     #[test]
-    fn an_unmarkable_fill_is_given_up_on_and_does_not_wedge_the_queue() {
+    fn an_unmarkable_instrument_does_not_cost_the_others_their_fills() {
         let mut markouts = FillMarkouts::default();
         markouts.record_fill(0, "KURU.MONUSDC".into(), Side::Buy, 2.0, 100.0);
         markouts.record_fill(0, "CRYSTAL.MONUSDC".into(), Side::Buy, 1.0, 10.0);
         let only_crystal_marks =
             |instrument: &InstrumentId| (instrument.as_str() == "CRYSTAL.MONUSDC").then_some(1.5);
 
-        // The KURU fill never marks, and the CRYSTAL fill behind it waits on
-        // it until its own 1s window passes too, so both go uncounted.
+        // The CRYSTAL fill marks at its own 1s horizon: 10 * (1.5 - 1). The
+        // KURU fill never marks and is given up on once its tolerance runs
+        // out, without ever having held the CRYSTAL fill up.
         tick_through(&mut markouts, 0, 2 * SECOND, only_crystal_marks);
+        assert_eq!(quotes(&markouts)[0], 5.0, "the good instrument marked");
         assert_eq!(
-            quotes(&markouts)[0],
-            0.0,
-            "neither is marked at a price from outside its window"
+            markouts.unmarked_fills()[0],
+            1,
+            "only the unmarkable instrument's fill went uncounted"
         );
-        assert_eq!(markouts.unmarked_fills()[0], 2);
 
-        // A later CRYSTAL fill marks normally: 10 * (1.5 - 1).
+        // A later CRYSTAL fill still marks, so nothing is wedged.
         markouts.record_fill(3 * SECOND, "CRYSTAL.MONUSDC".into(), Side::Buy, 1.0, 10.0);
         tick_through(&mut markouts, 3 * SECOND, 5 * SECOND, only_crystal_marks);
-        assert_eq!(quotes(&markouts)[0], 5.0);
-        assert_eq!(markouts.unmarked_fills()[0], 2, "no new fill was given up");
+        assert_eq!(quotes(&markouts)[0], 10.0);
+        assert_eq!(markouts.unmarked_fills()[0], 1, "no new fill was given up");
     }
 }

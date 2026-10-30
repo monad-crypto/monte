@@ -178,8 +178,9 @@ marked at whatever the price is when the mark comes back, which would put the
 whole outage's drift in a column that is meant to show a second or two of it.
 A column is therefore short of fills after an outage rather than wrong about
 them, and since a longer horizon waits longer, a fill can reach **MO 16s**
-without reaching **MO 1s**. The bot rounds each total to two decimals before
-publishing it.
+without reaching **MO 1s**. Fills queue per instrument, so an instrument whose
+mark is invalid only ever costs its own fills; the others go on marking. The
+bot rounds each total to two decimals before publishing it.
 
 ### Risk and balances
 
