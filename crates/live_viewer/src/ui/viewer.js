@@ -70,7 +70,7 @@ function applyTheme(theme) {
   const label = `Switch to ${theme === "dark" ? "light" : "dark"} mode`;
   els.themeToggle.setAttribute("aria-label", label);
   els.themeToggle.title = label;
-  try { localStorage.setItem("market-data-viewer-theme", theme); } catch (_) {}
+  try { localStorage.setItem("live-viewer-theme", theme); } catch (_) {}
 }
 
 els.themeToggle.addEventListener("click", () => {

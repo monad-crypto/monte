@@ -8,7 +8,7 @@
 - [4. Live Data Path](#4-live-data-path)
 - [5. Threading Model](#5-threading-model)
 - [6. Strategy Telemetry And Control](#6-strategy-telemetry-and-control)
-- [7. Market Data Viewer](#7-market-data-viewer)
+- [7. LiveViewer](#7-liveviewer)
 - [8. Order Submission And Order Events](#8-order-submission-and-order-events)
 - [9. Risk And Shutdown Behavior](#9-risk-and-shutdown-behavior)
 - [10. Post-Trade Records](#10-post-trade-records)
@@ -190,10 +190,10 @@ Drawdown parameter changes are in-memory only. If an operator raises
 is regenerated. The high-water mark reset command is also runtime state, not a
 config rewrite.
 
-## 7. Market Data Viewer
+## 7. LiveViewer
 
-The market data viewer is the primary operator UI for live strategy inspection
-and control. It is a separate process from the strategy runner. It subscribes to
+LiveViewer is the primary operator UI for live strategy inspection and control.
+It is a separate process from the strategy runner. It subscribes to
 the same live market-data bus for order-book state and also subscribes to
 strategy status and log subjects, by default:
 
@@ -227,7 +227,7 @@ The viewer is intentionally outside the strategy hot path:
   and waits for the next strategy status snapshot.
 
 For details on running and exposing the viewer, see
-[Market Data Viewer](../core-workflow/market-data-viewer.md).
+[LiveViewer](../core-workflow/live-viewer.md).
 
 ## 8. Order Submission And Order Events
 

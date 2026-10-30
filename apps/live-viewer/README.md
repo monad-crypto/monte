@@ -1,6 +1,6 @@
-# Market Data Viewer Frontend
+# LiveViewer Frontend
 
-Viewer web app for the Market Data Viewer, deployed as a static Vercel site.
+Viewer web app for LiveViewer, deployed as a static Vercel site.
 
 Set this Vercel environment variable; `npm run build` writes it to `config.js`:
 
@@ -8,13 +8,13 @@ Set this Vercel environment variable; `npm run build` writes it to `config.js`:
 MARKET_DATA_BACKEND_URL=https://md-api.example.com
 ```
 
-The viewer server (`crates/market_data_viewer`) should stay on Hetzner behind
+The viewer server (`crates/live_viewer`) should stay on Hetzner behind
 Cloudflare Access/Tunnel and should allow the web app's origin with
-`MARKET_DATA_VIEWER_ALLOWED_ORIGINS`.
+`LIVE_VIEWER_ALLOWED_ORIGINS`.
 
 Local static testing:
 
-Run from `apps/market-data-viewer`:
+Run from `apps/live-viewer`:
 
 ```sh
 npm test

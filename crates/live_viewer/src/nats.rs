@@ -22,7 +22,7 @@ pub(crate) fn nats_worker(config: ViewerConfig, shared: SharedState) {
             format!("connecting to NATS at {}", config.nats_label),
         );
         if let Err(error) = run_nats_once(&config, &shared) {
-            eprintln!("market data viewer NATS loop failed: {error:#}");
+            eprintln!("LiveViewer NATS loop failed: {error:#}");
             shared.set_connection("disconnected", format!("{error:#}"));
         }
         // A new connection must seed every book again.
@@ -79,7 +79,7 @@ pub(crate) fn ladder_subjects(instrument: &str, allowed: &[String]) -> Vec<Strin
 }
 
 pub(crate) fn run_nats_once(config: &ViewerConfig, shared: &SharedState) -> Result<()> {
-    let mut client = NatsClient::connect(&config.nats_addr, "algo-mm-market-data-viewer", &[])?;
+    let mut client = NatsClient::connect(&config.nats_addr, "algo-mm-live-viewer", &[])?;
     client.set_payload_read_timeout(TUNNELED_PAYLOAD_READ_TIMEOUT);
     let mut engines = std::collections::BTreeMap::<String, MarketDataEngine>::new();
     let mut subscriptions = std::collections::BTreeMap::<String, u64>::new();
@@ -215,10 +215,10 @@ pub(crate) fn strategy_nats_worker(config: ViewerConfig, shared: SharedState) {
     loop {
         match run_strategy_nats_once(&config, &shared) {
             Ok(()) => {
-                eprintln!("market data viewer strategy status connection closed");
+                eprintln!("LiveViewer strategy status connection closed");
             }
             Err(error) => {
-                eprintln!("market data viewer strategy status loop failed: {error:#}");
+                eprintln!("LiveViewer strategy status loop failed: {error:#}");
             }
         }
         thread::sleep(Duration::from_secs(2));
@@ -229,11 +229,8 @@ fn run_strategy_nats_once(config: &ViewerConfig, shared: &SharedState) -> Result
     let mut subjects = config.strategy_subjects.clone();
     subjects.sort();
     subjects.dedup();
-    let mut client = NatsClient::connect(
-        &config.nats_addr,
-        "algo-mm-market-data-viewer-strategy",
-        &subjects,
-    )?;
+    let mut client =
+        NatsClient::connect(&config.nats_addr, "algo-mm-live-viewer-strategy", &subjects)?;
 
     loop {
         let message = client.next_message()?;

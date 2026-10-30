@@ -100,7 +100,7 @@ class DeploymentHostsTests(unittest.TestCase):
             "$HOME/.cargo/bin/cargo build --release -p algo-mm-market-data "
             "-p algo-mm-market-data-recorder -p algo-mm-market-data-backfill "
             "-p algo-mm-signal-sampling -p algo-mm-runtime "
-            "-p algo-mm-market-data-viewer --bins",
+            "-p algo-mm-live-viewer --bins",
             build,
         )
 
@@ -127,6 +127,31 @@ class DeploymentHostsTests(unittest.TestCase):
         retire = install.index("/etc/systemd/system/algo-mm-capture-*.service")
         self.assertLess(retire, install.index("systemctl enable algo-mm-recorder-coinbase.service"))
         self.assertIn('systemctl disable --now "$(basename "$unit")"', install)
+        # The renamed viewer unit replaces its old twin, which holds the port.
+        self.assertIn(
+            "if [ -e /etc/systemd/system/algo-mm-market-data-viewer.service ]; then "
+            "systemctl disable --now algo-mm-market-data-viewer.service",
+            install,
+        )
+
+    def test_install_starts_the_renamed_viewer_only_where_the_old_one_ran(self) -> None:
+        def install_command(viewer_enabled: bool) -> str:
+            plan = build_host_deploy_plan(
+                host_config=HostDeployConfig.from_dict({"host": "example.invalid"}),
+                services_config=DeploymentConfig.from_dict(
+                    {"repo_path": "/srv/algo-mm", "viewer_service": {"enabled": viewer_enabled}}
+                ),
+                services_config_path="production-services.json",
+            )
+            return next(
+                action.argv[-1]
+                for action in plan.actions
+                if action.description == "generate and install systemd services"
+            )
+
+        start = "systemctl daemon-reload && systemctl enable --now algo-mm-live-viewer.service; fi"
+        self.assertIn(start, install_command(True))
+        self.assertNotIn("algo-mm-live-viewer", install_command(False))
 
     def test_host_config_rejects_the_renamed_enable_capture_services_key(self) -> None:
         with self.assertRaisesRegex(ValueError, "renamed to enable_recorders"):

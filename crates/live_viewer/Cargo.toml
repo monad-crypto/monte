@@ -1,5 +1,5 @@
 [package]
-name = "algo-mm-market-data-viewer"
+name = "algo-mm-live-viewer"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -7,7 +7,7 @@ license.workspace = true
 build = "../build_git_commit.rs"
 
 [[bin]]
-name = "market_data_viewer"
+name = "live_viewer"
 path = "src/main.rs"
 
 [dependencies]

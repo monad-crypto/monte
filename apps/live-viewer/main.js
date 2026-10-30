@@ -4,7 +4,7 @@ const MIN_LEVELS = 1;
 const MAX_LEVELS = 200;
 const DEFAULT_LEVELS = 15;
 
-const viewerConfig = window.MARKET_DATA_VIEWER_CONFIG || {};
+const viewerConfig = window.LIVE_VIEWER_CONFIG || {};
 const backendUrl = normalizeBackendUrl(viewerConfig.backendUrl || "");
 const withCredentials = viewerConfig.withCredentials !== false;
 

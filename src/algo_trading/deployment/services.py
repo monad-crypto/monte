@@ -79,7 +79,7 @@ class ViewerService:
     bind: str = DEFAULT_VIEWER_BIND
     nats_url: str = DEFAULT_VIEWER_NATS_URL
     subjects: tuple[str, ...] = DEFAULT_VIEWER_SUBJECTS
-    # Empty leaves `MARKET_DATA_VIEWER_STRATEGY_SUBJECTS` unset, so the binary's
+    # Empty leaves `LIVE_VIEWER_STRATEGY_SUBJECTS` unset, so the binary's
     # own defaults apply. Pinning the list here means a subject added in a later
     # release is silently not subscribed.
     strategy_subjects: tuple[str, ...] = ()
@@ -88,7 +88,7 @@ class ViewerService:
 
     @property
     def unit_name(self) -> str:
-        return "algo-mm-market-data-viewer.service"
+        return "algo-mm-live-viewer.service"
 
 
 @dataclass(frozen=True)
@@ -362,7 +362,7 @@ def viewer_unit(config: DeploymentConfig) -> str:
     viewer = config.viewer_service
     lines = [
         "[Unit]",
-        "Description=algo-mm realtime market data viewer",
+        "Description=algo-mm realtime LiveViewer",
         "Wants=network-online.target nats-server.service",
         "After=network-online.target nats-server.service",
         "",
@@ -372,24 +372,24 @@ def viewer_unit(config: DeploymentConfig) -> str:
         f"WorkingDirectory={config.repo_path}",
         f"EnvironmentFile={config.env_file}",
         f"Environment=NATS_URL={viewer.nats_url}",
-        f"Environment=MARKET_DATA_VIEWER_BIND={viewer.bind}",
-        f"Environment=MARKET_DATA_VIEWER_SUBJECTS={','.join(viewer.subjects)}",
+        f"Environment=LIVE_VIEWER_BIND={viewer.bind}",
+        f"Environment=LIVE_VIEWER_SUBJECTS={','.join(viewer.subjects)}",
     ]
     if viewer.strategy_subjects:
         lines.append(
-            "Environment=MARKET_DATA_VIEWER_STRATEGY_SUBJECTS="
+            "Environment=LIVE_VIEWER_STRATEGY_SUBJECTS="
             f"{','.join(viewer.strategy_subjects)}"
         )
     if viewer.book_depth is not None:
-        lines.append(f"Environment=MARKET_DATA_VIEWER_BOOK_DEPTH={viewer.book_depth}")
+        lines.append(f"Environment=LIVE_VIEWER_BOOK_DEPTH={viewer.book_depth}")
     if viewer.allowed_origins:
         lines.append(
-            "Environment=MARKET_DATA_VIEWER_ALLOWED_ORIGINS="
+            "Environment=LIVE_VIEWER_ALLOWED_ORIGINS="
             f"{','.join(viewer.allowed_origins)}"
         )
     lines.extend(
         [
-            f"ExecStart={config.repo_path}/target/release/market_data_viewer",
+            f"ExecStart={config.repo_path}/target/release/live_viewer",
             "Restart=always",
             "RestartSec=5",
             "KillSignal=SIGINT",

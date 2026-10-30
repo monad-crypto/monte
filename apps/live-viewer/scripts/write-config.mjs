@@ -21,5 +21,5 @@ const config = {
 
 writeFileSync(
   join(appRoot, "config.js"),
-  `window.MARKET_DATA_VIEWER_CONFIG = ${JSON.stringify(config, null, 2)};\n`
+  `window.LIVE_VIEWER_CONFIG = ${JSON.stringify(config, null, 2)};\n`
 );

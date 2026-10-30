@@ -12,7 +12,7 @@ members = [
     "crates/post_trade",
     "crates/venues",
     "crates/market_data",
-    "crates/market_data_viewer",
+    "crates/live_viewer",
     "crates/market_data_recorder",
     "crates/market_data_backfill",
     "crates/signal_sampling",
@@ -39,7 +39,7 @@ algo-mm-strategy = { path = "crates/strategy" }
 algo-mm-post-trade = { path = "crates/post_trade" }
 algo-mm-venues = { path = "crates/venues" }
 algo-mm-market-data = { path = "crates/market_data" }
-algo-mm-market-data-viewer = { path = "crates/market_data_viewer" }
+algo-mm-live-viewer = { path = "crates/live_viewer" }
 algo-mm-market-data-recorder = { path = "crates/market_data_recorder" }
 algo-mm-market-data-backfill = { path = "crates/market_data_backfill" }
 algo-mm-signal-sampling = { path = "crates/signal_sampling" }

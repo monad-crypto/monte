@@ -1,5 +1,5 @@
-//! Shared build script for the deployed binaries (recorders, `algo_mm_bot`, the
-//! market data viewer): sets `ALGO_MM_GIT_COMMIT` to the checkout's commit so
+//! Shared build script for the deployed binaries (recorders, `algo_mm_bot`,
+//! LiveViewer): sets `ALGO_MM_GIT_COMMIT` to the checkout's commit so
 //! each binary can log which code it runs. The value is a 12-character hash,
 //! with `-dirty` when anything under `crates/` or the workspace manifests
 //! differs from it, or `unknown` when the build is not inside a git checkout.

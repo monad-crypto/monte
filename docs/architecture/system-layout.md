@@ -12,7 +12,7 @@ Python builds JSON configurations, starts jobs, and fits models.
 | `signal_sampling` | Segments and a signal sampling spec | Sample table (`samples.csv`) or a Signal Viewer trace |
 | `strategy_simulation` | Segments, strategy JSON, and simulation JSON | Actions, responses, states, and summary JSON |
 | `algo_mm_bot` | Live stream, runtime JSON, and strategy JSON | Order requests, post-trade records, and strategy status |
-| `market_data_viewer` | Live market data and strategy status from NATS | Browser order books and strategy controls |
+| `live_viewer` | Live market data and strategy status from NATS | Browser order books and strategy controls |
 | Spool ingest (`algo-mm-spool-ingest`) | Segment spool | Segment index (Postgres) |
 | Upload job | Local segments and catalog state | Object-store segments |
 | Data Dashboard | Segment index and hourly market stats tables | Coverage and statistics pages |

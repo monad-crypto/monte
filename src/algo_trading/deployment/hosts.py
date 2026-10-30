@@ -363,7 +363,7 @@ def _build_release_command(repo_path: str, rust_toolchain: str) -> str:
                 "$HOME/.cargo/bin/cargo build --release "
                 "-p algo-mm-market-data -p algo-mm-market-data-recorder "
                 "-p algo-mm-market-data-backfill -p algo-mm-signal-sampling "
-                "-p algo-mm-runtime -p algo-mm-market-data-viewer --bins"
+                "-p algo-mm-runtime -p algo-mm-live-viewer --bins"
             ),
         ],
     )
@@ -397,6 +397,20 @@ def _install_services_command(
         f'{become}systemctl disable --now "$(basename "$unit")" && {become}rm -f "$unit"; '
         f"done && {become}systemctl daemon-reload"
     )
+    # The viewer unit was algo-mm-market-data-viewer.service. It holds the
+    # viewer port, so stop it, and start its replacement only where the old
+    # one was installed: a fresh viewer is still enabled by hand.
+    legacy_viewer = "/etc/systemd/system/algo-mm-market-data-viewer.service"
+    start_viewer = (
+        f" && {become}systemctl enable --now {services_config.viewer_service.unit_name}"
+        if services_config.viewer_service.enabled
+        else ""
+    )
+    retire_legacy_viewer = (
+        f"if [ -e {legacy_viewer} ]; then "
+        f"{become}systemctl disable --now algo-mm-market-data-viewer.service && "
+        f"{become}rm -f {legacy_viewer} && {become}systemctl daemon-reload{start_viewer}; fi"
+    )
     enable_recording = (
         f"{retire_legacy_units} && "
         f"{become}systemctl enable {service_units} && {become}systemctl restart {service_units}"
@@ -424,6 +438,7 @@ def _install_services_command(
         f"{become}install -m 0644 {bundle_dir}/systemd/*.service /etc/systemd/system/",
         f"{become}install -m 0644 {bundle_dir}/systemd/*.timer /etc/systemd/system/",
         f"{become}systemctl daemon-reload",
+        retire_legacy_viewer,
         f"{become}systemctl enable --now algo-mm-spool-ingest.timer",
         f"{become}systemctl enable --now algo-mm-catalog-upload.timer",
         f"{become}systemctl enable --now algo-mm-manifest-export.timer",

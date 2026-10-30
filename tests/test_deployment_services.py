@@ -378,7 +378,7 @@ class DeploymentServicesTests(unittest.TestCase):
         self.assertEqual(
             viewer_unit(config),
             """[Unit]
-Description=algo-mm realtime market data viewer
+Description=algo-mm realtime LiveViewer
 Wants=network-online.target nats-server.service
 After=network-online.target nats-server.service
 
@@ -388,9 +388,9 @@ Group=algo
 WorkingDirectory=/srv/algo-mm
 EnvironmentFile=/etc/algo-mm/algo-mm.env
 Environment=NATS_URL=nats://127.0.0.1:4222
-Environment=MARKET_DATA_VIEWER_BIND=127.0.0.1:8787
-Environment=MARKET_DATA_VIEWER_SUBJECTS=md.*.*.*
-ExecStart=/srv/algo-mm/target/release/market_data_viewer
+Environment=LIVE_VIEWER_BIND=127.0.0.1:8787
+Environment=LIVE_VIEWER_SUBJECTS=md.*.*.*
+ExecStart=/srv/algo-mm/target/release/live_viewer
 Restart=always
 RestartSec=5
 KillSignal=SIGINT
@@ -408,7 +408,7 @@ WantedBy=multi-user.target
             {"repo_path": "/srv/algo-mm", "viewer_service": {"enabled": True}}
         )
 
-        self.assertNotIn("MARKET_DATA_VIEWER_STRATEGY_SUBJECTS", viewer_unit(config))
+        self.assertNotIn("LIVE_VIEWER_STRATEGY_SUBJECTS", viewer_unit(config))
 
     def test_viewer_unit_carries_optional_settings(self) -> None:
         config = DeploymentConfig.from_dict(
@@ -426,18 +426,18 @@ WantedBy=multi-user.target
         )
         unit = viewer_unit(config)
 
-        self.assertIn("Environment=MARKET_DATA_VIEWER_BIND=0.0.0.0:9000", unit)
+        self.assertIn("Environment=LIVE_VIEWER_BIND=0.0.0.0:9000", unit)
         self.assertIn(
-            "Environment=MARKET_DATA_VIEWER_SUBJECTS=md.kuru.*.*,md.coinbase.*.*", unit
+            "Environment=LIVE_VIEWER_SUBJECTS=md.kuru.*.*,md.coinbase.*.*", unit
         )
         self.assertIn(
-            "Environment=MARKET_DATA_VIEWER_STRATEGY_SUBJECTS="
+            "Environment=LIVE_VIEWER_STRATEGY_SUBJECTS="
             "strategy.*.status,strategy.*.log",
             unit,
         )
-        self.assertIn("Environment=MARKET_DATA_VIEWER_BOOK_DEPTH=25", unit)
+        self.assertIn("Environment=LIVE_VIEWER_BOOK_DEPTH=25", unit)
         self.assertIn(
-            "Environment=MARKET_DATA_VIEWER_ALLOWED_ORIGINS=https://viewer.example.com",
+            "Environment=LIVE_VIEWER_ALLOWED_ORIGINS=https://viewer.example.com",
             unit,
         )
 
@@ -446,7 +446,7 @@ WantedBy=multi-user.target
             {"repo_path": "/srv/algo-mm", "viewer_service": {"enabled": True}}
         )
         disabled = DeploymentConfig.from_dict({"repo_path": "/srv/algo-mm"})
-        unit_name = "algo-mm-market-data-viewer.service"
+        unit_name = "algo-mm-live-viewer.service"
 
         with TemporaryDirectory() as tmp:
             written = generate_deployment(enabled, tmp)
@@ -495,7 +495,7 @@ WantedBy=multi-user.target
             "algo-mm-market-data-backfill",
             "algo-mm-signal-sampling",
             "algo-mm-runtime",
-            "algo-mm-market-data-viewer",
+            "algo-mm-live-viewer",
         ):
             self.assertIn(f"-p {package} ", " ".join(build.argv) + " ")
 

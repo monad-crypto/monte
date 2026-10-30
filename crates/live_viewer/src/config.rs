@@ -26,8 +26,9 @@ pub(crate) struct ViewerConfig {
 
 impl ViewerConfig {
     pub(crate) fn from_env_and_args(args: impl IntoIterator<Item = String>) -> Result<Self> {
+        reject_renamed_env()?;
         let mut config = Self {
-            bind_addr: env::var("MARKET_DATA_VIEWER_BIND")
+            bind_addr: env::var("LIVE_VIEWER_BIND")
                 .unwrap_or_else(|_| DEFAULT_BIND_ADDR.to_owned()),
             nats_label: env::var("NATS_URL")
                 .or_else(|_| env::var("NATS_ADDR"))
@@ -40,7 +41,7 @@ impl ViewerConfig {
                     .map(|subject| (*subject).to_owned())
                     .collect()
             }),
-            book_depth: env::var("MARKET_DATA_VIEWER_BOOK_DEPTH")
+            book_depth: env::var("LIVE_VIEWER_BOOK_DEPTH")
                 .ok()
                 .map(|value| parse_book_depth(&value))
                 .transpose()?
@@ -105,8 +106,19 @@ impl ViewerConfig {
     }
 }
 
+/// The variables were `MARKET_DATA_VIEWER_*` before the viewer was renamed.
+/// Ignoring an old one would quietly fall back to a default, such as no
+/// allowed origins, so a stale env file fails at startup instead.
+fn reject_renamed_env() -> Result<()> {
+    if let Some((name, _)) = env::vars().find(|(name, _)| name.starts_with("MARKET_DATA_VIEWER_")) {
+        let renamed = name.replacen("MARKET_DATA_VIEWER_", "LIVE_VIEWER_", 1);
+        bail!("{name} was renamed to {renamed}");
+    }
+    Ok(())
+}
+
 fn parse_subjects_env() -> Option<Vec<String>> {
-    env::var("MARKET_DATA_VIEWER_SUBJECTS")
+    env::var("LIVE_VIEWER_SUBJECTS")
         .ok()
         .map(|raw| {
             raw.split(',')
@@ -119,11 +131,11 @@ fn parse_subjects_env() -> Option<Vec<String>> {
 }
 
 fn parse_strategy_subjects_env() -> Option<Vec<String>> {
-    parse_csv_env("MARKET_DATA_VIEWER_STRATEGY_SUBJECTS")
+    parse_csv_env("LIVE_VIEWER_STRATEGY_SUBJECTS")
 }
 
 fn parse_allowed_origins_env() -> Option<Vec<String>> {
-    parse_csv_env("MARKET_DATA_VIEWER_ALLOWED_ORIGINS")
+    parse_csv_env("LIVE_VIEWER_ALLOWED_ORIGINS")
 }
 
 fn parse_csv_env(name: &str) -> Option<Vec<String>> {
@@ -174,5 +186,5 @@ fn nats_addr_from_url(value: &str) -> Result<String> {
 }
 
 pub(crate) fn usage() -> &'static str {
-    "usage: market_data_viewer [--bind HOST:PORT] [--nats-url nats://HOST:PORT] [--clear-subjects] [--subject SUBJECT] [--clear-strategy-subjects] [--strategy-subject SUBJECT] [--book-depth N] [--allowed-origin ORIGIN] [--ui-from-source] [--read-only]"
+    "usage: live_viewer [--bind HOST:PORT] [--nats-url nats://HOST:PORT] [--clear-subjects] [--subject SUBJECT] [--clear-strategy-subjects] [--strategy-subject SUBJECT] [--book-depth N] [--allowed-origin ORIGIN] [--ui-from-source] [--read-only]"
 }

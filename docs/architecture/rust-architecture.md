@@ -25,7 +25,7 @@ See [Crate layout](../../crates/README.md) for all workspace members.
 | `market_data_recorder` | Live recording entry points |
 | `market_data_backfill` | Backfill and file-finalization entry points |
 | `signal_sampling` | Sampling, lookaheads, CSV output, and trace output |
-| `market_data_viewer` | Live browser viewer and strategy controls |
+| `live_viewer` | Live browser viewer and strategy controls |
 | `runtime` | Bot and simulation process assembly |
 
 Core book prices and quantities use `f64`.

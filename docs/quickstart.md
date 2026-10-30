@@ -199,6 +199,26 @@ venue. See [Running Live Strategies](operations/live-strategies.md) and
 [Tracking Production Strategies](operations/strategy-repo.md) for keeping each
 prod strategy's configs and history in a team repo.
 
+## 10. Watch the strategy in LiveViewer
+
+LiveViewer shows live order-book ladders from the recorders and each running
+strategy's status, quotes, and logs. It also has the operator controls. Use it
+to check the shadow run before you enable live execution.
+
+> Enable the LiveViewer service on prod in the deployment config, install it,
+> and confirm its health check passes.
+
+It binds to `127.0.0.1:8787` on prod. Do not expose that port publicly.
+Forward it from your local machine:
+
+```sh
+ssh -N -L 8787:127.0.0.1:8787 prod
+```
+
+Open [http://127.0.0.1:8787](http://127.0.0.1:8787). Add ladders for
+`KURU.MONUSDC` and `COINBASE.MONUSD`, and find your strategy in the strategy
+table. See [LiveViewer](core-workflow/live-viewer.md).
+
 ## What runs where
 
 | Component | Usual location | Job |
@@ -209,6 +229,7 @@ prod strategy's configs and history in a team repo.
 | Postgres | Managed database | Store the segment index and computed hourly market stats. |
 | Dashboard | Local machine or Vercel | Read Postgres to show coverage and statistics. |
 | Rust production strategy | Prod | Load JSON, subscribe to live feeds, and submit orders. |
+| LiveViewer | Prod, opened through an SSH tunnel | Show live ladders and strategy status, and send operator controls. |
 
 The sample table can return to your local machine without copying the full
 market-data archive. Production uses the exported signal configuration; it does

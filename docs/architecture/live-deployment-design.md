@@ -10,7 +10,7 @@ Use [Live recording setup](../../crates/market_data/RECORDER_SETUP.md) for recor
 | --- | --- |
 | Recorder | Reads an exchange feed and writes Avro files. Can also publish live NATS messages. |
 | Live strategy | Reads NATS messages and runs signals and actors. Live mode sends real orders; shadow mode does not. |
-| Market data viewer | Reads NATS market data and strategy status. Sends operator controls. |
+| LiveViewer | Reads NATS market data and strategy status. Sends operator controls. |
 | Spool ingestion | Registers finalized local segments in Postgres. |
 | Upload | Copies pending segments to object storage. Records progress per file. |
 | Manifest export | Exports uploaded or verified segment rows for historical fetch. |
@@ -26,7 +26,7 @@ flowchart LR
     Recorder --> Avro[Local Avro files]
     Recorder --> NATS[Best-effort Core NATS]
     NATS --> Strategy[Live strategy]
-    NATS --> Viewer[Market data viewer]
+    NATS --> Viewer[LiveViewer]
     Avro --> Spool[Segment spool]
     Spool --> DB[Postgres index]
     Avro --> Upload[Upload job]

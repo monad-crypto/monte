@@ -63,6 +63,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "algo-mm-live-viewer"
+version = "0.1.0"
+dependencies = [
+ "algo-mm-core",
+ "algo-mm-engine",
+ "algo-mm-feed",
+ "algo-mm-market-data",
+ "algo-mm-signals",
+ "anyhow",
+ "flate2",
+ "serde",
+ "serde_json",
+ "zstd 0.13.3",
+]
+
+[[package]]
 name = "algo-mm-market-data"
 version = "0.1.0"
 dependencies = [
@@ -113,22 +129,6 @@ dependencies = [
  "algo-mm-market-data",
  "anyhow",
  "tokio",
-]
-
-[[package]]
-name = "algo-mm-market-data-viewer"
-version = "0.1.0"
-dependencies = [
- "algo-mm-core",
- "algo-mm-engine",
- "algo-mm-feed",
- "algo-mm-market-data",
- "algo-mm-signals",
- "anyhow",
- "flate2",
- "serde",
- "serde_json",
- "zstd 0.13.3",
 ]
 
 [[package]]

@@ -35,7 +35,7 @@ examples/*_sampling*.csv
 .DS_Store
 *.swp
 .vercel
-apps/market-data-viewer/config.js
+apps/live-viewer/config.js
 
 # local data files that are not supposed to be committed
 local_*.txt

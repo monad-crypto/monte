@@ -26,7 +26,7 @@ middle, and runtime assembly at the top.
   - [`market_data`](#market_data)
   - [`market_data_recorder`](#market_data_recorder)
   - [`market_data_backfill`](#market_data_backfill)
-  - [`market_data_viewer`](#market_data_viewer)
+  - [`live_viewer`](#live_viewer)
   - [`signal_sampling`](#signal_sampling)
 - [Boundary Rules](#boundary-rules)
 
@@ -37,7 +37,7 @@ core, config, feed
   -> signals, engine, actors, execution, post_trade
   -> strategy, simulator
   -> venues, market_data
-  -> market_data_recorder, market_data_backfill, market_data_viewer,
+  -> market_data_recorder, market_data_backfill, live_viewer,
      signal_sampling
   -> runtime
 ```
@@ -196,7 +196,7 @@ Historical market-data backfill and repair entrypoints. This crate owns
 `finalize_market_data_files`.
 The exchange parsers and Avro helpers still live in `market_data`.
 
-### `market_data_viewer`
+### `live_viewer`
 
 Live browser viewer and strategy controls.
 It reads NATS envelopes and maintains its own engine book state.

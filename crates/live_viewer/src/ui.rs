@@ -27,10 +27,10 @@ const PARTS: &[Part] = &[
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Market Data Viewer</title>
+<title>LiveViewer</title>
 <script>
 try {
-  const theme = localStorage.getItem("market-data-viewer-theme");
+  const theme = localStorage.getItem("live-viewer-theme") ?? localStorage.getItem("market-data-viewer-theme");
   if (theme === "light" || theme === "dark") document.documentElement.dataset.theme = theme;
 } catch (_) { /* Storage can be unavailable in private browser contexts. */ }
 </script>
@@ -39,7 +39,7 @@ try {
     ),
     file_part!("ui/fonts.css"),
     file_part!("ui/viewer.css"),
-    file_part!("../../../apps/market-data-viewer/market-filters.css"),
+    file_part!("../../../apps/live-viewer/market-filters.css"),
     Part::Markup(
         r#"
 </style>
@@ -48,7 +48,7 @@ try {
     ),
     file_part!("ui/body.html"),
     Part::Markup("<script>\n"),
-    file_part!("../../../apps/market-data-viewer/market-filters.js"),
+    file_part!("../../../apps/live-viewer/market-filters.js"),
     Part::Markup("\n\n"),
     file_part!("ui/viewer.js"),
     Part::Markup(

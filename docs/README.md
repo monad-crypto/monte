@@ -86,7 +86,7 @@ them.
 - [Use the Signal Library](core-workflow/signal-library.md)
 - [Sample Signals](core-workflow/signal-sampling.md)
 - [Use Signal Viewer](core-workflow/signal-viewer.md)
-- [Use Market Data Viewer](core-workflow/market-data-viewer.md)
+- [Use LiveViewer](core-workflow/live-viewer.md)
 - [Fit a Model](core-workflow/fitting-a-model.md)
 - [Build a Strategy and Simulate](core-workflow/build-a-strategy.md)
 - [Conduct Post-Trade Analysis](core-workflow/post-trade-analysis.md)

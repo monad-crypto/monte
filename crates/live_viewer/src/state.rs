@@ -189,7 +189,7 @@ impl SharedState {
             .retain(|client| match client.try_send(event.clone()) {
                 Ok(()) => true,
                 Err(TrySendError::Full(_)) => {
-                    eprintln!("market data viewer dropped an SSE client with a full log backlog");
+                    eprintln!("LiveViewer dropped an SSE client with a full log backlog");
                     false
                 }
                 Err(TrySendError::Disconnected(_)) => false,

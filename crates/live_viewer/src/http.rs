@@ -33,14 +33,14 @@ pub(crate) fn serve_http(config: ViewerConfig, shared: SharedState) -> Result<()
     let address = listener
         .local_addr()
         .context("failed to read listener address")?;
-    println!("market data viewer: http://{address}/");
+    println!("LiveViewer: http://{address}/");
     for stream in listener.incoming() {
         let stream = stream.context("failed to accept HTTP connection")?;
         let shared = shared.clone();
         let config = config.clone();
         thread::spawn(move || {
             if let Err(error) = handle_http_client(stream, shared, config) {
-                eprintln!("market data viewer HTTP error: {error:#}");
+                eprintln!("LiveViewer HTTP error: {error:#}");
             }
         });
     }

@@ -1,8 +1,8 @@
 // Local design reference. No NATS connection or strategy control endpoint.
-// Run: node apps/market-data-viewer/tests/mds-preview.mjs
+// Run: node apps/live-viewer/tests/mds-preview.mjs
 import { createServer } from 'node:http';
 import { readFileSync } from 'node:fs';
-const ui = new URL('../../../crates/market_data_viewer/src/ui/', import.meta.url);
+const ui = new URL('../../../crates/live_viewer/src/ui/', import.meta.url);
 const shared = new URL('../', import.meta.url);
 const read = (base, path) => readFileSync(new URL(path, base), 'utf8');
 const styles = () => ['fonts.css', 'viewer.css'].map(name => read(ui, name)).join('\n') + read(shared, 'market-filters.css');

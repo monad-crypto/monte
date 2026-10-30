@@ -1,6 +1,6 @@
-# Market Data Viewer
+# LiveViewer
 
-`market_data_viewer` is a lightweight realtime order-book viewer for the
+LiveViewer (`live_viewer`) is a lightweight realtime order-book viewer for the
 recorders' live stream. It subscribes to Core NATS market-data subjects, applies
 normalized envelopes through `MarketDataEngine`, and serves a browser UI with
 zero ladders at startup. Users add ladders from the browser. The instrument picker uses the local
@@ -10,7 +10,7 @@ not subscribe to book data to find instruments.
 ## Run Locally
 
 ```sh
-cargo run -p algo-mm-market-data-viewer --bin market_data_viewer -- \
+cargo run -p algo-mm-live-viewer --bin live_viewer -- \
   --nats-url nats://127.0.0.1:4222 \
   --subject 'md.*.*.*' \
   --bind 127.0.0.1:8787
@@ -49,12 +49,12 @@ your checkout with `--ui-from-source`:
 ```sh
 ssh -N -L 4222:127.0.0.1:4222 prod
 
-cargo run -p algo-mm-market-data-viewer --bin market_data_viewer -- \
+cargo run -p algo-mm-live-viewer --bin live_viewer -- \
   --nats-url nats://127.0.0.1:4222 --ui-from-source --read-only
 ```
 
-`--ui-from-source` reads the page's files (`crates/market_data_viewer/src/ui/`
-and `apps/market-data-viewer/market-filters.*`) from the source tree the binary
+`--ui-from-source` reads the page's files (`crates/live_viewer/src/ui/`
+and `apps/live-viewer/market-filters.*`) from the source tree the binary
 was built from on every page load, so a CSS, JavaScript, or HTML edit shows on
 the next browser refresh. Backend changes still need a rebuild.
 
@@ -69,7 +69,7 @@ stream to change ladders, and the grace keeps the ladders it already shows live
 across that gap instead of resetting them. With no open ladders, it requests no
 book data.
 
-`--subject` and `MARKET_DATA_VIEWER_SUBJECTS` limit which subjects ladders can
+`--subject` and `LIVE_VIEWER_SUBJECTS` limit which subjects ladders can
 request. The default `md.*.*.*` allows all instruments but does not subscribe to
 them. Use `--clear-subjects --subject 'md.kuru.*.*'` to allow only Kuru ladders.
 Strategy status and log subscriptions remain separate.
@@ -185,18 +185,18 @@ Useful options:
 The same values can be configured with environment variables:
 
 - `NATS_URL` or `NATS_ADDR`
-- `MARKET_DATA_VIEWER_BIND`
-- `MARKET_DATA_VIEWER_SUBJECTS`, comma-separated
-- `MARKET_DATA_VIEWER_BOOK_DEPTH`
-- `MARKET_DATA_VIEWER_STRATEGY_SUBJECTS`, comma-separated; defaults to
+- `LIVE_VIEWER_BIND`
+- `LIVE_VIEWER_SUBJECTS`, comma-separated
+- `LIVE_VIEWER_BOOK_DEPTH`
+- `LIVE_VIEWER_STRATEGY_SUBJECTS`, comma-separated; defaults to
   `strategy.*.status,strategy.*.log`. Keep the log subject if you override it.
-- `MARKET_DATA_VIEWER_ALLOWED_ORIGINS`, comma-separated browser origins allowed
+- `LIVE_VIEWER_ALLOWED_ORIGINS`, comma-separated browser origins allowed
   to call `/events`, `/state.json`, `/strategy-log`, and `/strategy-control`
   with credentials.
 
 ## Private Vercel Frontend
 
-The repo also includes a static Vercel frontend under `apps/market-data-viewer/`.
+The repo also includes a static Vercel frontend under `apps/live-viewer/`.
 It has the market ladders only; the strategy table is served only by the
 viewer server's own page.
 Keep the Rust backend on Hetzner and expose it through an authenticated
@@ -217,7 +217,7 @@ MARKET_DATA_WITH_CREDENTIALS=true
 Configure the Hetzner viewer service with the frontend origin:
 
 ```sh
-MARKET_DATA_VIEWER_ALLOWED_ORIGINS=https://viewer.example.com
+LIVE_VIEWER_ALLOWED_ORIGINS=https://viewer.example.com
 ```
 
 Both `viewer.example.com` and `md-api.example.com` should be protected by
@@ -245,7 +245,7 @@ On the first Hetzner deployment, run this on the same host as NATS and the
 recorders:
 
 ```sh
-cargo run -p algo-mm-market-data-viewer --bin market_data_viewer -- \
+cargo run -p algo-mm-live-viewer --bin live_viewer -- \
   --nats-url nats://127.0.0.1:4222 \
   --subject 'md.*.*.*' \
   --bind 0.0.0.0:8787
@@ -255,8 +255,8 @@ Put a reverse proxy with authentication in front of the HTTP port before
 exposing it outside the host.
 
 For a managed host, set `viewer_service.enabled` in the deployment config
-instead and install the generated `algo-mm-market-data-viewer.service`. See
-[Deployment](../operations/deployment.md#market-data-viewer).
+instead and install the generated `algo-mm-live-viewer.service`. See
+[Deployment](../operations/deployment.md#liveviewer).
 
 ## Envelope Contract
 
@@ -302,7 +302,7 @@ would consume.
 The Rust viewer uses the [MDS-2026 specification](https://github.com/monad-exp/design.md/blob/b65ce60a95624d148a5165803a107a44512d6fa2/design.md)
 (review draft, 12 October 2026). This is a canonical product surface with a
 native HTML/CSS implementation. It does not use or claim conformance with the
-React package. The separate static frontend in `apps/market-data-viewer` is not
+React package. The separate static frontend in `apps/live-viewer` is not
 part of this style update; its shared filter component receives scoped styles
 only inside the Rust viewer.
 
@@ -350,7 +350,7 @@ the browser; an unused weight can remain unloaded.
 Run the isolated component and simulated-data reference with:
 
 ```sh
-node apps/market-data-viewer/tests/mds-preview.mjs
+node apps/live-viewer/tests/mds-preview.mjs
 ```
 
 Open `http://127.0.0.1:8799/reference?theme=light` or `?theme=dark` for component

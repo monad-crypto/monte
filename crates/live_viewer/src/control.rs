@@ -48,13 +48,13 @@ pub(crate) fn apply_control_response_status(shared: &SharedState, response: &[u8
 
 fn request_control(nats_addr: &str, control_subject: &str, payload: &[u8]) -> Result<Vec<u8>> {
     let inbox = format!(
-        "_INBOX.market_data_viewer.{}.{}",
+        "_INBOX.live_viewer.{}.{}",
         std::process::id(),
         now_unix_nanos()
     );
     let mut client = NatsClient::connect(
         nats_addr,
-        "algo-mm-market-data-viewer-control",
+        "algo-mm-live-viewer-control",
         std::slice::from_ref(&inbox),
     )?;
     client.publish_with_reply(control_subject, Some(&inbox), payload)?;

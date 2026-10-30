@@ -6,7 +6,7 @@
 - [Validate Config](#validate-config)
 - [Shadow Live](#shadow-live)
 - [Generated Bundle](#generated-bundle)
-  - [Market data viewer](#market-data-viewer)
+  - [LiveViewer](#liveviewer)
   - [Segment ingestion and uploads](#segment-ingestion-and-uploads)
   - [Recorder diagnostics](#recorder-diagnostics)
   - [Missing segment files](#missing-segment-files)
@@ -52,18 +52,18 @@ The generated bundle can include:
 - catalog/upload timer.
 - daily manifest export timer.
 - hourly market stats timer.
-- market data viewer service.
+- LiveViewer service.
 - environment-file template.
 - install instructions.
 
-### Market data viewer
+### LiveViewer
 
-Set `viewer_service.enabled` to generate `algo-mm-market-data-viewer.service`.
+Set `viewer_service.enabled` to generate `algo-mm-live-viewer.service`.
 The viewer only reads NATS and serves HTTP, so it can be restarted on its own
 without affecting recording or a running strategy:
 
 ```sh
-systemctl restart algo-mm-market-data-viewer
+systemctl restart algo-mm-live-viewer
 curl -s http://127.0.0.1:8787/healthz
 ```
 
@@ -71,8 +71,13 @@ The unit caps the viewer at `MemoryMax=2G`. It shares the host with the
 recorders, so if it ever exceeds that, systemd kills and restarts the viewer
 alone instead of the host running out of memory.
 
+The unit was `algo-mm-market-data-viewer.service` before the rename. The host
+install step stops and removes the old unit and starts the new one in its place.
+The binary refuses to start while any old `MARKET_DATA_VIEWER_*` variable is
+set. Rename those variables in hand-written env files to `LIVE_VIEWER_*`.
+
 `subjects`, `bind`, `book_depth`, and `allowed_origins` map to the matching
-`MARKET_DATA_VIEWER_*` variables, and `nats_url` to `NATS_URL`. Leave
+`LIVE_VIEWER_*` variables, and `nats_url` to `NATS_URL`. Leave
 `strategy_subjects` unset unless you mean to override the binary's defaults: the variable replaces them
 outright, so a list that omits `strategy.*.log` silently disables the
 per-strategy log. Validation rejects that case.
@@ -171,7 +176,7 @@ For host bootstrapping and installation, see the deployment host helpers in
 
 ### Running commit
 
-The recorders, `algo_mm_bot`, and the market data viewer are stamped at build
+The recorders, `algo_mm_bot`, and LiveViewer are stamped at build
 time with the commit they were built from. At startup each logs
 `<binary> git_commit=<12-char hash> exe=<path>`, where `exe` is the executable
 it was started from. The hash has a `-dirty` suffix when `crates/` or the

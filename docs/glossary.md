@@ -307,10 +307,11 @@ wallet.
 
 ## Tools And UIs
 
-**Market Data Viewer**: the live ladder and strategy telemetry UI. It has
-two parts: the **viewer server** (`crates/market_data_viewer`, unit
-`algo-mm-market-data-viewer`) and the **viewer web app**
-(`apps/market-data-viewer`).
+**LiveViewer**: the live ladder and strategy telemetry UI. It has
+two parts: the **viewer server** (`crates/live_viewer`, unit
+`algo-mm-live-viewer`) and the **viewer web app**
+(`apps/live-viewer`).
+Replaces: Market Data Viewer, market data viewer, `market_data_viewer`.
 
 **Data Dashboard**: `data-dashboard`: segment availability and market
 stats. "The dashboard" means this.

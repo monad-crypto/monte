@@ -5,7 +5,7 @@ import vm from "node:vm";
 
 // Exercise the subscription code in both shipped pages with an EventSource
 // stand-in. The surrounding page rendering does not take part in this protocol.
-for (const path of ["../main.js", "../../../crates/market_data_viewer/src/ui/viewer.js"]) {
+for (const path of ["../main.js", "../../../crates/live_viewer/src/ui/viewer.js"]) {
   test(`${path}: selection controls the event connection`, () => {
     const source = readFileSync(new URL(path, import.meta.url), "utf8");
     const start = source.indexOf("let events;");

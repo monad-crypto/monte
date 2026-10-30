@@ -1,5 +1,5 @@
 /* Native MDS-2026 adapter. Source and product exceptions:
-   docs/core-workflow/market-data-viewer.md#mds-design-implementation */
+   docs/core-workflow/live-viewer.md#mds-design-implementation */
 :root {
   color-scheme: light;
   --font-sans: "Inter", system-ui, -apple-system, sans-serif;
