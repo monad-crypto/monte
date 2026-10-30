@@ -214,6 +214,14 @@ time-clock packet runs in this order:
 5. `MarketDataEngine::on_after_packet` runs normal after-packet cleanup and
    signal sampling clears its per-packet dirty Signal set.
 
+A `ClockSampler` tick that coincides with no `TimeClock` interval does not run
+the time-clock packet shape above. It calls `MarketDataEngine::set_now_ns`,
+which advances the engine's event time (`now_ns`, the `Now` signal) and
+propagates to the Signals that depend on it, then appends its row, so the
+sampler observes after every Signal has reacted. No end-of-packet or
+after-packet phase runs, and those changes do not enter the packet dirty set
+that end-of-packet samplers read.
+
 Rows written on the clock timestamp see the pre-cleanup clock state. For
 example, `Expression(TimeClock)` sees `1.0`, while packet-tail Signals updated
 from the clock event have already run. Rows written between clock events see the

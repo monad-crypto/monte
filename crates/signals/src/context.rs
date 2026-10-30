@@ -90,6 +90,11 @@ impl Dependency {
 pub struct SignalContext {
     signal_indices: BTreeMap<SignalId, usize>,
     snapshots: Vec<SignalSnapshot>,
+    /// Timestamp of the event the graph is responding to: a market data
+    /// packet, a time-clock event, or a signal sampling clock tick; never the
+    /// wall clock. It holds one value from a packet's first update through its
+    /// after-packet cleanup. `0` until the first event.
+    now_ns: u64,
     book_pricing_cache: RefCell<BookPricingCache>,
 }
 
@@ -98,6 +103,7 @@ impl Clone for SignalContext {
         Self {
             signal_indices: self.signal_indices.clone(),
             snapshots: self.snapshots.clone(),
+            now_ns: self.now_ns,
             book_pricing_cache: RefCell::new(BookPricingCache::default()),
         }
     }
@@ -111,8 +117,17 @@ impl SignalContext {
         Self {
             signal_indices,
             snapshots,
+            now_ns: 0,
             book_pricing_cache: RefCell::new(BookPricingCache::default()),
         }
+    }
+
+    pub fn now_ns(&self) -> u64 {
+        self.now_ns
+    }
+
+    pub(crate) fn set_now_ns(&mut self, now_ns: u64) {
+        self.now_ns = now_ns;
     }
 
     pub(crate) fn update_snapshot(&mut self, index: usize, snapshot: SignalSnapshot) {

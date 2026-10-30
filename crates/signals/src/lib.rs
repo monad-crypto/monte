@@ -36,11 +36,11 @@ use signals::{
     build_accumulator_signal, build_blockchain_attr_signal, build_book_field_signal,
     build_cond_signal, build_constant_signal, build_ema_signal, build_expression_signal,
     build_hold_signal, build_invalid_signal, build_linear_combination_signal,
-    build_market_data_counter_signal, build_midpoint_signal, build_previous_packet_signal,
-    build_price_for_notional_signal, build_price_for_resting_quantity_signal,
-    build_price_for_size_signal, build_time_clock_signal, build_trade_attr_impulse_signal,
-    build_trade_packet_accumulator_impulse_signal, build_volume_clocked_ema_signal,
-    build_weighted_ema_signal,
+    build_market_data_counter_signal, build_midpoint_signal, build_now_signal,
+    build_previous_packet_signal, build_price_for_notional_signal,
+    build_price_for_resting_quantity_signal, build_price_for_size_signal, build_time_clock_signal,
+    build_trade_attr_impulse_signal, build_trade_packet_accumulator_impulse_signal,
+    build_volume_clocked_ema_signal, build_weighted_ema_signal,
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -71,6 +71,12 @@ pub trait Signal {
     }
 
     fn time_clock_subscribed(&self) -> bool {
+        false
+    }
+
+    /// Whether to call `on_now_changed` when the graph's `now_ns` advances to
+    /// a new value, before the event that advanced it is applied.
+    fn now_subscribed(&self) -> bool {
         false
     }
 
@@ -128,6 +134,10 @@ pub trait Signal {
         SignalUpdate::none()
     }
 
+    fn on_now_changed(&mut self, _ctx: &SignalContext) -> SignalUpdate {
+        SignalUpdate::none()
+    }
+
     fn value(&self) -> SignalValue;
     fn is_valid(&self) -> bool;
 }
@@ -173,6 +183,7 @@ impl SignalRegistry {
             build_trade_packet_accumulator_impulse_signal,
         );
         registry.register("MarketDataCounter", build_market_data_counter_signal);
+        registry.register("Now", build_now_signal);
         registry
     }
 
@@ -204,6 +215,7 @@ pub struct SignalGraph {
     after_packet_subscribers: Vec<usize>,
     before_end_of_packet_subscribers: Vec<usize>,
     time_clock_subscribers: Vec<usize>,
+    now_subscribers: Vec<usize>,
     feed_subscriptions: BTreeMap<InstrumentId, FeedSubscriptions>,
     #[cfg(feature = "profiling")]
     profile: SignalGraphProfile,
@@ -257,6 +269,7 @@ impl SignalGraph {
         let before_end_of_packet_subscribers =
             Self::build_before_end_of_packet_subscribers(&signals, &order);
         let time_clock_subscribers = Self::build_time_clock_subscribers(&signals, &order);
+        let now_subscribers = Self::build_now_subscribers(&signals, &order);
         let feed_subscriptions = Self::build_feed_subscriptions(&signals, &order);
         let context = Self::build_context(&signals, &order, &signal_indices);
         let mut signals = Self::build_ordered_signals(signals, &order);
@@ -272,6 +285,7 @@ impl SignalGraph {
             after_packet_subscribers,
             before_end_of_packet_subscribers,
             time_clock_subscribers,
+            now_subscribers,
             feed_subscriptions,
             #[cfg(feature = "profiling")]
             profile: SignalGraphProfile::default(),
@@ -459,24 +473,54 @@ impl SignalGraph {
         notifications
     }
 
+    pub fn now_ns(&self) -> u64 {
+        self.context.now_ns()
+    }
+
+    /// Advances `now_ns` to the timestamp of the event about to be applied.
+    /// Callers set it before the event's callbacks and leave it alone through
+    /// the event's tail, so every callback for one packet sees one value.
+    pub fn set_now_ns(&mut self, now_ns: u64) -> Vec<SignalNotification> {
+        if now_ns == self.context.now_ns() {
+            return Vec::new();
+        }
+        self.context.set_now_ns(now_ns);
+        if self.now_subscribers.is_empty() {
+            return Vec::new();
+        }
+        self.process_subscriber_callbacks(
+            |graph| &graph.now_subscribers,
+            |signal, ctx| signal.on_now_changed(ctx),
+        )
+    }
+
     pub fn on_time_clock(&mut self, timestamp_ns: u64) -> Vec<SignalNotification> {
-        self.process_time_clock_callbacks(|signal, ctx| signal.on_time_clock(ctx, timestamp_ns))
+        let mut notifications = self.set_now_ns(timestamp_ns);
+        notifications.extend(self.process_subscriber_callbacks(
+            |graph| &graph.time_clock_subscribers,
+            |signal, ctx| signal.on_time_clock(ctx, timestamp_ns),
+        ));
+        notifications
     }
 
     pub fn on_time_clock_cleanup(&mut self) -> Vec<SignalNotification> {
-        self.process_time_clock_callbacks(|signal, ctx| signal.on_time_clock_cleanup(ctx))
+        self.process_subscriber_callbacks(
+            |graph| &graph.time_clock_subscribers,
+            |signal, ctx| signal.on_time_clock_cleanup(ctx),
+        )
     }
 
-    fn process_time_clock_callbacks(
+    fn process_subscriber_callbacks(
         &mut self,
+        subscribers: fn(&Self) -> &Vec<usize>,
         mut callback: impl FnMut(&mut dyn Signal, &SignalContext) -> SignalUpdate,
     ) -> Vec<SignalNotification> {
         let mut value_pending = BTreeSet::new();
         let mut validity_pending = BTreeSet::new();
         let mut notifications = Vec::new();
 
-        for subscriber_index in 0..self.time_clock_subscribers.len() {
-            let index = self.time_clock_subscribers[subscriber_index];
+        for subscriber_index in 0..subscribers(self).len() {
+            let index = subscribers(self)[subscriber_index];
             let id = self.order[index].clone();
             let update = {
                 let signal = self.signals[index].as_mut();
@@ -799,6 +843,21 @@ impl SignalGraph {
                 signals
                     .get(id)
                     .is_some_and(|signal| signal.time_clock_subscribed())
+                    .then_some(index)
+            })
+            .collect()
+    }
+    fn build_now_subscribers(
+        signals: &BTreeMap<SignalId, Box<dyn Signal>>,
+        order: &[SignalId],
+    ) -> Vec<usize> {
+        order
+            .iter()
+            .enumerate()
+            .filter_map(|(index, id)| {
+                signals
+                    .get(id)
+                    .is_some_and(|signal| signal.now_subscribed())
                     .then_some(index)
             })
             .collect()

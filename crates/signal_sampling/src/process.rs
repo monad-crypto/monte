@@ -593,6 +593,12 @@ impl SignalSamplingProcess {
             self.record_signal_notifications(&notifications);
             run_before_end_of_packet_sampling(engine, self);
             self.update_end_of_packet_samplers(&mut sampler_fired, engine);
+        } else {
+            // A sampler-only tick advances `now_ns`, and the signals that
+            // follow it update before the row is sampled, so the sampler sees
+            // them last. It is not a packet: no end-of-packet or after-packet
+            // phase runs, and its changes stay out of the packet dirty set.
+            engine.set_now_ns(tick.timestamp_ns);
         }
         if tick.timestamp_ns >= self.start_ns
             && tick.timestamp_ns < self.end_ns

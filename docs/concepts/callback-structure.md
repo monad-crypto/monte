@@ -54,6 +54,7 @@ Use this table when deciding how a new Signal should update.
 | Emits an event inside the packet, then resets before the next packet | `after_packet_subscribed()` | `on_after_packet` | `TradeAttrImpulse`, `TradePacketAccumulatorImpulse` |
 | Reacts to cleanup-driven changes from upstream impulses | `dependencies()` and `resolve_dependencies()` | `on_after_packet_signal_changed` | clocked or impulse-driven derived Signals |
 | Reacts to synthetic wall-clock events | `time_clock_subscribed()` | `on_time_clock` and `on_time_clock_cleanup` | `TimeClock` |
+| Reads the time of the event being applied | `now_subscribed()` | `on_now_changed`, reading `ctx.now_ns()` | `Now` |
 
 Dependencies and feed subscriptions are separate. A Signal that depends on
 `Midpoint(KURU.MONUSDC)` does not automatically receive KURU book callbacks. It
@@ -181,6 +182,33 @@ shape:
 
 Use a `TimeClock` dependency when a Signal should update on a time grid without
 subscribing to market-data updates.
+
+## Event Time
+
+The graph keeps `now_ns`, the timestamp of the event it is applying, readable
+from any callback as `ctx.now_ns()` and outside the graph as
+`MarketDataEngine::now_ns()`. `MarketDataEngine::on_update_into` sets it from
+each update's timestamp, `on_time_clock` from the clock event's, and signal
+sampling from each `ClockSampler` tick's, through `MarketDataEngine::set_now_ns`.
+Nothing else does, so it holds one value from a packet's first update through
+its after-packet cleanup, including the strategy cycle that responds to the
+packet. It is event time, not the wall clock, and order events do not move it.
+
+When `now_ns` changes, `now_subscribed()` Signals get `on_now_changed` and
+their dependents propagate before the event itself is applied. For a packet
+those notifications lead the packet's first `MarketDataEngineCycle`.
+
+**Make a Signal's value depend on elapsed time, never on how many times
+`now_ns` changed.** How often it changes depends on who is watching: signal
+sampling adds a change at every `ClockSampler` tick, and strategy simulation
+and live trading have no samplers. A Signal that does a step of work per
+callback, for example decaying an EMA by a fixed factor in each
+`on_now_changed`, or counting callbacks, gives different values when a
+`ClockSampler` is added, removed, or retimed. Then signal sampling no longer
+shows what the strategy sees. Instead, keep the `now_ns` of the last update
+and compute from `ctx.now_ns() - last_ns`, for example decaying by
+`exp(-elapsed / tau)`. Then an extra callback with no other change leaves the
+value unchanged.
 
 ## Returning Correct Dirty Flags
 

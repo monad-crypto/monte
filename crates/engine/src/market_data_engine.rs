@@ -44,6 +44,23 @@ impl MarketDataEngineCycle {
         }
     }
 
+    fn signal_notifications_mut(&mut self) -> &mut Vec<SignalNotification> {
+        match self {
+            Self::Book {
+                signal_notifications,
+                ..
+            }
+            | Self::MultiLevelBook {
+                signal_notifications,
+                ..
+            }
+            | Self::Trade {
+                signal_notifications,
+                ..
+            } => signal_notifications,
+        }
+    }
+
     pub fn instrument(&self) -> &InstrumentId {
         match self {
             Self::Book { update, .. } => update.feed.instrument(),
@@ -534,6 +551,10 @@ impl MarketDataEngine {
         update: MarketDataUpdate,
         cycles: &mut Vec<MarketDataEngineCycle>,
     ) {
+        // Advanced before the update is applied, so its callbacks and the
+        // packet's tail all read this update's timestamp.
+        let now_notifications = self.signal_graph.set_now_ns(update.timestamp());
+        let first_cycle = cycles.len();
         let instrument = update.header.instrument.clone();
         // Applied with the update's first book change, so the cycle for it
         // already shows the book the update leaves.
@@ -654,6 +675,12 @@ impl MarketDataEngine {
                 self.apply_trade_update(instrument, update, evidence, cycles);
             }
             MarketDataUpdatePayload::OrderLifecycle(update) => match update {},
+        }
+        if !now_notifications.is_empty() {
+            // Every update pushes a cycle; the `now_ns` change leads the first.
+            cycles[first_cycle]
+                .signal_notifications_mut()
+                .splice(0..0, now_notifications);
         }
     }
 
@@ -1087,6 +1114,17 @@ impl MarketDataEngine {
         self.signal_graph.on_before_end_of_packet()
     }
 
+    /// Timestamp of the event being applied. See `SignalContext::now_ns`.
+    pub fn now_ns(&self) -> Timestamp {
+        self.signal_graph.now_ns()
+    }
+
+    /// Advances `now_ns` for a clock event that carries no packet, such as a
+    /// signal sampling `ClockSampler` tick, and propagates the change.
+    pub fn set_now_ns(&mut self, now_ns: Timestamp) -> Vec<SignalNotification> {
+        self.signal_graph.set_now_ns(now_ns)
+    }
+
     pub fn on_time_clock(&mut self, timestamp_ns: Timestamp) -> Vec<SignalNotification> {
         self.signal_graph.on_time_clock(timestamp_ns)
     }
@@ -1424,5 +1462,97 @@ mod aggregate_books_for_tests {
                 .aggregate_books()
                 .get(&InstrumentId::from("KURU.MONUSDC"))
         );
+    }
+}
+
+#[cfg(test)]
+mod now_ns_tests {
+    use super::*;
+    use algo_mm_core::Side;
+    use serde_json::json;
+
+    fn engine() -> MarketDataEngine {
+        let signals: Vec<SignalConfig> =
+            vec![serde_json::from_value(json!({"id": "Now", "type": "Now"})).expect("signal")];
+        let feeds: Vec<FeedConfig> =
+            vec![serde_json::from_value(json!({"instrument": "COINBASE.MONUSD"})).expect("feed")];
+        MarketDataEngine::from_signal_configs_and_feeds(
+            &signals,
+            &feeds,
+            &SignalRegistry::with_builtins(),
+        )
+        .expect("engine")
+    }
+
+    fn now_signal(engine: &MarketDataEngine) -> Option<i128> {
+        match engine.signal_snapshot(&SignalId::from("Now"))?.value {
+            algo_mm_signals::SignalValue::Integer(value) => Some(value),
+            _ => None,
+        }
+    }
+
+    /// One packet, its tail, and a clock event at the packet's own timestamp
+    /// all read the packet's timestamp; a later clock event advances it.
+    #[test]
+    fn now_ns_holds_one_value_per_packet() {
+        let mut engine = engine();
+        assert_eq!(engine.now_ns(), 0);
+
+        let packet = MarketDataPacket::new(vec![
+            MarketDataUpdate::book_update(
+                "COINBASE.MONUSD",
+                BookUpdate::new(1_000, Side::Buy, 10.0, 0.0, 1.0),
+            ),
+            MarketDataUpdate::book_update(
+                "COINBASE.MONUSD",
+                BookUpdate::new(1_000, Side::Sell, 11.0, 0.0, 1.0),
+            ),
+            MarketDataUpdate::trade_update(
+                "COINBASE.MONUSD",
+                TradeUpdate::new(1_000, Side::Buy, 11.0, 0.5),
+            ),
+        ]);
+        let cycles = engine.on_packet(packet);
+
+        // The change leads the packet's first cycle, and only that cycle.
+        let now_id = SignalId::from("Now");
+        let now_notifications = |cycle: &MarketDataEngineCycle| {
+            let notifications = match cycle {
+                MarketDataEngineCycle::Book {
+                    signal_notifications,
+                    ..
+                }
+                | MarketDataEngineCycle::MultiLevelBook {
+                    signal_notifications,
+                    ..
+                }
+                | MarketDataEngineCycle::Trade {
+                    signal_notifications,
+                    ..
+                } => signal_notifications,
+            };
+            notifications
+                .iter()
+                .filter(|notification| notification.id == now_id)
+                .count()
+        };
+        assert_eq!(
+            cycles.iter().map(now_notifications).collect::<Vec<_>>(),
+            vec![1, 0, 0]
+        );
+        assert_eq!(engine.now_ns(), 1_000);
+        assert_eq!(now_signal(&engine), Some(1_000));
+
+        engine.on_before_end_of_packet();
+        engine.on_after_packet();
+        assert_eq!(engine.now_ns(), 1_000);
+
+        assert!(engine.on_time_clock(1_000).is_empty());
+        engine.on_time_clock_cleanup();
+        assert_eq!(engine.now_ns(), 1_000);
+
+        engine.on_time_clock(2_000);
+        assert_eq!(engine.now_ns(), 2_000);
+        assert_eq!(now_signal(&engine), Some(2_000));
     }
 }

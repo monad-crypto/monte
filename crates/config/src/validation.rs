@@ -76,6 +76,7 @@ impl Default for ValidationRegistry {
                 "TradeAttrImpulse",
                 "TradePacketAccumulatorImpulse",
                 "MarketDataCounter",
+                "Now",
             ],
             ["Quoter", "Aggressor"],
             [

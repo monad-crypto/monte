@@ -52,6 +52,7 @@ Composition Signals:
 - `Constant`: fixed numeric value.
 - `PreviousPacket`: the prior packet's pre-cleanup value.
 - `TimeClock`: pulse on an absolute time grid.
+- `Now`: timestamp of the packet or clock event being applied.
 - `WeightedEMA`: weighted average on a signal clock.
 - `VolumeClockedEMA`: average with volume-based decay.
 - `Accumulator`: rolling sum that snapshots an input at the pre-reset
@@ -113,6 +114,7 @@ The signal resets during after-packet cleanup.
 | `Invalid` | none | | Always invalid. |
 | `Constant` | `value` | numeric | Always emits `value`.<br>Starts valid.<br>Has no dependencies or feed subscriptions. |
 | `TimeClock` | `interval_seconds` | positive numeric | Starts valid at `0.0`.<br>Emits `1.0` when the runtime receives a time-clock event on the configured interval grid.<br>Resets to `0.0` during time-clock cleanup.<br>Useful as an EMA clock for fixed-time sampling. |
+| `Now` | none | | Emits the graph's `now_ns`, the timestamp of the packet, time-clock event, or signal sampling `ClockSampler` tick being applied, as integer nanoseconds.<br>Updates before the event is applied and holds through the event's tail, so every callback for one packet reads the same value.<br>Starts invalid until the first event.<br>Arithmetic in `Expression` converts it to a float, which rounds a current timestamp to a multiple of 256 ns. |
 | `Cond` | `condition`<br>`signal_if_true`<br>`signal_if_false` | parameters are signal ids | Emits `signal_if_true` when `condition != 0.0`, otherwise emits `signal_if_false`.<br>Valid only when `condition` and the selected branch are valid. |
 | `Accumulator` | `input_signal`<br>`snap_signal`<br>`reset_signal` | parameters are signal ids<br>`reset_signal` may be omitted or `null` | Maintains a rolling numeric value starting at `0.0`.<br>During the pre-reset end-of-packet phase, a nonzero `reset_signal` resets to `0.0`.<br>Otherwise, a nonzero `snap_signal` adds `input_signal`.<br>Invalid if a required dependency is invalid or non-numeric. |
 | `Hold` | `input_signal`<br>`update_signal` | parameters are signal ids<br>`update_signal` must be numeric to trigger | Holds the most recent valid `input_signal` value observed when `update_signal` is valid, finite, and nonzero.<br>Starts invalid.<br>Keeps the prior held value when `update_signal` is zero or invalid.<br>Becomes invalid if a triggered update occurs while `input_signal` is invalid. |
