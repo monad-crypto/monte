@@ -172,8 +172,14 @@ passed, so a fill 3 seconds old is in **MO 1s** and **MO 2s** but not yet in
 the wall clock and only when no packet is waiting, so a packet never pays for
 scoring and a quiet feed does not hold it up. A fill is marked to the value in
 effect at the first tick at or after its horizon, so a mark is at most one tick
-late; while the mark is invalid it waits and is marked once the mark is valid
-again. The bot rounds each total to two decimals before publishing it.
+late. While the mark is invalid the fill waits, but only for a quarter of its
+horizon; past that the fill goes uncounted at that horizon rather than being
+marked at whatever the price is when the mark comes back, which would put the
+whole outage's drift in a column that is meant to show a second or two of it.
+A column is therefore short of fills after an outage rather than wrong about
+them, and since a longer horizon waits longer, a fill can reach **MO 16s**
+without reaching **MO 1s**. The bot rounds each total to two decimals before
+publishing it.
 
 ### Risk and balances
 
