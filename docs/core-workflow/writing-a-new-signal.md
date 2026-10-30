@@ -180,7 +180,9 @@ callback.
 `1.0` on each tick of the runtime clock with its interval, then resets to
 `0.0` during time-clock cleanup. Downstream Signals can depend on that output as
 their clock, so the clock update drives the next part of the graph. See
-[`crates/signals/src/signals/time_clock.rs`](../../crates/signals/src/signals/time_clock.rs).
+[`crates/signals/src/signals/time_clock.rs`](../../crates/signals/src/signals/time_clock.rs),
+and [Clock Ticks](../architecture/packet-lifecycle.md#clock-ticks) for how
+ticks of several intervals interleave and what each costs the strategy.
 
 `EMA` shows the downstream side of the same pattern. It depends on:
 

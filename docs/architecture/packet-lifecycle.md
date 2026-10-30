@@ -65,6 +65,25 @@ Clocks fire on the wall clock instead, one tick per call, only once no packet
 is waiting, so a tick that comes due while packets queue fires after them.
 Both paths complete a packet before a clock event observes its state.
 
+### Clock Ticks
+
+Each distinct `TimeClock` interval is one clock on an absolute grid, so ticks
+come on the union of the grids, and clocks whose grids meet share one tick. A
+tick names the intervals that fire on it, and only the `TimeClock`s with one
+of those intervals are called and pulse. The strategy, though, runs a
+time-clock cycle on every tick, whichever clock fired. With a 200 ms and a
+300 ms `TimeClock`:
+
+| Tick (s) | 0.2 | 0.3 | 0.4 | 0.6 | 0.8 | 0.9 | 1.0 | 1.2 |
+|---|---|---|---|---|---|---|---|---|
+| 200 ms `TimeClock` pulses | ✓ | | ✓ | ✓ | ✓ | | ✓ | ✓ |
+| 300 ms `TimeClock` pulses | | ✓ | | ✓ | | ✓ | | ✓ |
+| Strategy time-clock cycle runs | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
+
+So adding a `TimeClock` for one Signal adds strategy cycles for the whole
+strategy. Ticks before a simulation's start time only warm up Signals and run
+no strategy cycle.
+
 ## Packet Boundary
 
 Each packet has three runtime regions:
@@ -204,9 +223,7 @@ time-clock packet runs in this order:
 
 1. `MarketDataEngine::on_time_clock` sets the `TimeClock` signals whose
    interval fires on this tick to `1.0` and propagates normal Signal
-   dependencies. Clocks whose grids meet fire on one tick: with 200 ms and
-   300 ms clocks, the tick at 600 ms pulses both, the one at 300 ms only the
-   300 ms clock, and the 200 ms signal is not called on it.
+   dependencies (see [Clock Ticks](#clock-ticks)).
 2. `MarketDataEngine::on_before_end_of_packet` runs pre-reset packet-tail
    Signals, so `Accumulator(input_signal=TimeClock, snap_signal=TimeClock)`
    can count the tick.
