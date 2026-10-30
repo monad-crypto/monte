@@ -196,6 +196,11 @@ authoritative order of events inside a feed.
 
 ## Timestamp Basis
 
+This section is the archive-side detail: which field each venue stores, and
+how files are segmented and read. For the behavior a strategy sees, laid out
+as on-chain versus off-chain across replay and live, see
+[Timestamps](../../docs/concepts/timestamps.md).
+
 Replay stamps every market-data row with the time the data was received, and
 live stamps it the same way, so a strategy sees one ordering in production and
 in research. Receive time is what a live strategy actually had: exchange

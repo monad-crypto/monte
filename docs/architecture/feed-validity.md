@@ -107,7 +107,9 @@ on-chain venue, the block time the envelope carries. On-chain updates run on
 receive time too, but a block's data is as old as the block: a recorder fed
 old blocks by a lagging RPC node receives them late, so only the block time
 shows them old. The age covers both a recorder that has fallen behind the
-chain and a backlog between the recorder and the strategy.
+chain and a backlog between the recorder and the strategy. See
+[Timestamps](../concepts/timestamps.md) for why ordering and age read
+different clocks here.
 
 When a feed goes stale, the live runtime:
 

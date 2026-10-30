@@ -15,6 +15,11 @@ The difference between modes is the packet source and terminal consumer. The
 packet ordering and clock scheduling rules live in one place:
 `algo_mm_engine::VenueEventLoop`.
 
+This page covers how packets and clock events are ordered against each other.
+For which clock a packet's timestamp comes from in each mode, and how that
+differs between on-chain and off-chain venues, see
+[Timestamps](timestamps.md).
+
 ## Signal Sampling
 
 Signal sampling reads segments, runs them through `VenueEventLoop`, applies
