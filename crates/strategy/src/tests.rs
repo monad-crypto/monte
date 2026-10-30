@@ -40,9 +40,10 @@ fn seed_feeds(engine: &mut StrategyEngine) {
             vec![FeedBookLevel::aggregate(SEED_ASK, 1.0)],
         ));
         for (side, price) in [(Side::Buy, SEED_BID), (Side::Sell, SEED_ASK)] {
-            engine
-                .market_data
-                .on_book_update(instrument.clone(), BookUpdate::new(0, side, price, 1.0, 0.0));
+            engine.market_data.on_book_update(
+                instrument.clone(),
+                BookUpdate::new(0, side, price, 1.0, 0.0),
+            );
         }
     }
 }
