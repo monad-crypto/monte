@@ -10,8 +10,7 @@ Rust binaries read. The source of truth is the Rust structs and validation:
 - simulator timing:
   [`crates/simulator/src/config.rs`](../../crates/simulator/src/config.rs)
 
-Prefer the Python helpers under `src/algo_trading/` for research scripts and
-tests; inspect the emitted JSON when a run needs to be reproducible.
+Prefer the Python helpers under `src/algo_trading/` to writing JSON by hand.
 
 ## Contents
 
@@ -42,8 +41,7 @@ Most configured objects use this shape:
 
 ## Strategy Config
 
-`StrategyConfig` is the core strategy object, used by live trading and
-strategy simulation.
+`StrategyConfig` is used by live trading and strategy simulation.
 
 | Field | Required | Meaning |
 | --- | --- | --- |
@@ -54,7 +52,7 @@ strategy simulation.
 | `starting_position` | no | Legacy single-instrument starting position. Rejected when actors trade more than one instrument or when `starting_positions` is set. |
 | `starting_positions` | no | Instrument-keyed starting positions. Prefer this for multi-instrument strategies. |
 | `max_short_position` | no | Optional per-instrument short limit. A sell intent is dropped when that instrument's working and new sell quantity, less its position, would exceed it. |
-| `pnl_mark_signal` | no | Signal ID or instrument-to-Signal-ID map used to mark inventory for PnL monitoring. Formerly `pnl_valuation`, still accepted. |
+| `pnl_mark_signal` | no | Signal ID or instrument-to-Signal-ID map used to mark inventory for PnL monitoring. Alias: `pnl_valuation`. |
 | `pnl_monitor_params` | yes | Drawdown and pause/resume parameters. |
 
 `pnl_monitor_params` currently recognizes:
@@ -63,7 +61,7 @@ strategy simulation.
 | --- | --- |
 | `drawdown_reduce` | Drawdown level where Strategy behavior should reduce risk. |
 | `drawdown_shutdown` | Drawdown level where Strategy behavior should stop trading. |
-| `pnl_mark_resume_delay_seconds` | Seconds that PnL mark must remain valid before a paused Strategy resumes. Defaults to `10`. Formerly `pnl_valuation_resume_delay_seconds`, still accepted. |
+| `pnl_mark_resume_delay_seconds` | Seconds that PnL mark must remain valid before a paused Strategy resumes. Defaults to `10`. Alias: `pnl_valuation_resume_delay_seconds`. |
 
 Actor and Signal type-specific fields are validated by their registries. See
 [Actors](../concepts/actors.md) and
@@ -71,11 +69,9 @@ Actor and Signal type-specific fields are validated by their registries. See
 
 ## Runtime Config
 
-`RuntimeConfig` holds live or service runtime concerns such as venue and
-post-trade settings. For `algo_mm_bot`, the behavior-only `StrategyConfig` goes
-in a separate strategy JSON file passed with `--strategy`; the bot injects it in
-memory before schema validation and runner construction. Runtime JSON files
-must not contain `strategy` or `strategy_path`.
+`RuntimeConfig` holds venue and post-trade settings. For `algo_mm_bot`, the
+`StrategyConfig` goes in a separate file passed with `--strategy`; runtime JSON
+files must not contain `strategy` or `strategy_path`.
 
 | Field | Required | Meaning |
 | --- | --- | --- |
@@ -97,8 +93,8 @@ See [Running Live Strategies](../operations/live-strategies.md) for each venue.
 
 ## Signal Sampling Config
 
-`SignalSamplingConfig` is consumed by the Rust `signal_sampling` binary. Python
-`SignalSamplingSpec` emits this shape.
+`SignalSamplingConfig` is read by the Rust `signal_sampling` binary and emitted
+by Python `SignalSamplingSpec`.
 
 | Field | Required | Meaning |
 | --- | --- | --- |
@@ -112,7 +108,7 @@ See [Running Live Strategies](../operations/live-strategies.md) for each venue.
 | `end_ts` | no | Sampling end timestamp. |
 | `name` | no | Stable sampling run name used by helper-managed output paths. |
 | `output_path` | no | Direct output CSV path. |
-| `output_format` | no | Currently only `csv` is supported. Omitted defaults to CSV. |
+| `output_format` | no | Only `csv` (the default). |
 
 Sampler and lookahead objects also use `id` and `type`. Common sampler fields:
 
@@ -137,8 +133,7 @@ Common lookahead fields:
 
 ## Simulation Config
 
-Strategy simulation is configured separately from `StrategyConfig`. The Python
-`StrategySimulation` and `StrategySimulationBatch` helpers write
+The Python `StrategySimulation` and `StrategySimulationBatch` helpers write
 `simulation.json` plus one or more `strategy.json` files.
 
 Single-case simulation:
@@ -225,15 +220,12 @@ across instruments, which can trade in different units.
 
 ## Validation Notes
 
-- `start_ns` must be less than `end_ns`.
-- `init_ns`, when present, must be less than or equal to `start_ns`.
 - `default_tick_size` must be positive and finite.
 - A simulation must specify at least one feed instrument and at least one
   simulator.
 - Inline `strategy` objects are not accepted; use `strategy_path`.
-- Single-case simulation uses top-level `strategy_path` and `output`.
-- Batch simulation uses `strategy_cases`; the runner rejects a mix of
-  top-level `strategy_path`/`output` and batch cases.
+- The runner rejects a mix of top-level `strategy_path`/`output` and
+  `strategy_cases`.
 - Signal references must point to Signals present in the `signals` array.
 - PnL mark Signal IDs must exist and be valid for the Strategy's
   instruments.

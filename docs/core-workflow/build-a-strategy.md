@@ -1,30 +1,17 @@
 # Build A Strategy
 
 How to configure a Strategy in Python, simulate it over recorded market data,
-and check the results before live trading. Concepts live elsewhere:
+and check the results before live trading. Concepts:
 [Strategies](../concepts/strategies/README.md),
 [Actors](../concepts/actors.md), and
 [Execution And Simulator Semantics](../concepts/execution-and-simulator-semantics.md).
-
-## Contents
-
-- [Workflow](#workflow)
-- [Configure Actors and Strategy](#configure-actors-and-strategy)
-- [Run A Strategy Simulation](#run-a-strategy-simulation)
-- [Compare Parameterizations](#compare-parameterizations)
-- [Outputs](#outputs)
-- [Validation](#validation)
 
 ## Workflow
 
 1. Produce fair value from Signals.
 2. Choose Actor parameters.
-3. Replay or simulate.
+3. Simulate.
 4. Run live with the same Signal graph.
-
-Signals define fair value; Actors consume it. A Strategy config bundles the
-Signals, Actors, starting position and risk parameters, and PnL monitor
-parameters.
 
 ## Configure Actors and Strategy
 
@@ -71,23 +58,18 @@ strategy = Strategy(
 )
 ```
 
-`Strategy` includes the Signals referenced by Actor valuations and the PnL mark,
-and infers the required feeds from Actors and Signals. Parameter meanings are
-in [Actors](../concepts/actors.md#shared-parameters) and
+`Strategy` derives its Signals and feeds from the Actors and the PnL mark.
+Parameter meanings are in [Actors](../concepts/actors.md#shared-parameters) and
 [Strategy Config](../concepts/strategies/README.md#strategy-config).
 
 ## Run A Strategy Simulation
 
-Strategy simulation replays historical market-data files and routes the
-Strategy's orders into the Rust exchange simulator: the main bridge between
-fitted research Signals and live deployment.
+Strategy simulation replays recorded market data and routes the Strategy's
+orders into the Rust exchange simulator. `StrategySimulation` writes the spec
+as a JSON config next to the outputs and runs the `strategy_simulation` binary
+from `algo-mm-runtime`. The spec holds:
 
-`StrategySimulation` builds the simulation spec, writes it as a JSON config
-next to the requested outputs, and runs the `strategy_simulation` binary from
-`algo-mm-runtime`. The spec holds:
-
-- The generated Strategy config. The PnL mark comes from it
-  (`pnl_mark_signal`), not from the simulation spec.
+- The generated Strategy config, including the PnL mark.
 - Historical feed instruments and the time window (`start_ns`, `end_ns`, and
   an optional earlier `init_ns` for warm-up).
 - The executable instrument (`SimulatorConfig`) with its
@@ -111,16 +93,17 @@ from algo_trading.strategy import (
 repo = Path.cwd()
 valuation = Midpoint("COINBASE.MONUSD")
 
-quoter = Quoter(
-    valuation=valuation,
-    instrument="KURU.MONUSDC",
-    quantity=1_000,
-    max_position=3_000,
-    baseline_edge_bps=0.5,
-    prop_skew_entry=0,
-    prop_skew_exit=0,
-    prop_maintain=0,
-)
+quoter_params = {
+    "valuation": valuation,
+    "instrument": "KURU.MONUSDC",
+    "quantity": 1_000,
+    "max_position": 3_000,
+    "baseline_edge_bps": 0.5,
+    "prop_skew_entry": 0,
+    "prop_skew_exit": 0,
+    "prop_maintain": 0,
+}
+quoter = Quoter(**quoter_params)
 
 strategy = Strategy(
     actors=[quoter],
@@ -163,10 +146,9 @@ print(responses[:3])
 
 ## Compare Parameterizations
 
-Use `StrategySimulationBatch` to replay several Strategies over the same
-window. It reads market data and evaluates the union of all Signals once, then
-fans the signal context out to each case; each case has its own order manager
-and simulator copy, so cases do not take each other's simulated liquidity.
+`StrategySimulationBatch` replays several Strategies over the same window,
+reading market data and evaluating Signals once; each case has its own order
+manager and simulator copy.
 
 ```python
 from algo_trading.strategy import SimulationCase, StrategySimulationBatch
@@ -174,18 +156,7 @@ from algo_trading.strategy import SimulationCase, StrategySimulationBatch
 cases = []
 for edge_bps in [1, 2, 4, 8]:
     strategy = Strategy(
-        actors=[
-            Quoter(
-                valuation=valuation,
-                instrument="KURU.MONUSDC",
-                quantity=1_000,
-                max_position=3_000,
-                baseline_edge_bps=edge_bps,
-                prop_skew_entry=0,
-                prop_skew_exit=0,
-                prop_maintain=0,
-            )
-        ],
+        actors=[Quoter(**{**quoter_params, "baseline_edge_bps": edge_bps})],
         pnl_mark_signal=valuation,
         pnl_monitor_params={
             "drawdown_reduce": 500,
@@ -222,9 +193,9 @@ print(batch_result.summary["strategies"])
 
 `simulation.run(...)` returns a `SimulationResult`:
 
-- `summary`: parsed summary JSON with aggregate counts, PnL, and
-  per-instrument stats. Single-case top-level fields are `pnl`, `closed_usd`,
-  and `instr_stats`; a batch summary maps each case name to its summary under `strategies`.
+- `summary`: parsed summary JSON. Single-case top-level fields are `pnl`,
+  `closed_usd`, and `instr_stats`; a batch summary maps each case name to its
+  summary under `strategies`.
 - `actions_csv`: Strategy submits, cancels, modifies, and IOC submits with
   decision context, including `position_instr`, the instrument position at the
   action.
@@ -233,23 +204,17 @@ print(batch_result.summary["strategies"])
   `position_instr_after_fill`.
 
 The run also writes `states.csv`: Strategy mode, PnL, drawdown, and PnL mark
-validity. Positions are per instrument, so they are in the action and response
-CSVs instead.
-
-Read the paths with `csv.DictReader`, pandas, DuckDB, or any CSV reader. Row
-contents are described in [Post-Trade Analysis](post-trade-analysis.md).
+validity (positions are per instrument, so they are in the action and response
+CSVs). Row contents are in [Post-Trade Analysis](post-trade-analysis.md).
 
 ## Validation
 
-The simulator records zero fees. Include fees and gas costs in a separate cost
-analysis when evaluating results.
+The simulator records zero fees; account for fees and gas separately.
 
 Before live trading:
 
 - Simulate on a period out of sample from fitting.
-- Review valuation outliers and the share of time the valuation is invalid;
-  repeated issues often point to Signal behavior that should be understood
-  before promotion.
+- Review valuation outliers and the share of time the valuation is invalid.
 - Inspect action and response records for bad fills, unexpected cancels, and
   periods where the Strategy was active with stale or invalid fair value.
 - Use interesting fills as starting points in [Signal Viewer](signal-viewer.md).

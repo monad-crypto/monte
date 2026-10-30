@@ -14,9 +14,7 @@ would, so replay, signal sampling, and simulation read it like live recording.
 - [Databento](#databento)
 - [Drake](#drake)
 - [Perpl](#perpl)
-  - [Perpl parallel backfill from an on-chain book walk](#perpl-parallel-backfill-from-an-on-chain-book-walk)
-  - [Perpl closing-order repair](#perpl-closing-order-repair)
-  - [Perpl V1/V2, expiry, and queue repair](#perpl-v1v2-expiry-and-queue-repair)
+  - [Perpl closing orders and event versions](#perpl-closing-orders-and-event-versions)
 - [Crystal](#crystal)
   - [Configuration](#configuration)
   - [Recording](#recording)
@@ -53,38 +51,26 @@ command to inspect paths before `run`.
 
 ## Venue Summary
 
-| Venue | Entry point | Range given by | Book seed for a bounded run | Repair procedures |
-| --- | --- | --- | --- | --- |
-| Databento | `backfill.py --exchange databento` | Timestamps | None (level data) | None |
-| Kuru | `backfill.py --exchange kuru` | Blocks | See the storage contract in [SPEC.md](../../crates/market_data/SPEC.md#kuru-recorder-behavior) | None |
-| Drake | `backfill.py --exchange drake` | Blocks | Newest archived book snapshot; chain walk fallback | None |
-| Perpl | `backfill.py --exchange perpl` | Blocks | Chain walk at `START_BLOCK - 1` | Closing orders; V1/V2 and expiry |
-| Crystal | `crystal_recorder` with `END_BLOCK` | Blocks | Chain walk at `START_BLOCK - 1` | None |
+| Venue | Entry point | Range given by | Book seed for a bounded run |
+| --- | --- | --- | --- |
+| Databento | `backfill.py --exchange databento` | Timestamps | None (level data) |
+| Kuru | `backfill.py --exchange kuru` | Blocks | See the storage contract in [SPEC.md](../../crates/market_data/SPEC.md#kuru-recorder-behavior) |
+| Drake | `backfill.py --exchange drake` | Blocks | Newest archived book snapshot; chain walk fallback |
+| Perpl | `backfill.py --exchange perpl` | Blocks | Chain walk at `START_BLOCK - 1` |
+| Crystal | `crystal_recorder` with `END_BLOCK` | Blocks | Chain walk at `START_BLOCK - 1` |
 
 Other on-chain venues, such as KURU2, backfill by running their recorder with
 `END_BLOCK`. Live-only venues (Binance, Bybit, Coinbase, HelloTrade,
-Hyperliquid, Lighter, OKX) cannot be backfilled: stopped recording leaves a
-gap that only an independent recording can fill. See
-[Live recording setup](../../crates/market_data/RECORDER_SETUP.md).
+Hyperliquid, Lighter, OKX) cannot be backfilled.
 
 ## Fixture Data
 
-Use `scripts/market_data/fixture.py` to create checked-in Kuru, Perpl, or
-Drake market-data fixtures for replay, Signal Viewer, or strategy-simulation
-tests. It takes the requested test window and writes:
-
-- the last minute book snapshot strictly before the requested start (the seed
-  snapshot);
-- all incremental events from that seed snapshot through a small post-window
-  pad.
-
-Replay warmup comes from the seed checkpoint or replay start block; the full
-warmup horizon is not persisted in the fixture. By default the recipe:
-
-- stores from the seed snapshot minute before `start` through `end + 60s`.
-- sets `SEGMENT_SECONDS=900`, so generated files use 15-minute segments.
-- requires `--seed-checkpoint` or `--replay-start-block`, avoiding cold books.
-- supports `--exchange kuru`, `--exchange perpl`, and `--exchange drake`.
+`scripts/market_data/fixture.py` creates checked-in Kuru, Perpl, or Drake
+fixtures (`--exchange kuru|perpl|drake`). For the requested window it writes
+the last minute book snapshot strictly before `start` (the seed snapshot) and
+every incremental event from there through `end + 60s`, in 15-minute
+segments. It requires `--seed-checkpoint` or `--replay-start-block` to warm
+the in-memory book; that warmup is not stored in the fixture.
 
 ### Kuru fixture example
 
@@ -101,21 +87,14 @@ PYTHONPATH=src python3 scripts/market_data/fixture.py plan \
 ```
 
 - Change `plan` to `run` to generate the fixture.
-- Choose a replay start block or seed checkpoint early enough to warm the
-  in-memory book before the seed snapshot is written.
 - Writing starts at `seed_snapshot_ns` minus `--start-padding-seconds`
-  (default 10), so order-book replay has the incremental tail it needs to
-  position the snapshot in the event stream.
-- The command reports the requested start/end separately from the persisted
-  `seed_snapshot_ns`, `WRITE_START_NS`, and `WRITE_END_NS` it passes to the
-  recorder.
+  (default 10), so replay can position the seed snapshot in the event stream.
 
 ## Databento
 
 - **Range:** timestamps. No block, RPC, or checkpoint options.
 - **Data:** historical `MBP-1` and `Trades` for the configured symbols, in the
-  same Avro event schema as live recording, then the shared finalize,
-  promote, catalog, and upload flow.
+  live recording schema.
 - **Environment:** `DATABENTO_API_KEY` (required);
   `DATABENTO_BACKFILL_CHUNK_SECONDS` bounds one API request window;
   `DATABENTO_BACKFILL_REQUEST_PAD_SECONDS` pads API requests before events
@@ -133,32 +112,20 @@ PYTHONPATH=src python3 scripts/market_data/backfill.py run \
 
 ## Drake
 
-- Each book is first recovered from the archive: the newest book snapshot at
-  or before the requested start, which holds every resting order.
-- Only a market the archive has nothing for falls back to a chain walk, a
-  historical `eth_call` at `START_BLOCK - 1` using `getTopNBuyOrders` and
-  `getTopNSellOrders`.
-- The walk is depth-limited, which is why it is the fallback: the default is
-  the top 200 price levels per side. Set `DRAKE_SNAPSHOT_DEPTH` to change it,
-  or to `0` to skip the walk and start from an empty book.
+- Each book is seeded from the newest archived book snapshot at or before the
+  requested start, which holds every resting order.
+- A market with nothing archived falls back to a depth-limited chain walk at
+  `START_BLOCK - 1` (`getTopNBuyOrders`, `getTopNSellOrders`), default top 200
+  levels a side. Set `DRAKE_SNAPSHOT_DEPTH` to change it, or `0` to start
+  from an empty book.
 
 ## Perpl
 
-Bounded runs seed from a chain walk, so ranges can run in parallel. Repair
-depends on what was lost:
-
-- [Closing-order repair](#perpl-closing-order-repair): stale orders left
-  behind when closing context logs were omitted.
-- [V1/V2, expiry, and queue repair](#perpl-v1v2-expiry-and-queue-repair):
-  missing event versions or expired-order metadata.
-
-### Perpl parallel backfill from an on-chain book walk
-
-A bounded Perpl backfill (`START_BLOCK` with `END_BLOCK`) seeds its book by
-walking the contract at `START_BLOCK - 1`, so it needs nothing recorded before
-it and independent block ranges can be recorded at the same time. As with
-Crystal, start each run at the first block of a window and end it at the last
-block of a window, so the files join without gaps.
+A bounded run (`START_BLOCK` with `END_BLOCK`) seeds its book by walking the
+contract at `START_BLOCK - 1`, so it needs nothing recorded before it and
+independent block ranges can run in parallel. Start each run at the first
+block of a window and end it at the last block of a window, so the files join
+without gaps.
 
 How the walk works:
 
@@ -168,84 +135,52 @@ How the walk works:
   count fails rather than seeding a short book.
 - Orders past their expiry block still rest on chain, so the seed prunes them
   the way the end of a block does.
-- Cost, measured against mainnet: about two `eth_call`s per occupied price
-  level. BTC, the deepest market, took 546 calls and 25s serially on the
-  public RPC; smaller markets take 60-95 calls each. This is a startup cost
-  paid once per parallel chunk.
-
-Why the block is named by number, not hash:
-
-- The walk needs `eth_call` state at `START_BLOCK - 1` and names that block by
-  number. That is sound because the recorder only reads finalized blocks
-  (follow mode records up to `finalized_after`; a bounded run asserts its
-  `END_BLOCK` is finalized), and a finalized number names one block. The walk
-  checks that invariant itself and refuses a block past the finalized head.
-- Pinning by block hash (EIP-1898) would add nothing: the hash comes from the
-  same node the call goes to, so it closes only a reorg between reading the
-  header and making the call, which finality already rules out.
-- It would cost reach, because nodes index hashes for far less time than they
-  keep state: `rpc-mainnet.monadinfra.com` indexes about 56 days of hashes but
-  serves state for all of Perpl's history.
+- It costs about two `eth_call`s per occupied price level, once per chunk.
+- It names the block by number, not hash. That is sound because the recorder
+  reads only finalized blocks; the walk refuses a block past the finalized
+  head.
 
 RPC requirements:
 
-- **An archive RPC is still required.** `rpc.monad.xyz` holds roughly 1.6M
-  blocks of state, about six days, so it can only walk recent blocks.
-- The Perpl instance was deployed at block **54,773,010** (2026-02-11). An
-  archive RPC serves state from before that through the head, so any Perpl
-  window can be walked.
+- **An archive RPC is required.** `rpc.monad.xyz` holds about six days of
+  state, so it can only walk recent blocks.
+- The Perpl instance was deployed at block **54,773,010**; an archive RPC can
+  walk any Perpl window.
 
 Log lines to expect:
 
-- A chunk whose seed block is before the deploy block logs the following and
-  seeds empty, which is what the book actually was. Expect it for the first
-  chunk of a full regeneration and nowhere else.
+- A chunk whose seed block is before the deploy block seeds empty, which is
+  what the book was. Expect it only for the first chunk of a full
+  regeneration:
 
   ```
   PERPL: the exchange is not deployed at block <n>; seeding every market with
   the empty book it had there
   ```
 
-- On `rpc.monad.xyz`, a walk older than about six days fails and falls back to
-  the archive, which makes the run sequential again. Treat this line as a
-  failure of the parallel plan, not a warning:
+- A failed walk falls back to the archive, which makes the run sequential
+  again. Treat this as a failure of the parallel plan, not a warning:
 
   ```
   PERPL: walking the book at block <n> failed, falling back to the archive: ...
   ```
 
-Live recording (no `END_BLOCK`):
+Live recording (no `END_BLOCK`) also walks, at the block its newest archived
+book snapshot names, so a restart heals a wrong book instead of carrying it
+forward. A recorder with no `RPC_URL`, or whose newest snapshot predates
+`snapshotBlockNumber`, reads the archived book instead.
 
-- It also walks, at the block its newest archived book snapshot names. Only
-  the resume *point* comes from the archive, because only the archive knows
-  which blocks are already recorded; walking at the head would skip
-  everything between there and where recording stopped.
-- The book at that point is read from the chain, so a restart heals a wrong
-  book instead of carrying it forward. Re-seeding from the snapshot's own
-  orders is how the makers a failed settlement removed survived every restart
-  from May 2026 until they were found.
-- A recorder with no `RPC_URL` state to walk, or one whose newest snapshot
-  predates `snapshotBlockNumber` and so names no block, reads the archived
-  book as before.
-
-Validation, by four ignored tests run against a live RPC:
+Validation, by ignored tests run against a live RPC:
 
 ```bash
 PERPL_RPC_HTTP_URL=<archive rpc> \
   cargo test -p algo-mm-market-data perpl::seed -- --ignored --nocapture
 ```
 
-- `walking_the_chain_reproduces_the_books_order_count`: a walk matches
-  `getOrderIdIndex` and the pruned book is uncrossed.
-- `an_unfinalized_block_is_refused`: the invariant that lets a block be named
-  by number.
-- `a_market_listed_later_seeds_empty_without_failing_the_walk`: a market not
-  yet listed at the block seeds empty.
-- `a_walked_book_plus_its_logs_is_the_later_walk`: walks at one block, applies
-  every later block through the recorder's own reducer, and asserts the
-  result equals an independent walk at the later block. That equality is the
-  premise parallel backfill rests on. Set `PERPL_SEED_TEST_BLOCK` to run it
-  over historical state, which is what a backfill of old data walks:
+- `a_walked_book_plus_its_logs_is_the_later_walk` asserts that a walk plus
+  every later block's logs equals an independent later walk, the premise
+  parallel backfill rests on. Set `PERPL_SEED_TEST_BLOCK` to run it over
+  historical state:
 
   ```bash
   PERPL_RPC_HTTP_URL=<archive rpc> PERPL_SEED_TEST_BLOCK=79515828 \
@@ -253,75 +188,29 @@ PERPL_RPC_HTTP_URL=<archive rpc> \
     -- --ignored --nocapture
   ```
 
-Because the walk reads the contract rather than the archive, it also audits
-recorded data: its book at a block should match the book snapshot the
-recorder wrote there. The walk at block 79,515,828 gives a BTC best bid of
-60937.0 and best ask of 60942.4, which is what
-`perpl_btcausdp_bbo_2026-06-06_140846_140855.csv` holds for that block.
+- Because the walk reads the contract rather than the archive, it also audits
+  recorded data: its book at a block should match the book snapshot the
+  recorder wrote there.
 
-### Perpl closing-order repair
+### Perpl closing orders and event versions
 
-How closing orders are handled:
-
-- Perpl recording must request both `PositionClosed` and `OrderBatchCompleted`
-  logs.
-- For a closing maker order, a `PositionClosed` log one or two log positions
-  before `MakerOrderFilled` means the full order is removed (the gap allows a
-  fee recycle log). Keep the actual trade quantity; set the remaining order
-  quantity to zero. This matches the
+- Recording must request both `PositionClosed` and `OrderBatchCompleted`
+  logs. A `PositionClosed` log one or two positions before
+  `MakerOrderFilled` removes the whole closing maker order, matching the
   [Perpl SDK](https://github.com/PerplFoundation/dex-sdk/blob/5b5be46a3349d719fbb59a08cf3955194bc8dfd8/crates/sdk/src/state/exchange.rs#L2167).
-- Older recording filters omitted these context logs. Their event files, book
-  snapshots, and checkpoints can retain stale closing orders and produce
-  negative spreads. The recorder fix prevents new cases but does not repair
-  stored state.
-
-To repair that history:
-
-1. Run the corrected recorder in a separate root with a separate checkpoint.
-   Replay from the first contract logs, or from a verified clean checkpoint.
-   Use `WRITE_START_NS` to omit output before the required date, while keeping
-   the earlier events for book initialization.
-2. Set `MARKET_DATA_SEGMENT_SPOOL=none`, and unset `MARKET_DATA_NATS_URL`,
-   `NATS_URL`, and `NATS_ADDR` for the repair. Do not publish the test run as
-   live data.
-3. Compare the closing fills, trade quantities, book snapshots, and replay
-   output. Use `tests.test_perpl_position_closed_signal_sampling` for the
-   known regression cases.
-4. Back up the old files. Replace affected event and snapshot segments
-   together. Remove superseded segment references and update object storage
-   and Postgres metadata to match the replacement files.
-5. Bring the repaired checkpoint up to the live recording boundary, then
-   switch the recorder to that state. Do not restart from the old,
-   contaminated state.
-6. Recompute hourly statistics from the repaired files. Check spread values
-   and trade totals before treating the dashboard data as repaired.
-
-Keep both stdout and stderr in the repair log. A failed run must keep its
-checkpoint and the full error text so it can resume from the last completed
-block range.
-
-### Perpl V1/V2, expiry, and queue repair
-
-- The acquisition filter and decoder accept both V1 and V2
-  request/maker/taker logs, with no date switch, so historical ranges can
-  cross the upgrade. Recorded mainnet logs of both formats and an offline
-  RPC-to-Avro-to-replay recording cover this
-  (`tests.test_perpl_book_signal_sampling`).
-- Existing Avro files remain readable. Legacy placement expiry is recovered
-  from request context where available.
-- Missing V2 events, previously discarded expired-order metadata, and exact
-  expiry times in empty blocks cannot be restored from those files alone.
-  Rebuild affected history from raw chain logs using a separate
-  `MARKET_DATA_ROOT` and fresh checkpoint, starting early enough to
-  reconstruct the orders present at the requested interval. Do not seed that
-  rebuild with a checkpoint that already lost expired orders or missed V2
-  events.
-- New order-event files include placement expiry and synthetic `OrderExpired`
-  records. Resuming an old container with the new schema is rejected
-  explicitly; use a separate data root instead of appending incompatible
-  records to its header. The reader supports both old and new containers.
-- New checkpoints retain expired metadata; old checkpoints deserialize with an
-  empty expired-order map.
+- The decoder accepts both V1 and V2 request/maker/taker logs, so a range can
+  cross the upgrade (`tests.test_perpl_book_signal_sampling`).
+- Order-event files with placement expiry and `OrderExpired` records cannot
+  be appended to an old-schema container; use a separate data root. The
+  reader supports both, and old checkpoints load with an empty expired-order
+  map.
+- To rebuild history that lost events or expired-order metadata, record from
+  raw chain logs into a separate `MARKET_DATA_ROOT` with a fresh checkpoint
+  (never one that already lost them), set `MARKET_DATA_SEGMENT_SPOOL=none`
+  and unset `MARKET_DATA_NATS_URL`, `NATS_URL`, and `NATS_ADDR`, and use
+  `WRITE_START_NS` to omit output before the needed date. Replace event and
+  snapshot segments together, update object storage and Postgres metadata,
+  and recompute hourly stats.
 
 ## Crystal
 
@@ -331,28 +220,21 @@ hash (EIP-1898) and `eth_getLogs`.
 
 ### Configuration
 
-- `crates/market_data/config/crystal-market-data.json` is the checked-in
-  config. It has the verified MON/USDC addresses, 18 base decimals, 6 quote
-  decimals, and scale factor `1000000000000000000000`. For other markets,
-  confirm addresses, token decimals, and scale factor from the deployed
-  contracts.
+- `crates/market_data/config/crystal-market-data.json` holds MON/USDC. For
+  other markets, confirm addresses, token decimals, and scale factor from the
+  deployed contracts.
 - `distance` limits the ticks searched on each side; `max_levels` limits book
   depth. Buckets use `interval=1` to preserve individual prices.
-- The current contract subtracts distance from the bid tick without an
-  overflow check, so keep distance below the current bid tick index. The
-  decoder rejects a nonzero best bid with no bid levels.
+- Keep `distance` below the current bid tick index: the contract subtracts it
+  without an overflow check.
 
 ### Recording
 
-- The router receives all calls and log filters. Book snapshots walk the
-  on-chain order queues, so backfills need state for historical blocks.
+- Book snapshots walk the on-chain order queues, so backfills need state for
+  historical blocks.
 - Crystal runs on the shared
-  [on-chain recorder engine](../../crates/market_data/SPEC.md#on-chain-recording-engine):
-  one incremental and one snapshot file per market per UTC-aligned
-  `SEGMENT_SECONDS` window (default 900) in both modes, with a book snapshot
-  every minute.
-- `BATCH_BLOCKS` (default 100; the RPC rejects much larger `eth_getLogs`
-  spans) only sets the request size.
+  [on-chain recorder engine](../../crates/market_data/SPEC.md#on-chain-recording-engine).
+- `BATCH_BLOCKS` (default 100) only sets the `eth_getLogs` request size.
 
 Bounded backfill:
 
@@ -367,29 +249,24 @@ cargo run --release -p algo-mm-market-data-recorder --bin crystal_recorder
 - `END_BLOCK` is inclusive and must already be finalized.
 - A bounded run never publishes to the live stream.
 - `MARKET_DATA_SEGMENT_SPOOL` is required. Set it to `none` (and register the
-  files afterwards) if the per-file uploader would be too slow; leaving it
-  unset is an error.
-- To split a long backfill into parallel runs whose files join without gaps,
-  start each run at the first block of a window and end it at the last block
-  of a window.
-- The RPC client retries what a provider recovers from on its own: HTTP 429,
-  any 5xx, and transport faults, backing off from 250ms to 32s over nine
-  attempts with jitter, logged as `rpc <method>: ...; retrying in ...`. A 4xx
-  or a JSON-RPC error (`block range too large`, bad params) is not retried,
-  because it would fail the same way forever.
-- A bounded run that still dies restarts from `START_BLOCK` rather than
-  resuming, so prefer follow mode when catching up a long range.
+  files afterwards) if the per-file uploader would be too slow.
+- For parallel runs, start each at the first block of a window and end it at
+  the last block of a window.
+- The RPC client retries HTTP 429, 5xx, and transport faults with backoff,
+  logged as `rpc <method>: ...; retrying in ...`. Other 4xx and JSON-RPC
+  errors fail immediately.
+- A bounded run that dies restarts from `START_BLOCK`, so prefer follow mode
+  for catching up a long range.
 
 Live recording (follow mode):
 
 - Omit `END_BLOCK`, and set `RPC_WEBSOCKET_URL` (or `CRYSTAL_RPC_WS_URL`) so
-  each block is recorded as soon as it is finalized (about 0.65s after
-  proposal).
+  each block is recorded as soon as it is finalized.
 - There is no checkpoint file. Recording resumes by walking the chain at the
   block of the archive's newest book snapshot, keeps the current window in
   memory, and publishes it when the window closes.
-- The live stream (`md.crystal.<symbol>.default`, for example
-  `md.crystal.monusdc.default`) starts once it has caught up.
+- The live stream (`md.crystal.<symbol>.default`) starts once it has caught
+  up.
 - `START_BLOCK` (default: the finalized head) applies only when nothing is
   archived yet; otherwise recording resumes from the archive, even when that
   is behind `START_BLOCK`.
@@ -401,10 +278,8 @@ Live recording (follow mode):
   [Crystal recorder spec](../../crates/market_data/SPEC.md#crystal-recorder-behavior).
 - Publication does not overwrite existing files. A failed write can leave a
   hidden `.partial` file; inspect it before removing it and retrying.
-- With `MARKET_DATA_SEGMENT_SPOOL` set, each published file is announced to
-  the segment spool. Spool ingestion maps the market address to
-  `CRYSTAL.<symbol>` through the checked-in config and registers
-  `incremental` and `snapshot` segments for upload.
+- Spool ingestion maps the market address to `CRYSTAL.<symbol>` through the
+  checked-in config.
 
 ### Replay and limits
 
@@ -412,11 +287,9 @@ Live recording (follow mode):
   historical reader, signal sampling, or simulator. Replay uses
   `market_data_config`, then `CRYSTAL_MARKET_DATA_CONFIG`, then the checked-in
   config.
-- Replay is order-by-order. It seeds each market's per-order book from the
-  newest book snapshot at or before the requested start, then applies the
-  archived `OrdersUpdated` and `Fill` events after that snapshot's block in
-  chain order (`block_number`, then `log_index`), reading each log from only
-  the first file that contains it.
+- Replay is order-by-order: it seeds from the newest book snapshot at or
+  before the start, then applies archived `OrdersUpdated` and `Fill` events
+  after that snapshot's block in chain order.
 - Stored bid sizes are quote units; replay converts them to base units.
 - Each `Fill` is one maker fill and replays as a trade against that order.
   The aggregate `Trade` log is dropped, so volume is not counted twice.
@@ -424,34 +297,14 @@ Live recording (follow mode):
 
 ### Implementation and validation
 
-- The implementation uses the singleton router ABI in
-  [Crystal-Contracts at 0c0ecd7](https://github.com/CrystalExch/Crystal-Contracts/tree/0c0ecd74f87e479a6b9087e5a434aa59092c38b4)
-  and the
+- ABI: [Crystal-Contracts at 0c0ecd7](https://github.com/CrystalExch/Crystal-Contracts/tree/0c0ecd74f87e479a6b9087e5a434aa59092c38b4);
   [methods reference](https://docs.crystal.exchange/developer-resources/smart-contract-methods/crystal).
-- The configured Monad mainnet router is
-  `0x508254c838B2e936B0631440c5C6E3AB3a4a98BD`. Its `getMarketByTokens`
-  lookup returns MON/USDC market `0x39fAE95717cfD4bdA22317F1c124660A166b6BEc`.
-- Read-only RPC checks confirmed chain ID 143, deployed router code, the
-  market scale factor, and token decimals. At block 106363482 the block-hash
-  book snapshot call and log query succeeded; the book had no resting orders
-  and that block had no MON/USDC trade events. The raw response is in
-  `tests/fixtures/crystal_monusdc_live_block.json`.
-
-Test coverage:
-
-- Synthetic ABI decoding and a 210-block archive/replay round trip in
-  `crates/market_data/src/crystal/tests.rs`.
-- A recorded mainnet empty-book response in
-  `tests/fixtures/crystal_monusdc_live_block.json`.
-- A 2,085-block mainnet archive around the first MON/USDC trade, sampled into
-  601 rows by `tests.test_crystal_signal_sampling`.
-- A busy ten-minute mainnet archive (1,954 placements, 1,951 cancellations,
-  and 51 fills) sampled into 809 rows by
+- Monad mainnet router `0x508254c838B2e936B0631440c5C6E3AB3a4a98BD`; MON/USDC
+  market `0x39fAE95717cfD4bdA22317F1c124660A166b6BEc`.
+- Tests: `crates/market_data/src/crystal/tests.rs` (ABI decoding, archive and
+  replay round trip, driven by `tests/fixtures/crystal_event_book.json`),
+  `tests.test_crystal_signal_sampling`, and
   `tests.test_crystal_event_signal_sampling`.
-- A synthetic event fixture, `tests/fixtures/crystal_event_book.json`,
-  covering decreases, replacements, deferred order updates, and deep
-  liquidity moving into view. It is the oracle for the event decoder's Rust
-  tests.
 
 ## References
 

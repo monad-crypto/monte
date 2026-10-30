@@ -19,9 +19,8 @@ current values, and how to check and change them.
   to a venue config; keep delisted instruments so their archives still
   replay.
 - Unknown instruments and nonpositive multipliers fail explicitly.
-- One value applies to all history. A contract change would need an
-  effective-dated schema and a book-state conversion at the boundary; neither
-  is implemented.
+- One value applies to all history; effective-dated multipliers are not
+  implemented.
 - `quantity_multiplier` converts the adapter's **decoded venue quantity** into
   underlying units. Apply it after integer/decimal decoding, not to the wire
   integer. Prices are unchanged, so quote notional is
@@ -31,18 +30,11 @@ current values, and how to check and change them.
 
 ## Catalog values
 
-The catalog covers configured spot, perpetual, and equity instruments,
-including the Crystal example config.
-
-- Every non-OKX entry, and OKX spot, uses 1, preserving existing adapters'
-  underlying/share units. These encode the current adapter convention, not an
-  independent audit of every venue's contract specification.
-- Lighter's [order-book metadata API](https://mainnet.zklighter.elliot.ai/api/v1/orderBookDetails)
-  also reported multiplier 1 for all five configured perp markets on
-  2026-09-24.
-- OKX linear swaps use these contract values, checked against
-  [OKX's public instruments API](https://www.okx.com/api/v5/public/instruments?instType=SWAP)
-  on 2026-09-24:
+- Every non-OKX entry, and OKX spot, uses 1: the adapters already decode to
+  underlying or share units. This is the adapter convention, not an audit of
+  every venue's contract specification.
+- OKX linear swaps use these contract values, from
+  [OKX's public instruments API](https://www.okx.com/api/v5/public/instruments?instType=SWAP):
 
 | Underlying | Units per contract |
 | --- | ---: |
@@ -53,8 +45,8 @@ including the Crystal example config.
 | SOL | 1 |
 | XAU | 0.001 |
 
-These are linear-contract conversions. An inverse contract needs its
-price-dependent conversion, not a constant base multiplier.
+An inverse contract would need a price-dependent conversion, not a constant
+multiplier.
 
 ## Check values
 
@@ -75,24 +67,19 @@ PYTHONPATH=src python3 scripts/market_data/check_instrument_metadata.py --exchan
 ## Application
 
 - Replay and live NATS consumers apply the same conversion to snapshots,
-  level deltas, order quantities, and trades. Venue-specific decoded quantity
-  fields and notionals are converted too; raw fields, prices, and identifiers
-  are kept.
+  level deltas, order quantities, trades, and venue-specific decoded
+  quantities and notionals; raw fields, prices, and identifiers are kept.
 - Segments (Avro) and NATS publisher envelopes keep decoded venue units, so
-  existing archives work without rewriting and nothing is converted twice.
-- Replay resolves the multiplier once per instrument load; a multiplier of 1
-  passes packets through untouched.
+  nothing is converted twice.
 - The catalog is embedded in the binaries: rebuild to pick up edits, or set
-  `INSTRUMENT_METADATA_PATH` to a full replacement JSON file before starting a
-  process. It is loaded once per process, so changing an override needs a
-  restart. No API access is needed during replay or live consumption.
+  `INSTRUMENT_METADATA_PATH` to a full replacement JSON file. It is loaded
+  once per process, so changing it needs a restart.
 
 ## Recompute derived data
 
 When a multiplier changes:
 
-- Recompute statistics that used the old value: volume, buy/sell notionals,
-  and notional-depth spreads. Trade counts and prices do not change. Stats
-  already in a deployed database are not updated automatically.
+- Recompute and reload statistics that used the old value: volume, buy/sell
+  notionals, and notional-depth spreads.
 - Refit valuation configs with absolute size or notional thresholds on OKX
   swaps (for example `scripts/research/kuru_xaut0usdc/`).

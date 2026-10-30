@@ -20,26 +20,17 @@ to run it, see [Running Live Strategies](../operations/live-strategies.md).
 
 ## Overview
 
-A production strategy is one long-running process that:
-
-- consumes normalized market data from the live stream (NATS);
-- runs the same Engine, signal graph, and actors as strategy simulation;
-- sends orders through a venue adapter;
-- publishes telemetry and accepts operator controls;
-- writes post-trade records.
-
-Three design decisions hold across venues:
-
-- **Deterministic market-data processing**: live packets go through the same
-  ordering boundary as replay, so live stays close to simulation.
-- **No blocking I/O on the strategy loop**: signing, sends, receipts, disk, and
-  telemetry run on other threads behind bounded queues.
-- **Explicit operator intervention**: the process starts `Stopped`, and only
-  an operator command (or a risk rule) changes its mode.
+A production strategy is one long-running process that consumes the live
+stream (NATS), runs the same Engine, signal graph, and actors as strategy
+simulation, sends orders through a venue adapter, publishes telemetry, accepts
+operator controls, and writes post-trade records. Live packets go through the
+same ordering boundary as replay; all blocking I/O (signing, sends, receipts,
+disk, telemetry) runs off the strategy loop behind bounded queues; and only an
+operator command or a risk rule changes the mode.
 
 ## Artifacts
 
-Production artifacts belong in the owning team's repo, not this one; see
+Production artifacts belong in the owning team's repo; see
 [Tracking Production Strategies](../operations/strategy-repo.md).
 
 | Artifact | Contents | Notes |
@@ -48,8 +39,7 @@ Production artifacts belong in the owning team's repo, not this one; see
 | `runtime.json` | Venue wiring, strategy id, post-trade output paths, tick size, runtime limits and order guardrails. | Does not embed the strategy and must not contain `strategy_path`. |
 | `secrets.env` | `STRATEGY_PRIVATE_KEY`, RPC URL, chain settings, fee overrides. | Host-local, never in a repo. |
 
-The bot takes each separately, so the same strategy payload runs in simulation
-and production while host paths, limits, and secrets stay in the runtime layer:
+The bot takes each separately:
 
 ```sh
 target/release/algo_mm_bot \
@@ -62,13 +52,11 @@ target/release/algo_mm_bot \
 
 ## Startup
 
-- The strategy loads in `Stopped` mode by default. It still connects to the
-  live stream, builds the signal graph, publishes telemetry, accepts controls,
-  and shows in the UI, but sends no new orders until an operator sets
-  `Normal`.
-- `--initial-strategy-mode normal` loads straight into `Normal` and starts
-  sending orders immediately.
-- This separates deploying (and getting telemetry) from deciding to trade.
+- The strategy loads in `Stopped`: it reads the live stream, publishes
+  telemetry, and accepts controls, but sends no new orders until an operator
+  sets `Normal`.
+- `--initial-strategy-mode normal` loads straight into `Normal` and trades
+  immediately.
 - Venue startup checks (resting orders, account position, market parameters)
   are per venue; see
   [Running Live Strategies](../operations/live-strategies.md#live-mode).
@@ -77,9 +65,7 @@ target/release/algo_mm_bot \
 
 The process subscribes to the live stream subject for every instrument in the
 strategy's feeds. The main thread decodes each envelope and passes packets
-through `VenueEventLoop::live`, the same packet ordering boundary historical
-replay uses.
-
+through `VenueEventLoop::live`, the same packet ordering boundary replay uses.
 After each packet the runner:
 
 1. Updates feeds and dependent signals.
@@ -88,38 +74,33 @@ After each packet the runner:
 4. Polls venue events without blocking on RPC work.
 5. Publishes strategy status if the status interval has elapsed.
 
-Before blocking on the next message, the main loop also drains pending control
-commands and venue events, so it takes them within 100 ms even while the feed
-is quiet. Operator commands, acks, and fills are thus serialized with strategy
-state changes rather than mutating state from another thread.
+Before blocking on the next message, the main loop drains pending control
+commands and venue events (within 100 ms on a quiet feed); no other thread
+mutates strategy state.
 
 Book seeding for order-by-order feeds:
 
-- Each feed is seeded from the first book snapshot its recorder publishes, then
-  follows incremental updates.
+- Each feed is seeded from the first book snapshot its recorder publishes
+  (marked `"recorder": true`), then follows incremental updates.
 - Later once-a-minute book snapshots are dropped, not used to resync; a missed
   message holds the feed invalid instead (see
   [Gapped](feed-validity.md#gapped)).
-- Venue snapshots are always applied (Binance, for one, sends every book update
-  as a venue snapshot). The live message marks a recorder's book snapshot with
-  `"recorder": true`.
+- Venue snapshots are always applied.
 
 ## Threading Model
 
 | Worker | Responsibility | Cadence |
 | --- | --- | --- |
-| Main thread | Market data, signals, actors, controls, and venue events. | Each bus message; wakes after 100 ms of silence to take controls and venue events and check feed holds and shutdown. |
+| Main thread | Market data, signals, actors, controls, and venue events. | Each bus message; wakes after 100 ms of silence. |
 | Post-trade writer | Write JSONL and CSV records. | Each queued record. |
-| Status publisher | Serialize and publish telemetry; append the strategy log file. | Each queued message: a status at most every 250 ms unless forced, and a log batch per runtime step. While disconnected, each message tries one reconnect; on failure the message is dropped and the thread pauses 500 ms. |
-| Control listener | Forward operator commands to the main thread. | Each command. On a dropped connection, retries every 1 s until reconnected. |
+| Status publisher | Publish telemetry; append the strategy log file. | Status at most every 250 ms unless forced; a log batch per runtime step. |
+| Control listener | Forward operator commands to the main thread. | Each command; reconnects every 1 s. |
 | Kuru signer | Kuru and KURU2: assign nonces and sign. | Each order request. |
-| Send workers | On-chain venues: send transactions concurrently and decode synchronous receipts. | One per transaction, alive at most 22 s (send, one resend, slack). At most 256 at once; a refusal at that ceiling is a fatal execution error. |
-| Receipt poller | Kuru and KURU2: resolve sends that returned no receipt. | Every 50 ms while a send is unresolved; gives up after 30 s. |
-| Order-entry worker (`<venue>-oe`) | Crystal, Perpl, HelloTrade: run the venue's order-entry client, so the main thread only enqueues requests and drains events. Crystal and Perpl sign here and poll the chain for this account's order events. Market data does not pass through it. | Each request. Crystal and Perpl also poll every 250 ms, at once after a send, and every 25 ms while behind. HelloTrade reads its websocket and heartbeats every 10 s. |
-| Gas-price worker | On-chain venues: refresh the cached gas price, unless both fees are fixed. | 1 s between fetches. |
-| Wallet balances | With a signing key: read the strategy wallet's balances for telemetry. | 30 s between reads. |
-
-Queues isolate the main loop from I/O:
+| Send workers | On-chain venues: send transactions and decode synchronous receipts. | One per transaction, at most 22 s; at most 256 at once. |
+| Receipt poller | Kuru and KURU2: resolve sends that returned no receipt. | Every 50 ms while unresolved; gives up after 30 s. |
+| Order-entry worker (`<venue>-oe`) | Crystal, Perpl, HelloTrade: run the venue's order-entry client; Crystal and Perpl sign here and poll the chain for this account's order events. | Each request; Crystal and Perpl also poll every 250 ms. |
+| Gas-price worker | On-chain venues: refresh the cached gas price, unless both fees are fixed. | 1 s. |
+| Wallet balances | With a signing key: read wallet balances for telemetry. | 30 s. |
 
 | Queue | Capacity | When full |
 | --- | ---: | --- |
@@ -137,62 +118,39 @@ Queues isolate the main loop from I/O:
 | `strategy.<strategy_id_token>.control` | Received | Operator commands. |
 | `strategy.<strategy_id_token>.log` | Published | Batches of venue acks, fills, rejects, and runtime errors. |
 
-- The log batches are also appended to a per-run file that outlives the bus
-  and the viewer; see
+- Log batches are also appended to
   [the strategy log file](../operations/live-strategies.md#strategy-log-file).
-- Subjects can be overridden by CLI flags. The status payload carries the
-  actual status and control subjects, `prod_strategy_id`, strategy id, a
-  session id, and a monotonically increasing sequence. The UI uses status
-  freshness, session id, and sequence to decide whether the process is running
-  and updating.
+- CLI flags can override subjects. Status carries mode, positions, PnL,
+  drawdown, fair-value validity, and active orders, plus the actual subjects, a
+  session id, and a monotonically increasing sequence, which the UI uses to
+  tell whether the process is live.
 
-Status includes:
+Controls:
 
-- strategy mode, including internal paused modes;
-- per-instrument positions, PnL, drawdown, high-water mark, and drawdown
-  parameters;
-- PnL mark validity and current fair value;
-- per-actor valuation name, fair value, and validity;
-- active orders: internal and venue order IDs, actor id, instrument, side,
-  price, quantity, remaining and filled quantity, fee, and status.
-
-Controls are deliberately narrower than telemetry:
-
-- Operators may set only `Normal`, `ReducePosition`, or `Stopped`.
-- The internal paused modes (`NormalPaused`, `ReducePositionPaused`) show in
-  telemetry but cannot be set.
-- Drawdown parameter changes and the high-water mark reset are in-memory only.
-  A raised `drawdown_reduce` or `drawdown_shutdown` is lost on restart unless
+- Operators may set only `Normal`, `ReducePosition`, or `Stopped`. The paused
+  modes (`NormalPaused`, `ReducePositionPaused`) show in telemetry but cannot
+  be set.
+- Drawdown parameter changes and the high-water mark reset are in-memory only:
+  a raised `drawdown_reduce` or `drawdown_shutdown` is lost on restart unless
   the strategy artifact is regenerated.
 
 ## LiveViewer
 
-LiveViewer is the operator UI for inspecting and controlling live strategies;
-see [LiveViewer](../core-workflow/live-viewer.md) for running it.
+[LiveViewer](../core-workflow/live-viewer.md) is a separate process: it keeps
+its own book state from the live stream, subscribes to `strategy.*.status` and
+`strategy.*.log`, and serves the browser over HTTP/SSE.
 
-- It is a separate process. It subscribes to the live stream for book state
-  (kept in its own `MarketDataEngine`) and to `strategy.*.status` and
-  `strategy.*.log`, and serves the browser over HTTP/SSE.
-- The browser shows ladders, mode, PnL, positions, drawdown, fair-value
-  validity, active orders, status sequence, freshness, and the log (acks,
-  fills, rejects with decoded venue reasons, runtime errors).
 - Controls go browser -> `/strategy-control` -> a NATS request on the
-  strategy's control subject -> the strategy's reply. The viewer never mutates
-  strategy state; a successful control shows up in the next status.
-- It is outside the hot path:
-  - viewer down: the strategy keeps trading;
-  - strategy down: the viewer still shows market data and marks the strategy
-    stale or offline;
-  - viewer restart: it rebuilds ladders from fresh live data and waits for the
-    next status.
+  strategy's control subject. The viewer never mutates strategy state; a
+  successful control shows up in the next status.
+- It is outside the hot path: if it is down the strategy keeps trading.
 
 ## Order Submission And Order Events
 
-The general decision: transaction submission and receipt handling are
-separated from the strategy loop. This section describes the Kuru path (KURU2
-shares it). Crystal and Perpl send and allocate nonces the same way, through
-the shared `evm::sync_send`, but sign on their order-entry thread
-(`evm::transport` and `evm::live`). For how each venue differs, see
+Submission and receipt handling are separated from the strategy loop. This
+section describes the Kuru path (KURU2 shares it). Crystal and Perpl send and
+allocate nonces the same way, through `evm::sync_send`, but sign on their
+order-entry thread. For per-venue differences, see
 [Venues](../operations/live-strategies.md#venues).
 
 ### Sending
@@ -201,115 +159,86 @@ the shared `evm::sync_send`, but sign on their order-entry thread
   does not wait for signing, submission, or receipts.
 - One signer thread assigns nonces and signs in queue order, then gives each
   transaction its own thread for one `eth_sendRawTransactionSync` call, which
-  returns the receipt once the transaction's block executes. Up to 256 sends
-  run concurrently.
-- Because nonces follow request order, transactions execute on chain in the
-  order the strategy issued them, even though the sends race to the node.
+  returns the receipt once the block executes. Up to 256 sends run
+  concurrently.
+- Nonces follow request order, so transactions execute in issue order.
 - A send with no answer is resent once and falls back to receipt polling. No
   receipt within 30 s: the transaction is reported unconfirmed and the strategy
-  stops, so a dead RPC endpoint surfaces instead of leaving orders pending.
-- Any other send error, including a nonce error, stops the strategy. So does a
-  send refused at the 256 ceiling, which means sends have stopped completing.
-  Since sends are concurrent, transactions signed after the failed one can still
-  land during shutdown.
+  stops.
+- Any other send error, including a nonce error, stops the strategy, as does a
+  send refused at the 256 ceiling. Transactions signed after the failed one can
+  still land during shutdown.
 - `rpc_submit_done_ts` is the receipt time. `chain_block_ts` and
   `receipt_poll_start_ts` are set only for polled fallbacks.
 
 ### Nonces
 
 - The signer fetches the account's pending nonce once and counts locally.
-- A rejected send leaves its nonce unused while later sends are live at higher
-  nonces. The signer reuses that nonce for its next send instead of asking the
-  node: the node would report the unused nonce as next pending, so a refetch
-  would hand out the live nonces again and one transaction of each colliding
-  pair would be dropped with no event.
-- Only a nonce error (the chain disagrees with the whole sequence) triggers a
-  refetch, after waiting up to 22 s for in-flight sends to finish.
+- A rejected send's nonce is reused for the next send instead of refetched: the
+  node would report it as next pending and a refetch would reissue live nonces,
+  silently dropping one of each colliding pair.
+- Only a nonce error triggers a refetch, after waiting up to 22 s for in-flight
+  sends to finish.
 - The signer keeps running after fatal errors so shutdown cancels can be sent.
 
 ### Batched Replacements
 
 - When a cycle replaces orders on one side, that side's cancels and post-only
-  limit orders go out as one `batchUpdate`: the stale quote is cancelled and
-  its replacement placed atomically, for about 30% less gas than separate
-  transactions.
-- If the batch reverts (for example the replacement would cross), its orders
-  are rejected and the old quote stays live. The strategy retries rolled-back
-  cancels independently and holds new limit quotes on that side until the old
-  orders are cancelled, filled, or expired.
+  limit orders go out as one `batchUpdate`, cancelling the stale quote and
+  placing its replacement atomically.
+- If the batch reverts, its orders are rejected and the old quote stays live;
+  the strategy retries rolled-back cancels alone and holds new limit quotes on
+  that side until the old orders are gone.
 - Cancel-only cycles, such as shutdown, are not batched.
-- On prod on 2026-09-23, at 6 actions per 0.5 s, this cut median
-  action-to-event latency from 1,910 ms (send, then poll) to 301 ms (measured
-  with `cargo run --release -p algo-mm-venues --example kuru_tx_latency`).
 
 ### Gas
 
-- Gas limits are fixed per action (overridable by environment); a
-  `batchUpdate` sizes its own limit from its number of cancels and submits.
-  Per-venue values are in the
+- Gas limits are fixed per action (overridable by environment), with no
+  per-action estimate; a `batchUpdate` sizes its limit from its number of
+  cancels and submits. Per-venue values are in the
   [venue table](../operations/live-strategies.md#venues).
-- There is no per-action gas estimate: this avoids an RPC round trip per order
-  and gives a predictable bound for submission.
-- The strategy config selects post-only behavior and the price-change mode;
-  the venue adapter converts order intents into chain calls.
 
 ### Order Events
 
 | Event | Source |
 | --- | --- |
-| `Accepted` | The submit receipt's `OrderCreated` log, which carries the Kuru order id used as the venue order id. An IOC uses its transaction hash. |
+| `Accepted` | The submit receipt's `OrderCreated` log, whose Kuru order id is the venue order id. An IOC uses its transaction hash. |
 | Taker fill | `Trade` logs in the submit receipt: IOC orders, or a limit order that crosses on arrival. |
-| Passive (maker) fill | Kuru trade updates on the live stream, matched to open orders by maker order id. |
-| `Expired` | An IOC's unfilled remainder, from its receipt, or a cancel suppressed by the [cancel guard](#cancel-guard). |
+| Passive (maker) fill | Kuru trade updates on the live stream, matched by maker order id. |
+| `Expired` | An IOC's unfilled remainder, or a cancel suppressed by the [cancel guard](#cancel-guard). |
 | `CancelAccepted` | The cancel receipt, or the `OrdersCanceled` log of a `batchUpdate`. |
 | `Rejected`, `CancelRejected` | A reverted receipt. See [Rejects](#rejects). |
 
-- There is no separate fill polling. The live stream follows finalized blocks,
-  so a maker fill arrives about one finality lag after it executes, while
-  receipts arrive at execution. Simulation fills are also driven by market
-  data, so live and simulation share a fill source.
-- Receipt events reach the main thread over a channel, drained without
-  blocking after every packet and control command and before each wait.
+- There is no separate fill polling: the live stream follows finalized blocks,
+  so a maker fill arrives about one finality lag after execution, while
+  receipts arrive at execution.
 
 ### Actions In Flight
 
-Many actions can be in flight at once, across orders and sides. For one order
-(see [Order Management](../concepts/order-management.md)):
+Many actions can be in flight at once. For one order (see
+[Order Management](../concepts/order-management.md)):
 
 - Kuru cancels by venue order id, so an order cannot be cancelled until its
-  submit receipt arrives. Actors see `can_cancel_pending_submit = false` and
-  leave `PendingSubmit` orders alone.
+  submit receipt arrives (`can_cancel_pending_submit = false`).
 - An order with a cancel in flight is not cancelled again.
-- Kuru has no modify. A Quoter in `modify` mode sends a replace: the old
-  order's cancel and the new order's submit, batched as above when the new
-  order is post-only. The new order is a pending submit until its receipt, so
-  the Quoter waits for it before acting on that side again.
-- The Quoter's `price_change_mode` sets the per-side sequence (see
-  [Actors](../concepts/actors.md)). In `submit_then_cancel`, a side waits for
-  its replacement's receipt before cancelling the stale quote, so both rest
-  until that cancel lands.
+- Kuru has no modify: `modify` mode sends a cancel plus submit (batched when
+  post-only) and waits for the new order's receipt before acting on that side
+  again. In `submit_then_cancel` mode (see [Actors](../concepts/actors.md)), a
+  side waits for its replacement's receipt before cancelling the stale quote.
 
 ### Cancel Guard
 
 On-chain order-book venues check each cancel locally before sending it:
 
-- The runtime keeps a set of venue order ids from submit acknowledgements and
-  order-level market data. If the id is no longer in the set, the on-chain
-  cancel is suppressed and an `Expired` event is emitted so local state stops
-  trying to cancel it.
-- The set is optimistic on submit: an accepted submit adds its venue order id
-  immediately. The receipt normally beats the order into finalized market data,
-  so this is what lets an immediate post-ack cancel go out.
-- Order-level market data removes the id when remaining size reaches zero
-  (fill, cancel, or other removal).
-- Book snapshots never change the set: market data lags receipts, so a book
-  snapshot can predate an order a receipt already confirmed, and dropping it
-  would expire the cancel locally and leave the order resting on chain.
-- The guard is separate from venue responses. If a sent cancel reverts because
-  the order filled first, the `CancelRejected` is still written to post-trade
-  responses for auditability. If the order manager has already marked the
-  order filled, that stale reject does not wake Actors, revive the order, or
-  count as a surprising cancel failure.
+- The runtime keeps a set of live venue order ids: an accepted submit adds its
+  id immediately, and order-level market data removes it when remaining size
+  reaches zero. A cancel for an id not in the set is suppressed and an
+  `Expired` event emitted.
+- Book snapshots never change the set: they can predate an order a receipt
+  already confirmed, and dropping it would leave the order resting on chain.
+- A sent cancel that reverts because the order filled first is still recorded
+  as `CancelRejected`, but if the order is already marked filled it does not
+  wake Actors, revive the order, or count toward the cancel-reject policy.
 
 ### Rejects
 
@@ -317,25 +246,22 @@ A submit is `Rejected` when:
 
 - its transaction reverts. The reason is decoded with
   `debug_traceTransaction` against Kuru's errors, for example
-  `PostOnlyError()` (the post-only order would cross, usually because the local
-  book was behind the chain), `PriceError()`, `TickSizeError()`, `SizeError()`,
-  `InsufficientBalance()`, `MarketStateError()`, or the tracer's own error such
-  as `out of gas`;
+  `PostOnlyError()` (would cross, usually because the local book was behind the
+  chain), `TickSizeError()`, `InsufficientBalance()`, or `out of gas`;
 - a limit order's transaction succeeds without an `OrderCreated` log or a fill;
 - its `batchUpdate` reverts: every submit leg is rejected with the batch's
   revert reason.
 
 A cancel is `CancelRejected` when:
 
-- its transaction reverts, usually `OrderAlreadyFilledOrCancelled()` because a
-  fill landed first;
+- its transaction reverts, usually `OrderAlreadyFilledOrCancelled()`;
 - in a `batchUpdate`, the order was already filled (`order already filled`);
 - its `batchUpdate` reverts (`atomic cancel/replace batch reverted`).
 
-Revert tracing is bounded at 2 s and delays the reject by up to that long; if
-it fails, the reason stays `transaction reverted`. Problems caught before the
-chain (local order checks, RPC send errors) are not reject events: they stop
-the strategy; see [Fatal Errors](#fatal-errors).
+Revert tracing is bounded at 2 s, else the reason is `transaction reverted`.
+Problems caught before the chain (local order checks,
+RPC send errors) are not reject events: they stop the strategy; see
+[Fatal Errors](#fatal-errors).
 
 ## Risk And Shutdown Behavior
 
@@ -355,9 +281,8 @@ the strategy; see [Fatal Errors](#fatal-errors).
 
 ### Submit Rejects
 
-Applied submit rejects feed this policy before the rejected order's Actor sees
-the event, so a bad quote or venue constraint cannot cause a tight
-reject/resubmit loop:
+Applied submit rejects feed this policy before the Actor sees the event, to
+prevent a tight reject/resubmit loop:
 
 | Rejects | Within | Effect |
 | --- | --- | --- |
@@ -368,21 +293,19 @@ reject/resubmit loop:
 - Submit rejects never end the process: after a stop it keeps running and
   cancels its orders until an operator sets a mode.
 - Counted: submit legs of a reverted `batchUpdate`, and the new order of a
-  rejected modify. The same cooldowns also hold back a matching modify.
+  rejected modify. The cooldowns also hold back a matching modify.
 - Not counted: a modify of an order that had already left the book
   (`replaced order already left the book`).
 
 ### Cancel Rejects
 
-For on-chain order-book venues, repeated applied cancel rejects on one order
-are a safety condition:
+For on-chain order-book venues, applied cancel rejects on one order:
 
-- 3 on the same order: graceful shutdown.
-- 6 on the same order: stop immediately rather than send more cancels.
+- 3: graceful shutdown.
+- 6: stop immediately rather than send more cancels.
 - The count clears when the order is cancelled, expires, or is rejected.
-- Not counted: batch rollbacks (including the old order of a modify that
-  changed nothing), and stale cancel rejects arriving after the order is
-  terminal (still logged as responses).
+- Not counted: batch rollbacks (including the old order of a no-op modify) and
+  stale cancel rejects after the order is terminal.
 - A batch leg rejected as `order already filled` counts, unless the fill from
   market data was applied first.
 
@@ -423,22 +346,17 @@ process without graceful shutdown.
 
 ## Post-Trade Records
 
-- Post-trade output is runtime data, not strategy definition: `runtime.json`
-  names the JSONL, actions CSV, responses CSV, and async queue capacity.
-- The writer is off-thread, so a slow or broken disk shows up in counters
-  instead of stalling the strategy loop. The main status line includes
-  `post_trade_enqueued`, `post_trade_dropped_full`,
-  `post_trade_dropped_disconnected`, and `post_trade_write_errors`.
+- `runtime.json` names the JSONL, actions CSV, responses CSV, and async queue
+  capacity.
+- The writer is off-thread, so a slow or broken disk shows up in counters on
+  the main status line instead of stalling the loop: `post_trade_enqueued`,
+  `post_trade_dropped_full`, `post_trade_dropped_disconnected`, and
+  `post_trade_write_errors`.
 
 ## Operational Assumptions
 
-- Security on strategy control subjects is not solved in this layer yet.
-- The UI is an operator surface, not the source of truth. The strategy process
-  owns mode, drawdown parameters, high-water mark, active orders, and telemetry
-  sequence.
-- Status is stale if none has arrived within the UI's configured heartbeat
-  window.
-- The recorders and NATS are external dependencies. If the live stream stops,
-  the strategy process stays alive but receives no packets.
+- Strategy control subjects are not access-controlled in this layer.
+- If the live stream stops, the strategy process stays alive but receives no
+  packets.
 - Change strategy behavior by regenerating and redeploying `strategy.json`,
   not by editing live runtime state.

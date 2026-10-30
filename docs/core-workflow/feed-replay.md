@@ -1,17 +1,10 @@
 # Run Feed Replay
 
 `feed_replay` prints the book for one instrument, update by update, from
-segments. It replays the same packet stream as signal sampling and strategy
-simulation, applies every update to `MarketDataEngine`, and prints the
-feed-owned book after selected updates.
-
-Use it to answer:
-
-- Did the segment contain this packet, update, trade, or order id?
-- Did a book update move the best bid or ask the way the signal saw it?
-- Did a venue parser produce a locked, crossed, or stale-looking book?
-- Is a surprising signal sampling or simulation value already visible in the
-  raw feed state?
+segments, through the same `MarketDataEngine` path as signal sampling and
+strategy simulation. Use it to check whether a packet, trade, or order is in
+the data, whether a parser produced a locked, crossed, or stale book, and
+whether a surprising signal value is already visible in the feed.
 
 ## Quick Start
 
@@ -29,15 +22,7 @@ cargo run -q -p algo-mm-market-data --bin feed_replay -- \
 
 - Times are UTC. `--start-time` is inclusive, `--stop-time` exclusive, and
   both must be on `--date`.
-- Without `--type`, every update in the window is printed:
-
-```sh
-cargo run -q -p algo-mm-market-data --bin feed_replay -- \
-  --instrument PERPL.MONAUSDP \
-  --date 2026-06-03 \
-  --start-time 12:00:00 \
-  --stop-time 12:00:10
-```
+- Without `--type`, every update in the window is printed.
 
 ## Event Filters
 
@@ -51,19 +36,8 @@ update is still replayed so the book stays correct.
 | `bbo_price` | Updates that change best bid or ask price |
 | `all` | Every update in the range |
 
-- Repeat `--type` or comma-separate values; they combine with OR.
-- `bbo_price` suits spread or midpoint questions; `bbo` suits signals that
-  depend on best-level quantity, queue depth, or top-of-book notional.
-
-```sh
-cargo run -q -p algo-mm-market-data --bin feed_replay -- \
-  --instrument KURU.MONUSDC \
-  --date 2026-05-26 \
-  --start-time 00:00:00 \
-  --stop-time 00:05:00 \
-  --type trade,bbo_price \
-  --market-data-root tests/fixtures/market_data
-```
+- Repeat `--type` or comma-separate values (`--type trade,bbo_price`); they
+  combine with OR.
 
 ## Reading Output
 
@@ -103,30 +77,17 @@ book instrument=KURU.MONUSDC top_10:
   levels toward the best ask; bids from the best bid outward.
 - Aggregate venues usually show price and total only. Order-book venues can
   also show `orders=[order_id:quantity, ...]`.
-- Venue-specific fields:
-  - Kuru and Drake order updates, and Kuru, KURU2, Perpl, Drake, and Crystal
-    trades, print fields such as owner, maker, account id, or portfolio, and
-    raw prices and sizes.
-  - KURU2 trades also print `trade_id` and `maker_fee_quote`.
-  - Level updates with on-chain attributes print `block_number`,
-    `transaction_index`, `log_index`, and `transaction_hash`.
+- On-chain venues also print venue fields (owner, maker, account, raw prices
+  and sizes) and `block_number`, `transaction_index`, `log_index`, and
+  `transaction_hash` where present.
 
 ## Data And Config
 
 - `--market-data-root`: the local market-data tree. Defaults to
   `MARKET_DATA_ROOT`, then legacy `DATA_DIR`, then `data`.
-- `--market-data-config`: use when the venue layout or config is not
-  discoverable from the default environment:
-
-```sh
-cargo run -q -p algo-mm-market-data --bin feed_replay -- \
-  --instrument KURU.MONUSDC \
-  --date 2026-06-29 \
-  --start-time 01:00:00 \
-  --stop-time 01:01:00 \
-  --market-data-root /data/market_data \
-  --market-data-config crates/market_data/config/kuru-market-data.json
-```
+- `--market-data-config`: a venue config such as
+  `crates/market_data/config/kuru-market-data.json`, when it is not
+  discoverable from the default environment.
 
 - A window with no updates for the instrument exits with an error. A window
   with data but no filter match exits successfully after the replay header.
@@ -142,10 +103,10 @@ cargo run -q -p algo-mm-market-data --bin feed_replay -- \
 
 ## Troubleshooting
 
-- **No market data**: check the instrument spelling (`KURU.MONUSDC`,
-  `OKX.XAUUSDTP`), date, data root, and market-data config.
+- **No market data**: check the instrument ID, date, data root, and
+  market-data config.
 - **Too noisy**: start with `--type bbo_price`, then widen to `--type bbo` or
   `--type all` around the suspicious timestamp.
 - **A signal sampling row looks wrong but feed replay looks right**: inspect
-  the same window in Signal Viewer. The issue is more likely signal callback
-  timing, validity propagation, sampling, or lookahead than feed parsing.
+  the same window in Signal Viewer; the issue is likely signal timing,
+  validity, sampling, or lookahead.

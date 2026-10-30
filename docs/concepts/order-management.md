@@ -1,19 +1,17 @@
 # Order Management
 
-The order lifecycle: order IDs, states, cancels, modifies, and rejects, as
-owned by the order manager. For anyone reading Actor behavior or post-trade
-records. Simulator-specific timing and fills are in
+The order lifecycle: order IDs, states, cancels, modifies, and rejects.
+Simulator timing and fills are in
 [Execution And Simulator Semantics](execution-and-simulator-semantics.md).
 
 The order manager (`OrderManager`, in `crates/execution`) owns every order a
 Strategy sends, in live trading, shadow trading, and simulation alike:
 
 - `OrderIntent`: what an Actor wants (submit, cancel, modify).
-- `OrderRequest`: a venue-facing request, built by `OrderManager` from an
-  intent that passed the Strategy risk gates.
-- `OrderEvent`: the venue's answer (accepted, rejected, cancel accepted or
-  rejected, fill, expiry), applied to the order manager's book of orders. Live
-  venues and the simulator answer in the same shape.
+- `OrderRequest`: a venue-facing request, built from an intent that passed the
+  Strategy risk gates.
+- `OrderEvent`: the venue's or simulator's answer (accepted, rejected, cancel
+  accepted or rejected, fill, expiry), applied to the order manager's orders.
 
 ```text
 Actor --OrderIntent--> risk gates --> OrderManager --OrderRequest--> ExecutionVenue
@@ -58,46 +56,24 @@ ID.
 | Any open status | Fill | Same status, or `Filled` if nothing remains. A fill before the ack moves a pending submit to `Resting` and a pending submit-and-cancel to `PendingCancel`. |
 | Any open status | Expired | `Expired` |
 
-```mermaid
-stateDiagram-v2
-    direction LR
-    state Open {
-        [*] --> PendingSubmit: submit sent
-        PendingSubmit --> Resting: accepted, or partial fill
-        PendingSubmit --> PendingSubmitAndCancel: cancel sent, if the venue allows it
-        PendingSubmitAndCancel --> PendingSubmit: cancel rejected
-        PendingSubmitAndCancel --> PendingCancel: accepted, or partial fill
-        Resting --> PendingCancel: cancel or modify sent
-        PendingCancel --> Resting: cancel rejected
-    }
-    PendingSubmit --> Rejected: rejected
-    PendingSubmitAndCancel --> Rejected: rejected
-    PendingSubmitAndCancel --> Canceled: cancel accepted
-    PendingCancel --> Canceled: cancel accepted
-    Open --> Filled: fill, nothing remains
-    Open --> Expired: expired
-```
-
 Late answers for an order that has already left the book, such as a cancel
-reject after a fill, are still written to
-[post-trade responses](../core-workflow/post-trade-analysis.md#response-data),
-but they do not change the order, its position, or wake its Actor.
+reject after a fill, are written to
+[post-trade responses](../core-workflow/post-trade-analysis.md#response-data)
+but change nothing and wake no Actor.
 
 ## One Cancel In Flight
 
 An order has at most one cancel in flight: once a cancel or modify is sent, the
 order manager sends no other cancel or modify for that order until the venue
-answers it. Nothing is queued. When the answer arrives, the Actor decides again
-what it wants.
+answers. Nothing is queued; on the answer, the Actor decides again.
 
-Whether a `PendingSubmit` order can be cancelled depends on how the venue
-cancels:
+Whether a `PendingSubmit` order can be cancelled depends on the venue:
 
 - Kuru, KURU2, Crystal, and Perpl cancel by venue order ID, which only the ack
-  provides. Their Actors see `can_cancel_pending_submit = false`, leave pending
-  orders alone, and reconsider once the ack arrives.
-- The simulator cancels by internal order ID, so it can cancel an order before
-  the ack, including the new order of a modify still in flight.
+  provides. Their Actors see `can_cancel_pending_submit = false` and wait for
+  the ack.
+- The simulator cancels by internal order ID, so it can cancel before the ack,
+  including the new order of a modify still in flight.
 
 ## Modifies
 
@@ -109,11 +85,10 @@ new order. The order manager sends both as one `ReplaceOrderRequest`:
 - The new order gets its own internal order ID, names its parent
   (`parent_internal_order_id`), and goes to `PendingSubmit`.
 
-Only a `Resting` order the venue can cancel can be modified. The order manager
-has no modify state: until the venue answers, the parent cannot be cancelled or
-modified again, and the new order, like any other `PendingSubmit` order, can be
-cancelled only on a venue that allows it. Only the two ends know about
-modifies: the Actor asks for one, and the venue decides how to send it.
+Only a `Resting` order the venue can cancel can be modified. There is no modify
+state: until the venue answers, the parent cannot be cancelled or modified
+again, and the new order is cancellable only where any `PendingSubmit` order
+is.
 
 | Venue | Sends a replace as |
 | --- | --- |
@@ -134,9 +109,8 @@ A venue with a native modify reports the outcome as one event per order
 | Parent already left the book | none | `Rejected` (`replaced order already left the book`) |
 
 A failed modify is a submit reject for the new order and a cancel reject for
-the parent, which is resting again. The parent is not then cancelled on its
-own: the strategy asked to move it, not to remove it, so its Actor decides
-again whether to keep or reprice it.
+the parent, which is resting again and is not cancelled on its own: its Actor
+decides again whether to keep or reprice it.
 
 ## What Actors See
 
@@ -144,10 +118,9 @@ Each Actor gets its open orders as `RestingOrder`s: internal order ID, side,
 price, remaining quantity, status, and `parent_internal_order_id` for the new
 order of a modify. Actors see `PendingSubmitAndCancel` as `PendingCancel`.
 
-While a modify is in flight, an Actor sees both orders: the parent in
-`PendingCancel` and the new order in `PendingSubmit`. A Quoter treats the new
-order as its quote. Short-position limits count the pair once, as the larger of
-the two, since at most one ends up resting.
+While a modify is in flight, an Actor sees the parent in `PendingCancel` and
+the new order in `PendingSubmit`; a Quoter treats the new order as its quote.
+Short-position limits count the pair once, as the larger of the two.
 
 An Actor is woken by the events applied to its orders. A Quoter requotes when an
 order is accepted, and in `cancel_then_submit` and `submit_then_cancel` modes
@@ -158,7 +131,7 @@ when a cancel is accepted.
 | Reject | Effect |
 | --- | --- |
 | Submit, including the new order of a failed modify | Counts toward the submit-reject policy: the identical submit or modify is held back for 5 s, three on one side in 10 s block that side for 30 s, and six for one Actor and instrument in 10 s stop the strategy. |
-| New order of a modify whose parent had already left the book | Not counted. Nothing was wrong with the order. |
+| New order of a modify whose parent had already left the book | Not counted. |
 | Cancel | Live only: three for one order start a graceful shutdown, six stop the process. |
 | Cancel rolled back with a batch, including a failed modify's parent | Not counted as a cancel reject. |
 

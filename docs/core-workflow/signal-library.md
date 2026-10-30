@@ -3,10 +3,8 @@
 How to pick and compose library Signals and fit signals for research, and
 when to add a new one. The full catalog is
 [`crates/signals/SIGNALS.md`](../../crates/signals/SIGNALS.md); validity and
-impulse semantics are in [Signals](../concepts/signals.md).
-
-Use the library first: most strategy features should be compositions of
-simple Signals rather than one large custom Signal.
+impulse semantics are in [Signals](../concepts/signals.md). Most strategy
+features should be compositions of simple Signals, not one large custom Signal.
 
 ## Contents
 
@@ -18,8 +16,6 @@ simple Signals rather than one large custom Signal.
 - [When To Add A New Rust Signal](#when-to-add-a-new-rust-signal)
 
 ## Choosing A Signal Shape
-
-Start with the simplest object that can express the idea:
 
 | Need | Prefer |
 | --- | --- |
@@ -35,21 +31,18 @@ Start with the simplest object that can express the idea:
 
 ## Validity As A First-Class Output
 
-Invalidity is not just a pandas cleaning step: Actors, PnL mark signals,
-signal sampling, and strategy simulation all see it. Patterns:
+Actors, PnL mark signals, signal sampling, and strategy simulation all see
+invalidity, so encode it in the graph rather than cleaning it in pandas:
 
 - A book-derived price should be invalid when the relevant side or depth is
   missing.
 - A fair value should be invalid when a reference venue is too wide, empty, or
-  otherwise not trustworthy.
-- A `Cond` is valid only when its condition and selected branch are valid. The
-  unselected branch does not affect output validity.
-- `Cond(condition, signal_if_true, Invalid())` is the standard way to make a
-  Signal disappear outside a regime.
-- `Expression` supports lazy `if(condition, true_value, false_value)`, so an
-  invalid unselected branch does not make the expression invalid.
+  otherwise untrustworthy.
+- `Cond(condition, signal_if_true, Invalid())` makes a Signal disappear
+  outside a regime; the unselected branch does not affect validity. The same
+  holds for `Expression`'s lazy `if(condition, true_value, false_value)`.
 
-Example spread-filtered midpoint:
+Spread-filtered midpoint (also available as `SpreadFilteredMidpointFitSignal`):
 
 ```python
 from algo_trading.signals import BookField, Cond, Expression, Invalid, Midpoint
@@ -61,59 +54,55 @@ spread_ok = Expression("(s1 - s0) * 2 / (s1 + s0) <= 0.01", [bid, ask])
 fair_value = Cond(spread_ok, Midpoint(instrument), Invalid())
 ```
 
-The same construction is available as
-`SpreadFilteredMidpointFitSignal` in `algo_trading.fit_signals.book`.
-
 ## Fit Signals
 
-Common compositions live in
-[`algo_trading.fit_signals`](../../src/algo_trading/fit_signals). A fit
-signal:
-
-- annotates a Signal with metadata for fitting, such as whether it is
-  price-centered or zero-centered.
-- may encode a standard recipe, wrapping lower-level Signals in a small
-  parameterized class; `get_signal()` returns the concrete graph.
+[`algo_trading.fit_signals`](../../src/algo_trading/fit_signals) wraps a
+Signal with fitting metadata (price-centered or zero-centered) and a stable
+feature name; recipes wrap a parameterized graph. `get_signal()` returns the
+concrete graph.
 
 ### Annotation-Only Fit Signals
 
-Fitting metadata and a stable feature name around one underlying Signal:
-
-- `MidpointFitSignal`: wraps `Midpoint` for one instrument.
-- `PriceForNotionalFitSignal`: size-aware book price for a target quote
-  notional, backed by `PriceForNotional`. `max_depth_bps` ignores far-away
-  levels and adds `_d<bps>` to the feature name. It defaults to 25; pass
-  `None` to walk the whole book.
-- `PriceForSizeFitSignal`: size-aware book price for a target base quantity,
-  backed by `PriceForSize`, with the same `max_depth_bps` and default.
-- `PriceForRestingQuantityFitSignal`: book price inferred from resting quantity
-  across one or more levels, backed by `PriceForRestingQuantity`. The underlying
-  signal requires `max_depth_bps`, and can optionally cap resting quantity with
-  `max_size`.
+- `MidpointFitSignal`: `Midpoint` for one instrument.
+- `PriceForNotionalFitSignal`: `PriceForNotional` for a quote notional.
+- `PriceForSizeFitSignal`: `PriceForSize` for a base quantity.
+- `PriceForRestingQuantityFitSignal`: `PriceForRestingQuantity`; requires
+  `max_depth_bps`, optional `max_size` cap.
 
 ### Construction Recipes
 
-These build a nontrivial graph from lower-level Signals:
-
-- `SpreadFilteredMidpointFitSignal`: midpoint that becomes invalid when the
-  relative spread is too wide.
+- `SpreadFilteredMidpointFitSignal`: midpoint, invalid when the relative
+  spread is too wide.
 - `StaticRatioRelativePriceFitSignal`: traded-instrument price adjusted by a
-  fixed ratio to a reference instrument. Both book walks are limited by
-  `max_depth_bps`, which defaults to 25 and adds `_d<bps>` to the feature name.
-- `AutoRatioRelativePriceFitSignal`: traded-instrument price adjusted by an
-  observed ratio to a reference instrument, with the same `max_depth_bps`.
-- `EventWeightedEMATradePriceFitSignal`: event-clocked, quantity-weighted trade
-  price EMA.
+  fixed ratio to a reference instrument.
+- `AutoRatioRelativePriceFitSignal`: same, with an observed ratio.
+- `EventWeightedEMATradePriceFitSignal`: event-clocked, quantity-weighted
+  trade price EMA.
 - `VolumeClockedEMATradePriceFitSignal`: trade price EMA whose decay advances
   by observed volume.
 - `CumulativeTradeVolumeFitSignal`: accumulated trade volume over the sampled
   window.
 
+### Depth Limits
+
+- `PriceForNotionalFitSignal`, `PriceForSizeFitSignal`, the relative-price fit
+  signals, and the `get_pfn_signals`, `get_pfs_signals`, and relative-price
+  helpers in `algo_trading.signal_families` default to `max_depth_bps=25` and
+  add `_d<bps>` to the feature name. Pass `None` to walk the whole book.
+- The raw `PriceForNotional` and `PriceForSize` Signals default to no limit.
+  Set `max_depth_bps` on thin books: without it, a stray far-away order can
+  dominate the walk, and `invalid_if_out_of_size=True` does not help because
+  the stray order counts as depth. Limit semantics are in
+  [SIGNALS.md](../../crates/signals/SIGNALS.md#depth-limits).
+- Large walks on deep books can reach past 25 bps and get priced at the limit;
+  pass a wider limit or `None` for those sizes.
+
 ## Common Recipes
 
 ### Spread-Gated Baseline Price
 
-Use as a PnL mark signal or as the current price column in a fit:
+A PnL mark signal or the current-price column in a fit; emits midpoint while
+the relative spread is at most 1%, otherwise invalid:
 
 ```python
 from algo_trading.fit_signals import SpreadFilteredMidpointFitSignal
@@ -124,12 +113,7 @@ baseline = SpreadFilteredMidpointFitSignal(
 ).get_signal()
 ```
 
-This emits midpoint while the relative spread is at most one percent, otherwise
-it is invalid.
-
 ### Fixed-Notional Cross-Venue Fair Value
-
-Use fixed-notional book prices when displayed size matters:
 
 ```python
 from algo_trading.signals import LinearCombination, PriceForNotional
@@ -137,43 +121,19 @@ from algo_trading.signals import LinearCombination, PriceForNotional
 fair_value = LinearCombination(
     weights=[0.7, 0.3],
     signals=[
-        PriceForNotional("COINBASE.MONUSD", 10_000, metric="mean"),
-        PriceForNotional("BINANCE.MONUSDTP", 10_000, metric="mean"),
+        PriceForNotional("COINBASE.MONUSD", 10_000, metric="mean", max_depth_bps=25),
+        PriceForNotional("BINANCE.MONUSDTP", 10_000, metric="mean", max_depth_bps=25),
     ],
 )
 ```
 
-- `PriceForNotional` defaults to `invalid_if_out_of_size=True`. Set it to
-  `False` to fall back to the outermost available level instead of becoming
-  invalid.
-- On thin books, set `max_depth_bps` on `PriceForNotional` or
-  `PriceForSize`: levels more than that many basis points from the best level
-  are ignored. Without it, a stray far-away order can dominate the walk; for
-  example, a 2-cent bid behind about $1,000 of real XAUt0 depth priced a
-  $1,000 sale near zero.
-  - `invalid_if_out_of_size=True` alone does not protect against this: a
-    large enough stray order counts as available depth.
-  - Depth missing inside the limit makes the signal invalid. With
-    `invalid_if_out_of_size=False`, it is priced at the limit when the limit
-    cut off a level, as in `PriceForRestingQuantity`.
-  - If the book simply ends inside the limit, it is priced at the last level,
-    as without a limit; the limit changes nothing unless it excludes a level.
-
-```python
-PriceForNotional("KURU.XAUT0USDC", 1_000, metric="mean", max_depth_bps=25)
-```
-
-- `PriceForNotionalFitSignal`, `PriceForSizeFitSignal`, the relative-price
-  fit signals, and the `get_pfn_signals`, `get_pfs_signals`, and
-  relative-price helpers in `algo_trading.signal_families` default to
-  `max_depth_bps=25`, so their feature names carry `_d25`.
-- Large walks on deep books can reach past 25 bps (50k MON walks often do),
-  and that depth is then priced at the limit. Pass a wider limit for those
-  sizes, or `max_depth_bps=None` to walk the whole book.
+`PriceForNotional` defaults to `invalid_if_out_of_size=True`; set `False` to
+fall back to the outermost available level instead.
 
 ### Event-Weighted Recent Trade Price
 
-Use when trades, not time, should drive the update:
+Trades, not time, drive the update (`WeightedEMA` over trade price and
+quantity impulses):
 
 ```python
 from algo_trading.fit_signals import EventWeightedEMATradePriceFitSignal
@@ -184,12 +144,10 @@ recent_trade_price = EventWeightedEMATradePriceFitSignal(
 ).get_signal()
 ```
 
-This composes trade price and trade quantity impulses with `WeightedEMA`.
-
 ### Relative Price Adjustment
 
-Use relative-price recipes when a reference instrument should explain moves in
-the traded instrument:
+Applies the reference instrument's move (current price vs a short EMA) to a
+short EMA of the traded instrument:
 
 ```python
 from algo_trading.fit_signals import StaticRatioRelativePriceFitSignal
@@ -204,31 +162,18 @@ relative = StaticRatioRelativePriceFitSignal(
 ).get_signal()
 ```
 
-The recipe compares the current reference price to a short EMA of that
-reference, then applies the reference move to a short EMA of the traded
-instrument.
-
 ## When To Add A New FitSignal
 
-Add a Python `FitSignal` when a graph is useful for fitting and should have a
-stable feature name or metadata. It needs no new Rust Signal if composition
-can express it. Good candidates:
-
-- a recurring book-price recipe with standard parameters.
-- a feature that needs `price_centered=True` or `False` metadata for fitting.
-- a multi-Signal construction that would otherwise be copied across scripts.
-
-Keep bespoke experiment code in a research script until the pattern repeats.
+Add a Python `FitSignal` (no Rust needed) when a composed graph recurs across
+scripts, needs a stable feature name, or needs `price_centered` metadata. Keep
+one-off experiment code in a research script until the pattern repeats.
 
 ## When To Add A New Rust Signal
 
-Only when existing pieces cannot express the behavior cleanly, that is,
-composition would hide important state, need custom callback timing, or be
-harder to reason about than a named component. Common reasons:
+Only when composition cannot express the behavior cleanly:
 
 - it needs direct access to raw book, trade, blockchain, or packet metadata.
 - it has state that must update at a specific callback phase.
 - the composed graph would be very large or easy to misuse.
-- the behavior is reusable enough to deserve a named validated config type.
 
 Then follow [Writing A New Signal](writing-a-new-signal.md).

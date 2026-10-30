@@ -21,9 +21,7 @@ venue.
   `LIGHTER.MONUSDCP`. See [Instruments](../reference/instruments.md).
 - **Venue parsing happens before the Engine.** Recorders write segments and
   the live stream; replay readers turn segments (Avro files) into normalized
-  `MarketDataPacket`s. Avro parsing is outside `MarketDataEngine`, so
-  profiling at the engine boundary measures signal and feed work, not file
-  parsing.
+  `MarketDataPacket`s, so engine-boundary profiling excludes file parsing.
 - **A packet is the atomic ordering boundary.** One source message or chain
   transaction can produce several updates in the same packet. Update families:
   book snapshots, level updates, order-by-order updates, public trades, and
@@ -32,8 +30,7 @@ venue.
   [Market Update Types](../architecture/market-update-types.md).
 - **One Feed per instrument.** `MarketDataEngine` owns a `Feed` per requested
   instrument; signals subscribe to its book and trade callbacks. Replay,
-  simulation, signal sampling, and live trading all use this same path, so
-  they see the same book state an actor would see live.
+  simulation, signal sampling, and live trading all use this path.
 - How a consumer seeds its book, and when it can trust it:
   [Market Data Feeds](../architecture/market-data-feeds.md) and
   [Feed Validity](../architecture/feed-validity.md). Replay vs live:
@@ -41,9 +38,6 @@ venue.
   [Feed Replay](../core-workflow/feed-replay.md).
 
 ## Venue Feed Models
-
-The feed model decides how book and trades relate in time, which drives the
-corrections in the later sections.
 
 - **Coalesced level books (centralized venues).** Binance, Bybit, Coinbase,
   Databento, HelloTrade, Hyperliquid, Lighter, and OKX.
@@ -53,9 +47,6 @@ corrections in the later sections.
   - Public trades arrive on a separate stream, so a trade can arrive before
     the book update that removes or reduces its level.
     [Adjusting Books for Trades](#adjusting-books-for-trades) closes that gap.
-  - Hyperliquid is a variant: its `l2Book` feed is snapshot/block oriented
-    rather than a throttled depth stream; do not assume it behaves like the
-    CEX depth streams.
 - **Order-by-order books (on-chain CLOBs).** Crystal, Drake, Kuru, KURU2, and
   Perpl.
   - The book is rebuilt from individual order create, change, cancel, and
@@ -85,43 +76,38 @@ Trades are separate messages, except on chain, where a fill arrives combined
 with the order change it causes.
 
 The centralized venues differ mainly in whether a listener that joins late
-ever gets a book image. The table groups them that way: a venue snapshot in
-every book message, an image every minute, or a venue snapshot on subscribe
-only. An image is only as deep as the subscription (whole book on Coinbase
-and Lighter, top 20 on Hyperliquid), so "every message" does not mean "whole
-book"; see [How far a book reaches](#how-far-a-book-reaches).
+ever gets a book image; the table groups them that way. An image is only as
+deep as the subscription, so "every message" does not mean "whole book"; see
+[How far a book reaches](#how-far-a-book-reaches).
 
-| Venue | Venue channels | Book messages | Book image sent | Book msgs/s | Trades/msg |
-| --- | --- | --- | --- | --- | --- |
-| Databento | `MBP-1` and `Trades` | A venue snapshot of the best bid and ask, every time | Every book message | Not measured | One |
-| HelloTrade | `orderbook` and `trades` | A venue snapshot of about 10 levels a side, every time | Every book message | About 0.2 on BTC | One |
-| Hyperliquid | `l2Book`, `bbo`, and `trades` | A venue snapshot of the top 20 levels a side, every time. `bbo` reaches listeners as a status message with no prices | Every book message | About 4 on ETH, 2 on MON | Several |
-| Binance | `<symbol>@depth@100ms` and `<symbol>@trade`, with a REST depth snapshot (`<symbol>@depth20@100ms` with `book_stream: partial`, and before the diff stream) | Level deltas against the REST snapshot; the recorder adds an image of its whole book every minute (the partial stream: a venue snapshot of the top 20 levels a side, every time) | On start, after a lost diff, and every minute (partial: every book message) | At most 10; about 9 on ETH perp, 3 on MON perp, measured on the partial stream | One |
-| Bybit | `orderbook.<depth>.<symbol>` at depths 1, 50, 200 and 1000, and `publicTrade.<symbol>` | Each depth: one venue snapshot, then level deltas. The recorder merges the depths into one book and records the level changes to it, plus an image of it every minute. Before 2026-10-29: `orderbook.50` alone | On start, when a depth deeper than 1 restarts, and every minute (before 2026-10-29: on subscribe only) | About 65 merged changes on BTC perp, 50 on ETH perp, 12 on MON perp | Several |
-| Coinbase | `level2`, `market_trades`, and `heartbeats` | One venue snapshot of the whole book, then level deltas. The venue guarantees delivery of book updates | On subscribe only | About 15 on ETH, 4 on MON | Several, batched on a short interval |
-| Lighter | `order_book/{market_index}` and `trade/{market_index}` | One venue snapshot of the book, not capped by the subscription, then level deltas | On subscribe only | About 15 on ETH, 1 on MON | Several, with liquidations in the same message |
-| OKX | `books` and `trades` | One venue snapshot of 400 levels a side, then level deltas. Before 2026-07-04 the recorder used `books5`: a venue snapshot of 5 levels a side every time | On subscribe only | About 10 on ETH swap, 3 on MON swap | Several |
+| Venue | Venue channels | Book messages | Book image sent | Trades/msg |
+| --- | --- | --- | --- | --- |
+| Databento | `MBP-1` and `Trades` | A venue snapshot of the best bid and ask, every time | Every book message | One |
+| HelloTrade | `orderbook` and `trades` | A venue snapshot of about 10 levels a side, every time | Every book message | One |
+| Hyperliquid | `l2Book`, `bbo`, and `trades` | A venue snapshot of the top 20 levels a side, every time. `bbo` reaches listeners as a status message with no prices | Every book message | Several |
+| Binance | `<symbol>@depth@100ms` and `<symbol>@trade`, with a REST depth snapshot (`<symbol>@depth20@100ms` with `book_stream: partial`) | Level deltas against the REST snapshot; the recorder adds an image of its whole book every minute (partial stream: a venue snapshot of the top 20 levels a side, every time) | On start, after a lost diff, and every minute (partial: every book message) | One |
+| Bybit | `orderbook.<depth>.<symbol>` at depths 1, 50, 200 and 1000, and `publicTrade.<symbol>` | Each depth: one venue snapshot, then level deltas. The recorder merges the depths into one book and records the level changes to it, plus an image of it every minute | On start, when a depth deeper than 1 restarts, and every minute | Several |
+| Coinbase | `level2`, `market_trades`, and `heartbeats` | One venue snapshot of the whole book, then level deltas. The venue guarantees delivery of book updates | On subscribe only | Several, batched on a short interval |
+| Lighter | `order_book/{market_index}` and `trade/{market_index}` | One venue snapshot of the book, not capped by the subscription, then level deltas | On subscribe only | Several, with liquidations in the same message |
+| OKX | `books` and `trades` | One venue snapshot of 400 levels a side, then level deltas | On subscribe only | Several |
 
-Rates are from 2026-10-24 recordings, except Bybit's (its merged recorder on
-2026-10-29). A recorder restart also resubscribes, which brings a new venue
-snapshot; see
+A recorder restart also resubscribes, which brings a new venue snapshot; see
 [How each venue seeds](../architecture/market-data-feeds.md#how-each-venue-seeds).
 
 **Trades.** Details the table has no room for:
 
 - Coinbase's trade `side` is the maker side, not the aggressor's; replay
   inverts it (`coinbase::TRADE_SIDE`).
-- Not every trade a venue sends printed on its order book. Binance's USD-M
-  trade stream sends about 8 trades a minute per symbol with trade type
-  `X: NA` and zero price and size; Lighter sends deleveraging records at a
-  zero price. Recorders archive every trade; the normalizer drops the ones
-  that did not print, so replay and the live stream agree. Two rules:
+- Not every trade a venue sends printed on its order book (Binance `X: NA`
+  trades with zero price and size, Lighter deleveraging records at a zero
+  price). Recorders archive every trade; the normalizer drops the ones that
+  did not print, so replay and the live stream agree:
   - Any trade without a positive price and size, on every level venue
-    (`level_events::is_print`), since a signal would take its price as real.
+    (`level_events::is_print`).
   - A Binance trade whose archived `tradeType` is not `MARKET`
-    (`level_events::is_book_trade_type`), which catches `INSURANCE_FUND` and
-    `ADL` trades that do carry a price. Recordings from before 2026-10-26
-    hold no trade type, so only the first rule applies to them.
+    (`level_events::is_book_trade_type`), e.g. `INSURANCE_FUND` and `ADL`.
+    Recordings from before 2026-10-26 hold no trade type, so only the first
+    rule applies to them.
 
   [Binance Streams](../reference/binance-streams.md) lists every Binance field
   and what the recorder does with it.
@@ -132,17 +118,14 @@ snapshot; see
 
 **Bybit's merged book.**
 
-- Bybit sends its book at fixed depths, each on its own cadence: 1 level
-  every 10 ms, 50 every 20 ms, 200 every 100 ms, 1000 every 200 ms.
+- Bybit sends its book at fixed depths, each on its own cadence (shallower
+  is faster: 1 level every 10 ms, 1000 every 200 ms).
 - The recorder subscribes to all four, keeps each depth's book as sent, and
   takes each price from the most recently generated book, by Bybit's `seq`,
-  that reaches it (`bybit::merged_book`). Deep levels change five times a
-  second; the top of the book every 10 to 20 ms.
-- No depth shows Bybit's Retail Price Improvement (RPI) orders, which fill
-  only against retail orders from Bybit's own interface. The recorder leaves
-  out the separate `orderbook.rpi` stream: RPI is up to half the size at the
-  best price on BTC and ETH spot and most of it on MON, but not liquidity an
-  API order can take.
+  that reaches it (`bybit::merged_book`).
+- The recorder leaves out the separate `orderbook.rpi` stream: Retail Price
+  Improvement orders fill only against Bybit's own retail interface, not
+  against an API order.
 
 **On-chain venues** send order updates, plus a book snapshot the recorder
 builds itself (marked `"recorder": true`, holding each order) when it starts,
@@ -157,42 +140,13 @@ when a market joins, and on every UTC minute:
 
 ### How far a book reaches
 
-The venue sets the number of levels; how far they reach from the midpoint
-depends on the symbol. Levels a side, and the distance of the farthest level
-from the midpoint:
-
-| Venue | BTC | ETH | MON |
-| --- | --- | --- | --- |
-| Binance perp | 5,900 to 9,900; the 1,000th about 16 bps; bids reach near zero | 4,900 to 8,700; the 1,000th about 47 bps; bids reach near zero | 660 bids and 1,000 asks; bids reach near zero |
-| Binance spot | 1,100 to 1,800; the 1,000th about 25 to 130 bps; bids reach about 4,500 bps | 1,100 to 2,000; the 1,000th about 80 to 140 bps; bids reach about 4,500 bps | Not recorded |
-| Bybit perp | 1,000, about 25 bps | 1,000, about 60 bps | 572 bids and 1,000 asks; bids reach about 8,800 bps |
-| Bybit spot | 1,000, about 75 to 90 bps | 1,000, about 105 to 145 bps | 321 bids and 1,000 asks; bids reach about 9,900 bps |
-| Coinbase | about 20,500; bids reach near zero | 6,500 bids and 13,100 asks; bids reach near zero | 450 bids and 800 asks; bids reach about 7,700 bps |
-| Hyperliquid perp | 20, about 2 bps | 20, about 8 bps | 20, about 15 to 19 bps |
-| Lighter perp | 385 or more, 1,200 bps or more | 290 or more, 500 bps or more | 22 or more, 460 bps or more |
-| OKX swap | 400, about 7 bps | 400, about 17 bps | 400, about 2,100 to 2,800 bps |
-| OKX spot | 400, about 16 to 21 bps | 400, about 32 to 37 bps | 340 to 400, about 4,500 to 9,500 bps |
-
-Where the figures come from:
-
-- 2026-10-24 recordings, except Binance and Bybit.
-- Coinbase and OKX: the venue snapshot from the recorder's last subscribe.
-- Lighter: sent no venue snapshot in the window, so only levels that changed
-  are counted; lower bounds.
-- Bybit: its merged recorder's minute images on 2026-10-29.
-- Binance: the recorder's minute images, 22:00 to 22:30 UTC on 2026-10-28.
-  Past the REST snapshot's 1,000 levels an image holds only levels a diff has
-  set since, so counts and reach there are lower bounds. Partial-stream
-  recordings (until 2026-10-28) hold 20 levels a side: about 1 bp on BTC and
-  ETH perp and 90 bps on MON perp.
-
-What the Engine keeps:
+How many levels each venue sends is in the table above. How far they reach
+depends on the symbol: Hyperliquid's 20 levels span only a few bps on BTC and
+ETH, while Binance and Coinbase books reach far from the midpoint.
 
 - Replay and the strategy keep a level venue's book only within
   `max_book_depth_bps` of the midpoint, 200 bps by default; see
-  [Feed settings](strategies/README.md#feed-settings). Binance books, and
-  Coinbase, Lighter, and OKX MON books, are therefore much shallower than the
-  venue sends.
+  [Feed settings](strategies/README.md#feed-settings).
 - Databento resolves to `SourceExchange::Other`: not capped, does not wait
   for a book image, applies no trade to its book.
 - HelloTrade: not capped, but waits for a book image and applies leading
@@ -212,12 +166,9 @@ What the Engine keeps:
 
 ## Adjusting Books for Trades
 
-**Why.** On coalesced level-book venues, a trade print is effectively real
-time, but the book that reflects it is only published on the next throttled
-update. In between, signals reading the last published book see displayed
-liquidity a trade has already consumed. Applying the trade to the local book
-keeps research, replay, signal sampling, and strategy logic closer to the
-tradable state.
+**Why.** On coalesced level-book venues the trade print arrives before the
+throttled book update that reflects it, so the last published book shows
+liquidity the trade already consumed.
 
 **Behavior.** `MarketDataEngine` applies the trade to the feed's book before
 dispatching the trade callback:
@@ -229,9 +180,7 @@ dispatching the trade callback:
   the venue matched them first. This is the order-by-order trade rule (see
   [Removing Stale Orders](#removing-stale-orders-in-order-by-order-sources))
   applied to whole levels, so it also removes any bid above a trade or ask
-  below it. These removals are not reported or logged: a trade printing
-  through the touch is the expected gap on these venues, not a missed
-  message.
+  below it. These removals are expected on these venues and not logged.
 - When the correction changes the book, the engine dispatches the trade
   callback, then a synthetic book callback so book subscribers refresh from
   the cleaned `Feed`. The synthetic `FeedBookUpdate` has `is_synthetic = true`
@@ -245,10 +194,9 @@ dispatching the trade callback:
 
 **Where it applies** (`SourceExchange::trades_lead_the_book`):
 
-- On: `BINANCE`, `BYBIT`, `HELLOTRADE`, `LIGHTER`, `OKX`, where timing
-  analysis shows trades reliably lead the next matching book reduction.
-- Off: Coinbase and Hyperliquid, where the leading-trade pattern is less
-  consistent; Databento (see [How far a book reaches](#how-far-a-book-reaches)).
+- On: `BINANCE`, `BYBIT`, `HELLOTRADE`, `LIGHTER`, `OKX`, where trades
+  reliably lead the next matching book reduction.
+- Off: Coinbase, Hyperliquid, and Databento.
 - Not needed: order-by-order venues (Kuru, KURU2, Perpl, Drake, Crystal),
   whose updates already carry the book change.
 

@@ -36,8 +36,7 @@ MarketDataUpdatePayload
     no variants yet
 ```
 
-`OrderLifecycle` is an empty enum: archived venue lifecycle events are not all
-exposed to the Engine.
+`OrderLifecycle` is an empty enum.
 
 ## Shared book types
 
@@ -59,9 +58,8 @@ multi-level source update produces one callback, not one per level.
   live publisher convert it to aggressor side.
 - HelloTrade and unknown-side Databento records need direction inference; see
   [Live recording setup](../../crates/market_data/RECORDER_SETUP.md).
-- A `TradeOrderUpdate` carries both a book change and a trade. Kuru, KURU2,
-  Perpl, Drake, and Crystal use typed variants, so consumers can read the
-  shared book or trade view without duplicating the event.
+- A `TradeOrderUpdate` carries both a book change and a trade (typed
+  variants per on-chain venue).
 
 ## Source fields
 
@@ -69,8 +67,7 @@ multi-level source update produces one callback, not one per level.
   writer sequence, source sequence, and message ID.
 - Typed venue payloads keep more where implemented: raw prices and sizes,
   owner IDs, chain attributes.
-- Do not infer a field from a proposed class hierarchy. The references are the
-  Rust type and the venue Avro schema; see
+- The references are the Rust type and the venue Avro schema; see
   [Storage and replay specification](../../crates/market_data/SPEC.md).
 
 ## Venue mapping
@@ -94,12 +91,7 @@ multi-level source update produces one callback, not one per level.
 
 Venue notes:
 
-- **Crystal** decodes order-by-order events from `OrdersUpdated` and `Fill`
-  logs (each carries the maker order id) and seeds replay from per-order
-  snapshots built by walking the contract's FIFO order queues. The aggregate
-  `Trade` log is dropped in favor of per-`Fill` trades.
-- **KURU2** decodes packed `BookUpdatesPacked` and `TradesPacked` records and
-  `PassiveBandUpdated` logs.
+- **KURU2**:
   - An active trade record carries the maker order's remaining size, so it
     reduces that order; a zero remainder removes the whole order, dust
     included. Its `TradeOrderUpdate::Kuru2` also carries the trade id, maker
@@ -108,24 +100,14 @@ Venue notes:
     `passive-bid-<lowPrice>` and `passive-ask-<lowPrice>`, recomputed from
     each band update, so a passive fill only prints the trade.
   - `minSizeAfterBlock` stale-size caps are not modelled.
-- **Perpl** lifecycle records can give reconstruction context without becoming
-  public trades.
 
 ## Removal of stale orders and levels
 
 No venue publishes a crossed book, so anything resting through the other side
-is something a consumer missed the removal of. On an order-by-order venue a
-missed cancel would otherwise persist forever: the venue never resends its
-book, and the recorder's minute book snapshots come from its own state. Both
-venue kinds repair this from the evidence they send: order-by-order venues
-from trades and resting orders, level venues from their own level deltas.
-
-The repair leaves the book slightly wrong in the meantime. It does not
-recover the missing event or prove an archive complete, and a stale order can
-linger until a later trade or resting order crosses its price. In practice
-that is minor: the book heals on that update, and the missed order could not
-have traded at the observed prices anyway. Raw archived events and existing
-book snapshots and statistics do not change.
+is something a consumer missed the removal of. Both venue kinds repair this
+from the evidence they send: order-by-order venues from trades and resting
+orders, level venues from their own level deltas. A stale order can linger
+until a later update crosses its price; raw archived events do not change.
 
 ### From orders and trades, on order-by-order venues
 
@@ -141,30 +123,18 @@ signal sampling, simulation, and live trading remove the same orders:
 | An ask left resting (placed, moved, resized, or partly filled) | Bids above P |
 | A bid left resting | Asks below P |
 
-- Example: a trade or new ask at 100 removes bids at 101 and 102 and keeps
-  bids at 100 and below; a trade or new bid at 100 removes asks at 98 and 99
-  and keeps asks at 100 and above.
-- Every order at each affected price goes.
+- Every order at each affected price goes. Comparisons are strict: orders at
+  P stay, and a locked book is left alone.
 - For a fill carrying its maker's book change, P is the maker's resting price,
-  not the print: a Perpl fill can print below the bid it fills, and judging by
-  the print would remove the maker's own order. A bare trade has only its
-  print.
-- Comparisons are strict: orders at P stay, and a locked book is left alone.
+  not the print (a Perpl fill can print below the bid it fills).
 - A cancel or a full fill leaves nothing resting and removes nothing.
-- A fill's trade price is applied with the maker's book change, so the book
-  cycle for the fill already shows the repaired book. A trade without a book
-  change (a KURU2 passive fill, or a fill on an order the recorder does not
-  know) that removes stale orders is followed by a synthetic book cycle
-  carrying the removal. A synthetic book cycle only ever follows a trade that
-  changed the book.
-- The exchange simulator keeps its own book for queue positions and applies
-  the same rule, so a stale order cannot reject a simulated post-only order or
-  take a fill after the feed dropped it.
+- A trade without a book change (a KURU2 passive fill, or a fill on an order
+  the recorder does not know) that removes stale orders is followed by a
+  synthetic book cycle carrying the removal.
+- The exchange simulator applies the same rule to its own book.
 
-No update is published for a removal; each consumer works it out from the
-same updates. The live runtime prints each removal and writes it to the
-strategy log as a `WARN` line, which the viewer's log pane shows (and "Errors
-only" keeps):
+No update is published for a removal; each consumer works it out. The live
+runtime logs each removal as a `WARN` line in the strategy log:
 
 ```text
 feed KURU.MONUSDC removed 1 stale bid (20 at 0.0215) crossed by a trade at 0.0213
@@ -185,23 +155,15 @@ does not rest through it:
 - Comparisons are strict, so a locked book is left alone; a delta that leaves
   its level empty proves nothing.
 - Whole levels go, not orders, since an aggregate level names none.
-- **A batch is judged as a whole.** A batch is one venue message, and the
-  venue's book does not cross, so a batch that raises a bid through an ask
-  carries that ask's removal too. The batch is applied in full and only then
-  judged, so the rule only catches what the batch cannot explain (a level
-  whose removal never arrived). This makes the result independent of the
-  order the venue listed changes in, and keeps a routine market move from
-  being reported as a missed removal. Whether a level rests is read back from
-  the book, since a later delta in the batch may have emptied a level an
-  earlier one filled.
+- **A batch is judged as a whole.** A batch (one venue message) is applied in
+  full and only then judged, reading back from the book which levels rest, so
+  the rule only catches what the batch cannot explain, independent of the
+  order the venue listed changes in.
 - **A stale level never removes a fresh one.** Evidence only comes from levels
-  the batch itself rests, so what goes is the level the move left behind.
-- **Exception: a batch whose own levels cross** (no venue sends one; it says
-  both sides at once). Removing on it would take the levels the batch just
-  rested, nearest the touch, where a strategy prices, and leave a book that
-  no longer crosses, so the [crossed-book hold](feed-validity.md#crossed)
-  would not catch it. Such a batch is applied and left crossed, so the hold
-  does catch it.
+  the batch itself rests.
+- **Exception: a batch whose own levels cross** is applied and left crossed,
+  so the [crossed-book hold](feed-validity.md#crossed) catches it rather than
+  removing the levels nearest the touch.
 - A trade on a level venue proves nothing about which side is stale, and a
   book a snapshot seeds crossed is left to the crossed-book hold. (Separately,
   on venues whose trades lead the book, a trade clears the levels it printed
@@ -216,10 +178,8 @@ does not rest through it:
 feed COINBASE.BTCUSD removed 1 stale bid level (0.026 at 81453.3) crossed by an ask resting at 81440.69
 ```
 
-This is what repairs a level book that missed a removal. Without it the book
-stays crossed until the venue touches that price again, which for a level it
-only ever removes is never: Coinbase sends no periodic snapshot, so the
-crossed-book hold would hold the feed invalid indefinitely.
+Without this, a level book that missed a removal on a venue with no periodic
+venue snapshot (Coinbase) would stay crossed, and invalid, indefinitely.
 
 ### In recorders
 
@@ -238,11 +198,9 @@ removed.
   KURU2.MONUSDC: removed 1 stale order crossed by a trade at 0.0213
   ```
 
-- Kuru takes its evidence from each decoded event before applying it; KURU2
-  and Crystal remove inside the book that replay shares.
-- A KURU2 passive band is not removed: one on-chain band state gives its
-  depth on both sides and each band update replaces it whole, so a consumer's
-  feed may drop that depth until the band's next update restores it.
+- A KURU2 passive band is not removed in the recorder (each band update
+  replaces it whole); a consumer's feed may drop that depth until the band's
+  next update.
 - A Perpl order removed this way is remembered like an expired one, so a later
   change request naming it still finds its side.
 

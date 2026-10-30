@@ -1,11 +1,10 @@
 # Fitting A Model
 
-How to fit a valuation: a signal that signal sampling, strategy simulation, and
-live strategies can all run. For researchers turning a sample table into a
-strategy input.
+How to turn a sample table into a valuation: a signal that signal sampling,
+strategy simulation, and live strategies can all run.
 
-The core rule: fit on values produced by the same signal graph that will run in
-simulation and live trading. Research code may choose columns and fit
+The core rule: fit on values produced by the same signal graph that runs in
+simulation and live trading. Research code chooses columns and fits
 coefficients, but the final valuation must be ordinary signals such as
 `LinearCombination`, `Expression`, `Cond`, and book/trade source signals.
 
@@ -22,44 +21,26 @@ coefficients, but the final valuation must be ordinary signals such as
 
 ## Choose Inputs
 
-Define the prediction problem:
-
 - traded instrument, for example `KURU.MONUSDC`.
-- one or more reference instruments, for example `COINBASE.MONUSD` or
-  `BINANCE.MONUSDTP`.
+- reference instruments, for example `COINBASE.MONUSD` or `BINANCE.MONUSDTP`.
 - sampling event: book update, trade, clock, or end-of-packet signal move.
 - target horizon: fixed time, trade count, volume, BBO move count, or another
   signal threshold.
 
-Prefer price-like features that are well-defined in the market regimes the
-strategy trades. If a reference book is sometimes empty or extremely wide,
-encode that as signal validity rather than cleaning it away in pandas.
+If a reference book is sometimes empty or extremely wide, encode that as
+signal validity rather than cleaning it away in pandas.
 
 ## Build Candidate Signals
 
-Use `algo_trading.fit_signals` when a standard recipe exists. A `FitSignal`
-wraps a concrete signal graph plus fitting metadata, most importantly whether
-the feature is price-centered; price-centered features can be converted to
-deltas against the fit instrument midpoint before regression.
-
-| Recipe | Feature |
-| --- | --- |
-| `SpreadFilteredMidpointFitSignal` | Midpoint, invalid when the relative spread is wider than a threshold. |
-| `PriceForNotionalFitSignal` | Size-aware book price for a quote notional. |
-| `PriceForSizeFitSignal` | Size-aware book price for a base quantity. |
-| `PriceForRestingQuantityFitSignal` | Price implied by resting quantity across the top book levels, with a required maximum depth in bps. |
-| `StaticRatioRelativePriceFitSignal` | Reference price adjusted by a fixed traded/reference ratio. |
-| `AutoRatioRelativePriceFitSignal` | Reference price adjusted by an observed ratio. |
-| `EventWeightedEMATradePriceFitSignal` | Trade-price EMA clocked by trades. |
-| `VolumeClockedEMATradePriceFitSignal` | Trade-price EMA whose decay advances with observed volume. |
-
-When no recipe fits, compose lower-level signals directly: see
-[Use the Signal Library](signal-library.md) and
-[Signals](../../crates/signals/SIGNALS.md).
+Use a `FitSignal` recipe when one exists; see
+[Fit Signals](signal-library.md#fit-signals). Its price-centered metadata lets
+fitting convert the feature to a delta against the fit instrument midpoint
+before regression. Otherwise compose lower-level signals from
+[SIGNALS.md](../../crates/signals/SIGNALS.md).
 
 ## Build A Matrix
 
-A typical fit sample table contains:
+A typical sample table contains:
 
 - candidate feature signals.
 - a baseline current price for the fit instrument, usually a spread-filtered
@@ -68,13 +49,10 @@ A typical fit sample table contains:
 - context columns for inspecting bad rows, such as best bid/ask and trade
   impulses.
 
-Sampling controls which rows enter the matrix, not when the model runs: the
-converted valuation evaluates on every packet where its inputs change. Choose
-samplers that emphasize moments where the label is informative: trades, BBO
-changes, a useful clock cadence, or end-of-packet signal moves.
-
-`SignalSamplingSpec` infers feed instruments from the signals, samplers, and
-lookaheads:
+Samplers control which rows enter the matrix, not when the model runs: the
+valuation evaluates on every packet where its inputs change. Choose samplers
+where the label is informative: trades, BBO changes, a clock cadence, or
+end-of-packet signal moves.
 
 ```python
 from algo_trading.signal_sampling import (
@@ -107,14 +85,12 @@ spec = SignalSamplingSpec(
 )
 ```
 
-Set `init_ts` before `start_ts` when signals need warmup; EMA, Hold,
-relative-price, and clocked signals can otherwise start the run invalid or
-underinitialized.
+Set `init_ts` before `start_ts` so EMA, `Hold`, relative-price, and clocked
+signals warm up instead of starting invalid.
 
 ## Define Targets
 
-The usual target is the future price change from the current baseline, taken
-from lookahead columns:
+The usual target is the future price change from the current baseline:
 
 ```text
 target = future_fit_midpoint - current_fit_midpoint
@@ -122,8 +98,8 @@ target_bps = 10000 * (future_fit_midpoint - current_fit_midpoint)
              / current_fit_midpoint
 ```
 
-Keep the live signal graph causal: lookaheads are fitting labels and must never
-appear in the valuation an actor uses.
+Lookaheads are fitting labels and must never appear in the valuation an actor
+uses.
 
 ## Clean And Validate Rows
 
@@ -136,21 +112,18 @@ Check for:
 - duplicate or overly dense sampling around one market event.
 
 Dropping rows is fine for research, but recurring invalidity belongs in the
-signal graph, so simulation and live trading pause or avoid trading in the same
-regime. Example: `Cond(spread_ok, midpoint, Invalid())` for a spread-filtered
-fair value.
+signal graph (for example `Cond(spread_ok, midpoint, Invalid())`), so
+simulation and live trading pause in the same regime.
 
 ## Fit And Select
 
-- Start with a zero-intercept linear model unless there is a strong reason not
-  to; it converts to `LinearCombination` without a constant bias on fair value.
-- Validate out of sample against simple baselines:
-  - current fit-instrument midpoint.
-  - single-reference midpoint or fixed-notional price.
-  - prior fitted valuation.
-  - a no-trade simulation over the same period.
-- Select on both statistical quality and simulated behavior. A better target
-  fit is useless if it trades only in invalid market states or destabilizes
+- Start with a zero-intercept linear model; it converts to
+  `LinearCombination` without a constant bias on fair value.
+- Validate out of sample against simple baselines: current fit-instrument
+  midpoint, a single-reference midpoint or fixed-notional price, the prior
+  fitted valuation, and a no-trade simulation over the same period.
+- Select on both statistical quality and simulated behavior: a better fit is
+  useless if it trades only in invalid market states or destabilizes
   inventory.
 
 ## Convert Back To Signals
@@ -158,29 +131,24 @@ fair value.
 - For linear fits the valuation is usually a `LinearCombination` over the
   feature signals.
 - `algo_trading.fitting.fitted_delta_signal` turns fitted price-change weights
-  into a flattened delta signal; scripts add it to a baseline price signal to
-  get fair value.
-- Save with `algo_trading.fitting.save_signal`, with metadata recording:
-  - fit window.
-  - feature sample table path or job id.
-  - selected target horizon.
-  - row count after cleaning.
-  - selected coefficients or feature summary.
-  - instruments and market-data root used to produce the sample table.
+  into a flattened delta signal; add it to a baseline price signal to get fair
+  value.
+- Save with `algo_trading.fitting.save_signal`, with metadata recording the
+  fit window, sample table path or job id, target horizon, row count after
+  cleaning, coefficients or feature summary, and the instruments and
+  market-data root used.
 
 ## Analyze Valuation Quality
 
-Analyze the valuation over replayed market data, not only the cleaned training
-rows:
+Over replayed market data, not only the cleaned training rows:
 
 - inspect outliers and the packets or market states that produced them.
-- measure the share of replay time or sampled rows where it is invalid.
-- where possible, break invalidity down by dependency to find the source signal.
+- measure the share of time or rows where it is invalid, broken down by
+  dependency where possible.
 
 Recurring outliers or invalid periods usually expose signal-design quirks:
 depth fallbacks, spread filters, stale references, missing book levels, or
-clocked signals holding old values. Understand them before relying on the
-valuation in simulation or live trading.
+clocked signals holding old values.
 
 ## Simulate Before Promotion
 
@@ -188,30 +156,26 @@ valuation in simulation or live trading.
 2. Run out-of-sample strategy simulations.
 3. Inspect `actions.csv`, `responses.csv`, `states.csv`, and `result.json`.
 4. Compare PnL, closed USD, ending inventory, fill counts, and max position.
-5. Open interesting fills in Signal Viewer and confirm the valuation looked
-   sensible at the packet that caused the action.
+5. Open interesting fills in [Signal Viewer](signal-viewer.md) and confirm the
+   valuation looked sensible at the packet that caused the action.
 
-If the valuation is often invalid, confirm that the pause/resume behavior of
-the strategy's PnL mark signal and the actor valuation is intentional. The
-default PnL mark resume delay is in [Strategies](../concepts/strategies/README.md).
+If the valuation is often invalid, confirm the pause/resume behavior of the
+PnL mark signal and actor valuation is intentional; the PnL mark resume delay
+is in [Strategies](../concepts/strategies/README.md).
 
 ## Checklist
 
-Before treating a fit as usable:
-
 - the signal sampling spec can be regenerated from code.
 - output signals are the same signals the strategy uses.
-- feature invalidity is understood and documented.
-- valuation outliers and invalid-time percentage have been reviewed.
+- feature invalidity, valuation outliers, and invalid-time share have been
+  reviewed.
 - the selected target horizon has enough fulfilled lookaheads.
 - the fitted signal artifact has metadata.
 - the strategy simulation is out of sample relative to the fit window.
-- fixture or research outputs make the result easy to reproduce.
 
 ## Related Docs
 
 - [Quant Workflow](../quant-workflow.md)
-- [SignalSampling](signal-sampling.md)
-- [Use the Signal Library](signal-library.md)
+- [Signal Sampling](signal-sampling.md)
 - [Build A Strategy](build-a-strategy.md)
 - [Config Schema](../reference/config-schema.md)

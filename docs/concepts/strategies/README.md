@@ -5,36 +5,16 @@ machine (`StrategyMode`). For strategy authors and operators. Actor pricing is
 in [Actors](../actors.md); the Python workflow in
 [Build A Strategy](../../core-workflow/build-a-strategy.md).
 
-## Contents
-
-- [Overview](#overview)
-- [Strategy Config](#strategy-config)
-  - [Feed settings](#feed-settings)
-  - [Actor, Signal, and PnL monitor configs](#actor-signal-and-pnl-monitor-configs)
-- [Position Model](#position-model)
-- [PnL Monitor](#pnl-monitor)
-- [Strategy State Machine](#strategy-state-machine)
-- [Example: Two Instruments](#example-two-instruments)
-
 ## Overview
 
-A Strategy is the executable trading unit. It binds Actors, their valuation
-Signals, position and exposure limits, PnL controls, and runtime state into one
-config.
+A Strategy is the executable trading unit: Actors, their valuation Signals,
+position limits, the PnL monitor, and a runtime mode, in one config.
 
 - Python helpers build immutable config objects and generate Strategy JSON;
   Rust executes it in live trading or strategy simulation.
 - A Strategy can trade several instruments and tracks a position per
   instrument. Each Actor uses its own instrument's position, plus an optional
   [projected global position](../actors.md#global-position).
-- Subcomponents:
-  - `actors`: `Quoter` and `Aggressor` components that decide orders from a
-    valuation Signal and their parameters.
-  - `signals`: the Signal graph used by Actors and the PnL mark.
-  - Position and exposure settings.
-  - The PnL monitor.
-  - Runtime state: the mode that decides whether the Strategy trades normally,
-    only reduces risk, pauses, or stops.
 
 ## Strategy Config
 
@@ -53,10 +33,8 @@ The generated Strategy JSON fully specifies the Strategy. Top-level keys:
 | `pnl_mark_signal` | Optional Signal ID, or instrument-to-Signal-ID map. Without it, the runtime uses the first Actor valuation for each instrument. |
 | `pnl_monitor_params` | [PnL monitor](#pnl-monitor) parameters. |
 
-In Python, `Strategy` takes Actors, `pnl_monitor_params`, and optionally
-`pnl_mark_signal`, position settings, and `feed_settings`. It takes no
-`signals` parameter: it derives `signals` and `feeds` from the Actors and the
-PnL mark. See
+In Python, `Strategy` derives `signals` and `feeds` from the Actors and the PnL
+mark; it takes no `signals` parameter. See
 [Build A Strategy](../../core-workflow/build-a-strategy.md#configure-actors-and-strategy)
 for a full example.
 
@@ -74,69 +52,35 @@ beyond subscribing to it. The feeds themselves stay generated.
 #### `max_book_depth_bps`
 
 Venues that stream absolute level quantities (Binance, Bybit, Coinbase,
-Lighter, OKX) can send far more book than a Strategy prices against. Holding it
-is not free: every change near the touch shifts the side, and every read of the
-book copies it.
-
-- A Coinbase ETH-USD book runs to about 19,500 levels, the furthest beyond a
-  hundred times the midpoint.
-- A Binance book from the diff-depth recorder runs to thousands of levels. One
-  recorded from the 20-level partial stream, until 2026-10-28, is too shallow
-  for the cap to reach.
-
-Rules:
+Lighter, OKX) can send far deeper books than a Strategy prices against, and
+every book read copies them.
 
 - Levels further than `max_book_depth_bps` from the midpoint are dropped as
   they fall out of range. Default `200`; `0` keeps every level.
 - Order-by-order venues keep every level regardless: their levels carry the
   venue order ids the simulator queues against.
 - A side is left whole when it holds 20 levels or fewer, when the book is
-  one-sided (no midpoint), or when the book is crossed (distance from the
-  midpoint no longer grows steadily down a side).
+  one-sided (no midpoint), or when the book is crossed.
 
 **Raise it when the Strategy's Signals read deeper than it.**
 `PriceForNotional`, `PriceForSize` and `PriceForRestingQuantity` walk the book
-until they fill their target; one with a large `target_notional` and no
-`max_depth_bps` walks as far as it needs, which no venue bounds. Reading past
-the kept depth is not an error, it is a different answer.
-
-For scale: on Coinbase ETH-USD, 25 bps of depth was about 170 levels, while a
-Strategy marking a $250,000 notional on Coinbase MON-USD reaches past 400 bps.
-Set it wider than the deepest read and confirm against the simulation fixtures,
-which will show any price that moved.
+until they fill their target; without `max_depth_bps` a large target can walk
+past the kept depth and silently return a different answer. Set it wider than
+the deepest read and confirm against the simulation fixtures.
 
 `Strategy` and `SignalSamplingSpec` both take `feed_settings`, so a sample is
-taken against the same book depth the Strategy prices against:
-
-```python
-Strategy(
-    actors=[tight_quoter, depth_quoter],
-    pnl_monitor_params={...},
-    feed_settings={"COINBASE.ETHUSD": {"max_book_depth_bps": 200}},
-)
-```
+taken against the same book depth the Strategy prices against.
 
 ### Actor, Signal, and PnL monitor configs
 
-Actor config:
+An Actor config has a generated unique `id`, `type` (`Quoter` or
+`Aggressor`), `valuation` (the fair-value Signal ID), and the parameters in
+[Actors](../actors.md#shared-parameters) (Quoter-only ones under
+[Quoter](../actors.md#quoter), global-position ones under
+[Global Position](../actors.md#global-position)).
 
-- `id`: unique, generated by the Python helpers.
-- `type`: `Quoter` or `Aggressor`.
-- `valuation`: ID of the fair-value Signal.
-- `instrument`, `quantity`, `max_position`, `baseline_edge_bps`,
-  `prop_skew_entry`, `prop_skew_exit`: see
-  [Actors](../actors.md#shared-parameters).
-- Quoter only: `prop_maintain` (required), and optional `prop_improve`,
-  `price_change_mode`, `post_only`, `num_levels`, `level_spacing`; see
-  [Actors](../actors.md#quoter).
-- Either type: optional global-position parameters; see
-  [Actors](../actors.md#global-position).
-
-Signal config:
-
-- `id`: `SignalName:<deterministic_identifier>`.
-- `type`: the Signal family.
-- Signal-specific parameters passed to Signal initialization.
+A Signal config has `id` (`SignalName:<deterministic_identifier>`), `type`
+(the Signal family), and Signal-specific parameters.
 
 `pnl_monitor_params`:
 
@@ -152,8 +96,8 @@ Signal config:
   independent of account token balances.
 - It starts flat unless `starting_positions` says otherwise, e.g.
   `{"KURU.MONUSDC": -50_000}` starts short 50,000 MON on `KURU.MONUSDC`.
-- The account's actual base inventory is an implementation detail, but the
-  process must still hold enough base tokens to support spot DEX selling.
+- It is independent of the account's base inventory, but the account must
+  still hold enough base tokens to support spot DEX selling.
 
 `max_short_position` is the Strategy-level short limit, per instrument,
 counting working sell orders:
@@ -167,14 +111,9 @@ A new sell order must not make `ShortExposure > max_short_position`.
 instrument; a modify in flight counts once (see
 [Order Management](../order-management.md#what-actors-see)).
 
-**Objective.** Grow quote over time while controlling base inventory risk, by
-making positive expected value trades:
-
-- Sell base above fair value; buy base below it.
-- Skew future orders by inventory so the Strategy leans back toward flat: when
-  long it prefers selling, when short buying.
-- Never try to maximize base exposure. Base is the risk being managed; quote is
-  the asset being accumulated.
+**Objective.** Grow quote while controlling base inventory risk: sell base
+above fair value, buy below it, and skew by inventory back toward flat. Base is
+the risk being managed; quote is the asset being accumulated.
 
 ## PnL Monitor
 
@@ -200,17 +139,11 @@ HighWaterMark = max(HighWaterMark, CurrentPnL)
 Drawdown      = HighWaterMark - CurrentPnL
 ```
 
-Examples:
-
-- No starting position and no fills: `PnL = 0`.
-- Starting short 50,000 MON with launch mark `5.00` and current mark `5.50`:
-  the starting short has lost `25,000 USDC`.
-- Selling 1,000 MON at 5.60 with zero fee raises realized quote PnL by
-  `5,600 USDC` and lowers the position by 1,000 MON.
+Example: starting short 50,000 MON with launch mark `5.00` and current mark
+`5.50`, the starting short has lost `25,000 USDC`.
 
 The high-water mark is the maximum PnL since launch or since the operator last
-reset it from the UI. A reset accepts the current PnL as the new reference for
-drawdown.
+reset it from the UI; a reset makes the current PnL the drawdown reference.
 
 ### Drawdown thresholds
 
@@ -239,35 +172,21 @@ Transitions:
   `ReducePositionPaused`.
 - PnL mark valid again: the Strategy waits until it has stayed valid for
   `pnl_mark_resume_delay_seconds` (default 10; any invalid mark resets the
-  wait), then returns to the prior active state and requotes. This happens at
-  the deadline itself, in replay and live alike: if no packet or clock tick
-  runs a cycle then, one runs for it, with action trigger `pnl_mark_resume`.
+  wait), then returns to the prior active state and requotes at the deadline
+  itself, in replay and live alike; if no packet or clock tick lands then, a
+  cycle runs with action trigger `pnl_mark_resume`.
 - `Stopped` needs human review: an operator must change the mode before the
   Strategy submits new orders.
 - A live strategy process starts in `Stopped` unless `--initial-strategy-mode`
   says otherwise.
 
-```mermaid
-stateDiagram-v2
-    [*] --> Normal
-    Normal --> ReducePosition: drawdown >= drawdown_reduce
-    Normal --> Stopped: drawdown >= drawdown_shutdown
-    ReducePosition --> Stopped: drawdown >= drawdown_shutdown
-    Normal --> NormalPaused: PnL mark invalid
-    NormalPaused --> Normal: PnL mark valid for resume delay
-    ReducePosition --> ReducePositionPaused: PnL mark invalid
-    ReducePositionPaused --> ReducePosition: PnL mark valid for resume delay
-    Stopped --> Normal: manual reset
-```
-
 ## Example: Two Instruments
 
 One Quoter per instrument, sharing a reference price and a
-[global position projector](../actors.md#global-position).
-
-- Simulate it with one `SimulatorConfig` per instrument.
-- It can only be simulated: the live strategy process trades one venue (Kuru,
-  KURU2, Crystal, or HelloTrade), and Perpl is not one of them.
+[global position projector](../actors.md#global-position) (passed as an object,
+so each output index is inferred). Simulate it with one
+`SimulatorConfig` per instrument; it cannot run live, because the live strategy
+process trades one venue (Kuru, KURU2, Crystal, or HelloTrade).
 
 ```python
 from algo_trading.signals import Midpoint
@@ -295,20 +214,17 @@ common_quoter_params = {
     "prop_skew_entry": 0.1,
     "prop_skew_exit": 0,
     "prop_maintain": 0.1,
-    "price_change_mode": "cancel_and_submit",
 }
 
 kuru_quoter = Quoter(
     instrument=KURU_INSTRUMENT,
     baseline_edge_bps=3,
-    global_position_projector_output_index=0,
     **common_quoter_params,
 )
 
 perpl_quoter = Quoter(
     instrument=PERPL_INSTRUMENT,
     baseline_edge_bps=5,
-    global_position_projector_output_index=1,
     **common_quoter_params,
 )
 

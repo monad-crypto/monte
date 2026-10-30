@@ -1,7 +1,6 @@
 # Timestamps
 
-Which clock a packet runs on, live and in replay, and why. For anyone
-comparing replay results with live, or reading on-chain timing.
+Which clock a packet runs on, live and in replay, and why.
 
 - **Live**: a strategy runs on the time this strategy process received each
   packet.
@@ -16,18 +15,12 @@ comparing replay results with live, or reading on-chain timing.
   and uses that one time for everything the packet sets off: `now_ns` (the
   `Now` signal), strategy cycles and action records, the feed gap and feed age
   checks, and the cancels and logs they cause.
-- It is held at or after the previous value, so it never steps back, even
-  though packets from different recorders arrive out of order and the wall
-  clock can be stepped.
-- `TimeClock` events fire on the wall clock, whether or not packets arrive:
-  the loop waits for a message only until the next clock event is due. Packets always
-  go first, so a clock event fires only once no packet is waiting, which can make it
-  late while a backlog drains. A clock event runs on the time it fired, read the same
-  way.
-- The packet still carries the recorder's timestamp. Live, only feed age reads
-  it: a feed is stale when the strategy receives its data long after the
-  recorder did. See
-  [Where Block Time Still Applies](#where-block-time-still-applies).
+- It is held at or after the previous value, so it never steps back.
+- `TimeClock` events fire on the wall clock, whether or not packets arrive,
+  and run on the time they fired. Packets go first, so a clock event can be
+  late while a backlog drains.
+- The packet still carries the recorder's timestamp; live, only feed age
+  reads it. See [Where Block Time Still Applies](#where-block-time-still-applies).
 
 ## Replay
 
@@ -46,42 +39,35 @@ receive time under `timestampNs`.
 strategy saw them:
 
 - Venue clocks lag, round to the millisecond, and occasionally jump.
-- On-chain block time is a whole second assigned by the chain, and the
-  recorder cannot see the block until it is finalized, about 2 s later.
-  Replaying a Kuru packet on block time sorts it about 2 s ahead of CEX
-  packets that live trading had seen before it.
+- On-chain block time is a whole second, and the recorder sees the block only
+  once finalized, so block time would sort on-chain packets ahead of CEX
+  packets live trading saw first.
 
-**What replay cannot reproduce** is the trip from recorder to strategy: each
-packet replays that much earlier than a live strategy would have received it,
-and where two feeds' recorders are on different hosts, packets that arrived
-close together can come out in a different order than live saw them.
+**What replay cannot reproduce** is the trip from recorder to strategy, so
+packets replay slightly early, and feeds recorded on different hosts can
+interleave differently than live saw them.
 
 ## Recording On-Chain Receive Time
 
 - A recorder following the chain stamps each block as it applies it, straight
   after fetching it. That one time goes onto every archived row of the block
   as `receivedTimestampNs` and onto the live envelope as `received_ts_ns`.
-- The time is strictly increasing within a run, so two blocks never share
-  one. That is what lets replay reconstruct live's packet boundaries (below).
-- On-chain recorders publish whole `MarketDataUpdate`s, which carry block
-  time inside them, so the live consumer moves them onto the envelope's
-  receive time (`MarketDataUpdate::set_timestamp`).
+- The time is strictly increasing within a run, which lets replay
+  reconstruct live's packet boundaries (below).
+- The live consumer moves the block-time `MarketDataUpdate`s onto the
+  envelope's receive time (`MarketDataUpdate::set_timestamp`).
 
 ## On-Chain Replay
 
 Packets come out on receive time, in two steps:
 
-1. **Read on block time.** Segments are still named by block time, and the
-   row filter for a replay range still runs on it. This is deliberate: a
-   restart re-records its open window from the chain, which yields the same
-   blocks but not the same receive times, so block time is the only clock a
+1. **Read on block time.** Segments are named by block time, and the row
+   filter for a replay range runs on it: block time is the only clock a
    backfill and a live recording agree on.
 2. **Restamp** (`replay::receive_time::restamp`) onto receive time, which also:
    - **Splits packets per block.** Several blocks often share one
-     whole-second block time, so reading on block time glues them into one
-     packet. Live sent each block as its own envelope, so replay splits them
-     back apart on receive time. This is why receive times must be strictly
-     increasing.
+     whole-second block time; live sent each as its own envelope, so replay
+     splits them apart on receive time.
    - **Defers across window boundaries.** A block near the end of a replay
      window is received after the window ends; the packet is carried into the
      window its receive time falls in rather than dropped.
@@ -97,22 +83,17 @@ Packets come out on receive time, in two steps:
 - the open window a recorder re-fetches after a restart,
 - any archive written before the field existed.
 
-Those rows replay on block time, subject to the floor above. An archive with
-no receive times anywhere replays exactly as it did before the field existed.
+Those rows replay on block time, subject to the floor above.
 
 ## Where Block Time Still Applies
 
 Beyond backfilled rows, two things stay on block time for on-chain venues:
 
-- **Segment naming and row filtering**, as above. A segment's name describes
-  the interval of the clock the file is searched by, which for on-chain venues
-  is block time.
+- **Segment naming and row filtering**, as above.
 - **Feed age**: the strategy's receive time minus the packet's own time.
   Off-chain that is the recorder's receive time. On-chain it is the block time
-  (`event_ts_ns` on the envelope): a lagging RPC node hands the recorder old
-  blocks, which it receives and stamps late, so by recorder receive time they
-  would look fresh. Block time catches a recorder that has fallen behind the
-  chain. See [Feed Validity](../architecture/feed-validity.md#stale).
+  (`event_ts_ns` on the envelope), which catches a recorder that has fallen
+  behind the chain. See [Feed Validity](../architecture/feed-validity.md#stale).
 
 ## Where This Lives In Code
 
@@ -125,6 +106,5 @@ Beyond backfilled rows, two things stay on block time for on-chain venues:
 | Feed age | `update_feed_age` in `crates/runtime/src/bin/algo_mm_bot.rs` |
 | Per-venue field table, archive format | `crates/market_data/SPEC.md` |
 
-[Replay vs Live](../architecture/overview.md#replay-vs-live) covers a separate question: how packets
-are ordered against clock events at a given timestamp. This page covers where
-the timestamp comes from.
+How packets are ordered against clock events at a given timestamp:
+[Replay vs Live](../architecture/overview.md#replay-vs-live).

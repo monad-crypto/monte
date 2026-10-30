@@ -43,22 +43,13 @@ For each selected instrument and each hour of the requested UTC date:
 | `packet_count` | Market-data packet count in the hour. |
 | `update_count` | Market-data update count in the hour. |
 
-Output schema:
+Rows are keyed by `instrument,date,hour`, followed by the columns above in
+that order.
 
-```text
-instrument,date,hour,trade_count,base_volume,notional,buy_notional,sell_notional,avg_bbo_spread_bps,spread_bps_100,spread_bps_1000,spread_bps_10000,spread_bps_25000,spread_bps_50000,spread_bps_100000,start_price,min_trade_price,max_trade_price,packet_count,update_count
-```
-
-Trade filtering:
-
-- Zero-quantity trade observations are ignored in trade statistics.
-- Trades with no price or size never reach the sampler: the normalizer drops
-  them on every level venue (`level_events::is_print`). So Binance's USD-M
-  `X: NA` trades and Lighter's zero-price deleveraging records count towards
-  no statistic. Price ranges otherwise keep the venue-reported prices.
-- Hours computed before 2026-10-26 include those records, so a zero
-  `min_trade_price` on Lighter, or a trade count above what the venue
-  printed, dates from before the filter.
+Trades with zero quantity or no price never reach the statistics (the
+normalizer drops them, `level_events::is_print`). Hours computed before
+2026-10-26 still include them, so a zero `min_trade_price` there needs
+regenerating.
 
 ## How It Works
 
@@ -75,17 +66,13 @@ with:
 
 Then:
 
-- Signal sampling writes a temporary sample table for the full day, which the
-  Python job aggregates into 24 hourly rows.
+- Signal sampling writes a sample table for the full day, which the job
+  aggregates into 24 hourly rows.
 - Trade sampling runs on every trade within a packet, because
-  `TradeAttrImpulse` holds only the latest trade. Sampling at packet end would
-  omit earlier trades, understating counts and volumes and possibly missing
-  price extrema. Historical rows generated with packet-end trade sampling
-  require regeneration.
-- Each depth spread needs enough displayed notional on both sides. Invalid
-  samples are left out of the average; an hour with no valid samples is NULL.
-- The default spread sampling interval is 60 seconds; change it with
-  `--sample-interval-ms`.
+  `TradeAttrImpulse` holds only the latest trade.
+- A depth spread sample needs enough displayed notional on both sides;
+  invalid samples are left out, and an hour with none is NULL.
+- Spreads are sampled every 60 seconds; change it with `--sample-interval-ms`.
 
 ## Local Usage
 
@@ -102,9 +89,7 @@ PYTHONPATH=src python3 scripts/market_data/hourly_market_stats.py \
 ```
 
 Without `--instrument`, the job selects every instrument with a catalog
-manifest for that UTC date under `--catalog-root`. The production service
-template relies on this, so newly recorded instruments are included once
-their daily manifests exist.
+manifest for that UTC date under `--catalog-root`.
 
 To prefetch the needed files from object storage first:
 
@@ -150,11 +135,7 @@ PYTHONPATH=src python3 scripts/market_data/hourly_market_stats_db.py upsert \
 
 - The loader creates the table if missing and upserts by primary key
   `(instrument, date, hour)`.
-- It adds the $25k and $50k columns to existing tables.
-- The database URL reaches `psql` through the environment, not the command
-  line.
-- For an intentional schema reset, add `--replace-table` to the command
-  above.
+- For an intentional schema reset, add `--replace-table`.
 
 ## Deployment
 
@@ -183,28 +164,19 @@ Instrument selection:
 - Omit `market_stats_job.instruments` (or set `[]`) to compute every
   instrument cataloged for the date. Set a list only to restrict the job on
   purpose.
-- For an existing deployment, remove any instrument allowlist from its service
-  config, regenerate the bundle, and install the updated stats script.
-  Updating the template alone does not change an installed job.
 - Without `fetch` the job replays files already on the host. With no
-  `instruments` list either, it first exports that date's manifests into
+  `instruments` list either, it first exports that date's manifests, including
+  `closed_local` and `upload_pending` segments, into
   `market_stats_job.catalog_root` (default `/data/algo-mm-stats-catalog`) and
-  discovers instruments there.
-- That export includes `closed_local` and `upload_pending` segments. The
-  shared catalog lists only uploaded segments, so an upload backlog would
-  otherwise drop instruments whose data is on disk. The export needs
+  discovers instruments there. The export needs
   `MARKET_DATA_SEGMENTS_DATABASE_URL`; without it the job falls back to the
-  shared catalog.
-- Discovery does not backfill historical rows. Run the stats command for the
-  needed UTC dates and load its output.
+  shared catalog, which lists only uploaded segments.
 
 Runs and failures:
 
 - `algo-mm-hourly-market-stats.timer` runs yesterday's UTC date by default.
-- The job passes `--keep-going`: if one instrument's replay fails, it is
-  skipped and the error, including `signal_sampling`'s stderr, goes to the
-  journal. The other instruments' rows are still written and loaded, then the
-  service exits nonzero so the day shows as incomplete.
+- The job passes `--keep-going`: a failed instrument is skipped and logged,
+  the others are still written and loaded, and the service exits nonzero.
 - Rerun a date (safe, since rows upsert by `(instrument, date, hour)`):
 
   ```sh
@@ -214,16 +186,14 @@ Runs and failures:
   ```
 
 - Leave `signal_sampling_binary` at `target/release/signal_sampling`, which
-  the deploy builds from the same checkout. A binary pinned to an older commit
-  loses later replay fixes: before 2026-09-23 (#50) replay loaded a whole day
-  of input at once, and Crystal replay needs #66 or later.
+  the deploy builds from the same checkout; a pinned older binary misses
+  replay fixes.
 
 ## Dashboard
 
-The Data Dashboard reads the stats table through `/api/hourly-stats` and
-serves it at `/stats`. See [Dashboard](../operations/dashboard.md) for its
-environment (`DATABASE_URL`, `MARKET_STATS_TABLE`). Instruments appear there
-once stored rows exist.
+The Data Dashboard serves the stats table at `/stats` (API
+`/api/hourly-stats`). See [Dashboard](../operations/dashboard.md) for its
+environment (`DATABASE_URL`, `MARKET_STATS_TABLE`).
 
 ## Troubleshooting
 
@@ -232,20 +202,13 @@ once stored rows exist.
 - Signal sampling cannot find data: prefetch with `--fetch --refresh-manifest`
   or run on a host with local market data.
 - Service failed: look for `hourly-market-stats: skipped` lines in its
-  journal. Each names the instrument and quotes `signal_sampling`'s error,
-  which usually names the file it rejected.
+  journal; each names the instrument and quotes `signal_sampling`'s error.
 - Database upload failed: rerun `hourly_market_stats_db.py upsert` against the
   CSV left in the configured `output_root`.
-- Dashboard empty: confirm the table exists and has rows for the requested
-  date and instrument.
 
 ## Known Data Gaps
 
 - PERPL.MONAUSDP on 2026-06-20 begins at 00:01 UTC: its midnight book
   snapshot needs incremental history from before the archive starts, so the
   first minute is not in that day's stats.
-- Other partial archive days keep their available samples. Quiet days can
-  have valid book samples with zero new packets or trades.
-- The 2026-09-20 full rebuild's run files, CSVs, logs, and partial-day details
-  are on Hetzner under `/data/hourly-market-stats/depth-20260920/`. Later
-  parser and quantity-conversion changes mean its numbers need regenerating.
+- Quiet days can have valid book samples with zero new packets or trades.

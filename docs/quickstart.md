@@ -9,18 +9,15 @@ server, then fit a valuation and run it as a strategy. The example trades
 | Component | Usual location | Job |
 | --- | --- | --- |
 | Python research | Your local machine | Build signal sampling specs, orchestrate remote replay, fit models, and produce valuation and strategy JSON. |
-| Rust recording | Prod | Record market data to disk for replay. |
-| Rust signal sampling and simulation | Prod | Replay recorded data with a signal sampling spec to produce a sample table for fitting, or with a strategy config to run a strategy simulation. |
-| Postgres | Managed database | Store the segment index and computed hourly market stats. |
-| Data Dashboard | Local machine or Vercel | Read Postgres to show coverage and statistics. |
+| Rust recording | Prod | Record market data to disk. |
+| Rust signal sampling and simulation | Prod | Replay recorded data into a sample table for fitting, or through a strategy simulation. |
+| Postgres | Managed database | Segment index and hourly market stats. |
+| Data Dashboard | Local machine or Vercel | Show coverage and statistics from Postgres. |
 | Rust production strategy | Prod | Load JSON, subscribe to live market data, and submit orders. |
-| LiveViewer | Prod, opened through an SSH tunnel | Show live ladders and strategy status, and send operator controls. |
+| LiveViewer | Prod, via an SSH tunnel | Live ladders, strategy status, and operator controls. |
 
-- The sample table can come back to your local machine without copying the
-  market-data archive.
-- Production uses the exported signal configuration; the Python fitting
-  process does not need to stay running.
-- Python service helpers also run on prod, for indexing and scheduled stats.
+Only the sample table comes back to your machine, not the archive.
+Production runs the exported JSON; Python fitting need not stay running.
 
 ## 1. Check out the repo
 
@@ -29,10 +26,8 @@ git clone git@github.com:monad-exp/algo-trading.git
 cd algo-trading
 ```
 
-- You need repository access, Git, Python, and Rust.
-- Rust: the workspace declares 1.95 as its minimum version in `Cargo.toml`.
-- Python: use 3.12 for the research examples. There is no pinned Python
-  lockfile; these packages support the research workflow:
+- You need Git, Rust 1.95 or newer, and Python 3.12. There is no Python
+  lockfile; install:
 
   ```sh
   python3.12 -m venv .venv
@@ -45,13 +40,10 @@ cd algo-trading
 
 ## 2. Prepare a recording server
 
-- Size CPU, memory, and disk for the instruments you will record. The host
-  installer targets Debian/Ubuntu.
-- Choose the location by latency to the data and execution endpoints you need.
-  Check current provider prices before ordering storage or compute.
-- Select your SSH public key when creating the server. Without one, run
-  `ssh-keygen -t ed25519` locally and add the public key to the provider. Keep
-  the private key local.
+- Use Debian/Ubuntu, sized for the instruments you will record, located near
+  the data and execution endpoints you need.
+- Select your SSH public key when creating the server (create one with
+  `ssh-keygen -t ed25519` if needed).
 - Add an SSH alias `prod` (server IP, login user, key) to your local SSH config
   and test it:
 
@@ -59,9 +51,8 @@ cd algo-trading
   ssh prod 'hostname'
   ```
 
-- Use a separate data volume when archive growth requires it. Mount it at
-  `/data`, make the mount persist across restarts, and confirm
-  `/data/market_data` is on the intended disk.
+- If you use a separate data volume, mount it persistently at `/data` and
+  confirm `/data/market_data` is on it.
 
 ## 3. Open the repo in your AI tool
 
@@ -77,13 +68,11 @@ See [Deployment](operations/deployment.md) for host and service setup.
 
 ## 4. Create a Postgres database
 
-- Segments live on the server's disk. Postgres holds the segment index (which
-  instrument each segment contains, its time range, and its storage status)
-  and the hourly market stats. The Data Dashboard reads it.
-- Create a database and copy its connection URL. The dashboard supports a Neon
-  connection through `DATABASE_URL`; you can host Postgres elsewhere.
-- Use one database for both the segment index and the dashboard. Size it for
-  the expected index size and query load.
+- Segments live on the server's disk. Postgres holds the segment index
+  (instrument, time range, and storage status of each segment) and the hourly
+  market stats; the Data Dashboard reads it.
+- Create one database (Neon or any Postgres) for the segment index and the
+  dashboard, and copy its connection URL.
 
 ## 5. Configure `.env`
 
@@ -112,11 +101,9 @@ RPC_WEBSOCKET_URL=wss://your-monad-websocket-endpoint
 
 - Local `.env` values do not reach remote systemd services: ask your AI to
   install the service values in `/etc/algo-mm/algo-mm.env` on prod.
-- Use local output paths when Python writes files on your own machine.
 - `CLICKHOUSE_URL` is needed only for backfills from that historical source.
 - Add venue API credentials when a recorded or execution venue requires them.
-- Object-storage credentials are needed only if you enable uploads; the
-  dashboard needs only `DATABASE_URL`.
+- Object-storage credentials are needed only if you enable uploads.
 - Keep secrets out of Git.
 
 ## 6. Record market data
@@ -131,13 +118,11 @@ instruments:
 > finalized segments appear on disk and that their time ranges appear in
 > Postgres. Show me the service names and how to read their logs.
 
-- Start from `deploy/production-services.json.example` and select the recorders
-  you need. [Deployment](operations/deployment.md) covers service generation and
-  the separate ingestion and upload jobs.
-- A running recorder is not enough: verify the segment index advances. Coverage
-  appears only after segments are finalized and the ingestion job runs.
-- Upload to object storage is separate from registering local segments in
-  Postgres.
+- Start from `deploy/production-services.json.example` and select the
+  recorders you need; see [Deployment](operations/deployment.md).
+- A running recorder is not enough: verify the segment index advances.
+  Coverage appears only after segments are finalized and the ingestion job
+  runs; upload to object storage is a separate job.
 
 ## 7. Open the Data Dashboard
 
@@ -150,7 +135,6 @@ npm run dev
 - Open [http://127.0.0.1:8789](http://127.0.0.1:8789); Ctrl-C stops it.
 - Select venues, instrument families, and UTC dates, and confirm overlapping
   coverage for every model input.
-- It queries Postgres directly; you do not need local copies of the segments.
 - For a persistent dashboard, import the repo into Vercel with Root Directory
   `data-dashboard` and the same `DATABASE_URL`, then deploy. See
   [the dashboard setup](../data-dashboard/README.md).
@@ -159,9 +143,7 @@ npm run dev
 
 Once you have a few hours of overlapping coverage, start a first fit. Pick a
 reference instrument for the same underlying asset: to trade `KURU.MONUSDC`,
-predicting `COINBASE.MONUSD` is reasonable. Both represent MON, but the
-valuation still has to handle their different quote currencies and venue price
-differences.
+predict `COINBASE.MONUSD`.
 
 > Fit a valuation for a strategy that trades KURU.MONUSDC.
 >
@@ -181,8 +163,8 @@ differences.
 
 - Select models and parameters on the validation dates; keep the test dates
   out of both.
-- If the data does not cover separate training, validation, and test dates,
-  record more. A few hours tests the workflow, not model quality.
+- A few hours tests the workflow, not model quality; record more for
+  separate training, validation, and test dates.
 - See [Fitting a Model](core-workflow/fitting-a-model.md) and
   [Build a Strategy](core-workflow/build-a-strategy.md).
 
@@ -197,8 +179,6 @@ prediction target and the execution instrument can differ.
 > strategy JSON files, then run in shadow mode and inspect the output. Use the
 > deployment workflow to enable live execution when I ask to start trading.
 
-- The Rust strategy process loads the JSON, subscribes to live market data,
-  evaluates the valuation, and submits orders to the configured venue.
 - Commands and services: [Running Live Strategies](operations/live-strategies.md)
   and [Deployment](operations/deployment.md).
 - Keeping each prod strategy's configs and history in a team repo:
@@ -206,9 +186,8 @@ prediction target and the execution instrument can differ.
 
 ## 10. Watch the strategy in LiveViewer
 
-LiveViewer shows live order-book ladders from the recorders, each strategy's
-status, quotes, and logs, and the operator controls. Use it to check the shadow
-run before enabling live execution.
+LiveViewer shows live ladders, each strategy's status and logs, and operator
+controls. Use it to check the shadow run before enabling live execution.
 
 > Enable the LiveViewer service on prod in the deployment config, install it,
 > and confirm its health check passes.

@@ -3,11 +3,11 @@
 The repo's canonical vocabulary, for anyone writing code, docs, config, or
 commit messages. Use these terms; do not introduce synonyms.
 
-- Each entry's "Replaces:" line lists names it supersedes. Much code still uses
-  them, so these lines double as a migration map.
-- Names persisted outside the repo (on-disk archive paths, Postgres columns,
-  NATS subjects, CSV headers, systemd units) are renamed only with a migration.
-  Until then, docs use the canonical term and note the persisted name once.
+- Each entry's "Replaces:" line lists superseded names that code may still
+  use.
+- Names persisted outside the repo (archive paths, Postgres columns, NATS
+  subjects, CSV headers, systemd units) are renamed only with a migration;
+  docs use the canonical term and note the persisted name once.
 
 ## Contents
 
@@ -24,9 +24,8 @@ commit messages. Use these terms; do not introduce synonyms.
 
 ## Market Data Recording
 
-**Recorder**: the long-running process, one per venue, that subscribes to a
-venue, writes segments, and publishes the live stream. **Recording** is what
-it does. In code: the `<venue>_recorder` binaries in `market_data_recorder`,
+**Recorder**: the long-running process, one per venue, that writes segments
+and publishes the live stream. **Recording** is what it does. In code: the `<venue>_recorder` binaries in `market_data_recorder`,
 run as `algo-mm-recorder-<venue>.service` units listed under `recorders` in
 the deployment config.
 Replaces: listener, capture writer, capture service, market data writer,
@@ -37,9 +36,9 @@ feed writer, `*_market_data_writer`, and, for Kuru, Perpl, and Drake,
 Retire "capture" entirely; it also named the research tool now called
 [signal sampling](#activities-replay-vs-live).
 
-**Backfill**: a bounded run that records a past time range. A backfill
-writes the same segments a recorder would. Never use it for a process that
-follows the chain head. On-chain venues backfill by running their recorder
+**Backfill**: a bounded run that records a past time range, writing the same
+segments a recorder would. Never use it for a process that follows the chain
+head. On-chain venues backfill by running their recorder
 with `END_BLOCK`; Databento has a separate `databento_backfill` for its
 historical API.
 Replaces: backpopulate, historical writer.
@@ -71,9 +70,9 @@ Replaces: dataset, `DatasetSpec`, `dataset_kind`, `source_stream`, channel.
 `channel` in the catalog and NATS subjects is always `default` and carries
 no meaning.
 
-**Book snapshot**: a full book image, written by a recorder to its snapshot
-stream. **Venue snapshot**: a full book image the venue sends. Always
-qualify "snapshot"; never use it for test outputs.
+**Book snapshot**: a full book image a recorder writes to its snapshot
+stream. **Venue snapshot**: one the venue sends. Always qualify "snapshot";
+never use it for test outputs.
 
 **Segment spool**: the directory where recorders announce finalized
 segments (`MARKET_DATA_SEGMENT_SPOOL`).
@@ -85,8 +84,8 @@ Replaces: metadata catalog, Postgres index, segment database.
 **Catalog**: the local manifest tree (`catalog.py`, `/data/algo-mm-catalog`).
 Not the segment index.
 
-**Upload**: copying segments to object storage. The unit is currently
-`algo-mm-catalog-upload`; it uploads segments, not the catalog.
+**Upload**: copying segments to object storage (unit
+`algo-mm-catalog-upload`, which uploads segments, not the catalog).
 
 **Live stream**: normalized market data a recorder publishes on NATS.
 Replaces: live feed, live publication, feed publisher.
@@ -117,10 +116,9 @@ when it holds the canonical symbol.
 ## The Engine
 
 **Engine**: `MarketDataEngine`. It owns one Feed per instrument and the
-signal graph, and runs the packet callbacks. Signal sampling, simulation, and
-live trading all drive the same Engine. A bare "engine" means this and
-nothing else; say `StrategyEngine` in full, and the on-chain recorder core
-is not an engine.
+signal graph, and runs the packet callbacks; signal sampling, simulation, and
+live trading all drive it. A bare "engine" means this only; say
+`StrategyEngine` in full.
 
 **Feed**: the Engine's book state for one instrument (`crates/feed`). Use
 "feed" for nothing else.
@@ -146,9 +144,9 @@ Replaces: the `valuation` crate.
 dependencies (`SignalGraph`).
 Replaces: `ValuationRuntime`, signal engine, signal runtime.
 
-**Valuation**: the signal an actor quotes around, set by the actor's
-`valuation` key; its current value is the actor's **fair value**. A fitted
-model that produces it is also a valuation. Use the word for nothing else.
+**Valuation**: the signal an actor quotes around (the actor's `valuation`
+key), or the fitted model that produces it; its current value is the actor's
+**fair value**. Use the word for nothing else.
 Replaces: fair value signal (as a name for the signal itself).
 
 **PnL mark signal**: the signal used to mark positions for PnL: a strategy's
@@ -177,11 +175,10 @@ Name each activity by what it does, and qualify it with **replay** or
 **Feed replay**: replay into the Engine's Feeds only, printing book state
 (`feed_replay`).
 
-**Signal sampling**: replay through the Engine and signal graph, delivering
-callbacks to the signals; whenever a sampler fires, write a **sample**: one
-row with one column per output signal, plus lookahead columns. Its output is
-a **sample table** (`samples.csv`). Signal sampling tests, market stats, and
-model fitting are all built on it. In code: the `signal_sampling` binary,
+**Signal sampling**: replay through the Engine and signal graph; whenever a
+sampler fires, write a **sample**: one row with one column per output signal,
+plus lookahead columns. Its output is a **sample table** (`samples.csv`).
+Signal sampling tests, market stats, and model fitting build on it. In code: the `signal_sampling` binary,
 `SignalSamplingSpec`, and `SignalSampling.run(spec)`.
 Replaces: SignalDump, `signal_dump`, data capture, `DataCaptureSpec`,
 `Capturer.capture_data()`, capture mode, `capture.csv`,
@@ -195,8 +192,7 @@ fitting target.
 
 **Strategy simulation**: replay through the Engine, signal graph, and
 actors, with orders filled by the **exchange simulator**
-(`OrderBookExchangeSimulator`). Outputs actions, responses, states, and a
-result. In code: the `strategy_simulation` binary.
+(`OrderBookExchangeSimulator`). In code: the `strategy_simulation` binary.
 Replaces: backtest, historical strategy replay,
 `strategy_simulation_replay`.
 
@@ -210,10 +206,9 @@ Configured by `StrategyConfig`; run by one strategy process.
 intents for one instrument (`Quoter`, `Aggressor`).
 
 **Position**: a strategy's signed position in one instrument, in that
-instrument's base units. Say **instrument position** where it could be
-misread. Positions are never summed across instruments, which can trade in
-different units; to combine them, use a **global position** or a
-**position value**. There is no strategy-wide position.
+instrument's base units (**instrument position** where ambiguous). Positions
+are never summed across instruments; to combine them, use a **global
+position** or a **position value**.
 In code: `ActorContext.instrument_position`,
 `StrategyRuntime::position_for_instrument`, and per-instrument
 `instr_stats` in simulation results. Post-trade CSVs still call it
@@ -257,15 +252,13 @@ A live strategy has three independent properties. Never collapse them into
 **offline**.
 Replaces: "running" for the process; the viewer's `Live` telemetry label.
 
-**Trading**: a strategy in `--live` execution mode whose strategy mode is
-`Normal` or `ReducePosition`. This is the only state in which it sends new
-orders.
+**Trading**: `--live` execution mode with strategy mode `Normal` or
+`ReducePosition`; the only state that sends new orders.
 Replaces: "running" in the sense of placing orders, and `--start-running`
 (removed; `--initial-strategy-mode normal` starts a strategy trading).
 
-Do not use **running** or **stopped** without one of these qualifiers. An
-online strategy in `Stopped` mode is common: it is connected, publishing
-telemetry, and accepting control commands, but not trading.
+Do not use **running** or **stopped** without one of these qualifiers: an
+online strategy in `Stopped` mode is common.
 
 **Live**: real-time, as opposed to replay. `--live` is the execution mode
 that sends real orders. Do not use "live" for an order state or for
@@ -331,8 +324,7 @@ segments and feeds the Data Dashboard stats page.
 sample tables, simulation actions/responses/states/results.
 
 **Test data**: checked-in inputs a test reads, such as
-`tests/fixtures/market_data`. Not a fixture, even though it currently lives
-under `tests/fixtures/`.
+`tests/fixtures/market_data`. Not a fixture, despite its location.
 
 **Signal sampling test**: a test that runs signal sampling and compares the
 sample table to a fixture.

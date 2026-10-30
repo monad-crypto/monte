@@ -1,11 +1,8 @@
 # Tracking Production Strategies
 
 Suggestions for keeping a versioned record of what runs in prod, so "what
-changed, when, and why" has an answer. Without one, the only copy of a live
-strategy is in `/data/runtime/` on the host. None of this is required by
-`algo-trading`; adapt it to your team.
-
-Two rules are not optional:
+changed, when, and why" has an answer. Adapt them to your team; two rules are
+not optional:
 
 - `runtime.json` must not embed the strategy or set `strategy_path`;
   `algo_mm_bot` takes the strategy separately.
@@ -13,26 +10,18 @@ Two rules are not optional:
 
 ## Principles
 
-- **Keep prod strategies in a separate team repo.** Library, runtime, and test
-  code belongs in `algo-trading`; a strategy's configs, research, and record
-  of what ran belong in the team repo.
+- **Keep prod strategies in a separate team repo**, not in `algo-trading`.
 - **Give each strategy an id.** Use it as `--prod-strategy-id`, in the
   strategy's directory name, and in its post-trade paths.
-- **Behavior may change under an id; what it trades may not.** Valuation,
-  actor parameters, sizes, and limits can change over time. A different
-  instrument or venue, or a separate self-contained unit of risk (even on the
-  same instrument), gets a new id, so each id has one meaningful PnL history
-  and set of post-trade records.
-- **Version-control the configs.** Commit `strategy.json` and `runtime.json`
-  on every parameter change, so repo history is deployment history.
+- **Behavior may change under an id; what it trades may not.** A different
+  instrument or venue, or a separate unit of risk, gets a new id, so each id
+  has one PnL history.
+- **Commit `strategy.json` and `runtime.json` on every parameter change**, so
+  repo history is deployment history.
 - **One folder per strategy, enough to rebuild it**: the build scripts,
   research and fitting code, and fitted outputs such as the valuation.
-- **Do not commit fit data or trade records.** Sample tables, market data, and
-  post-trade records are too large; commit hashes or summaries.
 
 ## Example Repo
-
-One layout that follows these principles; an illustration, not a template.
 
 ### Layout
 
@@ -70,16 +59,10 @@ strategy id (the `--prod-strategy-id` value). Never reuse a retired id.
 ]
 ```
 
-`notes` holds what an operator needs before touching the strategy:
-
-- the systemd unit, and whether it is trading, `Stopped`, or not deployed;
-- the wallet or venue account and how it is funded;
-- current size, inventory limits, and edge;
-- known caveats, such as parameters never validated in strategy simulation or
-  drawdown limits larger than the account's collateral.
-
-Update the entry in the same commit as any change that adds, retires,
-renames, or materially changes a strategy.
+`notes` holds what an operator needs before touching the strategy: the systemd
+unit and its state, the wallet or venue account and its funding, size,
+inventory limits, edge, and known caveats. Update the entry in the same commit
+as any change that adds, retires, renames, or materially changes a strategy.
 
 ### Strategy Directory
 
@@ -90,8 +73,7 @@ renames, or materially changes a strategy.
   (`Strategy:perpl_solausdp_00001`) and the post-trade paths
   (`/data/post_trade/00001_perpl_solausdp/outputs/`), so records from
   different strategies never mix.
-- A strategy built by a script can keep the script beside the JSON. Commit the
-  generated JSON too, since that is what was deployed.
+- A strategy built by a script keeps the script beside the generated JSON.
 
 ### Changelog
 
@@ -100,64 +82,49 @@ renames, or materially changes a strategy.
 ```markdown
 # v4 - Narrow edge to 6 bps - 2026-03-12 GMT
 
-- baseline_edge_bps 8 -> 6. Two weeks at 8 bps filled on under 5% of
-  quoted time; strategy simulation over 2026-02-23 to 2026-03-08 showed
-  more fills and higher PnL after fees at 6 bps.
-- Restarted on the host at 14:05 GMT in Stopped, switched to Normal at 14:20
-  GMT after checking both quotes were resting.
+- baseline_edge_bps 8 -> 6. Few fills at 8 bps; strategy simulation over
+  2026-02-23 to 2026-03-08 showed higher PnL after fees at 6 bps.
+- Restarted at 14:05 GMT in Stopped, Normal at 14:20 GMT.
 - algo-trading commit: 1a2b3c4d5e6f.
 - Strategy hash: <sha256 of strategy.json>.
 ```
 
 Each entry records:
 
-- **What changed, as `old -> new`**, for every parameter touched, or "No
-  behaviour change".
-- **Why**, with evidence: a strategy simulation result, live fills, or a venue
-  reject.
-- **Whether it was validated in strategy simulation.** Say so if not;
-  otherwise an unvalidated change looks the same as a validated one.
-- **How it was deployed**: host runtime directory, systemd unit, and the mode
-  it loaded in.
-- **The `sha256sum` of the deployed `strategy.json`**, to check the host copy
-  against the repo.
-- **The `algo-trading` commit the process ran**, from the `git_commit=` line
-  logged at startup (see [Running commit](deployment.md#running-commit)).
+- what changed, as `old -> new`, or "No behaviour change";
+- why, with evidence, and whether it was validated in strategy simulation;
+- how it was deployed: runtime directory, systemd unit, and mode loaded in;
+- the `sha256sum` of the deployed `strategy.json`;
+- the `algo-trading` commit, from the `git_commit=` startup log line (see
+  [Running commit](deployment.md#running-commit)).
 
-When first adding a strategy that is already running, copy both files from
-the host unchanged, record their hashes, and note no behaviour change. Make
-parameter changes in later versions.
+To add a strategy that is already running, copy both files from the host
+unchanged as the first version.
 
 ### Research
 
 `research/` holds what is needed to reproduce the decision to deploy:
 
 - `README.md`: the question, the method, and the exact commands to rerun it.
-- `REPORT.md`: results, including negative ones (simulation lost money after
-  fees, or the market traded too little to measure fill PnL).
-- Scripts that use an `algo-trading` checkout found through an environment
-  variable such as `ALGO_TRADING_ROOT`. Name any `algo-trading` fix the
-  results depend on.
-- `artifacts/`: small outputs such as the fitted valuation, the fit report,
-  and the runtime audit, plus `data_sha256.txt` with hashes of the sample
-  tables (which can be gigabytes, so are not committed).
+- `REPORT.md`: results, including negative ones.
+- Scripts that find an `algo-trading` checkout through a variable such as
+  `ALGO_TRADING_ROOT`.
+- `artifacts/`: small outputs such as the fitted valuation and fit report,
+  plus `data_sha256.txt` with hashes of the uncommitted sample tables.
 
 ### What Not To Commit
 
 - `secrets.env`, `STRATEGY_PRIVATE_KEY`, or anything holding keys or RPC
   credentials. Add `.env` and `secrets.env` to `.gitignore`.
-- Market data, sample tables, and post-trade outputs; commit hashes or
-  summaries.
-- Build output (`target/`) and Python caches.
+- Market data, sample tables, post-trade outputs, build output, and caches.
 
-Wallet addresses and venue account numbers are public and belong in the
+Wallet addresses and venue account numbers are public; put them in the
 registry notes.
 
 ### Workflow
 
-1. One PR per strategy change, titled with the strategy (for example
-   `strategy 1 - narrow edge to 6 bps`), with the `strategy.json` and
-   `runtime.json` diff, the changelog entry, and the registry update.
+1. One PR per strategy change, with the config diff, changelog entry, and
+   registry update.
 2. Run strategy simulation on the new `strategy.json` before merging. Put the
    result in the changelog or `REPORT.md`, or record why it was skipped.
 3. After merging, copy the files to the host's runtime directory and check

@@ -1,10 +1,8 @@
 # Execution And Simulator Semantics
 
-How strategy simulation runs a Strategy against the exchange simulator: the
-replay loop, simulator time, latency parameters, and how submits, cancels,
-modifies, and fills are simulated. For anyone reading or tuning simulation
-results. The order lifecycle shared with live trading (IDs, states, modifies,
-rejects) is in [Order Management](order-management.md).
+How strategy simulation runs a Strategy against the exchange simulator. The
+order lifecycle shared with live trading is in
+[Order Management](order-management.md).
 
 ## Simulation Loop
 
@@ -20,30 +18,24 @@ Each replay step:
 5. The handler advances the simulator again to the same timestamp and polls
    newly due responses.
 
-- Order events can produce follow-up intents (a fill may make an Actor cancel,
-  replace, or submit). They take the same `OrderManager`, simulator, action,
-  and response path.
-- The Strategy consumes simulator `OrderEvent`s exactly as it consumes live
-  venue events.
-- Replay goes through the shared `VenueEventLoop` and the same
-  `MarketDataEngine` path as signal sampling and live strategy code.
+- Follow-up intents from order events (a fill may make an Actor cancel,
+  replace, or submit) take the same path.
+- Replay uses the same `VenueEventLoop` and `MarketDataEngine` path as signal
+  sampling and live trading.
 - If `init_ns` is earlier than `start_ns`, packets and clock callbacks before
   `start_ns` warm up Feed and Signal state without sending orders.
 
 ## Simulator Time
 
-The simulator runs on the replay timeline, not the wall clock: nanosecond
-timestamps of historical market-data packets and scheduled `TimeClock` ticks.
+The simulator runs on the replay timeline (packet and `TimeClock` timestamps),
+not the wall clock.
 
-- Pending simulator work becomes visible when the handler calls
-  `advance_to(timestamp)` with a timestamp at or after its visibility time. If
-  no packet or tick lands exactly on it, it is emitted on the next replay
-  timestamp past it.
-- The simulator sees each market-data packet before the Strategy does, so a
-  fill caused by the packet, if visible at or before the packet timestamp, is
-  polled before the Strategy processes that packet's Signal updates.
-- At the end of a run, the runner advances to `end_ns` and polls once more, so
-  responses due inside the window are flushed.
+- Pending simulator work is emitted at the first replay timestamp at or after
+  its visibility time.
+- The simulator sees each packet before the Strategy does, so a fill the
+  packet causes (if visible by its timestamp) reaches the Strategy before that
+  packet's Signal updates.
+- At the end of a run, responses due by `end_ns` are flushed.
 
 ## Latency Parameters
 
@@ -57,34 +49,21 @@ Each simulator config has one executable instrument and these timing fields:
 | `fill_delta_vs_md_ms` | `0` | Shift of the fill response timestamp relative to the market-data event that caused the fill. May be negative. |
 | `level_cancel_ahead_exponent` | `2` | On a level venue, the share of a level's cancel taken from ahead of a simulated order is `(ahead / level) ^ exponent`. See [fills](#submit-cancel-modify-and-fill-behavior). |
 
-Request latencies are nonnegative delays: a submit sent at `t` with
+Request latencies are nonnegative: a submit sent at `t` with
 `submit_latency_to_md_ms = 400` can be accepted, match, or rest from
-`t + 400ms`.
+`t + 400ms`. Zero latency is an optimistic smoke test; positive latency exposes
+the Strategy to queue and cancellation risk.
 
-`fill_delta_vs_md_ms`:
+A negative `fill_delta_vs_md_ms` models private execution responses arriving
+before the public packet that revealed the trade. The simulator then processes
+market data `-fill_delta_vs_md_ms` ahead of the Strategy, releasing responses
+timestamped `<= t` before the Strategy processes public time `t`:
 
-- `0`: the fill is visible at the timestamp of the market-data event that
-  caused it.
-- Positive: slower fill reports.
-- Negative: private execution responses arrive before the public packet that
-  revealed the trade. The simulator then runs with a private market-data
-  lookahead of `-fill_delta_vs_md_ms`: before the Strategy processes a public
-  packet or `TimeClock` at `t`, the simulator has processed market data through
-  `t - fill_delta_vs_md_ms` and releases responses timestamped `<= t`.
-  - The Strategy still evaluates Signals and books only at the public replay
-    cursor; lookahead packets do not reach it early.
-  - Submit, cancel, and modify latency must each be `>= -fill_delta_vs_md_ms`,
-    or the simulator rejects the config. This keeps requests sent at public
-    time `t` from changing exchange state inside the already-processed
-    lookahead window.
-  - Fill timestamps are clamped to the order's acceptance timestamp: fills can
-    precede public market data, not the order's acceptance.
-
-Choosing values:
-
-- Zero submit and cancel latency: an optimistic event-ordering smoke test.
-- Positive submit and cancel latency: the Strategy experiences queue and
-  cancellation risk on the replay timeline.
+- The Strategy still sees Signals and books only at the public replay cursor.
+- Submit, cancel, and modify latency must each be `>= -fill_delta_vs_md_ms`,
+  or the config is rejected, so requests cannot change exchange state inside
+  the already-processed lookahead.
+- Fill timestamps are clamped to the order's acceptance timestamp.
 
 ## Submit, Cancel, Modify, And Fill Behavior
 
@@ -92,9 +71,9 @@ Submits (GTC limit and IOC):
 
 - Scheduled at `request.timestamp + submit_latency_to_md_ms`.
 - Duplicate local order IDs are rejected.
-- Post-only orders that would cross real resting liquidity are rejected. These
-  rejects feed the same submit-reject policy as live trading, so repeated
-  rejects can block a side or stop the Strategy mid-replay; see
+- Post-only orders that would cross real resting liquidity are rejected, and
+  feed the live submit-reject policy, so they can block a side or stop the
+  Strategy mid-replay; see
   [Submit Rejects](../architecture/prod-strategy-architecture.md#submit-rejects).
 - Otherwise `Accepted` is emitted at visibility time, and the order is attached
   behind the last real order known at its price level.
@@ -131,19 +110,12 @@ Fills are driven by market data:
 - Order-by-order venues (Kuru, KURU2, Perpl, Drake, Crystal): the simulated
   order queues behind the venue's named orders.
 - Level venues (Binance, Bybit, Coinbase, HelloTrade, Hyperliquid, Lighter,
-  OKX) send levels, as images of every level or as changes to the levels that
-  moved. A simulated order keeps an estimate of the real quantity ahead of it:
-  - Trades at its price take from that first.
-  - A level drop that trades do not explain is a cancel, split by
-    `level_cancel_ahead_exponent`; a rise joins behind.
-  - On Coinbase and Hyperliquid, whose book can show a trade before the trade
-    arrives, a trade that follows the drop it explains takes the front of the
-    queue instead.
-  - A level an image stops reaching is out of view, not empty: it holds what it
-    last showed, and an order on it keeps its queue place. A trade priced
-    through it fills it only up to the trade's quantity.
-  - Full rules and each venue's measurements:
-    [simulator README](../../crates/simulator/README.md#level-venues).
+  OKX): a simulated order keeps an estimate of the real quantity ahead of it.
+  Trades at its price take from that first; a level drop that trades do not
+  explain is a cancel, split by `level_cancel_ahead_exponent`; a rise joins
+  behind. A level beyond the venue's visible depth holds what it last showed.
+  Full rules, including Coinbase and Hyperliquid books that lead their trades:
+  [simulator README](../../crates/simulator/README.md#level-venues).
 - Strategy simulation rejects a simulator on any other venue, including
   Databento.
 - A fully filled order is removed from the simulator, along with its pending
@@ -157,17 +129,15 @@ Fills are driven by market data:
   requests of exactly one instrument.
 - With several simulators, polled events are sorted by event timestamp before
   they reach the Strategy.
-- In batch simulation, replay (one `VenueEventLoop`, one `MarketDataEngine`)
-  and Signal evaluation are shared across cases. Each case has its own Strategy
-  state, `OrderManager`, and simulator copy, so one case cannot consume another
-  case's simulated liquidity.
+- In batch simulation, replay and Signal evaluation are shared across cases;
+  each case has its own Strategy state, `OrderManager`, and simulator copy, so
+  cases cannot consume each other's simulated liquidity.
 
 ## Outputs
 
 Simulation writes `actions.csv`, `responses.csv`, `states.csv`, and a summary
-JSON; see [Build A Strategy](../core-workflow/build-a-strategy.md#outputs).
-What each action and response row contains, including stale responses, is in
-[Post-Trade Analysis](../core-workflow/post-trade-analysis.md).
+JSON; see [Build A Strategy](../core-workflow/build-a-strategy.md#outputs) and,
+for row contents, [Post-Trade Analysis](../core-workflow/post-trade-analysis.md).
 
 See also [Config Schema](../reference/config-schema.md) and
 [`crates/simulator/README.md`](../../crates/simulator/README.md).

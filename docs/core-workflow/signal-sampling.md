@@ -1,8 +1,7 @@
 # Signal Sampling
 
 How to replay historical market data through a signal graph and write sampled
-Signal values to CSV for fitting or analysis. For researchers building
-datasets and for anyone writing signal sampling tests.
+Signal values to CSV, for fitting datasets and signal sampling tests.
 
 ## Contents
 
@@ -18,151 +17,100 @@ datasets and for anyone writing signal sampling tests.
 
 - Each output row is one sampling point; columns are Signals, sampler
   indicators, and optional lookaheads.
-- A run is configured by:
-  - `output_signals`: values to write.
-  - `samplers`: conditions that select rows.
-  - `lookaheads`: future observations, for research labels.
-  - a time range: warmup start, sampling start, and sampling end. During
-    warmup, Signals receive data but no rows are written.
+- A run is configured by `output_signals` (values to write), `samplers`
+  (conditions that select rows), `lookaheads` (future observations for
+  labels), and a warmup start, sampling start, and sampling end. During
+  warmup, Signals receive data but no rows are written.
 - It uses the same `VenueEventLoop` as strategy simulation and live trading.
-  The loop delivers historical `MarketDataPacket`s and scheduled clock events
-  to signal sampling's handler, which owns sampling, lookaheads, and CSV
-  output.
 
 ## Samplers
 
 Exported from `algo_trading.signal_sampling`; implemented in
 [`src/algo_trading/signal_sampling/samplers.py`](../../src/algo_trading/signal_sampling/samplers.py).
 
-```python
-from algo_trading.signal_sampling import (
-    BookSampler,
-    ClockSampler,
-    EOPSignalSampler,
-    ImpulseSampler,
-    TradeSampler,
-)
-```
-
 - `BookSampler`: book updates for one instrument. Matches every book update,
-  best price changes only, or best price/quantity changes.
-  - A trade that changes the book, by cleaning a level or proving resting
-    orders stale, counts as a book update in that trade's packet, and as a
-    best price or best price/quantity change when it moves the best bid or
-    offer.
-  - On aggregate venues that publish multi-level book batches, a batch is one
-    market-data update even when it touches many levels, so the sampler does
-    not fire once per level.
+  best price changes only, or best price/quantity changes. A trade that
+  changes the book (cleaning a level or proving resting orders stale) counts
+  as a book update in its packet. A multi-level book batch from an aggregate
+  venue is one update, not one per level.
 - `TradeSampler`: trades for one instrument, optionally filtered by minimum
   quantity.
 - `ClockSampler`: fires at absolute `interval_ms` boundaries strictly after
-  the sampling start and before the sampling end, even when no packet arrives
-  at that timestamp. Internally these are timer-clock tokens on the shared
-  `VenueEventLoop`.
+  the sampling start and before the sampling end, even when no packet arrives.
 - `EOPSignalSampler`: checks a Signal at packet end. Input and threshold must
   both be valid numeric Signals.
   - Absolute mode fires when `abs(input) >= threshold`.
   - Relative mode first samples a valid input, then fires when
-    `abs(input - last_sampled_input) >= threshold`. Relative means a numeric
-    difference, not a percentage.
+    `abs(input - last_sampled_input) >= threshold` (a numeric difference, not
+    a percentage).
 - `ImpulseSampler`: fires during market-data update processing when its
-  `input_signal` emits a value or validity notification. Meant for impulses
-  such as `TradeAttrImpulse`, but not restricted to them.
+  `input_signal` emits a value or validity notification, typically an impulse
+  such as `TradeAttrImpulse`.
 
-`BookSampler` and `TradeSampler` coalesce matching updates into one row at the
-end of the packet by default; `intra_packet=True` writes one row per matching
-update instead. See [Packet Timing](#packet-timing).
+`BookSampler` and `TradeSampler` coalesce matching updates into one row at
+packet end by default; `intra_packet=True` writes one row per matching update.
 
 ## Lookaheads
 
-A lookahead attaches a future observation of a Signal to each sampled row.
-Each time a sampler fires, every configured lookahead starts one instance,
-which waits for its condition and then writes the Signal's value into that row.
-
-- Use lookaheads as fitting targets. Never use future observations as live
-  model inputs.
+A lookahead attaches a future observation of a Signal to each sampled row:
+each time a sampler fires, every lookahead starts an instance that waits for
+its condition, then writes the Signal's value into that row. Use them only as
+fitting targets, never as live model inputs.
 
 Exported from `algo_trading.signal_sampling`; implemented in
 [`src/algo_trading/signal_sampling/lookaheads.py`](../../src/algo_trading/signal_sampling/lookaheads.py).
-
-```python
-from algo_trading.signal_sampling import (
-    BBOPriceChangeLookahead,
-    BBOQuantityChangeLookahead,
-    SignalLookahead,
-    TimeLookahead,
-    TradeCountLookahead,
-    VolumeLookahead,
-)
-```
 
 | Lookahead | Records `signal` once |
 | --- | --- |
 | `TimeLookahead(signal, seconds)` | the timestamp has advanced by `seconds` |
 | `TradeCountLookahead(signal, instrument, length)` | `length` future trades for `instrument` have occurred |
-| `BBOPriceChangeLookahead(signal, instrument, length)` | `length` future packets changed the best bid or offer price for `instrument`, as the feed holds it, including a change made by a trade that cleans the book |
-| `BBOQuantityChangeLookahead(signal, instrument, length)` | `length` future packets changed the price or quantity of the best bid or offer for `instrument`, as the feed holds it, whether a book snapshot, a level change, an order update, or a trade that cleans the book made the change |
+| `BBOPriceChangeLookahead(signal, instrument, length)` | `length` future packets changed the feed's best bid or offer price for `instrument`, including by a trade that cleans the book |
+| `BBOQuantityChangeLookahead(signal, instrument, length)` | `length` future packets changed the feed's best bid or offer price or quantity for `instrument`, from any update type |
 | `VolumeLookahead(signal, instrument, volume)` | cumulative future trade volume for `instrument` reaches `volume` |
-| `SignalLookahead(observation_signal, clock_signal, threshold_signal)` | `clock_signal >= initial_clock + threshold`, where initial clock and threshold are recorded at sample time; records `observation_signal` |
+| `SignalLookahead(observation_signal, clock_signal, threshold_signal)` | `clock_signal >= initial_clock + threshold`, with initial clock and threshold recorded at sample time; records `observation_signal` |
 
-`SignalLookahead` checks its condition near the end of each packet, before
-after-packet impulse cleanup, and again after pre-reset end-of-packet
-propagation. So clocks such as `MarketDataCounter(..., "packets")` can drive
-it for non-impulse observation Signals, and so can clocks advanced in the
-pre-reset end-of-packet phase, such as `Accumulator`.
+`SignalLookahead` checks at packet end, before after-packet cleanup, so packet
+counters (`MarketDataCounter(..., "packets")`) and pre-reset end-of-packet
+clocks such as `Accumulator` can drive it.
 
 ## Packet Timing
 
-Packet phases and impulses are explained in
-[Signals](../concepts/signals.md#packet-tail-callbacks); the full order is in
-[Packet Lifecycle](../architecture/packet-lifecycle.md#signal-sampling-consumer).
-Where each sampler writes:
+Phases and impulses: [Signals](../concepts/signals.md#packet-tail-callbacks);
+full order: [Packet Lifecycle](../architecture/packet-lifecycle.md#signal-sampling-consumer).
 
 | Sampler | Writes | Sees |
 | --- | --- | --- |
-| `BookSampler`, `TradeSampler` (default) | At most one row per packet, after all updates, after pre-reset end-of-packet callbacks, before after-packet cleanup | Packet-final values |
-| `BookSampler`, `TradeSampler` with `intra_packet=True` | One row as each matching update is processed (the older behavior) | Values after that update |
-| `ImpulseSampler` | During market-data update processing, before pre-reset end-of-packet callbacks; never from end-of-packet or cleanup callbacks | Notifications from book or trade update callbacks |
-| `EOPSignalSampler` | In the same packet-tail pass as default `BookSampler`/`TradeSampler` | Packet-final impulse values and Signals derived from them, such as `Accumulator` |
+| `BookSampler`, `TradeSampler` (default) | At most one row per packet, after pre-reset end-of-packet callbacks, before after-packet cleanup | Packet-final values |
+| `BookSampler`, `TradeSampler` with `intra_packet=True` | One row as each matching update is processed | Values after that update |
+| `ImpulseSampler` | During market-data update processing, before end-of-packet callbacks | Notifications from book or trade update callbacks |
+| `EOPSignalSampler` | Same packet-tail pass as default `BookSampler`/`TradeSampler` | Packet-final impulse values and Signals derived from them, such as `Accumulator` |
 | `ClockSampler` | One row per tick | Pre-cleanup values at the tick |
 
-- No rows are written during after-packet cleanup; impulses reset after
-  signal sampling has observed the packet-final state.
-- A packet and a clock event at the same timestamp: the packet goes first.
-  All packets sharing a timestamp are processed before that timestamp's clock
-  event, so clocked Signals never see a partially applied timestamp.
-- `TimeClock` vs `ClockSampler`:
-  - `TimeClock` is a Signal: it pulses to `1.0` on its absolute interval, can
-    drive `EMA` or `Accumulator`, and cleans back to `0.0` after packet-tail
-    consumers observe it.
-  - `ClockSampler` is a sampler: it marks a row at fixed intervals, even with
-    no packet.
-  - When both fire at the same timestamp, one row is written with the
-    `ClockSampler` column set and the pre-cleanup `TimeClock` value.
+- No rows are written during after-packet cleanup.
+- All packets sharing a timestamp run before that timestamp's clock event.
+- `TimeClock` is a Signal that pulses `1.0` on its interval (to drive `EMA` or
+  `Accumulator`); `ClockSampler` only marks rows. When both fire together, one
+  row is written with the sampler column set and the pre-cleanup `TimeClock`
+  value.
 
 ## Signal Sampling Specs
 
-Build specs with Python `SignalSamplingSpec`, exported from
-`algo_trading.signal_sampling` and implemented in
-[`src/algo_trading/signal_sampling/sampling.py`](../../src/algo_trading/signal_sampling/sampling.py).
-The Rust `signal_sampling` binary consumes the JSON it produces.
+Build specs with `SignalSamplingSpec` (in
+[`src/algo_trading/signal_sampling/sampling.py`](../../src/algo_trading/signal_sampling/sampling.py));
+the Rust `signal_sampling` binary consumes its JSON.
 
 - Arguments: `signals`, `output_signals`, `samplers`, `lookaheads`, `init_ts`,
   `start_ts`, `end_ts`, `output_path` or `name`, `output_format`.
-- It infers the instruments to replay from signals, samplers, and lookaheads
-  and emits them as the JSON `feeds` field; `feeds` is not a constructor
-  argument.
+- Instruments to replay are inferred from signals, samplers, and lookaheads
+  into the JSON `feeds` field; `feeds` is not a constructor argument.
 
-Common output Signals, from `algo_trading.signals` (grouped under
-[`src/algo_trading/signals/`](../../src/algo_trading/signals/)):
+Common context Signals, from `algo_trading.signals`:
 
 - `BookField`: `price` or `quantity` of a bid or ask book level.
-- `BlockchainAttr`: on-chain venue metadata such as block number, transaction
-  index, log index, and transaction hash.
-- `TradeAttrImpulse`: trade `side`, `price`, `quantity`, and
-  `signed_quantity`.
-- `TradePacketAccumulatorImpulse`: packet-local trade attributes aggregated
-  before after-packet cleanup.
+- `BlockchainAttr`: block number, transaction index, log index, transaction
+  hash.
+- `TradeAttrImpulse`: trade `side`, `price`, `quantity`, `signed_quantity`.
+- `TradePacketAccumulatorImpulse`: packet-local trade aggregates.
 - `MarketDataCounter`: cumulative packet or update counts.
 
 ## Output
@@ -175,17 +123,14 @@ CSV columns:
 - one per lookahead: blank when it does not fire before the sampling end or
   its Signal is invalid.
 
-Rows are written incrementally in row order and released from memory once
-their lookaheads resolve; unresolved lookaheads can hold back later rows until
-the run finishes. A failed run may leave a partial CSV: only a successful exit
-means complete output. See
+Rows are written incrementally; unresolved lookaheads can hold back later
+rows. Only a successful exit means complete output. See
 [Signal sampling memory](profiling.md#signal-sampling-input-memory).
 
 ## Example
 
-Samples fixed-notional depth once per second for one instrument. Set
-`market_data_root` to the directory holding historical market data for the
-instrument and window.
+Samples fixed-notional depth once per second. Set `market_data_root` to the
+directory holding historical market data for the window.
 
 ```python
 from pathlib import Path
@@ -211,14 +156,7 @@ spec = SignalSamplingSpec(
     output_format="csv",
 )
 
-SignalSampling.run(
-    spec,
-    env={
-        "MARKET_DATA_ROOT": market_data_root,
-    },
-)
-
-print(f"wrote {output_path}")
+SignalSampling.run(spec, env={"MARKET_DATA_ROOT": market_data_root})
 ```
 
 To run a spec JSON directly:
@@ -229,10 +167,5 @@ cargo run -p algo-mm-signal-sampling --bin signal_sampling -- \
   --output-path /tmp/kuru-depth.csv
 ```
 
-Next steps:
-
-- add `TradeAttrImpulse` Signals and a `TradeSampler`.
-- add `BookField` Signals for BBO fields.
-- add `Expression` Signals for spread, midpoint, or transformed features.
-- run with [profiling](profiling.md) when a run is unexpectedly slow.
-- inspect surprising values in the [Signal Viewer](signal-viewer.md).
+When a run is slow, use [profiling](profiling.md); to explain a surprising
+value, use the [Signal Viewer](signal-viewer.md).

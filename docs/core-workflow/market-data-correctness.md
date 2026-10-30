@@ -4,11 +4,9 @@ What a normalized market-data feed must satisfy to be trusted by signal
 sampling, strategy simulation, and live trading, as a checklist for reviewing
 or validating a new venue feed.
 
-Correct does not mean the venue feed is perfect. Venues publish trades and
-book on separate streams, throttle depth, batch events, hide liquidity, or
-report trades before the book update that removes the traded level. A correct
-parser still preserves source ordering and produces a stream whose book,
-trade, and packet semantics are internally consistent.
+Correct does not mean the venue feed is perfect; it means the parser
+preserves source ordering and produces a stream whose book, trade, and packet
+semantics are internally consistent.
 
 ## Contents
 
@@ -37,17 +35,13 @@ A normalized feed is correct when:
 
 ## Hard Invariants
 
-These are validation requirements, not a claim that every adapter enforces
-them. A check fails validation unless the feed has a documented exception that
-the validator records explicitly. Known exceptions:
+A check fails validation unless the feed has a documented exception that the
+validator records explicitly. Known exceptions:
 
 - WebSocket archives can contain regressing event timestamps across streams.
-- Lighter archives zero-price deleveraging records and Binance USD-M archives
-  zero-price `X: NA` trades; the normalizer drops both, so they reach no
-  consumer (`level_events::is_print`).
+- Lighter zero-price deleveraging records and Binance USD-M `X: NA` trades
+  are archived but dropped by the normalizer (`level_events::is_print`).
 - HelloTrade reports trade corrections that replay cannot retract.
-
-See [Live recording setup](../../crates/market_data/RECORDER_SETUP.md).
 
 ### Numeric Fields
 
@@ -60,9 +54,8 @@ See [Live recording setup](../../crates/market_data/RECORDER_SETUP.md).
 
 ### Ordering
 
-- Packet timestamps are monotonic per instrument.
-- Update timestamps are monotonic within a packet stream (equal timestamps
-  allowed when the source batches events).
+- Packet and update timestamps are monotonic per instrument (equal allowed
+  when the source batches events).
 - Sequence numbers, block numbers, transaction indexes, log indexes, and venue
   update ids never move backward.
 - A detected source gap causes an explicit reset, snapshot reload, or
@@ -82,10 +75,8 @@ After every book-affecting update:
 - Once both sides are initialized, the book is never locked or crossed:
   `best_bid < best_ask`.
 
-A locked or crossed book is usually a parser bug: side inversion,
-absolute-vs-delta confusion, stale snapshot handling, wrong delete semantics,
-or misordered packet application. If a venue can legitimately publish one,
-document when, and have validation report the rate and examples.
+A locked or crossed book is usually a parser bug. If a venue can legitimately
+publish one, document when, and have validation report the rate and examples.
 
 ### Packet Semantics
 
@@ -103,28 +94,19 @@ A live consumer must see exactly the updates replay does.
 - Every normalized update reaches the live stream through
   `live_updates_from_market_data_updates` (the `MarketDataUpdate` serde form),
   built with the normalizer replay uses. Never per-venue JSON.
-- `every_update_round_trips_through_the_live_envelope` requires each update,
-  header and all, to come back exactly as it went in. A new update shape is
-  not done until it has a case there with every optional field set.
+- A new update shape needs a case, with every optional field set, in
+  `every_update_round_trips_through_the_live_envelope`.
 - Raw on-chain amounts wider than `u64` serialize as decimal strings
   (`decimal_string`), since a JSON number would round them.
 - A consumer that cannot parse an envelope drops it, leaving a sequence gap
   that holds its feed invalid. Deploy consumers that read a changed update
   type before the recorders that write it.
 
-Why: hand-written encoders and decoders lose whatever one side skips, with no
-error. Before this rule, Crystal fills reached no live book, KURU2 and Crystal
-order updates arrived as anonymous changes without their source event type or
-blockchain attributes, and Perpl fills wrote the venue's order number over the
-book key.
-
 ## Trade Direction Checks
 
-Trade direction is a common normalization bug. Compare each trade with the
-book immediately before it is applied, and run this before any local
-[leading-trade adjustment](../concepts/market-data.md#adjusting-books-for-trades),
-since the goal is to check the trade side against the book the parser
-produced.
+Compare each trade with the book immediately before it is applied, and before
+any local
+[leading-trade adjustment](../concepts/market-data.md#adjusting-books-for-trades).
 
 **Hard check**, where trade and book change are one source event:
 
@@ -142,62 +124,43 @@ produced.
   sign.
 - Trades inside the spread, far through the book, or outside displayed depth
   are counted and sampled for inspection, not assumed wrong.
-- Report mismatch rates by instrument and window. A few may be stream
-  latency, hidden liquidity, aggregation, or throttled books; a systematic
-  mismatch is a parser bug until proven otherwise.
+- Report mismatch rates by instrument and window. A systematic mismatch is a
+  parser bug until proven otherwise.
 
 ## Statistical Sanity Checks
 
-Not proofs, but they catch many broken integrations quickly:
-
-- Active instruments have non-empty books soon after replay starts.
-- Best bid, best ask, midpoint, spread, and top-of-book quantities are present
-  for most active packets.
-- Spreads are positive with plausible distributions for the venue and
-  instrument.
-- No unexplained extreme quote jumps, trade sizes, or volumes.
-- Update rates are plausible for the source feed configuration.
-- Trade prices are usually near the contemporaneous BBO.
-- Daily or fixture-level volume is in the rough range the venue reports.
-- Replaying a window twice gives identical counts, first/last timestamps, and
-  invariant summaries.
-
-Output summary statistics plus a few concrete examples with timestamps,
-packet and update indexes, prices, quantities, and source ids where
-available.
+- Active instruments have non-empty books, with BBO and top-of-book
+  quantities, soon after replay starts.
+- Spreads, quote jumps, trade sizes, update rates, and volumes are plausible
+  for the venue; trade prices are usually near the BBO.
+- Replaying a window twice gives identical counts, timestamps, and invariant
+  summaries.
 
 ## Fixture Requirements For New Feeds
 
 - At least one correctness fixture over an active window: trades, book
   updates, BBO moves, and at least one non-trivial transition (snapshot,
   resubscription, or sequence reset) if the venue has them.
-- At least 200 sample rows or validation events per instrument.
-- Enough context to understand each trade and book state: best bid price,
-  best bid quantity, best ask quantity, best ask price, trade signed quantity,
-  trade price.
-- Use `TradeSampler` when trade-time behavior matters, or `EOPSignalSampler`
-  around an expression such as `abs(signed_quantity) > X`, `spread <= 0`, or
-  `trade_direction_mismatch > 0` when the interesting behavior is sparse.
+- At least 200 rows per instrument, with the market-state context columns
+  and sampler choice `AGENTS.md` requires for signal sampling tests. For
+  sparse behavior, sample on an expression such as `spread <= 0` or
+  `trade_direction_mismatch > 0`.
 
 ## Suggested Automated Validator
 
-Replay historical packets through the same normalization and
-`MarketDataEngine` path as signal sampling and simulation. Per instrument and
-window, emit:
+Replay through the same normalization and `MarketDataEngine` path as signal
+sampling and simulation. Per instrument and window, emit:
 
 - **Source coverage**: packet, update, trade, book update, and snapshot
   counts; first and last timestamp.
-- **Invariant failures**: counts and first examples for invalid numbers,
-  non-monotonic ordering, sequence gaps, duplicate levels, negative
-  quantities, locked books, and crossed books.
-- **Trade direction**: counts of buy-at-offer, sell-at-bid, inside-spread,
-  through-book, outside-depth, and side-mismatch examples.
+- **Failures**: counts and first examples for each
+  [hard invariant](#hard-invariants) and
+  [trade direction](#trade-direction-checks) check.
 - **Book health**: time to first valid book, percent of packets with a valid
   BBO, and spread, midpoint-jump, and top-level quantity distributions.
-- **Determinism**: whether a second replay gives the same counts and
-  summaries.
-- **Reproduction hints**: `feed_replay` command, market-data root, config
-  path, instrument, date, and timestamp range for each representative failure.
+- **Determinism**: whether a second replay gives the same summaries.
+- **Reproduction hints**: a `feed_replay` command for each representative
+  failure.
 
 Hard failures block accepting the feed; warnings need an explanation in the
 feed review.

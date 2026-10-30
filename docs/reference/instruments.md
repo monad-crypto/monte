@@ -1,7 +1,6 @@
 # Instruments
 
-The canonical instrument IDs, and the instruments configured per venue. A
-lookup.
+The canonical instrument IDs, and the instruments configured per venue.
 
 ## Canonical IDs
 
@@ -12,9 +11,8 @@ lookup.
 
 ## Configured instruments
 
-From the checked-in venue configurations, including the Crystal example
-configuration. Being listed does not prove live recording, data availability,
-or current venue listing status.
+From the checked-in venue configurations. Being listed does not prove live
+recording, data availability, or current venue listing.
 
 | Venue | Instruments |
 | --- | --- |
@@ -34,7 +32,7 @@ or current venue listing status.
 
 ## Refresh the list
 
-Run this from the repository root after changing venue configurations:
+After changing venue configurations, from the repository root:
 
 ```sh
 PYTHONPATH=src python3 - <<'PYTHON'

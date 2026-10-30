@@ -20,16 +20,16 @@ flags.
 
 | Variable | Used by | Meaning |
 | --- | --- | --- |
-| `PYTHONPATH=src` | Python scripts/tests | Makes the local `algo_trading` package importable without installing it. |
+| `PYTHONPATH=src` | Python scripts/tests | Makes the local `algo_trading` package importable. |
 | `MARKET_DATA_ROOT` | replay, signal sampling, viewer, stats | Local root containing normalized historical market-data files. |
 | `MARKET_DATA_CONFIG` | replay, signal sampling, viewer | Optional market-data config override. |
 | `SIGNAL_SAMPLING_ROOT` | `SignalSamplingSpec(name=...)` | Root for named sampling runs when `output_path` is omitted. |
-| `ALGO_MM_PROFILE=1` | profiling builds | Enables runtime profile output when the binary was built with the `profiling` feature. |
+| `ALGO_MM_PROFILE=1` | profiling builds | Enables profile output in binaries built with the `profiling` feature. |
 | `RUST_LOG` | Rust binaries using logging | Optional log filtering. |
 | `ALGO_DEPLOY_DIR` | research/deployment helpers | Override deploy config discovery. |
 
-Cargo is fine while developing. For repeated work, build release binaries once
-and call `target/release/<binary>` directly:
+For repeated work, build release binaries once and call
+`target/release/<binary>` directly:
 
 ```sh
 cargo build --release -p algo-mm-signal-sampling --bin signal_sampling
@@ -64,10 +64,9 @@ PYTHONPATH=src python3 -m unittest \
   tests.test_signal_sampling.SignalSamplingSpecTests.test_kuru_monusdc_bbo_csv_signal_sampling_uses_rust_engine
 ```
 
-Regenerate a simulation fixture on purpose. This writes to the output paths in
-the fixture's `simulation.json`; review the `actions.csv`, `responses.csv`,
-`states.csv`, and summary JSON diffs. Single-case fixtures store stdout in
-`result.json`; batch fixtures use `summary.json`.
+Regenerate a simulation fixture (writes the output paths in its
+`simulation.json`; review the CSV and summary JSON diffs). Single-case
+fixtures store stdout in `result.json`, batch fixtures in `summary.json`.
 
 ```sh
 cargo run -q -p algo-mm-runtime --bin strategy_simulation -- \
@@ -142,14 +141,13 @@ Outputs:
 - `actions.csv`: strategy submit, cancel, modify, and IOC decisions.
 - `responses.csv`: order acceptances, rejections, cancel responses,
   expirations, and fills.
-- `states.csv`: strategy mode, PnL, drawdown, and fair-value validity
-  snapshots.
+- `states.csv`: strategy mode, PnL, drawdown, and fair-value validity.
 - stdout JSON: single-case runs have top-level `pnl`, `closed_usd`, and
   `instr_stats`; batch runs have a top-level `strategies` map keyed by case
   name.
 
-The Python `StrategySimulation` and `StrategySimulationBatch` helpers are
-usually better for building configs; see
+To build configs, prefer the Python `StrategySimulation` and
+`StrategySimulationBatch` helpers; see
 [Build A Strategy](../core-workflow/build-a-strategy.md).
 
 ## Signal Viewer
@@ -279,13 +277,11 @@ Ingest finalized segment events now, on a deployed host:
 sudo systemctl start algo-mm-spool-ingest.service
 ```
 
-- `algo-mm-spool-ingest.timer` runs this service independently of uploads, one
-  minute after each completed run.
-- The installed script supplies the environment and locks the spool. Use the
-  service whenever the timer is enabled.
+The service supplies the environment and locks the spool; use it whenever
+`algo-mm-spool-ingest.timer` is enabled.
 
-Standalone ingest into Postgres. Do not run it concurrently with the ingestion
-service: the direct CLI does not take the service script's spool lock.
+Standalone ingest into Postgres. It does not take the service's spool lock, so
+never run it alongside the ingestion service.
 
 ```sh
 PYTHONPATH=src python3 scripts/market_data/metadata_db.py ingest-spool \

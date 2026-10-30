@@ -11,8 +11,8 @@ hourly market stats. For local development, see
 | `/` and `/coverage` | Market-data availability | `market_data_segments` (segment index) | Spool ingestion |
 | `/stats` | Hourly market stats | `hourly_market_stats` | The [market stats](../core-workflow/market-stats.md) job |
 
-- Both APIs read Postgres/Neon through `DATABASE_URL`.
-- The availability API has no object-storage fallback.
+Both APIs read Postgres/Neon through `DATABASE_URL`, with no object-storage
+fallback.
 
 ## Environment
 
@@ -25,8 +25,7 @@ MARKET_DATA_SEGMENTS_TABLE=market_data_segments
 MARKET_STATS_TABLE=hourly_market_stats
 ```
 
-- The dashboard needs no S3 credentials. Recording and upload services keep
-  their own environment settings.
-- Use the same database for those services and the dashboard.
+- The dashboard needs no S3 credentials. Use the same database as the
+  recording and upload services.
 - For Vercel, set the Root Directory to `data-dashboard` and redeploy after
   changing environment variables.

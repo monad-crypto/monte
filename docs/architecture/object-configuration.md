@@ -4,12 +4,11 @@ How signals, actors, strategies, and signal sampling specs are described as
 JSON object graphs. For anyone writing configs from Python or reading them in
 Rust.
 
-- Python builds immutable config objects, derives each object's ID from its
-  parameters, and serializes the object and its dependencies to JSON.
-- Rust validates the JSON independently of Python and constructs the runtime
-  components. Strategies and production infrastructure are Rust; research
-  workflows are driven from Python, which builds configs, launches the Rust
-  binaries, and reads their outputs. The JSON is the contract between them.
+- Python builds immutable config objects, derives each object's ID
+  deterministically from its parameters, and serializes the object and its
+  dependencies to JSON.
+- Rust validates the JSON independently and constructs the runtime
+  components.
 - Field-level schema: [Config schema](../reference/config-schema.md).
 
 ## Object Shape
@@ -36,12 +35,9 @@ Each configured object is a JSON object with:
 
 ## Object References
 
-Objects refer to other objects by ID instead of embedding them inline. This
-keeps the graph explicit, defines shared dependencies once, and gives Rust a
-stable dependency graph to instantiate and sort topologically.
-
-For example, an actor's valuation in generated strategy JSON lists its
-dependency signal IDs:
+Objects refer to other objects by ID instead of embedding them inline, so
+shared dependencies are defined once and Rust can sort the graph
+topologically. An actor's valuation in generated strategy JSON:
 
 ```json
 {
@@ -57,13 +53,9 @@ dependency signal IDs:
 
 - Referenced objects must be in the matching top-level list, such as the
   strategy's generated `signals` list.
-- Rust should reject missing references, duplicate IDs, and dependency cycles.
+- Rust rejects missing references, duplicate IDs, and dependency cycles.
 
 ## Python Construction
-
-- Python objects should be immutable.
-- IDs should be deterministic functions of the parameters: the same object
-  with the same parameters gets the same key.
 
 ### Signal sampling
 
@@ -93,18 +85,10 @@ print(process.returncode)
 # Read target/samples/depth.csv to load the output values.
 ```
 
-- `init_ts`: the first requested replay timestamp.
-- `start_ts`: the first timestamp eligible for CSV output, so signal sampling
-  can warm Feeds and signals before writing rows.
-- `lookaheads` (optional): each time a sampler fires, a lookahead creates one
-  pending future snapshot and fills an extra output column for that row when
-  its condition is met. The cell is blank if the condition is not met before
-  sampling ends, or the snapshotted signal is invalid. Conditions:
-  - fixed elapsed time: `TimeLookahead`;
-  - instrument-scoped event clocks: `TradeCountLookahead`,
-    `BBOPriceChangeLookahead`, `BBOQuantityChangeLookahead`;
-  - cumulative trade volume: `VolumeLookahead`;
-  - a monotonic signal threshold: `SignalLookahead`.
+- `init_ts` starts replay; rows are written only from `start_ts`, so Feeds and
+  signals warm up first.
+- Samplers, lookaheads, and output columns:
+  [Signal Sampling](../core-workflow/signal-sampling.md).
 
 ### Strategy
 

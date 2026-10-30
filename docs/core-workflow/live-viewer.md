@@ -21,43 +21,32 @@ subjects, envelope), see
 
 - The backend subscribes to Core NATS market-data subjects and serves a
   browser UI that starts with zero ladders; users add ladders from the browser.
-- It canonicalizes each envelope's `exchange + instrument` into an instrument
-  ID such as `KURU.MONUSDC`, then uses `MarketDataEngine::ensure_feed` and
-  `MarketDataEngine::on_packet` to keep the same Feed state a strategy would.
-- It subscribes only to instruments with open ladders, combining requests
-  from all connected browser tabs. With no open ladders it requests no book
-  data.
-- When the last tab closes a ladder, the subscription is removed 10 seconds
-  later. A page reopens its event stream to change ladders, and this grace
-  keeps its existing ladders live across that gap instead of resetting them.
+- It maps each envelope's `exchange + instrument` to an instrument ID such as
+  `KURU.MONUSDC` and feeds it through `MarketDataEngine`, so it keeps the same
+  Feed state a strategy would.
+- It subscribes only to instruments with open ladders across all connected
+  tabs. When the last tab closes a ladder, the subscription is removed 10
+  seconds later, so a page reopening its event stream keeps its ladders live.
 - A newly opened ladder, or a NATS reconnect, waits for a new book snapshot
   before its book is valid.
 - The instrument picker uses the local instrument metadata catalog and the
-  instruments reported by strategy status; it does not subscribe to book data
-  to find instruments.
-- Strategy status and log subscriptions are separate from book subscriptions.
+  instruments reported by strategy status, not book subscriptions.
 
 ### The `/events` stream
 
-- Each `/events` connection supplies a comma-separated `instruments` query
-  parameter. A connection without it requests no books. Names are
-  case-insensitive; a malformed name is ignored rather than failing the
-  connection. Both viewer web apps send this parameter when the ladder
-  selection changes.
+- Each `/events` connection supplies a comma-separated, case-insensitive
+  `instruments` query parameter; without it the connection gets no books.
+  Malformed names are ignored.
 - `--subject` and `LIVE_VIEWER_SUBJECTS` limit which subjects ladders can
   request. The default `md.*.*.*` allows all instruments but subscribes to
   none of them. The status line names any ladder the `--subject` list
   excludes.
 - `/events` sends at most 5 snapshots a second, each carrying every open book
-  and every strategy.
-- It is one compressed stream flushed after each event: zstd with an 8 MB
-  window when the browser accepts it (Chrome does, including over plain
-  `http://localhost`), gzip otherwise. Consecutive snapshots are nearly
-  identical, so they cost a small fraction of their size, and a slow SSH
-  tunnel does not queue seconds of stale ones.
-- Gzip looks back only 32 KB, so it stops finding the previous snapshot once
-  one grows past that: with 22 busy books (about 70 KB a snapshot) zstd sent
-  13 KB/s where gzip sent 67 KB/s.
+  and every strategy, as one compressed stream flushed after each event:
+  zstd with an 8 MB window when the browser accepts it, gzip otherwise.
+  Consecutive snapshots are nearly identical, so zstd's long window keeps a
+  slow SSH tunnel from queueing stale ones; gzip's 32 KB window stops helping
+  once a snapshot outgrows it.
 
 ## Run Locally
 
@@ -73,8 +62,7 @@ Then open `http://127.0.0.1:8787/`.
 ## Develop the UI Against Live Data
 
 The page is compiled into the binary, so a UI change normally needs a rebuild
-and restart, which loses the books and strategy log lines the viewer has
-collected. Instead, forward the production NATS port and run your checkout
+and restart. Instead, forward the production NATS port and run your checkout
 with `--ui-from-source`:
 
 ```sh
@@ -86,11 +74,10 @@ cargo run -p algo-mm-live-viewer --bin live_viewer -- \
 
 - `--ui-from-source` reads the page's files (`crates/live_viewer/src/ui/` and
   `apps/live-viewer/market-filters.*`) from the source tree the binary was
-  built from on every page load, so a CSS, JavaScript, or HTML edit shows on
-  the next browser refresh. Backend changes still need a rebuild.
-- Keep `--read-only` whenever the viewer reads a production NATS. Strategy
-  controls are sent over NATS to the running bots; `--read-only` refuses them.
-  Other NATS clients can still request data through the same tunnel.
+  built from on every page load; a refresh shows UI edits. Backend changes
+  still need a rebuild.
+- Keep `--read-only` whenever the viewer reads a production NATS: strategy
+  controls go over NATS to the running bots, and `--read-only` refuses them.
 
 ## Run On A Host
 
@@ -108,9 +95,8 @@ cargo run -p algo-mm-live-viewer --bin live_viewer -- \
 
   Put an authenticating reverse proxy in front of the HTTP port before
   exposing it outside the host.
-- Backend changes, such as new strategy status fields or the `instruments`
-  `/events` parameter, need the bots and viewer backend rebuilt and
-  restarted, then open tabs refreshed. A browser refresh alone is not enough.
+- Backend changes, such as new strategy status fields, need the bots and
+  viewer backend rebuilt and restarted, then open tabs refreshed.
 
 ## Market Ladders
 
@@ -122,26 +108,16 @@ cargo run -p algo-mm-live-viewer --bin live_viewer -- \
   after a refresh.
 - The market picker has searchable multi-select **Exchange** and **Product
   family** menus:
-  - Exchanges are sorted alphabetically.
   - Families: BTC (including CBBTC), ETH (including WETH), MON, SOL, HYPE,
     GOLD (including XAU/XAUT), and **Other** for the rest.
-  - An empty selection means all values for that menu, but with both menus
-    empty no market buttons are shown; select an exchange or family to show
-    matching buttons.
-  - Counts reflect the other menu's selections. Filters affect only the
-    picker; open ladders stay open.
-  - Each menu has Select All, Deselect All, Only, and a clear button; Reset
-    clears both.
+  - An empty menu means all values, but with both empty no market buttons
+    are shown. Filters affect only the picker; open ladders stay open.
   - Selections are saved as repeated `exchange` and `family` URL parameters,
-    for example `?exchange=HELLOTRADE&family=BTC&family=Other`. An empty
-    parameter and an absent one both mean all values.
+    for example `?exchange=HELLOTRADE&family=BTC&family=Other`.
 
 ## Strategy Table
 
-The strategy table sits above the market ladders, with the selected log
-beside the ladders.
-
-- Click **Strategies** to collapse or expand it. It starts expanded;
+- Click **Strategies** to collapse or expand the table;
   `?strategies=collapsed` keeps it collapsed.
 - One row per strategy that has published `strategy_status`: telemetry
   freshness, PnL, position per instrument, fair value, open orders, submits,
@@ -151,20 +127,16 @@ beside the ladders.
 
 ### Sorting
 
-- Click a column header to sort by it; click again to reverse.
-- Rows with no value in that column, such as an invalid fair value, sort last
-  either way.
-- Positions compare instrument by instrument in the column's order, since
-  they are in different units.
+- Click a column header to sort by it; click again to reverse. Rows with no
+  value, such as an invalid fair value, sort last.
 - The sort is kept in the `sort` URL parameter, for example `?sort=-pnl` for
-  PnL descending. The actor table under **Risk** sorts the same way, but its
-  order is not kept in the URL.
+  PnL descending.
 
 ### Risk and balances
 
 **Risk** shows drawdown limits, high-water mark reset, per-actor fair values,
-the strategy wallet (with a Monadscan link), and its funding balances. These
-are account balances, not funds allocated only to this strategy.
+the strategy wallet, and its account balances (not funds allocated only to
+this strategy).
 
 | Venue | Balance shown |
 | --- | --- |
@@ -175,49 +147,38 @@ are account balances, not funds allocated only to this strategy.
 | HelloTrade | Deposited collateral, excluding unrealized PnL, and the signed base-asset position. |
 
 - **Deposit value** (spot): base deposits times the instrument's current
-  `pnl_mark_signal`, plus quote deposits. The label names the quote currency;
-  it does not assume USD. The bot calculates it for each status message.
-- For perpetual venues the metric is collateral only; it does not add
-  position notional or unrealized PnL.
-- The value is unavailable when the mark or feed is invalid, or the balance
-  read is stale or failed.
-- The bot reads balances in a separate thread, pausing 30 seconds between
-  reads. The view shows the last update time; failed reads and samples older
-  than 90 seconds show as unavailable.
+  `pnl_mark_signal`, plus quote deposits, in the quote currency.
+- For perpetual venues it is collateral only, without position notional or
+  unrealized PnL.
+- It is unavailable when the mark or feed is invalid, or the balance read
+  (every 30 seconds) failed or is older than 90 seconds.
 - Bots without a signing key cannot report a wallet.
 
 ### Strategy log
 
-- Each row's **Log** button switches the log viewer to that strategy;
-  pressing it again on the strategy already showing collapses it. The
-  selected log is kept in the `log` URL parameter.
+- Each row's **Log** button switches the log viewer to that strategy, or
+  collapses it if already showing. The selected log is kept in the `log` URL
+  parameter.
 - The bot publishes `strategy_log` batches on `strategy.<id>.log`, rendered
   as:
 
   ```text
   ACK SUB Bid 10000 MON @ 0.034095 USDC
-  ACK CXL Ask 7500 MON @ 0.034155 USDC
   FILL Ask 2500 MON @ 0.034155 USDC
   REJ SUB Bid 10000 MON @ 0.034095 USDC: transaction reverted: PostOnlyError()
   ERROR fatal venue_error: ...
   ```
 
-- Submit, cancel, and modify acks take the ladder's side colours (bid blue,
-  ask red); anything at error level is orange. The text names the action
-  either way, so colour is only a scanning aid.
-- Kuru rejects carry the decoded revert: the venue traces reverted
-  transactions with `debug_traceTransaction` and names the
-  OrderBook/MarginAccount custom error, `Error(string)` message, panic code,
-  or tracer error such as `out of gas`. If the trace fails, the reason stays
-  `transaction reverted`.
-- The backend keeps the last 2000 lines per strategy and shows nothing
-  published before the viewer started. The bot's own
+- Kuru rejects carry the revert decoded via `debug_traceTransaction` (custom
+  error, `Error(string)`, panic code, or tracer error such as `out of gas`);
+  if the trace fails, the reason stays `transaction reverted`.
+- The backend keeps the last 2000 lines per strategy since the viewer
+  started; the bot's
   [strategy log file](../operations/live-strategies.md#strategy-log-file) is
-  the complete record of a run.
+  the complete record. It notes skipped batch sequence numbers and bot
+  restarts.
 - `GET /strategy-log?strategy_id=...` returns the stored lines; the
   `strategy_log` server-sent event streams new ones.
-- The viewer notes skipped batch sequence numbers and bot restarts in the
-  log.
 
 ## Options
 
@@ -238,10 +199,9 @@ ladders.
 
 ## Private Vercel Frontend
 
-`apps/live-viewer/` is a static Vercel frontend with the market ladders only;
-the strategy table is served only by the viewer server's own page. Keep the
-Rust backend on Hetzner behind an authenticated Cloudflare Access/Tunnel
-hostname rather than a public port:
+`apps/live-viewer/` is a static Vercel frontend with the market ladders only
+(no strategy table). Keep the Rust backend behind an authenticated Cloudflare
+Access/Tunnel hostname rather than a public port:
 
 ```text
 viewer.example.com -> Vercel static frontend
@@ -261,87 +221,50 @@ Hetzner viewer service:
 LIVE_VIEWER_ALLOWED_ORIGINS=https://viewer.example.com
 ```
 
-Protect both hostnames with Cloudflare Access. CORS is only a browser
-boundary; Access is what blocks direct unauthenticated requests to the
-backend.
+Protect both hostnames with Cloudflare Access; CORS does not block direct
+unauthenticated requests.
 
 ## MDS design implementation
 
 The Rust viewer uses the
 [MDS-2026 specification](https://github.com/monad-exp/design.md/blob/b65ce60a95624d148a5165803a107a44512d6fa2/design.md)
-(review draft, 12 October 2026) as a canonical product surface with a native
-HTML/CSS implementation.
-
-- It does not use or claim conformance with the React package.
-- The static frontend in `apps/live-viewer` is not part of this style; its
-  shared filter component receives scoped styles only inside the Rust viewer.
-
-Layout:
-
-- The user monitors strategy status, then inspects ladders and logs, so the
-  strategy table stays first. Its columns stay compact and scroll within the
-  panel.
-- Markets and the selected log sit side by side on wide screens and stack on
-  narrow ones.
-- Loading, empty, stale, offline, error, and selected states stay in the
-  region they describe. Strategy controls keep their behavior, including the
-  read-only restriction.
+(review draft, 12 October 2026) with a native HTML/CSS implementation, not
+the React package. The static frontend in `apps/live-viewer` does not use
+this style; its shared filter component is styled only inside the Rust
+viewer.
 
 | Component | Implementation and source contract |
 |---|---|
-| Page and panels | MDS light/dark semantic colors, four-pixel spacing scale, square structural frames, neutral dividers. Existing dark default is retained. The theme choice is saved in this browser and applied before first paint. |
-| Text and data | Inter for controls and labels; Roboto Mono for numbers and identifiers. Table headings use the canonical Inter 11/14 Regular role. Numeric data uses mono/small 12/16 Medium. No display heading is needed in this monitoring screen, so Britti Sans is not loaded. |
-| Actions | Native Small Secondary button adapter: 32px height, 12px side padding, Roboto Mono Regular 12/16, 8% tracking, 4px radius. Layered wash and shadow values come from the source token stylesheet. No unverified React API is used. |
-| Status | Native Small Status Badge adapter: 19px height, 9/11 Medium text, 1.5px tracking, 12px side insets, square full inside border and 4px corner brackets. Colors follow the [reconciled badge contract](https://github.com/monad-exp/design.md/blob/b65ce60a95624d148a5165803a107a44512d6fa2/docs/design-review/STATUS-BADGE-SPEC.md). |
-| Fields and filters | Native inputs/selects/checkboxes retain browser keyboard behavior. Filters use sentence-case labels, neutral resting borders, purple open/focus borders, and a separate clear control. Selected filter values remain visible in their labels. |
-| Theme control | Phosphor Regular sun/moon icons, 36px button, accessible label for the next theme. |
+| Page and panels | MDS light/dark semantic colors, four-pixel spacing scale, square frames, neutral dividers. Dark by default; the theme choice is saved in the browser and applied before first paint. |
+| Text and data | Inter for controls and labels; Roboto Mono for numbers and identifiers. Britti Sans is not loaded (no display headings). |
+| Actions | Native Small Secondary button adapter; wash and shadow values come from the source token stylesheet. |
+| Status | Native Small Status Badge adapter. Colors follow the [reconciled badge contract](https://github.com/monad-exp/design.md/blob/b65ce60a95624d148a5165803a107a44512d6fa2/docs/design-review/STATUS-BADGE-SPEC.md). |
+| Fields and filters | Native inputs/selects/checkboxes keep browser keyboard behavior; filters have a separate clear control. |
+| Theme control | Phosphor Regular sun/moon icons, accessible label for the next theme. |
 
-Product exceptions and remaining limits:
+Product exceptions:
 
-- Online telemetry stays blue in both themes, as requested. It uses MDS
-  semantic info colors rather than the purple corners and dark white label of
-  the canonical Info Status Badge. This exception is limited to Online
-  telemetry.
-- Bid/ask and log side colors keep their trading meanings. Nonzero unread
-  error counts stay yellow; zero counts and the Errors heading use normal
-  text.
-- State reserves space for ReducePosition. PnL keeps cent rounding. Column
-  order and browser-local error counting are unchanged.
-- The single-screen header has no invented navigation or footer destinations.
-  Native selects and checkboxes remain platform controls, not copies of the
-  React components. Dense order-book rows are a domain-specific table.
-- Touch controls use at least 44px targets. Their visual height also
-  increases in this native adapter, to prevent overlapping hit areas in dense
-  tables.
-- Button press scale uses the guide's 0.97 value. The guide records a
-  separate 0.98 library discrepancy; this viewer does not consume that
-  library behavior.
-- Browser inspection is not direct verification against Figma. Compare these
-  adapters again if an approved native component contract changes.
+- Online telemetry stays blue in both themes, using MDS semantic info colors
+  rather than the canonical Info Status Badge.
+- Bid/ask and log side colors keep their trading meanings; nonzero unread
+  error counts stay yellow.
+- Touch controls use at least 44px targets.
+- Compare these adapters again if an approved native component contract
+  changes.
 
-Fonts:
+Fonts: `src/ui/fonts.css` embeds Latin WOFF2 faces from `@fontsource/inter`
+and `@fontsource/roboto-mono`, so the page makes no external font requests.
+Font and icon licenses are next to the stylesheet.
 
-- `src/ui/fonts.css` embeds Latin WOFF2 faces from `@fontsource/inter` 5.2.8
-  and `@fontsource/roboto-mono` 5.2.7. The page makes no external font
-  requests; other characters use the declared system fallbacks.
-- Font and icon licenses are next to the stylesheet.
-
-Reference preview (no NATS connection or strategy control endpoint; styles,
-markup, and scripts come from the production source files):
+Reference preview from the production source files, without NATS:
 
 ```sh
 node apps/live-viewer/tests/mds-preview.mjs
 ```
 
 - `http://127.0.0.1:8799/reference?theme=light` or `?theme=dark`: component
-  states. It reports the fonts the browser actually loaded; an unused weight
-  can remain unloaded.
+  states and loaded fonts.
 - `/viewer`: simulated strategies and books.
-- `/frame?width=390&height=400&theme=dark`: a narrow, short viewport; width
-  1200 and height 650 are also supported.
+- `/frame?width=390&height=400&theme=dark`: a narrow, short viewport.
 
-Validation: browser checks covered live ladders and logs, both themes, theme
-persistence, Small badge geometry, font loading, keyboard focus, and a 390px
-layout. Reduced motion and forced-color rules are included. Native
-assistive-technology and touch-device checks remain manual checks for
-release.
+Assistive-technology and touch-device checks are manual before release.

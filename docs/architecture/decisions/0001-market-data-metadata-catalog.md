@@ -10,9 +10,8 @@ Decision date: 2026-09-12.
 - Recorders store Avro segments on local disk; research hosts fetch them from
   object storage.
 - Operators need to distinguish local coverage from uploaded coverage.
-- The earlier dashboard read object-store manifests, and large segment
-  uploads could delay those manifest updates.
-- A filesystem scan also became expensive as the archive grew.
+- Object-store manifests lag behind large segment uploads, and filesystem
+  scans grow expensive with the archive.
 
 ## Decision
 
@@ -41,7 +40,6 @@ recorder finalizes segment
 - `scripts/market_data/sync.py upload-db` uploads pending files and updates
   metadata after each file.
 - `export-manifests` includes uploaded and verified rows by default.
-- Dashboard APIs read Postgres through `DATABASE_URL`.
 - Separate systemd timers run ingestion and upload.
 - Missing files move to a retry queue with error reports.
 - Unresolved market mappings remain queued for repair.
@@ -49,16 +47,15 @@ recorder finalizes segment
 The segment table stores paths, object keys, instrument identity, time bounds,
 file size, hash, codec, status, and timestamps. See
 [metadata_db.py](../../../src/algo_trading/market_data/metadata_db.py) for the
-exact schema and status transitions. The earlier proposed active-segment table
-is not part of this implementation.
+exact schema and status transitions.
 
 ## Storage contract
 
 - A local segment row does not prove its object-store copy exists. Remote
   consumers must use uploaded or verified coverage; the normal manifest
   exporter follows this rule.
-- Database freshness and manifest freshness are separate. The daily exporter
-  normally covers yesterday in UTC; export repaired older dates explicitly.
+- Database freshness and manifest freshness are separate; export repaired
+  older dates explicitly.
 
 ## Consequences
 

@@ -20,17 +20,10 @@ PYTHONPATH=src python3 scripts/deployment/services.py generate \
   --output-dir /tmp/algo-mm-production-services
 ```
 
-The generated bundle can include:
-
-- recorders.
-- an independent spool ingestion timer (one minute after each completed run).
-- the catalog/upload timer.
-- the daily manifest export timer.
-- the hourly market stats timer; see
-  [Market Stats](../core-workflow/market-stats.md#deployment).
-- the LiveViewer service.
-- an environment-file template.
-- install instructions.
+The bundle can include recorders, the spool ingestion, catalog/upload, daily
+manifest export, and hourly
+[market stats](../core-workflow/market-stats.md#deployment) timers, the
+LiveViewer service, an environment-file template, and install instructions.
 
 ## Shadow Live
 
@@ -44,26 +37,24 @@ same host as NATS and the recorders. See
 
 Set `viewer_service.enabled` to generate `algo-mm-live-viewer.service`.
 
-- The viewer only reads NATS and serves HTTP, so it can be restarted on its
-  own without affecting recording or a running strategy:
+- The viewer can be restarted on its own without affecting recording or a
+  running strategy:
 
   ```sh
   systemctl restart algo-mm-live-viewer
   curl -s http://127.0.0.1:8787/healthz
   ```
 
-- The unit caps the viewer at `MemoryMax=2G`. It shares the host with the
-  recorders, so if it exceeds that, systemd kills and restarts the viewer
-  alone instead of the host running out of memory.
+- The unit caps the viewer at `MemoryMax=2G` so that, on a host shared with
+  recorders, systemd restarts the viewer alone rather than the host running
+  out of memory.
 - Config keys `subjects`, `bind`, `book_depth`, and `allowed_origins` map to
   the matching `LIVE_VIEWER_*` variables, and `nats_url` to `NATS_URL`.
 - Leave `strategy_subjects` unset unless you mean to override the binary's
-  defaults. It replaces them outright, so a list that omits `strategy.*.log`
-  silently disables the per-strategy log; validation rejects that case.
-- Rename: the unit was `algo-mm-market-data-viewer.service`. The host install
-  step stops and removes the old unit and starts the new one. The binary
-  refuses to start while any old `MARKET_DATA_VIEWER_*` variable is set;
-  rename those in hand-written env files to `LIVE_VIEWER_*`.
+  defaults; it replaces them outright, and validation rejects a list that
+  omits `strategy.*.log`.
+- The binary refuses to start while any `MARKET_DATA_VIEWER_*` variable is
+  set; rename those to `LIVE_VIEWER_*`.
 
 For flags and usage, see [LiveViewer](../core-workflow/live-viewer.md).
 
@@ -71,14 +62,10 @@ For flags and usage, see [LiveViewer](../core-workflow/live-viewer.md).
 
 - `algo-mm-spool-ingest.timer` registers finalized segments in the segment
   index (PostgreSQL) independently of `algo-mm-catalog-upload.timer`, so
-  upload backlogs do not delay new metadata.
-- The ingestion script locks the spool to prevent overlapping runs.
+  upload backlogs do not delay new metadata. It locks the spool against
+  overlapping runs.
 - Without a segment database URL, ingestion skips its run and the upload job
-  keeps the existing filesystem catalog workflow.
-- Upgrading an existing deployment: the upload script no longer ingests spool
-  entries, so install and enable the ingestion timer. Let any old combined job
-  finish its ingestion phase before starting the new timer; an upload already
-  in progress can continue while the new ingestion service runs.
+  uses the filesystem catalog.
 
 Check the jobs on the host:
 
@@ -96,26 +83,19 @@ its environment and spool lock apply:
 sudo systemctl start algo-mm-spool-ingest.service
 ```
 
-- The upload service may stay active meanwhile. Its current batch does not
-  include newly ingested rows; later upload runs pick them up.
-- The daily object-store manifest export is separate and normally exports
-  only yesterday, so new PostgreSQL rows do not immediately update manifests.
+A running upload batch does not include newly ingested rows; later runs pick
+them up. The daily manifest export covers only yesterday, so new rows do not
+immediately update manifests.
 
 ### Recorder diagnostics
 
-Recorders with diagnostic-spool support report skipped unconfigured-market
-events and keep recording configured markets. Other errors can still stop a
-recorder.
+Recorders with diagnostic-spool support (`MARKET_DATA_DIAGNOSTIC_SPOOL`)
+report skipped unconfigured-market events as files and keep recording
+configured markets.
 
-- `MARKET_DATA_DIAGNOSTIC_SPOOL` selects the diagnostic spool.
-- The spool exists so a database outage never stalls recording: events
-  accumulate as files and the ingest job drains them on its next run.
-- Diagnostic ingestion runs after segment ingestion in
-  `algo-mm-spool-ingest.service` and cannot fail it, since segments are
-  already committed by then. An unparseable event stays in the spool.
-- Summaries go to `market_data_diagnostics`, keyed by
-  `(exchange, kind, detail_key, first_block, first_log_index)`, so
-  re-ingesting a summary updates it instead of duplicating it.
+- `algo-mm-spool-ingest.service` ingests them after segments, without
+  failing the run, into `market_data_diagnostics` (upserted, not
+  duplicated). An unparseable event stays in the spool.
 
 ```sql
 SELECT exchange, kind, detail_key, event_count, first_block, last_block, observed_at
@@ -130,30 +110,22 @@ venue's `*-market-data.json` and backfill the range it covers.
 ### Missing segment files
 
 - Spool ingestion moves an entry whose segment file is missing into
-  `<segment_spool_root>/retry/`, preserving the original event. A JSON report
-  under `retry/errors/` records the missing path, error, and last check time.
-- The job reports `missing_event_count` and `missing_events`, then continues
-  with valid entries. Database, permission, and other storage errors still
-  fail the job.
-- Every ingest run retries both the main queue and the retry queue. Restore
-  the segment at its recorded path to retry it automatically.
-- Only events imported into PostgreSQL are removed, along with their retry
-  reports. Do not delete a retry event until its missing data has been
+  `<segment_spool_root>/retry/`, with a JSON report under `retry/errors/`,
+  reports `missing_event_count` and `missing_events`, and continues. Database,
+  permission, and other storage errors still fail the job.
+- Every run retries the retry queue; restore the segment at its recorded path
+  to retry it. Do not delete a retry event until its missing data has been
   investigated.
 
 ### Unresolved markets
 
-- Config-based imports need a symbol mapping in
-  `crates/market_data/config/*-market-data.json` or an explicitly supplied
-  market config. This applies to Kuru, KURU2, Perpl, Drake, Hyperliquid,
-  Coinbase, OKX, Lighter, Databento, HelloTrade, and Crystal.
-- The importer never falls back to raw addresses, numeric IDs, or unmapped
-  names as symbols. Binance and Bybit put explicit symbols in their paths and
-  need no lookup.
-- Spool ingestion logs the unresolved market, config paths, and event path,
-  leaves the event queued, and continues. Restore the mapping to retry on the
-  next run. Entries with an unrecognized segment path also stay queued.
-- Local catalog scans and manifest imports reject unresolved markets.
+- Imports need a symbol mapping in
+  `crates/market_data/config/*-market-data.json` or an explicit market
+  config, except for Binance and Bybit, whose paths carry the symbol. The
+  importer never falls back to raw addresses or IDs as symbols.
+- Spool ingestion logs an unresolved market (or unrecognized path), leaves
+  the event queued, and continues; restore the mapping to retry on the next
+  run. Local catalog scans and manifest imports reject unresolved markets.
 
 ## Host Deployment
 
@@ -169,10 +141,8 @@ executable it started from.
 
 - The hash has a `-dirty` suffix when `crates/` or the workspace manifests
   had uncommitted changes, and is `unknown` outside a git checkout.
-- `algo_mm_bot` also posts the line to the strategy log, so the viewer shows
-  it.
-- Rebuilding does not change what a running service reports; only a restart
-  does.
+- `algo_mm_bot` also posts the line to the strategy log.
+- Only a restart, not a rebuild, changes what a running service reports.
 
 ```sh
 journalctl -u algo-mm-recorder-kuru -o cat --no-pager | grep git_commit= | tail -1

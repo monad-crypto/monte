@@ -4,38 +4,15 @@ How Actors turn a fair-value Signal into orders: the pricing math, what each
 parameter does, and how position and Strategy mode limit them. For strategy
 authors tuning `Quoter` and `Aggressor` configs.
 
-## Contents
-
-- [Overview](#overview)
-- [Fair Value](#fair-value)
-- [Shared Parameters](#shared-parameters)
-- [Edge And Position Skew](#edge-and-position-skew)
-- [Limits And Strategy Mode](#limits-and-strategy-mode)
-- [Quoter](#quoter)
-  - [Submit vs maintenance edges](#submit-vs-maintenance-edges)
-  - [Worked example](#worked-example)
-  - [Price change modes](#price-change-modes)
-  - [Levels (`num_levels` and `level_spacing`)](#levels-num_levels-and-level_spacing)
-- [Aggressor](#aggressor)
-- [Global Position](#global-position)
-  - [LinearProjector](#linearprojector)
-  - [Python Construction](#python-construction)
-- [When Actors Reevaluate](#when-actors-reevaluate)
-
 ## Overview
 
 A Strategy holds one or more Actors. Each Actor trades one instrument and
-decides what orders it wants from:
-
-- Fair value and its validity (its `valuation` Signal).
-- Instrument position: the Strategy's position in the Actor's instrument
-  (`instrument_position`). Actors on the same instrument share it.
-- Global position (`global_position`), if the Actor sets a
-  [global position projector](#global-position).
-- Strategy mode (`mode`), which the
-  [PnL monitor](strategies/README.md#pnl-monitor) changes on drawdown.
-- The book and tick size of its instrument.
-- Its own resting orders.
+decides its orders from fair value (its `valuation` Signal) and its validity;
+`instrument_position`, the Strategy's position in that instrument, shared by
+Actors on it; `global_position`, if it sets a
+[global position projector](#global-position); Strategy `mode`, which the
+[PnL monitor](strategies/README.md#pnl-monitor) changes on drawdown; the book
+and tick size; and its own resting orders.
 
 | | `Quoter` | `Aggressor` |
 | --- | --- | --- |
@@ -49,31 +26,10 @@ and edges plus an Aggressor.
 ## Fair Value
 
 Fair value is the Strategy's estimate of the base/quote exchange rate
-(`fair_value = quote amount / 1 base`). It may come from:
-
-- A manual constant (tests).
-- A midpoint Signal.
-- A fitted model over signal sampling features.
-- A cross-venue blend.
-
-If fair value is invalid, Actors place no orders. Python builds the same
-Signal graph the Strategy config uses:
-
-```python
-from algo_trading.signals import LinearCombination, Midpoint, PriceForSize
-
-coinbase_depth = PriceForSize(
-    instrument="COINBASE.MONUSD",
-    target_qty=10_000,
-    metric="mean",
-)
-okx_midpoint = Midpoint(instrument="OKX.MONUSDT")
-
-fair_value = LinearCombination(
-    weights=[0.8, 0.2],
-    signals=[coinbase_depth, okx_midpoint],
-)
-```
+(`fair_value = quote amount / 1 base`), from any Signal: a midpoint, a fitted
+model, or a cross-venue blend (example in
+[Build A Strategy](../core-workflow/build-a-strategy.md#configure-actors-and-strategy)).
+If fair value is invalid, Actors place no orders.
 
 ## Shared Parameters
 
@@ -109,11 +65,9 @@ ask_edge_bps = baseline_edge_bps * (1 + p * skew_ask + p_global * skew_global_as
 
 - The `p_global` terms apply only with a global position projector; see
   [Global Skew](#global-skew). Without one they are zero.
-- With `prop_skew_*` between 0 and 1 (e.g. entry `0.2`, exit `0.1`), a full
-  long position asks for 1.2x baseline edge to buy more and 0.9x to sell.
-- The effect is a bias back toward flat: the Strategy's
-  [objective](strategies/README.md#position-model) is to accumulate quote,
-  with base as the risk being managed.
+- With entry `0.2` and exit `0.1`, a full long position asks for 1.2x
+  baseline edge to buy more and 0.9x to sell: a bias back toward flat (see the
+  [objective](strategies/README.md#position-model)).
 
 Edge converts to a price, rounded outward to the price grid (the tick size, or
 a Quoter's `level_spacing`):
@@ -123,10 +77,7 @@ bid_price = round_down_to_tick(fair_value * (1 - bid_edge_bps / 10,000))
 ask_price = round_up_to_tick(fair_value * (1 + ask_edge_bps / 10,000))
 ```
 
-Outward rounding protects requested edge: a bid rounded up would pay more than
-intended, an ask rounded down would sell cheaper.
-
-The edge of an existing price is measured as `(fair_value / price - 1) *
+Outward rounding never gives up requested edge. The edge of an existing price is measured as `(fair_value / price - 1) *
 10,000` for a bid and `(price / fair_value - 1) * 10,000` for an ask.
 
 ## Limits And Strategy Mode
@@ -186,9 +137,8 @@ quoter = Quoter(
 
 ### Submit vs maintenance edges
 
-Fair value jitters around tick boundaries. Repricing every time the ideal price
-moves a tick would churn cancels and submits, so a Quoter submits at one edge
-and maintains within a band:
+To avoid churn as fair value jitters across tick boundaries, a Quoter submits
+at one edge and maintains within a band:
 
 ```text
 submit_edge         = side_edge_bps                       (from skew above)
@@ -224,8 +174,6 @@ The Quoter above, with fair value `5.00`, tick `0.0001`, and the Strategy long
   drops under 1.75 bps; then it is repriced lower.
 - With `prop_improve = 0`, it is repriced higher as soon as fair value reaches
   about `5.00005`, where the submit price rounds to `4.9988`.
-- Being long, the Quoter bids further away and offers closer: it leans toward
-  selling back to flat.
 
 ### Price change modes
 
@@ -238,8 +186,7 @@ The Quoter above, with fair value `5.00`, tick `0.0001`, and the Strategy long
 | `submit_then_cancel` | Submit the new order first, keeping the old one live and sending no other replacement while it is pending; once it is accepted, cancel stale same-side orders by internal order ID. |
 | `modify` | One request cancels the old order and submits the new price and size as a new order. Until the venue answers, the old order cannot be cancelled or modified again. |
 
-How each venue sends a modify (native on Crystal and the simulator; a cancel
-and submit, atomic when post-only, on Kuru and KURU2) is in
+How each venue sends a modify is in
 [Order Management](order-management.md#modifies).
 
 ### Levels (`num_levels` and `level_spacing`)
@@ -257,9 +204,8 @@ ask_levels = [ask_inner, ask_inner + level_spacing, ..., ask_inner + (num_levels
 ```
 
 The maintenance band applies to the innermost resting order; while it holds,
-the ladder holds. A ladder keeps `num_levels` or `num_levels - 1` orders, so
-fair value moving back and forth by one level does not keep canceling and
-resubmitting the outermost (usually least valuable) order:
+the ladder holds. A ladder keeps `num_levels` or `num_levels - 1` orders, so a
+one-level oscillation does not churn the outermost order:
 
 - Moving out (innermost order lost too much edge): cancel the innermost order;
   the new levels usually already rest. If `num_levels - 1` orders remain,
@@ -275,42 +221,21 @@ resubmitting the outermost (usually least valuable) order:
 
 Other rules:
 
-- In `ReducePosition` every level rests `min(quantity, abs(position))`. The
-  ladder as a whole can exceed the position, risking an overfill; levels at
-  separate prices rarely all fill, so the ladder is left intact rather than
-  split.
+- In `ReducePosition` every level rests `min(quantity, abs(position))`, so
+  the ladder as a whole can exceed the position and overfill through flat.
 - `cancel_then_submit` submits only once no cancel on that side is in flight;
   `submit_then_cancel` cancels only once every level rests.
-- `modify` is not supported with more than one level: a modify names a side,
-  not the order at one end of the ladder.
+- `modify` is not supported with more than one level.
 
-A common setup is two Quoters on one instrument: a tight one with
-`num_levels = 1`, and a depth one with several levels on a wider
-`level_spacing`. The depth Quoter moves only when its innermost level changes
-grid level, so it sends far fewer cancels and submits.
-
-```python
-depth_quoter = Quoter(
-    valuation=fair_value,
-    instrument="KURU.MONUSDC",
-    quantity=1_000,
-    max_position=100_000,
-    baseline_edge_bps=4,
-    prop_skew_entry=0.5,
-    prop_skew_exit=0.25,
-    prop_maintain=0.5,
-    prop_improve=1,
-    num_levels=3,
-    level_spacing=0.00001,
-)
-```
+A common setup pairs a tight `num_levels = 1` Quoter with a depth Quoter (for
+example `num_levels=3`, `level_spacing=0.00001`, `prop_improve=1`), which
+moves only when its innermost level changes grid level.
 
 ## Aggressor
 
 `Aggressor` sends IOC orders when the book trades far enough through fair
-value. It never leaves resting liquidity, so it takes only the
-[shared parameters](#shared-parameters) (plus global-position ones), not
-`prop_maintain`, `prop_improve`, `price_change_mode`, or `post_only`.
+value. It takes only the [shared parameters](#shared-parameters) (plus
+global-position ones).
 
 Using the skewed edges from [Edge And Position Skew](#edge-and-position-skew):
 
@@ -324,35 +249,18 @@ aggressor_sell_price = fair_value * (1 + ask_edge_bps / 10,000)   (min sell pric
 - Otherwise do nothing.
 - IOC quantity is `quantity` capped at the best level's quantity.
 
-```python
-from algo_trading.strategy import Aggressor
-
-aggressor = Aggressor(
-    valuation=fair_value,
-    instrument="KURU.MONUSDC",
-    quantity=1_000,
-    max_position=100_000,
-    baseline_edge_bps=1,
-    prop_skew_entry=0.3,
-    prop_skew_exit=0.15,
-)
-```
-
 ## Global Position
 
-A multi-instrument Strategy may want each Actor to react to total inventory,
-not just its own instrument's. A `GlobalPositionProjector` reads the positions
-of all instruments and expresses them as an equivalent position in each
-configured instrument.
-
-It is optional. Without `global_position_projector`, an Actor uses only
-`instrument_position`. Setting any other global-position parameter without a
+An optional `GlobalPositionProjector` lets each Actor react to total
+inventory: it expresses the positions of all instruments as an equivalent
+position in each configured instrument. Without one, an Actor uses only
+`instrument_position`; setting any other global-position parameter without a
 projector fails config validation.
 
 | Parameter | Effect |
 | --- | --- |
 | `global_position_projector` | The projector (object or id). |
-| `global_position_projector_output_index` | Which projector output is this Actor's global position. Inferred when the projector is passed as an object. |
+| `global_position_projector_output_index` | Which projector output is this Actor's global position. Inferred from the Actor's instrument when the projector is passed as an object; set it explicitly when passing the id string (`projector.id`). |
 | `max_global_position` | Global position at which global skew reaches full effect, and a hard side limit on the global position, in addition to `max_position`. |
 | `prop_skew_global_entry` | Widen the side that increases global position. |
 | `prop_skew_global_exit` | Tighten the side that reduces global position. |
@@ -366,16 +274,12 @@ p_global = abs(clamp(global_position / max_global_position, -1, 1))
 
 `skew_global_bid` and `skew_global_ask` follow the same long/short/flat table
 as local skew, using `prop_skew_global_entry` and `prop_skew_global_exit` and
-the sign of `global_position`. Both terms are added into the edge formula in
-[Edge And Position Skew](#edge-and-position-skew). When trading several
-instruments, global skew is usually larger than local skew.
+the sign of `global_position`, and enter the edge formula in
+[Edge And Position Skew](#edge-and-position-skew).
 
 ### LinearProjector
 
-`LinearProjector` assigns a linear weight to each instrument:
-
-- `instruments`: instrument ids.
-- `weights`: conversion weights, same length as `instruments`.
+`LinearProjector` takes `instruments` and same-length conversion `weights`:
 
 ```text
 weighted_position      = dot(weights, positions)
@@ -396,36 +300,8 @@ global_position_projector = LinearProjector(
 With positions `+1000 MON` and `-9 BIGMON`: `weighted_position = 1000 * 1 +
 -9 * 100 = 100`, so the projected positions are `[100, 1]`.
 
-Projectors have deterministic keys, computed by the Python helpers from their
-inputs the same way Signal keys are, so equivalent configs share a key.
-
-### Python Construction
-
-Pass the projector object to each Actor and the helper infers
-`global_position_projector_output_index` from the Actor's instrument. Quoters
-and Aggressors take the same parameters. The
-[two-instrument example](strategies/README.md#example-two-instruments) shows a
-full Strategy.
-
-If an Actor references the projector by id string, set the index explicitly:
-
-```python
-kuru_quoter = Quoter(
-    valuation=fair_value,
-    instrument="KURU.MONUSDC",
-    quantity=1_000,
-    max_position=100_000,
-    baseline_edge_bps=3,
-    prop_skew_entry=0.1,
-    prop_skew_exit=0,
-    prop_maintain=0.1,
-    max_global_position=10_000,
-    prop_skew_global_entry=0.2,
-    prop_skew_global_exit=0.1,
-    global_position_projector=global_position_projector.id,
-    global_position_projector_output_index=0,
-)
-```
+A full Strategy using a projector is the
+[two-instrument example](strategies/README.md#example-two-instruments).
 
 ## When Actors Reevaluate
 
@@ -437,11 +313,5 @@ kuru_quoter = Quoter(
 - On events applied to their own orders; see
   [Order Management](order-management.md#what-actors-see).
 
-A fill can therefore change local and global skew without fair value moving: a
-Quoter may reprice at the new skew, cancel a side that is no longer allowed, or
-refill a side that was fully filled. Partial fills also wake Actors; what they
-do depends on the remaining order, target quantity, limits, and maintenance
-edge.
-
-Actors and their Signals are combined into a config by
-[`Strategy`](strategies/README.md).
+So a fill, partial or full, can make a Quoter reprice at the new skew, cancel
+a side that is no longer allowed, or refill a side, without fair value moving.
