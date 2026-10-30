@@ -72,6 +72,10 @@ impl OnchainReplay for Kuru2Replay {
         row.timestamp_ns
     }
 
+    fn row_received_timestamp_ns(row: &StoredEvent) -> Option<i64> {
+        row.received_timestamp_ns
+    }
+
     fn row_position(row: &StoredEvent) -> Self::Position {
         (
             row.block_number as u64,

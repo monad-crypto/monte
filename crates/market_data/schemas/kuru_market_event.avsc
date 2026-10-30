@@ -307,6 +307,12 @@
         }
       ],
       "doc": "Event-specific payload. The branch must agree with eventType."
+    },
+    {
+      "name": "receivedTimestampNs",
+      "type": ["null", "long"],
+      "default": null,
+      "doc": "When the recorder received the block, in Unix nanoseconds: the time a live consumer saw this row. Null for rows recorded while backfilling or catching up."
     }
   ]
 }

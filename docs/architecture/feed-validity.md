@@ -101,10 +101,13 @@ than reporting a flat result.
 ### Stale
 
 Live only. A feed goes stale when an update arrives more than 30 seconds old,
-measured as wall clock minus the update's timestamp. That timestamp is the
-block time for an on-chain venue and the time the recorder received the
-message for the others, so the age covers both a recorder that has fallen
-behind the chain and a backlog between the recorder and the strategy.
+measured as wall clock minus the time its data describes: the time the
+recorder received the message, which is the update's timestamp, or, for an
+on-chain venue, the block time the envelope carries. On-chain updates run on
+receive time too, but a block's data is as old as the block: a recorder fed
+old blocks by a lagging RPC node receives them late, so only the block time
+shows them old. The age covers both a recorder that has fallen behind the
+chain and a backlog between the recorder and the strategy.
 
 When a feed goes stale, the live runtime:
 

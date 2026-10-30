@@ -19,7 +19,9 @@ use self::{
 };
 #[cfg(feature = "profiling")]
 use super::{HistoricalReplayProfile, record_replay_avro_read, replay_profile_start};
-use super::{canonical_market_data_config_path, collect_packets, is_after_seed_position};
+use super::{
+    canonical_market_data_config_path, collect_packets, is_after_seed_position, mark_received,
+};
 
 pub(crate) struct DrakeHistoricalSource {
     markets: Vec<DrakeMarketConfig>,
@@ -132,7 +134,12 @@ impl DrakeHistoricalSource {
             raw_events,
             |event| event.timestamp_ns,
             i64::MAX,
-            |event| book.apply_to_updates(event, instrument.clone()),
+            |event| {
+                let received_timestamp_ns = event.received_timestamp_ns;
+                let mut updates = book.apply_to_updates(event, instrument.clone())?;
+                mark_received(&mut updates, received_timestamp_ns);
+                Ok(updates)
+            },
             #[cfg(feature = "profiling")]
             profile.as_deref_mut(),
         )?);

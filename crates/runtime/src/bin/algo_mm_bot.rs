@@ -2,7 +2,7 @@ use algo_mm_config::{RuntimeConfig, VenueConfig};
 use algo_mm_core::{ActionLifecycleTimestamps, InstrumentId, InternalOrderId, VenueOrderId};
 use algo_mm_engine::{
     ClockTick, EventLoopClockConfig, EventLoopHandler, MarketDataEngine, MarketDataPacket,
-    VenueEventLoop,
+    SourceExchange, VenueEventLoop,
 };
 use algo_mm_execution::{
     BatchSendError, CANCEL_BATCH_ROLLBACK_REASON, CancelOrderRequest, ExecutionError,
@@ -929,7 +929,8 @@ impl ShadowRuntime {
     ) -> Result<Vec<StrategyEngineCycle>, CliError> {
         let mut cycles = Vec::new();
         let now = now_timestamp_ns();
-        if let Some(hold) = update_feed_age(&mut self.runner.engine.market_data, &packet, now)
+        if let Some(hold) =
+            update_feed_age(&mut self.runner.engine.market_data, &packet, envelope, now)
             && let Some(trigger) = report_feed_hold(
                 &hold,
                 "shadow-live",
@@ -1202,18 +1203,26 @@ impl FeedAgeChange {
 }
 
 /// Mark the packet's feed stale or fresh by how old its data is on arrival:
-/// wall clock minus the packet's timestamp, which is the block time for an
-/// on-chain venue and the recorder's receive time for the others. A quiet
-/// market sends nothing and so never goes stale; a recorder that has fallen
-/// behind delivers old data and does, and stays stale until it has caught up
-/// to within `FRESH_FEED_AGE_NS`. See docs/architecture/feed-validity.md.
+/// wall clock minus the time the data describes. That is the recorder's
+/// receive time, the packet's timestamp, for most venues. An on-chain packet
+/// runs on receive time too, but a block's data is as old as the block, so
+/// its age comes from the envelope's block time: an RPC node that has fallen
+/// behind hands the recorder old blocks, which it receives, and stamps, late.
+/// A quiet market sends nothing and so never goes stale; a recorder that has
+/// fallen behind delivers old data and does, and stays stale until it has
+/// caught up to within `FRESH_FEED_AGE_NS`. See
+/// docs/architecture/feed-validity.md.
 fn update_feed_age(
     market_data: &mut MarketDataEngine,
     packet: &MarketDataPacket,
+    envelope: Option<&EnvelopeMeta>,
     now_ns: u64,
 ) -> Option<FeedHold> {
     let instrument = packet.instrument().clone();
-    let age_ns = now_ns.saturating_sub(packet.timestamp());
+    let block_ns = envelope
+        .filter(|_| SourceExchange::from_instrument(&instrument).is_onchain())
+        .and_then(|meta| meta.event_ts_ns);
+    let age_ns = now_ns.saturating_sub(block_ns.unwrap_or(packet.timestamp()));
     let stale = match market_data.feed_is_stale(&instrument) {
         true => age_ns >= FRESH_FEED_AGE_NS,
         false => age_ns > STALE_FEED_AGE_NS,
@@ -2280,11 +2289,11 @@ mod tests {
         };
 
         assert_eq!(
-            update_feed_age(&mut market_data, &update(STALE_FEED_AGE_NS), now),
+            update_feed_age(&mut market_data, &update(STALE_FEED_AGE_NS), None, now),
             None
         );
         assert_eq!(
-            update_feed_age(&mut market_data, &update(STALE_FEED_AGE_NS + 1), now),
+            update_feed_age(&mut market_data, &update(STALE_FEED_AGE_NS + 1), None, now),
             Some(
                 FeedAgeChange::Stale {
                     instrument: okx.clone(),
@@ -2297,22 +2306,22 @@ mod tests {
         assert!(!market_data.feed_is_valid(&okx));
         // Still old: no change to report.
         assert_eq!(
-            update_feed_age(&mut market_data, &update(60_000_000_000), now),
+            update_feed_age(&mut market_data, &update(60_000_000_000), None, now),
             None
         );
         // Back inside the stale limit but still working through a backlog:
         // the feed stays stale until it has caught up.
         assert_eq!(
-            update_feed_age(&mut market_data, &update(29_400_000_000), now),
+            update_feed_age(&mut market_data, &update(29_400_000_000), None, now),
             None
         );
         assert_eq!(
-            update_feed_age(&mut market_data, &update(FRESH_FEED_AGE_NS), now),
+            update_feed_age(&mut market_data, &update(FRESH_FEED_AGE_NS), None, now),
             None
         );
         assert!(market_data.feed_is_stale(&okx));
         assert_eq!(
-            update_feed_age(&mut market_data, &update(FRESH_FEED_AGE_NS - 1), now),
+            update_feed_age(&mut market_data, &update(FRESH_FEED_AGE_NS - 1), None, now),
             Some(
                 FeedAgeChange::Fresh {
                     instrument: okx.clone(),
@@ -2324,7 +2333,7 @@ mod tests {
         assert!(!market_data.feed_is_stale(&okx));
         // A fresh feed tolerates data up to the stale limit.
         assert_eq!(
-            update_feed_age(&mut market_data, &update(STALE_FEED_AGE_NS), now),
+            update_feed_age(&mut market_data, &update(STALE_FEED_AGE_NS), None, now),
             None
         );
         // An instrument the strategy has no feed for is never marked.
@@ -2332,7 +2341,52 @@ mod tests {
             "OTHER.TEST",
             algo_mm_feed::BookUpdate::new(1, algo_mm_core::Side::Buy, 1.0, 1.0, 0.0),
         );
-        assert_eq!(update_feed_age(&mut market_data, &other, now), None);
+        assert_eq!(update_feed_age(&mut market_data, &other, None, now), None);
+    }
+
+    /// An on-chain packet runs on the recorder's receive time, but its data is
+    /// as old as its block: a recorder handed old blocks by a lagging RPC node
+    /// receives them, and stamps them, late. The block time in the envelope
+    /// is what marks the feed stale.
+    #[test]
+    fn an_onchain_feed_ages_by_block_time_not_receive_time() {
+        let kuru = InstrumentId::from("KURU2.MONUSDC");
+        let mut market_data = MarketDataEngine::from_signal_configs(
+            &[],
+            [kuru.clone()],
+            &SignalRegistry::with_builtins(),
+        )
+        .unwrap();
+        let now = 1_000_000_000_000;
+        let block_ns = now - STALE_FEED_AGE_NS - 10_000_000_000;
+        let received = MarketDataPacket::book_update(
+            "KURU2.MONUSDC",
+            algo_mm_feed::BookUpdate::new(now, algo_mm_core::Side::Buy, 1.0, 1.0, 0.0),
+        );
+        let envelope = EnvelopeMeta {
+            feed_id: "KURU2.MONUSDC.default".to_owned(),
+            exchange: "KURU2".to_owned(),
+            instrument: kuru.clone(),
+            channel: "default".to_owned(),
+            publisher_sequence: Some(1),
+            publisher_session_id: None,
+            event_ts_ns: Some(block_ns),
+            received_ts_ns: Some(now),
+            normalized_ts_ns: Some(block_ns),
+            published_ts_ns: None,
+        };
+
+        assert_eq!(
+            update_feed_age(&mut market_data, &received, Some(&envelope), now),
+            Some(
+                FeedAgeChange::Stale {
+                    instrument: kuru.clone(),
+                    age_ns: now - block_ns,
+                }
+                .hold()
+            )
+        );
+        assert!(market_data.feed_is_stale(&kuru));
     }
 
     /// A stale feed must not leave quotes resting at prices the strategy can

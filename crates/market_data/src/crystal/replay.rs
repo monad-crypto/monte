@@ -73,6 +73,10 @@ impl OnchainReplay for CrystalReplay {
         row.timestamp_ns
     }
 
+    fn row_received_timestamp_ns(row: &StoredEvent) -> Option<i64> {
+        row.received_timestamp_ns
+    }
+
     fn row_position(row: &StoredEvent) -> Self::Position {
         (row.block_number as u64, row.log_index as u64)
     }

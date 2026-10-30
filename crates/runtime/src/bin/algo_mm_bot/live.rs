@@ -561,7 +561,8 @@ impl<V: LiveVenue> LiveRuntime<V> {
         // Marked before the packet is applied, so data the strategy cannot
         // trust never prices an order, and recovering releases the hold in the
         // same cycle.
-        if let Some(hold) = update_feed_age(&mut self.runner.engine.market_data, &packet, now)
+        if let Some(hold) =
+            update_feed_age(&mut self.runner.engine.market_data, &packet, envelope, now)
             && let Some(trigger) = report_feed_hold(
                 &hold,
                 "live",

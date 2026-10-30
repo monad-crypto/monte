@@ -217,6 +217,7 @@ fn order_by_order_archive_round_trip() {
         remaining_raw: None,
         received_raw: None,
         maker: String::new(),
+        received_timestamp_ns: None,
     };
     let events = vec![
         // block 1001: place a new bid id 7.
@@ -371,6 +372,7 @@ fn overlapping_files_after_a_restart_replay_each_log_once() {
         remaining_raw: None,
         received_raw: None,
         maker: String::new(),
+        received_timestamp_ns: None,
     };
     // One OrdersUpdated log can carry several entries with the same position.
     let batch = vec![placed(1, 0, "7"), placed(1, 0, "8")];
@@ -434,5 +436,127 @@ fn overlapping_files_after_a_restart_replay_each_log_once() {
     // Seed snapshot plus three order placements, none of them doubled.
     assert_eq!(updates, 4);
     assert_eq!(packets, load(&single));
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+/// A continuous replay runs an on-chain feed on the times its recorder
+/// received each block, as live trading does: two blocks sharing a block
+/// second replay as two packets, a block received after its replay window ends
+/// is replayed in the next window rather than lost, and a block re-fetched
+/// after a restart, with no receive time, never steps the feed back.
+#[test]
+fn a_continuous_replay_runs_on_receive_time() {
+    use super::store::write_test_file;
+    use super::store::{StoredEvent, StoredEventType, StoredSide, StoredSnapshot};
+    use crate::replay::HistoricalReplayRun;
+
+    let dir = std::env::temp_dir().join(format!("crystal-received-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let market = market();
+    let address = market.address.to_ascii_lowercase();
+    let config_path = dir.join("config.json");
+    std::fs::create_dir_all(&dir).unwrap();
+    let config = CrystalConfig {
+        router_address: format!("0x{}", "22".repeat(20)),
+        markets: vec![market],
+    };
+    std::fs::write(&config_path, serde_json::to_vec(&config).unwrap()).unwrap();
+
+    const MS: i64 = 1_000_000;
+    let base = 1_800_000_000_000_000_000_i64;
+    let snapshot = StoredSnapshot {
+        snapshot_timestamp_ns: base,
+        block_number: 1000,
+        block_hash: "0xseed".into(),
+        orders: vec![],
+    };
+    write_test_file(
+        &dir,
+        "snapshot",
+        &address,
+        std::slice::from_ref(&snapshot),
+        (base, base),
+    );
+    let placed = |block: i64, second: i64, received_ms: Option<i64>, id: &str| StoredEvent {
+        timestamp_ns: base + second * 1_000 * MS,
+        block_number: 1000 + block,
+        transaction_index: Some(0),
+        log_index: 0,
+        transaction_hash: None,
+        event_type: StoredEventType::OrderPlaced,
+        side: StoredSide::Buy,
+        price_raw: "20000000".into(),
+        order_id: id.into(),
+        size_raw: Some("1000000".into()),
+        fill_raw: None,
+        remaining_raw: None,
+        received_raw: None,
+        maker: String::new(),
+        received_timestamp_ns: received_ms.map(|ms| base + ms * MS),
+    };
+    let rows = vec![
+        placed(1, 10, Some(11_000), "1"),
+        // Two blocks in the same block second, received 400ms apart.
+        placed(2, 58, Some(58_400), "2"),
+        placed(3, 58, Some(58_800), "3"),
+        // Produced inside the first window, received after it ends.
+        placed(4, 59, Some(61_000), "4"),
+        // Re-fetched after a restart: no receive time, and a block time
+        // before the last receive time.
+        placed(5, 60, None, "5"),
+        placed(6, 70, None, "6"),
+    ];
+    write_test_file(
+        &dir,
+        "incremental",
+        &address,
+        &rows,
+        (base, base + 120 * 1_000 * MS),
+    );
+
+    let replay = HistoricalReplayRun::from_paths(
+        Some(dir.clone()),
+        Some(config_path),
+        [InstrumentId::from("CRYSTAL.MONUSDC")],
+        base as u64,
+        (base + 120 * 1_000 * MS) as u64,
+    )
+    .unwrap();
+    let mut stream = replay
+        .load_continuous_packet_stream((60 * 1_000 * MS) as u64)
+        .unwrap();
+    let packets: Vec<_> = stream.by_ref().collect();
+    stream.take_error().unwrap();
+
+    let ms = |packet: &algo_mm_engine::MarketDataPacket| (packet.timestamp() as i64 - base) / MS;
+    let order_ids = |packet: &algo_mm_engine::MarketDataPacket| {
+        packet
+            .updates()
+            .iter()
+            .filter_map(|update| update.as_order_book_update())
+            .map(|update| {
+                update
+                    .order_id
+                    .as_str()
+                    .trim_start_matches("20000000:")
+                    .to_owned()
+            })
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(
+        packets.iter().map(ms).collect::<Vec<_>>(),
+        vec![0, 11_000, 58_400, 58_800, 61_000, 61_000, 70_000]
+    );
+    assert_eq!(
+        packets.iter().skip(1).map(order_ids).collect::<Vec<_>>(),
+        vec![
+            vec!["1"],
+            vec!["2"],
+            vec!["3"],
+            vec!["4"],
+            vec!["5"],
+            vec!["6"]
+        ]
+    );
     std::fs::remove_dir_all(&dir).unwrap();
 }

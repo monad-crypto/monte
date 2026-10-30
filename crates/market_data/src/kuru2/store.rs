@@ -96,6 +96,10 @@ pub(crate) struct StoredEvent {
     pub builder_fee_pps: Option<i32>,
     pub quote_at_low: Option<String>,
     pub total_shares: Option<String>,
+    /// When the recorder received the row's block; absent in files written
+    /// before the field existed, and null when it was not received live.
+    #[serde(default)]
+    pub received_timestamp_ns: Option<i64>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -172,6 +176,7 @@ pub(crate) fn to_stored_event(record: &DecodedRecord) -> StoredEvent {
         builder_fee_pps: None,
         quote_at_low: None,
         total_shares: None,
+        received_timestamp_ns: None,
     };
     match &record.event {
         Kuru2Event::Book(book) => {

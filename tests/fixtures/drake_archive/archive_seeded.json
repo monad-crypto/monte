@@ -20,6 +20,7 @@
             "totalSize": "50000",
             "totalSizeRaw": "500"
           },
+          "receivedTimestampNs": null,
           "sourceContract": "Trading",
           "sourceContractAddress": "e6dfd064f1cff4f62236fc862a2543ea98380f32",
           "symbol": "BTCAUSDP",
@@ -47,6 +48,7 @@
             "totalSize": "40000",
             "totalSizeRaw": "400"
           },
+          "receivedTimestampNs": null,
           "sourceContract": "Trading",
           "sourceContractAddress": "e6dfd064f1cff4f62236fc862a2543ea98380f32",
           "symbol": "BTCAUSDP",
@@ -74,6 +76,7 @@
             "totalSize": "50000",
             "totalSizeRaw": "500"
           },
+          "receivedTimestampNs": null,
           "sourceContract": "Trading",
           "sourceContractAddress": "e6dfd064f1cff4f62236fc862a2543ea98380f32",
           "symbol": "BTCAUSDP",
@@ -101,6 +104,7 @@
             "totalSize": "40000",
             "totalSizeRaw": "400"
           },
+          "receivedTimestampNs": null,
           "sourceContract": "Trading",
           "sourceContractAddress": "e6dfd064f1cff4f62236fc862a2543ea98380f32",
           "symbol": "BTCAUSDP",
@@ -128,6 +132,7 @@
             "totalSize": "50000",
             "totalSizeRaw": "500"
           },
+          "receivedTimestampNs": null,
           "sourceContract": "Trading",
           "sourceContractAddress": "e6dfd064f1cff4f62236fc862a2543ea98380f32",
           "symbol": "BTCAUSDP",
@@ -155,6 +160,7 @@
             "totalSize": "40000",
             "totalSizeRaw": "400"
           },
+          "receivedTimestampNs": null,
           "sourceContract": "Trading",
           "sourceContractAddress": "e6dfd064f1cff4f62236fc862a2543ea98380f32",
           "symbol": "BTCAUSDP",
@@ -182,6 +188,7 @@
             "sizeRaw": "120",
             "takerPortfolio": "2222222222222222222222222222222222222222"
           },
+          "receivedTimestampNs": null,
           "sourceContract": "OrderBook",
           "sourceContractAddress": "00000000000000000000000000000000000b0001",
           "symbol": "BTCAUSDP",
@@ -202,6 +209,7 @@
             "portfolio": "1111111111111111111111111111111111111111",
             "side": "Sell"
           },
+          "receivedTimestampNs": null,
           "sourceContract": "Trading",
           "sourceContractAddress": "e6dfd064f1cff4f62236fc862a2543ea98380f32",
           "symbol": "BTCAUSDP",
@@ -231,6 +239,7 @@
             "totalSize": "50000",
             "totalSizeRaw": "500"
           },
+          "receivedTimestampNs": null,
           "sourceContract": "Trading",
           "sourceContractAddress": "e6dfd064f1cff4f62236fc862a2543ea98380f32",
           "symbol": "ETHAUSDP",
@@ -258,6 +267,7 @@
             "totalSize": "40000",
             "totalSizeRaw": "400"
           },
+          "receivedTimestampNs": null,
           "sourceContract": "Trading",
           "sourceContractAddress": "e6dfd064f1cff4f62236fc862a2543ea98380f32",
           "symbol": "ETHAUSDP",
@@ -285,6 +295,7 @@
             "totalSize": "50000",
             "totalSizeRaw": "500"
           },
+          "receivedTimestampNs": null,
           "sourceContract": "Trading",
           "sourceContractAddress": "e6dfd064f1cff4f62236fc862a2543ea98380f32",
           "symbol": "ETHAUSDP",
@@ -312,6 +323,7 @@
             "totalSize": "40000",
             "totalSizeRaw": "400"
           },
+          "receivedTimestampNs": null,
           "sourceContract": "Trading",
           "sourceContractAddress": "e6dfd064f1cff4f62236fc862a2543ea98380f32",
           "symbol": "ETHAUSDP",
@@ -339,6 +351,7 @@
             "totalSize": "50000",
             "totalSizeRaw": "500"
           },
+          "receivedTimestampNs": null,
           "sourceContract": "Trading",
           "sourceContractAddress": "e6dfd064f1cff4f62236fc862a2543ea98380f32",
           "symbol": "ETHAUSDP",
@@ -366,6 +379,7 @@
             "totalSize": "40000",
             "totalSizeRaw": "400"
           },
+          "receivedTimestampNs": null,
           "sourceContract": "Trading",
           "sourceContractAddress": "e6dfd064f1cff4f62236fc862a2543ea98380f32",
           "symbol": "ETHAUSDP",
@@ -393,6 +407,7 @@
             "sizeRaw": "120",
             "takerPortfolio": "2222222222222222222222222222222222222222"
           },
+          "receivedTimestampNs": null,
           "sourceContract": "OrderBook",
           "sourceContractAddress": "00000000000000000000000000000000000b0002",
           "symbol": "ETHAUSDP",
@@ -413,6 +428,7 @@
             "portfolio": "1111111111111111111111111111111111111111",
             "side": "Sell"
           },
+          "receivedTimestampNs": null,
           "sourceContract": "Trading",
           "sourceContractAddress": "e6dfd064f1cff4f62236fc862a2543ea98380f32",
           "symbol": "ETHAUSDP",

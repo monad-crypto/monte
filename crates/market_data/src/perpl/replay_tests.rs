@@ -45,7 +45,12 @@ fn replay(
     at: EventAt,
     book_event: Option<BookEvent>,
 ) -> Vec<MarketDataUpdate> {
-    apply_event(book, &mon(), ReplayEvent { at, book_event }).unwrap()
+    let event = ReplayEvent {
+        at,
+        received_timestamp_ns: None,
+        book_event,
+    };
+    apply_event(book, &mon(), event).unwrap()
 }
 
 fn cancel(account_id: u64, order_id: u64) -> Option<BookEvent> {

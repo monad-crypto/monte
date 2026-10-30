@@ -21,7 +21,7 @@ use std::{
 
 use super::{
     ChainPosition, archived_side, canonical_market_data_config_path, collect_packets,
-    is_after_seed_position, replay_incremental_start_ns,
+    is_after_seed_position, mark_received, replay_incremental_start_ns,
 };
 #[cfg(feature = "profiling")]
 use super::{HistoricalReplayProfile, record_replay_avro_read, replay_profile_start};
@@ -145,12 +145,15 @@ impl KuruHistoricalSource {
             |event| event.timestamp_ns,
             i64::MAX,
             |event| {
-                book.apply_to_updates(
+                let received_timestamp_ns = event.received_timestamp_ns;
+                let mut updates = book.apply_to_updates(
                     event.kind,
                     event.timestamp_ns,
                     event.blockchain_attrs,
                     instrument.clone(),
-                )
+                )?;
+                mark_received(&mut updates, received_timestamp_ns);
+                Ok(updates)
             },
             #[cfg(feature = "profiling")]
             profile.as_deref_mut(),
@@ -249,6 +252,7 @@ impl KuruMarketConfig {
 #[derive(Clone, Debug)]
 struct KuruRawBookEvent {
     timestamp_ns: i64,
+    received_timestamp_ns: Option<i64>,
     blockchain_attrs: Option<BlockchainAttrs>,
     chain_position: Option<ChainPosition>,
     kind: KuruBookEventKind,
@@ -284,6 +288,7 @@ fn read_latest_snapshot_file(
         orders.extend(snapshot_orders(row.asks, Side::Sell)?);
         *latest = Some(KuruRawBookEvent {
             timestamp_ns,
+            received_timestamp_ns: None,
             blockchain_attrs: None,
             chain_position,
             kind: KuruBookEventKind::Snapshot { orders },
@@ -346,6 +351,7 @@ fn read_incrementals(
                 .with_transaction_hash(row.transaction_hash.to_hex());
         events.push(KuruRawBookEvent {
             timestamp_ns: row.timestamp_ns,
+            received_timestamp_ns: row.received_timestamp_ns,
             chain_position: Some(ChainPosition::from_attrs(&blockchain_attrs)),
             blockchain_attrs: Some(blockchain_attrs),
             kind: KuruBookEventKind::Incremental {
@@ -368,6 +374,9 @@ struct ArchivedRecord {
     timestamp_ns: i64,
     transaction_hash: Hex,
     payload: ArchivedPayload,
+    /// Absent from rows written before the field existed.
+    #[serde(default)]
+    received_timestamp_ns: Option<i64>,
 }
 
 #[derive(Clone, Copy, Deserialize)]

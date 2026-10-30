@@ -11,9 +11,9 @@
 //!   the same log, and a log's records always publish together,
 //! - a windowed (continuation) replay carries the book and the newest applied
 //!   position across calls, so each window returns only its new packets.
-use super::collect_packets;
 use super::continuation::ReplayContinuation;
 use super::segments::Segments;
+use super::{collect_packets, mark_received};
 use crate::avro_files::{discover_avro_files, ensure_partition_covers_end};
 use algo_mm_core::{InstrumentId, Timestamp};
 use algo_mm_engine::{MarketDataPacket, MarketDataUpdate};
@@ -80,6 +80,8 @@ pub(crate) trait OnchainReplay {
     fn empty_book(&self) -> Self::Book;
 
     fn row_timestamp_ns(row: &Self::Row) -> i64;
+    /// When the recorder received the row's block, if it recorded that.
+    fn row_received_timestamp_ns(row: &Self::Row) -> Option<i64>;
     fn row_position(row: &Self::Row) -> Self::Position;
     fn row_log(row: &Self::Row) -> Self::Log;
     fn apply(book: &mut Self::Book, row: Self::Row) -> Result<Vec<MarketDataUpdate>>;
@@ -173,7 +175,12 @@ pub(crate) fn load_packets<V: OnchainReplay>(
         rows,
         V::row_timestamp_ns,
         i64::MAX,
-        |row| V::apply(book, row),
+        |row| {
+            let received_timestamp_ns = V::row_received_timestamp_ns(&row);
+            let mut updates = V::apply(book, row)?;
+            mark_received(&mut updates, received_timestamp_ns);
+            Ok(updates)
+        },
         #[cfg(feature = "profiling")]
         None,
     )?);

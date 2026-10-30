@@ -335,6 +335,7 @@ mod tests {
         let instrument = InstrumentId::from("DRAKE.ETHAUSDP");
         let snapshot = DrakeRawEvent {
             timestamp_ns: 1,
+            received_timestamp_ns: None,
             blockchain_attrs: None,
             chain_position: None,
             kind: DrakeRawEventKind::Snapshot {
@@ -358,6 +359,7 @@ mod tests {
 
         let cancel = DrakeRawEvent {
             timestamp_ns: 2,
+            received_timestamp_ns: None,
             blockchain_attrs: Some(BlockchainAttrs::new(87838525, 4, 60)),
             chain_position: None,
             kind: DrakeRawEventKind::RemoveOrder {
@@ -378,6 +380,7 @@ mod tests {
 
         let snapshot = DrakeRawEvent {
             timestamp_ns: 3,
+            received_timestamp_ns: None,
             blockchain_attrs: None,
             chain_position: None,
             kind: DrakeRawEventKind::Snapshot {
@@ -388,6 +391,7 @@ mod tests {
         book.apply_to_updates(snapshot, instrument.clone()).unwrap();
         let state_change_removal = DrakeRawEvent {
             timestamp_ns: 4,
+            received_timestamp_ns: None,
             blockchain_attrs: Some(BlockchainAttrs::new(87852760, 2, 1)),
             chain_position: None,
             kind: DrakeRawEventKind::RemoveOrder {
@@ -416,6 +420,7 @@ mod tests {
             .apply_to_updates(
                 DrakeRawEvent {
                     timestamp_ns: 1,
+                    received_timestamp_ns: None,
                     blockchain_attrs: None,
                     chain_position: None,
                     kind: DrakeRawEventKind::TakerOrderExecuted,

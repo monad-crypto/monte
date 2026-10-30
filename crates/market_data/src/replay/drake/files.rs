@@ -59,6 +59,7 @@ fn read_latest_snapshot_file(
             .transpose()?;
         *latest = Some(DrakeRawEvent {
             timestamp_ns,
+            received_timestamp_ns: None,
             blockchain_attrs: None,
             chain_position,
             kind: DrakeRawEventKind::Snapshot {
@@ -150,6 +151,7 @@ fn read_order_event_rows(
                 .with_transaction_hash(row.transaction_hash.to_hex());
         events.push(DrakeRawEvent {
             timestamp_ns: row.timestamp_ns,
+            received_timestamp_ns: row.received_timestamp_ns,
             chain_position: Some(ChainPosition::from_attrs(&blockchain_attrs)),
             blockchain_attrs: Some(blockchain_attrs),
             kind,
@@ -171,6 +173,9 @@ struct ArchivedOrderEvent {
     timestamp_ns: i64,
     transaction_hash: Hex,
     payload: ArchivedPayload,
+    /// Absent from rows written before the field existed.
+    #[serde(default)]
+    received_timestamp_ns: Option<i64>,
 }
 
 /// The payload union, read by branch index in schema order. Branches that

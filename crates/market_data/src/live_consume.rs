@@ -298,17 +298,16 @@ fn parse_venue_envelope(payload: &[u8]) -> Result<Option<ParsedEnvelope>> {
     let normalized_ts_ns = optional_u64(&value, &["normalized_ts_ns", "normalizedTsNs"])?;
     let published_ts_ns = optional_u64(&value, &["published_ts_ns", "publishedTsNs"])?;
     // Live and replay have to run on the same clock, or a strategy sees one
-    // ordering in production and another in research.
-    let timestamp_ns = match SourceExchange::from_instrument(&InstrumentId::from(
-        instrument.as_str(),
-    ))
-    .is_onchain()
-    {
-        true => event_ts_ns.or(normalized_ts_ns).or(received_ts_ns),
-        false => received_ts_ns.or(normalized_ts_ns).or(event_ts_ns),
-    }
-    .or(published_ts_ns)
-    .unwrap_or_else(|| unix_time_ms().saturating_mul(1_000_000));
+    // ordering in production and another in research: the recorder's receive
+    // time, for an on-chain venue too, whose recorder also archives it on each
+    // row (see `replay::receive_time`). Block time is the fallback.
+    let onchain =
+        SourceExchange::from_instrument(&InstrumentId::from(instrument.as_str())).is_onchain();
+    let timestamp_ns = received_ts_ns
+        .or(normalized_ts_ns)
+        .or(event_ts_ns)
+        .or(published_ts_ns)
+        .unwrap_or_else(|| unix_time_ms().saturating_mul(1_000_000));
     let updates = value
         .get("updates")
         .and_then(JsonValue::as_array)
@@ -344,11 +343,16 @@ fn parse_venue_envelope(payload: &[u8]) -> Result<Option<ParsedEnvelope>> {
             meta.instrument.clone(),
             timestamp_ns,
         );
-        parsed_updates.extend(parse_normalized_update(
-            update,
-            meta.instrument.clone(),
-            timestamp_ns,
-        )?);
+        let mut normalized =
+            parse_normalized_update(update, meta.instrument.clone(), timestamp_ns)?;
+        if onchain {
+            // An on-chain recorder publishes whole updates stamped with block
+            // time; move them onto the envelope's.
+            for update in &mut normalized {
+                update.set_timestamp(timestamp_ns);
+            }
+        }
+        parsed_updates.extend(normalized);
     }
     flush_pending_book_updates(
         &mut parsed_updates,

@@ -6,6 +6,7 @@ use crate::replay::ChainPosition;
 #[derive(Clone, Debug)]
 pub(super) struct DrakeRawEvent {
     pub(super) timestamp_ns: i64,
+    pub(super) received_timestamp_ns: Option<i64>,
     pub(super) blockchain_attrs: Option<BlockchainAttrs>,
     pub(super) chain_position: Option<ChainPosition>,
     pub(super) kind: DrakeRawEventKind,

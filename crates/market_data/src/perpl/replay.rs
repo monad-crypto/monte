@@ -14,7 +14,7 @@ use crate::replay::continuation::ReplayContinuation;
 use crate::replay::segments::Segments;
 use crate::replay::{
     ChainPosition, canonical_market_data_config_path, collect_packets, is_after_seed_position,
-    replay_incremental_start_ns,
+    mark_received, replay_incremental_start_ns,
 };
 #[cfg(feature = "profiling")]
 use crate::replay::{HistoricalReplayProfile, record_replay_avro_read, replay_profile_start};
@@ -39,6 +39,7 @@ pub(crate) struct PerplReplayState {
 /// One archived order event, ready to apply.
 struct ReplayEvent {
     at: EventAt,
+    received_timestamp_ns: Option<i64>,
     book_event: Option<BookEvent>,
 }
 
@@ -178,6 +179,7 @@ fn apply_event(
     if let Some(book_event) = event.book_event {
         updates.extend(book.apply(config, book_event, &event.at)?);
     }
+    mark_received(&mut updates, event.received_timestamp_ns);
     Ok(updates)
 }
 
@@ -246,6 +248,7 @@ fn read_order_event_rows(
         let book_event = book_event_from_row(&row.payload, request_context)?;
         events.push(ReplayEvent {
             at: event_at(row.timestamp_ns, attrs),
+            received_timestamp_ns: row.received_timestamp_ns,
             book_event,
         });
     }
@@ -271,6 +274,9 @@ struct ArchivedOrderEvent {
     timestamp_ns: i64,
     transaction_hash: Hex,
     payload: ArchivedPayload,
+    /// Absent from rows written before the field existed.
+    #[serde(default)]
+    received_timestamp_ns: Option<i64>,
 }
 
 /// The payload union, read by branch index in `PayloadKind` order. Branches

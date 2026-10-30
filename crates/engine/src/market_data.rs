@@ -968,6 +968,79 @@ impl MarketDataUpdate {
         self.header.timestamp_ns
     }
 
+    /// Restamp the update, header and every timestamp its payload carries, as
+    /// if it had been built at `timestamp_ns`. Used to move an on-chain update
+    /// from its block time to the time the recorder received the block.
+    pub fn set_timestamp(&mut self, timestamp_ns: Timestamp) {
+        self.header.timestamp_ns = timestamp_ns;
+        let order = |update: &mut OrderBookUpdate| update.book_update.timestamp = timestamp_ns;
+        match &mut self.payload {
+            MarketDataUpdatePayload::Snapshot(SnapshotUpdate::BookSnapshot(snapshot)) => {
+                snapshot.timestamp = timestamp_ns;
+            }
+            MarketDataUpdatePayload::Level(LevelUpdate::BookUpdate(update)) => {
+                update.timestamp = timestamp_ns;
+            }
+            MarketDataUpdatePayload::Level(LevelUpdate::MultiLevelBookUpdate(update)) => {
+                update.timestamp = timestamp_ns;
+                for level in &mut update.updates {
+                    level.timestamp = timestamp_ns;
+                }
+            }
+            MarketDataUpdatePayload::Order(OrderUpdate::Add(AddOrderUpdate::Kuru(update))) => {
+                order(&mut update.order_book_update);
+            }
+            MarketDataUpdatePayload::Order(OrderUpdate::Add(AddOrderUpdate::Drake(update))) => {
+                order(&mut update.order_book_update);
+            }
+            MarketDataUpdatePayload::Order(OrderUpdate::Change(ChangeOrderUpdate::Drake(
+                update,
+            ))) => {
+                order(&mut update.order_book_update);
+            }
+            MarketDataUpdatePayload::Order(OrderUpdate::Cancel(CancelOrderUpdate::Kuru(
+                update,
+            ))) => {
+                order(&mut update.order_book_update);
+            }
+            MarketDataUpdatePayload::Order(OrderUpdate::Cancel(CancelOrderUpdate::Drake(
+                update,
+            ))) => {
+                order(&mut update.order_book_update);
+            }
+            MarketDataUpdatePayload::Order(
+                OrderUpdate::Add(AddOrderUpdate::BookUpdate(update))
+                | OrderUpdate::Change(ChangeOrderUpdate::BookUpdate(update))
+                | OrderUpdate::Cancel(CancelOrderUpdate::BookUpdate(update)),
+            ) => order(update),
+            MarketDataUpdatePayload::TradeOrder(TradeOrderUpdate::Kuru(update)) => {
+                order(&mut update.order_book_update);
+                update.trade_update.timestamp = timestamp_ns;
+            }
+            MarketDataUpdatePayload::TradeOrder(TradeOrderUpdate::Kuru2(update)) => {
+                order(&mut update.order_book_update);
+                update.trade_update.timestamp = timestamp_ns;
+            }
+            MarketDataUpdatePayload::TradeOrder(TradeOrderUpdate::Perpl(update)) => {
+                order(&mut update.order_book_update);
+                update.trade_update.timestamp = timestamp_ns;
+            }
+            MarketDataUpdatePayload::TradeOrder(TradeOrderUpdate::Drake(update)) => {
+                order(&mut update.order_book_update);
+                update.trade_update.timestamp = timestamp_ns;
+            }
+            MarketDataUpdatePayload::TradeOrder(TradeOrderUpdate::Crystal(update)) => {
+                order(&mut update.order_book_update);
+                update.trade_update.timestamp = timestamp_ns;
+            }
+            MarketDataUpdatePayload::PublicTrade(PublicTradeUpdate::TradeUpdate(update))
+            | MarketDataUpdatePayload::AccountTrade(AccountTradeUpdate::TradeUpdate(update)) => {
+                update.timestamp = timestamp_ns;
+            }
+            MarketDataUpdatePayload::OrderLifecycle(update) => match *update {},
+        }
+    }
+
     pub fn instrument(&self) -> &InstrumentId {
         &self.header.instrument
     }

@@ -19,6 +19,20 @@ use apache_avro::{Schema, types::Value as AvroValue};
 use serde_json::Value as JsonValue;
 use std::path::Path;
 
+/// The incremental row field holding when the recorder received the row's
+/// block. Every on-chain venue's incremental schema ends with it.
+pub(crate) const RECEIVED_TIMESTAMP_FIELD: &str = "receivedTimestampNs";
+
+/// The receive-time field of a row whose block was not received live: a
+/// backfill, a catch-up, or a window re-fetched after a restart. The engine
+/// sets it on the rows of blocks it receives live.
+pub(crate) fn unreceived_field() -> (String, AvroValue) {
+    (
+        RECEIVED_TIMESTAMP_FIELD.to_owned(),
+        AvroValue::Union(0, Box::new(AvroValue::Null)),
+    )
+}
+
 /// A block's number, hash, and timestamp.
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub(crate) struct BlockRef {

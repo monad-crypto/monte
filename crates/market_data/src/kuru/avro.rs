@@ -18,6 +18,7 @@ pub(super) fn snapshot_schema() -> &'static Schema {
 }
 
 use super::*;
+use crate::onchain::unreceived_field;
 
 pub(super) fn build_incremental_avro(event: &DecodedEvent, params: &MarketParams) -> Result<Value> {
     let event_type = match &event.payload {
@@ -182,6 +183,7 @@ pub(super) fn build_incremental_avro(event: &DecodedEvent, params: &MarketParams
             Value::Fixed(32, event.transaction_hash.to_vec()),
         ),
         ("payload".to_string(), payload),
+        unreceived_field(),
     ]))
 }
 

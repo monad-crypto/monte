@@ -18,6 +18,7 @@ pub(super) fn snapshot_schema() -> &'static Schema {
 }
 
 use super::*;
+use crate::onchain::unreceived_field;
 
 pub(super) fn build_order_event_avro(
     event: &DecodedEvent,
@@ -57,6 +58,7 @@ pub(super) fn build_order_event_avro(
             "payload".to_string(),
             payload_avro(&event.payload, book, config)?,
         ),
+        unreceived_field(),
     ]))
 }
 

@@ -1256,6 +1256,58 @@ mod tests {
         assert!(failures.is_empty(), "{}", failures.join("\n"));
     }
 
+    /// An on-chain update goes live on the time its recorder received the
+    /// block, the time replay restamps its archived row with, not the block
+    /// time it was built with. Other venues' updates arrive as sent.
+    #[test]
+    fn an_onchain_update_goes_live_on_its_receive_time() {
+        use algo_mm_engine::CrystalTradeOrderUpdate;
+        const RECEIVED: u64 = T + 1_400_000_000;
+        let deliver = |exchange: &str, symbol: &str, update: MarketDataUpdate| {
+            let envelope = market_data_envelope(
+                LiveEnvelopeMeta::new(exchange, symbol, 1, "session-1", T as i64, RECEIVED as i64),
+                live_updates_from_market_data_updates(vec![update]),
+            );
+            parse_market_data_envelope(envelope.to_string().as_bytes())
+                .unwrap()
+                .unwrap()
+                .packet
+                .unwrap()
+                .into_updates()
+        };
+        let fill = MarketDataUpdate::crystal_maker_order_filled(
+            "CRYSTAL.MONUSDC",
+            CrystalTradeOrderUpdate {
+                order_book_update: order(Side::Sell, 0.0216, "21600:8", 1.5),
+                trade_update: trade(Side::Buy, 0.0216, 2.5),
+                order_id: 8,
+                maker: "0x3333333333333333333333333333333333333333".into(),
+                maker_side: Side::Sell,
+                taker_side: Side::Buy,
+                price_raw: 21_600_000_000_000_000_000_000,
+                price: 0.0216,
+                filled_size_raw: 2_500_000_000_000_000_000_001,
+                filled_size: 2.5,
+                remaining_size_raw: 1_500_000_000_000_000_000_001,
+                remaining_size: 1.5,
+                notional: 0.054,
+                received_size_raw: Some(54_000_000_000_000_000_001),
+                fee_quote: Some(-0.00001),
+            },
+        );
+        let mut expected = fill.clone();
+        expected.set_timestamp(RECEIVED);
+
+        let delivered = deliver("crystal", "MONUSDC", fill);
+
+        assert_eq!(delivered, [expected]);
+        assert_eq!(delivered[0].timestamp(), RECEIVED);
+        assert_eq!(delivered[0].as_trade_update().unwrap().timestamp, RECEIVED);
+
+        let cex = MarketDataUpdate::trade_update("HELLOTRADE.BTCUSDCP", trade(Side::Buy, 1.0, 0.5));
+        assert_eq!(deliver("hellotrade", "BTCUSDCP", cex.clone()), [cex]);
+    }
+
     /// A consumer deployed before its recorders must still read what they
     /// publish: the typed updates exactly, and the generic order deltas and
     /// flagged snapshots as they always arrived.

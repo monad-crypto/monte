@@ -1,3 +1,4 @@
+use super::receive_time::ReceiveClock;
 use super::segments::Segments;
 use std::any::Any;
 
@@ -10,6 +11,8 @@ pub(crate) struct ReplayContinuation {
     /// The segments the current window overlaps, decoded once for every
     /// window that reads them.
     segments: Segments,
+    /// An on-chain feed's receive clock. See [`super::receive_time`].
+    pub receive_clock: ReceiveClock,
 }
 
 impl ReplayContinuation {

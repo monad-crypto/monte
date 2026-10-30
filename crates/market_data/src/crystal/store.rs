@@ -59,6 +59,10 @@ pub(crate) struct StoredEvent {
     pub received_raw: Option<String>,
     #[serde(default)]
     pub maker: String,
+    /// When the recorder received the row's block; absent in files written
+    /// before the field existed, and null when it was not received live.
+    #[serde(default)]
+    pub received_timestamp_ns: Option<i64>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -120,6 +124,7 @@ pub(crate) fn to_stored_event(
         remaining_raw: None,
         received_raw: None,
         maker: String::new(),
+        received_timestamp_ns: None,
     };
     match *event {
         CrystalOrderEvent::Place {

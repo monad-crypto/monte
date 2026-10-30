@@ -17,6 +17,7 @@ fn event(timestamp_ns: i64, block_number: i64, event_type: StoredEventType) -> S
         remaining_raw: None,
         received_raw: None,
         maker: String::new(),
+        received_timestamp_ns: None,
     }
 }
 

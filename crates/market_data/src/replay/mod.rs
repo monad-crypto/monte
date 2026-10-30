@@ -17,6 +17,7 @@ mod level_archive;
 mod lighter;
 mod okx;
 pub(crate) mod onchain;
+mod receive_time;
 pub(crate) mod segments;
 
 /// For the Binance recorder's replay-seeding test.
@@ -34,7 +35,7 @@ use crate::kuru2::replay::Kuru2HistoricalSource;
 use crate::perpl::replay::PerplHistoricalSource;
 use crate::recorder_common::env_var_any;
 use algo_mm_core::{InstrumentId, Side, Timestamp};
-use algo_mm_engine::{MarketDataPacket, MarketDataUpdate};
+use algo_mm_engine::{MarketDataPacket, MarketDataUpdate, SourceExchange};
 use algo_mm_feed::BlockchainAttrs;
 #[cfg(feature = "profiling")]
 use algo_mm_signals::TimedCounter;
@@ -52,6 +53,7 @@ use lighter::LighterHistoricalSource;
 use num_bigint::BigInt;
 use num_traits::ToPrimitive;
 use okx::OkxHistoricalSource;
+use receive_time::ReceiveClock;
 #[cfg(feature = "profiling")]
 use std::cell::RefCell;
 #[cfg(feature = "profiling")]
@@ -597,6 +599,7 @@ impl HistoricalMarketDataReader {
             .as_str()
             .split_once('.')
             .ok_or_else(|| anyhow!("instrument must have exchange prefix: {instrument}"))?;
+        let mut continuation = continuation;
         let packets = match exchange {
             "KURU" => KuruHistoricalSource::new(self.market_data_config.clone())?.load_packets(
                 &self.market_data_root,
@@ -604,7 +607,7 @@ impl HistoricalMarketDataReader {
                 start_ns,
                 end_ns,
                 require_end_coverage,
-                continuation,
+                continuation.as_deref_mut(),
                 #[cfg(feature = "profiling")]
                 profile.as_deref_mut(),
             ),
@@ -615,7 +618,7 @@ impl HistoricalMarketDataReader {
                     start_ns,
                     end_ns,
                     require_end_coverage,
-                    continuation,
+                    continuation.as_deref_mut(),
                     #[cfg(feature = "profiling")]
                     profile.as_deref_mut(),
                 ),
@@ -626,7 +629,7 @@ impl HistoricalMarketDataReader {
                     start_ns,
                     end_ns,
                     require_end_coverage,
-                    continuation,
+                    continuation.as_deref_mut(),
                     #[cfg(feature = "profiling")]
                     profile.as_deref_mut(),
                 ),
@@ -637,7 +640,7 @@ impl HistoricalMarketDataReader {
                     start_ns,
                     end_ns,
                     require_end_coverage,
-                    continuation,
+                    continuation.as_deref_mut(),
                     #[cfg(feature = "profiling")]
                     profile.as_deref_mut(),
                 ),
@@ -648,7 +651,7 @@ impl HistoricalMarketDataReader {
                     start_ns,
                     end_ns,
                     require_end_coverage,
-                    continuation,
+                    continuation.as_deref_mut(),
                     #[cfg(feature = "profiling")]
                     profile.as_deref_mut(),
                 ),
@@ -659,7 +662,7 @@ impl HistoricalMarketDataReader {
                     start_ns,
                     end_ns,
                     require_end_coverage,
-                    continuation,
+                    continuation.as_deref_mut(),
                     #[cfg(feature = "profiling")]
                     profile.as_deref_mut(),
                 ),
@@ -669,7 +672,7 @@ impl HistoricalMarketDataReader {
                 start_ns,
                 end_ns,
                 require_end_coverage,
-                continuation,
+                continuation.as_deref_mut(),
                 #[cfg(feature = "profiling")]
                 profile.as_deref_mut(),
             ),
@@ -680,7 +683,7 @@ impl HistoricalMarketDataReader {
                     start_ns,
                     end_ns,
                     require_end_coverage,
-                    continuation,
+                    continuation.as_deref_mut(),
                     #[cfg(feature = "profiling")]
                     profile.as_deref_mut(),
                 ),
@@ -690,7 +693,7 @@ impl HistoricalMarketDataReader {
                 start_ns,
                 end_ns,
                 require_end_coverage,
-                continuation,
+                continuation.as_deref_mut(),
                 #[cfg(feature = "profiling")]
                 profile.as_deref_mut(),
             ),
@@ -700,7 +703,7 @@ impl HistoricalMarketDataReader {
                 start_ns,
                 end_ns,
                 require_end_coverage,
-                continuation,
+                continuation.as_deref_mut(),
                 #[cfg(feature = "profiling")]
                 profile.as_deref_mut(),
             ),
@@ -710,7 +713,7 @@ impl HistoricalMarketDataReader {
                 start_ns,
                 end_ns,
                 require_end_coverage,
-                continuation,
+                continuation.as_deref_mut(),
                 #[cfg(feature = "profiling")]
                 profile.as_deref_mut(),
             ),
@@ -721,7 +724,7 @@ impl HistoricalMarketDataReader {
                     start_ns,
                     end_ns,
                     require_end_coverage,
-                    continuation,
+                    continuation.as_deref_mut(),
                     #[cfg(feature = "profiling")]
                     profile.as_deref_mut(),
                 ),
@@ -731,7 +734,7 @@ impl HistoricalMarketDataReader {
                 start_ns,
                 end_ns,
                 require_end_coverage,
-                continuation,
+                continuation.as_deref_mut(),
                 #[cfg(feature = "profiling")]
                 profile.as_deref_mut(),
             ),
@@ -740,10 +743,19 @@ impl HistoricalMarketDataReader {
         // Archives hold decoded venue quantities; convert once per instrument load.
         let multiplier = crate::instrument_metadata::InstrumentMetadataCatalog::configured()?
             .quantity_multiplier(instrument.as_str())?;
-        Ok(packets
+        let packets = packets
             .into_iter()
             .map(|packet| crate::quantity_scaling::scale_packet(packet, multiplier))
-            .collect())
+            .collect();
+        if !SourceExchange::from_instrument(instrument).is_onchain() {
+            return Ok(packets);
+        }
+        let mut local = ReceiveClock::default();
+        let (clock, defer) = match continuation {
+            Some(carried) => (&mut carried.receive_clock, true),
+            None => (&mut local, false),
+        };
+        Ok(receive_time::restamp(packets, clock, end_ns, defer))
     }
 }
 
@@ -976,6 +988,17 @@ where
         profile.record_packet_normalize(normalize_start.elapsed());
     }
     Ok(packets)
+}
+
+/// Note on `updates` when the recorder received the block they came from, for
+/// [`receive_time`] to restamp them with. `None` leaves them on block time.
+pub(crate) fn mark_received(updates: &mut [MarketDataUpdate], received_timestamp_ns: Option<i64>) {
+    let Some(received) = received_timestamp_ns.and_then(|ns| Timestamp::try_from(ns).ok()) else {
+        return;
+    };
+    for update in updates {
+        update.header.source_received_timestamp_ns = Some(received);
+    }
 }
 
 pub(crate) fn is_after_seed_position(
