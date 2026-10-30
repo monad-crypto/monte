@@ -13,8 +13,9 @@ The strategy process reads its own clock once when a packet comes off NATS
 and uses that one time for everything the packet sets off: `now_ns` (the `Now`
 signal), strategy cycles and action records, any `TimeClock` events that came
 due by then (live only notices them when a packet arrives, so they run at this
-time rather than their scheduled one), the feed gap and feed age checks, and
-the cancels and logs they cause. It is held at or after the previous value, so
+time rather than their scheduled one, though the `TimeClock` signal still
+sees the scheduled time, which is what lands on its grid), the feed gap and
+feed age checks, and the cancels and logs they cause. It is held at or after the previous value, so
 it never steps back, even though packets from different recorders arrive out
 of order and the wall clock can be stepped.
 

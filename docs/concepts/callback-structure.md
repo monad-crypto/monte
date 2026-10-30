@@ -197,8 +197,9 @@ packet. It is event time, not the wall clock, and order events do not move it.
 Live trading reads a different clock for packets: `now_ns` is when this
 process received the packet, set once per packet through
 `MarketDataEngine::set_receive_now_ns`, not the recorder's timestamp the packet
-carries. `TimeClock` events that come due by then run at that same time, and it
-never steps back, even if the wall clock does. Replay has no such clock and
+carries. `TimeClock` events that come due by then run at that same time, though
+`on_time_clock` still receives each tick's scheduled time, and it never steps
+back, even if the wall clock does. Replay has no such clock and
 keeps the packets' own timestamps, which are when the recorder received them
 (see [Timestamps](timestamps.md)).
 

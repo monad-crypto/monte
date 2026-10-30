@@ -597,7 +597,6 @@ impl<V: LiveVenue> LiveRuntime<V> {
         {
             let mut handler = LiveRuntimeLoopHandler {
                 runner: &mut self.runner,
-                received_ns: now,
                 action_lifecycle_timestamps,
                 cycles: Vec::new(),
                 order_event_cycles: Vec::new(),
@@ -768,10 +767,6 @@ impl<V: LiveVenue> LiveRuntime<V> {
 }
 
 struct LiveRuntimeLoopHandler<'a, V: LiveVenue> {
-    /// When this process received the packet. A clock tick that comes due
-    /// before or with the packet is only noticed now, so it runs at this time
-    /// rather than at its scheduled one.
-    received_ns: u64,
     runner: &'a mut LiveRunner<V>,
     action_lifecycle_timestamps: ActionLifecycleTimestamps,
     cycles: Vec<StrategyEngineCycle>,
@@ -785,7 +780,7 @@ impl<V: LiveVenue> EventLoopHandler for LiveRuntimeLoopHandler<'_, V> {
         if tick.time_clock {
             self.cycles.push(
                 self.runner
-                    .on_time_clock(self.received_ns)
+                    .on_time_clock(tick.timestamp_ns)
                     .map_err(|error| CliError::Live(format!("{error:?}")))?,
             );
         }

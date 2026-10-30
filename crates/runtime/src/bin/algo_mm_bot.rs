@@ -965,7 +965,6 @@ impl ShadowRuntime {
         {
             let mut handler = ShadowRuntimeLoopHandler {
                 runner: &mut self.runner,
-                received_ns: now,
                 action_lifecycle_timestamps,
                 cycles: Vec::new(),
             };
@@ -1095,10 +1094,6 @@ impl ShadowRuntime {
 }
 
 struct ShadowRuntimeLoopHandler<'a> {
-    /// When this process received the packet. A clock tick that comes due
-    /// before or with the packet is only noticed now, so it runs at this time
-    /// rather than at its scheduled one.
-    received_ns: u64,
     runner: &'a mut StrategyRunner<ShadowExecutionVenue, RuntimePostTradeSink>,
     action_lifecycle_timestamps: ActionLifecycleTimestamps,
     cycles: Vec<StrategyEngineCycle>,
@@ -1111,7 +1106,7 @@ impl EventLoopHandler for ShadowRuntimeLoopHandler<'_> {
         if tick.time_clock {
             self.cycles.push(
                 self.runner
-                    .on_time_clock(self.received_ns)
+                    .on_time_clock(tick.timestamp_ns)
                     .map_err(runner_error)?,
             );
         }
@@ -2505,6 +2500,55 @@ mod tests {
         runtime.poll_venue().unwrap();
         assert!(runtime.runner.engine.feeds_valid());
         assert!(open_orders(&runtime) > 0, "the strategy quotes again");
+    }
+
+    /// A clock tick that comes due before a packet runs at the packet's
+    /// receive time, which is off the clock's grid, yet `TimeClock` still
+    /// fires: it sees the tick's scheduled time.
+    #[test]
+    fn a_time_clock_fires_when_the_packet_after_it_arrives_off_grid() {
+        use algo_mm_engine::MarketDataUpdate;
+        let mut config = RuntimeConfig::from_json(runtime_config_json()).unwrap();
+        config.strategy.signals.push(
+            serde_json::from_value(serde_json::json!({
+                "id": "TimeClock:100ms",
+                "type": "TimeClock",
+                "interval_seconds": 0.1
+            }))
+            .unwrap(),
+        );
+        let sink = open_post_trade_sink(&config).unwrap();
+        let mut runtime = ShadowRuntime::from_config(&config, sink, 0).unwrap();
+        let snapshot = || {
+            MarketDataPacket::single(MarketDataUpdate::book_snapshot(
+                algo_mm_engine::BookSnapshot::new(
+                    1,
+                    "OKX.XAUUSDTP",
+                    vec![algo_mm_feed::FeedBookLevel::aggregate(2400.0, 1.0)],
+                    vec![algo_mm_feed::FeedBookLevel::aggregate(2401.0, 1.0)],
+                ),
+            ))
+        };
+        let grid_ns = now_timestamp_ns() / 100_000_000 * 100_000_000;
+        let fired = |cycles: &[StrategyEngineCycle]| {
+            cycles
+                .iter()
+                .flat_map(|cycle| &cycle.signal_notifications)
+                .any(|notification| notification.id.as_str() == "TimeClock:100ms")
+        };
+
+        let lifecycle = ActionLifecycleTimestamps::default();
+        let cycles = runtime
+            .on_market_data_packet(snapshot(), grid_ns + 30_000_123, lifecycle, None)
+            .unwrap();
+        assert!(!fired(&cycles), "no tick is due yet");
+
+        let received_ns = grid_ns + 130_000_123;
+        let cycles = runtime
+            .on_market_data_packet(snapshot(), received_ns, lifecycle, None)
+            .unwrap();
+        assert!(fired(&cycles), "the tick at +100 ms fires");
+        assert_eq!(runtime.runner.engine.market_data.now_ns(), received_ns);
     }
 
     /// A packet runs on the one time this process received it: its `now_ns`

@@ -1137,10 +1137,11 @@ impl MarketDataEngine {
         received_ns
     }
 
-    /// The time cycles for `packet` are stamped with: when this process
-    /// received it, live, or the packet's own timestamp otherwise.
-    pub fn packet_cycle_timestamp(&self, packet: &MarketDataPacket) -> Timestamp {
-        self.receive_now_ns.unwrap_or_else(|| packet.timestamp())
+    /// The time cycles for an event at `event_ns`, a packet's timestamp or a
+    /// clock tick's scheduled time, are stamped with: live, when this process
+    /// received the packet being handled, or `event_ns` otherwise.
+    pub fn cycle_timestamp(&self, event_ns: Timestamp) -> Timestamp {
+        self.receive_now_ns.unwrap_or(event_ns)
     }
 
     /// Advances `now_ns` for a clock event that carries no packet, such as a
@@ -1149,8 +1150,12 @@ impl MarketDataEngine {
         self.signal_graph.set_now_ns(now_ns)
     }
 
+    /// A tick scheduled at `timestamp_ns`. Live, `now_ns` reads the receive
+    /// time of the packet that brought the tick due, while `TimeClock`
+    /// signals still see the scheduled time, which lands on their grid.
     pub fn on_time_clock(&mut self, timestamp_ns: Timestamp) -> Vec<SignalNotification> {
-        self.signal_graph.on_time_clock(timestamp_ns)
+        let now_ns = self.cycle_timestamp(timestamp_ns);
+        self.signal_graph.on_time_clock_at(now_ns, timestamp_ns)
     }
 
     pub fn on_time_clock_cleanup(&mut self) -> Vec<SignalNotification> {
@@ -1606,5 +1611,45 @@ mod now_ns_tests {
         engine.on_packet(trade(2_000));
         assert_eq!(engine.now_ns(), 6_000);
         assert_eq!(now_signal(&engine), Some(6_000));
+    }
+
+    /// Live, a tick runs at the receive time of the packet that brought it
+    /// due, but `TimeClock` still sees the scheduled time, so it fires.
+    #[test]
+    fn live_time_clock_fires_on_its_grid_at_the_receive_time() {
+        let signals: Vec<SignalConfig> = vec![
+            serde_json::from_value(json!({"id": "Now", "type": "Now"})).expect("signal"),
+            serde_json::from_value(json!({
+                "id": "TimeClock:100ms",
+                "type": "TimeClock",
+                "interval_seconds": 0.1
+            }))
+            .expect("signal"),
+        ];
+        let feeds: Vec<FeedConfig> =
+            vec![serde_json::from_value(json!({"instrument": "COINBASE.MONUSD"})).expect("feed")];
+        let mut engine = MarketDataEngine::from_signal_configs_and_feeds(
+            &signals,
+            &feeds,
+            &SignalRegistry::with_builtins(),
+        )
+        .expect("engine");
+
+        engine.set_receive_now_ns(1_130_000_123);
+        let notifications = engine.on_time_clock(1_100_000_000);
+        assert!(
+            notifications
+                .iter()
+                .any(|notification| notification.id == SignalId::from("TimeClock:100ms"))
+        );
+        assert_eq!(
+            engine
+                .signal_snapshot(&SignalId::from("TimeClock:100ms"))
+                .map(|snapshot| snapshot.value),
+            Some(algo_mm_signals::SignalValue::Number(1.0))
+        );
+        assert_eq!(engine.now_ns(), 1_130_000_123);
+        assert_eq!(now_signal(&engine), Some(1_130_000_123));
+        assert_eq!(engine.cycle_timestamp(1_100_000_000), 1_130_000_123);
     }
 }
