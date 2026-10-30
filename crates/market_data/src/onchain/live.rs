@@ -5,17 +5,18 @@ use crate::live_publish::{
     new_publisher_session_id,
 };
 use algo_mm_engine::MarketDataUpdate;
-use chrono::Utc;
 use std::collections::HashMap;
 
 pub(crate) trait LiveSink {
-    /// Publish one packet of `market`'s updates stamped `timestamp_ns`.
+    /// Publish one packet of `market`'s updates from block time
+    /// `timestamp_ns`, received at `received_ns`, which consumers run it on.
     fn publish(
         &mut self,
         exchange: &str,
         market_type: &str,
         market: &MarketKey,
         timestamp_ns: i64,
+        received_ns: i64,
         updates: Vec<MarketDataUpdate>,
     );
 }
@@ -45,6 +46,7 @@ impl LiveSink for NatsLiveSink {
         market_type: &str,
         market: &MarketKey,
         timestamp_ns: i64,
+        received_ns: i64,
         updates: Vec<MarketDataUpdate>,
     ) {
         let updates = live_updates_from_market_data_updates(updates);
@@ -52,7 +54,6 @@ impl LiveSink for NatsLiveSink {
             return;
         }
         let sequence = self.sequences.entry(market.symbol.clone()).or_insert(0);
-        let received_ns = Utc::now().timestamp_nanos_opt().unwrap_or(timestamp_ns);
         let meta = LiveEnvelopeMeta::new(
             exchange,
             &market.symbol,

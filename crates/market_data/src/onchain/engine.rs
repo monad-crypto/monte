@@ -11,7 +11,7 @@
 use super::files::{WindowFile, publish, published_through};
 use super::live::LiveSink;
 use super::source::LogSource;
-use super::{BlockRef, MarketKey, OnchainVenue, Seed, SeedBlock};
+use super::{BlockRef, MarketKey, OnchainVenue, RECEIVED_TIMESTAMP_FIELD, Seed, SeedBlock};
 use crate::evm_rpc::{RpcLog, parse_hex_u64};
 use anyhow::{Result, bail, ensure};
 use apache_avro::{Codec, types::Value as AvroValue};
@@ -66,6 +66,9 @@ pub(crate) struct Engine<V: OnchainVenue> {
     /// write them a second time.
     published_through_ns: i64,
     live: bool,
+    /// The last receive time stamped, so the next is later. See
+    /// [`Self::receive_now`].
+    last_received_ns: i64,
 }
 
 impl MarketWindow {
@@ -192,6 +195,7 @@ impl<V: OnchainVenue> Engine<V> {
             next_boundary_ns: 0,
             published_through_ns: i64::MIN,
             live: false,
+            last_received_ns: 0,
         }
     }
 
@@ -412,23 +416,35 @@ impl<V: OnchainVenue> Engine<V> {
         Ok(())
     }
 
-    fn publish_live_snapshots(&self, sink: &mut impl LiveSink, at: i64) {
+    fn publish_live_snapshots(&mut self, sink: &mut impl LiveSink, at: i64) {
         for index in 0..self.venue.markets().len() {
             self.publish_live_snapshot(sink, index, at);
         }
     }
 
     /// Publish one market's full book, so a consumer can start from it.
-    fn publish_live_snapshot(&self, sink: &mut impl LiveSink, index: usize, at: i64) {
+    fn publish_live_snapshot(&mut self, sink: &mut impl LiveSink, index: usize, at: i64) {
         if let Some(update) = self.venue.live_snapshot(&self.state, index, at) {
+            let received_ns = self.receive_now();
             sink.publish(
                 self.venue.exchange(),
                 self.venue.market_type(),
                 &self.venue.markets()[index],
                 at,
+                received_ns,
                 vec![update],
             );
         }
+    }
+
+    /// The time a block, or snapshot, is received: now, as the engine applies
+    /// it straight after fetching it, but always later than the last, so
+    /// every block a run receives replays as its own packet and a feed never
+    /// steps back, even if the wall clock does.
+    fn receive_now(&mut self) -> i64 {
+        let now = chrono::Utc::now().timestamp_nanos_opt().unwrap_or(i64::MAX);
+        self.last_received_ns = now.max(self.last_received_ns + 1);
+        self.last_received_ns
     }
 
     async fn apply(
@@ -455,8 +471,12 @@ impl<V: OnchainVenue> Engine<V> {
                 None => source.block(number).await?,
             };
             let output = self.venue.apply_block(&mut self.state, &block, &logs)?;
+            // Only a block that goes out live is received: a catch-up or a
+            // window re-fetched after a restart keeps its rows' null.
+            let received_ns = self.live.then(|| self.receive_now());
             let Self { venue, window, .. } = self;
-            for (index, row) in output.rows {
+            for (index, mut row) in output.rows {
+                set_received_timestamp(&mut row, received_ns)?;
                 let key = &venue.markets()[index];
                 // Look up before inserting: `entry` would clone the key on
                 // every row, and this runs once per archived event. Measured
@@ -478,7 +498,15 @@ impl<V: OnchainVenue> Engine<V> {
                 for (index, updates) in by_market {
                     let market = &self.venue.markets()[index];
                     let (exchange, kind) = (self.venue.exchange(), self.venue.market_type());
-                    sink.publish(exchange, kind, market, block.timestamp_ns, updates);
+                    let received_ns = received_ns.expect("a live block is received");
+                    sink.publish(
+                        exchange,
+                        kind,
+                        market,
+                        block.timestamp_ns,
+                        received_ns,
+                        updates,
+                    );
                 }
             }
             self.last_block = block;
@@ -519,6 +547,26 @@ impl<V: OnchainVenue> Engine<V> {
         self.venue.persist(settings.root, &self.state)?;
         Ok(())
     }
+}
+
+/// Stamp an incremental row with when its block was received, or null when it
+/// was not received live, whatever its venue wrote.
+fn set_received_timestamp(row: &mut AvroValue, received_ns: Option<i64>) -> Result<()> {
+    let AvroValue::Record(fields) = row else {
+        bail!("an incremental row must be an Avro record");
+    };
+    let value = match received_ns {
+        Some(received_ns) => AvroValue::Union(1, Box::new(AvroValue::Long(received_ns))),
+        None => AvroValue::Union(0, Box::new(AvroValue::Null)),
+    };
+    match fields
+        .iter_mut()
+        .find(|(name, _)| name == RECEIVED_TIMESTAMP_FIELD)
+    {
+        Some((_, field)) => *field = value,
+        None => fields.push((RECEIVED_TIMESTAMP_FIELD.to_owned(), value)),
+    }
+    Ok(())
 }
 
 fn floor(timestamp_ns: i64, interval_ns: i64) -> i64 {

@@ -21,7 +21,7 @@ const W0_S: i64 = 1_789_999_200;
 const WINDOW_BLOCKS: u64 = 2_250;
 
 static ROW: LazyLock<Schema> = LazyLock::new(|| {
-    Schema::parse_str(r#"{"type":"record","name":"Row","fields":[{"name":"block","type":"long"}]}"#)
+    Schema::parse_str(r#"{"type":"record","name":"Row","fields":[{"name":"block","type":"long"},{"name":"receivedTimestampNs","type":["null","long"],"default":null}]}"#)
         .unwrap()
 });
 static SNAPSHOT: LazyLock<Schema> = LazyLock::new(|| {
@@ -252,6 +252,8 @@ impl OnchainVenue for FakeVenue {
 #[derive(Default)]
 struct RecordingSink {
     packets: Vec<(i64, String)>,
+    /// Each packet's receive time, in publish order.
+    received: Vec<i64>,
 }
 
 impl LiveSink for RecordingSink {
@@ -261,9 +263,11 @@ impl LiveSink for RecordingSink {
         _: &str,
         _: &MarketKey,
         timestamp_ns: i64,
+        received_ns: i64,
         updates: Vec<MarketDataUpdate>,
     ) {
         self.packets.push((timestamp_ns, format!("{updates:?}")));
+        self.received.push(received_ns);
     }
 }
 
@@ -372,7 +376,16 @@ async fn bounded_runs_write_contiguous_window_files_with_a_snapshot_each_minute(
         .collect();
     let expected: Vec<_> = (1_000..=last as i64)
         .step_by(5)
-        .map(|block| AvroValue::Record(vec![("block".into(), AvroValue::Long(block))]))
+        .map(|block| {
+            AvroValue::Record(vec![
+                ("block".into(), AvroValue::Long(block)),
+                // A bounded run receives nothing live.
+                (
+                    "receivedTimestampNs".into(),
+                    AvroValue::Union(0, Box::new(AvroValue::Null)),
+                ),
+            ])
+        })
         .collect();
     assert_eq!(blocks, expected, "every event exactly once, in order");
 
@@ -584,6 +597,67 @@ async fn live_updates_start_after_catch_up_and_never_repeat_across_restarts() {
         sink.packets.len(),
         distinct.len(),
         "no packet published twice"
+    );
+    let _ = fs::remove_dir_all(&root);
+}
+
+/// A block that goes out live is stamped with when it was received, on its
+/// archived rows and in the envelope alike, so replay and live agree; a block
+/// recorded while catching up was never received live and stays null.
+#[tokio::test]
+async fn live_blocks_archive_the_receive_time_they_are_published_with() {
+    let root = temp_root("received");
+    let source = FakeSource { quiet: 0..0 };
+    let settings = settings(&root, true);
+    let mut sink = RecordingSink::default();
+    let mut engine = Engine::open(venue(), &source, &settings, 1_000)
+        .await
+        .unwrap();
+    engine
+        .record_to(&source, &settings, &mut sink, 1_500)
+        .await
+        .unwrap();
+    engine.start_live(&mut sink);
+    engine
+        .record_to(&source, &settings, &mut sink, 1_000 + WINDOW_BLOCKS + 10)
+        .await
+        .unwrap();
+
+    let rows: Vec<(i64, Option<i64>)> = files(&root, "incremental")
+        .into_iter()
+        .flat_map(|(_, rows)| rows)
+        .map(|row| {
+            let AvroValue::Record(fields) = row else {
+                panic!("rows are records");
+            };
+            let block = match &fields[0].1 {
+                AvroValue::Long(block) => *block,
+                other => panic!("unexpected block {other:?}"),
+            };
+            let received = match &fields[1].1 {
+                AvroValue::Union(_, value) => match value.as_ref() {
+                    AvroValue::Long(received) => Some(*received),
+                    AvroValue::Null => None,
+                    other => panic!("unexpected receive time {other:?}"),
+                },
+                other => panic!("unexpected receive time {other:?}"),
+            };
+            (block, received)
+        })
+        .collect();
+    assert!(!rows.is_empty());
+    let (caught_up, live): (Vec<_>, Vec<_>) = rows.iter().partition(|(block, _)| *block <= 1_500);
+    assert!(caught_up.iter().all(|(_, received)| received.is_none()));
+    let live: Vec<i64> = live.iter().map(|(_, received)| received.unwrap()).collect();
+    assert!(!live.is_empty());
+    assert!(
+        live.windows(2).all(|pair| pair[0] < pair[1]),
+        "every block is received after the last"
+    );
+    let published: BTreeSet<i64> = sink.received.iter().copied().collect();
+    assert!(
+        live.iter().all(|received| published.contains(received)),
+        "each row carries the receive time its block was published with"
     );
     let _ = fs::remove_dir_all(&root);
 }

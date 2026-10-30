@@ -24,8 +24,9 @@ use std::path::Path;
 pub(crate) const RECEIVED_TIMESTAMP_FIELD: &str = "receivedTimestampNs";
 
 /// The receive-time field of a row whose block was not received live: a
-/// backfill, a catch-up, or a window re-fetched after a restart. The engine
-/// sets it on the rows of blocks it receives live.
+/// backfill, a catch-up, or a window re-fetched after a restart. A venue
+/// builds its rows with it so they match the schema on their own; the engine
+/// stamps it on the rows of blocks it receives live.
 pub(crate) fn unreceived_field() -> (String, AvroValue) {
     (
         RECEIVED_TIMESTAMP_FIELD.to_owned(),
@@ -104,6 +105,9 @@ pub(crate) trait OnchainVenue {
     /// Exchange name for the live feed, for example `CRYSTAL`.
     fn exchange(&self) -> &'static str;
     fn market_type(&self) -> &'static str;
+    /// The incremental schema must have a nullable `receivedTimestampNs`
+    /// ([`RECEIVED_TIMESTAMP_FIELD`]): the engine sets it on every row, to
+    /// when the block was received live, else null.
     fn datasets(&self) -> Datasets;
     fn markets(&self) -> &[MarketKey];
     /// `eth_getLogs` filter objects, without the block range.

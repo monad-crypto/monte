@@ -105,7 +105,16 @@ impl BookReader for &RecordedChain {
 struct NoLive;
 
 impl LiveSink for NoLive {
-    fn publish(&mut self, _: &str, _: &str, _: &MarketKey, _: i64, _: Vec<MarketDataUpdate>) {}
+    fn publish(
+        &mut self,
+        _: &str,
+        _: &str,
+        _: &MarketKey,
+        _: i64,
+        _: i64,
+        _: Vec<MarketDataUpdate>,
+    ) {
+    }
 }
 
 fn fixture_path(name: &str) -> PathBuf {

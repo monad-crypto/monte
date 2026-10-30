@@ -198,20 +198,25 @@ authoritative order of events inside a feed.
 
 Replay stamps every market-data row with the time the data was received, and
 live stamps it the same way, so a strategy sees one ordering in production and
-in research. There is one exception: **on-chain venues** (Crystal, Kuru,
-KURU2, Perpl, Drake) use the timestamp of the block that contains the event.
-
-The exception is per venue, not per mode: it holds in live as well as replay.
-On-chain history is mostly back-generated from the chain rather than recorded
-live, so for most of it there is no meaningful receive time at all, only
-whenever the backfill happened to run. The block is the ordering the chain
-itself gives, and it is the only clock a backfilled range and live recording can
-agree on.
-
-Everywhere else, receive time is what a live strategy actually had: exchange
+in research. Receive time is what a live strategy actually had: exchange
 clocks lag, round to the millisecond, and occasionally jump, so ordering by
 them puts events in an order no live system ever saw. Live delivers each
 packet whenever it arrives, which is that same clock.
+
+**On-chain venues** (Crystal, Kuru, KURU2, Perpl, Drake) receive time too,
+where there is one. A recorder that is following the chain stamps each block
+when it receives it, strictly increasing per run, and archives that on every
+row of the block as `receivedTimestampNs`; it publishes the block live with the
+same time. A block is received about 2 s after its whole-second block time,
+since the recorder takes only finalized blocks, so on block time a Kuru packet
+would sort ahead of CEX packets live trading saw before it.
+
+Rows recorded while backfilling or catching up after a restart were never
+received live, and keep `receivedTimestampNs` null. They replay on block time,
+except that once a feed has replayed a receive time, a row without one is held
+at or after it, so the feed never steps back. An archive recorded before the
+field existed replays on block time exactly as before. See
+`replay/receive_time.rs`.
 
 ### Clock field per venue
 
@@ -220,7 +225,7 @@ packet whenever it arrives, which is that same clock.
 | Binance, Bybit, Coinbase, Hyperliquid, Lighter, OKX | `receivedTimestampNs` | `timestampNs`, the exchange's event time |
 | Databento | `tsRecvNs` | `tsEventNs` |
 | HelloTrade | `timestampNs` | `sourceTimestampNs` |
-| Crystal, Kuru, KURU2, Perpl, Drake | `timestampNs`, the block time | — |
+| Crystal, Kuru, KURU2, Perpl, Drake | `receivedTimestampNs` where not null, else `timestampNs`, the block time | `timestampNs` |
 | On-chain snapshot streams | `snapshotTimestampNs`, the block time | — |
 
 Two things the field names do not say. Receive time is the recorder's
@@ -237,6 +242,15 @@ That basis decides three things together, and they have to agree:
   rather than an arbitrary collection sharing a rounded exchange timestamp,
 - which one segments archive files, so a file's name describes the interval
   of the clock replay searches by.
+
+On-chain venues are the exception to the last two. Their files stay segmented,
+and their rows read and filtered, by block time: a restart re-records its open
+window from the chain, which gives the same blocks but not the same receive
+times. Replay restamps a feed's packets onto receive time after reading them,
+splitting a packet whose rows came from blocks received apart (several blocks
+share a whole-second block time) into one per block, as live sends them. A
+block read for one replay window but received after it ends is carried into
+the window it was received in rather than dropped.
 
 Archive files are named for the interval they cover, not for the rows in
 them: `<segment_start_ns>_<segment_end_ns>`, clipped at the run's start for its

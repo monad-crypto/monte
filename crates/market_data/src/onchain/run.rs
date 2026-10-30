@@ -235,6 +235,7 @@ impl LiveSink for NoLive {
         _: &str,
         _: &super::MarketKey,
         _: i64,
+        _: i64,
         _: Vec<algo_mm_engine::MarketDataUpdate>,
     ) {
     }

@@ -21,7 +21,7 @@ const MARKETS: usize = 4;
 const BLOCKS: u64 = 4_500;
 
 static ROW: LazyLock<Schema> = LazyLock::new(|| {
-    Schema::parse_str(r#"{"type":"record","name":"Row","fields":[{"name":"block","type":"long"}]}"#)
+    Schema::parse_str(r#"{"type":"record","name":"Row","fields":[{"name":"block","type":"long"},{"name":"receivedTimestampNs","type":["null","long"],"default":null}]}"#)
         .unwrap()
 });
 
@@ -149,7 +149,16 @@ impl OnchainVenue for BenchVenue {
 struct NoLive;
 
 impl LiveSink for NoLive {
-    fn publish(&mut self, _: &str, _: &str, _: &MarketKey, _: i64, _: Vec<MarketDataUpdate>) {}
+    fn publish(
+        &mut self,
+        _: &str,
+        _: &str,
+        _: &MarketKey,
+        _: i64,
+        _: i64,
+        _: Vec<MarketDataUpdate>,
+    ) {
+    }
 }
 
 #[tokio::test]

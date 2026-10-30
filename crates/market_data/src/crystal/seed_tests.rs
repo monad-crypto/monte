@@ -192,6 +192,7 @@ impl crate::onchain::live::LiveSink for NoLive {
         _: &str,
         _: &crate::onchain::MarketKey,
         _: i64,
+        _: i64,
         _: Vec<algo_mm_engine::MarketDataUpdate>,
     ) {
     }
