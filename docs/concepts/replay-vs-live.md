@@ -46,7 +46,11 @@ producing strategy orders.
 The strategy process consumes normalized envelopes from the live stream on Core
 NATS. Recorders publish those envelopes when their live stream is enabled.
 The consumer converts envelopes into `MarketDataPacket`s.
-It passes packets through `VenueEventLoop::process_live_packet`.
+It passes packets through `VenueEventLoop::process_live_packet` with the time
+this process received each one. That one time stands in for the packet's own
+timestamp everywhere the strategy reads time: clock scheduling, the engine's
+`now_ns`, strategy cycles, and any `TimeClock` event that comes due with the
+packet, which runs at the receive time rather than its scheduled one.
 
 Live mode uses the same `MarketDataEngine`, Signal graph, strategy Actors, and
 post-trade recording path as replay. Its terminal consumer routes order

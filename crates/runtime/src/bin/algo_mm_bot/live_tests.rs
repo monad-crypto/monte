@@ -82,7 +82,12 @@ fn quoting_runtime(venue: &ThreadedVenue) -> LiveRuntime<ThreadedVenue> {
             ),
         ));
         runtime
-            .on_market_data_packet(snapshot, ActionLifecycleTimestamps::default(), None)
+            .on_market_data_packet(
+                snapshot,
+                now_timestamp_ns(),
+                ActionLifecycleTimestamps::default(),
+                None,
+            )
             .unwrap();
     }
     assert!(

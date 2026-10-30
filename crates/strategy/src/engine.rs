@@ -269,7 +269,7 @@ impl StrategyEngine {
         &mut self,
         packet: MarketDataPacket,
     ) -> Result<StrategyEngineCycle, OrderManagerError> {
-        let timestamp = packet.timestamp();
+        let timestamp = self.market_data.packet_cycle_timestamp(&packet);
         let signal_notifications = flatten_signal_notifications(self.market_data.on_packet(packet));
         let mut strategy_cycle = self.collect_cycle(
             signal_notifications,
@@ -360,7 +360,7 @@ impl StrategyEngine {
         if packet.timestamp() < start_ns {
             Ok(self.warm_up_market_data_packet(packet))
         } else {
-            let timestamp = packet.timestamp();
+            let timestamp = self.market_data.packet_cycle_timestamp(&packet);
             let force_actor_evaluation = !self.strategy.state.launch_fair_value_initialized;
             let signal_notifications =
                 flatten_signal_notifications(self.market_data.on_packet(packet));

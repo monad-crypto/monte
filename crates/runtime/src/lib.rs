@@ -250,7 +250,9 @@ where
             runner: &mut self.runner,
             cycles: Vec::new(),
         };
-        self.event_loop.process_live_packet(packet, &mut handler)?;
+        let timestamp = packet.timestamp();
+        self.event_loop
+            .process_live_packet(packet, timestamp, &mut handler)?;
         Ok(handler.cycles)
     }
 }

@@ -393,6 +393,10 @@ pub struct MarketDataEngine {
     /// What each level venue's feed keeps, from the strategy's feed configs.
     /// An instrument absent here takes `DEFAULT_MAX_BOOK_DEPTH_BPS`.
     max_book_depth_bps: BTreeMap<InstrumentId, Option<f64>>,
+    /// When this process received the packet being applied, which `now_ns`
+    /// reads in place of the update timestamps. Only the live runtime sets
+    /// it; replay leaves it unset and runs `now_ns` on the packets' own clock.
+    receive_now_ns: Option<Timestamp>,
     #[cfg(feature = "profiling")]
     profile: MarketDataEngineProfile,
 }
@@ -409,6 +413,7 @@ impl MarketDataEngine {
             gapped_feeds: BTreeSet::new(),
             stale_order_removals: None,
             max_book_depth_bps: BTreeMap::new(),
+            receive_now_ns: None,
             #[cfg(feature = "profiling")]
             profile: MarketDataEngineProfile::default(),
         };
@@ -552,8 +557,10 @@ impl MarketDataEngine {
         cycles: &mut Vec<MarketDataEngineCycle>,
     ) {
         // Advanced before the update is applied, so its callbacks and the
-        // packet's tail all read this update's timestamp.
-        let now_notifications = self.signal_graph.set_now_ns(update.timestamp());
+        // packet's tail all read this update's timestamp, or live, the time
+        // this process received its packet.
+        let now_ns = self.receive_now_ns.unwrap_or_else(|| update.timestamp());
+        let now_notifications = self.signal_graph.set_now_ns(now_ns);
         let first_cycle = cycles.len();
         let instrument = update.header.instrument.clone();
         // Applied with the update's first book change, so the cycle for it
@@ -1119,6 +1126,23 @@ impl MarketDataEngine {
         self.signal_graph.now_ns()
     }
 
+    /// Live only: the packets applied from here on take `now_ns` from
+    /// `received_ns`, the time this process received them, rather than from
+    /// their updates, which carry the recorder's clock. Held at or after the
+    /// current `now_ns`, so a wall clock stepped back never moves it back;
+    /// returns the time held.
+    pub fn set_receive_now_ns(&mut self, received_ns: Timestamp) -> Timestamp {
+        let received_ns = received_ns.max(self.now_ns());
+        self.receive_now_ns = Some(received_ns);
+        received_ns
+    }
+
+    /// The time cycles for `packet` are stamped with: when this process
+    /// received it, live, or the packet's own timestamp otherwise.
+    pub fn packet_cycle_timestamp(&self, packet: &MarketDataPacket) -> Timestamp {
+        self.receive_now_ns.unwrap_or_else(|| packet.timestamp())
+    }
+
     /// Advances `now_ns` for a clock event that carries no packet, such as a
     /// signal sampling `ClockSampler` tick, and propagates the change.
     pub fn set_now_ns(&mut self, now_ns: Timestamp) -> Vec<SignalNotification> {
@@ -1554,5 +1578,33 @@ mod now_ns_tests {
         engine.on_time_clock(2_000);
         assert_eq!(engine.now_ns(), 2_000);
         assert_eq!(now_signal(&engine), Some(2_000));
+    }
+
+    /// Live, every packet reads the time this process received it, not its
+    /// updates' timestamps, and a receive time behind `now_ns` holds it.
+    #[test]
+    fn live_now_ns_is_the_receive_time_and_never_steps_back() {
+        let mut engine = engine();
+        let trade = |timestamp_ns| {
+            MarketDataPacket::trade_update(
+                "COINBASE.MONUSD",
+                TradeUpdate::new(timestamp_ns, Side::Buy, 11.0, 0.5),
+            )
+        };
+
+        assert_eq!(engine.set_receive_now_ns(5_000), 5_000);
+        engine.on_packet(trade(1_000));
+        assert_eq!(engine.now_ns(), 5_000);
+        assert_eq!(now_signal(&engine), Some(5_000));
+
+        // Wall clock stepped back: held at 5_000.
+        assert_eq!(engine.set_receive_now_ns(4_000), 5_000);
+        engine.on_packet(trade(9_000));
+        assert_eq!(engine.now_ns(), 5_000);
+
+        assert_eq!(engine.set_receive_now_ns(6_000), 6_000);
+        engine.on_packet(trade(2_000));
+        assert_eq!(engine.now_ns(), 6_000);
+        assert_eq!(now_signal(&engine), Some(6_000));
     }
 }

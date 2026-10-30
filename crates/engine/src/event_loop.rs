@@ -225,15 +225,19 @@ impl VenueEventLoop {
         Ok(summary)
     }
 
+    /// Clocks run on `received_ns`, the time this process received the
+    /// packet, rather than on the packet's own timestamp, so they tick on the
+    /// same clock as the live engine's `now_ns`.
     pub fn process_live_packet<H>(
         &mut self,
         packet: MarketDataPacket,
+        received_ns: Timestamp,
         handler: &mut H,
     ) -> Result<EventLoopRunSummary, H::Error>
     where
         H: EventLoopHandler,
     {
-        let timestamp = packet.timestamp();
+        let timestamp = received_ns;
         self.ensure_live_started(timestamp);
         if timestamp >= self.end_ns {
             return Ok(EventLoopRunSummary::default());
@@ -437,6 +441,34 @@ mod tests {
                 "clock:1000:false:[7]",
                 "packet:2000",
                 "clock:2000:false:[7]",
+                "clock:3000:false:[7]",
+            ]
+        );
+    }
+
+    /// Live clocks start and tick on when this process received each packet,
+    /// whatever timestamp the packet itself carries.
+    #[test]
+    fn live_clocks_run_on_receive_time() {
+        let config = EventLoopClockConfig::default()
+            .with_timer_clock(7, 1_000, None)
+            .unwrap();
+        let mut event_loop = VenueEventLoop::live(config);
+        let mut handler = RecordingHandler::default();
+
+        event_loop
+            .process_live_packet(trade_packet(50_000), 1_500, &mut handler)
+            .unwrap();
+        event_loop
+            .process_live_packet(trade_packet(10_000), 3_000, &mut handler)
+            .unwrap();
+
+        assert_eq!(
+            handler.events,
+            vec![
+                "packet:50000",
+                "clock:2000:false:[7]",
+                "packet:10000",
                 "clock:3000:false:[7]",
             ]
         );

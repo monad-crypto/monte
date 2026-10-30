@@ -891,7 +891,13 @@ impl ShadowRuntime {
         packet_receive_ts: u64,
     ) -> Result<Vec<StrategyEngineCycle>, CliError> {
         let mut cycles = Vec::new();
-        let now = now_timestamp_ns();
+        // Everything this envelope sets off runs on the one time this process
+        // received it, never steps back. See `set_receive_now_ns`.
+        let now = self
+            .runner
+            .engine
+            .market_data
+            .set_receive_now_ns(packet_receive_ts);
         if let Some(hold) =
             self.feed_sequences
                 .observe(&mut self.runner.engine.market_data, &envelope.meta, now)
@@ -915,6 +921,7 @@ impl ShadowRuntime {
         };
         cycles.extend(self.on_market_data_packet(
             packet,
+            now,
             action_lifecycle_from_envelope(&envelope.meta, packet_receive_ts),
             Some(&envelope.meta),
         )?);
@@ -924,11 +931,18 @@ impl ShadowRuntime {
     fn on_market_data_packet(
         &mut self,
         packet: MarketDataPacket,
+        received_ns: u64,
         action_lifecycle_timestamps: ActionLifecycleTimestamps,
         envelope: Option<&EnvelopeMeta>,
     ) -> Result<Vec<StrategyEngineCycle>, CliError> {
         let mut cycles = Vec::new();
-        let now = now_timestamp_ns();
+        // The packet's `now_ns`, its clocks, cycles, feed checks and logs all
+        // read this one time, not the recorder's clock the packet carries.
+        let now = self
+            .runner
+            .engine
+            .market_data
+            .set_receive_now_ns(received_ns);
         if let Some(hold) =
             update_feed_age(&mut self.runner.engine.market_data, &packet, envelope, now)
             && let Some(trigger) = report_feed_hold(
@@ -951,11 +965,12 @@ impl ShadowRuntime {
         {
             let mut handler = ShadowRuntimeLoopHandler {
                 runner: &mut self.runner,
+                received_ns: now,
                 action_lifecycle_timestamps,
                 cycles: Vec::new(),
             };
             self.event_loop
-                .process_live_packet(packet, &mut handler)
+                .process_live_packet(packet, now, &mut handler)
                 .map_err(|error| CliError::Shadow(format!("{error:?}")))?;
             cycles.extend(handler.cycles);
         }
@@ -1080,6 +1095,10 @@ impl ShadowRuntime {
 }
 
 struct ShadowRuntimeLoopHandler<'a> {
+    /// When this process received the packet. A clock tick that comes due
+    /// before or with the packet is only noticed now, so it runs at this time
+    /// rather than at its scheduled one.
+    received_ns: u64,
     runner: &'a mut StrategyRunner<ShadowExecutionVenue, RuntimePostTradeSink>,
     action_lifecycle_timestamps: ActionLifecycleTimestamps,
     cycles: Vec<StrategyEngineCycle>,
@@ -1092,7 +1111,7 @@ impl EventLoopHandler for ShadowRuntimeLoopHandler<'_> {
         if tick.time_clock {
             self.cycles.push(
                 self.runner
-                    .on_time_clock(tick.timestamp_ns)
+                    .on_time_clock(self.received_ns)
                     .map_err(runner_error)?,
             );
         }
@@ -2427,7 +2446,12 @@ mod tests {
 
         for instrument in ["OKX.XAUUSDTP", "BINANCE.XAUTUSDTP", "KURU.XAUT0USDC"] {
             runtime
-                .on_market_data_packet(snapshot(instrument, 2400.0, 2401.0), lifecycle, None)
+                .on_market_data_packet(
+                    snapshot(instrument, 2400.0, 2401.0),
+                    now_timestamp_ns(),
+                    lifecycle,
+                    None,
+                )
                 .unwrap();
         }
         runtime.poll_venue().unwrap();
@@ -2435,7 +2459,12 @@ mod tests {
 
         // The traded book's best bid moves above its best ask.
         let cycles = runtime
-            .on_market_data_packet(snapshot("KURU.XAUT0USDC", 2402.0, 2401.0), lifecycle, None)
+            .on_market_data_packet(
+                snapshot("KURU.XAUT0USDC", 2402.0, 2401.0),
+                now_timestamp_ns(),
+                lifecycle,
+                None,
+            )
             .unwrap();
         let records = cycles
             .iter()
@@ -2454,18 +2483,96 @@ mod tests {
 
         // A reference feed moving quotes nothing while the book is crossed.
         runtime
-            .on_market_data_packet(snapshot("OKX.XAUUSDTP", 2405.0, 2406.0), lifecycle, None)
+            .on_market_data_packet(
+                snapshot("OKX.XAUUSDTP", 2405.0, 2406.0),
+                now_timestamp_ns(),
+                lifecycle,
+                None,
+            )
             .unwrap();
         runtime.poll_venue().unwrap();
         assert_eq!(open_orders(&runtime), 0, "nothing is quoted while crossed");
 
         // An uncrossed book releases the hold.
         runtime
-            .on_market_data_packet(snapshot("KURU.XAUT0USDC", 2400.0, 2401.0), lifecycle, None)
+            .on_market_data_packet(
+                snapshot("KURU.XAUT0USDC", 2400.0, 2401.0),
+                now_timestamp_ns(),
+                lifecycle,
+                None,
+            )
             .unwrap();
         runtime.poll_venue().unwrap();
         assert!(runtime.runner.engine.feeds_valid());
         assert!(open_orders(&runtime) > 0, "the strategy quotes again");
+    }
+
+    /// A packet runs on the one time this process received it: its `now_ns`
+    /// and every action it sets off carry that time, not the recorder's
+    /// timestamp, and a receive time behind the last one holds it.
+    #[test]
+    fn a_packet_runs_on_the_time_this_process_received_it() {
+        use algo_mm_engine::MarketDataUpdate;
+        let mut config = RuntimeConfig::from_json(runtime_config_json()).unwrap();
+        config
+            .strategy
+            .pnl_monitor_params
+            .pnl_mark_resume_delay_seconds = Some(0.0);
+        let sink = open_post_trade_sink(&config).unwrap();
+        let mut runtime = ShadowRuntime::from_config(&config, sink, 0).unwrap();
+        runtime.runner.engine.strategy.state.mode = StrategyMode::Normal;
+        let recorded_ns = now_timestamp_ns();
+        let snapshot = |instrument: &str| {
+            MarketDataPacket::single(MarketDataUpdate::book_snapshot(
+                algo_mm_engine::BookSnapshot::new(
+                    recorded_ns,
+                    instrument,
+                    vec![algo_mm_feed::FeedBookLevel::aggregate(2400.0, 1.0)],
+                    vec![algo_mm_feed::FeedBookLevel::aggregate(2401.0, 1.0)],
+                ),
+            ))
+        };
+
+        let mut records = Vec::new();
+        for (received_ns, instrument) in [
+            (recorded_ns + 1_000, "OKX.XAUUSDTP"),
+            (recorded_ns + 2_000, "BINANCE.XAUTUSDTP"),
+            (recorded_ns + 3_000, "KURU.XAUT0USDC"),
+        ] {
+            let cycles = runtime
+                .on_market_data_packet(
+                    snapshot(instrument),
+                    received_ns,
+                    ActionLifecycleTimestamps::default(),
+                    None,
+                )
+                .unwrap();
+            assert_eq!(runtime.runner.engine.market_data.now_ns(), received_ns);
+            records.extend(
+                cycles
+                    .into_iter()
+                    .flat_map(|cycle| cycle.action_records)
+                    .map(|record| (record.timestamp, received_ns)),
+            );
+        }
+        assert!(!records.is_empty(), "a seeded strategy quotes");
+        for (timestamp, received_ns) in records {
+            assert_eq!(timestamp, received_ns);
+        }
+
+        // The wall clock stepped back: the packet holds the last time.
+        runtime
+            .on_market_data_packet(
+                snapshot("OKX.XAUUSDTP"),
+                recorded_ns,
+                ActionLifecycleTimestamps::default(),
+                None,
+            )
+            .unwrap();
+        assert_eq!(
+            runtime.runner.engine.market_data.now_ns(),
+            recorded_ns + 3_000
+        );
     }
 
     /// A trade below a resting bid proves the bid stale, so the feed removes
@@ -2497,6 +2604,7 @@ mod tests {
                         vec![algo_mm_feed::FeedBookLevel::aggregate(2401.0, 1.0)],
                     ),
                 )),
+                now_timestamp_ns(),
                 lifecycle,
                 None,
             )
@@ -2513,6 +2621,7 @@ mod tests {
                         1.0,
                     ),
                 ),
+                now_timestamp_ns(),
                 lifecycle,
                 None,
             )
@@ -2614,7 +2723,12 @@ mod tests {
         let now = now_timestamp_ns();
         for instrument in ["OKX.XAUUSDTP", "BINANCE.XAUTUSDTP", "KURU.XAUT0USDC"] {
             runtime
-                .on_market_data_packet(snapshot(instrument, now), lifecycle, None)
+                .on_market_data_packet(
+                    snapshot(instrument, now),
+                    now_timestamp_ns(),
+                    lifecycle,
+                    None,
+                )
                 .unwrap();
         }
         runtime.poll_venue().unwrap();
@@ -2624,7 +2738,12 @@ mod tests {
         // A reference feed delivers data a minute old.
         let stale = now_timestamp_ns() - 60_000_000_000;
         let cycles = runtime
-            .on_market_data_packet(snapshot("OKX.XAUUSDTP", stale), lifecycle, None)
+            .on_market_data_packet(
+                snapshot("OKX.XAUUSDTP", stale),
+                now_timestamp_ns(),
+                lifecycle,
+                None,
+            )
             .unwrap();
         assert!(
             cycles
@@ -2642,6 +2761,7 @@ mod tests {
         runtime
             .on_market_data_packet(
                 snapshot("KURU.XAUT0USDC", now_timestamp_ns()),
+                now_timestamp_ns(),
                 lifecycle,
                 None,
             )
@@ -2657,6 +2777,7 @@ mod tests {
         runtime
             .on_market_data_packet(
                 snapshot("OKX.XAUUSDTP", now_timestamp_ns()),
+                now_timestamp_ns(),
                 lifecycle,
                 None,
             )

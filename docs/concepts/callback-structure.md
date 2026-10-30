@@ -194,6 +194,14 @@ Nothing else does, so it holds one value from a packet's first update through
 its after-packet cleanup, including the strategy cycle that responds to the
 packet. It is event time, not the wall clock, and order events do not move it.
 
+Live trading reads a different clock for packets: `now_ns` is when this
+process received the packet, set once per packet through
+`MarketDataEngine::set_receive_now_ns`, not the recorder's timestamp the packet
+carries. `TimeClock` events that come due by then run at that same time, and it
+never steps back, even if the wall clock does. Replay has no such clock and
+keeps the packets' own timestamps, which are when the recorder received them
+(see [Timestamps](timestamps.md)).
+
 When `now_ns` changes, `now_subscribed()` Signals get `on_now_changed` and
 their dependents propagate before the event itself is applied. For a packet
 those notifications lead the packet's first `MarketDataEngineCycle`.

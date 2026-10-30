@@ -89,6 +89,21 @@ Restamping does three things beyond changing the number:
 Those rows replay on block time, subject to the floor above. An archive with
 no receive times anywhere replays exactly as it did before the field existed.
 
+## Live `now_ns`
+
+The packet timestamp above is not the time a live strategy runs on. The
+strategy process reads its own clock once when a packet arrives and uses that
+one time for everything the packet sets off: `now_ns` (the `Now` signal), the
+strategy cycles and action records, any `TimeClock` events that came due by
+then, the feed gap and feed age checks, and the cancels and logs they cause.
+It is held at or after the last one, so it never steps back, even though
+packets from different recorders arrive out of timestamp order and the wall
+clock can be stepped. The packet itself keeps the recorder's timestamp, which
+feed age measures against.
+
+Replay has no strategy-side receive time, so all of these stay on the packet
+timestamp.
+
 ## Two Deliberate Exceptions
 
 Receive time is the ordering clock, but it is not the answer to every
