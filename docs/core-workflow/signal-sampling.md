@@ -156,7 +156,14 @@ spec = SignalSamplingSpec(
     output_format="csv",
 )
 
-SignalSampling.run(spec, env={"MARKET_DATA_ROOT": market_data_root})
+SignalSampling.run(
+    spec,
+    env={
+        "MARKET_DATA_ROOT": market_data_root,
+    },
+)
+
+print(f"wrote {output_path}")
 ```
 
 To run a spec JSON directly:

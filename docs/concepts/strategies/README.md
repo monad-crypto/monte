@@ -69,7 +69,15 @@ past the kept depth and silently return a different answer. Set it wider than
 the deepest read and confirm against the simulation fixtures.
 
 `Strategy` and `SignalSamplingSpec` both take `feed_settings`, so a sample is
-taken against the same book depth the Strategy prices against.
+taken against the same book depth the Strategy prices against:
+
+```python
+Strategy(
+    actors=[tight_quoter, depth_quoter],
+    pnl_monitor_params={...},
+    feed_settings={"COINBASE.ETHUSD": {"max_book_depth_bps": 200}},
+)
+```
 
 ### Actor, Signal, and PnL monitor configs
 
@@ -214,17 +222,20 @@ common_quoter_params = {
     "prop_skew_entry": 0.1,
     "prop_skew_exit": 0,
     "prop_maintain": 0.1,
+    "price_change_mode": "cancel_and_submit",
 }
 
 kuru_quoter = Quoter(
     instrument=KURU_INSTRUMENT,
     baseline_edge_bps=3,
+    global_position_projector_output_index=0,
     **common_quoter_params,
 )
 
 perpl_quoter = Quoter(
     instrument=PERPL_INSTRUMENT,
     baseline_edge_bps=5,
+    global_position_projector_output_index=1,
     **common_quoter_params,
 )
 

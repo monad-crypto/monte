@@ -38,12 +38,32 @@ sampling spec, where nested Signals become deterministic ID references (see
 [Object Configuration](../architecture/object-configuration.md)).
 
 ```python
-from algo_trading.signals import LinearCombination, Midpoint, PriceForSize
+from algo_trading.signals import (
+    BookField,
+    Expression,
+    LinearCombination,
+    Midpoint,
+    PriceForSize,
+)
 
-depth_price = PriceForSize(instrument="COINBASE.MONUSD", target_qty=10_000, metric="mean")
+depth_price = PriceForSize(
+    instrument="COINBASE.MONUSD",
+    target_qty=10_000,
+    metric="mean",
+)
+okx_midpoint = Midpoint("OKX.MONUSDT")
+
 fair_value = LinearCombination(
     weights=[0.8, 0.2],
-    signals=[depth_price, Midpoint("OKX.MONUSDT")],
+    signals=[depth_price, okx_midpoint],
+)
+
+kuru_spread_bps = Expression(
+    expression="10000 * (s0 - s1) / s1",
+    signals=[
+        BookField("KURU.MONUSDC", side="ask", field="price"),
+        BookField("KURU.MONUSDC", side="bid", field="price"),
+    ],
 )
 ```
 

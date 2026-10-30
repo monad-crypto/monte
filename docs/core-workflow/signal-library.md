@@ -94,6 +94,11 @@ concrete graph.
   dominate the walk, and `invalid_if_out_of_size=True` does not help because
   the stray order counts as depth. Limit semantics are in
   [SIGNALS.md](../../crates/signals/SIGNALS.md#depth-limits).
+
+  ```python
+  PriceForNotional("KURU.XAUT0USDC", 1_000, metric="mean", max_depth_bps=25)
+  ```
+
 - Large walks on deep books can reach past 25 bps and get priced at the limit;
   pass a wider limit or `None` for those sizes.
 

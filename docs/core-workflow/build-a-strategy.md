@@ -93,17 +93,16 @@ from algo_trading.strategy import (
 repo = Path.cwd()
 valuation = Midpoint("COINBASE.MONUSD")
 
-quoter_params = {
-    "valuation": valuation,
-    "instrument": "KURU.MONUSDC",
-    "quantity": 1_000,
-    "max_position": 3_000,
-    "baseline_edge_bps": 0.5,
-    "prop_skew_entry": 0,
-    "prop_skew_exit": 0,
-    "prop_maintain": 0,
-}
-quoter = Quoter(**quoter_params)
+quoter = Quoter(
+    valuation=valuation,
+    instrument="KURU.MONUSDC",
+    quantity=1_000,
+    max_position=3_000,
+    baseline_edge_bps=0.5,
+    prop_skew_entry=0,
+    prop_skew_exit=0,
+    prop_maintain=0,
+)
 
 strategy = Strategy(
     actors=[quoter],
@@ -156,7 +155,18 @@ from algo_trading.strategy import SimulationCase, StrategySimulationBatch
 cases = []
 for edge_bps in [1, 2, 4, 8]:
     strategy = Strategy(
-        actors=[Quoter(**{**quoter_params, "baseline_edge_bps": edge_bps})],
+        actors=[
+            Quoter(
+                valuation=valuation,
+                instrument="KURU.MONUSDC",
+                quantity=1_000,
+                max_position=3_000,
+                baseline_edge_bps=edge_bps,
+                prop_skew_entry=0,
+                prop_skew_exit=0,
+                prop_maintain=0,
+            )
+        ],
         pnl_mark_signal=valuation,
         pnl_monitor_params={
             "drawdown_reduce": 500,

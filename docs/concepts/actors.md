@@ -31,6 +31,22 @@ model, or a cross-venue blend (example in
 [Build A Strategy](../core-workflow/build-a-strategy.md#configure-actors-and-strategy)).
 If fair value is invalid, Actors place no orders.
 
+```python
+from algo_trading.signals import LinearCombination, Midpoint, PriceForSize
+
+coinbase_depth = PriceForSize(
+    instrument="COINBASE.MONUSD",
+    target_qty=10_000,
+    metric="mean",
+)
+okx_midpoint = Midpoint(instrument="OKX.MONUSDT")
+
+fair_value = LinearCombination(
+    weights=[0.8, 0.2],
+    signals=[coinbase_depth, okx_midpoint],
+)
+```
+
 ## Shared Parameters
 
 Both Actor types take these. Quoter-only parameters are under
@@ -227,9 +243,24 @@ Other rules:
   `submit_then_cancel` cancels only once every level rests.
 - `modify` is not supported with more than one level.
 
-A common setup pairs a tight `num_levels = 1` Quoter with a depth Quoter (for
-example `num_levels=3`, `level_spacing=0.00001`, `prop_improve=1`), which
-moves only when its innermost level changes grid level.
+A common setup pairs a tight `num_levels = 1` Quoter with a depth Quoter,
+which moves only when its innermost level changes grid level:
+
+```python
+depth_quoter = Quoter(
+    valuation=fair_value,
+    instrument="KURU.MONUSDC",
+    quantity=1_000,
+    max_position=100_000,
+    baseline_edge_bps=4,
+    prop_skew_entry=0.5,
+    prop_skew_exit=0.25,
+    prop_maintain=0.5,
+    prop_improve=1,
+    num_levels=3,
+    level_spacing=0.00001,
+)
+```
 
 ## Aggressor
 
@@ -248,6 +279,20 @@ aggressor_sell_price = fair_value * (1 + ask_edge_bps / 10,000)   (min sell pric
 - If `aggressor_sell_price <= best bid`: IOC sell at `aggressor_sell_price`.
 - Otherwise do nothing.
 - IOC quantity is `quantity` capped at the best level's quantity.
+
+```python
+from algo_trading.strategy import Aggressor
+
+aggressor = Aggressor(
+    valuation=fair_value,
+    instrument="KURU.MONUSDC",
+    quantity=1_000,
+    max_position=100_000,
+    baseline_edge_bps=1,
+    prop_skew_entry=0.3,
+    prop_skew_exit=0.15,
+)
+```
 
 ## Global Position
 
@@ -302,6 +347,30 @@ With positions `+1000 MON` and `-9 BIGMON`: `weighted_position = 1000 * 1 +
 
 A full Strategy using a projector is the
 [two-instrument example](strategies/README.md#example-two-instruments).
+
+### Python Construction
+
+Pass the projector object to each Actor and the helper infers
+`global_position_projector_output_index` from the Actor's instrument. If an
+Actor references the projector by id string, set the index explicitly:
+
+```python
+kuru_quoter = Quoter(
+    valuation=fair_value,
+    instrument="KURU.MONUSDC",
+    quantity=1_000,
+    max_position=100_000,
+    baseline_edge_bps=3,
+    prop_skew_entry=0.1,
+    prop_skew_exit=0,
+    prop_maintain=0.1,
+    max_global_position=10_000,
+    prop_skew_global_entry=0.2,
+    prop_skew_global_exit=0.1,
+    global_position_projector=global_position_projector.id,
+    global_position_projector_output_index=0,
+)
+```
 
 ## When Actors Reevaluate
 

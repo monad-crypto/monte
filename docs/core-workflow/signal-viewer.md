@@ -47,11 +47,25 @@ instrument = "KURU.MONUSDC"
 signal = PriceForSize(instrument, target_qty=10_000, metric="mean")
 
 build_signal_viewer(
-    instrument,  # or a list of instruments, one book panel each
+    instrument,
     [signal],
     "2026-06-29 01:00:00Z",
     "2026-06-29 01:01:00Z",
     book_depth=50,
+)
+```
+
+The first argument selects the order books to display: a string for one, a
+list for several:
+
+```python
+build_signal_viewer(
+    ["COINBASE.MONUSD", "BINANCE.MONUSDTP"],
+    [signal],
+    "2026-06-30 01:00:00Z",
+    "2026-06-30 01:05:00Z",
+    init_time="2026-06-30 01:00:00Z",
+    source_from_cloud=True,
 )
 ```
 
@@ -70,9 +84,21 @@ build_signal_viewer(
 | `open_browser=False` | Print the URL without opening a browser. |
 | `block=False` | Return a `SignalViewerServer` instead of blocking. |
 
-For repeated runs, prebuild with
-`cargo build -p algo-mm-signal-sampling --bin signal_sampling` and pass
-`binary_path="target/debug/signal_sampling"`.
+For faster repeated runs, prebuild once and pass the binary:
+
+```sh
+cargo build -p algo-mm-signal-sampling --bin signal_sampling
+```
+
+```python
+build_signal_viewer(
+    instrument,
+    [signal],
+    starttime,
+    endtime,
+    binary_path="target/debug/signal_sampling",
+)
+```
 
 ## Simulation Events
 
