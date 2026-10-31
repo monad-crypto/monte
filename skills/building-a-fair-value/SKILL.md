@@ -23,6 +23,30 @@ Examples of available family builders in `algo_trading.signal_families` include:
 - `trade_price.get_event_weighted_ema_trade_price_signals` for event-clocked, quantity-weighted trade-price averages, or `get_volume_clocked_ema_trade_price_signals` for smoothing on a volume clock.
 - `relative_price.get_relative_price_signals_static_ratio` for a specified reference ratio, or `get_relative_price_signals_auto_ratio` for a ratio adjusted using the observed reference trend.
 
+## Handle the basis between markets
+
+A reference market usually sits at a persistent offset to the target: quoted in a different currency (USDT against USD or USDC), or structurally different (a perpetual against spot, carrying funding). Price-level features from such a reference inherit that offset.
+
+Zero-centering against the target's baseline does not remove it. Subtracting the target midpoint from a reference price leaves the basis behind as a near-constant term in the feature, typically far larger than the predictive signal: a few basis points of stablecoin or funding basis is whole dollars on an ETH price, while the move being predicted at a one-second horizon is cents. A zero-intercept fit has no other way to represent that term, so it assigns weight to it. The fit then looks sound in sample and biases every prediction out of sample by the amount the basis has drifted since.
+
+Prefer feature constructions where the basis cancels. The relative-price families do this: `relative_price.get_relative_price_signals_static_ratio` enters a reference only as its deviation from its own EMA, added to a price in the target's own units, so any constant offset drops out. `get_relative_price_signals_auto_ratio` additionally tracks a ratio that moves. These are the appropriate default for any reference not quoted in the target's unit, and for any perpetual referenced against spot.
+
+Converting prices with a stablecoin market is not an adequate substitute. It addresses only the quote-currency basis, leaving funding and other structural bases untouched, and it ties the fit's usable history to that market's recording history, which is often much shorter than the markets being studied.
+
+The signature of this failure is a model with good out-of-sample correlation but negative R² against a no-change baseline, together with a large and roughly constant mean error. Check the mean of each feature's centered value across splits before trusting a fit: a feature whose mean shifts between training and evaluation windows is carrying a basis, not information.
+
+## Handle the basis between markets
+
+A reference market usually sits at a persistent offset to the target: quoted in a different currency (USDT against USD or USDC), or structurally different (a perpetual against spot, carrying funding). Price-level features from such a reference inherit that offset.
+
+Zero-centering against the target's baseline does not remove it. Subtracting the target midpoint from a reference price leaves the basis behind as a near-constant term in the feature, typically far larger than the predictive signal: a few basis points of stablecoin or funding basis is whole dollars on an ETH price, while the move being predicted at a one-second horizon is cents. A zero-intercept fit has no other way to represent that term, so it assigns weight to it. The fit then looks sound in sample and biases every prediction out of sample by the amount the basis has drifted since.
+
+Prefer feature constructions where the basis cancels. The relative-price families do this: `relative_price.get_relative_price_signals_static_ratio` enters a reference only as its deviation from its own EMA, added to a price in the target's own units, so any constant offset drops out. `get_relative_price_signals_auto_ratio` additionally tracks a ratio that moves. These are the appropriate default for any reference not quoted in the target's unit, and for any perpetual referenced against spot.
+
+Converting prices with a stablecoin market is not an adequate substitute. It addresses only the quote-currency basis, leaving funding and other structural bases untouched, and it ties the fit's usable history to that market's recording history, which is often much shorter than the markets being studied.
+
+The signature of this failure is a model with good out-of-sample correlation but negative R² against a no-change baseline, together with a large and roughly constant mean error. Check the mean of each feature's centered value across splits before trusting a fit: a feature whose mean shifts between training and evaluation windows is carrying a basis, not information.
+
 ## Choose when to sample—and when to use the model
 
 Sampling determines which situations the fitter learns to predict. Sampling every moment can give excessive weight to quiet periods where the signals contain little predictive information and the near-future market does not change. A narrower sample, such as trades or best-price changes, deliberately gives greater weight to potentially informative events.
