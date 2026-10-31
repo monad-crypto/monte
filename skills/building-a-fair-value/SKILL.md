@@ -93,6 +93,8 @@ Family builders in `algo_trading.signal_families`:
 ## Check historical coverage and data quality
 
 - Choose explicit training and evaluation periods; verify coverage for every required instrument.
+- **Verify each window has segments for every instrument before sampling.** A window landing in a recording gap produces an empty table, not an error.
+- **Size windows against sampling output before committing.** A busy market at a low trade threshold can produce gigabytes per day, making a long contiguous window impractical. Several shorter windows spread across the range usually buy more regime diversity per byte anyway.
 - Sample current market context alongside features and future outcomes. Keep future observations exclusively in labels.
 - Measure invalid-value fractions per candidate and set an explicit exclusion threshold — say, drop features above 5% missing, then rows missing any retained input. The threshold is an experiment choice.
 - Confirm the baseline stays usable. Report excluded features and sample counts before and after.
@@ -112,6 +114,7 @@ Family builders in `algo_trading.signal_families`:
 ## Decide how to choose the best fit
 
 - Define "best" before comparing: prediction error, directional behaviour, stability, and simulated trading answer different questions.
+- **Score a fair value against "price does not move", not against the sample mean.** The alternative a quoter actually has is the current baseline, so use `1 - SSE / sum(y^2)`. Mean-relative R² removes a drift term the model never had to predict and flatters it; the two diverge exactly when the target has a non-zero mean.
 - If choosing by trading results, account for costs, drawdown, and the order-update policy.
 - Separate training, selection validation, and a final chronological holdout. Keep future labels from crossing split boundaries.
 - Repeatedly choosing signals, samplers, horizons or algorithms on an evaluation period makes it part of selection — no longer an untouched test.
