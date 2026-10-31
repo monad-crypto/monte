@@ -1114,13 +1114,14 @@ function renderLadder(instrument) {
   // this viewer connected, so it reads as a thin book rather than the market.
   const unseeded = book != null && book.valid === false;
   const orderLevels = orderLevelsForInstrument(instrument);
+  const fairValue = renderLadderFairValue(instrument);
   const body = book ? renderBookRows(book, orderLevels) : `<div class="waiting">waiting for data</div>`;
   return `<section class="ladder${unseeded ? " unseeded" : ""}" data-instrument="${escapeHtml(instrument)}">
     <div class="ladder-header">
       <div class="instrument ladder-drag-handle" title="Drag to reorder ladders">${escapeHtml(instrument)}</div>
       <button class="remove" type="button" data-instrument="${escapeHtml(instrument)}" title="Remove ladder" aria-label="Remove ladder">×</button>
       <div class="ladder-meta">${escapeHtml(meta || feed.feed_id || "")}</div>
-      ${hasRunningStrategyOnExchange(instrument) ? renderOrderTotals(orderLevels) : ""}
+      ${hasRunningStrategyOnExchange(instrument) || fairValue ? renderOrderTotals(orderLevels, fairValue) : ""}
     </div>
     ${unseeded ? `<div class="unseeded-note">not seeded &middot; waiting for a snapshot</div>` : ""}
     ${body}
@@ -1134,7 +1135,26 @@ function hasRunningStrategyOnExchange(instrument) {
     && strategyInstruments(strategy).some(value => value.split(".")[0] === exchange));
 }
 
-function renderOrderTotals(orderLevels) {
+function renderLadderFairValue(instrument) {
+  const canonical = canonicalInstrument(instrument);
+  const matching = Array.from(strategies.values()).filter(strategy =>
+    strategyInstruments(strategy).includes(canonical));
+  if (matching.length !== 1) return "";
+  const actorsByLabel = new Map();
+  for (const actor of matching[0].actors || []) {
+    if (canonicalInstrument(actor.instrument) !== canonical) continue;
+    const value = finiteOrNull(actor.fair_value_number);
+    const label = actor.fair_value_is_valid && value !== null ? formatPrice(value) : "invalid";
+    const actors = actorsByLabel.get(label) || [];
+    actors.push(actor.actor_id);
+    actorsByLabel.set(label, actors);
+  }
+  return Array.from(actorsByLabel, ([label, actors]) =>
+    `<span class="ladder-fair-value" title="${escapeHtml(actors.join(", "))} fair value">${escapeHtml(label)}</span>`
+  ).join("");
+}
+
+function renderOrderTotals(orderLevels, fairValue = "") {
   const totals = { buy: { count: 0, quantity: 0 }, sell: { count: 0, quantity: 0 } };
   for (const [key, level] of orderLevels) {
     const total = totals[key.split("|")[0]];
@@ -1143,8 +1163,9 @@ function renderOrderTotals(orderLevels) {
     total.quantity += level.quantity;
   }
   return `<div class="ladder-order-totals" title="Open strategy orders across all price levels; quantities are remaining base-asset amounts. Includes submitted orders and pending cancels.">
-    <span class="bid-order-total" aria-label="Bids">${totals.buy.count} orders · ${escapeHtml(formatQuantity(totals.buy.quantity))} qty</span>
-    <span class="ask-order-total" aria-label="Offers">${totals.sell.count} orders · ${escapeHtml(formatQuantity(totals.sell.quantity))} qty</span>
+    <span class="bid-order-total" aria-label="Bids">${totals.buy.count} ord · ${escapeHtml(formatQuantity(totals.buy.quantity))} qty</span>
+    <span class="ask-order-total" aria-label="Offers">${totals.sell.count} ord · ${escapeHtml(formatQuantity(totals.sell.quantity))} qty</span>
+    ${fairValue}
   </div>`;
 }
 

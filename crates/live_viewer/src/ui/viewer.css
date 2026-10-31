@@ -357,6 +357,7 @@ th[aria-sort="descending"] .sort-button::after { content: "▼"; font-size: 9px;
   text-transform: uppercase;
   white-space: nowrap;
 }
+.telemetry-badge { padding-inline: 6px; }
 .mode-badge::before, .telemetry-badge::before, .read-only-tag::before {
   content: "";
   position: absolute;
@@ -658,6 +659,7 @@ button.active {
 }
 .bid-order-total { color: var(--bid); }
 .ask-order-total { color: var(--ask); }
+.ladder-fair-value { color: var(--warn); }
 /* A book built from incremental updates alone, with no snapshot behind it. */
 .ladder.unseeded {
   border-color: var(--warn);
