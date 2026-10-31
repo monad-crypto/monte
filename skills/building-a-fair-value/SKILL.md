@@ -41,7 +41,8 @@ Family builders in `algo_trading.signal_families`:
 
 ## Choose when to sample—and when to use the model
 
-- Sampling decides which situations the fitter learns. Sampling every moment over-weights quiet periods. A narrower sample — trades, best-price changes — weights informative events.
+- **Sample where information has just arrived and the market is in flux.** That is when a fair value has to be right, and what the fitter should be learning. Sampling uniformly over-weights quiet periods where little is predictable and the near future barely moves.
+- **Large trades are usually the best such moment.** A big print is information arriving, and it forces the market to reprice. `TradeSampler(instrument, min_quantity=...)` selects them; set the threshold from the market's own size distribution rather than a fixed number. Best-price changes are the next most useful.
 - Choose samplers by when the signals should have predictive power, then decide how the model is used outside those moments:
   - evaluate and send order updates only at the sampled event types;
   - use a separate model elsewhere;
