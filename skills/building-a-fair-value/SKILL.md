@@ -9,6 +9,8 @@ Assemble signals carrying information about future market behaviour, sample them
 
 The choices below are part of the model. Explain them, preserve the user's choices, and record enough to reproduce the experiment.
 
+Each section ends with a **Start with** line: a default to beat, not an answer. Depart from it whenever the market or the hypothesis says to, and say why.
+
 ## Choose the signal set
 
 - Pick indicators with a plausible link to future behaviour: book imbalance and depth, trade activity and trade-price averages, prices from related markets.
@@ -27,6 +29,8 @@ Family builders in `algo_trading.signal_families`:
 - `relative_price.get_relative_price_signals_static_ratio` — reference at a fixed ratio.
 - `relative_price.get_relative_price_signals_auto_ratio` — ratio adjusted to the observed reference trend.
 
+**Start with:** the target's own midpoint, `PriceForNotional` at three notionals spanning the size you would trade, and trade-price EMAs at 5/20/100, plus relative-price features for each external reference. Around 50 candidates is comfortable for NNLS.
+
 ## Handle the basis between markets
 
 - A reference usually sits at a persistent offset to the target: a different quote currency (USDT vs USD/USDC), or structure (a perp against spot, carrying funding). Price-level features inherit it.
@@ -38,6 +42,8 @@ Family builders in `algo_trading.signal_families`:
 - Converting with a stablecoin market is not a substitute: it leaves funding basis untouched and ties the fit to that market's recording history, often far shorter.
 - Symptom: good out-of-sample correlation but negative R² against a no-change baseline, with a large constant mean error.
 - Check first: a feature whose centered mean shifts between splits is carrying a basis, not information.
+
+**Start with:** `get_relative_price_signals_static_ratio` at `ratio=1`, reference sizes {$10k, $50k}, EMA lengths {2, 20, 100}. Add the auto form only if the ratio is not 1 by construction.
 
 ## Choose when to sample—and when to use the model
 
@@ -61,6 +67,8 @@ Family builders in `algo_trading.signal_families`:
 - `BookSampler` and `TradeSampler` sample once per matching packet at packet end. `intra_packet=True` samples individual updates instead, changing the state the model sees.
 - Combine samplers across event types or instruments when the hypothesis calls for it.
 
+**Start with:** `TradeSampler(instrument, min_quantity=...)` on every reference instrument, the threshold near the market's upper-quartile trade size.
+
 ## Choose lookaheads
 
 - Long enough for information at a sampled event to reach the market; short enough to avoid noise from unrelated later events.
@@ -80,6 +88,8 @@ Family builders in `algo_trading.signal_families`:
 - Several horizons show how information propagates; choosing among them is model selection.
 - Exclude unfulfilled labels per horizon, not from every fit.
 
+**Start with:** 1s, 2s, 4s, 8s plus BBO quantity changes of 16, 32, 64. Expect the shortest to score best and keep the shortest that still does.
+
 ## Choose the target market and price
 
 - Choose the instrument whose future value is predicted. It need not be the traded one: a lagging venue is a poor place to learn where price discovery happens.
@@ -89,6 +99,8 @@ Family builders in `algo_trading.signal_families`:
 `target = future target price - current baseline`
 
 `fair value = current baseline + predicted change`
+
+**Start with:** the most liquid venue for the asset, and `SpreadFilteredMidpointFitSignal` on it as the baseline.
 
 ## Check historical coverage and data quality
 
@@ -102,6 +114,8 @@ Family builders in `algo_trading.signal_families`:
 - Inspect feature statistics and target distributions for constant inputs, unusual values, and unexpected concentrations of zero changes.
 - Count usable labels separately per horizon. Investigate unexplained gaps before interpreting fit quality.
 
+**Start with:** half-day windows spread across the recorded range — say four train, one validation, two test — after sampling one day to measure its output size.
+
 ## Choose the fitting method and constraints
 
 - Start with a method whose assumptions fit the signal set and whose output can be represented at runtime.
@@ -110,6 +124,8 @@ Family builders in `algo_trading.signal_families`:
 - Centering does not create positive correlation. Orient features so the positive relationship is justified before imposing the constraint.
 - Non-negative coefficients curb overfitting by stopping large opposing weights on correlated signals, which nearly cancel and let the model chase noise. Unhelpful features still get zero weight.
 - Inspect retained observations, weights, residuals, and training diagnostics. Confirm transformations and coefficient scaling are reproduced exactly at runtime.
+
+**Start with:** zero-intercept NNLS on baseline-centered, standard-deviation-scaled features, via `fit_target_horizons`.
 
 ## Decide how to choose the best fit
 
@@ -121,6 +137,8 @@ Family builders in `algo_trading.signal_families`:
 - Record the trials; compare on consistent data and execution assumptions.
 - Report the selection criterion and held-out results, including weaknesses. Prefer a stable, understandable fit when a complex one has no convincing advantage.
 
+**Start with:** R² against no-change on the held-out split, shortest horizon first, and confirm the mean error is near zero before believing any of it.
+
 ## Reconstruct an executable valuation
 
 - Convert the fit into a runtime predictor preserving feature definitions, baseline subtractions, coefficient units, and any intercept.
@@ -130,6 +148,8 @@ Family builders in `algo_trading.signal_families`:
 - Check reconstructed predictions agree with the fitted model on representative valid observations.
 - Save with `save_signal`, recording training period, horizon, signal and sampler configuration, transformations, and fit-selection information in the metadata.
 
+**Start with:** `fitted_delta_signal` plus `LinearCombination` over the baseline, saved with `save_signal` and the windows, horizon and feature configuration in its metadata.
+
 ## Optionally evaluate a trading strategy
 
 - When trading evaluation is requested or is the selection criterion, attach the valuation to the intended actors and run `StrategySimulation` on a later period.
@@ -138,6 +158,8 @@ Family builders in `algo_trading.signal_families`:
 - Inspect the summary and action/response outputs to see how predictions become orders.
 - Strategy settings affect results; hold them consistent when comparing predictors unless they are part of the experiment.
 
+**Start with:** one out-of-sample day in no split, a small sweep of the quoting edge, and a check that inventory stays inside its limits.
+
 ## Implement and deliver
 
 - `algo_trading.signal_families` for candidate signals; retain mappings to `Signal` and `FitSignal` objects.
@@ -145,3 +167,5 @@ Family builders in `algo_trading.signal_families`:
 - `read_labeled_sample_table`, target-building helpers, and `build_regression_features` from `algo_trading.fitting` for preparation. `fit_target_horizons` provides zero-intercept NNLS with standard-deviation scaling and raw-unit coefficients.
 - Deliver the predictor artifact, reproducible configuration, rationale for the modelling decisions, and fit and evaluation results.
 - Follow repository signal sampling and simulation test requirements when introducing signals or changing signal, parser, actor, or strategy logic.
+
+**Start with:** the valuation artifact, the spec-building and fit scripts, and the window list, so the fit regenerates from the repository alone.
