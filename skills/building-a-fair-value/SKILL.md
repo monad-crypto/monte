@@ -33,6 +33,8 @@ Family builders in `algo_trading.signal_families`:
 - **Zero-centering does not remove it.** Subtracting the target midpoint leaves a near-constant term far larger than the signal: a few bps of basis is whole dollars on ETH, a 1s move is cents.
 - A zero-intercept fit has no other way to represent it, so it assigns weight. The fit looks sound in sample and biases every out-of-sample prediction by however far the basis has drifted.
 - **Prefer constructions where the basis cancels.** The relative-price families enter a reference only as its deviation from its own EMA, so a constant offset drops out. Default to them for any reference not quoted in the target's unit, and any perp against spot.
+- **Prefer the static form where the ratio is known.** `get_relative_price_signals_static_ratio` applies a fixed multiplier, `ratio=1` by default. That is correct whenever the reference carries the same risk one-for-one — a BTC perp against BTC spot, or the same asset on another venue — where a $1 move should map to $1.
+- **Reach for the auto form only when the ratio is genuinely unknown or moves.** `get_relative_price_signals_auto_ratio` estimates it from the observed trend, which adds noise to every observation. That cost is only worth paying when the static assumption would not have held.
 - Converting with a stablecoin market is not a substitute: it leaves funding basis untouched and ties the fit to that market's recording history, often far shorter.
 - Symptom: good out-of-sample correlation but negative R² against a no-change baseline, with a large constant mean error.
 - Check first: a feature whose centered mean shifts between splits is carrying a basis, not information.
