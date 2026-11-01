@@ -20,6 +20,9 @@ pub struct WalletSnapshot {
     pub error: Option<String>,
     #[serde(default)]
     pub deposit_value: Option<DepositValue>,
+    /// MON held directly by the account, for gas; absent on gasless venues.
+    #[serde(default)]
+    pub native_balance: Option<String>,
 }
 
 /// Value in the quote (spot) or collateral (perpetual) currency, not assumed USD.
@@ -87,6 +90,7 @@ impl WalletMonitor {
             updated_unix_ms: None,
             error: None,
             deposit_value: None,
+            native_balance: None,
         }));
         let weak = Arc::downgrade(&state);
         let instrument = match &config.venue {
@@ -105,17 +109,20 @@ impl WalletMonitor {
                     if weak.strong_count() == 0 {
                         break;
                     }
-                    let result = reader
-                        .as_ref()
-                        .map_err(Clone::clone)
-                        .and_then(|reader| reader.read().map_err(|e| e.to_string()));
+                    let result = reader.as_ref().map_err(Clone::clone).and_then(|reader| {
+                        reader
+                            .read()
+                            .and_then(|balances| Ok((balances, reader.native_balance()?)))
+                            .map_err(|e| e.to_string())
+                    });
                     let Some(state) = weak.upgrade() else {
                         break;
                     };
                     if let Ok(mut snapshot) = state.lock() {
                         match result {
-                            Ok(balances) => {
+                            Ok((balances, native_balance)) => {
                                 snapshot.balances = balances;
+                                snapshot.native_balance = native_balance;
                                 snapshot.updated_unix_ms = Some(
                                     SystemTime::now()
                                         .duration_since(UNIX_EPOCH)
@@ -249,6 +256,7 @@ mod tests {
             updated_unix_ms: Some(1000),
             error: None,
             deposit_value: None,
+            native_balance: None,
         }
     }
 

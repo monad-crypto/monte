@@ -703,6 +703,10 @@ function renderWalletRisk(strategy) {
       <span class="metric-label">Deposit value (${escapeHtml(wallet.deposit_value.currency)})</span>
       <span class="metric-value">${unavailable || !Number.isFinite(wallet.deposit_value.amount) ? "unavailable" : escapeHtml(formatMaybeNumber(wallet.deposit_value.amount))}</span>
     </div>` : ""}
+    ${wallet.native_balance != null ? `<div class="metric">
+      <span class="metric-label">MON balance (gas)</span>
+      <span class="metric-value">${unavailable ? "unavailable" : escapeHtml(formatMaybeNumber(wallet.native_balance))}</span>
+    </div>` : ""}
     <span class="muted wallet-update">${unavailable ? (sampled ? "Balances unavailable · last update " + new Date(sampled).toISOString() : wallet.error ? "Balances unavailable" : "Waiting for balances")
       : "Updated " + new Date(sampled).toISOString().slice(11, 19) + " UTC"}</span>
   </div>`;

@@ -222,6 +222,16 @@ impl BalanceReader {
         }
     }
 
+    /// MON held directly by the account, which pays gas; `None` for venues
+    /// that send no transactions (HelloTrade).
+    pub fn native_balance(&self) -> Result<Option<String>> {
+        let Some(rpc) = &self.rpc else {
+            return Ok(None);
+        };
+        let wei = rpc.hex_u128("eth_getBalance", serde_json::json!([self.owner, "latest"]))?;
+        decimal_amount(BigUint::from(wei), 18).map(Some)
+    }
+
     fn call(&self, contract: &str, signature: &str, args: &[Word]) -> Result<Vec<u8>> {
         self.rpc
             .as_ref()
@@ -500,6 +510,23 @@ mod tests {
                 ]
             ))
         );
+    }
+
+    #[test]
+    fn native_balance_reads_the_accounts_own_mon() {
+        let owner = "0x1111111111111111111111111111111111111111";
+        let (url, server) = crate::mock_rpc::mock_rpc(vec![(
+            "eth_getBalance",
+            json!({"jsonrpc":"2.0","id":1,"result":"0x1bc16d674ec80000"}),
+        )]);
+        let source = BalanceSource::Kuru {
+            market: owner.into(),
+        };
+        let reader = BalanceReader::new(source.clone(), owner.into(), Some(url)).unwrap();
+        assert_eq!(reader.native_balance().unwrap().as_deref(), Some("2"));
+        assert_eq!(server.join().unwrap()[0], json!([owner, "latest"]));
+        let gasless = BalanceReader::new(source, owner.into(), None).unwrap();
+        assert_eq!(gasless.native_balance().unwrap(), None);
     }
 }
 

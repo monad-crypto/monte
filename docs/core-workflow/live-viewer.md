@@ -203,6 +203,10 @@ are account balances, not funds allocated only to this strategy.
   position notional or unrealized PnL.
 - The value is unavailable when the mark or feed is invalid, or the balance
   read is stale or failed.
+- **MON balance (gas)**: the native MON held directly by the strategy wallet,
+  read with `eth_getBalance` alongside the funding balances, so you can see
+  when it needs topping up for gas. It is not part of the deposit value.
+  HelloTrade sends no transactions and does not show it.
 - The bot reads balances in a separate thread, pausing 30 seconds between
   reads. The view shows the last update time; failed reads and samples older
   than 90 seconds show as unavailable.
