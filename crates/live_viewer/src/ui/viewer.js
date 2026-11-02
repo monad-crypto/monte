@@ -500,6 +500,7 @@ const STRATEGY_SORT_VALUES = {
   cancels: strategy => finiteOrNull(strategy.cancel_actions_sent ?? 0),
   fills: strategy => finiteOrNull(strategy.fills ?? 0),
   rejects: strategy => finiteOrNull(strategy.rejects),
+  cancel_rejects: strategy => finiteOrNull(strategy.cancel_rejects),
   volume: strategy => finiteOrNull(strategy.fill_volume_quote ?? 0),
   gas: strategy => finiteOrNull(strategy.gas_spent_mon),
   ...Object.fromEntries(MARKOUT_HORIZONS_SECONDS
@@ -631,6 +632,7 @@ function renderStrategyRow(strategy) {
     <td class="num">${escapeHtml(formatInteger(strategy.cancel_actions_sent ?? 0))}</td>
     <td class="num">${escapeHtml(formatInteger(strategy.fills ?? 0))}</td>
     <td class="num">${escapeHtml(formatInteger(strategy.rejects))}</td>
+    <td class="num">${escapeHtml(formatInteger(strategy.cancel_rejects))}</td>
     <td class="num">${escapeHtml(formatMaybeNumber(strategy.fill_volume_quote ?? 0))}</td>
     <td class="num">${escapeHtml(formatRounded(strategy.gas_spent_mon))}</td>
     ${MARKOUT_HORIZONS_SECONDS.map(seconds => renderMarkoutCell(strategy, seconds)).join("")}

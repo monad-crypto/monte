@@ -406,6 +406,9 @@ pub(crate) struct ViewerStrategy {
     /// `None` from a strategy that predates reject reporting.
     #[serde(default)]
     pub(crate) rejects: Option<u64>,
+    /// `None` from a strategy that predates cancel-reject reporting.
+    #[serde(default)]
+    pub(crate) cancel_rejects: Option<u64>,
     #[serde(default)]
     pub(crate) fill_volume_quote: f64,
     /// `None` from a strategy that predates gas reporting, so the grid shows

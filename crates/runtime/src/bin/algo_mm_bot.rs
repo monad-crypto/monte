@@ -850,6 +850,11 @@ fn record_order_event_diagnostics(
         Some(OrderEvent::Rejected { .. }) => {
             diagnostics.rejects = diagnostics.rejects.saturating_add(1);
         }
+        Some(OrderEvent::CancelRejected { reason, .. })
+            if reason != CANCEL_BATCH_ROLLBACK_REASON =>
+        {
+            diagnostics.cancel_rejects = diagnostics.cancel_rejects.saturating_add(1);
+        }
         _ => {}
     }
 }
@@ -3717,6 +3722,12 @@ mod tests {
             order_event_cycle(Some(filled(2.0, 3.0))),
             order_event_cycle(None),
             order_event_cycle(Some(cancel_rejected("client-1"))),
+            order_event_cycle(Some(OrderEvent::CancelRejected {
+                timestamp: 10,
+                internal_order_id: "client-1".into(),
+                reason: CANCEL_BATCH_ROLLBACK_REASON.to_owned(),
+                transaction_hash: None,
+            })),
             order_event_cycle(Some(filled(4.0, 0.5))),
             order_event_cycle(Some(OrderEvent::Rejected {
                 timestamp: 10,
@@ -3731,6 +3742,8 @@ mod tests {
         assert_eq!(diagnostics.fill_volume_quote, 8.0);
         // A cancel the venue refused is not a rejected order.
         assert_eq!(diagnostics.rejects, 1);
+        // It is a cancel reject, unless its batch rolled back.
+        assert_eq!(diagnostics.cancel_rejects, 1);
     }
 
     #[test]

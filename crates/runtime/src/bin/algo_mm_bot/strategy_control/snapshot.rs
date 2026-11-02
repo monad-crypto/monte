@@ -25,6 +25,9 @@ pub(crate) struct StrategyActionDiagnostics {
     /// Orders the venue rejected, replacement orders included; refused
     /// cancels are not counted.
     pub(crate) rejects: u64,
+    /// Cancels the venue refused, mostly orders that filled first. Cancels
+    /// of a rolled-back cancel/replace batch are not counted.
+    pub(crate) cancel_rejects: u64,
     /// Quote amount filled, `price * quantity` summed over every fill.
     pub(crate) fill_volume_quote: f64,
     /// MON this run's transactions have paid for gas, read from the venue
@@ -58,6 +61,8 @@ pub(crate) struct StrategyStatusSnapshot {
     pub(crate) cancel_actions_sent: u64,
     pub(crate) fills: u64,
     pub(crate) rejects: u64,
+    #[serde(default)]
+    pub(crate) cancel_rejects: u64,
     pub(crate) fill_volume_quote: f64,
     pub(crate) gas_spent_mon: f64,
     /// One per horizon in `MARKOUT_HORIZONS_SECONDS`, shortest first.
@@ -163,6 +168,7 @@ pub(crate) fn build_status_snapshot(
         cancel_actions_sent: action_diagnostics.cancel_actions_sent,
         fills: action_diagnostics.fills,
         rejects: action_diagnostics.rejects,
+        cancel_rejects: action_diagnostics.cancel_rejects,
         fill_volume_quote: action_diagnostics.fill_volume_quote,
         gas_spent_mon: action_diagnostics.gas_spent_mon,
         markouts: markouts.snapshots(),
