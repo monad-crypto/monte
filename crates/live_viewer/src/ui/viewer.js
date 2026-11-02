@@ -475,7 +475,7 @@ function markStrategyPanelInteraction() {
 
 const MARKOUT_HORIZONS_SECONDS = [1, 2, 4, 8, 16];
 
-const STRATEGY_GRID_COLUMNS = 17 + MARKOUT_HORIZONS_SECONDS.length;
+const STRATEGY_GRID_COLUMNS = 18 + MARKOUT_HORIZONS_SECONDS.length;
 
 const TELEMETRY_SORT_ORDER = { Online: 0, Stale: 1, Offline: 2, Unknown: 3 };
 
