@@ -94,6 +94,8 @@ multi-level source update produces one callback, not one per level.
 
 Venue notes:
 
+- **Kuru** is retired: its recorder no longer runs, so the `Kuru` payload
+  variants appear only when replaying archived segments. KURU2 replaced it.
 - **Crystal** decodes order-by-order events from `OrdersUpdated` and `Fill`
   logs (each carries the maker order id) and seeds replay from per-order
   snapshots built by walking the contract's FIFO order queues. The aggregate

@@ -189,9 +189,10 @@ see [LiveViewer](../core-workflow/live-viewer.md) for running it.
 ## Order Submission And Order Events
 
 The general decision: transaction submission and receipt handling are
-separated from the strategy loop. This section describes the Kuru path (KURU2
-shares it). Crystal and Perpl send and allocate nonces the same way, through
-the shared `evm::sync_send`, but sign on their order-entry thread
+separated from the strategy loop. This section describes the Kuru path, which
+KURU2 runs on and takes its component names from; Kuru itself is retired and
+nothing trades it. Crystal and Perpl send and allocate nonces the same way,
+through the shared `evm::sync_send`, but sign on their order-entry thread
 (`evm::transport` and `evm::live`). For how each venue differs, see
 [Venues](../operations/live-strategies.md#venues).
 
@@ -417,9 +418,8 @@ process without graceful shutdown.
   on the book.
 - A new process does not learn about orders from an earlier run. KURU2,
   Crystal, Perpl, and HelloTrade cancel them at startup
-  ([Orders Resting At Startup](../operations/live-strategies.md#orders-resting-at-startup));
-  on Kuru, after any stop other than a clean graceful shutdown, check the
-  account's resting orders and cancel any the bot does not know about.
+  ([Orders Resting At Startup](../operations/live-strategies.md#orders-resting-at-startup)).
+  Kuru never gained this, and is retired.
 
 ## Post-Trade Records
 

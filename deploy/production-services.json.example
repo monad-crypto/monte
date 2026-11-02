@@ -108,15 +108,6 @@
       }
     },
     {
-      "name": "kuru",
-      "binary": "kuru_recorder",
-      "config_env": "KURU_MARKET_DATA_CONFIG",
-      "config_path": "/srv/algo-mm/crates/market_data/config/kuru-market-data.json",
-      "extra_env": {
-        "SEGMENT_SECONDS": "900"
-      }
-    },
-    {
       "name": "kuru2",
       "binary": "kuru2_recorder",
       "config_env": "KURU2_MARKET_DATA_CONFIG",

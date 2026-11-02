@@ -47,8 +47,12 @@ venue / chain
 
 | Model | Venues | Maintained by |
 | --- | --- | --- |
-| Order keyed | Kuru, KURU2, Perpl, Drake, Crystal | `set_order_quantity(price, order_id, qty)` |
+| Order keyed | Kuru (retired), KURU2, Perpl, Drake, Crystal | `set_order_quantity(price, order_id, qty)` |
 | Level | Binance, Bybit, OKX, Lighter, Coinbase, Hyperliquid, Databento, HelloTrade | `set_level_quantity(price, qty)` |
+
+Kuru (the first protocol) is retired: its recorder no longer runs, so it
+publishes nothing live, and KURU2 replaced it. Its rows stay here because its
+archived segments still replay exactly as they did.
 
 - **Order keyed**: the on-chain venues, built on the shared `OnchainVenue`
   engine in `crates/market_data/src/onchain/`. Each resting order is tracked,
@@ -116,7 +120,7 @@ on which stream the recorder reads.
 
 | | Venue publishes | Replay | Prod strategy |
 | --- | --- | --- | --- |
-| **Order-keyed on-chain**<br>Kuru, KURU2, Perpl, Drake, Crystal | Per-order events carrying order ids. Recording derives the book and archives a **snapshot stream, one segment per window, one book snapshot per minute** | Seeds from the **last archived snapshot at or before the replay start**, then applies events after that snapshot's chain position. The book is complete from the first packet. Fails open if the snapshot stream is missing for the window: the book then starts empty with no signal that it did | A complete book **within 60 seconds**. Recording publishes a book snapshot at startup, when a market joins, and on every minute boundary; the first one seeds the feed and the live runtime ignores the rest |
+| **Order-keyed on-chain**<br>Kuru (retired), KURU2, Perpl, Drake, Crystal | Per-order events carrying order ids. Recording derives the book and archives a **snapshot stream, one segment per window, one book snapshot per minute** | Seeds from the **last archived snapshot at or before the replay start**, then applies events after that snapshot's chain position. The book is complete from the first packet. Fails open if the snapshot stream is missing for the window: the book then starts empty with no signal that it did | A complete book **within 60 seconds**. Recording publishes a book snapshot at startup, when a market joins, and on every minute boundary; the first one seeds the feed and the live runtime ignores the rest |
 | **Level, incremental**<br>Coinbase, OKX, Lighter, and Bybit before 2026-10-29 | Absolute level replacements — `(side, price, new_size)`, where `0` removes the level. No order ids and no before-quantity. **One snapshot, sent on subscribe only** | No snapshot to seed from, so the book accumulates by attrition and is valid after `LEVEL_UPDATES_TO_SEED` level updates. Replay carries neither a `qty_before` nor a level index, as live does | Valid after the same count. On the fixture feeds that is **under a second**; a quiet market takes longer, and arrives with less depth |
 | **Level, diff stream**<br>Binance | Absolute level replacements every 100 ms (`<symbol>@depth@100ms`), sequenced by update id against a REST snapshot. The recorder archives and publishes the snapshot, the diffs that continue it, an empty book after a lost diff, and **an image of its whole book every minute** | Seeds from the **newest archived snapshot within 15 minutes before the start**, then applies the events after it. The book is complete from the first packet | A complete book **within 60 seconds**, or sooner after `LEVEL_UPDATES_TO_SEED` level updates |
 | **Level, merged depths**<br>Bybit | Each of `orderbook.1`, `.50`, `.200` and `.1000`: a snapshot on subscribe, then absolute level replacements every 10, 20, 100 and 200 ms. The recorder merges them (see [Bybit's merged book](../concepts/market-data.md#what-a-recorders-listeners-receive)) and archives and publishes the merged book whole when it starts, the level changes each message makes to it, and **an image of it every minute** | Seeds from the **newest archived snapshot within 15 minutes before the start**, then applies the events after it. A recording from before 2026-10-29 seeds only within 15 minutes of a subscribe, and otherwise builds its book as the incremental row | Valid after `LEVEL_UPDATES_TO_SEED` level updates, as the incremental row, since a recording from before 2026-10-29 has no image to wait for. The next image replaces the book, so it is complete **within 60 seconds** |

@@ -15,7 +15,8 @@ process works (threads, sending, order events, rejects, shutdown), see
   execution client differs.
 - Both load in `Stopped` unless `--initial-strategy-mode normal` is passed.
 - There is no per-venue flag: `--live` reads `venue.type` from `runtime.json`
-  (`Kuru`, `Kuru2`, `Crystal`, `Perpl`, or `HelloTrade`).
+  (`Kuru2`, `Crystal`, `Perpl`, or `HelloTrade`). `Kuru` still loads, but the
+  venue is retired; see [Kuru Live (retired)](#kuru-live-retired).
 
 ## Contents
 
@@ -31,7 +32,7 @@ process works (threads, sending, order events, rejects, shutdown), see
   - [Orders Resting At Startup](#orders-resting-at-startup)
   - [Position At Startup](#position-at-startup)
 - [Venues](#venues)
-  - [Kuru Live](#kuru-live)
+  - [Kuru Live (retired)](#kuru-live-retired)
   - [Kuru2 Live](#kuru2-live)
   - [Crystal Live](#crystal-live)
   - [Perpl Live](#perpl-live)
@@ -214,9 +215,7 @@ finds:
 - **a pending transaction**: one the earlier run sent can land after the
   cancels have looked, placing an order nothing knows of. Reconcile it first.
 
-Kuru (the first protocol) does not do this yet: after any stop other than a
-clean graceful shutdown, check the account's resting orders and cancel any the
-bot does not know about. The policy is in
+Kuru (the first protocol) never gained this, and is retired. The policy is in
 `crates/venues/src/resting_at_startup.rs`; each venue supplies only how to
 read and cancel its resting orders.
 
@@ -246,7 +245,12 @@ as if flat.
 
 ## Venues
 
-|  | Kuru | Kuru2 | Crystal | Perpl | HelloTrade |
+Kuru (the first protocol) is **retired**: no strategy trades it, and its
+recorder no longer runs. KURU2 replaced it on the same markets. The Kuru
+column and section stay below because KURU2 inherited the runtime and because
+Kuru's archived segments still replay.
+
+|  | Kuru (retired) | Kuru2 | Crystal | Perpl | HelloTrade |
 | --- | --- | --- | --- | --- | --- |
 | Product | Spot | Spot | Spot | Perpetual | Perpetual (cross margin) |
 | Order entry | On chain: Kuru signer + send workers | As Kuru | On chain, `crystal-oe` thread | On chain, `perpl-oe` thread (as Crystal) | EIP-712 signed, websocket, `hellotrade-oe` thread |
@@ -266,7 +270,10 @@ Kuru2, Crystal, Perpl, and HelloTrade take optional `max_order_quantity` and
 the same order: config, funding and account, startup checks, orders, fills,
 failures.
 
-### Kuru Live
+### Kuru Live (retired)
+
+Nothing trades Kuru any more. Use [Kuru2 Live](#kuru2-live) instead; what
+follows describes the path as it was, since KURU2 shares most of it.
 
 - **Config**: `venue.type` `Kuru`.
 - **Optional `secrets.env` tuning**:

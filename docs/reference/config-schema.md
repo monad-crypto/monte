@@ -80,13 +80,13 @@ must not contain `strategy` or `strategy_path`.
 | Field | Required | Meaning |
 | --- | --- | --- |
 | `strategy_id` | yes | Strategy identifier in `StrategyName:identifier` form. |
-| `venue` | yes | Venue config, tagged by `type`: `Kuru`, `Kuru2`, `Crystal`, `Perpl`, or `HelloTrade`. |
+| `venue` | yes | Venue config, tagged by `type`: `Kuru2`, `Crystal`, `Perpl`, or `HelloTrade`. `Kuru` still parses, but the venue is retired. |
 | `post_trade` | no | Post-trade output config, such as `jsonl_path`. |
 
 `venue` fields by `type`:
 
-- `Kuru`: fields such as `instrument`, `tick_size`, `market_address`, and
-  `symbol`.
+- `Kuru` (retired, nothing trades it): fields such as `instrument`,
+  `tick_size`, `market_address`, and `symbol`.
 - `Kuru2`: the same fields with `symbol` optional, plus an optional AccountCore
   `account_id`; rejects unknown fields.
 - `Crystal`, `Perpl`, `HelloTrade`: their own fields.

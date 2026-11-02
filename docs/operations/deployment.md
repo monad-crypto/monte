@@ -175,5 +175,5 @@ executable it started from.
   does.
 
 ```sh
-journalctl -u algo-mm-recorder-kuru -o cat --no-pager | grep git_commit= | tail -1
+journalctl -u algo-mm-recorder-kuru2 -o cat --no-pager | grep git_commit= | tail -1
 ```

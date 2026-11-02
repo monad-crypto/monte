@@ -33,7 +33,7 @@ from algo_trading.fit_signals import SpreadFilteredMidpointFitSignal
 from algo_trading.signals import LinearCombination, Midpoint, PriceForSize
 from algo_trading.strategy import Quoter, Strategy
 
-instrument = "KURU.MONUSDC"
+instrument = "KURU2.MONUSDC"
 
 fair_value = LinearCombination(
     weights=[0.8, 0.2],
@@ -95,6 +95,11 @@ next to the requested outputs, and runs the `strategy_simulation` binary from
   and tick sizes.
 - Output paths for the action, response, and state CSVs.
 
+The example below replays the checked-in `KURU2.MONUSDC` fixture window, which
+holds no reference feed, so its valuation is the traded instrument's own
+midpoint. A real strategy prices off other venues, as the config example
+above does.
+
 ```python
 import csv
 from pathlib import Path
@@ -109,11 +114,11 @@ from algo_trading.strategy import (
 )
 
 repo = Path.cwd()
-valuation = Midpoint("COINBASE.MONUSD")
+valuation = Midpoint("KURU2.MONUSDC")
 
 quoter = Quoter(
     valuation=valuation,
-    instrument="KURU.MONUSDC",
+    instrument="KURU2.MONUSDC",
     quantity=1_000,
     max_position=3_000,
     baseline_edge_bps=0.5,
@@ -140,16 +145,16 @@ output = SimulationOutput(
 simulation = StrategySimulation(
     strategy=strategy,
     market_data_root=repo / "tests/fixtures/market_data",
-    start_ns=1782694800000000000,
-    end_ns=1782694860000000000,
+    start_ns=1792421220000000000,
+    end_ns=1792421820000000000,
     output=output,
     simulator=SimulatorConfig(
-        "KURU.MONUSDC",
+        "KURU2.MONUSDC",
         submit_latency_to_md_ms=400,
         cancel_latency_to_md_ms=400,
     ),
-    instruments=["KURU.MONUSDC", "COINBASE.MONUSD"],
-    tick_sizes={"KURU.MONUSDC": 0.000001},
+    instruments=["KURU2.MONUSDC"],
+    tick_sizes={"KURU2.MONUSDC": 0.000001},
 )
 
 result = simulation.run(repo)
@@ -177,7 +182,7 @@ for edge_bps in [1, 2, 4, 8]:
         actors=[
             Quoter(
                 valuation=valuation,
-                instrument="KURU.MONUSDC",
+                instrument="KURU2.MONUSDC",
                 quantity=1_000,
                 max_position=3_000,
                 baseline_edge_bps=edge_bps,
@@ -207,11 +212,11 @@ for edge_bps in [1, 2, 4, 8]:
 batch = StrategySimulationBatch(
     cases=cases,
     market_data_root=repo / "tests/fixtures/market_data",
-    start_ns=1782694800000000000,
-    end_ns=1782694860000000000,
-    simulator=SimulatorConfig("KURU.MONUSDC"),
-    instruments=["KURU.MONUSDC", "COINBASE.MONUSD"],
-    tick_sizes={"KURU.MONUSDC": 0.000001},
+    start_ns=1792421220000000000,
+    end_ns=1792421820000000000,
+    simulator=SimulatorConfig("KURU2.MONUSDC"),
+    instruments=["KURU2.MONUSDC"],
+    tick_sizes={"KURU2.MONUSDC": 0.000001},
 )
 
 batch_result = batch.run(repo)

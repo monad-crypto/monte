@@ -14,7 +14,8 @@ lookup.
 
 From the checked-in venue configurations, including the Crystal example
 configuration. Being listed does not prove live recording, data availability,
-or current venue listing status.
+or current venue listing status. KURU (the first protocol) is retired:
+nothing trades or records it, and its instruments exist only in archived data.
 
 | Venue | Instruments |
 | --- | --- |

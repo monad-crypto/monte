@@ -222,7 +222,9 @@ See also [Data Backfill](../operations/data-backfill.md).
 ### Backfill and recorders
 
 Plan a bounded Databento, Kuru, Perpl, or Drake backfill (change `plan` to
-`run` to execute; add `--skip-upload` and `--skip-catalog` for local-only work):
+`run` to execute; add `--skip-upload` and `--skip-catalog` for local-only
+work). Kuru is retired and nothing records it now; the example below is kept
+because it reproduces the checked-in Kuru fixtures:
 
 ```sh
 PYTHONPATH=src python3 scripts/market_data/backfill.py plan \

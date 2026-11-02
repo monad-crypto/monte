@@ -56,8 +56,8 @@ corrections in the later sections.
   - Hyperliquid is a variant: its `l2Book` feed is snapshot/block oriented
     rather than a throttled depth stream; do not assume it behaves like the
     CEX depth streams.
-- **Order-by-order books (on-chain CLOBs).** Crystal, Drake, Kuru, KURU2, and
-  Perpl.
+- **Order-by-order books (on-chain CLOBs).** Crystal, Drake, Kuru (retired,
+  archived data only), KURU2, and Perpl.
   - The book is rebuilt from individual order create, change, cancel, and
     trade events from finalized chain blocks (Monad `monadNewHeads`).
   - Each event carries its own book change, so book and trades stay

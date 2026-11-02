@@ -2,7 +2,7 @@
 
 A newcomer's walkthrough: set up research locally and recording on a cloud
 server, then fit a valuation and run it as a strategy. The example trades
-`KURU.MONUSDC` with `COINBASE.MONUSD` as the reference instrument.
+`KURU2.MONUSDC` with `COINBASE.MONUSD` as the reference instrument.
 
 ## What runs where
 
@@ -124,7 +124,7 @@ RPC_WEBSOCKET_URL=wss://your-monad-websocket-endpoint
 Record both the instrument you want to trade and the model's reference
 instruments:
 
-> Set up persistent market-data recording on prod for KURU.MONUSDC and
+> Set up persistent market-data recording on prod for KURU2.MONUSDC and
 > COINBASE.MONUSD. Use the venue configs under `crates/market_data/config`.
 > Write recordings to `/data/market_data`. Configure the segment spool and the
 > Postgres ingestion timer, including the segment index tables. Verify that
@@ -134,6 +134,12 @@ instruments:
 - Start from `deploy/production-services.json.example` and select the recorders
   you need. [Deployment](operations/deployment.md) covers service generation and
   the separate ingestion and upload jobs.
+- KURU2 has no on-chain book to walk, so a first recording has to start at the
+  markets' deployment (`START_BLOCK` 113639000, as in the example services
+  config) and catch up from there; later runs seed from the archive's newest
+  book snapshot. Starting anywhere later means an empty book, which the
+  recorder refuses unless `ALLOW_EMPTY_BOOK_START=true`. See
+  [How each venue seeds](architecture/market-data-feeds.md#how-each-venue-seeds).
 - A running recorder is not enough: verify the segment index advances. Coverage
   appears only after segments are finalized and the ingestion job runs.
 - Upload to object storage is separate from registering local segments in
@@ -158,12 +164,12 @@ npm run dev
 ## 8. Fit a model and test on other dates
 
 Once you have a few hours of overlapping coverage, start a first fit. Pick a
-reference instrument for the same underlying asset: to trade `KURU.MONUSDC`,
+reference instrument for the same underlying asset: to trade `KURU2.MONUSDC`,
 predicting `COINBASE.MONUSD` is reasonable. Both represent MON, but the
 valuation still has to handle their different quote currencies and venue price
 differences.
 
-> Fit a valuation for a strategy that trades KURU.MONUSDC.
+> Fit a valuation for a strategy that trades KURU2.MONUSDC.
 >
 > - Choose reasonable training, validation, and test date splits.
 > - Use COINBASE.MONUSD as the prediction target.
@@ -173,7 +179,7 @@ differences.
 > - Use time lookaheads of 1s, 2s, 4s, and 8s, and BBO quantity-change
 >   lookaheads of 16, 32, and 64 changes.
 > - Fit with NNLS.
-> - Run a strategy simulation of KURU.MONUSDC on the test dates with a
+> - Run a strategy simulation of KURU2.MONUSDC on the test dates with a
 >   reasonable quoting configuration: start from a 4 bps baseline edge and
 >   choose reasonable values for the other parameters.
 > - Report PnL, fills, inventory, and drawdown, and compare against a simple
@@ -191,7 +197,7 @@ differences.
 The fitted valuation becomes the pricing signal for the traded instrument; the
 prediction target and the execution instrument can differ.
 
-> Build a strategy JSON that uses this fitted valuation to quote KURU.MONUSDC.
+> Build a strategy JSON that uses this fitted valuation to quote KURU2.MONUSDC.
 > Carry over the tested quoting and risk parameters. Configure all required
 > live feeds and the execution account on prod. Validate the runtime and
 > strategy JSON files, then run in shadow mode and inspect the output. Use the
@@ -199,6 +205,10 @@ prediction target and the execution instrument can differ.
 
 - The Rust strategy process loads the JSON, subscribes to live market data,
   evaluates the valuation, and submits orders to the configured venue.
+- Two KURU2 requirements catch people out: `feeds` must include
+  `KURU2.MONUSDC` itself, because maker fills come from its live stream, and
+  the funds must sit in AccountCore rather than the wallet, deposited before
+  the first run. See [Kuru2 Live](operations/live-strategies.md#kuru2-live).
 - Commands and services: [Running Live Strategies](operations/live-strategies.md)
   and [Deployment](operations/deployment.md).
 - Keeping each prod strategy's configs and history in a team repo:
@@ -221,5 +231,5 @@ run before enabling live execution.
   ```
 
 - Open [http://127.0.0.1:8787](http://127.0.0.1:8787), add ladders for
-  `KURU.MONUSDC` and `COINBASE.MONUSD`, and find your strategy in the strategy
+  `KURU2.MONUSDC` and `COINBASE.MONUSD`, and find your strategy in the strategy
   table. See [LiveViewer](core-workflow/live-viewer.md).

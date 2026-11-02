@@ -14,9 +14,10 @@ Live-only venues:
 - Lighter
 - OKX
 
-The on-chain venues (Crystal, Kuru, KURU2, Perpl, and Drake) backfill from
-chain RPC; their storage contracts are in [SPEC.md](SPEC.md). Databento
-backfills from its historical API.
+The on-chain venues (Crystal, KURU2, Perpl, and Drake) backfill from chain
+RPC; their storage contracts are in [SPEC.md](SPEC.md). Kuru is retired and
+no longer recorded, but its contract is documented there too, for the archived
+segments that still replay. Databento backfills from its historical API.
 See [Data backfill](../../docs/operations/data-backfill.md).
 For live-only venues, stopped recording leaves a gap.
 An independent recording can supply the missing data.

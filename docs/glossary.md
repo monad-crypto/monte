@@ -100,6 +100,12 @@ Coinbase, and so on.
 Replaces: exchange (in new code and prose), source (for a venue). Persisted
 names keep `exchange` (Postgres, NATS, catalog paths).
 
+**Kuru**: the first Kuru spot protocol on Monad, venue `KURU`. **Retired**:
+nothing trades it and its recorder no longer runs. **KURU2** is the
+second-generation protocol that replaced it on the same markets. Kuru's
+archived segments still replay, so its parsers, venue adapter, and fixtures
+stay; write new code against KURU2.
+
 **Instrument**: one tradable book on one venue. Its **instrument ID** is
 `VENUE.SYMBOL`, for example `KURU.MONUSDC`.
 Replaces: market (as a synonym), pair, product.

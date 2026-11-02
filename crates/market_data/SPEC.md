@@ -272,6 +272,10 @@ around 200ms.
 
 ## Kuru Recorder Behavior
 
+Kuru is retired: this recorder no longer runs anywhere, and KURU2 replaced it
+on the same markets (see [KURU2 Recorder Behavior](#kuru2-recorder-behavior)).
+The contract below still governs the archived Kuru segments that replay today.
+
 ### Purpose
 
 The Kuru recorder behavior is implemented by `algo-mm-market-data-recorder`

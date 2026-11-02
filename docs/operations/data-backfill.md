@@ -10,7 +10,7 @@ would, so replay, signal sampling, and simulation read it like live recording.
 - [Common Flow](#common-flow)
 - [Venue Summary](#venue-summary)
 - [Fixture Data](#fixture-data)
-  - [Kuru fixture example](#kuru-fixture-example)
+  - [Kuru fixture example (retired venue)](#kuru-fixture-example-retired-venue)
 - [Databento](#databento)
 - [Drake](#drake)
 - [Perpl](#perpl)
@@ -53,10 +53,14 @@ command to inspect paths before `run`.
 
 ## Venue Summary
 
+Kuru (the first protocol) is retired: nothing records or trades it, and KURU2
+replaced it on the same markets. Its row and fixture example stay below
+because the checked-in Kuru fixtures still reproduce from them.
+
 | Venue | Entry point | Range given by | Book seed for a bounded run | Repair procedures |
 | --- | --- | --- | --- | --- |
 | Databento | `backfill.py --exchange databento` | Timestamps | None (level data) | None |
-| Kuru | `backfill.py --exchange kuru` | Blocks | See the storage contract in [SPEC.md](../../crates/market_data/SPEC.md#kuru-recorder-behavior) | None |
+| Kuru (retired) | `backfill.py --exchange kuru` | Blocks | See the storage contract in [SPEC.md](../../crates/market_data/SPEC.md#kuru-recorder-behavior) | None |
 | Drake | `backfill.py --exchange drake` | Blocks | Newest archived book snapshot; chain walk fallback | None |
 | Perpl | `backfill.py --exchange perpl` | Blocks | Chain walk at `START_BLOCK - 1` | Closing orders; V1/V2 and expiry |
 | Crystal | `crystal_recorder` with `END_BLOCK` | Blocks | Chain walk at `START_BLOCK - 1` | None |
@@ -86,7 +90,7 @@ warmup horizon is not persisted in the fixture. By default the recipe:
 - requires `--seed-checkpoint` or `--replay-start-block`, avoiding cold books.
 - supports `--exchange kuru`, `--exchange perpl`, and `--exchange drake`.
 
-### Kuru fixture example
+### Kuru fixture example (retired venue)
 
 ```bash
 PYTHONPATH=src python3 scripts/market_data/fixture.py plan \
