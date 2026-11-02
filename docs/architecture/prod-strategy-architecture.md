@@ -383,8 +383,13 @@ are a safety condition:
 - Not counted: batch rollbacks (including the old order of a modify that
   changed nothing), and stale cancel rejects arriving after the order is
   terminal (still logged as responses).
-- A batch leg rejected as `order already filled` counts, unless the fill from
-  market data was applied first.
+- Not counted: a cancel rejected as `order already filled`. The order was
+  picked off and its fill comes from market data, which can lag the receipt
+  (KURU2's feed has lagged by 12 s). If an order is still being refused as
+  already filled 60 s after the first such reject, its fill was missed and
+  the position is wrong: graceful shutdown (`fill_unconfirmed`).
+- LiveViewer's **CxlRej** column counts applied cancel rejects, batch
+  rollbacks excepted; **Rej** counts rejected orders.
 
 ### Fatal Errors
 

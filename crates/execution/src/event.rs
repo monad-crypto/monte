@@ -2,6 +2,11 @@
 /// The old order needs a standalone cancel, not cancel-failure escalation.
 pub const CANCEL_BATCH_ROLLBACK_REASON: &str = "atomic cancel/replace batch reverted";
 
+/// Reserved cancel rejection reason: the order had already left the book by a
+/// fill, usually one market data has not delivered yet. Our order was picked
+/// off, not stuck, so it does not count toward cancel-failure escalation.
+pub const ORDER_ALREADY_FILLED_REASON: &str = "order already filled";
+
 /// Reserved rejection reason for the new order of a replace whose parent had
 /// already left the book, so the venue had nothing to replace. It is not a
 /// problem with the order itself and does not count as a submit reject.

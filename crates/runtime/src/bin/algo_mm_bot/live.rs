@@ -362,12 +362,23 @@ fn drain_controls<V: LiveVenue>(
     }
 }
 
+/// How long an order may keep being refused as already filled before its fill
+/// is treated as missed. A picked-off order's fill arrives once market data
+/// catches up; KURU2's feed has lagged receipts by 12 s.
+const FILL_UNCONFIRMED_SHUTDOWN_NS: algo_mm_core::Timestamp = 60_000_000_000;
+
 /// Escalate an order whose cancel keeps being rejected: graceful shutdown at 3
-/// rejects, an immediate stop at 6. Batch rollbacks do not count.
+/// rejects, an immediate stop at 6. Batch rollbacks do not count, and neither
+/// do rejects because the order already filled: it was picked off and its fill
+/// is on the way. If that fill has not arrived 60 s after the first such
+/// reject, the fill was missed and the position is wrong: graceful shutdown.
 #[derive(Default)]
 pub(super) struct CancelRejectPolicy {
     pub(super) counts: BTreeMap<InternalOrderId, usize>,
-    shutdown_internal_order_id: Option<InternalOrderId>,
+    /// First `order already filled` cancel reject per order whose fill has
+    /// not arrived.
+    filled_unconfirmed_since: BTreeMap<InternalOrderId, algo_mm_core::Timestamp>,
+    shutdown_reason: Option<String>,
     stop_internal_order_id: Option<InternalOrderId>,
 }
 
@@ -385,15 +396,38 @@ impl CancelRejectPolicy {
             OrderEvent::CancelRejected { reason, .. } if reason == CANCEL_BATCH_ROLLBACK_REASON => {
             }
             OrderEvent::CancelRejected {
+                timestamp,
+                internal_order_id,
+                reason,
+                ..
+            } if reason == ORDER_ALREADY_FILLED_REASON => {
+                let since = *self
+                    .filled_unconfirmed_since
+                    .entry(internal_order_id.clone())
+                    .or_insert(*timestamp);
+                if timestamp.saturating_sub(since) >= FILL_UNCONFIRMED_SHUTDOWN_NS
+                    && self.shutdown_reason.is_none()
+                {
+                    eprintln!(
+                        "live cancel of {internal_order_id} refused as already filled for 60s without its fill; requesting graceful shutdown"
+                    );
+                    self.shutdown_reason = Some(format!(
+                        "fill_unconfirmed internal_order_id={internal_order_id} seconds=60"
+                    ));
+                }
+            }
+            OrderEvent::CancelRejected {
                 internal_order_id, ..
             } => {
                 let count = self.counts.entry(internal_order_id.clone()).or_default();
                 *count += 1;
-                if *count == 3 && self.shutdown_internal_order_id.is_none() {
+                if *count == 3 && self.shutdown_reason.is_none() {
                     eprintln!(
                         "live cancel rejected 3 times for {internal_order_id}; requesting graceful shutdown"
                     );
-                    self.shutdown_internal_order_id = Some(internal_order_id.clone());
+                    self.shutdown_reason = Some(format!(
+                        "cancel_rejected_threshold internal_order_id={internal_order_id} rejects=3"
+                    ));
                 }
                 if *count >= 6 && self.stop_internal_order_id.is_none() {
                     eprintln!(
@@ -412,20 +446,19 @@ impl CancelRejectPolicy {
                 internal_order_id, ..
             } => {
                 self.counts.remove(internal_order_id);
+                self.filled_unconfirmed_since.remove(internal_order_id);
+            }
+            OrderEvent::Filled {
+                internal_order_id, ..
+            } => {
+                self.filled_unconfirmed_since.remove(internal_order_id);
             }
             _ => {}
         }
     }
 
     pub(super) fn take_shutdown_reason(&mut self) -> Option<String> {
-        self.shutdown_internal_order_id
-            .take()
-            .map(|internal_order_id| {
-                format!(
-                    "cancel_rejected_threshold internal_order_id={} rejects=3",
-                    internal_order_id
-                )
-            })
+        self.shutdown_reason.take()
     }
 
     pub(super) fn stop_reason(&self) -> Option<String> {

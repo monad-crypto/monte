@@ -8,7 +8,7 @@
 //! before the strategy may place new limit orders on that side.
 
 use super::*;
-use algo_mm_execution::CANCEL_BATCH_ROLLBACK_REASON;
+use algo_mm_execution::{CANCEL_BATCH_ROLLBACK_REASON, ORDER_ALREADY_FILLED_REASON};
 
 const BATCH_UPDATE_SIGNATURE: &str =
     "batchUpdate(uint32[],uint96[],uint32[],uint96[],uint40[],bool)";
@@ -167,7 +167,7 @@ pub(super) fn events_from_receipt(
                     }
                 } else {
                     // The fill arrives from market data against the old venue id.
-                    leg.rejected(timestamp, "order already filled", tx_hash.clone())
+                    leg.rejected(timestamp, ORDER_ALREADY_FILLED_REASON, tx_hash.clone())
                 }
             } else {
                 let is_buy = leg.side == Some(Side::Buy);

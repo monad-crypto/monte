@@ -10,7 +10,8 @@ mod venue;
 
 pub use error::{BatchSendError, ExecutionError, OrderManagerError};
 pub use event::{
-    CANCEL_BATCH_ROLLBACK_REASON, FillLiquidity, OrderEvent, REPLACED_ORDER_GONE_REASON,
+    CANCEL_BATCH_ROLLBACK_REASON, FillLiquidity, ORDER_ALREADY_FILLED_REASON, OrderEvent,
+    REPLACED_ORDER_GONE_REASON,
 };
 pub use limits::{ExecutionLimits, GuardedExecutionVenue};
 pub use manager::{OrderManager, actor_order_status};

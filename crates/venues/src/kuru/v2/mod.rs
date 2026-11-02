@@ -28,7 +28,7 @@ use crate::kuru2::packed::{
     TRADES_PACKED_TOPIC0, TradeRecord, decode_book_updates, decode_trades,
 };
 use crate::kuru2::quote::QuoteScales;
-use algo_mm_execution::CANCEL_BATCH_ROLLBACK_REASON;
+use algo_mm_execution::{CANCEL_BATCH_ROLLBACK_REASON, ORDER_ALREADY_FILLED_REASON};
 use slots::SlotBook;
 use std::sync::Mutex;
 
@@ -50,7 +50,7 @@ const DEFAULT_PACKED_OP_GAS: u64 = 100_000;
 const DEFAULT_IOC_GAS: u64 = 600_000;
 
 pub(super) const POST_ONLY_CROSS_REASON: &str = "post-only order would cross";
-pub(super) const NOT_LIVE_REASON: &str = "order already filled";
+pub(super) const NOT_LIVE_REASON: &str = ORDER_ALREADY_FILLED_REASON;
 
 /// What each leg of a KURU2 transaction asked for.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
