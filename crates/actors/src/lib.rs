@@ -1212,6 +1212,82 @@ mod tests {
         );
     }
 
+    /// Buys at the given level indexes that are submitted but not yet
+    /// accepted.
+    fn pending_level_orders(side: Side, indexes: &[f64]) -> Vec<RestingOrder> {
+        let mut orders = level_orders(side, indexes);
+        for order in &mut orders {
+            order.status = ActorOrderStatus::PendingSubmit;
+        }
+        orders
+    }
+
+    #[test]
+    fn quoter_levels_wait_for_submits_they_cannot_cancel_before_submitting_again() {
+        let quoter = sample_quoter().with_levels(3, Some(0.05));
+        // A ladder submitted at a higher fair value, still awaiting
+        // acceptance, on a venue that cancels by venue order ID. Submitting
+        // the new ladder now would stack one ladder per price move.
+        let mut buys = pending_level_orders(Side::Buy, &[2002.0, 2001.0, 2000.0]);
+        let mut context = ctx(0.0, StrategyMode::Normal, true, buys.clone());
+        context.can_cancel_pending_submit = false;
+        assert!(side_intents(&quoter.on_signal_update(&context), Side::Buy, &buys).is_empty());
+
+        // Once accepted, the stale ladder is canceled and replaced.
+        for order in &mut buys {
+            order.status = ActorOrderStatus::Resting;
+        }
+        let mut context = ctx(0.0, StrategyMode::Normal, true, buys.clone());
+        context.can_cancel_pending_submit = false;
+        assert_eq!(
+            side_intents(&quoter.on_signal_update(&context), Side::Buy, &buys),
+            vec![
+                cancel_order(&buys[0]),
+                cancel_order(&buys[1]),
+                cancel_order(&buys[2]),
+                submit_limit(Side::Buy, 1999.0 * 0.05),
+                submit_limit(Side::Buy, 1998.0 * 0.05),
+                submit_limit(Side::Buy, 1997.0 * 0.05),
+            ]
+        );
+    }
+
+    #[test]
+    fn quoter_levels_replace_submits_they_can_cancel_without_waiting() {
+        let quoter = sample_quoter().with_levels(3, Some(0.05));
+        let buys = pending_level_orders(Side::Buy, &[2002.0, 2001.0, 2000.0]);
+        let context = ctx(0.0, StrategyMode::Normal, true, buys.clone());
+
+        assert_eq!(
+            side_intents(&quoter.on_signal_update(&context), Side::Buy, &buys),
+            vec![
+                cancel_order(&buys[0]),
+                cancel_order(&buys[1]),
+                cancel_order(&buys[2]),
+                submit_limit(Side::Buy, 1999.0 * 0.05),
+                submit_limit(Side::Buy, 1998.0 * 0.05),
+                submit_limit(Side::Buy, 1997.0 * 0.05),
+            ]
+        );
+    }
+
+    #[test]
+    fn quoter_levels_wait_for_any_pending_submit_in_submit_then_cancel_mode() {
+        let quoter = Quoter::with_price_change_mode(
+            sample_actor_params("Quoter:q1"),
+            0.5,
+            QuoterPriceChangeMode::SubmitThenCancel,
+        )
+        .with_levels(3, Some(0.05));
+        // Even where pending submits can be canceled, this mode cancels only
+        // once replacements rest, so a ladder still pending at an old price
+        // must not be stacked on.
+        let buys = pending_level_orders(Side::Buy, &[2002.0, 2001.0, 2000.0]);
+        let context = ctx(0.0, StrategyMode::Normal, true, buys.clone());
+
+        assert!(side_intents(&quoter.on_signal_update(&context), Side::Buy, &buys).is_empty());
+    }
+
     #[test]
     fn quoter_levels_clip_every_level_to_the_position_in_reduce_position_mode() {
         let quoter = sample_quoter().with_levels(3, Some(0.05));

@@ -12,6 +12,9 @@
 //! innermost level and cancels an order only if one is left beyond the
 //! outermost level. Only a ladder short of `num_levels - 1` orders is refilled
 //! outward.
+//!
+//! A side holding a submit that is not yet accepted and cannot be canceled
+//! sends no new levels until it is accepted.
 
 use algo_mm_core::Side;
 
@@ -72,6 +75,19 @@ impl Quoter {
             .filter(|(_, kept)| !**kept)
             .map(|(order, _)| *order);
 
+        // A submit not yet accepted holds its funds and, where the venue
+        // cancels by its own order ID, cannot be canceled yet. Submitting
+        // again before it is accepted stacks a new ladder on every price
+        // move; its acceptance resyncs the ladder instead.
+        // `SubmitThenCancel` does not cancel until replacements rest, so it
+        // waits for any pending submit.
+        let awaiting_submit = side_orders(ctx, side).any(|order| {
+            order.status == ActorOrderStatus::PendingSubmit
+                && (!ctx.can_cancel_pending_submit
+                    || self.price_change_mode == QuoterPriceChangeMode::SubmitThenCancel)
+        });
+        let missing = if awaiting_submit { Vec::new() } else { missing };
+
         match self.price_change_mode {
             QuoterPriceChangeMode::CancelThenSubmit => {
                 let stale: Vec<_> = stale.collect();
@@ -83,6 +99,7 @@ impl Quoter {
                     self.submit_levels(ctx, side, &missing, intents);
                 }
             }
+            QuoterPriceChangeMode::SubmitThenCancel if awaiting_submit => {}
             QuoterPriceChangeMode::SubmitThenCancel => {
                 let submitted = self.submit_levels(ctx, side, &missing, intents);
                 let kept_all_resting = live
