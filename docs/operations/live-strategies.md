@@ -406,9 +406,16 @@ and shutdown.
     Crystal refuses before sending (off tick, below minimum size) is also a
     rejection, not a fatal error, since nothing was sent. Both count toward the
     [submit-reject policy](../architecture/prod-strategy-architecture.md#submit-rejects).
+  - Cancel before the ack: the cloid is chosen at submit, so a cancel can be
+    sent while the submit is still pending. The account's later nonce lands it
+    after the submit. If the submit reverts, the cancel finds nothing under
+    the cloid (`cancelOrder` then succeeds with no event) and only the
+    rejection is reported. The cloid stays reserved until the cancel's receipt.
   - Modify: one `replaceOrder` cancels the old order and rests the new one
     under the same cloid. Both are reported once the replace's block executes;
-    until then neither can be cancelled or modified, so the Quoter waits. The
+    until then the old order cannot be cancelled or modified. The new order
+    can be cancelled by the cloid: if the replace reverts, that cancel removes
+    the old order instead, which is reported expired. The
     old order owns the cloid until then: a fill before is the old order's,
     after is the new order's. A replace that reverts or changes nothing
     rejects the new order and leaves the old one resting, for the Quoter to

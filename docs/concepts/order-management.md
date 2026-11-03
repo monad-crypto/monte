@@ -93,9 +93,12 @@ what it wants.
 Whether a `PendingSubmit` order can be cancelled depends on how the venue
 cancels:
 
-- Kuru, KURU2, Crystal, and Perpl cancel by venue order ID, which only the ack
+- Kuru, KURU2, and Perpl cancel by venue order ID, which only the ack
   provides. Their Actors see `can_cancel_pending_submit = false`, leave pending
   orders alone, and reconsider once the ack arrives.
+- Crystal and HelloTrade adapters give each order its venue ID before sending
+  it (the Crystal cloid, the HelloTrade trader order ID), so they cancel by
+  internal order ID and can cancel an order before the ack.
 - The simulator cancels by internal order ID, so it can cancel an order before
   the ack, including the new order of a modify still in flight.
 

@@ -18,6 +18,8 @@ pub(super) struct Order {
     raw_size: u128,
     remaining: f64,
     live: bool,
+    /// The order has rested on the book at some point.
+    placed: bool,
     ioc: bool,
 }
 /// What a pending transaction does to the order it is keyed by. A replace is
@@ -106,12 +108,17 @@ impl<T: ChainTransport> CrystalExecutionVenue<T> {
         })
     }
 
+    /// The tracked order a cancel or replace names. With
+    /// `allow_pending_submit`, also an order whose only pending action is its
+    /// own submit or replace: the cloid is ours from the send, and this
+    /// account's later nonce lands the cancel after it.
     fn existing(
         &self,
         id: &InternalOrderId,
         venue_id: &Option<VenueOrderId>,
         instrument: &algo_mm_core::InstrumentId,
         side: Side,
+        allow_pending_submit: bool,
     ) -> Result<&Order> {
         if instrument != &self.params.instrument {
             return Err(error("Crystal instrument mismatch"));
@@ -121,7 +128,24 @@ impl<T: ChainTransport> CrystalExecutionVenue<T> {
             .orders
             .get(id)
             .ok_or_else(|| error("unknown internal order ID"))?;
-        if !order.live || order.ioc || order.side != side {
+        // The pending actions for this order: its own, keyed by its ID, or
+        // a replace of it, keyed by the new order.
+        let actions: Vec<(bool, &Action)> = self
+            .state
+            .pending
+            .values()
+            .filter(|(pending, action)| {
+                pending == id || matches!(action, Action::Replace { parent } if parent == id)
+            })
+            .map(|(pending, action)| (pending == id, action))
+            .collect();
+        let pending_submit = allow_pending_submit
+            && !order.live
+            && matches!(
+                actions.as_slice(),
+                [(true, Action::Submit | Action::Replace { .. })]
+            );
+        if !(order.live || pending_submit) || order.ioc || order.side != side {
             return Err(error("Crystal order is not live on this side"));
         }
         if venue_id
@@ -130,9 +154,7 @@ impl<T: ChainTransport> CrystalExecutionVenue<T> {
         {
             return Err(error("Crystal venue order ID mismatch"));
         }
-        if self.state.pending.values().any(|(pending, action)| {
-            pending == id || matches!(action, Action::Replace { parent } if parent == id)
-        }) {
+        if !pending_submit && !actions.is_empty() {
             return Err(error("Crystal order already has a pending action"));
         }
         Ok(order)
@@ -272,6 +294,7 @@ impl<T: ChainTransport> ExecutionVenue for CrystalExecutionVenue<T> {
                 raw_size: size,
                 remaining: request.quantity,
                 live: false,
+                placed: false,
                 ioc,
             },
         );
@@ -285,6 +308,7 @@ impl<T: ChainTransport> ExecutionVenue for CrystalExecutionVenue<T> {
                 &request.venue_order_id,
                 &request.instrument,
                 request.side,
+                true,
             )?
             .cloid;
         self.send(
@@ -319,6 +343,7 @@ impl<T: ChainTransport> ExecutionVenue for CrystalExecutionVenue<T> {
                 &cancel.venue_order_id,
                 &cancel.instrument,
                 cancel.side,
+                false,
             )?
             .cloid;
         let price = self.params.raw_price(submit.price)?;
@@ -340,6 +365,7 @@ impl<T: ChainTransport> ExecutionVenue for CrystalExecutionVenue<T> {
                 raw_size: size,
                 remaining: submit.quantity,
                 live: false,
+                placed: false,
                 ioc: false,
             },
         );

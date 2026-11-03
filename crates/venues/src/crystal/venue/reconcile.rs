@@ -107,7 +107,14 @@ pub(super) fn apply(
                     }
                     continue;
                 }
-                let pending_id = pending.as_ref().map(|(id, _)| id);
+                // A submit owns the placement it makes before it is live. A
+                // cancel owns nothing it did not rest: one sent before its
+                // order's submit or replace failed removes whatever is live
+                // under the cloid, such as the parent a reverted replace left.
+                let pending_id = pending
+                    .as_ref()
+                    .filter(|(_, action)| !matches!(action, Action::Cancel))
+                    .map(|(id, _)| id);
                 let Some(id) = cloid_owner(state, cloid, pending_id)? else {
                     continue;
                 };
@@ -123,6 +130,7 @@ pub(super) fn apply(
                         }
                         matched = true;
                         order.live = true;
+                        order.placed = true;
                         events.push(OrderEvent::Accepted {
                             timestamp,
                             internal_order_id: id,
@@ -272,11 +280,15 @@ pub(super) fn apply(
                 ));
             }
             if matches!(action, Action::Cancel) && !order.live {
-                events.push(OrderEvent::CancelAccepted {
-                    timestamp,
-                    internal_order_id: id,
-                    transaction_hash: tx,
-                });
+                // An order that never rested was already reported rejected,
+                // so a cancel sent before then has nothing to report.
+                if order.placed {
+                    events.push(OrderEvent::CancelAccepted {
+                        timestamp,
+                        internal_order_id: id,
+                        transaction_hash: tx,
+                    });
+                }
             } else {
                 events.push(rejected(
                     id,
@@ -355,7 +367,9 @@ fn apply_replace_update(
         return Err(error("Crystal replacement differs from request"));
     }
     state.orders.get_mut(&replacement.parent).unwrap().live = false;
-    state.orders.get_mut(&replacement.child).unwrap().live = true;
+    let child = state.orders.get_mut(&replacement.child).unwrap();
+    child.live = true;
+    child.placed = true;
     Ok(true)
 }
 

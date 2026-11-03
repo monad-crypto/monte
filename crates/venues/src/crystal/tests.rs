@@ -616,3 +616,112 @@ fn client_ids_wrap_only_after_terminal_confirmation() {
         matches!(events.as_slice(),[OrderEvent::Accepted { internal_order_id,.. }] if internal_order_id.as_str()=="test-order")
     );
 }
+
+/// A cancel sent before its order is accepted, as the order manager sends
+/// one: the venue order ID is not known yet.
+fn cancel_before_ack(internal_order_id: &str) -> CancelOrderRequest {
+    CancelOrderRequest {
+        venue_order_id: None,
+        ..cancel(internal_order_id)
+    }
+}
+
+#[test]
+fn cancel_before_the_ack_cancels_the_order_once_it_rests() {
+    let mut v = venue();
+    v.submit(submit(Side::Buy)).unwrap();
+    v.cancel(cancel_before_ack("test-order")).unwrap();
+    // The cloid is ours from the submit, so the cancel names it at once.
+    let data = v.transport().sent.last().unwrap();
+    assert_eq!(read_uint(&data[4 + 3 * 32..4 + 4 * 32]).unwrap(), 1);
+    // A second cancel waits for the first.
+    assert!(v.cancel(cancel_before_ack("test-order")).is_err());
+    v.transport_mut().receipts.extend([
+        receipt(1, vec![order_log(2, PRICE, QUOTE, 0)]),
+        receipt(2, vec![order_log(0, PRICE, QUOTE, 0)]),
+    ]);
+    assert_eq!(
+        ids(&v.poll()),
+        [
+            ("accepted", "test-order"),
+            ("cancel_accepted", "test-order")
+        ]
+    );
+    assert!(v.check_health().is_ok());
+}
+
+#[test]
+fn cancel_before_a_failed_submit_reports_only_the_reject() {
+    let mut v = venue();
+    v.submit(submit(Side::Buy)).unwrap();
+    v.cancel(cancel_before_ack("test-order")).unwrap();
+    let mut reverted = receipt(1, vec![]);
+    reverted.success = false;
+    // Crystal's cancelOrder succeeds without an event when nothing rests
+    // under the cloid.
+    v.transport_mut()
+        .receipts
+        .extend([reverted, receipt(2, vec![])]);
+    assert_eq!(ids(&v.poll()), [("rejected", "test-order")]);
+    assert!(v.check_health().is_ok());
+}
+
+#[test]
+fn cancel_before_a_replace_confirms_cancels_the_new_order() {
+    let mut v = venue();
+    accept(&mut v, Side::Buy);
+    v.replace(replace(0.021, 300.0)).unwrap();
+    v.cancel(cancel_before_ack(CHILD)).unwrap();
+    v.transport_mut().receipts.extend([
+        receipt(
+            2,
+            vec![
+                order_log(0, PRICE, QUOTE, 0),
+                order_log(2, CHILD_PRICE, CHILD_QUOTE, 1),
+            ],
+        ),
+        receipt(3, vec![order_log(0, CHILD_PRICE, CHILD_QUOTE, 0)]),
+    ]);
+    assert_eq!(
+        ids(&v.poll()),
+        [
+            ("cancel_accepted", "test-order"),
+            ("accepted", CHILD),
+            ("cancel_accepted", CHILD),
+        ]
+    );
+    assert!(v.check_health().is_ok());
+}
+
+#[test]
+fn cancel_before_a_reverted_replace_removes_the_parent_it_left() {
+    let mut v = venue();
+    accept(&mut v, Side::Buy);
+    v.replace(replace(0.021, 300.0)).unwrap();
+    v.cancel(cancel_before_ack(CHILD)).unwrap();
+    let mut reverted = receipt(2, vec![]);
+    reverted.success = false;
+    // The cancel names the shared cloid, so with the replace reverted it
+    // removes the parent. No cancel of the parent was sent, so the parent is
+    // reported expired.
+    v.transport_mut()
+        .receipts
+        .extend([reverted, receipt(3, vec![order_log(0, PRICE, QUOTE, 0)])]);
+    assert_eq!(
+        ids(&v.poll()),
+        [
+            ("cancel_rejected", "test-order"),
+            ("rejected", CHILD),
+            ("expired", "test-order"),
+        ]
+    );
+    assert!(v.check_health().is_ok());
+}
+
+#[test]
+fn the_parent_of_a_pending_replace_cannot_be_canceled() {
+    let mut v = venue();
+    accept(&mut v, Side::Buy);
+    v.replace(replace(0.021, 300.0)).unwrap();
+    assert!(v.cancel(cancel("test-order")).is_err());
+}

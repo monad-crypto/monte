@@ -498,16 +498,17 @@ pub fn build_runtime_options_with_prod_strategy_id(
 
 fn cancel_identifier_for_venue(venue: &VenueConfig) -> CancelOrderIdentifier {
     match venue {
-        // Crystal reports the cloid as the venue order id, and Perpl the
-        // exchange's order ID, so they cancel by it too.
-        VenueConfig::Kuru(_)
-        | VenueConfig::Kuru2(_)
-        | VenueConfig::Crystal(_)
-        | VenueConfig::Perpl(_) => CancelOrderIdentifier::VenueOrderId,
-        // HelloTrade cancels name the trader order ID the venue adapter gives
-        // each order before sending it, so even an unacknowledged order can be
-        // cancelled.
-        VenueConfig::HelloTrade(_) => CancelOrderIdentifier::InternalOrderId,
+        // Kuru and KURU2 cancel by the book's order ID and Perpl by the
+        // exchange's, which only an accepted order has.
+        VenueConfig::Kuru(_) | VenueConfig::Kuru2(_) | VenueConfig::Perpl(_) => {
+            CancelOrderIdentifier::VenueOrderId
+        }
+        // Their adapters give each order its venue ID before sending it: the
+        // Crystal cloid, the HelloTrade trader order ID. So even an
+        // unacknowledged order can be cancelled.
+        VenueConfig::Crystal(_) | VenueConfig::HelloTrade(_) => {
+            CancelOrderIdentifier::InternalOrderId
+        }
     }
 }
 
