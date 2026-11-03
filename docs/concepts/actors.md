@@ -281,11 +281,11 @@ Other rules:
   split.
 - `cancel_then_submit` submits only once no cancel on that side is in flight;
   `submit_then_cancel` cancels only once every level rests.
-- A side with a pending submit it cannot cancel (venues that cancel by venue
-  order ID: Kuru, KURU2, Crystal, Perpl) submits no new levels until that
-  order is accepted, so a fast move cannot stack a ladder per update; the
-  ladder follows about one acceptance later. `submit_then_cancel` waits for
-  any pending submit on every venue.
+- On a venue that can cancel an order only once it is accepted
+  (`can_cancel_pending_submit = false`), a side with a pending submit submits
+  no new levels until that order is accepted, so a fast move cannot stack a
+  ladder per update; the ladder follows about one acceptance later.
+  `submit_then_cancel` waits for any pending submit on every venue.
 - `modify` is not supported with more than one level: a modify names a side,
   not the order at one end of the ladder.
 

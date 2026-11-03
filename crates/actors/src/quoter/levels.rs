@@ -75,8 +75,8 @@ impl Quoter {
             .filter(|(_, kept)| !**kept)
             .map(|(order, _)| *order);
 
-        // A submit not yet accepted holds its funds and, where the venue
-        // cancels by its own order ID, cannot be canceled yet. Submitting
+        // A submit not yet accepted holds its funds and, on a venue that can
+        // cancel an order only once it is accepted, cannot be canceled yet. Submitting
         // again before it is accepted stacks a new ladder on every price
         // move; its acceptance resyncs the ladder instead.
         // `SubmitThenCancel` does not cancel until replacements rest, so it
