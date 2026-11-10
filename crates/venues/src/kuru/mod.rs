@@ -1106,6 +1106,9 @@ const KURU_RECEIPT_POLL_TIMEOUT: Duration = Duration::from_secs(30);
 struct PendingKuruTransactionRequest {
     request: KuruTransactionRequest,
     pending: PendingKuruTransaction,
+    /// A KURU2 call as a trading-wallet intent and its `clientOrderId`, for
+    /// sending through Kuru Relay instead of as `request`'s calldata.
+    kuru2_intent: Option<(v2::WalletIntent, [u8; 32])>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -1161,15 +1164,21 @@ impl KuruAsyncExecutionClient {
         let (fatal_tx, fatal_rx) = mpsc::channel();
         let receipt_params = params.clone();
 
-        let send_handle = sync_send::spawn(
-            transaction_client,
-            params.clone(),
-            command_rx,
-            submitted_tx,
-            event_tx.clone(),
-            action_timing_tx.clone(),
-            fatal_tx.clone(),
-        );
+        let mut transaction_client = transaction_client;
+        let send_handle = match transaction_client.kuru2_relay.take() {
+            Some(relay) => {
+                v2::spawn_relay_sender(relay, command_rx, submitted_tx, fatal_tx.clone())
+            }
+            None => sync_send::spawn(
+                transaction_client,
+                params.clone(),
+                command_rx,
+                submitted_tx,
+                event_tx.clone(),
+                action_timing_tx.clone(),
+                fatal_tx.clone(),
+            ),
+        };
         // Polls receipts for sends that got no answer.
         let receipt_handle = thread::Builder::new()
             .name("kuru-receipt-poll".to_owned())
@@ -1321,6 +1330,7 @@ impl KuruExecutionClient for KuruAsyncExecutionClient {
                 gas_limit: None,
             },
             pending,
+            kuru2_intent: None,
         })
         .map_err(Into::into)
     }
@@ -1578,6 +1588,7 @@ fn limit_order_transaction(
             gas_limit: None,
         },
         pending: PendingKuruTransaction::submit_limit(request.internal_order_id, request.side),
+        kuru2_intent: None,
     })
 }
 
@@ -1631,6 +1642,7 @@ fn ioc_order_transaction(
             gas_limit: None,
         },
         pending: PendingKuruTransaction::submit_ioc(request.internal_order_id, request.side),
+        kuru2_intent: None,
     })
 }
 
@@ -1650,6 +1662,7 @@ fn cancel_transaction(
             gas_limit: None,
         },
         pending: PendingKuruTransaction::cancel(request.internal_order_id),
+        kuru2_intent: None,
     })
 }
 
@@ -1740,6 +1753,9 @@ pub struct KuruRpcTransactionClient {
     /// from it, rather than from a node's pending count, which can lag a
     /// transaction just sent (see `evm::nonce`).
     startup_next_nonce: Option<u64>,
+    /// Set when KURU2 orders go through Kuru Relay; the live client then
+    /// submits intents instead of sending transactions.
+    kuru2_relay: Option<v2::Kuru2Relay>,
 }
 
 impl KuruRpcTransactionClient {
@@ -1760,6 +1776,7 @@ impl KuruRpcTransactionClient {
             poll_limit: config.poll_limit.max(1),
             gas_spent: GasSpent::default(),
             startup_next_nonce: None,
+            kuru2_relay: None,
         })
     }
 

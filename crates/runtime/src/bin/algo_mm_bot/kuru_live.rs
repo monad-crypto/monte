@@ -21,10 +21,11 @@ pub(super) fn kuru_live_runtime(
     })
 }
 
-/// Build the KURU2 runtime: Kuru's runtime, sending KURU2 calls. Startup
-/// reads the market's scales, resolves and checks the trading account, and,
-/// once every check has passed, cancels the orders the account already rests
-/// in the market.
+/// Build the KURU2 runtime: Kuru's runtime, sending KURU2 calls through Kuru
+/// Relay unless `KURU2_ORDER_ENTRY=direct`. Startup reads the market's scales,
+/// resolves and checks the trading account, logs in to Relay, and, once every
+/// check has passed, cancels the orders the account already rests in the
+/// market.
 pub(super) fn kuru2_live_runtime(
     config: &RuntimeConfig,
     sink: RuntimePostTradeSink,
@@ -32,6 +33,7 @@ pub(super) fn kuru2_live_runtime(
 ) -> Result<LiveRuntime<KuruLiveVenue>, CliError> {
     let account_id = kuru2_account_id(&config.venue)?;
     let tick_size = config.venue.tick_size();
+    let order_entry = Kuru2OrderEntry::from_env()?;
     kuru_protocol_live_runtime(config, sink, prod_strategy_id, |tx_client, market| {
         let params = fetch_kuru2_params(
             tx_client,
@@ -40,6 +42,7 @@ pub(super) fn kuru2_live_runtime(
             Kuru2Gas::from_env()?,
         )?;
         check_kuru2_tick_size(&params, tick_size)?;
+        connect_kuru2_order_entry(tx_client, &params, order_entry)?;
         cancel_kuru2_resting_at_startup(tx_client, &params)?;
         Ok(params)
     })

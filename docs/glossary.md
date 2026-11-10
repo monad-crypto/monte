@@ -106,6 +106,11 @@ second-generation protocol that replaced it on the same markets. Kuru's
 archived segments still replay, so its parsers, venue adapter, and fixtures
 stay; write new code against KURU2.
 
+**Kuru Relay**: Kuru's hosted service that sends KURU2 orders for a delegated
+trading EOA and pays their gas. The EOA signs each action as a
+**trading-wallet intent** (EIP-712, `KuruTradingWallet` domain); Relay checks
+it and broadcasts the transaction. KURU2's default order entry.
+
 **Instrument**: one tradable book on one venue. Its **instrument ID** is
 `VENUE.SYMBOL`, for example `KURU.MONUSDC`.
 Replaces: market (as a synonym), pair, product.

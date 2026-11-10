@@ -230,6 +230,7 @@ mod tests {
                 gas_limit: None,
             },
             pending: PendingKuruTransaction::submit_limit(InternalOrderId::from("c1"), Side::Buy),
+            kuru2_intent: None,
         }
     }
 

@@ -25,7 +25,10 @@ use algo_mm_strategy::{
     StrategyEngine, StrategyEngineCycle, StrategyEngineOrderEventCycle, StrategyMetrics,
     StrategyMode, StrategyRunner, StrategyRunnerError,
 };
-use algo_mm_venues::kuru::v2::{Kuru2Gas, cancel_kuru2_resting_at_startup, fetch_kuru2_params};
+use algo_mm_venues::kuru::v2::{
+    Kuru2Gas, Kuru2OrderEntry, cancel_kuru2_resting_at_startup, connect_kuru2_order_entry,
+    fetch_kuru2_params,
+};
 use algo_mm_venues::kuru::{
     GuardedKuruExecutionClient, KuruAsyncExecutionClient, KuruCancelOrderRequest, KuruClientError,
     KuruExecutionClient, KuruExecutionVenue, KuruIocOrderRequest, KuruLimitOrderRequest,

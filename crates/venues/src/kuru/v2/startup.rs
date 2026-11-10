@@ -122,10 +122,58 @@ pub fn fetch_kuru2_params(
     Ok(params)
 }
 
+/// How KURU2 calls reach the chain.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Kuru2OrderEntry {
+    /// Signed as trading-wallet intents and sent by Kuru Relay, which pays the
+    /// gas. The signer must be an EIP-7702 delegated `KuruTradingWallet` with
+    /// `TRADE` on the account.
+    Relay,
+    /// Sent as the signer's own transactions, paying its own gas.
+    Direct,
+}
+
+impl Kuru2OrderEntry {
+    /// `KURU2_ORDER_ENTRY`: `relay` (the default) or `direct`.
+    pub fn from_env() -> Result<Self, KuruClientError> {
+        match env::var("KURU2_ORDER_ENTRY").ok().as_deref().map(str::trim) {
+            None | Some("") | Some("relay") => Ok(Self::Relay),
+            Some("direct") => Ok(Self::Direct),
+            Some(other) => Err(KuruClientError::new(format!(
+                "KURU2_ORDER_ENTRY must be relay or direct; got {other}"
+            ))),
+        }
+    }
+}
+
+/// Set up `entry` for the market in `params`: for Relay, check the signer is
+/// a delegated trading wallet, read its intent state, and log in. Read-only
+/// on chain, so it belongs with the checks before startup cancels.
+pub fn connect_kuru2_order_entry(
+    client: &mut KuruRpcTransactionClient,
+    params: &KuruOrderBookParams,
+    entry: Kuru2OrderEntry,
+) -> Result<(), KuruClientError> {
+    let KuruProtocol::V2(context) = &params.protocol else {
+        return Err(KuruClientError::new("not a KURU2 market"));
+    };
+    client.kuru2_relay = match entry {
+        Kuru2OrderEntry::Relay => Some(Kuru2Relay::connect(client, context)?),
+        Kuru2OrderEntry::Direct => None,
+    };
+    Ok(())
+}
+
 /// Cancel the orders the account already rests in the market, so every slot
-/// starts free (see [`crate::resting_at_startup`]). Refuses an account with
-/// transactions pending: one a previous run left could still place an order
-/// after the cancels have looked.
+/// starts free (see [`crate::resting_at_startup`]).
+///
+/// Sending directly, this refuses an account with transactions pending: one a
+/// previous run left could still place an order after the cancels have
+/// looked. Through Relay there is no account nonce to check, and less need:
+/// the cancel's intent nonce is a later millisecond than any an earlier run
+/// signed, so once it lands an intent still in flight from before reverts with
+/// `NonceTooLow`. One that lands first is caught by the read-back after the
+/// cancels, and every intent expires after `KURU_RELAY_DEADLINE_SECS` anyway.
 pub fn cancel_kuru2_resting_at_startup(
     client: &mut KuruRpcTransactionClient,
     params: &KuruOrderBookParams,
@@ -133,13 +181,15 @@ pub fn cancel_kuru2_resting_at_startup(
     let KuruProtocol::V2(context) = &params.protocol else {
         return Err(KuruClientError::new("not a KURU2 market"));
     };
-    // Kept, so the startup cancels and the live sender continue from it
-    // rather than check again.
-    client.startup_next_nonce = Some(next_nonce_none_pending(
-        &client.rpc,
-        &client.address_hex(),
-        "KURU2",
-    )?);
+    if client.kuru2_relay.is_none() {
+        // Kept, so the startup cancels and the live sender continue from it
+        // rather than check again.
+        client.startup_next_nonce = Some(next_nonce_none_pending(
+            &client.rpc,
+            &client.address_hex(),
+            "KURU2",
+        )?);
+    }
     cancel_resting_at_startup(
         &mut RestingSlots {
             client,
@@ -206,7 +256,18 @@ impl RestingAtStartup for RestingSlots<'_> {
             .map(|order| packed_op(order.slot, 0, 0, 0))
             .collect();
         let id = InternalOrderId::new("startup-cancel");
-        let data = encode_replace(self.account_id, &ops, &client_order_id_word(&[&id]));
+        let client_order_id = client_order_id_word(&[&id]);
+        if self.client.kuru2_relay.is_some() {
+            return self
+                .client
+                .relay_startup_call(
+                    &WalletIntent::Replace { ops },
+                    client_order_id,
+                    "startup cancel",
+                )
+                .map_err(|error| ExecutionError::new(error.to_string()));
+        }
+        let data = encode_replace(self.account_id, &ops, &client_order_id);
         self.client
             .send_startup_call(
                 self.market_address,

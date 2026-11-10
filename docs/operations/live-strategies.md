@@ -253,10 +253,10 @@ Kuru's archived segments still replay.
 |  | Kuru (retired) | Kuru2 | Crystal | Perpl | HelloTrade |
 | --- | --- | --- | --- | --- | --- |
 | Product | Spot | Spot | Spot | Perpetual | Perpetual (cross margin) |
-| Order entry | On chain: Kuru signer + send workers | As Kuru | On chain, `crystal-oe` thread | On chain, `perpl-oe` thread (as Crystal) | EIP-712 signed, websocket, `hellotrade-oe` thread |
-| Secrets | Key + `RPC_URL` | Key + `RPC_URL` | Key + `RPC_URL` | Key + `RPC_URL` | Key only (no gas) |
+| Order entry | On chain: Kuru signer + send workers | Kuru Relay: signed intents, `kuru2-relay-send` thread (or as Kuru with `KURU2_ORDER_ENTRY=direct`) | On chain, `crystal-oe` thread | On chain, `perpl-oe` thread (as Crystal) | EIP-712 signed, websocket, `hellotrade-oe` thread |
+| Secrets | Key + `RPC_URL` | Key + `RPC_URL` (no gas through Relay) | Key + `RPC_URL` | Key + `RPC_URL` | Key only (no gas) |
 | Funds | — | AccountCore deposit | Deposits or wallet (`deposited_balances`) | Perpl account collateral | HelloTrade account |
-| Gas limits | Submit/IOC 375,000; cancel 315,000 | Packed 420,000 + 100,000 per order; IOC 600,000 | Limit/replace 350,000; cancel 250,000; IOC 600,000 | Place 450,000; change 400,000; cancel 300,000; IOC 1,500,000 | None |
+| Gas limits | Submit/IOC 375,000; cancel 315,000 | Relay pays; direct: packed 420,000 + 100,000 per order, IOC 600,000 | Limit/replace 350,000; cancel 250,000; IOC 600,000 | Place 450,000; change 400,000; cancel 300,000; IOC 1,500,000 | None |
 | Modify | Cancel + submit (`batchUpdate`) | As Kuru, in one `replaceBySlotPacked` | One `replaceOrder`, same cloid | One `Change`, same order ID | Cancel + new order |
 | Maker fills | Live stream trades | `KURU2` live stream (must be in `feeds`) | Venue log polling | Venue log polling | Execution reports |
 | Taker fills | Receipt | Receipt, with fee share | Receipt, applied in chain order by polling | One fill per maker, fee split by size | Execution reports |
@@ -291,8 +291,9 @@ follows describes the path as it was, since KURU2 shares most of it.
 ### Kuru2 Live
 
 KURU2 is Kuru's second-generation spot protocol on Monad. It is the Kuru
-runtime with a different order encoding: same transport, secrets, guardrails,
-and shutdown.
+runtime with a different order encoding, sent through
+[Kuru Relay](https://docs.kuru.io/api/relay/rest) by default: same secrets,
+guardrails, and shutdown.
 
 - **Config**:
 
@@ -314,16 +315,43 @@ and shutdown.
   - Market addresses for the nine USDC markets are in
     `crates/market_data/config/kuru2-market-data.json`. `symbol` is not needed.
   - Optional: `account_id`, the AccountCore account to trade (default: the
-    signer's own root account). The order caps are optional. Unknown fields
+    signer's own root account). Required in practice through Relay, whose
+    trading wallet is a separate EOA with no account of its own. The order caps are optional. Unknown fields
     are rejected, so a misspelt cap fails validation rather than disabling the
     limit.
   - `tick_size` must be a whole multiple of the chain tick, such as
     `0.000001` on MON/USDC.
   - `feeds` must include the strategy's own `KURU2` instrument (maker fills
     come from it); validation refuses a config without it.
-- **Optional `secrets.env` tuning**: gas limits are per call, not
-  `KURU_GAS_LIMIT`: `KURU2_PACKED_BASE_GAS` (default 420,000) plus
-  `KURU2_PACKED_OP_GAS` (100,000) per order in a packed call, and
+- **Order entry** (`KURU2_ORDER_ENTRY` in `secrets.env`):
+  - `relay` (default): each call is an EIP-712 intent the strategy key signs
+    as a `KuruTradingWallet`, submitted to Kuru Relay, which pays the gas.
+    Sends go one at a time, in order, and each `BROADCAST` transaction's
+    receipt is polled from `RPC_URL` as a direct send's is. A Relay refusal is
+    fatal, as a refused direct send is; `RATE_LIMITED` and other retryable
+    refusals are retried up to 3 times first, and an expired token logs in
+    again once.
+  - `direct`: the strategy key sends its own transactions to the market and
+    pays its own gas, as before Relay.
+  - `KURU_RELAY_URL`: Relay's base URL (default: mainnet for chain 143,
+    testnet for 10143).
+  - `KURU_RELAY_DEADLINE_SECS`: how long a signed intent stays valid
+    (default 10).
+- **Relay onboarding** (once per trading key, outside the bot; see
+  [Delegated Trading with Relay](https://docs.kuru.io/sdk/relay-onboarding)):
+  - Use a fresh EOA as `STRATEGY_PRIVATE_KEY`, separate from the account owner.
+  - The owner grants it `TRADE` on the account in AccountCore, and the EOA
+    installs EIP-7702 delegation to `KuruTradingWallet`, submitted together
+    through Relay's `account_core.authorize_account_signer_by_sig`.
+  - Set `account_id` to the owner's account. The bot logs in with it as
+    `uid`, which gets the account's rate limit (250 requests a second);
+    without it Relay allows one request a second per wallet.
+  - A later signer grant or revocation on the account advances its
+    authorization epoch, which every intent signs. Restart the strategy after
+    one; until then its sends revert with `StaleAuthorizationEpoch`.
+- **Optional `secrets.env` tuning** (direct order entry only): gas limits are
+  per call, not `KURU_GAS_LIMIT`: `KURU2_PACKED_BASE_GAS` (default 420,000)
+  plus `KURU2_PACKED_OP_GAS` (100,000) per order in a packed call, and
   `KURU2_IOC_GAS` (600,000) for an IOC. Monad charges the limit, not gas used.
 - **Funding and account**: funds live in AccountCore
   (`0x264123a9B96Cc1193944cC25C188f1bD3dFa670e`), not the wallet. Deposit
@@ -332,9 +360,13 @@ and shutdown.
   `isAuthorizedAccountSignerById` with the trade permission).
 - **Startup checks**: reads the market's scales and minimum notional, resolves
   the account, and refuses to start if the signer may not trade it, the market
-  is not active, or `tick_size` is off the chain tick. It then reads the
-  account's 62 order slots in the market and cancels any that hold an order,
-  in one `replaceBySlotPacked`, so every slot starts free.
+  is not active, or `tick_size` is off the chain tick. Through Relay it also
+  refuses a signer that is not EIP-7702 delegated, reads the wallet's last
+  intent nonce and the account's authorization epoch, and logs in. It then
+  reads the account's 62 order slots in the market and cancels any that hold
+  an order, in one `replaceBySlotPacked`, so every slot starts free. Through
+  Relay, that cancel's nonce is above any intent an earlier run left in
+  flight, so once it lands those revert rather than place orders.
 - **Orders**:
   - Resting orders and cancels go out as one `replaceBySlotPacked` per batch,
     on slots the venue picks. A slot is reused only after its order has left

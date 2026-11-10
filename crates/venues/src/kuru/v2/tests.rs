@@ -590,3 +590,88 @@ fn a_reverted_batch_rolls_back_every_leg_and_frees_its_new_slots() {
     assert_eq!(context.slots().order_in(0), Some(100));
     assert_eq!(context.free_slots(), 61);
 }
+
+/// Through Kuru Relay, a quote goes out as an intent the trading EOA signs,
+/// costs the strategy no gas, and is answered from the receipt of the
+/// transaction Relay broadcast, read just as a direct send's is.
+#[test]
+fn a_relayed_quote_is_a_signed_intent_answered_from_its_receipt() {
+    use super::relay::tests::{broadcast, login_script, mock_relay};
+    use crate::evm::hex::hex_data;
+    use crate::mock_rpc::mock_rpc;
+    use serde_json::json;
+
+    let tx_hash = format!("0x{}", "fe".repeat(32));
+    let mut script = login_script("2099-01-01T00:00:00Z");
+    script.push(broadcast(&tx_hash));
+    let (relay_url, relay_server) = mock_relay(script);
+    let log = book_log(&[Book {
+        user: ACCOUNT,
+        slot: 0,
+        live: true,
+        is_buy: true,
+        outcome: 2,
+        price: 2_060_000,
+        size: 1000 * MON,
+        order_id: 300,
+        op: 0,
+    }]);
+    let (rpc_url, rpc_server) = mock_rpc(vec![
+        (
+            "eth_getTransactionReceipt",
+            json!({"result": {
+                "transactionHash": tx_hash,
+                "status": "0x1",
+                "blockNumber": "0x10",
+                "effectiveGasPrice": "0x64",
+                "logs": [{
+                    "address": MARKET,
+                    "topics": [log.topic0],
+                    "data": hex_data(&log.data),
+                    "logIndex": "0x1",
+                }],
+            }}),
+        ),
+        (
+            "eth_getBlockByNumber",
+            json!({"result": {"timestamp": "0x1"}}),
+        ),
+    ]);
+    let context = context(&[]);
+    let config = KuruRpcTransactionClientConfig::new(rpc_url, format!("{:064x}", 1))
+        .with_chain_id(143)
+        .with_fees(100, 2);
+    let mut tx_client = KuruRpcTransactionClient::try_new(config).unwrap();
+    tx_client.kuru2_relay = Some(Kuru2Relay::for_test(relay_url, 3, 0));
+    let mut client = KuruAsyncExecutionClient::new(tx_client, params(&context));
+
+    client
+        .submit_limit(limit("rests", Side::Buy, 0.0206, 1000.0))
+        .unwrap();
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    let mut events = Vec::new();
+    while events.is_empty() {
+        client.check_health().unwrap();
+        events.extend(client.poll_events());
+        assert!(std::time::Instant::now() < deadline, "no answer");
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+
+    assert!(matches!(
+        &events[..],
+        [KuruOrderEvent::Accepted { internal_order_id, venue_order_id, .. }]
+            if internal_order_id.as_str() == "rests" && venue_order_id.as_str() == "300"
+    ));
+    assert_eq!(client.gas_spent().wei(), 0);
+    rpc_server.join().unwrap();
+    let send = &relay_server.join().unwrap()[2].body;
+    assert_eq!(send["method"], "wallet.execute_replace_by_slot_packed");
+    let size = raw_size(&params(&context), 1000.0).unwrap();
+    let op = packed_op(0, PACKED_FLAG_BUY | PACKED_FLAG_ALO, 2_060_000, size);
+    assert_eq!(send["payload"]["packedOps"], hex_data(op));
+    assert_eq!(send["payload"]["header"]["market"], MARKET);
+    assert_eq!(
+        send["payload"]["header"]["clientOrderId"],
+        hex_data(client_order_id_word(&[&InternalOrderId::from("rests")]))
+    );
+}

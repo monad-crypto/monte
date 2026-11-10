@@ -1,7 +1,7 @@
 //! Why a Kuru transaction reverted. A receipt only says that it did, so a
 //! reverted send is traced with `debug_traceTransaction` and its revert data is
-//! decoded against the OrderBook and MarginAccount errors, KURU2's OrderBook and
-//! AccountCore errors, `Error(string)`, and `Panic(uint256)`. Without revert data the tracer's own error is used (for
+//! decoded against the OrderBook and MarginAccount errors, KURU2's OrderBook,
+//! AccountCore, and trading-wallet errors, `Error(string)`, and `Panic(uint256)`. Without revert data the tracer's own error is used (for
 //! example `out of gas`). Tracing is best effort: when it fails the reason stays
 //! the bare `transaction reverted`.
 
@@ -112,6 +112,18 @@ const KURU2_ERRORS: &[&str] = &[
     "ZeroAmount()",
 ];
 
+/// Custom errors of `KuruTradingWallet`, which a KURU2 call sent through Kuru
+/// Relay runs inside, that the lists above lack (docs.kuru.io Relay errors).
+const KURU2_WALLET_ERRORS: &[&str] = &[
+    "DeadlineExpired()",
+    "NonceTooFarInFuture()",
+    "NonceTooLow()",
+    "OrderIdBindingLengthMismatch()",
+    "StaleAuthorizationEpoch()",
+    "UnexpectedSlotOrderId()",
+    "UnverifiedSpotMarket()",
+];
+
 /// Replace the bare revert reason on each event with the traced one. Batch
 /// rollbacks keep their own reason, which cancel recovery matches on.
 pub(super) fn annotate_reverted_events(
@@ -202,6 +214,7 @@ pub(super) fn decode_revert_data(data: &[u8]) -> String {
     } else if let Some(name) = KURU_ERRORS
         .iter()
         .chain(KURU2_ERRORS)
+        .chain(KURU2_WALLET_ERRORS)
         .find(|signature| selector == function_selector(signature))
     {
         return (*name).to_owned();
@@ -248,6 +261,19 @@ mod tests {
         assert_eq!(
             decode_revert_data(&function_selector("InsufficientBalance()")),
             "InsufficientBalance()"
+        );
+    }
+
+    /// Selectors from Kuru's Relay error appendix.
+    #[test]
+    fn decodes_trading_wallet_errors_relayed_calls_revert_with() {
+        assert_eq!(
+            decode_revert_data(&[0x09, 0xc0, 0x4c, 0x5a]),
+            "StaleAuthorizationEpoch()"
+        );
+        assert_eq!(
+            decode_revert_data(&[0xd2, 0x4d, 0x82, 0xa4]),
+            "NonceTooLow()"
         );
     }
 

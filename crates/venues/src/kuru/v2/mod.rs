@@ -14,13 +14,25 @@
 //!
 //! Account funds sit in AccountCore; the account (`userId`) is configured, or
 //! is the signer's own root account.
+//!
+//! Calls go out one of two ways ([`Kuru2OrderEntry`]): through Kuru Relay,
+//! signed as trading-wallet intents by a delegated EOA, with Relay paying the
+//! gas ([`relay_send`]); or as the signer's own transactions to the market.
+mod intent;
 mod receipt;
+mod relay;
+mod relay_send;
 pub mod slots;
 mod startup;
 
+pub(super) use intent::WalletIntent;
 pub(super) use receipt::events_from_receipt;
 pub use receipt::fill_id;
-pub use startup::{cancel_kuru2_resting_at_startup, fetch_kuru2_params};
+pub(crate) use relay_send::Kuru2Relay;
+pub(super) use relay_send::spawn as spawn_relay_sender;
+pub use startup::{
+    Kuru2OrderEntry, cancel_kuru2_resting_at_startup, connect_kuru2_order_entry, fetch_kuru2_params,
+};
 
 use super::*;
 use crate::kuru2::packed::{
@@ -461,7 +473,10 @@ pub(super) fn packed_transaction(
         (None, None) => unreachable!("a leg exists"),
     };
     let ids: Vec<&InternalOrderId> = legs.iter().map(|leg| &leg.internal_order_id).collect();
-    let data = encode_replace(ctx.account_id, &ops, &client_order_id_word(&ids));
+    let client_order_id = client_order_id_word(&ids);
+    let data = encode_replace(ctx.account_id, &ops, &client_order_id);
+    let gas_limit = ctx.gas.packed(ops.len());
+    let intent = WalletIntent::Replace { ops };
     let pending = if legs.len() == 1 {
         legs.pop().expect("one leg")
     } else {
@@ -488,9 +503,10 @@ pub(super) fn packed_transaction(
             to: market_address,
             data,
             value: 0,
-            gas_limit: Some(ctx.gas.packed(ops.len())),
+            gas_limit: Some(gas_limit),
         },
         pending,
+        kuru2_intent: Some((intent, client_order_id)),
     }))
 }
 
@@ -503,13 +519,23 @@ pub(super) fn ioc_transaction(
     let price = raw_price(params, ctx, request.limit_price)?;
     let quantity = raw_size(params, request.base_quantity)?;
     ensure_min_notional(params, ctx, price, quantity)?;
+    let client_order_id = client_order_id_word(&[&request.internal_order_id]);
     let data = encode_ioc_batch(
         ctx.account_id,
         request.is_buy,
         quantity,
         price,
-        &client_order_id_word(&[&request.internal_order_id]),
+        &client_order_id,
     );
+    let intent = WalletIntent::Batch {
+        orders: vec![intent::NativeOrder {
+            is_buy: request.is_buy,
+            quantity,
+            price,
+            tif: intent::NativeTif::Ioc,
+            post_only: false,
+        }],
+    };
     Ok(PendingKuruTransactionRequest {
         request: KuruTransactionRequest {
             timestamp: request.timestamp,
@@ -526,6 +552,7 @@ pub(super) fn ioc_transaction(
             Some(request.side),
             Kuru2Leg::Ioc,
         ),
+        kuru2_intent: Some((intent, client_order_id)),
     })
 }
 
