@@ -3497,6 +3497,85 @@ mod tests {
         );
     }
 
+    /// A packet whose trades fill two of our orders reaches the strategy one
+    /// fill at a time, so it can cancel the second before that order's own
+    /// fill arrives (strategy 3, 2026-11-11). The cancel of an order a trade
+    /// took off the book is rejected as already filled, which stays valid
+    /// once the fill lands; an expiry would not. An order removed without a
+    /// trade still expires.
+    #[test]
+    fn kuru_live_safety_venue_rejects_a_cancel_of_an_order_this_packet_filled() {
+        use algo_mm_core::Side;
+        use algo_mm_feed::{BookUpdate, OrderBookUpdate, TradeUpdate};
+        let inner = KuruExecutionVenue::new(
+            RecordingKuruClient::default(),
+            KuruMarket::new("KURU2.TEST", "0xmarket"),
+        );
+        let mut venue = KuruLiveSafetyVenue::new(inner);
+        venue.live_venue_order_ids.insert("41".into());
+        venue.live_venue_order_ids.insert("42".into());
+        let filled = algo_mm_engine::MarketDataUpdate::kuru2_trade_order(
+            "KURU2.TEST",
+            algo_mm_engine::Kuru2TradeOrderUpdate {
+                order_book_update: OrderBookUpdate::new(
+                    BookUpdate::new(11, Side::Sell, 2052.6, 0.0, 0.005),
+                    "41",
+                    0.0,
+                ),
+                trade_update: TradeUpdate::new(11, Side::Buy, 2052.6, 0.005),
+                trade_id: 7,
+                order_id: 41,
+                maker_account_id: 54,
+                taker_account_id: 9,
+                maker_side: Side::Sell,
+                taker_side: Side::Buy,
+                price_raw: 205_260,
+                price: 2052.6,
+                filled_size_raw: 5,
+                filled_size: 0.005,
+                remaining_size_raw: 0,
+                remaining_size: 0.0,
+                notional: 10.263,
+                maker_fee_pps: 1_000,
+                maker_fee_quote: 0.001,
+            },
+        );
+        let removed = algo_mm_engine::MarketDataUpdate::kuru2_order_update(
+            "KURU2.TEST",
+            algo_mm_engine::Kuru2SourceEventType::OrderRemoved,
+            OrderBookUpdate::new(
+                BookUpdate::new(11, Side::Sell, 2052.62, 1.0, 0.0),
+                "42",
+                0.0,
+            ),
+        );
+        venue.apply_market_data_packet(&MarketDataPacket::new(vec![filled, removed]));
+
+        for (client, venue_order_id) in [("client-41", "41"), ("client-42", "42")] {
+            let mut cancel = cancel_request(client, venue_order_id);
+            cancel.instrument = "KURU2.TEST".into();
+            venue.cancel(cancel).unwrap();
+        }
+
+        assert!(venue.inner.client().cancels.is_empty());
+        assert_eq!(
+            venue.poll(),
+            vec![
+                OrderEvent::CancelRejected {
+                    timestamp: 10,
+                    internal_order_id: "client-41".into(),
+                    reason: "order already filled".into(),
+                    transaction_hash: None,
+                },
+                OrderEvent::Expired {
+                    timestamp: 10,
+                    internal_order_id: "client-42".into(),
+                    transaction_hash: None,
+                },
+            ]
+        );
+    }
+
     #[test]
     fn batch_failure_preserves_locally_expired_cancel_timing() {
         let inner = KuruExecutionVenue::new(

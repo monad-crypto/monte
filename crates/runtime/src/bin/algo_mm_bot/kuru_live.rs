@@ -6,6 +6,10 @@ use super::*;
 type KuruLiveClient = GuardedKuruExecutionClient<KuruAsyncExecutionClient>;
 pub(super) type KuruLiveVenue = KuruLiveSafetyVenue<KuruLiveClient>;
 
+/// The reason a suppressed cancel of an order just filled is rejected with,
+/// the same one a receipt gives a cancel of an emptied slot.
+const KURU_ALREADY_FILLED_REASON: &str = "order already filled";
+
 /// Kuru sends are confirmed within a block or two, so a short grace is enough.
 const KURU_SHUTDOWN_GRACE: Duration = Duration::from_secs(5);
 
@@ -148,6 +152,10 @@ pub(super) struct KuruLiveSafetyVenue<C> {
     pub(super) inner: KuruExecutionVenue<C>,
     pub(super) live_venue_order_ids: BTreeSet<VenueOrderId>,
     client_venue_order_ids: BTreeMap<InternalOrderId, VenueOrderId>,
+    /// Orders the current market data packet's trades took off the book.
+    /// Their fills reach the strategy one at a time after the packet is
+    /// applied here, so it can still cancel one before its own fill arrives.
+    filled_by_packet: BTreeSet<VenueOrderId>,
     pending_events: VecDeque<TimedOrderEvent>,
     pending_action_lifecycle_timestamps: VecDeque<TimedActionLifecycle>,
 }
@@ -158,6 +166,7 @@ impl<C> KuruLiveSafetyVenue<C> {
             inner,
             live_venue_order_ids: BTreeSet::new(),
             client_venue_order_ids: BTreeMap::new(),
+            filled_by_packet: BTreeSet::new(),
             pending_events: VecDeque::new(),
             pending_action_lifecycle_timestamps: VecDeque::new(),
         }
@@ -168,6 +177,7 @@ impl<C> KuruLiveSafetyVenue<C> {
         C: KuruExecutionClient,
     {
         let mut gone = Vec::new();
+        self.filled_by_packet.clear();
         for update in packet.updates() {
             if update.instrument() != &self.inner.market().instrument {
                 continue;
@@ -178,6 +188,12 @@ impl<C> KuruLiveSafetyVenue<C> {
                     self.live_venue_order_ids.insert(venue_order_id);
                 } else {
                     self.live_venue_order_ids.remove(&venue_order_id);
+                    if matches!(
+                        update.payload,
+                        algo_mm_engine::MarketDataUpdatePayload::TradeOrder(_)
+                    ) {
+                        self.filled_by_packet.insert(venue_order_id.clone());
+                    }
                     gone.push(venue_order_id);
                 }
             }
@@ -217,8 +233,12 @@ impl<C> KuruLiveSafetyVenue<C> {
         }
     }
 
-    /// Expire, rather than send, a cancel for an order absent from the local
-    /// order book; on chain it would revert.
+    /// Answer, rather than send, a cancel for an order absent from the local
+    /// order book; on chain it would revert. An order a trade in this packet
+    /// took off the book gets "already filled": its fill is still on its way
+    /// to the strategy, and a cancel reject is valid before or after it,
+    /// where an expiry after the fill is not. Any other absent order was
+    /// removed some other way and will not fill, so it expires.
     fn suppress_absent_cancel(&mut self, request: &CancelOrderRequest) -> bool {
         let Some(venue_order_id) = request.venue_order_id.as_ref() else {
             return false;
@@ -232,12 +252,22 @@ impl<C> KuruLiveSafetyVenue<C> {
         );
         self.forget_client_order(&request.internal_order_id);
         let internal_order_id = request.internal_order_id.clone();
-        self.pending_events
-            .push_back(TimedOrderEvent::untimed(OrderEvent::Expired {
+        let event = if self.filled_by_packet.contains(venue_order_id) {
+            OrderEvent::CancelRejected {
+                timestamp: request.timestamp,
+                internal_order_id: internal_order_id.clone(),
+                reason: KURU_ALREADY_FILLED_REASON.to_owned(),
+                transaction_hash: None,
+            }
+        } else {
+            OrderEvent::Expired {
                 timestamp: request.timestamp,
                 internal_order_id: internal_order_id.clone(),
                 transaction_hash: None,
-            }));
+            }
+        };
+        self.pending_events
+            .push_back(TimedOrderEvent::untimed(event));
         self.pending_action_lifecycle_timestamps
             .push_back(TimedActionLifecycle::new(
                 internal_order_id,
