@@ -3431,8 +3431,8 @@ mod tests {
 
     /// Market data lags our receipts (the KURU2 recorder follows finalized
     /// blocks), so a snapshot can predate an order we already know is live.
-    /// Dropping it then expired the cancel locally and orphaned the order on
-    /// chain, live on 2026-10-20.
+    /// Dropping it would expire the cancel locally and orphan the order on
+    /// chain.
     #[test]
     fn kuru_live_safety_venue_sends_cancel_for_order_missing_from_a_stale_snapshot() {
         let inner = KuruExecutionVenue::new(
@@ -3499,9 +3499,9 @@ mod tests {
 
     /// A packet whose trades fill two of our orders reaches the strategy one
     /// fill at a time, so it can cancel the second before that order's own
-    /// fill arrives (seen live on 2026-11-11). The cancel of an order a trade
-    /// took off the book is rejected as already filled, which stays valid
-    /// once the fill lands; an expiry would not. An order removed without a
+    /// fill arrives. The cancel of an order a trade took off the book is
+    /// rejected as already filled, which stays valid once the fill lands; an
+    /// expiry would not. An order removed without a
     /// trade still expires.
     #[test]
     fn kuru_live_safety_venue_rejects_a_cancel_of_an_order_this_packet_filled() {
