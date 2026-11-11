@@ -316,7 +316,7 @@ pub(in crate::kuru) fn bundled_intents(
 /// A receipt carries one intent ([`bundled_intents`]), so a failure the
 /// wrapper logged is ours; the market records of an intent that failed were
 /// rolled back with it.
-fn relayed_intent_failure(receipt: &KuruTransactionReceipt) -> Option<String> {
+pub(super) fn relayed_intent_failure(receipt: &KuruTransactionReceipt) -> Option<String> {
     let failure = relayed_intent_outcomes(receipt).find(|log| {
         log.topic0
             .eq_ignore_ascii_case(RELAYED_INTENT_FAILED_TOPIC0)

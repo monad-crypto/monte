@@ -164,7 +164,10 @@ Each key has its own nonce sequence, so N keys allow N calls in flight.
   so far carried exactly one. Records are told apart by op index
   alone, which two intents in one transaction (even two of our own keys')
   would share, so a receipt with more than one wrapper outcome event is
-  fatal and produces no events rather than a guess.
+  fatal and produces no events rather than a guess. The fatal reads
+  `ran N Relay intents`; seeing it means Relay has started batching, and
+  every such receipt will stop the strategy until receipts are attributed
+  some other way.
 - **An intent Relay's wrapper caught.** The wrapper's transaction succeeds
   even when the intent fails, logging the failure event with the revert
   data. Since the receipt carries only our intent, that failure is ours:
@@ -206,6 +209,8 @@ Each key has its own nonce sequence, so N keys allow N calls in flight.
      time, has passed. After that, no intent of this run can still land.
   3. Cancel every occupied slot with the first key and read the slots again,
      as startup does (up to three rounds). Logs read `resting at shutdown`.
+     A cancel Relay's wrapper caught fails the sweep (and startup) with its
+     reason, such as `shutdown cancel 0x…: intent failed: <error>`.
 - The wait is at most `KURU_RELAY_DEADLINE_SECS` (10 s) past the last
   signature, and usually less, since the shutdown cancels take time too.
 - A process killed without a graceful shutdown skips the sweep; the next

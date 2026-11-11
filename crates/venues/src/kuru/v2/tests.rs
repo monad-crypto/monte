@@ -1202,3 +1202,57 @@ fn a_closed_signing_gate_stops_a_relay_before_it_signs() {
         .unwrap_err();
     assert_eq!(error.code, "SIGNING_CLOSED");
 }
+
+/// A startup or shutdown cancel that Relay's wrapper caught lands in a
+/// successful transaction. The call fails with the wrapper's reason rather
+/// than reading on as if the cancel had run.
+#[test]
+fn a_relayed_startup_cancel_the_wrapper_caught_fails_with_its_reason() {
+    use super::relay::tests::{broadcast, mock_relay};
+    use crate::mock_rpc::mock_rpc;
+    use serde_json::json;
+
+    let tx_hash = format!("0x{}", "c1".repeat(32));
+    let (relay_url, relay_server) = mock_relay(vec![broadcast(&tx_hash)]);
+    let failure = relayed_failure_log(&function_selector("StaleAuthorizationEpoch()"));
+    let (rpc_url, rpc_server) = mock_rpc(vec![
+        (
+            "eth_getTransactionReceipt",
+            json!({"result": {
+                "transactionHash": tx_hash,
+                "status": "0x1",
+                "blockNumber": "0x10",
+                "logs": [{
+                    "address": failure.address,
+                    "topics": [failure.topic0],
+                    "data": format!("0x{}", hex::encode(&failure.data)),
+                    "logIndex": "0x0",
+                }],
+            }}),
+        ),
+        (
+            "eth_getBlockByNumber",
+            json!({"result": {"timestamp": "0x1"}}),
+        ),
+    ]);
+    let config = KuruRpcTransactionClientConfig::new(rpc_url, format!("{:064x}", 1))
+        .with_chain_id(143)
+        .with_fees(100, 2);
+    let mut client = KuruRpcTransactionClient::try_new(config).unwrap();
+    client.kuru2_relays = vec![Kuru2Relay::for_test_key(relay_url, 1, 3, 0, true)];
+
+    let error = client
+        .relay_startup_call(
+            &WalletIntent::Replace { ops: vec![[0; 32]] },
+            [1; 32],
+            "shutdown cancel",
+        )
+        .unwrap_err();
+
+    assert_eq!(
+        error.message(),
+        format!("shutdown cancel {tx_hash}: intent failed: StaleAuthorizationEpoch()")
+    );
+    rpc_server.join().unwrap();
+    relay_server.join().unwrap();
+}

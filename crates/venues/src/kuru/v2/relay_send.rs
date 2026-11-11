@@ -16,6 +16,7 @@
 //! whatever that left resting.
 
 use super::intent::{IntentHeader, WalletIntent};
+use super::receipt::relayed_intent_failure;
 use super::relay::{RelayClient, RelayError, Submitted, base_url, now_ms};
 use super::shutdown::{SIGNING_CLOSED, SigningGate};
 use super::wallet::{AccountCoreReader, Delegation, Deployment};
@@ -318,7 +319,8 @@ fn run_worker(
 }
 
 impl KuruRpcTransactionClient {
-    /// Submit one startup intent through Relay and wait for its receipt.
+    /// Submit one startup or shutdown intent through Relay and wait for its
+    /// receipt. An intent Relay's wrapper caught is an error, with its reason.
     pub(super) fn relay_startup_call(
         &mut self,
         intent: &WalletIntent,
@@ -338,10 +340,16 @@ impl KuruRpcTransactionClient {
         let deadline = Instant::now() + STARTUP_RECEIPT_WAIT;
         loop {
             if let Some(receipt) = receipts.transaction_receipt(&tx_hash, now_timestamp_ns())? {
-                return if receipt.success {
-                    Ok(())
-                } else {
-                    Err(KuruClientError::new(format!("{label} {tx_hash} reverted")))
+                if !receipt.success {
+                    return Err(KuruClientError::new(format!("{label} {tx_hash} reverted")));
+                }
+                // Relay's wrapper catches a failed intent inside a successful
+                // transaction; name the failure rather than read on.
+                return match relayed_intent_failure(&receipt) {
+                    Some(reason) => {
+                        Err(KuruClientError::new(format!("{label} {tx_hash}: {reason}")))
+                    }
+                    None => Ok(()),
                 };
             }
             if Instant::now() >= deadline {
