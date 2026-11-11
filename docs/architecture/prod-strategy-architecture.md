@@ -112,7 +112,7 @@ Book seeding for order-by-order feeds:
 | Post-trade writer | Write JSONL and CSV records. | Each queued record. |
 | Status publisher | Serialize and publish telemetry; append the strategy log file. | Each queued message: a status at most every 250 ms unless forced, and a log batch per runtime step. While disconnected, each message tries one reconnect; on failure the message is dropped and the thread pauses 500 ms. |
 | Control listener | Forward operator commands to the main thread. | Each command. On a dropped connection, retries every 1 s until reconnected. |
-| Kuru signer | Kuru, and KURU2 with `KURU2_ORDER_ENTRY=direct`: assign nonces and sign. | Each order request. |
+| Kuru signer | Kuru, and KURU2 with `order_entry` `direct`: assign nonces and sign. | Each order request. |
 | KURU2 Relay workers (`kuru2-relay-<n>`) | KURU2 through Kuru Relay, one per trading key: take the next call from a shared queue, sign it as that key's intent, submit it, hand the `BROADCAST` hash to the receipt poller, and wait for its receipt before taking another (see [RELAY.md](../../crates/venues/src/kuru/v2/RELAY.md)). | Each order request; while idle, checks every 5 s and renews the Relay token 2 min before expiry. |
 | Send workers | On-chain venues: send transactions concurrently and decode synchronous receipts. | One per transaction, alive at most 22 s (send, one resend, slack). At most 256 at once; a refusal at that ceiling is a fatal execution error. |
 | Receipt poller | Kuru and KURU2: resolve sends that returned no receipt, and every Relay broadcast. | Every 50 ms while a send is unresolved; gives up after 30 s. |

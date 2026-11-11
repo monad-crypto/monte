@@ -136,13 +136,22 @@ pub enum Kuru2OrderEntry {
 }
 
 impl Kuru2OrderEntry {
-    /// `KURU2_ORDER_ENTRY`: `relay` (the default) or `direct`.
-    pub fn from_env() -> Result<Self, KuruClientError> {
-        match env::var("KURU2_ORDER_ENTRY").ok().as_deref().map(str::trim) {
-            None | Some("") | Some("relay") => Ok(Self::Relay),
+    /// The venue config's `order_entry`: `relay` (the default when unset)
+    /// or `direct`.
+    pub fn from_config(value: Option<&str>) -> Result<Self, KuruClientError> {
+        // The setting moved from the environment to the venue config; one
+        // left in a secrets file must not quietly disagree with it.
+        if env::var_os("KURU2_ORDER_ENTRY").is_some() {
+            return Err(KuruClientError::new(
+                "KURU2_ORDER_ENTRY is no longer read; remove it and set venue.order_entry \
+                 (relay or direct) in the runtime config",
+            ));
+        }
+        match value {
+            None | Some("relay") => Ok(Self::Relay),
             Some("direct") => Ok(Self::Direct),
             Some(other) => Err(KuruClientError::new(format!(
-                "KURU2_ORDER_ENTRY must be relay or direct; got {other}"
+                "venue.order_entry must be relay or direct; got {other}"
             ))),
         }
     }
@@ -388,5 +397,23 @@ mod tests {
             .live_nonces()
             .allocate(|| -> Result<u64, ()> { panic!("the nonce is known") });
         assert_eq!(next, Ok(6));
+    }
+}
+
+#[cfg(test)]
+mod order_entry_tests {
+    use super::*;
+
+    #[test]
+    fn order_entry_defaults_to_relay_and_refuses_anything_else() {
+        assert_eq!(
+            Kuru2OrderEntry::from_config(None).unwrap(),
+            Kuru2OrderEntry::Relay
+        );
+        assert_eq!(
+            Kuru2OrderEntry::from_config(Some("direct")).unwrap(),
+            Kuru2OrderEntry::Direct
+        );
+        assert!(Kuru2OrderEntry::from_config(Some("both")).is_err());
     }
 }

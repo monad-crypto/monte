@@ -61,7 +61,7 @@ impl Kuru2Relay {
         if let Some(problem) = Delegation::read(&tx_client.rpc, &wallet)?.problem(&wallet, expected)
         {
             return Err(KuruClientError::new(format!(
-                "{problem}, or set KURU2_ORDER_ENTRY=direct"
+                "{problem}, or set venue.order_entry to direct"
             )));
         }
         let account_core = tx_client

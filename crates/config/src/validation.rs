@@ -1045,14 +1045,18 @@ fn validate_kuru_venue(venue: &KuruVenueConfig, errors: &mut Vec<ValidationError
     validate_kuru_order_params(venue, errors);
 }
 
-const KURU2_PARAMS: [&str; 3] = [
+const KURU2_PARAMS: [&str; 4] = [
     "account_id",
     "max_order_quantity",
     "max_order_quote_notional",
+    "order_entry",
 ];
 
-/// KURU2 takes Kuru's fields, but its own instruments and an optional
-/// AccountCore `account_id` (a `uint40`); `symbol` is not needed.
+/// KURU2 takes Kuru's fields, but its own instruments, an AccountCore
+/// `account_id` (a `uint40`), and `order_entry`; `symbol` is not needed.
+/// `order_entry` is `relay` (the default: signed intents sent by Kuru Relay)
+/// or `direct` (the signer's own transactions). Relay needs `account_id`,
+/// since a Relay trading key owns no account.
 fn validate_kuru2_venue(venue: &KuruVenueConfig, errors: &mut Vec<ValidationError>) {
     validate_venue_instrument(venue.instrument.as_ref(), "KURU2.", "Kuru2", errors);
     validate_positive_option(venue.tick_size, "venue.tick_size", errors);
@@ -1082,6 +1086,23 @@ fn validate_kuru2_venue(venue: &KuruVenueConfig, errors: &mut Vec<ValidationErro
             "venue.account_id",
             "must be a positive integer below 2^40",
         ));
+    }
+    match venue.params.get("order_entry").map(Value::as_str) {
+        None | Some(Some("relay")) => {
+            if !venue.params.contains_key("account_id") {
+                errors.push(ValidationError::new(
+                    "venue.account_id",
+                    "is required when venue.order_entry is relay (the default); a Relay \
+                     trading key owns no account, so name the owner's, or set \
+                     venue.order_entry to direct",
+                ));
+            }
+        }
+        Some(Some("direct")) => {}
+        _ => errors.push(ValidationError::new(
+            "venue.order_entry",
+            "must be \"relay\" or \"direct\"",
+        )),
     }
     validate_kuru_order_params(venue, errors);
 }

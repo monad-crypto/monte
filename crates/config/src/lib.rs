@@ -61,9 +61,10 @@ impl RuntimeConfig {
 #[derive(Clone, Debug, PartialEq)]
 pub enum VenueConfig {
     Kuru(KuruVenueConfig),
-    /// Kuru's second-generation spot protocol. Same fields as Kuru, plus an
-    /// optional `account_id`: the AccountCore account to trade, which
-    /// defaults to the signer's own root account.
+    /// Kuru's second-generation spot protocol. Same fields as Kuru, plus
+    /// `order_entry` (`relay`, the default, or `direct`) and `account_id`,
+    /// the AccountCore account to trade: required for `relay`; for `direct`
+    /// it defaults to the signer's own root account.
     Kuru2(KuruVenueConfig),
     Crystal(CrystalVenueConfig),
     HelloTrade(HelloTradeVenueConfig),

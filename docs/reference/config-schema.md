@@ -87,8 +87,9 @@ must not contain `strategy` or `strategy_path`.
 
 - `Kuru` (retired, nothing trades it): fields such as `instrument`,
   `tick_size`, `market_address`, and `symbol`.
-- `Kuru2`: the same fields with `symbol` optional, plus an optional AccountCore
-  `account_id`; rejects unknown fields.
+- `Kuru2`: the same fields with `symbol` optional, plus `order_entry`
+  (`relay`, the default, or `direct`) and the AccountCore `account_id`,
+  required for `relay`; rejects unknown fields.
 - `Crystal`, `Perpl`, `HelloTrade`: their own fields.
 - `tick_size` is venue metadata for the executable instrument; the runtime
   rounds actor order prices to valid ticks with it.

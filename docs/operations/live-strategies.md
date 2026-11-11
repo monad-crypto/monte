@@ -256,7 +256,7 @@ Kuru's archived segments still replay.
 |  | Kuru (retired) | Kuru2 | Crystal | Perpl | HelloTrade |
 | --- | --- | --- | --- | --- | --- |
 | Product | Spot | Spot | Spot | Perpetual | Perpetual (cross margin) |
-| Order entry | On chain: Kuru signer + send workers | Kuru Relay: signed intents, one `kuru2-relay-<n>` thread per trading key (or as Kuru with `KURU2_ORDER_ENTRY=direct`) | On chain, `crystal-oe` thread | On chain, `perpl-oe` thread (as Crystal) | EIP-712 signed, websocket, `hellotrade-oe` thread |
+| Order entry | On chain: Kuru signer + send workers | Kuru Relay: signed intents, one `kuru2-relay-<n>` thread per trading key (or as Kuru with `order_entry` `direct`) | On chain, `crystal-oe` thread | On chain, `perpl-oe` thread (as Crystal) | EIP-712 signed, websocket, `hellotrade-oe` thread |
 | Secrets | Key + `RPC_URL` | Key + `RPC_URL` (no gas through Relay) | Key + `RPC_URL` | Key + `RPC_URL` | Key only (no gas) |
 | Funds | — | AccountCore deposit | Deposits or wallet (`deposited_balances`) | Perpl account collateral | HelloTrade account |
 | Gas limits | Submit/IOC 375,000; cancel 315,000 | Relay pays; direct: packed 420,000 + 100,000 per order, IOC 600,000 | Limit/replace 350,000; cancel 250,000; IOC 600,000 | Place 450,000; change 400,000; cancel 300,000; IOC 1,500,000 | None |
@@ -308,6 +308,8 @@ guardrails, and shutdown.
       "instrument": "KURU2.MONUSDC",
       "tick_size": 0.000001,
       "market_address": "0xc9dE998e272d59a19CEA3783C8dd44f87A86405D",
+      "order_entry": "relay",
+      "account_id": 54,
       "max_order_quantity": 2000,
       "max_order_quote_notional": 50
     },
@@ -317,16 +319,19 @@ guardrails, and shutdown.
 
   - Market addresses for the nine USDC markets are in
     `crates/market_data/config/kuru2-market-data.json`. `symbol` is not needed.
-  - `account_id`: the AccountCore account to trade. Required through Relay,
-    whose trading key owns no account; with `KURU2_ORDER_ENTRY=direct` it
-    defaults to the signer's own root account. The order caps are optional. Unknown fields
-    are rejected, so a misspelt cap fails validation rather than disabling the
-    limit.
+  - `order_entry`: `relay` (the default) or `direct`; see **Order entry**
+    below.
+  - `account_id`: the AccountCore account to trade. Required for `relay`,
+    whose trading key owns no account; validation refuses a Relay config
+    without it. With `direct` it defaults to the signer's own root account.
+  - The order caps are optional. Unknown fields are rejected, so a misspelt
+    cap fails validation rather than disabling the limit.
   - `tick_size` must be a whole multiple of the chain tick, such as
     `0.000001` on MON/USDC.
   - `feeds` must include the strategy's own `KURU2` instrument (maker fills
     come from it); validation refuses a config without it.
-- **Order entry** (`KURU2_ORDER_ENTRY` in `secrets.env`):
+- **Order entry** (`venue.order_entry`; the bot refuses to start while the
+  old `KURU2_ORDER_ENTRY` environment variable is still set):
   - `relay` (default): each call is an EIP-712 intent a trading key signs
     as a `KuruTradingWallet`, submitted to Kuru Relay, which pays the gas.
     Each `BROADCAST` transaction's receipt is polled from `RPC_URL` as a
@@ -339,7 +344,8 @@ guardrails, and shutdown.
     [KURU2 Order Entry Through Kuru Relay](../../crates/venues/src/kuru/v2/RELAY.md).
   - `direct`: the strategy key sends its own transactions to the market and
     pays its own gas, as before Relay.
-  - `KURU2_ADDITIONAL_TRADING_KEYS`: extra trading keys for the same
+  - `KURU2_ADDITIONAL_TRADING_KEYS` (in `secrets.env`, `relay` only):
+    extra trading keys for the same
     account, comma-separated, each onboarded like the first. Each adds one
     call in flight; useful up to about the number of order groups the
     strategy updates independently.

@@ -32,8 +32,8 @@ see [Kuru2 Live](../../../../../docs/operations/live-strategies.md#kuru2-live).
   - `wallet.execute_replace_by_slot_packed`: resting orders and cancels, one
     32-byte op per slot ([Order Slots](#order-slots)).
   - `wallet.execute_batch`: IOC orders, as a native order with `tif = IOC`.
-- `KURU2_ORDER_ENTRY=direct` sends the same calls as the signer's own
-  transactions instead. Nothing below about nonces, keys, or Relay applies
+- `"order_entry": "direct"` in the venue config sends the same calls as the
+  signer's own transactions instead. Nothing below about nonces, keys, or Relay applies
   to it; slots and receipts work the same.
 
 ## Keys And Accounts
@@ -184,14 +184,20 @@ Each key has its own nonce sequence, so N keys allow N calls in flight.
 
 ## Configuration
 
+In the runtime config's `venue`:
+
+| Field | Default | Meaning |
+| --- | --- | --- |
+| `order_entry` | `relay` | `relay`, or `direct` for the signer's own transactions |
+| `account_id` | none | The owner's AccountCore account; validation requires it for `relay` |
+
+In `secrets.env`:
+
 | Variable | Default | Meaning |
 | --- | --- | --- |
-| `KURU2_ORDER_ENTRY` | `relay` | `relay` or `direct` |
 | `KURU2_ADDITIONAL_TRADING_KEYS` | none | Comma-separated extra trading keys for the same account |
 | `KURU_RELAY_URL` | By chain | Relay base URL (mainnet for 143, testnet for 10143) |
 | `KURU_RELAY_DEADLINE_SECS` | 10 | How long a signed intent stays valid |
-
-`venue.account_id` is required through Relay.
 
 ## Code Map
 

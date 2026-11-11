@@ -1618,3 +1618,30 @@ fn valid_runtime_json_with_strategy(strategy: &str) -> String {
 }}"#
     )
 }
+
+#[test]
+fn kuru2_order_entry_is_relay_or_direct_and_relay_needs_an_account() {
+    let without_account = KURU2_VENUE.replace("\n    \"account_id\": 42,", "");
+    // Relay, explicitly or by default, needs the owner's account.
+    for venue in [
+        without_account.clone(),
+        format!("{without_account},\n    \"order_entry\": \"relay\""),
+    ] {
+        assert_validation_message_contains(
+            RuntimeConfig::from_json(&kuru2_runtime_json(&venue)),
+            "venue.account_id: is required when venue.order_entry is relay",
+        );
+    }
+    // Direct trades the signer's own account by default.
+    let direct = format!("{without_account},\n    \"order_entry\": \"direct\"");
+    let config = RuntimeConfig::from_json(&kuru2_runtime_json(&direct)).unwrap();
+    assert_eq!(
+        config.venue.as_kuru2().unwrap().params.get("order_entry"),
+        Some(&Value::from("direct"))
+    );
+    let bad = format!("{},\n    \"order_entry\": \"websocket\"", KURU2_VENUE);
+    assert_validation_message_contains(
+        RuntimeConfig::from_json(&kuru2_runtime_json(&bad)),
+        "venue.order_entry: must be \"relay\" or \"direct\"",
+    );
+}

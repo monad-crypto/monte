@@ -26,7 +26,7 @@ pub(super) fn kuru_live_runtime(
 }
 
 /// Build the KURU2 runtime: Kuru's runtime, sending KURU2 calls through Kuru
-/// Relay unless `KURU2_ORDER_ENTRY=direct`. Startup reads the market's scales,
+/// Relay unless the venue's `order_entry` is `direct`. Startup reads the market's scales,
 /// resolves and checks the trading account, logs in to Relay, and, once every
 /// check has passed, cancels the orders the account already rests in the
 /// market.
@@ -37,7 +37,13 @@ pub(super) fn kuru2_live_runtime(
 ) -> Result<LiveRuntime<KuruLiveVenue>, CliError> {
     let account_id = kuru2_account_id(&config.venue)?;
     let tick_size = config.venue.tick_size();
-    let order_entry = Kuru2OrderEntry::from_env()?;
+    let order_entry = Kuru2OrderEntry::from_config(
+        config
+            .venue
+            .as_kuru2()
+            .and_then(|venue| venue.params.get("order_entry"))
+            .and_then(|value| value.as_str()),
+    )?;
     // A Relay trading key owns no account, so the config names the owner's.
     if order_entry == Kuru2OrderEntry::Relay && account_id.is_none() {
         return Err(CliError::Live(
