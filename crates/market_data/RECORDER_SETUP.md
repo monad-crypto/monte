@@ -54,7 +54,15 @@ Each rotating writer:
 - Requires `MARKET_DATA_SEGMENT_SPOOL` and announces each finalized file to it
   (`none` records without registering).
 - Takes an exclusive lock (`.writer.lock`) on `MARKET_DATA_ROOT/<venue>` at
-  start, so a second recorder or backfill on the same tree fails.
+  start, so a second recorder or backfill on the same tree fails. A recorder
+  limited to one category (`BINANCE_CATEGORY`, `BYBIT_CATEGORY`,
+  `OKX_CATEGORY`: `spot` or `perp`) takes the venue lock shared and
+  `<venue>/<category>` exclusively, so the spot and perp processes run side by
+  side but not beside a whole-venue writer or a second one of their category.
+- Exits with an error when the venue closes its websocket, so the service
+  manager restarts it. Production runs Binance, Bybit, and OKX as one unit per
+  category: in one process, a connection that ended in one category was left
+  unrecorded while the other kept the process alive.
 - Queues Avro row appends onto bounded background writer threads before
   publishing to the live stream; rotation, shutdown, and clean exits wait for queued rows before
   finalizing files.
@@ -548,8 +556,8 @@ For each live-only venue:
    - any venue-specific websocket/depth overrides
 4. Send stdout/stderr to durable logs.
 5. Use a restart policy for crashes only; monitor restarts as data-gap events.
-6. Run one recorder per venue tree. The writer lock makes a second one fail at
-   start.
+6. Run one recorder per venue tree, or per category of it. The writer lock
+   makes a second one fail at start.
 7. Alert when no Avro file has grown recently for an expected live market.
 8. Alert on active `STARTNS.avro` files that are older than the current UTC day
    unless a recorder still has them open.

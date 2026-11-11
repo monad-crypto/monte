@@ -375,6 +375,15 @@ def _git_command(host_config: HostDeployConfig) -> str:
     return f"GIT_SSH_COMMAND={shlex.quote(host_config.git_ssh_command)} git"
 
 
+# Units that recorded spot and perp in one process, before each category got
+# its own unit (see `CATEGORY_RECORDERS` in services.py).
+COMBINED_CATEGORY_RECORDER_UNITS = (
+    "algo-mm-recorder-binance.service",
+    "algo-mm-recorder-bybit.service",
+    "algo-mm-recorder-okx.service",
+)
+
+
 def _install_services_command(
     host_config: HostDeployConfig,
     services_config: DeploymentConfig,
@@ -388,11 +397,18 @@ def _install_services_command(
         shlex.quote(service.unit_name)
         for service in services_config.recorders
     )
-    # Recorder units were named algo-mm-capture-<venue>.service. Stop and
-    # remove those first: a renamed unit started beside its old twin would
-    # fail on the archive lock the old one still holds.
+    # Recorder units were named algo-mm-capture-<venue>.service, and the
+    # venues that now record each category in its own unit had one unit for
+    # both. Stop and remove those first: a replacement started beside its old
+    # twin would fail on the archive lock the old one still holds.
+    configured_units = {service.unit_name for service in services_config.recorders}
+    combined_units = " ".join(
+        f"/etc/systemd/system/{unit}"
+        for unit in COMBINED_CATEGORY_RECORDER_UNITS
+        if unit not in configured_units
+    )
     retire_legacy_units = (
-        "for unit in /etc/systemd/system/algo-mm-capture-*.service; do "
+        f"for unit in /etc/systemd/system/algo-mm-capture-*.service {combined_units}; do "
         '[ -e "$unit" ] || continue; '
         f'{become}systemctl disable --now "$(basename "$unit")" && {become}rm -f "$unit"; '
         f"done && {become}systemctl daemon-reload"

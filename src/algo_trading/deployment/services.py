@@ -283,10 +283,20 @@ def validate_deployment(
             errors.append("viewer_service.book_depth must be positive")
 
     seen_units: set[str] = set()
+    seen_categories: dict[tuple[str, str], str] = {}
     for service in config.recorders:
         if service.unit_name in seen_units:
             errors.append(f"duplicate recorder unit {service.unit_name}")
         seen_units.add(service.unit_name)
+
+        category_env = CATEGORY_RECORDERS.get(service.binary)
+        if category_env is not None:
+            category = (service.extra_env or {})[category_env]
+            other = seen_categories.setdefault((service.binary, category), service.name)
+            if other != service.name:
+                errors.append(
+                    f"{service.name} and {other} both record {service.binary} {category}"
+                )
 
         bin_paths = [
             repo_root
@@ -810,6 +820,18 @@ _RENAMED_RECORDER_BINARIES = {
 }
 
 
+# Recorders that record spot and perp markets over separate connections, and
+# the variable that picks the one category a process records. Each category
+# runs as its own unit: in one process, a connection that ended in one
+# category left the other keeping the process alive, so systemd never
+# restarted it and the first category went unrecorded for days.
+CATEGORY_RECORDERS = {
+    "binance_recorder": "BINANCE_CATEGORY",
+    "bybit_recorder": "BYBIT_CATEGORY",
+    "okx_recorder": "OKX_CATEGORY",
+}
+
+
 def _recorder_service_from_dict(data: JsonObject) -> RecorderService:
     if not isinstance(data, dict):
         raise ValueError("recorders entries must be JSON objects")
@@ -829,6 +851,12 @@ def _recorder_service_from_dict(data: JsonObject) -> RecorderService:
     extra_env = data.get("extra_env")
     if extra_env is not None and not isinstance(extra_env, dict):
         raise ValueError("recorder extra_env must be an object")
+    category_env = CATEGORY_RECORDERS.get(binary)
+    if category_env is not None and (extra_env or {}).get(category_env) not in ("spot", "perp"):
+        raise ValueError(
+            f"recorder {name}: {binary} records one category per unit; "
+            f"set extra_env.{category_env} to spot or perp"
+        )
     return RecorderService(
         name=name,
         binary=binary,

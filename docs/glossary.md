@@ -24,11 +24,12 @@ commit messages. Use these terms; do not introduce synonyms.
 
 ## Market Data Recording
 
-**Recorder**: the long-running process, one per venue, that subscribes to a
-venue, writes segments, and publishes the live stream. **Recording** is what
-it does. In code: the `<venue>_recorder` binaries in `market_data_recorder`,
-run as `algo-mm-recorder-<venue>.service` units listed under `recorders` in
-the deployment config.
+**Recorder**: the long-running process, one per venue (one per category for
+Binance, Bybit, and OKX), that subscribes to a venue, writes segments, and
+publishes the live stream. **Recording** is what it does. In code: the
+`<venue>_recorder` binaries in `market_data_recorder`, run as
+`algo-mm-recorder-<venue>.service` units (`algo-mm-recorder-<venue>-spot` and
+`-perp` for those three) listed under `recorders` in the deployment config.
 Replaces: listener, capture writer, capture service, market data writer,
 feed writer, `*_market_data_writer`, and, for Kuru, Perpl, and Drake,
 `kuru_historical_market_data_writer`, `perpl_backfill`, `drake_backfill`

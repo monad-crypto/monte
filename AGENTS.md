@@ -71,6 +71,11 @@
   earlier segment where that run stopped and starts a new one where the restart
   began, so the gap shows in the names. Recorders finalize their open segments on SIGINT and
   SIGTERM, and on start finalize any segment a crashed run left open.
+- A recorder must exit with an error whenever a connection it records from
+  ends, including on a websocket Close frame, so the service manager restarts
+  it. Do not run several connections in one process where one can end while
+  another keeps the process alive: give each its own unit, as Binance, Bybit,
+  and OKX do per category.
 - Order-by-order venues must also write a full book snapshot every minute,
   in their own snapshot stream (so also one segment per window), so replay can
   seed close to any start time.

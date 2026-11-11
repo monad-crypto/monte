@@ -80,31 +80,65 @@
       }
     },
     {
-      "name": "binance",
+      "name": "binance-spot",
       "binary": "binance_recorder",
       "config_env": "BINANCE_MARKET_DATA_CONFIG",
       "config_path": "/srv/algo-mm/crates/market_data/config/binance-market-data.json",
       "extra_env": {
-        "SEGMENT_SECONDS": "900"
+        "SEGMENT_SECONDS": "900",
+        "BINANCE_CATEGORY": "spot"
       }
     },
     {
-      "name": "bybit",
+      "name": "binance-perp",
+      "binary": "binance_recorder",
+      "config_env": "BINANCE_MARKET_DATA_CONFIG",
+      "config_path": "/srv/algo-mm/crates/market_data/config/binance-market-data.json",
+      "extra_env": {
+        "SEGMENT_SECONDS": "900",
+        "BINANCE_CATEGORY": "perp"
+      }
+    },
+    {
+      "name": "bybit-spot",
       "binary": "bybit_recorder",
       "config_env": "BYBIT_MARKET_DATA_CONFIG",
       "config_path": "/srv/algo-mm/crates/market_data/config/bybit-market-data.json",
       "extra_env": {
-        "SEGMENT_SECONDS": "900"
+        "SEGMENT_SECONDS": "900",
+        "BYBIT_CATEGORY": "spot"
       }
     },
     {
-      "name": "okx",
+      "name": "bybit-perp",
+      "binary": "bybit_recorder",
+      "config_env": "BYBIT_MARKET_DATA_CONFIG",
+      "config_path": "/srv/algo-mm/crates/market_data/config/bybit-market-data.json",
+      "extra_env": {
+        "SEGMENT_SECONDS": "900",
+        "BYBIT_CATEGORY": "perp"
+      }
+    },
+    {
+      "name": "okx-spot",
       "binary": "okx_recorder",
       "config_env": "OKX_MARKET_DATA_CONFIG",
       "config_path": "/srv/algo-mm/crates/market_data/config/okx-market-data.json",
       "extra_env": {
         "SEGMENT_SECONDS": "900",
-        "AVRO_ZSTD_LEVEL": "19"
+        "AVRO_ZSTD_LEVEL": "19",
+        "OKX_CATEGORY": "spot"
+      }
+    },
+    {
+      "name": "okx-perp",
+      "binary": "okx_recorder",
+      "config_env": "OKX_MARKET_DATA_CONFIG",
+      "config_path": "/srv/algo-mm/crates/market_data/config/okx-market-data.json",
+      "extra_env": {
+        "SEGMENT_SECONDS": "900",
+        "AVRO_ZSTD_LEVEL": "19",
+        "OKX_CATEGORY": "perp"
       }
     },
     {

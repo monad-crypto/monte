@@ -153,6 +153,40 @@ class DeploymentHostsTests(unittest.TestCase):
         self.assertIn(start, install_command(True))
         self.assertNotIn("algo-mm-live-viewer", install_command(False))
 
+    def test_install_retires_combined_category_units_before_the_split_ones_start(self) -> None:
+        recorders = [
+            {
+                "name": f"binance-{category}",
+                "binary": "binance_recorder",
+                "extra_env": {"BINANCE_CATEGORY": category},
+            }
+            for category in ("spot", "perp")
+        ]
+        plan = build_host_deploy_plan(
+            host_config=HostDeployConfig.from_dict({"host": "example.invalid"}),
+            services_config=DeploymentConfig.from_dict(
+                {"repo_path": "/srv/algo-mm", "recorders": recorders}
+            ),
+            services_config_path="production-services.json",
+        )
+        install = next(
+            action.argv[-1]
+            for action in plan.actions
+            if action.description == "generate and install systemd services"
+        )
+
+        # The combined unit holds the whole Binance archive, so the split
+        # units would fail on its lock until it is stopped.
+        retire = install.index("/etc/systemd/system/algo-mm-recorder-binance.service ")
+        self.assertIn("/etc/systemd/system/algo-mm-recorder-okx.service", install)
+        self.assertLess(
+            retire,
+            install.index(
+                "systemctl enable algo-mm-recorder-binance-spot.service "
+                "algo-mm-recorder-binance-perp.service"
+            ),
+        )
+
     def test_host_config_rejects_the_renamed_enable_capture_services_key(self) -> None:
         with self.assertRaisesRegex(ValueError, "renamed to enable_recorders"):
             HostDeployConfig.from_dict(

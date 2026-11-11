@@ -170,6 +170,7 @@ class DeploymentServicesTests(unittest.TestCase):
                                 "binary": "okx_recorder",
                                 "config_env": "OKX_MARKET_DATA_CONFIG",
                                 "config_path": "/srv/algo-mm/config/okx.json",
+                                "extra_env": {"OKX_CATEGORY": "spot"},
                             }
                         ],
                     }
@@ -207,6 +208,37 @@ class DeploymentServicesTests(unittest.TestCase):
                 DeploymentConfig.from_dict(
                     {"repo_path": "/srv/algo-mm", "recorders": [{"name": "x", "binary": old}]}
                 )
+
+    def test_config_requires_one_category_per_spot_and_perp_recorder(self) -> None:
+        for extra_env in (None, {}, {"BYBIT_CATEGORY": "linear"}):
+            with self.assertRaisesRegex(ValueError, "set extra_env.BYBIT_CATEGORY to spot or perp"):
+                DeploymentConfig.from_dict(
+                    {
+                        "repo_path": "/srv/algo-mm",
+                        "recorders": [
+                            {"name": "bybit", "binary": "bybit_recorder", "extra_env": extra_env}
+                        ],
+                    }
+                )
+
+    def test_validate_rejects_two_units_recording_one_category(self) -> None:
+        config = DeploymentConfig.from_dict(
+            {
+                "repo_path": "/srv/algo-mm",
+                "recorders": [
+                    {
+                        "name": name,
+                        "binary": "binance_recorder",
+                        "extra_env": {"BINANCE_CATEGORY": "perp"},
+                    }
+                    for name in ("binance-perp", "binance-usdm")
+                ],
+            }
+        )
+
+        errors = validate_deployment(config, repo_root=".")
+
+        self.assertIn("binance-usdm and binance-perp both record binance_recorder perp", errors)
 
     def test_stats_job_rejects_the_renamed_signal_dump_binary_key(self) -> None:
         with self.assertRaisesRegex(ValueError, "renamed to signal_sampling_binary"):
