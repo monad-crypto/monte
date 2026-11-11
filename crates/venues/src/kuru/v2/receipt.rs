@@ -238,6 +238,15 @@ pub(in crate::kuru) fn events_from_receipt(
         }
     }
     drop(slots);
+    if let Some(reason) = results
+        .as_ref()
+        .and_then(|_| relayed_intent_failure(ctx, receipt))
+    {
+        return legs
+            .iter()
+            .map(|leg| leg.rejected(receipt.timestamp, reason.clone(), receipt.tx_hash.clone()))
+            .collect();
+    }
     let Some(results) = results else {
         let batch = legs.len() > 1;
         return legs
@@ -257,4 +266,45 @@ pub(in crate::kuru) fn events_from_receipt(
             leg_events(params, receipt, leg, kind, &results)
         })
         .collect()
+}
+
+/// Topic of the event Kuru Relay's wrapper logs when a wallet intent inside a
+/// successful transaction fails; its data is the ABI-encoded revert bytes.
+/// Seen from `0xd32edf6642d917dbbe7b8bf8e5d6f5df6a9fff58` on mainnet.
+pub(in crate::kuru) const RELAYED_INTENT_FAILED_TOPIC0: &str =
+    "0xbe877e9fd96672907d8df80a513570f0220a522480acbe4c0e8b2c63af9fbec2";
+
+/// Prefixes the decoded error of an intent Relay's wrapper caught.
+pub(in crate::kuru) const INTENT_FAILED_REASON: &str = "intent failed";
+
+/// Why our intent failed inside a successful Relay transaction, if it did:
+/// the wrapper logged a failure and our market logged nothing. An intent
+/// that runs always leaves a market record, even a no-op's sentinel, so a
+/// failure logged beside one belongs to some other bundled operation.
+fn relayed_intent_failure(ctx: &Kuru2Context, receipt: &KuruTransactionReceipt) -> Option<String> {
+    let ours_ran = receipt
+        .logs
+        .iter()
+        .any(|log| log.address.eq_ignore_ascii_case(&ctx.market_address));
+    if ours_ran {
+        return None;
+    }
+    let failure = receipt.logs.iter().find(|log| {
+        log.topic0
+            .eq_ignore_ascii_case(RELAYED_INTENT_FAILED_TOPIC0)
+    })?;
+    // ABI `bytes`: offset, length, then the revert data.
+    let length = failure
+        .data
+        .get(32..64)
+        .and_then(word_to_u128)
+        .and_then(|length| usize::try_from(length).ok());
+    let error = length.and_then(|length| failure.data.get(64..64 + length));
+    Some(match error {
+        Some(error) => format!(
+            "{INTENT_FAILED_REASON}: {}",
+            revert::decode_revert_data(error)
+        ),
+        None => format!("{INTENT_FAILED_REASON}: undecodable failure"),
+    })
 }

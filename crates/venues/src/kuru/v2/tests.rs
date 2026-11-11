@@ -893,3 +893,116 @@ fn two_keys_keep_two_intents_in_flight() {
     );
     assert!(gap < std::time::Duration::from_millis(500), "{gap:?}");
 }
+
+/// Relay's wrapper logs a failed intent inside a successful transaction, as
+/// it did for `0x944f2a0a…` on 2026-11-11 (strategy 3, a sell with too little
+/// WETH free).
+fn relayed_failure_log(error: &[u8]) -> KuruTransactionLog {
+    let mut data = Vec::new();
+    push_word_u128(&mut data, 0x20);
+    push_word_u128(&mut data, error.len() as u128);
+    data.extend_from_slice(error);
+    data.resize(64 + error.len().div_ceil(32) * 32, 0);
+    KuruTransactionLog {
+        address: "0xd32edf6642d917dbbe7b8bf8e5d6f5df6a9fff58".to_owned(),
+        topic0: receipt::RELAYED_INTENT_FAILED_TOPIC0.to_owned(),
+        data,
+        log_index: Some("0x0".to_owned()),
+    }
+}
+
+#[test]
+fn a_relayed_intent_that_failed_rejects_every_leg_with_its_error() {
+    let context = context(&[(0, 100)]);
+    let params = params(&context);
+    let request = packed_transaction(
+        &params,
+        &context,
+        &[cancel("cancel", 100)],
+        &[
+            limit("replaces", Side::Sell, 0.0207, 1000.0),
+            limit("new", Side::Sell, 0.0208, 1000.0),
+        ],
+        &mut Vec::new(),
+    )
+    .unwrap()
+    .unwrap();
+    let logs = vec![relayed_failure_log(&function_selector(
+        "InsufficientBalance()",
+    ))];
+    let events = events_from_receipt(&request.pending, &receipt(true, logs), &params, &context);
+    let reasons: Vec<(&str, &str)> = events
+        .iter()
+        .map(|event| match event {
+            KuruOrderEvent::CancelRejected { reason, .. } => ("cancel", reason.as_str()),
+            KuruOrderEvent::Rejected { reason, .. } => ("submit", reason.as_str()),
+            other => panic!("unexpected {other:?}"),
+        })
+        .collect();
+    assert_eq!(
+        reasons,
+        [
+            ("cancel", "intent failed: InsufficientBalance()"),
+            ("submit", "intent failed: InsufficientBalance()"),
+            ("submit", "intent failed: InsufficientBalance()"),
+        ]
+    );
+    // Nothing happened: order 100 still rests, and the new slots are free.
+    assert_eq!(context.slots().order_in(0), Some(100));
+    assert_eq!(context.free_slots(), 61);
+}
+
+/// A failure the wrapper logged beside our market's records was some other
+/// bundled operation's: ours ran, and is read as usual.
+#[test]
+fn a_relayed_failure_beside_our_records_is_not_ours() {
+    let context = context(&[]);
+    let params = params(&context);
+    let request = packed_transaction(
+        &params,
+        &context,
+        &[],
+        &[limit("rests", Side::Buy, 0.0206, 1000.0)],
+        &mut Vec::new(),
+    )
+    .unwrap()
+    .unwrap();
+    let logs = vec![
+        relayed_failure_log(&function_selector("InsufficientBalance()")),
+        book_log(&[Book {
+            user: ACCOUNT,
+            slot: 0,
+            live: true,
+            is_buy: true,
+            outcome: 2,
+            price: 2_060_000,
+            size: 1000 * MON,
+            order_id: 300,
+            op: 0,
+        }]),
+    ];
+    let events = events_from_receipt(&request.pending, &receipt(true, logs), &params, &context);
+    assert!(matches!(
+        &events[..],
+        [KuruOrderEvent::Accepted { venue_order_id, .. }] if venue_order_id.as_str() == "300"
+    ));
+}
+
+/// A stale epoch Relay's wrapper caught is still the restart fatal.
+#[test]
+fn a_relayed_stale_authorization_epoch_is_fatal() {
+    let context = context(&[]);
+    let params = params(&context);
+    let request = packed_transaction(
+        &params,
+        &context,
+        &[],
+        &[limit("stale", Side::Buy, 0.0206, 1000.0)],
+        &mut Vec::new(),
+    )
+    .unwrap()
+    .unwrap();
+    let logs = vec![relayed_failure_log(&[0x09, 0xc0, 0x4c, 0x5a])];
+    let events = events_from_receipt(&request.pending, &receipt(true, logs), &params, &context);
+    assert!(revert::stale_authorization(&events, "0xfeed").is_some());
+}
