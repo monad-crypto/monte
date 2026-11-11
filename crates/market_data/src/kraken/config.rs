@@ -10,8 +10,9 @@ use tokio::time::Duration;
 
 const KRAKEN_DATA_DIR_NAME: &str = "kraken";
 const DEFAULT_WS_URL: &str = "wss://ws.kraken.com/v2";
-/// The deepest book Kraken's v2 book channel serves. A USDC/USD book holds
-/// a few hundred levels, so this is the whole book.
+/// The deepest book Kraken's v2 book channel serves. USDC/USD rests a few
+/// hundred levels, so this is its whole book; BTC/USD and ETH/USD rest at
+/// the subscription, so levels fall out of it and the recorder removes them.
 const DEFAULT_BOOK_DEPTH: usize = 1000;
 const BOOK_DEPTHS: &[usize] = &[10, 25, 100, 500, 1000];
 
@@ -133,13 +134,19 @@ struct KrakenMarketDataConfigMarket {
     qty_precision: u32,
 }
 
+/// What a run with no config file records: the checked-in config's pairs.
 fn default_markets() -> Vec<KrakenMarketDataConfigMarket> {
-    vec![KrakenMarketDataConfigMarket {
-        pair: "USDC/USD".to_string(),
-        symbol: None,
-        price_precision: 4,
+    let market = |pair: &str, symbol: &str, price_precision| KrakenMarketDataConfigMarket {
+        pair: pair.to_string(),
+        symbol: Some(symbol.to_string()),
+        price_precision,
         qty_precision: 8,
-    }]
+    };
+    vec![
+        market("USDC/USD", "USDCUSD", 4),
+        market("BTC/USD", "BTCUSD", 1),
+        market("ETH/USD", "ETHUSD", 2),
+    ]
 }
 
 fn parse_markets(config: KrakenMarketDataConfigFile) -> Result<Vec<MarketConfig>> {
@@ -185,19 +192,50 @@ mod tests {
         );
     }
 
+    /// Kraken's websocket v2 spells Bitcoin `BTC`, which the symbol and the
+    /// archive directory follow; its REST `AssetPairs` still says `XBT`.
     #[test]
-    fn the_checked_in_config_records_usdc_usd() {
+    fn the_checked_in_config_records_the_three_spot_pairs() {
         let raw = include_str!("../../config/kraken-market-data.json");
         let markets = parse_markets(serde_json::from_str(raw).unwrap()).unwrap();
+        let market = |pair: &str, symbol: &str, price| MarketConfig {
+            pair: pair.to_string(),
+            symbol: symbol.to_string(),
+            precision: Precision::new(price, 8).unwrap(),
+        };
         assert_eq!(
             markets,
-            vec![MarketConfig {
-                pair: "USDC/USD".to_string(),
-                symbol: "USDCUSD".to_string(),
-                precision: Precision::new(4, 8).unwrap(),
-            }]
+            vec![
+                market("USDC/USD", "USDCUSD", 4),
+                market("BTC/USD", "BTCUSD", 1),
+                market("ETH/USD", "ETHUSD", 2),
+            ]
         );
-        assert_eq!(markets[0].instrument(), "KRAKEN.USDCUSD");
-        assert_eq!(markets[0].market_dir(), "USDC-USD");
+        let described = markets
+            .iter()
+            .map(|market| (market.instrument(), market.market_dir()))
+            .collect::<Vec<_>>();
+        assert_eq!(
+            described,
+            vec![
+                ("KRAKEN.USDCUSD".to_string(), "USDC-USD".to_string()),
+                ("KRAKEN.BTCUSD".to_string(), "BTC-USD".to_string()),
+                ("KRAKEN.ETHUSD".to_string(), "ETH-USD".to_string()),
+            ]
+        );
+    }
+
+    /// A run with no config file records the same pairs.
+    #[test]
+    fn the_default_markets_match_the_checked_in_config() {
+        let raw = include_str!("../../config/kraken-market-data.json");
+        let checked_in = parse_markets(serde_json::from_str(raw).unwrap()).unwrap();
+        let defaults = parse_markets(KrakenMarketDataConfigFile {
+            websocket_url: None,
+            book_depth: None,
+            markets: default_markets(),
+        })
+        .unwrap();
+        assert_eq!(defaults, checked_in);
     }
 }

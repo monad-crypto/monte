@@ -178,6 +178,12 @@
     "HYPERLIQUID.SOLUSDCP": {
       "quantity_multiplier": 1
     },
+    "KRAKEN.BTCUSD": {
+      "quantity_multiplier": 1
+    },
+    "KRAKEN.ETHUSD": {
+      "quantity_multiplier": 1
+    },
     "KRAKEN.USDCUSD": {
       "quantity_multiplier": 1
     },

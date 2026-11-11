@@ -33,7 +33,7 @@ class MetadataCheckTests(unittest.TestCase):
     def test_real_catalog_covers_all_configured_markets(self):
         markets = checker.configured_markets(checker.CONFIG)
         expected = checker.catalog_multipliers(checker.CONFIG / 'instrument-metadata.json')
-        self.assertEqual(len(markets), 103)
+        self.assertEqual(len(markets), 105)
         self.assertTrue({m.instrument for m in markets} <= expected.keys())
         self.assertEqual(expected['OKX.XAUUSDTP'], Decimal('0.001'))
         self.assertTrue({m.exchange for m in markets} <= checker.FETCHERS.keys())
@@ -104,6 +104,19 @@ class MetadataCheckTests(unittest.TestCase):
                 sources.kraken(FakeClient({'error': [], 'result': {'USDCUSD': {**row, **changed}}}), market, {})
         with self.assertRaises(CheckError):
             sources.kraken(FakeClient({'error': ['EGeneral:Internal error'], 'result': {}}), market, {})
+
+    def test_kraken_resolves_the_rest_spelling_of_bitcoin(self):
+        # Kraken's websocket v2 subscribes to BTC/USD; AssetPairs still calls
+        # the same pair XBT/USD, so matching on the config pair finds nothing.
+        row = {'altname': 'XBTUSD', 'wsname': 'XBT/USD', 'lot': 'unit',
+               'pair_decimals': 1, 'lot_decimals': 8}
+        market = {'pair': 'BTC/USD', 'symbol': 'BTCUSD', 'price_precision': 1, 'qty_precision': 8}
+        payload = {'error': [], 'result': {'XXBTZUSD': row}}
+        self.assertEqual(sources.kraken_wsname('BTC/USD'), 'XBT/USD')
+        self.assertEqual(sources.kraken_wsname('ETH/USD'), 'ETH/USD')
+        self.assertEqual(sources.kraken(FakeClient(payload), market, {}).multiplier, 1)
+        with self.assertRaises(CheckError):
+            sources.kraken(FakeClient(payload), {**market, 'price_precision': 2}, {})
 
     def test_hyperliquid_builder_dex_and_spot_identity(self):
         client = FakeClient({'universe': [{'name': 'xyz:GOLD', 'szDecimals': 4}]})

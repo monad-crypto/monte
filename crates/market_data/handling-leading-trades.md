@@ -16,8 +16,8 @@ The conclusion from the sampled MON data is:
 - Enable local leading-trade handling for `BINANCE`, `BYBIT`, `LIGHTER`, and
   `OKX`, where trades often lead the next matching book reduction, and for
   `HELLOTRADE`, measured separately on BTC (see
-  [HelloTrade](#hellotrade)), and `KRAKEN`, measured on USDC/USD (see
-  [Kraken](#kraken)).
+  [HelloTrade](#hellotrade)), and `KRAKEN`, measured on each of USDC/USD,
+  BTC/USD and ETH/USD (see [Kraken](#kraken)).
 - Leave it disabled for `COINBASE` and `HYPERLIQUID`, where the observed
   relationship is less consistently a clean leading-trade pattern.
 - It is not needed for order-by-order venues such as `KURU` and `PERPL`, where
@@ -216,16 +216,25 @@ The samples are small, about a minute each, because HelloTrade trades rarely.
 
 ### Kraken
 
-Kraken has no MON market, so it was measured on `KRAKEN.USDCUSD`, the pair it
-is recorded for, over every trade in about 25 minutes the recorder archived on
-2026-11-11 from 05:29 UTC. Each trade was matched to the book change, on the
-level the aggressor took, that reduced it by exactly the traded quantity.
-Every trade had one.
+Kraken has no MON market, so it was measured on the three pairs it records.
+Each trade was matched to the book change, on the level the aggressor took,
+that reduced it by exactly the traded quantity.
 
 | Sample | Trade leads exact/batch | Partial next decrease | Already zero before trade | p10 ms | p50 ms | p90 ms |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
 | `KRAKEN.USDCUSD` recording, 2026-11-11 05:29-05:54 UTC | 108 | 0 | 0 | 0.1 | 0.1 | 1.9 |
+| `KRAKEN.BTCUSD` recording, 2026-11-11 13:06-13:09 UTC | 144 | 100 | 0 | 0.1 | 0.2 | 5.8 |
+| `KRAKEN.ETHUSD` recording, 2026-11-11 13:06-13:09 UTC | 71 | 10 | 0 | 0.1 | 0.1 | 4.4 |
 
-The book change always arrived after the trade, by at most 3.4 ms, and Kraken
-stamped the two with the same timestamp. So Kraken is enabled with the
+No trade on any of the three came after the change that showed it, and none
+hit a level the book had already emptied. The change followed within 3.4 ms on
+USDC/USD, 22.2 ms on BTC/USD and 6.0 ms on ETH/USD, and Kraken stamps the
+trade and the change with the same timestamp. So Kraken is enabled with the
 leading-trade venues, and the simulator's level queue gives it no book lead.
+
+BTC/USD's partial column is the one number that does not look like the others.
+It is the cost of measuring a busy level: a join or cancel landing between the
+trade and the change leaves the next decrease inexact, so the match is noisier
+there, not the ordering. What would argue against enabling the venue is a
+trade arriving after its change, or against a level already emptied, and
+neither happened once in the three samples.

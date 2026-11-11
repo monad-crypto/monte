@@ -98,11 +98,21 @@ def coinbase(client: Client, market: dict, config: dict) -> Observation:
     return Observation(ONE, 'API spot identity; quantity is base units')
 
 
+# Kraken's websocket v2 uses the common ticker, while REST AssetPairs still
+# reports Kraken's own spelling in `wsname`: the v2 BTC/USD is XBT/USD there.
+KRAKEN_REST_BASE = {'BTC': 'XBT'}
+
+
+def kraken_wsname(pair: str) -> str:
+    base, _, quote = str(pair).partition('/')
+    return f'{KRAKEN_REST_BASE.get(base, base)}/{quote}'
+
+
 def kraken(client: Client, market: dict, config: dict) -> Observation:
     payload = client.json('https://api.kraken.com/0/public/AssetPairs')
     require(isinstance(payload, dict) and payload.get('error') == [] and isinstance(payload.get('result'), dict),
             f'Kraken AssetPairs failed: {payload.get("error") if isinstance(payload, dict) else payload!r}')
-    row = unique(list(payload['result'].values()), 'wsname', market['pair'])
+    row = unique(list(payload['result'].values()), 'wsname', kraken_wsname(market['pair']))
     equal(row.get('lot'), 'unit', 'lot unit')
     # The recorder verifies Kraken's book checksum at these precisions, so a
     # change fails every book message rather than just mis-scaling one.

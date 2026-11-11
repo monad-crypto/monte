@@ -309,11 +309,17 @@ recording the simulation fixtures cut from.
   sent five-level images instead; the simulator reads those as images.
 - Lighter. It sends changes after its trades: 2,589 of 2,592 matched BTC
   trades came first, their changes within 143 ms.
-- Kraken. It sends changes after its trades: all 108 matched USDC/USD
-  trades came first, their changes within 3.4 ms, 0.1 ms at the median.
-  Kraken records no BTC or MON market, so those are from 25 minutes of
-  `KRAKEN.USDCUSD` on 2026-11-11 from 05:29 UTC
-  ([Kraken](../market_data/handling-leading-trades.md#kraken)).
+- Kraken, spot. It sends changes after its trades, on every pair it records:
+  of 439 matched trades across USDC/USD, BTC/USD and ETH/USD, none came after
+  the change that showed it and none hit an already-empty level. Changes
+  followed within 3.4 ms on USDC/USD, 22.2 ms on BTC/USD and 6.0 ms on
+  ETH/USD, 0.2 ms or less at the median. Kraken has no MON market, so those
+  are from USDC/USD on 2026-11-11 from 05:29 UTC and BTC/USD and ETH/USD the
+  same day from 13:06
+  ([Kraken](../market_data/handling-leading-trades.md#kraken)). BTC/USD and
+  ETH/USD rest at the subscribed 1,000 levels a side, so the recorder drops
+  the level that fell out of depth on about a third of its book messages and
+  archives a removal for it; a replayed book matches the one it verified.
 - Coinbase. It sends changes, and its book leads: 436 of 598 matched BTC-USD
   trades came after the change that showed them, by 14 ms at the median and
   under 90 ms for 99 in 100; 29% and 40% in 70 seconds of BTC-USD and ETH-USD

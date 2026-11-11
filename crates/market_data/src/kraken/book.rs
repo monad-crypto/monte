@@ -342,28 +342,66 @@ mod tests {
         assert_eq!(book.image().0.len(), 1);
     }
 
-    /// The checksum Kraken sent with every book message of a recorded
-    /// session matches the book built from the messages before it.
-    #[test]
-    fn the_checksum_matches_kraken_over_a_recorded_session() {
-        let messages = include_str!("../../../../tests/fixtures/kraken/messages.jsonl");
-        let mut book = Book::new(usdc(), 1000);
-        let mut verified = 0;
+    /// Replay a recorded session as the recorder does, one book a symbol at
+    /// the subscribed depth. Returns the messages verified against Kraken's
+    /// checksum and the levels dropped for falling outside that depth.
+    fn verify_session(messages: &str, markets: &[(&str, Precision)]) -> (usize, usize) {
+        let mut books = markets
+            .iter()
+            .map(|(symbol, precision)| (*symbol, Book::new(*precision, 1000)))
+            .collect::<std::collections::HashMap<_, _>>();
+        let (mut verified, mut dropped) = (0, 0);
         for line in messages.lines() {
             let Some(message) = super::super::parse_book_message(line).unwrap() else {
                 continue;
             };
             for data in message.data {
+                let book = books
+                    .get_mut(data.symbol.as_str())
+                    .unwrap_or_else(|| panic!("a configured symbol, got {}", data.symbol));
                 let levels = data.levels(book.precision()).unwrap();
-                if message.snapshot {
-                    book.reset(&levels);
+                dropped += if message.snapshot {
+                    book.reset(&levels)
                 } else {
-                    book.apply(&levels);
+                    book.apply(&levels)
                 }
+                .len();
                 assert_eq!(book.checksum(), data.checksum, "after {line}");
                 verified += 1;
             }
         }
+        (verified, dropped)
+    }
+
+    /// The checksum Kraken sent with every book message of a recorded
+    /// session matches the book built from the messages before it.
+    #[test]
+    fn the_checksum_matches_kraken_over_a_recorded_session() {
+        let (verified, dropped) = verify_session(
+            include_str!("../../../../tests/fixtures/kraken/messages.jsonl"),
+            &[("USDC/USD", usdc())],
+        );
         assert!(verified >= 50, "verified {verified} messages");
+        // The pair rests a few hundred levels, well inside the subscription,
+        // so nothing ever falls out of it.
+        assert_eq!(dropped, 0);
+    }
+
+    /// The deep books, which differ from USDC/USD twice over: a price at one
+    /// or two decimals has no leading zero for the checksum to strip, and
+    /// each side rests at the subscribed depth, so a level falls out of it on
+    /// about a third of the messages because Kraken sends the level that
+    /// replaced it and not the one that left.
+    #[test]
+    fn the_checksum_matches_kraken_on_books_at_the_subscribed_depth() {
+        let (verified, dropped) = verify_session(
+            include_str!("../../../../tests/fixtures/kraken/messages_btc_eth.jsonl"),
+            &[
+                ("BTC/USD", Precision::new(1, 8).unwrap()),
+                ("ETH/USD", Precision::new(2, 8).unwrap()),
+            ],
+        );
+        assert!(verified >= 500, "verified {verified} messages");
+        assert!(dropped >= 100, "dropped {dropped} levels");
     }
 }

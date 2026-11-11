@@ -177,7 +177,11 @@ The live publisher also emits aggressor side.
 
 Kraken recording uses the public spot websocket v2 endpoint,
 `wss://ws.kraken.com/v2`, from `kraken_recorder` with
-`config/kraken-market-data.json` (currently USDC/USD). It subscribes to:
+`config/kraken-market-data.json` (currently USDC/USD, BTC/USD and ETH/USD).
+Kraken's websocket v2 spells Bitcoin `BTC`, so the instrument is
+`KRAKEN.BTCUSD` and the archive directory `BTC-USD`; its REST `AssetPairs`
+still reports the same pair as `XBT/USD`, which the instrument metadata check
+maps. It subscribes to:
 
 - `book` at depth 1000 (`KRAKEN_BOOK_DEPTH` or the config's `book_depth`
   selects 10, 25, 100, 500 or 1000), with a snapshot;
@@ -217,7 +221,10 @@ decimals.
 - An `L2Update` row is an update that verified: its levels as sent, the new
   aggregate quantity at each price with zero removing the level, then a
   removal for each level that fell outside the subscribed depth, which Kraken
-  does not send.
+  does not send. USDC/USD rests a few hundred levels and never reaches the
+  subscription, so this adds nothing there; BTC/USD and ETH/USD rest at the
+  full 1000 a side, where about a third of the messages bring a level in and
+  leave the recorder to drop the one it displaced.
 - An update that fails its checksum is not archived or published. The
   recorder resubscribes the book and ignores its updates until the new
   snapshot, which resets it. Three mismatches with no verified update between

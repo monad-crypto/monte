@@ -88,8 +88,8 @@ The centralized venues differ mainly in whether a listener that joins late
 ever gets a book image. The table groups them that way: a venue snapshot in
 every book message, an image every minute, or a venue snapshot on subscribe
 only. An image is only as deep as the subscription (whole book on Coinbase
-and Lighter, the whole USDC/USD book at Kraken's depth 1000, top 20 on
-Hyperliquid), so "every message" does not mean "whole book"; see
+and Lighter, 1,000 levels a side on Kraken, top 20 on Hyperliquid), so "every
+message" does not mean "whole book"; see
 [How far a book reaches](#how-far-a-book-reaches).
 
 | Venue | Venue channels | Book messages | Book image sent | Book msgs/s | Trades/msg |
@@ -99,13 +99,13 @@ Hyperliquid), so "every message" does not mean "whole book"; see
 | Hyperliquid | `l2Book`, `bbo`, and `trades` | A venue snapshot of the top 20 levels a side, every time. `bbo` reaches listeners as a status message with no prices | Every book message | About 4 on ETH, 2 on MON | Several |
 | Binance | `<symbol>@depth@100ms` and `<symbol>@trade`, with a REST depth snapshot (`<symbol>@depth20@100ms` with `book_stream: partial`, and before the diff stream) | Level deltas against the REST snapshot; the recorder adds an image of its whole book every minute (the partial stream: a venue snapshot of the top 20 levels a side, every time) | On start, after a lost diff, and every minute (partial: every book message) | At most 10; about 9 on ETH perp, 3 on MON perp, measured on the partial stream | One |
 | Bybit | `orderbook.<depth>.<symbol>` at depths 1, 50, 200 and 1000, and `publicTrade.<symbol>` | Each depth: one venue snapshot, then level deltas. The recorder merges the depths into one book and records the level changes to it, plus an image of it every minute. Before 2026-10-29: `orderbook.50` alone | On start, when a depth deeper than 1 restarts, and every minute (before 2026-10-29: on subscribe only) | About 65 merged changes on BTC perp, 50 on ETH perp, 12 on MON perp | Several |
-| Kraken | `book` at depth 1000 and `trade` | One venue snapshot of the whole book, then level changes, one level a message. Every book message carries a CRC32 of the top ten levels a side; the recorder verifies its book against it and adds an image of that book every minute | On subscribe and every minute | About 2.7 on USDC/USD | Usually one; 2 of 99 messages in the 30 minutes sampled carried more, up to 20 |
+| Kraken | `book` at depth 1000 and `trade` | One venue snapshot of the book at that depth, then level changes, one or two levels a message. Every book message carries a CRC32 of the top ten levels a side; the recorder verifies its book against it and adds an image of that book every minute | On subscribe and every minute | About 123 on BTC, 112 on ETH, 4 on USDC | Several on BTC, where a third of the messages carry more than one, up to 17; usually one on ETH and USDC |
 | Coinbase | `level2`, `market_trades`, and `heartbeats` | One venue snapshot of the whole book, then level deltas. The venue guarantees delivery of book updates | On subscribe only | About 15 on ETH, 4 on MON | Several, batched on a short interval |
 | Lighter | `order_book/{market_index}` and `trade/{market_index}` | One venue snapshot of the book, not capped by the subscription, then level deltas | On subscribe only | About 15 on ETH, 1 on MON | Several, with liquidations in the same message |
 | OKX | `books` and `trades` | One venue snapshot of 400 levels a side, then level deltas. Before 2026-07-04 the recorder used `books5`: a venue snapshot of 5 levels a side every time | On subscribe only | About 10 on ETH swap, 3 on MON swap | Several |
 
 Rates are from 2026-10-24 recordings, except Bybit's (its merged recorder on
-2026-10-29) and Kraken's (USDC/USD on 2026-11-11). A recorder restart also
+2026-10-29) and Kraken's (2026-11-11). A recorder restart also
 resubscribes, which brings a new venue snapshot; see
 [How each venue seeds](../architecture/market-data-feeds.md#how-each-venue-seeds).
 
@@ -174,6 +174,7 @@ from the midpoint:
 | Bybit spot | 1,000, about 75 to 90 bps | 1,000, about 105 to 145 bps | 321 bids and 1,000 asks; bids reach about 9,900 bps |
 | Coinbase | about 20,500; bids reach near zero | 6,500 bids and 13,100 asks; bids reach near zero | 450 bids and 800 asks; bids reach about 7,700 bps |
 | Hyperliquid perp | 20, about 2 bps | 20, about 8 bps | 20, about 15 to 19 bps |
+| Kraken | 1,000, about 330 bps on the bid and 900 on the ask | 1,000, about 1,500 bps on the bid and 2,050 on the ask | Not recorded |
 | Lighter perp | 385 or more, 1,200 bps or more | 290 or more, 500 bps or more | 22 or more, 460 bps or more |
 | OKX swap | 400, about 7 bps | 400, about 17 bps | 400, about 2,100 to 2,800 bps |
 | OKX spot | 400, about 16 to 21 bps | 400, about 32 to 37 bps | 340 to 400, about 4,500 to 9,500 bps |
@@ -185,11 +186,12 @@ Where the figures come from:
 - Lighter: sent no venue snapshot in the window, so only levels that changed
   are counted; lower bounds.
 - Bybit: its merged recorder's minute images on 2026-10-29.
-- Kraken: records only USDC/USD, which the per-symbol columns have no room
-  for. Its minute images on 2026-11-11, 05:29 to 06:00 UTC, held 114 to 117
-  bids and 112 to 113 asks around a 0.99965 midpoint; bids reach near zero and
-  asks past $2,500,000, so most of the tail is far outside any cap. The
-  subscription is depth 1000, well past what the pair rests.
+- Kraken: the recorder's minute images on 2026-11-11, BTC and ETH at 13:06
+  UTC and USDC/USD from 05:29. BTC and ETH rest at the subscribed 1,000 levels
+  a side, so those counts are the subscription rather than the book. It also
+  records USDC/USD, which the per-symbol columns have no room for: about 115
+  bids and 110 asks around a 0.9997 midpoint, bids reaching near zero and asks
+  past $2,500,000, so most of that tail is far outside any cap.
 - Binance: the recorder's minute images, 22:00 to 22:30 UTC on 2026-10-28.
   Past the REST snapshot's 1,000 levels an image holds only levels a diff has
   set since, so counts and reach there are lower bounds. Partial-stream
@@ -200,9 +202,9 @@ What the Engine keeps:
 
 - Replay and the strategy keep a level venue's book only within
   `max_book_depth_bps` of the midpoint, 200 bps by default; see
-  [Feed settings](strategies/README.md#feed-settings). Binance books,
-  Kraken's USDC/USD book, and Coinbase, Lighter, and OKX MON books, are
-  therefore much shallower than the venue sends.
+  [Feed settings](strategies/README.md#feed-settings). Binance and Kraken
+  books, and Coinbase, Lighter, and OKX MON books, are therefore much
+  shallower than the venue sends.
 - Databento resolves to `SourceExchange::Other`: not capped, does not wait
   for a book image, applies no trade to its book.
 - HelloTrade: not capped, but waits for a book image and applies leading

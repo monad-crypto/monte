@@ -8,6 +8,10 @@ use std::fs;
 /// A recorded Kraken session: a USDC/USD book snapshot, 30 seconds of its
 /// updates with their checksums, and its trades.
 const MESSAGES: &str = include_str!("../../../../tests/fixtures/kraken/messages.jsonl");
+/// The same for BTC/USD and ETH/USD, whose books rest at the subscribed
+/// depth so the recorder drops levels Kraken does not remove.
+const DEEP_MESSAGES: &str =
+    include_str!("../../../../tests/fixtures/kraken/messages_btc_eth.jsonl");
 const PAIR: &str = "USDC/USD";
 
 fn temp_root(name: &str) -> PathBuf {
@@ -20,7 +24,19 @@ fn temp_root(name: &str) -> PathBuf {
     root
 }
 
+fn market(pair: &str, symbol: &str, price_precision: u32) -> MarketConfig {
+    MarketConfig {
+        pair: pair.to_string(),
+        symbol: symbol.to_string(),
+        precision: Precision::new(price_precision, 8).unwrap(),
+    }
+}
+
 fn test_app(root: &std::path::Path) -> App {
+    test_app_for(root, vec![market(PAIR, "USDCUSD", 4)])
+}
+
+fn test_app_for(root: &std::path::Path, markets: Vec<MarketConfig>) -> App {
     let schema = Box::leak(Box::new(
         Schema::parse_str(include_str!("../../schemas/kraken_market_event.avsc")).unwrap(),
     ));
@@ -31,11 +47,7 @@ fn test_app(root: &std::path::Path) -> App {
         segment_duration: Some(Duration::from_secs(900)),
         avro_codec: AvroCodecChoice::Null,
         book_depth: 1000,
-        markets: vec![MarketConfig {
-            pair: PAIR.to_string(),
-            symbol: "USDCUSD".to_string(),
-            precision: Precision::new(4, 8).unwrap(),
-        }],
+        markets,
     };
     App::new(config, schema).unwrap()
 }
@@ -71,69 +83,131 @@ fn the_archive_replays_to_the_book_the_recorder_verified() {
         let events = market.sequence_number as usize;
         app.close_writers().unwrap();
 
-        let now = now_timestamp_ns().unwrap();
-        let packets = crate::replay::load_kraken_test_packets(
-            &root,
-            &InstrumentId::from("KRAKEN.USDCUSD"),
-            (now - 3_600_000_000_000) as u64,
-            (now + 60_000_000_000) as u64,
-        )
-        .unwrap();
-        assert_eq!(packets.len(), events, "one packet per archived event");
-
-        let mut replayed_bids = BTreeMap::new();
-        let mut replayed_asks = BTreeMap::new();
-        let mut trades = Vec::new();
-        for update in packets.iter().flat_map(|packet| packet.updates()) {
-            if let Some(snapshot) = update.as_book_snapshot() {
-                replayed_bids.clear();
-                replayed_asks.clear();
-                for level in &snapshot.bids {
-                    replayed_bids.insert(key(level.price), level.quantity());
-                }
-                for level in &snapshot.asks {
-                    replayed_asks.insert(key(level.price), level.quantity());
-                }
-            } else if let Some(changes) = update.as_multi_level_book_update() {
-                for change in &changes.updates {
-                    let side = match change.side {
-                        Side::Buy => &mut replayed_bids,
-                        Side::Sell => &mut replayed_asks,
-                    };
-                    if change.qty_after == 0.0 {
-                        side.remove(&key(change.price));
-                    } else {
-                        side.insert(key(change.price), change.qty_after);
-                    }
-                }
-            } else if let Some(trade) = update.as_trade_update() {
-                trades.push((trade.side, trade.price, trade.size));
-            }
-        }
-        assert_eq!(levels(&replayed_bids, true), bids);
-        assert_eq!(levels(&replayed_asks, false), asks);
-        assert_eq!(trades.len(), MESSAGES.matches("\"trade_id\"").count());
+        let replayed = replay_archive(&root, "KRAKEN.USDCUSD", 10_000.0);
+        assert_eq!(replayed.packets, events, "one packet per archived event");
+        assert_eq!(replayed.bids, bids);
+        assert_eq!(replayed.asks, asks);
+        assert_eq!(
+            replayed.trades.len(),
+            MESSAGES.matches("\"trade_id\"").count()
+        );
         // `{"side":"sell","price":0.9996,"qty":1005.03449260,...}`: a seller
         // took the bid.
-        assert_eq!(trades[0], (Side::Sell, 0.9996, 1005.0344926));
+        assert_eq!(replayed.trades[0], (Side::Sell, 0.9996, 1005.0344926));
+    });
+    let _ = fs::remove_dir_all(&root);
+}
+
+/// The same round trip on the books that rest at the subscribed depth. Most
+/// of their messages bring a level into the top 1000 without naming the one
+/// it displaced, so the recorder removes that one itself; replay rebuilds
+/// the recorder's book only if those removals are archived with the rest.
+#[test]
+fn the_archive_replays_to_the_deep_books_the_recorder_verified() {
+    let root = temp_root("deep-archive");
+    quiet_env(|| {
+        let mut app = test_app_for(
+            &root,
+            vec![
+                market("BTC/USD", "BTCUSD", 1),
+                market("ETH/USD", "ETHUSD", 2),
+            ],
+        );
+        for line in DEEP_MESSAGES.lines() {
+            app.handle_text(line).unwrap();
+        }
+        assert!(app.resubscribe.is_empty(), "every checksum matched");
+        let recorded = ["BTC/USD", "ETH/USD"].map(|pair| (pair, app.markets[pair].book.image()));
+        app.close_writers().unwrap();
+
+        let mut trades = 0;
+        for ((pair, (bids, asks)), (instrument, scale)) in recorded
+            .into_iter()
+            .zip([("KRAKEN.BTCUSD", 10.0), ("KRAKEN.ETHUSD", 100.0)])
+        {
+            // Kraken serves at most 1000 levels a side and both pairs fill it.
+            assert_eq!((bids.len(), asks.len()), (1000, 1000), "{pair}");
+            let replayed = replay_archive(&root, instrument, scale);
+            assert_eq!(replayed.bids, bids, "{pair} bids");
+            assert_eq!(replayed.asks, asks, "{pair} asks");
+            trades += replayed.trades.len();
+        }
+        // Every trade of the window, which ETH/USD had none of in its ten
+        // seconds, so they are all BTC/USD's.
+        assert_eq!(trades, DEEP_MESSAGES.matches("\"trade_id\"").count());
     });
     let _ = fs::remove_dir_all(&root);
 }
 
 /// Prices as integer ticks, to key a map.
-fn key(price: f64) -> i64 {
-    (price * 10_000.0).round() as i64
+fn key(price: f64, scale: f64) -> i64 {
+    (price * scale).round() as i64
 }
 
-fn levels(side: &BTreeMap<i64, f64>, bids: bool) -> Vec<Level> {
+fn levels(side: &BTreeMap<i64, f64>, bids: bool, scale: f64) -> Vec<Level> {
     let level = |(price, size): (&i64, &f64)| Level {
-        price: *price as f64 / 10_000.0,
+        price: *price as f64 / scale,
         size: *size,
     };
     if bids {
         side.iter().rev().map(level).collect()
     } else {
         side.iter().map(level).collect()
+    }
+}
+
+/// The book and trades replay builds from an archived instrument, with
+/// prices keyed as integer ticks at `scale`.
+struct Replayed {
+    bids: Vec<Level>,
+    asks: Vec<Level>,
+    trades: Vec<(Side, f64, f64)>,
+    packets: usize,
+}
+
+fn replay_archive(root: &std::path::Path, instrument: &str, scale: f64) -> Replayed {
+    let now = now_timestamp_ns().unwrap();
+    let packets = crate::replay::load_kraken_test_packets(
+        root,
+        &InstrumentId::from(instrument),
+        (now - 3_600_000_000_000) as u64,
+        (now + 60_000_000_000) as u64,
+    )
+    .unwrap();
+    let mut bids = BTreeMap::new();
+    let mut asks = BTreeMap::new();
+    let mut trades = Vec::new();
+    for update in packets.iter().flat_map(|packet| packet.updates()) {
+        if let Some(snapshot) = update.as_book_snapshot() {
+            bids.clear();
+            asks.clear();
+            for level in &snapshot.bids {
+                bids.insert(key(level.price, scale), level.quantity());
+            }
+            for level in &snapshot.asks {
+                asks.insert(key(level.price, scale), level.quantity());
+            }
+        } else if let Some(changes) = update.as_multi_level_book_update() {
+            for change in &changes.updates {
+                let side = match change.side {
+                    Side::Buy => &mut bids,
+                    Side::Sell => &mut asks,
+                };
+                if change.qty_after == 0.0 {
+                    side.remove(&key(change.price, scale));
+                } else {
+                    side.insert(key(change.price, scale), change.qty_after);
+                }
+            }
+        } else if let Some(trade) = update.as_trade_update() {
+            trades.push((trade.side, trade.price, trade.size));
+        }
+    }
+    Replayed {
+        bids: levels(&bids, true, scale),
+        asks: levels(&asks, false, scale),
+        trades,
+        packets: packets.len(),
     }
 }
 

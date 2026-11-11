@@ -79,6 +79,16 @@ CASES = [
         '2026-11-11T05:30:00 GMT', '2026-11-11T05:30:00 GMT', '2026-11-11T06:00:00 GMT',
         None,
     ),
+    # The same recorder on a book that rests at the subscribed 1000 levels a
+    # side, where about a third of Kraken's messages bring in a level without
+    # naming the one it displaced and the recorder archives that removal
+    # itself. 200 times the message rate of USDC/USD.
+    (
+        'kraken_btcusd_level_book_2026-11-11_130700_130900',
+        'KRAKEN.BTCUSD',
+        '2026-11-11T13:07:00 GMT', '2026-11-11T13:07:00 GMT', '2026-11-11T13:09:00 GMT',
+        None,
+    ),
     (
         'lighter_mon_level_book_2026-06-23_143615_143809',
         'LIGHTER.MONUSDCP',

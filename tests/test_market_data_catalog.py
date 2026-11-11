@@ -328,12 +328,20 @@ class MarketDataCatalogTests(unittest.TestCase):
             with self.assertRaises(UnresolvedMarketError):
                 classify_partition(("kraken", "events", "USDT-USD"), index)
 
-    def test_checked_in_kraken_config_resolves_usdc_usd(self) -> None:
+    def test_checked_in_kraken_config_resolves_every_pair(self) -> None:
         config = Path("crates/market_data/config/kraken-market-data.json")
-        key, _ = classify_partition(
-            ("kraken", "events", "USDC-USD"), MarketConfigIndex.from_paths([config])
-        )
-        self.assertEqual((key.exchange, key.instrument), ("KRAKEN", "USDCUSD"))
+        index = MarketConfigIndex.from_paths([config])
+        # Kraken's websocket v2 spells Bitcoin BTC, so the archive does too.
+        for market_dir, symbol in (
+            ("USDC-USD", "USDCUSD"),
+            ("BTC-USD", "BTCUSD"),
+            ("ETH-USD", "ETHUSD"),
+        ):
+            with self.subTest(market_dir=market_dir):
+                key, _ = classify_partition(("kraken", "events", market_dir), index)
+                self.assertEqual((key.exchange, key.instrument), ("KRAKEN", symbol))
+        with self.assertRaises(UnresolvedMarketError):
+            classify_partition(("kraken", "events", "XBT-USD"), index)
 
     @staticmethod
     def _write_avro(path: Path, body: bytes) -> Path:

@@ -476,23 +476,25 @@ Config shape:
 ```json
 {
   "markets": [
-    {
-      "pair": "USDC/USD",
-      "symbol": "USDCUSD",
-      "price_precision": 4,
-      "qty_precision": 8
-    }
+    { "pair": "USDC/USD", "symbol": "USDCUSD", "price_precision": 4, "qty_precision": 8 },
+    { "pair": "BTC/USD", "symbol": "BTCUSD", "price_precision": 1, "qty_precision": 8 },
+    { "pair": "ETH/USD", "symbol": "ETHUSD", "price_precision": 2, "qty_precision": 8 }
   ]
 }
 ```
 
-`pair` is Kraken's websocket v2 symbol. `price_precision` and `qty_precision`
-must equal the pair's `pair_decimals` and `lot_decimals` from
-`https://api.kraken.com/0/public/AssetPairs`: the recorder computes Kraken's
-book checksum at them, so a wrong value fails every book message rather than
-mis-scaling one. The
-[instrument metadata check](../../docs/reference/instrument-metadata.md)
-verifies both against the API.
+`pair` is Kraken's websocket v2 symbol, which is what the subscribe must
+carry: v2 spells Bitcoin `BTC`, and `XBT/USD` is rejected with
+`Currency pair not supported`. REST `AssetPairs` still reports the old
+spelling, so the pair's row is under `wsname` `XBT/USD` there and the
+[instrument metadata check](../../docs/reference/instrument-metadata.md) maps
+between the two.
+
+`price_precision` and `qty_precision` must equal the pair's `pair_decimals`
+and `lot_decimals` from `https://api.kraken.com/0/public/AssetPairs`: the
+recorder computes Kraken's book checksum at them, so a wrong value fails every
+book message rather than mis-scaling one. The metadata check verifies both
+against the API.
 
 Optional top-level config fields:
 

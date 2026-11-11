@@ -5,6 +5,18 @@
       "symbol": "USDCUSD",
       "price_precision": 4,
       "qty_precision": 8
+    },
+    {
+      "pair": "BTC/USD",
+      "symbol": "BTCUSD",
+      "price_precision": 1,
+      "qty_precision": 8
+    },
+    {
+      "pair": "ETH/USD",
+      "symbol": "ETHUSD",
+      "price_precision": 2,
+      "qty_precision": 8
     }
   ]
 }

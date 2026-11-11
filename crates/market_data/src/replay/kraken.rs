@@ -123,17 +123,27 @@ mod tests {
     use super::*;
 
     #[test]
-    fn canonical_config_maps_usdc_usd_to_its_archive_directory() {
+    fn canonical_config_maps_each_pair_to_its_archive_directory() {
         let source = KrakenHistoricalSource::new(None).unwrap();
-        assert_eq!(
+        let dir = |instrument: &str| {
             source
-                .market_dir(&InstrumentId::from("KRAKEN.USDCUSD"))
-                .unwrap(),
-            "USDC-USD"
-        );
+                .market_dir(&InstrumentId::from(instrument))
+                .unwrap()
+                .to_string()
+        };
+        assert_eq!(dir("KRAKEN.USDCUSD"), "USDC-USD");
+        // Kraken's websocket v2 spells Bitcoin `BTC`, not the `XBT` its REST
+        // `AssetPairs` still reports, so the archive directory does too.
+        assert_eq!(dir("KRAKEN.BTCUSD"), "BTC-USD");
+        assert_eq!(dir("KRAKEN.ETHUSD"), "ETH-USD");
         assert!(
             source
                 .market_dir(&InstrumentId::from("KRAKEN.USDC/USD"))
+                .is_err()
+        );
+        assert!(
+            source
+                .market_dir(&InstrumentId::from("KRAKEN.XBTUSD"))
                 .is_err()
         );
     }
