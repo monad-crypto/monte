@@ -66,10 +66,9 @@ see [Kuru2 Live](../../../../../docs/operations/live-strategies.md#kuru2-live).
   one lands first, every earlier one still in flight fails with
   `NonceTooLow()`.
 - **Relay does not keep a wallet's order.** It spreads one wallet's
-  transactions over many sponsor accounts. In the first live run
-  (2026-11-11, about 70 s) one key's 67 transactions came from 7
-  sponsors, and 10 failed with `NonceTooLow()`.
-- Most of those failures were silent: Relay wraps many intents in a
+  transactions over many sponsor accounts, so a key's intents can land
+  out of order and fail with `NonceTooLow()`.
+- Such failures can be silent: Relay wraps many intents in a
   contract whose outer transaction succeeds while logging that the intent
   failed ([Reading Receipts](#reading-receipts)).
 - **Fix: one intent in flight per trading key.** A key's worker submits, then

@@ -894,9 +894,8 @@ fn two_keys_keep_two_intents_in_flight() {
     assert!(gap < std::time::Duration::from_millis(500), "{gap:?}");
 }
 
-/// Relay's wrapper logs a failed intent inside a successful transaction, as
-/// it did for `0x944f2a0a…` on 2026-11-11 (a sell with too little
-/// WETH free).
+/// Relay's wrapper logs a failed intent inside a successful transaction,
+/// for example a sell with too little of the base token free.
 fn relayed_failure_log(error: &[u8]) -> KuruTransactionLog {
     let mut data = Vec::new();
     push_word_u128(&mut data, 0x20);
