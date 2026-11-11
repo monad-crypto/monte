@@ -34,6 +34,14 @@ pub(super) fn kuru2_live_runtime(
     let account_id = kuru2_account_id(&config.venue)?;
     let tick_size = config.venue.tick_size();
     let order_entry = Kuru2OrderEntry::from_env()?;
+    // A Relay trading key owns no account, so the config names the owner's.
+    if order_entry == Kuru2OrderEntry::Relay && account_id.is_none() {
+        return Err(CliError::Live(
+            "venue.account_id is required for KURU2 through Kuru Relay: set it to the owner's \
+             account, which kuru2_onboard prints"
+                .into(),
+        ));
+    }
     kuru_protocol_live_runtime(config, sink, prod_strategy_id, |tx_client, market| {
         let params = fetch_kuru2_params(
             tx_client,
@@ -42,6 +50,15 @@ pub(super) fn kuru2_live_runtime(
             Kuru2Gas::from_env()?,
         )?;
         check_kuru2_tick_size(&params, tick_size)?;
+        // Other keys may trade the same account, so claim it as well as the
+        // signer: two strategies on one account would net into one balance.
+        if let KuruProtocol::V2(context) = &params.protocol {
+            algo_mm_runtime::wallet_lock::claim_account(&format!(
+                "kuru2-{}-account-{}",
+                tx_client.chain_id(),
+                context.account_id
+            ))?;
+        }
         connect_kuru2_order_entry(tx_client, &params, order_entry)?;
         cancel_kuru2_resting_at_startup(tx_client, &params)?;
         Ok(params)

@@ -109,7 +109,10 @@ stay; write new code against KURU2.
 **Kuru Relay**: Kuru's hosted service that sends KURU2 orders for a delegated
 trading EOA and pays their gas. The EOA signs each action as a
 **trading-wallet intent** (EIP-712, `KuruTradingWallet` domain); Relay checks
-it and broadcasts the transaction. KURU2's default order entry.
+it and broadcasts the transaction. KURU2's default order entry. Each
+strategy then has an **owner key**, which owns the AccountCore root account
+holding its funds, and a separate **trading key** (`STRATEGY_PRIVATE_KEY`),
+which the owner grants `TRADE` and which only signs intents.
 
 **Instrument**: one tradable book on one venue. Its **instrument ID** is
 `VENUE.SYMBOL`, for example `KURU.MONUSDC`.

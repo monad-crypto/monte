@@ -1474,6 +1474,9 @@ fn run_kuru_receipt_worker(
                             &receipt,
                             &client.rpc,
                         );
+                        if let Some(error) = revert::stale_authorization(&events, &tx_hash) {
+                            let _ = fatal_tx.send(error);
+                        }
                         for event in events {
                             if event_tx
                                 .send(TimedKuruOrderEvent::new(event, timing))

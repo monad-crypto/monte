@@ -111,7 +111,9 @@ pub(crate) struct RelayClient {
     http: reqwest::blocking::Client,
     base_url: String,
     signer: EvmLocalSigner,
-    account_id: u64,
+    /// The account the token is scoped to (`uid`). `None` logs in wallet-only,
+    /// as onboarding must before the EOA has `TRADE` on any account.
+    account_id: Option<u64>,
     session: Option<Session>,
 }
 
@@ -119,7 +121,7 @@ impl RelayClient {
     pub(crate) fn new(
         base_url: String,
         signer: EvmLocalSigner,
-        account_id: u64,
+        account_id: Option<u64>,
     ) -> Result<Self, RelayError> {
         let http = reqwest::blocking::Client::builder()
             .timeout(HTTP_TIMEOUT)
@@ -167,15 +169,14 @@ impl RelayClient {
         let signature = self
             .signer
             .sign_digest(&personal_message_digest(message.as_bytes()))?;
-        let token = self.post(
-            "/auth/token",
-            None,
-            &json!({
-                "challengeId": field(&challenge, "challengeId")?,
-                "signature": format!("0x{}", hex::encode(signature)),
-                "uid": self.account_id.to_string(),
-            }),
-        )?;
+        let mut exchange = json!({
+            "challengeId": field(&challenge, "challengeId")?,
+            "signature": format!("0x{}", hex::encode(signature)),
+        });
+        if let Some(account_id) = self.account_id {
+            exchange["uid"] = json!(account_id.to_string());
+        }
+        let token = self.post("/auth/token", None, &exchange)?;
         if !field(&token, "wallet")?.eq_ignore_ascii_case(&wallet) {
             return Err(RelayError::transport(
                 "Relay issued a token for a different wallet".to_owned(),
@@ -195,6 +196,16 @@ impl RelayClient {
         method: &str,
         payload: &Value,
     ) -> Result<Submitted, RelayError> {
+        self.submit_with_authorization(method, payload, Value::Null)
+    }
+
+    /// [`Self::submit`], carrying a signed EIP-7702 `authorization7702`.
+    pub(crate) fn submit_with_authorization(
+        &mut self,
+        method: &str,
+        payload: &Value,
+        authorization7702: Value,
+    ) -> Result<Submitted, RelayError> {
         self.ensure_session()?;
         let token = self.session.as_ref().map(|session| session.token.clone());
         let body = json!({
@@ -202,7 +213,7 @@ impl RelayClient {
             "method": method,
             "wallet": self.signer.address_hex(),
             "payload": payload,
-            "authorization7702": null,
+            "authorization7702": authorization7702,
         });
         let reply = self.post("/relay", token.as_deref(), &body)?;
         let tx_hash = reply["txHash"].as_str().map(str::to_owned);
@@ -420,7 +431,7 @@ pub(crate) mod tests {
         script.push(broadcast("0xaa"));
         script.push(broadcast("0xbb"));
         let (url, server) = mock_relay(script);
-        let mut client = RelayClient::new(url, signer(), 77).unwrap();
+        let mut client = RelayClient::new(url, signer(), Some(77)).unwrap();
 
         let first = client.submit("wallet.execute_batch", &json!({})).unwrap();
         let second = client.submit("wallet.execute_batch", &json!({})).unwrap();
@@ -458,7 +469,7 @@ pub(crate) mod tests {
         script.extend(login_script("2099-01-01T00:00:00Z"));
         script.push(broadcast("0xaa"));
         let (url, server) = mock_relay(script);
-        let mut client = RelayClient::new(url, signer(), 77).unwrap();
+        let mut client = RelayClient::new(url, signer(), Some(77)).unwrap();
 
         client.ensure_session().unwrap();
         client.submit("wallet.execute_batch", &json!({})).unwrap();
@@ -480,7 +491,7 @@ pub(crate) mod tests {
             json!({"requestId": null, "status": "UNKNOWN", "code": "BROADCAST_RESULT_UNKNOWN", "message": "?", "retryable": false, "retryAfterMs": null, "candidateTxHash": "0xcc"}),
         ));
         let (url, server) = mock_relay(script);
-        let mut client = RelayClient::new(url, signer(), 77).unwrap();
+        let mut client = RelayClient::new(url, signer(), Some(77)).unwrap();
 
         let limited = client
             .submit("wallet.execute_batch", &json!({}))

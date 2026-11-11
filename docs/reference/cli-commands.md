@@ -404,6 +404,18 @@ cargo run -q -p algo-mm-runtime --bin algo_mm_bot -- \
   --dry-run
 ```
 
+Onboard a KURU2 strategy's trading key for Kuru Relay (owner grant plus
+EIP-7702 delegation, in one Relay request). The env file holds `RPC_URL`,
+`KURU2_OWNER_PRIVATE_KEY`, and `STRATEGY_PRIVATE_KEY`; run it where the owner
+key lives, not on the trading host. Without `--submit` it only checks and
+prints the plan. See
+[Kuru2 Live](../operations/live-strategies.md#kuru2-live):
+
+```sh
+cargo run -q -p algo-mm-runtime --bin kuru2_onboard -- \
+  --secrets-env /path/to/onboard.env --submit
+```
+
 ## Related Docs
 
 - [Config Schema](config-schema.md)

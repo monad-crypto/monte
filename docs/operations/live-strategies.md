@@ -156,6 +156,9 @@ the same on every venue:
   `/run/lock/algo-mm-wallets` (override with `ALGO_MM_WALLET_LOCK_DIR`). A
   second strategy with the same key, or a startup check run while that
   wallet's strategy is live, refuses to start and names the holder.
+- KURU2 trades an AccountCore account that keys other than the signer can be
+  granted, so it also locks the account. Through Kuru Relay, a strategy's key
+  and its funds are separate; see [Kuru2 Live](#kuru2-live).
 
 ### Check Before Trading
 
@@ -314,9 +317,9 @@ guardrails, and shutdown.
 
   - Market addresses for the nine USDC markets are in
     `crates/market_data/config/kuru2-market-data.json`. `symbol` is not needed.
-  - Optional: `account_id`, the AccountCore account to trade (default: the
-    signer's own root account). Required in practice through Relay, whose
-    trading wallet is a separate EOA with no account of its own. The order caps are optional. Unknown fields
+  - `account_id`: the AccountCore account to trade. Required through Relay,
+    whose trading key owns no account; with `KURU2_ORDER_ENTRY=direct` it
+    defaults to the signer's own root account. The order caps are optional. Unknown fields
     are rejected, so a misspelt cap fails validation rather than disabling the
     limit.
   - `tick_size` must be a whole multiple of the chain tick, such as
@@ -337,18 +340,49 @@ guardrails, and shutdown.
     testnet for 10143).
   - `KURU_RELAY_DEADLINE_SECS`: how long a signed intent stays valid
     (default 10).
-- **Relay onboarding** (once per trading key, outside the bot; see
-  [Delegated Trading with Relay](https://docs.kuru.io/sdk/relay-onboarding)):
-  - Use a fresh EOA as `STRATEGY_PRIVATE_KEY`, separate from the account owner.
-  - The owner grants it `TRADE` on the account in AccountCore, and the EOA
-    installs EIP-7702 delegation to `KuruTradingWallet`, submitted together
-    through Relay's `account_core.authorize_account_signer_by_sig`.
-  - Set `account_id` to the owner's account. The bot logs in with it as
-    `uid`, which gets the account's rate limit (250 requests a second);
-    without it Relay allows one request a second per wallet.
-  - A later signer grant or revocation on the account advances its
-    authorization epoch, which every intent signs. Restart the strategy after
-    one; until then its sends revert with `StaleAuthorizationEpoch`.
+- **Keys and accounts through Relay**: each strategy has two keys and its
+  own root account.
+  - The **owner key** owns the AccountCore root account that holds the
+    strategy's funds. It alone deposits, withdraws, and grants. It stays off
+    the trading host and pays gas only for deposits and withdrawals.
+  - The **trading key** (`STRATEGY_PRIVATE_KEY`) is a separate EOA,
+    delegated to `KuruTradingWallet`, with `TRADE` on that account. It signs
+    order intents only, and holds no funds and no MON. AccountCore will not
+    grant an owner on its own account, so the keys must differ.
+  - Give each strategy its own root (its own owner key), not a subaccount of
+    a shared one. Grants cover a root and all its subaccounts, so a shared
+    root lets every strategy's key trade every other's funds, and any grant
+    or revocation stops every strategy on it (see below). It also gives each
+    strategy its own Relay rate limit.
+  - Set `venue.account_id` to the owner's root; startup refuses Relay without
+    it. The bot logs in with it as `uid`, which gets the account's rate limit
+    (250 requests a second) instead of one a second per wallet.
+  - Startup locks the account as well as the key (`kuru2-<chain>-account-<id>`
+    under the wallet lock directory), so two strategies cannot share one
+    balance.
+- **Onboarding** (once per trading key, run by whoever holds the owner key,
+  not on the trading host):
+  1. Deposit into AccountCore with the owner key; the first deposit creates
+     its root account.
+  2. Put `RPC_URL`, `KURU2_OWNER_PRIVATE_KEY`, and the new
+     `STRATEGY_PRIVATE_KEY` in an env file, then check the plan:
+     `kuru2_onboard --secrets-env onboard.env`.
+  3. Run it with `--submit`. One Relay request carries the owner's `TRADE`
+     grant (no expiry) and, for a fresh key, its EIP-7702 delegation; Relay
+     pays the gas. The command waits for the receipt, reads back the
+     delegation and the permission, and prints the `account_id` to configure.
+  - A key already delegated to another contract is refused: use a fresh one.
+  - Optional overrides: `KURU_RELAY_URL`, `KURU_ACCOUNT_CORE`,
+    `KURU_TRADING_WALLET_DELEGATE` (required on a chain other than Monad
+    mainnet or testnet).
+- **Rotating or retiring a trading key**: stop the strategy, onboard the new
+  key, revoke the old one with the owner key, and restart. Revoking does not
+  cancel orders; the shutdown and startup cancels do. To retire a strategy,
+  stop it, revoke its key, and withdraw with the owner key.
+- **Authorization epoch**: every grant or revocation on a root advances its
+  authorization epoch, which every intent signs. A strategy whose intent
+  reverts with `StaleAuthorizationEpoch` stops with an error saying to
+  restart; on restart it reads the new epoch.
 - **Optional `secrets.env` tuning** (direct order entry only): gas limits are
   per call, not `KURU_GAS_LIMIT`: `KURU2_PACKED_BASE_GAS` (default 420,000)
   plus `KURU2_PACKED_OP_GAS` (100,000) per order in a packed call, and

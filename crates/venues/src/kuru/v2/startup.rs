@@ -99,7 +99,8 @@ pub fn fetch_kuru2_params(
     )? != 0;
     if !authorized {
         return Err(KuruClientError::new(format!(
-            "signer {} may not trade KURU2 account {account_id}",
+            "signer {} may not trade KURU2 account {account_id}; grant it TRADE with \
+             kuru2_onboard",
             client.address_hex()
         )));
     }

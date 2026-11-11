@@ -5,6 +5,10 @@
 //! both positions into one balance, so a live venue claims an exclusive lock on
 //! its signer address before it trades, and refuses to start if another
 //! process holds it.
+//!
+//! A venue whose funds sit in an on-chain account other signers may trade
+//! (KURU2 through Kuru Relay) also claims that account, so two strategies with
+//! different keys cannot share one balance.
 
 use crate::RuntimeBuildError;
 use algo_mm_market_data::process_lock::{self, LockError};
@@ -23,15 +27,40 @@ const DEFAULT_WALLET_LOCK_DIR: &str = "/run/lock/algo-mm-wallets";
 /// Call once per process, when the live venue is built: a second claim from
 /// this process conflicts with its own lock.
 pub fn claim(address: &str) -> Result<(), RuntimeBuildError> {
+    let address = address.to_ascii_lowercase();
+    claim_named(&address, |holder| {
+        format!(
+            "wallet {address} is already trading under {holder}. Each strategy needs its own \
+             STRATEGY_PRIVATE_KEY; give this one a separate wallet or stop the other first."
+        )
+    })
+}
+
+/// Claim the trading account `account` (for example `kuru2-143-account-12`)
+/// for this process until it exits.
+pub fn claim_account(account: &str) -> Result<(), RuntimeBuildError> {
+    claim_named(account, |holder| {
+        format!(
+            "account {account} is already trading under {holder}. Each strategy needs its own \
+             account; onboard this one onto a separate root or stop the other first."
+        )
+    })
+}
+
+fn claim_named(name: &str, held: impl Fn(&str) -> String) -> Result<(), RuntimeBuildError> {
     let dir = env::var_os(WALLET_LOCK_DIR_ENV)
         .map(PathBuf::from)
         .unwrap_or_else(|| PathBuf::from(DEFAULT_WALLET_LOCK_DIR));
-    let file = acquire(&dir, address)?;
+    let file = acquire(&dir, name, held)?;
     process_lock::hold_for_process(file)
         .map_err(|error| RuntimeBuildError::Venue(format!("wallet lock: {error:#}")))
 }
 
-fn acquire(dir: &Path, address: &str) -> Result<fs::File, RuntimeBuildError> {
+fn acquire(
+    dir: &Path,
+    name: &str,
+    held: impl Fn(&str) -> String,
+) -> Result<fs::File, RuntimeBuildError> {
     if !dir.exists() {
         fs::create_dir_all(dir).map_err(|error| {
             RuntimeBuildError::Venue(format!(
@@ -43,15 +72,31 @@ fn acquire(dir: &Path, address: &str) -> Result<fs::File, RuntimeBuildError> {
         // lock files, as /run/lock itself does.
         let _ = fs::set_permissions(dir, fs::Permissions::from_mode(0o1777));
     }
-    let address = address.to_ascii_lowercase();
-    match process_lock::try_exclusive(&dir.join(format!("{address}.lock"))) {
+    match process_lock::try_exclusive(&dir.join(format!("{name}.lock"))) {
         Ok(file) => Ok(file),
         Err(LockError::Other(error)) => {
             Err(RuntimeBuildError::Venue(format!("wallet lock: {error:#}")))
         }
-        Err(LockError::Held { holder }) => Err(RuntimeBuildError::Venue(format!(
-            "wallet {address} is already trading under {holder}. Each strategy needs its own \
-             STRATEGY_PRIVATE_KEY; give this one a separate wallet or stop the other first."
-        ))),
+        Err(LockError::Held { holder }) => Err(RuntimeBuildError::Venue(held(&holder))),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_account_held_by_another_claim_is_refused_with_its_holder() {
+        let dir = std::env::temp_dir().join(format!("algo-mm-lock-test-{}", std::process::id()));
+        let _first = acquire(&dir, "kuru2-143-account-12", |_| unreachable!()).unwrap();
+        let error = acquire(&dir, "kuru2-143-account-12", |holder| {
+            format!("held by {holder}")
+        })
+        .unwrap_err()
+        .to_string();
+        assert!(error.contains("held by pid"), "{error}");
+        // A different account is free.
+        acquire(&dir, "kuru2-143-account-13", |_| unreachable!()).unwrap();
+        let _ = fs::remove_dir_all(&dir);
     }
 }

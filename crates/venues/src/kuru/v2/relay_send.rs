@@ -14,6 +14,7 @@
 
 use super::intent::{IntentHeader, WalletIntent};
 use super::relay::{RelayClient, RelayError, Submitted, base_url, now_ms};
+use super::wallet::{Delegation, Deployment};
 use super::*;
 use crate::evm::abi::{encode_call, uint_word};
 use crate::kuru2::views;
@@ -28,8 +29,6 @@ const MAX_RETRY_WAIT: Duration = Duration::from_secs(2);
 /// How often an idle sender checks its token, so a renewal does not land on
 /// the next order's path.
 const IDLE_CHECK: Duration = Duration::from_secs(5);
-/// EIP-7702 delegated code: this prefix, then the 20-byte delegate.
-const DELEGATION_PREFIX: [u8; 3] = [0xef, 0x01, 0x00];
 
 /// The trading EOA's Relay session and intent state for one KURU2 market.
 pub(crate) struct Kuru2Relay {
@@ -54,15 +53,11 @@ impl Kuru2Relay {
         context: &Kuru2Context,
     ) -> Result<Self, KuruClientError> {
         let wallet = tx_client.address_hex();
-        let code: String = tx_client
-            .rpc
-            .call("eth_getCode", json!([wallet, "latest"]))?;
-        let code = decode_hex_data(&code)?;
-        if code.len() != 23 || code[..3] != DELEGATION_PREFIX {
+        let expected = Deployment::for_chain(tx_client.chain_id)?.trading_wallet;
+        if let Some(problem) = Delegation::read(&tx_client.rpc, &wallet)?.problem(&wallet, expected)
+        {
             return Err(KuruClientError::new(format!(
-                "signer {wallet} is not an EIP-7702 delegated KuruTradingWallet, so Kuru Relay \
-                 cannot trade for it; onboard it (docs.kuru.io/sdk/relay-onboarding) or set \
-                 KURU2_ORDER_ENTRY=direct"
+                "{problem}, or set KURU2_ORDER_ENTRY=direct"
             )));
         }
         let read_word = |to: &str, data: Vec<u8>, field: &str| -> Result<u128, KuruClientError> {
@@ -101,7 +96,7 @@ impl Kuru2Relay {
             .map_err(KuruClientError::new)?;
         let deadline = optional_env_u64("KURU_RELAY_DEADLINE_SECS")?
             .map_or(DEFAULT_DEADLINE, Duration::from_secs);
-        let mut client = RelayClient::new(url, tx_client.signer.clone(), context.account_id)
+        let mut client = RelayClient::new(url, tx_client.signer.clone(), Some(context.account_id))
             .map_err(relay_error)?;
         client.ensure_session().map_err(relay_error)?;
         Ok(Self {
@@ -285,7 +280,7 @@ impl Kuru2Relay {
     /// reads and the login `connect` does.
     pub(crate) fn for_test(url: String, auth_nonce: u128, last_nonce: u64) -> Self {
         Self {
-            client: RelayClient::new(url, super::relay::tests::signer(), 7).unwrap(),
+            client: RelayClient::new(url, super::relay::tests::signer(), Some(7)).unwrap(),
             chain_id: 143,
             account_id: 7,
             // The KURU2 tests' market.

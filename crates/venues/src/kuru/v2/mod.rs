@@ -19,11 +19,13 @@
 //! signed as trading-wallet intents by a delegated EOA, with Relay paying the
 //! gas ([`relay_send`]); or as the signer's own transactions to the market.
 mod intent;
+pub mod onboard;
 mod receipt;
 mod relay;
 mod relay_send;
 pub mod slots;
 mod startup;
+mod wallet;
 
 pub(super) use intent::WalletIntent;
 pub(super) use receipt::events_from_receipt;
