@@ -26,15 +26,15 @@ use super::{
     levels_from_ws,
 };
 use crate::level_events::{Level, LevelChange};
-use crate::recorder_common::{now_timestamp_ns, timestamp_ms_to_ns};
+use crate::recorder_common::{next_image_ns, now_timestamp_ns, timestamp_ms_to_ns};
 use algo_mm_core::Side;
 use anyhow::Result;
 use tokio::sync::mpsc::UnboundedSender;
 use tokio::time::{Duration, Instant};
 
-/// How often retries and minute images are checked.
+/// How often retries and minute images are checked. Its own rather than
+/// `recorder_common::IMAGE_TICK` because retries share it.
 pub(super) const TICK: Duration = Duration::from_millis(100);
-const IMAGE_INTERVAL_NS: i64 = 60 * 1_000_000_000;
 
 /// One market's diff-depth state.
 pub(super) struct DiffBook {
@@ -359,21 +359,9 @@ fn apply_changes(book: &mut LocalBook, event: &BinanceEvent) {
     }
 }
 
-/// The first minute boundary after `now_ns`.
-fn next_image_ns(now_ns: i64) -> i64 {
-    now_ns - now_ns.rem_euclid(IMAGE_INTERVAL_NS) + IMAGE_INTERVAL_NS
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn images_fall_on_minute_boundaries() {
-        assert_eq!(next_image_ns(0), IMAGE_INTERVAL_NS);
-        assert_eq!(next_image_ns(IMAGE_INTERVAL_NS - 1), IMAGE_INTERVAL_NS);
-        assert_eq!(next_image_ns(IMAGE_INTERVAL_NS), 2 * IMAGE_INTERVAL_NS);
-    }
 
     #[test]
     fn diff_levels_become_bid_then_ask_changes() {

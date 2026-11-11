@@ -19,7 +19,8 @@ use crate::config_refresh::{recv_refresh, spawn_config_watcher};
 use crate::level_events::{ArchivedTradeSide, LevelPayload, TradeExtra};
 use crate::live_publish::{BestEffortNatsPublisher, LiveEnvelopeMeta, new_publisher_session_id};
 use crate::recorder_common::{
-    AvroCodecChoice, ShutdownSignal, now_timestamp_ns, optional_long_value,
+    AvroCodecChoice, IMAGE_TICK, ShutdownSignal, next_image_ns, now_timestamp_ns,
+    optional_long_value,
 };
 use crate::rotating_writer::{RotatingAvroWriter, RotatingWriterSpec};
 use algo_mm_core::Side;
@@ -43,9 +44,6 @@ pub(crate) use config::{market_dir, normalize_symbol};
 
 /// The venue as error messages name it.
 const VENUE: &str = "Kraken";
-/// How often minute images are checked.
-const IMAGE_TICK: Duration = Duration::from_millis(100);
-const IMAGE_INTERVAL_NS: i64 = 60 * 1_000_000_000;
 /// Kraken sends a heartbeat every second a subscribed connection is
 /// otherwise quiet, so this long without any message means the connection
 /// is gone even though no Close came.
@@ -675,10 +673,6 @@ fn parse_time_ns(value: &str) -> Result<i64> {
         .with_context(|| format!("invalid Kraken timestamp {value}"))?
         .timestamp_nanos_opt()
         .ok_or_else(|| anyhow!("Kraken timestamp {value} is out of range"))
-}
-
-fn next_image_ns(now_ns: i64) -> i64 {
-    now_ns - now_ns.rem_euclid(IMAGE_INTERVAL_NS) + IMAGE_INTERVAL_NS
 }
 
 #[cfg(test)]

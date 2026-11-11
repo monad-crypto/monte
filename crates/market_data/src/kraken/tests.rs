@@ -383,13 +383,6 @@ fn recorded_events_match_the_schema() {
     }
 }
 
-#[test]
-fn images_fall_on_minute_boundaries() {
-    assert_eq!(next_image_ns(0), IMAGE_INTERVAL_NS);
-    assert_eq!(next_image_ns(IMAGE_INTERVAL_NS - 1), IMAGE_INTERVAL_NS);
-    assert_eq!(next_image_ns(IMAGE_INTERVAL_NS), 2 * IMAGE_INTERVAL_NS);
-}
-
 const ONE_PAIR: &str = r#"{"markets": [
     {"pair": "USDC/USD", "symbol": "USDCUSD", "price_precision": 4, "qty_precision": 8}
 ]}"#;

@@ -171,6 +171,25 @@ pub(crate) fn now_timestamp_ns() -> Result<i64> {
         .ok_or_else(|| anyhow!("current timestamp out of range"))
 }
 
+/// How often a recorder that images its own book checks whether one is due.
+/// Far shorter than [`IMAGE_INTERVAL_NS`], so an image lands near its
+/// boundary rather than up to a tick late.
+pub(crate) const IMAGE_TICK: Duration = Duration::from_millis(100);
+
+/// How often such a recorder images its book. A consumer that connects
+/// mid-minute waits at most this long for a whole book, so replay seeds from
+/// an image at or before any start time, and the live feed from the first one
+/// after it. Binance's diff-depth recorder, Bybit and Kraken all record this
+/// way.
+pub(crate) const IMAGE_INTERVAL_NS: i64 = 60 * 1_000_000_000;
+
+/// The first minute boundary after `now_ns`. Taken from the time the image
+/// was written rather than the time it was due, so a recorder that falls
+/// behind skips an image instead of writing a burst to catch up.
+pub(crate) fn next_image_ns(now_ns: i64) -> i64 {
+    now_ns - now_ns.rem_euclid(IMAGE_INTERVAL_NS) + IMAGE_INTERVAL_NS
+}
+
 /// A venue-reported decimal string as a finite `f64`.
 pub(crate) fn parse_decimal_f64(venue: &str, value: &str, field: &str) -> Result<f64> {
     let parsed = value
@@ -222,6 +241,20 @@ pub(crate) fn side_avro_enum(side: Side) -> Value {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Every image lands on a minute boundary, whatever time it is taken at,
+    /// so the recorders that write them agree on when one is due.
+    #[test]
+    fn images_fall_on_minute_boundaries() {
+        assert_eq!(next_image_ns(0), IMAGE_INTERVAL_NS);
+        assert_eq!(next_image_ns(IMAGE_INTERVAL_NS - 1), IMAGE_INTERVAL_NS);
+        assert_eq!(next_image_ns(IMAGE_INTERVAL_NS), 2 * IMAGE_INTERVAL_NS);
+        // A boundary passed long ago still gives the next one, not a backlog.
+        assert_eq!(
+            next_image_ns(10 * IMAGE_INTERVAL_NS + 1),
+            11 * IMAGE_INTERVAL_NS
+        );
+    }
 
     /// systemd stops recorder units with SIGINT, and SIGTERM is the other
     /// usual stop. Each has to reach the recorder's loop, which then finalizes

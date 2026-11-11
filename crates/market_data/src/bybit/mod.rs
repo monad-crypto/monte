@@ -14,8 +14,8 @@ use crate::config_refresh::{recv_refresh, spawn_config_watcher};
 use crate::level_events::{ArchivedTradeSide, Level, LevelPayload, TradeExtra};
 use crate::live_publish::{BestEffortNatsPublisher, LiveEnvelopeMeta, new_publisher_session_id};
 use crate::recorder_common::{
-    ShutdownSignal, json_scalar_to_string, now_timestamp_ns, optional_long_value,
-    parse_decimal_f64, timestamp_ms_to_ns,
+    IMAGE_TICK, ShutdownSignal, json_scalar_to_string, next_image_ns, now_timestamp_ns,
+    optional_long_value, parse_decimal_f64, timestamp_ms_to_ns,
 };
 use crate::rotating_writer::{RotatingAvroWriter, RotatingWriterSpec};
 use algo_mm_core::Side;
@@ -36,9 +36,6 @@ use tokio_tungstenite::{
 
 /// The venue as error messages name it.
 const VENUE: &str = "Bybit";
-/// How often minute images are checked.
-const IMAGE_TICK: Duration = Duration::from_millis(100);
-const IMAGE_INTERVAL_NS: i64 = 60 * 1_000_000_000;
 const MAX_SUBSCRIBE_ARGS_PER_REQUEST: usize = 10;
 
 pub async fn run_from_env() -> Result<()> {
@@ -769,11 +766,6 @@ fn topic_depth(topic: &str) -> Result<u16> {
         .with_context(|| format!("Bybit orderbook topic {topic} names no depth"))
 }
 
-/// The first minute boundary after `now_ns`.
-fn next_image_ns(now_ns: i64) -> i64 {
-    now_ns - now_ns.rem_euclid(IMAGE_INTERVAL_NS) + IMAGE_INTERVAL_NS
-}
-
 fn subscription_arg_batches(args: &[String]) -> impl Iterator<Item = &[String]> {
     args.chunks(MAX_SUBSCRIBE_ARGS_PER_REQUEST)
 }
@@ -866,13 +858,6 @@ mod tests {
     fn an_orderbook_topic_names_its_depth() {
         assert_eq!(topic_depth("orderbook.1000.BTCUSDT").unwrap(), 1000);
         assert!(topic_depth("orderbook.rpi.BTCUSDT").is_err());
-    }
-
-    #[test]
-    fn images_fall_on_minute_boundaries() {
-        assert_eq!(next_image_ns(0), IMAGE_INTERVAL_NS);
-        assert_eq!(next_image_ns(IMAGE_INTERVAL_NS - 1), IMAGE_INTERVAL_NS);
-        assert_eq!(next_image_ns(IMAGE_INTERVAL_NS), 2 * IMAGE_INTERVAL_NS);
     }
 
     fn sample_events() -> Vec<BybitEvent> {
