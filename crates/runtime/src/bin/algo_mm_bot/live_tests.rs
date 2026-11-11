@@ -254,3 +254,28 @@ fn the_markout_timer_scores_fills_and_packets_do_not() {
         "only the 1s horizon has passed: {scored:?}"
     );
 }
+
+#[test]
+fn a_failed_shutdown_sweep_keeps_the_cancels_summary() {
+    let summary = || Ok("live graceful shutdown reason=signal open_orders=0 fills=3".to_owned());
+    let error =
+        shutdown_outcome(summary(), Err(CliError::Live("rpc down".to_owned()))).unwrap_err();
+    assert_eq!(
+        error.to_string(),
+        "live graceful shutdown reason=signal open_orders=0 fills=3; shutdown sweep: rpc down"
+    );
+    assert_eq!(
+        shutdown_outcome(
+            summary(),
+            Ok(Some("kuru2_shutdown_sweep_cancels=1".to_owned()))
+        )
+        .unwrap(),
+        "live graceful shutdown reason=signal open_orders=0 fills=3 kuru2_shutdown_sweep_cancels=1"
+    );
+    let error = shutdown_outcome(
+        Err(CliError::Live("cancel failed".to_owned())),
+        Err(CliError::Live("rpc down".to_owned())),
+    )
+    .unwrap_err();
+    assert_eq!(error.to_string(), "cancel failed; shutdown sweep: rpc down");
+}

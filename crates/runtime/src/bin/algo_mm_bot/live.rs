@@ -273,10 +273,21 @@ fn graceful_shutdown<V: LiveVenue>(
             .error(now_timestamp_ns(), format!("shutdown sweep: {error}"));
     }
     runtime.strategy_log.flush();
-    match (result, sweep) {
+    shutdown_outcome(result, sweep)
+}
+
+/// Combine the shutdown cancels' result with the venue sweep's. Neither is
+/// dropped: the cancels' summary carries the run's final stats.
+fn shutdown_outcome(
+    cancels: Result<String, CliError>,
+    sweep: Result<Option<String>, CliError>,
+) -> Result<String, CliError> {
+    match (cancels, sweep) {
         (Ok(summary), Ok(None)) => Ok(summary),
         (Ok(summary), Ok(Some(swept))) => Ok(format!("{summary} {swept}")),
-        (Ok(_), Err(error)) => Err(error),
+        (Ok(summary), Err(error)) => Err(CliError::Live(format!(
+            "{summary}; shutdown sweep: {error}"
+        ))),
         (Err(error), Ok(_)) => Err(error),
         (Err(error), Err(sweep_error)) => Err(CliError::Live(format!(
             "{error}; shutdown sweep: {sweep_error}"
