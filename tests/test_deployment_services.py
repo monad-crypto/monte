@@ -11,8 +11,10 @@ import unittest
 from algo_trading.deployment.hosts import HostDeployConfig, build_host_deploy_plan
 from algo_trading.deployment.services import (
     DeploymentConfig,
+    env_example,
     generate_deployment,
     main,
+    recorder_unit,
     validate_deployment,
     viewer_unit,
 )
@@ -239,6 +241,31 @@ class DeploymentServicesTests(unittest.TestCase):
         errors = validate_deployment(config, repo_root=".")
 
         self.assertIn("binance-usdm and binance-perp both record binance_recorder perp", errors)
+
+    def test_the_shared_env_file_leaves_the_category_to_each_unit(self) -> None:
+        config = DeploymentConfig.from_dict(
+            {
+                "repo_path": "/srv/algo-mm",
+                "recorders": [
+                    {
+                        "name": f"binance-{category}",
+                        "binary": "binance_recorder",
+                        "extra_env": {"BINANCE_CATEGORY": category, "SEGMENT_SECONDS": "900"},
+                    }
+                    for category in ("spot", "perp")
+                ],
+            }
+        )
+
+        # Every unit reads this one file, and systemd lets EnvironmentFile=
+        # override Environment=, so a BINANCE_CATEGORY line here would set the
+        # category for both units: the last one written wins and one category
+        # goes unrecorded.
+        self.assertNotIn("BINANCE_CATEGORY", env_example(config))
+        self.assertIn("SEGMENT_SECONDS=900", env_example(config))
+        for category in ("spot", "perp"):
+            service = next(s for s in config.recorders if s.name == f"binance-{category}")
+            self.assertIn(f"Environment=BINANCE_CATEGORY={category}", recorder_unit(config, service))
 
     def test_stats_job_rejects_the_renamed_signal_dump_binary_key(self) -> None:
         with self.assertRaisesRegex(ValueError, "renamed to signal_sampling_binary"):

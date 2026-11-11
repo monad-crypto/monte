@@ -750,6 +750,12 @@ def env_example(config: DeploymentConfig) -> str:
         if service.config_env and service.config_path:
             lines.append(f"{service.config_env}={service.config_path}")
         for key, value in sorted((service.extra_env or {}).items()):
+            # The category a recorder records differs per unit, and this file
+            # is shared by all of them: systemd lets EnvironmentFile= override
+            # Environment=, so a second unit's line here would decide the
+            # category for both. The unit carries it instead.
+            if key in CATEGORY_RECORDER_ENV:
+                continue
             lines.append(f"{key}={value}")
     return "\n".join(lines) + "\n"
 
@@ -830,6 +836,8 @@ CATEGORY_RECORDERS = {
     "bybit_recorder": "BYBIT_CATEGORY",
     "okx_recorder": "OKX_CATEGORY",
 }
+
+CATEGORY_RECORDER_ENV = frozenset(CATEGORY_RECORDERS.values())
 
 
 def _recorder_service_from_dict(data: JsonObject) -> RecorderService:
