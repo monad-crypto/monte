@@ -95,6 +95,7 @@ dependencies = [
  "anyhow",
  "apache-avro",
  "chrono",
+ "crc32fast",
  "databento",
  "dotenvy",
  "futures-util",

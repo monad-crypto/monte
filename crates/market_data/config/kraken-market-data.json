@@ -1,0 +1,10 @@
+{
+  "markets": [
+    {
+      "pair": "USDC/USD",
+      "symbol": "USDCUSD",
+      "price_precision": 4,
+      "qty_precision": 8
+    }
+  ]
+}

@@ -578,6 +578,7 @@ fn trace_source_exchange(exchange: &SourceExchange) -> String {
         SourceExchange::Bybit => "BYBIT".to_owned(),
         SourceExchange::Coinbase => "COINBASE".to_owned(),
         SourceExchange::Hyperliquid => "HYPERLIQUID".to_owned(),
+        SourceExchange::Kraken => "KRAKEN".to_owned(),
         SourceExchange::Kuru => "KURU".to_owned(),
         SourceExchange::Kuru2 => "KURU2".to_owned(),
         SourceExchange::Lighter => "LIGHTER".to_owned(),

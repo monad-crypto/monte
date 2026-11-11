@@ -12,6 +12,7 @@ mod databento;
 mod drake;
 pub(crate) mod hellotrade;
 mod hyperliquid;
+mod kraken;
 mod kuru;
 mod level_archive;
 mod lighter;
@@ -29,6 +30,9 @@ pub(crate) use binance::replay_archive_file as replay_binance_archive_file;
 /// For the Bybit recorder's replay-seeding test.
 #[cfg(test)]
 pub(crate) use bybit::load_test_packets as load_bybit_test_packets;
+/// For the Kraken recorder's archive test.
+#[cfg(test)]
+pub(crate) use kraken::load_test_packets as load_kraken_test_packets;
 
 use crate::crystal::replay::CrystalHistoricalSource;
 use crate::kuru2::replay::Kuru2HistoricalSource;
@@ -48,6 +52,7 @@ use databento::DatabentoHistoricalSource;
 use drake::DrakeHistoricalSource;
 use hellotrade::HelloTradeHistoricalSource;
 use hyperliquid::HyperliquidHistoricalSource;
+use kraken::KrakenHistoricalSource;
 use kuru::KuruHistoricalSource;
 use lighter::LighterHistoricalSource;
 use num_bigint::BigInt;
@@ -687,6 +692,16 @@ impl HistoricalMarketDataReader {
                     #[cfg(feature = "profiling")]
                     profile.as_deref_mut(),
                 ),
+            "KRAKEN" => KrakenHistoricalSource::new(self.market_data_config.clone())?.load_packets(
+                &self.market_data_root,
+                instrument,
+                start_ns,
+                end_ns,
+                require_end_coverage,
+                continuation.as_deref_mut(),
+                #[cfg(feature = "profiling")]
+                profile.as_deref_mut(),
+            ),
             "OKX" => OkxHistoricalSource::new(self.market_data_config.clone())?.load_packets(
                 &self.market_data_root,
                 instrument,

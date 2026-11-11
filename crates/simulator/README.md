@@ -236,7 +236,7 @@ of ours joins behind what is left, and a post-only order is not rejected
 against liquidity a trade already took. On a venue that sends changes, a trade
 no change shows within a second was one the book had already shown, and the
 level stands as last shown. Changes follow their trades within 150 ms on Bybit,
-OKX and Lighter, and 600 ms on Coinbase.
+OKX and Lighter, 4 ms on Kraken, and 600 ms on Coinbase.
 
 ### Books That Lead Their Trades
 

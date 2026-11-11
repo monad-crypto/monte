@@ -42,9 +42,10 @@ impl QueueModel {
             SourceExchange::HelloTrade | SourceExchange::Binance => levels(true, 0),
             SourceExchange::Hyperliquid => levels(true, HYPERLIQUID_BOOK_LEAD_NS),
             SourceExchange::Coinbase => levels(false, COINBASE_BOOK_LEAD_NS),
-            SourceExchange::Bybit | SourceExchange::Lighter | SourceExchange::Okx => {
-                levels(false, 0)
-            }
+            SourceExchange::Bybit
+            | SourceExchange::Kraken
+            | SourceExchange::Lighter
+            | SourceExchange::Okx => levels(false, 0),
             SourceExchange::Other(_) => None,
         }
     }
@@ -58,7 +59,7 @@ const HYPERLIQUID_BOOK_LEAD_NS: Timestamp = 5 * NS_PER_MS;
 const COINBASE_BOOK_LEAD_NS: Timestamp = 100 * NS_PER_MS;
 /// How long a trade on a venue that sends level changes stands in for the
 /// change that will show it. Changes follow their trades within 150 ms on
-/// Bybit, OKX and Lighter, and 600 ms on Coinbase. One that never comes was
+/// Bybit, OKX and Lighter, 4 ms on Kraken, and 600 ms on Coinbase. One that never comes was
 /// a trade the book had already shown.
 const TRADE_SHOWN_WITHIN_NS: Timestamp = 1_000 * NS_PER_MS;
 const NS_PER_MS: Timestamp = 1_000_000;

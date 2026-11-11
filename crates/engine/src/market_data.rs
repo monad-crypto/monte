@@ -40,6 +40,7 @@ pub enum SourceExchange {
     Bybit,
     Coinbase,
     Hyperliquid,
+    Kraken,
     Kuru,
     /// Kuru's second-generation spot protocol (AccountCore custody, packed
     /// book and trade events). Separate from [`Self::Kuru`]: different
@@ -65,6 +66,7 @@ impl SourceExchange {
             Some("BYBIT") => Self::Bybit,
             Some("COINBASE") => Self::Coinbase,
             Some("HYPERLIQUID") => Self::Hyperliquid,
+            Some("KRAKEN") => Self::Kraken,
             Some("KURU") => Self::Kuru,
             Some("KURU2") => Self::Kuru2,
             Some("LIGHTER") => Self::Lighter,
@@ -88,6 +90,7 @@ impl SourceExchange {
             | Self::Bybit
             | Self::Coinbase
             | Self::Hyperliquid
+            | Self::Kraken
             | Self::Lighter
             | Self::Okx
             | Self::HelloTrade
@@ -106,6 +109,7 @@ impl SourceExchange {
             | Self::Bybit
             | Self::Coinbase
             | Self::Hyperliquid
+            | Self::Kraken
             | Self::Lighter
             | Self::Okx
             | Self::HelloTrade
@@ -124,7 +128,12 @@ impl SourceExchange {
     /// but `MIN_RETAINED_LEVELS` never cuts it, so it does nothing there.
     pub fn caps_book_depth(&self) -> bool {
         match self {
-            Self::Binance | Self::Bybit | Self::Coinbase | Self::Lighter | Self::Okx => true,
+            Self::Binance
+            | Self::Bybit
+            | Self::Coinbase
+            | Self::Kraken
+            | Self::Lighter
+            | Self::Okx => true,
             Self::Hyperliquid
             | Self::Kuru
             | Self::Kuru2
@@ -148,13 +157,14 @@ impl SourceExchange {
     ///
     /// This asks what the feed can count on arriving, not who sends it or how
     /// it is tagged: Hyperliquid and HelloTrade send a whole book as every
-    /// book message, Binance's diff-depth recorder archives an image of its
-    /// own book every minute and publishes it as a venue snapshot, and the
+    /// book message, Binance's diff-depth recorder and the Kraken recorder
+    /// archive an image of their own book every minute and publish it as a
+    /// venue snapshot (Kraken's from its first recording), and the
     /// order-keyed recorders publish one a minute as a recorder snapshot
     /// (`MarketDataUpdate::is_recorder_book_snapshot`). All three wait. See
     /// `Feed::is_valid` and `docs/architecture/feed-validity.md`.
     ///
-    /// Only Binance is held back by this. Every other venue answering true
+    /// Only Binance and Kraken are held back by this. Every other venue answering true
     /// publishes no level update for the seeding count to reach: the two
     /// above send whole books alone, and an order-keyed venue's updates go
     /// through `Feed::apply_order_book_update`, which never counted. Nor is
@@ -165,6 +175,7 @@ impl SourceExchange {
             Self::Binance
             | Self::Hyperliquid
             | Self::HelloTrade
+            | Self::Kraken
             | Self::Kuru
             | Self::Kuru2
             | Self::Perpl
@@ -183,7 +194,12 @@ impl SourceExchange {
     /// already carry the book change.
     pub fn trades_lead_the_book(&self) -> bool {
         match self {
-            Self::Binance | Self::Bybit | Self::HelloTrade | Self::Lighter | Self::Okx => true,
+            Self::Binance
+            | Self::Bybit
+            | Self::HelloTrade
+            | Self::Kraken
+            | Self::Lighter
+            | Self::Okx => true,
             Self::Coinbase
             | Self::Hyperliquid
             | Self::Kuru

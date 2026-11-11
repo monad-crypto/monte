@@ -16,7 +16,8 @@ The conclusion from the sampled MON data is:
 - Enable local leading-trade handling for `BINANCE`, `BYBIT`, `LIGHTER`, and
   `OKX`, where trades often lead the next matching book reduction, and for
   `HELLOTRADE`, measured separately on BTC (see
-  [HelloTrade](#hellotrade)).
+  [HelloTrade](#hellotrade)), and `KRAKEN`, measured on USDC/USD (see
+  [Kraken](#kraken)).
 - Leave it disabled for `COINBASE` and `HYPERLIQUID`, where the observed
   relationship is less consistently a clean leading-trade pattern.
 - It is not needed for order-by-order venues such as `KURU` and `PERPL`, where
@@ -212,3 +213,19 @@ trades without an aggressor side; the side here is the recorder's
 Every trade at the touch was taken off its level by the next image, within one
 image interval, so the image lags the trade rather than the other way round.
 The samples are small, about a minute each, because HelloTrade trades rarely.
+
+### Kraken
+
+Kraken has no MON market, so it was measured on `KRAKEN.USDCUSD`, the pair it
+is recorded for, over every trade in about 25 minutes the recorder archived on
+2026-11-11 from 05:29 UTC. Each trade was matched to the book change, on the
+level the aggressor took, that reduced it by exactly the traded quantity.
+Every trade had one.
+
+| Sample | Trade leads exact/batch | Partial next decrease | Already zero before trade | p10 ms | p50 ms | p90 ms |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| `KRAKEN.USDCUSD` recording, 2026-11-11 05:29-05:54 UTC | 108 | 0 | 0 | 0.1 | 0.1 | 1.9 |
+
+The book change always arrived after the trade, by at most 3.4 ms, and Kraken
+stamped the two with the same timestamp. So Kraken is enabled with the
+leading-trade venues, and the simulator's level queue gives it no book lead.

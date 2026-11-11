@@ -1,5 +1,5 @@
 //! The event payload the level-change recorders share: Binance, Bybit, OKX,
-//! Lighter and Coinbase.
+//! Lighter, Coinbase and Kraken.
 //!
 //! Each records a book snapshot, absolute level changes, and trades, and
 //! their schemas share that payload union; only a trade's extra fields

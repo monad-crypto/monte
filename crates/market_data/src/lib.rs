@@ -23,6 +23,7 @@ pub mod evm_rpc;
 pub mod hellotrade;
 pub mod hyperliquid;
 pub mod instrument_metadata;
+pub mod kraken;
 pub mod kuru;
 pub mod kuru2;
 mod level_events;

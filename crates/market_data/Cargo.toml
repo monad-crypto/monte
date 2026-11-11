@@ -18,6 +18,7 @@ algo-mm-venues.workspace = true
 anyhow.workspace = true
 apache-avro.workspace = true
 chrono.workspace = true
+crc32fast.workspace = true
 databento.workspace = true
 dotenvy.workspace = true
 futures-util.workspace = true
