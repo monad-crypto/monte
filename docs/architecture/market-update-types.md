@@ -174,7 +174,7 @@ feed KURU.MONUSDC removed 1 stale bid (20 at 0.0215) crossed by a trade at 0.021
 
 ### From level deltas, on level venues
 
-A level venue (Binance, Bybit, OKX, Coinbase, Lighter, Databento,
+A level venue (Binance, Bybit, OKX, Coinbase, Lighter, Kraken, Databento,
 Hyperliquid, HelloTrade) sends an absolute quantity per price and never a
 crossing book, so a delta that leaves a level resting proves the other side
 does not rest through it:

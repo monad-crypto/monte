@@ -85,6 +85,7 @@ class MarketConfigIndex:
         self.crystal_by_address: dict[str, str] = {}
         self.hyperliquid_by_coin: dict[str, str] = {}
         self.coinbase_by_product: dict[str, str] = {}
+        self.kraken_by_market_dir: dict[str, str] = {}
         self.okx_by_category_inst_id: dict[tuple[str, str], str] = {}
         self.perpl_by_id: dict[str, str] = {}
         self.drake_by_id: dict[str, str] = {}
@@ -131,6 +132,8 @@ class MarketConfigIndex:
             self._load_hyperliquid(data)
         elif "coinbase" in name:
             self._load_coinbase(data)
+        elif "kraken" in name:
+            self._load_kraken(data)
         elif "okx" in name:
             self._load_okx(data)
         elif "perpl" in name:
@@ -160,6 +163,15 @@ class MarketConfigIndex:
                 self.coinbase_by_product[_normalize_product_id(product_id)] = normalize_symbol(
                     symbol
                 )
+
+    def _load_kraken(self, data: JsonObject) -> None:
+        # The recorder writes each pair under its websocket symbol with "-"
+        # for "/": USDC/USD under USDC-USD.
+        for market in _markets(data):
+            pair = market.get("pair")
+            symbol = market.get("symbol") or pair
+            if isinstance(pair, str) and isinstance(symbol, str):
+                self.kraken_by_market_dir[_kraken_market_dir(pair)] = normalize_symbol(symbol)
 
     def _load_okx(self, data: JsonObject) -> None:
         for market in _markets(data):
@@ -312,6 +324,11 @@ def classify_partition(
         instrument = config_index.resolve("coinbase", product_id, config_index.coinbase_by_product.get(product_id))
         return _key("COINBASE", instrument), "events"
 
+    if exchange == "kraken" and len(prefix) >= 3 and prefix[1] == "events":
+        market_dir = _kraken_market_dir(prefix[2])
+        instrument = config_index.resolve("kraken", market_dir, config_index.kraken_by_market_dir.get(market_dir))
+        return _key("KRAKEN", instrument), "events"
+
     if exchange == "databento" and len(prefix) >= 3 and prefix[1] == "events":
         raw_symbol = prefix[2].strip().upper()
         instrument = config_index.resolve("databento", raw_symbol, config_index.databento_by_raw_symbol.get(raw_symbol))
@@ -448,6 +465,10 @@ def file_sha256(path: Path) -> str:
 
 def normalize_symbol(value: str) -> str:
     return value.strip().upper().replace("/", "").replace("-", "").replace("_", "")
+
+
+def _kraken_market_dir(value: str) -> str:
+    return value.strip().upper().replace("/", "-")
 
 
 def normalize_okx_symbol(value: str) -> str:

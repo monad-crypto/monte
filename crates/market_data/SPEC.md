@@ -29,6 +29,7 @@ Related documents:
 
 - [Hyperliquid Public Market Data](#hyperliquid-public-market-data)
 - [Coinbase Advanced Trade Public Market Data](#coinbase-advanced-trade-public-market-data)
+- [Kraken Spot Public Market Data](#kraken-spot-public-market-data)
 - [Replay Contract](#replay-contract)
 - [Timestamp Basis](#timestamp-basis)
   - [Clock field per venue](#clock-field-per-venue)
@@ -172,6 +173,66 @@ archive preserves that source side.
 Replay converts maker side to aggressor side before engine processing.
 The live publisher also emits aggressor side.
 
+## Kraken Spot Public Market Data
+
+Kraken recording uses the public spot websocket v2 endpoint,
+`wss://ws.kraken.com/v2`, from `kraken_recorder` with
+`config/kraken-market-data.json` (currently USDC/USD). It subscribes to:
+
+- `book` at depth 1000 (`KRAKEN_BOOK_DEPTH` or the config's `book_depth`
+  selects 10, 25, 100, 500 or 1000), with a snapshot;
+- `trade` without its snapshot of recent trades, which a reconnect would
+  otherwise archive a second time.
+
+The on-disk event stream is written as Avro OCF files under:
+
+```text
+data/
+  kraken/
+    events/
+      <pair with - for />/          e.g. USDC-USD
+        YYYY/
+          MM/
+            DD/
+              <segment_start_ns>.avro
+              <segment_start_ns>_<segment_end_ns>.avro
+```
+
+The authoritative schema is
+[schemas/kraken_market_event.avsc](schemas/kraken_market_event.avsc). The
+instrument is `KRAKEN.<symbol>`, `KRAKEN.USDCUSD`.
+
+Kraken numbers no spot book message, so its checksum is the only check that
+none was lost. Every book message carries a CRC32 of the ten best asks from
+the lowest, then the ten best bids from the highest, each as its price then
+its quantity as sent, without the decimal point and leading zeros. The recorder
+keeps the book and checks it against that checksum after each message, reading
+prices and quantities from the JSON text rather than through a float so the
+digits are Kraken's. Each pair's `price_precision` and `qty_precision` in the
+config must match Kraken's (`pair_decimals` and `lot_decimals`, which the
+instrument metadata check verifies); the recorder rejects a value with more
+decimals.
+
+- A `Snapshot` row is Kraken's snapshot on subscribe, once it verifies.
+- An `L2Update` row is an update that verified: its levels as sent, the new
+  aggregate quantity at each price with zero removing the level, then a
+  removal for each level that fell outside the subscribed depth, which Kraken
+  does not send.
+- An update that fails its checksum is not archived or published. The
+  recorder resubscribes the book and ignores its updates until the new
+  snapshot, which resets it. Three mismatches with no verified update between
+  them end the recorder with an error.
+- Every minute the recorder also writes a `Snapshot` row imaging its verified
+  book, stamped with the time it was written, which replay seeds from.
+- `Trade` rows carry the taker's side, Kraken's trade id as `tradeId` and
+  `sourceSequence`, and its `ordType`. Kraken documents a trade's price as the
+  average price of the trade, and one message may batch trades from different
+  taker orders.
+
+A Close frame, a request Kraken rejects, or 15 seconds with no message (Kraken
+sends a heartbeat every second) ends the recorder with an error, so the
+service restarts it; the restart splits the window where data is missing.
+
 ## Replay Contract
 
 Historical replay is split into two layers:
@@ -227,7 +288,7 @@ field existed replays on block time exactly as before. See
 
 | Venue | Clock field | Also archived |
 | --- | --- | --- |
-| Binance, Bybit, Coinbase, Hyperliquid, Lighter, OKX | `receivedTimestampNs` | `timestampNs`, the exchange's event time |
+| Binance, Bybit, Coinbase, Hyperliquid, Kraken, Lighter, OKX | `receivedTimestampNs` | `timestampNs`, the exchange's event time |
 | Databento | `tsRecvNs` | `tsEventNs` |
 | HelloTrade | `timestampNs` | `sourceTimestampNs` |
 | Crystal, Kuru, KURU2, Perpl, Drake | `receivedTimestampNs` where not null, else `timestampNs`, the block time | `timestampNs` |

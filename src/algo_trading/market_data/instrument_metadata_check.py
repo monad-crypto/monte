@@ -19,6 +19,7 @@ CONFIG = Path(__file__).resolve().parents[3] / 'crates/market_data/config'
 FETCHERS = {
     'OKX': sources.okx, 'LIGHTER': sources.lighter, 'BINANCE': sources.binance,
     'BYBIT': sources.bybit, 'HYPERLIQUID': sources.hyperliquid, 'COINBASE': sources.coinbase,
+    'KRAKEN': sources.kraken,
     'PERPL': sources.perpl, 'HELLOTRADE': other.hellotrade, 'DRAKE': other.drake,
     'KURU': other.fixed_units, 'KURU2': other.fixed_units, 'CRYSTAL': other.fixed_units,
     'DATABENTO': other.fixed_units,

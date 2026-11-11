@@ -33,7 +33,7 @@ class MetadataCheckTests(unittest.TestCase):
     def test_real_catalog_covers_all_configured_markets(self):
         markets = checker.configured_markets(checker.CONFIG)
         expected = checker.catalog_multipliers(checker.CONFIG / 'instrument-metadata.json')
-        self.assertEqual(len(markets), 102)
+        self.assertEqual(len(markets), 103)
         self.assertTrue({m.instrument for m in markets} <= expected.keys())
         self.assertEqual(expected['OKX.XAUUSDTP'], Decimal('0.001'))
         self.assertTrue({m.exchange for m in markets} <= checker.FETCHERS.keys())
@@ -92,6 +92,18 @@ class MetadataCheckTests(unittest.TestCase):
         self.assertEqual(sources.binance(FakeClient({'symbols': [row]}), market, {}).multiplier, 1)
         with self.assertRaises(CheckError):
             sources.binance(FakeClient({'symbols': [{**row, 'contractSize': '0.01'}]}), market, {})
+
+    def test_kraken_checks_the_precisions_its_checksum_depends_on(self):
+        row = {'altname': 'USDCUSD', 'wsname': 'USDC/USD', 'lot': 'unit',
+               'pair_decimals': 4, 'lot_decimals': 8}
+        market = {'pair': 'USDC/USD', 'symbol': 'USDCUSD', 'price_precision': 4, 'qty_precision': 8}
+        payload = {'error': [], 'result': {'USDCUSD': row}}
+        self.assertEqual(sources.kraken(FakeClient(payload), market, {}).multiplier, 1)
+        for changed in ({'pair_decimals': 5}, {'lot_decimals': 6}, {'lot': 'lot'}):
+            with self.subTest(changed=changed), self.assertRaises(CheckError):
+                sources.kraken(FakeClient({'error': [], 'result': {'USDCUSD': {**row, **changed}}}), market, {})
+        with self.assertRaises(CheckError):
+            sources.kraken(FakeClient({'error': ['EGeneral:Internal error'], 'result': {}}), market, {})
 
     def test_hyperliquid_builder_dex_and_spot_identity(self):
         client = FakeClient({'universe': [{'name': 'xyz:GOLD', 'szDecimals': 4}]})

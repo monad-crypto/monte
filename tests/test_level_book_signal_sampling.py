@@ -1,6 +1,6 @@
 """Sample the level books the centralized-exchange replay parsers build.
 
-Binance, Bybit, OKX, Coinbase and Lighter archive absolute level changes, and
+Binance, Bybit, OKX, Coinbase, Lighter and Kraken archive absolute level changes, and
 replay passes them on as the live stream does, for the feed to build the book
 from. These fixtures pin that book below the top level, the BBO changes
 BookSampler's quantity mode samples on, including those a trade makes by
@@ -66,6 +66,17 @@ CASES = [
         'coinbase_monusd_level_book_2026-06-28_150000_150500',
         'COINBASE.MONUSD',
         '2026-06-28T14:45:00 GMT', '2026-06-28T15:00:00 GMT', '2026-06-28T15:05:00 GMT',
+        None,
+    ),
+    # The recorder verifies every book message against Kraken's checksum and
+    # images its book every minute. With no warmup, replay seeds from the
+    # snapshot Kraken sent on subscribe, 05:29:04. The recorder restarted
+    # from 05:53:56 to 05:54:02, and the snapshot it subscribed to then
+    # replaces the book.
+    (
+        'kraken_usdcusd_level_book_2026-11-11_053000_060000',
+        'KRAKEN.USDCUSD',
+        '2026-11-11T05:30:00 GMT', '2026-11-11T05:30:00 GMT', '2026-11-11T06:00:00 GMT',
         None,
     ),
     (

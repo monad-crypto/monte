@@ -142,6 +142,15 @@
       }
     },
     {
+      "name": "kraken",
+      "binary": "kraken_recorder",
+      "config_env": "KRAKEN_MARKET_DATA_CONFIG",
+      "config_path": "/srv/algo-mm/crates/market_data/config/kraken-market-data.json",
+      "extra_env": {
+        "SEGMENT_SECONDS": "900"
+      }
+    },
+    {
       "name": "kuru2",
       "binary": "kuru2_recorder",
       "config_env": "KURU2_MARKET_DATA_CONFIG",

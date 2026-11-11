@@ -48,7 +48,7 @@ venue / chain
 | Model | Venues | Maintained by |
 | --- | --- | --- |
 | Order keyed | Kuru (retired), KURU2, Perpl, Drake, Crystal | `set_order_quantity(price, order_id, qty)` |
-| Level | Binance, Bybit, OKX, Lighter, Coinbase, Hyperliquid, Databento, HelloTrade | `set_level_quantity(price, qty)` |
+| Level | Binance, Bybit, OKX, Lighter, Coinbase, Kraken, Hyperliquid, Databento, HelloTrade | `set_level_quantity(price, qty)` |
 
 Kuru (the first protocol) is retired: its recorder no longer runs, so it
 publishes nothing live, and KURU2 replaced it. Its rows stay here because its
