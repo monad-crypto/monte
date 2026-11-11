@@ -125,7 +125,8 @@ spelling.
 
 **Native ID**: the venue's own identifier for an instrument: a contract
 address (Kuru, Crystal), `market_id` (Perpl, Drake), `product_id`
-(Coinbase), `coin` (Hyperliquid), `inst_id` (OKX), and so on.
+(Coinbase), `coin` (Hyperliquid), `inst_id` (OKX), `pair` (Kraken), and so
+on.
 Replaces: `symbol` when it holds `MON_USDC` or `MON/USDC`; `venue_symbol`
 when it holds the canonical symbol.
 

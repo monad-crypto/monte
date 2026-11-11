@@ -130,9 +130,10 @@ Fills are driven by market data:
   ahead of it.
 - Order-by-order venues (Kuru, KURU2, Perpl, Drake, Crystal): the simulated
   order queues behind the venue's named orders.
-- Level venues (Binance, Bybit, Coinbase, HelloTrade, Hyperliquid, Lighter,
-  OKX) send levels, as images of every level or as changes to the levels that
-  moved. A simulated order keeps an estimate of the real quantity ahead of it:
+- Level venues (Binance, Bybit, Coinbase, HelloTrade, Hyperliquid, Kraken,
+  Lighter, OKX) send levels, as images of every level or as changes to the
+  levels that moved. A simulated order keeps an estimate of the real quantity
+  ahead of it:
   - Trades at its price take from that first.
   - A level drop that trades do not explain is a cancel, split by
     `level_cancel_ahead_exponent`; a rise joins behind.

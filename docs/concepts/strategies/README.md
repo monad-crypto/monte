@@ -74,9 +74,9 @@ beyond subscribing to it. The feeds themselves stay generated.
 #### `max_book_depth_bps`
 
 Venues that stream absolute level quantities (Binance, Bybit, Coinbase,
-Lighter, OKX) can send far more book than a Strategy prices against. Holding it
-is not free: every change near the touch shifts the side, and every read of the
-book copies it.
+Kraken, Lighter, OKX) can send far more book than a Strategy prices against.
+Holding it is not free: every change near the touch shifts the side, and every
+read of the book copies it.
 
 - A Coinbase ETH-USD book runs to about 19,500 levels, the furthest beyond a
   hundred times the midpoint.

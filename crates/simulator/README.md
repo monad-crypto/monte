@@ -9,8 +9,8 @@ The simulator is deterministic for a fixed market-data input, simulator config,
 strategy config, and software version.
 
 It simulates order-by-order venues (Kuru, KURU2, Perpl, Drake and Crystal) and
-level venues (Binance, Bybit, Coinbase, HelloTrade, Hyperliquid, Lighter and
-OKX). Queue position is what a simulated order's fills turn on. An
+level venues (Binance, Bybit, Coinbase, HelloTrade, Hyperliquid, Kraken,
+Lighter and OKX). Queue position is what a simulated order's fills turn on. An
 order-by-order venue names the resting orders to queue behind; on a level venue
 the simulator estimates the quantity ahead from the levels instead (see
 [Level Venues](#level-venues)). Strategy simulation rejects a simulator on any
@@ -158,10 +158,11 @@ show a trade first is handled below.
 
 A venue sends its levels one of two ways. Binance, HelloTrade and Hyperliquid
 send an image of every level they show on each book message. Bybit, Coinbase,
-Lighter and OKX send changes: the new quantity of each level that moved, after
-the whole book once on subscribe. On those, a level keeps the quantity its last change
-gave it, and a level a change leaves resting removes the levels on the other
-side that it crosses, as the strategy's feed does
+Kraken, Lighter and OKX send changes: the new quantity of each level that
+moved, after the whole book once on subscribe (Bybit and Kraken send an image
+of it every minute as well). On those, a level keeps the quantity its last
+change gave it, and a level a change leaves resting removes the levels on the
+other side that it crosses, as the strategy's feed does
 (`Feed::apply_multi_level_book_update_uncrossed`).
 
 An order of ours keeps two numbers: the real quantity ahead of it, and the
@@ -308,6 +309,11 @@ recording the simulation fixtures cut from.
   sent five-level images instead; the simulator reads those as images.
 - Lighter. It sends changes after its trades: 2,589 of 2,592 matched BTC
   trades came first, their changes within 143 ms.
+- Kraken. It sends changes after its trades: all 108 matched USDC/USD
+  trades came first, their changes within 3.4 ms, 0.1 ms at the median.
+  Kraken records no BTC or MON market, so those are from 25 minutes of
+  `KRAKEN.USDCUSD` on 2026-11-11 from 05:29 UTC
+  ([Kraken](../market_data/handling-leading-trades.md#kraken)).
 - Coinbase. It sends changes, and its book leads: 436 of 598 matched BTC-USD
   trades came after the change that showed them, by 14 ms at the median and
   under 90 ms for 99 in 100; 29% and 40% in 70 seconds of BTC-USD and ETH-USD

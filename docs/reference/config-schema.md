@@ -200,7 +200,7 @@ Simulator timing fields:
 
 `instrument` must be on an order-by-order venue (Kuru, KURU2, Perpl, Drake,
 Crystal) or a level venue (Binance, Bybit, Coinbase, HelloTrade, Hyperliquid,
-Lighter, OKX; see
+Kraken, Lighter, OKX; see
 [Level Venues](../../crates/simulator/README.md#level-venues)); strategy
 simulation rejects any other.
 

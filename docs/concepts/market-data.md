@@ -46,7 +46,7 @@ The feed model decides how book and trades relate in time, which drives the
 corrections in the later sections.
 
 - **Coalesced level books (centralized venues).** Binance, Bybit, Coinbase,
-  Databento, HelloTrade, Hyperliquid, Lighter, and OKX.
+  Databento, HelloTrade, Hyperliquid, Kraken, Lighter, and OKX.
   - The book is aggregate price levels, throttled or coalesced to a cadence:
     either a venue snapshot of the top of the book in every message, or one
     venue snapshot followed by level deltas (table below).
@@ -88,8 +88,9 @@ The centralized venues differ mainly in whether a listener that joins late
 ever gets a book image. The table groups them that way: a venue snapshot in
 every book message, an image every minute, or a venue snapshot on subscribe
 only. An image is only as deep as the subscription (whole book on Coinbase
-and Lighter, top 20 on Hyperliquid), so "every message" does not mean "whole
-book"; see [How far a book reaches](#how-far-a-book-reaches).
+and Lighter, the whole USDC/USD book at Kraken's depth 1000, top 20 on
+Hyperliquid), so "every message" does not mean "whole book"; see
+[How far a book reaches](#how-far-a-book-reaches).
 
 | Venue | Venue channels | Book messages | Book image sent | Book msgs/s | Trades/msg |
 | --- | --- | --- | --- | --- | --- |
@@ -98,19 +99,23 @@ book"; see [How far a book reaches](#how-far-a-book-reaches).
 | Hyperliquid | `l2Book`, `bbo`, and `trades` | A venue snapshot of the top 20 levels a side, every time. `bbo` reaches listeners as a status message with no prices | Every book message | About 4 on ETH, 2 on MON | Several |
 | Binance | `<symbol>@depth@100ms` and `<symbol>@trade`, with a REST depth snapshot (`<symbol>@depth20@100ms` with `book_stream: partial`, and before the diff stream) | Level deltas against the REST snapshot; the recorder adds an image of its whole book every minute (the partial stream: a venue snapshot of the top 20 levels a side, every time) | On start, after a lost diff, and every minute (partial: every book message) | At most 10; about 9 on ETH perp, 3 on MON perp, measured on the partial stream | One |
 | Bybit | `orderbook.<depth>.<symbol>` at depths 1, 50, 200 and 1000, and `publicTrade.<symbol>` | Each depth: one venue snapshot, then level deltas. The recorder merges the depths into one book and records the level changes to it, plus an image of it every minute. Before 2026-10-29: `orderbook.50` alone | On start, when a depth deeper than 1 restarts, and every minute (before 2026-10-29: on subscribe only) | About 65 merged changes on BTC perp, 50 on ETH perp, 12 on MON perp | Several |
+| Kraken | `book` at depth 1000 and `trade` | One venue snapshot of the whole book, then level changes, one level a message. Every book message carries a CRC32 of the top ten levels a side; the recorder verifies its book against it and adds an image of that book every minute | On subscribe and every minute | About 2.7 on USDC/USD | Usually one; 2 of 99 messages in the 30 minutes sampled carried more, up to 20 |
 | Coinbase | `level2`, `market_trades`, and `heartbeats` | One venue snapshot of the whole book, then level deltas. The venue guarantees delivery of book updates | On subscribe only | About 15 on ETH, 4 on MON | Several, batched on a short interval |
 | Lighter | `order_book/{market_index}` and `trade/{market_index}` | One venue snapshot of the book, not capped by the subscription, then level deltas | On subscribe only | About 15 on ETH, 1 on MON | Several, with liquidations in the same message |
 | OKX | `books` and `trades` | One venue snapshot of 400 levels a side, then level deltas. Before 2026-07-04 the recorder used `books5`: a venue snapshot of 5 levels a side every time | On subscribe only | About 10 on ETH swap, 3 on MON swap | Several |
 
 Rates are from 2026-10-24 recordings, except Bybit's (its merged recorder on
-2026-10-29). A recorder restart also resubscribes, which brings a new venue
-snapshot; see
+2026-10-29) and Kraken's (USDC/USD on 2026-11-11). A recorder restart also
+resubscribes, which brings a new venue snapshot; see
 [How each venue seeds](../architecture/market-data-feeds.md#how-each-venue-seeds).
 
 **Trades.** Details the table has no room for:
 
 - Coinbase's trade `side` is the maker side, not the aggressor's; replay
   inverts it (`coinbase::TRADE_SIDE`).
+- Kraken documents a trade's price as the average price of the trade, and one
+  message may batch trades from different taker orders. The recorder archives
+  one row per trade, keyed by Kraken's trade id.
 - Not every trade a venue sends printed on its order book. Binance's USD-M
   trade stream sends about 8 trades a minute per symbol with trade type
   `X: NA` and zero price and size; Lighter sends deleveraging records at a
@@ -125,9 +130,9 @@ snapshot; see
 
   [Binance Streams](../reference/binance-streams.md) lists every Binance field
   and what the recorder does with it.
-- On Binance, Bybit, HelloTrade, Lighter, and OKX, a trade often reaches
-  replay in the same packet as, or just before, the book update it causes, so
-  the feed applies the trade to its own book; see
+- On Binance, Bybit, HelloTrade, Kraken, Lighter, and OKX, a trade often
+  reaches replay in the same packet as, or just before, the book update it
+  causes, so the feed applies the trade to its own book; see
   [Adjusting Books for Trades](#adjusting-books-for-trades).
 
 **Bybit's merged book.**
@@ -180,6 +185,11 @@ Where the figures come from:
 - Lighter: sent no venue snapshot in the window, so only levels that changed
   are counted; lower bounds.
 - Bybit: its merged recorder's minute images on 2026-10-29.
+- Kraken: records only USDC/USD, which the per-symbol columns have no room
+  for. Its minute images on 2026-11-11, 05:29 to 06:00 UTC, held 114 to 117
+  bids and 112 to 113 asks around a 0.99965 midpoint; bids reach near zero and
+  asks past $2,500,000, so most of the tail is far outside any cap. The
+  subscription is depth 1000, well past what the pair rests.
 - Binance: the recorder's minute images, 22:00 to 22:30 UTC on 2026-10-28.
   Past the REST snapshot's 1,000 levels an image holds only levels a diff has
   set since, so counts and reach there are lower bounds. Partial-stream
@@ -190,9 +200,9 @@ What the Engine keeps:
 
 - Replay and the strategy keep a level venue's book only within
   `max_book_depth_bps` of the midpoint, 200 bps by default; see
-  [Feed settings](strategies/README.md#feed-settings). Binance books, and
-  Coinbase, Lighter, and OKX MON books, are therefore much shallower than the
-  venue sends.
+  [Feed settings](strategies/README.md#feed-settings). Binance books,
+  Kraken's USDC/USD book, and Coinbase, Lighter, and OKX MON books, are
+  therefore much shallower than the venue sends.
 - Databento resolves to `SourceExchange::Other`: not capped, does not wait
   for a book image, applies no trade to its book.
 - HelloTrade: not capped, but waits for a book image and applies leading
@@ -207,6 +217,8 @@ What the Engine keeps:
 - [Bybit public trade stream](https://bybit-exchange.github.io/docs/v5/websocket/public/trade)
 - [Coinbase WebSocket channels](https://docs.cdp.coinbase.com/coinbase-app/advanced-trade-apis/websocket/websocket-channels)
 - [Hyperliquid WebSocket subscriptions](https://hyperliquid.gitbook.io/hyperliquid-docs/for-developers/api/websocket/subscriptions)
+- [Kraken WebSocket v2 book channel](https://docs.kraken.com/exchange/api-reference/spot-websocket-v2/book)
+- [Kraken WebSocket v2 trade channel](https://docs.kraken.com/exchange/api-reference/spot-websocket-v2/trade)
 - [Lighter WebSocket reference](https://apidocs.lighter.xyz/docs/websocket-reference.md)
 - [OKX market data WebSocket channels](https://www.okx.com/docs-v5/en/#order-book-trading-market-data-ws-order-book-channel)
 
@@ -245,8 +257,9 @@ dispatching the trade callback:
 
 **Where it applies** (`SourceExchange::trades_lead_the_book`):
 
-- On: `BINANCE`, `BYBIT`, `HELLOTRADE`, `LIGHTER`, `OKX`, where timing
-  analysis shows trades reliably lead the next matching book reduction.
+- On: `BINANCE`, `BYBIT`, `HELLOTRADE`, `KRAKEN`, `LIGHTER`, `OKX`, where
+  timing analysis shows trades reliably lead the next matching book
+  reduction.
 - Off: Coinbase and Hyperliquid, where the leading-trade pattern is less
   consistent; Databento (see [How far a book reaches](#how-far-a-book-reaches)).
 - Not needed: order-by-order venues (Kuru, KURU2, Perpl, Drake, Crystal),

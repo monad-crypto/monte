@@ -34,6 +34,7 @@ An independent recording can supply the missing data.
   - [Coinbase](#coinbase)
   - [HelloTrade](#hellotrade)
   - [Hyperliquid](#hyperliquid)
+  - [Kraken](#kraken)
   - [OKX](#okx)
 - [Build And Smoke Test](#build-and-smoke-test)
 - [Supervision Checklist](#supervision-checklist)
@@ -154,6 +155,7 @@ Checked-in canonical configs live under
 | Drake | `drake_recorder` | `DRAKE_MARKET_DATA_CONFIG` | [config/drake-market-data.json](config/drake-market-data.json) |
 | HelloTrade | `hellotrade_recorder` | `HELLOTRADE_MARKET_DATA_CONFIG` | [config/hellotrade-market-data.json](config/hellotrade-market-data.json) |
 | Hyperliquid | `hyperliquid_recorder` | `HYPERLIQUID_MARKET_DATA_CONFIG` | [config/hyperliquid-market-data.json](config/hyperliquid-market-data.json) |
+| Kraken | `kraken_recorder` | `KRAKEN_MARKET_DATA_CONFIG` | [config/kraken-market-data.json](config/kraken-market-data.json) |
 | Lighter | `lighter_recorder` | `LIGHTER_MARKET_DATA_CONFIG` | [config/lighter-market-data.json](config/lighter-market-data.json) |
 | OKX | `okx_recorder` | `OKX_MARKET_DATA_CONFIG` | [config/okx-market-data.json](config/okx-market-data.json) |
 
@@ -466,6 +468,67 @@ Output:
 ```text
 MARKET_DATA_ROOT/hyperliquid/events/<coin>/YYYY/MM/DD/START_STOP.avro
 ```
+
+### Kraken
+
+Config shape:
+
+```json
+{
+  "markets": [
+    {
+      "pair": "USDC/USD",
+      "symbol": "USDCUSD",
+      "price_precision": 4,
+      "qty_precision": 8
+    }
+  ]
+}
+```
+
+`pair` is Kraken's websocket v2 symbol. `price_precision` and `qty_precision`
+must equal the pair's `pair_decimals` and `lot_decimals` from
+`https://api.kraken.com/0/public/AssetPairs`: the recorder computes Kraken's
+book checksum at them, so a wrong value fails every book message rather than
+mis-scaling one. The
+[instrument metadata check](../../docs/reference/instrument-metadata.md)
+verifies both against the API.
+
+Optional top-level config fields:
+
+- `websocket_url`
+- `book_depth`, one of 10, 25, 100, 500 or 1000 (default 1000)
+
+Env overrides:
+
+- `KRAKEN_WS_URL`
+- `KRAKEN_BOOK_DEPTH`
+
+Default websocket:
+
+- `wss://ws.kraken.com/v2`
+
+The recorder subscribes to:
+
+- `book` at `book_depth`, with a snapshot
+- `trade` without its snapshot of recent trades, so a reconnect does not
+  archive trades a second time
+
+Output:
+
+```text
+MARKET_DATA_ROOT/kraken/events/<pair>/YYYY/MM/DD/START_STOP.avro
+```
+
+`<pair>` is the websocket symbol with `-` for `/`, so `USDC/USD` writes under
+`USDC-USD`.
+
+The recorder exits with an error on a Close frame, on a request Kraken
+rejects, after 15 seconds with no message (Kraken sends a heartbeat every
+second), and after three book checksum mismatches with no verified update
+between them. Supervision restarts it; a single mismatch is recovered from by
+resubscribing the pair for a new snapshot. See the Kraken section of
+[SPEC.md](SPEC.md#kraken-spot-public-market-data).
 
 ### OKX
 

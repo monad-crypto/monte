@@ -125,7 +125,7 @@ Update types:
   the update replay builds, with no per-venue code on either side.
 - `BookSnapshot`, `BookDelta`, `Trade`, and `Status`: hand-written updates
   sent by the level venues (Binance, Bybit, Coinbase, Databento, Hyperliquid,
-  Lighter, OKX).
+  Kraken, Lighter, OKX).
 - `Status` is telemetry and does not become an Engine update.
 - The consumer also accepts the typed Kuru, KURU2, Perpl, and Drake updates
   and `OrderBookDelta`s that recorders sent before, until every recorder has

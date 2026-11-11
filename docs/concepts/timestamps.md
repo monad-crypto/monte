@@ -33,7 +33,7 @@ comparing replay results with live, or reading on-chain timing.
 
 | Venue kind | Time a packet replays at |
 |---|---|
-| **Off-chain**<br>(Binance, Bybit, Coinbase, Hyperliquid, Lighter, OKX, Databento, HelloTrade) | The recorder's receive time, read straight off each row. Rows group into packets by it, segments are named by it, and the replay-range row filter runs on it. |
+| **Off-chain**<br>(Binance, Bybit, Coinbase, Hyperliquid, Kraken, Lighter, OKX, Databento, HelloTrade) | The recorder's receive time, read straight off each row. Rows group into packets by it, segments are named by it, and the replay-range row filter runs on it. |
 | **On-chain**<br>(Crystal, Kuru, KURU2, Perpl, Drake) | The recorder's receive time, `receivedTimestampNs`, or the **block time** for a row recorded without one (backfilled). Rows are read on block time and restamped afterwards; see [On-Chain Replay](#on-chain-replay). |
 
 The archived field holding receive time per venue is in the clock-field table

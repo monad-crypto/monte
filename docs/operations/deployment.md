@@ -146,7 +146,7 @@ venue's `*-market-data.json` and backfill the range it covers.
 - Config-based imports need a symbol mapping in
   `crates/market_data/config/*-market-data.json` or an explicitly supplied
   market config. This applies to Kuru, KURU2, Perpl, Drake, Hyperliquid,
-  Coinbase, OKX, Lighter, Databento, HelloTrade, and Crystal.
+  Coinbase, Kraken, OKX, Lighter, Databento, HelloTrade, and Crystal.
 - The importer never falls back to raw addresses, numeric IDs, or unmapped
   names as symbols. Binance and Bybit put explicit symbols in their paths and
   need no lookup.

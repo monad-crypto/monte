@@ -18,8 +18,8 @@ override configuration, contract values, and stats backfills.
 
 Related documents:
 
-- Live-only recorder setup and output path summaries for Binance, Bybit, Lighter,
-  OKX, Hyperliquid, and Coinbase live in
+- Live-only recorder setup and output path summaries for Binance, Bybit, Kraken,
+  Lighter, OKX, Hyperliquid, and Coinbase live in
   [RECORDER_SETUP.md](RECORDER_SETUP.md).
 - Kuru and Perpl sections below describe the chain/RPC recorder behavior
   implemented by `algo-mm-market-data-recorder` binaries using schemas and

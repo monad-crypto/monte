@@ -69,8 +69,9 @@ A feed seeds in one of two ways:
   older recording would wait for one that never comes.
   - Every other venue has a whole book coming within the minute, so its feed
     waits rather than pricing against whatever levels happen to have moved.
-    Binance's diff-depth stream sends level updates and book images both, and
-    seeds only from the images (`SourceExchange::feed_waits_for_a_snapshot`).
+    Binance's diff-depth stream and Kraken's `book` channel send level updates
+    and book images both, and seed only from the images
+    (`SourceExchange::feed_waits_for_a_snapshot`).
   - Enough absolute level quantities fill in the book around the touch, but
     this measures activity, not completeness: a quiet market takes longer and
     arrives with less depth.
@@ -85,6 +86,11 @@ Seeding is not a latch:
 - The Binance diff-depth recorder sends one when a diff goes missing, and
   nothing further for that market until a REST snapshot bridges the diffs it
   is buffering, so the feed is invalid exactly as long as the book is unknown.
+- The Kraken recorder sends no such marker. When a book message fails its
+  checksum it publishes that pair's trades alone until the snapshot its
+  resubscribe brings replaces the book, so a seeded feed stays seeded and
+  holds a stale book for that gap. Three mismatches with no verified update
+  between them end the recorder, which goes stale rather than invalid.
 - A one-sided book is still a book, and seeds.
 
 Replay holds a strategy the same way, seeding from the newest archived book

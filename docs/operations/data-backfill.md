@@ -67,8 +67,8 @@ because the checked-in Kuru fixtures still reproduce from them.
 
 Other on-chain venues, such as KURU2, backfill by running their recorder with
 `END_BLOCK`. Live-only venues (Binance, Bybit, Coinbase, HelloTrade,
-Hyperliquid, Lighter, OKX) cannot be backfilled: stopped recording leaves a
-gap that only an independent recording can fill. See
+Hyperliquid, Kraken, Lighter, OKX) cannot be backfilled: stopped recording
+leaves a gap that only an independent recording can fill. See
 [Live recording setup](../../crates/market_data/RECORDER_SETUP.md).
 
 ## Fixture Data
