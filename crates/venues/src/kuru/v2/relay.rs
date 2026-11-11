@@ -151,6 +151,16 @@ impl RelayClient {
         if fresh { Ok(()) } else { self.login() }
     }
 
+    /// A client already holding a long-lived token, so tests can skip login.
+    #[cfg(test)]
+    pub(crate) fn with_test_session(mut self) -> Self {
+        self.session = Some(Session {
+            token: "jwt-test".to_owned(),
+            expires_at: SystemTime::now() + Duration::from_secs(3600),
+        });
+        self
+    }
+
     /// Forget the token, so the next send logs in again.
     pub(crate) fn drop_session(&mut self) {
         self.session = None;
@@ -320,6 +330,7 @@ pub(crate) mod tests {
     /// One request a mock Relay received.
     #[derive(Debug)]
     pub(crate) struct Received {
+        pub at: Instant,
         pub authorization: Option<String>,
         pub body: Value,
     }
@@ -379,6 +390,7 @@ pub(crate) mod tests {
                     .to_owned();
                 assert_eq!(request_path, path);
                 received.push(Received {
+                    at: Instant::now(),
                     authorization: header("authorization"),
                     body: serde_json::from_slice(&body).unwrap(),
                 });

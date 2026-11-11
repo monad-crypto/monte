@@ -1,0 +1,195 @@
+# KURU2 Order Entry Through Kuru Relay
+
+How the KURU2 venue sends orders through [Kuru Relay](https://docs.kuru.io/api/relay/rest):
+keys and accounts, intent ordering, trading keys in parallel, order slots, and
+how receipts are read. For running a strategy (onboarding, config, env vars),
+see [Kuru2 Live](../../../../../docs/operations/live-strategies.md#kuru2-live).
+
+## Contents
+
+- [Overview](#overview)
+- [Keys And Accounts](#keys-and-accounts)
+- [Intent Nonces And Ordering](#intent-nonces-and-ordering)
+- [Several Trading Keys](#several-trading-keys)
+- [Order Slots](#order-slots)
+- [Reading Receipts](#reading-receipts)
+- [Failures](#failures)
+- [Configuration](#configuration)
+- [Code Map](#code-map)
+
+## Overview
+
+- Each KURU2 call is signed by a **trading key** as an EIP-712 intent
+  (`KuruTradingWallet` domain, version 2, the key itself as
+  `verifyingContract`).
+- The venue posts the intent to Relay's `POST /relay`. Relay checks it, pays
+  the gas, and broadcasts a transaction that calls the trading key's wallet,
+  which calls the market.
+- Relay answers `BROADCAST` with a transaction hash. That only means the
+  transaction was scheduled. The venue's receipt poller reads the receipt
+  from `RPC_URL` exactly as it reads a direct send's.
+- Two intent kinds are used:
+  - `wallet.execute_replace_by_slot_packed`: resting orders and cancels, one
+    32-byte op per slot ([Order Slots](#order-slots)).
+  - `wallet.execute_batch`: IOC orders, as a native order with `tif = IOC`.
+- `KURU2_ORDER_ENTRY=direct` sends the same calls as the signer's own
+  transactions instead. Nothing below about nonces, keys, or Relay applies
+  to it; slots and receipts work the same.
+
+## Keys And Accounts
+
+- **Owner key**: owns the AccountCore root account that holds the funds.
+  Deposits, withdraws, and grants. Never on the trading host.
+- **Trading key**: an EOA delegated (EIP-7702) to Kuru's `KuruTradingWallet`,
+  with `TRADE` on the owner's account. Signs intents only; holds no funds and
+  no gas. `STRATEGY_PRIVATE_KEY`, plus any in
+  `KURU2_ADDITIONAL_TRADING_KEYS`.
+- Grants cover a root and all its subaccounts, and every grant or
+  revocation advances the root's **authorization epoch**, which each intent
+  signs. So:
+  - Each strategy has its own root. On a shared root, any key could trade
+    any strategy's funds, and onboarding one key would stop every strategy.
+  - Onboard all of a strategy's keys before it starts. A strategy whose
+    intent reverts with `StaleAuthorizationEpoch` stops and must restart.
+- The venue locks the account and every trading key at startup, so two
+  strategies cannot share either.
+- `kuru2_onboard` grants a key and installs its delegation in one Relay
+  request.
+
+## Intent Nonces And Ordering
+
+- Each trading key's wallet keeps `lastSeenOrderNonce`. An intent runs only
+  if its nonce is greater, and running it raises the mark. Nonces are
+  millisecond timestamps, strictly increasing per key.
+- So a key's intents must land in the order they were signed. If a later
+  one lands first, every earlier one still in flight fails with
+  `NonceTooLow()`.
+- **Relay does not keep a wallet's order.** It spreads one wallet's
+  transactions over many sponsor accounts. In the first live run
+  (2026-11-11, strategy 3, about 70 s) one key's 67 transactions came from 7
+  sponsors, and 10 failed with `NonceTooLow()`.
+- Most of those failures were silent: Relay wraps many intents in a
+  contract whose outer transaction succeeds while logging that the intent
+  failed. The receipt then has no record for the call, and each leg is
+  rejected with `transaction succeeded without a result for this order`.
+- **Fix: one intent in flight per trading key.** A key's worker submits, then
+  waits until the receipt poller has the transaction's receipt (or has given
+  up on it after 30 s) before it takes another call.
+- With one key, that bounds the update rate at one call per Relay round trip
+  plus inclusion. One call can still carry a whole ladder: up to 62 slot ops.
+
+## Several Trading Keys
+
+Each key has its own nonce sequence, so N keys allow N calls in flight.
+
+- **Dispatch**: one worker per key, all taking calls from one queue in the
+  order the strategy sent them. A call goes to whichever key is idle. Calls on
+  different keys may land in either order.
+- **Why that is safe**: no call depends on another key's call landing first.
+  - A cancel names an order only after its placement's receipt has confirmed
+    it (KURU2 cancels by venue order ID, which only an accepted order has).
+    So a cancel cannot overtake its own placement.
+  - The venue does not reuse a slot while any unsettled call names it
+    ([Order Slots](#order-slots)). So a delayed cancel cannot hit an order
+    another key placed in the same slot.
+  - A replace (cancel plus placement) is one call, on one key.
+- **What is not ordered**: independent calls on different keys. For example,
+  if call A cancels a bid and call B places a new bid, B can land first, and
+  both bids briefly rest at once. This lasts at most one call's round trip.
+  Keep it in mind when sizing per-order limits against position limits.
+- **How many keys help**: about as many as the strategy has order groups it
+  updates independently. Successive updates to the same orders are
+  sequential however many keys there are, since each needs the previous
+  one's order IDs. A strategy with a single-order quote and a 3-level ladder
+  on each side has 4 such groups, so about 4 keys.
+- **Limits**: Relay's verified-account limit is 250 requests a second per
+  root (and per root and market), shared by all keys. Each key logs in
+  separately.
+
+## Order Slots
+
+- A KURU2 account rests at most **62 orders per market**, each in a numbered
+  slot (0 to 61). `getOrderId(account, slot)` reads one; 0 is empty.
+- `replaceBySlotPacked` takes one 32-byte op per slot: slot, flags (buy,
+  post-only), price, size.
+  - Price and size set: place an order in the slot. If the slot holds an
+    order, that order is cancelled first, in the same op (**in-place
+    replace**). The new order loses the old one's queue priority.
+  - Price and size zero: cancel what the slot holds. An empty slot is a no-op.
+  - A post-only order that would cross is skipped, not reverted. In an
+    in-place replace, the old order is still cancelled.
+- **The client picks slots**, not the contract. The venue keeps one slot map
+  per market for all its keys: the order each slot holds, and how many
+  unsettled calls name it. It never hands out a slot that is occupied or
+  named by an unsettled call.
+- A slot frees when its order is seen leaving the book (a cancel, post-only
+  skip, or fill in our receipts; a passive fill or outside cancel in market
+  data), and every call naming it has settled.
+- **How a batch is laid out**:
+  1. Cancels with no placement to take their slot, as cancel-only ops.
+  2. In-place replaces: each remaining cancel's slot takes one placement.
+  3. Remaining placements, in free slots.
+- **Capacity**: with in-place replaces, a full-ladder update holds no more
+  slots than the ladder. Placements beyond the cancels in a call need free
+  slots, so the bound is resting orders plus pending extra placements, at
+  most 62. A placement with no free slot is rejected before sending with
+  `no free order slot`.
+- Every op is bound to Relay's wildcard order ID ("replace whatever is
+  here"), matching a direct call, which binds none. The slot map's reuse
+  rule is what keeps a delayed op off a slot's next occupant.
+- The account's slots are shared with anything else trading it in that
+  market; the account lock keeps other strategies off it. Startup cancels
+  every occupied slot.
+
+## Reading Receipts
+
+- The market tags each op's terminal result with its op index in the
+  `BookUpdatesPacked` or `TradesPacked` record (see Kuru's
+  [OrderBook indexing](https://docs.kuru.io/indexing/order-book.md)).
+- **Placement**: read from its op's tagged result. `RESTED` with a live
+  record is accepted with that order ID; `POST_ONLY_NOT_PLACED` is rejected
+  with `post-only order would cross`; a fill's trade records become fills.
+- **Cancel**: accepted if the receipt deletes that order, tagged or not.
+  An in-place replace removes the old order with an untagged delete (the
+  op's tag goes to the new order), so a cancel is not read from its op's tag.
+  An order no delete names had already left the book: the cancel is
+  rejected with `order already filled`.
+- A reverted transaction changed nothing: every leg is rejected, with a
+  decoded reason where tracing finds one (including the trading wallet's
+  `NonceTooLow`, `DeadlineExpired`, and `StaleAuthorizationEpoch`).
+
+## Failures
+
+| Case | What the venue does |
+| --- | --- |
+| Relay refuses with `RATE_LIMITED` or another retryable code | Resends the same signed intent under a new request ID, up to 3 times, within its deadline |
+| Relay says the token is invalid | Logs in again once and resends |
+| Relay cannot tell whether it broadcast (`BROADCAST_RESULT_UNKNOWN`) | Polls the candidate transaction |
+| Any other refusal | Fatal for the strategy; the worker keeps running so shutdown cancels still go out |
+| No receipt within 30 s | Fatal; the key's worker moves on |
+| `StaleAuthorizationEpoch` | Fatal with a restart message |
+
+## Configuration
+
+| Variable | Default | Meaning |
+| --- | --- | --- |
+| `KURU2_ORDER_ENTRY` | `relay` | `relay` or `direct` |
+| `KURU2_ADDITIONAL_TRADING_KEYS` | none | Comma-separated extra trading keys for the same account |
+| `KURU_RELAY_URL` | By chain | Relay base URL (mainnet for 143, testnet for 10143) |
+| `KURU_RELAY_DEADLINE_SECS` | 10 | How long a signed intent stays valid |
+
+`venue.account_id` is required through Relay.
+
+## Code Map
+
+| File | What it does |
+| --- | --- |
+| `mod.rs` | Builds packed and IOC calls, assigns slots |
+| `slots.rs` | The slot map |
+| `receipt.rs` | Reads a receipt into each leg's events |
+| `intent.rs` | EIP-712 intents and their Relay payloads |
+| `relay.rs` | Relay REST client and login |
+| `relay_send.rs` | One worker per trading key, one intent in flight each |
+| `wallet.rs` | Deployments, delegation and AccountCore checks |
+| `startup.rs` | Market reads, key setup, startup cancels |
+| `onboard.rs` | `kuru2_onboard` |

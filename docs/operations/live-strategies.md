@@ -256,11 +256,11 @@ Kuru's archived segments still replay.
 |  | Kuru (retired) | Kuru2 | Crystal | Perpl | HelloTrade |
 | --- | --- | --- | --- | --- | --- |
 | Product | Spot | Spot | Spot | Perpetual | Perpetual (cross margin) |
-| Order entry | On chain: Kuru signer + send workers | Kuru Relay: signed intents, `kuru2-relay-send` thread (or as Kuru with `KURU2_ORDER_ENTRY=direct`) | On chain, `crystal-oe` thread | On chain, `perpl-oe` thread (as Crystal) | EIP-712 signed, websocket, `hellotrade-oe` thread |
+| Order entry | On chain: Kuru signer + send workers | Kuru Relay: signed intents, one `kuru2-relay-<n>` thread per trading key (or as Kuru with `KURU2_ORDER_ENTRY=direct`) | On chain, `crystal-oe` thread | On chain, `perpl-oe` thread (as Crystal) | EIP-712 signed, websocket, `hellotrade-oe` thread |
 | Secrets | Key + `RPC_URL` | Key + `RPC_URL` (no gas through Relay) | Key + `RPC_URL` | Key + `RPC_URL` | Key only (no gas) |
 | Funds | — | AccountCore deposit | Deposits or wallet (`deposited_balances`) | Perpl account collateral | HelloTrade account |
 | Gas limits | Submit/IOC 375,000; cancel 315,000 | Relay pays; direct: packed 420,000 + 100,000 per order, IOC 600,000 | Limit/replace 350,000; cancel 250,000; IOC 600,000 | Place 450,000; change 400,000; cancel 300,000; IOC 1,500,000 | None |
-| Modify | Cancel + submit (`batchUpdate`) | As Kuru, in one `replaceBySlotPacked` | One `replaceOrder`, same cloid | One `Change`, same order ID | Cancel + new order |
+| Modify | Cancel + submit (`batchUpdate`) | One in-place op per replaced order, in one `replaceBySlotPacked` | One `replaceOrder`, same cloid | One `Change`, same order ID | Cancel + new order |
 | Maker fills | Live stream trades | `KURU2` live stream (must be in `feeds`) | Venue log polling | Venue log polling | Execution reports |
 | Taker fills | Receipt | Receipt, with fee share | Receipt, applied in chain order by polling | One fill per maker, fee split by size | Execution reports |
 | Resting orders at startup | Not cancelled; check by hand | Cancelled (own market only) | Cancelled | Cancelled | Cancelled |
@@ -327,15 +327,22 @@ guardrails, and shutdown.
   - `feeds` must include the strategy's own `KURU2` instrument (maker fills
     come from it); validation refuses a config without it.
 - **Order entry** (`KURU2_ORDER_ENTRY` in `secrets.env`):
-  - `relay` (default): each call is an EIP-712 intent the strategy key signs
+  - `relay` (default): each call is an EIP-712 intent a trading key signs
     as a `KuruTradingWallet`, submitted to Kuru Relay, which pays the gas.
-    Sends go one at a time, in order, and each `BROADCAST` transaction's
-    receipt is polled from `RPC_URL` as a direct send's is. A Relay refusal is
-    fatal, as a refused direct send is; `RATE_LIMITED` and other retryable
-    refusals are retried up to 3 times first, and an expired token logs in
-    again once.
+    Each `BROADCAST` transaction's receipt is polled from `RPC_URL` as a
+    direct send's is. Each trading key keeps one call in flight, since Relay
+    does not keep one wallet's transactions in order; more keys allow more
+    calls in flight. A Relay refusal is fatal, as a refused direct send is;
+    `RATE_LIMITED` and other retryable refusals are retried up to 3 times
+    first, and an expired token logs in again once. How ordering, keys,
+    slots, and receipts work:
+    [KURU2 Order Entry Through Kuru Relay](../../crates/venues/src/kuru/v2/RELAY.md).
   - `direct`: the strategy key sends its own transactions to the market and
     pays its own gas, as before Relay.
+  - `KURU2_ADDITIONAL_TRADING_KEYS`: extra trading keys for the same
+    account, comma-separated, each onboarded like the first. Each adds one
+    call in flight; useful up to about the number of order groups the
+    strategy updates independently.
   - `KURU_RELAY_URL`: Relay's base URL (default: mainnet for chain 143,
     testnet for 10143).
   - `KURU_RELAY_DEADLINE_SECS`: how long a signed intent stays valid
@@ -345,7 +352,8 @@ guardrails, and shutdown.
   - The **owner key** owns the AccountCore root account that holds the
     strategy's funds. It alone deposits, withdraws, and grants. It stays off
     the trading host and pays gas only for deposits and withdrawals.
-  - The **trading key** (`STRATEGY_PRIVATE_KEY`) is a separate EOA,
+  - The **trading key** (`STRATEGY_PRIVATE_KEY`, plus any in
+    `KURU2_ADDITIONAL_TRADING_KEYS`) is a separate EOA,
     delegated to `KuruTradingWallet`, with `TRADE` on that account. It signs
     order intents only, and holds no funds and no MON. AccountCore will not
     grant an owner on its own account, so the keys must differ.
@@ -403,8 +411,9 @@ guardrails, and shutdown.
   flight, so once it lands those revert rather than place orders.
 - **Orders**:
   - Resting orders and cancels go out as one `replaceBySlotPacked` per batch,
-    on slots the venue picks. A slot is reused only after its order has left
-    the book and no sent transaction naming it is still unsettled.
+    on slots the venue picks. A replaced order's new order takes its slot in
+    the same op. A slot is otherwise reused only after its order has left the
+    book and no sent transaction naming it is still unsettled.
   - IOC orders use the market's native `batch` with `tif = IOC`.
   - Rejected before sending, with the reason, like any venue reject (the rest
     of the batch is still sent): a price off the chain tick, an order worth

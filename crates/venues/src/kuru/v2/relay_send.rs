@@ -1,23 +1,26 @@
-//! KURU2 order entry through Kuru Relay: the trading EOA signs each call as a
+//! KURU2 order entry through Kuru Relay: a trading key signs each call as a
 //! wallet intent ([`super::intent`]) and Relay sends it with its own gas.
 //!
-//! One thread submits, one request at a time, in the order the strategy sent
-//! them. Relay hands one wallet's transactions to a single sponsor lane in the
-//! order it accepts them, so waiting for each answer keeps that order on
-//! chain. That matters: intent nonces only increase, and a later intent that
-//! lands first would make an earlier one revert. Each `BROADCAST` goes to the
-//! shared receipt poller, which reads its logs exactly as it reads a direct
-//! send's.
+//! Each trading key keeps at most one intent in flight. A key's intent nonces
+//! must land in order (the wallet refuses any at or below the last it ran),
+//! and Relay spreads one wallet's transactions over many sponsors, so it does
+//! not keep their order. A key's worker therefore waits until the receipt
+//! poller has settled its transaction before it takes the next call. With
+//! several keys on the account, several calls are in flight at once, one per
+//! key, taken from one queue in the order the strategy sent them. Why that
+//! is safe across keys is in `RELAY.md`.
 //!
-//! As with a direct send, a refusal is fatal but does not stop the thread, so
-//! graceful-shutdown cancels still go out.
+//! As with a direct send, a refusal is fatal but does not stop the worker,
+//! so graceful-shutdown cancels still go out.
 
 use super::intent::{IntentHeader, WalletIntent};
 use super::relay::{RelayClient, RelayError, Submitted, base_url, now_ms};
-use super::wallet::{Delegation, Deployment};
+use super::wallet::{AccountCoreReader, Delegation, Deployment};
 use super::*;
-use crate::evm::abi::{encode_call, uint_word};
+use crate::evm::abi::encode_call;
+use crate::evm::signer::EvmLocalSigner;
 use crate::kuru2::views;
+use std::sync::Mutex;
 
 /// Unix seconds an intent stays valid after it is signed. A quote that has not
 /// reached Relay in this long is stale anyway.
@@ -46,13 +49,14 @@ pub(crate) struct Kuru2Relay {
 }
 
 impl Kuru2Relay {
-    /// Check the signer can trade through Relay, read its intent state, and
-    /// log in. Read-only on chain.
+    /// Check `signer` can trade the account through Relay, read its intent
+    /// state, and log in. Read-only on chain.
     pub(crate) fn connect(
         tx_client: &KuruRpcTransactionClient,
         context: &Kuru2Context,
+        signer: EvmLocalSigner,
     ) -> Result<Self, KuruClientError> {
-        let wallet = tx_client.address_hex();
+        let wallet = signer.address_hex();
         let expected = Deployment::for_chain(tx_client.chain_id)?.trading_wallet;
         if let Some(problem) = Delegation::read(&tx_client.rpc, &wallet)?.problem(&wallet, expected)
         {
@@ -60,21 +64,6 @@ impl Kuru2Relay {
                 "{problem}, or set KURU2_ORDER_ENTRY=direct"
             )));
         }
-        let read_word = |to: &str, data: Vec<u8>, field: &str| -> Result<u128, KuruClientError> {
-            tx_client
-                .rpc
-                .eth_call(to, &data)?
-                .get(..32)
-                .and_then(word_to_u128)
-                .ok_or_else(|| {
-                    KuruClientError::new(format!("KURU2 {field} is missing or too large"))
-                })
-        };
-        let last_nonce = read_word(
-            &wallet,
-            function_selector("lastSeenOrderNonce()").to_vec(),
-            "lastSeenOrderNonce",
-        )?;
         let account_core = tx_client
             .rpc
             .eth_call(
@@ -84,20 +73,30 @@ impl Kuru2Relay {
             .get(12..32)
             .map(|address| format!("0x{}", hex::encode(address)))
             .ok_or_else(|| KuruClientError::new("KURU2 accountCore() returned no address"))?;
-        let auth_nonce = read_word(
-            &account_core,
-            encode_call(
-                "accountAuthorizationEpoch(uint40)",
-                &[uint_word(u128::from(context.account_id))],
-            ),
-            "accountAuthorizationEpoch",
-        )?;
+        let core = AccountCoreReader {
+            rpc: &tx_client.rpc,
+            account_core,
+        };
+        if !core.can_trade(context.account_id, &signer.address())? {
+            return Err(KuruClientError::new(format!(
+                "trading key {wallet} may not trade KURU2 account {}; grant it TRADE with \
+                 kuru2_onboard",
+                context.account_id
+            )));
+        }
+        let auth_nonce = core.authorization_epoch(context.account_id)?;
+        let last_nonce = tx_client
+            .rpc
+            .eth_call(&wallet, &function_selector("lastSeenOrderNonce()"))?
+            .get(..32)
+            .and_then(word_to_u128)
+            .ok_or_else(|| KuruClientError::new("KURU2 lastSeenOrderNonce is missing"))?;
         let url = base_url(env::var("KURU_RELAY_URL").ok(), tx_client.chain_id)
             .map_err(KuruClientError::new)?;
         let deadline = optional_env_u64("KURU_RELAY_DEADLINE_SECS")?
             .map_or(DEFAULT_DEADLINE, Duration::from_secs);
-        let mut client = RelayClient::new(url, tx_client.signer.clone(), Some(context.account_id))
-            .map_err(relay_error)?;
+        let mut client =
+            RelayClient::new(url, signer, Some(context.account_id)).map_err(relay_error)?;
         client.ensure_session().map_err(relay_error)?;
         Ok(Self {
             client,
@@ -108,6 +107,10 @@ impl Kuru2Relay {
             last_nonce: u64::try_from(last_nonce).unwrap_or(u64::MAX),
             deadline,
         })
+    }
+
+    pub(crate) fn wallet(&self) -> String {
+        self.client.signer().address_hex()
     }
 
     /// Strictly increasing, and as close to the clock as that allows: the
@@ -176,65 +179,103 @@ fn relay_error(error: RelayError) -> KuruClientError {
     KuruClientError::new(error.to_string())
 }
 
-/// Start the submit thread, in place of the direct sender.
+/// Start one worker per trading key, in place of the direct sender. They
+/// share one queue, so calls go out in the order the strategy sent them.
 pub(in crate::kuru) fn spawn(
-    mut relay: Kuru2Relay,
+    relays: Vec<Kuru2Relay>,
     command_rx: mpsc::Receiver<KuruAsyncSendCommand>,
     submitted_tx: mpsc::Sender<SubmittedKuruTransaction>,
     fatal_tx: mpsc::Sender<KuruClientError>,
 ) -> JoinHandle<()> {
+    let queue = Arc::new(Mutex::new(command_rx));
+    let mut workers: Vec<JoinHandle<()>> = relays
+        .into_iter()
+        .enumerate()
+        .map(|(index, relay)| {
+            let (queue, submitted_tx, fatal_tx) =
+                (queue.clone(), submitted_tx.clone(), fatal_tx.clone());
+            thread::Builder::new()
+                .name(format!("kuru2-relay-{index}"))
+                .spawn(move || run_worker(relay, &queue, &submitted_tx, &fatal_tx))
+                .expect("failed to spawn KURU2 Relay send worker")
+        })
+        .collect();
+    // The client holds one handle; it outlives the workers it stands for.
     thread::Builder::new()
-        .name("kuru2-relay-send".to_owned())
+        .name("kuru2-relay-pool".to_owned())
         .spawn(move || {
-            loop {
-                let request = match command_rx.recv_timeout(IDLE_CHECK) {
-                    Ok(KuruAsyncSendCommand::Send(request)) => request,
-                    Ok(KuruAsyncSendCommand::Shutdown) => return,
-                    Err(mpsc::RecvTimeoutError::Timeout) => {
-                        relay.keep_session();
-                        continue;
-                    }
-                    Err(mpsc::RecvTimeoutError::Disconnected) => return,
-                };
-                let Some((intent, client_order_id)) = &request.kuru2_intent else {
-                    let _ = fatal_tx.send(KuruClientError::new(
-                        "KURU2 Relay sender got a call it cannot sign as an intent",
-                    ));
-                    continue;
-                };
-                let rpc_submit_start_ts = now_timestamp_ns();
-                let result = relay.submit(intent, *client_order_id);
-                let action_timing = ActionLifecycleTimestamps {
-                    rpc_submit_start_ts: Some(rpc_submit_start_ts),
-                    rpc_submit_done_ts: Some(now_timestamp_ns()),
-                    ..ActionLifecycleTimestamps::default()
-                };
-                match result {
-                    // Relay pays the gas, so nothing is charged to the strategy.
-                    Ok(submitted) => {
-                        let tracked = submitted_tx.send(SubmittedKuruTransaction {
-                            tx_hash: submitted.tx_hash().to_owned(),
-                            pending: request.pending,
-                            action_timing,
-                            gas_limit: 0,
-                        });
-                        if tracked.is_err() {
-                            let _ = fatal_tx.send(KuruClientError::new(
-                                "Kuru receipt poll worker disconnected before transaction \
-                                 could be tracked",
-                            ));
-                        }
-                    }
-                    Err(error) => {
-                        let _ = fatal_tx.send(KuruClientError::new(format!(
-                            "{error} (for {})",
-                            request.request.internal_order_id
-                        )));
-                    }
-                }
+            for worker in workers.drain(..) {
+                let _ = worker.join();
             }
         })
-        .expect("failed to spawn KURU2 Relay send worker")
+        .expect("failed to spawn KURU2 Relay pool")
+}
+
+fn run_worker(
+    mut relay: Kuru2Relay,
+    queue: &Mutex<mpsc::Receiver<KuruAsyncSendCommand>>,
+    submitted_tx: &mpsc::Sender<SubmittedKuruTransaction>,
+    fatal_tx: &mpsc::Sender<KuruClientError>,
+) {
+    loop {
+        // Held only while idle: a worker waiting on its receipt lets the
+        // others take calls.
+        let next = queue
+            .lock()
+            .unwrap_or_else(|error| error.into_inner())
+            .recv_timeout(IDLE_CHECK);
+        let request = match next {
+            Ok(KuruAsyncSendCommand::Send(request)) => request,
+            Ok(KuruAsyncSendCommand::Shutdown) | Err(mpsc::RecvTimeoutError::Disconnected) => {
+                return;
+            }
+            Err(mpsc::RecvTimeoutError::Timeout) => {
+                relay.keep_session();
+                continue;
+            }
+        };
+        let Some((intent, client_order_id)) = &request.kuru2_intent else {
+            let _ = fatal_tx.send(KuruClientError::new(
+                "KURU2 Relay sender got a call it cannot sign as an intent",
+            ));
+            continue;
+        };
+        let rpc_submit_start_ts = now_timestamp_ns();
+        let result = relay.submit(intent, *client_order_id);
+        let action_timing = ActionLifecycleTimestamps {
+            rpc_submit_start_ts: Some(rpc_submit_start_ts),
+            rpc_submit_done_ts: Some(now_timestamp_ns()),
+            ..ActionLifecycleTimestamps::default()
+        };
+        let submitted = match result {
+            Ok(submitted) => submitted,
+            Err(error) => {
+                let _ = fatal_tx.send(KuruClientError::new(format!(
+                    "{error} (for {})",
+                    request.request.internal_order_id
+                )));
+                continue;
+            }
+        };
+        let (settled_tx, settled_rx) = mpsc::channel();
+        // Relay pays the gas, so nothing is charged to the strategy.
+        let tracked = submitted_tx.send(SubmittedKuruTransaction {
+            tx_hash: submitted.tx_hash().to_owned(),
+            pending: request.pending,
+            action_timing,
+            gas_limit: 0,
+            settled: SettleSignal(Some(settled_tx)),
+        });
+        if tracked.is_err() {
+            let _ = fatal_tx.send(KuruClientError::new(
+                "Kuru receipt poll worker disconnected before transaction could be tracked",
+            ));
+            continue;
+        }
+        // One in flight per key: wait until the poller has its receipt or
+        // has given up on it (and reported a fatal).
+        let _ = settled_rx.recv();
+    }
 }
 
 impl KuruRpcTransactionClient {
@@ -246,8 +287,8 @@ impl KuruRpcTransactionClient {
         label: &str,
     ) -> Result<(), KuruClientError> {
         let relay = self
-            .kuru2_relay
-            .as_mut()
+            .kuru2_relays
+            .first_mut()
             .ok_or_else(|| KuruClientError::new("KURU2 Relay is not connected"))?;
         let tx_hash = relay
             .submit(intent, client_order_id)
@@ -279,8 +320,25 @@ impl Kuru2Relay {
     /// A session against `url` with known intent state, skipping the chain
     /// reads and the login `connect` does.
     pub(crate) fn for_test(url: String, auth_nonce: u128, last_nonce: u64) -> Self {
+        Self::for_test_key(url, 1, auth_nonce, last_nonce, false)
+    }
+
+    /// [`Self::for_test`] signing with private key `key`, optionally already
+    /// logged in.
+    pub(crate) fn for_test_key(
+        url: String,
+        key: u8,
+        auth_nonce: u128,
+        last_nonce: u64,
+        logged_in: bool,
+    ) -> Self {
+        let signer = EvmLocalSigner::from_private_key_hex(&format!("{key:064x}")).unwrap();
+        let mut client = RelayClient::new(url, signer, Some(7)).unwrap();
+        if logged_in {
+            client = client.with_test_session();
+        }
         Self {
-            client: RelayClient::new(url, super::relay::tests::signer(), Some(7)).unwrap(),
+            client,
             chain_id: 143,
             account_id: 7,
             // The KURU2 tests' market.

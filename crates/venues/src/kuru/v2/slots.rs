@@ -73,6 +73,14 @@ impl SlotBook {
         Some(index as u8)
     }
 
+    /// Count one more unsettled leg naming `slot`, already reserved: an
+    /// in-place replace names it as both a cancel and a placement.
+    pub fn reserve_again(&mut self, slot: u8) {
+        if let Some(entry) = self.slots.get_mut(usize::from(slot)) {
+            entry.in_flight += 1;
+        }
+    }
+
     /// A transaction naming `slot` has settled, landed or not.
     pub fn settle(&mut self, slot: u8) {
         if let Some(entry) = self.slots.get_mut(usize::from(slot)) {

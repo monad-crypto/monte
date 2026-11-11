@@ -1,6 +1,7 @@
 //! What a KURU2 venue reads from chain before it trades.
 use super::*;
 use crate::evm::abi::{encode_call, uint_word};
+use crate::evm::signer::EvmLocalSigner;
 use crate::kuru2::views::{self, MarketParams};
 use crate::resting_at_startup::{RestingAtStartup, cancel_resting_at_startup};
 
@@ -147,22 +148,54 @@ impl Kuru2OrderEntry {
     }
 }
 
-/// Set up `entry` for the market in `params`: for Relay, check the signer is
-/// a delegated trading wallet, read its intent state, and log in. Read-only
-/// on chain, so it belongs with the checks before startup cancels.
+/// Extra trading keys, comma-separated, each granted `TRADE` on the same
+/// account. Each one adds an intent in flight; see `RELAY.md`.
+pub const ADDITIONAL_TRADING_KEYS: &str = "KURU2_ADDITIONAL_TRADING_KEYS";
+
+/// Set up `entry` for the market in `params`. For Relay: check the signer
+/// and every key in [`ADDITIONAL_TRADING_KEYS`] is a delegated trading wallet
+/// that may trade the account, read each one's intent state, and log each
+/// in. Read-only on chain, so it belongs with the checks before startup
+/// cancels. Returns the additional keys' addresses, for the caller to lock.
 pub fn connect_kuru2_order_entry(
     client: &mut KuruRpcTransactionClient,
     params: &KuruOrderBookParams,
     entry: Kuru2OrderEntry,
-) -> Result<(), KuruClientError> {
+) -> Result<Vec<String>, KuruClientError> {
     let KuruProtocol::V2(context) = &params.protocol else {
         return Err(KuruClientError::new("not a KURU2 market"));
     };
-    client.kuru2_relay = match entry {
-        Kuru2OrderEntry::Relay => Some(Kuru2Relay::connect(client, context)?),
-        Kuru2OrderEntry::Direct => None,
-    };
-    Ok(())
+    if entry == Kuru2OrderEntry::Direct {
+        client.kuru2_relays = Vec::new();
+        return Ok(Vec::new());
+    }
+    let mut signers = vec![client.signer.clone()];
+    for key in env::var(ADDITIONAL_TRADING_KEYS)
+        .unwrap_or_default()
+        .split(',')
+        .map(str::trim)
+        .filter(|key| !key.is_empty())
+    {
+        let signer = EvmLocalSigner::from_private_key_hex(key)
+            .map_err(|error| KuruClientError::new(format!("{ADDITIONAL_TRADING_KEYS}: {error}")))?;
+        if signers
+            .iter()
+            .any(|known| known.address() == signer.address())
+        {
+            return Err(KuruClientError::new(format!(
+                "{ADDITIONAL_TRADING_KEYS} repeats trading key {}",
+                signer.address_hex()
+            )));
+        }
+        signers.push(signer);
+    }
+    let relays = signers
+        .into_iter()
+        .map(|signer| Kuru2Relay::connect(client, context, signer))
+        .collect::<Result<Vec<_>, _>>()?;
+    let additional = relays.iter().skip(1).map(Kuru2Relay::wallet).collect();
+    client.kuru2_relays = relays;
+    Ok(additional)
 }
 
 /// Cancel the orders the account already rests in the market, so every slot
@@ -182,7 +215,7 @@ pub fn cancel_kuru2_resting_at_startup(
     let KuruProtocol::V2(context) = &params.protocol else {
         return Err(KuruClientError::new("not a KURU2 market"));
     };
-    if client.kuru2_relay.is_none() {
+    if client.kuru2_relays.is_empty() {
         // Kept, so the startup cancels and the live sender continue from it
         // rather than check again.
         client.startup_next_nonce = Some(next_nonce_none_pending(
@@ -258,7 +291,7 @@ impl RestingAtStartup for RestingSlots<'_> {
             .collect();
         let id = InternalOrderId::new("startup-cancel");
         let client_order_id = client_order_id_word(&[&id]);
-        if self.client.kuru2_relay.is_some() {
+        if !self.client.kuru2_relays.is_empty() {
             return self
                 .client
                 .relay_startup_call(

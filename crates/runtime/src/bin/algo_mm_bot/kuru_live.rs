@@ -59,7 +59,10 @@ pub(super) fn kuru2_live_runtime(
                 context.account_id
             ))?;
         }
-        connect_kuru2_order_entry(tx_client, &params, order_entry)?;
+        // Each extra trading key is a wallet like the signer: lock it too.
+        for wallet in connect_kuru2_order_entry(tx_client, &params, order_entry)? {
+            algo_mm_runtime::wallet_lock::claim(&wallet)?;
+        }
         cancel_kuru2_resting_at_startup(tx_client, &params)?;
         Ok(params)
     })

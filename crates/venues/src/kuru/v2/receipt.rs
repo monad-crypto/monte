@@ -1,6 +1,7 @@
 //! Reading a KURU2 receipt: each leg's result is the record its operation
 //! index tags, and our own records settle the slot book.
 use super::*;
+use std::collections::BTreeSet;
 
 /// What one operation produced, read from the receipt's tagged records.
 #[derive(Default)]
@@ -8,10 +9,19 @@ struct OperationResult {
     outcome: Option<Outcome>,
     /// The order it left resting, if any.
     rested: Option<BookRecord>,
-    /// The order a tagged delete removed, if any.
-    removed: Option<BookRecord>,
     /// Its taker fills and each fill's share of the match's taker fee.
     fills: Vec<(TradeRecord, f64)>,
+}
+
+/// What a successful receipt says about this account.
+struct ReceiptResults {
+    /// Each tagged operation's result.
+    operations: BTreeMap<u8, OperationResult>,
+    /// Every order of ours the transaction removed from the book, tagged or
+    /// not. An in-place replace removes the old order with an untagged delete
+    /// (its operation's tag goes to the new order), so a cancel leg is read
+    /// from here rather than from its operation.
+    deleted: BTreeSet<u64>,
 }
 
 /// Group the receipt's records by operation, and apply what they say about
@@ -21,8 +31,9 @@ fn read_receipt(
     ctx: &Kuru2Context,
     receipt: &KuruTransactionReceipt,
     slots: &mut SlotBook,
-) -> BTreeMap<u8, OperationResult> {
+) -> ReceiptResults {
     let mut results: BTreeMap<u8, OperationResult> = BTreeMap::new();
+    let mut deleted = BTreeSet::new();
     let mut run: Vec<TradeRecord> = Vec::new();
     for log in &receipt.logs {
         if !log.address.eq_ignore_ascii_case(&ctx.market_address) {
@@ -40,7 +51,10 @@ fn read_receipt(
                 if record.user_id == ctx.account_id {
                     match record.kind {
                         BookRecordKind::Live => slots.rested(record.slot_idx, record.order_id),
-                        BookRecordKind::Delete => slots.gone(record.order_id),
+                        BookRecordKind::Delete => {
+                            slots.gone(record.order_id);
+                            deleted.insert(record.order_id);
+                        }
                         BookRecordKind::Sentinel => {}
                     }
                 }
@@ -51,8 +65,7 @@ fn read_receipt(
                 result.outcome = Some(record.outcome);
                 match record.kind {
                     BookRecordKind::Live => result.rested = Some(record),
-                    BookRecordKind::Delete => result.removed = Some(record),
-                    BookRecordKind::Sentinel => {}
+                    BookRecordKind::Delete | BookRecordKind::Sentinel => {}
                 }
             }
         } else if log.topic0.eq_ignore_ascii_case(TRADES_PACKED_TOPIC0) {
@@ -95,7 +108,10 @@ fn read_receipt(
             }
         }
     }
-    results
+    ReceiptResults {
+        operations: results,
+        deleted,
+    }
 }
 
 fn filled_event(
@@ -132,9 +148,22 @@ fn leg_events(
     receipt: &KuruTransactionReceipt,
     leg: &PendingKuruTransaction,
     kind: Kuru2Leg,
-    result: Option<&OperationResult>,
+    results: &ReceiptResults,
 ) -> Vec<KuruOrderEvent> {
     let (timestamp, tx_hash) = (receipt.timestamp, receipt.tx_hash.clone());
+    // A cancel succeeded if its order left the book in this transaction:
+    // cancelled alone, or replaced in place. Otherwise it was already gone.
+    if let Kuru2Leg::Cancel { order_id, .. } = kind {
+        return vec![match results.deleted.contains(&order_id) {
+            true => KuruOrderEvent::CancelAccepted {
+                timestamp,
+                internal_order_id: leg.internal_order_id.clone(),
+                transaction_hash: Some(tx_hash),
+            },
+            false => leg.rejected(timestamp, NOT_LIVE_REASON, tx_hash),
+        }];
+    }
+    let result = results.operations.get(&kind.operation_index());
     let Some(result) = result else {
         return vec![leg.rejected(
             timestamp,
@@ -158,24 +187,7 @@ fn leg_events(
         transaction_hash: Some(tx_hash.clone()),
     };
     match kind {
-        Kuru2Leg::Cancel { order_id, .. } => match (result.outcome, result.removed) {
-            (Some(Outcome::Cancelled), Some(removed)) if removed.order_id == order_id => {
-                vec![KuruOrderEvent::CancelAccepted {
-                    timestamp,
-                    internal_order_id: leg.internal_order_id.clone(),
-                    transaction_hash: Some(tx_hash),
-                }]
-            }
-            (Some(Outcome::Cancelled), Some(removed)) => {
-                eprintln!(
-                    "KURU2 cancel {} for order {order_id} removed order {} instead",
-                    leg.internal_order_id, removed.order_id
-                );
-                vec![leg.rejected(timestamp, NOT_LIVE_REASON, tx_hash)]
-            }
-            // An empty slot: the order filled or was cancelled before this.
-            _ => vec![leg.rejected(timestamp, NOT_LIVE_REASON, tx_hash)],
-        },
+        Kuru2Leg::Cancel { .. } => unreachable!("cancel legs are answered above"),
         Kuru2Leg::Place { .. } => match result.outcome {
             Some(Outcome::PostOnlyNotPlaced) => {
                 vec![leg.rejected(timestamp, POST_ONLY_CROSS_REASON, tx_hash)]
@@ -242,13 +254,7 @@ pub(in crate::kuru) fn events_from_receipt(
     legs.iter()
         .flat_map(|leg| {
             let kind = leg.kuru2.expect("KURU2 legs carry their op");
-            leg_events(
-                params,
-                receipt,
-                leg,
-                kind,
-                results.get(&kind.operation_index()),
-            )
+            leg_events(params, receipt, leg, kind, &results)
         })
         .collect()
 }

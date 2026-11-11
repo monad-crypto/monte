@@ -372,8 +372,9 @@ fn place_op(
     Ok(PlaceOp { flags, price, size })
 }
 
-/// Cancels and placements as one `replaceBySlotPacked`: cancels first, in
-/// request order, then placements. A cancel of an order no slot holds is
+/// Cancels and placements as one `replaceBySlotPacked`. A placement takes
+/// the slot of an order cancelled in the same call, replacing it in place,
+/// before it takes a free slot. A cancel of an order no slot holds is
 /// answered locally, since that order has already left the book. `None` when
 /// nothing is left to send.
 pub(super) fn packed_transaction(
@@ -411,9 +412,22 @@ pub(super) fn packed_transaction(
     }
 
     let mut slots = ctx.slots();
-    let free = slots.free_count();
-    if free < placements.len() {
-        for (submit, _) in placements.drain(free..) {
+    // Claim each cancel's slot first: a placement can then replace in place.
+    let mut cancelled = Vec::new();
+    for (cancel, order_id) in cancels.iter().zip(cancel_ids) {
+        match slots.reserve_for_cancel(order_id) {
+            Some(slot) => cancelled.push((cancel, order_id, slot)),
+            None => local_events.push(KuruOrderEvent::CancelRejected {
+                timestamp: cancel.timestamp,
+                internal_order_id: cancel.internal_order_id.clone(),
+                reason: NOT_LIVE_REASON.to_owned(),
+                transaction_hash: None,
+            }),
+        }
+    }
+    let available = cancelled.len() + slots.free_count();
+    if available < placements.len() {
+        for (submit, _) in placements.drain(available..) {
             local_events.push(reject(
                 submit,
                 format!(
@@ -424,44 +438,54 @@ pub(super) fn packed_transaction(
             ));
         }
     }
+    // Ops run in order: cancels with nothing to replace them, then in-place
+    // replaces (one op cancels the old order and rests the new one in its
+    // slot), then placements into free slots.
+    let in_place = cancelled.len().min(placements.len());
+    let mut placements = placements.into_iter();
     let mut ops = Vec::new();
     let mut legs = Vec::new();
-    for (cancel, order_id) in cancels.iter().zip(cancel_ids) {
-        match slots.reserve_for_cancel(order_id) {
-            Some(slot) => {
-                legs.push(pending_leg(
-                    cancel.internal_order_id.clone(),
-                    KuruOnchainAction::Cancel,
-                    Some(cancel.side),
-                    Kuru2Leg::Cancel {
-                        slot,
-                        operation_index: ops.len() as u8,
-                        order_id,
-                    },
-                ));
-                ops.push(packed_op(slot, 0, 0, 0));
-            }
-            None => local_events.push(KuruOrderEvent::CancelRejected {
-                timestamp: cancel.timestamp,
-                internal_order_id: cancel.internal_order_id.clone(),
-                reason: NOT_LIVE_REASON.to_owned(),
-                transaction_hash: None,
-            }),
-        }
-    }
-    for (submit, op) in placements {
-        let slot = slots
-            .reserve_for_place()
-            .expect("free slots were counted above");
-        legs.push(pending_leg(
+    let cancel_leg = |cancel: &KuruCancelOrderRequest, slot, operation_index, order_id| {
+        pending_leg(
+            cancel.internal_order_id.clone(),
+            KuruOnchainAction::Cancel,
+            Some(cancel.side),
+            Kuru2Leg::Cancel {
+                slot,
+                operation_index,
+                order_id,
+            },
+        )
+    };
+    let place_leg = |submit: &KuruLimitOrderRequest, slot, operation_index| {
+        pending_leg(
             submit.internal_order_id.clone(),
             KuruOnchainAction::SubmitLimit,
             Some(submit.side),
             Kuru2Leg::Place {
                 slot,
-                operation_index: ops.len() as u8,
+                operation_index,
             },
-        ));
+        )
+    };
+    for (cancel, order_id, slot) in &cancelled[in_place..] {
+        legs.push(cancel_leg(cancel, *slot, ops.len() as u8, *order_id));
+        ops.push(packed_op(*slot, 0, 0, 0));
+    }
+    for (cancel, order_id, slot) in &cancelled[..in_place] {
+        let (submit, op) = placements.next().expect("one placement per in-place slot");
+        // Each leg settles the slot once, so the replace holds it twice.
+        slots.reserve_again(*slot);
+        let index = ops.len() as u8;
+        legs.push(cancel_leg(cancel, *slot, index, *order_id));
+        legs.push(place_leg(submit, *slot, index));
+        ops.push(packed_op(*slot, op.flags, op.price, op.size));
+    }
+    for (submit, op) in placements {
+        let slot = slots
+            .reserve_for_place()
+            .expect("free slots were counted above");
+        legs.push(place_leg(submit, slot, ops.len() as u8));
         ops.push(packed_op(slot, op.flags, op.price, op.size));
     }
     drop(slots);
@@ -477,7 +501,9 @@ pub(super) fn packed_transaction(
     let ids: Vec<&InternalOrderId> = legs.iter().map(|leg| &leg.internal_order_id).collect();
     let client_order_id = client_order_id_word(&ids);
     let data = encode_replace(ctx.account_id, &ops, &client_order_id);
-    let gas_limit = ctx.gas.packed(ops.len());
+    // Priced per leg, not per op: a replace op does a cancel's and a
+    // placement's work.
+    let gas_limit = ctx.gas.packed(legs.len());
     let intent = WalletIntent::Replace { ops };
     let pending = if legs.len() == 1 {
         legs.pop().expect("one leg")

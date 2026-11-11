@@ -138,6 +138,8 @@ impl KuruSendOutcomes {
                 pending: request.pending,
                 action_timing,
                 gas_limit,
+                // Direct sends are ordered by the account nonce; nobody waits.
+                settled: SettleSignal::default(),
             })
             .is_err()
         {
