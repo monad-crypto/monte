@@ -33,13 +33,15 @@ pub fn claim(dir: &Path) -> Result<()> {
 /// Claim one category of a venue that records each category in its own
 /// process, such as Binance spot beside Binance USD-M.
 ///
-/// Takes the venue lock shared, so category writers coexist while a
-/// whole-venue writer ([`claim`]) still conflicts with all of them, and the
-/// category directory exclusively, so a second writer of the category fails.
+/// Takes the category directory exclusively, so a second writer of the
+/// category fails, and the venue lock shared, so category writers coexist
+/// while a whole-venue writer ([`claim`]) still conflicts with all of them.
 /// Call once at startup per category this process records.
 pub fn claim_category(venue_dir: &Path, category: &str) -> Result<()> {
-    process_lock::hold_for_process(acquire_shared(venue_dir)?)?;
-    process_lock::hold_for_process(acquire(&venue_dir.join(category))?)
+    // The category first, so the venue lock is never held shared by a writer
+    // that has yet to name itself in a category lock.
+    process_lock::hold_for_process(acquire(&venue_dir.join(category))?)?;
+    process_lock::hold_for_process(acquire_shared(venue_dir)?)
 }
 
 fn acquire_shared(dir: &Path) -> Result<File> {
@@ -63,12 +65,39 @@ fn acquire(dir: &Path) -> Result<File> {
         Ok(file) => Ok(file),
         Err(LockError::Other(error)) => Err(error),
         Err(LockError::Held { holder }) => bail!(
-            "{} is already being written by {holder}. Two writers on one archive publish the \
+            "{} is already being written by {}. Two writers on one archive publish the \
              same windows and corrupt each other. Run a backfill against its own staging root \
              and promote it afterwards, or stop the other writer first.",
             dir.display(),
+            category_holders(dir).unwrap_or(holder),
         ),
     }
+}
+
+/// Name the category writers holding `dir`, for the message above. They hold
+/// it shared and so record themselves only in their own category locks
+/// ([`claim_category`]); the record in `dir`'s own lock is whatever
+/// whole-venue writer last held it, which may be long gone. `None` when no
+/// category of `dir` is being written, which leaves that record as the only
+/// name there is.
+fn category_holders(dir: &Path) -> Option<String> {
+    let mut holders = fs::read_dir(dir)
+        .ok()?
+        .flatten()
+        .filter(|entry| entry.path().is_dir())
+        .filter_map(|entry| {
+            let holder = process_lock::exclusive_holder(&entry.path().join(LOCK_FILE))?;
+            Some(format!(
+                "{holder} recording {}",
+                entry.file_name().to_string_lossy()
+            ))
+        })
+        .collect::<Vec<_>>();
+    if holders.is_empty() {
+        return None;
+    }
+    holders.sort();
+    Some(holders.join(", "))
 }
 
 #[cfg(test)]

@@ -36,10 +36,34 @@ pub fn try_exclusive(path: &Path) -> Result<File, LockError> {
 }
 
 /// Like [`try_exclusive`], but any number of shared holders coexist; only an
-/// exclusive holder conflicts, either way round. Each sharer records itself,
-/// so the holder record names the latest of them, not all.
+/// exclusive holder conflicts, either way round. A sharer does not record
+/// itself: the sharers hold no lock against each other, so they would race to
+/// truncate the record, and whichever wrote last would go on being named long
+/// after it exited. Name them from whatever each one holds exclusively.
 pub fn try_shared(path: &Path) -> Result<File, LockError> {
     try_lock(path, libc::LOCK_SH)
+}
+
+/// Who holds `path` exclusively, if anyone, without claiming it: for an error
+/// that has to name a holder it is not competing for. A lock this process
+/// holds on another descriptor counts as held, as it does for
+/// [`try_exclusive`]. The probe takes the lock shared for an instant, so a
+/// writer claiming `path` right then is refused; only a failing claim probes,
+/// and such a writer is restarted.
+pub fn exclusive_holder(path: &Path) -> Option<String> {
+    let mut file = File::open(path).ok()?;
+    // SAFETY: `file` owns the descriptor for the duration of the call.
+    if unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_SH | libc::LOCK_NB) } == 0 {
+        // Nobody holds it exclusively; closing `file` releases the probe's own
+        // shared lock.
+        return None;
+    }
+    let mut recorded = String::new();
+    file.read_to_string(&mut recorded).ok()?;
+    Some(match recorded.trim() {
+        "" => "another process".to_string(),
+        recorded => recorded.to_string(),
+    })
 }
 
 fn try_lock(path: &Path, operation: libc::c_int) -> Result<File, LockError> {
@@ -81,7 +105,8 @@ fn try_lock(path: &Path, operation: libc::c_int) -> Result<File, LockError> {
         return Err(LockError::Held { holder });
     }
 
-    if writable {
+    // Only an exclusive holder records itself; see [`try_shared`].
+    if writable && operation == libc::LOCK_EX {
         record_holder(&mut file)
             .with_context(|| format!("failed to write {}", path.display()))
             .map_err(LockError::Other)?;

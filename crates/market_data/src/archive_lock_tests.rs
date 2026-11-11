@@ -120,6 +120,30 @@ fn categories_of_one_venue_are_claimed_side_by_side() {
     let _ = fs::remove_dir_all(&venue);
 }
 
+/// The venue lock's own record names whatever whole-venue writer last held
+/// it, and a category's lock file outlives the writer that held it. Either
+/// would name a process that is long gone, so a refusal names the categories
+/// actually being written, and only those.
+#[test]
+fn a_refused_whole_venue_writer_names_the_categories_being_written() {
+    let venue = temp_dir("names_categories");
+    drop(acquire(&venue).unwrap());
+    drop(acquire(&venue.join("usdm")).unwrap());
+    let _spot_category = acquire(&venue.join("spot")).unwrap();
+    let _spot = acquire_shared(&venue).unwrap();
+
+    let error = acquire(&venue)
+        .expect_err("spot holds the venue")
+        .to_string();
+
+    assert!(error.contains("recording spot"), "{error}");
+    assert!(
+        !error.contains("usdm"),
+        "the usdm writer stopped, so it holds nothing: {error}"
+    );
+    let _ = fs::remove_dir_all(&venue);
+}
+
 #[test]
 fn a_category_is_refused_while_the_whole_venue_is_written() {
     let venue = temp_dir("whole_venue");
