@@ -191,6 +191,7 @@ impl Kuru2Relay {
                         return Err(error);
                     }
                     retries += 1;
+                    eprintln!("{error}; resending ({retries}/{MAX_RETRIES})");
                     thread::sleep(
                         error
                             .retry_after
@@ -413,7 +414,7 @@ impl Kuru2Relay {
 #[cfg(test)]
 mod tests {
     use super::super::relay::tests::{
-        broadcast, dropping_relay, login_script, mock_relay, unbound_url,
+        UNBOUND_URL, broadcast, dropping_relay, login_script, mock_relay,
     };
     use super::*;
 
@@ -501,7 +502,7 @@ mod tests {
 
     #[test]
     fn a_connect_failure_is_resent_until_the_retries_run_out() {
-        let mut relay = Kuru2Relay::for_test_key(unbound_url(), 1, 3, 0, true);
+        let mut relay = Kuru2Relay::for_test_key(UNBOUND_URL.to_owned(), 1, 3, 0, true);
         let started = Instant::now();
 
         let error = relay.submit(&intent(), [0xab; 32]).unwrap_err();
@@ -513,7 +514,7 @@ mod tests {
 
     #[test]
     fn a_connection_closed_after_the_request_is_not_resent() {
-        let (url, server) = dropping_relay(Duration::from_millis(500));
+        let (url, server) = dropping_relay();
         let mut relay = Kuru2Relay::for_test_key(url, 1, 3, 0, true);
 
         let error = relay.submit(&intent(), [0xab; 32]).unwrap_err();

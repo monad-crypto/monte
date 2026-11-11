@@ -20,6 +20,10 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 pub(crate) const MAINNET_URL: &str = "https://relay.mainnet.kuru.io";
 pub(crate) const TESTNET_URL: &str = "https://relay.testnet.kuru.io";
 const HTTP_TIMEOUT: Duration = Duration::from_secs(5);
+/// Probe idle connections, so a NAT or firewall on the path does not forget
+/// one silently and a dead one is found while idle, not when an order is
+/// written to it.
+const TCP_KEEPALIVE: Duration = Duration::from_secs(30);
 /// Log in again once a token has less than this left, so a send never races
 /// its expiry.
 const TOKEN_RENEW_MARGIN: Duration = Duration::from_secs(120);
@@ -72,10 +76,15 @@ impl RelayError {
     /// with `NonceTooLow`; if that is the copy we poll, an order that rests
     /// reads as rejected. Those stay fatal `TRANSPORT` errors.
     ///
-    /// A pooled connection the server closed while idle needs no retry here:
-    /// hyper-util's client (`retry_canceled_requests`, on by default and left
-    /// on by reqwest) already resends a request on a fresh connection when a
-    /// reused one fails before the request was written.
+    /// A pooled connection found closed before the request is written needs
+    /// no retry here: hyper-util (`retry_canceled_requests`, on by default and
+    /// left on by reqwest) resends it on a fresh connection. One that fails
+    /// after the request was written ("connection closed before message
+    /// completed") is ambiguous and stays fatal. Relay's front end closed an
+    /// idle connection cleanly after 400 s when measured (2026-11), well past
+    /// the pool's 90 s idle limit, so a server-side idle close should not
+    /// reach that case; [`TCP_KEEPALIVE`] covers a middlebox that drops one
+    /// silently.
     fn from_send(path: &str, error: &reqwest::Error) -> Self {
         let message = format!("{path}: {}", error_chain(error));
         if error.is_connect() {
@@ -154,6 +163,7 @@ impl RelayClient {
     ) -> Result<Self, RelayError> {
         let http = reqwest::blocking::Client::builder()
             .timeout(HTTP_TIMEOUT)
+            .tcp_keepalive(TCP_KEEPALIVE)
             .build()
             .map_err(|error| RelayError::transport(error.to_string()))?;
         Ok(Self {
@@ -454,21 +464,21 @@ pub(crate) mod tests {
         (url, handle)
     }
 
-    /// A URL nothing listens on, so every connect is refused.
-    pub(crate) fn unbound_url() -> String {
-        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-        format!("http://{}", listener.local_addr().unwrap())
-    }
+    /// A URL nothing listens on, so every connect is refused. Port 1 is
+    /// outside the ephemeral range, so unlike a freed ephemeral port it
+    /// cannot be handed to another test's mock.
+    pub(crate) const UNBOUND_URL: &str = "http://127.0.0.1:1";
 
-    /// Accept connections for `window`, read each request in full, and close
-    /// it without answering, as when a connection is reset after the request
-    /// was sent. Returns how many connections were made.
-    pub(crate) fn dropping_relay(window: Duration) -> (String, JoinHandle<usize>) {
+    /// Read each request in full and close its connection without answering,
+    /// as when a connection is reset after the request was sent. Waits up to
+    /// 10 s for the first connection, then counts any that follow within
+    /// 300 ms, three times the default retry wait. Returns the count.
+    pub(crate) fn dropping_relay() -> (String, JoinHandle<usize>) {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         listener.set_nonblocking(true).unwrap();
         let url = format!("http://{}", listener.local_addr().unwrap());
         let handle = std::thread::spawn(move || {
-            let deadline = Instant::now() + window;
+            let mut deadline = Instant::now() + Duration::from_secs(10);
             let mut connections = 0;
             while Instant::now() < deadline {
                 let Ok((mut stream, _)) = listener.accept() else {
@@ -476,29 +486,31 @@ pub(crate) mod tests {
                     continue;
                 };
                 connections += 1;
-                stream.set_nonblocking(false).unwrap();
-                stream
-                    .set_read_timeout(Some(Duration::from_secs(5)))
-                    .unwrap();
-                let mut request = Vec::new();
-                while !request.ends_with(b"\r\n\r\n") {
-                    let mut byte = [0];
-                    stream.read_exact(&mut byte).unwrap();
-                    request.push(byte[0]);
-                }
-                let headers = String::from_utf8(request).unwrap().to_ascii_lowercase();
-                let length: usize = headers
-                    .lines()
-                    .find_map(|line| line.strip_prefix("content-length:"))
-                    .unwrap()
-                    .trim()
-                    .parse()
-                    .unwrap();
-                stream.read_exact(&mut vec![0; length]).unwrap();
+                // A client that gives up mid-request only ends this one.
+                let _ = read_request(&mut stream);
+                deadline = Instant::now() + Duration::from_millis(300);
             }
             connections
         });
         (url, handle)
+    }
+
+    /// Read one request's headers and body from `stream`.
+    fn read_request(stream: &mut std::net::TcpStream) -> std::io::Result<()> {
+        stream.set_nonblocking(false)?;
+        stream.set_read_timeout(Some(Duration::from_secs(5)))?;
+        let mut request = Vec::new();
+        while !request.ends_with(b"\r\n\r\n") {
+            let mut byte = [0];
+            stream.read_exact(&mut byte)?;
+            request.push(byte[0]);
+        }
+        let length = String::from_utf8_lossy(&request)
+            .to_ascii_lowercase()
+            .lines()
+            .find_map(|line| line.strip_prefix("content-length:")?.trim().parse().ok())
+            .unwrap_or(0);
+        stream.read_exact(&mut vec![0; length])
     }
 
     pub(crate) fn signer() -> EvmLocalSigner {
@@ -620,7 +632,7 @@ pub(crate) mod tests {
 
     #[test]
     fn a_refused_connection_is_a_retryable_connect_error_with_its_cause() {
-        let mut client = RelayClient::new(unbound_url(), signer(), Some(77))
+        let mut client = RelayClient::new(UNBOUND_URL.to_owned(), signer(), Some(77))
             .unwrap()
             .with_test_session();
 
@@ -638,7 +650,7 @@ pub(crate) mod tests {
 
     #[test]
     fn a_connection_closed_after_the_request_is_a_fatal_transport_error() {
-        let (url, server) = dropping_relay(Duration::from_millis(500));
+        let (url, server) = dropping_relay();
         let mut client = RelayClient::new(url, signer(), Some(77))
             .unwrap()
             .with_test_session();
