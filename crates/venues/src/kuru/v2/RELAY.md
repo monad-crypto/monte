@@ -183,9 +183,10 @@ Each key has its own nonce sequence, so N keys allow N calls in flight.
 | Case | What the venue does |
 | --- | --- |
 | Relay refuses with `RATE_LIMITED` or another retryable code | Resends the same signed intent under a new request ID, up to 3 times, within its deadline |
+| The connection to Relay could not be set up (`CONNECT`: TCP or TLS failed, so Relay saw nothing) | Resends the same signed intent under a new request ID after 100 ms, up to 3 times, within its deadline |
 | Relay says the token is invalid | Logs in again once and resends |
 | Relay cannot tell whether it broadcast (`BROADCAST_RESULT_UNKNOWN`) | Polls the candidate transaction |
-| Any other refusal, or no reply (timeout, dropped connection, non-JSON error) | Fatal for the strategy; the worker keeps running so shutdown cancels still go out, and the [shutdown sweep](#shutdown-sweep) cancels the order if Relay did broadcast it |
+| Any other refusal, or no reply after the request may have been sent (`TRANSPORT`: timeout, dropped connection, unreadable reply; or a non-JSON error) | Fatal for the strategy; the worker keeps running so shutdown cancels still go out, and the [shutdown sweep](#shutdown-sweep) cancels the order if Relay did broadcast it |
 | No receipt within 30 s | Fatal; the key's worker moves on |
 | A receipt with more than one wrapper outcome event | Fatal; no events from it |
 | `StaleAuthorizationEpoch`, reverted or caught by Relay's wrapper | Fatal with a restart message |

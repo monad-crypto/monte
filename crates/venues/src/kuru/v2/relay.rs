@@ -62,6 +62,33 @@ impl RelayError {
         }
     }
 
+    /// A failed `send` to `path`, with the error's whole cause chain.
+    ///
+    /// Only a connect failure (`CONNECT`) is retryable: the TCP or TLS
+    /// connection was never set up, so Relay saw nothing. Every other failure
+    /// (a timeout, a reset once connected) may come after Relay received the
+    /// intent and broadcast it. Relay does not deduplicate intents, so a
+    /// resend could broadcast a second copy, and whichever lands second fails
+    /// with `NonceTooLow`; if that is the copy we poll, an order that rests
+    /// reads as rejected. Those stay fatal `TRANSPORT` errors.
+    ///
+    /// A pooled connection the server closed while idle needs no retry here:
+    /// hyper-util's client (`retry_canceled_requests`, on by default and left
+    /// on by reqwest) already resends a request on a fresh connection when a
+    /// reused one fails before the request was written.
+    fn from_send(path: &str, error: &reqwest::Error) -> Self {
+        let message = format!("{path}: {}", error_chain(error));
+        if error.is_connect() {
+            Self {
+                code: "CONNECT".to_owned(),
+                retryable: true,
+                ..Self::transport(message)
+            }
+        } else {
+            Self::transport(message)
+        }
+    }
+
     pub(crate) fn is_authentication(&self) -> bool {
         self.code == "AUTHENTICATION_FAILED"
     }
@@ -250,11 +277,11 @@ impl RelayClient {
         }
         let response = request
             .send()
-            .map_err(|error| RelayError::transport(format!("{path}: {error}")))?;
+            .map_err(|error| RelayError::from_send(path, &error))?;
         let status = response.status();
         let text = response
             .text()
-            .map_err(|error| RelayError::transport(format!("{path}: {error}")))?;
+            .map_err(|error| RelayError::transport(format!("{path}: {}", error_chain(&error))))?;
         let value: Value = serde_json::from_str(&text).unwrap_or(Value::Null);
         let refused = !status.is_success()
             || matches!(value["status"].as_str(), Some("REJECTED" | "UNKNOWN"));
@@ -283,6 +310,19 @@ impl RelayError {
             .flatten()
             .map(|tx_hash| Submitted::Unknown { tx_hash })
     }
+}
+
+/// `error` and each of its sources, joined by `: `, so a log line shows the
+/// root cause (refused, reset, TLS, ...) and not only reqwest's summary.
+fn error_chain(error: &dyn std::error::Error) -> String {
+    let mut chain = error.to_string();
+    let mut source = error.source();
+    while let Some(cause) = source {
+        chain.push_str(": ");
+        chain.push_str(&cause.to_string());
+        source = cause.source();
+    }
+    chain
 }
 
 fn truncate(text: &str, max: usize) -> String {
@@ -338,7 +378,8 @@ pub(crate) mod tests {
     }
 
     /// Answer each `(path, status, reply)` in order, one connection per
-    /// request, and return what was received.
+    /// request, and return what was received. A string `reply` is sent raw,
+    /// not as JSON, like a proxy's error page.
     pub(crate) fn mock_relay(
         script: Vec<(&'static str, u16, Value)>,
     ) -> (String, JoinHandle<Vec<Received>>) {
@@ -396,7 +437,10 @@ pub(crate) mod tests {
                     authorization: header("authorization"),
                     body: serde_json::from_slice(&body).unwrap(),
                 });
-                let body = reply.to_string();
+                let body = match reply {
+                    Value::String(text) => text,
+                    reply => reply.to_string(),
+                };
                 write!(
                     stream,
                     "HTTP/1.1 {status} X\r\nContent-Type: application/json\r\n\
@@ -406,6 +450,53 @@ pub(crate) mod tests {
                 .unwrap();
             }
             received
+        });
+        (url, handle)
+    }
+
+    /// A URL nothing listens on, so every connect is refused.
+    pub(crate) fn unbound_url() -> String {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        format!("http://{}", listener.local_addr().unwrap())
+    }
+
+    /// Accept connections for `window`, read each request in full, and close
+    /// it without answering, as when a connection is reset after the request
+    /// was sent. Returns how many connections were made.
+    pub(crate) fn dropping_relay(window: Duration) -> (String, JoinHandle<usize>) {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        listener.set_nonblocking(true).unwrap();
+        let url = format!("http://{}", listener.local_addr().unwrap());
+        let handle = std::thread::spawn(move || {
+            let deadline = Instant::now() + window;
+            let mut connections = 0;
+            while Instant::now() < deadline {
+                let Ok((mut stream, _)) = listener.accept() else {
+                    std::thread::sleep(Duration::from_millis(5));
+                    continue;
+                };
+                connections += 1;
+                stream.set_nonblocking(false).unwrap();
+                stream
+                    .set_read_timeout(Some(Duration::from_secs(5)))
+                    .unwrap();
+                let mut request = Vec::new();
+                while !request.ends_with(b"\r\n\r\n") {
+                    let mut byte = [0];
+                    stream.read_exact(&mut byte).unwrap();
+                    request.push(byte[0]);
+                }
+                let headers = String::from_utf8(request).unwrap().to_ascii_lowercase();
+                let length: usize = headers
+                    .lines()
+                    .find_map(|line| line.strip_prefix("content-length:"))
+                    .unwrap()
+                    .trim()
+                    .parse()
+                    .unwrap();
+                stream.read_exact(&mut vec![0; length]).unwrap();
+            }
+            connections
         });
         (url, handle)
     }
@@ -525,6 +616,41 @@ pub(crate) mod tests {
             })
         );
         server.join().unwrap();
+    }
+
+    #[test]
+    fn a_refused_connection_is_a_retryable_connect_error_with_its_cause() {
+        let mut client = RelayClient::new(unbound_url(), signer(), Some(77))
+            .unwrap()
+            .with_test_session();
+
+        let error = client
+            .submit("wallet.execute_batch", &json!({}))
+            .unwrap_err();
+
+        assert_eq!(error.code, "CONNECT");
+        assert!(error.retryable);
+        assert_eq!(error.http_status, None);
+        assert!(error.message.starts_with("/relay: "), "{error}");
+        // reqwest's summary alone does not name the cause; the chain does.
+        assert!(error.message.contains("Connection refused"), "{error}");
+    }
+
+    #[test]
+    fn a_connection_closed_after_the_request_is_a_fatal_transport_error() {
+        let (url, server) = dropping_relay(Duration::from_millis(500));
+        let mut client = RelayClient::new(url, signer(), Some(77))
+            .unwrap()
+            .with_test_session();
+
+        let error = client
+            .submit("wallet.execute_batch", &json!({}))
+            .unwrap_err();
+
+        assert_eq!(error.code, "TRANSPORT");
+        assert!(!error.retryable);
+        assert!(error.message.contains("connection closed"), "{error}");
+        assert_eq!(server.join().unwrap(), 1);
     }
 
     #[test]

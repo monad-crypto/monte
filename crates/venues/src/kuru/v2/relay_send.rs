@@ -29,8 +29,8 @@ use std::sync::Mutex;
 /// Unix seconds an intent stays valid after it is signed. A quote that has not
 /// reached Relay in this long is stale anyway.
 const DEFAULT_DEADLINE: Duration = Duration::from_secs(10);
-/// How many times a refusal Relay calls retryable is retried, and the longest
-/// wait honored between tries.
+/// How many times a refusal Relay calls retryable, or a connect failure, is
+/// retried, and the longest wait honored between tries.
 const MAX_RETRIES: usize = 3;
 const MAX_RETRY_WAIT: Duration = Duration::from_secs(2);
 /// How often an idle sender checks its token, so a renewal does not land on
@@ -142,9 +142,11 @@ impl Kuru2Relay {
         self.last_nonce
     }
 
-    /// Sign `intent` and submit it, retrying what Relay calls retryable. A
-    /// retry resends the same signed intent: Relay refused it, so nothing went
-    /// out under it.
+    /// Sign `intent` and submit it, retrying what Relay calls retryable and a
+    /// connection that was never set up (`CONNECT`). A retry resends the same
+    /// signed intent: Relay refused it or never saw it, so nothing went out
+    /// under it. Any failure after the request may have reached Relay is
+    /// returned, since a resend could broadcast it twice.
     pub(crate) fn submit(
         &mut self,
         intent: &WalletIntent,
@@ -410,7 +412,9 @@ impl Kuru2Relay {
 
 #[cfg(test)]
 mod tests {
-    use super::super::relay::tests::{broadcast, login_script, mock_relay};
+    use super::super::relay::tests::{
+        broadcast, dropping_relay, login_script, mock_relay, unbound_url,
+    };
     use super::*;
 
     fn intent() -> WalletIntent {
@@ -493,5 +497,42 @@ mod tests {
         assert_eq!(error.code, "INVALID_SIGNATURE");
         assert_eq!(error.http_status, Some(400));
         server.join().unwrap();
+    }
+
+    #[test]
+    fn a_connect_failure_is_resent_until_the_retries_run_out() {
+        let mut relay = Kuru2Relay::for_test_key(unbound_url(), 1, 3, 0, true);
+        let started = Instant::now();
+
+        let error = relay.submit(&intent(), [0xab; 32]).unwrap_err();
+
+        assert_eq!(error.code, "CONNECT");
+        // MAX_RETRIES resends, 100 ms apart.
+        assert!(started.elapsed() >= Duration::from_millis(100) * MAX_RETRIES as u32);
+    }
+
+    #[test]
+    fn a_connection_closed_after_the_request_is_not_resent() {
+        let (url, server) = dropping_relay(Duration::from_millis(500));
+        let mut relay = Kuru2Relay::for_test_key(url, 1, 3, 0, true);
+
+        let error = relay.submit(&intent(), [0xab; 32]).unwrap_err();
+
+        assert_eq!(error.code, "TRANSPORT");
+        assert_eq!(server.join().unwrap(), 1);
+    }
+
+    #[test]
+    fn a_non_json_bad_gateway_is_not_resent() {
+        let (url, server) = mock_relay(vec![("/relay", 502, json!("<html>bad gateway</html>"))]);
+        let mut relay = Kuru2Relay::for_test_key(url, 1, 3, 0, true);
+
+        let error = relay.submit(&intent(), [0xab; 32]).unwrap_err();
+
+        assert_eq!(error.code, "HTTP_ERROR");
+        assert_eq!(error.http_status, Some(502));
+        assert!(!error.retryable);
+        assert_eq!(error.message, "<html>bad gateway</html>");
+        assert_eq!(server.join().unwrap().len(), 1);
     }
 }
