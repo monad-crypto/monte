@@ -28,8 +28,8 @@ mod startup;
 mod wallet;
 
 pub(super) use intent::WalletIntent;
-pub(super) use receipt::events_from_receipt;
 pub use receipt::fill_id;
+pub(super) use receipt::{bundled_intents, events_from_receipt};
 pub(crate) use relay_send::Kuru2Relay;
 pub(super) use relay_send::spawn as spawn_relay_sender;
 pub use startup::{

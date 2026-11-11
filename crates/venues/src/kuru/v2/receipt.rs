@@ -240,7 +240,7 @@ pub(in crate::kuru) fn events_from_receipt(
     drop(slots);
     if let Some(reason) = results
         .as_ref()
-        .and_then(|_| relayed_intent_failure(ctx, receipt))
+        .and_then(|_| relayed_intent_failure(receipt))
     {
         return legs
             .iter()
@@ -274,32 +274,61 @@ pub(in crate::kuru) fn events_from_receipt(
 pub(in crate::kuru) const RELAYED_INTENT_FAILED_TOPIC0: &str =
     "0xbe877e9fd96672907d8df80a513570f0220a522480acbe4c0e8b2c63af9fbec2";
 
+/// Topic of the event the same wrapper logs when a wallet intent succeeds.
+pub(in crate::kuru) const RELAYED_INTENT_SUCCEEDED_TOPIC0: &str =
+    "0x17f45ae963f99b4d1929ba44f0acd3d95021fd4ccf3ec9af9d3dcdb7417274bd";
+
 /// Prefixes the decoded error of an intent Relay's wrapper caught.
 pub(in crate::kuru) const INTENT_FAILED_REASON: &str = "intent failed";
 
-/// Why our intent failed inside a successful Relay transaction, if it did:
-/// the wrapper logged a failure and our market logged nothing. An intent
-/// that runs always leaves a market record, even a no-op's sentinel, so a
-/// failure logged beside one belongs to some other bundled operation.
-fn relayed_intent_failure(ctx: &Kuru2Context, receipt: &KuruTransactionReceipt) -> Option<String> {
-    let ours_ran = receipt
-        .logs
-        .iter()
-        .any(|log| log.address.eq_ignore_ascii_case(&ctx.market_address));
-    if ours_ran {
-        return None;
-    }
-    let failure = receipt.logs.iter().find(|log| {
+/// The wrapper's outcome logs: one per intent it ran.
+fn relayed_intent_outcomes(
+    receipt: &KuruTransactionReceipt,
+) -> impl Iterator<Item = &KuruTransactionLog> {
+    receipt.logs.iter().filter(|log| {
+        log.topic0
+            .eq_ignore_ascii_case(RELAYED_INTENT_FAILED_TOPIC0)
+            || log
+                .topic0
+                .eq_ignore_ascii_case(RELAYED_INTENT_SUCCEEDED_TOPIC0)
+    })
+}
+
+/// A fatal for a receipt in which Relay's wrapper ran more than one intent.
+/// Receipts are read as one intent's: its records are told apart by op index
+/// alone, which two bundled intents (even two of our own keys') would share.
+/// None has been seen, so rather than guess which records are ours, the
+/// strategy stops.
+pub(in crate::kuru) fn bundled_intents(
+    receipt: &KuruTransactionReceipt,
+) -> Option<KuruClientError> {
+    let intents = relayed_intent_outcomes(receipt).count();
+    (intents > 1).then(|| {
+        KuruClientError::new(format!(
+            "KURU2 transaction {} ran {intents} Relay intents; its records cannot be \
+             attributed to our legs",
+            receipt.tx_hash
+        ))
+    })
+}
+
+/// Why our intent failed inside a successful Relay transaction, if it did.
+/// A receipt carries one intent ([`bundled_intents`]), so a failure the
+/// wrapper logged is ours; the market records of an intent that failed were
+/// rolled back with it.
+fn relayed_intent_failure(receipt: &KuruTransactionReceipt) -> Option<String> {
+    let failure = relayed_intent_outcomes(receipt).find(|log| {
         log.topic0
             .eq_ignore_ascii_case(RELAYED_INTENT_FAILED_TOPIC0)
     })?;
     // ABI `bytes`: offset, length, then the revert data.
-    let length = failure
+    let error = failure
         .data
         .get(32..64)
         .and_then(word_to_u128)
-        .and_then(|length| usize::try_from(length).ok());
-    let error = length.and_then(|length| failure.data.get(64..64 + length));
+        .and_then(|length| usize::try_from(length).ok())
+        .and_then(|length| length.checked_add(64))
+        .and_then(|end| failure.data.get(64..end));
     Some(match error {
         Some(error) => format!(
             "{INTENT_FAILED_REASON}: {}",

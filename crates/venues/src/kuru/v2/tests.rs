@@ -952,10 +952,34 @@ fn a_relayed_intent_that_failed_rejects_every_leg_with_its_error() {
     assert_eq!(context.free_slots(), 61);
 }
 
-/// A failure the wrapper logged beside our market's records was some other
-/// bundled operation's: ours ran, and is read as usual.
+/// The wrapper's log for an intent that succeeded.
+fn relayed_success_log() -> KuruTransactionLog {
+    KuruTransactionLog {
+        address: "0xd32edf6642d917dbbe7b8bf8e5d6f5df6a9fff58".to_owned(),
+        topic0: receipt::RELAYED_INTENT_SUCCEEDED_TOPIC0.to_owned(),
+        data: Vec::new(),
+        log_index: Some("0x1".to_owned()),
+    }
+}
+
+fn resting_buy_log(order_id: u64) -> KuruTransactionLog {
+    book_log(&[Book {
+        user: ACCOUNT,
+        slot: 0,
+        live: true,
+        is_buy: true,
+        outcome: 2,
+        price: 2_060_000,
+        size: 1000 * MON,
+        order_id,
+        op: 0,
+    }])
+}
+
+/// A receipt carries one intent, so a failure the wrapper logged is ours
+/// whatever else the receipt holds.
 #[test]
-fn a_relayed_failure_beside_our_records_is_not_ours() {
+fn a_relayed_failure_is_ours_even_beside_market_records() {
     let context = context(&[]);
     let params = params(&context);
     let request = packed_transaction(
@@ -969,22 +993,89 @@ fn a_relayed_failure_beside_our_records_is_not_ours() {
     .unwrap();
     let logs = vec![
         relayed_failure_log(&function_selector("InsufficientBalance()")),
-        book_log(&[Book {
-            user: ACCOUNT,
-            slot: 0,
-            live: true,
-            is_buy: true,
-            outcome: 2,
-            price: 2_060_000,
-            size: 1000 * MON,
-            order_id: 300,
-            op: 0,
-        }]),
+        resting_buy_log(300),
     ];
     let events = events_from_receipt(&request.pending, &receipt(true, logs), &params, &context);
     assert!(matches!(
         &events[..],
+        [KuruOrderEvent::Rejected { reason, .. }]
+            if reason.as_str() == "intent failed: InsufficientBalance()"
+    ));
+}
+
+/// The intent the wrapper ran successfully is read as usual.
+#[test]
+fn a_relayed_intent_that_succeeded_is_read_as_usual() {
+    let context = context(&[]);
+    let params = params(&context);
+    let request = packed_transaction(
+        &params,
+        &context,
+        &[],
+        &[limit("rests", Side::Buy, 0.0206, 1000.0)],
+        &mut Vec::new(),
+    )
+    .unwrap()
+    .unwrap();
+    let receipt = receipt(true, vec![resting_buy_log(300), relayed_success_log()]);
+    assert!(receipt::bundled_intents(&receipt).is_none());
+    let events = events_from_receipt(&request.pending, &receipt, &params, &context);
+    assert!(matches!(
+        &events[..],
         [KuruOrderEvent::Accepted { venue_order_id, .. }] if venue_order_id.as_str() == "300"
+    ));
+}
+
+/// Two intents in one receipt share op indexes, so their records cannot be
+/// told apart: that is fatal, whatever the intents' outcomes.
+#[test]
+fn a_receipt_with_two_relayed_intents_is_fatal() {
+    let failed = || relayed_failure_log(&function_selector("InsufficientBalance()"));
+    for logs in [
+        vec![
+            resting_buy_log(300),
+            relayed_success_log(),
+            resting_buy_log(301),
+            relayed_success_log(),
+        ],
+        vec![resting_buy_log(300), relayed_success_log(), failed()],
+        vec![failed(), failed()],
+    ] {
+        let error = receipt::bundled_intents(&receipt(true, logs)).expect("fatal");
+        assert!(
+            error.message().contains("ran 2 Relay intents"),
+            "{}",
+            error.message()
+        );
+    }
+}
+
+/// A length word near `usize::MAX` is undecodable, not a panic.
+#[test]
+fn a_relayed_failure_with_an_absurd_length_is_undecodable() {
+    let context = context(&[]);
+    let params = params(&context);
+    let request = packed_transaction(
+        &params,
+        &context,
+        &[],
+        &[limit("rests", Side::Buy, 0.0206, 1000.0)],
+        &mut Vec::new(),
+    )
+    .unwrap()
+    .unwrap();
+    let mut log = relayed_failure_log(&[]);
+    log.data[32..64].fill(0xff);
+    let events = events_from_receipt(
+        &request.pending,
+        &receipt(true, vec![log]),
+        &params,
+        &context,
+    );
+    assert!(matches!(
+        &events[..],
+        [KuruOrderEvent::Rejected { reason, .. }]
+            if reason.as_str() == "intent failed: undecodable failure"
     ));
 }
 

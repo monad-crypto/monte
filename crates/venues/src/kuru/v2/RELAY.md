@@ -156,16 +156,21 @@ Each key has its own nonce sequence, so N keys allow N calls in flight.
 - A reverted transaction changed nothing: every leg is rejected, with a
   decoded reason where tracing finds one (including the trading wallet's
   `NonceTooLow`, `DeadlineExpired`, and `StaleAuthorizationEpoch`).
-- **An intent Relay's wrapper caught.** Relay often sends an intent inside a
-  wrapper contract whose transaction succeeds even when the intent fails.
-  The wrapper then logs a failure event (topic `0xbe877e9f…`) carrying the
-  revert data. When a successful receipt has that event and no record from
-  our market, the intent did nothing: every leg is rejected with
-  `intent failed: <error>`, decoded like a revert (for example
-  `intent failed: InsufficientBalance()` when the account lacks the funds an
-  order reserves). An intent that runs always leaves a market record, so a
-  failure logged beside one belongs to another bundled operation and is
-  ignored.
+- **One intent per receipt.** Relay sends an intent either straight to the
+  trading key's wallet or inside a wrapper contract that logs one outcome
+  event per intent it runs (success `0x17f45ae9…`, failure `0xbe877e9f…`).
+  The wrapper takes a list of intents, but every wrapped transaction seen
+  so far carried exactly one. Records are told apart by op index
+  alone, which two intents in one transaction (even two of our own keys')
+  would share, so a receipt with more than one wrapper outcome event is
+  fatal and produces no events rather than a guess.
+- **An intent Relay's wrapper caught.** The wrapper's transaction succeeds
+  even when the intent fails, logging the failure event with the revert
+  data. Since the receipt carries only our intent, that failure is ours:
+  every leg is rejected with `intent failed: <error>`, decoded like a revert
+  (for example `intent failed: InsufficientBalance()` when the account lacks
+  the funds an order reserves). A failed intent's market records were rolled
+  back with it.
 - `transaction succeeded without a result for this order` remains for a
   successful receipt with no record for one op and no wrapper failure; it
   should not occur.
@@ -179,6 +184,7 @@ Each key has its own nonce sequence, so N keys allow N calls in flight.
 | Relay cannot tell whether it broadcast (`BROADCAST_RESULT_UNKNOWN`) | Polls the candidate transaction |
 | Any other refusal | Fatal for the strategy; the worker keeps running so shutdown cancels still go out |
 | No receipt within 30 s | Fatal; the key's worker moves on |
+| A receipt with more than one wrapper outcome event | Fatal; no events from it |
 | `StaleAuthorizationEpoch`, reverted or caught by Relay's wrapper | Fatal with a restart message |
 | Any other intent failure caught by Relay's wrapper | Every leg rejected with `intent failed: <error>` |
 

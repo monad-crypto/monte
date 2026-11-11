@@ -1501,11 +1501,20 @@ fn run_kuru_receipt_worker(
                             chain_block_ts: receipt.chain_block_ts,
                             ..ResponseLifecycleTimestamps::default()
                         };
-                        let events = revert::annotate_reverted_events(
-                            events_for_kuru_receipt(&pending.pending, &receipt, &params),
-                            &receipt,
-                            &client.rpc,
-                        );
+                        // A receipt whose records cannot be attributed
+                        // produces no events: the fatal stops the strategy.
+                        let bundled = params.kuru2().and_then(|_| v2::bundled_intents(&receipt));
+                        let events = match bundled {
+                            Some(error) => {
+                                let _ = fatal_tx.send(error);
+                                Vec::new()
+                            }
+                            None => revert::annotate_reverted_events(
+                                events_for_kuru_receipt(&pending.pending, &receipt, &params),
+                                &receipt,
+                                &client.rpc,
+                            ),
+                        };
                         if let Some(error) = revert::stale_authorization(&events, &tx_hash) {
                             let _ = fatal_tx.send(error);
                         }
