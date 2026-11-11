@@ -21,6 +21,13 @@ pub(super) trait LiveVenue: ExecutionVenue + Sized {
         runner: &mut LiveRunner<Self>,
         packet: &MarketDataPacket,
     ) -> Result<Vec<StrategyEngineOrderEventCycle>, CliError>;
+
+    /// The venue's last step of a graceful shutdown, after the strategy's own
+    /// cancels: cancel whatever the account still rests that the strategy
+    /// does not know of. Returns a summary for the shutdown line, if it ran.
+    fn sweep_after_shutdown(&mut self) -> Result<Option<String>, CliError> {
+        Ok(None)
+    }
 }
 
 /// Run a live venue: NATS market data in, venue orders out, until a signal,
@@ -257,8 +264,24 @@ fn graceful_shutdown<V: LiveVenue>(
     reason: &str,
 ) -> Result<String, CliError> {
     let result = cancel_open_orders_for_shutdown(runtime, stats, reason);
+    // Runs even when the cancels failed: it is the backstop for what they
+    // left resting.
+    let sweep = runtime.runner.venue.sweep_after_shutdown();
+    if let Err(error) = &sweep {
+        runtime
+            .strategy_log
+            .error(now_timestamp_ns(), format!("shutdown sweep: {error}"));
+    }
     runtime.strategy_log.flush();
-    result
+    match (result, sweep) {
+        (Ok(summary), Ok(None)) => Ok(summary),
+        (Ok(summary), Ok(Some(swept))) => Ok(format!("{summary} {swept}")),
+        (Ok(_), Err(error)) => Err(error),
+        (Err(error), Ok(_)) => Err(error),
+        (Err(error), Err(sweep_error)) => Err(CliError::Live(format!(
+            "{error}; shutdown sweep: {sweep_error}"
+        ))),
+    }
 }
 
 fn cancel_open_orders_for_shutdown<V: LiveVenue>(

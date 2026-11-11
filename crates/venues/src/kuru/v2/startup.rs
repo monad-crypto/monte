@@ -3,7 +3,7 @@ use super::*;
 use crate::evm::abi::{encode_call, uint_word};
 use crate::evm::signer::EvmLocalSigner;
 use crate::kuru2::views::{self, MarketParams};
-use crate::resting_at_startup::{RestingAtStartup, cancel_resting_at_startup};
+use crate::resting_at_startup::{RestingAtStartup, cancel_resting};
 
 /// Read what a KURU2 market and account need before trading: the market's
 /// scales and minimum, which account to trade, and that the signer may trade
@@ -233,17 +233,30 @@ pub fn cancel_kuru2_resting_at_startup(
             "KURU2",
         )?);
     }
-    cancel_resting_at_startup(
+    cancel_kuru2_resting_slots(client, context, "startup")?;
+    Ok(())
+}
+
+/// Cancel every order the account rests in the market and confirm none is
+/// left; `moment` (`startup`, `shutdown`) names the pass in logs and errors.
+/// Returns how many cancels were sent.
+pub(super) fn cancel_kuru2_resting_slots(
+    client: &mut KuruRpcTransactionClient,
+    context: &Kuru2Context,
+    moment: &'static str,
+) -> Result<usize, KuruClientError> {
+    cancel_resting(
         &mut RestingSlots {
             client,
             market_address: &context.market_address,
             account_id: context.account_id,
             gas: context.gas,
+            moment,
         },
         "KURU2",
+        moment,
     )
-    .map_err(|error| KuruClientError::new(error.message()))?;
-    Ok(())
+    .map_err(|error| KuruClientError::new(error.message()))
 }
 
 /// An order the account rests in the market, by the slot that holds it.
@@ -263,6 +276,8 @@ struct RestingSlots<'a> {
     market_address: &'a str,
     account_id: u64,
     gas: Kuru2Gas,
+    /// `startup` or `shutdown`: names the cancel call.
+    moment: &'static str,
 }
 
 impl RestingAtStartup for RestingSlots<'_> {
@@ -298,16 +313,13 @@ impl RestingAtStartup for RestingSlots<'_> {
             .iter()
             .map(|order| packed_op(order.slot, 0, 0, 0))
             .collect();
-        let id = InternalOrderId::new("startup-cancel");
+        let id = InternalOrderId::new(format!("{}-cancel", self.moment));
         let client_order_id = client_order_id_word(&[&id]);
+        let label = format!("{} cancel", self.moment);
         if !self.client.kuru2_relays.is_empty() {
             return self
                 .client
-                .relay_startup_call(
-                    &WalletIntent::Replace { ops },
-                    client_order_id,
-                    "startup cancel",
-                )
+                .relay_startup_call(&WalletIntent::Replace { ops }, client_order_id, &label)
                 .map_err(|error| ExecutionError::new(error.to_string()));
         }
         let data = encode_replace(self.account_id, &ops, &client_order_id);
@@ -316,7 +328,7 @@ impl RestingAtStartup for RestingSlots<'_> {
                 self.market_address,
                 data,
                 self.gas.packed(ops.len()),
-                "startup cancel",
+                &label,
             )
             .map_err(|error| ExecutionError::new(error.to_string()))
     }
@@ -326,6 +338,7 @@ impl RestingAtStartup for RestingSlots<'_> {
 mod tests {
     use super::*;
     use crate::mock_rpc::mock_rpc;
+    use crate::resting_at_startup::cancel_resting_at_startup;
     use serde_json::{Value, json};
 
     const MARKET: &str = "0x2222222222222222222222222222222222222222";
@@ -372,6 +385,7 @@ mod tests {
                 market_address: MARKET,
                 account_id: 7,
                 gas,
+                moment: "startup",
             },
             "KURU2",
         )

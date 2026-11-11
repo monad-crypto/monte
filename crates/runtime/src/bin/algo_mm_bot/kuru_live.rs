@@ -152,6 +152,18 @@ impl LiveVenue for KuruLiveVenue {
         process_kuru_market_data_order_fills(runner, packet)
             .map_err(|error| CliError::Live(format!("{error:?}")))
     }
+
+    /// Through Relay, sweep the KURU2 account's slots (see
+    /// `KuruAsyncExecutionClient::sweep_after_shutdown`).
+    fn sweep_after_shutdown(&mut self) -> Result<Option<String>, CliError> {
+        let swept = self
+            .inner
+            .client_mut()
+            .inner_mut()
+            .sweep_after_shutdown()
+            .map_err(|error| CliError::Live(format!("KURU2 shutdown sweep failed: {error}")))?;
+        Ok(swept.map(|cancels| format!("kuru2_shutdown_sweep_cancels={cancels}")))
+    }
 }
 
 pub(super) struct KuruLiveSafetyVenue<C> {

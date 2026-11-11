@@ -1187,6 +1187,8 @@ pub struct KuruAsyncExecutionClient {
     action_timing_rx: mpsc::Receiver<TimedActionLifecycle>,
     fatal_rx: mpsc::Receiver<KuruClientError>,
     gas_spent: GasSpent,
+    /// Through Relay, the shutdown sweep; taken when it runs.
+    kuru2_sweep: Option<v2::Kuru2Sweep>,
     _send_handle: JoinHandle<()>,
     _receipt_handle: JoinHandle<()>,
 }
@@ -1203,9 +1205,9 @@ impl KuruAsyncExecutionClient {
         let receipt_params = params.clone();
 
         let mut transaction_client = transaction_client;
-        let relays = std::mem::take(&mut transaction_client.kuru2_relays);
-        let send_handle = if relays.is_empty() {
-            sync_send::spawn(
+        let mut relays = std::mem::take(&mut transaction_client.kuru2_relays);
+        let (send_handle, kuru2_sweep) = if relays.is_empty() {
+            let handle = sync_send::spawn(
                 transaction_client,
                 params.clone(),
                 command_rx,
@@ -1213,9 +1215,12 @@ impl KuruAsyncExecutionClient {
                 event_tx.clone(),
                 action_timing_tx.clone(),
                 fatal_tx.clone(),
-            )
+            );
+            (handle, None)
         } else {
-            v2::spawn_relay_sender(relays, command_rx, submitted_tx, fatal_tx.clone())
+            let sweep = v2::Kuru2Sweep::new(transaction_client, &mut relays);
+            let handle = v2::spawn_relay_sender(relays, command_rx, submitted_tx, fatal_tx.clone());
+            (handle, sweep)
         };
         // Polls receipts for sends that got no answer.
         let receipt_handle = thread::Builder::new()
@@ -1241,6 +1246,7 @@ impl KuruAsyncExecutionClient {
             action_timing_rx,
             fatal_rx,
             gas_spent,
+            kuru2_sweep,
             _send_handle: send_handle,
             _receipt_handle: receipt_handle,
         }
@@ -1271,6 +1277,19 @@ impl KuruAsyncExecutionClient {
     /// What this client's sends, its startup calls included, have spent on gas.
     pub fn gas_spent(&self) -> &GasSpent {
         &self.gas_spent
+    }
+
+    /// After the shutdown cancels, through Relay: stop signing, wait until no
+    /// intent this run signed can still land, then cancel every order the
+    /// account rests in the market and confirm none is left. That catches an
+    /// order the strategy never learned of, such as one whose Relay reply was
+    /// lost. Returns how many cancels it sent; `None` when there is nothing to
+    /// sweep (direct order entry, or already swept). Sends nothing afterwards.
+    pub fn sweep_after_shutdown(&mut self) -> Result<Option<usize>, KuruClientError> {
+        match self.kuru2_sweep.take() {
+            Some(sweep) => sweep.run(&self.params).map(Some),
+            None => Ok(None),
+        }
     }
 
     /// Answer an action without sending it, timing it so the caller does not

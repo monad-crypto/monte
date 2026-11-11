@@ -101,12 +101,14 @@ impl Submitted {
     }
 }
 
+#[derive(Clone)]
 struct Session {
     token: String,
     expires_at: SystemTime,
 }
 
 /// A logged-in trading EOA.
+#[derive(Clone)]
 pub(crate) struct RelayClient {
     http: reqwest::blocking::Client,
     base_url: String,

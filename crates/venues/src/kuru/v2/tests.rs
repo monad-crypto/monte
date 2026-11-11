@@ -1097,3 +1097,108 @@ fn a_relayed_stale_authorization_epoch_is_fatal() {
     let events = events_from_receipt(&request.pending, &receipt(true, logs), &params, &context);
     assert!(revert::stale_authorization(&events, "0xfeed").is_some());
 }
+
+/// A placement whose Relay reply was lost may rest on the book with nothing
+/// tracking it. The shutdown sweep waits until its intent has expired, then
+/// cancels it from what the chain says the account rests.
+#[test]
+fn the_shutdown_sweep_cancels_an_order_whose_relay_reply_was_lost() {
+    use super::relay::tests::{broadcast, mock_relay};
+    use crate::mock_rpc::mock_rpc;
+    use serde_json::json;
+
+    fn slot_reads(occupied: Option<(u8, u64)>) -> Vec<(&'static str, serde_json::Value)> {
+        (0..slots::MAX_SLOTS)
+            .map(|slot| {
+                let order_id = occupied
+                    .filter(|(occupied, _)| *occupied == slot)
+                    .map_or(0, |(_, order_id)| order_id);
+                ("eth_call", json!({"result": format!("0x{order_id:064x}")}))
+            })
+            .collect()
+    }
+
+    // A 502 that is not Relay's JSON: the request may have been broadcast.
+    let (relay_url, relay_server) = mock_relay(vec![
+        ("/relay", 502, json!(null)),
+        broadcast(&format!("0x{}", "b1".repeat(32))),
+    ]);
+    let mut rpc = slot_reads(Some((0, 900)));
+    rpc.push(("eth_getTransactionReceipt", empty_receipt()));
+    rpc.push((
+        "eth_getBlockByNumber",
+        json!({"result": {"timestamp": "0x1"}}),
+    ));
+    rpc.extend(slot_reads(None));
+    let (rpc_url, rpc_server) = mock_rpc(rpc);
+    let context = context(&[]);
+    let config = KuruRpcTransactionClientConfig::new(rpc_url, format!("{:064x}", 1))
+        .with_chain_id(143)
+        .with_fees(100, 2);
+    let mut tx_client = KuruRpcTransactionClient::try_new(config).unwrap();
+    tx_client.kuru2_relays =
+        vec![Kuru2Relay::for_test_key(relay_url, 1, 3, 0, true).with_deadline(Duration::ZERO)];
+    let mut client = KuruAsyncExecutionClient::new(tx_client, params(&context));
+
+    client
+        .submit_limit(limit("lost", Side::Buy, 0.0206, 1000.0))
+        .unwrap();
+    let deadline = std::time::Instant::now() + Duration::from_secs(10);
+    let fatal = loop {
+        if let Err(error) = client.check_health() {
+            break error;
+        }
+        assert!(std::time::Instant::now() < deadline, "no fatal");
+        std::thread::sleep(Duration::from_millis(5));
+    };
+    assert!(
+        fatal.message().contains("HTTP_ERROR"),
+        "{}",
+        fatal.message()
+    );
+
+    assert_eq!(client.sweep_after_shutdown().unwrap(), Some(1));
+    // Swept once; a second shutdown path finds nothing to do.
+    assert_eq!(client.sweep_after_shutdown().unwrap(), None);
+    rpc_server.join().unwrap();
+    let received = relay_server.join().unwrap();
+    // The sweep cancels slot 0, which the lost placement took...
+    assert_eq!(
+        received[1].body["payload"]["packedOps"],
+        format!("0x{}", hex::encode(packed_op(0, 0, 0, 0)))
+    );
+    // ...once the lost intent's deadline (the second it was signed in) and
+    // the block-time margin have passed.
+    assert!(
+        received[1].at - received[0].at >= Duration::from_secs(1),
+        "{:?}",
+        received[1].at - received[0].at
+    );
+}
+
+/// Once the sweep has closed the gate, a send worker signs nothing more.
+#[test]
+fn a_closed_signing_gate_stops_a_relay_before_it_signs() {
+    let mut relays = vec![Kuru2Relay::for_test_key(
+        "http://127.0.0.1:1".into(),
+        1,
+        3,
+        0,
+        true,
+    )];
+    let tx_client = KuruRpcTransactionClient::try_new(
+        KuruRpcTransactionClientConfig::new("http://127.0.0.1:1", format!("{:064x}", 1))
+            .with_chain_id(143)
+            .with_fees(100, 2),
+    )
+    .unwrap();
+    let sweep = Kuru2Sweep::new(tx_client, &mut relays).unwrap();
+    let context = context(&[]);
+    // Nothing was signed, so the sweep does not wait. It fails on the
+    // unreachable RPC, but only after closing the gate.
+    assert!(sweep.run(&params(&context)).is_err());
+    let error = relays[0]
+        .submit(&WalletIntent::Replace { ops: vec![[0; 32]] }, [1; 32])
+        .unwrap_err();
+    assert_eq!(error.code, "SIGNING_CLOSED");
+}

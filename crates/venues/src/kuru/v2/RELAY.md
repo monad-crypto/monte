@@ -14,6 +14,7 @@ see [Kuru2 Live](../../../../../docs/operations/live-strategies.md#kuru2-live).
 - [Order Slots](#order-slots)
 - [Reading Receipts](#reading-receipts)
 - [Failures](#failures)
+- [Shutdown Sweep](#shutdown-sweep)
 - [Configuration](#configuration)
 - [Code Map](#code-map)
 
@@ -182,11 +183,34 @@ Each key has its own nonce sequence, so N keys allow N calls in flight.
 | Relay refuses with `RATE_LIMITED` or another retryable code | Resends the same signed intent under a new request ID, up to 3 times, within its deadline |
 | Relay says the token is invalid | Logs in again once and resends |
 | Relay cannot tell whether it broadcast (`BROADCAST_RESULT_UNKNOWN`) | Polls the candidate transaction |
-| Any other refusal | Fatal for the strategy; the worker keeps running so shutdown cancels still go out |
+| Any other refusal, or no reply (timeout, dropped connection, non-JSON error) | Fatal for the strategy; the worker keeps running so shutdown cancels still go out, and the [shutdown sweep](#shutdown-sweep) cancels the order if Relay did broadcast it |
 | No receipt within 30 s | Fatal; the key's worker moves on |
 | A receipt with more than one wrapper outcome event | Fatal; no events from it |
 | `StaleAuthorizationEpoch`, reverted or caught by Relay's wrapper | Fatal with a restart message |
 | Any other intent failure caught by Relay's wrapper | Every leg rejected with `intent failed: <error>` |
+
+## Shutdown Sweep
+
+- A refusal without a reply is ambiguous: Relay may already have broadcast the
+  intent, so its order can rest with nothing tracking it, and the strategy's
+  shutdown cancels never name it.
+- Resending is no fix. Relay does not deduplicate intents (`clientOrderId` is
+  not an idempotency key), so a resend can broadcast a second transaction.
+  Whichever lands second fails with `NonceTooLow`, and if that is the one
+  being polled, an order that rests reads as rejected.
+- So graceful shutdown ends with a sweep, after the strategy's own cancels
+  (and even if they failed):
+  1. Close the signing gate every key's worker signs through. A call still
+     queued is dropped unsigned.
+  2. Wait until the latest deadline any key signed, plus 2 s for block
+     time, has passed. After that, no intent of this run can still land.
+  3. Cancel every occupied slot with the first key and read the slots again,
+     as startup does (up to three rounds). Logs read `resting at shutdown`.
+- The wait is at most `KURU_RELAY_DEADLINE_SECS` (10 s) past the last
+  signature, and usually less, since the shutdown cancels take time too.
+- A process killed without a graceful shutdown skips the sweep; the next
+  startup's cancels are the backstop, as before.
+- Direct order entry has no sweep.
 
 ## Configuration
 
@@ -215,6 +239,7 @@ In `secrets.env`:
 | `intent.rs` | EIP-712 intents and their Relay payloads |
 | `relay.rs` | Relay REST client and login |
 | `relay_send.rs` | One worker per trading key, one intent in flight each |
+| `shutdown.rs` | The signing gate and the shutdown sweep |
 | `wallet.rs` | Deployments, delegation and AccountCore checks |
 | `startup.rs` | Market reads, key setup, startup cancels |
 | `onboard.rs` | `kuru2_onboard` |

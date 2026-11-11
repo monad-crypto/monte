@@ -51,12 +51,23 @@ pub(crate) fn cancel_resting_at_startup<V: RestingAtStartup>(
     venue: &mut V,
     venue_name: &str,
 ) -> Result<usize, ExecutionError> {
-    cancel_and_confirm(venue, venue_name, SETTLE_AFTER_CANCEL)
+    cancel_resting(venue, venue_name, "startup")
+}
+
+/// [`cancel_resting_at_startup`] at another `moment` a venue sweeps its
+/// account, such as KURU2's shutdown sweep. `moment` names it in logs.
+pub(crate) fn cancel_resting<V: RestingAtStartup>(
+    venue: &mut V,
+    venue_name: &str,
+    moment: &str,
+) -> Result<usize, ExecutionError> {
+    cancel_and_confirm(venue, venue_name, moment, SETTLE_AFTER_CANCEL)
 }
 
 fn cancel_and_confirm<V: RestingAtStartup>(
     venue: &mut V,
     venue_name: &str,
+    moment: &str,
     settle: Duration,
 ) -> Result<usize, ExecutionError> {
     let mut cancelled = 0;
@@ -64,12 +75,12 @@ fn cancel_and_confirm<V: RestingAtStartup>(
         let orders = venue.resting_orders()?;
         if orders.is_empty() {
             if cancelled > 0 {
-                eprintln!("{venue_name}: no orders rest after {cancelled} startup cancels");
+                eprintln!("{venue_name}: no orders rest after {cancelled} {moment} cancels");
             }
             return Ok(cancelled);
         }
         eprintln!(
-            "{venue_name}: cancelling {} orders resting at startup: {orders:?}",
+            "{venue_name}: cancelling {} orders resting at {moment}: {orders:?}",
             orders.len()
         );
         venue.cancel(&orders)?;
@@ -78,11 +89,11 @@ fn cancel_and_confirm<V: RestingAtStartup>(
     }
     let left = venue.resting_orders()?;
     if left.is_empty() {
-        eprintln!("{venue_name}: no orders rest after {cancelled} startup cancels");
+        eprintln!("{venue_name}: no orders rest after {cancelled} {moment} cancels");
         return Ok(cancelled);
     }
     Err(ExecutionError::new(format!(
-        "{venue_name}: {} orders still rest after {CANCEL_ROUNDS} rounds of startup cancels: \
+        "{venue_name}: {} orders still rest after {CANCEL_ROUNDS} rounds of {moment} cancels: \
          {left:?}",
         left.len()
     )))
@@ -143,7 +154,7 @@ mod tests {
     fn an_empty_account_sends_no_cancels() {
         let mut venue = FakeVenue::resting(&[]);
         assert_eq!(
-            cancel_and_confirm(&mut venue, "Test", Duration::ZERO).unwrap(),
+            cancel_and_confirm(&mut venue, "Test", "startup", Duration::ZERO).unwrap(),
             0
         );
         assert!(venue.cancels.is_empty());
@@ -153,7 +164,7 @@ mod tests {
     fn cancels_what_rests_and_confirms_the_account_is_empty() {
         let mut venue = FakeVenue::resting(&[3, 10]);
         assert_eq!(
-            cancel_and_confirm(&mut venue, "Test", Duration::ZERO).unwrap(),
+            cancel_and_confirm(&mut venue, "Test", "startup", Duration::ZERO).unwrap(),
             2
         );
         assert_eq!(venue.cancels, [vec![3, 10]]);
@@ -164,7 +175,7 @@ mod tests {
         let mut venue = FakeVenue::resting(&[3, 10]);
         venue.survive_once = vec![10];
         assert_eq!(
-            cancel_and_confirm(&mut venue, "Test", Duration::ZERO).unwrap(),
+            cancel_and_confirm(&mut venue, "Test", "startup", Duration::ZERO).unwrap(),
             3
         );
         assert_eq!(venue.cancels, [vec![3, 10], vec![10]]);
@@ -174,7 +185,7 @@ mod tests {
     fn refuses_to_start_when_orders_keep_resting() {
         let mut venue = FakeVenue::resting(&[3]);
         venue.reappear = vec![7];
-        let error = cancel_and_confirm(&mut venue, "Test", Duration::ZERO).unwrap_err();
+        let error = cancel_and_confirm(&mut venue, "Test", "startup", Duration::ZERO).unwrap_err();
         assert!(
             error
                 .message()
@@ -188,7 +199,7 @@ mod tests {
     fn a_cancel_error_stops_startup() {
         let mut venue = FakeVenue::resting(&[3]);
         venue.cancel_error = Some("send refused");
-        let error = cancel_and_confirm(&mut venue, "Test", Duration::ZERO).unwrap_err();
+        let error = cancel_and_confirm(&mut venue, "Test", "startup", Duration::ZERO).unwrap_err();
         assert_eq!(error.message(), "send refused");
     }
 }

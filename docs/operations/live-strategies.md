@@ -218,6 +218,11 @@ finds:
 - **a pending transaction**: one the earlier run sent can land after the
   cancels have looked, placing an order nothing knows of. Reconcile it first.
 
+KURU2 through Relay also sweeps at graceful shutdown, after the strategy's own
+cancels: it stops signing, waits until no intent of the run can still land,
+and cancels whatever the account rests, so an order whose Relay reply was lost
+does not outlive the run (see `crates/venues/src/kuru/v2/RELAY.md`).
+
 Kuru (the first protocol) never gained this, and is retired. The policy is in
 `crates/venues/src/resting_at_startup.rs`; each venue supplies only how to
 read and cancel its resting orders.
