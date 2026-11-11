@@ -32,6 +32,17 @@ pub enum LockError {
 /// a read-only descriptor, so the lock still holds; only the holder record is
 /// left as the previous holder wrote it.
 pub fn try_exclusive(path: &Path) -> Result<File, LockError> {
+    try_lock(path, libc::LOCK_EX)
+}
+
+/// Like [`try_exclusive`], but any number of shared holders coexist; only an
+/// exclusive holder conflicts, either way round. Each sharer records itself,
+/// so the holder record names the latest of them, not all.
+pub fn try_shared(path: &Path) -> Result<File, LockError> {
+    try_lock(path, libc::LOCK_SH)
+}
+
+fn try_lock(path: &Path, operation: libc::c_int) -> Result<File, LockError> {
     let (mut file, writable) = match OpenOptions::new()
         .read(true)
         .write(true)
@@ -54,7 +65,7 @@ pub fn try_exclusive(path: &Path) -> Result<File, LockError> {
     };
 
     // SAFETY: `file` owns the descriptor for the duration of the call.
-    if unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } != 0 {
+    if unsafe { libc::flock(file.as_raw_fd(), operation | libc::LOCK_NB) } != 0 {
         let error = std::io::Error::last_os_error();
         if error.raw_os_error() != Some(libc::EWOULDBLOCK) {
             return Err(LockError::Other(

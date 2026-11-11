@@ -36,10 +36,14 @@ pub async fn run_from_env() -> Result<()> {
     dotenv().ok();
 
     let config = Config::from_env()?;
-    // One writer per venue tree; a backfill uses its own staging root. Claimed
-    // here rather than in `Config::from_env`, which the config watcher re-runs:
-    // a second claim opens a second descriptor and conflicts with our own lock.
-    crate::archive_lock::claim(&config.data_dir)?;
+    // One writer per venue tree, or per category of it; a backfill uses its
+    // own staging root. Claimed here rather than in `Config::from_env`, which
+    // the config watcher re-runs: a second claim opens a second descriptor and
+    // conflicts with our own lock.
+    match config.category {
+        Some(category) => crate::archive_lock::claim_category(&config.data_dir, category.as_str())?,
+        None => crate::archive_lock::claim(&config.data_dir)?,
+    }
     let schema = Box::leak(Box::new(
         Schema::parse_str(include_str!("../schemas/okx_market_event.avsc"))
             .context("failed to parse OKX Avro schema")?,
@@ -195,7 +199,10 @@ impl CategoryApp {
                         Message::Ping(payload) => {
                             ws.send(Message::Pong(payload)).await.context("failed to send OKX pong")?;
                         }
-                        Message::Close(_) => break,
+                        Message::Close(frame) => bail!(
+                            "OKX {} websocket closed by the venue: {frame:?}",
+                            self.category.as_str()
+                        ),
                         Message::Pong(_) | Message::Frame(_) => {}
                     }
                 }
@@ -430,6 +437,11 @@ struct Config {
     initial_lookback: Duration,
     avro_codec: AvroCodecChoice,
     book_channel: String,
+    /// The one category this process records (`OKX_CATEGORY`), or every
+    /// category when unset. Production runs one process per category, so a
+    /// connection lost in one cannot hide behind the other keeping the process
+    /// alive.
+    category: Option<OkxCategory>,
     markets: Vec<MarketConfig>,
 }
 
@@ -467,9 +479,21 @@ impl Config {
             .map(|value| parse_book_channel(&value))
             .transpose()?
             .unwrap_or_else(|| DEFAULT_BOOK_CHANNEL.to_string());
-        let markets = parse_markets(config_file)?;
+        let category = env_var_any(&["OKX_CATEGORY"])
+            .map(|value| OkxCategory::parse(&value))
+            .transpose()?;
+        let markets = parse_markets(config_file)?
+            .into_iter()
+            .filter(|market| category.is_none_or(|category| market.category == category))
+            .collect::<Vec<_>>();
         if markets.is_empty() {
-            bail!("OKX config must contain at least one market");
+            match category {
+                Some(category) => bail!(
+                    "OKX config must contain at least one {} market",
+                    category.as_str()
+                ),
+                None => bail!("OKX config must contain at least one market"),
+            }
         }
         Ok(Self {
             ws_url,
@@ -479,6 +503,7 @@ impl Config {
             initial_lookback,
             avro_codec,
             book_channel,
+            category,
             markets,
         })
     }
@@ -906,6 +931,56 @@ fn normalize_symbol(value: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    const SPOT_AND_SWAP: &str = r#"{"markets": [
+        {"category": "spot", "symbol": "BTCUSDT"},
+        {"category": "swap", "symbol": "BTCUSDT"}
+    ]}"#;
+
+    /// Runs against one endpoint, as OKX serves both categories from one URL,
+    /// which closes the first connection after its subscribe and holds the
+    /// rest.
+    fn run_against(name: &str, category: Option<&str>) -> (PathBuf, usize, anyhow::Error) {
+        let runtime = tokio::runtime::Runtime::new().unwrap();
+        let socket = runtime.block_on(crate::test_env::venue_socket(1, 1));
+        let (root, result) = crate::test_env::run_recorder(
+            &runtime,
+            name,
+            "OKX_MARKET_DATA_CONFIG",
+            SPOT_AND_SWAP,
+            &[
+                ("OKX_WS_URL", Some(&socket.url)),
+                ("OKX_BOOK_CHANNEL", None),
+                ("OKX_CATEGORY", category),
+            ],
+            run_from_env,
+        );
+        let error = result.expect_err("a closed connection is an error");
+        let connections = socket.connections.load(std::sync::atomic::Ordering::SeqCst);
+        (root, connections, error)
+    }
+
+    /// One category's connection closing must end the process, not just that
+    /// category's loop, or the other keeps the process alive.
+    #[test]
+    fn a_close_frame_on_one_category_ends_the_recorder() {
+        let (root, _, error) = run_against("okx_close", None);
+        assert!(
+            error.to_string().contains("websocket closed by the venue"),
+            "{error:#}"
+        );
+        let _ = fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn a_category_recorder_connects_and_claims_only_its_category() {
+        let (root, connections, _) = run_against("okx_category", Some("perp"));
+        assert_eq!(connections, 1, "spot is another process's");
+        let venue = root.join("market_data").join("okx");
+        assert!(venue.join("swap").join(".writer.lock").exists());
+        assert!(!venue.join("spot").exists(), "nothing written for spot");
+        let _ = fs::remove_dir_all(root);
+    }
 
     #[test]
     fn reloading_config_does_not_reclaim_the_archive() {

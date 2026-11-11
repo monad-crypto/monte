@@ -184,7 +184,9 @@ impl App {
                         Message::Ping(payload) => {
                             ws.send(Message::Pong(payload)).await.context("failed to send pong")?;
                         }
-                        Message::Close(_) => break,
+                        Message::Close(frame) => {
+                            bail!("Coinbase websocket closed by the venue: {frame:?}")
+                        }
                         Message::Pong(_) | Message::Frame(_) => {}
                     }
                 }

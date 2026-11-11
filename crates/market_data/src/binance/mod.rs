@@ -86,10 +86,14 @@ pub async fn run_from_env() -> Result<()> {
     dotenv().ok();
 
     let config = Config::from_env()?;
-    // One writer per venue tree; a backfill uses its own staging root. Claimed
-    // here rather than in `Config::from_env`, which the config watcher re-runs:
-    // a second claim opens a second descriptor and conflicts with our own lock.
-    crate::archive_lock::claim(&config.data_dir)?;
+    // One writer per venue tree, or per category of it; a backfill uses its
+    // own staging root. Claimed here rather than in `Config::from_env`, which
+    // the config watcher re-runs: a second claim opens a second descriptor and
+    // conflicts with our own lock.
+    match config.category {
+        Some(category) => crate::archive_lock::claim_category(&config.data_dir, category.as_str())?,
+        None => crate::archive_lock::claim(&config.data_dir)?,
+    }
     let schema = Box::leak(Box::new(
         Schema::parse_str(include_str!("../../schemas/binance_market_event.avsc"))
             .context("failed to parse Binance Avro schema")?,
@@ -266,7 +270,10 @@ impl CategoryApp {
                         Message::Ping(payload) => {
                             ws.send(Message::Pong(payload)).await.context("failed to send Binance pong")?;
                         }
-                        Message::Close(_) => break,
+                        Message::Close(frame) => bail!(
+                            "Binance {} websocket closed by the venue: {frame:?}",
+                            self.category.as_str()
+                        ),
                         Message::Pong(_) | Message::Frame(_) => {}
                     }
                 }
@@ -548,6 +555,11 @@ struct Config {
     spot_rest_url: String,
     usdm_rest_url: String,
     snapshot_limit: u16,
+    /// The one category this process records (`BINANCE_CATEGORY`), or every
+    /// category when unset. Production runs one process per category, so a
+    /// connection lost in one cannot hide behind the other keeping the process
+    /// alive.
+    category: Option<BinanceCategory>,
     markets: Vec<MarketConfig>,
 }
 
@@ -617,9 +629,21 @@ impl Config {
             .transpose()?
             .or(config_file.depth_snapshot_limit)
             .unwrap_or(depth_snapshot::DEFAULT_SNAPSHOT_LIMIT);
-        let markets = parse_markets(config_file)?;
+        let category = env_var_any(&["BINANCE_CATEGORY"])
+            .map(|value| BinanceCategory::parse(&value))
+            .transpose()?;
+        let markets = parse_markets(config_file)?
+            .into_iter()
+            .filter(|market| category.is_none_or(|category| market.category == category))
+            .collect::<Vec<_>>();
         if markets.is_empty() {
-            bail!("Binance config must contain at least one market");
+            match category {
+                Some(category) => bail!(
+                    "Binance config must contain at least one {} market",
+                    category.as_str()
+                ),
+                None => bail!("Binance config must contain at least one market"),
+            }
         }
         Ok(Self {
             spot_ws_url,
@@ -635,6 +659,7 @@ impl Config {
             spot_rest_url,
             usdm_rest_url,
             snapshot_limit,
+            category,
             markets,
         })
     }
@@ -1085,6 +1110,84 @@ mod tests {
             &["BINANCE_MARKET_DATA_CONFIG", "MARKET_DATA_CONFIG"],
             || Config::from_env().map(|config| config.data_dir),
         );
+    }
+
+    const SPOT_AND_PERP: &str = r#"{"markets": [
+        {"category": "spot", "symbol": "BTCUSDT"},
+        {"category": "perp", "symbol": "BTCUSDT"}
+    ]}"#;
+
+    /// Spot's connection closing must end the process, not just spot's loop:
+    /// otherwise USD-M keeps the process alive, systemd never restarts it, and
+    /// spot is not recorded until someone notices.
+    #[test]
+    fn a_close_frame_on_one_category_ends_the_recorder() {
+        let runtime = tokio::runtime::Runtime::new().unwrap();
+        let (spot, usdm) = runtime.block_on(async {
+            (
+                crate::test_env::venue_socket(1, 0).await,
+                crate::test_env::venue_socket(0, 0).await,
+            )
+        });
+        let (root, result) = crate::test_env::run_recorder(
+            &runtime,
+            "binance_close",
+            "BINANCE_MARKET_DATA_CONFIG",
+            SPOT_AND_PERP,
+            &[
+                ("BINANCE_SPOT_WS_URL", Some(&spot.url)),
+                ("BINANCE_USDM_WS_URL", Some(&usdm.url)),
+                ("BINANCE_WS_URL", None),
+                ("BINANCE_BOOK_STREAM", Some("partial")),
+                ("BINANCE_CATEGORY", None),
+            ],
+            run_from_env,
+        );
+        let error = result.expect_err("a closed connection is an error");
+        assert!(
+            error
+                .to_string()
+                .contains("Binance spot websocket closed by the venue"),
+            "{error:#}"
+        );
+        let _ = fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn a_category_recorder_connects_and_claims_only_its_category() {
+        let runtime = tokio::runtime::Runtime::new().unwrap();
+        let (spot, usdm) = runtime.block_on(async {
+            (
+                crate::test_env::venue_socket(1, 0).await,
+                crate::test_env::venue_socket(0, 0).await,
+            )
+        });
+        let (root, result) = crate::test_env::run_recorder(
+            &runtime,
+            "binance_category",
+            "BINANCE_MARKET_DATA_CONFIG",
+            SPOT_AND_PERP,
+            &[
+                ("BINANCE_SPOT_WS_URL", Some(&spot.url)),
+                ("BINANCE_USDM_WS_URL", Some(&usdm.url)),
+                ("BINANCE_WS_URL", None),
+                ("BINANCE_BOOK_STREAM", Some("partial")),
+                ("BINANCE_CATEGORY", Some("spot")),
+            ],
+            run_from_env,
+        );
+        result.expect_err("a closed connection is an error");
+        let ordering = std::sync::atomic::Ordering::SeqCst;
+        assert_eq!(spot.connections.load(ordering), 1);
+        assert_eq!(
+            usdm.connections.load(ordering),
+            0,
+            "perp is another process's"
+        );
+        let venue = root.join("market_data").join("binance");
+        assert!(venue.join("spot").join(".writer.lock").exists());
+        assert!(!venue.join("usdm").exists(), "nothing written for perp");
+        let _ = fs::remove_dir_all(root);
     }
 
     fn sample_events() -> Vec<BinanceEvent> {

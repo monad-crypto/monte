@@ -97,3 +97,38 @@ sys.exit(0)
     );
     let _ = fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn categories_of_one_venue_are_claimed_side_by_side() {
+    let venue = temp_dir("categories");
+    let spot = acquire_shared(&venue).unwrap();
+    let _spot_category = acquire(&venue.join("spot")).unwrap();
+    let _perp = acquire_shared(&venue).unwrap();
+    let _perp_category = acquire(&venue.join("usdm")).unwrap();
+
+    let error = acquire(&venue.join("spot")).expect_err("one writer per category");
+    assert!(
+        error.to_string().contains("already being written"),
+        "{error:#}"
+    );
+    let error = acquire(&venue).expect_err("a whole-venue writer conflicts with categories");
+    assert!(
+        error.to_string().contains("already being written"),
+        "{error:#}"
+    );
+    drop(spot);
+    let _ = fs::remove_dir_all(&venue);
+}
+
+#[test]
+fn a_category_is_refused_while_the_whole_venue_is_written() {
+    let venue = temp_dir("whole_venue");
+    let _whole = acquire(&venue).unwrap();
+
+    let error = acquire_shared(&venue).expect_err("the whole-venue writer holds every category");
+    assert!(
+        error.to_string().contains("written whole by pid"),
+        "the error names the whole-venue writer: {error:#}"
+    );
+    let _ = fs::remove_dir_all(&venue);
+}

@@ -24,6 +24,11 @@ pub(super) struct Config {
     pub(super) avro_codec: AvroCodecChoice,
     /// The book depths merged, ascending.
     pub(super) orderbook_depths: Vec<u16>,
+    /// The one category this process records (`BYBIT_CATEGORY`), or every
+    /// category when unset. Production runs one process per category, so a
+    /// connection lost in one cannot hide behind the other keeping the process
+    /// alive.
+    pub(super) category: Option<BybitCategory>,
     pub(super) markets: Vec<MarketConfig>,
 }
 
@@ -66,9 +71,21 @@ impl Config {
             env::var("BYBIT_ORDERBOOK_DEPTHS").ok().as_deref(),
             config_file.orderbook_depths.as_deref(),
         )?;
-        let markets = parse_markets(config_file)?;
+        let category = env_var_any(&["BYBIT_CATEGORY"])
+            .map(|value| BybitCategory::parse(&value))
+            .transpose()?;
+        let markets = parse_markets(config_file)?
+            .into_iter()
+            .filter(|market| category.is_none_or(|category| market.category == category))
+            .collect::<Vec<_>>();
         if markets.is_empty() {
-            bail!("Bybit config must contain at least one market");
+            match category {
+                Some(category) => bail!(
+                    "Bybit config must contain at least one {} market",
+                    category.as_str()
+                ),
+                None => bail!("Bybit config must contain at least one market"),
+            }
         }
         Ok(Self {
             spot_ws_url,
@@ -79,6 +96,7 @@ impl Config {
             initial_lookback,
             avro_codec,
             orderbook_depths,
+            category,
             markets,
         })
     }
