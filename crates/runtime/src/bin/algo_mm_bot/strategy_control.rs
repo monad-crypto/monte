@@ -2,9 +2,9 @@ use algo_mm_market_data::live_consume::NatsClient;
 use algo_mm_strategy::{StrategyEngine, StrategyMetrics, StrategyMode};
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
-use std::sync::mpsc::{self, Receiver, SyncSender, TrySendError};
+use std::sync::mpsc::{self, Receiver, RecvTimeoutError, SyncSender, TrySendError};
 use std::thread;
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 #[path = "strategy_control/log.rs"]
 mod log;
@@ -27,6 +27,8 @@ const CONTROL_QUEUE_CAPACITY: usize = 16;
 const CONTROL_RESPONSE_TIMEOUT: Duration = Duration::from_secs(2);
 const CONTROL_RECONNECT_DELAY: Duration = Duration::from_secs(1);
 const TELEMETRY_RECONNECT_DELAY: Duration = Duration::from_millis(500);
+/// How often the telemetry publisher answers the server's pings.
+const TELEMETRY_ANSWER_SERVER_INTERVAL: Duration = Duration::from_secs(1);
 
 pub(crate) struct StrategyComms {
     pub(crate) telemetry: StrategyTelemetryHandle,
@@ -257,8 +259,25 @@ fn telemetry_loop(
     mut log_file: Option<log_file::StrategyLogFile>,
     rx: Receiver<TelemetryMessage>,
 ) {
-    let mut client = None;
-    while let Ok(message) = rx.recv() {
+    let mut client: Option<NatsClient> = None;
+    let mut answered_at = Instant::now();
+    loop {
+        // The publisher answers the server's pings between messages and while
+        // idle; one that never does is closed as stale about every two hours.
+        if answered_at.elapsed() >= TELEMETRY_ANSWER_SERVER_INTERVAL {
+            answered_at = Instant::now();
+            if let Some(nats) = client.as_mut()
+                && let Err(error) = nats.answer_server()
+            {
+                eprintln!("strategy telemetry publisher: {error:#}");
+                client = None;
+            }
+        }
+        let message = match rx.recv_timeout(TELEMETRY_ANSWER_SERVER_INTERVAL) {
+            Ok(message) => message,
+            Err(RecvTimeoutError::Timeout) => continue,
+            Err(RecvTimeoutError::Disconnected) => break,
+        };
         let (subject, payload) = match &message {
             TelemetryMessage::Status(snapshot) => (&status_subject, serde_json::to_vec(snapshot)),
             TelemetryMessage::Log(batch) => {
@@ -546,5 +565,55 @@ mod tests {
         assert_eq!(lines[1]["sequence"], 2);
         assert_eq!(lines[1]["kind"], "fill");
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// The telemetry connection only publishes, so it answers the server's
+    /// pings itself, including while it has nothing to send. The server
+    /// closes a connection that leaves two unanswered.
+    #[test]
+    fn the_telemetry_publisher_answers_server_pings_while_idle() {
+        use std::io::{BufRead, BufReader, Write};
+        use std::net::TcpListener;
+
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap().to_string();
+        let (tx, rx) = mpsc::sync_channel(8);
+        let worker = thread::spawn(move || {
+            telemetry_loop(
+                addr,
+                "strategy.test.status".to_owned(),
+                "strategy.test.log".to_owned(),
+                None,
+                rx,
+            )
+        });
+        // The first batch makes the loop connect.
+        tx.send(TelemetryMessage::Log(batch(1, StrategyLogKind::Ack)))
+            .unwrap();
+
+        let (stream, _) = listener.accept().unwrap();
+        stream
+            .set_read_timeout(Some(Duration::from_secs(5)))
+            .unwrap();
+        let mut server = stream.try_clone().unwrap();
+        let mut reader = BufReader::new(stream);
+        server.write_all(b"INFO {}\r\n").unwrap();
+        let mut line = String::new();
+        while !line.starts_with("PUB strategy.test.log ") {
+            line.clear();
+            reader.read_line(&mut line).unwrap();
+        }
+        line.clear();
+        reader.read_line(&mut line).unwrap(); // the batch
+
+        server.write_all(b"PING\r\n").unwrap();
+        line.clear();
+        reader
+            .read_line(&mut line)
+            .expect("the idle publisher answers in time");
+        assert_eq!(line.trim_end(), "PONG");
+
+        drop(tx);
+        worker.join().unwrap();
     }
 }

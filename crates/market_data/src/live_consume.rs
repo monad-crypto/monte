@@ -129,23 +129,14 @@ impl NatsClient {
     /// may be a protocol line such as `PING` rather than a message, which only
     /// costs the caller a read that finds nothing.
     pub fn has_pending_data(&mut self) -> Result<bool> {
-        if !self.reader.buffer().is_empty() {
-            return Ok(true);
-        }
-        let stream = self.reader.get_ref();
-        stream
-            .set_nonblocking(true)
-            .context("failed to make the NATS socket nonblocking")?;
-        let peeked = stream.peek(&mut [0_u8; 1]);
-        stream
-            .set_nonblocking(false)
-            .context("failed to make the NATS socket blocking")?;
-        match peeked {
-            // Zero bytes is a closed connection, which the next read reports.
-            Ok(_) => Ok(true),
-            Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => Ok(false),
-            Err(error) => Err(error).context("failed to peek the NATS socket"),
-        }
+        has_pending(&self.reader).context("failed to peek the NATS socket")
+    }
+
+    /// Answer what the server has sent, without blocking, on a connection
+    /// that only publishes and so never reads a message. See
+    /// [`answer_server`].
+    pub fn answer_server(&mut self) -> Result<()> {
+        answer_server(&mut self.reader, &mut self.writer).context("NATS connection failed")
     }
 
     fn next_message_inner(&mut self, allow_idle_timeout: bool) -> Result<Option<NatsMessage>> {
@@ -271,6 +262,65 @@ impl NatsClient {
             payload,
         }))
     }
+}
+
+/// Whether bytes have arrived that are not read yet, buffered or on the
+/// socket, without blocking. A closed connection counts: the next read
+/// reports it.
+fn has_pending(reader: &BufReader<TcpStream>) -> std::io::Result<bool> {
+    if !reader.buffer().is_empty() {
+        return Ok(true);
+    }
+    let stream = reader.get_ref();
+    stream.set_nonblocking(true)?;
+    let peeked = stream.peek(&mut [0_u8; 1]);
+    stream.set_nonblocking(false)?;
+    match peeked {
+        Ok(_) => Ok(true),
+        Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => Ok(false),
+        Err(error) => Err(error),
+    }
+}
+
+/// Answer everything the server has sent on a connection that only
+/// publishes, without blocking: a `PONG` for each `PING`.
+///
+/// The server pings every client, about once an hour even one that is
+/// publishing constantly, and closes one that leaves two pings unanswered as
+/// stale. A publisher that never reads is dropped about every two hours, and
+/// what it wrote as the connection closed is lost, which a consumer sees as a
+/// gap in `publisher_sequence`. Call this at least every minute or so,
+/// including while there is nothing to publish.
+///
+/// An error means the connection is unusable: the server closed it, reported
+/// an error, or sent a message, which a connection with no subscriptions
+/// never gets.
+pub(crate) fn answer_server(
+    reader: &mut BufReader<TcpStream>,
+    writer: &mut TcpStream,
+) -> std::io::Result<()> {
+    use std::io::{Error, ErrorKind};
+    while has_pending(reader)? {
+        let mut line = String::new();
+        if reader.read_line(&mut line)? == 0 {
+            return Err(Error::new(
+                ErrorKind::UnexpectedEof,
+                "NATS server closed the connection",
+            ));
+        }
+        let line = line.trim_end_matches(['\r', '\n']);
+        if line == "PING" {
+            writer.write_all(b"PONG\r\n")?;
+        } else if line.starts_with("-ERR") {
+            return Err(Error::other(format!("NATS server error: {line}")));
+        } else if !(line == "PONG" || line == "+OK" || line.starts_with("INFO ")) {
+            return Err(Error::new(
+                ErrorKind::InvalidData,
+                format!("unexpected line on a publish-only NATS connection: {line}"),
+            ));
+        }
+    }
+    Ok(())
 }
 
 fn is_timeout_error(error: &std::io::Error) -> bool {
@@ -983,6 +1033,58 @@ fn unix_time_ms() -> u64 {
 
 fn escape_nats_json(value: &str) -> String {
     value.replace('\\', "\\\\").replace('"', "\\\"")
+}
+
+#[cfg(test)]
+mod answer_server_tests {
+    use super::*;
+    use std::net::TcpListener;
+
+    fn connected() -> (BufReader<TcpStream>, TcpStream, TcpStream) {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let client = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
+        let (server, _) = listener.accept().unwrap();
+        server
+            .set_read_timeout(Some(Duration::from_secs(5)))
+            .unwrap();
+        let writer = client.try_clone().unwrap();
+        (BufReader::new(client), writer, server)
+    }
+
+    fn settle() {
+        std::thread::sleep(Duration::from_millis(50));
+    }
+
+    #[test]
+    fn each_ping_gets_a_pong_and_nothing_blocks() {
+        let (mut reader, mut writer, mut server) = connected();
+        // Nothing sent: returns at once.
+        answer_server(&mut reader, &mut writer).unwrap();
+
+        server
+            .write_all(b"INFO {}\r\nPONG\r\n+OK\r\nPING\r\nPING\r\n")
+            .unwrap();
+        settle();
+        answer_server(&mut reader, &mut writer).unwrap();
+        let mut answers = [0_u8; 12];
+        server.read_exact(&mut answers).unwrap();
+        assert_eq!(&answers, b"PONG\r\nPONG\r\n");
+    }
+
+    #[test]
+    fn a_server_error_or_close_is_an_error() {
+        let (mut reader, mut writer, mut server) = connected();
+        server.write_all(b"-ERR 'Stale Connection'\r\n").unwrap();
+        settle();
+        let error = answer_server(&mut reader, &mut writer).unwrap_err();
+        assert!(error.to_string().contains("Stale Connection"), "{error}");
+
+        let (mut reader, mut writer, server) = connected();
+        drop(server);
+        settle();
+        let error = answer_server(&mut reader, &mut writer).unwrap_err();
+        assert_eq!(error.kind(), std::io::ErrorKind::UnexpectedEof);
+    }
 }
 
 #[cfg(test)]

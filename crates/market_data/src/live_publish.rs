@@ -9,14 +9,17 @@ use std::{
     sync::{
         Arc,
         atomic::{AtomicU64, Ordering},
-        mpsc::{self, Receiver, SyncSender, TrySendError},
+        mpsc::{self, Receiver, RecvTimeoutError, SyncSender, TrySendError},
     },
     thread,
-    time::{Duration, SystemTime, UNIX_EPOCH},
+    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
 const DEFAULT_NATS_QUEUE_CAPACITY: usize = 8192;
 const DEFAULT_CHANNEL: &str = "default";
+/// How often the publisher answers the server's pings, busy or idle. The
+/// server pings at most every two minutes and gives up after two unanswered.
+const ANSWER_SERVER_INTERVAL: Duration = Duration::from_secs(1);
 
 #[derive(Clone)]
 pub struct BestEffortNatsPublisher {
@@ -264,15 +267,24 @@ fn publisher_loop(addr: String, client_name: String, receiver: Receiver<PublishM
         match NatsPublishClient::connect(&addr, &client_name) {
             Ok(mut client) => {
                 reconnect_delay = Duration::from_millis(250);
+                let mut answered_at = Instant::now();
                 loop {
-                    match receiver.recv() {
+                    match receiver.recv_timeout(ANSWER_SERVER_INTERVAL) {
                         Ok(message) => {
                             if let Err(error) = client.publish(&message.subject, &message.payload) {
                                 eprintln!("live market-data NATS publish failed: {error}");
                                 break;
                             }
                         }
-                        Err(_) => return,
+                        Err(RecvTimeoutError::Timeout) => {}
+                        Err(RecvTimeoutError::Disconnected) => return,
+                    }
+                    if answered_at.elapsed() >= ANSWER_SERVER_INTERVAL {
+                        answered_at = Instant::now();
+                        if let Err(error) = client.answer_server() {
+                            eprintln!("live market-data NATS connection failed: {error}");
+                            break;
+                        }
                     }
                 }
             }
@@ -312,6 +324,11 @@ impl NatsPublishClient {
         let mut line = String::new();
         self.reader.read_line(&mut line)?;
         Ok(())
+    }
+
+    /// Answer the server's pings; see [`crate::live_consume::answer_server`].
+    fn answer_server(&mut self) -> std::io::Result<()> {
+        crate::live_consume::answer_server(&mut self.reader, &mut self.writer)
     }
 
     fn publish(&mut self, subject: &str, payload: &[u8]) -> std::io::Result<()> {
@@ -1571,3 +1588,84 @@ mod tests {
 #[cfg(test)]
 #[path = "live_priority_tests.rs"]
 mod priority_tests;
+
+#[cfg(test)]
+mod server_ping_tests {
+    use super::*;
+    use std::io::Read;
+    use std::net::TcpListener;
+
+    /// Read lines from the publisher until one satisfies `done`, failing the
+    /// test if none does within a few seconds.
+    fn read_until(reader: &mut BufReader<TcpStream>, done: impl Fn(&str) -> bool) -> String {
+        let mut line = String::new();
+        loop {
+            line.clear();
+            let read = reader
+                .read_line(&mut line)
+                .expect("publisher answers in time");
+            assert!(read > 0, "publisher closed the connection");
+            if done(line.trim_end()) {
+                return line.trim_end().to_string();
+            }
+        }
+    }
+
+    /// The NATS server pings every client and closes one that leaves two
+    /// pings unanswered. The publisher only ever writes, so it must answer
+    /// them itself, idle or busy: one that did not was closed about every two
+    /// hours in production, losing the envelopes written as it closed.
+    #[test]
+    fn the_publisher_answers_server_pings_idle_and_busy() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap().to_string();
+        let (sender, receiver) = mpsc::sync_channel(16);
+        thread::spawn(move || publisher_loop(addr, "test".to_string(), receiver));
+
+        let (stream, _) = listener.accept().unwrap();
+        stream
+            .set_read_timeout(Some(Duration::from_secs(5)))
+            .unwrap();
+        let mut writer = stream.try_clone().unwrap();
+        let mut reader = BufReader::new(stream);
+        writer.write_all(b"INFO {}\r\n").unwrap();
+        read_until(&mut reader, |line| line.starts_with("CONNECT "));
+        read_until(&mut reader, |line| line == "PING");
+        writer.write_all(b"PONG\r\n").unwrap();
+
+        // Idle: nothing to publish.
+        writer.write_all(b"PING\r\n").unwrap();
+        read_until(&mut reader, |line| line == "PONG");
+
+        // Busy: a ping arriving while envelopes stream out is answered too.
+        let publish = |n: usize| {
+            sender
+                .send(PublishMessage {
+                    subject: "md.test".to_string(),
+                    payload: format!("{n}").into_bytes(),
+                })
+                .unwrap()
+        };
+        publish(0);
+        writer.write_all(b"PING\r\n").unwrap();
+        let deadline = Instant::now() + Duration::from_secs(5);
+        let mut n = 1;
+        let mut answered = false;
+        while !answered && Instant::now() < deadline {
+            publish(n);
+            n += 1;
+            thread::sleep(Duration::from_millis(20));
+            let mut line = String::new();
+            reader.read_line(&mut line).unwrap();
+            if line.trim_end() == "PONG" {
+                answered = true;
+            } else if line.starts_with("PUB ") {
+                let length: usize = line.trim_end().rsplit(' ').next().unwrap().parse().unwrap();
+                let mut payload = vec![0; length + 2];
+                reader.read_exact(&mut payload).unwrap();
+            }
+        }
+        assert!(answered, "a ping while publishing went unanswered");
+        drop(sender);
+    }
+}
