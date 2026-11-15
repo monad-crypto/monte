@@ -875,6 +875,11 @@ pub trait KuruExecutionClient {
     }
     /// Orders market data saw leave the book. KURU2 frees their slots.
     fn on_venue_orders_gone(&mut self, _venue_order_ids: &[VenueOrderId]) {}
+    /// The KURU2 account this client trades, as resolved at startup; `None`
+    /// on Kuru v1.
+    fn kuru2_account_id(&self) -> Option<u64> {
+        None
+    }
 }
 
 /// Kuru's per-order caps; the check itself is shared with every live venue.
@@ -982,6 +987,10 @@ impl<C: KuruExecutionClient> KuruExecutionClient for GuardedKuruExecutionClient<
 
     fn on_venue_orders_gone(&mut self, venue_order_ids: &[VenueOrderId]) {
         self.inner.on_venue_orders_gone(venue_order_ids)
+    }
+
+    fn kuru2_account_id(&self) -> Option<u64> {
+        self.inner.kuru2_account_id()
     }
 }
 
@@ -1435,6 +1444,10 @@ impl KuruExecutionClient for KuruAsyncExecutionClient {
                     .filter_map(|id| id.as_str().parse::<u64>().ok()),
             );
         }
+    }
+
+    fn kuru2_account_id(&self) -> Option<u64> {
+        self.params.kuru2().map(|context| context.account_id)
     }
 
     fn check_health(&mut self) -> Result<(), KuruClientError> {

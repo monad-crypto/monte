@@ -1861,6 +1861,8 @@ impl ExecutionVenue for ShadowExecutionVenue {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use algo_mm_execution::FillLiquidity;
+    use algo_mm_runtime::Kuru2PassiveFill;
     use algo_mm_venues::kuru::KuruMarket;
 
     #[test]
@@ -3691,6 +3693,120 @@ mod tests {
                 transaction_hash: None,
             }]
         );
+    }
+
+    fn held_fill(venue_order_id: &str, timestamp: u64, left_book: bool) -> Kuru2PassiveFill {
+        Kuru2PassiveFill {
+            venue_order_id: venue_order_id.into(),
+            timestamp,
+            fill_id: format!("kuru2:{venue_order_id}"),
+            side: algo_mm_core::Side::Buy,
+            price: 1829.85,
+            quantity: 0.006,
+            fee_quote: 0.0,
+            transaction_hash: Some("0xtrade".to_owned()),
+            left_book,
+        }
+    }
+
+    fn accepted(internal_order_id: &str, venue_order_id: &str) -> KuruOrderEvent {
+        KuruOrderEvent::Accepted {
+            timestamp: 20,
+            internal_order_id: internal_order_id.into(),
+            venue_order_id: venue_order_id.into(),
+            transaction_hash: None,
+        }
+    }
+
+    /// An order placed and filled in one block: market data reports the fill
+    /// before the receipt names the order. The fill follows the acceptance,
+    /// and the order's slot, which the receipt re-occupied, is freed again.
+    #[test]
+    fn kuru_live_safety_venue_applies_a_fill_reported_before_its_acceptance() {
+        let inner = KuruExecutionVenue::new(
+            RecordingKuruClient::default(),
+            KuruMarket::new("KURU2.TEST", "0xmarket"),
+        );
+        let mut venue = KuruLiveSafetyVenue::new(inner);
+        venue.hold_fills(vec![held_fill("10", 15, true)], 15);
+        venue.inner.client_mut().gone.clear();
+        venue
+            .inner
+            .client_mut()
+            .events
+            .extend([accepted("client-1", "10"), accepted("client-2", "11")]);
+
+        let events = venue.poll();
+
+        assert_eq!(events.len(), 3);
+        assert!(
+            matches!(&events[0], OrderEvent::Accepted { internal_order_id, .. }
+            if internal_order_id.as_str() == "client-1")
+        );
+        assert_eq!(
+            events[1],
+            OrderEvent::Filled {
+                timestamp: 15,
+                internal_order_id: "client-1".into(),
+                fill_id: "kuru2:10".to_owned(),
+                liquidity: FillLiquidity::Passive,
+                side: algo_mm_core::Side::Buy,
+                price: 1829.85,
+                quantity: 0.006,
+                fee_quote: 0.0,
+                transaction_hash: Some("0xtrade".to_owned()),
+            }
+        );
+        assert!(
+            matches!(&events[2], OrderEvent::Accepted { internal_order_id, .. }
+            if internal_order_id.as_str() == "client-2")
+        );
+        assert_eq!(venue.inner.client().gone, vec![VenueOrderId::from("10")]);
+        assert!(
+            !venue
+                .live_venue_order_ids
+                .contains(&VenueOrderId::from("10"))
+        );
+        assert!(
+            venue
+                .live_venue_order_ids
+                .contains(&VenueOrderId::from("11"))
+        );
+        // Released once: a later acceptance of the same id gets nothing.
+        venue
+            .inner
+            .client_mut()
+            .events
+            .push_back(accepted("client-3", "10"));
+        assert_eq!(venue.poll().len(), 1);
+    }
+
+    #[test]
+    fn kuru_live_safety_venue_keeps_a_partial_fill_resting_and_drops_stale_fills() {
+        let inner = KuruExecutionVenue::new(
+            RecordingKuruClient::default(),
+            KuruMarket::new("KURU2.TEST", "0xmarket"),
+        );
+        let mut venue = KuruLiveSafetyVenue::new(inner);
+        venue.hold_fills(vec![held_fill("10", 1, true)], 1);
+        venue.hold_fills(vec![held_fill("11", 25_000_000_000, false)], 25_000_000_000);
+        // 31s after the first fill: it is dropped, the second still held.
+        venue.hold_fills(Vec::new(), 31_000_000_001);
+        venue
+            .inner
+            .client_mut()
+            .events
+            .extend([accepted("client-1", "10"), accepted("client-2", "11")]);
+
+        let events = venue.poll();
+
+        assert_eq!(events.len(), 3);
+        assert!(
+            matches!(&events[2], OrderEvent::Filled { internal_order_id, fill_id, .. }
+            if internal_order_id.as_str() == "client-2" && fill_id == "kuru2:11")
+        );
+        // A partial fill leaves the order resting: its slot stays taken.
+        assert!(venue.inner.client().gone.is_empty());
     }
 
     #[test]

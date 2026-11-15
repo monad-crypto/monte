@@ -2,6 +2,8 @@
 
 use super::live::{LiveRunner, LiveRuntime, LiveVenue};
 use super::*;
+use algo_mm_execution::LiveOrder;
+use algo_mm_runtime::{Kuru2PassiveFill, kuru2_unmatched_own_fills};
 
 type KuruLiveClient = GuardedKuruExecutionClient<KuruAsyncExecutionClient>;
 pub(super) type KuruLiveVenue = KuruLiveSafetyVenue<KuruLiveClient>;
@@ -12,6 +14,10 @@ const KURU_ALREADY_FILLED_REASON: &str = "order already filled";
 
 /// Kuru sends are confirmed within a block or two, so a short grace is enough.
 const KURU_SHUTDOWN_GRACE: Duration = Duration::from_secs(5);
+
+/// How long a fill of ours that market data reports before the receipt naming
+/// its order is held. A receipt follows its block within about a second.
+const KURU2_HELD_FILL_NS: u64 = 30_000_000_000;
 
 /// Build the Kuru runtime: market parameters from chain, the async RPC client
 /// behind the configured limits, and the local-book safety venue around it.
@@ -143,12 +149,18 @@ impl LiveVenue for KuruLiveVenue {
 
     /// Forget orders market data explicitly removes, so cancels of them are
     /// expired locally; and turn trades against our orders into passive fills,
-    /// which Kuru receipts do not report.
+    /// which Kuru receipts do not report. A KURU2 fill of ours that no order
+    /// matches yet is held until its order's acceptance arrives.
     fn on_market_data_packet(
         runner: &mut LiveRunner<Self>,
         packet: &MarketDataPacket,
     ) -> Result<Vec<StrategyEngineOrderEventCycle>, CliError> {
         runner.venue.apply_market_data_packet(packet);
+        if let Some(account_id) = runner.venue.inner.client().kuru2_account_id() {
+            let orders: Vec<&LiveOrder> = runner.engine.order_manager.orders().values().collect();
+            let unmatched = kuru2_unmatched_own_fills(packet, &orders, account_id);
+            runner.venue.hold_fills(unmatched, packet.timestamp());
+        }
         process_kuru_market_data_order_fills(runner, packet)
             .map_err(|error| CliError::Live(format!("{error:?}")))
     }
@@ -176,6 +188,9 @@ pub(super) struct KuruLiveSafetyVenue<C> {
     filled_by_packet: BTreeSet<VenueOrderId>,
     pending_events: VecDeque<TimedOrderEvent>,
     pending_action_lifecycle_timestamps: VecDeque<TimedActionLifecycle>,
+    /// KURU2 fills of ours market data reported before the receipt that gives
+    /// their order its id: an order placed and filled in one block.
+    held_fills: Vec<Kuru2PassiveFill>,
 }
 
 impl<C> KuruLiveSafetyVenue<C> {
@@ -187,7 +202,66 @@ impl<C> KuruLiveSafetyVenue<C> {
             filled_by_packet: BTreeSet::new(),
             pending_events: VecDeque::new(),
             pending_action_lifecycle_timestamps: VecDeque::new(),
+            held_fills: Vec::new(),
         }
+    }
+
+    /// Hold `fills` until an acceptance names their order, and drop held
+    /// fills older than [`KURU2_HELD_FILL_NS`] at `now_ns`.
+    pub(super) fn hold_fills(&mut self, fills: Vec<Kuru2PassiveFill>, now_ns: u64) {
+        self.held_fills.retain(|fill| {
+            let keep = now_ns.saturating_sub(fill.timestamp) <= KURU2_HELD_FILL_NS;
+            if !keep {
+                eprintln!(
+                    "KURU2 dropping fill {} of our order {}: no acceptance named it within {}s",
+                    fill.fill_id,
+                    fill.venue_order_id,
+                    KURU2_HELD_FILL_NS / 1_000_000_000
+                );
+            }
+            keep
+        });
+        self.held_fills.extend(fills);
+    }
+
+    /// Follow each acceptance in `events` with the fills held for its order.
+    /// Returns the orders those fills emptied: market data reported their
+    /// removal before the receipt rested them, so they are gone again.
+    fn release_held_fills(&mut self, events: Vec<TimedOrderEvent>) -> Vec<VenueOrderId> {
+        let mut gone = Vec::new();
+        for timed_event in events {
+            let accepted = match &timed_event.event {
+                OrderEvent::Accepted {
+                    internal_order_id,
+                    venue_order_id,
+                    ..
+                } if !self.held_fills.is_empty() => {
+                    Some((internal_order_id.clone(), venue_order_id.clone()))
+                }
+                _ => None,
+            };
+            self.pending_events.push_back(timed_event);
+            let Some((internal_order_id, venue_order_id)) = accepted else {
+                continue;
+            };
+            let (released, held): (Vec<_>, Vec<_>) = std::mem::take(&mut self.held_fills)
+                .into_iter()
+                .partition(|fill| fill.venue_order_id == venue_order_id);
+            self.held_fills = held;
+            for fill in released {
+                eprintln!(
+                    "KURU2 applying fill {} of {internal_order_id}, reported before its acceptance",
+                    fill.fill_id
+                );
+                if fill.left_book {
+                    gone.push(venue_order_id.clone());
+                }
+                self.pending_events.push_back(TimedOrderEvent::untimed(
+                    fill.filled(internal_order_id.clone()),
+                ));
+            }
+        }
+        gone
     }
 
     pub(super) fn apply_market_data_packet(&mut self, packet: &MarketDataPacket)
@@ -346,8 +420,17 @@ impl<C: KuruExecutionClient> ExecutionVenue for KuruLiveSafetyVenue<C> {
     }
 
     fn poll_with_timing(&mut self) -> Vec<TimedOrderEvent> {
-        self.pending_events.extend(self.inner.poll_with_timing());
-        self.poll_events()
+        let events = self.inner.poll_with_timing();
+        let gone = self.release_held_fills(events);
+        let events = self.poll_events();
+        // After the acceptances are recorded, which mark these orders live.
+        if !gone.is_empty() {
+            for venue_order_id in &gone {
+                self.live_venue_order_ids.remove(venue_order_id);
+            }
+            self.inner.client_mut().on_venue_orders_gone(&gone);
+        }
+        events
     }
 
     fn defers_action_records_until_timing(&self) -> bool {

@@ -1,5 +1,5 @@
 use algo_mm_config::{ConfigError, KuruVenueConfig, RuntimeConfig, VenueConfig};
-use algo_mm_core::InstrumentId;
+use algo_mm_core::{InstrumentId, InternalOrderId, VenueOrderId};
 use algo_mm_engine::{
     BookSnapshot, ClockTick, EventLoopClockConfig, EventLoopConfigError, EventLoopHandler,
     MarketDataPacket, MarketDataUpdate, MarketDataUpdatePayload, TradeOrderUpdate, VenueEventLoop,
@@ -369,26 +369,96 @@ fn kuru2_market_data_order_fill(
     trade: &algo_mm_engine::Kuru2TradeOrderUpdate,
     orders: &[&LiveOrder],
 ) -> Option<OrderEvent> {
-    let venue_order_id = trade.order_id.to_string();
-    let order = orders.iter().copied().find(|order| {
+    let fill = Kuru2PassiveFill::new(trade);
+    let order = kuru2_fill_order(update, &fill.venue_order_id, orders)?;
+    Some(fill.filled(order.internal_order_id.clone()))
+}
+
+/// The open order a KURU2 maker fill is against, found by the venue order id
+/// its receipt gave it.
+fn kuru2_fill_order<'a>(
+    update: &algo_mm_engine::MarketDataUpdate,
+    venue_order_id: &VenueOrderId,
+    orders: &[&'a LiveOrder],
+) -> Option<&'a LiveOrder> {
+    orders.iter().copied().find(|order| {
         order.is_open()
             && &order.instrument == update.instrument()
-            && order
-                .venue_order_id
-                .as_ref()
-                .is_some_and(|id| id.as_str() == venue_order_id)
-    })?;
-    Some(OrderEvent::Filled {
-        timestamp: trade.trade_update.timestamp,
-        internal_order_id: order.internal_order_id.clone(),
-        fill_id: algo_mm_venues::kuru::v2::fill_id(trade.trade_id),
-        liquidity: FillLiquidity::Passive,
-        side: trade.maker_side,
-        price: trade.price,
-        quantity: trade.filled_size,
-        fee_quote: trade.maker_fee_quote,
-        transaction_hash: trade_transaction_hash(&trade.order_book_update),
+            && order.venue_order_id.as_ref() == Some(venue_order_id)
     })
+}
+
+/// A KURU2 maker fill from market data, before it is matched to an order.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Kuru2PassiveFill {
+    pub venue_order_id: VenueOrderId,
+    pub timestamp: u64,
+    pub fill_id: String,
+    pub side: algo_mm_core::Side,
+    pub price: f64,
+    pub quantity: f64,
+    pub fee_quote: f64,
+    pub transaction_hash: Option<String>,
+    /// The fill took the order's whole remaining size.
+    pub left_book: bool,
+}
+
+impl Kuru2PassiveFill {
+    fn new(trade: &algo_mm_engine::Kuru2TradeOrderUpdate) -> Self {
+        Self {
+            venue_order_id: VenueOrderId::from(trade.order_id.to_string()),
+            timestamp: trade.trade_update.timestamp,
+            fill_id: algo_mm_venues::kuru::v2::fill_id(trade.trade_id),
+            side: trade.maker_side,
+            price: trade.price,
+            quantity: trade.filled_size,
+            fee_quote: trade.maker_fee_quote,
+            transaction_hash: trade_transaction_hash(&trade.order_book_update),
+            left_book: trade.remaining_size_raw == 0,
+        }
+    }
+
+    pub fn filled(&self, internal_order_id: InternalOrderId) -> OrderEvent {
+        OrderEvent::Filled {
+            timestamp: self.timestamp,
+            internal_order_id,
+            fill_id: self.fill_id.clone(),
+            liquidity: FillLiquidity::Passive,
+            side: self.side,
+            price: self.price,
+            quantity: self.quantity,
+            fee_quote: self.fee_quote,
+            transaction_hash: self.transaction_hash.clone(),
+        }
+    }
+}
+
+/// KURU2 maker fills of `account_id` in `packet` that match no open order.
+///
+/// Market data can carry a fill before the receipt that tells us the order's
+/// id: an order placed and filled in the same block. These are ours, so the
+/// caller holds them until the order's acceptance names it, rather than
+/// dropping them as fills of someone else's order.
+pub fn kuru2_unmatched_own_fills(
+    packet: &MarketDataPacket,
+    orders: &[&LiveOrder],
+    account_id: u64,
+) -> Vec<Kuru2PassiveFill> {
+    packet
+        .updates()
+        .iter()
+        .filter_map(|update| match &update.payload {
+            MarketDataUpdatePayload::TradeOrder(TradeOrderUpdate::Kuru2(trade))
+                if trade.maker_account_id == account_id =>
+            {
+                let fill = Kuru2PassiveFill::new(trade);
+                kuru2_fill_order(update, &fill.venue_order_id, orders)
+                    .is_none()
+                    .then_some(fill)
+            }
+            _ => None,
+        })
+        .collect()
 }
 
 fn kuru_market_data_order_fill_id(trade: &algo_mm_engine::KuruTradeOrderUpdate) -> String {
@@ -1291,6 +1361,105 @@ mod tests {
                 && *fee_quote == 0.000019
                 && transaction_hash == "0xtrade"
         ));
+    }
+
+    /// Market data can report a fill of ours before the receipt that gives the
+    /// order its id. Only those are returned: not fills of orders we already
+    /// know, nor fills of other accounts.
+    #[test]
+    fn kuru2_unmatched_own_fills_are_ours_and_not_yet_matched() {
+        let config = valid_config();
+        let mut bot = KuruRuntime::from_config(
+            &config,
+            FakeKuruClient::default(),
+            InMemoryPostTradeSink::new(),
+            &SignalRegistry::with_builtins(),
+            KuruTradeSideMode::Taker,
+        )
+        .unwrap();
+        bot.on_depth_snapshot(&depth_snapshot()).unwrap();
+        let known = match &bot.runner.venue.client().calls[0] {
+            KuruCall::SubmitLimit(request) => request.internal_order_id.clone(),
+            call => panic!("expected first call to submit a limit order, got {call:?}"),
+        };
+        bot.runner
+            .venue
+            .client_mut()
+            .events
+            .push_back(KuruOrderEvent::Accepted {
+                timestamp: 1,
+                internal_order_id: known,
+                venue_order_id: VenueOrderId::from("100"),
+                transaction_hash: None,
+            });
+        bot.poll_venue().unwrap();
+
+        let fill = |order_id: u64, trade_id: u64, maker_account_id: u64, remaining: u128| {
+            MarketDataUpdate::kuru2_trade_order(
+                "KURU.MONUSDC",
+                algo_mm_engine::Kuru2TradeOrderUpdate {
+                    order_book_update: OrderBookUpdate::new(
+                        BookUpdate::new(5, Side::Buy, 99.0, 1.0, 0.0).with_blockchain_attrs(
+                            BlockchainAttrs::new(1, 3, trade_id).with_transaction_hash("0xtrade"),
+                        ),
+                        order_id.to_string(),
+                        0.0,
+                    ),
+                    trade_update: TradeUpdate::new(5, Side::Sell, 99.0, 0.002),
+                    trade_id,
+                    order_id,
+                    maker_account_id,
+                    taker_account_id: 9,
+                    maker_side: Side::Buy,
+                    taker_side: Side::Sell,
+                    price_raw: 990_000,
+                    price: 99.0,
+                    filled_size_raw: 20_000_000,
+                    filled_size: 0.002,
+                    remaining_size_raw: remaining,
+                    remaining_size: remaining as f64 / 1e10,
+                    notional: 0.198,
+                    maker_fee_pps: 1_000,
+                    maker_fee_quote: 0.000019,
+                },
+            )
+        };
+        let packet = MarketDataPacket::new(vec![
+            fill(100, 1, 54, 0),
+            fill(200, 2, 54, 0),
+            fill(300, 3, 7, 0),
+            fill(400, 4, 54, 5),
+        ]);
+        let orders: Vec<&LiveOrder> = bot.runner.engine.order_manager.orders().values().collect();
+        let unmatched = kuru2_unmatched_own_fills(&packet, &orders, 54);
+
+        assert_eq!(
+            unmatched,
+            vec![
+                Kuru2PassiveFill {
+                    venue_order_id: VenueOrderId::from("200"),
+                    timestamp: 5,
+                    fill_id: "kuru2:2".to_owned(),
+                    side: Side::Buy,
+                    price: 99.0,
+                    quantity: 0.002,
+                    fee_quote: 0.000019,
+                    transaction_hash: Some("0xtrade".to_owned()),
+                    left_book: true,
+                },
+                Kuru2PassiveFill {
+                    venue_order_id: VenueOrderId::from("400"),
+                    timestamp: 5,
+                    fill_id: "kuru2:4".to_owned(),
+                    side: Side::Buy,
+                    price: 99.0,
+                    quantity: 0.002,
+                    fee_quote: 0.000019,
+                    transaction_hash: Some("0xtrade".to_owned()),
+                    left_book: false,
+                },
+            ]
+        );
     }
 
     fn valid_config() -> RuntimeConfig {
