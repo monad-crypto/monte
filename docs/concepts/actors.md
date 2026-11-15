@@ -236,11 +236,11 @@ The Quoter above, with fair value `5.00`, tick `0.0001`, and the Strategy long
 | `cancel_then_submit` | Cancel the old order; submit the new one once the cancel is accepted. |
 | `cancel_and_submit` | Send the cancel and the new order together. |
 | `submit_then_cancel` | Submit the new order first, keeping the old one live and sending no other replacement while it is pending; once it is accepted, cancel stale same-side orders by internal order ID. |
-| `modify` | One request cancels the old order and submits the new price and size as a new order. Until the venue answers, the old order cannot be cancelled or modified again. |
+| `modify` | One request cancels the old order and submits the new price and size as a new order. Until the venue answers, the old order cannot be cancelled or modified again. Only on a venue with a native modify. |
 
-How each venue sends a modify (native on Crystal and the simulator; a cancel
-and submit, atomic when post-only, on Kuru and KURU2) is in
-[Order Management](order-management.md#modifies).
+Only Crystal, Perpl, and the simulator have a native modify; startup rejects a
+`modify` Quoter on any other venue (see
+[Order Management](order-management.md#modifies)).
 
 ### Levels (`num_levels` and `level_spacing`)
 

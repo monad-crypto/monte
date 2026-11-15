@@ -285,6 +285,7 @@ fn order_status_text(status: OrderStatus) -> &'static str {
         OrderStatus::Filled => "filled",
         OrderStatus::PendingCancel => "pending_cancel",
         OrderStatus::PendingSubmitAndCancel => "pending_submit_and_cancel",
+        OrderStatus::PendingFill => "pending_fill",
         OrderStatus::Canceled => "canceled",
         OrderStatus::Rejected => "rejected",
         OrderStatus::Expired => "expired",

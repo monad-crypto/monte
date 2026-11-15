@@ -4,7 +4,10 @@ pub const CANCEL_BATCH_ROLLBACK_REASON: &str = "atomic cancel/replace batch reve
 
 /// Reserved cancel rejection reason: the order had already left the book by a
 /// fill, usually one market data has not delivered yet. Our order was picked
-/// off, not stuck, so it does not count toward cancel-failure escalation.
+/// off, not stuck, so it does not count toward cancel-failure escalation, and
+/// it waits for that fill in `OrderStatus::PendingFill` rather than resting
+/// again. Venues use it only when the order is known to have filled; a cancel
+/// refused for any other reason, such as a rate limit, leaves it resting.
 pub const ORDER_ALREADY_FILLED_REASON: &str = "order already filled";
 
 /// Reserved rejection reason for the new order of a replace whose parent had

@@ -306,11 +306,17 @@ order in market data.
 **Resting**: an order on the book.
 Replaces: the `Live` variant of `OrderStatus` and `ActorOrderStatus`.
 
+**Pending fill**: an order whose cancel the venue refused because it already
+filled (`order already filled`), off the book and waiting for that fill
+(`OrderStatus::PendingFill`).
+
 **Modify**: an actor's request to move a resting order to a new price or
 size (`ModifyLimit`). The order manager carries it out as a **replace**
 (`ReplaceOrderRequest`): it cancels the **parent** order and submits a new
 order that names it (`parent_internal_order_id`). The new order has its own
-internal order ID; on a venue with a native modify both go out as one request.
+internal order ID. Only a venue with a **native modify**, which sends both as
+one request that happens whole or not at all, takes modifies
+(`VenueConfig::supports_native_modify`).
 Replaces: `ModifyOrderRequest`, `PendingModify`, `ModifyAccepted`, and
 `ModifyRejected`.
 

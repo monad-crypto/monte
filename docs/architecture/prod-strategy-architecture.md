@@ -282,10 +282,8 @@ Many actions can be in flight at once, across orders and sides. For one order
   submit receipt arrives. Actors see `can_cancel_pending_submit = false` and
   leave `PendingSubmit` orders alone.
 - An order with a cancel in flight is not cancelled again.
-- Kuru has no modify. A Quoter in `modify` mode sends a replace: the old
-  order's cancel and the new order's submit, batched as above when the new
-  order is post-only. The new order is a pending submit until its receipt, so
-  the Quoter waits for it before acting on that side again.
+- Kuru and KURU2 have no native modify, so startup rejects a Quoter in
+  `modify` mode on them.
 - The Quoter's `price_change_mode` sets the per-side sequence (see
   [Actors](../concepts/actors.md)). In `submit_then_cancel`, a side waits for
   its replacement's receipt before cancelling the stale quote, so both rest
@@ -386,10 +384,11 @@ are a safety condition:
   changed nothing), and stale cancel rejects arriving after the order is
   terminal (still logged as responses).
 - Not counted: a cancel rejected as `order already filled`. The order was
-  picked off and its fill comes from market data, which can lag the receipt
-  (KURU2's feed has lagged by 12 s). If an order is still being refused as
-  already filled 60 s after the first such reject, its fill was missed and
-  the position is wrong: graceful shutdown (`fill_unconfirmed`).
+  picked off and waits in `PendingFill` for its fill, which comes from market
+  data and can lag the receipt (KURU2's feed has lagged by 16 s); nothing
+  cancels or modifies it again meanwhile. If it is still waiting 60 s after
+  the reject, its fill was missed and the position is wrong: graceful
+  shutdown (`fill_unconfirmed`).
 - LiveViewer's **CxlRej** column counts applied cancel rejects, batch
   rollbacks excepted; **Rej** counts rejected orders.
 

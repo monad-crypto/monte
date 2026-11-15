@@ -1244,7 +1244,11 @@ function emptyOrderLevel() {
 function orderDisplayState(status) {
   const normalized = String(status || "").toLowerCase();
   if (normalized === "pending_submit" || normalized === "submitted") return "submitted";
-  if (normalized === "pending_cancel" || normalized === "pending-cancel") return "pending_cancel";
+  // An order waiting for the fill its cancel was refused for is leaving the
+  // book too.
+  if (normalized === "pending_cancel" || normalized === "pending-cancel" || normalized === "pending_fill") {
+    return "pending_cancel";
+  }
   // Strategies built before the rename report "live"; it falls through here too.
   return "resting";
 }

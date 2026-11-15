@@ -18,6 +18,14 @@
   term in new code.
 - Signal sampling tests are `tests/test_*signal_sampling*.py`.
 
+## Production Strategies
+
+- Do not name or describe specific production strategies in docs, code
+  comments, commit messages, or PR descriptions: no prod strategy IDs, their
+  configs, wallets or accounts, or incidents tied to one. Describe the general
+  case instead, such as "a Quoter in `modify` mode on KURU2" rather than
+  "strategy N".
+
 ## Running Tests
 
 - Before opening a PR, run the full Rust and Python suites, whatever the

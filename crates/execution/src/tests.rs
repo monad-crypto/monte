@@ -248,6 +248,48 @@ fn modify_cancels_the_parent_and_submits_a_new_order() {
     );
 }
 
+/// Only a modify names a parent. A cancel and a submit sent together, as in
+/// `cancel_and_submit`, are two unrelated orders to the venue, so the new
+/// order must not claim to replace the old one.
+#[test]
+fn cancel_and_submit_does_not_name_a_parent() {
+    let mut manager = manager_with_live_bid();
+    let old = InternalOrderId::from("Strategy:test|Quoter:q1|buy|1");
+    let new = InternalOrderId::from("Strategy:test|Quoter:q1|buy|2");
+
+    let requests = manager
+        .apply_intents(
+            [
+                OrderIntent::Cancel {
+                    actor_id: ActorId::from("Quoter:q1"),
+                    instrument: InstrumentId::from("KURU.MONUSDC"),
+                    side: Side::Buy,
+                },
+                OrderIntent::SubmitLimit {
+                    actor_id: ActorId::from("Quoter:q1"),
+                    instrument: InstrumentId::from("KURU.MONUSDC"),
+                    side: Side::Buy,
+                    price: 99.25,
+                    quantity: 6.0,
+                    post_only: true,
+                },
+            ],
+            120,
+        )
+        .unwrap();
+
+    assert!(matches!(
+        &requests[..],
+        [OrderRequest::Cancel(cancel), OrderRequest::Submit(submit)]
+            if cancel.internal_order_id == old && submit.internal_order_id == new
+    ));
+    assert_eq!(manager.live_order(&old).unwrap().replaced_by, None);
+    assert_eq!(
+        manager.live_order(&new).unwrap().parent_internal_order_id,
+        None
+    );
+}
+
 #[test]
 fn rejected_modify_leaves_the_parent_resting() {
     let mut manager = manager_with_live_bid();
@@ -783,6 +825,150 @@ fn late_cancel_responses_after_full_fill_are_idempotent() {
         assert_eq!(order.remaining_quantity, 0.0);
         assert_eq!(order.filled_quantity, 7.0);
     }
+}
+
+fn cancel_rejected(
+    timestamp: u64,
+    internal_order_id: &InternalOrderId,
+    reason: &str,
+) -> OrderEvent {
+    OrderEvent::CancelRejected {
+        timestamp,
+        internal_order_id: internal_order_id.clone(),
+        reason: reason.to_owned(),
+        transaction_hash: None,
+    }
+}
+
+fn bid_fill(
+    timestamp: u64,
+    internal_order_id: &InternalOrderId,
+    fill_id: &str,
+    quantity: f64,
+) -> OrderEvent {
+    OrderEvent::Filled {
+        timestamp,
+        internal_order_id: internal_order_id.clone(),
+        fill_id: fill_id.to_owned(),
+        liquidity: FillLiquidity::Passive,
+        side: Side::Buy,
+        price: 99.5,
+        quantity,
+        fee_quote: 0.0,
+        transaction_hash: None,
+    }
+}
+
+/// A cancel refused because the order already filled takes it off the book
+/// until that fill arrives: it is not cancelled or modified again, and its
+/// fills still land. Any other cancel reject leaves it resting.
+#[test]
+fn cancel_rejected_as_already_filled_waits_for_the_fill() {
+    let bid = InternalOrderId::from("Strategy:test|Quoter:q1|buy|1");
+    let quoter = ActorId::from("Quoter:q1");
+    let instrument = InstrumentId::from("KURU.MONUSDC");
+
+    let mut manager = manager_with_live_bid();
+    manager.apply_intents([cancel_bid()], 120).unwrap();
+    let applied = manager
+        .apply_order_event(cancel_rejected(130, &bid, ORDER_ALREADY_FILLED_REASON))
+        .unwrap();
+    assert!(applied.is_some());
+    assert_eq!(status(&manager, &bid), OrderStatus::PendingFill);
+    assert_eq!(
+        manager.resting_orders_for(&quoter, &instrument),
+        vec![RestingOrder {
+            internal_order_id: bid.clone(),
+            side: Side::Buy,
+            price: 99.5,
+            quantity: 10.0,
+            status: ActorOrderStatus::PendingCancel,
+            parent_internal_order_id: None,
+        }]
+    );
+
+    // Nothing more goes to the venue for it, however often it is asked.
+    let requests = manager
+        .apply_intents(
+            [
+                cancel_bid(),
+                OrderIntent::CancelOrder {
+                    actor_id: quoter.clone(),
+                    instrument: instrument.clone(),
+                    internal_order_id: bid.clone(),
+                },
+                modify_bid(99.25, 10.0),
+                OrderIntent::CancelAllForActor {
+                    actor_id: quoter.clone(),
+                    instrument: instrument.clone(),
+                },
+            ],
+            140,
+        )
+        .unwrap();
+    assert!(requests.is_empty());
+    assert!(
+        manager
+            .apply_order_event(cancel_rejected(141, &bid, ORDER_ALREADY_FILLED_REASON))
+            .unwrap()
+            .is_none()
+    );
+
+    // Its fill lands, in parts if need be.
+    manager
+        .apply_order_event(bid_fill(150, &bid, "fill-1", 4.0))
+        .unwrap();
+    assert_eq!(status(&manager, &bid), OrderStatus::PendingFill);
+    assert_eq!(manager.live_order(&bid).unwrap().remaining_quantity, 6.0);
+    manager
+        .apply_order_event(bid_fill(151, &bid, "fill-2", 6.0))
+        .unwrap();
+    assert_eq!(status(&manager, &bid), OrderStatus::Filled);
+    assert!(manager.resting_orders_for(&quoter, &instrument).is_empty());
+
+    // Any other reason, such as a rate limit, says nothing about a fill.
+    let mut manager = manager_with_live_bid();
+    manager.apply_intents([cancel_bid()], 120).unwrap();
+    manager
+        .apply_order_event(cancel_rejected(130, &bid, "rate limited"))
+        .unwrap();
+    assert_eq!(status(&manager, &bid), OrderStatus::Resting);
+}
+
+/// A modify sent as a cancel and a separate submit, of a bid that had just
+/// filled, is answered with the parent's cancel refused as already filled and
+/// the new order resting. The parent must not rest again, or the next modify
+/// replaces it once more and stacks another bid.
+#[test]
+fn modify_of_an_already_filled_order_moves_on_to_the_new_order() {
+    let parent = InternalOrderId::from("Strategy:test|Quoter:q1|buy|1");
+    let child = InternalOrderId::from("Strategy:test|Quoter:q1|buy|2");
+    let mut manager = manager_with_live_bid();
+    manager
+        .apply_intents([modify_bid(99.25, 10.0)], 120)
+        .unwrap();
+    manager
+        .apply_order_event(cancel_rejected(130, &parent, ORDER_ALREADY_FILLED_REASON))
+        .unwrap();
+    manager
+        .apply_order_event(OrderEvent::Accepted {
+            timestamp: 130,
+            internal_order_id: child.clone(),
+            venue_order_id: VenueOrderId::from("venue-2"),
+            transaction_hash: None,
+        })
+        .unwrap();
+    assert_eq!(status(&manager, &parent), OrderStatus::PendingFill);
+    assert_eq!(manager.live_order(&parent).unwrap().replaced_by, None);
+    assert_eq!(status(&manager, &child), OrderStatus::Resting);
+
+    let requests = manager
+        .apply_intents([modify_bid(99.0, 10.0)], 140)
+        .unwrap();
+    assert!(matches!(
+        &requests[..],
+        [OrderRequest::Replace(replace)] if replace.cancel.internal_order_id == child
+    ));
 }
 
 #[test]

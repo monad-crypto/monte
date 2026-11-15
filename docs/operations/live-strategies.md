@@ -265,7 +265,7 @@ Kuru's archived segments still replay.
 | Secrets | Key + `RPC_URL` | Key + `RPC_URL` (no gas through Relay) | Key + `RPC_URL` | Key + `RPC_URL` | Key only (no gas) |
 | Funds | — | AccountCore deposit | Deposits or wallet (`deposited_balances`) | Perpl account collateral | HelloTrade account |
 | Gas limits | Submit/IOC 375,000; cancel 315,000 | Relay pays; direct: packed 420,000 + 100,000 per order, IOC 600,000 | Limit/replace 350,000; cancel 250,000; IOC 600,000 | Place 450,000; change 400,000; cancel 300,000; IOC 1,500,000 | None |
-| Modify | Cancel + submit (`batchUpdate`) | One in-place op per replaced order, in one `replaceBySlotPacked` | One `replaceOrder`, same cloid | One `Change`, same order ID | Cancel + new order |
+| Modify | None: rejected at startup | None: rejected at startup | One `replaceOrder`, same cloid | One `Change`, same order ID | None: rejected at startup |
 | Maker fills | Live stream trades | `KURU2` live stream (must be in `feeds`) | Venue log polling | Venue log polling | Execution reports |
 | Taker fills | Receipt | Receipt, with fee share | Receipt, applied in chain order by polling | One fill per maker, fee split by size | Execution reports |
 | Resting orders at startup | Not cancelled; check by hand | Cancelled (own market only) | Cancelled | Cancelled | Cancelled |
@@ -690,9 +690,9 @@ trading websocket. No gas is spent.
   - Each order carries a trader order ID the strategy chooses (centiseconds
     since 2026, so a restart never reuses one), and cancels name it, so an
     order can be cancelled before HelloTrade acknowledges it.
-  - Modify is a cancel then a new order: HelloTrade's `replaceOrder` keeps the
-    old order's IDs, which the order manager's separate old and new orders
-    cannot follow.
+  - No modify: startup rejects a Quoter in `modify` mode. HelloTrade's
+    `replaceOrder` keeps the old order's IDs, which the order manager's
+    separate old and new orders cannot follow.
   - Nothing paces requests locally. HelloTrade allows 20 requests per rolling
     second and 3,000 signed requests per rolling 5 minutes per wallet (cancels
     get twice that). Over either limit comes back as a rejection (error 4029

@@ -1566,6 +1566,42 @@ fn kuru2_venue_rejects_foreign_instruments_bad_accounts_and_unknown_fields() {
     );
 }
 
+/// Only a venue with a native modify takes a Quoter in `modify` mode; on the
+/// others a modify of an order that just filled stacks a new order.
+#[test]
+fn modify_quoters_need_a_venue_with_a_native_modify() {
+    let with_modify = |json: String| {
+        assert_eq!(json.matches("\"prop_maintain\": 0.3").count(), 1);
+        json.replace(
+            "\"prop_maintain\": 0.3",
+            "\"prop_maintain\": 0.3, \"price_change_mode\": \"modify\"",
+        )
+    };
+    for json in [
+        crystal_runtime_json(CRYSTAL_VENUE),
+        perpl_runtime_json(PERPL_VENUE),
+    ] {
+        let config = RuntimeConfig::from_json(&with_modify(json)).unwrap();
+        assert!(config.venue.supports_native_modify());
+    }
+    for (json, venue_type) in [
+        (valid_runtime_json(), "Kuru"),
+        (kuru2_runtime_json(KURU2_VENUE), "Kuru2"),
+        (hellotrade_runtime_json(HELLOTRADE_VENUE), "HelloTrade"),
+    ] {
+        assert!(
+            !RuntimeConfig::from_json(&json)
+                .unwrap()
+                .venue
+                .supports_native_modify()
+        );
+        assert_validation_message_contains(
+            RuntimeConfig::from_json(&with_modify(json)),
+            &format!("strategy.actors[0].price_change_mode: {venue_type} has no native modify"),
+        );
+    }
+}
+
 fn assert_validation_message_contains<T>(result: Result<T, ConfigError>, expected: &str) {
     let Err(ConfigError::Validation(errors)) = result else {
         panic!("expected validation error");

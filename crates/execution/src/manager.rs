@@ -616,15 +616,17 @@ fn resting_order_from_live_order(order: &LiveOrder) -> RestingOrder {
 }
 
 /// An order's status as actors see it. Actors do not distinguish a cancel
-/// sent before the submit's ack from any other pending cancel.
+/// sent before the submit's ack from any other pending cancel, nor an order
+/// waiting for the fill its cancel was refused for: both are leaving the book
+/// and cannot be cancelled again.
 pub fn actor_order_status(status: OrderStatus) -> ActorOrderStatus {
     match status {
         OrderStatus::PendingSubmit => ActorOrderStatus::PendingSubmit,
         OrderStatus::Resting => ActorOrderStatus::Resting,
         OrderStatus::Filled => ActorOrderStatus::Filled,
-        OrderStatus::PendingCancel | OrderStatus::PendingSubmitAndCancel => {
-            ActorOrderStatus::PendingCancel
-        }
+        OrderStatus::PendingCancel
+        | OrderStatus::PendingSubmitAndCancel
+        | OrderStatus::PendingFill => ActorOrderStatus::PendingCancel,
         OrderStatus::Canceled => ActorOrderStatus::Canceled,
         OrderStatus::Rejected => ActorOrderStatus::Rejected,
         OrderStatus::Expired => ActorOrderStatus::Expired,

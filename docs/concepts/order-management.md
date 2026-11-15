@@ -41,6 +41,7 @@ ID.
 | `Resting` | On the book. A partial fill leaves it resting with less remaining. |
 | `PendingCancel` | A cancel is in flight for a resting order. |
 | `PendingSubmitAndCancel` | A cancel was sent before the submit's ack. |
+| `PendingFill` | Off the book: its cancel was refused because it already filled (`order already filled`), and that fill has not arrived yet. |
 | `Filled`, `Canceled`, `Rejected`, `Expired` | Terminal. |
 
 | From | Event | To |
@@ -54,9 +55,10 @@ ID.
 | `PendingSubmitAndCancel` | Cancel rejected | `PendingSubmit` |
 | `Resting` | Cancel or modify sent | `PendingCancel` |
 | `PendingCancel` | Cancel accepted | `Canceled` |
-| `PendingCancel` | Cancel rejected | `Resting` |
+| `PendingCancel` | Cancel rejected as `order already filled` | `PendingFill` |
+| `PendingCancel` | Cancel rejected for any other reason | `Resting` |
 | Any open status | Fill | Same status, or `Filled` if nothing remains. A fill before the ack moves a pending submit to `Resting` and a pending submit-and-cancel to `PendingCancel`. |
-| Any open status | Expired | `Expired` |
+| Any open status but `PendingFill` | Expired | `Expired` |
 
 ```mermaid
 stateDiagram-v2
@@ -69,6 +71,7 @@ stateDiagram-v2
         PendingSubmitAndCancel --> PendingCancel: accepted, or partial fill
         Resting --> PendingCancel: cancel or modify sent
         PendingCancel --> Resting: cancel rejected
+        PendingCancel --> PendingFill: cancel rejected as already filled
     }
     PendingSubmit --> Rejected: rejected
     PendingSubmitAndCancel --> Rejected: rejected
@@ -77,6 +80,12 @@ stateDiagram-v2
     Open --> Filled: fill, nothing remains
     Open --> Expired: expired
 ```
+
+A `PendingFill` order cannot be cancelled or modified, so nothing more is sent
+for it; its fill, which on KURU2 comes from market data and can lag the
+receipt by several seconds, completes it. Only `order already filled` means
+the order filled. A cancel refused for any other reason, such as a rate limit,
+leaves it resting.
 
 Late answers for an order that has already left the book, such as a cancel
 reject after a fill, are still written to
@@ -118,12 +127,19 @@ modified again, and the new order, like any other `PendingSubmit` order, can be
 cancelled only on a venue that allows it. Only the two ends know about
 modifies: the Actor asks for one, and the venue decides how to send it.
 
+Modifies need a venue with a native modify: one request that moves the
+order or leaves it as it was. `VenueConfig::supports_native_modify` says which
+venues have one, and startup rejects a Quoter in `modify` mode on any other.
+Sent as a cancel and a separate submit, a modify of an order that has just
+filled still rests the new order while the filled one looks resting, so each
+requote stacks another order.
+
 | Venue | Sends a replace as |
 | --- | --- |
 | Simulator | One modify, visible after `modify_latency_to_md_ms`. |
 | Crystal | One `replaceOrder` transaction. The new order keeps the parent's cloid and takes it over when the replace executes: fills before then are the parent's, fills after are the new order's. |
 | Perpl | One `Change` request. The new order keeps the parent's exchange order ID and takes it over when the change executes, as on Crystal. |
-| Kuru, KURU2 | The cancel and the submit, in one atomic batch when the new order is post-only. |
+| Kuru, KURU2, HelloTrade | No native modify: rejected at startup. |
 | Shadow | Local cancel and submit acknowledgements. |
 
 A venue with a native modify reports the outcome as one event per order
@@ -145,7 +161,8 @@ again whether to keep or reprice it.
 
 Each Actor gets its open orders as `RestingOrder`s: internal order ID, side,
 price, remaining quantity, status, and `parent_internal_order_id` for the new
-order of a modify. Actors see `PendingSubmitAndCancel` as `PendingCancel`.
+order of a modify. Actors see `PendingSubmitAndCancel` and `PendingFill` as
+`PendingCancel`.
 
 While a modify is in flight, an Actor sees both orders: the parent in
 `PendingCancel` and the new order in `PendingSubmit`. A Quoter treats the new

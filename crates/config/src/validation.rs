@@ -1182,6 +1182,7 @@ pub(crate) fn validate_strategy_venue_compatibility(
     venue: &VenueConfig,
     errors: &mut Vec<ValidationError>,
 ) {
+    validate_modify_support(strategy, venue, errors);
     let Some(venue_instrument) = venue.instrument() else {
         return;
     };
@@ -1219,6 +1220,37 @@ pub(crate) fn validate_strategy_venue_compatibility(
                 format!("strategy.actors[{index}].post_only"),
                 format!(
                     "{} only accepts post-only resting orders; set post_only to true",
+                    venue.venue_type()
+                ),
+            ));
+        }
+    }
+}
+
+/// A Quoter in `modify` mode needs a venue with a native modify. Sent as a
+/// cancel and a separate submit, a modify of an order that has just filled
+/// still rests the new order, while the strategy sees the filled one as
+/// resting; each requote then stacks another order.
+fn validate_modify_support(
+    strategy: &StrategyConfig,
+    venue: &VenueConfig,
+    errors: &mut Vec<ValidationError>,
+) {
+    if venue.supports_native_modify() {
+        return;
+    }
+    for (index, actor) in strategy.actors.iter().enumerate() {
+        if actor.actor_type.as_deref() == Some("Quoter")
+            && actor
+                .params
+                .get("price_change_mode")
+                .and_then(Value::as_str)
+                == Some("modify")
+        {
+            errors.push(ValidationError::new(
+                format!("strategy.actors[{index}].price_change_mode"),
+                format!(
+                    "{} has no native modify; use cancel_then_submit, cancel_and_submit, or submit_then_cancel",
                     venue.venue_type()
                 ),
             ));

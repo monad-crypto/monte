@@ -1,4 +1,4 @@
-use crate::{LiveOrder, OrderManagerError, OrderStatus};
+use crate::{LiveOrder, ORDER_ALREADY_FILLED_REASON, OrderManagerError, OrderStatus};
 use algo_mm_core::{Side, Timestamp, VenueOrderId};
 
 /// The submit reached the book. A cancel sent before the ack is still in
@@ -21,7 +21,7 @@ pub(crate) fn apply_accepted(
             order.updated_timestamp = timestamp;
             Ok(true)
         }
-        OrderStatus::Resting | OrderStatus::PendingCancel => {
+        OrderStatus::Resting | OrderStatus::PendingCancel | OrderStatus::PendingFill => {
             if order.venue_order_id.is_some() {
                 return Ok(false);
             }
@@ -66,18 +66,24 @@ pub(crate) fn apply_cancel_accepted(
     }
 }
 
-/// The cancel failed, so the order is back where it was before the cancel. A
-/// cancel reject for an order that has already left the book changes nothing.
-/// A modify's cancel is the modify: failing it leaves this order resting and
-/// no longer being replaced.
+/// The cancel failed, so the order is back where it was before the cancel,
+/// unless it failed because the order already filled: then it is off the book
+/// and waits in `PendingFill` for that fill, so nothing cancels or modifies it
+/// again. A cancel reject for an order that has already left the book changes
+/// nothing. A modify's cancel is the modify: failing it leaves this order no
+/// longer being replaced.
 pub(crate) fn apply_cancel_rejected(
     order: &mut LiveOrder,
     timestamp: Timestamp,
-    _reason: &str,
+    reason: &str,
 ) -> Result<bool, OrderManagerError> {
     match order.status {
         OrderStatus::PendingCancel => {
-            order.status = OrderStatus::Resting;
+            order.status = if reason == ORDER_ALREADY_FILLED_REASON {
+                OrderStatus::PendingFill
+            } else {
+                OrderStatus::Resting
+            };
             order.replaced_by = None;
             order.updated_timestamp = timestamp;
             Ok(true)
@@ -89,6 +95,7 @@ pub(crate) fn apply_cancel_rejected(
             Ok(true)
         }
         OrderStatus::Resting
+        | OrderStatus::PendingFill
         | OrderStatus::Filled
         | OrderStatus::Canceled
         | OrderStatus::Rejected
@@ -126,6 +133,7 @@ pub(crate) fn apply_fill(
             | OrderStatus::Resting
             | OrderStatus::PendingCancel
             | OrderStatus::PendingSubmitAndCancel
+            | OrderStatus::PendingFill
     ) {
         return Err(invalid_transition(order, "filled"));
     }
@@ -157,6 +165,8 @@ pub(crate) fn apply_fill(
         OrderStatus::Filled
     } else if was_pending_cancel {
         OrderStatus::PendingCancel
+    } else if order.status == OrderStatus::PendingFill {
+        OrderStatus::PendingFill
     } else {
         OrderStatus::Resting
     };

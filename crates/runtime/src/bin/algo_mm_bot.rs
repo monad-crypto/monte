@@ -3718,39 +3718,28 @@ mod tests {
 
     #[test]
     fn already_filled_cancel_rejects_wait_for_the_fill_instead_of_counting() {
-        let already_filled = |internal_order_id: &str, timestamp| OrderEvent::CancelRejected {
-            timestamp,
+        let already_filled = |internal_order_id: &str| OrderEvent::CancelRejected {
+            timestamp: 0,
             internal_order_id: internal_order_id.into(),
             reason: ORDER_ALREADY_FILLED_REASON.to_owned(),
             transaction_hash: Some("0xcancel".to_owned()),
         };
-        let filled = |internal_order_id: &str| OrderEvent::Filled {
-            timestamp: 20_000_000_000,
-            internal_order_id: internal_order_id.into(),
-            fill_id: "fill-1".to_owned(),
-            liquidity: algo_mm_execution::FillLiquidity::Passive,
-            side: algo_mm_core::Side::Sell,
-            price: 1.0,
-            quantity: 1.0,
-            fee_quote: 0.0,
-            transaction_hash: None,
-        };
         let mut policy = CancelRejectPolicy::default();
-
-        // A picked-off order whose fill arrives 12 s late, as KURU2's did.
-        for second in 0..12 {
-            policy.record_applied_order_event(&already_filled("picked", second * 1_000_000_000));
-        }
-        policy.record_applied_order_event(&filled("picked"));
-        assert!(policy.take_shutdown_reason().is_none());
-        assert!(policy.stop_reason().is_none());
+        policy.record_applied_order_event(&already_filled("picked"));
+        policy.record_applied_order_event(&already_filled("missed"));
+        let start = Instant::now();
         assert!(policy.counts.is_empty());
 
-        // A fill that never arrives: the position is wrong, so shut down.
-        policy.record_applied_order_event(&already_filled("missed", 0));
-        policy.record_applied_order_event(&already_filled("missed", 59_999_999_999));
+        // A picked-off order whose fill arrives 16 s late, as KURU2's did,
+        // leaves PendingFill and is forgotten.
+        let waiting = |internal_order_id: &InternalOrderId| internal_order_id.as_str() == "missed";
+        policy.check_filled_unconfirmed(start + Duration::from_secs(16), waiting);
+        policy.check_filled_unconfirmed(start + Duration::from_secs(59), waiting);
         assert!(policy.take_shutdown_reason().is_none());
-        policy.record_applied_order_event(&already_filled("missed", 60_000_000_000));
+
+        // A fill that never arrives: the position is wrong, so shut down, even
+        // though nothing about the order happens after the one reject.
+        policy.check_filled_unconfirmed(start + Duration::from_secs(61), waiting);
         assert_eq!(
             policy.take_shutdown_reason(),
             Some("fill_unconfirmed internal_order_id=missed seconds=60".to_owned())

@@ -15,6 +15,10 @@ pub enum OrderStatus {
     PendingCancel,
     /// A cancel sent before the venue acknowledged the submit.
     PendingSubmitAndCancel,
+    /// Off the book: the venue refused its cancel because it already filled
+    /// (`ORDER_ALREADY_FILLED_REASON`), and that fill has not arrived yet.
+    /// It cannot be cancelled or modified, and its fills still apply.
+    PendingFill,
     Canceled,
     Rejected,
     Expired,
@@ -69,6 +73,7 @@ impl LiveOrder {
                 | OrderStatus::Resting
                 | OrderStatus::PendingCancel
                 | OrderStatus::PendingSubmitAndCancel
+                | OrderStatus::PendingFill
         )
     }
 
