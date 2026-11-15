@@ -87,11 +87,11 @@ Both Actor types take these. Quoter-only parameters are under
 | `instrument` | The instrument traded. |
 | `quantity` | Order size in base units (Quoter: resting size; Aggressor: maximum IOC size). Must be positive: position limits count in multiples of it. |
 | `baseline_edge_bps` | Edge required when the instrument position is flat. |
-| `iterations1` | Position, in iterations, at which the side that would grow it stops. An Aggressor's skew also reaches full effect here. |
+| `iterations_max` | Position, in iterations, at which the side that would grow it stops. An Aggressor's skew also reaches full effect here. |
 | `prop_skew_entry` | How much to widen the side that would increase the position (both sides when flat). |
 | `prop_skew_exit` | How much to tighten the side that would reduce the position. |
 
-A Quoter also takes `iterations0` and `prop_skew_entry_widen`; see
+A Quoter also takes `iterations_widen` and `prop_skew_entry_widen`; see
 [Edge And Position Skew](#edge-and-position-skew).
 
 ## Edge And Position Skew
@@ -104,9 +104,9 @@ Position is measured in **iterations**: how many orders' worth is held.
 ```text
 iterations = abs(instrument_position) / quantity
 
-Quoter:     p = min(iterations / iterations0, 1)
-            widen = prop_skew_entry_widen if iterations >= iterations0 else 0
-Aggressor:  p = min(iterations / iterations1, 1)
+Quoter:     p = min(iterations / iterations_widen, 1)
+            widen = prop_skew_entry_widen if iterations >= iterations_widen else 0
+Aggressor:  p = min(iterations / iterations_max, 1)
             widen = 0
 
 entry = +(prop_skew_entry * p + widen)    # the side that grows the position
@@ -120,19 +120,19 @@ bid_edge_bps = baseline_edge_bps * (1 + skew_bid + skew_global_bid)
 ask_edge_bps = baseline_edge_bps * (1 + skew_ask + skew_global_ask)
 ```
 
-- A Quoter's skew grows linearly up to `iterations0`. From there its entry
+- A Quoter's skew grows linearly up to `iterations_widen`. From there its entry
   side also takes the full `prop_skew_entry_widen` at once (optional, default
-  0: no widening), quoting wider instead of stopping, until `iterations1`
+  0: no widening), quoting wider instead of stopping, until `iterations_max`
   stops it (see [Limits](#limits-and-strategy-mode)). It needs
-  `iterations1 >= iterations0 > 0`. With `iterations0 == iterations1` a
-  Quoter skews and stops as it did with the old `max_position = iterations1
+  `iterations_max >= iterations_widen > 0`. With `iterations_widen == iterations_max` a
+  Quoter skews and stops as it did with the old `max_position = iterations_max
   × quantity`.
-- An Aggressor does not widen: its skew grows to `iterations1` and it stops
+- An Aggressor does not widen: its skew grows to `iterations_max` and it stops
   taking there.
 - The `skew_global_*` terms apply only with a global position projector; see
   [Global Skew](#global-skew). Without one they are zero.
 - With `prop_skew_*` between 0 and 1 (e.g. entry `0.2`, exit `0.1`, widen
-  `0.5`), a Quoter at `iterations0` long asks for 1.7x baseline edge to buy
+  `0.5`), a Quoter at `iterations_widen` long asks for 1.7x baseline edge to buy
   more and 0.9x to sell.
 - Iterations within 1e-9 of a threshold count as reaching it, so a position
   of exactly `n × quantity` is `n` iterations despite float rounding.
@@ -156,17 +156,17 @@ The edge of an existing price is measured as `(fair_value / price - 1) *
 
 ## Limits And Strategy Mode
 
-`iterations1` (and `global_iterations1`, if set) is a hard side limit:
+`iterations_max` (and `global_iterations_max`, if set) is a hard side limit:
 
-- Long `iterations1` or more: no bids/buys. A Quoter cancels any existing
+- Long `iterations_max` or more: no bids/buys. A Quoter cancels any existing
   bid; it may still submit or maintain an ask, with the full exit skew.
-- Short `iterations1` or more: no asks/sells, symmetrically.
+- Short `iterations_max` or more: no asks/sells, symmetrically.
 - For a Quoter the limit applies before the maintenance-edge check, so an
   order on the position-increasing side is canceled even if it still has
   enough edge. An Aggressor skips IOC orders on that side.
 - The limit stops new entry orders; it does not shrink them. Orders already
   resting when the position crosses it can still fill, so a ladder of
-  `num_levels` bids can take the position past `iterations1` in one sweep.
+  `num_levels` bids can take the position past `iterations_max` in one sweep.
 
 [Strategy mode](strategies/README.md#strategy-state-machine) gates both
 Actor types:
@@ -190,8 +190,8 @@ Quoter-only parameters:
 
 | Parameter | Default | Effect |
 | --- | --- | --- |
-| `iterations0` | required | Position, in iterations, at which skew reaches full effect and the entry side starts to widen. Below `iterations1`. |
-| `prop_skew_entry_widen` | `0` | Extra widening of the entry side from `iterations0` on, applied in full at once. At `0` the entry side does not widen. |
+| `iterations_widen` | required | Position, in iterations, at which skew reaches full effect and the entry side starts to widen. At most `iterations_max`. |
+| `prop_skew_entry_widen` | `0` | Extra widening of the entry side from `iterations_widen` on, applied in full at once. At `0` the entry side does not widen. |
 | `prop_maintain` | required | Share of submit edge an existing order may lose before it is repriced wider. |
 | `prop_improve` | `0` | Share of extra edge an existing order may have before it is repriced tighter. |
 | `price_change_mode` | `cancel_and_submit` | How a reprice is sequenced; see [Price change modes](#price-change-modes). |
@@ -206,8 +206,8 @@ quoter = Quoter(
     valuation=fair_value,
     instrument="KURU.MONUSDC",
     quantity=1_000,
-    iterations0=50,
-    iterations1=100,
+    iterations_widen=50,
+    iterations_max=100,
     baseline_edge_bps=2,
     prop_skew_entry=0.5,
     prop_skew_exit=0.25,
@@ -330,8 +330,8 @@ depth_quoter = Quoter(
     valuation=fair_value,
     instrument="KURU.MONUSDC",
     quantity=1_000,
-    iterations0=50,
-    iterations1=100,
+    iterations_widen=50,
+    iterations_max=100,
     baseline_edge_bps=4,
     prop_skew_entry=0.5,
     prop_skew_exit=0.25,
@@ -368,7 +368,7 @@ aggressor = Aggressor(
     valuation=fair_value,
     instrument="KURU.MONUSDC",
     quantity=1_000,
-    iterations1=100,
+    iterations_max=100,
     baseline_edge_bps=1,
     prop_skew_entry=0.3,
     prop_skew_exit=0.15,
@@ -390,11 +390,11 @@ projector fails config validation.
 | --- | --- |
 | `global_position_projector` | The projector (object or id). |
 | `global_position_projector_output_index` | Which projector output is this Actor's global position. Inferred when the projector is passed as an object. |
-| `global_iterations1` | Global position, in iterations of this Actor's `quantity`, at which the side that grows it stops, in addition to `iterations1`. An Aggressor's global skew also reaches full effect here. |
-| `global_iterations0` | Quoter only: where global skew reaches full effect and the global widen starts. Needs `global_iterations1 >= global_iterations0 > 0`. |
+| `global_iterations_max` | Global position, in iterations of this Actor's `quantity`, at which the side that grows it stops, in addition to `iterations_max`. An Aggressor's global skew also reaches full effect here. |
+| `global_iterations_widen` | Quoter only: where global skew reaches full effect and the global widen starts. Needs `global_iterations_max >= global_iterations_widen > 0`. |
 | `prop_skew_global_entry` | Widen the side that increases global position. |
 | `prop_skew_global_exit` | Tighten the side that reduces global position. |
-| `prop_skew_global_entry_widen` | Quoter only, default `0`: extra widening of that side from `global_iterations0` on. |
+| `prop_skew_global_entry_widen` | Quoter only, default `0`: extra widening of that side from `global_iterations_widen` on. |
 
 ### Global Skew
 
@@ -404,7 +404,7 @@ global_iterations = abs(global_position) / quantity
 ```
 
 `skew_global_bid` and `skew_global_ask` follow the same rules as local skew,
-with `global_iterations0`, `global_iterations1`, `prop_skew_global_entry`,
+with `global_iterations_widen`, `global_iterations_max`, `prop_skew_global_entry`,
 `prop_skew_global_exit`, and `prop_skew_global_entry_widen`, and the sign of
 `global_position`. The two terms are independent: a long instrument position
 and a short global position put the local entry skew on the bid and the
@@ -456,14 +456,14 @@ kuru_quoter = Quoter(
     valuation=fair_value,
     instrument="KURU.MONUSDC",
     quantity=1_000,
-    iterations0=50,
-    iterations1=100,
+    iterations_widen=50,
+    iterations_max=100,
     baseline_edge_bps=3,
     prop_skew_entry=0.1,
     prop_skew_exit=0,
     prop_maintain=0.1,
-    global_iterations0=5,
-    global_iterations1=10,
+    global_iterations_widen=5,
+    global_iterations_max=10,
     prop_skew_global_entry=0.2,
     prop_skew_global_exit=0.1,
     global_position_projector=global_position_projector.id,

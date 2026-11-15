@@ -904,7 +904,11 @@ fn actor_params(
             &config.params,
             &owner,
             actor_type,
-            ["iterations0", "iterations1", "prop_skew_entry_widen"],
+            [
+                "iterations_widen",
+                "iterations_max",
+                "prop_skew_entry_widen",
+            ],
         )?,
         required_numeric_param(&config.params, &owner, "baseline_edge_bps")?,
         required_numeric_param(&config.params, &owner, "prop_skew_entry")?,
@@ -917,8 +921,8 @@ fn actor_params(
                 &owner,
                 actor_type,
                 [
-                    "global_iterations0",
-                    "global_iterations1",
+                    "global_iterations_widen",
+                    "global_iterations_max",
                     "prop_skew_global_entry_widen",
                 ],
             )?,
@@ -926,8 +930,8 @@ fn actor_params(
             required_numeric_param(&config.params, &owner, "prop_skew_global_exit")?,
         );
     } else if [
-        "global_iterations0",
-        "global_iterations1",
+        "global_iterations_widen",
+        "global_iterations_max",
         "prop_skew_global_entry",
         "prop_skew_global_exit",
         "prop_skew_global_entry_widen",
@@ -945,35 +949,38 @@ fn actor_params(
     Ok(params)
 }
 
-/// A Quoter's `[iterations0, iterations1, entry widen]` limits; an Aggressor
-/// reads only `iterations1`. Checked here too, since a config can be built
-/// without validation: `iterations1 >= iterations0 > 0`, widen non-negative
-/// and 0 when absent (no widening at `iterations0`).
+/// A Quoter's `[iterations_widen, iterations_max, entry widen]` limits; an Aggressor
+/// reads only `iterations_max`. Checked here too, since a config can be built
+/// without validation: `iterations_max >= iterations_widen > 0`, widen non-negative
+/// and 0 when absent (no widening at `iterations_widen`).
 fn iteration_limits(
     params: &Map<String, Value>,
     owner: &str,
     actor_type: &str,
-    [iterations0, iterations1, widen]: [&'static str; 3],
+    [iterations_widen, iterations_max, widen]: [&'static str; 3],
 ) -> Result<algo_mm_actors::IterationLimits, StrategyBuildError> {
     let invalid = |field: &'static str, message: &str| StrategyBuildError::InvalidField {
         owner: owner.to_owned(),
         field,
         message: message.to_owned(),
     };
-    let limit = required_numeric_param(params, owner, iterations1)?;
+    let limit = required_numeric_param(params, owner, iterations_max)?;
     if !(limit > 0.0) {
-        return Err(invalid(iterations1, "must be positive"));
+        return Err(invalid(iterations_max, "must be positive"));
     }
     if actor_type != "Quoter" {
         return Ok(algo_mm_actors::IterationLimits::aggressor(limit));
     }
-    let full_at = required_numeric_param(params, owner, iterations0)?;
+    let full_at = required_numeric_param(params, owner, iterations_widen)?;
     let extra = optional_numeric_param(params, owner, widen, 0.0)?;
     if !(full_at > 0.0) {
-        return Err(invalid(iterations0, "must be positive"));
+        return Err(invalid(iterations_widen, "must be positive"));
     }
     if limit < full_at {
-        return Err(invalid(iterations1, "must be at least iterations0"));
+        return Err(invalid(
+            iterations_max,
+            &format!("must be at least {iterations_widen}"),
+        ));
     }
     if !(extra >= 0.0) {
         return Err(invalid(widen, "must be non-negative"));

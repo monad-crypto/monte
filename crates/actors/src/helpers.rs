@@ -38,8 +38,8 @@ fn reached(iterations: f64, threshold: f64) -> bool {
 
 /// The entry side (the one that grows the position) skews by
 /// `prop_skew_entry × prop`, plus the widen once a Quoter reaches
-/// `iterations0`; the exit side by `-prop_skew_exit × prop`. `prop` grows
-/// linearly to 1 at `iterations0` (Quoter) or `iterations1` (Aggressor).
+/// `iterations_widen`; the exit side by `-prop_skew_exit × prop`. `prop` grows
+/// linearly to 1 at `iterations_widen` (Quoter) or `iterations_max` (Aggressor).
 fn skew_term(
     limits: &IterationLimits,
     prop_skew_entry: f64,
@@ -50,7 +50,7 @@ fn skew_term(
     let iterations = iterations(position, quantity);
     let full_at = limits
         .widen
-        .map_or(limits.iterations1, |widen| widen.iterations0);
+        .map_or(limits.iterations_max, |widen| widen.iterations_widen);
     let prop = if reached(iterations, full_at) {
         1.0
     } else {
@@ -58,7 +58,7 @@ fn skew_term(
     };
     let widen = limits
         .widen
-        .filter(|widen| reached(iterations, widen.iterations0))
+        .filter(|widen| reached(iterations, widen.iterations_widen))
         .map_or(0.0, |widen| widen.prop_skew_entry_widen);
     let entry = prop_skew_entry * prop + widen;
     let exit = -prop_skew_exit * prop;
@@ -143,13 +143,13 @@ pub(crate) fn side_allowed(
     }
 }
 
-/// Whether `side` would grow a position that has reached `iterations1`.
+/// Whether `side` would grow a position that has reached `iterations_max`.
 fn entry_stopped(side: Side, limits: &IterationLimits, position: f64, quantity: f64) -> bool {
     let grows = match side {
         Side::Buy => position > 0.0,
         Side::Sell => position < 0.0,
     };
-    grows && reached(iterations(position, quantity), limits.iterations1)
+    grows && reached(iterations(position, quantity), limits.iterations_max)
 }
 
 pub(crate) fn clipped_quantity(

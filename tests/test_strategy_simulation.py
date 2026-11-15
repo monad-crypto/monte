@@ -186,10 +186,10 @@ class StrategySimulationTests(unittest.TestCase):
         common_params = {
             "valuation": valuation,
             "quantity": 1000,
-            "iterations0": 100,
-            "iterations1": 100,
-            "global_iterations0": 10,
-            "global_iterations1": 10,
+            "iterations_widen": 100,
+            "iterations_max": 100,
+            "global_iterations_widen": 10,
+            "global_iterations_max": 10,
             "prop_skew_global_entry": 0.2,
             "prop_skew_global_exit": 0.1,
             "global_position_projector": projector,
@@ -786,7 +786,7 @@ class StrategySimulationTests(unittest.TestCase):
             moves,
             {
                 (0, 3): 2,  # the opening ladders
-                (1, 0): 6,  # out by one, or a sell pulled at iterations1
+                (1, 0): 6,  # out by one, or a sell pulled at iterations_max
                 (0, 1): 8,  # back in from num_levels - 1, or a refill
                 (1, 1): 21,  # in by one from a full ladder
                 (2, 1): 3,  # out by two from a full ladder
@@ -1976,8 +1976,8 @@ class StrategySimulationTests(unittest.TestCase):
             valuation=valuation,
             instrument="KURU.MONUSDC",
             quantity=1000,
-            iterations0=3,
-            iterations1=3,
+            iterations_widen=3,
+            iterations_max=3,
             baseline_edge_bps=baseline_edge_bps,
             prop_skew_entry=0,
             prop_skew_exit=0,
@@ -2023,8 +2023,8 @@ class StrategySimulationTests(unittest.TestCase):
             valuation=valuation,
             instrument="KURU.MONUSDC",
             quantity=1000,
-            iterations0=3,
-            iterations1=3,
+            iterations_widen=3,
+            iterations_max=3,
             baseline_edge_bps=3,
             prop_skew_entry=0,
             prop_skew_exit=0,
@@ -2070,8 +2070,8 @@ class StrategySimulationTests(unittest.TestCase):
             "valuation": valuation,
             "instrument": "KURU.MONUSDC",
             "quantity": 1000,
-            "iterations0": 20,
-            "iterations1": 20,
+            "iterations_widen": 20,
+            "iterations_max": 20,
             "prop_skew_entry": 0,
             "prop_skew_exit": 0,
             "price_change_mode": "cancel_and_submit",
@@ -2118,8 +2118,8 @@ class StrategySimulationTests(unittest.TestCase):
             valuation=valuation,
             instrument=instrument,
             quantity=100,
-            iterations0=3,
-            iterations1=3,
+            iterations_widen=3,
+            iterations_max=3,
             baseline_edge_bps=1,
             prop_skew_entry=0,
             prop_skew_exit=0,
@@ -2157,7 +2157,7 @@ class StrategySimulationTests(unittest.TestCase):
             valuation=valuation,
             instrument="KURU.MONUSDC",
             quantity=1000,
-            iterations1=10,
+            iterations_max=10,
             baseline_edge_bps=0,
             prop_skew_entry=0,
             prop_skew_exit=0,

@@ -582,8 +582,8 @@ fn validate_actor_global_position_params(
     errors: &mut Vec<ValidationError>,
 ) {
     let global_fields = [
-        "global_iterations0",
-        "global_iterations1",
+        "global_iterations_widen",
+        "global_iterations_max",
         "prop_skew_global_entry_widen",
         "max_global_position",
         "prop_skew_global_entry",

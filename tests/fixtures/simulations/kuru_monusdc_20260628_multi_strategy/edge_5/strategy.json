@@ -9,8 +9,8 @@
       "prop_skew_entry": 0.0,
       "prop_skew_exit": 0.0,
       "quantity": 10000,
-      "iterations0": 10,
-      "iterations1": 10,
+      "iterations_widen": 10,
+      "iterations_max": 10,
       "type": "Quoter",
       "valuation": "LinearCombination:1d31ebfac90b6b4e"
     }

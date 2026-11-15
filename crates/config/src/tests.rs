@@ -10,8 +10,8 @@ const VALID_STRATEGY: &str = r#"
           "valuation": "LinearCombination:fair",
           "instrument": "KURU.MONUSDC",
           "quantity": 1000,
-          "iterations0": 50,
-          "iterations1": 100,
+          "iterations_widen": 50,
+          "iterations_max": 100,
           "prop_skew_entry_widen": 0,
           "baseline_edge_bps": 2,
           "prop_skew_entry": 0.5,
@@ -24,7 +24,7 @@ const VALID_STRATEGY: &str = r#"
           "valuation": "LinearCombination:fair",
           "instrument": "KURU.MONUSDC",
           "quantity": 1000,
-          "iterations1": 100,
+          "iterations_max": 100,
           "baseline_edge_bps": 1,
           "prop_skew_entry": 0.3,
           "prop_skew_exit": 0.15
@@ -208,8 +208,8 @@ fn parses_global_position_projectors() {
         .replace(
             "\"prop_maintain\": 0.3",
             r#""prop_maintain": 0.3,
-          "global_iterations0": 0.5,
-          "global_iterations1": 1,
+          "global_iterations_widen": 0.5,
+          "global_iterations_max": 1,
           "prop_skew_global_entry_widen": 0,
           "prop_skew_global_entry": 1,
           "prop_skew_global_exit": 1,
@@ -238,8 +238,8 @@ fn rejects_actor_global_position_params_without_projector() {
     let json = VALID_STRATEGY.replace(
         "\"prop_maintain\": 0.3",
         r#""prop_maintain": 0.3,
-          "global_iterations0": 0.5,
-          "global_iterations1": 1,
+          "global_iterations_widen": 0.5,
+          "global_iterations_max": 1,
           "prop_skew_global_entry_widen": 0,
           "prop_skew_global_entry": 1,
           "prop_skew_global_exit": 1,
@@ -538,8 +538,8 @@ fn rejects_signal_dependency_cycles() {
               "valuation": "LinearCombination:a",
               "instrument": "KURU.MONUSDC",
               "quantity": 1000,
-              "iterations0": 50,
-              "iterations1": 100,
+              "iterations_widen": 50,
+              "iterations_max": 100,
               "prop_skew_entry_widen": 0,
               "baseline_edge_bps": 2,
               "prop_skew_entry": 0.5,
@@ -640,25 +640,25 @@ fn rejects_quoter_without_prop_maintain() {
 }
 
 /// `max_position` is gone: a config still using it fails with what replaced
-/// it, for a Quoter (`iterations0` and `iterations1`) and an Aggressor
-/// (`iterations1` only).
+/// it, for a Quoter (`iterations_widen` and `iterations_max`) and an Aggressor
+/// (`iterations_max` only).
 #[test]
 fn rejects_max_position_naming_its_replacement() {
     let json = VALID_STRATEGY.replace(
-        "\"iterations0\": 50,\n          \"iterations1\": 100,\n          \"prop_skew_entry_widen\": 0,",
+        "\"iterations_widen\": 50,\n          \"iterations_max\": 100,\n          \"prop_skew_entry_widen\": 0,",
         "\"max_position\": 100000,",
     );
     assert_ne!(json, VALID_STRATEGY);
-    let json = json.replace("\"iterations1\": 100,", "\"max_position\": 100000,");
+    let json = json.replace("\"iterations_max\": 100,", "\"max_position\": 100000,");
     let Err(ConfigError::Validation(errors)) = StrategyConfig::from_json(&json) else {
         panic!("expected validation errors");
     };
     let messages: Vec<_> = errors.iter().map(ToString::to_string).collect();
     for expected in [
-        "Quoter:q1.max_position: replaced by iterations0 and iterations1, in multiples of quantity",
-        "Quoter:q1.iterations1: missing numeric field",
-        "Aggressor:a1.max_position: replaced by iterations1, in multiples of quantity",
-        "Aggressor:a1.iterations1: missing numeric field",
+        "Quoter:q1.max_position: replaced by iterations_widen and iterations_max, in multiples of quantity",
+        "Quoter:q1.iterations_max: missing numeric field",
+        "Aggressor:a1.max_position: replaced by iterations_max, in multiples of quantity",
+        "Aggressor:a1.iterations_max: missing numeric field",
     ] {
         assert!(
             messages.iter().any(|message| message == expected),
@@ -667,27 +667,27 @@ fn rejects_max_position_naming_its_replacement() {
     }
 }
 
-/// A Quoter needs `iterations1 >= iterations0 > 0` and, if set, a
-/// non-negative widen; an Aggressor takes no `iterations0` or widen.
+/// A Quoter needs `iterations_max >= iterations_widen > 0` and, if set, a
+/// non-negative widen; an Aggressor takes no `iterations_widen` or widen.
 #[test]
 fn validates_iteration_params() {
     // Equal thresholds and no widen: the old `max_position` behavior.
     let equal = VALID_STRATEGY
-        .replace("\"iterations0\": 50,", "\"iterations0\": 100,")
+        .replace("\"iterations_widen\": 50,", "\"iterations_widen\": 100,")
         .replace("\"prop_skew_entry_widen\": 0,\n", "");
     assert_ne!(equal, VALID_STRATEGY);
     StrategyConfig::from_json(&equal).unwrap();
 
     let cases = [
         (
-            "\"iterations0\": 50,",
-            "\"iterations0\": 101,",
-            "Quoter:q1.iterations1: must be at least iterations0",
+            "\"iterations_widen\": 50,",
+            "\"iterations_widen\": 101,",
+            "Quoter:q1.iterations_max: must be at least iterations_widen",
         ),
         (
-            "\"iterations0\": 50,",
-            "\"iterations0\": 0,",
-            "Quoter:q1.iterations0: must be positive",
+            "\"iterations_widen\": 50,",
+            "\"iterations_widen\": 0,",
+            "Quoter:q1.iterations_widen: must be positive",
         ),
         (
             "\"prop_skew_entry_widen\": 0,",
@@ -695,13 +695,13 @@ fn validates_iteration_params() {
             "Quoter:q1.prop_skew_entry_widen: must be non-negative",
         ),
         (
-            "\"iterations1\": 100,\n          \"baseline_edge_bps\": 1,",
-            "\"iterations1\": 100,\n          \"iterations0\": 50,\n          \"baseline_edge_bps\": 1,",
-            "Aggressor:a1.iterations0: only applies to a Quoter; an Aggressor stops at iterations1",
+            "\"iterations_max\": 100,\n          \"baseline_edge_bps\": 1,",
+            "\"iterations_max\": 100,\n          \"iterations_widen\": 50,\n          \"baseline_edge_bps\": 1,",
+            "Aggressor:a1.iterations_widen: only applies to a Quoter; an Aggressor stops at iterations_max",
         ),
         (
-            "\"quantity\": 1000,\n          \"iterations0\"",
-            "\"quantity\": 0,\n          \"iterations0\"",
+            "\"quantity\": 1000,\n          \"iterations_widen\"",
+            "\"quantity\": 0,\n          \"iterations_widen\"",
             "Quoter:q1.quantity: must be positive",
         ),
     ];
