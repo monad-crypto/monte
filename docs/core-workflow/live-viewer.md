@@ -72,6 +72,18 @@ Then open `http://127.0.0.1:8787/`.
 
 ## Develop the UI Against Live Data
 
+The strategy table's **Δ Mid bps** column shows a browser-local EMA of
+`(actor fair value - instrument midpoint) / instrument midpoint * 10,000`,
+with a 10-second half-life. Positive values mean above midpoint. It updates
+on received snapshots using elapsed time, and starts at the first valid
+sample. Equal displayed results for actors on the same instrument share a
+line; hover to see the instrument and actor names.
+
+The browser needs the instrument's ladder open to receive its book. A dash
+means no valid midpoint or current actor data is available. Invalid data,
+stale strategy telemetry, and strategy restarts reset the affected EMA;
+refreshing the page resets all EMAs.
+
 The page is compiled into the binary, so a UI change normally needs a rebuild
 and restart, which loses the books and strategy log lines the viewer has
 collected. Instead, forward the production NATS port and run your checkout

@@ -9,6 +9,8 @@ const LOG_LINE_LIMIT = 2000;
 // Every venue that reports a transaction hash is on Monad mainnet.
 const TX_EXPLORER_URL = "https://monadvision.com/tx/";
 const books = new Map();
+const fairValueMidpointEmas = new Map();
+const FAIR_VALUE_MIDPOINT_HALF_LIFE_MS = 10000;
 const feeds = new Map();
 const strategies = new Map();
 // Unread errors received by this page; opening a log acknowledges them.
@@ -426,7 +428,59 @@ function applySnapshot(snapshot) {
       syncStrategyDraft(strategy);
     }
   }
+  updateFairValueMidpointEmas(performance.now());
   render();
+}
+
+function fairValueMidpointKey(strategy, actor) {
+  return JSON.stringify([strategy.strategy_id, strategy.session_id, actor.actor_id,
+    canonicalInstrument(actor.instrument), actor.valuation]);
+}
+
+function updateFairValueMidpointEmas(nowMs) {
+  const active = new Set();
+  for (const strategy of strategies.values()) {
+    if (strategyTelemetryStatus(strategy).label !== "Online") continue;
+    for (const actor of strategy.actors || []) {
+      const book = books.get(canonicalInstrument(actor.instrument));
+      const mid = finiteOrNull(book?.mid);
+      const value = finiteOrNull(actor.fair_value_number);
+      if (!actor.fair_value_is_valid || value === null || mid === null || mid <= 0
+          || book.valid === false) continue;
+      const sample = (value - mid) / mid * 10000;
+      if (!Number.isFinite(sample)) continue;
+      const key = fairValueMidpointKey(strategy, actor);
+      active.add(key);
+      const previous = fairValueMidpointEmas.get(key);
+      const elapsed = previous ? Math.max(0, nowMs - previous.time) : 0;
+      const weight = -Math.expm1(-Math.LN2 * elapsed / FAIR_VALUE_MIDPOINT_HALF_LIFE_MS);
+      fairValueMidpointEmas.set(key, {
+        value: previous ? previous.value + weight * (sample - previous.value) : sample,
+        time: nowMs,
+      });
+    }
+  }
+  for (const key of fairValueMidpointEmas.keys()) {
+    if (!active.has(key)) fairValueMidpointEmas.delete(key);
+  }
+}
+
+function renderFairValueMidpointEma(strategy) {
+  const labels = new Map();
+  for (const actor of strategy.actors || []) {
+    const instrument = canonicalInstrument(actor.instrument);
+    const ema = fairValueMidpointEmas.get(fairValueMidpointKey(strategy, actor));
+    const rounded = ema && strategyTelemetryStatus(strategy).label === "Online"
+      ? Number(ema.value.toFixed(2)) : null;
+    const label = rounded === null ? "—" : `${rounded > 0 ? "+" : ""}${rounded.toFixed(2)}`;
+    const key = JSON.stringify([instrument, label]);
+    const group = labels.get(key) || { instrument, label, actors: [] };
+    group.actors.push(actor.actor_id);
+    labels.set(key, group);
+  }
+  return Array.from(labels.values(), group =>
+    `<div title="${escapeHtml(`${group.instrument}: ${group.actors.join(", ")}`)}">${escapeHtml(group.label)}</div>`
+  ).join("") || "—";
 }
 
 function shouldApplyStrategyStatus(existing, incoming) {
@@ -475,7 +529,7 @@ function markStrategyPanelInteraction() {
 
 const MARKOUT_HORIZONS_SECONDS = [1, 2, 4, 8, 16];
 
-const STRATEGY_GRID_COLUMNS = 18 + MARKOUT_HORIZONS_SECONDS.length;
+const STRATEGY_GRID_COLUMNS = 19 + MARKOUT_HORIZONS_SECONDS.length;
 
 const TELEMETRY_SORT_ORDER = { Online: 0, Stale: 1, Offline: 2, Unknown: 3 };
 
@@ -627,6 +681,7 @@ function renderStrategyRow(strategy) {
     <td class="num${pnlClass}">${escapeHtml(finiteOrNull(strategy.pnl)?.toFixed(2) ?? "")}</td>
     <td class="num">${renderStrategyPositions(strategy, instruments)}</td>
     <td class="num">${fairValue}</td>
+    <td class="num">${renderFairValueMidpointEma(strategy)}</td>
     <td class="num">${(strategy.active_orders || []).length}</td>
     <td class="num">${escapeHtml(formatInteger(strategy.submit_actions_sent ?? 0))}</td>
     <td class="num">${escapeHtml(formatInteger(strategy.cancel_actions_sent ?? 0))}</td>
