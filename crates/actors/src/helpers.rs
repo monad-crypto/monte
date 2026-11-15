@@ -1,6 +1,11 @@
 use algo_mm_core::{BookLevel, Side};
 
-use crate::{ActorParams, StrategyMode};
+use crate::{ActorParams, IterationLimits, StrategyMode};
+
+/// Iterations within this of a threshold count as reaching it, so a position
+/// of exactly `n × quantity` is `n` iterations despite float rounding (for
+/// example `0.3 / 0.1`).
+const ITERATION_TOLERANCE: f64 = 1e-9;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct EdgePair {
@@ -8,80 +13,104 @@ pub(crate) struct EdgePair {
     pub(crate) sell_edge_bps: f64,
 }
 
+/// One position's contribution to each side's edge, as a proportion of the
+/// baseline edge.
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub(crate) struct PositionSkew {
-    pub(crate) prop_of_max_position: f64,
-    pub(crate) abs_prop_of_max_position: f64,
-    pub(crate) prop_skew_buy: f64,
-    pub(crate) prop_skew_sell: f64,
+struct SkewTerm {
+    buy: f64,
+    sell: f64,
 }
 
-pub(crate) fn position_skew(params: &ActorParams, position: f64) -> PositionSkew {
-    skew_from_parts(
-        params.max_position,
-        params.prop_skew_entry,
-        params.prop_skew_exit,
-        position,
-    )
-}
-
-fn skew_from_parts(
-    max_position: f64,
-    prop_skew_entry: f64,
-    prop_skew_exit: f64,
-    position: f64,
-) -> PositionSkew {
-    let prop = if max_position <= 0.0 {
+/// `|position| / quantity`: how many orders' worth of position is held.
+fn iterations(position: f64, quantity: f64) -> f64 {
+    if position == 0.0 {
         0.0
+    } else if quantity > 0.0 {
+        position.abs() / quantity
     } else {
-        (position / max_position).clamp(-1.0, 1.0)
-    };
-    let abs_prop = prop.abs();
-
-    let (prop_skew_buy, prop_skew_sell) = if position > 0.0 {
-        (prop_skew_entry, -prop_skew_exit)
-    } else if position < 0.0 {
-        (-prop_skew_exit, prop_skew_entry)
-    } else {
-        (prop_skew_entry, prop_skew_entry)
-    };
-
-    PositionSkew {
-        prop_of_max_position: prop,
-        abs_prop_of_max_position: abs_prop,
-        prop_skew_buy,
-        prop_skew_sell,
+        f64::INFINITY
     }
 }
 
+fn reached(iterations: f64, threshold: f64) -> bool {
+    iterations >= threshold - ITERATION_TOLERANCE
+}
+
+/// The entry side (the one that grows the position) skews by
+/// `prop_skew_entry × prop`, plus the widen once a Quoter reaches
+/// `iterations0`; the exit side by `-prop_skew_exit × prop`. `prop` grows
+/// linearly to 1 at `iterations0` (Quoter) or `iterations1` (Aggressor).
+fn skew_term(
+    limits: &IterationLimits,
+    prop_skew_entry: f64,
+    prop_skew_exit: f64,
+    position: f64,
+    quantity: f64,
+) -> SkewTerm {
+    let iterations = iterations(position, quantity);
+    let full_at = limits
+        .widen
+        .map_or(limits.iterations1, |widen| widen.iterations0);
+    let prop = if reached(iterations, full_at) {
+        1.0
+    } else {
+        iterations / full_at
+    };
+    let widen = limits
+        .widen
+        .filter(|widen| reached(iterations, widen.iterations0))
+        .map_or(0.0, |widen| widen.prop_skew_entry_widen);
+    let entry = prop_skew_entry * prop + widen;
+    let exit = -prop_skew_exit * prop;
+
+    if position > 0.0 {
+        SkewTerm {
+            buy: entry,
+            sell: exit,
+        }
+    } else if position < 0.0 {
+        SkewTerm {
+            buy: exit,
+            sell: entry,
+        }
+    } else {
+        SkewTerm {
+            buy: entry,
+            sell: entry,
+        }
+    }
+}
+
+/// Each side's edge: the baseline, skewed by the instrument position and,
+/// with a global position projector, by the global position. The two terms
+/// are independent, so their entry sides can differ.
 pub(crate) fn skewed_edges(
     params: &ActorParams,
     position: f64,
     global_position: Option<f64>,
 ) -> EdgePair {
-    let skew = position_skew(params, position);
-    let global_skew = params.global_skew.map(|global_skew| {
-        skew_from_parts(
-            global_skew.max_global_position,
+    let local = skew_term(
+        &params.limits,
+        params.prop_skew_entry,
+        params.prop_skew_exit,
+        position,
+        params.quantity,
+    );
+    let global = params.global_skew.map(|global_skew| {
+        skew_term(
+            &global_skew.limits,
             global_skew.prop_skew_global_entry,
             global_skew.prop_skew_global_exit,
             global_position.unwrap_or(0.0),
+            params.quantity,
         )
     });
 
     EdgePair {
         buy_edge_bps: params.baseline_edge_bps
-            * (1.0
-                + skew.abs_prop_of_max_position * skew.prop_skew_buy
-                + global_skew
-                    .map(|skew| skew.abs_prop_of_max_position * skew.prop_skew_buy)
-                    .unwrap_or(0.0)),
+            * (1.0 + local.buy + global.map_or(0.0, |global| global.buy)),
         sell_edge_bps: params.baseline_edge_bps
-            * (1.0
-                + skew.abs_prop_of_max_position * skew.prop_skew_sell
-                + global_skew
-                    .map(|skew| skew.abs_prop_of_max_position * skew.prop_skew_sell)
-                    .unwrap_or(0.0)),
+            * (1.0 + local.sell + global.map_or(0.0, |global| global.sell)),
     }
 }
 
@@ -94,8 +123,15 @@ pub(crate) fn side_allowed(
 ) -> bool {
     match mode {
         StrategyMode::Normal => {
-            side_within_position_limit(side, params.max_position, position)
-                && side_within_global_position_limit(side, params, global_position)
+            !entry_stopped(side, &params.limits, position, params.quantity)
+                && !params.global_skew.is_some_and(|global_skew| {
+                    entry_stopped(
+                        side,
+                        &global_skew.limits,
+                        global_position.unwrap_or(0.0),
+                        params.quantity,
+                    )
+                })
         }
         StrategyMode::NormalPaused | StrategyMode::ReducePositionPaused | StrategyMode::Stopped => {
             false
@@ -107,27 +143,13 @@ pub(crate) fn side_allowed(
     }
 }
 
-fn side_within_global_position_limit(
-    side: Side,
-    params: &ActorParams,
-    global_position: Option<f64>,
-) -> bool {
-    let Some(global_skew) = params.global_skew else {
-        return true;
+/// Whether `side` would grow a position that has reached `iterations1`.
+fn entry_stopped(side: Side, limits: &IterationLimits, position: f64, quantity: f64) -> bool {
+    let grows = match side {
+        Side::Buy => position > 0.0,
+        Side::Sell => position < 0.0,
     };
-
-    side_within_position_limit(
-        side,
-        global_skew.max_global_position,
-        global_position.unwrap_or(0.0),
-    )
-}
-
-fn side_within_position_limit(side: Side, max_position: f64, position: f64) -> bool {
-    match side {
-        Side::Buy => position < max_position,
-        Side::Sell => position > -max_position,
-    }
+    grows && reached(iterations(position, quantity), limits.iterations1)
 }
 
 pub(crate) fn clipped_quantity(

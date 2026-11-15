@@ -8,6 +8,10 @@ use serde_json::{Map, Value};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 
+use crate::iteration_validation::{
+    GLOBAL_ITERATION_FIELDS, LOCAL_ITERATION_FIELDS, validate_iteration_params,
+};
+
 impl SignalConfig {
     pub fn dependencies(&self) -> BTreeSet<SignalId> {
         let mut dependencies = BTreeSet::new();
@@ -97,7 +101,7 @@ pub struct ValidationError {
 }
 
 impl ValidationError {
-    fn new(path: impl Into<String>, message: impl Into<String>) -> Self {
+    pub(crate) fn new(path: impl Into<String>, message: impl Into<String>) -> Self {
         Self {
             path: path.into(),
             message: message.into(),
@@ -411,16 +415,26 @@ pub(crate) fn validate_actors(
             ));
         }
 
-        for field in [
-            "quantity",
-            "max_position",
-            "baseline_edge_bps",
-            "prop_skew_entry",
-            "prop_skew_exit",
-        ] {
+        // Iterations divide by the quantity, so it must be positive.
+        validate_positive_param(&actor.params, &owner, "quantity", errors);
+        for field in ["baseline_edge_bps", "prop_skew_entry", "prop_skew_exit"] {
             validate_non_negative_param(&actor.params, &owner, field, errors);
         }
-        validate_actor_global_position_params(&actor.params, &owner, global_projectors, errors);
+        let is_quoter = actor_type == "Quoter";
+        validate_iteration_params(
+            &actor.params,
+            &owner,
+            is_quoter,
+            LOCAL_ITERATION_FIELDS,
+            errors,
+        );
+        validate_actor_global_position_params(
+            &actor.params,
+            &owner,
+            is_quoter,
+            global_projectors,
+            errors,
+        );
 
         if actor_type == "Quoter" {
             validate_non_negative_param(&actor.params, &owner, "prop_maintain", errors);
@@ -563,10 +577,14 @@ fn validate_linear_projector(
 fn validate_actor_global_position_params(
     params: &Map<String, Value>,
     owner: &str,
+    is_quoter: bool,
     global_projectors: &BTreeMap<String, usize>,
     errors: &mut Vec<ValidationError>,
 ) {
     let global_fields = [
+        "global_iterations0",
+        "global_iterations1",
+        "prop_skew_global_entry_widen",
         "max_global_position",
         "prop_skew_global_entry",
         "prop_skew_global_exit",
@@ -608,7 +626,7 @@ fn validate_actor_global_position_params(
         }
     };
 
-    validate_positive_param(params, owner, "max_global_position", errors);
+    validate_iteration_params(params, owner, is_quoter, GLOBAL_ITERATION_FIELDS, errors);
     validate_non_negative_param(params, owner, "prop_skew_global_entry", errors);
     validate_non_negative_param(params, owner, "prop_skew_global_exit", errors);
     if let Some(output_index) = validate_non_negative_integer_param(
@@ -1293,7 +1311,7 @@ pub(crate) fn validate_pnl_mark_signal(
     }
 }
 
-fn validate_non_negative_param(
+pub(crate) fn validate_non_negative_param(
     params: &Map<String, Value>,
     owner: &str,
     field: &str,
@@ -1307,7 +1325,7 @@ fn validate_non_negative_param(
     validate_non_negative_value(value, &path, errors)
 }
 
-fn validate_optional_non_negative_param(
+pub(crate) fn validate_optional_non_negative_param(
     params: &Map<String, Value>,
     owner: &str,
     field: &str,
@@ -1320,7 +1338,7 @@ fn validate_optional_non_negative_param(
     validate_non_negative_value(value, &path, errors)
 }
 
-fn validate_positive_param(
+pub(crate) fn validate_positive_param(
     params: &Map<String, Value>,
     owner: &str,
     field: &str,

@@ -234,7 +234,7 @@ as if flat.
 
 - Perps (Perpl, HelloTrade): once resting orders are cancelled, startup reads
   the account's position in the instrument and starts from it. The Quoter's
-  `max_position` and skew act on it, and PnL counts it as the starting
+  position limits and skew act on it, and PnL counts it as the starting
   position. With nothing resting, no fill can move it between the read and the
   first quote.
 - The read is the one the dashboard's wallet balances use (HelloTrade's

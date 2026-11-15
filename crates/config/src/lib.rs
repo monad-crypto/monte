@@ -3,6 +3,7 @@ use serde::{Deserialize, Deserializer, de};
 use serde_json::{Map, Value};
 use std::collections::BTreeMap;
 
+mod iteration_validation;
 mod validation;
 
 use validation::{

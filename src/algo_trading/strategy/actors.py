@@ -3,7 +3,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 import hashlib
 import json
-from typing import Any, Mapping, Sequence
+from typing import Any, Mapping, NamedTuple, Sequence
 
 from algo_trading.signals import Signal
 
@@ -24,19 +24,60 @@ def _json_value(value: Any) -> Any:
     return value
 
 
+class _GlobalParams(NamedTuple):
+    projector: GlobalPositionProjector | str | None
+    iterations1: int | float | None
+    prop_skew_entry: int | float | None
+    prop_skew_exit: int | float | None
+    output_index: int | None
+
+
+_NO_GLOBAL = _GlobalParams(None, None, None, None, None)
+
+
+def _check_iterations(
+    prefix: str,
+    iterations0: int | float | None,
+    iterations1: int | float,
+    widen: int | float | None,
+) -> None:
+    """A Quoter (with `iterations0`) needs iterations1 >= iterations0 > 0 and a
+    non-negative widen; an Aggressor needs iterations1 > 0. `prefix` is
+    `"global_"` for the global limits."""
+    widen_name = "prop_skew_global_entry_widen" if prefix else "prop_skew_entry_widen"
+    if not iterations1 > 0:
+        raise ValueError(f"{prefix}iterations1 must be positive")
+    if iterations0 is None:
+        return
+    if not iterations0 > 0:
+        raise ValueError(f"{prefix}iterations0 must be positive")
+    if not iterations1 >= iterations0:
+        raise ValueError(f"{prefix}iterations1 must be at least {prefix}iterations0")
+    if widen is None or widen < 0:
+        raise ValueError(f"{widen_name} must be non-negative")
+
+
 @dataclass(frozen=True)
 class Actor:
-    """Generic Strategy Actor definition used to generate Strategy JSON specs."""
+    """Generic Strategy Actor definition used to generate Strategy JSON specs.
+
+    Position limits are in iterations: a position of `n × quantity` is `n`
+    iterations. The entry side stops at `iterations1`; skew is full at
+    `iterations0` for a Quoter (which also widens its entry side from there by
+    `prop_skew_entry_widen`, default 0) and at `iterations1` for an Aggressor.
+    A Quoter with `iterations0 == iterations1` behaves like the old
+    `max_position = iterations1 * quantity`.
+    """
 
     type: str
     valuation: Signal | str
     instrument: str
     quantity: int | float
-    max_position: int | float
+    iterations1: int | float
     baseline_edge_bps: int | float
     prop_skew_entry: int | float
     prop_skew_exit: int | float
-    max_global_position: int | float | None = field(default=None, init=False)
+    global_iterations1: int | float | None = field(default=None, init=False)
     prop_skew_global_entry: int | float | None = field(default=None, init=False)
     prop_skew_global_exit: int | float | None = field(default=None, init=False)
     global_position_projector: GlobalPositionProjector | str | None = field(
@@ -75,7 +116,7 @@ class Actor:
             "valuation": _json_value(self.valuation),
             "instrument": self.instrument,
             "quantity": self.quantity,
-            "max_position": self.max_position,
+            "iterations1": self.iterations1,
             "baseline_edge_bps": self.baseline_edge_bps,
             "prop_skew_entry": self.prop_skew_entry,
             "prop_skew_exit": self.prop_skew_exit,
@@ -83,7 +124,7 @@ class Actor:
         if self.global_position_projector is not None:
             payload.update(
                 {
-                    "max_global_position": self.max_global_position,
+                    "global_iterations1": self.global_iterations1,
                     "prop_skew_global_entry": self.prop_skew_global_entry,
                     "prop_skew_global_exit": self.prop_skew_global_exit,
                     "global_position_projector": _json_value(
@@ -96,42 +137,69 @@ class Actor:
             )
         return payload
 
+    def _set_common(
+        self,
+        *,
+        type: str,
+        valuation: Signal | str,
+        instrument: str,
+        quantity: int | float,
+        iterations1: int | float,
+        baseline_edge_bps: int | float,
+        prop_skew_entry: int | float,
+        prop_skew_exit: int | float,
+        global_params: _GlobalParams,
+    ) -> None:
+        if not quantity > 0:
+            raise ValueError("quantity must be positive")
+        object.__setattr__(self, "type", type)
+        object.__setattr__(self, "valuation", valuation)
+        object.__setattr__(self, "instrument", instrument)
+        object.__setattr__(self, "quantity", quantity)
+        object.__setattr__(self, "iterations1", iterations1)
+        object.__setattr__(self, "baseline_edge_bps", baseline_edge_bps)
+        object.__setattr__(self, "prop_skew_entry", prop_skew_entry)
+        object.__setattr__(self, "prop_skew_exit", prop_skew_exit)
+        object.__setattr__(self, "global_iterations1", global_params.iterations1)
+        object.__setattr__(self, "prop_skew_global_entry", global_params.prop_skew_entry)
+        object.__setattr__(self, "prop_skew_global_exit", global_params.prop_skew_exit)
+        object.__setattr__(self, "global_position_projector", global_params.projector)
+        object.__setattr__(
+            self, "global_position_projector_output_index", global_params.output_index
+        )
+
 
 def _normalize_global_position_params(
     *,
     instrument: str,
     global_position_projector: GlobalPositionProjector | str | None,
-    max_global_position: int | float | None,
+    global_iterations1: int | float | None,
     prop_skew_global_entry: int | float | None,
     prop_skew_global_exit: int | float | None,
     global_position_projector_output_index: int | None,
-) -> tuple[
-    GlobalPositionProjector | str | None,
-    int | float | None,
-    int | float | None,
-    int | float | None,
-    int | None,
-]:
+    quoter_global_values: Sequence[Any] = (),
+) -> _GlobalParams:
     global_values = [
-        max_global_position,
+        global_iterations1,
         prop_skew_global_entry,
         prop_skew_global_exit,
         global_position_projector_output_index,
+        *quoter_global_values,
     ]
     if global_position_projector is None:
         if any(value is not None for value in global_values):
             raise ValueError(
                 "global position params require global_position_projector"
             )
-        return None, None, None, None, None
+        return _NO_GLOBAL
 
     if (
-        max_global_position is None
+        global_iterations1 is None
         or prop_skew_global_entry is None
         or prop_skew_global_exit is None
     ):
         raise ValueError(
-            "global position skew requires max_global_position, "
+            "global position skew requires global_iterations1, "
             "prop_skew_global_entry, and prop_skew_global_exit"
         )
     if global_position_projector_output_index is None:
@@ -157,39 +225,47 @@ def _normalize_global_position_params(
             ) from exc
     if global_position_projector_output_index < 0:
         raise ValueError("global_position_projector_output_index must be non-negative")
-    return (
-        global_position_projector,
-        max_global_position,
-        prop_skew_global_entry,
-        prop_skew_global_exit,
-        global_position_projector_output_index,
+    return _GlobalParams(
+        projector=global_position_projector,
+        iterations1=global_iterations1,
+        prop_skew_entry=prop_skew_global_entry,
+        prop_skew_exit=prop_skew_global_exit,
+        output_index=global_position_projector_output_index,
     )
 
 
 @dataclass(frozen=True)
 class Quoter(Actor):
+    iterations0: int | float
+    prop_skew_entry_widen: int | float
     prop_maintain: int | float
     prop_improve: int | float
     price_change_mode: str
     post_only: bool
     num_levels: int
     level_spacing: int | float | None
+    global_iterations0: int | float | None
+    prop_skew_global_entry_widen: int | float | None
 
     def __init__(
         self,
         valuation: Signal | str,
         instrument: str,
         quantity: int | float,
-        max_position: int | float,
+        iterations0: int | float,
+        iterations1: int | float,
         baseline_edge_bps: int | float,
         prop_skew_entry: int | float,
         prop_skew_exit: int | float,
         prop_maintain: int | float,
         price_change_mode: str = "cancel_and_submit",
         post_only: bool = False,
-        max_global_position: int | float | None = None,
+        prop_skew_entry_widen: int | float = 0,
+        global_iterations0: int | float | None = None,
+        global_iterations1: int | float | None = None,
         prop_skew_global_entry: int | float | None = None,
         prop_skew_global_exit: int | float | None = None,
+        prop_skew_global_entry_widen: int | float | None = None,
         global_position_projector: GlobalPositionProjector | str | None = None,
         global_position_projector_output_index: int | None = None,
         prop_improve: int | float = 0,
@@ -205,52 +281,65 @@ class Quoter(Actor):
                 raise ValueError("level_spacing is required when num_levels > 1")
             if price_change_mode == "modify":
                 raise ValueError("price_change_mode modify is not supported when num_levels > 1")
-        (
-            global_position_projector,
-            max_global_position,
-            prop_skew_global_entry,
-            prop_skew_global_exit,
-            global_position_projector_output_index,
-        ) = _normalize_global_position_params(
+        _check_iterations("", iterations0, iterations1, prop_skew_entry_widen)
+        global_params = _normalize_global_position_params(
             instrument=instrument,
             global_position_projector=global_position_projector,
-            max_global_position=max_global_position,
+            global_iterations1=global_iterations1,
             prop_skew_global_entry=prop_skew_global_entry,
             prop_skew_global_exit=prop_skew_global_exit,
             global_position_projector_output_index=global_position_projector_output_index,
+            quoter_global_values=(global_iterations0, prop_skew_global_entry_widen),
         )
-        object.__setattr__(self, "type", "Quoter")
-        object.__setattr__(self, "valuation", valuation)
-        object.__setattr__(self, "instrument", instrument)
-        object.__setattr__(self, "quantity", quantity)
-        object.__setattr__(self, "max_position", max_position)
-        object.__setattr__(self, "baseline_edge_bps", baseline_edge_bps)
-        object.__setattr__(self, "prop_skew_entry", prop_skew_entry)
-        object.__setattr__(self, "prop_skew_exit", prop_skew_exit)
+        if global_params.projector is not None:
+            if global_iterations0 is None:
+                raise ValueError("global position skew requires global_iterations0")
+            if prop_skew_global_entry_widen is None:
+                prop_skew_global_entry_widen = 0
+            _check_iterations(
+                "global_",
+                global_iterations0,
+                global_params.iterations1,
+                prop_skew_global_entry_widen,
+            )
+        self._set_common(
+            type="Quoter",
+            valuation=valuation,
+            instrument=instrument,
+            quantity=quantity,
+            iterations1=iterations1,
+            baseline_edge_bps=baseline_edge_bps,
+            prop_skew_entry=prop_skew_entry,
+            prop_skew_exit=prop_skew_exit,
+            global_params=global_params,
+        )
+        object.__setattr__(self, "iterations0", iterations0)
+        object.__setattr__(self, "prop_skew_entry_widen", prop_skew_entry_widen)
+        object.__setattr__(self, "global_iterations0", global_iterations0)
+        object.__setattr__(
+            self, "prop_skew_global_entry_widen", prop_skew_global_entry_widen
+        )
         object.__setattr__(self, "prop_maintain", prop_maintain)
         object.__setattr__(self, "prop_improve", prop_improve)
         object.__setattr__(self, "price_change_mode", price_change_mode)
         object.__setattr__(self, "post_only", post_only)
         object.__setattr__(self, "num_levels", num_levels)
         object.__setattr__(self, "level_spacing", level_spacing)
-        object.__setattr__(self, "max_global_position", max_global_position)
-        object.__setattr__(self, "prop_skew_global_entry", prop_skew_global_entry)
-        object.__setattr__(self, "prop_skew_global_exit", prop_skew_global_exit)
-        object.__setattr__(
-            self, "global_position_projector", global_position_projector
-        )
-        object.__setattr__(
-            self,
-            "global_position_projector_output_index",
-            global_position_projector_output_index,
-        )
 
     def _params_for_hash(self) -> JsonObject:
-        payload = {
-            **super()._params_for_hash(),
-            "prop_maintain": self.prop_maintain,
-            "price_change_mode": self.price_change_mode,
-        }
+        payload = {**super()._params_for_hash(), "iterations0": self.iterations0}
+        # The widens default to 0 (no widening at iterations0), so they are
+        # written only when set, like prop_improve.
+        if self.prop_skew_entry_widen != 0:
+            payload["prop_skew_entry_widen"] = self.prop_skew_entry_widen
+        if self.global_position_projector is not None:
+            payload["global_iterations0"] = self.global_iterations0
+            if self.prop_skew_global_entry_widen != 0:
+                payload["prop_skew_global_entry_widen"] = (
+                    self.prop_skew_global_entry_widen
+                )
+        payload["prop_maintain"] = self.prop_maintain
+        payload["price_change_mode"] = self.price_change_mode
         if self.prop_improve != 0:
             payload["prop_improve"] = self.prop_improve
         if self.post_only:
@@ -264,51 +353,43 @@ class Quoter(Actor):
 
 @dataclass(frozen=True)
 class Aggressor(Actor):
+    """Takes liquidity while the position is under `iterations1`; skew is full
+    there. An Aggressor does not widen, so it has no `iterations0`."""
+
     def __init__(
         self,
         valuation: Signal | str,
         instrument: str,
         quantity: int | float,
-        max_position: int | float,
+        iterations1: int | float,
         baseline_edge_bps: int | float,
         prop_skew_entry: int | float,
         prop_skew_exit: int | float,
-        max_global_position: int | float | None = None,
+        global_iterations1: int | float | None = None,
         prop_skew_global_entry: int | float | None = None,
         prop_skew_global_exit: int | float | None = None,
         global_position_projector: GlobalPositionProjector | str | None = None,
         global_position_projector_output_index: int | None = None,
     ) -> None:
-        (
-            global_position_projector,
-            max_global_position,
-            prop_skew_global_entry,
-            prop_skew_global_exit,
-            global_position_projector_output_index,
-        ) = _normalize_global_position_params(
+        _check_iterations("", None, iterations1, None)
+        global_params = _normalize_global_position_params(
             instrument=instrument,
             global_position_projector=global_position_projector,
-            max_global_position=max_global_position,
+            global_iterations1=global_iterations1,
             prop_skew_global_entry=prop_skew_global_entry,
             prop_skew_global_exit=prop_skew_global_exit,
             global_position_projector_output_index=global_position_projector_output_index,
         )
-        object.__setattr__(self, "type", "Aggressor")
-        object.__setattr__(self, "valuation", valuation)
-        object.__setattr__(self, "instrument", instrument)
-        object.__setattr__(self, "quantity", quantity)
-        object.__setattr__(self, "max_position", max_position)
-        object.__setattr__(self, "baseline_edge_bps", baseline_edge_bps)
-        object.__setattr__(self, "prop_skew_entry", prop_skew_entry)
-        object.__setattr__(self, "prop_skew_exit", prop_skew_exit)
-        object.__setattr__(self, "max_global_position", max_global_position)
-        object.__setattr__(self, "prop_skew_global_entry", prop_skew_global_entry)
-        object.__setattr__(self, "prop_skew_global_exit", prop_skew_global_exit)
-        object.__setattr__(
-            self, "global_position_projector", global_position_projector
-        )
-        object.__setattr__(
-            self,
-            "global_position_projector_output_index",
-            global_position_projector_output_index,
+        if global_params.projector is not None:
+            _check_iterations("global_", None, global_params.iterations1, None)
+        self._set_common(
+            type="Aggressor",
+            valuation=valuation,
+            instrument=instrument,
+            quantity=quantity,
+            iterations1=iterations1,
+            baseline_edge_bps=baseline_edge_bps,
+            prop_skew_entry=prop_skew_entry,
+            prop_skew_exit=prop_skew_exit,
+            global_params=global_params,
         )

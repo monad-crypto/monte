@@ -1532,7 +1532,8 @@ fn quoter_config_json(id: &str, instrument: &str) -> String {
           "valuation": "Midpoint:fair",
           "instrument": "{instrument}",
           "quantity": 1000,
-          "max_position": 100000,
+          "iterations0": 50,
+          "iterations1": 100,
           "baseline_edge_bps": 2,
           "prop_skew_entry": 0.5,
           "prop_skew_exit": 0.25,
@@ -1674,7 +1675,8 @@ fn from_config_builds_runtime_with_actor_valuations() {
               "valuation": "Midpoint:fair",
               "instrument": "KURU.MONUSDC",
               "quantity": 1000,
-              "max_position": 100000,
+              "iterations0": 50,
+              "iterations1": 100,
               "baseline_edge_bps": 2,
               "prop_skew_entry": 0.5,
               "prop_skew_exit": 0.25,
@@ -1686,7 +1688,7 @@ fn from_config_builds_runtime_with_actor_valuations() {
               "valuation": "Midpoint:fair",
               "instrument": "KURU.MONUSDC",
               "quantity": 1000,
-              "max_position": 100000,
+              "iterations1": 100,
               "baseline_edge_bps": 1,
               "prop_skew_entry": 0.3,
               "prop_skew_exit": 0.15
@@ -1756,6 +1758,50 @@ fn from_config_builds_runtime_with_actor_valuations() {
     );
 }
 
+/// The builder checks position limits itself, since a config can reach it
+/// without validation: limits that would make every side skew or stop at
+/// once are refused.
+#[test]
+fn builder_refuses_invalid_iteration_limits_without_validation() {
+    let quoter = |quantity: &str, iterations0: &str, iterations1: &str| {
+        let json = format!(
+            r#"{{
+              "actors": [{{
+                "id": "Quoter:q1",
+                "type": "Quoter",
+                "valuation": "Midpoint:fair",
+                "instrument": "KURU.MONUSDC",
+                "quantity": {quantity},
+                "iterations0": {iterations0},
+                "iterations1": {iterations1},
+                "baseline_edge_bps": 10,
+                "prop_skew_entry": 0,
+                "prop_skew_exit": 0,
+                "prop_maintain": 0.3
+              }}],
+              "signals": [{{"id": "Midpoint:fair", "type": "Midpoint", "instrument": "REF.MONUSDC"}}],
+              "feeds": [{{"instrument": "KURU.MONUSDC"}}, {{"instrument": "REF.MONUSDC"}}],
+              "pnl_monitor_params": {{"drawdown_reduce": 500, "drawdown_shutdown": 1500}}
+            }}"#
+        );
+        // Deserialize without `from_json`, which would validate first.
+        let config: StrategyConfig = serde_json::from_str(&json).unwrap();
+        StrategyRuntime::from_config(&config, &RuntimeBuildOptions::new(0.01))
+            .err()
+            .map(|error| error.to_string())
+    };
+    assert_eq!(quoter("1000", "50", "100"), None);
+    assert_eq!(quoter("1000", "100", "100"), None);
+    for (quantity, iterations0, iterations1, expected) in [
+        ("0", "50", "100", "quantity"),
+        ("1000", "0", "100", "iterations0"),
+        ("1000", "101", "100", "iterations1"),
+    ] {
+        let error = quoter(quantity, iterations0, iterations1).expect("must be refused");
+        assert!(error.contains(expected), "{error}");
+    }
+}
+
 #[test]
 fn linear_projector_uses_initial_positions_and_fill_updates() {
     let config = StrategyConfig::from_json(
@@ -1768,12 +1814,14 @@ fn linear_projector_uses_initial_positions_and_fill_updates() {
               "valuation": "Midpoint:fair",
               "instrument": "KURU.MONUSDC",
               "quantity": 1000,
-              "max_position": 100000,
+              "iterations0": 50,
+              "iterations1": 100,
               "baseline_edge_bps": 10,
               "prop_skew_entry": 0,
               "prop_skew_exit": 0,
               "prop_maintain": 0.3,
-              "max_global_position": 1000,
+              "global_iterations0": 1,
+              "global_iterations1": 2,
               "prop_skew_global_entry": 1,
               "prop_skew_global_exit": 1,
               "global_position_projector": "LinearProjector:mon_bigmon",
@@ -1894,12 +1942,14 @@ fn multi_instrument_quoters_use_linear_projector_for_global_skew() {
               "valuation": "Midpoint:coinbase_mon",
               "instrument": "KURU.MONUSDC",
               "quantity": 1000,
-              "max_position": 100000,
+              "iterations0": 50,
+              "iterations1": 100,
               "baseline_edge_bps": 3,
               "prop_skew_entry": 0.1,
               "prop_skew_exit": 0,
               "prop_maintain": 0.1,
-              "max_global_position": 10000,
+              "global_iterations0": 5,
+              "global_iterations1": 10,
               "prop_skew_global_entry": 0.2,
               "prop_skew_global_exit": 0.1,
               "global_position_projector": "LinearProjector:mon_venues",
@@ -1911,12 +1961,14 @@ fn multi_instrument_quoters_use_linear_projector_for_global_skew() {
               "valuation": "Midpoint:coinbase_mon",
               "instrument": "PERPL.MONAUSDP",
               "quantity": 1000,
-              "max_position": 100000,
+              "iterations0": 50,
+              "iterations1": 100,
               "baseline_edge_bps": 5,
               "prop_skew_entry": 0.1,
               "prop_skew_exit": 0,
               "prop_maintain": 0.1,
-              "max_global_position": 10000,
+              "global_iterations0": 5,
+              "global_iterations1": 10,
               "prop_skew_global_entry": 0.2,
               "prop_skew_global_exit": 0.1,
               "global_position_projector": "LinearProjector:mon_venues",
@@ -2077,7 +2129,8 @@ fn engine_uses_strategy_pnl_mark_signal() {
               "valuation": "Midpoint:actor",
               "instrument": "KURU.MONUSDC",
               "quantity": 1000,
-              "max_position": 100000,
+              "iterations0": 50,
+              "iterations1": 100,
               "baseline_edge_bps": 2,
               "prop_skew_entry": 0.5,
               "prop_skew_exit": 0.25,
@@ -2144,7 +2197,8 @@ fn engine_accepts_instrument_pnl_mark_signal_map() {
               "valuation": "Midpoint:kuru",
               "instrument": "KURU.MONUSDC",
               "quantity": 1000,
-              "max_position": 100000,
+              "iterations0": 50,
+              "iterations1": 100,
               "baseline_edge_bps": 2,
               "prop_skew_entry": 0.5,
               "prop_skew_exit": 0.25,
@@ -2156,7 +2210,8 @@ fn engine_accepts_instrument_pnl_mark_signal_map() {
               "valuation": "Midpoint:perpl",
               "instrument": "PERPL.MONAUSDP",
               "quantity": 1000,
-              "max_position": 100000,
+              "iterations0": 50,
+              "iterations1": 100,
               "baseline_edge_bps": 2,
               "prop_skew_entry": 0.5,
               "prop_skew_exit": 0.25,
@@ -2231,7 +2286,8 @@ fn engine_processes_book_events_through_valuation_and_strategy() {
               "valuation": "Midpoint:fair",
               "instrument": "KURU.MONUSDC",
               "quantity": 1000,
-              "max_position": 100000,
+              "iterations0": 50,
+              "iterations1": 100,
               "baseline_edge_bps": 2,
               "prop_skew_entry": 0.5,
               "prop_skew_exit": 0.25,
@@ -2450,7 +2506,8 @@ fn requote_after_buy_reject(reason: &str) -> (StrategyEngine, StrategyEngineCycl
               "valuation": "Midpoint:fair",
               "instrument": "KURU.MONUSDC",
               "quantity": 1000,
-              "max_position": 100000,
+              "iterations0": 50,
+              "iterations1": 100,
               "baseline_edge_bps": 2,
               "prop_skew_entry": 0.5,
               "prop_skew_exit": 0.25,
@@ -2563,7 +2620,8 @@ fn engine_action_records_carry_only_the_actors_instrument_position() {
               "valuation": "Midpoint:fair",
               "instrument": "KURU.MONUSDC",
               "quantity": 1000,
-              "max_position": 100000,
+              "iterations0": 50,
+              "iterations1": 100,
               "baseline_edge_bps": 2,
               "prop_skew_entry": 0.5,
               "prop_skew_exit": 0.25,
@@ -2791,7 +2849,8 @@ fn engine_warmup_updates_market_data_without_trading() {
               "valuation": "Midpoint:fair",
               "instrument": "KURU.MONUSDC",
               "quantity": 1000,
-              "max_position": 100000,
+              "iterations0": 50,
+              "iterations1": 100,
               "baseline_edge_bps": 2,
               "prop_skew_entry": 0.5,
               "prop_skew_exit": 0.25,
@@ -2903,7 +2962,8 @@ fn engine_time_clock_updates_clocked_valuation_and_trades_after_start() {
               "valuation": "EMA:clocked",
               "instrument": "KURU.MONUSDC",
               "quantity": 1000,
-              "max_position": 100000,
+              "iterations0": 50,
+              "iterations1": 100,
               "baseline_edge_bps": 2,
               "prop_skew_entry": 0.5,
               "prop_skew_exit": 0.25,
@@ -3031,7 +3091,8 @@ fn engine_applies_order_events_to_execution_and_strategy_state() {
               "valuation": "Midpoint:fair",
               "instrument": "KURU.MONUSDC",
               "quantity": 1000,
-              "max_position": 100000,
+              "iterations0": 50,
+              "iterations1": 100,
               "baseline_edge_bps": 2,
               "prop_skew_entry": 0.5,
               "prop_skew_exit": 0.25,
@@ -3221,7 +3282,8 @@ fn runner_dispatches_requests_and_writes_post_trade_records() {
               "valuation": "Midpoint:fair",
               "instrument": "KURU.MONUSDC",
               "quantity": 1000,
-              "max_position": 100000,
+              "iterations0": 50,
+              "iterations1": 100,
               "baseline_edge_bps": 2,
               "prop_skew_entry": 0.5,
               "prop_skew_exit": 0.25,
@@ -3695,7 +3757,8 @@ fn quoter_with_reference_feed_config(quoter_fields: &str) -> StrategyConfig {
               "valuation": "Midpoint:fair",
               "instrument": "KURU.MONUSDC",
               "quantity": 1000,
-              "max_position": 100000,
+              "iterations0": 50,
+              "iterations1": 100,
               "baseline_edge_bps": 2,
               "prop_skew_entry": 0.5,
               "prop_skew_exit": 0.25,
@@ -3833,7 +3896,7 @@ fn sample_quoter() -> Quoter {
             "Quoter:q1",
             "KURU.MONUSDC",
             1000.0,
-            100_000.0,
+            algo_mm_actors::IterationLimits::quoter(50.0, 100.0, 0.0),
             2.0,
             0.5,
             0.25,
@@ -3847,7 +3910,7 @@ fn sample_aggressor() -> Aggressor {
         "Aggressor:a1",
         "KURU.MONUSDC",
         1000.0,
-        100_000.0,
+        algo_mm_actors::IterationLimits::aggressor(100.0),
         1.0,
         0.5,
         0.25,
@@ -4070,7 +4133,8 @@ fn strategy_quotes_only_once_every_feed_has_applied_a_snapshot() {
               "valuation": "Midpoint:fair",
               "instrument": "KURU.MONUSDC",
               "quantity": 1000,
-              "max_position": 100000,
+              "iterations0": 50,
+              "iterations1": 100,
               "baseline_edge_bps": 2,
               "prop_skew_entry": 0.5,
               "prop_skew_exit": 0.25,

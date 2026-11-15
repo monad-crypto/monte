@@ -4,12 +4,13 @@
       "baseline_edge_bps": 3,
       "id": "Quoter:a676413c092b4a85",
       "instrument": "KURU.MONUSDC",
-      "max_position": 100000,
       "price_change_mode": "cancel_and_submit",
       "prop_maintain": 0.0,
       "prop_skew_entry": 0.0,
       "prop_skew_exit": 0.0,
       "quantity": 10000,
+      "iterations0": 10,
+      "iterations1": 10,
       "type": "Quoter",
       "valuation": "LinearCombination:1d31ebfac90b6b4e"
     }

@@ -162,16 +162,63 @@ pub struct ActorParams {
     pub id: ActorId,
     pub instrument: InstrumentId,
     pub quantity: f64,
-    pub max_position: f64,
+    /// Where the instrument position, counted in iterations (`|position| /
+    /// quantity`), stops the entry side and, for a Quoter, widens it.
+    pub limits: IterationLimits,
     pub baseline_edge_bps: f64,
     pub prop_skew_entry: f64,
     pub prop_skew_exit: f64,
     pub global_skew: Option<GlobalSkewParams>,
 }
 
+/// Position limits in iterations: a position of `n × quantity` is `n`
+/// iterations. The entry side (the one that grows the position) stops at
+/// `iterations1`. Skew grows linearly with iterations up to its full value at
+/// `iterations0` for a Quoter, or at `iterations1` for an Aggressor. With
+/// `iterations0 == iterations1` a Quoter skews and stops like the old
+/// `max_position = iterations1 × quantity`.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct IterationLimits {
+    pub iterations1: f64,
+    /// Quoter only: from `iterations0` iterations on, the entry side also
+    /// takes `prop_skew_entry_widen`, quoting wider before it stops at
+    /// `iterations1`.
+    pub widen: Option<Widen>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Widen {
+    pub iterations0: f64,
+    pub prop_skew_entry_widen: f64,
+}
+
+impl IterationLimits {
+    /// A Quoter's limits: full skew at `iterations0`, where the entry side
+    /// also widens by `prop_skew_entry_widen`, and one-sided at `iterations1`.
+    pub fn quoter(iterations0: f64, iterations1: f64, prop_skew_entry_widen: f64) -> Self {
+        Self {
+            iterations1,
+            widen: Some(Widen {
+                iterations0,
+                prop_skew_entry_widen,
+            }),
+        }
+    }
+
+    /// An Aggressor's limit: full skew, and no more entering, at `iterations1`.
+    pub fn aggressor(iterations1: f64) -> Self {
+        Self {
+            iterations1,
+            widen: None,
+        }
+    }
+}
+
+/// The same limits and skew applied to the global position, in iterations
+/// of this actor's quantity.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct GlobalSkewParams {
-    pub max_global_position: f64,
+    pub limits: IterationLimits,
     pub prop_skew_global_entry: f64,
     pub prop_skew_global_exit: f64,
 }
@@ -181,7 +228,7 @@ impl ActorParams {
         id: impl Into<ActorId>,
         instrument: impl Into<InstrumentId>,
         quantity: f64,
-        max_position: f64,
+        limits: IterationLimits,
         baseline_edge_bps: f64,
         prop_skew_entry: f64,
         prop_skew_exit: f64,
@@ -190,7 +237,7 @@ impl ActorParams {
             id: id.into(),
             instrument: instrument.into(),
             quantity,
-            max_position,
+            limits,
             baseline_edge_bps,
             prop_skew_entry,
             prop_skew_exit,
@@ -200,12 +247,12 @@ impl ActorParams {
 
     pub fn with_global_skew(
         mut self,
-        max_global_position: f64,
+        limits: IterationLimits,
         prop_skew_global_entry: f64,
         prop_skew_global_exit: f64,
     ) -> Self {
         self.global_skew = Some(GlobalSkewParams {
-            max_global_position,
+            limits,
             prop_skew_global_entry,
             prop_skew_global_exit,
         });
@@ -216,8 +263,122 @@ impl ActorParams {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::helpers::{side_allowed, skewed_edges};
     use algo_mm_core::BookLevel;
     use algo_mm_signals::{SignalSnapshot, SignalValue};
+
+    /// (buy edge, sell edge) in bps, rounded to stay clear of float noise.
+    fn edges(params: &ActorParams, position: f64, global_position: Option<f64>) -> (f64, f64) {
+        let edges = skewed_edges(params, position, global_position);
+        let round = |edge: f64| (edge * 1e9).round() / 1e9;
+        (round(edges.buy_edge_bps), round(edges.sell_edge_bps))
+    }
+
+    fn allowed(params: &ActorParams, position: f64, global_position: Option<f64>) -> (bool, bool) {
+        let side = |side| {
+            side_allowed(
+                side,
+                params,
+                StrategyMode::Normal,
+                position,
+                global_position,
+            )
+        };
+        (side(Side::Buy), side(Side::Sell))
+    }
+
+    /// Quantity 0.1, so a position of `n / 10` is `n` iterations. Baseline 10
+    /// bps, entry skew 0.5, exit skew 0.25, widen 1.0 from 2 iterations,
+    /// one-sided from 4.
+    fn iteration_quoter_params() -> ActorParams {
+        ActorParams::new(
+            "Quoter:q1",
+            "KURU.MONUSDC",
+            0.1,
+            IterationLimits::quoter(2.0, 4.0, 1.0),
+            10.0,
+            0.5,
+            0.25,
+        )
+    }
+
+    #[test]
+    fn quoter_skews_linearly_to_iterations0_then_widens_then_goes_one_sided() {
+        let params = iteration_quoter_params();
+        // Flat: baseline both sides.
+        assert_eq!(edges(&params, 0.0, None), (10.0, 10.0));
+        // 1 of 2 iterations long: half the skew; buy is the entry side.
+        assert_eq!(edges(&params, 0.1, None), (12.5, 8.75));
+        // At iterations0: full skew plus the widen.
+        assert_eq!(edges(&params, 0.2, None), (25.0, 7.5));
+        // Between iterations0 and iterations1: the same; the skew stays full.
+        assert_eq!(edges(&params, 0.3, None), (25.0, 7.5));
+        assert_eq!(allowed(&params, 0.3, None), (true, true));
+        // At iterations1 the entry side stops; the exit side keeps its full
+        // exit skew.
+        assert_eq!(allowed(&params, 0.4, None), (false, true));
+        assert_eq!(edges(&params, 0.4, None).1, 7.5);
+        // Short mirrors long.
+        assert_eq!(edges(&params, -0.3, None), (7.5, 25.0));
+        assert_eq!(allowed(&params, -0.4, None), (true, false));
+        // Just under iterations0: no widen yet.
+        assert_eq!(edges(&params, 0.19, None), (14.75, 7.625));
+
+        // 0.3 / 0.1 is 2.9999999999999996 in f64: still 3 iterations, so it
+        // reaches iterations0 = 3 (widen) and iterations1 = 3 (stop).
+        assert!(0.3_f64 / 0.1 < 3.0);
+        let widen_at_3 = ActorParams {
+            limits: IterationLimits::quoter(3.0, 4.0, 1.0),
+            ..params.clone()
+        };
+        assert_eq!(edges(&widen_at_3, 0.3, None), (25.0, 7.5));
+        let stop_at_3 = ActorParams {
+            limits: IterationLimits::quoter(2.0, 3.0, 1.0),
+            ..params.clone()
+        };
+        assert_eq!(allowed(&stop_at_3, 0.3, None), (false, true));
+    }
+
+    #[test]
+    fn aggressor_skews_to_iterations1_and_stops_there_without_widening() {
+        let params = ActorParams::new(
+            "Aggressor:a1",
+            "KURU.MONUSDC",
+            0.1,
+            IterationLimits::aggressor(4.0),
+            10.0,
+            0.5,
+            0.25,
+        );
+        assert_eq!(edges(&params, 0.2, None), (12.5, 8.75));
+        assert_eq!(edges(&params, 0.39, None), (14.875, 7.5625));
+        assert_eq!(allowed(&params, 0.39, None), (true, true));
+        assert_eq!(allowed(&params, 0.4, None), (false, true));
+        assert_eq!(allowed(&params, -0.4, None), (true, false));
+    }
+
+    #[test]
+    fn global_position_skews_widens_and_stops_independently() {
+        // Global: entry skew 0.2, exit 0.1, widen 0.4 from 1 iteration,
+        // one-sided from 3, in iterations of this actor's quantity.
+        let params = iteration_quoter_params().with_global_skew(
+            IterationLimits::quoter(1.0, 3.0, 0.4),
+            0.2,
+            0.1,
+        );
+        // Local flat, global half way to global_iterations0 long.
+        assert_eq!(edges(&params, 0.0, Some(0.05)), (11.0, 9.5));
+        // Local 1 iteration long, global past global_iterations0 short: buy is
+        // the local entry side and the global exit side, sell the reverse.
+        // buy  = 10 × (1 + 0.5 × 0.5 − 0.1)
+        // sell = 10 × (1 − 0.25 × 0.5 + 0.2 + 0.4)
+        assert_eq!(edges(&params, 0.1, Some(-0.15)), (11.5, 14.75));
+        // Global at global_iterations1 short stops selling even though the
+        // instrument position is long.
+        assert_eq!(allowed(&params, 0.1, Some(-0.3)), (true, false));
+        // Both at their limits on opposite sides: neither side quotes.
+        assert_eq!(allowed(&params, 0.4, Some(-0.3)), (false, false));
+    }
 
     #[test]
     fn quoter_submits_symmetric_quotes_when_flat() {
@@ -316,7 +477,7 @@ mod tests {
     }
 
     #[test]
-    fn quoter_cancels_position_increasing_side_at_max_position() {
+    fn quoter_cancels_position_increasing_side_at_iterations1() {
         let quoter = sample_quoter();
         let buy = resting_order(Side::Buy, 99.98, 1000.0);
         let sell = resting_order(Side::Sell, 100.02, 1000.0);
@@ -333,7 +494,7 @@ mod tests {
     }
 
     #[test]
-    fn quoter_cancels_every_position_increasing_order_at_max_position() {
+    fn quoter_cancels_every_position_increasing_order_at_iterations1() {
         let quoter = Quoter::with_price_change_mode(
             sample_actor_params("Quoter:q1"),
             0.5,
@@ -354,7 +515,7 @@ mod tests {
     }
 
     #[test]
-    fn submit_then_cancel_quoter_cancels_bid_acked_at_max_position() {
+    fn submit_then_cancel_quoter_cancels_bid_acked_at_iterations1() {
         let quoter = Quoter::with_price_change_mode(
             sample_actor_params("Quoter:q1"),
             0.5,
@@ -388,7 +549,7 @@ mod tests {
     }
 
     #[test]
-    fn quoter_only_submits_position_reducing_side_at_max_position() {
+    fn quoter_only_submits_position_reducing_side_at_iterations1() {
         let quoter = sample_quoter();
 
         assert_eq!(
@@ -416,9 +577,13 @@ mod tests {
     }
 
     #[test]
-    fn quoter_cancels_global_position_increasing_side_at_max_global_position() {
+    fn quoter_cancels_global_position_increasing_side_at_global_iterations1() {
         let quoter = Quoter::new(
-            sample_actor_params("Quoter:q1").with_global_skew(100.0, 0.0, 0.0),
+            sample_actor_params("Quoter:q1").with_global_skew(
+                IterationLimits::quoter(0.05, 0.1, 0.0),
+                0.0,
+                0.0,
+            ),
             0.5,
         );
         let buy = resting_order(Side::Buy, 99.98, 1000.0);
@@ -435,9 +600,13 @@ mod tests {
     }
 
     #[test]
-    fn quoter_only_submits_global_position_reducing_side_at_max_global_position() {
+    fn quoter_only_submits_global_position_reducing_side_at_global_iterations1() {
         let quoter = Quoter::new(
-            sample_actor_params("Quoter:q1").with_global_skew(100.0, 0.0, 0.0),
+            sample_actor_params("Quoter:q1").with_global_skew(
+                IterationLimits::quoter(0.05, 0.1, 0.0),
+                0.0,
+                0.0,
+            ),
             0.5,
         );
         let mut context = ctx(0.0, StrategyMode::Normal, true, vec![]);
@@ -476,12 +645,12 @@ mod tests {
                 "Quoter:q1",
                 "KURU.MONUSDC",
                 1000.0,
-                100_000.0,
+                IterationLimits::quoter(50.0, 100.0, 0.0),
                 10.0,
                 0.0,
                 0.0,
             )
-            .with_global_skew(100.0, 0.5, 0.25),
+            .with_global_skew(IterationLimits::quoter(0.1, 0.2, 0.0), 0.5, 0.25),
             0.5,
         );
         let mut context = ctx(0.0, StrategyMode::Normal, true, vec![]);
@@ -1351,7 +1520,7 @@ mod tests {
     }
 
     #[test]
-    fn aggressor_skips_position_increasing_side_at_max_position() {
+    fn aggressor_skips_position_increasing_side_at_iterations1() {
         let aggressor = sample_aggressor();
         let mut context = ctx(100_000.0, StrategyMode::Normal, true, vec![]);
         context.book = crossed_book();
@@ -1381,18 +1550,18 @@ mod tests {
     }
 
     #[test]
-    fn aggressor_skips_global_position_increasing_side_at_max_global_position() {
+    fn aggressor_skips_global_position_increasing_side_at_global_iterations1() {
         let aggressor = Aggressor::new(
             ActorParams::new(
                 "Aggressor:a1",
                 "KURU.MONUSDC",
                 1000.0,
-                100_000.0,
+                IterationLimits::aggressor(100.0),
                 1.0,
                 0.5,
                 0.25,
             )
-            .with_global_skew(100.0, 0.0, 0.0),
+            .with_global_skew(IterationLimits::aggressor(0.1), 0.0, 0.0),
         );
         let mut context = ctx(0.0, StrategyMode::Normal, true, vec![]);
         context.book = crossed_book();
@@ -1453,7 +1622,7 @@ mod tests {
             "Aggressor:a1",
             "KURU.MONUSDC",
             1000.0,
-            100_000.0,
+            IterationLimits::aggressor(100.0),
             1.0,
             0.5,
             0.25,
@@ -1461,7 +1630,15 @@ mod tests {
     }
 
     fn sample_actor_params(id: &str) -> ActorParams {
-        ActorParams::new(id, "KURU.MONUSDC", 1000.0, 100_000.0, 2.0, 0.5, 0.25)
+        ActorParams::new(
+            id,
+            "KURU.MONUSDC",
+            1000.0,
+            IterationLimits::quoter(50.0, 100.0, 0.0),
+            2.0,
+            0.5,
+            0.25,
+        )
     }
 
     fn resting_order(side: Side, price: f64, quantity: f64) -> RestingOrder {

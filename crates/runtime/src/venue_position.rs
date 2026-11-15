@@ -88,7 +88,7 @@ mod tests {
               "strategy": {{
                 "actors": [{{"id": "Quoter:q", "type": "Quoter", "valuation": "Midpoint:fair",
                              "instrument": "HELLOTRADE.BTCUSDCP", "quantity": 0.001,
-                             "max_position": 0.004, "baseline_edge_bps": 2,
+                             "iterations0": 2, "iterations1": 4, "baseline_edge_bps": 2,
                              "prop_skew_entry": 0.3, "prop_skew_exit": 0.15,
                              "prop_maintain": 0.5}}],
                 "signals": [{{"id": "Midpoint:fair", "type": "Midpoint",

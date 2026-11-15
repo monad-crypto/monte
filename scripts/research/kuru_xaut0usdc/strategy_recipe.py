@@ -78,7 +78,9 @@ def build_strategy(config: StrategyCaseConfig, valuation_path: Path) -> Strategy
                 valuation=valuation,
                 instrument=TARGET_INSTRUMENT,
                 quantity=config.quantity,
-                max_position=config.max_position,
+                # Full skew and one-sided at MAX_POSITION.
+                iterations0=config.max_position / config.quantity,
+                iterations1=config.max_position / config.quantity,
                 baseline_edge_bps=config.baseline_edge_bps,
                 prop_skew_entry=config.prop_skew_entry,
                 prop_skew_exit=config.prop_skew_exit,

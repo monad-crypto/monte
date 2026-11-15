@@ -306,6 +306,13 @@ order in market data.
 **Resting**: an order on the book.
 Replaces: the `Live` variant of `OrderStatus` and `ActorOrderStatus`.
 
+**Iterations**: a position measured in orders: `abs(position) / quantity`.
+An Actor's position limits are in iterations: `iterations1` stops the side
+that grows the position, and a Quoter's `iterations0` is where its skew is
+full and its entry side starts to widen (`prop_skew_entry_widen`). The
+`global_` versions measure the global position in this Actor's quantity.
+Replaces: `max_position` and `max_global_position`.
+
 **Pending fill**: an order whose cancel the venue refused because it already
 filled (`order already filled`), off the book and waiting for that fill
 (`OrderStatus::PendingFill`).
