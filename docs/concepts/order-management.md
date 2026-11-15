@@ -78,7 +78,7 @@ stateDiagram-v2
     PendingSubmitAndCancel --> Canceled: cancel accepted
     PendingCancel --> Canceled: cancel accepted
     Open --> Filled: fill, nothing remains
-    Open --> Expired: expired
+    Open --> Expired: expired, except from PendingFill
 ```
 
 A `PendingFill` order cannot be cancelled or modified, so nothing more is sent
