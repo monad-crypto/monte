@@ -182,9 +182,10 @@ pub(super) struct KuruLiveSafetyVenue<C> {
     pub(super) inner: KuruExecutionVenue<C>,
     pub(super) live_venue_order_ids: BTreeSet<VenueOrderId>,
     client_venue_order_ids: BTreeMap<InternalOrderId, VenueOrderId>,
-    /// Orders the current market data packet's trades took off the book.
-    /// Their fills reach the strategy one at a time after the packet is
-    /// applied here, so it can still cancel one before its own fill arrives.
+    /// Orders whose fill is on its way to the strategy but has not reached
+    /// it: the current market data packet's trades, and held fills released
+    /// behind the acceptance that named their order. The strategy can still
+    /// cancel one before its own fill arrives.
     filled_by_packet: BTreeSet<VenueOrderId>,
     pending_events: VecDeque<TimedOrderEvent>,
     pending_action_lifecycle_timestamps: VecDeque<TimedActionLifecycle>,
@@ -427,6 +428,10 @@ impl<C: KuruExecutionClient> ExecutionVenue for KuruLiveSafetyVenue<C> {
         if !gone.is_empty() {
             for venue_order_id in &gone {
                 self.live_venue_order_ids.remove(venue_order_id);
+                // The released fill has not reached the strategy yet, so a
+                // cancel it sends for this order is refused as already
+                // filled rather than expired.
+                self.filled_by_packet.insert(venue_order_id.clone());
             }
             self.inner.client_mut().on_venue_orders_gone(&gone);
         }

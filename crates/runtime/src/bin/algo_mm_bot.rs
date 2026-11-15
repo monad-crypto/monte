@@ -3809,6 +3809,73 @@ mod tests {
         assert!(venue.inner.client().gone.is_empty());
     }
 
+    /// A released held fill reaches the strategy behind its acceptance, so a
+    /// cancel the strategy sends on that acceptance is refused as already
+    /// filled. An expiry would close the order before its own fill lands.
+    #[test]
+    fn kuru_live_safety_venue_refuses_a_cancel_of_an_order_a_held_fill_emptied() {
+        let inner = KuruExecutionVenue::new(
+            RecordingKuruClient::default(),
+            KuruMarket::new("KURU2.TEST", "0xmarket"),
+        );
+        let mut venue = KuruLiveSafetyVenue::new(inner);
+        let removed = |order_id: &str, timestamp: u64| {
+            MarketDataPacket::new(vec![algo_mm_engine::MarketDataUpdate::kuru2_order_update(
+                "KURU2.TEST",
+                algo_mm_engine::Kuru2SourceEventType::OrderRemoved,
+                algo_mm_feed::OrderBookUpdate::new(
+                    algo_mm_feed::BookUpdate::new(
+                        timestamp,
+                        algo_mm_core::Side::Buy,
+                        1829.85,
+                        0.0,
+                        0.0,
+                    ),
+                    order_id,
+                    0.0,
+                ),
+            )])
+        };
+        // The packet carrying the fill, before any receipt names order 10.
+        venue.apply_market_data_packet(&removed("10", 15));
+        venue.hold_fills(vec![held_fill("10", 15, true)], 15);
+        // A packet lands before the receipt does, clearing `filled_by_packet`.
+        // Receipts lag their block, so this is the ordinary case.
+        venue.apply_market_data_packet(&removed("41", 16));
+        venue
+            .inner
+            .client_mut()
+            .events
+            .push_back(accepted("client-1", "10"));
+
+        let events = venue.poll();
+        assert_eq!(events.len(), 2);
+        assert!(matches!(&events[1], OrderEvent::Filled { .. }));
+
+        venue
+            .cancel(CancelOrderRequest {
+                timestamp: 21,
+                internal_order_id: "client-1".into(),
+                venue_order_id: Some(VenueOrderId::from("10")),
+                actor_id: "Quoter:q".into(),
+                instrument: "KURU2.TEST".into(),
+                side: algo_mm_core::Side::Buy,
+            })
+            .unwrap();
+
+        assert_eq!(
+            venue.poll(),
+            vec![OrderEvent::CancelRejected {
+                timestamp: 21,
+                internal_order_id: "client-1".into(),
+                reason: ORDER_ALREADY_FILLED_REASON.to_owned(),
+                transaction_hash: None,
+            }]
+        );
+        // The cancel is answered here, not sent on chain.
+        assert!(venue.inner.client().cancels.is_empty());
+    }
+
     #[test]
     fn batch_rollbacks_do_not_count_or_reset_standalone_cancel_failures() {
         let mut policy = CancelRejectPolicy::default();
