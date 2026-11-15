@@ -8,10 +8,6 @@ use algo_mm_runtime::{Kuru2PassiveFill, kuru2_unmatched_own_fills};
 type KuruLiveClient = GuardedKuruExecutionClient<KuruAsyncExecutionClient>;
 pub(super) type KuruLiveVenue = KuruLiveSafetyVenue<KuruLiveClient>;
 
-/// The reason a suppressed cancel of an order just filled is rejected with,
-/// the same one a receipt gives a cancel of an emptied slot.
-const KURU_ALREADY_FILLED_REASON: &str = "order already filled";
-
 /// Kuru sends are confirmed within a block or two, so a short grace is enough.
 const KURU_SHUTDOWN_GRACE: Duration = Duration::from_secs(5);
 
@@ -346,10 +342,12 @@ impl<C> KuruLiveSafetyVenue<C> {
         self.forget_client_order(&request.internal_order_id);
         let internal_order_id = request.internal_order_id.clone();
         let event = if self.filled_by_packet.contains(venue_order_id) {
+            // The reason a receipt gives a cancel of an emptied slot, so the
+            // answer here is the one the order would have got from chain.
             OrderEvent::CancelRejected {
                 timestamp: request.timestamp,
                 internal_order_id: internal_order_id.clone(),
-                reason: KURU_ALREADY_FILLED_REASON.to_owned(),
+                reason: ORDER_ALREADY_FILLED_REASON.to_owned(),
                 transaction_hash: None,
             }
         } else {
