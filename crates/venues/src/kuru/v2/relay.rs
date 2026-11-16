@@ -312,6 +312,14 @@ impl RelayClient {
 }
 
 impl RelayError {
+    /// No answer from Relay itself once the request may have reached it: a
+    /// failure after the connection was set up (`TRANSPORT`), or an error
+    /// without Relay's JSON body (`HTTP_ERROR`, such as a proxy's 502).
+    /// Relay may have broadcast the intent.
+    pub(crate) fn reply_lost(&self) -> bool {
+        matches!(self.code.as_str(), "TRANSPORT" | "HTTP_ERROR")
+    }
+
     /// The candidate transaction of an `UNKNOWN` result: it may have been
     /// broadcast, so it is polled rather than reported failed.
     pub(crate) fn unknown_broadcast(&self) -> Option<Submitted> {

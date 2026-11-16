@@ -221,7 +221,10 @@ finds:
 KURU2 through Relay also sweeps at graceful shutdown, after the strategy's own
 cancels: it stops signing, waits until no intent of the run can still land,
 and cancels whatever the account rests, so an order whose Relay reply was lost
-does not outlive the run (see `crates/venues/src/kuru/v2/RELAY.md`).
+does not outlive the run (see `crates/venues/src/kuru/v2/RELAY.md`). A lost
+reply no longer ends the run by itself: the key waits out the intent's
+deadline and reads from the chain whether it ran. Only a reply the chain
+cannot settle is fatal.
 
 Kuru (the first protocol) never gained this, and is retired. The policy is in
 `crates/venues/src/resting_at_startup.rs`; each venue supplies only how to

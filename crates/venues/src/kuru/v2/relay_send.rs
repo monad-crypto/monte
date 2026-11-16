@@ -11,11 +11,14 @@
 //! is safe across keys is in `RELAY.md`.
 //!
 //! As with a direct send, a refusal is fatal but does not stop the worker,
-//! so graceful-shutdown cancels still go out. A refusal without a reply may
-//! still have been broadcast; the shutdown sweep ([`super::shutdown`]) cancels
-//! whatever that left resting.
+//! so graceful-shutdown cancels still go out. A send whose reply was lost
+//! (a timeout, a dropped connection) may still have been broadcast: the
+//! worker waits out its intent's deadline and reads from the chain whether it
+//! ran ([`super::lost_intent`]). Only if that fails is it fatal, and the
+//! shutdown sweep ([`super::shutdown`]) cancels whatever it left resting.
 
 use super::intent::{IntentHeader, WalletIntent};
+use super::lost_intent::{LostIntent, resolve_lost_intent};
 use super::receipt::relayed_intent_failure;
 use super::relay::{RelayClient, RelayError, Submitted, base_url, now_ms};
 use super::shutdown::{SIGNING_CLOSED, SigningGate};
@@ -36,6 +39,9 @@ const MAX_RETRY_WAIT: Duration = Duration::from_secs(2);
 /// How often an idle sender checks its token, so a renewal does not land on
 /// the next order's path.
 const IDLE_CHECK: Duration = Duration::from_secs(5);
+/// Per chain read when settling a lost reply. Its key sends nothing until the
+/// reads finish, so a hung node must fail fast rather than at reqwest's 30 s.
+const LOST_INTENT_READ_TIMEOUT: Duration = Duration::from_secs(5);
 
 /// The trading EOA's Relay session and intent state for one KURU2 market.
 #[derive(Clone)]
@@ -53,6 +59,10 @@ pub(crate) struct Kuru2Relay {
     deadline: Duration,
     /// Admits each intent before it is signed; closed for the shutdown sweep.
     gate: SigningGate,
+    /// For reading what became of an intent whose Relay reply was lost.
+    rpc: JsonRpc,
+    /// The header of the intent the last [`Self::submit`] signed, if any.
+    signed: Option<IntentHeader>,
 }
 
 impl Kuru2Relay {
@@ -114,6 +124,8 @@ impl Kuru2Relay {
             last_nonce: u64::try_from(last_nonce).unwrap_or(u64::MAX),
             deadline,
             gate: SigningGate::default(),
+            rpc: JsonRpc::new(tx_client.rpc.url(), Some(LOST_INTENT_READ_TIMEOUT))?,
+            signed: None,
         })
     }
 
@@ -152,6 +164,7 @@ impl Kuru2Relay {
         intent: &WalletIntent,
         client_order_id: [u8; 32],
     ) -> Result<Submitted, RelayError> {
+        self.signed = None;
         let header = IntentHeader {
             account_id: self.account_id,
             market: self.market,
@@ -171,6 +184,7 @@ impl Kuru2Relay {
             });
         }
         let payload = intent.signed_payload(self.client.signer(), self.chain_id, &header)?;
+        self.signed = Some(header.clone());
         let mut renewed = false;
         let mut retries = 0;
         loop {
@@ -212,6 +226,58 @@ impl Kuru2Relay {
 
 fn relay_error(error: RelayError) -> KuruClientError {
     KuruClientError::new(error.to_string())
+}
+
+/// The reason the orders of an intent that never ran are rejected with.
+const NEVER_RAN_REASON: &str = "Relay reply lost; the intent expired without running";
+
+/// What a call sent through Relay came to.
+#[derive(Debug, PartialEq, Eq)]
+enum Sent {
+    /// A transaction carrying it, whose receipt answers it.
+    Transaction(String),
+    /// Its intent never ran, and is past its deadline.
+    NeverRan,
+}
+
+impl Kuru2Relay {
+    /// After a failed [`Self::submit`]: a send whose reply was lost
+    /// ([`RelayError::reply_lost`]) once its intent was signed may have been
+    /// broadcast, so wait out the intent's deadline and read from the chain
+    /// whether it ran. Any other failure, or a read that cannot tell, is a
+    /// fatal.
+    fn resolve_failed_send(
+        &mut self,
+        error: &RelayError,
+        internal_order_id: &InternalOrderId,
+    ) -> Result<Sent, KuruClientError> {
+        let fatal = |detail: String| {
+            KuruClientError::new(format!("{error} (for {internal_order_id}){detail}"))
+        };
+        let header = match self.signed.take() {
+            Some(header) if error.reply_lost() => header,
+            _ => return Err(fatal(String::new())),
+        };
+        eprintln!(
+            "{error} (for {internal_order_id}); reading the chain for intent nonce {} once it \
+             expires",
+            header.nonce
+        );
+        match resolve_lost_intent(&self.rpc, &self.wallet(), &header) {
+            Ok(LostIntent::Ran { tx_hash }) => {
+                eprintln!(
+                    "KURU2 Relay: intent nonce {} ran in {tx_hash}",
+                    header.nonce
+                );
+                Ok(Sent::Transaction(tx_hash))
+            }
+            Ok(LostIntent::NeverRan) => {
+                eprintln!("KURU2 Relay: intent nonce {} never ran", header.nonce);
+                Ok(Sent::NeverRan)
+            }
+            Err(read) => Err(fatal(format!("; could not tell whether it ran: {read}"))),
+        }
+    }
 }
 
 /// Start one worker per trading key, in place of the direct sender. They
@@ -282,32 +348,37 @@ fn run_worker(
             rpc_submit_done_ts: Some(now_timestamp_ns()),
             ..ActionLifecycleTimestamps::default()
         };
-        let submitted = match result {
-            Ok(submitted) => submitted,
+        let internal_order_id = &request.request.internal_order_id;
+        let sent = match result {
+            Ok(submitted) => Sent::Transaction(submitted.tx_hash().to_owned()),
             // Shutting down: the call was never signed, so nothing went out.
             Err(error) if error.code == SIGNING_CLOSED => {
                 eprintln!(
-                    "KURU2 Relay: not sending {} after the shutdown sweep began",
-                    request.request.internal_order_id
+                    "KURU2 Relay: not sending {internal_order_id} after the shutdown sweep began"
                 );
                 continue;
             }
-            Err(error) => {
-                let _ = fatal_tx.send(KuruClientError::new(format!(
-                    "{error} (for {})",
-                    request.request.internal_order_id
-                )));
-                continue;
-            }
+            Err(error) => match relay.resolve_failed_send(&error, internal_order_id) {
+                Ok(sent) => sent,
+                Err(fatal) => {
+                    let _ = fatal_tx.send(fatal);
+                    continue;
+                }
+            },
+        };
+        let (tx_hash, never_ran) = match sent {
+            Sent::Transaction(tx_hash) => (tx_hash, None),
+            Sent::NeverRan => (String::new(), Some(NEVER_RAN_REASON.to_owned())),
         };
         let (settled_tx, settled_rx) = mpsc::channel();
         // Relay pays the gas, so nothing is charged to the strategy.
         let tracked = submitted_tx.send(SubmittedKuruTransaction {
-            tx_hash: submitted.tx_hash().to_owned(),
+            tx_hash,
             pending: request.pending,
             action_timing,
             gas_limit: 0,
             settled: SettleSignal(Some(settled_tx)),
+            never_ran,
         });
         if tracked.is_err() {
             let _ = fatal_tx.send(KuruClientError::new(
@@ -383,6 +454,7 @@ impl Kuru2Relay {
         logged_in: bool,
     ) -> Self {
         let signer = EvmLocalSigner::from_private_key_hex(&format!("{key:064x}")).unwrap();
+        let rpc = JsonRpc::new(url.clone(), None).unwrap();
         let mut client = RelayClient::new(url, signer, Some(7)).unwrap();
         if logged_in {
             client = client.with_test_session();
@@ -398,6 +470,8 @@ impl Kuru2Relay {
             last_nonce,
             deadline: DEFAULT_DEADLINE,
             gate: SigningGate::default(),
+            rpc,
+            signed: None,
         }
     }
 }
@@ -407,6 +481,12 @@ impl Kuru2Relay {
     /// Intents valid for `deadline` rather than the default.
     pub(crate) fn with_deadline(mut self, deadline: Duration) -> Self {
         self.deadline = deadline;
+        self
+    }
+
+    /// Chain reads go to `url` rather than the Relay's.
+    pub(crate) fn with_rpc(mut self, url: String) -> Self {
+        self.rpc = JsonRpc::new(url, None).unwrap();
         self
     }
 }
@@ -498,6 +578,13 @@ mod tests {
         assert_eq!(error.code, "INVALID_SIGNATURE");
         assert_eq!(error.http_status, Some(400));
         server.join().unwrap();
+        // Relay answered, so nothing went out: fatal at once, no chain reads.
+        let started = Instant::now();
+        let fatal = relay
+            .resolve_failed_send(&error, &InternalOrderId::from("order"))
+            .unwrap_err();
+        assert_eq!(fatal.to_string(), format!("{error} (for order)"));
+        assert!(started.elapsed() < Duration::from_secs(1));
     }
 
     #[test]

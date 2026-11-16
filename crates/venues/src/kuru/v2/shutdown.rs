@@ -25,7 +25,7 @@ pub(super) const SIGNING_CLOSED: &str = "SIGNING_CLOSED";
 
 /// Waited past the latest deadline: the wallet checks it against the block's
 /// timestamp, in whole seconds, which can trail this host's clock.
-const BLOCK_TIME_MARGIN: Duration = Duration::from_secs(2);
+pub(super) const BLOCK_TIME_MARGIN: Duration = Duration::from_secs(2);
 
 #[derive(Debug, Default)]
 struct GateState {

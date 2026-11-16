@@ -215,6 +215,32 @@ fn leg_events(
     }
 }
 
+/// Every leg's events for a call whose intent never ran (its Relay reply was
+/// lost, and it expired unrun): each is rejected, and the slots it named
+/// settle as they were, as for a reverted transaction, but with no transaction
+/// to name.
+pub(in crate::kuru) fn events_for_never_ran(
+    pending: &PendingKuruTransaction,
+    ctx: &Kuru2Context,
+    timestamp: Timestamp,
+    reason: &str,
+) -> Vec<KuruOrderEvent> {
+    let legs: Vec<&PendingKuruTransaction> = match pending.batch.is_empty() {
+        true => vec![pending],
+        false => pending.batch.iter().collect(),
+    };
+    let mut slots = ctx.slots();
+    for leg in &legs {
+        if let Some(slot) = leg.kuru2.and_then(Kuru2Leg::slot) {
+            slots.settle(slot);
+        }
+    }
+    drop(slots);
+    legs.iter()
+        .map(|leg| leg.rejected_in(timestamp, reason, None))
+        .collect()
+}
+
 /// Every leg's events from a receipt, and settle the slots the transaction
 /// named. A reverted transaction changed nothing, so its slots are as before.
 pub(in crate::kuru) fn events_from_receipt(

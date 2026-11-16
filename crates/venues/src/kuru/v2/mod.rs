@@ -19,6 +19,7 @@
 //! signed as trading-wallet intents by a delegated EOA, with Relay paying the
 //! gas ([`relay_send`]); or as the signer's own transactions to the market.
 mod intent;
+mod lost_intent;
 pub mod onboard;
 mod receipt;
 mod relay;
@@ -30,7 +31,7 @@ mod wallet;
 
 pub(super) use intent::WalletIntent;
 pub use receipt::fill_id;
-pub(super) use receipt::{bundled_intents, events_from_receipt};
+pub(super) use receipt::{bundled_intents, events_for_never_ran, events_from_receipt};
 pub(crate) use relay_send::Kuru2Relay;
 pub(super) use relay_send::spawn as spawn_relay_sender;
 pub(super) use shutdown::Kuru2Sweep;

@@ -140,6 +140,7 @@ impl KuruSendOutcomes {
                 gas_limit,
                 // Direct sends are ordered by the account nonce; nobody waits.
                 settled: SettleSignal::default(),
+                never_ran: None,
             })
             .is_err()
         {

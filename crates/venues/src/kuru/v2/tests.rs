@@ -1097,9 +1097,10 @@ fn a_relayed_stale_authorization_epoch_is_fatal() {
     assert!(revert::stale_authorization(&events, "0xfeed").is_some());
 }
 
-/// A placement whose Relay reply was lost may rest on the book with nothing
-/// tracking it. The shutdown sweep waits until its intent has expired, then
-/// cancels it from what the chain says the account rests.
+/// A placement whose Relay reply was lost, and which the chain could not
+/// settle, may rest on the book with nothing tracking it. The shutdown sweep
+/// waits until its intent has expired, then cancels it from what the chain
+/// says the account rests.
 #[test]
 fn the_shutdown_sweep_cancels_an_order_whose_relay_reply_was_lost() {
     use super::relay::tests::{broadcast, mock_relay};
@@ -1130,13 +1131,21 @@ fn the_shutdown_sweep_cancels_an_order_whose_relay_reply_was_lost() {
     ));
     rpc.extend(slot_reads(None));
     let (rpc_url, rpc_server) = mock_rpc(rpc);
+    // The worker's read of whether the intent ran fails, so it stays fatal.
+    let (lost_rpc_url, lost_rpc_server) = mock_rpc(vec![(
+        "eth_call",
+        json!({"error": {"code": -32000, "message": "upstream unavailable"}}),
+    )]);
     let context = context(&[]);
     let config = KuruRpcTransactionClientConfig::new(rpc_url, format!("{:064x}", 1))
         .with_chain_id(143)
         .with_fees(100, 2);
     let mut tx_client = KuruRpcTransactionClient::try_new(config).unwrap();
-    tx_client.kuru2_relays =
-        vec![Kuru2Relay::for_test_key(relay_url, 1, 3, 0, true).with_deadline(Duration::ZERO)];
+    tx_client.kuru2_relays = vec![
+        Kuru2Relay::for_test_key(relay_url, 1, 3, 0, true)
+            .with_deadline(Duration::ZERO)
+            .with_rpc(lost_rpc_url),
+    ];
     let mut client = KuruAsyncExecutionClient::new(tx_client, params(&context));
 
     client
@@ -1151,10 +1160,12 @@ fn the_shutdown_sweep_cancels_an_order_whose_relay_reply_was_lost() {
         std::thread::sleep(Duration::from_millis(5));
     };
     assert!(
-        fatal.message().contains("HTTP_ERROR"),
+        fatal.message().contains("HTTP_ERROR")
+            && fatal.message().contains("could not tell whether it ran"),
         "{}",
         fatal.message()
     );
+    lost_rpc_server.join().unwrap();
 
     assert_eq!(client.sweep_after_shutdown().unwrap(), Some(1));
     // Swept once; a second shutdown path finds nothing to do.
@@ -1254,4 +1265,169 @@ fn a_relayed_startup_cancel_the_wrapper_caught_fails_with_its_reason() {
     );
     rpc_server.join().unwrap();
     relay_server.join().unwrap();
+}
+
+/// The intent nonce a test relay whose wallet last saw `LOST_LAST_NONCE` signs
+/// next: past any clock, so it does not depend on when the test runs.
+const LOST_LAST_NONCE: u64 = 5_000_000_000_000;
+
+/// A quote whose Relay connection drops after the request is sent, so the
+/// intent may or may not have gone out, with `rpc` answering the chain reads
+/// that settle it. Returns the client's answers and its health once they
+/// arrive, and the RPC requests made.
+fn quote_with_lost_relay_reply(
+    rpc: Vec<(&'static str, serde_json::Value)>,
+) -> (
+    Vec<KuruOrderEvent>,
+    Result<(), KuruClientError>,
+    Arc<Kuru2Context>,
+    Vec<serde_json::Value>,
+) {
+    use super::relay::tests::dropping_relay;
+    use crate::mock_rpc::mock_rpc;
+
+    let (relay_url, relay_server) = dropping_relay();
+    let (rpc_url, rpc_server) = mock_rpc(rpc);
+    let context = context(&[]);
+    let config = KuruRpcTransactionClientConfig::new(rpc_url.clone(), format!("{:064x}", 1))
+        .with_chain_id(143)
+        .with_fees(100, 2);
+    let mut tx_client = KuruRpcTransactionClient::try_new(config).unwrap();
+    // A deadline of now: settling waits only the block-time margin.
+    tx_client.kuru2_relays = vec![
+        Kuru2Relay::for_test_key(relay_url, 1, 3, LOST_LAST_NONCE, true)
+            .with_deadline(std::time::Duration::ZERO)
+            .with_rpc(rpc_url),
+    ];
+    let mut client = KuruAsyncExecutionClient::new(tx_client, params(&context));
+
+    client
+        .submit_limit(limit("lost", Side::Buy, 0.0206, 1000.0))
+        .unwrap();
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(15);
+    let mut events = Vec::new();
+    let health = loop {
+        events.extend(client.poll_events());
+        let health = client.check_health();
+        if !events.is_empty() || health.is_err() {
+            break health;
+        }
+        assert!(std::time::Instant::now() < deadline, "no answer");
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    };
+    assert_eq!(
+        relay_server.join().unwrap(),
+        1,
+        "the intent is never resent"
+    );
+    let requests = rpc_server.join().unwrap();
+    (events, health, context, requests)
+}
+
+fn last_seen_nonce(nonce: u64) -> serde_json::Value {
+    serde_json::json!({"result": format!("0x{nonce:064x}")})
+}
+
+/// Relay's reply is lost and the wallet never saw the intent's nonce: once
+/// past its deadline it cannot run, so the quote is rejected, its slot is
+/// free again, and the strategy keeps trading.
+#[test]
+fn a_lost_relay_reply_whose_intent_never_ran_rejects_the_quote() {
+    use super::relay::tests::WALLET;
+
+    let (events, health, context, requests) =
+        quote_with_lost_relay_reply(vec![("eth_call", last_seen_nonce(LOST_LAST_NONCE))]);
+
+    health.unwrap();
+    assert!(matches!(
+        &events[..],
+        [KuruOrderEvent::Rejected { internal_order_id, reason, transaction_hash: None, .. }]
+            if internal_order_id.as_str() == "lost"
+                && reason == "Relay reply lost; the intent expired without running"
+    ));
+    assert_eq!(context.free_slots(), usize::from(slots::MAX_SLOTS));
+    assert_eq!(requests[0][0]["to"], WALLET);
+}
+
+/// Relay's reply is lost but the intent ran: its transaction is found by the
+/// wallet's log of its nonce, and the quote is answered from that receipt.
+#[test]
+fn a_lost_relay_reply_whose_intent_ran_is_answered_from_its_receipt() {
+    use crate::evm::hex::hex_data;
+    use serde_json::json;
+
+    let nonce = LOST_LAST_NONCE + 1;
+    let tx_hash = format!("0x{}", "fe".repeat(32));
+    let wallet_log = json!({
+        "topics": ["0xb297136c1c3bba76101123d6e6d6fcb9e67b1a074c9d04a9e8079c12d0d715b1"],
+        "data": format!(
+            "0x{}{}{nonce:064x}",
+            "00".repeat(32),
+            hex::encode(client_order_id_word(&[&InternalOrderId::from("lost")])),
+        ),
+        "transactionHash": tx_hash,
+    });
+    let book = book_log(&[Book {
+        user: ACCOUNT,
+        slot: 0,
+        live: true,
+        is_buy: true,
+        outcome: 2,
+        price: 2_060_000,
+        size: 1000 * MON,
+        order_id: 300,
+        op: 0,
+    }]);
+    let (events, health, context, _) = quote_with_lost_relay_reply(vec![
+        ("eth_call", last_seen_nonce(nonce)),
+        ("eth_blockNumber", json!({"result": "0x200"})),
+        ("eth_getLogs", json!({"result": [wallet_log]})),
+        (
+            "eth_getTransactionReceipt",
+            json!({"result": {
+                "transactionHash": tx_hash,
+                "status": "0x1",
+                "blockNumber": "0x1f0",
+                "logs": [{
+                    "address": MARKET,
+                    "topics": [book.topic0],
+                    "data": hex_data(&book.data),
+                    "logIndex": "0x1",
+                }],
+            }}),
+        ),
+        (
+            "eth_getBlockByNumber",
+            json!({"result": {"timestamp": "0x1"}}),
+        ),
+    ]);
+
+    health.unwrap();
+    assert!(matches!(
+        &events[..],
+        [KuruOrderEvent::Accepted { internal_order_id, venue_order_id, .. }]
+            if internal_order_id.as_str() == "lost" && venue_order_id.as_str() == "300"
+    ));
+    assert_eq!(context.slots().order_in(0), Some(300));
+}
+
+/// A used nonce with no log of the intent cannot be told apart: it stays the
+/// fatal it was, for the shutdown sweep to clean up.
+#[test]
+fn a_lost_relay_reply_that_the_chain_cannot_settle_is_fatal() {
+    use serde_json::json;
+
+    let empty = json!({"result": []});
+    let (events, health, _, _) = quote_with_lost_relay_reply(vec![
+        ("eth_call", last_seen_nonce(LOST_LAST_NONCE + 1)),
+        ("eth_blockNumber", json!({"result": "0x200"})),
+        ("eth_getLogs", empty.clone()),
+        ("eth_getLogs", empty.clone()),
+        ("eth_getLogs", empty),
+    ]);
+
+    assert!(events.is_empty());
+    let error = health.unwrap_err().to_string();
+    assert!(error.contains("TRANSPORT"), "{error}");
+    assert!(error.contains("could not tell whether it ran"), "{error}");
 }

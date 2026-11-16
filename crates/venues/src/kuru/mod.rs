@@ -1127,6 +1127,10 @@ struct SubmittedKuruTransaction {
     action_timing: ActionLifecycleTimestamps,
     gas_limit: u64,
     settled: SettleSignal,
+    /// Set for a KURU2 intent whose Relay reply was lost and which, read from
+    /// the chain once past its deadline, never ran: there is no transaction to
+    /// poll, and its orders are rejected with this reason.
+    never_ran: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -1472,9 +1476,15 @@ fn run_kuru_receipt_worker(
     let mut pending_by_hash = BTreeMap::new();
     let mut pending_hashes = VecDeque::new();
     let mut submitted_disconnected = false;
+    let tracker = SubmittedTracker {
+        params: &params,
+        event_tx: &event_tx,
+        action_timing_tx: &action_timing_tx,
+    };
     loop {
         drain_submitted_kuru_transactions(
             &submitted_rx,
+            &tracker,
             &mut pending_by_hash,
             &mut pending_hashes,
             &mut submitted_disconnected,
@@ -1486,11 +1496,7 @@ fn run_kuru_receipt_worker(
             }
             match submitted_rx.recv_timeout(KURU_ASYNC_RECEIPT_POLL_INTERVAL) {
                 Ok(submitted) => {
-                    pending_hashes.push_back(submitted.tx_hash.clone());
-                    pending_by_hash.insert(
-                        submitted.tx_hash.clone(),
-                        PendingSubmittedKuruTransaction::new(submitted),
-                    );
+                    tracker.track(submitted, &mut pending_by_hash, &mut pending_hashes)
                 }
                 Err(mpsc::RecvTimeoutError::Timeout) => {}
                 Err(mpsc::RecvTimeoutError::Disconnected) => submitted_disconnected = true,
@@ -1615,21 +1621,59 @@ fn retry_or_expire(
     )));
 }
 
+/// Takes each send the receipt poller is handed.
+struct SubmittedTracker<'a> {
+    params: &'a KuruOrderBookParams,
+    event_tx: &'a mpsc::Sender<TimedKuruOrderEvent>,
+    action_timing_tx: &'a mpsc::Sender<TimedActionLifecycle>,
+}
+
+impl SubmittedTracker<'_> {
+    /// Poll `submitted`'s receipt; or, for an intent that never ran, reject
+    /// its orders and settle its slots now, since there is no receipt.
+    fn track(
+        &self,
+        submitted: SubmittedKuruTransaction,
+        pending_by_hash: &mut BTreeMap<String, PendingSubmittedKuruTransaction>,
+        pending_hashes: &mut VecDeque<String>,
+    ) {
+        let Some(reason) = &submitted.never_ran else {
+            pending_hashes.push_back(submitted.tx_hash.clone());
+            pending_by_hash.insert(
+                submitted.tx_hash.clone(),
+                PendingSubmittedKuruTransaction::new(submitted),
+            );
+            return;
+        };
+        for internal_order_id in submitted.pending.internal_order_ids() {
+            let _ = self.action_timing_tx.send(TimedActionLifecycle::new(
+                internal_order_id,
+                submitted.action_timing,
+            ));
+        }
+        let events = match self.params.kuru2() {
+            Some(context) => {
+                v2::events_for_never_ran(&submitted.pending, context, now_timestamp_ns(), reason)
+            }
+            None => Vec::new(),
+        };
+        for event in events {
+            let _ = self.event_tx.send(TimedKuruOrderEvent::untimed(event));
+        }
+        submitted.settled.notify();
+    }
+}
+
 fn drain_submitted_kuru_transactions(
     submitted_rx: &mpsc::Receiver<SubmittedKuruTransaction>,
+    tracker: &SubmittedTracker<'_>,
     pending_by_hash: &mut BTreeMap<String, PendingSubmittedKuruTransaction>,
     pending_hashes: &mut VecDeque<String>,
     submitted_disconnected: &mut bool,
 ) {
     loop {
         match submitted_rx.try_recv() {
-            Ok(submitted) => {
-                pending_hashes.push_back(submitted.tx_hash.clone());
-                pending_by_hash.insert(
-                    submitted.tx_hash.clone(),
-                    PendingSubmittedKuruTransaction::new(submitted),
-                );
-            }
+            Ok(submitted) => tracker.track(submitted, pending_by_hash, pending_hashes),
             Err(mpsc::TryRecvError::Empty) => return,
             Err(mpsc::TryRecvError::Disconnected) => {
                 *submitted_disconnected = true;
@@ -2182,12 +2226,22 @@ impl PendingKuruTransaction {
         reason: impl Into<String>,
         transaction_hash: String,
     ) -> KuruOrderEvent {
+        self.rejected_in(timestamp, reason, Some(transaction_hash))
+    }
+
+    /// [`Self::rejected`], by a transaction if there was one.
+    fn rejected_in(
+        &self,
+        timestamp: Timestamp,
+        reason: impl Into<String>,
+        transaction_hash: Option<String>,
+    ) -> KuruOrderEvent {
         match self.action {
             KuruOnchainAction::Cancel => KuruOrderEvent::CancelRejected {
                 timestamp,
                 internal_order_id: self.internal_order_id.clone(),
                 reason: reason.into(),
-                transaction_hash: Some(transaction_hash),
+                transaction_hash,
             },
             KuruOnchainAction::SubmitLimit
             | KuruOnchainAction::SubmitIoc
@@ -2195,7 +2249,7 @@ impl PendingKuruTransaction {
                 timestamp,
                 internal_order_id: self.internal_order_id.clone(),
                 reason: reason.into(),
-                transaction_hash: Some(transaction_hash),
+                transaction_hash,
             },
         }
     }
