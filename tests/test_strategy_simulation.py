@@ -1381,6 +1381,10 @@ class StrategySimulationTests(unittest.TestCase):
         self.assertEqual(expected_config["simulator"]["instrument"], "HELLOTRADE.BTCUSDCP")
         expected_strategy = json.loads(expected_strategy_path.read_text())
         self.assertEqual(expected_strategy["actors"][0]["baseline_edge_bps"], 0.5)
+        # A quoting grid of its own rather than the venue tick: one step is
+        # 0.06 bps against the 0.5 bps edge, so a reprice moves a meaningful
+        # fraction of it instead of a single tick.
+        self.assertEqual(expected_strategy["actors"][0]["level_spacing"], 0.5)
         self.assertNotIn("level_cancel_ahead_exponent", expected_config["simulator"])
 
         with TemporaryDirectory() as tmp:
@@ -1430,7 +1434,7 @@ class StrategySimulationTests(unittest.TestCase):
             stats = expected_result["instr_stats"]["HELLOTRADE.BTCUSDCP"]
             self.assertEqual(stats["num_submit_rejects"], 3)
             self.assertEqual(stats["num_fills"], 9)
-            self.assertAlmostEqual(stats["pass_volume"], 0.0023166)
+            self.assertAlmostEqual(stats["pass_volume"], 0.00231447)
             self.assertEqual(stats["aggr_volume"], 0.0)
             self.assert_matches_fixture(tmp_path, expected_dir, "actions.csv")
             self.assert_matches_fixture(tmp_path, expected_dir, "responses.csv")
@@ -1450,7 +1454,8 @@ class StrategySimulationTests(unittest.TestCase):
                 self.assertGreaterEqual(float(row["price"]), float(row["best_ask_price"]))
             fills = [row for row in responses if row["response_type"] == "fill"]
             (fill,) = [row for row in fills if row["side"] == "sell"]
-            self.assertEqual(fill["price"], "81664.70000000001")
+            # On the 0.5 quoting grid, not the 0.1 venue tick.
+            self.assertEqual(fill["price"], "81665")
             self.assertEqual(fill["quantity"], "0.0002")
             self.assertEqual(fill["remaining_quantity"], "0.0008")
             bids = [row for row in fills if row["side"] == "buy"]
