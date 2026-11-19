@@ -200,9 +200,16 @@ Each key has its own nonce sequence, so N keys allow N calls in flight.
   ambiguous: Relay may have broadcast the intent. Resending could land it
   twice (see below), so the key's worker settles it from the chain instead
   (`lost_intent.rs`).
-- It waits until the intent's deadline plus 2 s for block time has passed.
-  After that the intent can no longer run. The other keys keep sending.
-- It reads the trading wallet's `lastSeenOrderNonce`:
+- It waits until the intent's deadline plus 2 s for block time has passed on
+  this host's clock. The other keys keep sending.
+- That clock is not proof. A node behind the chain may not yet have the block
+  the intent landed in, and would read as if it never ran. So the worker
+  then reads the node's `finalized` block until one is stamped strictly
+  after the deadline (up to 10 s more), and pins every read below to that
+  block. It holds every block the intent could have landed in, and a
+  load-balanced node that lacks it errors rather than answering from an
+  older view.
+- It reads the trading wallet's `lastSeenOrderNonce` at that block:
   - Below the intent's nonce: it never ran. Every leg is rejected with
     `Relay reply lost; the intent expired without running`, and its slots
     settle as before. An intent that ran and failed rolls its nonce back with
@@ -210,12 +217,14 @@ Each key has its own nonce sequence, so N keys allow N calls in flight.
   - Otherwise: the wallet logs each intent it runs, with
     `(market, clientOrderId, nonce)` as data (topic `0xb297136c…`, read from
     mainnet receipts). The worker finds the log with the intent's nonce and
-    `clientOrderId` in the last 300 blocks and polls that transaction's
-    receipt, which answers the call as usual.
-- If neither settles it (a used nonce with no such log, or a failed read),
-  it is fatal, as before, and the [shutdown sweep](#shutdown-sweep) cleans up.
-- The key sends nothing else meanwhile, at most about 12 s, so its next
-  intent cannot land first.
+    `clientOrderId` in the 300 blocks up to that block and polls that
+    transaction's receipt, which answers the call as usual.
+- If none of that settles it (no finalized block past the deadline within
+  10 s, a used nonce with no such log, or a failed read), it is fatal, as
+  before, and the [shutdown sweep](#shutdown-sweep) cleans up.
+- The key sends nothing else meanwhile, so its next intent cannot land
+  first. That is usually about 12 s. On a lagging or slow node it can reach
+  about 22 s plus the reads, each capped at 5 s.
 
 ## Shutdown Sweep
 

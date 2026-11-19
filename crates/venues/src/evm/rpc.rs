@@ -168,9 +168,20 @@ impl JsonRpc {
 
     /// `eth_call` against `to` at the latest block.
     pub(crate) fn eth_call(&self, to: &str, data: &[u8]) -> Result<Vec<u8>, EvmError> {
+        self.eth_call_at(to, data, "latest")
+    }
+
+    /// `eth_call` against `to` at `block`: a tag such as `"latest"`, or a
+    /// hex block number.
+    pub(crate) fn eth_call_at(
+        &self,
+        to: &str,
+        data: &[u8],
+        block: &str,
+    ) -> Result<Vec<u8>, EvmError> {
         let result: String = self.call(
             "eth_call",
-            json!([{"to": to, "data": hex_data(data)}, "latest"]),
+            json!([{"to": to, "data": hex_data(data)}, block]),
         )?;
         decode_hex_data(&result)
     }

@@ -1133,7 +1133,7 @@ fn the_shutdown_sweep_cancels_an_order_whose_relay_reply_was_lost() {
     let (rpc_url, rpc_server) = mock_rpc(rpc);
     // The worker's read of whether the intent ran fails, so it stays fatal.
     let (lost_rpc_url, lost_rpc_server) = mock_rpc(vec![(
-        "eth_call",
+        "eth_getBlockByNumber",
         json!({"error": {"code": -32000, "message": "upstream unavailable"}}),
     )]);
     let context = context(&[]);
@@ -1328,6 +1328,17 @@ fn last_seen_nonce(nonce: u64) -> serde_json::Value {
     serde_json::json!({"result": format!("0x{nonce:064x}")})
 }
 
+/// The node's finalized block, stamped after any deadline a test signs, so
+/// the lost intent's chain reads are pinned to it.
+const LOST_ANCHOR: &str = "0x200";
+
+fn finalized_past_deadline() -> (&'static str, serde_json::Value) {
+    (
+        "eth_getBlockByNumber",
+        serde_json::json!({"result": {"number": LOST_ANCHOR, "timestamp": "0xffffffff"}}),
+    )
+}
+
 /// Relay's reply is lost and the wallet never saw the intent's nonce: once
 /// past its deadline it cannot run, so the quote is rejected, its slot is
 /// free again, and the strategy keeps trading.
@@ -1335,8 +1346,10 @@ fn last_seen_nonce(nonce: u64) -> serde_json::Value {
 fn a_lost_relay_reply_whose_intent_never_ran_rejects_the_quote() {
     use super::relay::tests::WALLET;
 
-    let (events, health, context, requests) =
-        quote_with_lost_relay_reply(vec![("eth_call", last_seen_nonce(LOST_LAST_NONCE))]);
+    let (events, health, context, requests) = quote_with_lost_relay_reply(vec![
+        finalized_past_deadline(),
+        ("eth_call", last_seen_nonce(LOST_LAST_NONCE)),
+    ]);
 
     health.unwrap();
     assert!(matches!(
@@ -1346,7 +1359,8 @@ fn a_lost_relay_reply_whose_intent_never_ran_rejects_the_quote() {
                 && reason == "Relay reply lost; the intent expired without running"
     ));
     assert_eq!(context.free_slots(), usize::from(slots::MAX_SLOTS));
-    assert_eq!(requests[0][0]["to"], WALLET);
+    assert_eq!(requests[1][0]["to"], WALLET);
+    assert_eq!(requests[1][1], LOST_ANCHOR);
 }
 
 /// Relay's reply is lost but the intent ran: its transaction is found by the
@@ -1379,8 +1393,8 @@ fn a_lost_relay_reply_whose_intent_ran_is_answered_from_its_receipt() {
         op: 0,
     }]);
     let (events, health, context, _) = quote_with_lost_relay_reply(vec![
+        finalized_past_deadline(),
         ("eth_call", last_seen_nonce(nonce)),
-        ("eth_blockNumber", json!({"result": "0x200"})),
         ("eth_getLogs", json!({"result": [wallet_log]})),
         (
             "eth_getTransactionReceipt",
@@ -1419,8 +1433,8 @@ fn a_lost_relay_reply_that_the_chain_cannot_settle_is_fatal() {
 
     let empty = json!({"result": []});
     let (events, health, _, _) = quote_with_lost_relay_reply(vec![
+        finalized_past_deadline(),
         ("eth_call", last_seen_nonce(LOST_LAST_NONCE + 1)),
-        ("eth_blockNumber", json!({"result": "0x200"})),
         ("eth_getLogs", empty.clone()),
         ("eth_getLogs", empty.clone()),
         ("eth_getLogs", empty),
