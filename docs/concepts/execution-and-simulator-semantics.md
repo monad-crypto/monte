@@ -107,6 +107,9 @@ Cancels:
   `request.timestamp + cancel_latency_to_md_ms`.
 - Arriving before a pending submit is visible: the submit is removed and
   `CancelAccepted` is emitted.
+  A strategy on a Kuru, KURU2 or Perpl instrument never sends one: as live, it
+  waits for the ack (see
+  [Order Management](order-management.md#one-cancel-in-flight)).
 - Unknown order at request time: `CancelRejected` immediately.
 - Order gone before the cancel arrives: `CancelRejected` at cancel visibility
   time.

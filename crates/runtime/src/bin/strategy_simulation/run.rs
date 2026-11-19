@@ -564,6 +564,14 @@ fn runtime_options(spec: &SimulationSpec) -> RuntimeBuildOptions {
     for (instrument, tick_size) in &spec.tick_sizes {
         options = options.with_tick_size(instrument.clone(), *tick_size);
     }
+    // Cancel each simulated instrument the way its live venue does: Kuru,
+    // KURU2 and Perpl only by the venue order ID an ack carries.
+    for simulator in &spec.simulators {
+        options = options.with_cancel_identifier_for_instrument(
+            simulator.instrument.clone(),
+            algo_mm_runtime::cancel_identifier_for_instrument(&simulator.instrument),
+        );
+    }
     options
 }
 

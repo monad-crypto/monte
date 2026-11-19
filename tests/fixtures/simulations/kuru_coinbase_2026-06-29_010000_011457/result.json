@@ -1,22 +1,22 @@
 {
-  "closed_usd": 60.851877805365994,
+  "closed_usd": 60.85987780536599,
   "instr_stats": {
     "KURU.MONUSDC": {
-      "aggr_volume": 13000.0,
+      "aggr_volume": 12000.0,
       "ending_mark_price": 0.018755,
       "ending_position": -3244.5174890000003,
       "max_position": 0.0,
       "min_position": -3615.596446,
-      "num_cancel_attempts": 194,
-      "num_cancel_rejects": 0,
-      "num_cancel_successes": 190,
-      "num_fills": 29,
-      "num_submit_attempts": 217,
+      "num_cancel_attempts": 184,
+      "num_cancel_rejects": 3,
+      "num_cancel_successes": 181,
+      "num_fills": 27,
+      "num_submit_attempts": 206,
       "num_submit_rejects": 0,
-      "num_submit_successes": 217,
-      "pass_volume": 13755.482511,
-      "volume": 26755.482511
+      "num_submit_successes": 206,
+      "pass_volume": 12755.482511,
+      "volume": 24755.482511
     }
   },
-  "pnl": 0.0009522991709829398
+  "pnl": 0.008952299170978506
 }

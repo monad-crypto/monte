@@ -582,6 +582,17 @@ fn cancel_identifier_for_venue(venue: &VenueConfig) -> CancelOrderIdentifier {
     }
 }
 
+/// The cancel rule for an instrument, by its venue prefix, as
+/// [`cancel_identifier_for_venue`] gives it for a live venue config. Strategy
+/// simulation applies it to each simulated instrument, so a simulated Kuru,
+/// KURU2 or Perpl order, like a live one, cannot be cancelled before its ack.
+pub fn cancel_identifier_for_instrument(instrument: &InstrumentId) -> CancelOrderIdentifier {
+    match instrument.as_str().split_once('.').map(|(venue, _)| venue) {
+        Some("KURU" | "KURU2" | "PERPL") => CancelOrderIdentifier::VenueOrderId,
+        _ => CancelOrderIdentifier::InternalOrderId,
+    }
+}
+
 pub fn build_kuru_market(venue_config: &VenueConfig) -> Result<KuruMarket, RuntimeBuildError> {
     let venue = ensure_kuru_venue(venue_config)?;
     let instrument = venue
@@ -851,6 +862,29 @@ fn ensure_kuru_venue(venue: &VenueConfig) -> Result<&KuruVenueConfig, RuntimeBui
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn simulated_instruments_cancel_as_their_live_venue_does() {
+        for venue_order_id in ["KURU.MONUSDC", "KURU2.MONUSDC", "PERPL.MONAUSDP"] {
+            assert_eq!(
+                cancel_identifier_for_instrument(&InstrumentId::from(venue_order_id)),
+                CancelOrderIdentifier::VenueOrderId,
+                "{venue_order_id}"
+            );
+        }
+        for internal in [
+            "CRYSTAL.MONUSDC",
+            "HELLOTRADE.BTCUSD",
+            "BINANCE.MONUSDTP",
+            "MONUSDC",
+        ] {
+            assert_eq!(
+                cancel_identifier_for_instrument(&InstrumentId::from(internal)),
+                CancelOrderIdentifier::InternalOrderId,
+                "{internal}"
+            );
+        }
+    }
     use algo_mm_core::{InternalOrderId, Side, VenueOrderId};
     use algo_mm_engine::KuruTradeOrderUpdate;
     use algo_mm_feed::{BlockchainAttrs, BookUpdate, OrderBookUpdate, TradeUpdate};

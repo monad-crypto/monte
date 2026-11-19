@@ -540,20 +540,22 @@ class StrategySimulationTests(unittest.TestCase):
             )
             self.assert_summary_pnl_identity(result.summary)
             stats = result.summary["instr_stats"]["KURU.MONUSDC"]
-            self.assertEqual(stats["num_submit_attempts"], 217)
-            self.assertEqual(stats["num_cancel_successes"], 190)
-            self.assertEqual(stats["num_fills"], 29)
+            self.assertEqual(stats["num_submit_attempts"], 206)
+            self.assertEqual(stats["num_cancel_successes"], 181)
+            self.assertEqual(stats["num_fills"], 27)
             self.assertEqual(stats["ending_position"], -3_244.5174890000003)
             self.assertEqual(stats["ending_mark_price"], 0.018755)
-            self.assertAlmostEqual(result.summary["pnl"], 0.0009522991709829398)
+            self.assertAlmostEqual(result.summary["pnl"], 0.008952299170978506)
             self.assert_matches_path(output.actions_csv, expected_dir / "actions.csv")
             self.assert_matches_path(output.responses_csv, expected_dir / "responses.csv")
             self.assert_matches_path(output.states_csv_path, expected_dir / "states.csv")
             with output.actions_csv.open() as handle:
                 action_rows = list(csv.DictReader(handle))
+            # KURU cancels by venue order ID, so an order waiting for its ack
+            # is left alone and the Quoter reconsiders when the ack arrives.
             self.assertEqual(
                 {row["trigger_type"] for row in action_rows},
-                {"market_data", "fill"},
+                {"market_data", "fill", "accepted"},
             )
             submit_ids = [
                 row["internal_order_id"]
@@ -573,9 +575,9 @@ class StrategySimulationTests(unittest.TestCase):
             with output.responses_csv.open() as handle:
                 response_rows = list(csv.DictReader(handle))
             response_types = [row["response_type"] for row in response_rows]
-            self.assertEqual(response_types.count("accepted"), 217)
-            self.assertEqual(response_types.count("cancel_accepted"), 190)
-            self.assertEqual(response_types.count("fill"), 29)
+            self.assertEqual(response_types.count("accepted"), 206)
+            self.assertEqual(response_types.count("cancel_accepted"), 181)
+            self.assertEqual(response_types.count("fill"), 27)
             accepted = next(
                 row for row in response_rows if row["response_type"] == "accepted"
             )
@@ -786,9 +788,9 @@ class StrategySimulationTests(unittest.TestCase):
             moves,
             {
                 (0, 3): 2,  # the opening ladders
-                (1, 0): 6,  # out by one, or a sell pulled at iterations_max
-                (0, 1): 8,  # back in from num_levels - 1, or a refill
-                (1, 1): 21,  # in by one from a full ladder
+                (1, 0): 7,  # out by one, or a sell pulled at iterations_max
+                (0, 1): 9,  # back in from num_levels - 1, or a refill
+                (1, 1): 20,  # in by one from a full ladder
                 (2, 1): 3,  # out by two from a full ladder
                 (2, 2): 1,  # in by two
                 (2, 3): 2,  # every order stale: rebuilt
@@ -800,7 +802,7 @@ class StrategySimulationTests(unittest.TestCase):
             row["actor_id"] for row in action_rows if row["action_type"] == "cancel"
         )
         self.assertEqual(cancels[depth_id], 39)
-        self.assertEqual(sum(cancels.values()) - cancels[depth_id], 195)
+        self.assertEqual(sum(cancels.values()) - cancels[depth_id], 185)
 
     def test_a_paused_strategy_resumes_at_its_pnl_mark_resume_deadline(self) -> None:
         """The run starts paused until Coinbase's midpoint is valid, then waits
@@ -1072,9 +1074,11 @@ class StrategySimulationTests(unittest.TestCase):
             self.assertEqual({row["actor_type"] for row in action_rows}, {"Quoter"})
             self.assertEqual({row["prod_strategy_id"] for row in action_rows}, {"0"})
             self.assertEqual({row["instrument"] for row in action_rows}, {"PERPL.MONAUSDP"})
+            # Perpl cancels by venue order ID, so an order waiting for its ack
+            # is left alone and the Quoter reconsiders when the ack arrives.
             self.assertEqual(
                 {row["trigger_type"] for row in action_rows},
-                {"market_data", "fill"},
+                {"market_data", "fill", "accepted"},
             )
             self.assertEqual(
                 [
@@ -1190,12 +1194,12 @@ class StrategySimulationTests(unittest.TestCase):
             expected_result = self.load_result_fixture(expected_dir, completed.stdout)
             self.assert_summary_pnl_identity(expected_result)
             stats = expected_result["instr_stats"]["KURU.MONUSDC"]
-            self.assertEqual(stats["num_submit_attempts"], 1022)
-            self.assertEqual(stats["num_cancel_successes"], 1009)
-            self.assertEqual(stats["num_fills"], 24)
-            self.assertEqual(stats["ending_position"], -113_332.436153)
+            self.assertEqual(stats["num_submit_attempts"], 641)
+            self.assertEqual(stats["num_cancel_successes"], 623)
+            self.assertEqual(stats["num_fills"], 28)
+            self.assertEqual(stats["ending_position"], -107_191.660946)
             self.assertEqual(stats["ending_mark_price"], 0.0188635)
-            self.assertAlmostEqual(expected_result["pnl"], -7.5842082847461825)
+            self.assertAlmostEqual(expected_result["pnl"], -7.120466057433077)
             self.assert_matches_fixture(tmp_path, expected_dir, "actions.csv")
             self.assert_matches_fixture(tmp_path, expected_dir, "responses.csv")
             self.assert_matches_fixture(tmp_path, expected_dir, "states.csv")
@@ -1304,25 +1308,25 @@ class StrategySimulationTests(unittest.TestCase):
                 expected_summary["strategies"]["edge_3"]["instr_stats"]["KURU.MONUSDC"][
                     "num_submit_attempts"
                 ],
-                172,
+                113,
             )
             self.assertEqual(
                 expected_summary["strategies"]["edge_3_prop_improve_0_2"]["instr_stats"][
                     "KURU.MONUSDC"
                 ]["num_submit_attempts"],
-                125,
+                96,
             )
             self.assertEqual(
                 expected_summary["strategies"]["edge_3_submit_then_cancel"]["instr_stats"][
                     "KURU.MONUSDC"
                 ]["num_submit_attempts"],
-                129,
+                113,
             )
             self.assertEqual(
                 expected_summary["strategies"]["edge_5"]["instr_stats"]["KURU.MONUSDC"][
                     "num_submit_attempts"
                 ],
-                236,
+                160,
             )
             for case_name in [
                 "edge_3",

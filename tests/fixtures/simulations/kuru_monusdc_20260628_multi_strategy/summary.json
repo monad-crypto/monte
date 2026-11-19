@@ -1,114 +1,114 @@
 {
   "strategies": {
     "edge_3": {
-      "pnl": -2.5869320777521807,
-      "closed_usd": 2005.432504188718,
+      "closed_usd": 2020.4968905738363,
       "instr_stats": {
         "KURU.MONUSDC": {
-          "ending_position": -106690.36907,
-          "num_fills": 14,
-          "volume": 106690.36907,
-          "pass_volume": 43478.36907000001,
-          "aggr_volume": 63212.0,
-          "num_submit_attempts": 172,
-          "num_submit_rejects": 0,
-          "num_submit_successes": 171,
-          "num_cancel_attempts": 164,
-          "num_cancel_rejects": 0,
-          "num_cancel_successes": 161,
-          "min_position": -106690.36907,
+          "aggr_volume": 63211.0,
+          "ending_mark_price": 0.018821,
+          "ending_position": -107496.178817,
           "max_position": 0.0,
-          "ending_mark_price": 0.018821
+          "min_position": -107496.178817,
+          "num_cancel_attempts": 105,
+          "num_cancel_rejects": 3,
+          "num_cancel_successes": 101,
+          "num_fills": 14,
+          "num_submit_attempts": 113,
+          "num_submit_rejects": 0,
+          "num_submit_successes": 112,
+          "pass_volume": 44285.17881700001,
+          "volume": 107496.178817
         }
-      }
+      },
+      "pnl": -2.6886909409208783
     },
     "edge_3_clone": {
-      "pnl": -2.5869320777521807,
-      "closed_usd": 2005.432504188718,
+      "closed_usd": 2020.4968905738363,
       "instr_stats": {
         "KURU.MONUSDC": {
-          "ending_position": -106690.36907,
-          "num_fills": 14,
-          "volume": 106690.36907,
-          "pass_volume": 43478.36907000001,
-          "aggr_volume": 63212.0,
-          "num_submit_attempts": 172,
-          "num_submit_rejects": 0,
-          "num_submit_successes": 171,
-          "num_cancel_attempts": 164,
-          "num_cancel_rejects": 0,
-          "num_cancel_successes": 161,
-          "min_position": -106690.36907,
+          "aggr_volume": 63211.0,
+          "ending_mark_price": 0.018821,
+          "ending_position": -107496.178817,
           "max_position": 0.0,
-          "ending_mark_price": 0.018821
+          "min_position": -107496.178817,
+          "num_cancel_attempts": 105,
+          "num_cancel_rejects": 3,
+          "num_cancel_successes": 101,
+          "num_fills": 14,
+          "num_submit_attempts": 113,
+          "num_submit_rejects": 0,
+          "num_submit_successes": 112,
+          "pass_volume": 44285.17881700001,
+          "volume": 107496.178817
         }
-      }
+      },
+      "pnl": -2.6886909409208783
     },
     "edge_3_prop_improve_0_2": {
-      "pnl": -2.8687159409209926,
-      "closed_usd": 2208.545686573836,
+      "closed_usd": 2020.4968905738363,
       "instr_stats": {
         "KURU.MONUSDC": {
-          "ending_position": -117497.178817,
-          "num_fills": 16,
-          "volume": 117497.178817,
-          "pass_volume": 34285.178817,
-          "aggr_volume": 83212.0,
-          "num_submit_attempts": 125,
-          "num_submit_rejects": 0,
-          "num_submit_successes": 124,
-          "num_cancel_attempts": 117,
-          "num_cancel_rejects": 0,
-          "num_cancel_successes": 112,
-          "min_position": -117497.178817,
+          "aggr_volume": 73211.0,
+          "ending_mark_price": 0.018821,
+          "ending_position": -107496.178817,
           "max_position": 0.0,
-          "ending_mark_price": 0.018821
+          "min_position": -107496.178817,
+          "num_cancel_attempts": 89,
+          "num_cancel_rejects": 4,
+          "num_cancel_successes": 84,
+          "num_fills": 14,
+          "num_submit_attempts": 96,
+          "num_submit_rejects": 0,
+          "num_submit_successes": 95,
+          "pass_volume": 34285.17881700001,
+          "volume": 107496.178817
         }
-      }
+      },
+      "pnl": -2.6886909409208783
     },
     "edge_3_submit_then_cancel": {
-      "pnl": -2.7735659409208893,
       "closed_usd": 2084.3093105738362,
       "instr_stats": {
         "KURU.MONUSDC": {
-          "ending_position": -110891.178817,
-          "num_fills": 14,
-          "volume": 110891.178817,
-          "pass_volume": 54285.178817,
           "aggr_volume": 56606.0,
-          "num_submit_attempts": 129,
-          "num_submit_rejects": 0,
-          "num_submit_successes": 128,
-          "num_cancel_attempts": 119,
-          "num_cancel_rejects": 0,
-          "num_cancel_successes": 116,
-          "min_position": -110891.178817,
+          "ending_mark_price": 0.018821,
+          "ending_position": -110891.178817,
           "max_position": 0.0,
-          "ending_mark_price": 0.018821
+          "min_position": -110891.178817,
+          "num_cancel_attempts": 102,
+          "num_cancel_rejects": 1,
+          "num_cancel_successes": 100,
+          "num_fills": 14,
+          "num_submit_attempts": 113,
+          "num_submit_rejects": 0,
+          "num_submit_successes": 112,
+          "pass_volume": 54285.178817,
+          "volume": 110891.178817
         }
-      }
+      },
+      "pnl": -2.7735659409208893
     },
     "edge_5": {
-      "pnl": -0.7481288366716399,
-      "closed_usd": 1548.2869966859714,
+      "closed_usd": 1612.8454946859713,
       "instr_stats": {
         "KURU.MONUSDC": {
-          "ending_position": -82303.550583,
-          "num_fills": 12,
-          "volume": 82303.550583,
-          "pass_volume": 19151.550583,
-          "aggr_volume": 63152.0,
-          "num_submit_attempts": 236,
-          "num_submit_rejects": 0,
-          "num_submit_successes": 234,
-          "num_cancel_attempts": 230,
-          "num_cancel_rejects": 0,
-          "num_cancel_successes": 227,
-          "min_position": -82303.550583,
+          "aggr_volume": 66577.0,
+          "ending_mark_price": 0.018821,
+          "ending_position": -85728.550583,
           "max_position": 0.0,
-          "ending_mark_price": 0.018821
+          "min_position": -85728.550583,
+          "num_cancel_attempts": 154,
+          "num_cancel_rejects": 2,
+          "num_cancel_successes": 150,
+          "num_fills": 12,
+          "num_submit_attempts": 160,
+          "num_submit_rejects": 0,
+          "num_submit_successes": 158,
+          "pass_volume": 19151.550583,
+          "volume": 85728.550583
         }
-      }
+      },
+      "pnl": -0.6515558366718324
     }
   }
 }
