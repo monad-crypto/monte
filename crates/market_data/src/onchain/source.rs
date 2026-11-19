@@ -199,6 +199,36 @@ impl LogSource for RpcLogSource {
 pub(crate) struct ClickHouseLogSource {
     clickhouse: crate::clickhouse::ClickHouseClient,
     blocks: RpcLogSource,
+    /// Headers from the mirror's `blocks` table, so a backfill makes no
+    /// JSON-RPC round trip per header; JSON-RPC answers only what it lacks.
+    headers: RefCell<BTreeMap<u64, BlockRef>>,
+}
+
+/// Headers kept from the mirror: a few `BATCH_BLOCKS` batches.
+const CLICKHOUSE_HEADER_CACHE_LIMIT: usize = 50_000;
+
+impl ClickHouseLogSource {
+    async fn load_headers(&self, from: u64, to: u64) -> Result<()> {
+        let rows = self.clickhouse.block_headers(from, to).await?;
+        let mut headers = self.headers.borrow_mut();
+        for row in rows {
+            let timestamp_ns = i64::try_from(row.timestamp_s)?
+                .checked_mul(1_000_000_000)
+                .context("block timestamp overflows nanoseconds")?;
+            headers.insert(
+                row.number,
+                BlockRef {
+                    number: row.number,
+                    hash: row.hash,
+                    timestamp_ns,
+                },
+            );
+        }
+        while headers.len() > CLICKHOUSE_HEADER_CACHE_LIMIT {
+            headers.pop_first();
+        }
+        Ok(())
+    }
 }
 
 impl ClickHouseLogSource {
@@ -206,6 +236,7 @@ impl ClickHouseLogSource {
         Self {
             clickhouse,
             blocks: RpcLogSource::new(rpc),
+            headers: RefCell::new(BTreeMap::new()),
         }
     }
 }
@@ -278,11 +309,21 @@ impl LogSource for ClickHouseLogSource {
     }
 
     async fn block(&self, number: u64) -> Result<BlockRef> {
+        if let Some(block) = self.headers.borrow().get(&number) {
+            return Ok(block.clone());
+        }
+        self.load_headers(number, number).await?;
+        if let Some(block) = self.headers.borrow().get(&number) {
+            return Ok(block.clone());
+        }
         self.blocks.block(number).await
     }
 
     async fn prefetch_blocks(&self, from: u64, to: u64) -> Result<()> {
-        self.blocks.prefetch_blocks(from, to).await
+        if to >= from {
+            self.load_headers(from, to).await?;
+        }
+        Ok(())
     }
 }
 
@@ -336,5 +377,99 @@ mod tests {
                 .to_string();
             assert!(error.contains("address"), "{error}");
         }
+    }
+
+    /// A stand-in ClickHouse that answers every query with `rows` (JSONEachRow
+    /// lines) and counts the queries it served.
+    async fn mirror(
+        rows: &'static str,
+    ) -> (String, std::sync::Arc<std::sync::atomic::AtomicUsize>) {
+        use std::sync::atomic::Ordering;
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}/", listener.local_addr().unwrap());
+        let served = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let counter = served.clone();
+        tokio::spawn(async move {
+            while let Ok((mut socket, _)) = listener.accept().await {
+                let mut buffer = [0_u8; 8192];
+                let _ = socket.read(&mut buffer).await;
+                let response = format!(
+                    "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{rows}",
+                    rows.len()
+                );
+                let _ = socket.write_all(response.as_bytes()).await;
+                let _ = socket.shutdown().await;
+                counter.fetch_add(1, Ordering::SeqCst);
+            }
+        });
+        (url, served)
+    }
+
+    /// An RPC endpoint nothing listens on: any header read over JSON-RPC fails.
+    fn unreachable_rpc() -> EvmRpcClient {
+        EvmRpcClient::new("http://127.0.0.1:9".to_owned(), None, 1).unwrap()
+    }
+
+    #[tokio::test]
+    async fn a_prefetched_range_serves_headers_from_the_mirror_without_rpc() {
+        use std::sync::atomic::Ordering;
+
+        let (url, served) = mirror(concat!(
+            r#"{"number":10,"hash":"0xa","timestamp_s":100}"#,
+            "\n",
+            r#"{"number":11,"hash":"0xb","timestamp_s":100}"#,
+            "\n",
+            r#"{"number":12,"hash":"0xc","timestamp_s":101}"#,
+            "\n",
+        ))
+        .await;
+        let source = ClickHouseLogSource::new(
+            crate::clickhouse::ClickHouseClient::new(&url, 5).unwrap(),
+            unreachable_rpc(),
+        );
+
+        source.prefetch_blocks(10, 12).await.unwrap();
+        let block = source.block(11).await.unwrap();
+
+        assert_eq!(
+            block,
+            BlockRef {
+                number: 11,
+                hash: "0xb".to_owned(),
+                timestamp_ns: 100_000_000_000
+            }
+        );
+        assert_eq!(
+            source.block(12).await.unwrap().timestamp_ns,
+            101_000_000_000
+        );
+        assert_eq!(
+            served.load(Ordering::SeqCst),
+            1,
+            "one query for the whole range"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_header_outside_the_prefetch_is_read_from_the_mirror() {
+        use std::sync::atomic::Ordering;
+
+        let (url, served) = mirror(concat!(
+            r#"{"number":42,"hash":"0x2a","timestamp_s":7}"#,
+            "\n"
+        ))
+        .await;
+        let source = ClickHouseLogSource::new(
+            crate::clickhouse::ClickHouseClient::new(&url, 5).unwrap(),
+            unreachable_rpc(),
+        );
+
+        let block = source.block(42).await.unwrap();
+
+        assert_eq!(block.hash, "0x2a");
+        assert_eq!(block.timestamp_ns, 7_000_000_000);
+        assert_eq!(served.load(Ordering::SeqCst), 1);
     }
 }
