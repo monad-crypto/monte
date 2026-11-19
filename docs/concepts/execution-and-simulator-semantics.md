@@ -107,12 +107,18 @@ Cancels:
   `request.timestamp + cancel_latency_to_md_ms`.
 - Arriving before a pending submit is visible: the submit is removed and
   `CancelAccepted` is emitted.
-  A strategy on a Kuru, KURU2 or Perpl instrument never sends one: as live, it
-  waits for the ack (see
-  [Order Management](order-management.md#one-cancel-in-flight)).
+  The simulator takes such a cancel on any instrument. Strategy simulation
+  never sends one on a Kuru, KURU2 or Perpl instrument, because its runtime
+  options give each simulated instrument its live venue's cancel rule (see
+  [Order Management](order-management.md#one-cancel-in-flight)). Another
+  harness gets the same rule only when it sets it.
 - Unknown order at request time: `CancelRejected` immediately.
 - Order gone before the cancel arrives: `CancelRejected` at cancel visibility
   time.
+- An order that has fully filled is refused with the already-filled reason
+  (`ORDER_ALREADY_FILLED_REASON`), as a live venue refuses it, so the order
+  manager waits in `PendingFill` for the fill. Any other order that is not
+  live is refused as `unknown_simulated_order`.
 
 Modifies (a new order with its own internal order ID and the old order's
 exchange order ID):

@@ -7,8 +7,8 @@ use algo_mm_core::{
 use algo_mm_engine::{BookSnapshot, KuruTradeOrderUpdate, MarketDataUpdate, PerplSourceEventType};
 use algo_mm_execution::{
     CANCEL_BATCH_ROLLBACK_REASON, CancelOrderRequest, ExecutionVenue, FillLiquidity, Gateway,
-    GenericCancel, GenericOrder, GenericReplace, OrderEvent, REPLACED_ORDER_GONE_REASON,
-    ReplaceOrderRequest, SubmitOrderRequest,
+    GenericCancel, GenericOrder, GenericReplace, ORDER_ALREADY_FILLED_REASON, OrderEvent,
+    REPLACED_ORDER_GONE_REASON, ReplaceOrderRequest, SubmitOrderRequest,
 };
 use algo_mm_feed::{
     BookOrder, BookUpdate, CrossingEvidence, FeedBookLevel, MultiLevelBookUpdate, OrderBookUpdate,
@@ -1047,6 +1047,45 @@ fn cancel_accepts_when_market_data_reaches_cancel_latency() {
         }]
     );
     assert!(simulator.live_order(&local_order_id).is_none());
+}
+
+/// A live venue refuses a cancel of a filled order as already filled, so the
+/// order manager waits for the fill rather than taking the order as resting.
+#[test]
+fn cancel_of_a_filled_order_is_rejected_as_already_filled() {
+    let mut simulator = simulator_with_resting_bid(0);
+    simulator.on_trade_update(
+        &InstrumentId::from("KURU.MONUSDC"),
+        &TradeUpdate::new(2, Side::Sell, 100.0, 10.0),
+    );
+    simulator.poll_order_events();
+
+    simulator
+        .cancel_order(
+            3,
+            GenericCancel::new(InternalOrderId::from("local-1"), None),
+        )
+        .unwrap();
+    simulator
+        .cancel_order(
+            3,
+            GenericCancel::new(InternalOrderId::from("local-9"), None),
+        )
+        .unwrap();
+    let events = simulator.poll_order_events();
+    assert!(
+        matches!(
+            events.as_slice(),
+            [
+                OrderEvent::CancelRejected { internal_order_id: filled, reason: filled_reason, .. },
+                OrderEvent::CancelRejected { internal_order_id: unknown, reason: unknown_reason, .. },
+            ] if filled.as_str() == "local-1"
+                && filled_reason == ORDER_ALREADY_FILLED_REASON
+                && unknown.as_str() == "local-9"
+                && unknown_reason == "unknown_simulated_order"
+        ),
+        "{events:?}"
+    );
 }
 
 /// A resting bid `local-1` at 100 for 10, accepted at 1.

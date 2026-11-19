@@ -173,6 +173,9 @@ pub struct OrderBookExchangeSimulator {
     pending_replaces: Vec<PendingReplace>,
     pending_order_events: Vec<PendingOrderEvent>,
     live_orders: BTreeMap<InternalOrderId, SimulatedOrder>,
+    /// Our orders that have fully filled, so a later cancel of one is refused
+    /// as already filled, not as unknown.
+    filled_orders: BTreeSet<InternalOrderId>,
     real_queues: BTreeMap<LevelKey, VecDeque<OrderId>>,
     real_order_locations: BTreeMap<OrderId, LevelKey>,
     real_orders: BTreeMap<OrderId, RealOrderState>,
@@ -212,6 +215,7 @@ impl OrderBookExchangeSimulator {
             pending_replaces: Vec::new(),
             pending_order_events: Vec::new(),
             live_orders: BTreeMap::new(),
+            filled_orders: BTreeSet::new(),
             real_queues: BTreeMap::new(),
             real_order_locations: BTreeMap::new(),
             real_orders: BTreeMap::new(),
@@ -409,7 +413,7 @@ impl OrderBookExchangeSimulator {
                 cancel,
             });
         } else {
-            let reject_reason = RejectReason::UnknownSimulatedOrder;
+            let reject_reason = self.gone_order_cancel_reject_reason(&cancel.local_order_id);
             if self.retain_logs {
                 self.order_log
                     .push(SimulatedOrderLogRecord::cancel_rejected(
@@ -1124,6 +1128,7 @@ impl OrderBookExchangeSimulator {
         }
         if fully_filled {
             self.live_orders.remove(local_order_id);
+            self.filled_orders.insert(local_order_id.clone());
             self.remove_pending_cancels_for(local_order_id);
         }
         fill_quantity
@@ -1547,7 +1552,8 @@ impl OrderBookExchangeSimulator {
                 transaction_hash: None,
             });
         } else {
-            let reject_reason = RejectReason::UnknownSimulatedOrder;
+            let reject_reason =
+                self.gone_order_cancel_reject_reason(&pending.cancel.local_order_id);
             if self.retain_logs {
                 self.order_log
                     .push(SimulatedOrderLogRecord::cancel_rejected(
@@ -1722,6 +1728,14 @@ impl OrderBookExchangeSimulator {
             .iter()
             .position(|pending| &pending.order.local_order_id == local_order_id)?;
         Some(self.pending_submissions.remove(index))
+    }
+
+    fn gone_order_cancel_reject_reason(&self, local_order_id: &InternalOrderId) -> RejectReason {
+        if self.filled_orders.contains(local_order_id) {
+            RejectReason::OrderAlreadyFilled
+        } else {
+            RejectReason::UnknownSimulatedOrder
+        }
     }
 
     fn remove_pending_cancels_for(&mut self, local_order_id: &InternalOrderId) {

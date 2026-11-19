@@ -1,4 +1,4 @@
-use algo_mm_execution::REPLACED_ORDER_GONE_REASON;
+use algo_mm_execution::{ORDER_ALREADY_FILLED_REASON, REPLACED_ORDER_GONE_REASON};
 use std::fmt;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -7,6 +7,9 @@ pub enum RejectReason {
     PostOnlyWouldCrossSimulatedLiquidity,
     PostOnlyWouldCrossRestingLiquidity,
     UnknownSimulatedOrder,
+    /// A cancel of an order that has already fully filled, as a live venue
+    /// refuses it.
+    OrderAlreadyFilled,
     /// A replace whose parent had already left the book.
     ReplacedOrderGone,
 }
@@ -20,6 +23,7 @@ impl RejectReason {
             }
             Self::PostOnlyWouldCrossRestingLiquidity => "post_only_would_cross_resting_liquidity",
             Self::UnknownSimulatedOrder => "unknown_simulated_order",
+            Self::OrderAlreadyFilled => ORDER_ALREADY_FILLED_REASON,
             Self::ReplacedOrderGone => REPLACED_ORDER_GONE_REASON,
         }
     }
