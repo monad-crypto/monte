@@ -1,4 +1,5 @@
 pub use algo_mm_actors::StrategyMode;
+mod cancel_identifier;
 mod cancel_recovery;
 pub mod engine;
 #[cfg(feature = "profiling")]
@@ -10,6 +11,7 @@ mod submit_reject_policy;
 
 use algo_mm_core::{InstrumentId, SignalId};
 pub use algo_mm_engine::*;
+pub use cancel_identifier::{cancel_identifier_for_exchange, cancel_identifier_for_instrument};
 pub use engine::*;
 #[cfg(feature = "profiling")]
 pub use profile::StrategyEngineProfile;

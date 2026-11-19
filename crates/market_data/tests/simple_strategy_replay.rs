@@ -3,7 +3,7 @@ use algo_mm_core::{InstrumentId, OrderType, Side, TimeInForce};
 use algo_mm_execution::OrderRequest;
 use algo_mm_market_data::replay::{HistoricalMarketDataReader, HistoricalReplayRun};
 use algo_mm_signals::SignalRegistry;
-use algo_mm_strategy::{RuntimeBuildOptions, StrategyEngine};
+use algo_mm_strategy::{RuntimeBuildOptions, StrategyEngine, cancel_identifier_for_instrument};
 use anyhow::Result;
 use std::path::PathBuf;
 
@@ -61,12 +61,14 @@ fn simple_strategy_replays_coinbase_valuation_and_kuru_orders() -> Result<()> {
             "max_short_position": 10000
         }"#,
     )?;
-    let options = RuntimeBuildOptions::new(0.000001);
-    let mut engine =
-        StrategyEngine::from_config(&config, &options, &SignalRegistry::with_builtins())?;
-
     let coinbase_instrument = InstrumentId::from("COINBASE.MONUSD");
     let kuru_instrument = InstrumentId::from("KURU.MONUSDC");
+    let options = RuntimeBuildOptions::new(0.000001).with_cancel_identifier_for_instrument(
+        kuru_instrument.clone(),
+        cancel_identifier_for_instrument(&kuru_instrument),
+    );
+    let mut engine =
+        StrategyEngine::from_config(&config, &options, &SignalRegistry::with_builtins())?;
     let replay = HistoricalReplayRun::new(
         HistoricalMarketDataReader::new(Some(fixture_root()), None)?,
         [coinbase_instrument, kuru_instrument],

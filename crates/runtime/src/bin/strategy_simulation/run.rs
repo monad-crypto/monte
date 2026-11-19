@@ -29,7 +29,9 @@ use algo_mm_simulator::{
     DEFAULT_LEVEL_CANCEL_AHEAD_EXPONENT, MultiInstrumentOrderBookExchangeSimulator,
     OrderBookExchangeSimulatorConfig,
 };
-use algo_mm_strategy::{RuntimeBuildOptions, StrategyEngine, StrategyRunner};
+use algo_mm_strategy::{
+    RuntimeBuildOptions, StrategyEngine, StrategyRunner, cancel_identifier_for_instrument,
+};
 use anyhow::{Context, Result, bail};
 use std::collections::{BTreeMap, BTreeSet, btree_map::Entry};
 
@@ -569,7 +571,7 @@ fn runtime_options(spec: &SimulationSpec) -> RuntimeBuildOptions {
     for simulator in &spec.simulators {
         options = options.with_cancel_identifier_for_instrument(
             simulator.instrument.clone(),
-            algo_mm_runtime::cancel_identifier_for_instrument(&simulator.instrument),
+            cancel_identifier_for_instrument(&simulator.instrument),
         );
     }
     options

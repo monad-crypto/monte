@@ -2,7 +2,8 @@ use algo_mm_config::{ConfigError, KuruVenueConfig, RuntimeConfig, VenueConfig};
 use algo_mm_core::{InstrumentId, InternalOrderId, VenueOrderId};
 use algo_mm_engine::{
     BookSnapshot, ClockTick, EventLoopClockConfig, EventLoopConfigError, EventLoopHandler,
-    MarketDataPacket, MarketDataUpdate, MarketDataUpdatePayload, TradeOrderUpdate, VenueEventLoop,
+    MarketDataPacket, MarketDataUpdate, MarketDataUpdatePayload, SourceExchange, TradeOrderUpdate,
+    VenueEventLoop,
 };
 use algo_mm_execution::{
     CancelOrderIdentifier, ExecutionVenue, FillLiquidity, LiveOrder, OrderEvent,
@@ -16,6 +17,7 @@ use algo_mm_signals::SignalRegistry;
 use algo_mm_strategy::{
     RuntimeBuildOptions, StrategyEngine, StrategyEngineBuildError, StrategyEngineCycle,
     StrategyEngineOrderEventCycle, StrategyRunner, StrategyRunnerError,
+    cancel_identifier_for_exchange,
 };
 use algo_mm_venues::kuru::{
     GuardedKuruExecutionClient, KuruBookState, KuruDepthSnapshot, KuruDepthSnapshotRequest,
@@ -567,30 +569,13 @@ pub fn build_runtime_options_with_prod_strategy_id(
 }
 
 fn cancel_identifier_for_venue(venue: &VenueConfig) -> CancelOrderIdentifier {
-    match venue {
-        // Kuru and KURU2 cancel by the book's order ID and Perpl by the
-        // exchange's, which only an accepted order has.
-        VenueConfig::Kuru(_) | VenueConfig::Kuru2(_) | VenueConfig::Perpl(_) => {
-            CancelOrderIdentifier::VenueOrderId
-        }
-        // Their adapters give each order its venue ID before sending it: the
-        // Crystal cloid, the HelloTrade trader order ID. So even an
-        // unacknowledged order can be cancelled.
-        VenueConfig::Crystal(_) | VenueConfig::HelloTrade(_) => {
-            CancelOrderIdentifier::InternalOrderId
-        }
-    }
-}
-
-/// The cancel rule for an instrument, by its venue prefix, as
-/// [`cancel_identifier_for_venue`] gives it for a live venue config. Strategy
-/// simulation applies it to each simulated instrument, so a simulated Kuru,
-/// KURU2 or Perpl order, like a live one, cannot be cancelled before its ack.
-pub fn cancel_identifier_for_instrument(instrument: &InstrumentId) -> CancelOrderIdentifier {
-    match instrument.as_str().split_once('.').map(|(venue, _)| venue) {
-        Some("KURU" | "KURU2" | "PERPL") => CancelOrderIdentifier::VenueOrderId,
-        _ => CancelOrderIdentifier::InternalOrderId,
-    }
+    cancel_identifier_for_exchange(&match venue {
+        VenueConfig::Kuru(_) => SourceExchange::Kuru,
+        VenueConfig::Kuru2(_) => SourceExchange::Kuru2,
+        VenueConfig::Perpl(_) => SourceExchange::Perpl,
+        VenueConfig::Crystal(_) => SourceExchange::Crystal,
+        VenueConfig::HelloTrade(_) => SourceExchange::HelloTrade,
+    })
 }
 
 pub fn build_kuru_market(venue_config: &VenueConfig) -> Result<KuruMarket, RuntimeBuildError> {
@@ -863,28 +848,6 @@ fn ensure_kuru_venue(venue: &VenueConfig) -> Result<&KuruVenueConfig, RuntimeBui
 mod tests {
     use super::*;
 
-    #[test]
-    fn simulated_instruments_cancel_as_their_live_venue_does() {
-        for venue_order_id in ["KURU.MONUSDC", "KURU2.MONUSDC", "PERPL.MONAUSDP"] {
-            assert_eq!(
-                cancel_identifier_for_instrument(&InstrumentId::from(venue_order_id)),
-                CancelOrderIdentifier::VenueOrderId,
-                "{venue_order_id}"
-            );
-        }
-        for internal in [
-            "CRYSTAL.MONUSDC",
-            "HELLOTRADE.BTCUSD",
-            "BINANCE.MONUSDTP",
-            "MONUSDC",
-        ] {
-            assert_eq!(
-                cancel_identifier_for_instrument(&InstrumentId::from(internal)),
-                CancelOrderIdentifier::InternalOrderId,
-                "{internal}"
-            );
-        }
-    }
     use algo_mm_core::{InternalOrderId, Side, VenueOrderId};
     use algo_mm_engine::KuruTradeOrderUpdate;
     use algo_mm_feed::{BlockchainAttrs, BookUpdate, OrderBookUpdate, TradeUpdate};
