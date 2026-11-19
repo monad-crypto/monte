@@ -27,6 +27,10 @@
     {
       "coin": "xyz:GOLD",
       "symbol": "GOLDUSDCP"
+    },
+    {
+      "coin": "xyz:ANT",
+      "symbol": "ANTUSDCP"
     }
   ]
 }

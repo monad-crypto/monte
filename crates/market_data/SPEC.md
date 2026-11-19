@@ -1309,7 +1309,9 @@ The contract has no per-order book view, so the book cannot be read from the
 chain. A fresh archive must start at or before the markets' deployment, where
 an empty book is correct: the markets were created at blocks
 113639072–113639202 on 15 October 2026, and the production service uses
-`START_BLOCK` 113639000. Every later run seeds from the newest archived
+`START_BLOCK` 113639000. ANTx came later, at block 123023539 on 17 November
+2026; an archive started before then has no ANTx snapshot, so backfill that
+market from its deployment before recording it live. Every later run seeds from the newest archived
 snapshot (for a bounded backfill, the newest at or before `START_BLOCK`) and
 replays the blocks after it. A market with no snapshot in an otherwise seeded
 archive starts empty, with a warning. With no snapshot at all, the recorder
@@ -1334,8 +1336,8 @@ that contains it.
 
 The market data config path is read from `KURU2_MARKET_DATA_CONFIG`, falling
 back to `MARKET_DATA_CONFIG`. The checked-in
-[config/kuru2-market-data.json](config/kuru2-market-data.json) holds the nine
-USDC markets (MON, WETH, cbBTC, XAUt0, NVDAx, SPYx, QQQx, TSLAx, EWYx); replay
+[config/kuru2-market-data.json](config/kuru2-market-data.json) holds the ten
+USDC markets (MON, WETH, cbBTC, XAUt0, NVDAx, SPYx, QQQx, TSLAx, EWYx, ANTx); replay
 and the segment catalog fall back to it, mapping `<market_address>` to
 `KURU2.<symbol>`, for example `KURU2.MONUSDC`. KURU2 data is stored under
 `MARKET_DATA_ROOT/kuru2`.

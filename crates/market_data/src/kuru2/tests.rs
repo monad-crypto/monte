@@ -18,7 +18,7 @@ fn checked_in_config() -> Kuru2Config {
 #[test]
 fn the_checked_in_config_is_valid_and_names_kuru2_instruments() {
     let config = checked_in_config();
-    assert_eq!(config.markets.len(), 9);
+    assert_eq!(config.markets.len(), 10);
     let mon = &config.markets[0];
     assert_eq!(mon.instrument(), "KURU2.MONUSDC");
     assert_eq!(mon.base_size_multiplier(), 100_000_000);
@@ -263,5 +263,5 @@ fn every_market_is_fetched_in_one_log_filter() {
     let filters = venue::Kuru2Venue::new(config, rpc).log_filters();
     assert_eq!(filters.len(), 1);
     assert_eq!(filters[0]["address"], serde_json::json!(expected));
-    assert_eq!(expected.len(), 9);
+    assert_eq!(expected.len(), 10);
 }

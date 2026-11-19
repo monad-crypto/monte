@@ -91,6 +91,9 @@
     "CRYSTAL.MONUSDC": {
       "quantity_multiplier": 1
     },
+    "DATABENTO.ANT": {
+      "quantity_multiplier": 1
+    },
     "DATABENTO.EWY": {
       "quantity_multiplier": 1
     },
@@ -157,6 +160,9 @@
     "HELLOTRADE.XAUUSDCP": {
       "quantity_multiplier": 1
     },
+    "HYPERLIQUID.ANTUSDCP": {
+      "quantity_multiplier": 1
+    },
     "HYPERLIQUID.BTCUSDCP": {
       "quantity_multiplier": 1
     },
@@ -200,6 +206,9 @@
       "quantity_multiplier": 1
     },
     "KURU.XAUT0USDC": {
+      "quantity_multiplier": 1
+    },
+    "KURU2.ANTXUSDC": {
       "quantity_multiplier": 1
     },
     "KURU2.CBBTCUSDC": {

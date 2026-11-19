@@ -28,6 +28,10 @@
     {
       "raw_symbol": "TSLA",
       "symbol": "TSLA"
+    },
+    {
+      "raw_symbol": "ANT",
+      "symbol": "ANT"
     }
   ]
 }
