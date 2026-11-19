@@ -3,8 +3,8 @@ use crate::{
     SubmitRejectPolicyConfig,
 };
 use algo_mm_actors::{
-    Actor, ActorContext, ActorOrderEvent, ActorOrderEventKind, ActorOrderStatus, OrderIntent,
-    QuoterPriceChangeMode, RestingOrder, StrategyMode,
+    Actor, ActorContext, ActorOrderEvent, ActorOrderEventKind, ActorOrderStatus, InFlightIoc,
+    OrderIntent, QuoterPriceChangeMode, RestingOrder, StrategyMode,
 };
 use algo_mm_config::{
     ActorConfig, GlobalPositionProjectorConfig, PnlMonitorParams, StrategyConfig,
@@ -22,6 +22,7 @@ pub struct ActorSlot {
     pub instrument: InstrumentId,
     pub tick_size: f64,
     pub resting_orders: Vec<RestingOrder>,
+    pub in_flight_ioc: InFlightIoc,
     pub can_cancel_pending_submit: bool,
     pub global_position_projector: Option<String>,
     pub global_position_projector_output_index: Option<usize>,
@@ -41,6 +42,7 @@ impl ActorSlot {
             instrument: instrument.into(),
             tick_size,
             resting_orders: Vec::new(),
+            in_flight_ioc: InFlightIoc::default(),
             can_cancel_pending_submit: true,
             global_position_projector: None,
             global_position_projector_output_index: None,
@@ -367,6 +369,7 @@ impl StrategyRuntime {
         for slot in &mut self.actors {
             slot.resting_orders =
                 order_manager.resting_orders_for(slot.actor.id(), &slot.instrument);
+            slot.in_flight_ioc = order_manager.in_flight_ioc_for(slot.actor.id(), &slot.instrument);
         }
     }
 
@@ -545,6 +548,7 @@ impl StrategyRuntime {
                 tick_size: slot.tick_size,
                 can_cancel_pending_submit: slot.can_cancel_pending_submit,
                 resting_orders: slot.resting_orders.clone(),
+                in_flight_ioc: slot.in_flight_ioc,
             };
 
             for intent in actor_intents(slot, &ctx) {

@@ -1,5 +1,5 @@
 use super::*;
-use algo_mm_actors::{ActorOrderStatus, OrderIntent, RestingOrder};
+use algo_mm_actors::{ActorOrderStatus, InFlightIoc, OrderIntent, RestingOrder};
 use algo_mm_core::{
     ActorId, InstrumentId, InternalOrderId, OrderType, Side, TimeInForce, VenueOrderId,
 };
@@ -1208,6 +1208,62 @@ fn ioc_submit_can_fill_partially_and_expire_remaining_quantity() {
     let order = manager.live_order(&internal_order_id).unwrap();
     assert_eq!(order.status, OrderStatus::Expired);
     assert_eq!(order.remaining_quantity, 0.0);
+}
+
+#[test]
+fn in_flight_ioc_counts_unanswered_ioc_quantity_per_side() {
+    let mut manager = OrderManager::new("Strategy:test");
+    let actor = ActorId::from("Aggressor:a1");
+    let instrument = InstrumentId::from("KURU.MONUSDC");
+    let ioc = |side, quantity| OrderIntent::SubmitIoc {
+        actor_id: actor.clone(),
+        instrument: instrument.clone(),
+        side,
+        limit_price: 100.5,
+        quantity,
+    };
+    let sell = manager.apply_intents([ioc(Side::Sell, 12.0)], 100).unwrap()[0]
+        .internal_order_id()
+        .clone();
+    manager.apply_intents([ioc(Side::Buy, 3.0)], 100).unwrap();
+    assert_eq!(
+        manager.in_flight_ioc_for(&actor, &instrument),
+        InFlightIoc {
+            buy: 3.0,
+            sell: 12.0
+        }
+    );
+
+    manager
+        .apply_order_event(OrderEvent::Filled {
+            timestamp: 102,
+            internal_order_id: sell.clone(),
+            fill_id: "fill-1".to_owned(),
+            liquidity: FillLiquidity::Unknown,
+            side: Side::Sell,
+            price: 100.6,
+            quantity: 5.0,
+            fee_quote: 0.02,
+            transaction_hash: None,
+        })
+        .unwrap();
+    assert_eq!(manager.in_flight_ioc_for(&actor, &instrument).sell, 7.0);
+
+    manager
+        .apply_order_event(OrderEvent::Expired {
+            timestamp: 103,
+            internal_order_id: sell,
+            transaction_hash: None,
+        })
+        .unwrap();
+    assert_eq!(
+        manager.in_flight_ioc_for(&actor, &instrument),
+        InFlightIoc {
+            buy: 3.0,
+            sell: 0.0
+        }
+    );
+    assert!(manager.resting_orders_for(&actor, &instrument).is_empty());
 }
 
 #[test]

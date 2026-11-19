@@ -1074,12 +1074,12 @@ class StrategySimulationTests(unittest.TestCase):
             )
             self.assert_summary_pnl_identity(result.summary)
             stats = result.summary["instr_stats"]["KURU.MONUSDC"]
-            self.assertEqual(stats["num_submit_attempts"], 40)
+            self.assertEqual(stats["num_submit_attempts"], 43)
             self.assertEqual(stats["num_cancel_successes"], 0)
-            self.assertEqual(stats["num_fills"], 34)
+            self.assertEqual(stats["num_fills"], 36)
             self.assertEqual(stats["ending_position"], -10_000.0)
             self.assertEqual(stats["ending_mark_price"], 0.018755)
-            self.assertAlmostEqual(result.summary["pnl"], 0.11100000000004684)
+            self.assertAlmostEqual(result.summary["pnl"], 0.03500000000005343)
             self.assert_matches_path(output.actions_csv, expected_dir / "actions.csv")
             self.assert_matches_path(output.responses_csv, expected_dir / "responses.csv")
             self.assert_matches_path(output.states_csv_path, expected_dir / "states.csv")
@@ -1105,9 +1105,9 @@ class StrategySimulationTests(unittest.TestCase):
             with output.responses_csv.open() as handle:
                 response_rows = list(csv.DictReader(handle))
             response_types = [row["response_type"] for row in response_rows]
-            self.assertEqual(response_types.count("accepted"), 40)
-            self.assertEqual(response_types.count("fill"), 34)
-            self.assertEqual(response_types.count("expired"), 6)
+            self.assertEqual(response_types.count("accepted"), 43)
+            self.assertEqual(response_types.count("fill"), 36)
+            self.assertEqual(response_types.count("expired"), 7)
             self.assertEqual({row["prod_strategy_id"] for row in response_rows}, {"0"})
             response_deltas_ns = {
                 int(row["timestamp"]) - action_timestamps[row["internal_order_id"]]

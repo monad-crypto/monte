@@ -360,6 +360,11 @@ aggressor_sell_price = fair_value * (1 + ask_edge_bps / 10,000)   (min sell pric
 - If `aggressor_sell_price <= best bid`: IOC sell at `aggressor_sell_price`.
 - Otherwise do nothing.
 - IOC quantity is `quantity` capped at the best level's quantity.
+- IOCs it has sent and the venue has not answered count as filled on their
+  side (`ActorContext::in_flight_ioc`): toward `iterations_max`, and toward
+  the size `ReducePosition` allows. A burst of IOCs sent before the first fill
+  arrives cannot carry the position past the limit, or past flat. Skew uses
+  the filled position.
 
 ```python
 from algo_trading.strategy import Aggressor

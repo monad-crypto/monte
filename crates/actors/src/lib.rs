@@ -52,6 +52,14 @@ pub struct RestingOrder {
     pub parent_internal_order_id: Option<InternalOrderId>,
 }
 
+/// Unfilled quantity of the actor's own IOC orders that the venue has not
+/// answered yet, per side. A fill or expiry takes an order out of it.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct InFlightIoc {
+    pub buy: f64,
+    pub sell: f64,
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct ActorContext {
     pub instrument_position: f64,
@@ -62,6 +70,8 @@ pub struct ActorContext {
     pub tick_size: f64,
     pub can_cancel_pending_submit: bool,
     pub resting_orders: Vec<RestingOrder>,
+    /// IOC orders are never resting, so `resting_orders` leaves them out.
+    pub in_flight_ioc: InFlightIoc,
 }
 
 impl ActorContext {
@@ -1592,6 +1602,61 @@ mod tests {
     }
 
     #[test]
+    fn aggressor_counts_in_flight_iocs_toward_iterations_max() {
+        let aggressor = sample_aggressor();
+        let mut context = ctx(99_500.0, StrategyMode::Normal, true, vec![]);
+        context.book = crossed_book();
+        let sides = |intents: Vec<OrderIntent>| {
+            intents
+                .into_iter()
+                .map(|intent| match intent {
+                    OrderIntent::SubmitIoc { side, .. } => side,
+                    other => panic!("unexpected intent {other:?}"),
+                })
+                .collect::<Vec<_>>()
+        };
+
+        // 99,500 of a 100,000 limit: one more buy is allowed.
+        assert_eq!(
+            sides(aggressor.on_signal_update(&context)),
+            [Side::Buy, Side::Sell]
+        );
+
+        // 600 already in flight would reach the limit if it fills, so no
+        // further buy goes out until it is answered.
+        context.in_flight_ioc = InFlightIoc {
+            buy: 600.0,
+            sell: 0.0,
+        };
+        assert_eq!(sides(aggressor.on_signal_update(&context)), [Side::Sell]);
+    }
+
+    #[test]
+    fn aggressor_reduce_only_size_leaves_out_in_flight_iocs() {
+        let aggressor = sample_aggressor();
+        let mut context = ctx(500.0, StrategyMode::ReducePosition, true, vec![]);
+        context.book = crossed_book();
+        context.in_flight_ioc = InFlightIoc {
+            buy: 0.0,
+            sell: 300.0,
+        };
+
+        let intents = aggressor.on_signal_update(&context);
+
+        assert!(
+            matches!(
+                intents.as_slice(),
+                [OrderIntent::SubmitIoc { side: Side::Sell, quantity, .. }] if *quantity == 200.0
+            ),
+            "{intents:?}"
+        );
+
+        // Everything left to reduce is already in flight: nothing more.
+        context.in_flight_ioc.sell = 500.0;
+        assert!(aggressor.on_signal_update(&context).is_empty());
+    }
+
+    #[test]
     fn aggressor_respects_reduce_only_and_invalid_fair_value() {
         let aggressor = sample_aggressor();
         let mut context = ctx(500.0, StrategyMode::ReducePosition, true, vec![]);
@@ -1736,6 +1801,7 @@ mod tests {
             tick_size: 0.01,
             can_cancel_pending_submit: true,
             resting_orders,
+            in_flight_ioc: InFlightIoc::default(),
         }
     }
 }

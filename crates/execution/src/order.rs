@@ -106,4 +106,10 @@ impl LiveOrder {
     pub fn is_resting(&self) -> bool {
         self.is_open() && self.time_in_force == TimeInForce::Gtc
     }
+
+    /// An IOC the venue has not answered in full yet: its unfilled quantity
+    /// can still fill.
+    pub fn is_open_ioc(&self) -> bool {
+        self.is_open() && self.time_in_force == TimeInForce::Ioc
+    }
 }

@@ -6,7 +6,7 @@ use crate::{
     CancelOrderIdentifier, CancelOrderRequest, LiveOrder, OrderEvent, OrderManagerError,
     OrderRequest, OrderStatus, ReplaceOrderRequest, SubmitOrderRequest,
 };
-use algo_mm_actors::{ActorOrderStatus, OrderIntent, RestingOrder};
+use algo_mm_actors::{ActorOrderStatus, InFlightIoc, OrderIntent, RestingOrder};
 use algo_mm_core::{
     ActorId, InstrumentId, InternalOrderId, OrderType, Side, StrategyId, TimeInForce, Timestamp,
 };
@@ -20,6 +20,7 @@ pub struct OrderManager {
     orders: BTreeMap<InternalOrderId, LiveOrder>,
     resting_order_ids_by_actor_instrument:
         BTreeMap<RestingOrderIndexKey, BTreeSet<InternalOrderId>>,
+    open_ioc_ids_by_actor_instrument: BTreeMap<RestingOrderIndexKey, BTreeSet<InternalOrderId>>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -48,6 +49,7 @@ impl OrderManager {
             cancel_identifiers_by_instrument: BTreeMap::new(),
             orders: BTreeMap::new(),
             resting_order_ids_by_actor_instrument: BTreeMap::new(),
+            open_ioc_ids_by_actor_instrument: BTreeMap::new(),
         }
     }
 
@@ -98,6 +100,29 @@ impl OrderManager {
             .filter_map(|internal_order_id| self.orders.get(internal_order_id))
             .map(resting_order_from_live_order)
             .collect()
+    }
+
+    /// Unfilled quantity of the actor's open IOC orders on `instrument`, per
+    /// side.
+    pub fn in_flight_ioc_for(&self, actor_id: &ActorId, instrument: &InstrumentId) -> InFlightIoc {
+        let key = RestingOrderIndexKey {
+            actor_id: actor_id.clone(),
+            instrument: instrument.clone(),
+        };
+        let mut in_flight = InFlightIoc::default();
+        for order in self
+            .open_ioc_ids_by_actor_instrument
+            .get(&key)
+            .into_iter()
+            .flatten()
+            .filter_map(|internal_order_id| self.orders.get(internal_order_id))
+        {
+            match order.side {
+                Side::Buy => in_flight.buy += order.remaining_quantity,
+                Side::Sell => in_flight.sell += order.remaining_quantity,
+            }
+        }
+        in_flight
     }
 
     pub fn apply_intents(
@@ -213,6 +238,7 @@ impl OrderManager {
                 .ok_or_else(|| OrderManagerError::UnknownOrder(internal_order_id.clone()))?;
             let key = RestingOrderIndexKey::from_order(order);
             let was_resting = order.is_resting();
+            let was_open_ioc = order.is_open_ioc();
 
             let changed = match &event {
                 OrderEvent::Accepted {
@@ -248,6 +274,8 @@ impl OrderManager {
                 internal_order_id: internal_order_id.clone(),
                 was_resting,
                 is_resting: order.is_resting(),
+                was_open_ioc,
+                is_open_ioc: order.is_open_ioc(),
                 changed,
             }
         };
@@ -301,6 +329,12 @@ impl OrderManager {
             fill_ids: BTreeSet::new(),
         };
         self.index_resting_order(&order);
+        if order.is_open_ioc() {
+            self.open_ioc_ids_by_actor_instrument
+                .entry(RestingOrderIndexKey::from_order(&order))
+                .or_default()
+                .insert(order.internal_order_id.clone());
+        }
         self.orders.insert(internal_order_id.clone(), order);
 
         SubmitOrderRequest {
@@ -561,6 +595,14 @@ impl OrderManager {
     }
 
     fn apply_resting_index_update(&mut self, update: RestingIndexUpdate) {
+        if update.was_open_ioc && !update.is_open_ioc {
+            if let Some(ids) = self.open_ioc_ids_by_actor_instrument.get_mut(&update.key) {
+                ids.remove(&update.internal_order_id);
+                if ids.is_empty() {
+                    self.open_ioc_ids_by_actor_instrument.remove(&update.key);
+                }
+            }
+        }
         match (update.was_resting, update.is_resting) {
             (false, true) => self.add_resting_order_id(update.key, update.internal_order_id),
             (true, false) => self.remove_resting_order_id(&update.key, &update.internal_order_id),
@@ -583,6 +625,8 @@ struct RestingIndexUpdate {
     internal_order_id: InternalOrderId,
     was_resting: bool,
     is_resting: bool,
+    was_open_ioc: bool,
+    is_open_ioc: bool,
     changed: bool,
 }
 
