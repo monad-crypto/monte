@@ -79,11 +79,14 @@ impl CrystalVenue {
         Ok(books)
     }
 
-    /// The block the newest archived snapshot was taken at, which is how far
-    /// recording got. Snapshot rows carry the block's hash, so the walk can pin
-    /// to it without another lookup.
+    /// The block of the newest snapshot every archived market reached, which
+    /// is how far recording got for all of them. Markets snapshot together,
+    /// but a writer stopped partway through publishing a window leaves some a
+    /// window ahead; resuming after the newest would never write that window
+    /// for the markets behind. Snapshot rows carry the block's hash, so the
+    /// walk can pin to it without another lookup.
     fn archived_frontier(&self, root: &Path) -> Result<Option<(u64, String)>> {
-        let mut newest: Option<(u64, String)> = None;
+        let mut oldest: Option<(u64, String)> = None;
         for market in &self.markets {
             let partition = snapshot_partition_root(root, &market.dir);
             let files = discover_avro_files_at_or_before(&partition, i64::MAX)?;
@@ -94,11 +97,11 @@ impl CrystalVenue {
                 continue;
             };
             let block = u64::try_from(snapshot.block_number)?;
-            if newest.as_ref().is_none_or(|(seen, _)| block > *seen) {
-                newest = Some((block, snapshot.block_hash));
+            if oldest.as_ref().is_none_or(|(seen, _)| block < *seen) {
+                oldest = Some((block, snapshot.block_hash));
             }
         }
-        Ok(newest)
+        Ok(oldest)
     }
 }
 
@@ -180,8 +183,9 @@ impl OnchainVenue for CrystalVenue {
     }
 
     /// Crystal keeps its book on chain, so recovery is a walk rather than a
-    /// read of the archive. Resuming live recording walks at the block the
-    /// newest archived snapshot names, which is where recording stopped.
+    /// read of the archive. Resuming live recording walks at the block of the
+    /// newest snapshot every archived market reached (see
+    /// [`Self::archived_frontier`]).
     async fn seed(&self, root: &Path, at: Option<&BlockRef>) -> Result<Option<Seed<CrystalState>>> {
         let (number, hash) = match at {
             Some(at) => (at.number, at.hash.clone()),
@@ -288,3 +292,7 @@ impl OnchainVenue for CrystalVenue {
         Ok(())
     }
 }
+
+#[cfg(test)]
+#[path = "venue_tests.rs"]
+mod tests;

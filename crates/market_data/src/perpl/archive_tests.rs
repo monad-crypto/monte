@@ -316,3 +316,65 @@ async fn perpl_seed_from_chain_false_holds_a_resume_to_the_archive() {
     assert!(matches!(seed.at, SeedBlock::At(_)), "{:?}", seed.at);
     let _ = fs::remove_dir_all(&root);
 }
+
+/// A writer stopped partway through publishing a window left the second
+/// market a window behind the first. Recording resumes after one block for
+/// both, so the first must be read at the boundary the second reached: its own
+/// newest book already holds the window that is about to be replayed onto it.
+#[test]
+fn recovery_reads_every_market_at_the_boundary_all_of_them_reached() {
+    use crate::onchain::files::write_test_window;
+    const WINDOW_NS: i64 = 900 * SECOND_NS;
+    let window = |index: i64| {
+        let start = 1_699_999_200_000_000_000 + index * WINDOW_NS;
+        (start, start + WINDOW_NS)
+    };
+    let root = std::env::temp_dir().join(format!("perpl-recover-common-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&root);
+    let raw = fs::read(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/config/perpl-market-data.json"
+    ))
+    .expect("the checked-in Perpl config");
+    let config: PerplMarketDataConfigFile =
+        serde_json::from_slice(&raw).expect("valid Perpl config");
+    let configs: Vec<_> = parse_markets(config)
+        .expect("markets")
+        .into_iter()
+        .take(2)
+        .collect();
+    assert_eq!(configs.len(), 2);
+    let write = |config: &MarketConfig, index: i64, block: u64| {
+        let book = PerplMarketState {
+            market_id: config.id,
+            last_position: Some(PersistedPosition {
+                block_number: block,
+                log_index: 0,
+                transaction_hash_hex: String::new(),
+            }),
+            ..Default::default()
+        };
+        let (start, end) = window(index);
+        let row = build_snapshot_avro(start, block, &book, config).unwrap();
+        write_test_window(
+            market_data_partition_root(&root, "orderbook_snapshots", config.id),
+            snapshot_schema(),
+            (start, end),
+            &[row],
+        );
+    };
+    write(&configs[0], 0, 10);
+    write(&configs[0], 1, 20);
+    write(&configs[1], 0, 10);
+
+    let seed = recover(&root, &configs, i64::MAX).unwrap().unwrap();
+    assert_eq!(seed.at, SeedBlock::At(10));
+    let positions: Vec<_> = seed
+        .state
+        .markets
+        .iter()
+        .map(|market| market.last_position.as_ref().map(|at| at.block_number))
+        .collect();
+    assert_eq!(positions, [Some(10), Some(10)]);
+    let _ = fs::remove_dir_all(&root);
+}

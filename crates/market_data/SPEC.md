@@ -700,12 +700,13 @@ There is no checkpoint file. On startup the recorder recovers each market's
 book from its own archive: the newest snapshot at or before the target (for a
 bounded backfill, the block before `START_BLOCK`), then replays from the block
 after that snapshot's `snapshotBlockNumber`. Windows already on disk are
-rebuilt in memory but not rewritten, judged per market and dataset. Replay
+rebuilt in memory but not rewritten, judged per market and dataset. Every
+market's book is read at the newest snapshot boundary all archived markets
+reached, since replay resumes after one block for all of them: a run that
+stopped partway through publishing a window leaves some markets a window
+ahead, and their own newest book would already hold the window being replayed.
+The replay then writes the window for exactly the markets missing it. Replay
 applies the same canonical ordering and mutation rules as live ingestion.
-Recovery assumes every market's newest snapshot is of the same block. A run
-that stopped partway through publishing a window breaks that: replay resumes at
-the earliest market's snapshot, so the missing files are written, but the
-markets that did publish the window have its events applied a second time.
 
 ### Reorg Handling
 
@@ -1072,20 +1073,18 @@ Crystal, Kuru, KURU2, Perpl, and Drake all use it.
   blocks after it re-recorded. The publish frontier comes from the window file names
   on disk, per market and dataset, so a replayed window that was already published is
   rebuilt in memory and not rewritten. A run that stopped partway through publishing a
-  window, with some markets' files written and others not, is repaired only where
-  the seed rewinds every market to the newest snapshot all of them reached, as
-  KURU2's does: the replay then writes exactly the missing files. Kuru, Perpl,
-  and Drake seed each market from its own newest snapshot and replay from the
-  earliest, so they write the missing files but apply the window's events twice
-  to the markets that published it. Crystal resumes after the newest snapshot
-  any market reached, so the missing files are never written. An archive whose
-  newest files end partway through a window, as bounded runs used to leave it, is refused at startup, since
+  window, with some markets' files written and others not, has the missing files
+  written on the replay: every venue resumes at the newest snapshot boundary all
+  archived markets reached, reading each archived book there or, for Crystal,
+  walking the chain at that block. A market with no snapshot at that boundary
+  joined later and starts empty. An archive whose newest files end partway
+  through a window, as bounded runs used to leave it, is refused at startup, since
   that window would be replayed and the rest of it never written; remove
   those files (and their segment index rows, if not uploaded yet) and the
   window is re-recorded as one file. Kuru and KURU2 seed only from the
   archive; KURU2's first run must therefore start at market deployment.
-  Crystal always walks the chain, at the archive's newest snapshot block (or
-  the block before `START_BLOCK` for a backfill). Perpl walks the chain by
+  Crystal always walks the chain, at the newest snapshot block every archived
+  market reached (or the block before `START_BLOCK` for a backfill). Perpl walks the chain by
   default and falls back to the archive, and also keeps its expired-order
   metadata (`perpl/checkpoint/expired_orders.json`), which no snapshot carries.
   Drake walks the chain only for a backfill whose archive has nothing.
@@ -1114,7 +1113,7 @@ entrypoint, a plugin for the shared on-chain recorder engine (see
 4. Seeds the book by walking the contract's on-chain FIFO order queues, and
    checks it against a walk once per window.
 5. Resumes without losing or duplicating events, by walking the chain at the
-   block of the archive's newest snapshot.
+   block of the newest snapshot every archived market reached.
 
 There are two modes. If `END_BLOCK` is set, the recorder performs a bounded
 historical backfill and exits after that block. Without it the recorder resumes
@@ -1184,7 +1183,7 @@ The book is seeded by walking each price level's on-chain FIFO queue
 (`getPriceLevels` for occupied prices, then `getPriceLevel.fillNext` and each
 order's `fillAfter` via `getOrder` / `getOrderByCloid`): for a bounded backfill
 at the block before `START_BLOCK`, and on a live resume at the block of the
-archive's newest snapshot. With nothing archived, a live run starts empty. The walk asserts that per-order sizes sum to the contract's
+newest snapshot every archived market reached. With nothing archived, a live run starts empty. The walk asserts that per-order sizes sum to the contract's
 aggregate at every level. Every call is pinned to the block hash and retried
 with backoff (1s to 16s) when a node answers `Block requested not found`.
 
