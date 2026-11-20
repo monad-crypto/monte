@@ -234,76 +234,6 @@ mod tests {
         assert_eq!(stored, rows);
         let _ = fs::remove_dir_all(&root);
     }
-
-    /// Each market's snapshot stamps, read the way a venue reads its archive:
-    /// the newest at or before the target, labelled with the market and stamp.
-    fn common(archive: &[&[i64]], target_ns: i64) -> Option<Vec<Option<String>>> {
-        at_common_snapshot(archive.len(), target_ns, |market, target| {
-            Ok(archive[market]
-                .iter()
-                .copied()
-                .filter(|stamp| *stamp <= target)
-                .max()
-                .map(|stamp| (format!("{market}@{stamp}"), stamp)))
-        })
-        .unwrap()
-    }
-
-    fn labels(labels: &[Option<&str>]) -> Option<Vec<Option<String>>> {
-        Some(
-            labels
-                .iter()
-                .map(|label| label.map(str::to_owned))
-                .collect(),
-        )
-    }
-
-    #[test]
-    fn markets_that_agree_are_read_at_their_newest() {
-        assert_eq!(
-            common(&[&[60, 120], &[60, 120]], i64::MAX),
-            labels(&[Some("0@120"), Some("1@120")])
-        );
-        assert_eq!(
-            common(&[&[60, 120], &[60, 120]], 119),
-            labels(&[Some("0@60"), Some("1@60")])
-        );
-    }
-
-    /// A writer stopped partway through publishing a window left market 1 a
-    /// window behind; the others must be read back at market 1's boundary.
-    #[test]
-    fn a_market_ahead_is_read_at_the_boundary_every_market_reached() {
-        assert_eq!(
-            common(&[&[60, 120, 180], &[60, 120], &[60, 120, 180]], i64::MAX),
-            labels(&[Some("0@120"), Some("1@120"), Some("2@120")])
-        );
-    }
-
-    /// Market 0 has no snapshot at market 1's newest stamp, so reading it
-    /// there lands earlier still, and every market is read again there.
-    #[test]
-    fn a_market_that_skipped_the_common_boundary_pulls_it_back_again() {
-        assert_eq!(
-            common(&[&[60, 180], &[60, 120, 240]], i64::MAX),
-            labels(&[Some("0@60"), Some("1@60")])
-        );
-    }
-
-    /// A market whose archive starts later neither holds the others back nor
-    /// is read from a snapshot after the one they resume from.
-    #[test]
-    fn a_market_that_joined_later_does_not_hold_the_others_back() {
-        assert_eq!(
-            common(&[&[60, 120], &[], &[120]], i64::MAX),
-            labels(&[Some("0@120"), None, Some("2@120")])
-        );
-        assert_eq!(
-            common(&[&[60, 120], &[180]], i64::MAX),
-            labels(&[Some("0@120"), None])
-        );
-        assert_eq!(common(&[&[], &[]], i64::MAX), None);
-    }
 }
 
 /// How far publishing got under `market_dir`: the end of the newest window
@@ -355,50 +285,6 @@ pub(crate) fn write_test_window(
         metadata: &[],
     };
     publish(&file, Codec::Null, None).unwrap()
-}
-
-/// Every market's archived snapshot from the newest boundary all of them
-/// reached at or before `target_ns`, or `None` when no market has one.
-///
-/// `newest(market, target_ns)` reads one market's newest snapshot at or before
-/// `target_ns`, with its stamp. Markets snapshot together, so these normally
-/// agree, but a writer stopped partway through publishing a window leaves some
-/// markets a window ahead of others. Recording resumes after one block for
-/// every market, so a market ahead is read again at the oldest stamp, until
-/// all agree; taking each market's own newest would replay the window onto a
-/// book that already holds it. A market with nothing at or before the common
-/// stamp gets `None` and does not hold the others back: it joined the archive
-/// later.
-pub(crate) fn at_common_snapshot<T>(
-    markets: usize,
-    target_ns: i64,
-    mut newest: impl FnMut(usize, i64) -> Result<Option<(T, i64)>>,
-) -> Result<Option<Vec<Option<T>>>> {
-    let mut found = (0..markets)
-        .map(|market| newest(market, target_ns))
-        .collect::<Result<Vec<_>>>()?;
-    loop {
-        let Some(common) = found.iter().flatten().map(|(_, stamp)| *stamp).min() else {
-            return Ok(None);
-        };
-        // A market reread at `common` lands on an older stamp only if it
-        // skipped that boundary, which lowers `common` for another pass.
-        let mut settled = true;
-        for (market, slot) in found.iter_mut().enumerate() {
-            if slot.as_ref().is_some_and(|(_, stamp)| *stamp > common) {
-                *slot = newest(market, common)?;
-                settled &= slot.as_ref().is_none_or(|(_, stamp)| *stamp == common);
-            }
-        }
-        if settled {
-            return Ok(Some(
-                found
-                    .into_iter()
-                    .map(|slot| slot.map(|(snapshot, _)| snapshot))
-                    .collect(),
-            ));
-        }
-    }
 }
 
 /// How far back to look for an event when the target day holds none. A

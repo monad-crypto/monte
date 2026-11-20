@@ -5,7 +5,7 @@
 //! engine only has to re-record at most a minute of blocks after it.
 use super::*;
 use crate::avro_files::discover_avro_files_at_or_before;
-use crate::onchain::files::{at_common_snapshot, newest_event_block_before};
+use crate::onchain::files::newest_event_block_before;
 use crate::onchain::{Seed, SeedBlock};
 use apache_avro::{Reader, types::Value as AvroValue};
 use std::fs::File;
@@ -115,43 +115,30 @@ fn newest_snapshot(root: &Path, address_hex: &str, target_ns: i64) -> Result<Opt
     Ok(None)
 }
 
-/// Rebuild every configured market's book from the archive, and say which
-/// block it is valid as of. `None` when nothing has been archived yet.
-///
-/// Every book is read at the newest boundary all archived markets reached
-/// (see [`at_common_snapshot`]), since recording resumes after one block for
-/// all of them.
+/// Rebuild every configured market's book from the archive, each from its
+/// own newest snapshot at or before `target_ns`, and say which block each is
+/// valid as of (see [`Seed::per_market`]). `None` when nothing has been
+/// archived yet.
 pub(super) fn recover(
     root: &Path,
     addresses: &[String],
     target_ns: i64,
 ) -> Result<Option<Seed<KuruState>>> {
-    let Some(snapshots) = at_common_snapshot(addresses.len(), target_ns, |index, target_ns| {
-        Ok(
-            newest_snapshot(root, &addresses[index], target_ns)?.map(|book| {
-                let stamp = book.2;
-                (book, stamp)
-            }),
-        )
-    })?
-    else {
-        return Ok(None);
-    };
     let mut books = Vec::with_capacity(addresses.len());
-    // Every book is read at the same boundary, so these agree. Treat a
-    // snapshot with no block as unknown rather than carrying the book forward
-    // from a point we cannot name.
-    let mut at: Option<SeedBlock> = None;
-    // The derived block is venue-wide and every market snapshots at the same
-    // boundary, so this resolves once. Deriving per market would walk every
-    // market's partition tree once per market.
+    let mut blocks = Vec::with_capacity(addresses.len());
+    // Markets normally snapshot at the same boundary, so a derived block
+    // resolves once. Deriving per market would walk every market's
+    // partition tree once per market.
     let mut derived: Option<(i64, Option<u64>)> = None;
-    for (address_hex, snapshot) in addresses.iter().zip(snapshots) {
+    for address_hex in addresses {
         let mut book = KuruMarketState {
             address_hex: address_hex.clone(),
             ..Default::default()
         };
-        if let Some((orders, snapshot_block, snapshot_ns)) = snapshot {
+        let mut block = None;
+        if let Some((orders, snapshot_block, snapshot_ns)) =
+            newest_snapshot(root, address_hex, target_ns)?
+        {
             book.orders = orders;
             let snapshot_block = snapshot_block.map(u64::try_from).transpose()?;
             // Written before the field existed: the engine's cursor is
@@ -172,16 +159,12 @@ pub(super) fn recover(
                     }
                 },
             };
-            at = Some(match (at, snapshot_block) {
-                (Some(SeedBlock::Unknown), _) | (_, None) => SeedBlock::Unknown,
-                (None, Some(block)) => SeedBlock::At(block),
-                (Some(SeedBlock::At(seen)), Some(block)) => SeedBlock::At(seen.min(block)),
-            });
+            // A snapshot with no block is unknown rather than carried
+            // forward from a point we cannot name.
+            block = Some(snapshot_block.map_or(SeedBlock::Unknown, SeedBlock::At));
         }
         books.push(book);
+        blocks.push(block);
     }
-    Ok(Some(Seed {
-        at: at.unwrap_or(SeedBlock::Unknown),
-        state: KuruState { markets: books },
-    }))
+    Ok(Seed::per_market(KuruState { markets: books }, &blocks))
 }

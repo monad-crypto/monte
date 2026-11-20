@@ -14,11 +14,11 @@ fn market(byte: &str) -> CrystalMarket {
 }
 
 /// A writer stopped partway through publishing a window left market `b` a
-/// window behind `a`. A resume walks the chain at one block for both, so it
-/// must be the newest block `b` reached: resuming after `a`'s would never
-/// write that window for `b`.
+/// window behind `a`. Each market resumes from its own newest snapshot: `b`
+/// is walked at the block it reached, and `a` at its own later one, which the
+/// engine holds it back through.
 #[test]
-fn a_resume_walks_at_the_newest_snapshot_every_market_reached() {
+fn each_market_resumes_at_its_own_newest_snapshot() {
     const WINDOW_NS: i64 = 900 * 1_000_000_000;
     let window = |index: i64| {
         let start = 1_699_999_200_000_000_000 + index * WINDOW_NS;
@@ -53,8 +53,8 @@ fn a_resume_walks_at_the_newest_snapshot_every_market_reached() {
     let rpc = EvmRpcClient::new("http://127.0.0.1:1".to_owned(), None, 1).unwrap();
     let venue = CrystalVenue::new(config, rpc);
     assert_eq!(
-        venue.archived_frontier(&root).unwrap(),
-        Some((10, "0xa".to_owned()))
+        venue.archived_frontiers(&root).unwrap(),
+        vec![Some((20, "0x14".to_owned())), Some((10, "0xa".to_owned()))]
     );
     let _ = std::fs::remove_dir_all(&root);
 }

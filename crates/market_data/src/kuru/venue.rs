@@ -6,7 +6,9 @@
 //! fills it from events; `MARKET_DATA_CONFIG` is re-read while running, so
 //! markets can be added or removed without a restart.
 use super::*;
-use crate::onchain::{BlockOutput, BlockRef, DatasetSpec, Datasets, MarketKey, OnchainVenue, Seed};
+use crate::onchain::{
+    BlockOutput, BlockRef, DatasetSpec, Datasets, HeldMarkets, MarketKey, OnchainVenue, Seed,
+};
 use algo_mm_core::{InstrumentId, Timestamp};
 use algo_mm_engine::MarketDataUpdate;
 use apache_avro::types::Value as AvroValue;
@@ -174,9 +176,9 @@ impl OnchainVenue for KuruVenue {
         }
     }
 
-    /// Kuru has no on-chain book to walk, so the archive is the authority: the
-    /// newest snapshot at or before the target, with the engine re-recording
-    /// the at most one minute of blocks after it.
+    /// Kuru has no on-chain book to walk, so the archive is the authority:
+    /// each market's newest snapshot at or before the target, with the engine
+    /// re-recording the blocks after it.
     async fn seed(&self, root: &Path, at: Option<&BlockRef>) -> Result<Option<Seed<KuruState>>> {
         let target_ns = at.map_or(i64::MAX, |at| at.timestamp_ns);
         let mut state = recover(root, &self.addresses, target_ns)?;
@@ -238,13 +240,17 @@ impl OnchainVenue for KuruVenue {
         state: &mut KuruState,
         block: &BlockRef,
         logs: &[RpcLog],
+        held: &HeldMarkets,
     ) -> Result<BlockOutput> {
         let mut output = BlockOutput::default();
         for log in logs {
             let Some(address) = log.address.as_deref() else {
                 continue;
             };
-            let Some(index) = self.index_of(address) else {
+            let Some(index) = self
+                .index_of(address)
+                .filter(|index| !held.contains(*index))
+            else {
                 continue;
             };
             let event = decoded_event(log, block.timestamp_ns)?;

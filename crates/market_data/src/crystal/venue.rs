@@ -18,7 +18,8 @@ use crate::avro_files::discover_avro_files_at_or_before;
 use crate::evm_rpc::{EvmRpcClient, RpcLog, parse_hex_u64};
 use crate::onchain::source::{STATE_LAG_DELAYS, retry_state_lag};
 use crate::onchain::{
-    BlockOutput, BlockRef, DatasetSpec, Datasets, MarketKey, OnchainVenue, Seed, SeedBlock,
+    BlockOutput, BlockRef, DatasetSpec, Datasets, HeldMarkets, MarketKey, OnchainVenue, Seed,
+    SeedBlock,
 };
 use algo_mm_core::Side;
 use algo_mm_engine::MarketDataUpdate;
@@ -79,29 +80,29 @@ impl CrystalVenue {
         Ok(books)
     }
 
-    /// The block of the newest snapshot every archived market reached, which
-    /// is how far recording got for all of them. Markets snapshot together,
-    /// but a writer stopped partway through publishing a window leaves some a
-    /// window ahead; resuming after the newest would never write that window
-    /// for the markets behind. Snapshot rows carry the block's hash, so the
-    /// walk can pin to it without another lookup.
-    fn archived_frontier(&self, root: &Path) -> Result<Option<(u64, String)>> {
-        let mut oldest: Option<(u64, String)> = None;
+    /// Each market's newest archived snapshot block, which is how far
+    /// recording got for it, in market order; `None` for a market with
+    /// nothing archived. Markets snapshot together, but a writer stopped
+    /// partway through publishing a window leaves some a window ahead.
+    /// Snapshot rows carry the block's hash, so the walk can pin to it
+    /// without another lookup.
+    fn archived_frontiers(&self, root: &Path) -> Result<Vec<Option<(u64, String)>>> {
+        let mut frontiers = Vec::with_capacity(self.markets.len());
         for market in &self.markets {
             let partition = snapshot_partition_root(root, &market.dir);
             let files = discover_avro_files_at_or_before(&partition, i64::MAX)?;
-            let Some(path) = files.first() else {
-                continue;
+            let snapshot = match files.first() {
+                Some(path) => read_snapshot_file(path)?.into_iter().next_back(),
+                None => None,
             };
-            let Some(snapshot) = read_snapshot_file(path)?.into_iter().next_back() else {
-                continue;
-            };
-            let block = u64::try_from(snapshot.block_number)?;
-            if oldest.as_ref().is_none_or(|(seen, _)| block < *seen) {
-                oldest = Some((block, snapshot.block_hash));
-            }
+            frontiers.push(match snapshot {
+                Some(snapshot) => {
+                    Some((u64::try_from(snapshot.block_number)?, snapshot.block_hash))
+                }
+                None => None,
+            });
         }
-        Ok(oldest)
+        Ok(frontiers)
     }
 }
 
@@ -183,28 +184,35 @@ impl OnchainVenue for CrystalVenue {
     }
 
     /// Crystal keeps its book on chain, so recovery is a walk rather than a
-    /// read of the archive. Resuming live recording walks at the block of the
-    /// newest snapshot every archived market reached (see
-    /// [`Self::archived_frontier`]).
+    /// read of the archive. A bounded backfill walks every market at the
+    /// block before its start. Resuming live recording walks each market at
+    /// its own newest archived snapshot block (see
+    /// [`Self::archived_frontiers`]), and a market with nothing archived at
+    /// the oldest of them, where recording resumes.
     async fn seed(&self, root: &Path, at: Option<&BlockRef>) -> Result<Option<Seed<CrystalState>>> {
-        let (number, hash) = match at {
-            Some(at) => (at.number, at.hash.clone()),
-            None => match self.archived_frontier(root)? {
-                Some(frontier) => frontier,
-                None => return Ok(None),
-            },
+        let frontiers = match at {
+            Some(at) => vec![Some((at.number, at.hash.clone())); self.markets.len()],
+            None => self.archived_frontiers(root)?,
         };
-        let walks = self.walk_at(&hash).await?;
-        let books = self
-            .config
-            .markets
-            .iter()
-            .zip(walks)
-            .map(|(market, orders)| CrystalBookState::from_orders(market.clone(), &orders))
-            .collect();
+        let Some((oldest, oldest_hash)) =
+            frontiers.iter().flatten().min_by_key(|(n, _)| *n).cloned()
+        else {
+            return Ok(None);
+        };
+        let mut books = Vec::with_capacity(self.config.markets.len());
+        let mut ahead = Vec::new();
+        for (index, (market, frontier)) in self.config.markets.iter().zip(frontiers).enumerate() {
+            let (number, hash) = frontier.unwrap_or_else(|| (oldest, oldest_hash.clone()));
+            if number > oldest {
+                ahead.push((index, number));
+            }
+            let orders = self.walk_one(market, &hash).await?;
+            books.push(CrystalBookState::from_orders(market.clone(), &orders));
+        }
         Ok(Some(Seed {
-            at: SeedBlock::At(number),
+            at: SeedBlock::At(oldest),
             state: CrystalState { books },
+            ahead,
         }))
     }
 
@@ -213,11 +221,17 @@ impl OnchainVenue for CrystalVenue {
         state: &mut CrystalState,
         block: &BlockRef,
         logs: &[RpcLog],
+        held: &HeldMarkets,
     ) -> Result<BlockOutput> {
         let mut output = BlockOutput::default();
         for log in logs {
             let topic = log.topics.get(1).map(|topic| topic.to_ascii_lowercase());
-            let Some(index) = self.topics.iter().position(|t| Some(t) == topic.as_ref()) else {
+            let Some(index) = self
+                .topics
+                .iter()
+                .position(|t| Some(t) == topic.as_ref())
+                .filter(|index| !held.contains(*index))
+            else {
                 continue;
             };
             let ctx = CrystalBlockContext {

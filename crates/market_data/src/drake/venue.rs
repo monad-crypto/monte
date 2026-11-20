@@ -7,7 +7,8 @@
 use super::book::DrakeBook;
 use super::*;
 use crate::onchain::{
-    BlockOutput, BlockRef, DatasetSpec, Datasets, MarketKey, OnchainVenue, Seed, SeedBlock,
+    BlockOutput, BlockRef, DatasetSpec, Datasets, HeldMarkets, MarketKey, OnchainVenue, Seed,
+    SeedBlock,
 };
 use crate::stale_orders::remove_stale_orders;
 use algo_mm_engine::MarketDataUpdate;
@@ -210,10 +211,7 @@ impl<R: BookReader> OnchainVenue for DrakeVenue<R> {
             return Ok(None);
         };
         let state = self.walk(at).await?;
-        Ok(Some(Seed {
-            at: SeedBlock::At(at.number),
-            state,
-        }))
+        Ok(Some(Seed::at(SeedBlock::At(at.number), state)))
     }
 
     /// Pick up markets added to or removed from the config file. A market
@@ -260,6 +258,7 @@ impl<R: BookReader> OnchainVenue for DrakeVenue<R> {
         state: &mut DrakeState,
         block: &BlockRef,
         logs: &[RpcLog],
+        held: &HeldMarkets,
     ) -> Result<BlockOutput> {
         let mut output = BlockOutput::default();
         for log in logs {
@@ -270,7 +269,10 @@ impl<R: BookReader> OnchainVenue for DrakeVenue<R> {
             let Some(market_id) = self.market_for(state, &event) else {
                 continue;
             };
-            let Some(index) = self.index_of(market_id) else {
+            let Some(index) = self
+                .index_of(market_id)
+                .filter(|index| !held.contains(*index))
+            else {
                 continue;
             };
             let config = &self.configs[index];

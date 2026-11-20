@@ -63,7 +63,14 @@ fn test_driver(book: PerplMarketState) -> (PerplVenue, PerplState) {
 /// Apply one decoded event, discarding the rows it would have produced.
 fn apply(venue: &mut PerplVenue, state: &mut PerplState, event: DecodedEvent) {
     let mut output = BlockOutput::default();
-    venue.apply_decoded(state, &event, &mut output).unwrap();
+    venue
+        .apply_decoded(
+            state,
+            &event,
+            &mut output,
+            &crate::onchain::HeldMarkets::default(),
+        )
+        .unwrap();
 }
 
 fn test_state() -> PerplState {

@@ -109,11 +109,11 @@ fn no_markets_means_no_log_filter() {
 }
 
 /// A writer stopped partway through publishing a window left market `b` a
-/// window behind `a`. Recording resumes after one block for both, so `a` must
-/// be read at the boundary `b` reached: its own newest book already holds the
-/// window that is about to be replayed onto it.
+/// window behind `a`. Each market is read at its own newest snapshot;
+/// recording resumes after `b`'s block, and `a` is reported ahead so the
+/// engine holds it back through its own.
 #[test]
-fn recovery_reads_every_market_at_the_boundary_all_of_them_reached() {
+fn recovery_reads_each_market_at_its_own_newest_snapshot() {
     use crate::onchain::SeedBlock;
     use crate::onchain::files::write_test_window;
     const WINDOW_NS: i64 = 900 * 1_000_000_000;
@@ -121,7 +121,7 @@ fn recovery_reads_every_market_at_the_boundary_all_of_them_reached() {
         let start = 1_699_999_200_000_000_000 + index * WINDOW_NS;
         (start, start + WINDOW_NS)
     };
-    let root = std::env::temp_dir().join(format!("kuru-recover-common-{}", std::process::id()));
+    let root = std::env::temp_dir().join(format!("kuru-recover-per-market-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&root);
     let (a, b) = (market("A/USDC", 0x11), market("B/USDC", 0x22));
     let write = |market: &MarketConfig, index: i64, block: u64, order_id: u64| {
@@ -145,7 +145,8 @@ fn recovery_reads_every_market_at_the_boundary_all_of_them_reached() {
     let addresses = [address_hex(&a.address), address_hex(&b.address)];
     let seed = recover(&root, &addresses, i64::MAX).unwrap().unwrap();
     assert_eq!(seed.at, SeedBlock::At(10));
-    assert_eq!(order_ids(&seed.state, 0), [11], "a at b's boundary");
+    assert_eq!(seed.ahead, [(0, 20)]);
+    assert_eq!(order_ids(&seed.state, 0), [12], "a at its own newest");
     assert_eq!(order_ids(&seed.state, 1), [21]);
     let _ = std::fs::remove_dir_all(&root);
 }

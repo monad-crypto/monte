@@ -119,6 +119,7 @@ impl OnchainVenue for BenchVenue {
         state: &mut i64,
         block: &BlockRef,
         logs: &[RpcLog],
+        _held: &crate::onchain::HeldMarkets,
     ) -> Result<BlockOutput> {
         let mut output = BlockOutput::default();
         for (index, _) in logs.iter().enumerate() {

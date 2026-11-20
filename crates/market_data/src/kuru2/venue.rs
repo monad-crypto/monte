@@ -13,10 +13,11 @@ use super::store::{
 use super::{Kuru2Config, Kuru2Market};
 use crate::evm_rpc::{EvmRpcClient, RpcLog};
 use crate::onchain::{
-    BlockOutput, BlockRef, DatasetSpec, Datasets, MarketKey, OnchainVenue, Seed, SeedBlock,
+    BlockOutput, BlockRef, DatasetSpec, Datasets, HeldMarkets, MarketKey, OnchainVenue, Seed,
+    SeedBlock,
 };
 use algo_mm_engine::MarketDataUpdate;
-use anyhow::{Context, Result, bail};
+use anyhow::{Context, Result};
 use apache_avro::types::Value as AvroValue;
 use serde_json::{Value as JsonValue, json};
 use std::path::Path;
@@ -67,14 +68,6 @@ impl Kuru2Venue {
     }
 }
 
-/// Every market's book from one archived snapshot boundary at or before
-/// `target_ns`, and the block it is valid as of. `None` when nothing is
-/// archived.
-///
-/// Markets snapshot together, but a writer stopped while publishing a window
-/// leaves some markets a window ahead of others. Every book must be valid as
-/// of the same block, since recording resumes after it, so all are read at the
-/// newest boundary that every archived market reached.
 /// `market`'s newest archived snapshot at or before `target_ns`.
 fn newest_snapshot(
     root: &Path,
@@ -84,53 +77,38 @@ fn newest_snapshot(
     newest_snapshot_at_or_before(root, &market.address.to_ascii_lowercase(), target_ns)
 }
 
+/// Every market's book, each from its own newest archived snapshot at or
+/// before `target_ns`, and the block each is valid as of (see
+/// [`Seed::per_market`]). `None` when nothing is archived.
 pub(crate) fn recover(
     root: &Path,
     markets: &[Kuru2Market],
     target_ns: i64,
 ) -> Result<Option<Seed<Kuru2State>>> {
-    let newest = markets
-        .iter()
-        .map(|market| newest_snapshot(root, market, target_ns))
-        .collect::<Result<Vec<_>>>()?;
-    let Some(common_ns) = newest
-        .iter()
-        .flatten()
-        .map(|snapshot| snapshot.snapshot_timestamp_ns)
-        .min()
-    else {
-        return Ok(None);
-    };
     let mut books = Vec::with_capacity(markets.len());
-    let mut at: Option<u64> = None;
+    let mut blocks = Vec::with_capacity(markets.len());
     let mut missing = Vec::new();
-    for (market, newest) in markets.iter().zip(newest) {
-        let snapshot = match newest {
-            Some(snapshot) if snapshot.snapshot_timestamp_ns == common_ns => Some(snapshot),
-            Some(_) => newest_snapshot(root, market, common_ns)?,
-            None => None,
-        };
-        match snapshot {
+    for market in markets {
+        match newest_snapshot(root, market, target_ns)? {
             Some(snapshot) => {
                 let block = u64::try_from(snapshot.block_number)?;
-                if at.is_some_and(|at| at != block) {
-                    bail!(
-                        "KURU2 {}: snapshot at {common_ns} is of block {block}, not {}",
-                        market.symbol,
-                        at.unwrap_or_default()
-                    );
-                }
-                at = Some(block);
+                blocks.push(Some(SeedBlock::At(block)));
                 books.push(Kuru2Book::from_snapshot(market.clone(), &snapshot)?);
             }
             None => {
                 missing.push(market.symbol.clone());
+                blocks.push(None);
                 books.push(Kuru2Book::new(market.clone()));
             }
         }
     }
-    let at = at.context("KURU2 snapshots vanished while recovering")?;
-    if !missing.is_empty() {
+    let seed = Seed::per_market(Kuru2State { books }, &blocks);
+    if let Some(Seed {
+        at: SeedBlock::At(at),
+        ..
+    }) = &seed
+        && !missing.is_empty()
+    {
         // A market added to a running archive. Empty is right only if it was
         // deployed after this point; the window check reports it otherwise.
         eprintln!(
@@ -138,10 +116,7 @@ pub(crate) fn recover(
             missing.join(", ")
         );
     }
-    Ok(Some(Seed {
-        at: SeedBlock::At(at),
-        state: Kuru2State { books },
-    }))
+    Ok(seed)
 }
 
 fn now_ns() -> i64 {
@@ -212,6 +187,7 @@ impl OnchainVenue for Kuru2Venue {
         state: &mut Kuru2State,
         block: &BlockRef,
         logs: &[RpcLog],
+        held: &HeldMarkets,
     ) -> Result<BlockOutput> {
         let mut output = BlockOutput::default();
         for log in logs {
@@ -222,6 +198,7 @@ impl OnchainVenue for Kuru2Venue {
                 .addresses
                 .iter()
                 .position(|known| known.eq_ignore_ascii_case(address))
+                .filter(|index| !held.contains(*index))
             else {
                 continue;
             };

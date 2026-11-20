@@ -302,18 +302,19 @@ async fn recording_seeded_from_the_chain_writes_the_expected_archive() {
 }
 
 /// A writer stopped partway through publishing a window left the second
-/// market a window behind the first. Recording resumes after one block for
-/// both, so the first must be read at the boundary the second reached: its own
-/// newest book already holds the window that is about to be replayed onto it.
+/// market a window behind the first. Each market is read at its own newest
+/// snapshot; recording resumes after the second's block, and the first is
+/// reported ahead so the engine holds it back through its own.
 #[test]
-fn recovery_reads_every_market_at_the_boundary_all_of_them_reached() {
+fn recovery_reads_each_market_at_its_own_newest_snapshot() {
     use crate::onchain::files::write_test_window;
     const WINDOW_NS: i64 = 900 * SECOND_NS;
     let window = |index: i64| {
         let start = 1_699_999_200_000_000_000 + index * WINDOW_NS;
         (start, start + WINDOW_NS)
     };
-    let root = std::env::temp_dir().join(format!("drake-recover-common-{}", std::process::id()));
+    let root =
+        std::env::temp_dir().join(format!("drake-recover-per-market-{}", std::process::id()));
     let _ = fs::remove_dir_all(&root);
     let configs: Vec<_> = markets().into_iter().take(2).collect();
     assert_eq!(configs.len(), 2);
@@ -339,12 +340,13 @@ fn recovery_reads_every_market_at_the_boundary_all_of_them_reached() {
 
     let seed = recover(&root, &configs, i64::MAX).unwrap().unwrap();
     assert_eq!(seed.at, SeedBlock::At(10));
+    assert_eq!(seed.ahead, [(0, 20)]);
     let positions: Vec<_> = seed
         .state
         .markets
         .iter()
         .map(|market| market.last_position.as_ref().map(|at| at.block_number))
         .collect();
-    assert_eq!(positions, [Some(10), Some(10)]);
+    assert_eq!(positions, [Some(20), Some(10)]);
     let _ = fs::remove_dir_all(&root);
 }

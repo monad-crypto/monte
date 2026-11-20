@@ -1,5 +1,5 @@
 use super::*;
-use crate::onchain::{BlockOutput, DatasetSpec, Datasets, MarketKey, Seed};
+use crate::onchain::{BlockOutput, DatasetSpec, Datasets, HeldMarkets, MarketKey, Seed};
 use algo_mm_core::Side;
 use algo_mm_engine::MarketDataUpdate;
 use algo_mm_feed::TradeUpdate;
@@ -81,7 +81,7 @@ fn market_key(dir: &str) -> MarketKey {
     }
 }
 
-/// Counts events; one market unless a test drives `desired`.
+/// Counts events per market; one market unless a test drives `desired`.
 struct FakeVenue {
     markets: Vec<MarketKey>,
     /// Force what `seed` reports, standing in for an archive whose snapshots
@@ -90,8 +90,8 @@ struct FakeVenue {
     /// Count `verify` replaces the book with, standing in for a chain walk
     /// that found drift.
     repair: Option<i64>,
-    /// Block number of each `reconcile` call, shared across restarts.
-    reconciled: Rc<RefCell<Vec<u64>>>,
+    /// Block number of each `verify` call, shared across restarts.
+    verified: Rc<RefCell<Vec<u64>>>,
     /// Market dirs a test wants configured, standing in for a config watcher.
     /// Empty means the list never changes.
     desired: Rc<RefCell<Vec<String>>>,
@@ -106,7 +106,7 @@ fn venue() -> FakeVenue {
         markets: vec![market_key("m")],
         force_seed: None,
         repair: None,
-        reconciled: Rc::new(RefCell::new(Vec::new())),
+        verified: Rc::new(RefCell::new(Vec::new())),
         desired: Rc::new(RefCell::new(Vec::new())),
         scheduled: Rc::new(RefCell::new(Vec::new())),
         applied: Rc::new(RefCell::new(Vec::new())),
@@ -114,7 +114,8 @@ fn venue() -> FakeVenue {
 }
 
 impl OnchainVenue for FakeVenue {
-    type State = i64;
+    /// Events applied, by market dir; a market with none is absent.
+    type State = BTreeMap<String, i64>;
 
     fn exchange(&self) -> &'static str {
         "FAKE"
@@ -141,16 +142,20 @@ impl OnchainVenue for FakeVenue {
     fn log_filters(&self) -> Vec<JsonValue> {
         vec![json!({})]
     }
-    fn empty_state(&self) -> i64 {
-        0
+    fn empty_state(&self) -> Self::State {
+        BTreeMap::new()
     }
-    /// Recover the event count from an archived snapshot at or before the
-    /// target, the way a venue with no on-chain book does: the newest one
-    /// every configured market that has snapshots reached, as KURU2 does, so
-    /// a market whose last window is missing pulls the replay back to it.
-    async fn seed(&self, root: &Path, at: Option<&BlockRef>) -> Result<Option<Seed<i64>>> {
+    /// Recover each market's event count from its own newest archived
+    /// snapshot at or before the target, the way a venue with no on-chain
+    /// book does, so a market whose last window is missing pulls the resume
+    /// back to it while the others are held.
+    async fn seed(&self, root: &Path, at: Option<&BlockRef>) -> Result<Option<Seed<Self::State>>> {
+        if let Some(at) = self.force_seed {
+            return Ok(Some(Seed::at(at, BTreeMap::new())));
+        }
         let target_ns = at.map_or(i64::MAX, |at| at.timestamp_ns);
-        let mut common: Option<(i64, u64, i64)> = None;
+        let mut state = BTreeMap::new();
+        let mut blocks = Vec::new();
         for market in &self.markets {
             let mut newest: Option<(i64, u64, i64)> = None;
             for rows in market_rows(root, "snapshot", &market.dir) {
@@ -166,31 +171,28 @@ impl OnchainVenue for FakeVenue {
                     newest = Some((stamp, block, events));
                 }
             }
-            if let Some(newest) = newest
-                && common.is_none_or(|(seen, ..)| newest.0 < seen)
-            {
-                common = Some(newest);
-            }
+            blocks.push(newest.map(|(_, block, events)| {
+                state.insert(market.dir.clone(), events);
+                SeedBlock::At(block)
+            }));
         }
-        if let Some(at) = self.force_seed {
-            return Ok(Some(Seed { at, state: 0 }));
-        }
-        Ok(common.map(|(_, at, state)| Seed {
-            at: SeedBlock::At(at),
-            state,
-        }))
+        Ok(Seed::per_market(state, &blocks))
     }
     fn apply_block(
         &mut self,
-        state: &mut i64,
+        state: &mut Self::State,
         block: &BlockRef,
         logs: &[RpcLog],
+        held: &HeldMarkets,
     ) -> Result<BlockOutput> {
         self.applied.borrow_mut().push(block.number);
         let mut output = BlockOutput::default();
         for _ in logs {
-            *state += 1;
             for (index, market) in self.markets.iter().enumerate() {
+                if held.contains(index) {
+                    continue;
+                }
+                *state.entry(market.dir.clone()).or_default() += 1;
                 let row =
                     AvroValue::Record(vec![("block".into(), AvroValue::Long(block.number as i64))]);
                 output.rows.push((index, row));
@@ -205,20 +207,21 @@ impl OnchainVenue for FakeVenue {
     }
     fn snapshot(
         &self,
-        state: &i64,
-        _market: usize,
+        state: &Self::State,
+        market: usize,
         at: &BlockRef,
         timestamp_ns: i64,
     ) -> Result<Option<AvroValue>> {
+        let events = state.get(&self.markets[market].dir).copied().unwrap_or(0);
         Ok(Some(AvroValue::Record(vec![
             ("timestampNs".into(), AvroValue::Long(timestamp_ns)),
             ("block".into(), AvroValue::Long(at.number as i64)),
-            ("events".into(), AvroValue::Long(*state)),
+            ("events".into(), AvroValue::Long(events)),
         ])))
     }
     fn live_snapshot(
         &self,
-        _state: &i64,
+        _state: &Self::State,
         market: usize,
         timestamp_ns: i64,
     ) -> Option<MarketDataUpdate> {
@@ -228,7 +231,7 @@ impl OnchainVenue for FakeVenue {
         let instrument = self.markets[market].instrument.clone();
         Some(MarketDataUpdate::trade_update(instrument, trade))
     }
-    fn next_scheduled_block(&self, _state: &i64, after: u64) -> Option<u64> {
+    fn next_scheduled_block(&self, _state: &Self::State, after: u64) -> Option<u64> {
         self.scheduled
             .borrow()
             .iter()
@@ -236,7 +239,7 @@ impl OnchainVenue for FakeVenue {
             .filter(|block| *block > after)
             .min()
     }
-    async fn poll_markets(&mut self, _state: &mut i64, _at: &BlockRef) -> Result<bool> {
+    async fn poll_markets(&mut self, _state: &mut Self::State, _at: &BlockRef) -> Result<bool> {
         let desired = self.desired.borrow().clone();
         if desired.is_empty() {
             return Ok(false);
@@ -248,9 +251,12 @@ impl OnchainVenue for FakeVenue {
         self.markets = desired.iter().map(|dir| market_key(dir)).collect();
         Ok(true)
     }
-    async fn verify(&self, state: &mut i64, _at: &BlockRef) -> Result<()> {
+    async fn verify(&self, state: &mut Self::State, at: &BlockRef) -> Result<()> {
+        self.verified.borrow_mut().push(at.number);
         if let Some(repair) = self.repair {
-            *state = repair;
+            for market in &self.markets {
+                state.insert(market.dir.clone(), repair);
+            }
         }
         Ok(())
     }
@@ -588,44 +594,62 @@ async fn an_archive_ending_mid_window_is_refused() {
 /// on one market does, leaves that window on disk for some series and not for
 /// others. The restart must write it for exactly the missing ones: skipping it
 /// everywhere because some market already has it leaves a permanent gap.
+/// Two markets, recorded through window 2 by a bounded run.
+fn two_markets() -> FakeVenue {
+    let mut venue = venue();
+    venue.markets = vec![market_key("a"), market_key("b")];
+    venue
+}
+
+/// Record `venue` from block 1000 through `end`.
+async fn run_two_markets(venue: FakeVenue, root: &Path, follow: bool, end: u64) {
+    let source = FakeSource { quiet: 0..0 };
+    let settings = settings(root, follow);
+    let mut engine = Engine::open(venue, &source, &settings, 1_000)
+        .await
+        .unwrap();
+    engine
+        .record_to(&source, &settings, &mut RecordingSink::default(), end)
+        .await
+        .unwrap();
+    engine.finish(&source, &settings).await.unwrap();
+}
+
+/// Remove `market`'s window `window` file from `dataset`.
+fn lose_window(root: &Path, dataset: &str, market: &str, window: i64) {
+    let removed = fs::read_dir(root.join("fake").join(dataset).join(market))
+        .unwrap()
+        .flat_map(|entry| walk(entry.unwrap().path()))
+        .filter(|path| path.file_name().unwrap() == window_name(window).as_str())
+        .map(|path| fs::remove_file(path).unwrap())
+        .count();
+    assert_eq!(removed, 1, "{market} {dataset} window {window}");
+}
+
+/// Market `b` lost window 2, as a run that stopped partway through publishing
+/// it leaves things. The restart resumes after `b`'s newest snapshot, in
+/// window 1, and must write `b`'s window 2 while holding `a`, whose book
+/// already holds window 2, back until it passes `a`'s own snapshot block:
+/// every file, and window 3 recorded after the restart, must match an
+/// uninterrupted run, which an `a` that saw window 2 twice would not.
 #[tokio::test]
 async fn a_restart_writes_a_window_that_some_markets_never_published() {
-    let markets = || {
-        let mut venue = venue();
-        venue.markets = vec![market_key("a"), market_key("b")];
-        venue
-    };
     let last = 1_000 + 3 * WINDOW_BLOCKS - 1;
-    let run = |root: PathBuf, follow: bool, end: u64| async move {
-        let source = FakeSource { quiet: 0..0 };
-        let settings = settings(&root, follow);
-        let mut engine = Engine::open(markets(), &source, &settings, 1_000)
-            .await
-            .unwrap();
-        engine
-            .record_to(&source, &settings, &mut RecordingSink::default(), end)
-            .await
-            .unwrap();
-        engine.finish(&source, &settings).await.unwrap();
-    };
+    let after = last + WINDOW_BLOCKS;
     let expected_root = temp_root("partial_publish_expected");
-    run(expected_root.clone(), false, last).await;
+    run_two_markets(two_markets(), &expected_root, false, after).await;
 
     // Market `b` lost window 2 in both datasets, or only in its snapshots
     // (its incremental file published, then the run died).
     for lost in [&["incremental", "snapshot"][..], &["snapshot"][..]] {
         let root = temp_root("partial_publish");
-        run(root.clone(), false, last).await;
+        run_two_markets(two_markets(), &root, false, last).await;
         for dataset in lost {
-            let removed = fs::read_dir(root.join("fake").join(dataset).join("b"))
-                .unwrap()
-                .flat_map(|entry| walk(entry.unwrap().path()))
-                .filter(|path| path.file_name().unwrap() == window_name(2).as_str())
-                .map(|path| fs::remove_file(path).unwrap())
-                .count();
-            assert_eq!(removed, 1);
+            lose_window(&root, dataset, "b", 2);
         }
-        run(root.clone(), true, last + 7).await;
+        let restarted = two_markets();
+        let verified = restarted.verified.clone();
+        run_two_markets(restarted, &root, true, after + 7).await;
         for dataset in ["incremental", "snapshot"] {
             for market in ["a", "b"] {
                 assert_eq!(
@@ -640,9 +664,41 @@ async fn a_restart_writes_a_window_that_some_markets_never_published() {
                 );
             }
         }
+        // Window 1 closes while `a` is still held, its book ahead of the
+        // block, so it is not checked; windows 2 and 3 close after.
+        assert_eq!(
+            *verified.borrow(),
+            [last, after],
+            "verified blocks after losing {lost:?}"
+        );
         let _ = fs::remove_dir_all(&root);
     }
     let _ = fs::remove_dir_all(&expected_root);
+}
+
+/// A market recovered ahead of the resume point is held back, so its rows for
+/// the held blocks are never built. That is right only when they are on disk
+/// already; an archive missing them, as one edited by hand can be, is refused
+/// rather than given a window with no rows.
+#[tokio::test]
+async fn a_market_ahead_whose_rows_are_missing_is_refused() {
+    let last = 1_000 + 3 * WINDOW_BLOCKS - 1;
+    let root = temp_root("ahead_missing_rows");
+    run_two_markets(two_markets(), &root, false, last).await;
+    lose_window(&root, "incremental", "b", 2);
+    lose_window(&root, "snapshot", "b", 2);
+    lose_window(&root, "incremental", "a", 2);
+    let source = FakeSource { quiet: 0..0 };
+    let error = match Engine::open(two_markets(), &source, &settings(&root, true), 1_000).await {
+        Ok(_) => panic!("an ahead market missing its rows must be refused"),
+        Err(error) => format!("{error:#}"),
+    };
+    assert!(
+        error.contains("market a was recovered as of block")
+            && error.contains("its incremental files end at"),
+        "{error}"
+    );
+    let _ = fs::remove_dir_all(&root);
 }
 
 /// `path`, or every file under it.

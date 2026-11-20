@@ -186,10 +186,11 @@ fn a_snapshot_round_trips_through_an_archive_file() {
 }
 
 /// A writer stopped while publishing a window leaves one market a window ahead
-/// of another. Both books must come from the same block, or replaying after it
-/// would re-apply what the leading market's snapshot already holds.
+/// of another. Each book comes from its own newest snapshot; recording resumes
+/// after the laggard's block, and the leader is reported ahead so the engine
+/// holds it back through its own.
 #[test]
-fn recovery_reads_every_market_at_the_newest_boundary_all_of_them_reached() {
+fn recovery_reads_each_market_at_its_own_newest_snapshot() {
     use super::venue::recover;
     use crate::onchain::SeedBlock;
 
@@ -238,13 +239,14 @@ fn recovery_reads_every_market_at_the_newest_boundary_all_of_them_reached() {
 
     let seed = recover(&dir, &markets, i64::MAX).unwrap().unwrap();
     assert_eq!(seed.at, SeedBlock::At(10));
+    assert_eq!(seed.ahead, [(0, 20)]);
     let order_ids: Vec<String> = seed
         .state
         .books
         .iter()
         .map(|book| book.stored_snapshot(0, 10, "").orders[0].order_id.clone())
         .collect();
-    assert_eq!(order_ids, ["11", "21"]);
+    assert_eq!(order_ids, ["12", "21"]);
     let _ = std::fs::remove_dir_all(&dir);
 }
 

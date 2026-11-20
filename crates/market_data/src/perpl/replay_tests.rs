@@ -599,7 +599,14 @@ fn replaying_archived_rows_reproduces_the_recorders_live_updates() {
     ];
     let mut output = BlockOutput::default();
     for event in &events {
-        venue.apply_decoded(&mut state, event, &mut output).unwrap();
+        venue
+            .apply_decoded(
+                &mut state,
+                event,
+                &mut output,
+                &crate::onchain::HeldMarkets::default(),
+            )
+            .unwrap();
     }
     let live: Vec<MarketDataUpdate> = output.live.into_iter().map(|(_, update)| update).collect();
     assert!(state.markets[0].orders.is_empty());

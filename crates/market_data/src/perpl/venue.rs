@@ -8,7 +8,8 @@
 use super::*;
 use crate::onchain::engine::{ALLOW_EMPTY_BOOK_START, empty_book_start_allowed};
 use crate::onchain::{
-    BlockOutput, BlockRef, DatasetSpec, Datasets, MarketKey, OnchainVenue, Seed, SeedBlock,
+    BlockOutput, BlockRef, DatasetSpec, Datasets, HeldMarkets, MarketKey, OnchainVenue, Seed,
+    SeedBlock,
 };
 use algo_mm_engine::MarketDataUpdate;
 use anyhow::ensure;
@@ -67,40 +68,74 @@ impl PerplVenue {
         self
     }
 
-    /// The book at `block_number`, read from the chain. `None` when the walk
-    /// could not reach that block, which leaves the caller on the archive.
+    /// The book read from the chain: every market at `block_number`, except
+    /// the markets in `ahead`, each at its own block (see [`Seed::ahead`]).
+    /// `None` when a walk could not reach its block, which leaves the caller
+    /// on the archive.
     async fn walked_seed(
         &self,
         root: &Path,
         rpc: &EvmRpcClient,
         block_number: u64,
+        ahead: &[(usize, u64)],
     ) -> Result<Option<Seed<PerplState>>> {
-        match seed::walk_state(rpc, &self.instance_address, block_number, &self.configs).await {
-            Ok(mut state) => {
-                // The walk holds the orders that expired but have not been
-                // collected yet; a change request can still name one the
-                // contract dropped before it, which only this file knows.
-                expired::load_into(root, &mut state)?;
-                eprintln!(
-                    "PERPL: seeded {} markets by walking the book at block {block_number}",
-                    self.configs.len()
-                );
-                Ok(Some(Seed {
-                    at: SeedBlock::At(block_number),
-                    state,
-                }))
-            }
-            // Loud: the fallback is a different book, read from the archive,
-            // which a backfill needs to know made its run sequential again and
-            // a resume needs to know carried its own orders forward.
-            Err(error) => {
-                eprintln!(
-                    "PERPL: walking the book at block {block_number} failed, falling back \
-                     to the archive: {error:#}"
-                );
-                Ok(None)
+        let mut by_block: BTreeMap<u64, Vec<usize>> = BTreeMap::new();
+        for index in 0..self.configs.len() {
+            let block = ahead
+                .iter()
+                .find(|(market, _)| *market == index)
+                .map_or(block_number, |(_, block)| *block);
+            by_block.entry(block).or_default().push(index);
+        }
+        let mut markets: Vec<Option<PerplMarketState>> =
+            (0..self.configs.len()).map(|_| None).collect();
+        for (block, indices) in by_block {
+            let configs: Vec<MarketConfig> = indices
+                .iter()
+                .map(|index| self.configs[*index].clone())
+                .collect();
+            match seed::walk_state(rpc, &self.instance_address, block, &configs).await {
+                Ok(walked) => {
+                    for (index, market) in indices.into_iter().zip(walked.markets) {
+                        markets[index] = Some(market);
+                    }
+                }
+                // Loud: the fallback is a different book, read from the
+                // archive, which a backfill needs to know made its run
+                // sequential again and a resume needs to know carried its own
+                // orders forward.
+                Err(error) => {
+                    eprintln!(
+                        "PERPL: walking the book at block {block} failed, falling back \
+                         to the archive: {error:#}"
+                    );
+                    return Ok(None);
+                }
             }
         }
+        let mut state = PerplState {
+            markets: markets
+                .into_iter()
+                .map(|market| market.expect("every market is walked"))
+                .collect(),
+        };
+        // The walk holds the orders that expired but have not been
+        // collected yet; a change request can still name one the
+        // contract dropped before it, which only this file knows.
+        expired::load_into(root, &mut state)?;
+        eprintln!(
+            "PERPL: seeded {} markets by walking the book at block {block_number}{}",
+            self.configs.len(),
+            match ahead.len() {
+                0 => String::new(),
+                n => format!(" ({n} ahead of it at their own blocks)"),
+            }
+        );
+        Ok(Some(Seed {
+            at: SeedBlock::At(block_number),
+            state,
+            ahead: ahead.to_vec(),
+        }))
     }
 
     fn persists(&self, timestamp_ns: i64) -> bool {
@@ -116,18 +151,26 @@ impl PerplVenue {
     /// Apply one decoded event: the sequence the standalone writer used, with
     /// the row built before the book moves. Separate from `apply_block` so a
     /// test can drive events without synthesising logs.
+    ///
+    /// A held market's event still passes through the normalizer, whose
+    /// transaction context later logs in the same transaction claim, but
+    /// leaves its book alone.
     pub(super) fn apply_decoded(
         &mut self,
         state: &mut PerplState,
         event: &DecodedEvent,
         output: &mut BlockOutput,
+        held: &HeldMarkets,
     ) -> Result<()> {
         self.normalizer.enter_transaction(event.transaction_hash);
         let Some(normalized) = self.normalizer.normalize_event(state, event)? else {
             self.normalizer.update_order_context(event);
             return Ok(());
         };
-        let Some(index) = self.index_of(normalized.market_id) else {
+        let Some(index) = self
+            .index_of(normalized.market_id)
+            .filter(|index| !held.contains(*index))
+        else {
             self.normalizer.update_order_context(event);
             return Ok(());
         };
@@ -173,10 +216,14 @@ impl PerplVenue {
         state: &mut PerplState,
         block: &BlockRef,
         output: &mut BlockOutput,
+        held: &HeldMarkets,
     ) -> Result<()> {
         let persist = self.persists(block.timestamp_ns);
         let event = synthetic_expiry_event(block.number, block.timestamp_ns);
         for (index, config) in self.configs.iter().enumerate() {
+            if held.contains(index) {
+                continue;
+            }
             let market = &mut state.markets[index];
             let mut keys: Vec<_> = market
                 .orders
@@ -273,7 +320,8 @@ impl OnchainVenue for PerplVenue {
     /// falls back to the archive: the newest snapshot at or before the
     /// target, with the engine re-recording the blocks after it.
     ///
-    /// A resume walks too, at the block its newest snapshot names. Only the
+    /// A resume walks too, each market at the block its newest snapshot
+    /// names (see [`Seed::ahead`]). Only the
     /// resume point has to come from the archive, because only the archive
     /// knows which blocks are already recorded; walking at the head would
     /// skip everything between. The book at that point is better read from
@@ -286,7 +334,7 @@ impl OnchainVenue for PerplVenue {
             _ => None,
         };
         if let (Some(at), Some(rpc)) = (at, walk) {
-            if let Some(seed) = self.walked_seed(root, rpc, at.number).await? {
+            if let Some(seed) = self.walked_seed(root, rpc, at.number, &[]).await? {
                 return Ok(Some(seed));
             }
         }
@@ -321,12 +369,12 @@ impl OnchainVenue for PerplVenue {
             Some(rpc),
             Some(Seed {
                 at: SeedBlock::At(block),
+                ahead,
                 ..
             }),
         ) = (at, walk, seed.as_ref())
         {
-            let block = *block;
-            if let Some(walked) = self.walked_seed(root, rpc, block).await? {
+            if let Some(walked) = self.walked_seed(root, rpc, *block, ahead).await? {
                 return Ok(Some(walked));
             }
         }
@@ -347,16 +395,17 @@ impl OnchainVenue for PerplVenue {
         state: &mut PerplState,
         block: &BlockRef,
         logs: &[RpcLog],
+        held: &HeldMarkets,
     ) -> Result<BlockOutput> {
         let mut output = BlockOutput::default();
         for log in logs {
             let Some(event) = decoded_event(log, block.timestamp_ns)? else {
                 continue;
             };
-            self.apply_decoded(state, &event, &mut output)?;
+            self.apply_decoded(state, &event, &mut output, held)?;
         }
         // Orders stay executable through their expiry block, then leave.
-        self.expire_at_block(state, block, &mut output)?;
+        self.expire_at_block(state, block, &mut output, held)?;
         self.normalizer.flush_diagnostics_due();
         Ok(output)
     }

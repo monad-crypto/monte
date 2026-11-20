@@ -254,7 +254,12 @@ async fn a_walked_book_plus_its_logs_is_the_later_walk() {
             .cloned()
             .collect();
         venue
-            .apply_block(&mut state, &block, &in_block)
+            .apply_block(
+                &mut state,
+                &block,
+                &in_block,
+                &crate::onchain::HeldMarkets::default(),
+            )
             .expect("apply block");
     }
 

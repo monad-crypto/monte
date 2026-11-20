@@ -90,11 +90,74 @@ pub(crate) enum SeedBlock {
     Unknown,
 }
 
-/// A recovered book, and the number of the block it is valid as of. The
-/// engine fetches that block's header, so a venue never synthesises one.
+/// A recovered book, and the number of the block each market's part of it is
+/// valid as of. The engine fetches those blocks' headers, so a venue never
+/// synthesises one.
+///
+/// Markets recover independently: each from its own newest snapshot, which
+/// for a run that stopped partway through publishing a window leaves some a
+/// window ahead of others. Recording resumes after `at`, the oldest; the
+/// engine holds each market in `ahead` back until it passes that market's own
+/// block, so no market's book sees a block twice.
 pub(crate) struct Seed<S> {
+    /// The block the furthest-behind market's book is valid as of.
     pub at: SeedBlock,
     pub state: S,
+    /// Markets whose book is valid as of a block after `at`, by index into
+    /// [`OnchainVenue::markets`], with that block.
+    pub ahead: Vec<(usize, u64)>,
+}
+
+impl<S> Seed<S> {
+    /// Every market's book valid as of the same block.
+    pub(crate) fn at(at: SeedBlock, state: S) -> Self {
+        Self {
+            at,
+            state,
+            ahead: Vec::new(),
+        }
+    }
+
+    /// Books recovered market by market, with the block each is valid as of
+    /// in market order: `None` for a market with nothing to recover, which
+    /// starts empty after `at` like a market that joined later. `None` when
+    /// no market recovered anything. A market whose block is unknown makes
+    /// the whole seed unknown, since its book cannot be placed in the chain.
+    pub(crate) fn per_market(state: S, blocks: &[Option<SeedBlock>]) -> Option<Self> {
+        let mut known = Vec::with_capacity(blocks.len());
+        for (market, block) in blocks.iter().enumerate() {
+            match block {
+                Some(SeedBlock::At(block)) => known.push((market, *block)),
+                Some(SeedBlock::Unknown) => return Some(Self::at(SeedBlock::Unknown, state)),
+                None => {}
+            }
+        }
+        let at = known.iter().map(|(_, block)| *block).min()?;
+        Some(Self {
+            at: SeedBlock::At(at),
+            state,
+            ahead: known.into_iter().filter(|(_, block)| *block > at).collect(),
+        })
+    }
+}
+
+/// The markets whose events a block must not change, because each one's
+/// recovered book already holds that block (see [`Seed::ahead`]). Empty
+/// outside the catch-up after a restart.
+#[derive(Debug, Default)]
+pub(crate) struct HeldMarkets {
+    /// By index into [`OnchainVenue::markets`].
+    held: Vec<bool>,
+}
+
+impl HeldMarkets {
+    pub(crate) fn new(held: Vec<bool>) -> Self {
+        Self { held }
+    }
+
+    pub(crate) fn contains(&self, market: usize) -> bool {
+        self.held.get(market).copied().unwrap_or(false)
+    }
 }
 
 /// The venue-specific half of the pipeline.
@@ -126,12 +189,15 @@ pub(crate) trait OnchainVenue {
     /// `None` when there is nothing to recover, and recording starts empty.
     async fn seed(&self, root: &Path, at: Option<&BlockRef>) -> Result<Option<Seed<Self::State>>>;
 
-    /// Apply one block's logs, in chain order, to the book.
+    /// Apply one block's logs, in chain order, to the book. A market in
+    /// `held` must be left as it is, with no rows or live updates: its book
+    /// already holds this block. Every other market's events apply as usual.
     fn apply_block(
         &mut self,
         state: &mut Self::State,
         block: &BlockRef,
         logs: &[RpcLog],
+        held: &HeldMarkets,
     ) -> Result<BlockOutput>;
 
     /// Archive snapshot row of `market`'s book after block `at`, stamped
@@ -161,7 +227,9 @@ pub(crate) trait OnchainVenue {
     }
 
     /// Compare the book with the chain after block `at` and repair drift.
-    /// Called once per window; the default does nothing.
+    /// Called once per window, but not while any market is held (see
+    /// [`HeldMarkets`]), whose book is ahead of `at`; the default does
+    /// nothing.
     async fn verify(&self, _state: &mut Self::State, _at: &BlockRef) -> Result<()> {
         Ok(())
     }

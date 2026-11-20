@@ -11,7 +11,9 @@
 use super::files::{WindowFile, publish, published_through};
 use super::live::LiveSink;
 use super::source::LogSource;
-use super::{BlockRef, MarketKey, OnchainVenue, RECEIVED_TIMESTAMP_FIELD, Seed, SeedBlock};
+use super::{
+    BlockRef, HeldMarkets, MarketKey, OnchainVenue, RECEIVED_TIMESTAMP_FIELD, Seed, SeedBlock,
+};
 use crate::evm_rpc::{RpcLog, parse_hex_u64};
 use anyhow::{Result, bail, ensure};
 use apache_avro::{Codec, types::Value as AvroValue};
@@ -69,6 +71,12 @@ pub(crate) struct Engine<V: OnchainVenue> {
     /// window leaves some markets' files for it on disk and others missing,
     /// and only the missing ones may be written on the replay.
     published_through: BTreeMap<(&'static str, String), i64>,
+    /// Markets recovered as of a later block than the one recording resumed
+    /// after, by market dir, with that block: their events are held back
+    /// through it (see [`Seed::ahead`]). Keyed by dir so a market-list change
+    /// during the catch-up cannot shift them onto another market. Emptied as
+    /// recording passes each one.
+    ahead: Vec<(String, u64)>,
     live: bool,
     /// The last receive time stamped, so the next is later. See
     /// [`Self::receive_now`].
@@ -123,7 +131,7 @@ impl<V: OnchainVenue> Engine<V> {
         };
         let recovered = venue.seed(settings.root, target).await?;
         let exchange = venue.exchange();
-        let (state, last_block) = match recovered {
+        let (state, last_block, ahead) = match recovered {
             // Resume where the book is actually valid, even when that is
             // behind `start`. Carrying a stale book forward to `start` would
             // miss everything in between, and an empty one is worse: it
@@ -134,6 +142,7 @@ impl<V: OnchainVenue> Engine<V> {
             Some(Seed {
                 at: SeedBlock::At(at),
                 state,
+                ahead,
             }) => {
                 if at + 1 < start {
                     eprintln!(
@@ -142,7 +151,10 @@ impl<V: OnchainVenue> Engine<V> {
                         at + 1
                     );
                 }
-                (state, source.block(at).await?)
+                let ahead =
+                    Self::ahead_markets(&venue, source, settings, &published_through, ahead)
+                        .await?;
+                (state, source.block(at).await?, ahead)
             }
             // The snapshot cannot say which block it is valid as of, so there
             // is no point to replay from. Guessing is what handed record an
@@ -164,17 +176,18 @@ impl<V: OnchainVenue> Engine<V> {
                     "{exchange}: starting from an empty book on request; the newest \
                      snapshot does not say which block it is valid as of"
                 );
-                (venue.empty_state(), before.clone())
+                (venue.empty_state(), before.clone(), Vec::new())
             }
             // Nothing archived at all: at genesis an empty book is the truth.
             None => {
                 eprintln!("{exchange}: nothing to recover; starting from an empty book");
-                (venue.empty_state(), before.clone())
+                (venue.empty_state(), before.clone(), Vec::new())
             }
         };
         let resume = last_block.number + 1;
         let mut engine = Self::new(venue, state, last_block);
         engine.published_through = published_through;
+        engine.ahead = ahead;
         let first = source.block(resume).await?;
         let window_start = floor(first.timestamp_ns, settings.segment_ns);
         let file_start = match engine.last_block.timestamp_ns < window_start {
@@ -198,6 +211,7 @@ impl<V: OnchainVenue> Engine<V> {
             },
             next_boundary_ns: 0,
             published_through: BTreeMap::new(),
+            ahead: Vec::new(),
             live: false,
             last_received_ns: 0,
         }
@@ -222,6 +236,68 @@ impl<V: OnchainVenue> Engine<V> {
             }
         }
         Ok(frontier)
+    }
+
+    /// Name the markets a seed recovered ahead of where recording resumes, and
+    /// check each can be held back safely. Holding a market leaves its rows
+    /// for the held blocks unbuilt, which is right only because they are
+    /// already on disk: every held block must lie in a window the market has
+    /// published in both datasets. Its snapshot there was written after its
+    /// incremental file, so this holds for an archive the engine wrote; one
+    /// edited by hand may not, and is refused rather than given an
+    /// incomplete window.
+    async fn ahead_markets(
+        venue: &V,
+        source: &impl LogSource,
+        settings: &EngineSettings<'_>,
+        published_through: &BTreeMap<(&'static str, String), i64>,
+        ahead: Vec<(usize, u64)>,
+    ) -> Result<Vec<(String, u64)>> {
+        let datasets = venue.datasets();
+        let mut named = Vec::with_capacity(ahead.len());
+        for (index, through) in ahead {
+            let market = &venue.markets()[index];
+            let block = source.block(through).await?;
+            let window_end = floor(block.timestamp_ns, settings.segment_ns) + settings.segment_ns;
+            for dataset in [datasets.incremental, datasets.snapshot] {
+                let end = published_through.get(&(dataset.name, market.dir.clone()));
+                ensure!(
+                    end.is_some_and(|end| *end >= window_end),
+                    "{}: market {} was recovered as of block {through}, but its {} files end \
+                     at {}, before that block's window ends at {window_end}. Its rows for the \
+                     blocks up to {through} would never be written. Remove its files from \
+                     that window on and restart.",
+                    venue.exchange(),
+                    market.dir,
+                    dataset.name,
+                    end.map_or("nothing".to_owned(), i64::to_string),
+                );
+            }
+            eprintln!(
+                "{}: market {} is recovered as of block {through}; holding its events \
+                 until then",
+                venue.exchange(),
+                market.dir
+            );
+            named.push((market.dir.clone(), through));
+        }
+        Ok(named)
+    }
+
+    /// The markets whose events `block` must not change: those recovered as
+    /// of `block` or later. Forgets each market once recording is past it.
+    fn held_at(&mut self, block: u64) -> HeldMarkets {
+        self.ahead.retain(|(_, through)| *through >= block);
+        if self.ahead.is_empty() {
+            return HeldMarkets::default();
+        }
+        HeldMarkets::new(
+            self.venue
+                .markets()
+                .iter()
+                .map(|key| self.ahead.iter().any(|(dir, _)| *dir == key.dir))
+                .collect(),
+        )
     }
 
     /// Whether the open window is already on disk for `dataset` of `market_dir`.
@@ -350,7 +426,13 @@ impl<V: OnchainVenue> Engine<V> {
                     // Verify before publishing: the window's rows are already
                     // buffered, so a repair cannot change them, but it must
                     // reach the checkpoint that `publish_window` writes.
-                    self.venue.verify(&mut self.state, &self.last_block).await?;
+                    // A held market's book is ahead of this block, so no
+                    // check is meaningful until every market has caught up.
+                    let applied = self.last_block.number;
+                    self.ahead.retain(|(_, through)| *through > applied);
+                    if self.ahead.is_empty() {
+                        self.venue.verify(&mut self.state, &self.last_block).await?;
+                    }
                     self.publish_window(settings, self.next_boundary_ns)?;
                     let start = self.next_boundary_ns;
                     self.window = self.window_at(start, start);
@@ -490,7 +572,10 @@ impl<V: OnchainVenue> Engine<V> {
                 Some(block) => block,
                 None => source.block(number).await?,
             };
-            let output = self.venue.apply_block(&mut self.state, &block, &logs)?;
+            let held = self.held_at(number);
+            let output = self
+                .venue
+                .apply_block(&mut self.state, &block, &logs, &held)?;
             // Only a block that goes out live is received: a catch-up or a
             // window re-fetched after a restart keeps its rows' null.
             let received_ns = self.live.then(|| self.receive_now());
