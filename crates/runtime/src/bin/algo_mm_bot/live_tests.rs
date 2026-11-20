@@ -166,6 +166,8 @@ fn a_venue_failure_stops_the_run_while_the_feed_is_quiet() {
 /// horizon scores it. The shorter horizons score before the longer ones.
 #[test]
 fn the_markout_timer_scores_fills_and_packets_do_not() {
+    // The markout timer's schedule starts once the runtime is built.
+    let started_ns = now_timestamp_ns();
     let venue = ThreadedVenue::default();
     let mut runtime = quoting_runtime(&venue);
     let comms = strategy_control::StrategyComms::offline("Strategy:test");
@@ -206,8 +208,11 @@ fn the_markout_timer_scores_fills_and_packets_do_not() {
             transaction_hash: None,
         },
     ];
-    let fill_ns = now_timestamp_ns();
     between_messages(&mut runtime, &comms, &mut stats).unwrap();
+    // The fill is timed by the wall clock when `between_messages` applied it,
+    // so read the clock after: read before, a slow run can apply the fill more
+    // than a tick later, and the ticks below stop short of its 1s horizon.
+    let fill_ns = now_timestamp_ns();
     assert_eq!(markouts(&runtime), [0.0; 5], "no horizon has passed yet");
 
     // A packet moves the marks and still scores nothing: scoring is the
@@ -236,14 +241,15 @@ fn the_markout_timer_scores_fills_and_packets_do_not() {
         "a packet must not score markouts"
     );
 
-    // Tick past the 1s horizon but not the 2s one. Each call fires one tick,
-    // so walk the wall clock forward a tick at a time.
+    // Tick past the 1s horizon but not the 2s one. Each call fires the
+    // timer's next due tick, on the timer's own schedule, so call once for
+    // every tick from the schedule's start through the deadline. Counting
+    // ticks from the fill instead falls short whenever building the runtime
+    // and applying the fill took longer than a tick.
     let one_second = 1_000_000_000;
     let deadline = fill_ns + one_second + strategy_control::MARKOUT_TIMER_INTERVAL_NS;
-    let mut now = fill_ns;
-    while now < deadline {
-        now += strategy_control::MARKOUT_TIMER_INTERVAL_NS;
-        runtime.on_live_clock(now).unwrap();
+    for _ in 0..=(deadline - started_ns) / strategy_control::MARKOUT_TIMER_INTERVAL_NS {
+        runtime.on_live_clock(deadline).unwrap();
     }
 
     let scored = markouts(&runtime);
