@@ -61,10 +61,14 @@ pub(crate) struct Engine<V: OnchainVenue> {
     last_block: BlockRef,
     window: Window,
     next_boundary_ns: i64,
-    /// Windows starting before this are already on disk, from before a
-    /// restart. The engine replays them to rebuild the book, but must not
-    /// write them a second time.
-    published_through_ns: i64,
+    /// How far each file series is already on disk, from before a restart:
+    /// the end of its newest file, keyed by (dataset name, market dir). The
+    /// engine replays earlier windows to rebuild the book, but must not write
+    /// a series' window a second time. Tracked per series, not as one
+    /// venue-wide mark: a run that stopped partway through publishing a
+    /// window leaves some markets' files for it on disk and others missing,
+    /// and only the missing ones may be written on the replay.
+    published_through: BTreeMap<(&'static str, String), i64>,
     live: bool,
     /// The last receive time stamped, so the next is later. See
     /// [`Self::receive_now`].
@@ -107,9 +111,9 @@ impl<V: OnchainVenue> Engine<V> {
         start: u64,
     ) -> Result<Self> {
         ensure!(start > 0, "START_BLOCK must be positive");
-        let frontier = Self::published_frontier(&venue, settings)?;
-        if let Some(end) = frontier {
-            Self::ensure_window_aligned(&venue, settings, end)?;
+        let published_through = Self::published_frontier(&venue, settings)?;
+        for end in published_through.values() {
+            Self::ensure_window_aligned(&venue, settings, *end)?;
         }
         let before = source.block(start - 1).await?;
         let target = match settings.follow {
@@ -124,8 +128,8 @@ impl<V: OnchainVenue> Engine<V> {
             // behind `start`. Carrying a stale book forward to `start` would
             // miss everything in between, and an empty one is worse: it
             // reports orders resting on chain as absent. Replaying from the
-            // snapshot re-derives the gap, and `published_through_ns` keeps
-            // windows already on disk from being written twice, so blocks
+            // snapshot re-derives the gap, and `published_through` keeps
+            // files already on disk from being written twice, so blocks
             // that were never recorded get recorded now.
             Some(Seed {
                 at: SeedBlock::At(at),
@@ -170,7 +174,7 @@ impl<V: OnchainVenue> Engine<V> {
         };
         let resume = last_block.number + 1;
         let mut engine = Self::new(venue, state, last_block);
-        engine.published_through_ns = frontier.unwrap_or(i64::MIN);
+        engine.published_through = published_through;
         let first = source.block(resume).await?;
         let window_start = floor(first.timestamp_ns, settings.segment_ns);
         let file_start = match engine.last_block.timestamp_ns < window_start {
@@ -193,28 +197,38 @@ impl<V: OnchainVenue> Engine<V> {
                 markets: BTreeMap::new(),
             },
             next_boundary_ns: 0,
-            published_through_ns: i64::MIN,
+            published_through: BTreeMap::new(),
             live: false,
             last_received_ns: 0,
         }
     }
 
     /// An empty window holding a buffer for every market configured now.
-    /// The end of the newest window already written, across every market and
-    /// dataset. Publishing resumes there.
-    fn published_frontier(venue: &V, settings: &EngineSettings<'_>) -> Result<Option<i64>> {
+    /// The end of the newest window already written for each market and
+    /// dataset that has one. Each series resumes publishing at its own end.
+    fn published_frontier(
+        venue: &V,
+        settings: &EngineSettings<'_>,
+    ) -> Result<BTreeMap<(&'static str, String), i64>> {
         let datasets = venue.datasets();
         let root = settings.root.join(datasets.root_dir);
-        let mut newest: Option<i64> = None;
+        let mut frontier = BTreeMap::new();
         for market in venue.markets() {
             for dataset in [datasets.incremental, datasets.snapshot] {
                 let dir = root.join(dataset.name).join(&market.dir);
                 if let Some(end) = published_through(&dir)? {
-                    newest = Some(newest.map_or(end, |seen: i64| seen.max(end)));
+                    frontier.insert((dataset.name, market.dir.clone()), end);
                 }
             }
         }
-        Ok(newest)
+        Ok(frontier)
+    }
+
+    /// Whether the open window is already on disk for `dataset` of `market_dir`.
+    fn already_published(&self, dataset: &'static str, market_dir: &str) -> bool {
+        self.published_through
+            .get(&(dataset, market_dir.to_owned()))
+            .is_some_and(|end| self.window.start_ns < *end)
     }
 
     /// Refuse an archive whose newest files end partway through a window, as
@@ -371,7 +385,13 @@ impl<V: OnchainVenue> Engine<V> {
         if matches!(next, Ok(next) if next.timestamp_ns >= window_end) {
             return self.publish_window(settings, window_end);
         }
-        if self.window.start_ns >= self.published_through_ns {
+        let datasets = self.venue.datasets();
+        let unwritten = self.window.markets.keys().any(|dir| {
+            [datasets.incremental, datasets.snapshot]
+                .iter()
+                .any(|dataset| !self.already_published(dataset.name, dir))
+        });
+        if unwritten {
             eprintln!(
                 "{}: block {} does not close the window {}..{window_end}; leaving it \
                  unwritten for the next run to record whole",
@@ -515,12 +535,9 @@ impl<V: OnchainVenue> Engine<V> {
     }
 
     fn publish_window(&mut self, settings: &EngineSettings<'_>, end_ns: i64) -> Result<()> {
-        if self.window.start_ns < self.published_through_ns {
-            // Replayed to rebuild the book after a restart; already archived.
-            return Ok(());
-        }
         let datasets = self.venue.datasets();
         let root = settings.root.join(datasets.root_dir);
+        let mut wrote = false;
         for buffered in self.window.markets.values() {
             let market = &buffered.key;
             let metadata = [
@@ -533,6 +550,11 @@ impl<V: OnchainVenue> Engine<V> {
                 (datasets.incremental, &buffered.rows),
                 (datasets.snapshot, &buffered.snapshots),
             ] {
+                if self.already_published(dataset.name, &market.dir) {
+                    // Replayed to rebuild the book after a restart; this
+                    // series already has the window on disk.
+                    continue;
+                }
                 let file = WindowFile {
                     market_dir: root.join(dataset.name).join(&market.dir),
                     start_ns: buffered.file_start_ns,
@@ -542,9 +564,12 @@ impl<V: OnchainVenue> Engine<V> {
                     metadata: &metadata,
                 };
                 publish(&file, settings.codec, settings.spool)?;
+                wrote = true;
             }
         }
-        self.venue.persist(settings.root, &self.state)?;
+        if wrote {
+            self.venue.persist(settings.root, &self.state)?;
+        }
         Ok(())
     }
 }

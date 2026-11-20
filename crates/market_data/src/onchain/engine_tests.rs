@@ -144,14 +144,17 @@ impl OnchainVenue for FakeVenue {
     fn empty_state(&self) -> i64 {
         0
     }
-    /// Recover the event count from the newest archived snapshot at or before
-    /// the target, the way a venue with no on-chain book does.
+    /// Recover the event count from an archived snapshot at or before the
+    /// target, the way a venue with no on-chain book does: the newest one
+    /// every configured market that has snapshots reached, as KURU2 does, so
+    /// a market whose last window is missing pulls the replay back to it.
     async fn seed(&self, root: &Path, at: Option<&BlockRef>) -> Result<Option<Seed<i64>>> {
         let target_ns = at.map_or(i64::MAX, |at| at.timestamp_ns);
-        let mut newest: Option<(i64, u64, i64)> = None;
-        for (_, rows) in files(root, "snapshot") {
-            for row in rows {
-                let AvroValue::Record(fields) = row else {
+        let mut common: Option<(i64, u64, i64)> = None;
+        for market in &self.markets {
+            let mut newest: Option<(i64, u64, i64)> = None;
+            for rows in market_rows(root, "snapshot", &market.dir) {
+                let AvroValue::Record(fields) = rows else {
                     continue;
                 };
                 let long = |index: usize| match &fields[index].1 {
@@ -163,11 +166,16 @@ impl OnchainVenue for FakeVenue {
                     newest = Some((stamp, block, events));
                 }
             }
+            if let Some(newest) = newest
+                && common.is_none_or(|(seen, ..)| newest.0 < seen)
+            {
+                common = Some(newest);
+            }
         }
         if let Some(at) = self.force_seed {
             return Ok(Some(Seed { at, state: 0 }));
         }
-        Ok(newest.map(|(_, at, state)| Seed {
+        Ok(common.map(|(_, at, state)| Seed {
             at: SeedBlock::At(at),
             state,
         }))
@@ -336,6 +344,35 @@ fn market_files(root: &Path, dataset: &str, market: &str) -> Vec<String> {
     }
     found.sort();
     found
+}
+
+/// Every row of one market's `dataset` files, in file order.
+fn market_rows(root: &Path, dataset: &str, market: &str) -> Vec<AvroValue> {
+    let mut paths = Vec::new();
+    let mut dirs = vec![root.join("fake").join(dataset).join(market)];
+    while let Some(dir) = dirs.pop() {
+        let Ok(entries) = fs::read_dir(dir) else {
+            continue;
+        };
+        for entry in entries {
+            let path = entry.unwrap().path();
+            if path.is_dir() {
+                dirs.push(path);
+            } else {
+                paths.push(path);
+            }
+        }
+    }
+    paths.sort_by(|a, b| a.file_name().cmp(&b.file_name()));
+    paths
+        .into_iter()
+        .flat_map(|path| {
+            Reader::new(fs::File::open(&path).unwrap())
+                .unwrap()
+                .map(Result::unwrap)
+                .collect::<Vec<_>>()
+        })
+        .collect()
 }
 
 fn window_name(window: i64) -> String {
@@ -545,6 +582,78 @@ async fn an_archive_ending_mid_window_is_refused() {
         assert!(error.contains(&format!("*_{cut}.avro")), "{error}");
     }
     let _ = fs::remove_dir_all(&root);
+}
+
+/// A run that stops partway through publishing a window, as a write failure
+/// on one market does, leaves that window on disk for some series and not for
+/// others. The restart must write it for exactly the missing ones: skipping it
+/// everywhere because some market already has it leaves a permanent gap.
+#[tokio::test]
+async fn a_restart_writes_a_window_that_some_markets_never_published() {
+    let markets = || {
+        let mut venue = venue();
+        venue.markets = vec![market_key("a"), market_key("b")];
+        venue
+    };
+    let last = 1_000 + 3 * WINDOW_BLOCKS - 1;
+    let run = |root: PathBuf, follow: bool, end: u64| async move {
+        let source = FakeSource { quiet: 0..0 };
+        let settings = settings(&root, follow);
+        let mut engine = Engine::open(markets(), &source, &settings, 1_000)
+            .await
+            .unwrap();
+        engine
+            .record_to(&source, &settings, &mut RecordingSink::default(), end)
+            .await
+            .unwrap();
+        engine.finish(&source, &settings).await.unwrap();
+    };
+    let expected_root = temp_root("partial_publish_expected");
+    run(expected_root.clone(), false, last).await;
+
+    // Market `b` lost window 2 in both datasets, or only in its snapshots
+    // (its incremental file published, then the run died).
+    for lost in [&["incremental", "snapshot"][..], &["snapshot"][..]] {
+        let root = temp_root("partial_publish");
+        run(root.clone(), false, last).await;
+        for dataset in lost {
+            let removed = fs::read_dir(root.join("fake").join(dataset).join("b"))
+                .unwrap()
+                .flat_map(|entry| walk(entry.unwrap().path()))
+                .filter(|path| path.file_name().unwrap() == window_name(2).as_str())
+                .map(|path| fs::remove_file(path).unwrap())
+                .count();
+            assert_eq!(removed, 1);
+        }
+        run(root.clone(), true, last + 7).await;
+        for dataset in ["incremental", "snapshot"] {
+            for market in ["a", "b"] {
+                assert_eq!(
+                    market_files(&root, dataset, market),
+                    market_files(&expected_root, dataset, market),
+                    "{market} {dataset} after losing {lost:?}"
+                );
+                assert_eq!(
+                    market_rows(&root, dataset, market),
+                    market_rows(&expected_root, dataset, market),
+                    "{market} {dataset} after losing {lost:?}"
+                );
+            }
+        }
+        let _ = fs::remove_dir_all(&root);
+    }
+    let _ = fs::remove_dir_all(&expected_root);
+}
+
+/// `path`, or every file under it.
+fn walk(path: PathBuf) -> Vec<PathBuf> {
+    if !path.is_dir() {
+        return vec![path];
+    }
+    fs::read_dir(path)
+        .unwrap()
+        .flat_map(|entry| walk(entry.unwrap().path()))
+        .collect()
 }
 
 #[tokio::test]

@@ -700,7 +700,8 @@ There is no checkpoint file. On startup the recorder recovers each market's
 book from its own archive: the newest snapshot at or before the target (for a
 bounded backfill, the block before `START_BLOCK`), then replays from the block
 after that snapshot's `snapshotBlockNumber`. Windows already on disk are
-rebuilt in memory but not rewritten. Replay applies the same canonical ordering
+rebuilt in memory but not rewritten, judged per market and dataset, so a window
+one market published and another did not is written for the other. Replay applies the same canonical ordering
 and mutation rules as live ingestion.
 
 ### Reorg Handling
@@ -1066,8 +1067,10 @@ Crystal, Kuru, KURU2, Perpl, and Drake all use it.
   `OnchainVenue::seed`, usually from the archive the recorder already wrote:
   the newest snapshot at or before the target, with at most the minute of
   blocks after it re-recorded. The publish frontier comes from the window file names
-  on disk, so a replayed window that was already published is rebuilt in memory
-  and not rewritten. An archive whose newest files end partway through a
+  on disk, per market and dataset, so a replayed window that was already published is
+  rebuilt in memory and not rewritten. A run that stopped partway through publishing a
+  window, with some markets' files written and others not, has the missing files
+  written on the replay. An archive whose newest files end partway through a
   window, as bounded runs used to leave it, is refused at startup, since
   that window would be replayed and the rest of it never written; remove
   those files (and their segment index rows, if not uploaded yet) and the
