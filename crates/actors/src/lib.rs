@@ -190,12 +190,14 @@ pub struct ActorParams {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct IterationLimits {
     pub iterations_max: f64,
-    /// Aggressor only: the entry side also stops once the position plus the
-    /// unfilled quantity of its unanswered IOCs on that side reaches this many
-    /// iterations. At least `iterations_max`, so in-flight IOCs that may still
-    /// miss get a buffer above the largest filled position; equal to it by
-    /// default. A Quoter's is `iterations_max` and has no effect, since it
-    /// sends no IOCs.
+    /// Iterations of position plus in-flight IOCs at which an Aggressor's entry
+    /// side stops.
+    ///
+    /// The in-flight part is the unfilled quantity of the Aggressor's
+    /// unanswered IOCs on that side. It is at least `iterations_max`, which it
+    /// equals by default; set higher, it leaves a buffer for in-flight IOCs
+    /// that miss. A Quoter's equals `iterations_max` and has no effect, since a
+    /// Quoter sends no IOCs.
     pub iterations_max_with_inflights: f64,
     /// Quoter only: from `iterations_widen` iterations on, the entry side also
     /// takes `prop_skew_entry_widen`, quoting wider before it stops at
@@ -233,7 +235,11 @@ impl IterationLimits {
         }
     }
 
-    /// The limit on the position plus in-flight IOCs, when it is above
+    /// Returns these limits with `iterations_max_with_inflights` set.
+    ///
+    /// Use it to give an Aggressor a buffer above `iterations_max` for
+    /// in-flight IOCs that may miss. The value is not checked here; config
+    /// validation and the runtime build require it to be at least
     /// `iterations_max`.
     pub fn with_inflights(mut self, iterations_max_with_inflights: f64) -> Self {
         self.iterations_max_with_inflights = iterations_max_with_inflights;
@@ -1776,7 +1782,11 @@ mod tests {
         Quoter::new(sample_actor_params("Quoter:q1"), 0.5)
     }
 
-    /// The side of each IOC, in order; any other intent fails the test.
+    /// Returns the side of each IOC in `intents`, in order.
+    ///
+    /// # Panics
+    ///
+    /// Panics if any intent is not an IOC submit.
     fn ioc_sides(intents: Vec<OrderIntent>) -> Vec<Side> {
         intents
             .into_iter()

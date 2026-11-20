@@ -18,7 +18,7 @@ pub(crate) struct IterationFields {
     iterations_max: &'static str,
     /// Quoter only: extra entry skew from `iterations_widen`.
     widen: &'static str,
-    /// Aggressor only: where the entry side stops counting in-flight IOCs.
+    /// Aggressor only: the limit on the position plus in-flight IOCs.
     with_inflights: &'static str,
     replaced: &'static str,
 }

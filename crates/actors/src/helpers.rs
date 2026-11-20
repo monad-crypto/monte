@@ -114,13 +114,18 @@ pub(crate) fn skewed_edges(
     }
 }
 
-/// Whether `side` may trade. `in_flight` is the signed quantity of the actor's
-/// unanswered IOCs on `side` (positive for buys, negative for sells; 0 for a
-/// Quoter): in `Normal` mode the entry side stops at `iterations_max` of the
-/// position, or at `iterations_max_with_inflights` of the position plus
-/// `in_flight`, locally and globally; in `ReducePosition` the position plus
-/// `in_flight` must still be on the side `side` reduces, so in-flight IOCs
-/// cannot carry it past flat.
+/// Returns whether `side` may trade in `mode`.
+///
+/// `in_flight` is the signed quantity of the actor's unanswered IOCs on `side`:
+/// positive for buys, negative for sells, and 0 for a Quoter.
+///
+/// - In [`StrategyMode::Normal`], the entry side stops when the position reaches
+///   `iterations_max`, or when the position plus `in_flight` reaches
+///   `iterations_max_with_inflights`, for both the local and the global limits.
+/// - In [`StrategyMode::ReducePosition`], the position plus `in_flight` must
+///   still be on the side that `side` reduces, so in-flight IOCs cannot carry
+///   it past flat.
+/// - In every other mode, no side may trade.
 pub(crate) fn side_allowed(
     side: Side,
     params: &ActorParams,

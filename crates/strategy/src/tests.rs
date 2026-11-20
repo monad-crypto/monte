@@ -1781,8 +1781,9 @@ fn builder_refuses_invalid_iteration_limits_without_validation() {
     }
 }
 
-/// Unvalidated configs are checked at build time too: an Aggressor's
-/// `iterations_max_with_inflights`, when set, is at least `iterations_max`.
+/// Checks that the build refuses `iterations_max_with_inflights` below `iterations_max`.
+///
+/// A config can be built without validation, so the build checks it too.
 #[test]
 fn runtime_refuses_aggressor_iterations_max_with_inflights_below_iterations_max() {
     let aggressor = |with_inflights: &str| {
