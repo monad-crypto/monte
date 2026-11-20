@@ -1,0 +1,10 @@
+{
+  "instrument": "HYPERLIQUID.BTCUSDCP",
+  "market": {
+    "coin": "BTC",
+    "symbol": "BTCUSDCP"
+  },
+  "schema_version": 1,
+  "venue": "hyperliquid",
+  "venue_config": {}
+}

@@ -1,0 +1,10 @@
+{
+  "instrument": "BYBIT.ETHUSDTP",
+  "market": {
+    "category": "linear",
+    "symbol": "ETHUSDT"
+  },
+  "schema_version": 1,
+  "venue": "bybit",
+  "venue_config": {}
+}

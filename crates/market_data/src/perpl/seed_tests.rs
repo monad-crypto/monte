@@ -1,7 +1,6 @@
 use super::*;
 use crate::evm_rpc::to_hex_quantity;
 use crate::onchain::{BlockRef, OnchainVenue};
-use crate::replay::canonical_market_data_config_path;
 use serde_json::Value as JsonValue;
 
 /// Mainnet MON, whose decimals the walk scales its raw prices and lots by.
@@ -11,6 +10,7 @@ fn mon() -> MarketConfig {
         symbol: "MONAUSDP".to_string(),
         price_decimals: 6,
         size_decimals: 0,
+        definition: None,
     }
 }
 
@@ -380,17 +380,7 @@ async fn a_market_listed_later_seeds_empty_without_failing_the_walk() {
         std::env::var("PERPL_RPC_HTTP_URL").unwrap_or_else(|_| "https://rpc.monad.xyz".to_owned());
     let rpc = EvmRpcClient::new(url, None, 30).expect("rpc client");
     let instance = parse_address(DEFAULT_INSTANCE_ADDRESS).expect("instance address");
-    let configs = parse_markets(
-        PerplMarketDataConfigFile::load(&canonical_market_data_config_path(
-            "perpl-market-data.json",
-        ))
-        .expect("config"),
-    )
-    .expect("markets");
-    assert!(
-        configs.len() >= 12,
-        "the canonical config lists every market"
-    );
+    let configs = test_markets();
 
     let state = walk_state(&rpc, &instance, BLOCK, &configs)
         .await

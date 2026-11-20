@@ -1,0 +1,10 @@
+{
+  "instrument": "BINANCE.ETHUSDT",
+  "market": {
+    "category": "spot",
+    "symbol": "ETHUSDT"
+  },
+  "schema_version": 1,
+  "venue": "binance",
+  "venue_config": {}
+}

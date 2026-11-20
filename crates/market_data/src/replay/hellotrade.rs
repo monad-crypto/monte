@@ -1,26 +1,31 @@
 use super::collect_packets;
 use super::continuation::ReplayContinuation;
+use super::recorded_markets::market_dir_name;
 use super::segments::Segments;
 #[cfg(feature = "profiling")]
 use super::{HistoricalReplayProfile, record_replay_avro_read, replay_profile_start};
 use crate::avro_files::{discover_avro_files, ensure_partition_covers_end};
 use crate::hellotrade::{
     avro::ArchivedEvent,
-    config::Config,
     event::{Event, Payload},
 };
 use algo_mm_core::{InstrumentId, Timestamp};
 use algo_mm_engine::MarketDataPacket;
-use anyhow::{Context, Result, ensure};
-use std::path::{Path, PathBuf};
+use anyhow::{Result, anyhow, ensure};
+use std::path::Path;
 
-pub(crate) struct HelloTradeHistoricalSource {
-    config: Config,
-}
+pub(crate) struct HelloTradeHistoricalSource;
 impl HelloTradeHistoricalSource {
-    pub fn new(path: Option<PathBuf>) -> Result<Self> {
-        Ok(Self {
-            config: Config::load(path.as_deref())?,
+    /// The symbol `instrument` is recorded under, named by its market
+    /// directory's newest segment header or, for segments recorded before
+    /// the header existed, its sidecar.
+    fn raw_symbol_for_instrument(&self, root: &Path, instrument: &InstrumentId) -> Result<String> {
+        let events = root.join("hellotrade/events");
+        market_dir_name(&events, instrument.as_str())?.ok_or_else(|| {
+            anyhow!(
+                "no HelloTrade market recorded under {} for {instrument}",
+                events.display()
+            )
         })
     }
     pub fn load_packets(
@@ -34,17 +39,12 @@ impl HelloTradeHistoricalSource {
         #[cfg(feature = "profiling")] mut profile: Option<&mut HistoricalReplayProfile>,
     ) -> Result<Vec<MarketDataPacket>> {
         let continuing = continuation.as_ref().is_some_and(|state| state.initialized);
-        let market = self
-            .config
-            .markets
-            .iter()
-            .find(|m| format!("HELLOTRADE.{}", m.symbol) == instrument.as_str())
-            .with_context(|| format!("no HelloTrade market configured for {instrument}"))?;
+        let raw_symbol = self.raw_symbol_for_instrument(root, instrument)?;
         let start = i64::try_from(start)?;
         let end = i64::try_from(end)?;
         #[cfg(feature = "profiling")]
         let timer = replay_profile_start(profile.as_deref());
-        let partition_root = root.join("hellotrade/events").join(&market.raw_symbol);
+        let partition_root = root.join("hellotrade/events").join(&raw_symbol);
         let paths = discover_avro_files(&partition_root, start, end)?;
         if require_end_coverage {
             ensure_partition_covers_end(&partition_root, &paths, end, instrument.as_str())?;
@@ -69,8 +69,8 @@ impl HelloTradeHistoricalSource {
                     path.display()
                 );
                 ensure!(
-                    event.raw_symbol == market.raw_symbol,
-                    "HelloTrade partition symbol mismatch"
+                    event.raw_symbol == raw_symbol,
+                    "HelloTrade market directory symbol mismatch"
                 );
                 last = event.timestamp_ns;
                 if event.timestamp_ns < start {

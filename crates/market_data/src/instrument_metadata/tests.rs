@@ -18,7 +18,101 @@ fn looks_up_by_canonical_instrument() {
     )
     .unwrap();
     assert_eq!(catalog.quantity_multiplier("OKX.XAUUSDTP").unwrap(), 0.001);
-    assert!(catalog.quantity_multiplier("OKX.UNKNOWN").is_err());
+    // An OKX swap sizes in contracts, so one without an entry is an error.
+    let error = catalog.quantity_multiplier("OKX.DOGEUSDTP").unwrap_err();
+    assert!(
+        format!("{error:#}").contains("add its quantity_multiplier"),
+        "{error:#}"
+    );
+    // OKX spot sizes in the base.
+    assert_eq!(catalog.quantity_multiplier("OKX.DOGEUSDT").unwrap(), 1.0);
+}
+
+/// These venues' resolvers admit only markets sized in base units, so a new
+/// listing needs no entry.
+#[test]
+fn venues_resolving_base_unit_markets_need_no_entry() {
+    let catalog = InstrumentMetadataCatalog::from_json(
+        &json!({"schema_version": 1, "instruments": {}}).to_string(),
+    )
+    .unwrap();
+    for instrument in [
+        "HYPERLIQUID.XYZ.TSLAUSDCP",
+        "BINANCE.DOGEUSDTP",
+        "BYBIT.DOGEUSDT",
+        "COINBASE.AAVEUSD",
+        "KRAKEN.DOGEUSD",
+        "LIGHTER.WEETHUSDC",
+        "HELLOTRADE.AAPLUSDCP",
+        "DATABENTO.AAPL",
+        "KURU.FOOUSDC",
+        "KURU2.FOOUSDC",
+        "CRYSTAL.FOOUSDC",
+        "PERPL.FOOAUSDP",
+        "OKX.NEWUSDT",
+    ] {
+        assert_eq!(
+            quantity_units(instrument).unwrap(),
+            QuantityUnits::Base,
+            "{instrument}"
+        );
+        assert_eq!(catalog.quantity_multiplier(instrument).unwrap(), 1.0);
+    }
+    for instrument in ["OKX.NEWUSDTP", "DRAKE.FOOAUSDP"] {
+        assert_eq!(
+            quantity_units(instrument).unwrap(),
+            QuantityUnits::Contracts,
+            "{instrument}"
+        );
+        assert!(catalog.quantity_multiplier(instrument).is_err());
+    }
+}
+
+/// A venue has to say how it sizes quantities before its instruments scale.
+#[test]
+fn a_venue_in_neither_list_is_an_error() {
+    let catalog = InstrumentMetadataCatalog::from_json(
+        &json!({"schema_version": 1, "instruments": {}}).to_string(),
+    )
+    .unwrap();
+    let error = catalog.quantity_multiplier("NEWVENUE.FOOUSD").unwrap_err();
+    assert!(
+        format!("{error:#}").contains("neither BASE_UNIT_VENUES nor CONTRACT_SIZED_VENUES"),
+        "{error:#}"
+    );
+    assert!(quantity_units("NODOT").is_err());
+    for (venue, _) in CONTRACT_SIZED_VENUES {
+        assert!(!BASE_UNIT_VENUES.contains(venue), "{venue} is in both");
+    }
+}
+
+#[test]
+fn a_recorder_refuses_a_contract_value_the_catalog_lacks_or_contradicts() {
+    let catalog = InstrumentMetadataCatalog::from_json(
+        &json!({
+            "schema_version": 1,
+            "instruments": {"OKX.XAUUSDTP": {"quantity_multiplier": 0.001}}
+        })
+        .to_string(),
+    )
+    .unwrap();
+    catalog
+        .check_contract_multiplier("OKX.XAUUSDTP", 0.001)
+        .unwrap();
+    let error = catalog
+        .check_contract_multiplier("OKX.XAUUSDTP", 0.01)
+        .unwrap_err();
+    assert!(error.to_string().contains("says 0.001"), "{error}");
+    let error = catalog
+        .check_contract_multiplier("OKX.DOGEUSDTP", 1000.0)
+        .unwrap_err();
+    assert!(
+        error
+            .to_string()
+            .contains(r#"add "OKX.DOGEUSDTP": {"quantity_multiplier": 1000}"#),
+        "{error}"
+    );
+    assert!(catalog.check_listed("DRAKE.FOOAUSDP").is_err());
 }
 
 #[test]
@@ -42,11 +136,20 @@ fn validates_catalog() {
     );
 }
 
+/// The checked-in catalog lists only what needs an entry: every instrument
+/// that can size in contracts, and anything else whose multiplier is not 1.
 #[test]
-fn configured_okx_contract_values_and_identity_markets() {
+fn the_checked_in_catalog_lists_only_what_needs_an_entry() {
     let catalog =
         InstrumentMetadataCatalog::from_json(include_str!("../../config/instrument-metadata.json"))
             .unwrap();
+    for instrument in catalog.instruments() {
+        let multiplier = catalog.get(instrument).unwrap().quantity_multiplier;
+        assert!(
+            multiplier != 1.0 || quantity_units(instrument).unwrap() == QuantityUnits::Contracts,
+            "{instrument} has multiplier 1 and needs no entry"
+        );
+    }
     for (instrument, multiplier) in [
         ("OKX.XAUUSDTP", 0.001),
         ("OKX.BTCUSDTP", 0.01),
@@ -54,15 +157,34 @@ fn configured_okx_contract_values_and_identity_markets() {
         ("OKX.HYPEUSDTP", 0.1),
         ("OKX.MONUSDTP", 10.0),
         ("OKX.SOLUSDTP", 1.0),
+        ("DRAKE.BTCAUSDP", 1.0),
         ("OKX.MONUSDT", 1.0),
         ("BINANCE.XAUTUSDTP", 1.0),
         ("PERPL.BTCAUSDP", 1.0),
+        ("KURU.MONUSDC", 1.0),
     ] {
         assert_eq!(
             catalog.quantity_multiplier(instrument).unwrap(),
             multiplier,
             "{instrument}"
         );
+    }
+}
+
+/// Every market Drake can resolve has the entry its recorder requires, so a
+/// market added to `ASSETS` fails here until its entry is added too.
+#[test]
+fn every_drake_market_has_an_entry() {
+    let catalog =
+        InstrumentMetadataCatalog::from_json(include_str!("../../config/instrument-metadata.json"))
+            .unwrap();
+    for (_, asset) in algo_mm_venues::drake::ASSETS {
+        let instrument = format!(
+            "{}.{asset}{}P",
+            algo_mm_venues::drake::VENUE,
+            algo_mm_venues::drake::COLLATERAL
+        );
+        catalog.check_listed(&instrument).unwrap();
     }
 }
 

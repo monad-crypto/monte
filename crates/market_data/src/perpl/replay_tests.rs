@@ -12,6 +12,7 @@ fn mon() -> MarketConfig {
         symbol: "MONAUSDP".to_string(),
         price_decimals: 6,
         size_decimals: 0,
+        definition: None,
     }
 }
 
@@ -61,36 +62,31 @@ fn cancel(account_id: u64, order_id: u64) -> Option<BookEvent> {
     })
 }
 
+/// A market recorded before definitions were written replays in the units
+/// its sidecar holds.
 #[test]
-fn canonical_config_includes_perpl_context_markets() {
-    // Perpl market ids and display metadata are published at:
-    // https://app.perpl.xyz/api/v1/pub/context
-    let source = PerplHistoricalSource::new(None).unwrap();
-    for instrument in [
-        "PERPL.BTCAUSDP",
-        "PERPL.MONAUSDP",
-        "PERPL.ETHAUSDP",
-        // Market 30 stopped trading on 2026-07-16 when SOL relisted as
-        // market 31 with different decimals; both must stay configured so
-        // the retired book replays under its own identity.
-        "PERPL.SOLAUSDPV1",
+fn a_sidecar_gives_a_market_recorded_before_headers_its_units() {
+    let root = std::env::temp_dir().join(format!("perpl_sidecar_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    crate::replay::recorded_markets::write_legacy_market(
+        &root.join("perpl/order_events/31"),
+        "perpl",
         "PERPL.SOLAUSDP",
-        "PERPL.HYPEAUSDP",
-        "PERPL.ZECAUSDP",
-        "PERPL.LITAUSDP",
-        "PERPL.PUMPAUSDP",
-        "PERPL.VVVAUSDP",
-        "PERPL.NEARAUSDP",
-        "PERPL.UNIAUSDP",
-    ] {
-        assert!(
-            source
-                .markets
-                .iter()
-                .any(|market| instrument_id(market).as_str() == instrument),
-            "{instrument} should be configured"
-        );
-    }
+        serde_json::json!({"id": 31, "symbol": "SOLAUSDP", "price_decimals": 3, "size_decimals": 3}),
+        serde_json::json!({"chain_id": 143, "instance_address": DEFAULT_INSTANCE_ADDRESS}),
+    );
+    let market = PerplHistoricalSource
+        .market(&root, &InstrumentId::from("PERPL.SOLAUSDP"))
+        .unwrap();
+    assert_eq!(market.id, 31);
+    assert_eq!(instrument_id(&market).as_str(), "PERPL.SOLAUSDP");
+    assert_eq!((market.price_decimals, market.size_decimals), (3, 3));
+    assert!(
+        PerplHistoricalSource
+            .market(&root, &InstrumentId::from("PERPL.BTCAUSDP"))
+            .is_err()
+    );
+    let _ = std::fs::remove_dir_all(&root);
 }
 
 #[test]

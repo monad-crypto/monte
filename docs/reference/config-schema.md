@@ -94,7 +94,11 @@ must not contain `strategy` or `strategy_path`.
 - `Kuru2`: the same fields with `symbol` optional, plus `order_entry`
   (`relay`, the default, or `direct`) and the AccountCore `account_id`,
   required for `relay`; rejects unknown fields.
-- `Crystal`, `Perpl`, `HelloTrade`: their own fields.
+- `Perpl`: `instrument` (its market ID comes from
+  `crates/market_data/config/perpl-market-ids.json`), `tick_size`,
+  `leverage`, and limits; see
+  [Perpl Live](../operations/live-strategies.md#perpl-live).
+- `Crystal`, `HelloTrade`: their own fields.
 - `Kuru2` and `Crystal` also take `target_base_quantity`, the base balance
   the account holds when flat. Required to trade live: the run starts at the
   account's base balance minus it. See
@@ -185,7 +189,6 @@ Top-level simulation fields:
 | `strategy_cases` | yes for batch specs | Cases, each with `strategy_path`, `output`, an optional `name` (default `strategy_<n>`), and optional `starting_positions` that replace the spec's for that case. |
 | `starting_positions` | no | Instrument-to-position map, in base units, where every case starts, e.g. `{"KURU.MONUSDC": -50000}`. Unlisted instruments start flat. |
 | `market_data_root` | yes | Root containing normalized historical market-data files. |
-| `market_data_config` | no | Optional market-data catalog/config override. |
 | `instruments` | yes | Feed instruments to replay. |
 | `start_ns` | yes | Trading start timestamp in nanoseconds. |
 | `end_ns` | yes | Trading end timestamp in nanoseconds. Must be greater than `start_ns`. |

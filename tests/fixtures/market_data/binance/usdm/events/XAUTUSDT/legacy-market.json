@@ -1,0 +1,10 @@
+{
+  "instrument": "BINANCE.XAUTUSDTP",
+  "market": {
+    "category": "perp",
+    "symbol": "XAUTUSDT"
+  },
+  "schema_version": 1,
+  "venue": "binance",
+  "venue_config": {}
+}

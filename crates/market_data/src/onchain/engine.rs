@@ -15,6 +15,7 @@ use super::{
     BlockRef, HeldMarkets, MarketKey, OnchainVenue, RECEIVED_TIMESTAMP_FIELD, Seed, SeedBlock,
 };
 use crate::evm_rpc::{RpcLog, parse_hex_u64};
+use crate::replay::recorded_markets::MARKET_DEFINITION_KEY;
 use anyhow::{Result, bail, ensure};
 use apache_avro::{Codec, types::Value as AvroValue};
 use std::{collections::BTreeMap, path::Path};
@@ -625,12 +626,15 @@ impl<V: OnchainVenue> Engine<V> {
         let mut wrote = false;
         for buffered in self.window.markets.values() {
             let market = &buffered.key;
-            let metadata = [
+            let mut metadata = vec![
                 ("exchange", self.venue.exchange().to_string()),
                 ("instrument", market.instrument.clone()),
                 ("market", market.dir.clone()),
                 ("schema_version", "v1".to_string()),
             ];
+            if let Some(definition) = &market.definition {
+                metadata.push((MARKET_DEFINITION_KEY, definition.clone()));
+            }
             for (dataset, rows) in [
                 (datasets.incremental, &buffered.rows),
                 (datasets.snapshot, &buffered.snapshots),

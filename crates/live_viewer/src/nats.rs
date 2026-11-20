@@ -4,11 +4,14 @@ use crate::state::{SharedState, ViewerStrategy};
 use crate::strategy_log::StrategyLogBatch;
 use algo_mm_core::InstrumentId;
 use algo_mm_engine::MarketDataEngine;
-use algo_mm_market_data::live_consume::{NatsClient, parse_market_data_envelope};
+use algo_mm_market_data::live_consume::{
+    NatsClient, envelope_instrument, parse_market_data_envelope,
+};
 use algo_mm_signals::{SignalGraph, SignalRegistry};
 use anyhow::Result;
+use std::collections::BTreeSet;
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 /// The viewer commonly reads a production NATS through an SSH tunnel, where
 /// a payload can arrive well after its `MSG` line. It has no other work to do
@@ -29,6 +32,60 @@ pub(crate) fn nats_worker(config: ViewerConfig, shared: SharedState) {
         shared.clear_books_except(&Default::default());
         shared.set_subjects(Vec::new());
         thread::sleep(Duration::from_secs(2));
+    }
+}
+
+/// How long each discovery pass reads the live stream. Every message on the
+/// configured subjects crosses the link while it does, so it is brief.
+pub(crate) const DISCOVERY_WINDOW: Duration = Duration::from_secs(5);
+
+/// How often discovery looks again.
+const DISCOVERY_INTERVAL: Duration = Duration::from_secs(60);
+
+/// List the instruments live on the configured subjects: every
+/// [`DISCOVERY_INTERVAL`], read them for [`DISCOVERY_WINDOW`] on a connection
+/// of its own and note every instrument an envelope names. The ladder
+/// connection subscribes only to open ladders, so it cannot see the rest.
+pub(crate) fn discovery_nats_worker(config: ViewerConfig, shared: SharedState) {
+    if config.subjects.is_empty() {
+        return;
+    }
+    loop {
+        match discover_live_instruments(&config, DISCOVERY_WINDOW) {
+            Ok(seen) => shared.note_live_instruments(seen),
+            Err(error) => eprintln!("LiveViewer instrument discovery failed: {error:#}"),
+        }
+        thread::sleep(DISCOVERY_INTERVAL);
+    }
+}
+
+/// The instruments the envelopes on the configured subjects name within
+/// `window`.
+pub(crate) fn discover_live_instruments(
+    config: &ViewerConfig,
+    window: Duration,
+) -> Result<BTreeSet<String>> {
+    let mut client = NatsClient::connect(
+        &config.nats_addr,
+        "algo-mm-live-viewer-discovery",
+        &config.subjects,
+    )?;
+    client.set_payload_read_timeout(TUNNELED_PAYLOAD_READ_TIMEOUT);
+    let deadline = Instant::now() + window;
+    let mut seen = BTreeSet::new();
+    loop {
+        let remaining = deadline.saturating_duration_since(Instant::now());
+        if remaining.is_zero() {
+            return Ok(seen);
+        }
+        let Some(message) = client.next_message_timeout(remaining)? else {
+            return Ok(seen);
+        };
+        // A heartbeat names nothing, and an envelope without an instrument is
+        // reported by the ladder that opens it.
+        if let Ok(Some(instrument)) = envelope_instrument(&message.payload) {
+            seen.insert(instrument.to_string());
+        }
     }
 }
 

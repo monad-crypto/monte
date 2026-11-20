@@ -1,15 +1,25 @@
-//! Process environment for tests that read configuration from it.
+//! Test fakes and harness for recorders: the process environment, a venue's
+//! REST API and websocket, the recorded instruments file, and the segments a
+//! run writes.
 //!
 //! The environment is process-wide and the test harness runs tests on
 //! parallel threads. Every test that sets a variable must hold this one lock,
 //! or one module's test can observe another module's values mid-run.
 
+use futures_util::{SinkExt, StreamExt};
+use serde_json::Value as JsonValue;
 use std::env;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::sync::Mutex;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio_tungstenite::tungstenite::Message;
 
 static LOCK: Mutex<()> = Mutex::new(());
 
 /// Run `body` with `vars` set (`None` unsets), then restore what they were.
+/// Not reentrant: `body` must not call it again.
 pub(crate) fn with_env(vars: &[(&str, Option<&str>)], body: impl FnOnce()) {
     let _guard = LOCK.lock().unwrap_or_else(|error| error.into_inner());
     let saved: Vec<_> = vars
@@ -33,61 +43,120 @@ fn set(key: &str, value: Option<&str>) {
     }
 }
 
-/// Startup claims the venue's archive, then the config watcher reloads through
-/// `from_env`. That reload must not claim again: a second `flock` from this
-/// process opens a second descriptor, conflicts with our own lock, and every
-/// refresh fails, so added markets are never recorded.
-pub(crate) fn assert_reload_keeps_the_archive(
-    venue: &str,
-    config_keys: &[&str],
-    data_dir_from_env: impl Fn() -> anyhow::Result<std::path::PathBuf>,
-) {
-    let root = env::temp_dir().join(format!("{venue}_reload_{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&root);
-    let root_text = root.to_string_lossy().into_owned();
-    let mut vars = vec![
-        ("MARKET_DATA_ROOT", Some(root_text.as_str())),
-        ("DATA_DIR", None),
-        ("MARKET_DATA_SEGMENT_SPOOL", Some("none")),
-    ];
-    vars.extend(config_keys.iter().map(|key| (*key, None)));
-    with_env(&vars, || {
-        let data_dir = data_dir_from_env().expect("startup config");
-        crate::archive_lock::claim(&data_dir).expect("startup claims the archive");
-        data_dir_from_env().expect("a config reload while this process holds the archive");
+/// Serve HTTP requests on a local port, keeping connections alive, answering
+/// each with what `route` gives its target (path and query, such as
+/// `/products?id=1`) and JSON body (`Null` for a GET): a status and a JSON
+/// body. Returns the base URL.
+pub(crate) async fn serve_json(
+    route: impl Fn(&str, &JsonValue) -> (u16, JsonValue) + Send + Sync + 'static,
+) -> String {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("http://{}", listener.local_addr().unwrap());
+    let route = Arc::new(route);
+    tokio::spawn(async move {
+        loop {
+            let (mut stream, _) = listener.accept().await.unwrap();
+            let route = route.clone();
+            tokio::spawn(async move {
+                let mut buffer = Vec::new();
+                while let Some((target, body)) = next_request(&mut stream, &mut buffer).await {
+                    let (status, body) = route(&target, &body);
+                    let reason = reqwest::StatusCode::from_u16(status)
+                        .ok()
+                        .and_then(|status| status.canonical_reason())
+                        .unwrap_or("X");
+                    let body = body.to_string();
+                    let response = format!(
+                        "HTTP/1.1 {status} {reason}\r\ncontent-type: application/json\r\n\
+                         content-length: {}\r\n\r\n{body}",
+                        body.len()
+                    );
+                    if stream.write_all(response.as_bytes()).await.is_err() {
+                        return;
+                    }
+                }
+            });
+        }
     });
-    let _ = std::fs::remove_dir_all(&root);
+    url
+}
+
+/// The target and JSON body (`Null` if none) of the next request on a
+/// keep-alive connection.
+async fn next_request(
+    stream: &mut tokio::net::TcpStream,
+    buffer: &mut Vec<u8>,
+) -> Option<(String, JsonValue)> {
+    loop {
+        if let Some(end) = buffer.windows(4).position(|window| window == b"\r\n\r\n") {
+            let head = String::from_utf8_lossy(&buffer[..end]).into_owned();
+            let length: usize = head
+                .lines()
+                .find_map(|line| {
+                    let (name, value) = line.split_once(':')?;
+                    name.eq_ignore_ascii_case("content-length")
+                        .then(|| value.trim().parse().unwrap())
+                })
+                .unwrap_or(0);
+            let body_start = end + 4;
+            if buffer.len() >= body_start + length {
+                let target = head.split_whitespace().nth(1)?.to_owned();
+                let body: Vec<u8> = buffer
+                    .drain(..body_start + length)
+                    .skip(body_start)
+                    .collect();
+                let body = serde_json::from_slice(&body).unwrap_or(JsonValue::Null);
+                return Some((target, body));
+            }
+        }
+        let mut chunk = [0u8; 4096];
+        let read = stream.read(&mut chunk).await.ok()?;
+        if read == 0 {
+            return None;
+        }
+        buffer.extend_from_slice(&chunk[..read]);
+    }
 }
 
 /// A local stand-in for a venue's websocket endpoint.
 pub(crate) struct VenueSocket {
     pub(crate) url: String,
     /// Connections accepted so far.
-    pub(crate) connections: std::sync::Arc<std::sync::atomic::AtomicUsize>,
+    pub(crate) connections: Arc<AtomicUsize>,
 }
 
-/// Serve websocket connections the way a venue that drops one does: the
-/// first `closes` connections get a Close frame after `messages_first`
-/// client messages (a subscribe, say), and every later one is held open and
-/// silent, as a healthy but quiet feed is.
-pub(crate) async fn venue_socket(closes: usize, messages_first: usize) -> VenueSocket {
-    use futures_util::{SinkExt, StreamExt};
-    use std::sync::atomic::Ordering;
-    use tokio_tungstenite::tungstenite::Message;
+/// A websocket whose first connection reads `reads` client messages (its
+/// subscribes), is sent `messages`, then a Close frame, the way a venue that
+/// drops a connection does. Every later connection is held open and silent.
+pub(crate) async fn scripted_socket(reads: usize, messages: Vec<JsonValue>) -> VenueSocket {
+    serve_socket(1, reads, messages).await
+}
 
+/// A websocket that holds every connection open and silent, as a healthy
+/// but quiet feed is.
+pub(crate) async fn silent_socket() -> VenueSocket {
+    serve_socket(0, 0, Vec::new()).await
+}
+
+async fn serve_socket(scripted: usize, reads: usize, messages: Vec<JsonValue>) -> VenueSocket {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let url = format!("ws://{}", listener.local_addr().unwrap());
-    let connections = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let connections = Arc::new(AtomicUsize::new(0));
     let accepted = connections.clone();
     tokio::spawn(async move {
         loop {
             let (stream, _) = listener.accept().await.unwrap();
             let index = accepted.fetch_add(1, Ordering::SeqCst);
+            let messages = messages.clone();
             tokio::spawn(async move {
                 let mut socket = tokio_tungstenite::accept_async(stream).await.unwrap();
-                if index < closes {
-                    for _ in 0..messages_first {
+                if index < scripted {
+                    for _ in 0..reads {
                         socket.next().await;
+                    }
+                    for message in messages {
+                        let text = message.to_string();
+                        socket.send(Message::Text(text.into())).await.unwrap();
                     }
                     let _ = socket.send(Message::Close(None)).await;
                 }
@@ -98,50 +167,124 @@ pub(crate) async fn venue_socket(closes: usize, messages_first: usize) -> VenueS
     VenueSocket { url, connections }
 }
 
-/// Run a websocket recorder over a scratch archive, unregistered, with its
-/// market config `config_json` under `config_key` and `vars` set, until it
-/// returns. Returns the archive root and the result. A recorder still running
-/// after 20 seconds fails the test: that is the hang this guards against.
-pub(crate) fn run_recorder<F>(
-    runtime: &tokio::runtime::Runtime,
+/// Write a recorded instruments file listing `entries` under `dir`, and
+/// return its path. Entries are native-ID objects (`JsonValue`), or anything
+/// else a test means a recorder to refuse.
+pub(crate) fn write_recorded_instruments<T: serde::Serialize>(dir: &Path, entries: &[T]) -> String {
+    std::fs::create_dir_all(dir).unwrap();
+    let path = dir.join("recorded-instruments.json");
+    std::fs::write(
+        &path,
+        serde_json::json!({ "instruments": entries }).to_string(),
+    )
+    .unwrap();
+    path.to_string_lossy().into_owned()
+}
+
+/// Every segment (`.avro` file) under `dir`, sorted; none if it is missing.
+pub(crate) fn segment_files(dir: &Path) -> Vec<PathBuf> {
+    let mut files = Vec::new();
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return files;
+    };
+    for entry in entries {
+        let path = entry.unwrap().path();
+        if path.is_dir() {
+            files.extend(segment_files(&path));
+        } else if path
+            .extension()
+            .is_some_and(|extension| extension == "avro")
+        {
+            files.push(path);
+        }
+    }
+    files.sort();
+    files
+}
+
+fn segment_reader(path: &Path) -> apache_avro::Reader<'static, std::fs::File> {
+    apache_avro::Reader::new(std::fs::File::open(path).unwrap()).unwrap()
+}
+
+/// The `market_definition` header of the segment at `path`.
+pub(crate) fn segment_definition<T: serde::de::DeserializeOwned>(path: &Path) -> T {
+    serde_json::from_slice(&segment_reader(path).user_metadata()["market_definition"])
+        .expect("the segment carries a market definition")
+}
+
+/// The number of rows in the segment at `path`.
+pub(crate) fn segment_rows(path: &Path) -> usize {
+    segment_reader(path).count()
+}
+
+/// The packets replay builds for `instrument` from the archive under
+/// `market_data_root`, from ten minutes before now to a minute after.
+pub(crate) fn replay_recent(
+    market_data_root: &Path,
+    instrument: &str,
+) -> anyhow::Result<Vec<algo_mm_engine::MarketDataPacket>> {
+    let now = crate::recorder_common::now_timestamp_ns()?;
+    let reader =
+        crate::replay::HistoricalMarketDataReader::new(Some(market_data_root.to_path_buf()))?;
+    reader.load_packets(
+        &algo_mm_core::InstrumentId::from(instrument),
+        (now - 600_000_000_000) as u64,
+        (now + 60_000_000_000) as u64,
+    )
+}
+
+/// Run `body` over a scratch root `name`, unregistered, with `entries` as the
+/// recorded instruments (see [`write_recorded_instruments`]) and the
+/// recorder variables reset, then `vars` set (a later entry wins). Removes
+/// the root afterwards. `body` runs under [`with_env`], so must not call it.
+pub(crate) fn with_recorder_env<T: serde::Serialize>(
     name: &str,
-    config_key: &str,
-    config_json: &str,
+    entries: &[T],
     vars: &[(&str, Option<&str>)],
-    run: impl FnOnce() -> F,
-) -> (std::path::PathBuf, anyhow::Result<()>)
-where
-    F: std::future::Future<Output = anyhow::Result<()>>,
-{
+    body: impl FnOnce(&Path),
+) {
     let root = env::temp_dir().join(format!("{name}_{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&root);
-    std::fs::create_dir_all(&root).unwrap();
-    let config_path = root.join("config.json");
-    std::fs::write(&config_path, config_json).unwrap();
-    let root_text = root.join("market_data").to_string_lossy().into_owned();
-    let config_text = config_path.to_string_lossy().into_owned();
+    let instruments = write_recorded_instruments(&root, entries);
+    let market_data = root.join("market_data").to_string_lossy().into_owned();
     let mut all_vars = vec![
-        ("MARKET_DATA_ROOT", Some(root_text.as_str())),
+        ("MARKET_DATA_ROOT", Some(market_data.as_str())),
         ("DATA_DIR", None),
         ("MARKET_DATA_SEGMENT_SPOOL", Some("none")),
+        (
+            crate::recorded_instruments::RECORDED_INSTRUMENTS_ENV,
+            Some(instruments.as_str()),
+        ),
         ("MARKET_DATA_CONFIG", None),
-        (config_key, Some(config_text.as_str())),
         ("WS_URL", None),
         ("RUN_SECONDS", None),
         ("CAPTURE_SECONDS", None),
         ("SEGMENT_SECONDS", None),
+        ("AVRO_CODEC", Some("null")),
+        ("AVRO_ZSTD_LEVEL", None),
         ("MARKET_DATA_NATS_URL", None),
         ("NATS_URL", None),
         ("NATS_ADDR", None),
+        ("MARKET_DATA_CONFIG_REFRESH_SECONDS", Some("0")),
+        ("CONFIG_REFRESH_SECONDS", None),
     ];
     all_vars.extend_from_slice(vars);
-    let mut result = None;
-    with_env(&all_vars, || {
-        result = Some(runtime.block_on(async {
-            tokio::time::timeout(std::time::Duration::from_secs(20), run())
-                .await
-                .unwrap_or_else(|_| Err(anyhow::anyhow!("recorder still running after 20s")))
-        }));
-    });
-    (root, result.unwrap())
+    with_env(&all_vars, || body(&root));
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+/// Run a recorder until it returns, failing after 20 seconds: that is the
+/// hang a closed connection must not cause.
+pub(crate) fn run_until_done<F>(
+    runtime: &tokio::runtime::Runtime,
+    run: impl FnOnce() -> F,
+) -> anyhow::Result<()>
+where
+    F: std::future::Future<Output = anyhow::Result<()>>,
+{
+    runtime.block_on(async {
+        tokio::time::timeout(std::time::Duration::from_secs(20), run())
+            .await
+            .unwrap_or_else(|_| Err(anyhow::anyhow!("recorder still running after 20s")))
+    })
 }

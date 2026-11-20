@@ -39,7 +39,7 @@ fn config(instruments: &[&str]) -> SignalSamplingConfig {
 }
 
 fn unchunked_csv(config: SignalSamplingConfig) -> String {
-    let mut run = HistoricalSignalSamplingRun::new(config, Some(fixture_root()), None).unwrap();
+    let mut run = HistoricalSignalSamplingRun::new(config, Some(fixture_root())).unwrap();
     let packets = run.replay.load_packet_stream().unwrap();
     let mut handler = SampleTableCsvHandler {
         market_data: &mut run.market_data,
@@ -65,7 +65,7 @@ fn chunks_preserve_books_signals_clocks_and_lookaheads_across_feeds() {
         // Include boundaries aligned with clock ticks and between clock ticks.
         for chunk_ns in [7_000_000_000, 13_500_000_000] {
             let mut run =
-                HistoricalSignalSamplingRun::new(config(&instruments), Some(fixture_root()), None)
+                HistoricalSignalSamplingRun::new(config(&instruments), Some(fixture_root()))
                     .unwrap();
             run.run_sampling_chunked(chunk_ns, None).unwrap();
             assert_eq!(
@@ -74,7 +74,7 @@ fn chunks_preserve_books_signals_clocks_and_lookaheads_across_feeds() {
                 "feeds {instruments:?}, chunk {chunk_ns}"
             );
             let mut streamed_run =
-                HistoricalSignalSamplingRun::new(config(&instruments), Some(fixture_root()), None)
+                HistoricalSignalSamplingRun::new(config(&instruments), Some(fixture_root()))
                     .unwrap();
             let mut output = Vec::new();
             streamed_run
@@ -96,11 +96,10 @@ fn chunks_preserve_books_signals_clocks_and_lookaheads_across_feeds() {
 #[test]
 fn chunked_read_errors_propagate_even_after_streaming_output() {
     let mut run =
-        HistoricalSignalSamplingRun::new(config(&["KURU.MONUSDC"]), Some(fixture_root()), None)
-            .unwrap();
+        HistoricalSignalSamplingRun::new(config(&["KURU.MONUSDC"]), Some(fixture_root())).unwrap();
     // An unsupported feed makes the deferred reader fail on its first chunk.
     run.replay = HistoricalReplayRun::new(
-        HistoricalMarketDataReader::new(Some(fixture_root()), None).unwrap(),
+        HistoricalMarketDataReader::new(Some(fixture_root())).unwrap(),
         [algo_mm_core::InstrumentId::from("UNKNOWN.TEST")],
         1_782_694_800_000_000_000,
         1_782_694_860_000_000_000,
@@ -125,7 +124,6 @@ fn empty_chunks_preserve_clock_samples() {
     let mut run = HistoricalSignalSamplingRun::new(
         SignalSamplingConfig::from_json(&json).unwrap(),
         Some(fixture_root()),
-        None,
     )
     .unwrap();
     run.run_sampling_chunked(2_000_000_000, None).unwrap();
@@ -146,7 +144,7 @@ fn continuation_does_not_reseed_stale_orders_or_drop_boundary_trades() {
         .unwrap(),
     );
     let expected = unchunked_csv(sampling.clone());
-    let mut run = HistoricalSignalSamplingRun::new(sampling, Some(fixture_root()), None).unwrap();
+    let mut run = HistoricalSignalSamplingRun::new(sampling, Some(fixture_root())).unwrap();
     run.run_sampling_chunked(60_000_000_000, None).unwrap();
     assert_eq!(run.signal_sampling.to_csv(), expected);
 }

@@ -9,8 +9,11 @@
 pub(crate) mod engine;
 pub(crate) mod files;
 pub(crate) mod live;
+pub(crate) mod resolve;
 pub(crate) mod run;
 pub(crate) mod source;
+#[cfg(test)]
+pub(crate) mod test_chain;
 
 use crate::evm_rpc::RpcLog;
 use algo_mm_engine::MarketDataUpdate;
@@ -51,6 +54,9 @@ pub(crate) struct MarketKey {
     pub instrument: String,
     /// Symbol used for the live NATS subject, for example `MONUSDC`.
     pub symbol: String,
+    /// The market's definition as JSON, for a venue that resolves its own
+    /// markets: every segment's header carries it as `market_definition`.
+    pub definition: Option<String>,
 }
 
 /// An Avro dataset: its directory name and row schema.

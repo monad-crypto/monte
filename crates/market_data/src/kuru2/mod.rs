@@ -22,13 +22,15 @@ mod venue;
 pub use archive::run_from_env;
 
 use crate::recorder_common::{ConfiguredMarket, validate_market_address, validate_markets};
+use algo_mm_venues::kuru2::definition::MarketDefinition;
 use algo_mm_venues::kuru2::quote::QuoteScales;
 use anyhow::{Context, Result, ensure};
 use serde::{Deserialize, Serialize};
 use std::path::Path;
 
-/// One configured market. The scales are the contract's, checked against the
-/// chain when recording starts, so replay can convert without an RPC.
+/// One market. Recording builds it from the definition it resolves on chain;
+/// replay from a segment's definition, or for segments recorded before
+/// definitions, from its market directory's sidecar, which holds this shape.
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 pub struct Kuru2Market {
@@ -46,6 +48,23 @@ pub struct Kuru2Market {
 }
 
 impl Kuru2Market {
+    /// The market a resolved definition describes.
+    pub(crate) fn from_definition(definition: &MarketDefinition) -> Result<Self> {
+        let decimals = |value: u32| u8::try_from(value).context("KURU2 decimals exceed 38");
+        let market = Self {
+            symbol: definition.symbol().to_owned(),
+            address: definition.market_address.clone(),
+            base_decimals: decimals(definition.base_decimals)?,
+            quote_decimals: decimals(definition.quote_decimals)?,
+            price_precision: definition.price_precision,
+            size_precision: definition.size_precision.clone(),
+            tick_size: definition.tick_size,
+            passive_spread_ticks: definition.passive_spread_ticks,
+        };
+        market.validate()?;
+        Ok(market)
+    }
+
     pub fn instrument(&self) -> String {
         format!("KURU2.{}", self.symbol)
     }

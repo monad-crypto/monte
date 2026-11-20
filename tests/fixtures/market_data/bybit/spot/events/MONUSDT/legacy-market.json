@@ -1,0 +1,10 @@
+{
+  "instrument": "BYBIT.MONUSDT",
+  "market": {
+    "category": "spot",
+    "symbol": "MONUSDT"
+  },
+  "schema_version": 1,
+  "venue": "bybit",
+  "venue_config": {}
+}

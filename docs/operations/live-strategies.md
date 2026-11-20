@@ -337,8 +337,9 @@ guardrails, and shutdown.
   }
   ```
 
-  - Market addresses for the nine USDC markets are in
-    `crates/market_data/config/kuru2-market-data.json`. `symbol` is not needed.
+  - A market's address is its native ID: the one its recorded instruments
+    entry and its segments' `market_definition` name (the segment index and
+    Data Dashboard list recorded markets). `symbol` is not needed.
   - `order_entry`: `relay` (the default) or `direct`; see **Order entry**
     below.
   - `account_id`: the AccountCore account to trade. Required for `relay`,
@@ -573,12 +574,13 @@ guardrails, and shutdown.
     collateral each order locks. It must be a whole number of hundredths (5,
     2.5). The exchange reads zero as its own maximum, so there is no default;
     leverage above the market's cap comes back as an order rejection.
-  - The market ID (`perpId`) is not configured: it comes from the Perpl market
-    list the recorder and replay use
-    (`crates/market_data/config/perpl-market-data.json`), so order entry trades
-    the book the strategy reads. Startup refuses an instrument not on the
-    list, or one whose symbol on chain does not begin the instrument's (`MON`
-    for `PERPL.MONAUSDP`).
+  - The market ID (`perpId`) is not configured: order entry looks the
+    instrument up in `crates/market_data/config/perpl-market-ids.json`. The
+    chain cannot supply it: Perpl's contracts list no markets, and a relisted
+    asset (`SOL_v2`) carries the same name as its older listing. Startup
+    refuses an instrument not in that file, or one whose symbol on chain,
+    version dropped, does not begin the instrument's (`MON` for
+    `PERPL.MONAUSDP`). Trading a new Perpl market means adding it there.
   - Price, size, and collateral decimals are read from the exchange at
     startup. `tick_size` must land on the price grid; a price or size with
     more decimals than the market allows is rejected, never rounded.

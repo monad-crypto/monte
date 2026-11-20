@@ -10,7 +10,6 @@
       "user": "algo",
       "repo_path": "/srv/algo-mm",
       "market_data_root": "/data/market_data",
-      "market_data_config": "/srv/algo-mm/crates/market_data/config/kuru-market-data.json",
       "output_root": "/data/historical_outputs",
       "cached_partitions": [
         "KURU.MONUSDC/default/2026-06-20"

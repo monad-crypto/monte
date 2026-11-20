@@ -31,8 +31,6 @@ BACKFILL_PACKAGE = "algo-mm-market-data-backfill"
 class ExchangeBackfillDefinition:
     exchange: str
     binary: str
-    config_env: str
-    default_config_path: str
     data_subdir: str
     extra_env: dict[str, str]
     block_based: bool = True
@@ -46,8 +44,6 @@ EXCHANGES: dict[str, ExchangeBackfillDefinition] = {
     "databento": ExchangeBackfillDefinition(
         exchange="databento",
         binary="databento_backfill",
-        config_env="DATABENTO_MARKET_DATA_CONFIG",
-        default_config_path="crates/market_data/config/databento-market-data.json",
         data_subdir="databento",
         extra_env={},
         block_based=False,
@@ -57,24 +53,18 @@ EXCHANGES: dict[str, ExchangeBackfillDefinition] = {
     "kuru": ExchangeBackfillDefinition(
         exchange="kuru",
         binary="kuru_recorder",
-        config_env="KURU_MARKET_DATA_CONFIG",
-        default_config_path="crates/market_data/config/kuru-market-data.json",
         data_subdir="kuru",
         extra_env={},
     ),
     "perpl": ExchangeBackfillDefinition(
         exchange="perpl",
         binary="perpl_recorder",
-        config_env="PERPL_MARKET_DATA_CONFIG",
-        default_config_path="crates/market_data/config/perpl-market-data.json",
         data_subdir="perpl",
         extra_env={},
     ),
     "drake": ExchangeBackfillDefinition(
         exchange="drake",
         binary="drake_recorder",
-        config_env="DRAKE_MARKET_DATA_CONFIG",
-        default_config_path="crates/market_data/config/drake-market-data.json",
         data_subdir="drake",
         extra_env={},
     ),
@@ -89,7 +79,6 @@ class BackfillRequest:
     market_data_root: Path
     staging_root: Path
     repo_root: Path
-    config_path: Path | None = None
     binary_dir: Path | None = None
     replay_start_block: int | None = None
     end_block: int | None = None
@@ -154,7 +143,6 @@ class BackfillPlan:
     run_root: Path
     staging_market_data_root: Path
     checkpoint_path: Path
-    config_path: Path
     replay_start_block: int | None
     end_block: int | None
     writer_command: tuple[str, ...]
@@ -170,7 +158,6 @@ class BackfillPlan:
             "target_market_data_root": str(self.request.market_data_root),
             "staging_market_data_root": str(self.staging_market_data_root),
             "checkpoint_path": str(self.checkpoint_path),
-            "config_path": str(self.config_path),
             "replay_start_block": self.replay_start_block,
             "end_block": self.end_block,
             "writer_command": list(self.writer_command),
@@ -302,7 +289,6 @@ def build_backfill_plan(
     request.validate()
     definition = EXCHANGES[request.exchange.lower()]
     repo_root = request.repo_root.resolve()
-    config_path = _resolve_config_path(request.config_path, definition, repo_root)
     run_root = request.staging_root / (
         f"{definition.exchange}-{request.write_start_ns}-{request.write_end_ns}"
     )
@@ -331,7 +317,6 @@ def build_backfill_plan(
     writer_env = _writer_env(
         request=request,
         definition=definition,
-        config_path=config_path,
         checkpoint_path=checkpoint_path,
         staging_market_data_root=staging_market_data_root,
         replay_start_block=replay_start_block,
@@ -343,7 +328,6 @@ def build_backfill_plan(
         run_root=run_root,
         staging_market_data_root=staging_market_data_root,
         checkpoint_path=checkpoint_path,
-        config_path=config_path,
         replay_start_block=replay_start_block,
         end_block=end_block,
         writer_command=_rust_command(
@@ -510,7 +494,6 @@ def request_from_args(args: argparse.Namespace) -> BackfillRequest:
         market_data_root=market_data_root,
         staging_root=staging_root,
         repo_root=Path(args.repo_root),
-        config_path=Path(args.config) if args.config else None,
         binary_dir=Path(args.binary_dir) if args.binary_dir else None,
         replay_start_block=args.replay_start_block,
         end_block=args.end_block,
@@ -553,7 +536,6 @@ def _writer_env(
     *,
     request: BackfillRequest,
     definition: ExchangeBackfillDefinition,
-    config_path: Path,
     checkpoint_path: Path,
     staging_market_data_root: Path,
     replay_start_block: int | None,
@@ -561,8 +543,6 @@ def _writer_env(
 ) -> dict[str, str]:
     env = {
         "MARKET_DATA_ROOT": str(staging_market_data_root),
-        "MARKET_DATA_CONFIG": str(config_path),
-        definition.config_env: str(config_path),
         "WRITE_START_NS": str(request.write_start_ns),
         "WRITE_END_NS": str(request.write_end_ns),
     }
@@ -581,17 +561,6 @@ def _writer_env(
         env["RPC_URL"] = request.rpc_url
     env.update(definition.extra_env)
     return env
-
-
-def _resolve_config_path(
-    config_path: Path | None,
-    definition: ExchangeBackfillDefinition,
-    repo_root: Path,
-) -> Path:
-    path = config_path or Path(definition.default_config_path)
-    if not path.is_absolute():
-        path = repo_root / path
-    return path
 
 
 def _rust_command(
@@ -657,7 +626,6 @@ def _add_common_args(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--market-data-root", required=True)
     parser.add_argument("--staging-root")
     parser.add_argument("--repo-root", default=".")
-    parser.add_argument("--config")
     parser.add_argument("--binary-dir")
     parser.add_argument("--replay-start-block", type=int)
     parser.add_argument("--end-block", type=int)

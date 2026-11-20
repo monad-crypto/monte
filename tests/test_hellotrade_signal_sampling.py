@@ -6,6 +6,17 @@ import unittest
 
 REPO = Path(__file__).resolve().parents[1]
 FIXTURE = Path(__file__).parent / 'fixtures' / 'hellotrade' / 'messages.jsonl'
+# Every market recorded before the recorder resolved its own: its native ID
+# and the instrument ID its segments carry.
+MARKETS = [(raw, f'HELLOTRADE.{raw}USDCP') for raw in
+           ['BTC', 'ETH', 'SOL', 'QQQ', 'SPY', 'NVDA', 'TSLA', 'EWY', 'AMZN', 'XAU', 'XAG']]
+
+
+def recorded_instruments(root):
+    """A recorded instruments file listing every market by native ID."""
+    path = root / 'hellotrade-recorded-instruments.json'
+    path.write_text(json.dumps({'instruments': [{'native_id': raw} for raw, _ in MARKETS]}))
+    return str(path)
 
 
 def build_binaries():
@@ -54,9 +65,7 @@ def sample_recorded_data(data_root, output_dir, diagnostics=None):
     repo = REPO
     rows = []
     columns = ['timestamp', 'BP', 'BQ', 'AQ', 'AP', 'trade_signed_quantity', 'trade_price', 'book', 'trade']
-    for market in json.loads((repo/'crates/market_data/config/hellotrade-market-data.json').read_text())['markets']:
-        raw = market['raw_symbol']
-        instrument = 'HELLOTRADE.' + market['symbol']
+    for raw, instrument in MARKETS:
         files = list((data_root/'hellotrade/events'/raw).rglob('*_*.avro'))
         start = min(int(p.stem.split('_')[0]) for p in files)
         end = max(int(p.stem.split('_')[1]) for p in files)
@@ -68,8 +77,7 @@ def sample_recorded_data(data_root, output_dir, diagnostics=None):
         spec = SignalSamplingSpec(signals=signals,output_signals=signals,samplers=[book,trade],
                                start_ts=start,end_ts=end,output_path=str(output),output_format='csv')
         result = SignalSampling.run(spec,binary_path=repo/'target/debug/signal_sampling',
-                              env={'MARKET_DATA_ROOT':str(data_root),
-                                   'MARKET_DATA_CONFIG':str(repo/'crates/market_data/config/hellotrade-market-data.json')})
+                              env={'MARKET_DATA_ROOT':str(data_root)})
         if diagnostics is not None:
             diagnostics.append(result.stderr)
         for row in csv.DictReader(output.read_text().splitlines()):
@@ -96,8 +104,8 @@ class HelloTradeSamplingTests(unittest.TestCase):
             (root/'.env').write_text('')
             env={k:os.environ[k] for k in ('PATH','HOME') if k in os.environ}
             env.update(HELLOTRADE_INPUT_JSONL=str(FIXTURE.resolve()),MARKET_DATA_ROOT=str(root/'data'),
-                       HELLOTRADE_MARKET_DATA_CONFIG=str(repo/'crates/market_data/config/hellotrade-market-data.json'),
-                       AVRO_CODEC='null',SEGMENT_SECONDS='900',MARKET_DATA_SEGMENT_SPOOL='none')
+                       AVRO_CODEC='null',SEGMENT_SECONDS='900',MARKET_DATA_SEGMENT_SPOOL='none',
+                       MARKET_DATA_RECORDED_INSTRUMENTS=recorded_instruments(root))
             subprocess.run([str(repo/'target/debug/hellotrade_recorder')],cwd=root,env=env,check=True,capture_output=True,text=True)
             rows=sample_recorded_data(root/'data',root)
         self.assertGreaterEqual(len(rows),200)
@@ -140,9 +148,9 @@ class HelloTradeSamplingTests(unittest.TestCase):
             env.update(
                 HELLOTRADE_INPUT_JSONL=str(wire),
                 MARKET_DATA_ROOT=str(root / 'data'),
-                HELLOTRADE_MARKET_DATA_CONFIG=str(REPO / 'crates/market_data/config/hellotrade-market-data.json'),
                 AVRO_CODEC='null', SEGMENT_SECONDS='900',
                 MARKET_DATA_SEGMENT_SPOOL='none',
+                MARKET_DATA_RECORDED_INSTRUMENTS=recorded_instruments(root),
             )
             writer = subprocess.run(
                 [str(REPO / 'target/debug/hellotrade_recorder')],
@@ -159,16 +167,27 @@ class HelloTradeSamplingTests(unittest.TestCase):
             expected = list(csv.DictReader((FIXTURE.parent / 'signals.csv').read_text().splitlines()))
             self.assertEqual(rows, expected)
 
-    def test_canonical_catalog_mapping(self):
-        from algo_trading.market_data.catalog import MarketConfigIndex,classify_partition,UnresolvedMarketError
-        repo=REPO
-        index=MarketConfigIndex.from_paths([repo/'crates/market_data/config/hellotrade-market-data.json'])
-        for symbol in ['BTC','ETH','SOL','QQQ','SPY','NVDA','TSLA','EWY','AMZN','XAU','XAG']:
-            key,stream=classify_partition(('hellotrade','events',symbol),index)
-            self.assertEqual(key.instrument_id,'HELLOTRADE.'+symbol+'USDCP')
-            self.assertEqual(stream,'events')
-        with self.assertRaises(UnresolvedMarketError):
-            classify_partition(('hellotrade','events','BTC'),MarketConfigIndex())
+    def test_a_recording_catalogs_from_its_segment_headers(self):
+        # The recorder writes each market's definition into its segments, so
+        # the catalog names them with no sidecar.
+        from tempfile import TemporaryDirectory
+        import os
+        from algo_trading.market_data.catalog import classify_partition
+        build_binaries()
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / '.env').write_text('')
+            env = {k: os.environ[k] for k in ('PATH', 'HOME') if k in os.environ}
+            env.update(HELLOTRADE_INPUT_JSONL=str(FIXTURE.resolve()), MARKET_DATA_ROOT=str(root / 'data'),
+                       AVRO_CODEC='null', SEGMENT_SECONDS='900', MARKET_DATA_SEGMENT_SPOOL='none',
+                       MARKET_DATA_RECORDED_INSTRUMENTS=recorded_instruments(root))
+            subprocess.run([str(REPO / 'target/debug/hellotrade_recorder')], cwd=root, env=env,
+                           check=True, capture_output=True, text=True)
+            for raw, instrument in MARKETS:
+                segment = sorted((root / 'data/hellotrade/events' / raw).rglob('*.avro'))[0]
+                key, stream = classify_partition(('hellotrade', 'events', raw), segment_path=segment)
+                self.assertEqual(key.instrument_id, instrument)
+                self.assertEqual(stream, 'events')
 
 
 if __name__ == '__main__':

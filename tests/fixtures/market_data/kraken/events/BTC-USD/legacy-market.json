@@ -1,0 +1,12 @@
+{
+  "instrument": "KRAKEN.BTCUSD",
+  "market": {
+    "pair": "BTC/USD",
+    "price_precision": 1,
+    "qty_precision": 8,
+    "symbol": "BTCUSD"
+  },
+  "schema_version": 1,
+  "venue": "kraken",
+  "venue_config": {}
+}

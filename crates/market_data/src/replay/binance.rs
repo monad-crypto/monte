@@ -5,16 +5,12 @@ use algo_mm_core::{InstrumentId, Timestamp};
 use algo_mm_engine::MarketDataPacket;
 #[cfg(test)]
 use algo_mm_engine::MarketDataUpdate;
-use anyhow::{Context, Result, anyhow, bail};
-use serde::Deserialize;
-use std::{
-    fs,
-    path::{Path, PathBuf},
-};
+use anyhow::{Result, anyhow};
+use std::path::{Path, PathBuf};
 
 #[cfg(feature = "profiling")]
 use super::HistoricalReplayProfile;
-use super::canonical_market_data_config_path;
+use super::recorded_markets::market_dir_name;
 
 const ARCHIVE: LevelArchive = LevelArchive {
     trade_side: ArchivedTradeSide::Aggressor,
@@ -48,7 +44,7 @@ pub(crate) fn load_test_packets(
 ) -> Result<Vec<MarketDataPacket>> {
     let mut continuation = ReplayContinuation::default();
     continuation.initialized = continuing;
-    BinanceHistoricalSource::new(None)?.load_packets(
+    BinanceHistoricalSource.load_packets(
         market_data_root,
         instrument,
         start_ns,
@@ -60,34 +56,9 @@ pub(crate) fn load_test_packets(
     )
 }
 
-pub(crate) struct BinanceHistoricalSource {
-    markets: Vec<BinanceMarketConfig>,
-}
+pub(crate) struct BinanceHistoricalSource;
 
 impl BinanceHistoricalSource {
-    pub(crate) fn new(market_data_config: Option<PathBuf>) -> Result<Self> {
-        let config = BinanceMarketDataConfigFile::load(market_data_config)?;
-        Ok(Self {
-            markets: config
-                .markets
-                .into_iter()
-                .map(|market| {
-                    let category = market
-                        .category
-                        .as_deref()
-                        .map(BinanceCategory::parse)
-                        .transpose()?
-                        .unwrap_or(BinanceCategory::Usdm);
-                    let symbol = market.symbol.unwrap_or_else(|| "MONUSDT".to_owned());
-                    Ok(BinanceMarketConfig {
-                        category,
-                        symbol: normalize_binance_symbol(&symbol),
-                    })
-                })
-                .collect::<Result<Vec<_>>>()?,
-        })
-    }
-
     pub(crate) fn load_packets(
         &self,
         market_data_root: &Path,
@@ -98,10 +69,10 @@ impl BinanceHistoricalSource {
         continuation: Option<&mut ReplayContinuation>,
         #[cfg(feature = "profiling")] profile: Option<&mut HistoricalReplayProfile>,
     ) -> Result<Vec<MarketDataPacket>> {
-        let market = self.market_for_instrument(instrument)?;
+        let market = self.market_for_instrument(market_data_root, instrument)?;
         load_level_packets(
             &ARCHIVE,
-            &market_data_partition_root(market_data_root, market.category, &market.symbol),
+            &market_dir(market_data_root, market.category, &market.symbol),
             instrument,
             start_ns,
             end_ns,
@@ -112,38 +83,28 @@ impl BinanceHistoricalSource {
         )
     }
 
-    fn market_for_instrument(&self, instrument: &InstrumentId) -> Result<BinanceMarketConfig> {
-        self.markets
-            .iter()
-            .find(|market| market.matches_instrument(instrument.as_str()))
-            .cloned()
-            .ok_or_else(|| anyhow!("no Binance market configured for instrument {instrument}"))
+    /// The market `instrument` is recorded under, named by its market
+    /// directory's newest segment header or, for segments recorded before
+    /// the header existed, its sidecar.
+    fn market_for_instrument(
+        &self,
+        market_data_root: &Path,
+        instrument: &InstrumentId,
+    ) -> Result<BinanceMarketConfig> {
+        for category in [BinanceCategory::Spot, BinanceCategory::Usdm] {
+            let events = market_data_root
+                .join("binance")
+                .join(category.as_str())
+                .join("events");
+            if let Some(symbol) = market_dir_name(&events, instrument.as_str())? {
+                return Ok(BinanceMarketConfig { category, symbol });
+            }
+        }
+        Err(anyhow!(
+            "no Binance market recorded under {} for instrument {instrument}",
+            market_data_root.join("binance").display()
+        ))
     }
-}
-
-#[derive(Default, Deserialize)]
-struct BinanceMarketDataConfigFile {
-    #[serde(default)]
-    markets: Vec<BinanceMarketDataConfigMarket>,
-}
-
-impl BinanceMarketDataConfigFile {
-    fn load(path: Option<PathBuf>) -> Result<Self> {
-        let path =
-            path.unwrap_or_else(|| canonical_market_data_config_path("binance-market-data.json"));
-        let raw = fs::read_to_string(&path)
-            .with_context(|| format!("failed to read config {}", path.display()))?;
-        serde_json::from_str(&raw)
-            .with_context(|| format!("failed to parse config {}", path.display()))
-    }
-}
-
-#[derive(Deserialize)]
-struct BinanceMarketDataConfigMarket {
-    #[serde(default)]
-    category: Option<String>,
-    #[serde(default)]
-    symbol: Option<String>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -153,27 +114,10 @@ enum BinanceCategory {
 }
 
 impl BinanceCategory {
-    fn parse(value: &str) -> Result<Self> {
-        match value.trim().to_ascii_lowercase().as_str() {
-            "spot" => Ok(Self::Spot),
-            "usdm" | "usd-m" | "linear" | "perp" | "perps" | "perpetual" | "perpetuals" => {
-                Ok(Self::Usdm)
-            }
-            other => bail!("unsupported Binance category {other}"),
-        }
-    }
-
     fn as_str(self) -> &'static str {
         match self {
             Self::Spot => "spot",
             Self::Usdm => "usdm",
-        }
-    }
-
-    fn instrument_symbol(self, symbol: &str) -> String {
-        match self {
-            Self::Spot => symbol.to_string(),
-            Self::Usdm => format!("{symbol}P"),
         }
     }
 }
@@ -184,21 +128,7 @@ struct BinanceMarketConfig {
     symbol: String,
 }
 
-impl BinanceMarketConfig {
-    fn instrument(&self) -> String {
-        format!("BINANCE.{}", self.category.instrument_symbol(&self.symbol))
-    }
-
-    fn matches_instrument(&self, instrument: &str) -> bool {
-        self.instrument() == instrument
-    }
-}
-
-fn market_data_partition_root(
-    market_data_root: &Path,
-    category: BinanceCategory,
-    symbol: &str,
-) -> PathBuf {
+fn market_dir(market_data_root: &Path, category: BinanceCategory, symbol: &str) -> PathBuf {
     market_data_root
         .join("binance")
         .join(category.as_str())
@@ -206,61 +136,36 @@ fn market_data_partition_root(
         .join(symbol)
 }
 
-fn normalize_binance_symbol(value: &str) -> String {
-    value.replace(['/', '-', '_'], "").to_ascii_uppercase()
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::replay::recorded_markets::write_legacy_market;
+    use serde_json::json;
 
     #[test]
-    fn canonical_config_includes_requested_spot_and_perp_markets() {
-        let source = BinanceHistoricalSource::new(None).unwrap();
-        for instrument in [
-            "BINANCE.BTCUSDT",
-            "BINANCE.ETHUSDT",
-            "BINANCE.SOLUSDT",
-            "BINANCE.USDCUSDT",
-            "BINANCE.BTCUSDTP",
-            "BINANCE.ETHUSDTP",
+    fn a_sidecar_names_a_market_recorded_before_headers() {
+        let root = std::env::temp_dir().join(format!("binance_sidecar_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        write_legacy_market(
+            &root.join("binance/usdm/events/MONUSDT"),
+            "binance",
             "BINANCE.MONUSDTP",
-            "BINANCE.SOLUSDTP",
-            "BINANCE.HYPEUSDTP",
-        ] {
-            assert!(
-                source
-                    .market_for_instrument(&InstrumentId::from(instrument))
-                    .is_ok(),
-                "{instrument} should be configured"
-            );
-        }
-    }
-
-    #[test]
-    fn binance_uses_canonical_perp_symbol_suffix() {
-        let source = BinanceHistoricalSource {
-            markets: vec![BinanceMarketConfig {
-                category: BinanceCategory::Usdm,
-                symbol: "MONUSDT".to_string(),
-            }],
-        };
-        let market = source
-            .market_for_instrument(&InstrumentId::from("BINANCE.MONUSDTP"))
+            json!({"category": "perp", "symbol": "MONUSDT"}),
+            json!({}),
+        );
+        let market = BinanceHistoricalSource
+            .market_for_instrument(&root, &InstrumentId::from("BINANCE.MONUSDTP"))
             .unwrap();
         assert_eq!(market.category, BinanceCategory::Usdm);
         assert_eq!(market.symbol, "MONUSDT");
-        for alias in [
-            "BINANCE_SPOT.MONUSDT",
-            "BINANCE_PERP.MONUSDT",
-            "BINANCE_USDM.MONUSDT",
-        ] {
+        for other in ["BINANCE.MONUSDT", "BINANCE_PERP.MONUSDT"] {
             assert!(
-                source
-                    .market_for_instrument(&InstrumentId::from(alias))
+                BinanceHistoricalSource
+                    .market_for_instrument(&root, &InstrumentId::from(other))
                     .is_err(),
-                "{alias} should not be accepted"
+                "{other} should not resolve"
             );
         }
+        let _ = std::fs::remove_dir_all(&root);
     }
 }

@@ -15,10 +15,33 @@ current values, and how to check and change them.
 
 ## Rules
 
-- One entry per instrument ID (`VENUE.SYMBOL`). Add one when adding a market
-  to a venue config; keep delisted instruments so their archives still
-  replay.
-- Unknown instruments and nonpositive multipliers fail explicitly.
+- The catalog lists only instruments that need an entry: every instrument
+  that can size in contracts, and any other whose multiplier is not 1. One
+  entry per instrument ID (`VENUE.SYMBOL`); keep delisted instruments so
+  their archives still replay.
+- Every venue is in one of two lists in `instrument_metadata.rs`, and a venue
+  in neither is an error, so a new venue has to choose:
+  - `BASE_UNIT_VENUES`: quantities are always base units, so the multiplier
+    is 1 without an entry. Hyperliquid, Binance spot and USD-M perpetuals,
+    Bybit spot and linear perpetuals, Coinbase, Kraken, Lighter, HelloTrade,
+    Databento, Kuru, KURU2, Crystal, and Perpl; each resolver refuses the
+    markets that would size otherwise.
+  - `CONTRACT_SIZED_VENUES`: instruments that can size in contracts, each of
+    which needs an entry. OKX swaps (the OKX naming rule ends a swap's
+    symbol, and only a swap's, with `P`; OKX spot sizes in the base), and
+    every Drake market (Drake decodes sizes by a fixed scale its chain does
+    not confirm, so the entry is the reviewed statement that the decoded
+    size is in the asset).
+- A contract-sized instrument without an entry fails in replay and in live
+  consumption alike: a strategy reading it off the live stream drops every
+  envelope as unparseable, and the feed never becomes valid. Replay reads
+  only this catalog, never a segment's `market_definition`, so the two
+  always scale alike.
+- Recorders refuse to start rather than publish what consumers cannot scale:
+  the OKX recorder on a swap whose contract value (`ctVal`, in its
+  definition) has no entry or differs from it, and the Drake recorder on a
+  market with no entry. The error says which entry to add or fix.
+- Nonpositive multipliers fail explicitly.
 - One value applies to all history. A contract change would need an
   effective-dated schema and a book-state conversion at the boundary; neither
   is implemented.
@@ -27,22 +50,14 @@ current values, and how to check and change them.
   integer. Prices are unchanged, so quote notional is
   `decoded_quantity * quantity_multiplier * price`.
 - Wire encodings (Perpl's `size_decimals`, Drake's `size_scale`, and others)
-  stay in their venue configs; this factor does not replace them.
+  stay in their venues' market definitions; this factor does not replace
+  them.
 
 ## Catalog values
 
-The catalog covers configured spot, perpetual, and equity instruments,
-including the Crystal example config.
-
-- Every non-OKX entry, and OKX spot, uses 1, preserving existing adapters'
-  underlying/share units. These encode the current adapter convention, not an
-  independent audit of every venue's contract specification.
-- Lighter's [order-book metadata API](https://mainnet.zklighter.elliot.ai/api/v1/orderBookDetails)
-  also reported multiplier 1 for all five configured perp markets on
-  2026-09-24.
 - OKX linear swaps use these contract values, checked against
   [OKX's public instruments API](https://www.okx.com/api/v5/public/instruments?instType=SWAP)
-  on 2026-09-24:
+  on 2026-11-20:
 
 | Underlying | Units per contract |
 | --- | ---: |
@@ -53,24 +68,31 @@ including the Crystal example config.
 | SOL | 1 |
 | XAU | 0.001 |
 
+- Drake's four markets (BTC, ETH, SOL, MON) use 1: the recorder's decoded
+  size is in the asset.
+
 These are linear-contract conversions. An inverse contract needs its
 price-dependent conversion, not a constant base multiplier.
 
 ## Check values
 
-The checker compares configured values with venue APIs where supported. It
-does not edit the catalog.
+The checker compares each catalog entry with its venue's API. It does not
+edit the catalog, and reads no market-data config.
 
 ```sh
-PYTHONPATH=src python3 scripts/market_data/check_instrument_metadata.py --exchanges OKX LIGHTER
+PYTHONPATH=src python3 scripts/market_data/check_instrument_metadata.py --exchanges OKX
 ```
 
-- Omit `--exchanges` to check all configured markets.
+- Omit `--exchanges` to check every entry.
+- OKX: the swap the naming rule names, its `ctVal`, linear `ctType`, and
+  `ctMult` of 1.
+- Drake publishes no API stating its size units, so its entries report
+  `FIXED`.
 - `OK`: the API agrees with the catalog.
 - `FIXED`: a fixed unit convention was used without an API check.
   `--require-api` rejects these.
 - `CHANGED`: the observed multiplier differs.
-- `ERROR`: the check could not complete.
+- `ERROR`: the check could not complete, or the venue has no checker.
 
 ## Application
 

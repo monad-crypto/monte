@@ -1,0 +1,10 @@
+{
+  "instrument": "COINBASE.ETHUSD",
+  "market": {
+    "product_id": "ETH-USD",
+    "symbol": "ETHUSD"
+  },
+  "schema_version": 1,
+  "venue": "coinbase",
+  "venue_config": {}
+}

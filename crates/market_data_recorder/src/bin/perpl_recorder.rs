@@ -5,7 +5,7 @@ async fn main() -> anyhow::Result<()> {
     // A read-only report of what a live resume would recover, for when recording
     // says it is starting from an empty book and does not say why.
     if std::env::args().any(|arg| arg == "--explain-seed") {
-        return algo_mm_market_data::perpl::explain_seed_from_env();
+        return algo_mm_market_data::perpl::explain_seed_from_env().await;
     }
     // Read the archived books back and compare them to the contract. A
     // backfill that seeded wrong produces ordinary-looking segments, so this

@@ -19,6 +19,7 @@ mod lighter;
 mod okx;
 pub(crate) mod onchain;
 mod receive_time;
+pub(crate) mod recorded_markets;
 pub(crate) mod segments;
 
 /// For the Binance recorder's replay-seeding test.
@@ -65,7 +66,7 @@ use std::cell::RefCell;
 use std::fmt::Write as _;
 #[cfg(feature = "profiling")]
 use std::time::{Duration, Instant};
-use std::{env, path::PathBuf, sync::mpsc, thread};
+use std::{path::PathBuf, sync::mpsc, thread};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) struct ChainPosition {
@@ -92,12 +93,6 @@ const SNAPSHOT_INCREMENTAL_LOOKBACK_NS: i64 = 10 * 1_000_000_000;
 /// strategy simulation share it: within a window a feed replays in file order,
 /// so where an archive is out of order the window size shows in the output.
 pub const CONTINUOUS_REPLAY_WINDOW_NS: Timestamp = 60 * 1_000_000_000;
-
-pub(crate) fn canonical_market_data_config_path(file_name: &str) -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("config")
-        .join(file_name)
-}
 
 #[cfg(feature = "profiling")]
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -238,7 +233,6 @@ fn format_replay_profile_ns(ns: u128) -> String {
 #[derive(Clone)]
 pub struct HistoricalMarketDataReader {
     market_data_root: PathBuf,
-    market_data_config: Option<PathBuf>,
 }
 
 struct InstrumentReplayLoad {
@@ -557,17 +551,15 @@ fn load_instrument_replay_stream(
 }
 
 impl HistoricalMarketDataReader {
-    pub fn new(
-        market_data_root: Option<PathBuf>,
-        market_data_config: Option<PathBuf>,
-    ) -> Result<Self> {
+    /// A reader of the archive under `market_data_root`, else `MARKET_DATA_ROOT`
+    /// or `DATA_DIR`, else `data`. Each instrument's market directory and
+    /// definition come from the archive itself: segment headers, else
+    /// sidecars (`recorded_markets`).
+    pub fn new(market_data_root: Option<PathBuf>) -> Result<Self> {
         let market_data_root = market_data_root
             .or_else(|| env_var_any(&["MARKET_DATA_ROOT", "DATA_DIR"]).map(PathBuf::from))
             .unwrap_or_else(|| PathBuf::from("data"));
-        Ok(Self {
-            market_data_root,
-            market_data_config,
-        })
+        Ok(Self { market_data_root })
     }
 
     /// Load packets for one instrument in the order persisted in the underlying Avro files.
@@ -606,7 +598,7 @@ impl HistoricalMarketDataReader {
             .ok_or_else(|| anyhow!("instrument must have exchange prefix: {instrument}"))?;
         let mut continuation = continuation;
         let packets = match exchange {
-            "KURU" => KuruHistoricalSource::new(self.market_data_config.clone())?.load_packets(
+            "KURU" => KuruHistoricalSource.load_packets(
                 &self.market_data_root,
                 instrument,
                 start_ns,
@@ -616,62 +608,7 @@ impl HistoricalMarketDataReader {
                 #[cfg(feature = "profiling")]
                 profile.as_deref_mut(),
             ),
-            "LIGHTER" => LighterHistoricalSource::new(self.market_data_config.clone())?
-                .load_packets(
-                    &self.market_data_root,
-                    instrument,
-                    start_ns,
-                    end_ns,
-                    require_end_coverage,
-                    continuation.as_deref_mut(),
-                    #[cfg(feature = "profiling")]
-                    profile.as_deref_mut(),
-                ),
-            "HELLOTRADE" => HelloTradeHistoricalSource::new(self.market_data_config.clone())?
-                .load_packets(
-                    &self.market_data_root,
-                    instrument,
-                    start_ns,
-                    end_ns,
-                    require_end_coverage,
-                    continuation.as_deref_mut(),
-                    #[cfg(feature = "profiling")]
-                    profile.as_deref_mut(),
-                ),
-            "HYPERLIQUID" => HyperliquidHistoricalSource::new(self.market_data_config.clone())?
-                .load_packets(
-                    &self.market_data_root,
-                    instrument,
-                    start_ns,
-                    end_ns,
-                    require_end_coverage,
-                    continuation.as_deref_mut(),
-                    #[cfg(feature = "profiling")]
-                    profile.as_deref_mut(),
-                ),
-            "COINBASE" => CoinbaseHistoricalSource::new(self.market_data_config.clone())?
-                .load_packets(
-                    &self.market_data_root,
-                    instrument,
-                    start_ns,
-                    end_ns,
-                    require_end_coverage,
-                    continuation.as_deref_mut(),
-                    #[cfg(feature = "profiling")]
-                    profile.as_deref_mut(),
-                ),
-            "DATABENTO" => DatabentoHistoricalSource::new(self.market_data_config.clone())?
-                .load_packets(
-                    &self.market_data_root,
-                    instrument,
-                    start_ns,
-                    end_ns,
-                    require_end_coverage,
-                    continuation.as_deref_mut(),
-                    #[cfg(feature = "profiling")]
-                    profile.as_deref_mut(),
-                ),
-            "BYBIT" => BybitHistoricalSource::new(self.market_data_config.clone())?.load_packets(
+            "LIGHTER" => LighterHistoricalSource.load_packets(
                 &self.market_data_root,
                 instrument,
                 start_ns,
@@ -681,18 +618,7 @@ impl HistoricalMarketDataReader {
                 #[cfg(feature = "profiling")]
                 profile.as_deref_mut(),
             ),
-            "BINANCE" => BinanceHistoricalSource::new(self.market_data_config.clone())?
-                .load_packets(
-                    &self.market_data_root,
-                    instrument,
-                    start_ns,
-                    end_ns,
-                    require_end_coverage,
-                    continuation.as_deref_mut(),
-                    #[cfg(feature = "profiling")]
-                    profile.as_deref_mut(),
-                ),
-            "KRAKEN" => KrakenHistoricalSource::new(self.market_data_config.clone())?.load_packets(
+            "HELLOTRADE" => HelloTradeHistoricalSource.load_packets(
                 &self.market_data_root,
                 instrument,
                 start_ns,
@@ -702,7 +628,7 @@ impl HistoricalMarketDataReader {
                 #[cfg(feature = "profiling")]
                 profile.as_deref_mut(),
             ),
-            "OKX" => OkxHistoricalSource::new(self.market_data_config.clone())?.load_packets(
+            "HYPERLIQUID" => HyperliquidHistoricalSource.load_packets(
                 &self.market_data_root,
                 instrument,
                 start_ns,
@@ -712,7 +638,7 @@ impl HistoricalMarketDataReader {
                 #[cfg(feature = "profiling")]
                 profile.as_deref_mut(),
             ),
-            "PERPL" => PerplHistoricalSource::new(self.market_data_config.clone())?.load_packets(
+            "COINBASE" => CoinbaseHistoricalSource.load_packets(
                 &self.market_data_root,
                 instrument,
                 start_ns,
@@ -722,7 +648,7 @@ impl HistoricalMarketDataReader {
                 #[cfg(feature = "profiling")]
                 profile.as_deref_mut(),
             ),
-            "DRAKE" => DrakeHistoricalSource::new(self.market_data_config.clone())?.load_packets(
+            "DATABENTO" => DatabentoHistoricalSource.load_packets(
                 &self.market_data_root,
                 instrument,
                 start_ns,
@@ -732,18 +658,77 @@ impl HistoricalMarketDataReader {
                 #[cfg(feature = "profiling")]
                 profile.as_deref_mut(),
             ),
-            "CRYSTAL" => CrystalHistoricalSource::new(self.market_data_config.clone())?
-                .load_packets(
-                    &self.market_data_root,
-                    instrument,
-                    start_ns,
-                    end_ns,
-                    require_end_coverage,
-                    continuation.as_deref_mut(),
-                    #[cfg(feature = "profiling")]
-                    profile.as_deref_mut(),
-                ),
-            "KURU2" => Kuru2HistoricalSource::new(self.market_data_config.clone())?.load_packets(
+            "BYBIT" => BybitHistoricalSource.load_packets(
+                &self.market_data_root,
+                instrument,
+                start_ns,
+                end_ns,
+                require_end_coverage,
+                continuation.as_deref_mut(),
+                #[cfg(feature = "profiling")]
+                profile.as_deref_mut(),
+            ),
+            "BINANCE" => BinanceHistoricalSource.load_packets(
+                &self.market_data_root,
+                instrument,
+                start_ns,
+                end_ns,
+                require_end_coverage,
+                continuation.as_deref_mut(),
+                #[cfg(feature = "profiling")]
+                profile.as_deref_mut(),
+            ),
+            "KRAKEN" => KrakenHistoricalSource.load_packets(
+                &self.market_data_root,
+                instrument,
+                start_ns,
+                end_ns,
+                require_end_coverage,
+                continuation.as_deref_mut(),
+                #[cfg(feature = "profiling")]
+                profile.as_deref_mut(),
+            ),
+            "OKX" => OkxHistoricalSource.load_packets(
+                &self.market_data_root,
+                instrument,
+                start_ns,
+                end_ns,
+                require_end_coverage,
+                continuation.as_deref_mut(),
+                #[cfg(feature = "profiling")]
+                profile.as_deref_mut(),
+            ),
+            "PERPL" => PerplHistoricalSource.load_packets(
+                &self.market_data_root,
+                instrument,
+                start_ns,
+                end_ns,
+                require_end_coverage,
+                continuation.as_deref_mut(),
+                #[cfg(feature = "profiling")]
+                profile.as_deref_mut(),
+            ),
+            "DRAKE" => DrakeHistoricalSource.load_packets(
+                &self.market_data_root,
+                instrument,
+                start_ns,
+                end_ns,
+                require_end_coverage,
+                continuation.as_deref_mut(),
+                #[cfg(feature = "profiling")]
+                profile.as_deref_mut(),
+            ),
+            "CRYSTAL" => CrystalHistoricalSource.load_packets(
+                &self.market_data_root,
+                instrument,
+                start_ns,
+                end_ns,
+                require_end_coverage,
+                continuation.as_deref_mut(),
+                #[cfg(feature = "profiling")]
+                profile.as_deref_mut(),
+            ),
+            "KURU2" => Kuru2HistoricalSource.load_packets(
                 &self.market_data_root,
                 instrument,
                 start_ns,
@@ -756,6 +741,8 @@ impl HistoricalMarketDataReader {
             other => bail!("unsupported historical market data exchange {other}"),
         }?;
         // Archives hold decoded venue quantities; convert once per instrument load.
+        // Read only from the catalog, as live consumers do: a segment's
+        // definition is not consulted, so replay and live scale alike.
         let multiplier = crate::instrument_metadata::InstrumentMetadataCatalog::configured()?
             .quantity_multiplier(instrument.as_str())?;
         let packets = packets
@@ -811,13 +798,12 @@ impl HistoricalReplayRun {
 
     pub fn from_paths(
         market_data_root: Option<PathBuf>,
-        market_data_config: Option<PathBuf>,
         instruments: impl IntoIterator<Item = InstrumentId>,
         init_ns: Timestamp,
         end_ns: Timestamp,
     ) -> Result<Self> {
         Self::new(
-            HistoricalMarketDataReader::new(market_data_root, market_data_config)?,
+            HistoricalMarketDataReader::new(market_data_root)?,
             instruments,
             init_ns,
             end_ns,

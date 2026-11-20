@@ -1,0 +1,150 @@
+{
+ "retCode": 0,
+ "retMsg": "OK",
+ "result": {
+  "category": "spot",
+  "list": [
+   {
+    "symbol": "BTCUSDT",
+    "status": "Trading",
+    "baseCoin": "BTC",
+    "quoteCoin": "USDT",
+    "priceFilter": {
+     "tickSize": "0.1"
+    },
+    "lotSizeFilter": {
+     "basePrecision": "0.000001",
+     "quotePrecision": "0.0000001",
+     "minOrderQty": "0.000001",
+     "maxOrderQty": "230",
+     "minOrderAmt": "5",
+     "maxOrderAmt": "8000000",
+     "maxLimitOrderQty": "230",
+     "maxMarketOrderQty": "120",
+     "postOnlyMaxLimitOrderSize": "1150"
+    }
+   },
+   {
+    "symbol": "ETHUSDT",
+    "status": "Trading",
+    "baseCoin": "ETH",
+    "quoteCoin": "USDT",
+    "priceFilter": {
+     "tickSize": "0.01"
+    },
+    "lotSizeFilter": {
+     "basePrecision": "0.00001",
+     "quotePrecision": "0.0000001",
+     "minOrderQty": "0.00001",
+     "maxOrderQty": "8118",
+     "minOrderAmt": "5",
+     "maxOrderAmt": "7000000",
+     "maxLimitOrderQty": "8118",
+     "maxMarketOrderQty": "2706",
+     "postOnlyMaxLimitOrderSize": "40590"
+    }
+   },
+   {
+    "symbol": "USDCUSDT",
+    "status": "Trading",
+    "baseCoin": "USDC",
+    "quoteCoin": "USDT",
+    "priceFilter": {
+     "tickSize": "0.0001"
+    },
+    "lotSizeFilter": {
+     "basePrecision": "0.01",
+     "quotePrecision": "0.000001",
+     "minOrderQty": "0.01",
+     "maxOrderQty": "35000000",
+     "minOrderAmt": "5",
+     "maxOrderAmt": "16000000",
+     "maxLimitOrderQty": "35000000",
+     "maxMarketOrderQty": "17000000",
+     "postOnlyMaxLimitOrderSize": "175000000"
+    }
+   },
+   {
+    "symbol": "SOLUSDT",
+    "status": "Trading",
+    "baseCoin": "SOL",
+    "quoteCoin": "USDT",
+    "priceFilter": {
+     "tickSize": "0.01"
+    },
+    "lotSizeFilter": {
+     "basePrecision": "0.0001",
+     "quotePrecision": "0.000001",
+     "minOrderQty": "0.0001",
+     "maxOrderQty": "26000",
+     "minOrderAmt": "5",
+     "maxOrderAmt": "5000000",
+     "maxLimitOrderQty": "26000",
+     "maxMarketOrderQty": "13000",
+     "postOnlyMaxLimitOrderSize": "130000"
+    }
+   },
+   {
+    "symbol": "XAUTUSDT",
+    "status": "Trading",
+    "baseCoin": "XAUT",
+    "quoteCoin": "USDT",
+    "priceFilter": {
+     "tickSize": "0.01"
+    },
+    "lotSizeFilter": {
+     "basePrecision": "0.00001",
+     "quotePrecision": "0.0000001",
+     "minOrderQty": "0.00001",
+     "maxOrderQty": "220",
+     "minOrderAmt": "5",
+     "maxOrderAmt": "200000",
+     "maxLimitOrderQty": "220",
+     "maxMarketOrderQty": "110",
+     "postOnlyMaxLimitOrderSize": "1100"
+    }
+   },
+   {
+    "symbol": "HYPEUSDT",
+    "status": "Trading",
+    "baseCoin": "HYPE",
+    "quoteCoin": "USDT",
+    "priceFilter": {
+     "tickSize": "0.001"
+    },
+    "lotSizeFilter": {
+     "basePrecision": "0.001",
+     "quotePrecision": "0.000001",
+     "minOrderQty": "0.001",
+     "maxOrderQty": "22143",
+     "minOrderAmt": "5",
+     "maxOrderAmt": "200000",
+     "maxLimitOrderQty": "22143",
+     "maxMarketOrderQty": "7381",
+     "postOnlyMaxLimitOrderSize": "110715"
+    }
+   },
+   {
+    "symbol": "MONUSDT",
+    "status": "Trading",
+    "baseCoin": "MON",
+    "quoteCoin": "USDT",
+    "priceFilter": {
+     "tickSize": "0.00001"
+    },
+    "lotSizeFilter": {
+     "basePrecision": "0.1",
+     "quotePrecision": "0.000001",
+     "minOrderQty": "0.1",
+     "maxOrderQty": "13896000",
+     "minOrderAmt": "5",
+     "maxOrderAmt": "200000",
+     "maxLimitOrderQty": "13896000",
+     "maxMarketOrderQty": "4632000",
+     "postOnlyMaxLimitOrderSize": "69480000"
+    }
+   }
+  ]
+ },
+ "time": 1795162362730
+}

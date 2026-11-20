@@ -19,6 +19,7 @@ from algo_trading.market_stats.hourly_market_stats_db import (
     psql_copy_path,
     quote_table_name,
 )
+from algo_trading.market_data.legacy_market import LEGACY_MARKET_FILE
 from algo_trading.market_data.metadata_db import (
     DEFAULT_DATABASE_URL_ENV,
     DEFAULT_TABLE_NAME,
@@ -663,6 +664,7 @@ def build_fetch_partition_plan(
             return FetchPlan(actions=tuple(actions), needs_remote_manifest=True)
 
     manifest = _read_json(manifest_path)
+    sidecar_dirs: list[str] = []
     for segment in manifest.get("segments", []):
         if not isinstance(segment, dict):
             continue
@@ -671,6 +673,23 @@ def build_fetch_partition_plan(
         expected_hash = str(segment.get("sha256") or "")
         if local_path.exists() and (not expected_hash or file_sha256(local_path) == expected_hash):
             continue
+        market_dir = Path(relative_path).parents[3].as_posix()
+        if (
+            market_dir not in sidecar_dirs
+            and not (market_data_root / market_dir / LEGACY_MARKET_FILE).exists()
+        ):
+            # Older segments name their market only in their market
+            # directory's sidecar; replay and the catalog need it beside them.
+            sidecar_dirs.append(market_dir)
+            actions.append(
+                SyncAction(
+                    kind="download_sidecar",
+                    local_path=str(market_data_root / market_dir / LEGACY_MARKET_FILE),
+                    remote_path=store.data_path(market_dir),
+                    partition=partition,
+                    source_path=f"{market_dir}/{LEGACY_MARKET_FILE}",
+                )
+            )
         actions.append(
             SyncAction(
                 kind="download_segment",
@@ -697,6 +716,24 @@ def execute_fetch_plan(
     for action in plan.actions:
         local_path = Path(action.local_path)
         local_path.parent.mkdir(parents=True, exist_ok=True)
+        if action.kind == "download_sidecar":
+            # A market directory whose segments carry their definition has no
+            # sidecar: copy it if present, without failing if not.
+            results.append(
+                runner(
+                    [
+                        rclone_bin,
+                        "copy",
+                        "--max-depth",
+                        "1",
+                        "--include",
+                        f"/{LEGACY_MARKET_FILE}",
+                        action.remote_path,
+                        str(local_path.parent),
+                    ]
+                )
+            )
+            continue
         results.append(runner([rclone_bin, "copyto", action.remote_path, action.local_path]))
         if action.kind == "download_segment" and action.sha256:
             actual = file_sha256(local_path)

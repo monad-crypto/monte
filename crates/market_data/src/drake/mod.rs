@@ -5,6 +5,7 @@ use crate::evm_abi::{
     should_write_timestamp,
 };
 use crate::evm_rpc::{EvmRpcClient, RpcLog, hex_seconds_to_ns, parse_hex_u64, to_hex_quantity};
+use crate::recorded_instruments::RECORDED_INSTRUMENTS_ENV;
 use crate::recorder_common::env_var_any;
 use anyhow::{Context, Result, anyhow, bail};
 use apache_avro::{Decimal, Schema, types::Value};
@@ -15,7 +16,7 @@ use serde::Deserialize;
 use serde_json::json;
 use std::{
     collections::{BTreeMap, HashMap},
-    env, fs,
+    env,
     path::{Path, PathBuf},
 };
 
@@ -24,7 +25,6 @@ mod book;
 mod config;
 mod decode;
 mod market;
-mod prepare;
 mod recover;
 mod rpc;
 mod state;
@@ -32,8 +32,7 @@ mod types;
 mod venue;
 
 use self::{
-    avro::*, config::*, decode::*, market::*, prepare::*, recover::*, rpc::*, state::*, types::*,
-    venue::*,
+    avro::*, config::*, decode::*, market::*, recover::*, rpc::*, state::*, types::*, venue::*,
 };
 use crate::onchain::run::{RunConfig, run, run_with_source};
 use crate::onchain::source::ClickHouseLogSource;
@@ -44,8 +43,6 @@ const DEFAULT_COMMON_HELPER_ADDRESS: &str = "0x4939AEf78CD2Dc2bAE5bf9DA51C61A113
 const DEFAULT_PLATFORM_MANAGER_ADDRESS: &str = "0x7940575377C3c2ABdA23813c123b4C880E217d6d";
 pub(crate) const TERMINAL_ORDER_STATE: u64 = 3;
 
-const INSTRUMENT_SELECTOR: &str = "0xc05ac17c";
-const GET_ORDER_BOOK_BY_INST_ID_SELECTOR: &str = "0xde4a872c";
 const GET_TOP_N_BUY_ORDERS_SELECTOR: &str = "0x034f9c38";
 const GET_TOP_N_SELL_ORDERS_SELECTOR: &str = "0x0d9c0d95";
 
@@ -90,28 +87,22 @@ type Hash32 = [u8; 32];
 pub async fn run_from_env() -> Result<()> {
     dotenv().ok();
 
-    let config = Config::from_env()?;
+    let config = Config::from_env().await?;
     let rpc = RpcClient::new(
         config.http_rpc_url.clone(),
         config.ws_rpc_url.clone(),
         config.rpc_timeout_secs,
     )?;
-    let markets = prepare_markets(&rpc, &config).await?;
 
-    // Re-read the market config while running, so markets can be added or
-    // removed without restarting the writer.
-    let watcher_rpc = rpc.clone();
-    let refresh = spawn_config_watcher(
-        &["DRAKE_MARKET_DATA_CONFIG", "MARKET_DATA_CONFIG"],
-        move || {
-            let rpc = watcher_rpc.clone();
-            async move {
-                let config = Config::from_env()?;
-                let markets = prepare_markets(&rpc, &config).await?;
-                Ok(DrakeConfigRefresh { markets })
-            }
-        },
-    )?;
+    // Re-resolve when the recorded instruments file changes, so markets can
+    // be added or removed without restarting the recorder.
+    let refresh = spawn_config_watcher(&[RECORDED_INSTRUMENTS_ENV], || async {
+        let config = Config::from_env().await?;
+        Ok(DrakeConfigRefresh {
+            markets: config.markets,
+        })
+    })?;
+    let markets = config.markets.clone();
 
     let venue = DrakeVenue::new(
         rpc.clone(),
@@ -155,12 +146,6 @@ fn word_to_u64(word: &[u8]) -> Result<u64> {
     word_to_biguint(word)?
         .to_u64()
         .ok_or_else(|| anyhow!("ABI uint does not fit in u64"))
-}
-
-fn word_to_u32(word: &[u8]) -> Result<u32> {
-    word_to_biguint(word)?
-        .to_u32()
-        .ok_or_else(|| anyhow!("ABI uint does not fit in u32"))
 }
 
 fn word_to_usize(word: &[u8]) -> Result<usize> {
@@ -272,3 +257,7 @@ fn scaled_biguint_to_f64(raw: &BigUint, scale: &Scale) -> Result<f64> {
         .ok_or_else(|| anyhow!("scale denominator does not fit in f64"))?;
     Ok(numerator / denominator)
 }
+
+#[cfg(test)]
+#[path = "recorder_tests.rs"]
+mod recorder_tests;

@@ -2,13 +2,15 @@ use crate::background_avro_writer::BackgroundAvroWriter;
 use crate::config_refresh::{recv_refresh, spawn_config_watcher};
 use crate::level_events::{ArchivedTradeSide, Level, LevelPayload, TradeExtra, is_book_trade_type};
 use crate::live_publish::{BestEffortNatsPublisher, LiveEnvelopeMeta, new_publisher_session_id};
+use crate::recorded_instruments::{RECORDED_INSTRUMENTS_ENV, load_recorded};
 use crate::recorder_common::{
     AvroCodecChoice, ShutdownSignal, env_var_any, now_timestamp_ns, optional_long_value,
     optional_value, parse_decimal_f64, parse_segment_duration_env, timestamp_ms_to_ns,
 };
 use crate::rotating_writer::{RotatingAvroWriter, RotatingWriterSpec};
 use algo_mm_core::Side;
-use anyhow::{Context, Result, anyhow, bail};
+use algo_mm_venues::binance;
+use anyhow::{Context, Result, anyhow, bail, ensure};
 use apache_avro::{Codec, Schema, types::Value};
 use dotenvy::dotenv;
 use futures_util::{Sink, SinkExt, StreamExt, future::try_join_all};
@@ -17,7 +19,6 @@ use serde_json::{Value as JsonValue, json};
 use std::{
     collections::{HashMap, HashSet},
     env,
-    fs::{self},
     path::PathBuf,
 };
 use tokio::sync::mpsc::{UnboundedReceiver, unbounded_channel};
@@ -85,7 +86,7 @@ impl BookStream {
 pub async fn run_from_env() -> Result<()> {
     dotenv().ok();
 
-    let config = Config::from_env()?;
+    let config = Config::from_env().await?;
     // One writer per venue tree, or per category of it; a backfill uses its
     // own staging root. Claimed here rather than in `Config::from_env`, which
     // the config watcher re-runs: a second claim opens a second descriptor and
@@ -146,6 +147,7 @@ impl CategoryApp {
                     Ok((
                         market.symbol.clone(),
                         MarketRuntime {
+                            instrument_symbol: market.instrument_symbol.clone(),
                             publisher: publisher.clone(),
                             publisher_session_id: publisher_session_id.clone(),
                             writer: new_background(
@@ -200,7 +202,7 @@ impl CategoryApp {
             });
         }
         if apps.is_empty() {
-            bail!("Binance config must contain at least one spot or perp market");
+            bail!("the recorded instruments list no Binance market");
         }
         Ok(apps)
     }
@@ -226,10 +228,9 @@ impl CategoryApp {
             .snapshot_results
             .take()
             .context("Binance snapshot results already taken")?;
-        let mut config_refresh = spawn_config_watcher(
-            &["BINANCE_MARKET_DATA_CONFIG", "MARKET_DATA_CONFIG"],
-            || async { Config::from_env() },
-        )?;
+        // Editing the recorded instruments file adds its new markets.
+        let mut config_refresh =
+            spawn_config_watcher(&[RECORDED_INSTRUMENTS_ENV], Config::from_env)?;
         loop {
             tokio::select! {
                 _ = rotate_tick.tick() => {
@@ -342,6 +343,7 @@ impl CategoryApp {
         self.markets.insert(
             market.symbol.clone(),
             MarketRuntime {
+                instrument_symbol: market.instrument_symbol.clone(),
                 publisher: self.publisher.clone(),
                 publisher_session_id: self.publisher_session_id.clone(),
                 writer: new_background(
@@ -505,6 +507,9 @@ impl CategoryApp {
 }
 
 struct MarketRuntime {
+    /// The part of the instrument ID after the dot, as the live stream names
+    /// the market.
+    instrument_symbol: String,
     publisher: BestEffortNatsPublisher,
     publisher_session_id: String,
     writer: BackgroundAvroWriter,
@@ -526,8 +531,8 @@ impl MarketRuntime {
 
     fn publish_live_event(&self, event: BinanceEvent, sequence_number: i64) {
         let meta = LiveEnvelopeMeta::new(
-            "BINANCE",
-            event.category.instrument_symbol(&event.symbol),
+            binance::VENUE,
+            self.instrument_symbol.clone(),
             sequence_number,
             &self.publisher_session_id,
             event.timestamp_ns,
@@ -564,17 +569,20 @@ struct Config {
 }
 
 impl Config {
-    fn from_env() -> Result<Self> {
+    /// The recorder's settings, with the definition of every market its
+    /// recorded instruments file lists, looked up on `exchangeInfo`. The
+    /// config watcher re-runs this whenever that file changes.
+    async fn from_env() -> Result<Self> {
         crate::avro_files::require_segment_spool()?;
-        let config_file = BinanceMarketDataConfigFile::load_from_env()?;
-        let ws_url =
-            env_var_any(&["BINANCE_WS_URL", "WS_URL"]).or(config_file.websocket_url.clone());
+        let category = env_var_any(&["BINANCE_CATEGORY"])
+            .map(|value| BinanceCategory::parse(&value))
+            .transpose()?;
+        let recorded = recorded_markets(category)?;
+        let ws_url = env_var_any(&["BINANCE_WS_URL", "WS_URL"]);
         let spot_ws_url = env_var_any(&["BINANCE_SPOT_WS_URL"])
-            .or(config_file.spot_websocket_url.clone())
             .or_else(|| ws_url.clone())
             .unwrap_or_else(|| DEFAULT_SPOT_WS_URL.to_string());
         let usdm_ws_url = env_var_any(&["BINANCE_USDM_WS_URL", "BINANCE_PERP_WS_URL"])
-            .or(config_file.usdm_websocket_url.clone())
             .or(ws_url)
             .unwrap_or_else(|| DEFAULT_USDM_WS_URL.to_string());
         let market_data_root = env_var_any(&["MARKET_DATA_ROOT", "DATA_DIR"])
@@ -603,21 +611,16 @@ impl Config {
             .ok()
             .map(|value| value.parse::<u16>().context("invalid BINANCE_DEPTH_LEVELS"))
             .transpose()?
-            .or(config_file.depth_levels)
             .unwrap_or(DEFAULT_DEPTH_LEVELS);
         let depth_interval = env_var_any(&["BINANCE_DEPTH_INTERVAL"])
-            .or(config_file.depth_interval.clone())
             .unwrap_or_else(|| DEFAULT_DEPTH_INTERVAL.to_string());
         let book_stream = env_var_any(&["BINANCE_BOOK_STREAM"])
-            .or(config_file.book_stream.clone())
             .map(|value| BookStream::parse(&value))
             .transpose()?
             .unwrap_or(BookStream::Diff);
         let spot_rest_url = env_var_any(&["BINANCE_SPOT_REST_URL"])
-            .or(config_file.spot_rest_url.clone())
             .unwrap_or_else(|| depth_snapshot::DEFAULT_SPOT_REST_URL.to_string());
         let usdm_rest_url = env_var_any(&["BINANCE_USDM_REST_URL"])
-            .or(config_file.usdm_rest_url.clone())
             .unwrap_or_else(|| depth_snapshot::DEFAULT_USDM_REST_URL.to_string());
         let snapshot_limit = env::var("BINANCE_DEPTH_SNAPSHOT_LIMIT")
             .ok()
@@ -627,24 +630,15 @@ impl Config {
                     .context("invalid BINANCE_DEPTH_SNAPSHOT_LIMIT")
             })
             .transpose()?
-            .or(config_file.depth_snapshot_limit)
             .unwrap_or(depth_snapshot::DEFAULT_SNAPSHOT_LIMIT);
-        let category = env_var_any(&["BINANCE_CATEGORY"])
-            .map(|value| BinanceCategory::parse(&value))
-            .transpose()?;
-        let markets = parse_markets(config_file)?
+        let http = depth_snapshot::http_client()?;
+        let markets = binance::fetch_definitions(&http, &spot_rest_url, &usdm_rest_url, &recorded)
+            .await
+            .map_err(|error| anyhow!(error))
+            .context("failed to resolve the recorded Binance markets")?
             .into_iter()
-            .filter(|market| category.is_none_or(|category| market.category == category))
-            .collect::<Vec<_>>();
-        if markets.is_empty() {
-            match category {
-                Some(category) => bail!(
-                    "Binance config must contain at least one {} market",
-                    category.as_str()
-                ),
-                None => bail!("Binance config must contain at least one market"),
-            }
-        }
+            .map(MarketConfig::new)
+            .collect::<Result<Vec<_>>>()?;
         Ok(Self {
             spot_ws_url,
             usdm_ws_url,
@@ -720,128 +714,55 @@ fn market_streams(
     vec![book, format!("{symbol}@trade")]
 }
 
-#[derive(Clone, Deserialize)]
-struct BinanceMarketDataConfigFile {
-    #[serde(default)]
-    websocket_url: Option<String>,
-    #[serde(default)]
-    spot_websocket_url: Option<String>,
-    #[serde(default, alias = "linear_websocket_url")]
-    usdm_websocket_url: Option<String>,
-    #[serde(default)]
-    depth_levels: Option<u16>,
-    #[serde(default)]
-    depth_interval: Option<String>,
-    /// `diff` (the default) or `partial`.
-    #[serde(default)]
-    book_stream: Option<String>,
-    #[serde(default)]
-    spot_rest_url: Option<String>,
-    #[serde(default)]
-    usdm_rest_url: Option<String>,
-    #[serde(default)]
-    depth_snapshot_limit: Option<u16>,
-    #[serde(default)]
-    markets: Vec<BinanceMarketDataConfigMarket>,
-}
-
-impl BinanceMarketDataConfigFile {
-    fn load_from_env() -> Result<Self> {
-        let Some(path) =
-            env_var_any(&["BINANCE_MARKET_DATA_CONFIG", "MARKET_DATA_CONFIG"]).map(PathBuf::from)
-        else {
-            return Ok(Self {
-                websocket_url: None,
-                spot_websocket_url: None,
-                usdm_websocket_url: None,
-                depth_levels: None,
-                depth_interval: None,
-                book_stream: None,
-                spot_rest_url: None,
-                usdm_rest_url: None,
-                depth_snapshot_limit: None,
-                markets: default_markets(),
-            });
-        };
-        let raw = fs::read_to_string(&path)
-            .with_context(|| format!("failed to read {}", path.display()))?;
-        serde_json::from_str(&raw).with_context(|| format!("failed to parse {}", path.display()))
+/// The entries of the recorded instruments file: category and symbol, each
+/// market once, all of `category` when this process records only one.
+fn recorded_markets(category: Option<BinanceCategory>) -> Result<Vec<binance::MarketId>> {
+    let mut markets: Vec<binance::MarketId> = Vec::new();
+    for market in load_recorded::<binance::MarketId>()? {
+        ensure!(
+            !markets.contains(&market),
+            "Binance {} {} is listed twice",
+            market.category.as_str(),
+            market.symbol
+        );
+        let kind = BinanceCategory::of(market.category);
+        if let Some(category) = category {
+            ensure!(
+                kind == category,
+                "BINANCE_CATEGORY={} records no {} market {}; list it in the {} unit's \
+                 recorded instruments",
+                category.as_str(),
+                market.category.as_str(),
+                market.symbol,
+                market.category.as_str()
+            );
+        }
+        markets.push(market);
     }
-}
-
-#[derive(Clone, Deserialize)]
-struct BinanceMarketDataConfigMarket {
-    #[serde(default)]
-    category: Option<String>,
-    #[serde(default)]
-    symbol: Option<String>,
+    Ok(markets)
 }
 
 #[derive(Clone)]
 struct MarketConfig {
     category: BinanceCategory,
     symbol: String,
+    /// The part of the instrument ID after the dot: `BTCUSDTP`.
+    instrument_symbol: String,
+    /// The market's definition, as each segment's `market_definition` header
+    /// holds it.
+    definition_json: String,
 }
 
-fn parse_markets(config: BinanceMarketDataConfigFile) -> Result<Vec<MarketConfig>> {
-    config
-        .markets
-        .into_iter()
-        .map(|market| {
-            let category = market
-                .category
-                .as_deref()
-                .map(BinanceCategory::parse)
-                .transpose()?
-                .unwrap_or(BinanceCategory::Usdm);
-            let symbol = market.symbol.unwrap_or_else(|| "MONUSDT".to_string());
-            Ok(MarketConfig {
-                category,
-                symbol: normalize_symbol(&symbol),
-            })
+impl MarketConfig {
+    fn new(definition: binance::MarketDefinition) -> Result<Self> {
+        Ok(Self {
+            category: BinanceCategory::of(definition.category),
+            symbol: definition.symbol.clone(),
+            instrument_symbol: definition.instrument_symbol().to_owned(),
+            definition_json: serde_json::to_string(&definition)
+                .context("failed to encode a Binance market definition")?,
         })
-        .collect()
-}
-
-fn default_markets() -> Vec<BinanceMarketDataConfigMarket> {
-    vec![
-        BinanceMarketDataConfigMarket {
-            category: Some("spot".to_string()),
-            symbol: Some("BTCUSDT".to_string()),
-        },
-        BinanceMarketDataConfigMarket {
-            category: Some("spot".to_string()),
-            symbol: Some("ETHUSDT".to_string()),
-        },
-        BinanceMarketDataConfigMarket {
-            category: Some("spot".to_string()),
-            symbol: Some("SOLUSDT".to_string()),
-        },
-        BinanceMarketDataConfigMarket {
-            category: Some("spot".to_string()),
-            symbol: Some("USDCUSDT".to_string()),
-        },
-        BinanceMarketDataConfigMarket {
-            category: Some("perp".to_string()),
-            symbol: Some("BTCUSDT".to_string()),
-        },
-        BinanceMarketDataConfigMarket {
-            category: Some("perp".to_string()),
-            symbol: Some("ETHUSDT".to_string()),
-        },
-        BinanceMarketDataConfigMarket {
-            category: Some("perp".to_string()),
-            symbol: Some("MONUSDT".to_string()),
-        },
-        BinanceMarketDataConfigMarket {
-            category: Some("perp".to_string()),
-            symbol: Some("SOLUSDT".to_string()),
-        },
-        BinanceMarketDataConfigMarket {
-            category: Some("perp".to_string()),
-            symbol: Some("HYPEUSDT".to_string()),
-        },
-    ]
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -868,10 +789,10 @@ impl BinanceCategory {
         }
     }
 
-    fn instrument_symbol(self, symbol: &str) -> String {
-        match self {
-            Self::Spot => symbol.to_string(),
-            Self::Usdm => format!("{symbol}P"),
+    fn of(category: binance::Category) -> Self {
+        match category {
+            binance::Category::Spot => Self::Spot,
+            binance::Category::Perp => Self::Usdm,
         }
     }
 }
@@ -1042,10 +963,11 @@ fn new_background(
                 ("symbol".to_string(), market.symbol.clone()),
                 (
                     "instrument".to_string(),
-                    format!(
-                        "BINANCE.{}",
-                        market.category.instrument_symbol(&market.symbol)
-                    ),
+                    format!("{}.{}", binance::VENUE, market.instrument_symbol),
+                ),
+                (
+                    "market_definition".to_string(),
+                    market.definition_json.clone(),
                 ),
                 ("schema_version".to_string(), "v1".to_string()),
             ],
@@ -1102,93 +1024,7 @@ fn normalize_symbol(value: &str) -> String {
 mod tests {
     use super::*;
     use crate::level_events::LevelChange;
-
-    #[test]
-    fn reloading_config_does_not_reclaim_the_archive() {
-        crate::test_env::assert_reload_keeps_the_archive(
-            "binance",
-            &["BINANCE_MARKET_DATA_CONFIG", "MARKET_DATA_CONFIG"],
-            || Config::from_env().map(|config| config.data_dir),
-        );
-    }
-
-    const SPOT_AND_PERP: &str = r#"{"markets": [
-        {"category": "spot", "symbol": "BTCUSDT"},
-        {"category": "perp", "symbol": "BTCUSDT"}
-    ]}"#;
-
-    /// Spot's connection closing must end the process, not just spot's loop:
-    /// otherwise USD-M keeps the process alive, systemd never restarts it, and
-    /// spot is not recorded until someone notices.
-    #[test]
-    fn a_close_frame_on_one_category_ends_the_recorder() {
-        let runtime = tokio::runtime::Runtime::new().unwrap();
-        let (spot, usdm) = runtime.block_on(async {
-            (
-                crate::test_env::venue_socket(1, 0).await,
-                crate::test_env::venue_socket(0, 0).await,
-            )
-        });
-        let (root, result) = crate::test_env::run_recorder(
-            &runtime,
-            "binance_close",
-            "BINANCE_MARKET_DATA_CONFIG",
-            SPOT_AND_PERP,
-            &[
-                ("BINANCE_SPOT_WS_URL", Some(&spot.url)),
-                ("BINANCE_USDM_WS_URL", Some(&usdm.url)),
-                ("BINANCE_WS_URL", None),
-                ("BINANCE_BOOK_STREAM", Some("partial")),
-                ("BINANCE_CATEGORY", None),
-            ],
-            run_from_env,
-        );
-        let error = result.expect_err("a closed connection is an error");
-        assert!(
-            error
-                .to_string()
-                .contains("Binance spot websocket closed by the venue"),
-            "{error:#}"
-        );
-        let _ = fs::remove_dir_all(root);
-    }
-
-    #[test]
-    fn a_category_recorder_connects_and_claims_only_its_category() {
-        let runtime = tokio::runtime::Runtime::new().unwrap();
-        let (spot, usdm) = runtime.block_on(async {
-            (
-                crate::test_env::venue_socket(1, 0).await,
-                crate::test_env::venue_socket(0, 0).await,
-            )
-        });
-        let (root, result) = crate::test_env::run_recorder(
-            &runtime,
-            "binance_category",
-            "BINANCE_MARKET_DATA_CONFIG",
-            SPOT_AND_PERP,
-            &[
-                ("BINANCE_SPOT_WS_URL", Some(&spot.url)),
-                ("BINANCE_USDM_WS_URL", Some(&usdm.url)),
-                ("BINANCE_WS_URL", None),
-                ("BINANCE_BOOK_STREAM", Some("partial")),
-                ("BINANCE_CATEGORY", Some("spot")),
-            ],
-            run_from_env,
-        );
-        result.expect_err("a closed connection is an error");
-        let ordering = std::sync::atomic::Ordering::SeqCst;
-        assert_eq!(spot.connections.load(ordering), 1);
-        assert_eq!(
-            usdm.connections.load(ordering),
-            0,
-            "perp is another process's"
-        );
-        let venue = root.join("market_data").join("binance");
-        assert!(venue.join("spot").join(".writer.lock").exists());
-        assert!(!venue.join("usdm").exists(), "nothing written for perp");
-        let _ = fs::remove_dir_all(root);
-    }
+    use std::fs;
 
     fn sample_events() -> Vec<BinanceEvent> {
         vec![
@@ -1458,6 +1294,14 @@ mod tests {
     ) {
         let schema =
             Schema::parse_str(include_str!("../../schemas/binance_market_event.avsc")).unwrap();
+        // Written as before definitions: the market directory's sidecar names it.
+        crate::replay::recorded_markets::write_legacy_market(
+            &root.join("binance/usdm/events/MONUSDT"),
+            "binance",
+            "BINANCE.MONUSDTP",
+            serde_json::json!({"category": "perp", "symbol": "MONUSDT"}),
+            serde_json::json!({}),
+        );
         let dir = crate::avro_files::dated_partition_dir(
             &root.join("binance/usdm/events/MONUSDT"),
             start_ns,
@@ -1584,3 +1428,6 @@ mod tests {
         }
     }
 }
+
+#[cfg(test)]
+mod recorder_tests;

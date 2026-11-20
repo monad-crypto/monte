@@ -35,6 +35,7 @@ use tokio_tungstenite::{MaybeTlsStream, WebSocketStream, connect_async, tungsten
 mod batch;
 #[cfg(test)]
 mod batch_send_tests;
+pub mod definition;
 mod revert;
 mod sync_send;
 pub mod v2;

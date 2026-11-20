@@ -63,6 +63,11 @@ segment bounds.
 **Partition**: a catalog day: venue, symbol, and UTC date. Use it for
 nothing else.
 
+**Market directory**: the directory holding one market's segments for one
+stream, such as `perpl/order_events/31/`, under which the date directories
+and segments sit. Not a partition, which is a catalog day.
+Replaces: partition (for this directory).
+
 **Stream**: one kind of data a recorder writes for an instrument. Each venue
 has an **event stream** (order or level changes, trades) and, for
 order-by-order venues, a **snapshot stream** (a book snapshot every minute).
@@ -92,6 +97,11 @@ Not the segment index.
 **Live stream**: normalized market data a recorder publishes on NATS.
 Replaces: live feed, live publication, feed publisher.
 
+**Envelope**: one message a recorder publishes on the live stream: its
+metadata (`LiveEnvelopeMeta`: exchange, instrument, channel, publisher
+sequence and session, timestamps) and the updates it carries. A consumer
+that cannot parse one drops it, which holds that feed invalid.
+
 **Checkpoint**: a recorder's resume state on disk. Not a book snapshot.
 
 ## Venues And Instruments
@@ -119,16 +129,39 @@ which the owner grants `TRADE` and which only signs intents.
 `VENUE.SYMBOL`, for example `KURU.MONUSDC`.
 Replaces: market (as a synonym), pair, product.
 
-**Symbol**: the canonical part of an instrument ID after the dot, for
+**Symbol**: the canonical part of an instrument ID after the first dot, for
 example `MONUSDC`. Never the full instrument ID, and never the venue's own
-spelling.
+spelling. A dot inside a symbol separates a namespace from the rest: today
+only a Hyperliquid builder dex, as in `HYPERLIQUID.XYZ.TSLAUSDCP` (symbol
+`XYZ.TSLAUSDCP`). Split an instrument ID on its first dot only: its last
+dot-separated part alone (`TSLAUSDCP`) can name a different market.
 
 **Native ID**: the venue's own identifier for an instrument: a contract
 address (Kuru, Crystal), `market_id` (Perpl, Drake), `product_id`
 (Coinbase), `coin` (Hyperliquid), `inst_id` (OKX), `pair` (Kraken), and so
-on.
+on. Binance and Bybit need two fields, `category` and the venue's own
+`symbol` (`{"category": "perp", "symbol": "BTCUSDT"}`), since each lists one
+symbol in spot and perpetuals; there `symbol` is the venue's field name, not
+the canonical symbol.
 Replaces: `symbol` when it holds `MON_USDC` or `MON/USDC`; `venue_symbol`
 when it holds the canonical symbol.
+
+**Recorded instruments**: the instruments one recorder records on one host:
+the `instruments` key of its entry in the git-ignored
+`deploy/production-services.json`, which reaches the recorder as a JSON
+file that `MARKET_DATA_RECORDED_INSTRUMENTS` points at. Native IDs, in
+each venue's own entry shape (Hyperliquid coins; Binance and Bybit
+categories and symbols; OKX instrument IDs; market addresses on Kuru and
+KURU2), never instrument IDs. There is no "all". A market having been
+recorded does not mean any host records it now.
+
+**Market definition**: what reading one instrument's recording needs, as the
+venue described it when the recorder looked it up: its instrument ID, native
+ID, and units. A recorder that resolves its own markets writes it into each
+segment's header as `market_definition`, so the segment can be read without a
+checked-in config entry. Which venues do is in
+`docs/architecture/market-definitions.md`.
+Replaces: "market config" for this resolved form.
 
 ## The Engine
 

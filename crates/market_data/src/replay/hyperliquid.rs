@@ -6,38 +6,16 @@ use algo_mm_engine::{BookSnapshot, MarketDataPacket, MarketDataUpdate};
 use algo_mm_feed::{FeedBookLevel, TradeUpdate};
 use anyhow::{Context, Result, anyhow};
 use serde::Deserialize;
-use std::{
-    fs,
-    path::{Path, PathBuf},
-};
+use std::path::{Path, PathBuf};
 
+use super::recorded_markets::market_dir_name;
 #[cfg(feature = "profiling")]
 use super::{HistoricalReplayProfile, record_replay_avro_read, replay_profile_start};
-use super::{archived_side, canonical_market_data_config_path, collect_packets};
+use super::{archived_side, collect_packets};
 
-pub(crate) struct HyperliquidHistoricalSource {
-    markets: Vec<HyperliquidMarketConfig>,
-}
+pub(crate) struct HyperliquidHistoricalSource;
 
 impl HyperliquidHistoricalSource {
-    pub(crate) fn new(market_data_config: Option<PathBuf>) -> Result<Self> {
-        let config = HyperliquidMarketDataConfigFile::load(market_data_config)?;
-        Ok(Self {
-            markets: config
-                .markets
-                .into_iter()
-                .filter_map(|market| {
-                    let coin = market.coin?;
-                    let symbol = market.symbol.unwrap_or_else(|| coin.clone());
-                    Some(HyperliquidMarketConfig {
-                        coin: normalize_hyperliquid_coin(&coin),
-                        symbol: normalize_hyperliquid_symbol(&symbol),
-                    })
-                })
-                .collect(),
-        })
-    }
-
     pub(crate) fn load_packets(
         &self,
         market_data_root: &Path,
@@ -48,7 +26,7 @@ impl HyperliquidHistoricalSource {
         mut continuation: Option<&mut ReplayContinuation>,
         #[cfg(feature = "profiling")] mut profile: Option<&mut HistoricalReplayProfile>,
     ) -> Result<Vec<MarketDataPacket>> {
-        let market = self.market_for_instrument(instrument)?;
+        let coin = self.coin_for_instrument(market_data_root, instrument)?;
         let start_ns_i64 = i64::try_from(start_ns).context("start_ts exceeds i64")?;
         let end_ns_i64 = i64::try_from(end_ns).context("end_ts exceeds i64")?;
         let mut raw_events = Vec::new();
@@ -64,7 +42,7 @@ impl HyperliquidHistoricalSource {
         self.read_events(
             segments,
             market_data_root,
-            &market.coin,
+            &coin,
             start_ns_i64,
             end_ns_i64,
             instrument.as_str(),
@@ -105,7 +83,7 @@ impl HyperliquidHistoricalSource {
         require_end_coverage: bool,
         events: &mut Vec<HyperliquidRawEvent>,
     ) -> Result<()> {
-        let partition_root = market_data_partition_root(market_data_root, coin);
+        let partition_root = market_dir(market_data_root, coin);
         let paths = discover_avro_files(&partition_root, start_ns, end_ns)?;
         if require_end_coverage {
             ensure_partition_covers_end(&partition_root, &paths, end_ns, dataset_name)?;
@@ -117,49 +95,21 @@ impl HyperliquidHistoricalSource {
         Ok(())
     }
 
-    fn market_for_instrument(&self, instrument: &InstrumentId) -> Result<HyperliquidMarketConfig> {
-        self.markets
-            .iter()
-            .find(|market| market.instrument() == instrument.as_str())
-            .cloned()
-            .ok_or_else(|| anyhow!("no Hyperliquid market configured for instrument {instrument}"))
-    }
-}
-
-#[derive(Default, Deserialize)]
-struct HyperliquidMarketDataConfigFile {
-    #[serde(default)]
-    markets: Vec<HyperliquidMarketDataConfigMarket>,
-}
-
-impl HyperliquidMarketDataConfigFile {
-    fn load(path: Option<PathBuf>) -> Result<Self> {
-        let path = path
-            .unwrap_or_else(|| canonical_market_data_config_path("hyperliquid-market-data.json"));
-        let raw = fs::read_to_string(&path)
-            .with_context(|| format!("failed to read config {}", path.display()))?;
-        serde_json::from_str(&raw)
-            .with_context(|| format!("failed to parse config {}", path.display()))
-    }
-}
-
-#[derive(Deserialize)]
-struct HyperliquidMarketDataConfigMarket {
-    #[serde(default)]
-    coin: Option<String>,
-    #[serde(default)]
-    symbol: Option<String>,
-}
-
-#[derive(Clone, Debug)]
-struct HyperliquidMarketConfig {
-    coin: String,
-    symbol: String,
-}
-
-impl HyperliquidMarketConfig {
-    fn instrument(&self) -> String {
-        format!("HYPERLIQUID.{}", self.symbol)
+    /// The coin `instrument` is recorded under, named by its market
+    /// directory's newest segment header or, for segments recorded before
+    /// the header existed, its sidecar.
+    fn coin_for_instrument(
+        &self,
+        market_data_root: &Path,
+        instrument: &InstrumentId,
+    ) -> Result<String> {
+        let events = market_data_root.join("hyperliquid").join("events");
+        market_dir_name(&events, instrument.as_str())?.ok_or_else(|| {
+            anyhow!(
+                "no Hyperliquid market recorded under {} for instrument {instrument}",
+                events.display()
+            )
+        })
     }
 }
 
@@ -362,28 +312,11 @@ fn read_events(
     }
 }
 
-fn market_data_partition_root(market_data_root: &Path, coin: &str) -> PathBuf {
+fn market_dir(market_data_root: &Path, coin: &str) -> PathBuf {
     market_data_root
         .join("hyperliquid")
         .join("events")
         .join(coin)
-}
-
-/// Normalise a Hyperliquid coin string.
-///
-/// For builder-deployed perp (BDP) markets the coin is `"<dex>:<asset>"`. The
-/// dex namespace is case-sensitive on Hyperliquid (`xyz` ≠ `XYZ`) so we must
-/// preserve it verbatim; only the asset portion gets uppercased.
-fn normalize_hyperliquid_coin(value: &str) -> String {
-    let trimmed = value.trim();
-    match trimmed.split_once(':') {
-        Some((dex, asset)) => format!("{dex}:{}", asset.to_ascii_uppercase()),
-        None => trimmed.to_ascii_uppercase(),
-    }
-}
-
-fn normalize_hyperliquid_symbol(value: &str) -> String {
-    value.replace('/', "").to_ascii_uppercase()
 }
 
 fn better_price(side: Side, candidate: f64, current: f64) -> bool {
@@ -396,6 +329,7 @@ fn better_price(side: Side, candidate: f64, current: f64) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::fs;
 
     fn level(price: f64, size: f64) -> HyperliquidLevel {
         HyperliquidLevel {
@@ -606,43 +540,78 @@ mod tests {
     }
 
     #[test]
-    fn canonical_config_includes_requested_perp_markets() {
-        let source = HyperliquidHistoricalSource::new(None).unwrap();
-        for instrument in [
+    fn a_sidecar_names_a_coin_recorded_before_headers() {
+        let root = std::env::temp_dir().join(format!("hl_sidecar_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        crate::replay::recorded_markets::write_legacy_market(
+            &root.join("hyperliquid/events/MON"),
+            "hyperliquid",
             "HYPERLIQUID.MONUSDCP",
-            "HYPERLIQUID.BTCUSDCP",
-            "HYPERLIQUID.ETHUSDCP",
-            "HYPERLIQUID.SOLUSDCP",
-            "HYPERLIQUID.HYPEUSDC",
-            "HYPERLIQUID.HYPEUSDCP",
-        ] {
-            assert!(
-                source
-                    .market_for_instrument(&InstrumentId::from(instrument))
-                    .is_ok(),
-                "{instrument} should be configured"
-            );
-        }
-    }
-
-    #[test]
-    fn hyperliquid_uses_configured_canonical_symbol() {
-        let source = HyperliquidHistoricalSource {
-            markets: vec![HyperliquidMarketConfig {
-                coin: "MON".to_string(),
-                symbol: "MONUSDCP".to_string(),
-            }],
-        };
-
-        let market = source
-            .market_for_instrument(&InstrumentId::from("HYPERLIQUID.MONUSDCP"))
+            serde_json::json!({"coin": "MON", "symbol": "MONUSDCP"}),
+            serde_json::json!({}),
+        );
+        let source = HyperliquidHistoricalSource;
+        let coin = source
+            .coin_for_instrument(&root, &InstrumentId::from("HYPERLIQUID.MONUSDCP"))
             .unwrap();
-        assert_eq!(market.coin, "MON");
-        assert_eq!(market.symbol, "MONUSDCP");
+        assert_eq!(coin, "MON");
         assert!(
             source
-                .market_for_instrument(&InstrumentId::from("HYPERLIQUID.MON"))
+                .coin_for_instrument(&root, &InstrumentId::from("HYPERLIQUID.MON"))
                 .is_err()
         );
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    /// A coin's older segments can predate the `market_definition` header;
+    /// the newest one names the market.
+    #[test]
+    fn a_market_dir_resolves_from_its_newest_segment() {
+        let root = std::env::temp_dir().join(format!("hl_newest_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        let market_dir = root.join("hyperliquid/events/xyz:TSLA");
+        let schema = apache_avro::Schema::parse_str(
+            r#"{"type":"record","name":"Row","fields":[{"name":"x","type":"long"}]}"#,
+        )
+        .unwrap();
+        let write = |day: &str, name: &str, definition: Option<&str>| {
+            let dir = market_dir.join(day);
+            fs::create_dir_all(&dir).unwrap();
+            let mut writer =
+                apache_avro::Writer::new(&schema, fs::File::create(dir.join(name)).unwrap());
+            if let Some(definition) = definition {
+                writer
+                    .add_user_metadata("market_definition".to_owned(), definition)
+                    .unwrap();
+            }
+            writer
+                .append(apache_avro::types::Value::Record(vec![(
+                    "x".to_owned(),
+                    apache_avro::types::Value::Long(1),
+                )]))
+                .unwrap();
+            writer.flush().unwrap();
+        };
+        let definition = serde_json::json!({
+            "schema_version": 1,
+            "instrument": "HYPERLIQUID.XYZ.TSLAUSDCP",
+            "coin": "xyz:TSLA",
+            "kind": "perp",
+            "dex": "xyz",
+            "base": "TSLA",
+            "quote": "USDC",
+            "sz_decimals": 3,
+            "max_price_decimals": 3
+        })
+        .to_string();
+        write("2026/06/01", "100_200.avro", None);
+        write("2026/06/02", "300_400.avro", Some(&definition));
+
+        let source = HyperliquidHistoricalSource;
+        let coin = source
+            .coin_for_instrument(&root, &InstrumentId::from("HYPERLIQUID.XYZ.TSLAUSDCP"))
+            .unwrap();
+        assert_eq!(coin, "xyz:TSLA");
+        let _ = fs::remove_dir_all(&root);
     }
 }

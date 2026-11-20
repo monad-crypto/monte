@@ -1,0 +1,10 @@
+{
+  "instrument": "BYBIT.MONUSDTP",
+  "market": {
+    "category": "linear",
+    "symbol": "MONUSDT"
+  },
+  "schema_version": 1,
+  "venue": "bybit",
+  "venue_config": {}
+}

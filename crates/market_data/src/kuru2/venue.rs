@@ -57,6 +57,7 @@ impl Kuru2Venue {
                 dir: address.clone(),
                 instrument: market.instrument(),
                 symbol: market.symbol.clone(),
+                definition: None,
             })
             .collect();
         Self {
@@ -65,6 +66,15 @@ impl Kuru2Venue {
             markets,
             addresses,
         }
+    }
+
+    /// Write each market's resolved definition, in market order, into its
+    /// segments' headers.
+    pub(crate) fn with_definitions(mut self, definitions: Vec<String>) -> Self {
+        for (market, definition) in self.markets.iter_mut().zip(definitions) {
+            market.definition = Some(definition);
+        }
+        self
     }
 }
 

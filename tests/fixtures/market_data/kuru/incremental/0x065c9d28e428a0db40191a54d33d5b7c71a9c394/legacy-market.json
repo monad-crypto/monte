@@ -1,0 +1,10 @@
+{
+  "instrument": "KURU.MONUSDC",
+  "market": {
+    "address": "0x065c9d28e428a0db40191a54d33d5b7c71a9c394",
+    "symbol": "MON/USDC"
+  },
+  "schema_version": 1,
+  "venue": "kuru",
+  "venue_config": {}
+}

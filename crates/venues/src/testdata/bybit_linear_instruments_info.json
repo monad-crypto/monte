@@ -1,0 +1,157 @@
+{
+ "retCode": 0,
+ "retMsg": "OK",
+ "result": {
+  "category": "linear",
+  "list": [
+   {
+    "symbol": "BTCUSDT",
+    "contractType": "LinearPerpetual",
+    "status": "Trading",
+    "baseCoin": "BTC",
+    "quoteCoin": "USDT",
+    "settleCoin": "USDT",
+    "priceFilter": {
+     "minPrice": "0.10",
+     "maxPrice": "1999999.80",
+     "tickSize": "0.10"
+    },
+    "lotSizeFilter": {
+     "maxOrderQty": "1500.000",
+     "minOrderQty": "0.001",
+     "qtyStep": "0.001",
+     "postOnlyMaxOrderQty": "1500.000",
+     "maxMktOrderQty": "150.000",
+     "minNotionalValue": "5"
+    }
+   },
+   {
+    "symbol": "ETHUSDT",
+    "contractType": "LinearPerpetual",
+    "status": "Trading",
+    "baseCoin": "ETH",
+    "quoteCoin": "USDT",
+    "settleCoin": "USDT",
+    "priceFilter": {
+     "minPrice": "0.01",
+     "maxPrice": "199999.98",
+     "tickSize": "0.01"
+    },
+    "lotSizeFilter": {
+     "maxOrderQty": "10000.00",
+     "minOrderQty": "0.01",
+     "qtyStep": "0.01",
+     "postOnlyMaxOrderQty": "10000.00",
+     "maxMktOrderQty": "2000.00",
+     "minNotionalValue": "5"
+    }
+   },
+   {
+    "symbol": "HYPEUSDT",
+    "contractType": "LinearPerpetual",
+    "status": "Trading",
+    "baseCoin": "HYPE",
+    "quoteCoin": "USDT",
+    "settleCoin": "USDT",
+    "priceFilter": {
+     "minPrice": "0.001",
+     "maxPrice": "19999.998",
+     "tickSize": "0.001"
+    },
+    "lotSizeFilter": {
+     "maxOrderQty": "73500.00",
+     "minOrderQty": "0.01",
+     "qtyStep": "0.01",
+     "postOnlyMaxOrderQty": "73500.00",
+     "maxMktOrderQty": "14700.00",
+     "minNotionalValue": "5"
+    }
+   },
+   {
+    "symbol": "MONUSDT",
+    "contractType": "LinearPerpetual",
+    "status": "Trading",
+    "baseCoin": "MON",
+    "quoteCoin": "USDT",
+    "settleCoin": "USDT",
+    "priceFilter": {
+     "minPrice": "0.000010",
+     "maxPrice": "199.999980",
+     "tickSize": "0.000010"
+    },
+    "lotSizeFilter": {
+     "maxOrderQty": "20000000",
+     "minOrderQty": "1",
+     "qtyStep": "1",
+     "postOnlyMaxOrderQty": "20000000",
+     "maxMktOrderQty": "4000000",
+     "minNotionalValue": "5"
+    }
+   },
+   {
+    "symbol": "SOLUSDT",
+    "contractType": "LinearPerpetual",
+    "status": "Trading",
+    "baseCoin": "SOL",
+    "quoteCoin": "USDT",
+    "settleCoin": "USDT",
+    "priceFilter": {
+     "minPrice": "0.010",
+     "maxPrice": "199999.980",
+     "tickSize": "0.010"
+    },
+    "lotSizeFilter": {
+     "maxOrderQty": "96000.0",
+     "minOrderQty": "0.1",
+     "qtyStep": "0.1",
+     "postOnlyMaxOrderQty": "96000.0",
+     "maxMktOrderQty": "12000.0",
+     "minNotionalValue": "5"
+    }
+   },
+   {
+    "symbol": "USDCUSDT",
+    "contractType": "LinearPerpetual",
+    "status": "Trading",
+    "baseCoin": "USDC",
+    "quoteCoin": "USDT",
+    "settleCoin": "USDT",
+    "priceFilter": {
+     "minPrice": "0.0001",
+     "maxPrice": "1999.9998",
+     "tickSize": "0.0001"
+    },
+    "lotSizeFilter": {
+     "maxOrderQty": "2500000.0",
+     "minOrderQty": "0.1",
+     "qtyStep": "0.1",
+     "postOnlyMaxOrderQty": "2500000.0",
+     "maxMktOrderQty": "100000.0",
+     "minNotionalValue": "5"
+    }
+   },
+   {
+    "symbol": "XAUTUSDT",
+    "contractType": "LinearPerpetual",
+    "status": "Trading",
+    "baseCoin": "XAUT",
+    "quoteCoin": "USDT",
+    "settleCoin": "USDT",
+    "priceFilter": {
+     "minPrice": "0.01",
+     "maxPrice": "199999.98",
+     "tickSize": "0.01"
+    },
+    "lotSizeFilter": {
+     "maxOrderQty": "525.000",
+     "minOrderQty": "0.001",
+     "qtyStep": "0.001",
+     "postOnlyMaxOrderQty": "525.000",
+     "maxMktOrderQty": "105.000",
+     "minNotionalValue": "5"
+    }
+   }
+  ]
+ },
+ "time": 1795162362998
+}

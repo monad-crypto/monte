@@ -30,9 +30,6 @@ class CrystalEventSamplingTests(unittest.TestCase):
                 binary_path=os.environ.get('CRYSTAL_TEST_SIGNAL_SAMPLING_BINARY'),
                 env={
                     'MARKET_DATA_ROOT': FIXTURES / 'market_data',
-                    'CRYSTAL_MARKET_DATA_CONFIG': (
-                        ROOT / 'crates/market_data/config/crystal-market-data.json'
-                    ),
                 },
             )
             self.assertEqual(output.read_text(), (FIXTURES / f'{STEM}.csv').read_text())

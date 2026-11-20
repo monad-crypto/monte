@@ -115,18 +115,10 @@ book instrument=KURU.MONUSDC top_10:
 
 - `--market-data-root`: the local market-data tree. Defaults to
   `MARKET_DATA_ROOT`, then legacy `DATA_DIR`, then `data`.
-- `--market-data-config`: use when the venue layout or config is not
-  discoverable from the default environment:
-
-```sh
-cargo run -q -p algo-mm-market-data --bin feed_replay -- \
-  --instrument KURU.MONUSDC \
-  --date 2026-06-29 \
-  --start-time 01:00:00 \
-  --stop-time 01:01:00 \
-  --market-data-root /data/market_data \
-  --market-data-config crates/market_data/config/kuru-market-data.json
-```
+- Replay finds the instrument's market directory from its segments'
+  `market_definition` headers, else the market directories' sidecars
+  (`legacy-market.json`). There is no market config to pass; see
+  [market definitions](../architecture/market-definitions.md#older-segments-sidecars).
 
 - A window with no updates for the instrument exits with an error. A window
   with data but no filter match exits successfully after the replay header.

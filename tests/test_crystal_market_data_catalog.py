@@ -1,47 +1,49 @@
+from pathlib import Path
+from tempfile import TemporaryDirectory
 import unittest
 
-from algo_trading.market_data.catalog import (
-    MarketConfigIndex,
-    UnresolvedMarketError,
-    _catalog_config_paths,
-    classify_partition,
-)
+from algo_trading.market_data.catalog import UnresolvedMarketError, classify_partition
 
-MONUSDC_ADDRESS = "0x39fAE95717cfD4bdA22317F1c124660A166b6BEc"
+FIXTURES = Path(__file__).resolve().parent / "fixtures" / "market_data"
+MONUSDC_ADDRESS = "0x39fae95717cfd4bda22317f1c124660a166b6bec"
 
 
-def default_config_index() -> MarketConfigIndex:
-    return MarketConfigIndex.from_paths(_catalog_config_paths([], include_default_configs=True))
+def first_segment(market_dir: Path) -> Path:
+    return sorted(market_dir.rglob("*.avro"))[0]
 
 
 class CrystalMarketDataCatalogTests(unittest.TestCase):
-    def setUp(self) -> None:
-        self.index = default_config_index()
-
-    def test_order_by_order_partitions_resolve_market_address(self) -> None:
+    def test_order_by_order_market_directories_resolve_from_their_sidecars(self) -> None:
         for stream in ("incremental", "snapshot"):
-            for address in (MONUSDC_ADDRESS, MONUSDC_ADDRESS.lower()):
-                with self.subTest(stream=stream, address=address):
-                    result = classify_partition(("crystal", stream, address), self.index)
-                    self.assertIsNotNone(result)
-                    key, source_stream = result
-                    self.assertEqual(key.instrument_id, "CRYSTAL.MONUSDC")
-                    self.assertEqual(key.channel, "default")
-                    self.assertEqual(source_stream, stream)
+            with self.subTest(stream=stream):
+                segment = first_segment(FIXTURES / "crystal" / stream / MONUSDC_ADDRESS)
+                result = classify_partition(("crystal", stream, MONUSDC_ADDRESS), segment_path=segment)
+                self.assertIsNotNone(result)
+                key, source_stream = result
+                self.assertEqual(key.instrument_id, "CRYSTAL.MONUSDC")
+                self.assertEqual(key.channel, "default")
+                self.assertEqual(source_stream, stream)
 
-    def test_unconfigured_market_address_is_unresolved(self) -> None:
-        with self.assertRaisesRegex(UnresolvedMarketError, "unresolved CRYSTAL market 0x01"):
-            classify_partition(("crystal", "incremental", "0x01"), self.index)
+    def test_a_market_directory_without_header_or_sidecar_is_unresolved(self) -> None:
+        with TemporaryDirectory() as tmp:
+            segment = Path(tmp) / "crystal/incremental/0x01/2026/09/20/100_200.avro"
+            segment.parent.mkdir(parents=True)
+            segment.write_bytes(b"closed")
+            with self.assertRaisesRegex(
+                UnresolvedMarketError, "unresolved CRYSTAL market directory crystal/incremental/0x01"
+            ):
+                classify_partition(("crystal", "incremental", "0x01"), segment_path=segment)
 
-    def test_legacy_or_incomplete_partitions_are_rejected(self) -> None:
+    def test_legacy_or_incomplete_paths_are_rejected(self) -> None:
         for prefix in (("crystal",), ("crystal", "MONUSDC"), ("crystal", "events", MONUSDC_ADDRESS)):
             with self.subTest(prefix=prefix):
-                self.assertIsNone(classify_partition(prefix, self.index))
+                self.assertIsNone(classify_partition(prefix))
 
 
 class DatabentoMarketDataCatalogTests(unittest.TestCase):
-    def test_databento_events_partition(self) -> None:
-        result = classify_partition(("databento", "events", "SPY"), default_config_index())
+    def test_databento_events_market_directory(self) -> None:
+        segment = first_segment(FIXTURES / "databento" / "events" / "SPY")
+        result = classify_partition(("databento", "events", "SPY"), segment_path=segment)
         self.assertIsNotNone(result)
         key, stream = result
         self.assertEqual(key.instrument_id, "DATABENTO.SPY")

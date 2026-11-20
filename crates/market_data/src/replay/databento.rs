@@ -1,4 +1,5 @@
 use super::continuation::ReplayContinuation;
+use super::recorded_markets::market_dir_name;
 use super::segments::Segments;
 use crate::avro_files::{discover_avro_files, ensure_partition_covers_end};
 use crate::databento::DatabentoTradeSideInferer;
@@ -7,38 +8,15 @@ use algo_mm_engine::{BookSnapshot, MarketDataPacket, MarketDataUpdate};
 use algo_mm_feed::{BookOrder, FeedBookLevel, TradeUpdate};
 use anyhow::{Context, Result, anyhow};
 use serde::Deserialize;
-use std::{
-    fs,
-    path::{Path, PathBuf},
-};
+use std::path::{Path, PathBuf};
 
 #[cfg(feature = "profiling")]
 use super::{HistoricalReplayProfile, record_replay_avro_read, replay_profile_start};
-use super::{archived_optional_side, canonical_market_data_config_path, collect_packets};
+use super::{archived_optional_side, collect_packets};
 
-pub(crate) struct DatabentoHistoricalSource {
-    markets: Vec<DatabentoMarketConfig>,
-}
+pub(crate) struct DatabentoHistoricalSource;
 
 impl DatabentoHistoricalSource {
-    pub(crate) fn new(market_data_config: Option<PathBuf>) -> Result<Self> {
-        let config = DatabentoMarketDataConfigFile::load(market_data_config)?;
-        Ok(Self {
-            markets: config
-                .markets
-                .into_iter()
-                .filter_map(|market| {
-                    let raw_symbol = market.raw_symbol.or(market.symbol.clone())?;
-                    let symbol = market.symbol.unwrap_or_else(|| raw_symbol.clone());
-                    Some(DatabentoMarketConfig {
-                        raw_symbol: normalize_raw_symbol(&raw_symbol),
-                        symbol: normalize_instrument_symbol(&symbol),
-                    })
-                })
-                .collect(),
-        })
-    }
-
     pub(crate) fn load_packets(
         &self,
         market_data_root: &Path,
@@ -49,7 +27,7 @@ impl DatabentoHistoricalSource {
         mut continuation: Option<&mut ReplayContinuation>,
         #[cfg(feature = "profiling")] mut profile: Option<&mut HistoricalReplayProfile>,
     ) -> Result<Vec<MarketDataPacket>> {
-        let market = self.market_for_instrument(instrument)?;
+        let raw_symbol = self.raw_symbol_for_instrument(market_data_root, instrument)?;
         let start_ns_i64 = i64::try_from(start_ns).context("start_ts exceeds i64")?;
         let end_ns_i64 = i64::try_from(end_ns).context("end_ts exceeds i64")?;
         let mut raw_events = Vec::new();
@@ -65,7 +43,7 @@ impl DatabentoHistoricalSource {
         self.read_events(
             segments,
             market_data_root,
-            &market.raw_symbol,
+            &raw_symbol,
             start_ns_i64,
             end_ns_i64,
             instrument.as_str(),
@@ -107,7 +85,7 @@ impl DatabentoHistoricalSource {
         require_end_coverage: bool,
         events: &mut Vec<DatabentoRawEvent>,
     ) -> Result<()> {
-        let partition_root = market_data_partition_root(market_data_root, raw_symbol);
+        let partition_root = market_dir(market_data_root, raw_symbol);
         let paths = discover_avro_files(&partition_root, start_ns, end_ns)?;
         if require_end_coverage {
             ensure_partition_covers_end(&partition_root, &paths, end_ns, dataset_name)?;
@@ -119,49 +97,21 @@ impl DatabentoHistoricalSource {
         Ok(())
     }
 
-    fn market_for_instrument(&self, instrument: &InstrumentId) -> Result<DatabentoMarketConfig> {
-        self.markets
-            .iter()
-            .find(|market| market.instrument() == instrument.as_str())
-            .cloned()
-            .ok_or_else(|| anyhow!("no Databento market configured for instrument {instrument}"))
-    }
-}
-
-#[derive(Default, Deserialize)]
-struct DatabentoMarketDataConfigFile {
-    #[serde(default)]
-    markets: Vec<DatabentoMarketDataConfigMarket>,
-}
-
-impl DatabentoMarketDataConfigFile {
-    fn load(path: Option<PathBuf>) -> Result<Self> {
-        let path =
-            path.unwrap_or_else(|| canonical_market_data_config_path("databento-market-data.json"));
-        let raw = fs::read_to_string(&path)
-            .with_context(|| format!("failed to read config {}", path.display()))?;
-        serde_json::from_str(&raw)
-            .with_context(|| format!("failed to parse config {}", path.display()))
-    }
-}
-
-#[derive(Deserialize)]
-struct DatabentoMarketDataConfigMarket {
-    #[serde(default, alias = "rawSymbol")]
-    raw_symbol: Option<String>,
-    #[serde(default)]
-    symbol: Option<String>,
-}
-
-#[derive(Clone, Debug)]
-struct DatabentoMarketConfig {
-    raw_symbol: String,
-    symbol: String,
-}
-
-impl DatabentoMarketConfig {
-    fn instrument(&self) -> String {
-        format!("DATABENTO.{}", self.symbol)
+    /// The raw symbol `instrument` is recorded under, named by its market
+    /// directory's newest segment header or, for segments recorded before
+    /// the header existed, its sidecar.
+    fn raw_symbol_for_instrument(
+        &self,
+        market_data_root: &Path,
+        instrument: &InstrumentId,
+    ) -> Result<String> {
+        let events = market_data_root.join("databento").join("events");
+        market_dir_name(&events, instrument.as_str())?.ok_or_else(|| {
+            anyhow!(
+                "no Databento market recorded under {} for instrument {instrument}",
+                events.display()
+            )
+        })
     }
 }
 
@@ -274,22 +224,11 @@ fn side_name(side: Side) -> &'static str {
     }
 }
 
-fn market_data_partition_root(market_data_root: &Path, raw_symbol: &str) -> PathBuf {
+fn market_dir(market_data_root: &Path, raw_symbol: &str) -> PathBuf {
     market_data_root
         .join("databento")
         .join("events")
         .join(raw_symbol)
-}
-
-fn normalize_raw_symbol(value: &str) -> String {
-    value.trim().to_ascii_uppercase()
-}
-
-fn normalize_instrument_symbol(value: &str) -> String {
-    value
-        .trim()
-        .replace(['/', '-', '_', '.'], "")
-        .to_ascii_uppercase()
 }
 
 #[cfg(test)]
@@ -297,13 +236,29 @@ mod tests {
     use super::*;
 
     #[test]
-    fn canonical_config_includes_spy() {
-        let source = DatabentoHistoricalSource::new(None).unwrap();
+    fn a_sidecar_names_a_symbol_recorded_before_headers() {
+        let root = std::env::temp_dir().join(format!("databento_sidecar_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        crate::replay::recorded_markets::write_legacy_market(
+            &root.join("databento/events/SPY"),
+            "databento",
+            "DATABENTO.SPY",
+            serde_json::json!({"raw_symbol": "SPY", "symbol": "SPY"}),
+            serde_json::json!({}),
+        );
+        let source = DatabentoHistoricalSource;
+        assert_eq!(
+            source
+                .raw_symbol_for_instrument(&root, &InstrumentId::from("DATABENTO.SPY"))
+                .unwrap(),
+            "SPY"
+        );
         assert!(
             source
-                .market_for_instrument(&InstrumentId::from("DATABENTO.SPY"))
-                .is_ok()
+                .raw_symbol_for_instrument(&root, &InstrumentId::from("DATABENTO.QQQ"))
+                .is_err()
         );
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     #[test]

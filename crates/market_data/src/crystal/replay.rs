@@ -4,7 +4,6 @@
 //! start, then applies stored incremental events after that snapshot's block.
 //! For windowed (continuation) replay the seeded book and last-applied chain
 //! position carry across calls, so each window returns only its new packets.
-use super::CrystalConfig;
 use super::CrystalMarket;
 use super::normalize::CrystalBookState;
 use super::seed::{SeedOrder, seed_snapshot};
@@ -13,12 +12,13 @@ use super::store::{
     snapshot_partition_root,
 };
 use crate::avro_files::discover_avro_files_at_or_before;
-use crate::replay::canonical_market_data_config_path;
 use crate::replay::continuation::ReplayContinuation;
 use crate::replay::onchain::{OnchainReplay, Seeded, load_packets};
+use crate::replay::recorded_markets::{RecordedMarket, recorded_market};
 use crate::replay::segments::Segments;
 use algo_mm_core::{InstrumentId, Side, Timestamp};
 use algo_mm_engine::{MarketDataPacket, MarketDataUpdate};
+use algo_mm_venues::crystal::definition::MarketDefinition;
 use anyhow::{Context, Result};
 use std::path::{Path, PathBuf};
 
@@ -92,20 +92,32 @@ impl OnchainReplay for CrystalReplay {
     }
 }
 
-pub(crate) struct CrystalHistoricalSource {
-    config: CrystalConfig,
-}
+pub(crate) struct CrystalHistoricalSource;
 
 impl CrystalHistoricalSource {
-    /// Config from `path`, else `CRYSTAL_MARKET_DATA_CONFIG`, else the
-    /// checked-in `crystal-market-data.json` like the other venues.
-    pub(crate) fn new(path: Option<PathBuf>) -> Result<Self> {
-        let path = path
-            .or_else(|| std::env::var_os("CRYSTAL_MARKET_DATA_CONFIG").map(PathBuf::from))
-            .unwrap_or_else(|| canonical_market_data_config_path("crystal-market-data.json"));
-        Ok(Self {
-            config: CrystalConfig::load(&path)?,
-        })
+    /// The market `instrument` names, from its market directory's newest
+    /// segment header or, for segments recorded before definitions were
+    /// written, its sidecar, which holds the market's entry in the retired
+    /// config.
+    fn market(&self, root: &Path, instrument: &InstrumentId) -> Result<super::CrystalMarket> {
+        let stream = root.join("crystal").join("incremental");
+        let (_, recorded) =
+            recorded_market::<MarketDefinition, CrystalMarket>(&stream, instrument.as_str())?
+                .with_context(|| {
+                    format!(
+                        "no Crystal market recorded under {} for instrument {instrument}",
+                        stream.display()
+                    )
+                })?;
+        match recorded {
+            RecordedMarket::Definition(definition) => {
+                CrystalMarket::from_definition(&definition, &super::WalkLimits::default())
+            }
+            RecordedMarket::Legacy(legacy) => {
+                legacy.market.validate()?;
+                Ok(legacy.market)
+            }
+        }
     }
 
     pub(crate) fn load_packets(
@@ -118,15 +130,10 @@ impl CrystalHistoricalSource {
         continuation: Option<&mut ReplayContinuation>,
         #[cfg(feature = "profiling")] _profile: Option<&mut HistoricalReplayProfile>,
     ) -> Result<Vec<MarketDataPacket>> {
-        let market = self
-            .config
-            .markets
-            .iter()
-            .find(|m| m.instrument() == instrument.as_str())
-            .context("Crystal instrument is not configured")?;
+        let market = self.market(root, instrument)?;
         let venue = CrystalReplay {
-            market: market.clone(),
             address: market.address.to_ascii_lowercase(),
+            market,
         };
         load_packets(
             &venue,

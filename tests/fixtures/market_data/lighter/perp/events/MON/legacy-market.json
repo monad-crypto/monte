@@ -1,0 +1,11 @@
+{
+  "instrument": "LIGHTER.MONUSDCP",
+  "market": {
+    "market_index": 91,
+    "market_type": "perp",
+    "symbol": "MON"
+  },
+  "schema_version": 1,
+  "venue": "lighter",
+  "venue_config": {}
+}

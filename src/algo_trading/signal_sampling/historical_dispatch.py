@@ -48,7 +48,6 @@ class HistoricalServer:
     user: str | None = None
     repo_path: str | None = None
     market_data_root: str | None = None
-    market_data_config: str | None = None
     output_root: str | None = None
     signal_sampling_command: str | None = None
     cached_partitions: frozenset[PartitionKey] = field(default_factory=frozenset)
@@ -457,7 +456,6 @@ def _server_from_dict(data: JsonObject, *, base_dir: Path) -> HistoricalServer:
         user=_optional_str(data.get("user")),
         repo_path=_optional_str(data.get("repo_path")),
         market_data_root=_optional_str(data.get("market_data_root")),
-        market_data_config=_optional_str(data.get("market_data_config")),
         output_root=_optional_str(data.get("output_root")),
         signal_sampling_command=_optional_str(data.get("signal_sampling_command")),
         cached_partitions=cached,
@@ -610,8 +608,6 @@ def _signal_sampling_argv(
         inner_parts.append(f"cd {shlex.quote(server.repo_path)}")
     run_parts = [command]
     run_parts.extend(["--market-data-root", shlex.quote(market_data_root)])
-    if server.market_data_config:
-        run_parts.extend(["--market-data-config", shlex.quote(server.market_data_config)])
     run_parts.extend(["--output-path", shlex.quote(output_path)])
     inner_parts.append(" ".join(run_parts))
     inner = " && ".join(inner_parts)

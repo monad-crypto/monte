@@ -30,7 +30,6 @@ class FixtureRequest:
     market_data_root: Path
     staging_root: Path
     repo_root: Path
-    config_path: Path | None = None
     binary_dir: Path | None = None
     replay_start_block: int | None = None
     end_block: int | None = None
@@ -89,7 +88,6 @@ class FixtureRequest:
             market_data_root=self.market_data_root,
             staging_root=self.staging_root,
             repo_root=self.repo_root,
-            config_path=self.config_path,
             binary_dir=self.binary_dir,
             replay_start_block=self.replay_start_block,
             end_block=self.end_block,
@@ -173,7 +171,6 @@ def request_from_args(args: argparse.Namespace) -> FixtureRequest:
         market_data_root=market_data_root,
         staging_root=staging_root,
         repo_root=Path(args.repo_root),
-        config_path=Path(args.config) if args.config else None,
         binary_dir=Path(args.binary_dir) if args.binary_dir else None,
         replay_start_block=args.replay_start_block,
         end_block=args.end_block,
@@ -233,7 +230,6 @@ def _add_common_args(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--market-data-root", required=True)
     parser.add_argument("--staging-root")
     parser.add_argument("--repo-root", default=".")
-    parser.add_argument("--config")
     parser.add_argument("--binary-dir")
     parser.add_argument("--replay-start-block", type=int)
     parser.add_argument("--end-block", type=int)

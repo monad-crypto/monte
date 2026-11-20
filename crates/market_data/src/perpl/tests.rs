@@ -36,6 +36,7 @@ fn test_market() -> MarketConfig {
         symbol: "SOLAUSDP".to_string(),
         price_decimals: 2,
         size_decimals: 3,
+        definition: None,
     }
 }
 
@@ -840,36 +841,6 @@ fn order_event_filter_keeps_closing_order_context() {
 
 mod regressions;
 
-#[test]
-fn default_markets_match_the_checked_in_config() {
-    // The hardcoded fallback and the shipped JSON are two copies of the same
-    // market list. They silently drifted once already, and a market missing
-    // from either is dropped from recording with only a log line to show for it.
-    let path =
-        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("config/perpl-market-data.json");
-    let file: PerplMarketDataConfigFile =
-        serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
-    let shipped: Vec<_> = file
-        .markets
-        .iter()
-        .map(|m| (m.id, m.symbol.clone(), m.price_decimals, m.size_decimals))
-        .collect();
-    let fallback: Vec<_> = default_markets()
-        .iter()
-        .map(|m| (m.id, m.symbol.clone(), m.price_decimals, m.size_decimals))
-        .collect();
-    assert_eq!(shipped, fallback);
-}
-
-#[test]
-fn market_ids_come_from_the_market_list() {
-    assert_eq!(market_id("PERPL.MONAUSDP"), Some(10));
-    assert_eq!(market_id("PERPL.SOLAUSDPV1"), Some(30));
-    assert_eq!(market_id("PERPL.SOLAUSDP"), Some(31));
-    assert_eq!(market_id("PERPL.DOGEAUSDP"), None);
-    assert_eq!(market_id("CRYSTAL.MONUSDC"), None);
-}
-
 /// A maker whose settlement fails is removed from the book by the contract
 /// (mainnet block 72917308: account 561's bid, order 26). The live feed was
 /// told, but the recorder's own book kept the order, so every later snapshot
@@ -916,4 +887,14 @@ fn a_failed_maker_settlement_removes_the_order_from_the_book() {
     );
 
     assert!(state.markets[0].orders.is_empty());
+}
+
+/// Order entry finds an instrument's market ID in the checked-in list, which
+/// names the live SOL listing, not the retired one.
+#[test]
+fn order_entry_finds_market_ids_in_the_checked_in_list() {
+    assert_eq!(market_id("PERPL.MONAUSDP"), Some(10));
+    assert_eq!(market_id("PERPL.SOLAUSDP"), Some(31));
+    assert_eq!(market_id("PERPL.SOLAUSDPV1"), None);
+    assert_eq!(market_id("PERPL.NOPEAUSDP"), None);
 }

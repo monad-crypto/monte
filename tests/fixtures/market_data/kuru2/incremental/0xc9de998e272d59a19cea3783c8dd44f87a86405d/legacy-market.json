@@ -1,0 +1,16 @@
+{
+  "instrument": "KURU2.MONUSDC",
+  "market": {
+    "address": "0xc9dE998e272d59a19CEA3783C8dd44f87A86405D",
+    "base_decimals": 18,
+    "passive_spread_ticks": 100,
+    "price_precision": 100000000,
+    "quote_decimals": 6,
+    "size_precision": "10000000000",
+    "symbol": "MONUSDC",
+    "tick_size": 100
+  },
+  "schema_version": 1,
+  "venue": "kuru2",
+  "venue_config": {}
+}

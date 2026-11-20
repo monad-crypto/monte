@@ -1,0 +1,10 @@
+{
+  "instrument": "HELLOTRADE.BTCUSDCP",
+  "market": {
+    "raw_symbol": "BTC",
+    "symbol": "BTCUSDCP"
+  },
+  "schema_version": 1,
+  "venue": "hellotrade",
+  "venue_config": {}
+}

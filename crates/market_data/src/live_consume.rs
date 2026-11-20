@@ -350,15 +350,34 @@ pub fn parse_market_data_envelope(payload: &[u8]) -> Result<Option<ParsedEnvelop
     Ok(Some(envelope))
 }
 
-fn parse_venue_envelope(payload: &[u8]) -> Result<Option<ParsedEnvelope>> {
+/// The instrument an envelope is for, read from its header alone, or `None`
+/// for a heartbeat. It builds no packet, so it names the instrument of an
+/// envelope whose updates would not parse or scale.
+pub fn envelope_instrument(payload: &[u8]) -> Result<Option<InstrumentId>> {
     let value: JsonValue =
         serde_json::from_slice(payload).context("market data envelope is not valid JSON")?;
-    if value
+    if is_heartbeat(&value) {
+        return Ok(None);
+    }
+    let exchange = required_string(&value, &["exchange"])?;
+    let raw_instrument = required_string(&value, &["instrument"])?;
+    Ok(Some(InstrumentId::from(
+        canonical_instrument(&exchange, &raw_instrument).as_str(),
+    )))
+}
+
+fn is_heartbeat(value: &JsonValue) -> bool {
+    value
         .get("packet_type")
         .or_else(|| value.get("packetType"))
         .and_then(JsonValue::as_str)
         .is_some_and(|packet_type| normalized_token(packet_type) == "heartbeat")
-    {
+}
+
+fn parse_venue_envelope(payload: &[u8]) -> Result<Option<ParsedEnvelope>> {
+    let value: JsonValue =
+        serde_json::from_slice(payload).context("market data envelope is not valid JSON")?;
+    if is_heartbeat(&value) {
         return Ok(None);
     }
 

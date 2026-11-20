@@ -167,8 +167,7 @@ fn order_by_order_archive_round_trip() {
         router_address: format!("0x{}", "22".repeat(20)),
         markets: vec![market.clone()],
     };
-    let config_path = dir.join("config.json");
-    std::fs::write(&config_path, serde_json::to_vec(&config).unwrap()).unwrap();
+    write_sidecars(&dir, &config);
 
     let base = 1_800_000_000_000_000_000_i64;
     // Seed snapshot at block 1000: bid id 5 (100 base), ask id 6 (50 base).
@@ -265,7 +264,7 @@ fn order_by_order_archive_round_trip() {
     );
     write_test_file(&dir, "incremental", &address, &events, range_ns);
 
-    let source = replay::CrystalHistoricalSource::new(Some(config_path)).unwrap();
+    let source = replay::CrystalHistoricalSource;
     let instrument = InstrumentId::from("CRYSTAL.MONUSDC");
     let packets = source
         .load_packets(
@@ -332,13 +331,12 @@ fn overlapping_files_after_a_restart_replay_each_log_once() {
     let _ = std::fs::remove_dir_all(&dir);
     let market = market();
     let address = market.address.to_ascii_lowercase();
-    let config_path = dir.join("config.json");
     std::fs::create_dir_all(&dir).unwrap();
     let config = CrystalConfig {
         router_address: format!("0x{}", "22".repeat(20)),
         markets: vec![market],
     };
-    std::fs::write(&config_path, serde_json::to_vec(&config).unwrap()).unwrap();
+    write_sidecars(&dir, &config);
 
     let base = 1_800_000_000_000_000_000_i64;
     let snapshot = StoredSnapshot {
@@ -377,8 +375,8 @@ fn overlapping_files_after_a_restart_replay_each_log_once() {
     // One OrdersUpdated log can carry several entries with the same position.
     let batch = vec![placed(1, 0, "7"), placed(1, 0, "8")];
     let load = |root: &std::path::Path| {
-        replay::CrystalHistoricalSource::new(Some(config_path.clone()))
-            .unwrap()
+        write_sidecars(root, &config);
+        replay::CrystalHistoricalSource
             .load_packets(
                 root,
                 &InstrumentId::from("CRYSTAL.MONUSDC"),
@@ -454,13 +452,12 @@ fn a_continuous_replay_runs_on_receive_time() {
     let _ = std::fs::remove_dir_all(&dir);
     let market = market();
     let address = market.address.to_ascii_lowercase();
-    let config_path = dir.join("config.json");
     std::fs::create_dir_all(&dir).unwrap();
     let config = CrystalConfig {
         router_address: format!("0x{}", "22".repeat(20)),
         markets: vec![market],
     };
-    std::fs::write(&config_path, serde_json::to_vec(&config).unwrap()).unwrap();
+    write_sidecars(&dir, &config);
 
     const MS: i64 = 1_000_000;
     let base = 1_800_000_000_000_000_000_i64;
@@ -516,7 +513,6 @@ fn a_continuous_replay_runs_on_receive_time() {
 
     let replay = HistoricalReplayRun::from_paths(
         Some(dir.clone()),
-        Some(config_path),
         [InstrumentId::from("CRYSTAL.MONUSDC")],
         base as u64,
         (base + 120 * 1_000 * MS) as u64,
@@ -559,4 +555,18 @@ fn a_continuous_replay_runs_on_receive_time() {
         ]
     );
     std::fs::remove_dir_all(&dir).unwrap();
+}
+
+/// Write each of `config`'s markets' sidecar into its market directory under
+/// `root`, as the migration wrote them for segments without a header.
+pub(super) fn write_sidecars(root: &std::path::Path, config: &CrystalConfig) {
+    for market in &config.markets {
+        crate::replay::recorded_markets::write_legacy_market(
+            &store::incremental_partition_root(root, &market.address.to_ascii_lowercase()),
+            "crystal",
+            &market.instrument(),
+            serde_json::to_value(market).unwrap(),
+            serde_json::json!({"router_address": config.router_address}),
+        );
+    }
 }

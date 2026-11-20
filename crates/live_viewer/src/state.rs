@@ -17,6 +17,11 @@ pub(crate) const LOG_EVENT_BACKLOG: usize = 1024;
 /// snapshot, up to a minute for an on-chain venue.
 const LADDER_RELEASE_GRACE: Duration = Duration::from_secs(10);
 
+/// How long an instrument stays listed after discovery last saw it on the
+/// live stream. Several discovery windows, so one quiet window does not drop
+/// a market whose recorder is still running.
+pub(crate) const LIVE_INSTRUMENT_TTL: Duration = Duration::from_secs(15 * 60);
+
 #[derive(Clone)]
 pub(crate) struct SharedState {
     inner: Arc<Mutex<ViewerState>>,
@@ -92,18 +97,45 @@ impl SharedState {
     }
 
     /// The full snapshot, for `/state.json` and a client's first SSE event.
-    /// Only this one lists `available_instruments`: the catalog never changes,
-    /// so the streamed snapshots leave it out.
+    /// Only this one lists `available_instruments`; streamed snapshots leave
+    /// it out, and a change to it is sent as its own `instruments` event.
     pub(crate) fn snapshot(&self) -> ViewerSnapshot {
-        let mut snapshot = self.inner.lock().expect("viewer state poisoned").snapshot();
-        snapshot.available_instruments =
-            algo_mm_market_data::instrument_metadata::InstrumentMetadataCatalog::configured()
-                .map(|catalog| catalog.instruments().map(str::to_owned).collect())
-                .unwrap_or_default();
+        let state = self.inner.lock().expect("viewer state poisoned");
+        let mut snapshot = state.snapshot();
+        snapshot.available_instruments = state.live_instruments.keys().cloned().collect();
         snapshot
     }
 
-    /// Subscribe to strategy log events. Snapshots are not queued: clients poll
+    /// Record the instruments discovery just saw on the live stream. An
+    /// instrument stays listed until [`LIVE_INSTRUMENT_TTL`] passes without
+    /// it being seen again; when the list changes, every client is sent it.
+    pub(crate) fn note_live_instruments(&self, seen: BTreeSet<String>) {
+        self.note_live_instruments_at(seen, Instant::now());
+    }
+
+    pub(crate) fn note_live_instruments_at(&self, seen: BTreeSet<String>, now: Instant) {
+        let mut state = self.inner.lock().expect("viewer state poisoned");
+        let before: Vec<String> = state.live_instruments.keys().cloned().collect();
+        for instrument in seen {
+            state.live_instruments.insert(instrument, now);
+        }
+        state
+            .live_instruments
+            .retain(|_, last_seen| now.saturating_duration_since(*last_seen) < LIVE_INSTRUMENT_TTL);
+        let available_instruments: Vec<String> = state.live_instruments.keys().cloned().collect();
+        if available_instruments != before {
+            let event = sse_json(
+                "instruments",
+                &AvailableInstruments {
+                    available_instruments,
+                },
+            );
+            state.broadcast(event);
+        }
+    }
+
+    /// Subscribe to strategy log and instrument list events. Snapshots are not
+    /// queued: clients poll
     /// `snapshot_event_since` instead.
     pub(crate) fn subscribe(&self) -> Receiver<String> {
         let (tx, rx) = mpsc::sync_channel(LOG_EVENT_BACKLOG);
@@ -184,16 +216,7 @@ impl SharedState {
             return;
         }
         let event = sse_json("strategy_log", &StrategyLogUpdate { strategy_id, lines });
-        state
-            .clients
-            .retain(|client| match client.try_send(event.clone()) {
-                Ok(()) => true,
-                Err(TrySendError::Full(_)) => {
-                    eprintln!("LiveViewer dropped an SSE client with a full log backlog");
-                    false
-                }
-                Err(TrySendError::Disconnected(_)) => false,
-            });
+        state.broadcast(event);
     }
 
     pub(crate) fn strategy_log(&self, strategy_id: &str) -> StrategyLogUpdate {
@@ -261,6 +284,9 @@ struct ViewerState {
     pub(crate) feeds: BTreeMap<String, ViewerFeed>,
     pub(crate) strategies: BTreeMap<String, ViewerStrategy>,
     logs: StrategyLogs,
+    /// Instruments discovery has seen on the live stream, and when it last
+    /// did.
+    live_instruments: BTreeMap<String, Instant>,
     clients: Vec<SyncSender<String>>,
     snapshot_sequence: u64,
     /// Bumped by every change a snapshot shows, including status.
@@ -285,12 +311,26 @@ impl ViewerState {
             feeds: BTreeMap::new(),
             strategies: BTreeMap::new(),
             logs: StrategyLogs::default(),
+            live_instruments: BTreeMap::new(),
             clients: Vec::new(),
             snapshot_sequence: 0,
             version: 0,
             last_change: "status",
             snapshot_event: None,
         }
+    }
+
+    /// Queue `event` for every client, dropping one whose backlog is full.
+    fn broadcast(&mut self, event: String) {
+        self.clients
+            .retain(|client| match client.try_send(event.clone()) {
+                Ok(()) => true,
+                Err(TrySendError::Full(_)) => {
+                    eprintln!("LiveViewer dropped an SSE client with a full event backlog");
+                    false
+                }
+                Err(TrySendError::Disconnected(_)) => false,
+            });
     }
 
     fn changed(&mut self, event: &'static str) {
@@ -310,6 +350,11 @@ impl ViewerState {
             strategies: self.strategies.values().cloned().collect(),
         }
     }
+}
+
+#[derive(Serialize)]
+struct AvailableInstruments {
+    available_instruments: Vec<String>,
 }
 
 #[derive(Clone, Serialize)]

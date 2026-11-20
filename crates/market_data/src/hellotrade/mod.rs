@@ -1,7 +1,6 @@
 //! HelloTrade public snapshots/trades. Receive time preserves cross-channel causality.
 mod archive;
 pub(crate) mod avro;
-pub(crate) mod config;
 pub(crate) mod event;
 mod metadata;
 #[cfg(test)]
@@ -11,12 +10,15 @@ use crate::live_publish::{
     BestEffortNatsPublisher, LiveEnvelopeMeta, LiveMarketDataUpdate,
     live_updates_from_market_data_updates, new_publisher_session_id,
 };
-use anyhow::{Context, Result, bail, ensure};
+use crate::recorded_instruments::load_recorded;
+use algo_mm_venues::hellotrade::HelloTradeNetwork;
+use algo_mm_venues::hellotrade::market::{self, InstrumentListing, MarketDefinition};
+use anyhow::{Context, Result, anyhow, bail, ensure};
 use apache_avro::Schema;
 use archive::Archive;
-use config::Config;
 use event::{MarketState, Payload};
 use futures_util::{SinkExt, StreamExt};
+use serde::Deserialize;
 use serde_json::{Value, json};
 use std::{
     collections::HashMap,
@@ -58,14 +60,115 @@ struct Recording {
     last_receive_ns: i64,
     messages: u64,
 }
+/// One market the recorder records, from its definition.
+struct RecordedMarket {
+    raw_symbol: String,
+    symbol: String,
+    /// The definition, as each segment's `market_definition` header holds it.
+    definition_json: String,
+}
+impl RecordedMarket {
+    fn new(definition: &MarketDefinition) -> Result<Self> {
+        Ok(Self {
+            raw_symbol: definition.raw_symbol.clone(),
+            symbol: definition.symbol().to_owned(),
+            definition_json: serde_json::to_string(definition)
+                .context("failed to encode a HelloTrade market definition")?,
+        })
+    }
+}
+/// The connection settings, from the environment. Defaults are production's.
+struct Settings {
+    ws_url: String,
+    levels: usize,
+    orderbook_interval_ms: u64,
+}
+impl Settings {
+    fn from_env() -> Result<Self> {
+        let parse = |name: &str, default: u64| -> Result<u64> {
+            env::var(name)
+                .ok()
+                .map(|value| value.parse().with_context(|| format!("invalid {name}")))
+                .transpose()
+                .map(|value| value.unwrap_or(default))
+        };
+        let levels = usize::try_from(parse("HELLOTRADE_LEVELS", 20)?)?;
+        let orderbook_interval_ms = parse("HELLOTRADE_ORDERBOOK_INTERVAL_MS", 100)?;
+        ensure!(
+            [1, 5, 10, 20, 100].contains(&levels),
+            "unsupported HELLOTRADE_LEVELS {levels}"
+        );
+        ensure!(
+            [100, 1000, 2000].contains(&orderbook_interval_ms),
+            "unsupported HELLOTRADE_ORDERBOOK_INTERVAL_MS {orderbook_interval_ms}"
+        );
+        Ok(Self {
+            ws_url: env::var("HELLOTRADE_WS_URL")
+                .unwrap_or_else(|_| HelloTradeNetwork::Mainnet.market_data_url().to_owned()),
+            levels,
+            orderbook_interval_ms,
+        })
+    }
+}
+/// One entry of the recorded instruments file: HelloTrade's own symbol,
+/// `BTC`, under the name a strategy's HelloTrade venue block gives it
+/// (`native_id`). The instrument ID comes from the naming rule in
+/// `algo_mm_venues::hellotrade::market`, never from the host.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RecordedSymbol {
+    native_id: String,
+}
+fn recorded_symbols() -> Result<Vec<String>> {
+    let mut symbols = Vec::new();
+    for RecordedSymbol {
+        native_id: raw_symbol,
+    } in load_recorded::<RecordedSymbol>()?
+    {
+        ensure!(
+            !raw_symbol.is_empty() && raw_symbol.trim() == raw_symbol,
+            "invalid HelloTrade symbol {raw_symbol:?}"
+        );
+        ensure!(
+            !symbols.contains(&raw_symbol),
+            "HelloTrade symbol {raw_symbol} is listed twice"
+        );
+        symbols.push(raw_symbol);
+    }
+    Ok(symbols)
+}
+/// The instrument listing a recorded session opened with, from the
+/// `HELLOTRADE_INPUT_JSONL` file a run reads instead of the venue.
+fn recorded_listing(input: &std::ffi::OsStr) -> Result<InstrumentListing> {
+    let mut listing = InstrumentListing::default();
+    for line in BufReader::new(File::open(input)?).lines() {
+        let row: Value = serde_json::from_str(&line?)?;
+        if listing
+            .push(&row["message"])
+            .map_err(|error| anyhow!(error))?
+        {
+            break;
+        }
+    }
+    ensure!(
+        listing.is_complete(),
+        "the recorded session ends before its instrument listing does"
+    );
+    Ok(listing)
+}
 impl Recording {
-    fn new(config: &Config, root: PathBuf, segment_seconds: i64, offline: bool) -> Result<Self> {
+    fn new(
+        markets_to_record: &[RecordedMarket],
+        root: PathBuf,
+        segment_seconds: i64,
+        offline: bool,
+    ) -> Result<Self> {
         let schema = Box::leak(Box::new(Schema::parse_str(include_str!(
             "../../schemas/hellotrade_market_event.avsc"
         ))?));
         let codec = crate::recorder_common::AvroCodecChoice::from_env()?.codec();
         let mut markets = HashMap::new();
-        for market in &config.markets {
+        for market in markets_to_record {
             markets.insert(
                 market.raw_symbol.clone(),
                 MarketRuntime {
@@ -74,6 +177,7 @@ impl Recording {
                     state: MarketState::default(),
                     archive: Archive::new(
                         root.join("hellotrade/events"),
+                        market.definition_json.clone(),
                         schema,
                         codec,
                         segment_seconds
@@ -181,15 +285,28 @@ fn now_ns() -> i64 {
 pub async fn run_from_env() -> Result<()> {
     crate::avro_files::require_segment_spool()?;
     dotenvy::dotenv().ok();
-    let config = Config::load(None)?;
+    let settings = Settings::from_env()?;
+    let raw_symbols = recorded_symbols()?;
     let input = env::var_os("HELLOTRADE_INPUT_JSONL");
+    // The definitions come from the `instruments` listing: the venue's, or
+    // for a recorded session, the one it opened with.
+    let definitions = match &input {
+        Some(input) => market::resolve(&raw_symbols, &recorded_listing(input)?),
+        None => market::fetch_definitions(&settings.ws_url, &raw_symbols).await,
+    }
+    .map_err(|error| anyhow!(error))
+    .context("failed to resolve the recorded HelloTrade symbols")?;
+    let markets = definitions
+        .iter()
+        .map(RecordedMarket::new)
+        .collect::<Result<Vec<_>>>()?;
     let root = PathBuf::from(env::var("MARKET_DATA_ROOT").unwrap_or_else(|_| "market_data".into()));
     // One writer per venue tree; a backfill uses its own staging root.
     crate::archive_lock::claim(&root.join("hellotrade"))?;
     let segment_seconds = env::var("SEGMENT_SECONDS")
         .unwrap_or_else(|_| "900".into())
         .parse::<i64>()?;
-    let mut recording = Recording::new(&config, root, segment_seconds, input.is_some())?;
+    let mut recording = Recording::new(&markets, root, segment_seconds, input.is_some())?;
     let result = if let Some(input) = input {
         (|| -> Result<()> {
             for line in BufReader::new(File::open(input)?).lines() {
@@ -203,17 +320,20 @@ pub async fn run_from_env() -> Result<()> {
             Ok(())
         })()
     } else {
-        run_live(&config, &mut recording).await
+        run_live(&settings, &markets, &mut recording).await
     };
     let close_result = recording.close();
     eprintln!("HelloTrade archived {} messages", recording.messages);
     result.and(close_result)
 }
-async fn run_live(config: &Config, recording: &mut Recording) -> Result<()> {
+async fn run_live(
+    config: &Settings,
+    markets: &[RecordedMarket],
+    recording: &mut Recording,
+) -> Result<()> {
     let (mut ws, _) =
         tokio::time::timeout(Duration::from_secs(15), connect_async(&config.ws_url)).await??;
-    let symbols = config
-        .markets
+    let symbols = markets
         .iter()
         .map(|m| m.raw_symbol.as_str())
         .collect::<Vec<_>>();

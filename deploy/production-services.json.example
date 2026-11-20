@@ -1,4 +1,5 @@
 {
+  "_comment": "Each recorder records only its instruments: the venue's own IDs, which the recorder resolves and names itself; see docs/architecture/market-definitions.md for every venue's entry shape. An entry may carry a \"comment\" naming its market for readers; recorders ignore it. There is no \"all\". These lists are what production records; choose your own.",
   "repo_path": "/srv/algo-mm",
   "user": "algo",
   "group": "algo",
@@ -35,106 +36,448 @@
   },
   "recorders": [
     {
-      "name": "coinbase",
-      "binary": "coinbase_recorder",
-      "config_env": "COINBASE_MARKET_DATA_CONFIG",
-      "config_path": "/srv/algo-mm/crates/market_data/config/coinbase-market-data.json",
+      "name": "binance-perp",
+      "binary": "binance_recorder",
+      "instruments": [
+        {
+          "category": "perp",
+          "symbol": "BTCUSDT"
+        },
+        {
+          "category": "perp",
+          "symbol": "ETHUSDT"
+        },
+        {
+          "category": "perp",
+          "symbol": "HYPEUSDT"
+        },
+        {
+          "category": "perp",
+          "symbol": "MONUSDT"
+        },
+        {
+          "category": "perp",
+          "symbol": "SOLUSDT"
+        },
+        {
+          "category": "perp",
+          "symbol": "XAUTUSDT"
+        }
+      ],
       "extra_env": {
-        "SEGMENT_SECONDS": "900"
-      }
-    },
-    {
-      "name": "databento",
-      "binary": "databento_recorder",
-      "config_env": "DATABENTO_MARKET_DATA_CONFIG",
-      "config_path": "/srv/algo-mm/crates/market_data/config/databento-market-data.json",
-      "extra_env": {
-        "SEGMENT_SECONDS": "900"
-      }
-    },
-    {
-      "name": "hellotrade",
-      "binary": "hellotrade_recorder",
-      "config_env": "HELLOTRADE_MARKET_DATA_CONFIG",
-      "config_path": "/srv/algo-mm/crates/market_data/config/hellotrade-market-data.json",
-      "extra_env": {
-        "SEGMENT_SECONDS": "900"
-      }
-    },
-    {
-      "name": "hyperliquid",
-      "binary": "hyperliquid_recorder",
-      "config_env": "HYPERLIQUID_MARKET_DATA_CONFIG",
-      "config_path": "/srv/algo-mm/crates/market_data/config/hyperliquid-market-data.json",
-      "extra_env": {
-        "SEGMENT_SECONDS": "900"
-      }
-    },
-    {
-      "name": "lighter",
-      "binary": "lighter_recorder",
-      "config_env": "LIGHTER_MARKET_DATA_CONFIG",
-      "config_path": "/srv/algo-mm/crates/market_data/config/lighter-market-data.json",
-      "extra_env": {
-        "SEGMENT_SECONDS": "900"
+        "SEGMENT_SECONDS": "900",
+        "AVRO_ZSTD_LEVEL": "19",
+        "BINANCE_CATEGORY": "perp"
       }
     },
     {
       "name": "binance-spot",
       "binary": "binance_recorder",
-      "config_env": "BINANCE_MARKET_DATA_CONFIG",
-      "config_path": "/srv/algo-mm/crates/market_data/config/binance-market-data.json",
+      "instruments": [
+        {
+          "category": "spot",
+          "symbol": "BTCUSDT"
+        },
+        {
+          "category": "spot",
+          "symbol": "ETHUSDT"
+        },
+        {
+          "category": "spot",
+          "symbol": "SOLUSDT"
+        },
+        {
+          "category": "spot",
+          "symbol": "USDCUSDT"
+        },
+        {
+          "category": "spot",
+          "symbol": "XAUTUSDT"
+        }
+      ],
       "extra_env": {
         "SEGMENT_SECONDS": "900",
+        "AVRO_ZSTD_LEVEL": "19",
         "BINANCE_CATEGORY": "spot"
-      }
-    },
-    {
-      "name": "binance-perp",
-      "binary": "binance_recorder",
-      "config_env": "BINANCE_MARKET_DATA_CONFIG",
-      "config_path": "/srv/algo-mm/crates/market_data/config/binance-market-data.json",
-      "extra_env": {
-        "SEGMENT_SECONDS": "900",
-        "BINANCE_CATEGORY": "perp"
-      }
-    },
-    {
-      "name": "bybit-spot",
-      "binary": "bybit_recorder",
-      "config_env": "BYBIT_MARKET_DATA_CONFIG",
-      "config_path": "/srv/algo-mm/crates/market_data/config/bybit-market-data.json",
-      "extra_env": {
-        "SEGMENT_SECONDS": "900",
-        "BYBIT_CATEGORY": "spot"
       }
     },
     {
       "name": "bybit-perp",
       "binary": "bybit_recorder",
-      "config_env": "BYBIT_MARKET_DATA_CONFIG",
-      "config_path": "/srv/algo-mm/crates/market_data/config/bybit-market-data.json",
+      "instruments": [
+        {
+          "category": "linear",
+          "symbol": "MONUSDT"
+        },
+        {
+          "category": "linear",
+          "symbol": "BTCUSDT"
+        },
+        {
+          "category": "linear",
+          "symbol": "ETHUSDT"
+        },
+        {
+          "category": "linear",
+          "symbol": "HYPEUSDT"
+        },
+        {
+          "category": "linear",
+          "symbol": "SOLUSDT"
+        },
+        {
+          "category": "linear",
+          "symbol": "XAUTUSDT"
+        }
+      ],
       "extra_env": {
         "SEGMENT_SECONDS": "900",
+        "AVRO_ZSTD_LEVEL": "19",
         "BYBIT_CATEGORY": "perp"
       }
     },
     {
-      "name": "okx-spot",
-      "binary": "okx_recorder",
-      "config_env": "OKX_MARKET_DATA_CONFIG",
-      "config_path": "/srv/algo-mm/crates/market_data/config/okx-market-data.json",
+      "name": "bybit-spot",
+      "binary": "bybit_recorder",
+      "instruments": [
+        {
+          "category": "spot",
+          "symbol": "MONUSDT"
+        },
+        {
+          "category": "spot",
+          "symbol": "BTCUSDT"
+        },
+        {
+          "category": "spot",
+          "symbol": "ETHUSDT"
+        },
+        {
+          "category": "spot",
+          "symbol": "HYPEUSDT"
+        },
+        {
+          "category": "spot",
+          "symbol": "SOLUSDT"
+        },
+        {
+          "category": "spot",
+          "symbol": "XAUTUSDT"
+        }
+      ],
       "extra_env": {
         "SEGMENT_SECONDS": "900",
         "AVRO_ZSTD_LEVEL": "19",
-        "OKX_CATEGORY": "spot"
+        "BYBIT_CATEGORY": "spot"
+      }
+    },
+    {
+      "name": "coinbase",
+      "binary": "coinbase_recorder",
+      "instruments": [
+        {
+          "product_id": "MON-USD"
+        },
+        {
+          "product_id": "BTC-USD"
+        },
+        {
+          "product_id": "ETH-USD"
+        },
+        {
+          "product_id": "HYPE-USD"
+        },
+        {
+          "product_id": "SOL-USD"
+        },
+        {
+          "product_id": "USDT-USD"
+        }
+      ],
+      "extra_env": {
+        "SEGMENT_SECONDS": "900",
+        "AVRO_ZSTD_LEVEL": "19"
+      }
+    },
+    {
+      "name": "crystal",
+      "binary": "crystal_recorder",
+      "instruments": [
+        {
+          "market_address": "0x39fAE95717cfD4bdA22317F1c124660A166b6BEc",
+          "comment": "CRYSTAL.MONUSDC"
+        }
+      ],
+      "extra_env": {
+        "FOLLOW": "true",
+        "START_BLOCK": "106077779",
+        "BATCH_BLOCKS": "100",
+        "SEGMENT_SECONDS": "900",
+        "AVRO_ZSTD_LEVEL": "19"
+      }
+    },
+    {
+      "name": "databento",
+      "binary": "databento_recorder",
+      "instruments": [
+        {
+          "raw_symbol": "SPY"
+        },
+        {
+          "raw_symbol": "QQQ"
+        },
+        {
+          "raw_symbol": "EWY"
+        },
+        {
+          "raw_symbol": "SMH"
+        },
+        {
+          "raw_symbol": "SGOV"
+        },
+        {
+          "raw_symbol": "NVDA"
+        },
+        {
+          "raw_symbol": "TSLA"
+        },
+        {
+          "raw_symbol": "ANT"
+        }
+      ],
+      "extra_env": {
+        "SEGMENT_SECONDS": "900",
+        "AVRO_ZSTD_LEVEL": "19"
+      }
+    },
+    {
+      "name": "drake",
+      "binary": "drake_recorder",
+      "instruments": [
+        {
+          "market_id": 1,
+          "comment": "DRAKE.BTCAUSDP"
+        },
+        {
+          "market_id": 2,
+          "comment": "DRAKE.ETHAUSDP"
+        },
+        {
+          "market_id": 3,
+          "comment": "DRAKE.SOLAUSDP"
+        },
+        {
+          "market_id": 4,
+          "comment": "DRAKE.MONAUSDP"
+        }
+      ],
+      "extra_env": {
+        "FOLLOW": "true",
+        "SEGMENT_SECONDS": "900",
+        "AVRO_ZSTD_LEVEL": "19"
+      }
+    },
+    {
+      "name": "hellotrade",
+      "binary": "hellotrade_recorder",
+      "instruments": [
+        {
+          "native_id": "BTC"
+        },
+        {
+          "native_id": "ETH"
+        },
+        {
+          "native_id": "SOL"
+        },
+        {
+          "native_id": "QQQ"
+        },
+        {
+          "native_id": "SPY"
+        },
+        {
+          "native_id": "NVDA"
+        },
+        {
+          "native_id": "TSLA"
+        },
+        {
+          "native_id": "EWY"
+        },
+        {
+          "native_id": "AMZN"
+        },
+        {
+          "native_id": "XAU"
+        },
+        {
+          "native_id": "XAG"
+        }
+      ],
+      "extra_env": {
+        "SEGMENT_SECONDS": "900",
+        "AVRO_ZSTD_LEVEL": "19"
+      }
+    },
+    {
+      "name": "hyperliquid",
+      "binary": "hyperliquid_recorder",
+      "instruments": [
+        {
+          "coin": "MON"
+        },
+        {
+          "coin": "BTC"
+        },
+        {
+          "coin": "ETH"
+        },
+        {
+          "coin": "@107"
+        },
+        {
+          "coin": "HYPE"
+        },
+        {
+          "coin": "SOL"
+        },
+        {
+          "coin": "xyz:GOLD"
+        },
+        {
+          "coin": "xyz:ANT"
+        }
+      ],
+      "extra_env": {
+        "SEGMENT_SECONDS": "900",
+        "AVRO_ZSTD_LEVEL": "19"
+      }
+    },
+    {
+      "name": "kraken",
+      "binary": "kraken_recorder",
+      "instruments": [
+        {
+          "pair": "USDC/USD"
+        },
+        {
+          "pair": "BTC/USD"
+        },
+        {
+          "pair": "ETH/USD"
+        }
+      ],
+      "extra_env": {
+        "SEGMENT_SECONDS": "900",
+        "AVRO_ZSTD_LEVEL": "19"
+      }
+    },
+    {
+      "name": "kuru2",
+      "binary": "kuru2_recorder",
+      "instruments": [
+        {
+          "market_address": "0xc9dE998e272d59a19CEA3783C8dd44f87A86405D",
+          "comment": "KURU2.MONUSDC"
+        },
+        {
+          "market_address": "0x8121EE960066e4344A213F9aC7502395502aEe7a",
+          "comment": "KURU2.WETHUSDC"
+        },
+        {
+          "market_address": "0xAE8E0cf4A9ff696b5f6EC0B1339200EB4c09E422",
+          "comment": "KURU2.CBBTCUSDC"
+        },
+        {
+          "market_address": "0x9d29630Ae2DCf02cB0Cf05e17F45D95f01f15798",
+          "comment": "KURU2.XAUT0USDC"
+        },
+        {
+          "market_address": "0xf3FB2ec6ffb2A24506769bfaA3aD9B1EeB7D41Eb",
+          "comment": "KURU2.NVDAXUSDC"
+        },
+        {
+          "market_address": "0xBb180c8B6D3eE0b4316B224C53B80dC4e354d24F",
+          "comment": "KURU2.SPYXUSDC"
+        },
+        {
+          "market_address": "0xEdf008258139ee23cf2bDB9C360f69131dC72708",
+          "comment": "KURU2.QQQXUSDC"
+        },
+        {
+          "market_address": "0xf884c7631a7150F28c139a3A9f8B669258b5b285",
+          "comment": "KURU2.TSLAXUSDC"
+        },
+        {
+          "market_address": "0xED3727e833200c849fbd18e15eD0D091c9B0F3aF",
+          "comment": "KURU2.EWYXUSDC"
+        },
+        {
+          "market_address": "0xf2f7aa2d909af0791cb32e1fabae84aa3ffd834a",
+          "comment": "KURU2.ANTXUSDC"
+        }
+      ],
+      "extra_env": {
+        "START_BLOCK": "113639000",
+        "BATCH_BLOCKS": "100",
+        "SEGMENT_SECONDS": "900",
+        "AVRO_ZSTD_LEVEL": "19"
+      }
+    },
+    {
+      "name": "lighter",
+      "binary": "lighter_recorder",
+      "instruments": [
+        {
+          "market_index": 91,
+          "comment": "LIGHTER.MONUSDCP"
+        },
+        {
+          "market_index": 1,
+          "comment": "LIGHTER.BTCUSDCP"
+        },
+        {
+          "market_index": 0,
+          "comment": "LIGHTER.ETHUSDCP"
+        },
+        {
+          "market_index": 2,
+          "comment": "LIGHTER.SOLUSDCP"
+        },
+        {
+          "market_index": 92,
+          "comment": "LIGHTER.XAUUSDCP"
+        }
+      ],
+      "extra_env": {
+        "SEGMENT_SECONDS": "900",
+        "AVRO_ZSTD_LEVEL": "19"
       }
     },
     {
       "name": "okx-perp",
       "binary": "okx_recorder",
-      "config_env": "OKX_MARKET_DATA_CONFIG",
-      "config_path": "/srv/algo-mm/crates/market_data/config/okx-market-data.json",
+      "instruments": [
+        {
+          "inst_id": "MON-USDT-SWAP"
+        },
+        {
+          "inst_id": "BTC-USDT-SWAP"
+        },
+        {
+          "inst_id": "ETH-USDT-SWAP"
+        },
+        {
+          "inst_id": "HYPE-USDT-SWAP"
+        },
+        {
+          "inst_id": "SOL-USDT-SWAP"
+        },
+        {
+          "inst_id": "XAU-USDT-SWAP"
+        }
+      ],
       "extra_env": {
         "SEGMENT_SECONDS": "900",
         "AVRO_ZSTD_LEVEL": "19",
@@ -142,52 +485,89 @@
       }
     },
     {
-      "name": "kraken",
-      "binary": "kraken_recorder",
-      "config_env": "KRAKEN_MARKET_DATA_CONFIG",
-      "config_path": "/srv/algo-mm/crates/market_data/config/kraken-market-data.json",
+      "name": "okx-spot",
+      "binary": "okx_recorder",
+      "instruments": [
+        {
+          "inst_id": "MON-USDT"
+        },
+        {
+          "inst_id": "BTC-USDT"
+        },
+        {
+          "inst_id": "ETH-USDT"
+        },
+        {
+          "inst_id": "HYPE-USDT"
+        },
+        {
+          "inst_id": "SOL-USDT"
+        },
+        {
+          "inst_id": "XAUT-USDT"
+        }
+      ],
       "extra_env": {
-        "SEGMENT_SECONDS": "900"
-      }
-    },
-    {
-      "name": "kuru2",
-      "binary": "kuru2_recorder",
-      "config_env": "KURU2_MARKET_DATA_CONFIG",
-      "config_path": "/srv/algo-mm/crates/market_data/config/kuru2-market-data.json",
-      "extra_env": {
-        "START_BLOCK": "113639000",
-        "BATCH_BLOCKS": "100",
-        "SEGMENT_SECONDS": "900"
+        "SEGMENT_SECONDS": "900",
+        "AVRO_ZSTD_LEVEL": "19",
+        "OKX_CATEGORY": "spot"
       }
     },
     {
       "name": "perpl",
       "binary": "perpl_recorder",
-      "config_env": "PERPL_MARKET_DATA_CONFIG",
-      "config_path": "/srv/algo-mm/crates/market_data/config/perpl-market-data.json",
-      "extra_env": {
-        "SEGMENT_SECONDS": "900"
-      }
-    },
-    {
-      "name": "drake",
-      "binary": "drake_recorder",
-      "config_env": "DRAKE_MARKET_DATA_CONFIG",
-      "config_path": "/srv/algo-mm/crates/market_data/config/drake-market-data.json",
-      "extra_env": {
-        "SEGMENT_SECONDS": "900"
-      }
-    },
-    {
-      "name": "crystal",
-      "binary": "crystal_recorder",
-      "config_env": "CRYSTAL_MARKET_DATA_CONFIG",
-      "config_path": "/srv/algo-mm/crates/market_data/config/crystal-market-data.json",
+      "instruments": [
+        {
+          "market_id": 1,
+          "comment": "PERPL.BTCAUSDP"
+        },
+        {
+          "market_id": 10,
+          "comment": "PERPL.MONAUSDP"
+        },
+        {
+          "market_id": 20,
+          "comment": "PERPL.ETHAUSDP"
+        },
+        {
+          "market_id": 31,
+          "comment": "PERPL.SOLAUSDP"
+        },
+        {
+          "market_id": 40,
+          "comment": "PERPL.HYPEAUSDP"
+        },
+        {
+          "market_id": 50,
+          "comment": "PERPL.ZECAUSDP"
+        },
+        {
+          "market_id": 60,
+          "comment": "PERPL.LITAUSDP"
+        },
+        {
+          "market_id": 90,
+          "comment": "PERPL.PUMPAUSDP"
+        },
+        {
+          "market_id": 70,
+          "comment": "PERPL.VVVAUSDP"
+        },
+        {
+          "market_id": 100,
+          "comment": "PERPL.NEARAUSDP"
+        },
+        {
+          "market_id": 110,
+          "comment": "PERPL.UNIAUSDP"
+        }
+      ],
       "extra_env": {
         "FOLLOW": "true",
         "BATCH_BLOCKS": "100",
-        "SEGMENT_SECONDS": "900"
+        "SEGMENT_SECONDS": "900",
+        "START_BLOCK": "54773010",
+        "AVRO_ZSTD_LEVEL": "19"
       }
     }
   ]

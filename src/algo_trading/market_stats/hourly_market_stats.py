@@ -231,7 +231,6 @@ def compute_daily_hourly_market_stats(
     remote: str | None = None,
     data_prefix: str = "market-data/v1",
     catalog_prefix: str = "catalog/v1",
-    market_data_config_path: str | Path | None = None,
     signal_sampling_binary_path: str | Path | Sequence[str | Path] | None = None,
     fetch: bool = False,
     refresh_manifest: bool = False,
@@ -265,7 +264,6 @@ def compute_daily_hourly_market_stats(
             remote=remote,
             data_prefix=data_prefix,
             catalog_prefix=catalog_prefix,
-            market_data_config_path=market_data_config_path,
             signal_sampling_binary_path=signal_sampling_binary_path,
         )
     )
@@ -705,7 +703,6 @@ def main(argv: list[str] | None = None) -> int:
             remote=args.remote,
             data_prefix=args.data_prefix,
             catalog_prefix=args.catalog_prefix,
-            market_data_config_path=args.market_data_config,
             signal_sampling_binary_path=args.signal_sampling_binary,
             fetch=args.fetch,
             refresh_manifest=args.refresh_manifest,
@@ -777,10 +774,6 @@ def arg_parser() -> argparse.ArgumentParser:
     parser.add_argument("--remote", help="rclone remote, e.g. hetzner:algo-trading")
     parser.add_argument("--data-prefix", default="market-data/v1")
     parser.add_argument("--catalog-prefix", default="catalog/v1")
-    parser.add_argument(
-        "--market-data-config",
-        help="optional market data config path passed through to signal_sampling",
-    )
     parser.add_argument(
         "--signal-sampling-binary",
         help="optional signal_sampling binary path; defaults to the repo build path",
@@ -906,8 +899,6 @@ def remote_hourly_market_stats_command(args: argparse.Namespace, day: date) -> l
         remote_args.extend(["--data-prefix", args.data_prefix])
     if args.catalog_prefix != "catalog/v1":
         remote_args.extend(["--catalog-prefix", args.catalog_prefix])
-    if args.market_data_config:
-        remote_args.extend(["--market-data-config", args.market_data_config])
     if args.fetch:
         remote_args.append("--fetch")
     if args.refresh_manifest:

@@ -1,12 +1,13 @@
-//! The Bybit recorder's config: the markets to record, the book depths to
-//! merge, and where to connect and write.
+//! The Bybit recorder's config: the markets to record, resolved from the
+//! recorded instruments file, the book depths to merge, and where to connect
+//! and write.
 
 use super::merged_book::BYBIT_DEPTHS;
-use super::normalize_symbol;
+use crate::recorded_instruments::load_recorded;
 use crate::recorder_common::{AvroCodecChoice, env_var_any, parse_segment_duration_env};
-use anyhow::{Context, Result, bail};
-use serde::Deserialize;
-use std::{env, fs, path::PathBuf};
+use algo_mm_venues::bybit;
+use anyhow::{Context, Result, anyhow, bail, ensure};
+use std::{env, path::PathBuf};
 use tokio::time::Duration;
 
 const BYBIT_DATA_DIR_NAME: &str = "bybit";
@@ -33,18 +34,24 @@ pub(super) struct Config {
 }
 
 impl Config {
-    pub(super) fn from_env() -> Result<Self> {
+    /// The recorder's settings, with the definition of every market its
+    /// recorded instruments file lists, looked up on `instruments-info`. The
+    /// config watcher re-runs this whenever that file changes.
+    pub(super) async fn from_env() -> Result<Self> {
         crate::avro_files::require_segment_spool()?;
-        let config_file = BybitMarketDataConfigFile::load_from_env()?;
-        let ws_url = env_var_any(&["BYBIT_WS_URL", "WS_URL"]).or(config_file.websocket_url.clone());
+        let category = env_var_any(&["BYBIT_CATEGORY"])
+            .map(|value| BybitCategory::parse(&value))
+            .transpose()?;
+        let recorded = recorded_markets(category)?;
+        let ws_url = env_var_any(&["BYBIT_WS_URL", "WS_URL"]);
         let spot_ws_url = env_var_any(&["BYBIT_SPOT_WS_URL"])
-            .or(config_file.spot_websocket_url.clone())
             .or_else(|| ws_url.clone())
             .unwrap_or_else(|| DEFAULT_SPOT_WS_URL.to_string());
         let linear_ws_url = env_var_any(&["BYBIT_LINEAR_WS_URL", "BYBIT_PERP_WS_URL"])
-            .or(config_file.linear_websocket_url.clone())
             .or(ws_url)
             .unwrap_or_else(|| DEFAULT_LINEAR_WS_URL.to_string());
+        let rest_url =
+            env_var_any(&["BYBIT_REST_URL"]).unwrap_or_else(|| bybit::DEFAULT_REST_URL.to_string());
         let market_data_root = env_var_any(&["MARKET_DATA_ROOT", "DATA_DIR"])
             .map(PathBuf::from)
             .unwrap_or_else(|| PathBuf::from("data"));
@@ -67,26 +74,19 @@ impl Config {
             })
             .transpose()?
             .unwrap_or_else(|| Duration::from_secs(5));
-        let orderbook_depths = orderbook_depths(
-            env::var("BYBIT_ORDERBOOK_DEPTHS").ok().as_deref(),
-            config_file.orderbook_depths.as_deref(),
-        )?;
-        let category = env_var_any(&["BYBIT_CATEGORY"])
-            .map(|value| BybitCategory::parse(&value))
-            .transpose()?;
-        let markets = parse_markets(config_file)?
+        let orderbook_depths =
+            orderbook_depths(env::var("BYBIT_ORDERBOOK_DEPTHS").ok().as_deref())?;
+        let http = reqwest::Client::builder()
+            .timeout(std::time::Duration::from_secs(30))
+            .build()
+            .context("failed to build the Bybit REST client")?;
+        let markets = bybit::fetch_definitions(&http, &rest_url, &recorded)
+            .await
+            .map_err(|error| anyhow!(error))
+            .context("failed to resolve the recorded Bybit markets")?
             .into_iter()
-            .filter(|market| category.is_none_or(|category| market.category == category))
-            .collect::<Vec<_>>();
-        if markets.is_empty() {
-            match category {
-                Some(category) => bail!(
-                    "Bybit config must contain at least one {} market",
-                    category.as_str()
-                ),
-                None => bail!("Bybit config must contain at least one market"),
-            }
-        }
+            .map(MarketConfig::new)
+            .collect::<Result<Vec<_>>>()?;
         Ok(Self {
             spot_ws_url,
             linear_ws_url,
@@ -109,58 +109,62 @@ impl Config {
     }
 }
 
-#[derive(Clone, Deserialize)]
-struct BybitMarketDataConfigFile {
-    #[serde(default)]
-    websocket_url: Option<String>,
-    #[serde(default)]
-    spot_websocket_url: Option<String>,
-    #[serde(default)]
-    linear_websocket_url: Option<String>,
-    #[serde(default)]
-    orderbook_depths: Option<Vec<u16>>,
-    #[serde(default)]
-    markets: Vec<BybitMarketDataConfigMarket>,
-}
-
-impl BybitMarketDataConfigFile {
-    fn load_from_env() -> Result<Self> {
-        let Some(path) =
-            env_var_any(&["BYBIT_MARKET_DATA_CONFIG", "MARKET_DATA_CONFIG"]).map(PathBuf::from)
-        else {
-            return Ok(Self {
-                websocket_url: None,
-                spot_websocket_url: None,
-                linear_websocket_url: None,
-                orderbook_depths: None,
-                markets: default_markets(),
-            });
-        };
-        let raw = fs::read_to_string(&path)
-            .with_context(|| format!("failed to read {}", path.display()))?;
-        serde_json::from_str(&raw).with_context(|| format!("failed to parse {}", path.display()))
+/// The entries of the recorded instruments file: category and symbol, each
+/// market once, all of `category` when this process records only one.
+fn recorded_markets(category: Option<BybitCategory>) -> Result<Vec<bybit::MarketId>> {
+    let mut markets: Vec<bybit::MarketId> = Vec::new();
+    for market in load_recorded::<bybit::MarketId>()? {
+        ensure!(
+            !markets.contains(&market),
+            "Bybit {} {} is listed twice",
+            market.category.as_str(),
+            market.symbol
+        );
+        let kind = BybitCategory::of(market.category);
+        if let Some(category) = category {
+            ensure!(
+                kind == category,
+                "BYBIT_CATEGORY={} records no {} market {}; list it in the {} unit's \
+                 recorded instruments",
+                category.as_str(),
+                market.category.as_str(),
+                market.symbol,
+                market.category.as_str()
+            );
+        }
+        markets.push(market);
     }
-}
-
-#[derive(Clone, Deserialize)]
-struct BybitMarketDataConfigMarket {
-    #[serde(default)]
-    category: Option<String>,
-    #[serde(default)]
-    symbol: Option<String>,
+    Ok(markets)
 }
 
 #[derive(Clone)]
 pub(super) struct MarketConfig {
     pub(super) category: BybitCategory,
     pub(super) symbol: String,
+    /// The part of the instrument ID after the dot: `BTCUSDTP`.
+    pub(super) instrument_symbol: String,
+    /// The market's definition, as each segment's `market_definition` header
+    /// holds it.
+    pub(super) definition_json: String,
 }
 
-/// The depths to merge: `BYBIT_ORDERBOOK_DEPTHS` (comma-separated), else the
-/// config file's `orderbook_depths`, else every depth Bybit serves.
-fn orderbook_depths(env_value: Option<&str>, config_value: Option<&[u16]>) -> Result<Vec<u16>> {
-    let mut depths = match (env_value, config_value) {
-        (Some(value), _) => value
+impl MarketConfig {
+    fn new(definition: bybit::MarketDefinition) -> Result<Self> {
+        Ok(Self {
+            category: BybitCategory::of(definition.category),
+            symbol: definition.symbol.clone(),
+            instrument_symbol: definition.instrument_symbol().to_owned(),
+            definition_json: serde_json::to_string(&definition)
+                .context("failed to encode a Bybit market definition")?,
+        })
+    }
+}
+
+/// The depths to merge: `BYBIT_ORDERBOOK_DEPTHS` (comma-separated), else
+/// every depth Bybit serves.
+fn orderbook_depths(env_value: Option<&str>) -> Result<Vec<u16>> {
+    let mut depths = match env_value {
+        Some(value) => value
             .split(',')
             .map(|depth| {
                 depth
@@ -169,8 +173,7 @@ fn orderbook_depths(env_value: Option<&str>, config_value: Option<&[u16]>) -> Re
                     .with_context(|| format!("invalid BYBIT_ORDERBOOK_DEPTHS {value}"))
             })
             .collect::<Result<Vec<_>>>()?,
-        (None, Some(depths)) => depths.to_vec(),
-        (None, None) => BYBIT_DEPTHS.to_vec(),
+        None => BYBIT_DEPTHS.to_vec(),
     };
     depths.sort_unstable();
     depths.dedup();
@@ -181,71 +184,6 @@ fn orderbook_depths(env_value: Option<&str>, config_value: Option<&[u16]>) -> Re
         bail!("Bybit serves no orderbook depth {depth}; it serves {BYBIT_DEPTHS:?}");
     }
     Ok(depths)
-}
-
-fn parse_markets(config: BybitMarketDataConfigFile) -> Result<Vec<MarketConfig>> {
-    config
-        .markets
-        .into_iter()
-        .map(|market| {
-            let category = market
-                .category
-                .as_deref()
-                .map(BybitCategory::parse)
-                .transpose()?
-                .unwrap_or(BybitCategory::Linear);
-            let symbol = market.symbol.unwrap_or_else(|| "MONUSDT".to_string());
-            Ok(MarketConfig {
-                category,
-                symbol: normalize_symbol(&symbol),
-            })
-        })
-        .collect()
-}
-
-fn default_markets() -> Vec<BybitMarketDataConfigMarket> {
-    vec![
-        BybitMarketDataConfigMarket {
-            category: Some("spot".to_string()),
-            symbol: Some("MONUSDT".to_string()),
-        },
-        BybitMarketDataConfigMarket {
-            category: Some("spot".to_string()),
-            symbol: Some("BTCUSDT".to_string()),
-        },
-        BybitMarketDataConfigMarket {
-            category: Some("spot".to_string()),
-            symbol: Some("ETHUSDT".to_string()),
-        },
-        BybitMarketDataConfigMarket {
-            category: Some("spot".to_string()),
-            symbol: Some("SOLUSDT".to_string()),
-        },
-        BybitMarketDataConfigMarket {
-            category: Some("spot".to_string()),
-            symbol: Some("HYPEUSDT".to_string()),
-        },
-        BybitMarketDataConfigMarket {
-            category: Some("linear".to_string()),
-            symbol: Some("MONUSDT".to_string()),
-        },
-        BybitMarketDataConfigMarket {
-            category: Some("linear".to_string()),
-            symbol: Some("BTCUSDT".to_string()),
-        },
-        BybitMarketDataConfigMarket {
-            category: Some("linear".to_string()),
-            symbol: Some("ETHUSDT".to_string()),
-        },
-        BybitMarketDataConfigMarket {
-            category: Some("linear".to_string()),
-            symbol: Some("SOLUSDT".to_string()),
-        },
-        BybitMarketDataConfigMarket {
-            category: Some("linear".to_string()),
-            symbol: Some("HYPEUSDT".to_string()),
-        },
-    ]
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -270,10 +208,10 @@ impl BybitCategory {
         }
     }
 
-    pub(super) fn instrument_symbol(self, symbol: &str) -> String {
-        match self {
-            Self::Spot => symbol.to_string(),
-            Self::Linear => format!("{symbol}P"),
+    fn of(category: bybit::Category) -> Self {
+        match category {
+            bybit::Category::Spot => Self::Spot,
+            bybit::Category::Linear => Self::Linear,
         }
     }
 }
@@ -283,26 +221,13 @@ mod tests {
     use super::*;
 
     #[test]
-    fn reloading_config_does_not_reclaim_the_archive() {
-        crate::test_env::assert_reload_keeps_the_archive(
-            "bybit",
-            &["BYBIT_MARKET_DATA_CONFIG", "MARKET_DATA_CONFIG"],
-            || Config::from_env().map(|config| config.data_dir),
-        );
-    }
-
-    #[test]
     fn every_depth_bybit_serves_is_merged_by_default() {
+        assert_eq!(orderbook_depths(None).unwrap(), vec![1, 50, 200, 1000]);
         assert_eq!(
-            orderbook_depths(None, None).unwrap(),
-            vec![1, 50, 200, 1000]
-        );
-        assert_eq!(
-            orderbook_depths(Some("1000, 1,50,1"), Some(&[200])).unwrap(),
+            orderbook_depths(Some("1000, 1,50,1")).unwrap(),
             vec![1, 50, 1000]
         );
-        assert_eq!(orderbook_depths(None, Some(&[50])).unwrap(), vec![50]);
-        assert!(orderbook_depths(Some("500"), None).is_err());
-        assert!(orderbook_depths(None, Some(&[])).is_err());
+        assert!(orderbook_depths(Some("500")).is_err());
+        assert!(orderbook_depths(Some("")).is_err());
     }
 }

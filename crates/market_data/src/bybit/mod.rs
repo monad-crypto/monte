@@ -13,12 +13,14 @@ use crate::background_avro_writer::BackgroundAvroWriter;
 use crate::config_refresh::{recv_refresh, spawn_config_watcher};
 use crate::level_events::{ArchivedTradeSide, Level, LevelPayload, TradeExtra};
 use crate::live_publish::{BestEffortNatsPublisher, LiveEnvelopeMeta, new_publisher_session_id};
+use crate::recorded_instruments::RECORDED_INSTRUMENTS_ENV;
 use crate::recorder_common::{
     IMAGE_TICK, ShutdownSignal, json_scalar_to_string, next_image_ns, now_timestamp_ns,
     optional_long_value, parse_decimal_f64, timestamp_ms_to_ns,
 };
 use crate::rotating_writer::{RotatingAvroWriter, RotatingWriterSpec};
 use algo_mm_core::Side;
+use algo_mm_venues::bybit;
 use anyhow::{Context, Result, bail};
 use apache_avro::{Codec, Schema, types::Value};
 use config::{BybitCategory, Config, MarketConfig};
@@ -41,7 +43,7 @@ const MAX_SUBSCRIBE_ARGS_PER_REQUEST: usize = 10;
 pub async fn run_from_env() -> Result<()> {
     dotenv().ok();
 
-    let config = Config::from_env()?;
+    let config = Config::from_env().await?;
     // One writer per venue tree, or per category of it; a backfill uses its
     // own staging root. Claimed here rather than in `Config::from_env`, which
     // the config watcher re-runs: a second claim opens a second descriptor and
@@ -117,7 +119,7 @@ impl CategoryApp {
             });
         }
         if apps.is_empty() {
-            bail!("Bybit config must contain at least one spot or linear market");
+            bail!("the recorded instruments list no Bybit market");
         }
         Ok(apps)
     }
@@ -153,10 +155,9 @@ impl CategoryApp {
         rotate_tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
         let mut image_tick = interval(IMAGE_TICK);
         image_tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
-        let mut config_refresh = spawn_config_watcher(
-            &["BYBIT_MARKET_DATA_CONFIG", "MARKET_DATA_CONFIG"],
-            || async { Config::from_env() },
-        )?;
+        // Editing the recorded instruments file adds its new markets.
+        let mut config_refresh =
+            spawn_config_watcher(&[RECORDED_INSTRUMENTS_ENV], Config::from_env)?;
         loop {
             tokio::select! {
                 _ = rotate_tick.tick() => {
@@ -536,8 +537,8 @@ impl MarketRuntime {
 
     fn publish_live_event(&self, event: BybitEvent, sequence_number: i64) {
         let meta = LiveEnvelopeMeta::new(
-            "BYBIT",
-            event.category.instrument_symbol(&event.symbol),
+            bybit::VENUE,
+            self.config.instrument_symbol.clone(),
             sequence_number,
             &self.publisher_session_id,
             event.timestamp_ns,
@@ -698,10 +699,11 @@ fn new_background(
                 ("symbol".to_string(), market.symbol.clone()),
                 (
                     "instrument".to_string(),
-                    format!(
-                        "BYBIT.{}",
-                        market.category.instrument_symbol(&market.symbol)
-                    ),
+                    format!("{}.{}", bybit::VENUE, market.instrument_symbol),
+                ),
+                (
+                    "market_definition".to_string(),
+                    market.definition_json.clone(),
                 ),
                 ("schema_version".to_string(), "v1".to_string()),
             ],
@@ -775,72 +777,6 @@ mod tests {
     use super::*;
     use crate::level_events::LevelChange;
     use std::fs;
-
-    const SPOT_AND_LINEAR: &str = r#"{"orderbook_depths": [1], "markets": [
-        {"category": "spot", "symbol": "BTCUSDT"},
-        {"category": "linear", "symbol": "BTCUSDT"}
-    ]}"#;
-
-    fn run_against(name: &str, category: Option<&str>) -> (String, usize, usize, anyhow::Error) {
-        let runtime = tokio::runtime::Runtime::new().unwrap();
-        let (spot, linear) = runtime.block_on(async {
-            (
-                crate::test_env::venue_socket(1, 1).await,
-                crate::test_env::venue_socket(0, 0).await,
-            )
-        });
-        let (root, result) = crate::test_env::run_recorder(
-            &runtime,
-            name,
-            "BYBIT_MARKET_DATA_CONFIG",
-            SPOT_AND_LINEAR,
-            &[
-                ("BYBIT_SPOT_WS_URL", Some(&spot.url)),
-                ("BYBIT_LINEAR_WS_URL", Some(&linear.url)),
-                ("BYBIT_PERP_WS_URL", None),
-                ("BYBIT_WS_URL", None),
-                ("BYBIT_ORDERBOOK_DEPTHS", None),
-                ("BYBIT_CATEGORY", category),
-            ],
-            run_from_env,
-        );
-        let error = result.expect_err("a closed connection is an error");
-        let venue = root.join("market_data").join("bybit");
-        let locks = ["spot", "linear"]
-            .iter()
-            .filter(|category| venue.join(category).join(".writer.lock").exists())
-            .copied()
-            .collect::<Vec<_>>()
-            .join(",");
-        let _ = fs::remove_dir_all(root);
-        let ordering = std::sync::atomic::Ordering::SeqCst;
-        (
-            locks,
-            spot.connections.load(ordering),
-            linear.connections.load(ordering),
-            error,
-        )
-    }
-
-    /// Spot's connection closing must end the process, not just spot's loop,
-    /// or linear keeps the process alive and spot goes unrecorded.
-    #[test]
-    fn a_close_frame_on_one_category_ends_the_recorder() {
-        let (_, _, _, error) = run_against("bybit_close", None);
-        assert!(
-            error
-                .to_string()
-                .contains("Bybit spot websocket closed by the venue"),
-            "{error:#}"
-        );
-    }
-
-    #[test]
-    fn a_category_recorder_connects_and_claims_only_its_category() {
-        let (locks, spot, linear, _) = run_against("bybit_category", Some("spot"));
-        assert_eq!((spot, linear), (1, 0), "linear is another process's");
-        assert_eq!(locks, "spot");
-    }
 
     #[test]
     fn subscription_args_are_batched_at_bybit_limit() {
@@ -952,6 +888,14 @@ mod tests {
         )
         .unwrap();
         fs::create_dir_all(&dir).unwrap();
+        // Written as before definitions: the market directory's sidecar names it.
+        crate::replay::recorded_markets::write_legacy_market(
+            &root.join("bybit/linear/events/MONUSDT"),
+            "bybit",
+            "BYBIT.MONUSDTP",
+            serde_json::json!({"category": "linear", "symbol": "MONUSDT"}),
+            serde_json::json!({}),
+        );
         let mut book = MergedBook::new(&[1, 50]);
         let mut writer = apache_avro::Writer::with_codec(&schema, Vec::new(), Codec::Null);
         let mut sequence_number = 0;
@@ -1071,3 +1015,6 @@ mod tests {
         }
     }
 }
+
+#[cfg(test)]
+mod recorder_tests;

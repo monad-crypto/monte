@@ -550,6 +550,7 @@ mod stale_order_tests {
                 numerator: BigUint::from(1u64),
                 denominator: BigUint::from(1_000u64),
             },
+            definition: None,
         };
         let mut market = DrakeMarketState::new(1);
         for order in [

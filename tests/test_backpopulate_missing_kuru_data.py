@@ -40,10 +40,7 @@ class BackpopulateMissingKuruDataTests(unittest.TestCase):
     def test_incremental_partition_missing_only_when_history_has_logs(self) -> None:
         with TemporaryDirectory() as tmp:
             root = Path(tmp)
-            market = backpopulate.Market(
-                "MON/USDC",
-                "0x065c9d28e428a0db40191a54d33d5b7c71a9c394",
-            )
+            market = backpopulate.Market("0x065c9d28e428a0db40191a54d33d5b7c71a9c394")
             snapshot = backpopulate.partition_path(
                 root, "snapshot", market.address, 0
             )
@@ -71,6 +68,21 @@ class BackpopulateMissingKuruDataTests(unittest.TestCase):
             self.assertEqual(quiet, [])
             self.assertEqual(len(active), 1)
             self.assertEqual(active[0].dataset, "incremental")
+
+    def test_markets_come_from_the_recorded_instruments_file(self) -> None:
+        with TemporaryDirectory() as tmp:
+            path = Path(tmp) / "instruments.json"
+            path.write_text(
+                '{"instruments": [{"market_address": "0x065C9D28E428A0DB40191A54D33D5B7C71A9C394"}]}'
+            )
+            self.assertEqual(
+                backpopulate.load_markets(path),
+                [backpopulate.Market("0x065c9d28e428a0db40191a54d33d5b7c71a9c394")],
+            )
+            for contents in ('{"instruments": []}', '{"instruments": ["KURU.MONUSDC"]}'):
+                path.write_text(contents)
+                with self.subTest(contents=contents), self.assertRaises(SystemExit):
+                    backpopulate.load_markets(path)
 
 
 if __name__ == "__main__":

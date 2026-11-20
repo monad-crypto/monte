@@ -1,0 +1,10 @@
+{
+  "instrument": "OKX.BTCUSDT",
+  "market": {
+    "category": "spot",
+    "inst_id": "BTC-USDT"
+  },
+  "schema_version": 1,
+  "venue": "okx",
+  "venue_config": {}
+}

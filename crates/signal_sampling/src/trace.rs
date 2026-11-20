@@ -136,7 +136,6 @@ impl HistoricalSignalTraceRun {
     pub(crate) fn new(
         config: SignalSamplingConfig,
         market_data_root: Option<PathBuf>,
-        market_data_config: Option<PathBuf>,
         viewer_instruments: Vec<InstrumentId>,
     ) -> Result<Self> {
         let start_ns = required_timestamp_ns(config.start_ts.as_ref(), "start_ts")?;
@@ -172,7 +171,7 @@ impl HistoricalSignalTraceRun {
         let market_data =
             MarketDataEngine::from_signal_configs(&config.signals, instruments.clone(), &registry)?;
         let replay = HistoricalReplayRun::new(
-            HistoricalMarketDataReader::new(market_data_root, market_data_config)?,
+            HistoricalMarketDataReader::new(market_data_root)?,
             instruments,
             init_ns,
             end_ns,

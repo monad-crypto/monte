@@ -548,12 +548,33 @@ class MarketDataSyncTests(unittest.TestCase):
             )
 
             self.assertFalse(plan.needs_remote_manifest)
-            self.assertEqual(len(plan.actions), 1)
-            self.assertEqual(plan.actions[0].kind, "download_segment")
+            # The market directory's sidecar first: older segments name their
+            # market only there.
+            self.assertEqual(
+                [action.kind for action in plan.actions], ["download_sidecar", "download_segment"]
+            )
             self.assertEqual(
                 plan.actions[0].remote_path,
+                "hetzner:team-bucket/market-data/v1/coinbase/events/MON-USD",
+            )
+            self.assertEqual(
+                plan.actions[0].local_path,
+                str(market_data_root / "coinbase/events/MON-USD/legacy-market.json"),
+            )
+            self.assertEqual(
+                plan.actions[1].remote_path,
                 f"hetzner:team-bucket/market-data/v1/{relative}",
             )
+
+            # A sidecar already here is not fetched again.
+            self._write_file(market_data_root / "coinbase/events/MON-USD/legacy-market.json", b"{}")
+            plan = build_fetch_partition_plan(
+                market_data_root=market_data_root,
+                catalog_root=catalog_root,
+                store=ObjectStore("hetzner:team-bucket"),
+                partition="COINBASE/MONUSD/default/2026-06-20",
+            )
+            self.assertEqual([action.kind for action in plan.actions], ["download_segment"])
 
             self._write_file(market_data_root / relative, b"closed")
             plan = build_fetch_partition_plan(
@@ -609,13 +630,32 @@ class MarketDataSyncTests(unittest.TestCase):
                 partition="COINBASE/MONUSD/default/2026-06-20",
             )
 
+            calls: list[list[str]] = []
+
             def fake_runner(argv: list[str]) -> subprocess.CompletedProcess[str]:
-                Path(argv[3]).write_bytes(b"closed")
+                calls.append(argv)
+                if argv[1] == "copyto":
+                    Path(argv[3]).write_bytes(b"closed")
                 return subprocess.CompletedProcess(argv, 0, "", "")
 
             results = execute_fetch_plan(plan, runner=fake_runner)
 
-            self.assertEqual(len(results), 1)
+            self.assertEqual(len(results), 2)
+            # The sidecar is copied if the bucket has one, without failing if
+            # the segments carry their definition instead.
+            self.assertEqual(
+                calls[0],
+                [
+                    "rclone",
+                    "copy",
+                    "--max-depth",
+                    "1",
+                    "--include",
+                    "/legacy-market.json",
+                    "hetzner:team-bucket/market-data/v1/coinbase/events/MON-USD",
+                    str(market_data_root / "coinbase/events/MON-USD"),
+                ],
+            )
 
     def test_cli_upload_dry_run_outputs_actions(self) -> None:
         with TemporaryDirectory() as tmp:

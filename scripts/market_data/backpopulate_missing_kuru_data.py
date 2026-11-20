@@ -6,9 +6,14 @@ The only command-line parameters are:
     backpopulate_missing_kuru_data.py <start_date> <start_time>
 
 `start_date` and `start_time` are interpreted as UTC. Runtime settings such as
-CLICKHOUSE_URL, RPC_URL, MARKET_DATA_ROOT, MARKET_DATA_CONFIG, CONFIRMATIONS,
-and AVRO_CODEC are read from the environment or from the repo .env file,
-matching the Rust writer.
+CLICKHOUSE_URL, RPC_URL, MARKET_DATA_ROOT, MARKET_DATA_RECORDED_INSTRUMENTS,
+CONFIRMATIONS, and AVRO_CODEC are read from the environment or from the repo
+.env file, matching the Rust recorder.
+
+MARKET_DATA_RECORDED_INSTRUMENTS names the recorded instruments file listing
+the markets to check and backfill, `{"instruments": [{"market_address":
+"0x..."}]}`; the recorder reads the same file and names each market from the
+chain.
 """
 
 from __future__ import annotations
@@ -33,12 +38,8 @@ from typing import Any, Iterable
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
 SECOND_NS = 1_000_000_000
 WINDOW_NS = 3 * 60 * 60 * SECOND_NS
-DEFAULT_MARKET_SYMBOL = "MON/USDC"
-DEFAULT_MARKET_ADDRESS = "0x065c9d28e428a0db40191a54d33d5b7c71a9c394"
 DEFAULT_RPC_URL = "https://rpc.monad.xyz"
-DEFAULT_MARKET_DATA_CONFIG = (
-    PROJECT_ROOT / "crates/market_data/config/kuru-market-data.json"
-)
+RECORDED_INSTRUMENTS_ENV = "MARKET_DATA_RECORDED_INSTRUMENTS"
 KURU_LOG_TOPICS = [
     "0xf16924fba1c18c108912fcacaac7450c98eb3f2d8c0a3cdf3df7066c08f21581",
     "0xb81bbaf150467ef3096ed6220cb963abc169bffd2eb88f26c47359ef344cf94c",
@@ -50,7 +51,6 @@ KURU_LOG_TOPICS = [
 
 @dataclass(frozen=True)
 class Market:
-    symbol: str
     address: str
 
 
@@ -302,10 +302,7 @@ def main() -> int:
         raise SystemExit("start_date/start_time must be before the current UTC time")
 
     market_data_root = env_path("MARKET_DATA_ROOT", "DATA_DIR", default="data")
-    market_data_config = market_data_config_path()
-    markets = load_markets(market_data_config)
-    if not markets:
-        raise SystemExit("no Kuru markets configured")
+    markets = load_markets(recorded_instruments_path())
 
     history = build_history_client(parse_int_env("RPC_TIMEOUT_SECS", 30))
     confirmations = parse_int_env("CONFIRMATIONS", 3)
@@ -321,8 +318,7 @@ def main() -> int:
         f"{format_ns(start_ns)} through {format_ns(now_ns)} UTC"
     )
     print(f"Market data root: {market_data_root}")
-    if market_data_config is not None:
-        print(f"Market config: {market_data_config}")
+    print(f"Markets: {', '.join(market.address for market in markets)}")
     print(f"Confirmed head: {confirmed_head} at {format_ns(confirmed_ts_ns)} UTC")
 
     missing = find_missing_partitions(
@@ -354,7 +350,6 @@ def main() -> int:
         tmp_root = Path(tmp) / "market_data"
         run_writer(
             tmp_root=tmp_root,
-            market_data_config=market_data_config,
             start_block=start_block,
             end_block=end_block,
             write_start_ns=write_start_ns,
@@ -444,7 +439,6 @@ def find_missing_partitions(
 def run_writer(
     *,
     tmp_root: Path,
-    market_data_config: Path | None,
     start_block: int,
     end_block: int,
     write_start_ns: int,
@@ -458,8 +452,6 @@ def run_writer(
     env["WRITE_START_NS"] = str(write_start_ns)
     env["WRITE_END_NS"] = str(write_end_ns)
     env["CHECKPOINT_PATH"] = str(tmp_root / "kuru/checkpoints/backpopulate.checkpoint.json")
-    if market_data_config is not None:
-        env["MARKET_DATA_CONFIG"] = str(market_data_config)
 
     command = [
         "cargo",
@@ -519,48 +511,41 @@ def copy_generated_partitions(
         for partition in not_generated[:20]:
             print(
                 "  missing output: "
-                f"{partition.dataset} {partition.market.symbol} "
+                f"{partition.dataset} {partition.market.address} "
                 f"{format_ns(partition.window_start_ns)}"
             )
         if len(not_generated) > 20:
             print(f"  ... and {len(not_generated) - 20} more")
 
 
-def load_markets(config_path: Path | None) -> list[Market]:
-    if config_path is None:
-        return [
-            Market(
-                os.environ.get("MARKET_SYMBOL", DEFAULT_MARKET_SYMBOL),
-                normalize_address(os.environ.get("MARKET_ADDRESS", DEFAULT_MARKET_ADDRESS)),
+def load_markets(path: Path) -> list[Market]:
+    """The markets the recorded instruments file lists, by OrderBook address."""
+    raw = json.loads(path.read_text())
+    entries = raw.get("instruments") if isinstance(raw, dict) else None
+    if not isinstance(entries, list) or not entries:
+        raise SystemExit(f"{path} lists no instruments")
+    markets = []
+    for entry in entries:
+        if not isinstance(entry, dict) or set(entry) != {"market_address"}:
+            raise SystemExit(
+                f"{path}: invalid entry {entry!r}; Kuru takes "
+                '{"market_address": "0x..."} entries'
             )
-        ]
+        markets.append(Market(normalize_address(str(entry["market_address"]))))
+    return markets
 
-    raw = json.loads(config_path.read_text())
-    markets = raw.get("markets", [])
-    if not isinstance(markets, list):
-        raise SystemExit(f"{config_path} has invalid markets; expected a list")
 
-    result = []
-    for market in markets:
-        result.append(
-            Market(
-                str(market["symbol"]),
-                normalize_address(str(market["address"])),
-            )
+def recorded_instruments_path() -> Path:
+    configured = os.environ.get(RECORDED_INSTRUMENTS_ENV, "").strip()
+    if not configured:
+        raise SystemExit(
+            f"{RECORDED_INSTRUMENTS_ENV} is required: set it to a recorded instruments "
+            'file such as {"instruments": [{"market_address": "0x..."}]}'
         )
-    return result
-
-
-def market_data_config_path() -> Path | None:
-    configured = env_any("MARKET_DATA_CONFIG", "KURU_MARKET_DATA_CONFIG")
-    if configured:
-        path = resolve_path(configured)
-        if not path.exists():
-            raise SystemExit(f"market data config does not exist: {path}")
-        return path
-    if DEFAULT_MARKET_DATA_CONFIG.exists():
-        return DEFAULT_MARKET_DATA_CONFIG
-    return None
+    path = resolve_path(configured)
+    if not path.exists():
+        raise SystemExit(f"recorded instruments file does not exist: {path}")
+    return path
 
 
 def partition_path(

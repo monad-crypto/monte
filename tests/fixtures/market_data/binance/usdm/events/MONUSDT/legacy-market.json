@@ -1,0 +1,10 @@
+{
+  "instrument": "BINANCE.MONUSDTP",
+  "market": {
+    "category": "perp",
+    "symbol": "MONUSDT"
+  },
+  "schema_version": 1,
+  "venue": "binance",
+  "venue_config": {}
+}

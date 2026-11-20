@@ -11,10 +11,11 @@ use crate::avro_files::{
     discover_avro_files, ensure_avro_files_cover_start, ensure_partition_covers_end,
 };
 use crate::replay::continuation::ReplayContinuation;
+use crate::replay::recorded_markets::{RecordedMarket, recorded_market};
 use crate::replay::segments::Segments;
 use crate::replay::{
-    ChainPosition, canonical_market_data_config_path, collect_packets, is_after_seed_position,
-    mark_received, replay_incremental_start_ns,
+    ChainPosition, collect_packets, is_after_seed_position, mark_received,
+    replay_incremental_start_ns,
 };
 #[cfg(feature = "profiling")]
 use crate::replay::{HistoricalReplayProfile, record_replay_avro_read, replay_profile_start};
@@ -23,9 +24,7 @@ use algo_mm_engine::{MarketDataPacket, MarketDataUpdate};
 use algo_mm_feed::BlockchainAttrs;
 use serde::de::IgnoredAny;
 
-pub(crate) struct PerplHistoricalSource {
-    markets: Vec<MarketConfig>,
-}
+pub(crate) struct PerplHistoricalSource;
 
 /// Carried across windows of a continuous replay.
 #[derive(Default)]
@@ -44,12 +43,30 @@ struct ReplayEvent {
 }
 
 impl PerplHistoricalSource {
-    pub(crate) fn new(market_data_config: Option<PathBuf>) -> Result<Self> {
-        let path = market_data_config
-            .unwrap_or_else(|| canonical_market_data_config_path("perpl-market-data.json"));
-        Ok(Self {
-            markets: parse_markets(PerplMarketDataConfigFile::load(&path)?)?,
-        })
+    /// The market `instrument` names, from its market directory's newest
+    /// segment header or, for segments recorded before definitions were
+    /// written, its sidecar, which holds the market's entry in the retired
+    /// config.
+    fn market(&self, market_data_root: &Path, instrument: &InstrumentId) -> Result<MarketConfig> {
+        let stream = market_data_root
+            .join(PERPL_DATA_DIR_NAME)
+            .join("order_events");
+        let (_, recorded) = recorded_market::<
+            algo_mm_venues::perpl::definition::MarketDefinition,
+            LegacyMarketEntry,
+        >(&stream, instrument.as_str())?
+        .ok_or_else(|| {
+            anyhow!(
+                "no Perpl market recorded under {} for instrument {instrument}",
+                stream.display()
+            )
+        })?;
+        match recorded {
+            RecordedMarket::Definition(definition) => {
+                Ok(MarketConfig::from_definition(&definition))
+            }
+            RecordedMarket::Legacy(legacy) => parse_legacy_market(legacy.market),
+        }
     }
 
     pub(crate) fn load_packets(
@@ -63,11 +80,7 @@ impl PerplHistoricalSource {
         #[cfg(feature = "profiling")] mut profile: Option<&mut HistoricalReplayProfile>,
     ) -> Result<Vec<MarketDataPacket>> {
         let continuing = continuation.as_ref().is_some_and(|state| state.initialized);
-        let config = self
-            .markets
-            .iter()
-            .find(|market| instrument_id(market).as_str() == instrument.as_str())
-            .ok_or_else(|| anyhow!("no Perpl market configured for instrument {instrument}"))?;
+        let config = &self.market(market_data_root, instrument)?;
         let start_ns = i64::try_from(start_ns).context("start_ts exceeds i64")?;
         let end_ns = i64::try_from(end_ns).context("end_ts exceeds i64")?;
 

@@ -72,7 +72,7 @@ class HistoricalResearchTests(unittest.TestCase):
             ],
         )
 
-    def test_prefetch_downloads_manifest_then_segment_when_manifest_missing(self) -> None:
+    def test_prefetch_downloads_manifest_then_sidecar_and_segment_when_manifest_missing(self) -> None:
         with TemporaryDirectory() as tmp:
             root = Path(tmp)
             market_data_root = root / "market_data"
@@ -90,6 +90,12 @@ class HistoricalResearchTests(unittest.TestCase):
 
             def fake_runner(argv: list[str]) -> subprocess.CompletedProcess[str]:
                 commands.append(argv)
+                if argv[1] == "copy":
+                    # The market directory's sidecar, copied whole into it.
+                    local_dir = Path(argv[-1])
+                    local_dir.mkdir(parents=True, exist_ok=True)
+                    (local_dir / "legacy-market.json").write_text("{}", encoding="utf-8")
+                    return subprocess.CompletedProcess(argv, 0, "", "")
                 local_path = Path(argv[3])
                 local_path.parent.mkdir(parents=True, exist_ok=True)
                 if local_path.name == "manifest.json":
@@ -123,9 +129,13 @@ class HistoricalResearchTests(unittest.TestCase):
 
             self.assertEqual(len(plans), 2)
             self.assertEqual([action.kind for action in plans[0].actions], ["download_manifest"])
-            self.assertEqual([action.kind for action in plans[1].actions], ["download_segment"])
-            self.assertEqual([command[1] for command in commands], ["copyto", "copyto"])
+            self.assertEqual(
+                [action.kind for action in plans[1].actions], ["download_sidecar", "download_segment"]
+            )
+            self.assertEqual([command[1] for command in commands], ["copyto", "copy", "copyto"])
+            self.assertEqual(commands[1][-2], "hetzner:team-bucket/market-data/v1/coinbase/events/MON-USD")
             self.assertTrue((market_data_root / relative).exists())
+            self.assertTrue((market_data_root / "coinbase/events/MON-USD/legacy-market.json").exists())
 
     def test_config_rejects_the_renamed_signal_dump_binary_path_key(self) -> None:
         with self.assertRaisesRegex(ValueError, "renamed to signal_sampling_binary_path"):

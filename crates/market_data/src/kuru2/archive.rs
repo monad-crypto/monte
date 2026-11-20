@@ -1,16 +1,17 @@
-use super::Kuru2Config;
-use super::chain::check_market;
 use super::store::ROOT_DIR;
 use super::venue::Kuru2Venue;
+use super::{Kuru2Config, Kuru2Market};
 use crate::clickhouse::ClickHouseClient;
 use crate::evm_rpc::EvmRpcClient;
+use crate::onchain::resolve::{ResolveAt, listed_once};
 use crate::onchain::run::{RunConfig, run, run_with_source};
 use crate::onchain::source::ClickHouseLogSource;
-use anyhow::{Context, Result, bail};
-use std::{
-    env,
-    path::{Path, PathBuf},
-};
+use crate::recorded_instruments::load_recorded;
+use algo_mm_venues::evm::market_definition::ensure_distinct_names;
+use algo_mm_venues::kuru2::definition::{self, MarketDefinition};
+use anyhow::{Context, Result, anyhow, bail};
+use serde::Deserialize;
+use std::{env, path::Path};
 
 const RPC_TIMEOUT_SECS: u64 = 30;
 /// Every configured market was deployed after this block (blocks
@@ -70,10 +71,6 @@ fn ensure_seedable(run_config: &RunConfig) -> Result<()> {
 /// markets' deployment (`START_BLOCK`), where an empty book is the truth.
 pub async fn run_from_env() -> Result<()> {
     dotenvy::dotenv().ok();
-    let path = env::var("KURU2_MARKET_DATA_CONFIG")
-        .or_else(|_| env::var("MARKET_DATA_CONFIG"))
-        .context("KURU2_MARKET_DATA_CONFIG or MARKET_DATA_CONFIG is required")?;
-    let config = Kuru2Config::load(&PathBuf::from(path))?;
     let rpc = EvmRpcClient::new(
         env::var("KURU2_RPC_HTTP_URL")
             .or_else(|_| env::var("RPC_URL"))
@@ -83,12 +80,10 @@ pub async fn run_from_env() -> Result<()> {
             .ok(),
         RPC_TIMEOUT_SECS,
     )?;
-    for market in &config.markets {
-        check_market(&rpc, market).await?;
-    }
     let run_config = RunConfig::from_env()?;
+    let (config, definitions) = resolve_markets(&rpc, ResolveAt::from_env()?).await?;
     ensure_seedable(&run_config)?;
-    let venue = Kuru2Venue::new(config, rpc.clone());
+    let venue = Kuru2Venue::new(config, rpc.clone()).with_definitions(definitions);
     let publisher = "kuru2-market-data-writer";
 
     // A bounded backfill reads logs from the ClickHouse mirror, which has no
@@ -107,6 +102,64 @@ pub async fn run_from_env() -> Result<()> {
         }
         _ => run(venue, rpc, &run_config, publisher).await,
     }
+}
+
+/// One entry of the recorded instruments file: an OrderBook address. The
+/// instrument ID comes from the naming rule in
+/// `algo_mm_venues::kuru2::definition`, never from the host.
+#[derive(Debug, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+struct RecordedMarket {
+    market_address: String,
+}
+
+/// The markets the recorded instruments file lists, resolved on chain at
+/// `at`, and each one's definition as JSON for its segments' headers.
+pub(super) async fn resolve_markets(
+    rpc: &EvmRpcClient,
+    at: ResolveAt,
+) -> Result<(Kuru2Config, Vec<String>)> {
+    let addresses = listed_once(
+        "KURU2 market address",
+        load_recorded::<RecordedMarket>()?
+            .into_iter()
+            .map(|entry| entry.market_address.to_ascii_lowercase())
+            .collect(),
+    )?;
+    let mut definitions: Vec<MarketDefinition> = Vec::with_capacity(addresses.len());
+    for address in &addresses {
+        let address = address.as_str();
+        let what = format!("KURU2 market {address}");
+        definitions.push(
+            at.resolve(rpc, &what, move |views| async move {
+                definition::fetch_definition(&views, address).await
+            })
+            .await?,
+        );
+    }
+    ensure_distinct_names(
+        definition::VENUE,
+        definitions.iter().map(|definition| {
+            (
+                definition.instrument.as_str(),
+                definition.market_address.clone(),
+            )
+        }),
+    )
+    .map_err(|error| anyhow!(error))?;
+    let markets = definitions
+        .iter()
+        .map(Kuru2Market::from_definition)
+        .collect::<Result<Vec<_>>>()?;
+    let json = definitions
+        .iter()
+        .map(|definition| {
+            serde_json::to_string(definition).context("failed to encode a KURU2 definition")
+        })
+        .collect::<Result<Vec<_>>>()?;
+    let config = Kuru2Config { markets };
+    config.validate()?;
+    Ok((config, json))
 }
 
 #[cfg(test)]
@@ -154,3 +207,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&root);
     }
 }
+
+#[cfg(test)]
+#[path = "recorder_tests.rs"]
+mod recorder_tests;

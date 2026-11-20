@@ -102,6 +102,21 @@
   recording host: they are never registered in the segment index
   (`market_data_segments`), never uploaded, and never shown on the Data
   Dashboard.
+- No recorder reads a checked-in market config, and none may be added.
+  `crates/market_data/config/` holds only `instrument-metadata.json`
+  (quantity multipliers that are not 1) and `perpl-market-ids.json` (the
+  Perpl market ID order entry trades for each instrument).
+- Every recorder records only its recorded instruments, from the file
+  `MARKET_DATA_RECORDED_INSTRUMENTS` names (each unit's `instruments` in the
+  production services config); there is no "all". The host lists the venue's
+  native IDs. The venue resolves each market's definition at startup in
+  `crates/venues` and names it by a checked-in rule, with tests pinning every
+  existing name. Every segment carries the definition in its header
+  (`market_definition`). See `docs/architecture/market-definitions.md`; the
+  Hyperliquid recorder is the reference.
+- Add the venue to `BASE_UNIT_VENUES` or `CONTRACT_SIZED_VENUES` in
+  `crates/market_data/src/instrument_metadata.rs`; a venue in neither cannot
+  replay or be consumed live.
 - Every `publisher_sequence` a recorder takes must reach the live stream. A
   recorder that numbers a message and then does not publish it leaves a hole
   the strategy reads as lost messages, which holds its feed invalid; publish
@@ -118,10 +133,12 @@
   envelope it cannot parse, which holds its feed invalid, so a change to these
   types ships to consumers before the recorders that publish it. See the live
   stream section of `docs/core-workflow/market-data-correctness.md`.
-- Make `classify_partition` in `src/algo_trading/market_data/catalog.py` map the
-  recorder's on-disk path layout to an instrument. Spool ingestion leaves
-  unmapped events queued. Check in the market config the mapping needs under
-  `crates/market_data/config/`.
+- Add the recorder's on-disk layout of market directories to
+  `classify_partition` in `src/algo_trading/market_data/catalog.py`. It, like
+  replay, names a market from its segments' headers, then from its market
+  directory's `legacy-market.json` sidecar, which exists only for segments
+  recorded before their venue wrote definitions. Spool ingestion leaves
+  unmapped events queued.
 - Run the recorder as a service that sets `MARKET_DATA_SEGMENT_SPOOL`, for
   example one generated from the production services config (currently under
   `recorders`, as `algo-mm-recorder-<name>.service`). Then confirm

@@ -8,6 +8,7 @@ import subprocess
 from tempfile import TemporaryDirectory
 import unittest
 
+from algo_trading.market_data.legacy_market import render_sidecar, sidecar_payload
 from algo_trading.market_data.metadata_db import (
     SEGMENT_COLUMNS,
     build_manifest_export_query_script,
@@ -20,6 +21,18 @@ from algo_trading.market_data.metadata_db import (
     write_manifests_from_segments_csv,
     write_spool_segments_csv,
 )
+
+
+# The market directories these tests write, and the instrument each one's
+# sidecar names.
+SIDECAR_INSTRUMENTS = {
+    "coinbase/events/MON-USD": "COINBASE.MONUSD",
+    "kuru/incremental/0x065c9d28e428a0db40191a54d33d5b7c71a9c394": "KURU.MONUSDC",
+    "crystal/incremental/0x39fae95717cfd4bda22317f1c124660a166b6bec": "CRYSTAL.MONUSDC",
+    "crystal/snapshot/0x39fae95717cfd4bda22317f1c124660a166b6bec": "CRYSTAL.MONUSDC",
+    "binance/usdm/events/BTCUSDT": "BINANCE.BTCUSDTP",
+    "bybit/linear/events/BTCUSDT": "BYBIT.BTCUSDTP",
+}
 
 
 class MarketDataMetadataDbTests(unittest.TestCase):
@@ -105,7 +118,6 @@ class MarketDataMetadataDbTests(unittest.TestCase):
                 output_path=csv_path,
                 data_prefix="market-data/v1",
                 status="upload_pending",
-                include_default_configs=True,
                 date="2026-06-20",
             )
 
@@ -144,7 +156,6 @@ class MarketDataMetadataDbTests(unittest.TestCase):
                 spool_root=spool_root,
                 output_path=csv_path,
                 data_prefix="market-data/v1",
-                include_default_configs=True,
             )
 
             rows = list(csv.DictReader(csv_path.open(encoding="utf-8")))
@@ -221,7 +232,6 @@ class MarketDataMetadataDbTests(unittest.TestCase):
                 spool_root=spool_root,
                 output_path=csv_path,
                 data_prefix="market-data/v1",
-                include_default_configs=True,
             )
 
             rows = list(csv.DictReader(csv_path.read_text(encoding="utf-8").splitlines()))
@@ -298,7 +308,6 @@ class MarketDataMetadataDbTests(unittest.TestCase):
                 market_data_root=market_data_root,
                 spool_root=spool_root,
                 database_url="postgresql://user:pass@example.com/db",
-                include_default_configs=True,
                 runner=fake_runner,
             )
 
@@ -371,8 +380,24 @@ class MarketDataMetadataDbTests(unittest.TestCase):
 
     @staticmethod
     def _write_file(path: Path, body: bytes) -> Path:
+        """Write a segment, and its market directory's sidecar as the
+        migration wrote it: these segments carry no definition header."""
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_bytes(body)
+        market_dir = path.parents[3]
+        for suffix, instrument in SIDECAR_INSTRUMENTS.items():
+            if market_dir.as_posix().endswith(suffix):
+                (market_dir / "legacy-market.json").write_text(
+                    render_sidecar(
+                        sidecar_payload(
+                            venue=suffix.split("/")[0],
+                            instrument=instrument,
+                            market={},
+                            venue_config={},
+                        )
+                    ),
+                    encoding="utf-8",
+                )
         return path
 
     @staticmethod

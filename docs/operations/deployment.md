@@ -20,6 +20,76 @@ PYTHONPATH=src python3 scripts/deployment/services.py generate \
   --output-dir /tmp/algo-mm-production-services
 ```
 
+### Recorded instruments
+
+Each recorder entry lists the instruments that unit records under
+`instruments`:
+
+```json
+{
+  "name": "kraken",
+  "binary": "kraken_recorder",
+  "instruments": [{"pair": "BTC/USD"}, {"pair": "ETH/USD"}]
+}
+```
+
+- `deploy/production-services.json` is git-ignored, so choosing different
+  instruments never shows up as a repo diff.
+- Every recorder lists the venue's native IDs, in the entry shape
+  `NATIVE_ID_RECORDERS` in `src/algo_trading/deployment/recorded_instruments.py`
+  gives its binary; an instrument ID is refused, as is a recorder with no
+  shape there. The key is required and there is no "all": every unit lists
+  exactly what it records. Each recorder resolves its markets on the venue
+  and names them by the checked-in rule; see
+  [Market definitions](../architecture/market-definitions.md).
+- Kuru, KURU2, and Crystal list `{"market_address": "0x..."}`, and Perpl and
+  Drake `{"market_id": 10}`; see
+  [On-chain venues](../../crates/market_data/RECORDER_SETUP.md#on-chain-venues).
+  A new Drake market still needs a commit, since the chain does not name its
+  asset. Since these IDs say nothing to a reader, give each entry a
+  `"comment"` naming its market, as the example config does; recorders ignore
+  it.
+- Recorder entries take no `config_env` or `config_path`: no recorder reads a
+  market config, and the generator refuses them. Hyperliquid, for example,
+  lists coins; the recorder looks each one up on the venue and names it by
+  the checked-in rule, so a new listing needs no commit:
+
+  ```json
+  {
+    "name": "hyperliquid",
+    "binary": "hyperliquid_recorder",
+    "instruments": [{"coin": "MON"}, {"coin": "xyz:ANT"}]
+  }
+  ```
+
+  `validate` checks only the shape of these entries; the recorder refuses to
+  start on a coin the venue does not list. See
+  [Hyperliquid](../../crates/market_data/RECORDER_SETUP.md#hyperliquid).
+- Binance, Bybit, and OKX list their own IDs the same way: Binance
+  `{"category": "spot" | "perp", "symbol": "BTCUSDT"}`, Bybit
+  `{"category": "spot" | "linear", "symbol": "BTCUSDT"}`, and OKX
+  `{"inst_id": "BTC-USDT-SWAP"}`. See
+  [RECORDER_SETUP](../../crates/market_data/RECORDER_SETUP.md#binance).
+- Coinbase, Kraken, Lighter, Databento, and HelloTrade do the same with their
+  own native IDs: `{"product_id": "MON-USD"}`, `{"pair": "BTC/USD"}`,
+  `{"market_index": 91}`, `{"raw_symbol": "SPY"}` (Databento, within
+  `DATABENTO_DATASET`), and `{"native_id": "BTC"}` (HelloTrade, the name its
+  strategy venue block uses). See each
+  venue's section in
+  [RECORDER_SETUP.md](../../crates/market_data/RECORDER_SETUP.md#venue-configs).
+- A one-category unit (`BINANCE_CATEGORY`, `BYBIT_CATEGORY`, `OKX_CATEGORY`)
+  lists only instruments of its category; `validate` rejects an entry of the
+  other one, and so does the recorder.
+- `validate` rejects IDs the config does not define. `generate` writes each
+  list to `etc/recorded-instruments/<name>.json` in the bundle, installed to
+  `recorded_instruments_dir` (default `/etc/algo-mm/recorded-instruments`),
+  and the unit sets `MARKET_DATA_RECORDED_INSTRUMENTS` to that file's path.
+  The recorder checks the list again at startup. The variable is never written to the
+  shared environment file, which would override every unit's.
+- Changing the list takes a regenerate and, except for the recorders that
+  pick up their file's changes (Hyperliquid, Binance, Bybit, OKX, Coinbase,
+  Kraken, Lighter, and Drake), a restart of that unit.
+
 The generated bundle can include:
 
 - recorders.
@@ -125,7 +195,7 @@ ORDER BY observed_at DESC;
 ```
 
 A market listed here had its events skipped and has no data: add it to the
-venue's `*-market-data.json` and backfill the range it covers.
+recorder's `instruments` and backfill the range it covers.
 
 ### Missing segment files
 
@@ -143,17 +213,20 @@ venue's `*-market-data.json` and backfill the range it covers.
 
 ### Unresolved markets
 
-- Config-based imports need a symbol mapping in
-  `crates/market_data/config/*-market-data.json` or an explicitly supplied
-  market config. This applies to Kuru, KURU2, Perpl, Drake, Hyperliquid,
-  Coinbase, Kraken, OKX, Lighter, Databento, HelloTrade, and Crystal.
-- The importer never falls back to raw addresses, numeric IDs, or unmapped
-  names as symbols. Binance and Bybit put explicit symbols in their paths and
-  need no lookup.
-- Spool ingestion logs the unresolved market, config paths, and event path,
-  leaves the event queued, and continues. Restore the mapping to retry on the
-  next run. Entries with an unrecognized segment path also stay queued.
-- Local catalog scans and manifest imports reject unresolved markets.
+- A segment's market comes from the `market_definition` its header carries,
+  else from its market directory's sidecar (`legacy-market.json`), written
+  for segments recorded before their venue wrote definitions; see
+  [Market Sidecar Migration](market-sidecar-migration.md). No checked-in
+  config is read.
+- The importer never falls back to raw addresses, numeric IDs, or directory
+  names as symbols, for any venue.
+- Spool ingestion logs the unresolved market directory and event path,
+  leaves the event queued, and continues. Write the market directory's
+  sidecar to retry on the next run. Entries with an unrecognized segment path
+  also stay queued.
+- The daily catalog build (`catalog.py build`) logs each unresolved market
+  directory once and skips its segments. Local scans (`upsert-local`) and
+  manifest imports reject unresolved markets.
 
 ## Host Deployment
 

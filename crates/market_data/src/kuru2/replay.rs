@@ -1,16 +1,17 @@
 //! Order-by-order KURU2 replay, on the shared on-chain replay skeleton.
-use super::Kuru2Config;
 use super::book::Kuru2Book;
+use super::store::ROOT_DIR;
 use super::store::{
     StoredEvent, StoredSnapshot, from_stored_event, incremental_partition_root,
     newest_snapshot_at_or_before,
 };
-use crate::replay::canonical_market_data_config_path;
 use crate::replay::continuation::ReplayContinuation;
 use crate::replay::onchain::{OnchainReplay, Seeded, load_packets};
+use crate::replay::recorded_markets::{RecordedMarket, recorded_market};
 use crate::replay::segments::Segments;
 use algo_mm_core::{InstrumentId, Timestamp};
 use algo_mm_engine::{MarketDataPacket, MarketDataUpdate};
+use algo_mm_venues::kuru2::definition::MarketDefinition;
 use anyhow::{Context, Result};
 use std::path::{Path, PathBuf};
 
@@ -94,20 +95,32 @@ impl OnchainReplay for Kuru2Replay {
     }
 }
 
-pub(crate) struct Kuru2HistoricalSource {
-    config: Kuru2Config,
-}
+pub(crate) struct Kuru2HistoricalSource;
 
 impl Kuru2HistoricalSource {
-    /// Config from `path`, else `KURU2_MARKET_DATA_CONFIG`, else the checked-in
-    /// `kuru2-market-data.json`.
-    pub(crate) fn new(path: Option<PathBuf>) -> Result<Self> {
-        let path = path
-            .or_else(|| std::env::var_os("KURU2_MARKET_DATA_CONFIG").map(PathBuf::from))
-            .unwrap_or_else(|| canonical_market_data_config_path("kuru2-market-data.json"));
-        Ok(Self {
-            config: Kuru2Config::load(&path)?,
-        })
+    /// The market `instrument` names, from its market directory's newest
+    /// segment header or, for segments recorded before definitions were
+    /// written, its sidecar, which holds the market's entry in the retired
+    /// config.
+    fn market(&self, root: &Path, instrument: &InstrumentId) -> Result<super::Kuru2Market> {
+        let stream = root.join(ROOT_DIR).join("incremental");
+        let (_, recorded) =
+            recorded_market::<MarketDefinition, super::Kuru2Market>(&stream, instrument.as_str())?
+                .with_context(|| {
+                    format!(
+                        "no KURU2 market recorded under {} for instrument {instrument}",
+                        stream.display()
+                    )
+                })?;
+        match recorded {
+            RecordedMarket::Definition(definition) => {
+                super::Kuru2Market::from_definition(&definition)
+            }
+            RecordedMarket::Legacy(legacy) => {
+                legacy.market.validate()?;
+                Ok(legacy.market)
+            }
+        }
     }
 
     pub(crate) fn load_packets(
@@ -120,15 +133,10 @@ impl Kuru2HistoricalSource {
         continuation: Option<&mut ReplayContinuation>,
         #[cfg(feature = "profiling")] _profile: Option<&mut HistoricalReplayProfile>,
     ) -> Result<Vec<MarketDataPacket>> {
-        let market = self
-            .config
-            .markets
-            .iter()
-            .find(|market| market.instrument() == instrument.as_str())
-            .context("KURU2 instrument is not configured")?;
+        let market = self.market(root, instrument)?;
         let venue = Kuru2Replay {
-            market: market.clone(),
             address: market.address.to_ascii_lowercase(),
+            market,
         };
         load_packets(
             &venue,

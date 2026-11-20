@@ -106,9 +106,6 @@ def build_batch(args: argparse.Namespace) -> StrategySimulationBatch:
         ),
         instruments=[TARGET_INSTRUMENT, *REFERENCE_INSTRUMENTS],
         tick_sizes={TARGET_INSTRUMENT: args.tick_size},
-        market_data_config=args.market_data_config.expanduser()
-        if args.market_data_config is not None
-        else None,
         config_json=output_dir / "simulation.json",
     )
 
@@ -194,7 +191,6 @@ def parse_args() -> argparse.Namespace:
         default=Path(os.environ.get("MARKET_DATA_ROOT", REPO_ROOT / "data")),
         help="local market-data root; ignored for remote execution",
     )
-    parser.add_argument("--market-data-config", type=Path)
     parser.add_argument("--tick-size", type=float, default=0.000001)
     parser.add_argument("--submit-latency-to-md-ms", type=int, default=400)
     parser.add_argument("--cancel-latency-to-md-ms", type=int, default=400)

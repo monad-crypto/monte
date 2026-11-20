@@ -20,6 +20,7 @@ pub use archive::run_from_env;
 pub use decode::{decode_snapshot, decode_trade, snapshot_call};
 
 use crate::recorder_common::{ConfiguredMarket, validate_market_address, validate_markets};
+use algo_mm_venues::crystal::definition::MarketDefinition;
 use anyhow::{Context, Result, ensure};
 use serde::{Deserialize, Serialize};
 use std::path::Path;
@@ -38,7 +39,62 @@ pub struct CrystalMarket {
     pub max_levels: u64,
 }
 
+/// How far recording walks the router's book for a seed or snapshot. These
+/// are recording settings, not facts about a market, so they come from the
+/// environment (`CRYSTAL_DISTANCE`, `CRYSTAL_MAX_LEVELS`) with these defaults.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct WalkLimits {
+    pub distance: u64,
+    pub max_levels: u64,
+}
+
+impl Default for WalkLimits {
+    fn default() -> Self {
+        Self {
+            distance: 100,
+            max_levels: 100,
+        }
+    }
+}
+
+impl WalkLimits {
+    pub(crate) fn from_env() -> Result<Self> {
+        let read = |name: &str, default: u64| -> Result<u64> {
+            std::env::var(name).map_or(Ok(default), |value| {
+                value
+                    .trim()
+                    .parse()
+                    .with_context(|| format!("invalid {name}"))
+            })
+        };
+        let defaults = Self::default();
+        Ok(Self {
+            distance: read("CRYSTAL_DISTANCE", defaults.distance)?,
+            max_levels: read("CRYSTAL_MAX_LEVELS", defaults.max_levels)?,
+        })
+    }
+}
+
 impl CrystalMarket {
+    /// The market a resolved definition describes, walked within `limits`.
+    pub(crate) fn from_definition(
+        definition: &MarketDefinition,
+        limits: &WalkLimits,
+    ) -> Result<Self> {
+        let decimals = |value: u32| u8::try_from(value).context("Crystal decimals exceed 38");
+        let market = Self {
+            symbol: definition.symbol().to_owned(),
+            address: definition.market_address.clone(),
+            base_decimals: decimals(definition.base_decimals)?,
+            quote_decimals: decimals(definition.quote_decimals)?,
+            scale_factor: definition.scale_factor.clone(),
+            distance: limits.distance,
+            max_levels: limits.max_levels,
+        };
+        market.validate()?;
+        Ok(market)
+    }
+
     pub fn instrument(&self) -> String {
         format!("CRYSTAL.{}", self.symbol)
     }
@@ -115,3 +171,7 @@ impl ConfiguredMarket for CrystalMarket {
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+#[path = "recorder_tests.rs"]
+mod recorder_tests;

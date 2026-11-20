@@ -9,6 +9,7 @@ pub mod fees;
 pub mod gas_spent;
 pub mod hex;
 pub mod live;
+pub mod market_definition;
 pub(crate) mod nonce;
 pub(crate) mod rpc;
 pub(crate) mod signer;

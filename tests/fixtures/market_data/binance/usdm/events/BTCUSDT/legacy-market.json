@@ -1,0 +1,10 @@
+{
+  "instrument": "BINANCE.BTCUSDTP",
+  "market": {
+    "category": "perp",
+    "symbol": "BTCUSDT"
+  },
+  "schema_version": 1,
+  "venue": "binance",
+  "venue_config": {}
+}

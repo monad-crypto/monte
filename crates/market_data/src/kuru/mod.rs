@@ -12,7 +12,7 @@ use num_bigint::{BigInt, BigUint, Sign};
 use num_traits::{ToPrimitive, Zero};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
-use std::{collections::HashMap, env, fs};
+use std::{collections::HashMap, env};
 
 mod avro;
 mod checkpoint;
@@ -29,12 +29,11 @@ use self::{
     avro::*, checkpoint::*, config::*, decode::*, market::*, normalize::*, recover::*, rpc::*,
     types::*, venue::*,
 };
+use crate::onchain::resolve::ResolveAt;
 use crate::onchain::run::{RunConfig, run};
+use crate::recorded_instruments::RECORDED_INSTRUMENTS_ENV;
 
-const DEFAULT_MARKET_SYMBOL: &str = "MON/USDC";
-const DEFAULT_MARKET_ADDRESS: &str = "0x065c9d28e428a0db40191a54d33d5b7c71a9c394";
 const KURU_DATA_DIR_NAME: &str = "kuru";
-const GET_MARKET_PARAMS_SELECTOR: &str = "0x90c9427c";
 const TRADE_TOPIC0: &str = "0xf16924fba1c18c108912fcacaac7450c98eb3f2d8c0a3cdf3df7066c08f21581";
 const ORDER_CREATED_TOPIC0: &str =
     "0xb81bbaf150467ef3096ed6220cb963abc169bffd2eb88f26c47359ef344cf94c";
@@ -57,6 +56,11 @@ type Hash32 = [u8; 32];
 
 /// Record Kuru through the shared on-chain engine: a bounded backfill with
 /// `END_BLOCK`, or finalized-block follow mode when it is omitted.
+///
+/// The recorded instruments file lists OrderBook addresses; each market is
+/// resolved on chain and named by the rule in
+/// `algo_mm_venues::kuru::definition`, and every segment carries its
+/// definition.
 pub async fn run_from_env() -> Result<()> {
     dotenv().ok();
 
@@ -66,30 +70,20 @@ pub async fn run_from_env() -> Result<()> {
         config.ws_rpc_url.clone(),
         config.rpc_timeout_secs,
     )?;
-    let params = KuruVenue::load_params(&rpc, &config.markets).await?;
+    let markets = resolve_markets(rpc.evm(), ResolveAt::from_env()?).await?;
 
-    // Re-read the market config while running, so markets can be added or
-    // removed without restarting the writer.
+    // Re-resolve when the recorded instruments file changes, so markets can
+    // be added or removed without restarting the recorder.
     let watcher_rpc = rpc.clone();
-    let refresh = spawn_config_watcher(
-        &["MARKET_DATA_CONFIG", "KURU_MARKET_DATA_CONFIG"],
-        move || {
-            let rpc = watcher_rpc.clone();
-            async move {
-                let markets = Config::from_env()?.markets;
-                let params = KuruVenue::load_params(&rpc, &markets).await?;
-                Ok(KuruConfigRefresh { markets, params })
-            }
-        },
-    )?;
+    let refresh = spawn_config_watcher(&[RECORDED_INSTRUMENTS_ENV], move || {
+        let rpc = watcher_rpc.clone();
+        async move {
+            let markets = resolve_markets(rpc.evm(), ResolveAt::from_env()?).await?;
+            Ok(KuruConfigRefresh { markets })
+        }
+    })?;
 
-    let venue = KuruVenue::new(
-        config.markets.clone(),
-        params,
-        config.write_start_ns,
-        config.write_end_ns,
-        refresh,
-    );
+    let venue = KuruVenue::new(markets, config.write_start_ns, config.write_end_ns, refresh);
     let run_config = RunConfig::from_env()?;
     run(
         venue,
@@ -98,19 +92,6 @@ pub async fn run_from_env() -> Result<()> {
         "kuru-market-data-writer",
     )
     .await
-}
-
-fn live_instrument_symbol(symbol: &str) -> String {
-    let normalized = symbol
-        .chars()
-        .filter(|ch| ch.is_ascii_alphanumeric())
-        .flat_map(char::to_uppercase)
-        .collect::<String>();
-    if normalized.is_empty() {
-        "UNKNOWN".to_string()
-    } else {
-        normalized
-    }
 }
 
 fn price_raw_to_f64(raw: u64, scale: u64) -> Result<f64> {
@@ -162,34 +143,6 @@ fn encode_decimal_bytes(value: &BigUint) -> Vec<u8> {
     bytes
 }
 
-fn parse_markets(file_config: Option<&KuruMarketDataConfigFile>) -> Result<Vec<MarketConfig>> {
-    if let Some(file_config) = file_config {
-        if file_config.markets.is_empty() {
-            bail!("market data config must contain at least one market");
-        }
-        return market_configs_from_file(&file_config.markets);
-    }
-
-    let symbol = env::var("MARKET_SYMBOL").unwrap_or_else(|_| DEFAULT_MARKET_SYMBOL.to_string());
-    let address = env::var("MARKET_ADDRESS").unwrap_or_else(|_| DEFAULT_MARKET_ADDRESS.to_string());
-    Ok(vec![MarketConfig {
-        symbol,
-        address: parse_address(&address)?,
-    }])
-}
-
-fn market_configs_from_file(markets: &[KuruMarketDataConfigMarket]) -> Result<Vec<MarketConfig>> {
-    markets
-        .iter()
-        .map(|market| {
-            Ok(MarketConfig {
-                symbol: market.symbol.clone(),
-                address: parse_address(&market.address)?,
-            })
-        })
-        .collect()
-}
-
 fn word_to_u64(word: &[u8]) -> Result<u64> {
     word_to_biguint(word)?
         .to_u64()
@@ -219,3 +172,6 @@ fn bool_word_to_side(word: &[u8]) -> Result<Side> {
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod recorder_tests;

@@ -98,9 +98,8 @@ async fn recording_then_replay_matches_chain() {
     let market = test_market();
     let root = std::env::temp_dir().join(format!("crystal-live-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&root);
-    let config_path = root.join("crystal.json");
     std::fs::create_dir_all(&root).unwrap();
-    std::fs::write(&config_path, serde_json::to_vec(&config).unwrap()).unwrap();
+    crate::crystal::tests::write_sidecars(&root, &config);
 
     let source = crate::onchain::source::RpcLogSource::new(rpc.clone());
     let settings = crate::onchain::engine::EngineSettings {
@@ -125,7 +124,7 @@ async fn recording_then_replay_matches_chain() {
     let (_, start_ts) = block(&rpc, start).await;
     let (end_hash, end_ts) = block(&rpc, end).await;
 
-    let source = replay::CrystalHistoricalSource::new(Some(config_path)).unwrap();
+    let source = replay::CrystalHistoricalSource;
     let instrument = InstrumentId::from("CRYSTAL.MONUSDC");
     let packets = source
         .load_packets(&root, &instrument, start_ts, end_ts + 1, false, None)

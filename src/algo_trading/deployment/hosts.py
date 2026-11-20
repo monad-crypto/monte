@@ -433,6 +433,7 @@ def _install_services_command(
         if host_config.enable_recorders and service_units
         else "true"
     )
+    instruments_dir = shlex.quote(services_config.recorded_instruments_dir)
     commands = [
         f"PYTHONPATH=src python3 scripts/deployment/services.py generate --config {config_path} --output-dir {bundle_dir}",
         f"{become}install -d -m 0755 /opt/algo-mm/bin /etc/algo-mm /etc/systemd/system",
@@ -450,6 +451,14 @@ def _install_services_command(
             f"test -f {shlex.quote(services_config.env_file)} || "
             f"{become}install -m 0640 -o root -g {shlex.quote(services_config.group)} "
             f"{bundle_dir}/etc/algo-mm.env.example {shlex.quote(services_config.env_file)}"
+        ),
+        *(
+            [
+                f"{become}install -d -m 0755 {instruments_dir}",
+                f"{become}install -m 0644 {bundle_dir}/etc/recorded-instruments/*.json {instruments_dir}/",
+            ]
+            if services_config.recorders
+            else []
         ),
         f"{become}install -m 0644 {bundle_dir}/systemd/*.service /etc/systemd/system/",
         f"{become}install -m 0644 {bundle_dir}/systemd/*.timer /etc/systemd/system/",

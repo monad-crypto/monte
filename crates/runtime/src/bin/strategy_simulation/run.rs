@@ -611,10 +611,7 @@ fn replay_from_spec(
     end_ns: Timestamp,
 ) -> Result<HistoricalReplayRun> {
     Ok(HistoricalReplayRun::new(
-        HistoricalMarketDataReader::new(
-            Some(spec.market_data_root.clone()),
-            spec.market_data_config.clone(),
-        )?,
+        HistoricalMarketDataReader::new(Some(spec.market_data_root.clone()))?,
         spec.instruments.clone(),
         init_ns,
         end_ns,

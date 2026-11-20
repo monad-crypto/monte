@@ -444,15 +444,102 @@ fn ladder_interests_are_shared_across_tabs_and_released_on_drop() {
     assert_eq!(shared.requested_instruments().len(), 2);
     drop(second);
     assert!(shared.requested_instruments().is_empty());
-    assert!(!shared.snapshot().available_instruments.is_empty());
 }
 
 #[test]
-fn streamed_snapshots_leave_out_the_instrument_catalog() {
+fn streamed_snapshots_leave_out_the_instrument_list() {
     let shared = SharedState::new(test_config());
+    shared.note_live_instruments(["KURU2.MONUSDC".to_owned()].into());
     shared.set_connection("connected", "test");
     let (_, event) = shared.snapshot_event_since(0).unwrap();
     assert!(!event.contains("available_instruments"));
+}
+
+/// The list is what discovery saw: a client is sent it when it changes, and
+/// an instrument unseen for the TTL leaves it.
+#[test]
+fn live_instruments_are_listed_until_unseen_for_the_ttl() {
+    use crate::state::LIVE_INSTRUMENT_TTL;
+    use std::time::Instant;
+    let shared = SharedState::new(test_config());
+    assert!(shared.snapshot().available_instruments.is_empty());
+    let rx = shared.subscribe();
+    let start = Instant::now();
+    let seen = |names: &[&str]| names.iter().map(|name| name.to_string()).collect();
+
+    shared.note_live_instruments_at(seen(&["PERPL.SOLAUSDP", "OKX.BTCUSDTP"]), start);
+    assert_eq!(
+        shared.snapshot().available_instruments,
+        ["OKX.BTCUSDTP", "PERPL.SOLAUSDP"]
+    );
+    let event = rx.try_recv().unwrap();
+    assert!(event.starts_with("event: instruments\n"), "{event}");
+    assert!(
+        event.contains(r#"{"available_instruments":["OKX.BTCUSDTP","PERPL.SOLAUSDP"]}"#),
+        "{event}"
+    );
+
+    // Seeing the same instruments again changes nothing a client is sent.
+    let later = start + Duration::from_secs(60);
+    shared.note_live_instruments_at(seen(&["PERPL.SOLAUSDP"]), later);
+    assert_eq!(rx.try_recv(), Err(TryRecvError::Empty));
+
+    // A quiet pass keeps both until the TTL from when each was last seen.
+    shared.note_live_instruments_at(seen(&[]), start + LIVE_INSTRUMENT_TTL / 2);
+    assert_eq!(rx.try_recv(), Err(TryRecvError::Empty));
+    shared.note_live_instruments_at(seen(&[]), start + LIVE_INSTRUMENT_TTL);
+    assert_eq!(shared.snapshot().available_instruments, ["PERPL.SOLAUSDP"]);
+    let event = rx.try_recv().unwrap();
+    assert!(
+        event.contains(r#"{"available_instruments":["PERPL.SOLAUSDP"]}"#),
+        "{event}"
+    );
+    shared.note_live_instruments_at(seen(&[]), later + LIVE_INSTRUMENT_TTL);
+    assert!(shared.snapshot().available_instruments.is_empty());
+}
+
+/// Discovery reads every configured subject for its window and lists the
+/// instrument each envelope names, a heartbeat or a bad payload aside.
+#[test]
+fn discovery_lists_the_instruments_envelopes_name() {
+    use std::io::{BufRead, BufReader};
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let mut config = test_config();
+    config.nats_addr = listener.local_addr().unwrap().to_string();
+    let worker = std::thread::spawn(move || {
+        crate::nats::discover_live_instruments(&config, Duration::from_millis(500))
+    });
+    let (mut socket, _) = listener.accept().unwrap();
+    socket.write_all(b"INFO {}\r\n").unwrap();
+    let mut reader = BufReader::new(socket.try_clone().unwrap());
+    let mut read_line = || {
+        let mut line = String::new();
+        reader.read_line(&mut line).unwrap();
+        line.trim().to_owned()
+    };
+    assert!(read_line().starts_with("CONNECT "));
+    assert_eq!(read_line(), "SUB md.*.*.* 1");
+    assert_eq!(read_line(), "PING");
+    let payloads = [
+        json!({"exchange": "KURU", "instrument": "MONUSDC", "updates": []}),
+        json!({"exchange": "PERPL", "instrument": "PERPL.SOLAUSDP", "updates": [{"type": "Unknown"}]}),
+        json!({"packet_type": "Heartbeat", "exchange": "OKX", "instrument": "OKX.BTCUSDTP"}),
+        json!({"exchange": "OKX"}),
+        json!({"exchange": "KURU", "instrument": "MONUSDC", "updates": []}),
+    ];
+    for payload in payloads {
+        let payload = payload.to_string();
+        write!(
+            socket,
+            "MSG md.x.y.default 1 {}\r\n{payload}\r\n",
+            payload.len()
+        )
+        .unwrap();
+    }
+    assert_eq!(
+        worker.join().unwrap().unwrap(),
+        ["KURU.MONUSDC".to_owned(), "PERPL.SOLAUSDP".to_owned()].into()
+    );
 }
 
 #[test]

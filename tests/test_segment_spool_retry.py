@@ -6,6 +6,7 @@ from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
 
+from algo_trading.market_data.legacy_market import render_sidecar, sidecar_payload
 from algo_trading.market_data.metadata_db import ingest_segment_spool
 
 
@@ -18,6 +19,15 @@ class SegmentSpoolRetryTests(unittest.TestCase):
         self.spool = self.root / "spool"
         self.spool.mkdir()
         self.rows = []
+        market_dir = self.market / "perpl/order_events/1"
+        market_dir.mkdir(parents=True)
+        (market_dir / "legacy-market.json").write_text(
+            render_sidecar(
+                sidecar_payload(
+                    venue="perpl", instrument="PERPL.BTCAUSDP", market={"id": 1}, venue_config={}
+                )
+            )
+        )
 
     def event(self, name, *, exists=True):
         segment = self.market / "perpl/order_events/1/2026/09/19" / f"{name}_200.avro"
@@ -39,7 +49,6 @@ class SegmentSpoolRetryTests(unittest.TestCase):
             market_data_root=self.market,
             spool_root=self.spool,
             database_url="postgresql://user:pass@example.com/db",
-            include_default_configs=True,
             runner=runner or self.runner,
         )
 

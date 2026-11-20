@@ -1,4 +1,8 @@
 use super::*;
+use crate::onchain::resolve::{ResolveAt, listed_once};
+use crate::recorded_instruments::load_recorded;
+use algo_mm_venues::drake::{self as venue_drake, MarketDefinition};
+use algo_mm_venues::evm::market_definition::ensure_distinct_names;
 
 #[derive(Clone)]
 pub(super) struct Config {
@@ -6,8 +10,6 @@ pub(super) struct Config {
     pub(super) ws_rpc_url: String,
     pub(super) clickhouse_url: Option<String>,
     pub(super) trading_address: Address20,
-    pub(super) common_helper_address: Address20,
-    pub(super) platform_manager_address: Address20,
     /// Only `END_BLOCK`: a bounded run reads its logs from ClickHouse. The
     /// block range itself belongs to the shared on-chain `RunConfig`.
     pub(super) end_block: Option<u64>,
@@ -15,29 +17,29 @@ pub(super) struct Config {
     pub(super) write_end_ns: Option<i64>,
     pub(super) rpc_timeout_secs: u64,
     pub(super) snapshot_depth: u64,
-    pub(super) markets: Vec<MarketConfigSpec>,
+    pub(super) markets: Vec<MarketConfig>,
 }
 
 impl Config {
-    pub(super) fn from_env() -> Result<Self> {
-        let file_config = DrakeMarketDataConfigFile::load_from_env()?;
+    /// The recorder's settings, with the definition of every market its
+    /// recorded instruments file lists, resolved on chain. The config watcher
+    /// re-runs this whenever that file changes.
+    pub(super) async fn from_env() -> Result<Self> {
         let http_rpc_url = env_var_any(&["RPC_URL", "HTTP_RPC_URL"])
             .unwrap_or_else(|| "https://rpc.monad.xyz".to_string());
         let ws_rpc_url = env_var_any(&["RPC_WEBSOCKET_URL", "WS_RPC_URL", "ws_rpc_url"])
             .unwrap_or_else(|| "wss://rpc.monad.xyz".to_string());
         let clickhouse_url = env::var("CLICKHOUSE_URL").ok();
 
-        let contracts = file_config.contracts.unwrap_or_default();
+        // Protocol contracts, not market choices: Drake's mainnet deployment
+        // unless the environment points at another.
         let trading_address = env_var_any(&["DRAKE_TRADING_ADDRESS", "TRADING_ADDRESS"])
-            .or(contracts.trading)
             .unwrap_or_else(|| DEFAULT_TRADING_ADDRESS.to_string());
         let common_helper_address =
             env_var_any(&["DRAKE_COMMON_HELPER_ADDRESS", "COMMON_HELPER_ADDRESS"])
-                .or(contracts.common_helper)
                 .unwrap_or_else(|| DEFAULT_COMMON_HELPER_ADDRESS.to_string());
         let platform_manager_address =
             env_var_any(&["DRAKE_PLATFORM_MANAGER_ADDRESS", "PLATFORM_MANAGER_ADDRESS"])
-                .or(contracts.platform_manager)
                 .unwrap_or_else(|| DEFAULT_PLATFORM_MANAGER_ADDRESS.to_string());
 
         let end_block = env::var("END_BLOCK")
@@ -67,15 +69,20 @@ impl Config {
             .transpose()
             .context("invalid DRAKE_SNAPSHOT_DEPTH")?
             .unwrap_or(200);
-        let markets = parse_market_specs(file_config.markets)?;
+        let rpc = EvmRpcClient::new(http_rpc_url.clone(), None, rpc_timeout_secs)?;
+        let markets = resolve_markets(
+            &rpc,
+            &platform_manager_address,
+            &common_helper_address,
+            ResolveAt::from_env()?,
+        )
+        .await?;
 
         let config = Self {
             http_rpc_url,
             ws_rpc_url,
             clickhouse_url,
             trading_address: parse_address(&trading_address)?,
-            common_helper_address: parse_address(&common_helper_address)?,
-            platform_manager_address: parse_address(&platform_manager_address)?,
             end_block,
             write_start_ns,
             write_end_ns,
@@ -100,13 +107,70 @@ impl Config {
     }
 }
 
-#[derive(Clone)]
-pub(super) struct MarketConfigSpec {
-    pub(super) id: u64,
-    pub(super) symbol: String,
-    pub(super) order_book_address: Option<Address20>,
-    pub(super) price_scale: Option<Scale>,
-    pub(super) size_scale: Option<Scale>,
+/// One entry of the recorded instruments file: a market ID (`instId`). The
+/// instrument ID comes from the naming rule in `algo_mm_venues::drake`,
+/// never from the host.
+#[derive(Debug, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+struct RecordedMarket {
+    market_id: u64,
+}
+
+/// The markets the recorded instruments file lists, resolved on chain as of
+/// `at`.
+async fn resolve_markets(
+    rpc: &EvmRpcClient,
+    platform_manager: &str,
+    common_helper: &str,
+    at: ResolveAt,
+) -> Result<Vec<MarketConfig>> {
+    let ids = listed_once(
+        "Drake market ID",
+        load_recorded::<RecordedMarket>()?
+            .into_iter()
+            .map(|entry| entry.market_id)
+            .collect(),
+    )?;
+    let mut definitions: Vec<MarketDefinition> = Vec::with_capacity(ids.len());
+    for id in ids {
+        definitions.push(
+            at.resolve(
+                rpc,
+                &format!("Drake market {id}"),
+                move |views| async move {
+                    venue_drake::fetch_definition(&views, platform_manager, common_helper, id).await
+                },
+            )
+            .await?,
+        );
+    }
+    ensure_distinct_names(
+        venue_drake::VENUE,
+        definitions.iter().map(|definition| {
+            (
+                definition.instrument.as_str(),
+                definition.market_id.to_string(),
+            )
+        }),
+    )
+    .map_err(|error| anyhow!(error))?;
+    // Drake decodes sizes by a fixed scale its chain does not confirm, so
+    // replay and live consumers need each market's entry to scale it; refuse
+    // a market that has none rather than publish sizes they cannot read.
+    let catalog = crate::instrument_metadata::InstrumentMetadataCatalog::configured()?;
+    for definition in &definitions {
+        catalog.check_listed(&definition.instrument)?;
+    }
+    definitions
+        .iter()
+        .map(|definition| {
+            let mut market = MarketConfig::from_definition(definition)?;
+            market.definition = Some(
+                serde_json::to_string(definition).context("failed to encode a Drake definition")?,
+            );
+            Ok(market)
+        })
+        .collect()
 }
 
 #[derive(Clone)]
@@ -116,132 +180,20 @@ pub(super) struct MarketConfig {
     pub(super) order_book_address: Address20,
     pub(super) price_scale: Scale,
     pub(super) size_scale: Scale,
+    /// The resolved definition as JSON, for recorded segments' headers.
+    pub(super) definition: Option<String>,
 }
 
-#[derive(Default, Deserialize)]
-pub(super) struct DrakeMarketDataConfigFile {
-    #[serde(default)]
-    contracts: Option<DrakeContractsConfig>,
-    #[serde(default)]
-    pub(super) markets: Vec<DrakeMarketDataConfigMarket>,
-}
-
-impl DrakeMarketDataConfigFile {
-    fn load_from_env() -> Result<Self> {
-        let Some(path) =
-            env_var_any(&["DRAKE_MARKET_DATA_CONFIG", "MARKET_DATA_CONFIG"]).map(PathBuf::from)
-        else {
-            return Ok(Self::default());
-        };
-        let raw = fs::read_to_string(&path)
-            .with_context(|| format!("failed to read {}", path.display()))?;
-        serde_json::from_str(&raw).with_context(|| format!("failed to parse {}", path.display()))
-    }
-}
-
-#[derive(Default, Deserialize)]
-struct DrakeContractsConfig {
-    #[serde(default)]
-    trading: Option<String>,
-    #[serde(default, alias = "commonHelper")]
-    common_helper: Option<String>,
-    #[serde(default, alias = "platformManager")]
-    platform_manager: Option<String>,
-}
-
-#[derive(Deserialize)]
-pub(super) struct DrakeMarketDataConfigMarket {
-    #[serde(
-        alias = "market_id",
-        alias = "marketId",
-        alias = "inst_id",
-        alias = "instId"
-    )]
-    id: u64,
-    symbol: String,
-    #[serde(default, alias = "orderBookAddress")]
-    order_book_address: Option<String>,
-    #[serde(default, alias = "priceScale")]
-    price_scale: Option<String>,
-    #[serde(default, alias = "priceScaleNumerator")]
-    price_scale_numerator: Option<String>,
-    #[serde(default, alias = "priceScaleDenominator")]
-    price_scale_denominator: Option<String>,
-    #[serde(default, alias = "priceDecimals")]
-    price_decimals: Option<u32>,
-    #[serde(default, alias = "sizeScale")]
-    size_scale: Option<String>,
-    #[serde(default, alias = "sizeScaleNumerator")]
-    size_scale_numerator: Option<String>,
-    #[serde(default, alias = "sizeScaleDenominator")]
-    size_scale_denominator: Option<String>,
-    #[serde(default, alias = "sizeDecimals")]
-    size_decimals: Option<u32>,
-}
-
-pub(super) fn parse_market_specs(
-    markets: Vec<DrakeMarketDataConfigMarket>,
-) -> Result<Vec<MarketConfigSpec>> {
-    markets
-        .into_iter()
-        .map(|market| {
-            Ok(MarketConfigSpec {
-                id: market.id,
-                symbol: market.symbol,
-                order_book_address: market
-                    .order_book_address
-                    .as_deref()
-                    .map(parse_address)
-                    .transpose()?,
-                price_scale: parse_scale(
-                    "price",
-                    market.price_scale.as_deref(),
-                    market.price_scale_numerator.as_deref(),
-                    market.price_scale_denominator.as_deref(),
-                    market.price_decimals,
-                )?,
-                size_scale: parse_scale(
-                    "size",
-                    market.size_scale.as_deref(),
-                    market.size_scale_numerator.as_deref(),
-                    market.size_scale_denominator.as_deref(),
-                    market.size_decimals,
-                )?,
-            })
+impl MarketConfig {
+    /// The market a resolved definition describes.
+    pub(super) fn from_definition(definition: &MarketDefinition) -> Result<Self> {
+        Ok(Self {
+            id: definition.market_id,
+            symbol: definition.symbol().to_owned(),
+            order_book_address: parse_address(&definition.order_book_address)?,
+            price_scale: Scale::from_denominator(parse_decimal_biguint(&definition.price_scale)?)?,
+            size_scale: Scale::from_denominator(parse_decimal_biguint(&definition.size_scale)?)?,
+            definition: None,
         })
-        .collect()
-}
-
-fn parse_scale(
-    label: &str,
-    scale: Option<&str>,
-    numerator: Option<&str>,
-    denominator: Option<&str>,
-    decimals: Option<u32>,
-) -> Result<Option<Scale>> {
-    if let Some(scale) = scale {
-        if numerator.is_some() || denominator.is_some() || decimals.is_some() {
-            bail!("Drake {label}_scale cannot be combined with numerator/denominator/decimals");
-        }
-        return Ok(Some(Scale::from_denominator(parse_decimal_biguint(
-            scale,
-        )?)?));
     }
-    if numerator.is_some() || denominator.is_some() {
-        let numerator = numerator
-            .map(parse_decimal_biguint)
-            .transpose()?
-            .unwrap_or_else(|| BigUint::from(1u64));
-        let denominator = denominator
-            .map(parse_decimal_biguint)
-            .transpose()?
-            .with_context(|| format!("Drake {label}_scale_denominator missing"))?;
-        return Ok(Some(Scale::new(numerator, denominator)?));
-    }
-    if let Some(decimals) = decimals {
-        return Ok(Some(Scale::from_denominator(
-            BigUint::from(10u32).pow(decimals),
-        )?));
-    }
-    Ok(None)
 }

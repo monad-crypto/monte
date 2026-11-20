@@ -1,0 +1,10 @@
+{
+  "instrument": "OKX.MONUSDT",
+  "market": {
+    "category": "spot",
+    "inst_id": "MON-USDT"
+  },
+  "schema_version": 1,
+  "venue": "okx",
+  "venue_config": {}
+}

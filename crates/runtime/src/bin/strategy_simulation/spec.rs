@@ -15,8 +15,6 @@ struct RawSimulationSpec {
     #[serde(default)]
     strategy_path: Option<PathBuf>,
     market_data_root: PathBuf,
-    #[serde(default)]
-    market_data_config: Option<PathBuf>,
     instruments: Vec<InstrumentId>,
     start_ns: Timestamp,
     end_ns: Timestamp,
@@ -56,7 +54,6 @@ struct RawSimulationCaseSpec {
 pub(crate) struct SimulationSpec {
     pub(crate) strategy_cases: Vec<SimulationStrategyCaseSpec>,
     pub(crate) market_data_root: PathBuf,
-    pub(crate) market_data_config: Option<PathBuf>,
     pub(crate) instruments: Vec<InstrumentId>,
     pub(crate) start_ns: Timestamp,
     pub(crate) end_ns: Timestamp,
@@ -85,7 +82,6 @@ impl SimulationSpec {
         let spec = Self {
             strategy_cases,
             market_data_root: raw.market_data_root,
-            market_data_config: raw.market_data_config,
             instruments: raw.instruments,
             start_ns: raw.start_ns,
             end_ns: raw.end_ns,

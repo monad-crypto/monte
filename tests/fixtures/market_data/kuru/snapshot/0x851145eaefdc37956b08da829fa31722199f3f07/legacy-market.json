@@ -1,0 +1,10 @@
+{
+  "instrument": "KURU.XAUT0USDC",
+  "market": {
+    "address": "0x851145eaefdc37956b08da829fa31722199f3f07",
+    "symbol": "XAUt0/USDC"
+  },
+  "schema_version": 1,
+  "venue": "kuru",
+  "venue_config": {}
+}

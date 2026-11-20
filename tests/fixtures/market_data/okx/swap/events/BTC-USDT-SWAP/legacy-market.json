@@ -1,0 +1,10 @@
+{
+  "instrument": "OKX.BTCUSDTP",
+  "market": {
+    "category": "swap",
+    "inst_id": "BTC-USDT-SWAP"
+  },
+  "schema_version": 1,
+  "venue": "okx",
+  "venue_config": {}
+}

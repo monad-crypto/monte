@@ -21,11 +21,9 @@ from algo_trading.market_stats.hourly_market_stats_db import (
 )
 from algo_trading.market_data.catalog import (
     DEFAULT_CHANNEL,
-    MarketConfigIndex,
     UnresolvedMarketError,
     PartitionKey,
     Segment,
-    _catalog_config_paths,
     classify_partition,
     segment_from_path,
     write_manifest,
@@ -386,8 +384,6 @@ def write_local_segments_csv(
     data_prefix: str = "market-data/v1",
     status: str = "upload_pending",
     codec: str | None = None,
-    config_paths: list[str | Path] | None = None,
-    include_default_configs: bool = True,
     date: str | None = None,
 ) -> int:
     market_data_root = Path(market_data_root)
@@ -402,8 +398,6 @@ def write_local_segments_csv(
             data_prefix=data_prefix,
             status=status,
             codec=codec,
-            config_paths=config_paths or [],
-            include_default_configs=include_default_configs,
             date=date,
         ):
             writer.writerow(row)
@@ -417,20 +411,14 @@ def iter_local_segment_rows(
     data_prefix: str,
     status: str,
     codec: str | None,
-    config_paths: list[str | Path],
-    include_default_configs: bool,
     date: str | None = None,
 ) -> Iterable[dict[str, object]]:
-    config_index = MarketConfigIndex.from_paths(
-        _catalog_config_paths(config_paths, include_default_configs=include_default_configs)
-    )
     for path in sorted(market_data_root.rglob("*.avro")):
         if date and not _path_matches_date(path, date):
             continue
         segment = segment_from_path(
             market_data_root,
             path,
-            config_index,
             closed_only=True,
         )
         if segment is None:
@@ -453,16 +441,11 @@ def write_spool_segments_csv(
     data_prefix: str = "market-data/v1",
     status: str = "upload_pending",
     codec: str | None = None,
-    config_paths: list[str | Path] | None = None,
-    include_default_configs: bool = True,
 ) -> SpoolIngestBatch:
     market_data_root = Path(market_data_root)
     spool_root = Path(spool_root)
     output_path = Path(output_path)
     output_path.parent.mkdir(parents=True, exist_ok=True)
-    config_index = MarketConfigIndex.from_paths(
-        _catalog_config_paths(config_paths or [], include_default_configs=include_default_configs)
-    )
     event_paths = spool_event_paths(spool_root)
     imported_paths = []
     missing_events = []
@@ -482,7 +465,6 @@ def write_spool_segments_csv(
                 segment = segment_from_path(
                     market_data_root,
                     path,
-                    config_index,
                     closed_only=True,
                 )
                 if segment is None:
@@ -501,7 +483,7 @@ def write_spool_segments_csv(
                 )
                 continue
             except FileNotFoundError as error:
-                # Only a missing segment is recoverable, not a missing config or queue file.
+                # Only a missing segment is recoverable, not a missing queue file.
                 if error.filename is None or Path(error.filename).absolute() != path.absolute():
                     raise
                 missing_events.append(preserve_missing_event(spool_root, event_path, path, error))
@@ -552,9 +534,6 @@ def iter_manifest_segment_rows(
     status: str,
     codec: str | None,
 ) -> Iterable[dict[str, object]]:
-    config_index = MarketConfigIndex.from_paths(
-        _catalog_config_paths([], include_default_configs=True)
-    )
     for manifest_path in sorted(catalog_root.rglob("manifest.json")):
         manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
         exchange = str(manifest.get("exchange") or "").upper()
@@ -574,12 +553,14 @@ def iter_manifest_segment_rows(
             # The path, not the manifest, says which instrument a segment is.
             # Every venue resolves here: an allowlist grew one venue per commit
             # and silently trusted whichever ones it missed.
-            partition = classify_partition(tuple(Path(relative_path).parts[:-4]), config_index)
+            local_path = market_data_root / relative_path
+            partition = classify_partition(
+                tuple(Path(relative_path).parts[:-4]), segment_path=local_path
+            )
             if partition is None or partition[0].exchange != exchange:
                 raise ValueError(f"invalid {exchange} segment path in {manifest_path}: {relative_path}")
             instrument_id = partition[0].instrument_id
             venue_symbol = partition[0].instrument
-            local_path = market_data_root / relative_path
             yield {
                 "exchange": exchange,
                 "instrument_id": instrument_id,
@@ -649,8 +630,6 @@ def upsert_local_segments(
     data_prefix: str = "market-data/v1",
     status: str = "upload_pending",
     codec: str | None = None,
-    config_paths: list[str | Path] | None = None,
-    include_default_configs: bool = True,
     date: str | None = None,
     psql_bin: str = "psql",
     replace_table: bool = False,
@@ -668,8 +647,6 @@ def upsert_local_segments(
             data_prefix=data_prefix,
             status=status,
             codec=codec,
-            config_paths=config_paths or [],
-            include_default_configs=include_default_configs,
             date=date,
         )
         result = _run_upsert_csv(
@@ -693,8 +670,6 @@ def ingest_segment_spool(
     data_prefix: str = "market-data/v1",
     status: str = "upload_pending",
     codec: str | None = None,
-    config_paths: list[str | Path] | None = None,
-    include_default_configs: bool = True,
     psql_bin: str = "psql",
     runner: Runner | None = None,
 ) -> subprocess.CompletedProcess[str]:
@@ -711,8 +686,6 @@ def ingest_segment_spool(
             data_prefix=data_prefix,
             status=status,
             codec=codec,
-            config_paths=config_paths or [],
-            include_default_configs=include_default_configs,
         )
         if batch.row_count == 0:
             result = subprocess.CompletedProcess([psql_bin], 0, "", "")
@@ -963,8 +936,6 @@ def main(argv: list[str] | None = None) -> int:
             data_prefix=args.data_prefix,
             status=args.status,
             codec=args.codec,
-            config_paths=args.market_data_config,
-            include_default_configs=not args.no_default_configs,
             date=args.date,
             psql_bin=args.psql_bin,
             replace_table=args.replace_table,
@@ -1013,8 +984,6 @@ def main(argv: list[str] | None = None) -> int:
             data_prefix=args.data_prefix,
             status=args.status,
             codec=args.codec,
-            config_paths=args.market_data_config,
-            include_default_configs=not args.no_default_configs,
             psql_bin=args.psql_bin,
         )
         print(
@@ -1081,17 +1050,6 @@ def arg_parser() -> argparse.ArgumentParser:
     local.add_argument("--status", default="upload_pending")
     local.add_argument("--codec")
     local.add_argument("--date", help="limit scan to YYYY-MM-DD")
-    local.add_argument(
-        "--market-data-config",
-        action="append",
-        default=[],
-        help="exchange market-data config JSON; may be repeated",
-    )
-    local.add_argument(
-        "--no-default-configs",
-        action="store_true",
-        help="do not load checked-in crates/market_data/config/*.json files",
-    )
     local.add_argument("--psql-bin", default="psql")
     local.add_argument("--replace-table", action="store_true")
     spool = subparsers.add_parser(
@@ -1113,17 +1071,6 @@ def arg_parser() -> argparse.ArgumentParser:
     spool.add_argument("--data-prefix", default="market-data/v1")
     spool.add_argument("--status", default="upload_pending")
     spool.add_argument("--codec")
-    spool.add_argument(
-        "--market-data-config",
-        action="append",
-        default=[],
-        help="exchange market-data config JSON; may be repeated",
-    )
-    spool.add_argument(
-        "--no-default-configs",
-        action="store_true",
-        help="do not load checked-in crates/market_data/config/*.json files",
-    )
     spool.add_argument("--psql-bin", default="psql")
     export = subparsers.add_parser(
         "export-manifests",

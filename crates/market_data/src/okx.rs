@@ -2,24 +2,21 @@ use crate::background_avro_writer::BackgroundAvroWriter;
 use crate::config_refresh::{recv_refresh, spawn_config_watcher};
 use crate::level_events::{ArchivedTradeSide, Level, LevelChange, LevelPayload, TradeExtra};
 use crate::live_publish::{BestEffortNatsPublisher, LiveEnvelopeMeta, new_publisher_session_id};
+use crate::recorded_instruments::{RECORDED_INSTRUMENTS_ENV, load_recorded};
 use crate::recorder_common::{
     AvroCodecChoice, ShutdownSignal, env_var_any, now_timestamp_ns, optional_long_value,
     parse_decimal_f64, parse_segment_duration_env,
 };
 use crate::rotating_writer::{RotatingAvroWriter, RotatingWriterSpec};
 use algo_mm_core::Side;
-use anyhow::{Context, Result, anyhow, bail};
+use algo_mm_venues::okx;
+use anyhow::{Context, Result, anyhow, bail, ensure};
 use apache_avro::{Codec, Schema, types::Value};
 use dotenvy::dotenv;
 use futures_util::{Sink, SinkExt, StreamExt, future::try_join_all};
 use serde::Deserialize;
 use serde_json::{Value as JsonValue, json};
-use std::{
-    collections::HashMap,
-    env,
-    fs::{self},
-    path::PathBuf,
-};
+use std::{collections::HashMap, env, path::PathBuf};
 use tokio::time::{Duration, Instant, interval, sleep_until};
 use tokio_tungstenite::{
     connect_async,
@@ -35,7 +32,7 @@ const DEFAULT_BOOK_CHANNEL: &str = "books";
 pub async fn run_from_env() -> Result<()> {
     dotenv().ok();
 
-    let config = Config::from_env()?;
+    let config = Config::from_env().await?;
     // One writer per venue tree, or per category of it; a backfill uses its
     // own staging root. Claimed here rather than in `Config::from_env`, which
     // the config watcher re-runs: a second claim opens a second descriptor and
@@ -114,7 +111,7 @@ impl CategoryApp {
             });
         }
         if apps.is_empty() {
-            bail!("OKX config must contain at least one spot or swap market");
+            bail!("the recorded instruments list no OKX market");
         }
         Ok(apps)
     }
@@ -156,10 +153,9 @@ impl CategoryApp {
         let mut heartbeat = interval(Duration::from_secs(20));
         let mut rotate_tick = interval(Duration::from_secs(1));
         rotate_tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
-        let mut config_refresh = spawn_config_watcher(
-            &["OKX_MARKET_DATA_CONFIG", "MARKET_DATA_CONFIG"],
-            || async { Config::from_env() },
-        )?;
+        // Editing the recorded instruments file adds its new instruments.
+        let mut config_refresh =
+            spawn_config_watcher(&[RECORDED_INSTRUMENTS_ENV], Config::from_env)?;
         loop {
             tokio::select! {
                 _ = rotate_tick.tick() => {
@@ -414,8 +410,8 @@ impl MarketRuntime {
 
     fn publish_live_event(&self, event: OkxEvent, sequence_number: i64) {
         let meta = LiveEnvelopeMeta::new(
-            "OKX",
-            event.category.instrument_symbol(&event.symbol),
+            okx::VENUE,
+            self.config.instrument_symbol.clone(),
             sequence_number,
             &self.publisher_session_id,
             event.timestamp_ns,
@@ -446,12 +442,19 @@ struct Config {
 }
 
 impl Config {
-    fn from_env() -> Result<Self> {
+    /// The recorder's settings, with the definition of every instrument its
+    /// recorded instruments file lists, looked up on the instruments API. The
+    /// config watcher re-runs this whenever that file changes.
+    async fn from_env() -> Result<Self> {
         crate::avro_files::require_segment_spool()?;
-        let config_file = OkxMarketDataConfigFile::load_from_env()?;
-        let ws_url = env_var_any(&["OKX_WS_URL", "WS_URL"])
-            .or(config_file.websocket_url.clone())
-            .unwrap_or_else(|| DEFAULT_WS_URL.to_string());
+        let category = env_var_any(&["OKX_CATEGORY"])
+            .map(|value| OkxCategory::parse(&value))
+            .transpose()?;
+        let recorded = recorded_markets(category)?;
+        let ws_url =
+            env_var_any(&["OKX_WS_URL", "WS_URL"]).unwrap_or_else(|| DEFAULT_WS_URL.to_string());
+        let rest_url =
+            env_var_any(&["OKX_REST_URL"]).unwrap_or_else(|| okx::DEFAULT_REST_URL.to_string());
         let market_data_root = env_var_any(&["MARKET_DATA_ROOT", "DATA_DIR"])
             .map(PathBuf::from)
             .unwrap_or_else(|| PathBuf::from("data"));
@@ -475,26 +478,25 @@ impl Config {
             .transpose()?
             .unwrap_or_else(|| Duration::from_secs(5));
         let book_channel = env_var_any(&["OKX_BOOK_CHANNEL", "BOOK_CHANNEL"])
-            .or(config_file.book_channel.clone())
             .map(|value| parse_book_channel(&value))
             .transpose()?
             .unwrap_or_else(|| DEFAULT_BOOK_CHANNEL.to_string());
-        let category = env_var_any(&["OKX_CATEGORY"])
-            .map(|value| OkxCategory::parse(&value))
-            .transpose()?;
-        let markets = parse_markets(config_file)?
+        let http = reqwest::Client::builder()
+            .timeout(std::time::Duration::from_secs(30))
+            .build()
+            .context("failed to build the OKX REST client")?;
+        let definitions = okx::fetch_definitions(&http, &rest_url, &recorded)
+            .await
+            .map_err(|error| anyhow!(error))
+            .context("failed to resolve the recorded OKX instruments")?;
+        check_contract_values(
+            crate::instrument_metadata::InstrumentMetadataCatalog::configured()?,
+            &definitions,
+        )?;
+        let markets = definitions
             .into_iter()
-            .filter(|market| category.is_none_or(|category| market.category == category))
-            .collect::<Vec<_>>();
-        if markets.is_empty() {
-            match category {
-                Some(category) => bail!(
-                    "OKX config must contain at least one {} market",
-                    category.as_str()
-                ),
-                None => bail!("OKX config must contain at least one market"),
-            }
-        }
+            .map(MarketConfig::new)
+            .collect::<Result<Vec<_>>>()?;
         Ok(Self {
             ws_url,
             data_dir,
@@ -509,129 +511,80 @@ impl Config {
     }
 }
 
-#[derive(Clone, Deserialize)]
-struct OkxMarketDataConfigFile {
-    #[serde(default)]
-    websocket_url: Option<String>,
-    #[serde(default, alias = "bookChannel")]
-    book_channel: Option<String>,
-    #[serde(default)]
-    markets: Vec<OkxMarketDataConfigMarket>,
-}
-
-impl OkxMarketDataConfigFile {
-    fn load_from_env() -> Result<Self> {
-        let Some(path) =
-            env_var_any(&["OKX_MARKET_DATA_CONFIG", "MARKET_DATA_CONFIG"]).map(PathBuf::from)
-        else {
-            return Ok(Self {
-                websocket_url: None,
-                book_channel: None,
-                markets: default_markets(),
-            });
-        };
-        let raw = fs::read_to_string(&path)
-            .with_context(|| format!("failed to read {}", path.display()))?;
-        serde_json::from_str(&raw).with_context(|| format!("failed to parse {}", path.display()))
+/// Refuse a swap whose contract value `instrument-metadata.json` lacks or
+/// contradicts. Replay and live consumers scale a swap's sizes by that entry
+/// alone, so recording one without it would publish sizes no consumer can
+/// read, or reads wrongly.
+fn check_contract_values(
+    catalog: &crate::instrument_metadata::InstrumentMetadataCatalog,
+    definitions: &[okx::MarketDefinition],
+) -> Result<()> {
+    for definition in definitions {
+        if definition.contract_value.is_some() {
+            let contract_value = definition
+                .quantity_multiplier()
+                .map_err(|error| anyhow!(error))?;
+            catalog.check_contract_multiplier(&definition.instrument, contract_value)?;
+        }
     }
+    Ok(())
 }
 
-#[derive(Clone, Deserialize)]
-struct OkxMarketDataConfigMarket {
-    #[serde(default)]
-    category: Option<String>,
-    #[serde(default, alias = "instId")]
-    inst_id: Option<String>,
-    #[serde(default)]
-    symbol: Option<String>,
+/// The entries of the recorded instruments file: OKX instrument IDs, each
+/// once, all of `category` when this process records only one.
+fn recorded_markets(category: Option<OkxCategory>) -> Result<Vec<okx::MarketId>> {
+    let mut markets: Vec<okx::MarketId> = Vec::new();
+    for market in load_recorded::<okx::MarketId>()? {
+        let inst_id = &market.inst_id;
+        ensure!(
+            !inst_id.is_empty() && inst_id.trim() == inst_id,
+            "invalid OKX instrument ID {inst_id:?}"
+        );
+        ensure!(
+            !markets.contains(&market),
+            "OKX instrument {inst_id} is listed twice"
+        );
+        let kind = OkxCategory::of(okx::MarketKind::of(inst_id));
+        if let Some(category) = category {
+            ensure!(
+                kind == category,
+                "OKX_CATEGORY={} records no {} instrument {inst_id}; list it in the {} unit's \
+                 recorded instruments",
+                category.as_str(),
+                kind.as_str(),
+                kind.as_str()
+            );
+        }
+        markets.push(market);
+    }
+    Ok(markets)
 }
 
 #[derive(Clone)]
 struct MarketConfig {
     category: OkxCategory,
     inst_id: String,
+    /// Base and quote, as the archived `symbol` field holds them: `MONUSDT`
+    /// for `MON-USDT-SWAP`.
     symbol: String,
+    /// The part of the instrument ID after the dot: `MONUSDTP`.
+    instrument_symbol: String,
+    /// The market's definition, as each segment's `market_definition` header
+    /// holds it.
+    definition_json: String,
 }
 
-fn parse_markets(config: OkxMarketDataConfigFile) -> Result<Vec<MarketConfig>> {
-    config
-        .markets
-        .into_iter()
-        .map(|market| {
-            let category = market
-                .category
-                .as_deref()
-                .map(OkxCategory::parse)
-                .transpose()?
-                .unwrap_or(OkxCategory::Swap);
-            let inst_id = market.inst_id;
-            let symbol = market
-                .symbol
-                .or_else(|| inst_id.as_deref().map(normalize_symbol))
-                .unwrap_or_else(|| "MONUSDT".to_string());
-            let inst_id = inst_id.unwrap_or_else(|| category.inst_id_from_symbol(&symbol));
-            Ok(MarketConfig {
-                category,
-                inst_id: normalize_inst_id(&inst_id),
-                symbol: normalize_symbol(&symbol),
-            })
+impl MarketConfig {
+    fn new(definition: okx::MarketDefinition) -> Result<Self> {
+        Ok(Self {
+            category: OkxCategory::of(definition.kind),
+            inst_id: definition.inst_id.clone(),
+            symbol: format!("{}{}", definition.base, definition.quote),
+            instrument_symbol: definition.instrument_symbol().to_owned(),
+            definition_json: serde_json::to_string(&definition)
+                .context("failed to encode an OKX market definition")?,
         })
-        .collect()
-}
-
-fn default_markets() -> Vec<OkxMarketDataConfigMarket> {
-    vec![
-        OkxMarketDataConfigMarket {
-            category: Some("spot".to_string()),
-            inst_id: Some("MON-USDT".to_string()),
-            symbol: None,
-        },
-        OkxMarketDataConfigMarket {
-            category: Some("spot".to_string()),
-            inst_id: Some("BTC-USDT".to_string()),
-            symbol: None,
-        },
-        OkxMarketDataConfigMarket {
-            category: Some("spot".to_string()),
-            inst_id: Some("ETH-USDT".to_string()),
-            symbol: None,
-        },
-        OkxMarketDataConfigMarket {
-            category: Some("spot".to_string()),
-            inst_id: Some("SOL-USDT".to_string()),
-            symbol: None,
-        },
-        OkxMarketDataConfigMarket {
-            category: Some("spot".to_string()),
-            inst_id: Some("HYPE-USDT".to_string()),
-            symbol: None,
-        },
-        OkxMarketDataConfigMarket {
-            category: Some("swap".to_string()),
-            inst_id: Some("MON-USDT-SWAP".to_string()),
-            symbol: None,
-        },
-        OkxMarketDataConfigMarket {
-            category: Some("swap".to_string()),
-            inst_id: Some("BTC-USDT-SWAP".to_string()),
-            symbol: None,
-        },
-        OkxMarketDataConfigMarket {
-            category: Some("swap".to_string()),
-            inst_id: Some("ETH-USDT-SWAP".to_string()),
-            symbol: None,
-        },
-        OkxMarketDataConfigMarket {
-            category: Some("swap".to_string()),
-            inst_id: Some("SOL-USDT-SWAP".to_string()),
-            symbol: None,
-        },
-        OkxMarketDataConfigMarket {
-            category: Some("swap".to_string()),
-            inst_id: Some("HYPE-USDT-SWAP".to_string()),
-            symbol: None,
-        },
-    ]
+    }
 }
 
 fn parse_book_channel(value: &str) -> Result<String> {
@@ -672,25 +625,10 @@ impl OkxCategory {
         }
     }
 
-    fn instrument_symbol(self, symbol: &str) -> String {
-        match self {
-            Self::Spot => symbol.to_string(),
-            Self::Swap => format!("{symbol}P"),
-        }
-    }
-
-    fn inst_id_from_symbol(self, symbol: &str) -> String {
-        let normalized = normalize_symbol(symbol);
-        let inst_id = if normalized.ends_with("USDT") {
-            format!("{}-USDT", normalized.trim_end_matches("USDT"))
-        } else if normalized.ends_with("USD") {
-            format!("{}-USD", normalized.trim_end_matches("USD"))
-        } else {
-            normalized
-        };
-        match self {
-            Self::Spot => inst_id,
-            Self::Swap => format!("{inst_id}-SWAP"),
+    fn of(kind: okx::MarketKind) -> Self {
+        match kind {
+            okx::MarketKind::Spot => Self::Spot,
+            okx::MarketKind::Perp => Self::Swap,
         }
     }
 }
@@ -824,7 +762,11 @@ fn new_background(
                 ("symbol".to_string(), market.symbol.clone()),
                 (
                     "instrument".to_string(),
-                    format!("OKX.{}", market.category.instrument_symbol(&market.symbol)),
+                    format!("{}.{}", okx::VENUE, market.instrument_symbol),
+                ),
+                (
+                    "market_definition".to_string(),
+                    market.definition_json.clone(),
                 ),
                 ("schema_version".to_string(), "v1".to_string()),
             ],
@@ -920,76 +862,9 @@ fn normalize_inst_id(value: &str) -> String {
     value.trim().replace('_', "-").to_ascii_uppercase()
 }
 
-fn normalize_symbol(value: &str) -> String {
-    value
-        .trim()
-        .to_ascii_uppercase()
-        .trim_end_matches("-SWAP")
-        .replace(['/', '-', '_'], "")
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    const SPOT_AND_SWAP: &str = r#"{"markets": [
-        {"category": "spot", "symbol": "BTCUSDT"},
-        {"category": "swap", "symbol": "BTCUSDT"}
-    ]}"#;
-
-    /// Runs against one endpoint, as OKX serves both categories from one URL,
-    /// which closes the first connection after its subscribe and holds the
-    /// rest.
-    fn run_against(name: &str, category: Option<&str>) -> (PathBuf, usize, anyhow::Error) {
-        let runtime = tokio::runtime::Runtime::new().unwrap();
-        let socket = runtime.block_on(crate::test_env::venue_socket(1, 1));
-        let (root, result) = crate::test_env::run_recorder(
-            &runtime,
-            name,
-            "OKX_MARKET_DATA_CONFIG",
-            SPOT_AND_SWAP,
-            &[
-                ("OKX_WS_URL", Some(&socket.url)),
-                ("OKX_BOOK_CHANNEL", None),
-                ("OKX_CATEGORY", category),
-            ],
-            run_from_env,
-        );
-        let error = result.expect_err("a closed connection is an error");
-        let connections = socket.connections.load(std::sync::atomic::Ordering::SeqCst);
-        (root, connections, error)
-    }
-
-    /// One category's connection closing must end the process, not just that
-    /// category's loop, or the other keeps the process alive.
-    #[test]
-    fn a_close_frame_on_one_category_ends_the_recorder() {
-        let (root, _, error) = run_against("okx_close", None);
-        assert!(
-            error.to_string().contains("websocket closed by the venue"),
-            "{error:#}"
-        );
-        let _ = fs::remove_dir_all(root);
-    }
-
-    #[test]
-    fn a_category_recorder_connects_and_claims_only_its_category() {
-        let (root, connections, _) = run_against("okx_category", Some("perp"));
-        assert_eq!(connections, 1, "spot is another process's");
-        let venue = root.join("market_data").join("okx");
-        assert!(venue.join("swap").join(".writer.lock").exists());
-        assert!(!venue.join("spot").exists(), "nothing written for spot");
-        let _ = fs::remove_dir_all(root);
-    }
-
-    #[test]
-    fn reloading_config_does_not_reclaim_the_archive() {
-        crate::test_env::assert_reload_keeps_the_archive(
-            "okx",
-            &["OKX_MARKET_DATA_CONFIG", "MARKET_DATA_CONFIG"],
-            || Config::from_env().map(|config| config.data_dir),
-        );
-    }
 
     fn ws_book(bids: Vec<Vec<&str>>, asks: Vec<Vec<&str>>) -> WsBook {
         WsBook {
@@ -1207,3 +1082,7 @@ mod tests {
         }
     }
 }
+
+#[cfg(test)]
+#[path = "okx_recorder_tests.rs"]
+mod recorder_tests;

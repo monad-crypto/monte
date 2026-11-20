@@ -29,10 +29,7 @@ impl FeedReplay {
         let market_data =
             MarketDataEngine::from_signal_configs(&[], vec![instrument.clone()], &registry)?;
         let replay = HistoricalReplayRun::new(
-            HistoricalMarketDataReader::new(
-                Some(args.market_data_root.clone()),
-                args.market_data_config.clone(),
-            )?,
+            HistoricalMarketDataReader::new(Some(args.market_data_root.clone()))?,
             vec![instrument],
             start_ns,
             stop_ns,

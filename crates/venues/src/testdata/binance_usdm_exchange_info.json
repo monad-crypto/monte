@@ -1,0 +1,181 @@
+{
+ "timezone": "UTC",
+ "serverTime": 1795158861744,
+ "symbols": [
+  {
+   "symbol": "BTCUSDT",
+   "pair": "BTCUSDT",
+   "contractType": "PERPETUAL",
+   "status": "TRADING",
+   "baseAsset": "BTC",
+   "quoteAsset": "USDT",
+   "marginAsset": "USDT",
+   "pricePrecision": 2,
+   "quantityPrecision": 3,
+   "filters": [
+    {
+     "tickSize": "0.10",
+     "maxPrice": "4529764",
+     "minPrice": "556.80",
+     "filterType": "PRICE_FILTER"
+    },
+    {
+     "stepSize": "0.001",
+     "minQty": "0.001",
+     "filterType": "LOT_SIZE",
+     "maxQty": "1000"
+    }
+   ]
+  },
+  {
+   "symbol": "ETHUSDT",
+   "pair": "ETHUSDT",
+   "contractType": "PERPETUAL",
+   "status": "TRADING",
+   "baseAsset": "ETH",
+   "quoteAsset": "USDT",
+   "marginAsset": "USDT",
+   "pricePrecision": 2,
+   "quantityPrecision": 3,
+   "filters": [
+    {
+     "filterType": "PRICE_FILTER",
+     "minPrice": "39.86",
+     "tickSize": "0.01",
+     "maxPrice": "306177"
+    },
+    {
+     "minQty": "0.001",
+     "filterType": "LOT_SIZE",
+     "maxQty": "10000",
+     "stepSize": "0.001"
+    }
+   ]
+  },
+  {
+   "symbol": "SOLUSDT",
+   "pair": "SOLUSDT",
+   "contractType": "PERPETUAL",
+   "status": "TRADING",
+   "baseAsset": "SOL",
+   "quoteAsset": "USDT",
+   "marginAsset": "USDT",
+   "pricePrecision": 4,
+   "quantityPrecision": 2,
+   "filters": [
+    {
+     "filterType": "PRICE_FILTER",
+     "minPrice": "0.4200",
+     "tickSize": "0.0100",
+     "maxPrice": "6857"
+    },
+    {
+     "stepSize": "0.01",
+     "filterType": "LOT_SIZE",
+     "minQty": "0.01",
+     "maxQty": "1000000"
+    }
+   ]
+  },
+  {
+   "symbol": "USDCUSDT",
+   "pair": "USDCUSDT",
+   "contractType": "PERPETUAL",
+   "status": "TRADING",
+   "baseAsset": "USDC",
+   "quoteAsset": "USDT",
+   "marginAsset": "USDT",
+   "pricePrecision": 7,
+   "quantityPrecision": 0,
+   "filters": [
+    {
+     "filterType": "PRICE_FILTER",
+     "minPrice": "0.0000100",
+     "tickSize": "0.0000010",
+     "maxPrice": "200"
+    },
+    {
+     "stepSize": "1",
+     "filterType": "LOT_SIZE",
+     "maxQty": "10000000",
+     "minQty": "1"
+    }
+   ]
+  },
+  {
+   "symbol": "HYPEUSDT",
+   "pair": "HYPEUSDT",
+   "contractType": "PERPETUAL",
+   "status": "TRADING",
+   "baseAsset": "HYPE",
+   "quoteAsset": "USDT",
+   "marginAsset": "USDT",
+   "pricePrecision": 5,
+   "quantityPrecision": 2,
+   "filters": [
+    {
+     "maxPrice": "20000",
+     "tickSize": "0.00100",
+     "minPrice": "0.00100",
+     "filterType": "PRICE_FILTER"
+    },
+    {
+     "filterType": "LOT_SIZE",
+     "maxQty": "200000",
+     "stepSize": "0.01",
+     "minQty": "0.01"
+    }
+   ]
+  },
+  {
+   "symbol": "MONUSDT",
+   "pair": "MONUSDT",
+   "contractType": "PERPETUAL",
+   "status": "TRADING",
+   "baseAsset": "MON",
+   "quoteAsset": "USDT",
+   "marginAsset": "USDT",
+   "pricePrecision": 7,
+   "quantityPrecision": 0,
+   "filters": [
+    {
+     "tickSize": "0.0000100",
+     "maxPrice": "200",
+     "minPrice": "0.0000100",
+     "filterType": "PRICE_FILTER"
+    },
+    {
+     "stepSize": "1",
+     "minQty": "1",
+     "maxQty": "50000000",
+     "filterType": "LOT_SIZE"
+    }
+   ]
+  },
+  {
+   "symbol": "XAUTUSDT",
+   "pair": "XAUTUSDT",
+   "contractType": "PERPETUAL",
+   "status": "TRADING",
+   "baseAsset": "XAUT",
+   "quoteAsset": "USDT",
+   "marginAsset": "USDT",
+   "pricePrecision": 2,
+   "quantityPrecision": 3,
+   "filters": [
+    {
+     "tickSize": "0.01",
+     "minPrice": "0.01",
+     "maxPrice": "200000",
+     "filterType": "PRICE_FILTER"
+    },
+    {
+     "maxQty": "2000",
+     "minQty": "0.001",
+     "stepSize": "0.001",
+     "filterType": "LOT_SIZE"
+    }
+   ]
+  }
+ ]
+}

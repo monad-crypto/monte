@@ -63,9 +63,6 @@ class NowSignalSamplingTests(unittest.TestCase):
                 binary_path=os.environ.get("KURU2_TEST_SIGNAL_SAMPLING_BINARY"),
                 env={
                     "MARKET_DATA_ROOT": FIXTURES / "market_data",
-                    "KURU2_MARKET_DATA_CONFIG": (
-                        ROOT / "crates/market_data/config/kuru2-market-data.json"
-                    ),
                 },
             )
             expected = FIXTURES / f"{STEM}.csv"

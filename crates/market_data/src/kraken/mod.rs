@@ -40,8 +40,6 @@ use tokio_tungstenite::{
     tungstenite::{Error as WsError, Message},
 };
 
-pub(crate) use config::{market_dir, normalize_symbol};
-
 /// The venue as error messages name it.
 const VENUE: &str = "Kraken";
 /// Kraken sends a heartbeat every second a subscribed connection is
@@ -58,7 +56,7 @@ const MAX_CONSECUTIVE_MISMATCHES: u32 = 3;
 pub async fn run_from_env() -> Result<()> {
     dotenv().ok();
 
-    let config = Config::from_env()?;
+    let config = Config::from_env().await?;
     // One writer per venue tree; a backfill uses its own staging root. Claimed
     // here rather than in `Config::from_env`, which the config watcher re-runs:
     // a second claim opens a second descriptor and conflicts with our own lock.
@@ -123,9 +121,10 @@ impl App {
         rotate_tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
         let mut image_tick = interval(IMAGE_TICK);
         image_tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+        // Editing the recorded instruments file adds its new pairs.
         let mut config_refresh = spawn_config_watcher(
-            &["KRAKEN_MARKET_DATA_CONFIG", "MARKET_DATA_CONFIG"],
-            || async { Config::from_env() },
+            &[crate::recorded_instruments::RECORDED_INSTRUMENTS_ENV],
+            Config::from_env,
         )?;
         let mut last_message = Instant::now();
         loop {
@@ -651,6 +650,10 @@ fn new_background(
                 ("pair".to_string(), market.pair.clone()),
                 ("symbol".to_string(), market.symbol.clone()),
                 ("instrument".to_string(), market.instrument()),
+                (
+                    "market_definition".to_string(),
+                    market.definition_json.clone(),
+                ),
                 ("schema_version".to_string(), "v1".to_string()),
             ],
             recording_start_ns,

@@ -47,7 +47,6 @@ class HistoricalResearchConfig:
     remote: str | None = None
     data_prefix: str = "market-data/v1"
     catalog_prefix: str = "catalog/v1"
-    market_data_config_path: str | Path | None = None
     signal_sampling_binary_path: str | Path | Sequence[str | Path] | None = None
     rclone_bin: str = "rclone"
 
@@ -74,10 +73,6 @@ class HistoricalResearchConfig:
             remote=_optional_str(data.get("remote")),
             data_prefix=str(data.get("data_prefix", "market-data/v1")),
             catalog_prefix=str(data.get("catalog_prefix", "catalog/v1")),
-            market_data_config_path=_optional_path(
-                data.get("market_data_config_path"),
-                base_dir=base_dir,
-            ),
             signal_sampling_binary_path=_optional_command(data.get("signal_sampling_binary_path")),
             rclone_bin=str(data.get("rclone_bin", "rclone")),
         )
@@ -169,8 +164,6 @@ class HistoricalResearchClient:
         env: dict[str, str | Path] = {
             "MARKET_DATA_ROOT": self.config.market_data_root,
         }
-        if self.config.market_data_config_path is not None:
-            env["MARKET_DATA_CONFIG"] = self.config.market_data_config_path
 
         return SignalSampling.run_json(
             json.dumps(payload, separators=(",", ":")),

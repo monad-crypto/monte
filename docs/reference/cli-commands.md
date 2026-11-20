@@ -22,7 +22,6 @@ flags.
 | --- | --- | --- |
 | `PYTHONPATH=src` | Python scripts/tests | Makes the local `algo_trading` package importable without installing it. |
 | `MARKET_DATA_ROOT` | replay, signal sampling, viewer, stats | Local root containing normalized historical market-data files. |
-| `MARKET_DATA_CONFIG` | replay, signal sampling, viewer | Optional market-data config override. |
 | `SIGNAL_SAMPLING_ROOT` | `SignalSamplingSpec(name=...)` | Root for named sampling runs when `output_path` is omitted. |
 | `ALGO_MM_PROFILE=1` | profiling builds | Enables runtime profile output when the binary was built with the `profiling` feature. |
 | `RUST_LOG` | Rust binaries using logging | Optional log filtering. |
@@ -244,18 +243,19 @@ PYTHONPATH=src python3 scripts/market_data/backfill.py run \
   --start 2026-09-18T14:30:00Z \
   --end 2026-09-18T14:31:00Z \
   --market-data-root /data/market_data \
-  --config crates/market_data/config/databento-market-data.json \
   --segment-seconds 900
 ```
 
-Run the Drake recorder directly. `MARKET_DATA_ROOT` and
-`MARKET_DATA_SEGMENT_SPOOL` are required; `none` records without announcing
-segments:
+Run the Drake recorder directly. `MARKET_DATA_ROOT`,
+`MARKET_DATA_SEGMENT_SPOOL`, and `MARKET_DATA_RECORDED_INSTRUMENTS` are
+required; a spool of `none` records without announcing segments, and the
+recorded instruments file lists the market IDs to record:
 
 ```sh
-DRAKE_MARKET_DATA_CONFIG=crates/market_data/config/drake-market-data.json \
+echo '{"instruments": [{"market_id": 4}]}' > /tmp/drake-instruments.json
 MARKET_DATA_ROOT=/data/market_data \
 MARKET_DATA_SEGMENT_SPOOL=none \
+MARKET_DATA_RECORDED_INSTRUMENTS=/tmp/drake-instruments.json \
 cargo run -q -p algo-mm-market-data-recorder --bin drake_recorder
 ```
 

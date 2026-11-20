@@ -5,6 +5,7 @@
 //! resting order in place. Each request is one `execOrders` transaction that
 //! logs its failure instead of reverting.
 mod abi;
+pub mod definition;
 mod events;
 mod live;
 mod rpc;

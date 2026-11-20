@@ -1,0 +1,10 @@
+{
+  "instrument": "DATABENTO.SPY",
+  "market": {
+    "raw_symbol": "SPY",
+    "symbol": "SPY"
+  },
+  "schema_version": 1,
+  "venue": "databento",
+  "venue_config": {}
+}

@@ -100,6 +100,8 @@ How the system works, layer by layer from market data up to orders.
   - [Market Data Correctness](core-workflow/market-data-correctness.md)
   - [Market Stats](core-workflow/market-stats.md)
   - [Data Backfill](operations/data-backfill.md)
+  - [Market Sidecar Migration](operations/market-sidecar-migration.md): the
+    one-time move off checked-in market configs.
 
 ## Reference
 

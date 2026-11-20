@@ -1585,7 +1585,6 @@
     "100": [],
     "110": [],
     "20": [],
-    "30": [],
     "31": [],
     "40": [],
     "50": [],
@@ -2206,78 +2205,6 @@
           "snapshotBlockNumber": 1239,
           "snapshotTimestampNs": 1786633800000000000,
           "symbol": "ETHAUSDP"
-        }
-      }
-    ],
-    "30": [
-      {
-        "file": "1786633560000000000_1786633800000000000.avro",
-        "row": {
-          "asks": [],
-          "bids": [],
-          "lastBlockNumber": null,
-          "lastLogIndex": null,
-          "lastTransactionHash": null,
-          "marketId": 30,
-          "snapshotBlockNumber": 999,
-          "snapshotTimestampNs": 1786633560000000000,
-          "symbol": "SOLAUSDPV1"
-        }
-      },
-      {
-        "file": "1786633560000000000_1786633800000000000.avro",
-        "row": {
-          "asks": [],
-          "bids": [],
-          "lastBlockNumber": null,
-          "lastLogIndex": null,
-          "lastTransactionHash": null,
-          "marketId": 30,
-          "snapshotBlockNumber": 1059,
-          "snapshotTimestampNs": 1786633620000000000,
-          "symbol": "SOLAUSDPV1"
-        }
-      },
-      {
-        "file": "1786633560000000000_1786633800000000000.avro",
-        "row": {
-          "asks": [],
-          "bids": [],
-          "lastBlockNumber": null,
-          "lastLogIndex": null,
-          "lastTransactionHash": null,
-          "marketId": 30,
-          "snapshotBlockNumber": 1119,
-          "snapshotTimestampNs": 1786633680000000000,
-          "symbol": "SOLAUSDPV1"
-        }
-      },
-      {
-        "file": "1786633560000000000_1786633800000000000.avro",
-        "row": {
-          "asks": [],
-          "bids": [],
-          "lastBlockNumber": null,
-          "lastLogIndex": null,
-          "lastTransactionHash": null,
-          "marketId": 30,
-          "snapshotBlockNumber": 1179,
-          "snapshotTimestampNs": 1786633740000000000,
-          "symbol": "SOLAUSDPV1"
-        }
-      },
-      {
-        "file": "1786633560000000000_1786633800000000000.avro",
-        "row": {
-          "asks": [],
-          "bids": [],
-          "lastBlockNumber": null,
-          "lastLogIndex": null,
-          "lastTransactionHash": null,
-          "marketId": 30,
-          "snapshotBlockNumber": 1239,
-          "snapshotTimestampNs": 1786633800000000000,
-          "symbol": "SOLAUSDPV1"
         }
       }
     ],

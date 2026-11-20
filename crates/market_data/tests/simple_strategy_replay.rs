@@ -70,7 +70,7 @@ fn simple_strategy_replays_coinbase_valuation_and_kuru_orders() -> Result<()> {
     let mut engine =
         StrategyEngine::from_config(&config, &options, &SignalRegistry::with_builtins())?;
     let replay = HistoricalReplayRun::new(
-        HistoricalMarketDataReader::new(Some(fixture_root()), None)?,
+        HistoricalMarketDataReader::new(Some(fixture_root()))?,
         [coinbase_instrument, kuru_instrument],
         init_ns,
         end_ns,

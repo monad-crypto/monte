@@ -100,8 +100,12 @@ class MarketDataBackfillTests(unittest.TestCase):
                 ),
             )
             self.assertEqual(plan.writer_env["MARKET_DATA_ROOT"], str(plan.staging_market_data_root))
-            self.assertEqual(plan.writer_env["KURU_MARKET_DATA_CONFIG"], "/repo/crates/market_data/config/kuru-market-data.json")
-            self.assertEqual(plan.writer_env["MARKET_DATA_CONFIG"], plan.writer_env["KURU_MARKET_DATA_CONFIG"])
+            # The recorder resolves the markets the caller's recorded
+            # instruments file lists, and reads no checked-in config.
+            self.assertNotIn("KURU_MARKET_DATA_CONFIG", plan.writer_env)
+            self.assertNotIn("MARKET_DATA_CONFIG", plan.writer_env)
+            self.assertNotIn("MARKET_DATA_RECORDED_INSTRUMENTS", plan.writer_env)
+            self.assertNotIn("config_path", plan.to_dict())
             self.assertEqual(plan.writer_env["START_BLOCK"], "10")
             self.assertEqual(plan.writer_env["END_BLOCK"], "20")
             self.assertNotIn("FOLLOW", plan.writer_env)
@@ -137,10 +141,13 @@ class MarketDataBackfillTests(unittest.TestCase):
                     "perpl_recorder",
                 ),
             )
-            self.assertEqual(plan.writer_env["PERPL_MARKET_DATA_CONFIG"], "/repo/crates/market_data/config/perpl-market-data.json")
+            # The recorder resolves the markets the caller's recorded
+            # instruments file lists, and reads no checked-in config.
+            self.assertNotIn("PERPL_MARKET_DATA_CONFIG", plan.writer_env)
+            self.assertNotIn("MARKET_DATA_CONFIG", plan.writer_env)
             self.assertNotIn("FOLLOW", plan.writer_env)
 
-    def test_drake_plan_uses_drake_writer_and_config_env(self) -> None:
+    def test_drake_plan_uses_drake_writer_without_a_config(self) -> None:
         with TemporaryDirectory() as tmp:
             root = Path(tmp)
             request = BackfillRequest(
@@ -169,8 +176,8 @@ class MarketDataBackfillTests(unittest.TestCase):
                     "drake_recorder",
                 ),
             )
-            self.assertEqual(plan.writer_env["DRAKE_MARKET_DATA_CONFIG"], "/repo/crates/market_data/config/drake-market-data.json")
-            self.assertEqual(plan.writer_env["MARKET_DATA_CONFIG"], plan.writer_env["DRAKE_MARKET_DATA_CONFIG"])
+            self.assertNotIn("DRAKE_MARKET_DATA_CONFIG", plan.writer_env)
+            self.assertNotIn("MARKET_DATA_CONFIG", plan.writer_env)
             self.assertNotIn("FOLLOW", plan.writer_env)
 
     def test_databento_plan_uses_timestamp_only_backfill(self) -> None:
@@ -197,8 +204,9 @@ class MarketDataBackfillTests(unittest.TestCase):
             )
             self.assertIsNone(plan.replay_start_block)
             self.assertIsNone(plan.end_block)
-            self.assertEqual(plan.writer_env["DATABENTO_MARKET_DATA_CONFIG"], "/repo/crates/market_data/config/databento-market-data.json")
-            self.assertEqual(plan.writer_env["MARKET_DATA_CONFIG"], plan.writer_env["DATABENTO_MARKET_DATA_CONFIG"])
+            # The backfill resolves its own markets: no market config.
+            self.assertNotIn("DATABENTO_MARKET_DATA_CONFIG", plan.writer_env)
+            self.assertNotIn("MARKET_DATA_CONFIG", plan.writer_env)
             self.assertEqual(plan.writer_env["WRITE_START_NS"], "100")
             self.assertEqual(plan.writer_env["WRITE_END_NS"], "200")
             self.assertEqual(plan.writer_env["AVRO_CODEC"], "null")
@@ -206,6 +214,9 @@ class MarketDataBackfillTests(unittest.TestCase):
             self.assertNotIn("CHECKPOINT_PATH", plan.writer_env)
             self.assertNotIn("START_BLOCK", plan.writer_env)
             self.assertNotIn("END_BLOCK", plan.writer_env)
+            # The raw symbols to backfill come from the caller's recorded
+            # instruments file, which execution passes through unchanged.
+            self.assertNotIn("MARKET_DATA_RECORDED_INSTRUMENTS", plan.writer_env)
             self.assertTrue(plan.definition.writer_finalizes_segments)
 
     def test_databento_execute_skips_generic_finalizer(self) -> None:

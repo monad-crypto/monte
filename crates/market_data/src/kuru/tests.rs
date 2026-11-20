@@ -9,33 +9,6 @@ fn scale_rounding_matches_expected_examples() {
 }
 
 #[test]
-fn parses_market_data_config_markets() {
-    let config: KuruMarketDataConfigFile = serde_json::from_str(
-        r#"{
-          "markets": [
-            {
-              "symbol": "MON/USDC",
-              "address": "0x065c9d28e428a0db40191a54d33d5b7c71a9c394"
-            },
-            {
-              "symbol": "WETH/USDC",
-              "address": "0xa6aFD386135B7D41A6C40C525abC4A1019b0D132"
-            }
-          ]
-        }"#,
-    )
-    .unwrap();
-
-    let markets = market_configs_from_file(&config.markets).unwrap();
-    assert_eq!(markets.len(), 2);
-    assert_eq!(markets[0].symbol, "MON/USDC");
-    assert_eq!(
-        address_hex(&markets[1].address),
-        "0xa6afd386135b7d41a6c40c525abc4a1019b0d132"
-    );
-}
-
-#[test]
 fn decodes_flipped_order_created_as_order_created() {
     let data_words = abi_words(
         "0x\

@@ -27,6 +27,44 @@ TOPICS = {
 }
 
 
+# The collateral token and the one perpetual the scenario trades, as the
+# exchange's views report them, so the recorder can resolve market 10.
+COLLATERAL = '0x00000000efe302beaa2b3e6e1b18d08d69a9012a'
+MARKET_ID = 10
+
+
+def _word(value):
+    return f'{value:064x}'
+
+
+def _string(text):
+    data = text.encode().hex()
+    return _word(len(text)) + data.ljust(-(-len(data) // 64) * 64, '0')
+
+
+def _perpetual_info(symbol, price_decimals, lot_decimals):
+    # The tuple's offset, its 30-word head (name and symbol offsets, price and
+    # lot decimals, ..., the status at field 22, 4 for trading), then the two
+    # strings.
+    name = _string(f'{symbol} Perp')
+    head = [0] * 30
+    head[0] = 30 * 32
+    head[1] = 30 * 32 + len(name) // 2
+    head[2] = price_decimals
+    head[3] = lot_decimals
+    head[22] = 4
+    return '0x' + _word(32) + ''.join(map(_word, head)) + name + _string(symbol)
+
+
+# `eth_call` data (selector and arguments) to return data, per contract.
+VIEWS = {
+    (ADDRESS, '0x8bc5b3c5'): '0x' + _word(0) * 3 + _word(6) + COLLATERAL[2:].rjust(64, '0') + _word(0),
+    (ADDRESS, '0x00092cce' + _word(MARKET_ID)): _perpetual_info('MON', 6, 0),
+    (COLLATERAL, '0x95d89b41'): '0x' + _word(32) + _string('AUSD'),
+    (COLLATERAL, '0x313ce567'): '0x' + _word(6),
+}
+
+
 def logs():
     rows = []
     def emit(t, name, words):
@@ -118,6 +156,8 @@ def rpc_server():
                     'hash': f'0x{block:064x}',
                     'timestamp': hex(START+block-FIRST_BLOCK),
                 }
+            elif method == 'eth_call' and (params[0]['to'].lower(), params[0]['data'].lower()) in VIEWS:
+                result = VIEWS[(params[0]['to'].lower(), params[0]['data'].lower())]
             elif method == 'eth_getLogs':
                 f = params[0]
                 result = [r for r in rows if int(f['fromBlock'],16) <= int(r['blockNumber'],16) <= int(f['toBlock'],16)

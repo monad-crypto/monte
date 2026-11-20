@@ -1,0 +1,10 @@
+{
+  "instrument": "BYBIT.BTCUSDTP",
+  "market": {
+    "category": "linear",
+    "symbol": "BTCUSDT"
+  },
+  "schema_version": 1,
+  "venue": "bybit",
+  "venue_config": {}
+}

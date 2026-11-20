@@ -8,17 +8,38 @@ use algo_mm_venues::kuru2::packed::{
     BookRecord, BookRecordKind, Outcome, PassiveBand, TradeRecord,
 };
 
-fn checked_in_config() -> Kuru2Config {
-    Kuru2Config::load(
-        &std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("config/kuru2-market-data.json"),
-    )
-    .unwrap()
+/// Two real markets, as their definitions describe them.
+fn test_config() -> Kuru2Config {
+    let config: Kuru2Config = serde_json::from_value(serde_json::json!({"markets": [
+        {
+            "symbol": "MONUSDC",
+            "address": "0xc9dE998e272d59a19CEA3783C8dd44f87A86405D",
+            "base_decimals": 18,
+            "quote_decimals": 6,
+            "price_precision": 100_000_000,
+            "size_precision": "10000000000",
+            "tick_size": 100,
+            "passive_spread_ticks": 100
+        },
+        {
+            "symbol": "WETHUSDC",
+            "address": "0x8121EE960066e4344A213F9aC7502395502aEe7a",
+            "base_decimals": 18,
+            "quote_decimals": 6,
+            "price_precision": 10_000,
+            "size_precision": "10000000000",
+            "tick_size": 100,
+            "passive_spread_ticks": 100
+        }
+    ]}))
+    .unwrap();
+    config.validate().unwrap();
+    config
 }
 
 #[test]
-fn the_checked_in_config_is_valid_and_names_kuru2_instruments() {
-    let config = checked_in_config();
-    assert_eq!(config.markets.len(), 10);
+fn a_market_scales_prices_and_sizes_and_names_its_instrument() {
+    let config = test_config();
     let mon = &config.markets[0];
     assert_eq!(mon.instrument(), "KURU2.MONUSDC");
     assert_eq!(mon.base_size_multiplier(), 100_000_000);
@@ -28,7 +49,7 @@ fn the_checked_in_config_is_valid_and_names_kuru2_instruments() {
 
 #[test]
 fn config_rejects_a_size_precision_that_does_not_divide_the_base_unit() {
-    let mut market = checked_in_config().markets[0].clone();
+    let mut market = test_config().markets[0].clone();
     market.size_precision = "3".to_owned();
     assert!(market.validate().is_err());
     market.size_precision = "10000000000".to_owned();
@@ -195,7 +216,7 @@ fn recovery_reads_each_market_at_its_own_newest_snapshot() {
     use crate::onchain::SeedBlock;
 
     let dir = scratch("recover");
-    let markets = checked_in_config().markets[..2].to_vec();
+    let markets = test_config().markets[..2].to_vec();
     let snapshot = |ts: i64, block: i64, order_id: &str| StoredSnapshot {
         snapshot_timestamp_ns: ts,
         block_number: block,
@@ -255,7 +276,7 @@ fn recovery_reads_each_market_at_its_own_newest_snapshot() {
 #[test]
 fn every_market_is_fetched_in_one_log_filter() {
     use crate::onchain::OnchainVenue;
-    let config = checked_in_config();
+    let config = test_config();
     let expected: Vec<String> = config
         .markets
         .iter()
@@ -265,5 +286,5 @@ fn every_market_is_fetched_in_one_log_filter() {
     let filters = venue::Kuru2Venue::new(config, rpc).log_filters();
     assert_eq!(filters.len(), 1);
     assert_eq!(filters[0]["address"], serde_json::json!(expected));
-    assert_eq!(expected.len(), 10);
+    assert_eq!(expected.len(), 2);
 }

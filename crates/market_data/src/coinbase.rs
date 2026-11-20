@@ -2,25 +2,22 @@ use crate::background_avro_writer::BackgroundAvroWriter;
 use crate::config_refresh::{recv_refresh, spawn_config_watcher};
 use crate::level_events::{ArchivedTradeSide, Level, LevelChange, LevelPayload};
 use crate::live_publish::{BestEffortNatsPublisher, LiveEnvelopeMeta, new_publisher_session_id};
+use crate::recorded_instruments::{RECORDED_INSTRUMENTS_ENV, load_recorded};
 use crate::recorder_common::{
     AvroCodecChoice, ShutdownSignal, env_var_any, now_timestamp_ns, optional_long_value,
     parse_decimal_f64, parse_segment_duration_env,
 };
 use crate::rotating_writer::{RotatingAvroWriter, RotatingWriterSpec};
 use algo_mm_core::Side;
-use anyhow::{Context, Result, anyhow, bail};
+use algo_mm_venues::coinbase::{self, MarketDefinition};
+use anyhow::{Context, Result, anyhow, bail, ensure};
 use apache_avro::{Codec, Schema, types::Value};
 use chrono::DateTime;
 use dotenvy::dotenv;
 use futures_util::{Sink, SinkExt, StreamExt};
 use serde::Deserialize;
 use serde_json::{Value as JsonValue, json};
-use std::{
-    collections::HashMap,
-    env,
-    fs::{self},
-    path::PathBuf,
-};
+use std::{collections::HashMap, env, path::PathBuf};
 use tokio::time::{Duration, Instant, sleep_until};
 use tokio_tungstenite::{
     connect_async,
@@ -37,7 +34,7 @@ pub(crate) const TRADE_SIDE: ArchivedTradeSide = ArchivedTradeSide::Maker;
 pub async fn run_from_env() -> Result<()> {
     dotenv().ok();
 
-    let config = Config::from_env()?;
+    let config = Config::from_env().await?;
     // One writer per venue tree; a backfill uses its own staging root. Claimed
     // here rather than in `Config::from_env`, which the config watcher re-runs:
     // a second claim opens a second descriptor and conflicts with our own lock.
@@ -146,10 +143,9 @@ impl App {
             .map(|duration| Instant::now() + duration);
         let mut rotate_tick = tokio::time::interval(Duration::from_secs(1));
         rotate_tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
-        let mut config_refresh = spawn_config_watcher(
-            &["COINBASE_MARKET_DATA_CONFIG", "MARKET_DATA_CONFIG"],
-            || async { Config::from_env() },
-        )?;
+        // Editing the recorded instruments file adds its new products.
+        let mut config_refresh =
+            spawn_config_watcher(&[RECORDED_INSTRUMENTS_ENV], Config::from_env)?;
         loop {
             tokio::select! {
                 _ = rotate_tick.tick() => {
@@ -445,12 +441,16 @@ struct Config {
 }
 
 impl Config {
-    fn from_env() -> Result<Self> {
+    /// The recorder's settings, with the definition of every product its
+    /// recorded instruments file lists, looked up on the products API. The
+    /// config watcher re-runs this whenever that file changes.
+    async fn from_env() -> Result<Self> {
         crate::avro_files::require_segment_spool()?;
-        let config_file = CoinbaseMarketDataConfigFile::load_from_env()?;
+        let product_ids = recorded_product_ids()?;
         let ws_url = env_var_any(&["COINBASE_WS_URL", "WS_URL"])
-            .or(config_file.websocket_url.clone())
             .unwrap_or_else(|| DEFAULT_WS_URL.to_string());
+        let rest_url = env_var_any(&["COINBASE_REST_URL"])
+            .unwrap_or_else(|| coinbase::DEFAULT_REST_URL.to_string());
         let market_data_root = env_var_any(&["MARKET_DATA_ROOT", "DATA_DIR"])
             .map(PathBuf::from)
             .unwrap_or_else(|| PathBuf::from("data"));
@@ -473,10 +473,17 @@ impl Config {
             })
             .transpose()?
             .unwrap_or_else(|| Duration::from_secs(5));
-        let markets = parse_markets(config_file)?;
-        if markets.is_empty() {
-            bail!("Coinbase config must contain at least one market");
-        }
+        let http = reqwest::Client::builder()
+            .timeout(std::time::Duration::from_secs(30))
+            .build()
+            .context("failed to build the Coinbase REST client")?;
+        let markets = coinbase::fetch_definitions(&http, &rest_url, &product_ids)
+            .await
+            .map_err(|error| anyhow!(error))
+            .context("failed to resolve the recorded Coinbase products")?
+            .into_iter()
+            .map(MarketConfig::new)
+            .collect::<Result<Vec<_>>>()?;
         Ok(Self {
             ws_url,
             data_dir,
@@ -489,87 +496,49 @@ impl Config {
     }
 }
 
-#[derive(Clone, Deserialize)]
-struct CoinbaseMarketDataConfigFile {
-    #[serde(default)]
-    websocket_url: Option<String>,
-    #[serde(default)]
-    markets: Vec<CoinbaseMarketDataConfigMarket>,
+/// One entry of the recorded instruments file: a Coinbase product ID,
+/// `MON-USD`. The instrument ID comes from the naming rule in
+/// `algo_mm_venues::coinbase`, never from the host.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RecordedProduct {
+    product_id: String,
 }
 
-impl CoinbaseMarketDataConfigFile {
-    fn load_from_env() -> Result<Self> {
-        let Some(path) =
-            env_var_any(&["COINBASE_MARKET_DATA_CONFIG", "MARKET_DATA_CONFIG"]).map(PathBuf::from)
-        else {
-            return Ok(Self {
-                websocket_url: None,
-                markets: vec![
-                    CoinbaseMarketDataConfigMarket {
-                        product_id: Some("MON-USD".to_string()),
-                        symbol: Some("MONUSD".to_string()),
-                    },
-                    CoinbaseMarketDataConfigMarket {
-                        product_id: Some("BTC-USD".to_string()),
-                        symbol: Some("BTCUSD".to_string()),
-                    },
-                    CoinbaseMarketDataConfigMarket {
-                        product_id: Some("ETH-USD".to_string()),
-                        symbol: Some("ETHUSD".to_string()),
-                    },
-                    CoinbaseMarketDataConfigMarket {
-                        product_id: Some("SOL-USD".to_string()),
-                        symbol: Some("SOLUSD".to_string()),
-                    },
-                    CoinbaseMarketDataConfigMarket {
-                        product_id: Some("HYPE-USD".to_string()),
-                        symbol: Some("HYPEUSD".to_string()),
-                    },
-                    CoinbaseMarketDataConfigMarket {
-                        product_id: Some("USDT-USD".to_string()),
-                        symbol: Some("USDTUSD".to_string()),
-                    },
-                ],
-            });
-        };
-        let raw = fs::read_to_string(&path)
-            .with_context(|| format!("failed to read {}", path.display()))?;
-        serde_json::from_str(&raw).with_context(|| format!("failed to parse {}", path.display()))
+fn recorded_product_ids() -> Result<Vec<String>> {
+    let mut product_ids = Vec::new();
+    for RecordedProduct { product_id } in load_recorded::<RecordedProduct>()? {
+        ensure!(
+            !product_id.is_empty() && product_id.trim() == product_id,
+            "invalid Coinbase product ID {product_id:?}"
+        );
+        ensure!(
+            !product_ids.contains(&product_id),
+            "Coinbase product {product_id} is listed twice"
+        );
+        product_ids.push(product_id);
     }
-}
-
-#[derive(Clone, Deserialize)]
-struct CoinbaseMarketDataConfigMarket {
-    #[serde(default, alias = "productId")]
-    product_id: Option<String>,
-    #[serde(default)]
-    symbol: Option<String>,
+    Ok(product_ids)
 }
 
 #[derive(Clone)]
 struct MarketConfig {
     product_id: String,
     symbol: String,
+    /// The market's definition, as each segment's `market_definition` header
+    /// holds it.
+    definition_json: String,
 }
 
-fn parse_markets(config: CoinbaseMarketDataConfigFile) -> Result<Vec<MarketConfig>> {
-    config
-        .markets
-        .into_iter()
-        .filter_map(|market| {
-            let product_id = market
-                .product_id
-                .clone()
-                .or_else(|| market.symbol.as_deref().map(product_id_from_symbol))?;
-            let symbol = market
-                .symbol
-                .unwrap_or_else(|| normalize_symbol(&product_id));
-            Some(Ok(MarketConfig {
-                product_id: normalize_product_id(&product_id),
-                symbol: normalize_symbol(&symbol),
-            }))
+impl MarketConfig {
+    fn new(definition: MarketDefinition) -> Result<Self> {
+        Ok(Self {
+            product_id: definition.product_id.clone(),
+            symbol: definition.symbol().to_owned(),
+            definition_json: serde_json::to_string(&definition)
+                .context("failed to encode a Coinbase market definition")?,
         })
-        .collect()
+    }
 }
 
 #[derive(Clone)]
@@ -688,6 +657,10 @@ fn new_background(
                 ("exchange".to_string(), "coinbase".to_string()),
                 ("product_id".to_string(), market.product_id.clone()),
                 ("market_symbol".to_string(), market.symbol.clone()),
+                (
+                    "market_definition".to_string(),
+                    market.definition_json.clone(),
+                ),
                 ("schema_version".to_string(), "v1".to_string()),
             ],
             recording_start_ns,
@@ -752,135 +725,6 @@ fn normalize_product_id(value: &str) -> String {
     value.trim().replace('/', "-").to_ascii_uppercase()
 }
 
-fn normalize_symbol(value: &str) -> String {
-    value.replace(['/', '-', '_'], "").to_ascii_uppercase()
-}
-
-fn product_id_from_symbol(value: &str) -> String {
-    let normalized = value.trim().replace('/', "-").to_ascii_uppercase();
-    if normalized.contains('-') {
-        return normalized;
-    }
-
-    for quote in ["USDC", "USDT", "USD", "BTC", "ETH", "EUR", "GBP"] {
-        if let Some(base) = normalized.strip_suffix(quote) {
-            if !base.is_empty() {
-                return format!("{base}-{quote}");
-            }
-        }
-    }
-    normalized
-}
-
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::live_publish::{LiveMarketDataUpdate, LiveSide};
-
-    #[test]
-    fn reloading_config_does_not_reclaim_the_archive() {
-        crate::test_env::assert_reload_keeps_the_archive(
-            "coinbase",
-            &["COINBASE_MARKET_DATA_CONFIG", "MARKET_DATA_CONFIG"],
-            || Config::from_env().map(|config| config.data_dir),
-        );
-    }
-
-    #[test]
-    fn live_trade_carries_the_aggressor_side() {
-        // A sell-side maker was lifted: the aggressor bought.
-        let updates = CoinbasePayload::Trade {
-            side: Side::Sell,
-            price: 100.0,
-            size: 2.0,
-            trade_id: "1".to_string(),
-            extra: (),
-        }
-        .live_updates(TRADE_SIDE);
-        assert_eq!(
-            updates,
-            vec![LiveMarketDataUpdate::Trade {
-                side: LiveSide::Buy,
-                price: 100.0,
-                quantity: 2.0,
-                trade_id: Some("1".to_string()),
-            }]
-        );
-    }
-
-    fn sample_events() -> Vec<CoinbaseEvent> {
-        vec![
-            CoinbaseEvent {
-                timestamp_ns: 1_000,
-                received_timestamp_ns: 2_000,
-                product_id: "MON-USD".to_string(),
-                source_sequence: Some(42),
-                payload: CoinbasePayload::Snapshot {
-                    bids: vec![
-                        Level {
-                            price: 100.0,
-                            size: 2.0,
-                        },
-                        Level {
-                            price: 99.5,
-                            size: 0.25,
-                        },
-                    ],
-                    asks: vec![
-                        Level {
-                            price: 100.0,
-                            size: 2.0,
-                        },
-                        Level {
-                            price: 99.5,
-                            size: 0.25,
-                        },
-                    ],
-                },
-            },
-            CoinbaseEvent {
-                timestamp_ns: 1_000,
-                received_timestamp_ns: 2_000,
-                product_id: "MON-USD".to_string(),
-                source_sequence: Some(42),
-                payload: CoinbasePayload::L2Update {
-                    changes: vec![
-                        LevelChange {
-                            side: Side::Buy,
-                            price: 100.0,
-                            size: 0.0,
-                        },
-                        LevelChange {
-                            side: Side::Sell,
-                            price: 101.0,
-                            size: 3.5,
-                        },
-                    ],
-                },
-            },
-            CoinbaseEvent {
-                timestamp_ns: 1_000,
-                received_timestamp_ns: 2_000,
-                product_id: "MON-USD".to_string(),
-                source_sequence: Some(42),
-                payload: CoinbasePayload::Trade {
-                    side: Side::Sell,
-                    price: 100.5,
-                    size: 1.5,
-                    trade_id: "t1".to_string(),
-                    extra: (),
-                },
-            },
-        ]
-    }
-
-    #[test]
-    fn recorded_events_match_the_schema() {
-        let schema =
-            Schema::parse_str(include_str!("../schemas/coinbase_market_event.avsc")).unwrap();
-        for (sequence_number, event) in sample_events().into_iter().enumerate() {
-            let value = event.to_avro(sequence_number as i64);
-            assert!(value.validate(&schema), "{value:?}");
-        }
-    }
-}
+#[path = "coinbase_tests.rs"]
+mod tests;

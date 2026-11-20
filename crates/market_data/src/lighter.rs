@@ -2,24 +2,21 @@ use crate::background_avro_writer::BackgroundAvroWriter;
 use crate::config_refresh::{recv_refresh, spawn_config_watcher};
 use crate::level_events::{ArchivedTradeSide, Level, LevelChange, LevelPayload, TradeExtra};
 use crate::live_publish::{BestEffortNatsPublisher, LiveEnvelopeMeta, new_publisher_session_id};
+use crate::recorded_instruments::{RECORDED_INSTRUMENTS_ENV, load_recorded};
 use crate::recorder_common::{
     AvroCodecChoice, ShutdownSignal, env_var_any, now_timestamp_ns, optional_long_value,
     parse_decimal_f64, parse_segment_duration_env, timestamp_ms_to_ns,
 };
 use crate::rotating_writer::{RotatingAvroWriter, RotatingWriterSpec};
 use algo_mm_core::Side;
-use anyhow::{Context, Result, anyhow, bail};
+use algo_mm_venues::lighter::{self, MarketDefinition, MarketKind};
+use anyhow::{Context, Result, anyhow, bail, ensure};
 use apache_avro::{Codec, Schema, types::Value};
 use dotenvy::dotenv;
 use futures_util::{Sink, SinkExt, StreamExt};
 use serde::Deserialize;
 use serde_json::{Value as JsonValue, json};
-use std::{
-    collections::HashMap,
-    env,
-    fs::{self},
-    path::PathBuf,
-};
+use std::{collections::HashMap, env, path::PathBuf};
 use tokio::time::{Duration, Instant, interval, sleep_until};
 use tokio_tungstenite::{
     connect_async,
@@ -34,7 +31,7 @@ const DEFAULT_WS_URL: &str = "wss://mainnet.zklighter.elliot.ai/stream?readonly=
 pub async fn run_from_env() -> Result<()> {
     dotenv().ok();
 
-    let config = Config::from_env()?;
+    let config = Config::from_env().await?;
     // One writer per venue tree; a backfill uses its own staging root. Claimed
     // here rather than in `Config::from_env`, which the config watcher re-runs:
     // a second claim opens a second descriptor and conflicts with our own lock.
@@ -140,10 +137,9 @@ impl App {
         let mut heartbeat = interval(Duration::from_secs(30));
         let mut rotate_tick = interval(Duration::from_secs(1));
         rotate_tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
-        let mut config_refresh = spawn_config_watcher(
-            &["LIGHTER_MARKET_DATA_CONFIG", "MARKET_DATA_CONFIG"],
-            || async { Config::from_env() },
-        )?;
+        // Editing the recorded instruments file adds its new markets.
+        let mut config_refresh =
+            spawn_config_watcher(&[RECORDED_INSTRUMENTS_ENV], Config::from_env)?;
         loop {
             tokio::select! {
                 _ = rotate_tick.tick() => {
@@ -452,12 +448,16 @@ struct Config {
 }
 
 impl Config {
-    fn from_env() -> Result<Self> {
+    /// The recorder's settings, with the definition of every market its
+    /// recorded instruments file lists, looked up on `orderBooks`. The config
+    /// watcher re-runs this whenever that file changes.
+    async fn from_env() -> Result<Self> {
         crate::avro_files::require_segment_spool()?;
-        let config_file = LighterMarketDataConfigFile::load_from_env()?;
+        let market_indexes = recorded_market_indexes()?;
         let ws_url = env_var_any(&["LIGHTER_WS_URL", "WS_URL"])
-            .or(config_file.websocket_url.clone())
             .unwrap_or_else(|| DEFAULT_WS_URL.to_string());
+        let rest_url = env_var_any(&["LIGHTER_REST_URL"])
+            .unwrap_or_else(|| lighter::DEFAULT_REST_URL.to_string());
         let market_data_root = env_var_any(&["MARKET_DATA_ROOT", "DATA_DIR"])
             .map(PathBuf::from)
             .unwrap_or_else(|| PathBuf::from("data"));
@@ -480,10 +480,17 @@ impl Config {
             })
             .transpose()?
             .unwrap_or_else(|| Duration::from_secs(5));
-        let markets = parse_markets(config_file)?;
-        if markets.is_empty() {
-            bail!("Lighter config must contain at least one market");
-        }
+        let http = reqwest::Client::builder()
+            .timeout(std::time::Duration::from_secs(30))
+            .build()
+            .context("failed to build the Lighter REST client")?;
+        let markets = lighter::fetch_definitions(&http, &rest_url, &market_indexes)
+            .await
+            .map_err(|error| anyhow!(error))
+            .context("failed to resolve the recorded Lighter markets")?
+            .into_iter()
+            .map(MarketConfig::new)
+            .collect::<Result<Vec<_>>>()?;
         Ok(Self {
             ws_url,
             data_dir,
@@ -496,94 +503,63 @@ impl Config {
     }
 }
 
-#[derive(Clone, Deserialize)]
-struct LighterMarketDataConfigFile {
-    #[serde(default)]
-    websocket_url: Option<String>,
-    #[serde(default)]
-    markets: Vec<LighterMarketDataConfigMarket>,
+/// One entry of the recorded instruments file: a Lighter market index, `91`.
+/// The instrument ID comes from the naming rule in `algo_mm_venues::lighter`,
+/// never from the host.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RecordedMarket {
+    market_index: i64,
 }
 
-impl LighterMarketDataConfigFile {
-    fn load_from_env() -> Result<Self> {
-        let Some(path) =
-            env_var_any(&["LIGHTER_MARKET_DATA_CONFIG", "MARKET_DATA_CONFIG"]).map(PathBuf::from)
-        else {
-            return Ok(Self {
-                websocket_url: None,
-                markets: default_markets(),
-            });
-        };
-        let raw = fs::read_to_string(&path)
-            .with_context(|| format!("failed to read {}", path.display()))?;
-        serde_json::from_str(&raw).with_context(|| format!("failed to parse {}", path.display()))
+fn recorded_market_indexes() -> Result<Vec<i64>> {
+    let mut indexes = Vec::new();
+    for RecordedMarket { market_index } in load_recorded::<RecordedMarket>()? {
+        ensure!(
+            market_index >= 0,
+            "invalid Lighter market index {market_index}"
+        );
+        ensure!(
+            !indexes.contains(&market_index),
+            "Lighter market {market_index} is listed twice"
+        );
+        indexes.push(market_index);
     }
-}
-
-#[derive(Clone, Deserialize)]
-struct LighterMarketDataConfigMarket {
-    #[serde(default)]
-    market_type: Option<String>,
-    #[serde(default)]
-    symbol: Option<String>,
-    #[serde(default)]
-    market_index: Option<i64>,
+    Ok(indexes)
 }
 
 #[derive(Clone)]
 struct MarketConfig {
     market_type: LighterMarketType,
+    /// The market's directory and the `symbol` its rows carry: `MON`.
     symbol: String,
     market_index: i64,
+    /// The market's definition, as each segment's `market_definition` header
+    /// holds it.
+    definition_json: String,
 }
 
-fn parse_markets(config: LighterMarketDataConfigFile) -> Result<Vec<MarketConfig>> {
-    config
-        .markets
-        .into_iter()
-        .map(|market| {
-            let market_type = market
-                .market_type
-                .as_deref()
-                .map(LighterMarketType::parse)
-                .transpose()?
-                .unwrap_or(LighterMarketType::Perp);
-            let symbol = normalize_symbol(&market.symbol.unwrap_or_else(|| "MON".to_string()));
-            let market_index = market
-                .market_index
-                .ok_or_else(|| anyhow!("Lighter market {symbol} missing market_index"))?;
-            Ok(MarketConfig {
-                market_type,
-                symbol,
-                market_index,
-            })
+impl MarketConfig {
+    fn new(definition: MarketDefinition) -> Result<Self> {
+        let market_type = match definition.kind {
+            MarketKind::Perp => LighterMarketType::Perp,
+            MarketKind::Spot => LighterMarketType::Spot,
+        };
+        let symbol = definition.market_dir();
+        ensure!(
+            market_type.instrument_symbol(&symbol) == definition.symbol(),
+            "Lighter market {} is named {}, which its directory {symbol} does not give",
+            definition.market_index,
+            definition.instrument
+        );
+        Ok(Self {
+            market_type,
+            symbol,
+            market_index: definition.market_index,
+            definition_json: serde_json::to_string(&definition)
+                .context("failed to encode a Lighter market definition")?,
         })
-        .collect()
-}
-
-fn default_markets() -> Vec<LighterMarketDataConfigMarket> {
-    vec![
-        LighterMarketDataConfigMarket {
-            market_type: Some("perp".to_string()),
-            symbol: Some("MON".to_string()),
-            market_index: Some(91),
-        },
-        LighterMarketDataConfigMarket {
-            market_type: Some("perp".to_string()),
-            symbol: Some("BTC".to_string()),
-            market_index: Some(1),
-        },
-        LighterMarketDataConfigMarket {
-            market_type: Some("perp".to_string()),
-            symbol: Some("ETH".to_string()),
-            market_index: Some(0),
-        },
-        LighterMarketDataConfigMarket {
-            market_type: Some("perp".to_string()),
-            symbol: Some("SOL".to_string()),
-            market_index: Some(2),
-        },
-    ]
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -593,14 +569,6 @@ enum LighterMarketType {
 }
 
 impl LighterMarketType {
-    fn parse(value: &str) -> Result<Self> {
-        match value.trim().to_ascii_lowercase().as_str() {
-            "perp" | "perps" | "perpetual" | "perpetuals" => Ok(Self::Perp),
-            "spot" => Ok(Self::Spot),
-            other => bail!("unsupported Lighter market_type {other}"),
-        }
-    }
-
     fn as_str(self) -> &'static str {
         match self {
             Self::Perp => "perp",
@@ -773,6 +741,10 @@ fn new_background(
                         market.market_type.instrument_symbol(&market.symbol)
                     ),
                 ),
+                (
+                    "market_definition".to_string(),
+                    market.definition_json.clone(),
+                ),
                 ("schema_version".to_string(), "v1".to_string()),
             ],
             recording_start_ns,
@@ -837,137 +809,6 @@ fn timestamp_us_to_ns(value: i64) -> Result<i64> {
         .ok_or_else(|| anyhow!("Lighter microsecond timestamp overflows nanoseconds: {value}"))
 }
 
-fn normalize_symbol(value: &str) -> String {
-    value.replace(['/', '-', '_'], "").to_ascii_uppercase()
-}
-
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn reloading_config_does_not_reclaim_the_archive() {
-        crate::test_env::assert_reload_keeps_the_archive(
-            "lighter",
-            &["LIGHTER_MARKET_DATA_CONFIG", "MARKET_DATA_CONFIG"],
-            || Config::from_env().map(|config| config.data_dir),
-        );
-    }
-
-    #[test]
-    fn first_order_book_message_is_snapshot_even_when_labeled_update() {
-        assert!(should_treat_order_book_as_snapshot(
-            false,
-            Some("update/order_book")
-        ));
-    }
-
-    #[test]
-    fn initialized_order_book_update_is_delta() {
-        assert!(!should_treat_order_book_as_snapshot(
-            true,
-            Some("update/order_book")
-        ));
-    }
-
-    #[test]
-    fn non_update_order_book_message_is_snapshot() {
-        assert!(should_treat_order_book_as_snapshot(
-            true,
-            Some("subscribed/order_book")
-        ));
-        assert!(should_treat_order_book_as_snapshot(true, None));
-    }
-
-    fn sample_events() -> Vec<LighterEvent> {
-        vec![
-            LighterEvent {
-                timestamp_ns: 1_000,
-                received_timestamp_ns: 2_000,
-                market_type: LighterMarketType::Perp,
-                symbol: "MON".to_string(),
-                market_index: 9,
-                source_sequence: Some(42),
-                offset: Some(5),
-                begin_nonce: None,
-                payload: LighterPayload::Snapshot {
-                    bids: vec![
-                        Level {
-                            price: 100.0,
-                            size: 2.0,
-                        },
-                        Level {
-                            price: 99.5,
-                            size: 0.25,
-                        },
-                    ],
-                    asks: vec![
-                        Level {
-                            price: 100.0,
-                            size: 2.0,
-                        },
-                        Level {
-                            price: 99.5,
-                            size: 0.25,
-                        },
-                    ],
-                },
-            },
-            LighterEvent {
-                timestamp_ns: 1_000,
-                received_timestamp_ns: 2_000,
-                market_type: LighterMarketType::Perp,
-                symbol: "MON".to_string(),
-                market_index: 9,
-                source_sequence: Some(42),
-                offset: Some(5),
-                begin_nonce: None,
-                payload: LighterPayload::L2Update {
-                    changes: vec![
-                        LevelChange {
-                            side: Side::Buy,
-                            price: 100.0,
-                            size: 0.0,
-                        },
-                        LevelChange {
-                            side: Side::Sell,
-                            price: 101.0,
-                            size: 3.5,
-                        },
-                    ],
-                },
-            },
-            LighterEvent {
-                timestamp_ns: 1_000,
-                received_timestamp_ns: 2_000,
-                market_type: LighterMarketType::Perp,
-                symbol: "MON".to_string(),
-                market_index: 9,
-                source_sequence: Some(42),
-                offset: Some(5),
-                begin_nonce: None,
-                payload: LighterPayload::Trade {
-                    side: Side::Sell,
-                    price: 100.5,
-                    size: 1.5,
-                    trade_id: "t1".to_string(),
-                    extra: LighterTradeExtra {
-                        trade_type: "trade".to_string(),
-                        tx_hash: "0xabc".to_string(),
-                        is_maker_ask: true,
-                    },
-                },
-            },
-        ]
-    }
-
-    #[test]
-    fn recorded_events_match_the_schema() {
-        let schema =
-            Schema::parse_str(include_str!("../schemas/lighter_market_event.avsc")).unwrap();
-        for (sequence_number, event) in sample_events().into_iter().enumerate() {
-            let value = event.to_avro(sequence_number as i64);
-            assert!(value.validate(&schema), "{value:?}");
-        }
-    }
-}
+#[path = "lighter_tests.rs"]
+mod tests;

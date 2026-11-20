@@ -37,21 +37,13 @@ fn main() -> Result<()> {
     create_output_parent(&output_path)?;
 
     if args.trace_json {
-        let mut run = HistoricalSignalTraceRun::new(
-            config,
-            args.market_data_root,
-            args.market_data_config,
-            args.viewer_instruments,
-        )?;
+        let mut run =
+            HistoricalSignalTraceRun::new(config, args.market_data_root, args.viewer_instruments)?;
         let output = run.run_json(args.book_depth, args.viewer_instrument_depths)?;
         fs::write(&output_path, output)
             .with_context(|| format!("failed to write {}", output_path.display()))?;
     } else {
-        let mut run = HistoricalSignalSamplingRun::new(
-            config,
-            args.market_data_root,
-            args.market_data_config,
-        )?;
+        let mut run = HistoricalSignalSamplingRun::new(config, args.market_data_root)?;
         let file = File::create(&output_path)
             .with_context(|| format!("failed to create {}", output_path.display()))?;
         let mut writer = BufWriter::with_capacity(CSV_WRITE_BUFFER_BYTES, file);

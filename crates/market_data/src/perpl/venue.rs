@@ -39,6 +39,7 @@ fn market_key(config: &MarketConfig) -> MarketKey {
         dir: config.id.to_string(),
         instrument: format!("PERPL.{symbol}"),
         symbol,
+        definition: config.definition.clone(),
     }
 }
 

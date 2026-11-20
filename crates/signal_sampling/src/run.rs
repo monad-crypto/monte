@@ -26,7 +26,6 @@ impl HistoricalSignalSamplingRun {
     pub(crate) fn new(
         config: SignalSamplingConfig,
         market_data_root: Option<PathBuf>,
-        market_data_config: Option<PathBuf>,
     ) -> Result<Self> {
         let output_format = config.output_format.as_deref().unwrap_or("csv");
         if output_format != "csv" {
@@ -68,7 +67,7 @@ impl HistoricalSignalSamplingRun {
             signal_sampling
         };
         let replay = HistoricalReplayRun::new(
-            HistoricalMarketDataReader::new(market_data_root, market_data_config)?,
+            HistoricalMarketDataReader::new(market_data_root)?,
             instruments,
             init_ns,
             end_ns,

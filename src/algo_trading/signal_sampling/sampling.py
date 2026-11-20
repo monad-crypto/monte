@@ -353,7 +353,6 @@ def sampling_book_fields_from_market_data_to_csv(
     spec: SignalSamplingSpec,
     output_path: str | Path,
     market_data_root: str | Path | None = None,
-    market_data_config_path: str | Path | None = None,
     binary_path: str | Path | Sequence[str | Path] | None = None,
 ) -> subprocess.CompletedProcess[str]:
     payload = spec.to_dict()
@@ -363,8 +362,6 @@ def sampling_book_fields_from_market_data_to_csv(
     env: dict[str, str | Path] = {}
     if market_data_root is not None:
         env["MARKET_DATA_ROOT"] = market_data_root
-    if market_data_config_path is not None:
-        env["MARKET_DATA_CONFIG"] = market_data_config_path
 
     return SignalSampling.run_json(
         json.dumps(payload, separators=(",", ":")),

@@ -7,7 +7,9 @@ from pathlib import Path
 import subprocess
 from tempfile import TemporaryDirectory
 import unittest
+from unittest.mock import patch
 
+from algo_trading.deployment.recorded_instruments import NATIVE_ID_RECORDERS
 from algo_trading.deployment.hosts import HostDeployConfig, build_host_deploy_plan
 from algo_trading.deployment.services import (
     DeploymentConfig,
@@ -47,8 +49,7 @@ class DeploymentServicesTests(unittest.TestCase):
                     {
                         "name": "coinbase",
                         "binary": "coinbase_recorder",
-                        "config_env": "COINBASE_MARKET_DATA_CONFIG",
-                        "config_path": "/srv/algo-mm/config/coinbase.json",
+                        "instruments": [{"product_id": "MON-USD"}],
                         "extra_env": {"RUN_SECONDS": "60"},
                     }
                 ],
@@ -63,7 +64,7 @@ class DeploymentServicesTests(unittest.TestCase):
                 encoding="utf-8"
             )
             self.assertIn("ExecStart=/srv/algo-mm/target/release/coinbase_recorder", unit)
-            self.assertIn("Environment=COINBASE_MARKET_DATA_CONFIG=/srv/algo-mm/config/coinbase.json", unit)
+            self.assertNotIn("MARKET_DATA_CONFIG", unit)
             self.assertIn("Environment=MARKET_DATA_SEGMENT_SPOOL=/data/algo-mm-segment-spool", unit)
             self.assertIn("Environment=RUN_SECONDS=60", unit)
 
@@ -170,8 +171,7 @@ class DeploymentServicesTests(unittest.TestCase):
                             {
                                 "name": "okx",
                                 "binary": "okx_recorder",
-                                "config_env": "OKX_MARKET_DATA_CONFIG",
-                                "config_path": "/srv/algo-mm/config/okx.json",
+                                "instruments": [{"inst_id": "MON-USDT"}],
                                 "extra_env": {"OKX_CATEGORY": "spot"},
                             }
                         ],
@@ -231,6 +231,7 @@ class DeploymentServicesTests(unittest.TestCase):
                     {
                         "name": name,
                         "binary": "binance_recorder",
+                        "instruments": [{"category": "perp", "symbol": "BTCUSDT"}],
                         "extra_env": {"BINANCE_CATEGORY": "perp"},
                     }
                     for name in ("binance-perp", "binance-usdm")
@@ -242,6 +243,266 @@ class DeploymentServicesTests(unittest.TestCase):
 
         self.assertIn("binance-usdm and binance-perp both record binance_recorder perp", errors)
 
+    def test_config_requires_each_recorder_to_list_its_instruments(self) -> None:
+        recorder = {"name": "coinbase", "binary": "coinbase_recorder"}
+        for instruments in (
+            None,
+            [],
+            "all",
+            ["all"],
+            [{"product_id": "MON-USD"}, {"product_id": "MON-USD"}],
+            ["COINBASE.MONUSD"],
+            [{"product_id": " MON-USD"}],
+            [{"product_id": "MON-USD", "symbol": "MONUSD"}],
+            [{"coin": "MON"}],
+        ):
+            entry = dict(recorder) if instruments is None else {**recorder, "instruments": instruments}
+            with self.assertRaisesRegex(ValueError, "recorder coinbase: .*instrument"):
+                DeploymentConfig.from_dict({"repo_path": "/srv/algo-mm", "recorders": [entry]})
+
+    def test_hyperliquid_lists_coins_not_instrument_ids(self) -> None:
+        recorder = {"name": "hyperliquid", "binary": "hyperliquid_recorder"}
+        for instruments in (
+            ["HYPERLIQUID.MONUSDCP"],
+            [{"coin": ""}],
+            [{"coin": "MON", "symbol": "MONUSDCP"}],
+            [{"coin": "MON"}, {"coin": "MON"}],
+        ):
+            with self.assertRaisesRegex(ValueError, "recorder hyperliquid: .*instrument"):
+                DeploymentConfig.from_dict(
+                    {
+                        "repo_path": "/srv/algo-mm",
+                        "recorders": [{**recorder, "instruments": instruments}],
+                    }
+                )
+        config = DeploymentConfig.from_dict(
+            {
+                "repo_path": "/srv/algo-mm",
+                "recorders": [{**recorder, "instruments": [{"coin": "xyz:ANT"}, {"coin": "@107"}]}],
+            }
+        )
+        self.assertEqual(validate_deployment(config, repo_root="."), [])
+        with TemporaryDirectory() as tmp:
+            generate_deployment(config, tmp)
+            self.assertEqual(
+                json.loads(
+                    (Path(tmp) / "etc" / "recorded-instruments" / "hyperliquid.json").read_text(
+                        encoding="utf-8"
+                    )
+                ),
+                {"instruments": [{"coin": "xyz:ANT"}, {"coin": "@107"}]},
+            )
+
+    def test_resolving_recorders_take_their_venues_native_ids(self) -> None:
+        for binary, valid, invalid in (
+            ("coinbase_recorder", {"product_id": "MON-USD"}, {"product_id": 1}),
+            ("kraken_recorder", {"pair": "BTC/USD"}, {"pair": ""}),
+            ("lighter_recorder", {"market_index": 91}, {"market_index": "91"}),
+            ("databento_recorder", {"raw_symbol": "SPY"}, {"symbol": "SPY"}),
+            ("hellotrade_recorder", {"native_id": "BTC"}, {"native_id": "BTC "}),
+        ):
+            entry = {"name": "unit", "binary": binary}
+            config = DeploymentConfig.from_dict(
+                {"repo_path": "/srv/algo-mm", "recorders": [{**entry, "instruments": [valid]}]}
+            )
+            self.assertEqual(config.recorders[0].instruments, (valid,))
+            for instruments in ([invalid], [True] if binary == "lighter_recorder" else ["X.Y"]):
+                with self.subTest(binary=binary, instruments=instruments):
+                    with self.assertRaisesRegex(ValueError, "recorder unit: .*instrument"):
+                        DeploymentConfig.from_dict(
+                            {"repo_path": "/srv/algo-mm", "recorders": [{**entry, "instruments": instruments}]}
+                        )
+        with self.assertRaisesRegex(ValueError, "recorder unit: .*instrument"):
+            DeploymentConfig.from_dict(
+                {
+                    "repo_path": "/srv/algo-mm",
+                    "recorders": [
+                        {"name": "unit", "binary": "lighter_recorder", "instruments": [{"market_index": True}]}
+                    ],
+                }
+            )
+    def test_onchain_recorders_list_market_addresses_or_ids(self) -> None:
+        for binary, good, bad in (
+            ("kuru_recorder", {"market_address": "0x065c"}, {"address": "0x065c"}),
+            ("kuru2_recorder", {"market_address": "0xc9de"}, {"market_id": 1}),
+            ("crystal_recorder", {"market_address": "0x39fa"}, {"market_address": ""}),
+            ("perpl_recorder", {"market_id": 10}, {"market_id": "10"}),
+            ("drake_recorder", {"market_id": 4}, {"market_id": True}),
+        ):
+            recorder = {"name": "chain", "binary": binary}
+            for instruments in (["CHAIN.MONUSDC"], [bad], [good, good], [{**good, "symbol": "X"}]):
+                with self.assertRaisesRegex(ValueError, "recorder chain: .*instrument"):
+                    DeploymentConfig.from_dict(
+                        {
+                            "repo_path": "/srv/algo-mm",
+                            "recorders": [{**recorder, "instruments": instruments}],
+                        }
+                    )
+            config = DeploymentConfig.from_dict(
+                {"repo_path": "/srv/algo-mm", "recorders": [{**recorder, "instruments": [good]}]}
+            )
+            self.assertEqual(validate_deployment(config, repo_root="."), [], binary)
+
+    def test_config_rejects_recorded_instruments_in_extra_env(self) -> None:
+        with self.assertRaisesRegex(ValueError, "set the recorded instruments with instruments"):
+            DeploymentConfig.from_dict(
+                {
+                    "repo_path": "/srv/algo-mm",
+                    "recorders": [
+                        {
+                            "name": "coinbase",
+                            "binary": "coinbase_recorder",
+                            "instruments": [{"product_id": "MON-USD"}],
+                            "extra_env": {"MARKET_DATA_RECORDED_INSTRUMENTS": "/tmp/x.json"},
+                        }
+                    ],
+                }
+            )
+
+    def test_each_unit_carries_its_recorded_instruments(self) -> None:
+        config = DeploymentConfig.from_dict(
+            {
+                "repo_path": "/srv/algo-mm",
+                "recorders": [
+                    {
+                        "name": "kuru2",
+                        "binary": "kuru2_recorder",
+                        "instruments": [{"market_address": "0xc9de"}, {"market_address": "0xf2f7"}],
+                    },
+                    {
+                        "name": "coinbase",
+                        "binary": "coinbase_recorder",
+                        "instruments": [{"product_id": "MON-USD"}],
+                    },
+                ],
+            }
+        )
+        kuru2, coinbase = config.recorders
+
+        # Each unit points at its own file, so the list can grow without the
+        # variable growing.
+        for service in (kuru2, coinbase):
+            self.assertIn(
+                "Environment=MARKET_DATA_RECORDED_INSTRUMENTS="
+                f"/etc/algo-mm/recorded-instruments/{service.name}.json",
+                recorder_unit(config, service),
+            )
+        # The shared env file would override every unit's list.
+        self.assertNotIn("MARKET_DATA_RECORDED_INSTRUMENTS", env_example(config))
+
+        with TemporaryDirectory() as tmp:
+            written = generate_deployment(config, tmp)
+            instruments_dir = Path(tmp) / "etc" / "recorded-instruments"
+            self.assertIn(instruments_dir / "kuru2.json", written)
+            self.assertEqual(
+                json.loads((instruments_dir / "kuru2.json").read_text(encoding="utf-8")),
+                {"instruments": [{"market_address": "0xc9de"}, {"market_address": "0xf2f7"}]},
+            )
+            self.assertEqual(
+                sorted(path.name for path in instruments_dir.iterdir()),
+                ["coinbase.json", "kuru2.json"],
+            )
+
+    def test_an_entry_may_name_its_market_in_a_comment(self) -> None:
+        recorder = {"name": "kuru2", "binary": "kuru2_recorder"}
+        entry = {"market_address": "0xc9de", "comment": "KURU2.MONUSDC"}
+        config = DeploymentConfig.from_dict(
+            {"repo_path": "/srv/algo-mm", "recorders": [{**recorder, "instruments": [entry]}]}
+        )
+        # Written to the unit's file as is; the recorder ignores the comment.
+        self.assertEqual(config.recorders[0].instruments, (entry,))
+        for instruments in (
+            [{"market_address": "0xc9de", "comment": 1}],
+            [{"comment": "KURU2.MONUSDC"}],
+            # The same market twice, whatever its comments say.
+            [entry, {"market_address": "0xc9de", "comment": "other"}],
+        ):
+            with self.assertRaisesRegex(ValueError, "recorder kuru2: .*instrument"):
+                DeploymentConfig.from_dict(
+                    {"repo_path": "/srv/algo-mm", "recorders": [{**recorder, "instruments": instruments}]}
+                )
+
+    def test_every_recorder_lists_native_ids(self) -> None:
+        # A recorder without an entry shape lists nothing, and an instrument
+        # ID is no recorder's entry.
+        with self.assertRaisesRegex(ValueError, "recorder new: new_recorder has no .* add it to NATIVE_ID_RECORDERS"):
+            DeploymentConfig.from_dict(
+                {
+                    "repo_path": "/srv/algo-mm",
+                    "recorders": [{"name": "new", "binary": "new_recorder", "instruments": ["NEW.MONUSDC"]}],
+                }
+            )
+        for binary in NATIVE_ID_RECORDERS:
+            with self.subTest(binary=binary), self.assertRaisesRegex(ValueError, "invalid instrument"):
+                DeploymentConfig.from_dict(
+                    {
+                        "repo_path": "/srv/algo-mm",
+                        "recorders": [
+                            {
+                                "name": "unit",
+                                "binary": binary,
+                                "instruments": ["KURU.MONUSDC"],
+                                "extra_env": {f"{binary.split('_')[0].upper()}_CATEGORY": "spot"},
+                            }
+                        ],
+                    }
+                )
+
+    def test_category_recorders_list_their_venues_own_ids(self) -> None:
+        for binary, entries in (
+            ("binance_recorder", [{"category": "spot", "symbol": "BTCUSDT"}]),
+            ("bybit_recorder", [{"category": "linear", "symbol": "BTCUSDT"}]),
+            ("okx_recorder", [{"inst_id": "BTC-USDT-SWAP"}]),
+        ):
+            env = {"binance_recorder": "BINANCE_CATEGORY", "bybit_recorder": "BYBIT_CATEGORY",
+                   "okx_recorder": "OKX_CATEGORY"}[binary]
+            category = "spot" if binary == "binance_recorder" else "perp"
+            recorder = {"name": "unit", "binary": binary, "extra_env": {env: category}}
+            for refused in (
+                ["BINANCE.BTCUSDT"],
+                [{**entries[0], "instrument": "X.Y"}],
+                [{key: "" for key in entries[0]}],
+                [{key: f" {value}" for key, value in entries[0].items()}],
+                entries + entries,
+            ):
+                with self.assertRaisesRegex(ValueError, "recorder unit: .*instrument"):
+                    DeploymentConfig.from_dict(
+                        {"repo_path": "/srv/algo-mm", "recorders": [{**recorder, "instruments": refused}]}
+                    )
+            config = DeploymentConfig.from_dict(
+                {"repo_path": "/srv/algo-mm", "recorders": [{**recorder, "instruments": entries}]}
+            )
+            self.assertEqual(validate_deployment(config, repo_root="."), [], binary)
+
+    def test_validate_rejects_entries_of_the_other_category(self) -> None:
+        # The recorder would refuse to start on them.
+        recorders = [
+            ("binance-spot", "binance_recorder", "BINANCE_CATEGORY", "spot",
+             {"category": "perp", "symbol": "BTCUSDT"}),
+            ("bybit-spot", "bybit_recorder", "BYBIT_CATEGORY", "spot",
+             {"category": "linear", "symbol": "BTCUSDT"}),
+            ("okx-perp", "okx_recorder", "OKX_CATEGORY", "perp", {"inst_id": "BTC-USDT"}),
+        ]
+        config = DeploymentConfig.from_dict(
+            {
+                "repo_path": "/srv/algo-mm",
+                "recorders": [
+                    {"name": name, "binary": binary, "instruments": [entry],
+                     "extra_env": {env: category}}
+                    for name, binary, env, category, entry in recorders
+                ],
+            }
+        )
+
+        self.assertEqual(
+            validate_deployment(config, repo_root="."),
+            [
+                "binance-spot: a spot unit cannot record {'category': 'perp', 'symbol': 'BTCUSDT'}",
+                "bybit-spot: a spot unit cannot record {'category': 'linear', 'symbol': 'BTCUSDT'}",
+                "okx-perp: a perp unit cannot record {'inst_id': 'BTC-USDT'}",
+            ],
+        )
+
     def test_the_shared_env_file_leaves_the_category_to_each_unit(self) -> None:
         config = DeploymentConfig.from_dict(
             {
@@ -250,6 +511,7 @@ class DeploymentServicesTests(unittest.TestCase):
                     {
                         "name": f"binance-{category}",
                         "binary": "binance_recorder",
+                        "instruments": [{"category": category, "symbol": "BTCUSDT"}],
                         "extra_env": {"BINANCE_CATEGORY": category, "SEGMENT_SECONDS": "900"},
                     }
                     for category in ("spot", "perp")
@@ -379,7 +641,29 @@ class DeploymentServicesTests(unittest.TestCase):
                 ],
             )
 
+    def test_config_rejects_a_market_config_on_a_recorder(self) -> None:
+        # No recorder reads a market config; a stale host file must say so.
+        for key in ("config_env", "config_path"):
+            with self.assertRaisesRegex(ValueError, f"recorder coinbase: remove {key}"):
+                DeploymentConfig.from_dict(
+                    {
+                        "repo_path": "/srv/algo-mm",
+                        "recorders": [
+                            {
+                                "name": "coinbase",
+                                "binary": "coinbase_recorder",
+                                "instruments": [{"product_id": "MON-USD"}],
+                                key: "x",
+                            }
+                        ],
+                    }
+                )
+
     def test_validate_deployment_reports_missing_binary_and_config(self) -> None:
+        with patch.dict(NATIVE_ID_RECORDERS, {"missing_writer": {"market_id": int}}):
+            self._validate_deployment_reports_missing_binary_and_config()
+
+    def _validate_deployment_reports_missing_binary_and_config(self) -> None:
         config = DeploymentConfig.from_dict(
             {
                 "repo_path": "/srv/algo-mm",
@@ -397,12 +681,12 @@ class DeploymentServicesTests(unittest.TestCase):
                     {
                         "name": "bad",
                         "binary": "missing_writer",
-                        "config_env": "MISSING_CONFIG",
-                        "config_path": "/srv/algo-mm/crates/market_data/config/missing.json",
+                        "instruments": [{"market_id": 1}],
                     },
                     {
                         "name": "bad",
                         "binary": "coinbase_recorder",
+                        "instruments": [{"product_id": "MON-USD"}],
                     },
                 ],
             }
@@ -413,7 +697,6 @@ class DeploymentServicesTests(unittest.TestCase):
         self.assertTrue(any("rclone_remote" in error for error in errors))
         self.assertTrue(any("rclone_config_path" in error for error in errors))
         self.assertTrue(any("missing Rust writer binary source" in error for error in errors))
-        self.assertTrue(any("missing market-data config" in error for error in errors))
         self.assertTrue(any("duplicate recorder unit" in error for error in errors))
         self.assertTrue(any("output_format" in error for error in errors))
         self.assertTrue(any("database_upload" in error for error in errors))

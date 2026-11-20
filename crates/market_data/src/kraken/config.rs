@@ -2,10 +2,12 @@
 //! subscribe to, and where to connect and write.
 
 use super::book::Precision;
+use crate::recorded_instruments::load_recorded;
 use crate::recorder_common::{AvroCodecChoice, env_var_any, parse_segment_duration_env};
-use anyhow::{Context, Result, bail};
+use algo_mm_venues::kraken::{self, MarketDefinition};
+use anyhow::{Context, Result, anyhow, bail, ensure};
 use serde::Deserialize;
-use std::{collections::HashSet, env, fs, path::PathBuf};
+use std::{env, path::PathBuf};
 use tokio::time::Duration;
 
 const KRAKEN_DATA_DIR_NAME: &str = "kraken";
@@ -28,12 +30,16 @@ pub(super) struct Config {
 }
 
 impl Config {
-    pub(super) fn from_env() -> Result<Self> {
+    /// The recorder's settings, with the definition of every pair its
+    /// recorded instruments file lists, looked up on `AssetPairs`. The config
+    /// watcher re-runs this whenever that file changes.
+    pub(super) async fn from_env() -> Result<Self> {
         crate::avro_files::require_segment_spool()?;
-        let config_file = KrakenMarketDataConfigFile::load_from_env()?;
-        let ws_url = env_var_any(&["KRAKEN_WS_URL", "WS_URL"])
-            .or(config_file.websocket_url.clone())
-            .unwrap_or_else(|| DEFAULT_WS_URL.to_string());
+        let pairs = recorded_pairs()?;
+        let ws_url =
+            env_var_any(&["KRAKEN_WS_URL", "WS_URL"]).unwrap_or_else(|| DEFAULT_WS_URL.to_string());
+        let rest_url = env_var_any(&["KRAKEN_REST_URL"])
+            .unwrap_or_else(|| kraken::DEFAULT_REST_URL.to_string());
         let market_data_root = env_var_any(&["MARKET_DATA_ROOT", "DATA_DIR"])
             .map(PathBuf::from)
             .unwrap_or_else(|| PathBuf::from("data"));
@@ -49,15 +55,21 @@ impl Config {
             .ok()
             .map(|value| value.parse::<usize>().context("invalid KRAKEN_BOOK_DEPTH"))
             .transpose()?
-            .or(config_file.book_depth)
             .unwrap_or(DEFAULT_BOOK_DEPTH);
         if !BOOK_DEPTHS.contains(&book_depth) {
             bail!("Kraken book depth {book_depth} is not one of {BOOK_DEPTHS:?}");
         }
-        let markets = parse_markets(config_file)?;
-        if markets.is_empty() {
-            bail!("Kraken config must contain at least one market");
-        }
+        let http = reqwest::Client::builder()
+            .timeout(std::time::Duration::from_secs(30))
+            .build()
+            .context("failed to build the Kraken REST client")?;
+        let markets = kraken::fetch_definitions(&http, &rest_url, &pairs)
+            .await
+            .map_err(|error| anyhow!(error))
+            .context("failed to resolve the recorded Kraken pairs")?
+            .into_iter()
+            .map(MarketConfig::new)
+            .collect::<Result<Vec<_>>>()?;
         Ok(Self {
             ws_url,
             data_dir: market_data_root.join(KRAKEN_DATA_DIR_NAME),
@@ -70,6 +82,28 @@ impl Config {
     }
 }
 
+/// One entry of the recorded instruments file: a Kraken websocket v2 pair,
+/// `BTC/USD`. The instrument ID and the precisions come from the venue and
+/// the naming rule in `algo_mm_venues::kraken`, never from the host.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RecordedPair {
+    pair: String,
+}
+
+fn recorded_pairs() -> Result<Vec<String>> {
+    let mut pairs = Vec::new();
+    for RecordedPair { pair } in load_recorded::<RecordedPair>()? {
+        ensure!(
+            !pair.is_empty() && pair.trim() == pair,
+            "invalid Kraken pair {pair:?}"
+        );
+        ensure!(!pairs.contains(&pair), "Kraken pair {pair} is listed twice");
+        pairs.push(pair);
+    }
+    Ok(pairs)
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub(super) struct MarketConfig {
     /// Kraken's websocket v2 symbol, `USDC/USD`.
@@ -78,11 +112,25 @@ pub(super) struct MarketConfig {
     pub(super) symbol: String,
     /// The decimals Kraken quotes price and quantity to, which its book
     /// checksum is computed at: the instrument channel's `price_precision`
-    /// and `qty_precision`.
+    /// and `qty_precision`, which `AssetPairs` gives as `pair_decimals` and
+    /// `lot_decimals`.
     pub(super) precision: Precision,
+    /// The market's definition, as each segment's `market_definition` header
+    /// holds it.
+    pub(super) definition_json: String,
 }
 
 impl MarketConfig {
+    pub(super) fn new(definition: MarketDefinition) -> Result<Self> {
+        Ok(Self {
+            pair: definition.pair.clone(),
+            symbol: definition.symbol().to_owned(),
+            precision: Precision::new(definition.price_precision, definition.qty_precision)?,
+            definition_json: serde_json::to_string(&definition)
+                .context("failed to encode a Kraken market definition")?,
+        })
+    }
+
     pub(super) fn instrument(&self) -> String {
         format!("KRAKEN.{}", self.symbol)
     }
@@ -94,148 +142,56 @@ impl MarketConfig {
     }
 }
 
-pub(crate) fn market_dir(pair: &str) -> String {
+fn market_dir(pair: &str) -> String {
     pair.trim().to_ascii_uppercase().replace('/', "-")
-}
-
-#[derive(Clone, Deserialize)]
-pub(super) struct KrakenMarketDataConfigFile {
-    #[serde(default)]
-    websocket_url: Option<String>,
-    #[serde(default)]
-    book_depth: Option<usize>,
-    #[serde(default)]
-    markets: Vec<KrakenMarketDataConfigMarket>,
-}
-
-impl KrakenMarketDataConfigFile {
-    fn load_from_env() -> Result<Self> {
-        let Some(path) =
-            env_var_any(&["KRAKEN_MARKET_DATA_CONFIG", "MARKET_DATA_CONFIG"]).map(PathBuf::from)
-        else {
-            return Ok(Self {
-                websocket_url: None,
-                book_depth: None,
-                markets: default_markets(),
-            });
-        };
-        let raw = fs::read_to_string(&path)
-            .with_context(|| format!("failed to read {}", path.display()))?;
-        serde_json::from_str(&raw).with_context(|| format!("failed to parse {}", path.display()))
-    }
-}
-
-#[derive(Clone, Deserialize)]
-struct KrakenMarketDataConfigMarket {
-    pair: String,
-    #[serde(default)]
-    symbol: Option<String>,
-    price_precision: u32,
-    qty_precision: u32,
-}
-
-/// What a run with no config file records: the checked-in config's pairs.
-fn default_markets() -> Vec<KrakenMarketDataConfigMarket> {
-    let market = |pair: &str, symbol: &str, price_precision| KrakenMarketDataConfigMarket {
-        pair: pair.to_string(),
-        symbol: Some(symbol.to_string()),
-        price_precision,
-        qty_precision: 8,
-    };
-    vec![
-        market("USDC/USD", "USDCUSD", 4),
-        market("BTC/USD", "BTCUSD", 1),
-        market("ETH/USD", "ETHUSD", 2),
-    ]
-}
-
-fn parse_markets(config: KrakenMarketDataConfigFile) -> Result<Vec<MarketConfig>> {
-    let mut seen = HashSet::new();
-    config
-        .markets
-        .into_iter()
-        .map(|market| {
-            let pair = market.pair.trim().to_ascii_uppercase();
-            if !pair.contains('/') {
-                bail!("Kraken pair {pair} must be a websocket v2 symbol such as USDC/USD");
-            }
-            let symbol = normalize_symbol(market.symbol.as_deref().unwrap_or(&pair));
-            if !seen.insert(symbol.clone()) {
-                bail!("Kraken config lists {symbol} twice");
-            }
-            Ok(MarketConfig {
-                pair,
-                symbol,
-                precision: Precision::new(market.price_precision, market.qty_precision)?,
-            })
-        })
-        .collect()
-}
-
-pub(crate) fn normalize_symbol(value: &str) -> String {
-    value
-        .trim()
-        .to_ascii_uppercase()
-        .replace(['/', '-', '_'], "")
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use algo_mm_venues::kraken::AssetPair;
+    use std::collections::BTreeMap;
 
+    /// Each pair recorded before definitions, resolved as `AssetPairs` lists it,
+    /// keeps its instrument ID and archive directory. Kraken's websocket v2
+    /// spells Bitcoin `BTC`, which both follow; its REST `AssetPairs` still
+    /// says `XBT` in `wsname`, which neither reads.
     #[test]
-    fn reloading_config_does_not_reclaim_the_archive() {
-        crate::test_env::assert_reload_keeps_the_archive(
-            "kraken",
-            &["KRAKEN_MARKET_DATA_CONFIG", "MARKET_DATA_CONFIG"],
-            || Config::from_env().map(|config| config.data_dir),
-        );
-    }
-
-    /// Kraken's websocket v2 spells Bitcoin `BTC`, which the symbol and the
-    /// archive directory follow; its REST `AssetPairs` still says `XBT`.
-    #[test]
-    fn the_checked_in_config_records_the_three_spot_pairs() {
-        let raw = include_str!("../../config/kraken-market-data.json");
-        let markets = parse_markets(serde_json::from_str(raw).unwrap()).unwrap();
-        let market = |pair: &str, symbol: &str, price| MarketConfig {
-            pair: pair.to_string(),
-            symbol: symbol.to_string(),
-            precision: Precision::new(price, 8).unwrap(),
-        };
-        assert_eq!(
-            markets,
-            vec![
-                market("USDC/USD", "USDCUSD", 4),
-                market("BTC/USD", "BTCUSD", 1),
-                market("ETH/USD", "ETHUSD", 2),
-            ]
-        );
-        let described = markets
-            .iter()
-            .map(|market| (market.instrument(), market.market_dir()))
+    fn the_recorded_pairs_keep_their_names_and_directories() {
+        let listed: BTreeMap<String, AssetPair> = serde_json::from_value(serde_json::json!({
+            "USDC/USD": {"pair_decimals": 4, "lot_decimals": 8, "lot": "unit", "lot_multiplier": 1},
+            "BTC/USD": {"pair_decimals": 1, "lot_decimals": 8, "lot": "unit", "lot_multiplier": 1},
+            "ETH/USD": {"pair_decimals": 2, "lot_decimals": 8, "lot": "unit", "lot_multiplier": 1}
+        }))
+        .unwrap();
+        let pairs = ["USDC/USD", "BTC/USD", "ETH/USD"].map(str::to_owned);
+        let described = kraken::resolve(&pairs, &listed)
+            .unwrap()
+            .into_iter()
+            .map(|definition| {
+                let market = MarketConfig::new(definition).unwrap();
+                (market.instrument(), market.market_dir(), market.precision)
+            })
             .collect::<Vec<_>>();
         assert_eq!(
             described,
             vec![
-                ("KRAKEN.USDCUSD".to_string(), "USDC-USD".to_string()),
-                ("KRAKEN.BTCUSD".to_string(), "BTC-USD".to_string()),
-                ("KRAKEN.ETHUSD".to_string(), "ETH-USD".to_string()),
+                (
+                    "KRAKEN.USDCUSD".to_string(),
+                    "USDC-USD".to_string(),
+                    Precision::new(4, 8).unwrap()
+                ),
+                (
+                    "KRAKEN.BTCUSD".to_string(),
+                    "BTC-USD".to_string(),
+                    Precision::new(1, 8).unwrap()
+                ),
+                (
+                    "KRAKEN.ETHUSD".to_string(),
+                    "ETH-USD".to_string(),
+                    Precision::new(2, 8).unwrap()
+                ),
             ]
         );
-    }
-
-    /// A run with no config file records the same pairs.
-    #[test]
-    fn the_default_markets_match_the_checked_in_config() {
-        let raw = include_str!("../../config/kraken-market-data.json");
-        let checked_in = parse_markets(serde_json::from_str(raw).unwrap()).unwrap();
-        let defaults = parse_markets(KrakenMarketDataConfigFile {
-            websocket_url: None,
-            book_depth: None,
-            markets: default_markets(),
-        })
-        .unwrap();
-        assert_eq!(defaults, checked_in);
     }
 }

@@ -76,7 +76,6 @@ Options:
 | --- | --- |
 | `init_time` | Warm up Signals before the displayed start time. |
 | `market_data_root` | Override `MARKET_DATA_ROOT` for this run. |
-| `market_data_config_path` | Override `MARKET_DATA_CONFIG` for this run. |
 | `binary_path` | Use a prebuilt `signal_sampling` binary or command. |
 | `book_depth` | Book levels recorded for every book. If omitted, traded books get `traded_book_depth` (default 20) and the rest `reference_book_depth` (default 8). Traded books are those named by `traded_instruments`, else those in the simulation CSVs, else the first instrument. |
 | `actions_csv` | Overlay a strategy simulation's `actions.csv`. Fill rows load automatically from a sibling `responses.csv`, or failing that `fills.csv`. |

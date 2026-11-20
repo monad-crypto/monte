@@ -3,14 +3,12 @@ use crate::live_publish::{
     BestEffortNatsPublisher, LiveBookLevel, LiveEnvelopeMeta, LiveMarketDataUpdate,
     new_publisher_session_id,
 };
-use crate::recorder_common::{
-    AvroCodecChoice, ShutdownSignal, env_var_any, now_timestamp_ns, optional_long_value,
-    parse_segment_duration_env,
-};
+use crate::recorder_common::{ShutdownSignal, now_timestamp_ns, optional_long_value};
 use crate::rotating_writer::{RotatingAvroWriter, RotatingWriterSpec};
 use algo_mm_core::Side;
 use anyhow::{Context, Result, anyhow, bail};
 use apache_avro::{Codec, Schema as AvroSchema, types::Value};
+use config::{BackfillConfig, Config, MarketConfig, SymbolCheck, normalize_raw_symbol};
 use databento::{
     LiveClient,
     dbn::{
@@ -21,19 +19,13 @@ use databento::{
     live::Subscription,
 };
 use dotenvy::dotenv;
-use serde::Deserialize;
-use std::{
-    collections::HashMap,
-    env,
-    fs::{self},
-    io::Cursor,
-    path::PathBuf,
-};
+use std::{collections::HashMap, io::Cursor, path::PathBuf};
 use tokio::time::{Duration, Instant, interval, sleep_until};
 
-const DATABENTO_DATA_DIR_NAME: &str = "databento";
-const DEFAULT_DATASET: &str = "EQUS.MINI";
-const DEFAULT_BACKFILL_QUERY_CHUNK: Duration = Duration::from_secs(3 * 60 * 60);
+mod config;
+
+/// How long after the live session starts every raw symbol must be mapped.
+const SYMBOL_MAPPING_TIMEOUT: Duration = Duration::from_secs(60);
 
 pub async fn run_from_env() -> Result<()> {
     dotenv().ok();
@@ -151,6 +143,14 @@ impl App {
             .run_seconds
             .map(|duration| Instant::now() + duration);
         let mut symbol_map = PitSymbolMap::new();
+        let mut symbol_check = SymbolCheck::new(
+            self.config
+                .markets
+                .iter()
+                .map(|market| market.raw_symbol.as_str()),
+            &self.config.dataset,
+        );
+        let symbols_due = Instant::now() + SYMBOL_MAPPING_TIMEOUT;
         let mut rotate_tick = interval(Duration::from_secs(1));
         rotate_tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
 
@@ -158,6 +158,9 @@ impl App {
             tokio::select! {
                 _ = rotate_tick.tick() => {
                     self.close_expired_writers(now_timestamp_ns()?)?;
+                    if Instant::now() >= symbols_due {
+                        symbol_check.ensure_mapped()?;
+                    }
                 }
                 _ = shutdown.recv() => break,
                 _ = async {
@@ -176,6 +179,9 @@ impl App {
                     } else if let Some(trade) = record.get::<TradeMsg>() {
                         self.handle_trade(&symbol_map, trade)?;
                     } else {
+                        if !symbol_check.is_done() {
+                            symbol_check.on_record(&record)?;
+                        }
                         symbol_map.on_record(record).context("failed to update Databento symbol map")?;
                     }
                 }
@@ -348,7 +354,10 @@ impl BackfillApp {
             ("end", request_end_ns.to_string()),
         ];
         let response = client
-            .post("https://hist.databento.com/v0/timeseries.get_range")
+            .post(format!(
+                "{}/v0/timeseries.get_range",
+                self.config.historical_url.trim_end_matches('/')
+            ))
             .basic_auth(&self.config.api_key, Some(""))
             .form(&form)
             .send()
@@ -479,160 +488,6 @@ impl MarketRuntime {
         // packet.
         self.publisher.publish_envelope(meta, updates);
     }
-}
-
-#[derive(Clone)]
-struct Config {
-    dataset: String,
-    data_dir: PathBuf,
-    run_seconds: Option<Duration>,
-    segment_duration: Option<Duration>,
-    avro_codec: AvroCodecChoice,
-    markets: Vec<MarketConfig>,
-}
-
-impl Config {
-    fn from_env() -> Result<Self> {
-        crate::avro_files::require_segment_spool()?;
-        let config_file = DatabentoMarketDataConfigFile::load_from_env()?;
-        let dataset = env_var_any(&["DATABENTO_DATASET", "MARKET_DATA_DATASET"])
-            .or_else(|| config_file.dataset.clone())
-            .unwrap_or_else(|| DEFAULT_DATASET.to_string());
-        let market_data_root = env_var_any(&["MARKET_DATA_ROOT", "DATA_DIR"])
-            .map(PathBuf::from)
-            .unwrap_or_else(|| PathBuf::from("data"));
-        let data_dir = market_data_root.join(DATABENTO_DATA_DIR_NAME);
-        let run_seconds = env::var("RUN_SECONDS")
-            .or_else(|_| env::var("CAPTURE_SECONDS"))
-            .ok()
-            .map(|value| {
-                let secs: u64 = value.parse().context("invalid RUN_SECONDS")?;
-                Ok::<Duration, anyhow::Error>(Duration::from_secs(secs))
-            })
-            .transpose()?;
-        let segment_duration = parse_segment_duration_env()?;
-        let avro_codec = AvroCodecChoice::from_env()?;
-        let markets = parse_markets(config_file)?;
-        if markets.is_empty() {
-            bail!("Databento config must contain at least one market");
-        }
-        Ok(Self {
-            dataset,
-            data_dir,
-            run_seconds,
-            segment_duration,
-            avro_codec,
-            markets,
-        })
-    }
-}
-
-#[derive(Clone)]
-struct BackfillConfig {
-    dataset: String,
-    data_dir: PathBuf,
-    api_key: String,
-    write_start_ns: i64,
-    write_end_ns: i64,
-    query_chunk_ns: i64,
-    request_pad_ns: i64,
-    segment_duration: Option<Duration>,
-    avro_codec: AvroCodecChoice,
-    markets: Vec<MarketConfig>,
-}
-
-impl BackfillConfig {
-    fn from_env() -> Result<Self> {
-        let base = Config::from_env()?;
-        let api_key = env::var("DATABENTO_API_KEY").context("DATABENTO_API_KEY is required")?;
-        let write_start_ns = parse_i64_env("WRITE_START_NS")?;
-        let write_end_ns = parse_i64_env("WRITE_END_NS")?;
-        if write_start_ns < 0 {
-            bail!("WRITE_START_NS must be non-negative");
-        }
-        if write_start_ns >= write_end_ns {
-            bail!("WRITE_START_NS must be less than WRITE_END_NS");
-        }
-        let query_chunk_ns = parse_optional_duration_ns_env(
-            &["DATABENTO_BACKFILL_CHUNK_SECONDS", "BACKFILL_CHUNK_SECONDS"],
-            DEFAULT_BACKFILL_QUERY_CHUNK,
-        )?;
-        let request_pad_ns = parse_optional_duration_ns_env(
-            &[
-                "DATABENTO_BACKFILL_REQUEST_PAD_SECONDS",
-                "BACKFILL_REQUEST_PAD_SECONDS",
-            ],
-            Duration::from_secs(1),
-        )?;
-        Ok(Self {
-            dataset: base.dataset,
-            data_dir: base.data_dir,
-            api_key,
-            write_start_ns,
-            write_end_ns,
-            query_chunk_ns,
-            request_pad_ns,
-            segment_duration: base.segment_duration,
-            avro_codec: base.avro_codec,
-            markets: base.markets,
-        })
-    }
-}
-
-#[derive(Clone, Deserialize)]
-struct DatabentoMarketDataConfigFile {
-    #[serde(default)]
-    dataset: Option<String>,
-    #[serde(default)]
-    markets: Vec<DatabentoMarketDataConfigMarket>,
-}
-
-impl DatabentoMarketDataConfigFile {
-    fn load_from_env() -> Result<Self> {
-        let Some(path) =
-            env_var_any(&["DATABENTO_MARKET_DATA_CONFIG", "MARKET_DATA_CONFIG"]).map(PathBuf::from)
-        else {
-            return Ok(Self {
-                dataset: Some(DEFAULT_DATASET.to_string()),
-                markets: vec![DatabentoMarketDataConfigMarket {
-                    raw_symbol: Some("SPY".to_string()),
-                    symbol: Some("SPY".to_string()),
-                }],
-            });
-        };
-        let raw = fs::read_to_string(&path)
-            .with_context(|| format!("failed to read {}", path.display()))?;
-        serde_json::from_str(&raw).with_context(|| format!("failed to parse {}", path.display()))
-    }
-}
-
-#[derive(Clone, Deserialize)]
-struct DatabentoMarketDataConfigMarket {
-    #[serde(default, alias = "rawSymbol")]
-    raw_symbol: Option<String>,
-    #[serde(default)]
-    symbol: Option<String>,
-}
-
-#[derive(Clone, Debug)]
-struct MarketConfig {
-    raw_symbol: String,
-    symbol: String,
-}
-
-fn parse_markets(config: DatabentoMarketDataConfigFile) -> Result<Vec<MarketConfig>> {
-    Ok(config
-        .markets
-        .into_iter()
-        .filter_map(|market| {
-            let raw_symbol = market.raw_symbol.or(market.symbol.clone())?;
-            let symbol = market.symbol.unwrap_or_else(|| raw_symbol.clone());
-            Some(MarketConfig {
-                raw_symbol: normalize_raw_symbol(&raw_symbol),
-                symbol: normalize_instrument_symbol(&symbol),
-            })
-        })
-        .collect::<Vec<_>>())
 }
 
 #[derive(Clone)]
@@ -792,6 +647,10 @@ fn writer_spec(
             ("exchange".to_string(), "databento".to_string()),
             ("raw_symbol".to_string(), market.raw_symbol.clone()),
             ("market_symbol".to_string(), market.symbol.clone()),
+            (
+                "market_definition".to_string(),
+                market.definition_json.clone(),
+            ),
             ("schema_version".to_string(), "v1".to_string()),
         ],
         recording_start_ns,
@@ -820,29 +679,6 @@ fn new_background(
             segment_duration,
         ),
     )
-}
-
-fn parse_i64_env(name: &str) -> Result<i64> {
-    env::var(name)
-        .with_context(|| format!("{name} is required"))?
-        .parse()
-        .with_context(|| format!("invalid {name}"))
-}
-
-fn parse_optional_duration_ns_env(names: &[&str], default: Duration) -> Result<i64> {
-    let duration = env_var_any(names)
-        .map(|value| {
-            let secs: u64 = value
-                .parse()
-                .with_context(|| format!("invalid {}", names[0]))?;
-            if secs == 0 {
-                bail!("{} must be greater than zero", names[0]);
-            }
-            Ok::<Duration, anyhow::Error>(Duration::from_secs(secs))
-        })
-        .transpose()?
-        .unwrap_or(default);
-    Ok(duration.as_nanos().min(i64::MAX as u128) as i64)
 }
 
 fn ns_u64_to_i64(value: u64, field: &str) -> Result<i64> {
@@ -954,13 +790,6 @@ fn finite_positive_level(price: f64, size: f64) -> Option<LiveBookLevel> {
     (price.is_finite() && size > 0.0).then(|| LiveBookLevel::new(price, size))
 }
 
-fn normalize_raw_symbol(value: &str) -> String {
-    value.trim().to_ascii_uppercase()
-}
-
-fn normalize_instrument_symbol(value: &str) -> String {
-    value
-        .trim()
-        .replace(['/', '-', '_', '.'], "")
-        .to_ascii_uppercase()
-}
+#[cfg(test)]
+#[path = "databento_tests.rs"]
+mod tests;

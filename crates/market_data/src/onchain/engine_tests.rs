@@ -78,6 +78,7 @@ fn market_key(dir: &str) -> MarketKey {
         dir: dir.into(),
         instrument: format!("FAKE.{}", dir.to_ascii_uppercase()),
         symbol: dir.to_ascii_uppercase(),
+        definition: None,
     }
 }
 

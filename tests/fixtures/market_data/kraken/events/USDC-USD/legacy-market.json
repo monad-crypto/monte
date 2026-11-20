@@ -1,0 +1,12 @@
+{
+  "instrument": "KRAKEN.USDCUSD",
+  "market": {
+    "pair": "USDC/USD",
+    "price_precision": 4,
+    "qty_precision": 8,
+    "symbol": "USDCUSD"
+  },
+  "schema_version": 1,
+  "venue": "kraken",
+  "venue_config": {}
+}

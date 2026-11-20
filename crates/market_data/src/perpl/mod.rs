@@ -124,9 +124,9 @@ type Hash32 = [u8; 32];
 /// which market held it back. The resume point is the oldest `last_position`
 /// across configured markets, so one market with a stale or degenerate
 /// snapshot decides it for all of them, and that is invisible from outside.
-pub fn explain_seed_from_env() -> Result<()> {
+pub async fn explain_seed_from_env() -> Result<()> {
     dotenv().ok();
-    let config = Config::from_env()?;
+    let config = Config::from_env().await?;
     let root =
         PathBuf::from(std::env::var("MARKET_DATA_ROOT").context("MARKET_DATA_ROOT is required")?);
     println!("perpl seed report, root {}", root.display());
@@ -175,7 +175,7 @@ pub fn explain_seed_from_env() -> Result<()> {
 /// can gate on it.
 pub async fn verify_snapshots_from_env() -> Result<()> {
     dotenv().ok();
-    let config = Config::from_env()?;
+    let config = Config::from_env().await?;
     let root =
         PathBuf::from(std::env::var("MARKET_DATA_ROOT").context("MARKET_DATA_ROOT is required")?);
     let samples = match std::env::var("PERPL_VERIFY_SAMPLES") {
@@ -225,7 +225,7 @@ pub async fn verify_snapshots_from_env() -> Result<()> {
 pub async fn run_from_env() -> Result<()> {
     dotenv().ok();
 
-    let config = Config::from_env()?;
+    let config = Config::from_env().await?;
     let rpc = EvmRpcClient::new(
         config.http_rpc_url.clone(),
         Some(config.ws_rpc_url.clone()),
@@ -339,19 +339,40 @@ fn word_to_bool(word: &[u8]) -> Result<bool> {
     }
 }
 
-/// The exchange's market ID (`perpId`, the native ID) for `instrument`, from
-/// the market list recording and replay share. Order entry trades the market
-/// the strategy's data comes from.
-pub fn market_id(instrument: &str) -> Option<u64> {
-    default_markets().into_iter().find_map(|market| {
-        let symbol = normalize_symbol(market.symbol.as_deref()?);
-        (format!("PERPL.{symbol}") == instrument).then_some(market.id?)
-    })
-}
-
 fn normalize_symbol(symbol: &str) -> String {
     symbol.replace(['-', '/', '_'], "").to_ascii_uppercase()
 }
 
+/// Perpl's market ID (`perpId`) for each instrument order entry may trade,
+/// from `config/perpl-market-ids.json`. Order entry needs it to place orders,
+/// and the chain cannot supply it: Perpl's contracts list no markets, and a
+/// relisting (`SOL_v2`) carries its asset's name, so two market IDs can share
+/// one. Recording never reads it: recorders list their market IDs.
+pub fn market_id(instrument: &str) -> Option<u64> {
+    static IDS: std::sync::OnceLock<std::collections::BTreeMap<String, u64>> =
+        std::sync::OnceLock::new();
+    IDS.get_or_init(|| {
+        #[derive(serde::Deserialize)]
+        #[serde(deny_unknown_fields)]
+        struct File {
+            schema_version: u32,
+            markets: std::collections::BTreeMap<String, u64>,
+        }
+        let file: File = serde_json::from_str(include_str!("../../config/perpl-market-ids.json"))
+            .expect("config/perpl-market-ids.json parses");
+        assert_eq!(
+            file.schema_version, 1,
+            "perpl-market-ids.json schema_version"
+        );
+        file.markets
+    })
+    .get(instrument)
+    .copied()
+}
+
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+#[path = "recorder_tests.rs"]
+mod recorder_tests;

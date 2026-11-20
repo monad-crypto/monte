@@ -1,0 +1,10 @@
+{
+  "instrument": "HYPERLIQUID.MONUSDCP",
+  "market": {
+    "coin": "MON",
+    "symbol": "MONUSDCP"
+  },
+  "schema_version": 1,
+  "venue": "hyperliquid",
+  "venue_config": {}
+}

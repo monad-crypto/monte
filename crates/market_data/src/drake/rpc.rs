@@ -5,11 +5,6 @@ pub(super) struct RpcClient {
     inner: EvmRpcClient,
 }
 
-pub(super) struct InstrumentMetadata {
-    pub(super) price_precision: u32,
-    pub(super) base_decimals: u32,
-}
-
 impl RpcClient {
     pub(super) fn evm(&self) -> &EvmRpcClient {
         &self.inner
@@ -18,64 +13,6 @@ impl RpcClient {
     pub(super) fn new(http_url: String, ws_url: String, timeout_secs: u64) -> Result<Self> {
         Ok(Self {
             inner: EvmRpcClient::new(http_url, Some(ws_url), timeout_secs)?,
-        })
-    }
-
-    pub(super) async fn order_book_for_market(
-        &self,
-        common_helper: Address20,
-        market_id: u64,
-    ) -> Result<Address20> {
-        let response: String = self
-            .inner
-            .rpc(
-                "eth_call",
-                json!([
-                    {
-                        "to": address_hex(&common_helper),
-                        "data": encode_uint_call(GET_ORDER_BOOK_BY_INST_ID_SELECTOR, market_id),
-                    },
-                    "latest"
-                ]),
-            )
-            .await
-            .with_context(|| format!("failed to call getOrderBookByInstId({market_id})"))?;
-        let words = abi_words(&response)?;
-        ensure_words(&words, 1, "getOrderBookByInstId")?;
-        let address = word_to_address(&words[0])?;
-        if address == [0u8; 20] {
-            bail!("Drake getOrderBookByInstId({market_id}) returned zero address");
-        }
-        Ok(address)
-    }
-
-    pub(super) async fn instrument_metadata(
-        &self,
-        platform_manager: Address20,
-        market_id: u64,
-    ) -> Result<InstrumentMetadata> {
-        if market_id > u16::MAX as u64 {
-            bail!("Drake instrument({market_id}) does not fit uint16");
-        }
-        let response: String = self
-            .inner
-            .rpc(
-                "eth_call",
-                json!([
-                    {
-                        "to": address_hex(&platform_manager),
-                        "data": encode_uint_call(INSTRUMENT_SELECTOR, market_id),
-                    },
-                    "latest"
-                ]),
-            )
-            .await
-            .with_context(|| format!("failed to call instrument({market_id})"))?;
-        let words = abi_words(&response)?;
-        ensure_words(&words, 16, "instrument")?;
-        Ok(InstrumentMetadata {
-            base_decimals: word_to_u32(&words[7])?,
-            price_precision: word_to_u32(&words[8])?,
         })
     }
 

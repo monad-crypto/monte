@@ -11,6 +11,8 @@ use std::{
 
 pub(crate) struct Archive {
     root: PathBuf,
+    /// The market's definition, written into every segment's header.
+    definition_json: String,
     schema: &'static Schema,
     codec: Codec,
     duration_ns: i64,
@@ -27,6 +29,7 @@ struct OpenFile {
 impl Archive {
     pub fn new(
         root: PathBuf,
+        definition_json: String,
         schema: &'static Schema,
         codec: Codec,
         duration_ns: i64,
@@ -34,6 +37,7 @@ impl Archive {
         ensure!(duration_ns > 0, "invalid segment duration");
         Ok(Self {
             root,
+            definition_json,
             schema,
             codec,
             duration_ns,
@@ -68,6 +72,7 @@ impl Archive {
                 ("exchange", "hellotrade"),
                 ("dataset_kind", "events"),
                 ("raw_symbol", event.raw_symbol.as_str()),
+                ("market_definition", self.definition_json.as_str()),
                 ("timestamp_basis", "receive"),
                 ("schema_version", "1"),
             ] {

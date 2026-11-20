@@ -7,6 +7,7 @@
 
 mod instrument;
 mod live;
+pub mod market;
 mod orders;
 mod signing;
 #[cfg(test)]

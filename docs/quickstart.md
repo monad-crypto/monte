@@ -132,8 +132,11 @@ instruments:
 > Postgres. Show me the service names and how to read their logs.
 
 - Start from `deploy/production-services.json.example` and select the recorders
-  you need. [Deployment](operations/deployment.md) covers service generation and
-  the separate ingestion and upload jobs.
+  you need. Each recorder's `instruments` lists the instruments it records on
+  this host, here `KURU2.MONUSDC` and `COINBASE.MONUSD`; the example's lists are
+  only a starting set. The file is git-ignored, so your choice never shows up
+  as a repo diff. [Deployment](operations/deployment.md) covers service
+  generation and the separate ingestion and upload jobs.
 - KURU2 has no on-chain book to walk, so a first recording has to start at the
   markets' deployment (`START_BLOCK` 113639000, as in the example services
   config) and catch up from there; later runs seed from the archive's newest

@@ -1,6 +1,7 @@
 //! Perpl's startup checks and log filter on the shared on-chain transport.
 
 use super::abi::{read_u64, read_u128};
+use super::definition::PAUSED;
 use super::events::others_topics;
 use super::{PerplCall, PerplMarketParams, Result, error};
 use crate::evm::abi::{address_word, encode_call, function_selector, uint_word};
@@ -24,9 +25,6 @@ pub struct PerplRpcConfig {
     pub fees: FeeCaps,
     pub pending_timeout: Duration,
 }
-
-/// `PerpStatusEnum`'s paused state, in which the exchange takes no orders.
-const PAUSED: u64 = 0;
 
 /// What the exchange reports for one perpetual.
 #[derive(Debug, PartialEq, Eq)]
@@ -89,8 +87,9 @@ fn collateral_decimals(rpc: &JsonRpc, exchange: &str) -> Result<u32> {
 impl PerplMarketParams {
     /// Read a perpetual's units from the exchange, so configuration cannot
     /// disagree with the chain. Read-only; needs no signing key. Refuses a
-    /// perpetual whose symbol does not begin `instrument`'s symbol, which
-    /// catches a market ID mapped to the wrong instrument.
+    /// perpetual whose asset is not the one `instrument` names (a listing
+    /// version is not part of the name, as [`super::definition`] names it),
+    /// which catches a market ID mapped to the wrong instrument.
     pub fn fetch(
         rpc_url: &str,
         exchange_address: &str,
@@ -104,7 +103,7 @@ impl PerplMarketParams {
             .as_str()
             .split_once('.')
             .map_or("", |(_, symbol)| symbol);
-        if perpetual.symbol.is_empty() || !symbol.starts_with(&perpetual.symbol) {
+        if perpetual.symbol.is_empty() || !names_perpetual(symbol, &perpetual.symbol) {
             return Err(error(format!(
                 "Perpl market {perp_id} is {}, not {instrument}",
                 if perpetual.symbol.is_empty() {
@@ -124,6 +123,17 @@ impl PerplMarketParams {
         params.validate()?;
         Ok(params)
     }
+}
+
+/// Whether instrument symbol `symbol` (`SOLAUSDP`) names the perpetual the
+/// exchange calls `perpetual` (`SOL_v2`): its asset first, then `P`, with
+/// the listing version dropped.
+fn names_perpetual(symbol: &str, perpetual: &str) -> bool {
+    let (base, _version) = super::definition::split_version(perpetual);
+    let Ok(base) = crate::evm::market_definition::symbol_part("Perpl", base) else {
+        return false;
+    };
+    symbol.starts_with(&base) && symbol.ends_with('P')
 }
 
 /// The exchange's account for an address, from `getAccountByAddr`: its ID,
@@ -445,6 +455,28 @@ mod tests {
         server.join().unwrap();
     }
 
+    /// A relisting (`SOL_v2`, market 31) trades under its asset's name.
+    #[test]
+    fn a_relisting_is_traded_under_its_assets_name() {
+        let (url, server) = mock_rpc(vec![
+            (
+                "eth_call",
+                json!({"result": perpetual_info("SOL_v2", 3, 3)}),
+            ),
+            ("eth_call", json!({"result": exchange_info(6)})),
+        ]);
+        let params = PerplMarketParams::fetch(
+            &url,
+            super::super::DEFAULT_EXCHANGE,
+            31,
+            InstrumentId::from("PERPL.SOLAUSDP"),
+        )
+        .unwrap();
+        assert_eq!(params.perp_id, 31);
+        assert_eq!(params.instrument, InstrumentId::from("PERPL.SOLAUSDP"));
+        server.join().unwrap();
+    }
+
     /// The exchange reverts with `AccountDoesNotExist` rather than return an
     /// empty account.
     #[test]
@@ -490,6 +522,16 @@ mod tests {
         .unwrap_err();
         assert!(error.to_string().contains("is BTC"), "{error}");
         server.join().unwrap();
+    }
+
+    /// A relisting trades under its asset's name: the listing version is not
+    /// part of an instrument ID.
+    #[test]
+    fn an_instrument_names_its_asset_whatever_the_listing_version() {
+        assert!(names_perpetual("SOLAUSDP", "SOL_v2"));
+        assert!(names_perpetual("MONAUSDP", "MON"));
+        assert!(!names_perpetual("SOLAUSDPV2", "SOL_v2"));
+        assert!(!names_perpetual("MONAUSDP", "BTC"));
     }
 
     /// `getOrderLocks`: the array's offset, its length, then each lock.

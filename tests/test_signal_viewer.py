@@ -1589,6 +1589,9 @@ class SignalViewerTests(unittest.TestCase):
 
             def fake_fetch_runner(argv: list[str]) -> subprocess.CompletedProcess[str]:
                 calls.append(argv)
+                if argv[1] == "copy":
+                    # A sidecar the bucket does not have: nothing copied.
+                    return subprocess.CompletedProcess(argv, 0, "", "")
                 local_path = Path(argv[3])
                 local_path.parent.mkdir(parents=True, exist_ok=True)
                 if argv[2].endswith("/manifest.json"):
@@ -1644,13 +1647,17 @@ class SignalViewerTests(unittest.TestCase):
                 block=False,
             )
             try:
-                self.assertEqual([call[1] for call in calls], ["copyto", "copyto"])
+                # The manifest, the market directory's sidecar, then the segment.
+                self.assertEqual([call[1] for call in calls], ["copyto", "copy", "copyto"])
                 self.assertEqual(
                     calls[0][2],
                     "hetzner:team-bucket/catalog/v1/COINBASE/MONUSD/default/2026-06-29/manifest.json",
                 )
                 self.assertEqual(
-                    calls[1][2],
+                    calls[1][-2], "hetzner:team-bucket/market-data/v1/coinbase/events/MON-USD"
+                )
+                self.assertEqual(
+                    calls[2][2],
                     "hetzner:team-bucket/market-data/v1/coinbase/events/MON-USD/2026/06/29/1782694800000000000_1782694860000000000.avro",
                 )
                 self.assertTrue(

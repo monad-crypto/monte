@@ -111,7 +111,6 @@ class StrategySimulationBatch:
     init_ns: int | None = None
     default_tick_size: float = 0.000001
     tick_sizes: Mapping[str, int | float] = field(default_factory=dict)
-    market_data_config: Path | None = None
     #: Where the run starts, per instrument; unlisted instruments start flat.
     #: Simulation-only: a live run starts from the account.
     starting_positions: Mapping[str, int | float] = field(default_factory=dict)
@@ -134,8 +133,6 @@ class StrategySimulationBatch:
         _add_simulator_payload(payload, self.simulator)
         if self.init_ns is not None:
             payload["init_ns"] = self.init_ns
-        if self.market_data_config is not None:
-            payload["market_data_config"] = str(self.market_data_config)
         if self.starting_positions:
             payload["starting_positions"] = dict(self.starting_positions)
         return payload
@@ -230,7 +227,6 @@ class StrategySimulation:
     init_ns: int | None = None
     default_tick_size: float = 0.000001
     tick_sizes: Mapping[str, int | float] = field(default_factory=dict)
-    market_data_config: Path | None = None
     #: Where the run starts, per instrument; unlisted instruments start flat.
     #: Simulation-only: a live run starts from the account.
     starting_positions: Mapping[str, int | float] = field(default_factory=dict)
@@ -254,8 +250,6 @@ class StrategySimulation:
         _add_simulator_payload(payload, self.simulator)
         if self.init_ns is not None:
             payload["init_ns"] = self.init_ns
-        if self.market_data_config is not None:
-            payload["market_data_config"] = str(self.market_data_config)
         if self.starting_positions:
             payload["starting_positions"] = dict(self.starting_positions)
         return payload

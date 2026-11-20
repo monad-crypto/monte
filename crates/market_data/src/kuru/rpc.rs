@@ -15,27 +15,4 @@ impl RpcClient {
     pub(super) fn evm(&self) -> &EvmRpcClient {
         &self.inner
     }
-
-    pub(super) async fn market_params(&self, market_address: Address20) -> Result<MarketParams> {
-        let response: String = self
-            .inner
-            .rpc(
-                "eth_call",
-                json!([
-                    {
-                        "to": address_hex(&market_address),
-                        "data": GET_MARKET_PARAMS_SELECTOR,
-                    },
-                    "latest"
-                ]),
-            )
-            .await?;
-
-        let words = abi_words(&response)?;
-        ensure_words(&words, 11, "getMarketParams")?;
-        Ok(MarketParams {
-            price_precision: word_to_u64(&words[0])?,
-            size_precision: word_to_biguint(&words[1])?,
-        })
-    }
 }

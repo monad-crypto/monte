@@ -4,6 +4,8 @@ fn market(symbol: &str, byte: u8) -> MarketConfig {
     MarketConfig {
         symbol: symbol.to_string(),
         address: [byte; 20],
+        params: params(),
+        definition: None,
     }
 }
 
@@ -16,8 +18,7 @@ fn params() -> MarketParams {
 
 /// A venue with no config watcher, so nothing here needs an RPC endpoint.
 fn venue(markets: Vec<MarketConfig>, write: (Option<i64>, Option<i64>)) -> KuruVenue {
-    let params = markets.iter().map(|_| params()).collect();
-    KuruVenue::new(markets, params, write.0, write.1, None)
+    KuruVenue::new(markets, write.0, write.1, None)
 }
 
 fn resting(order_id: u64, price_raw: u64) -> ActiveOrder {
@@ -63,7 +64,7 @@ fn order_ids(state: &KuruState, index: usize) -> Vec<u64> {
 
 #[test]
 fn write_bounds_decide_which_snapshots_are_persisted() {
-    let a = market("MON/USDC", 0x11);
+    let a = market("MONUSDC", 0x11);
     let (start, end) = (2_000, 3_000);
     let venue = venue(vec![a.clone()], (Some(start), Some(end)));
     let state = state_with(&[(&a, 7)]);
@@ -123,7 +124,7 @@ fn recovery_reads_each_market_at_its_own_newest_snapshot() {
     };
     let root = std::env::temp_dir().join(format!("kuru-recover-per-market-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&root);
-    let (a, b) = (market("A/USDC", 0x11), market("B/USDC", 0x22));
+    let (a, b) = (market("AUSDC", 0x11), market("BUSDC", 0x22));
     let write = |market: &MarketConfig, index: i64, block: u64, order_id: u64| {
         let state = state_with(&[(market, order_id)]);
         let (start, end) = window(index);

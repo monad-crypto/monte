@@ -1,0 +1,10 @@
+{
+  "instrument": "COINBASE.MONUSD",
+  "market": {
+    "product_id": "MON-USD",
+    "symbol": "MONUSD"
+  },
+  "schema_version": 1,
+  "venue": "coinbase",
+  "venue_config": {}
+}

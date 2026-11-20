@@ -68,6 +68,7 @@ fn market_key(config: &MarketConfig) -> MarketKey {
         dir: config.id.to_string(),
         instrument: format!("DRAKE.{symbol}"),
         symbol,
+        definition: config.definition.clone(),
     }
 }
 
@@ -214,7 +215,8 @@ impl<R: BookReader> OnchainVenue for DrakeVenue<R> {
         Ok(Some(Seed::at(SeedBlock::At(at.number), state)))
     }
 
-    /// Pick up markets added to or removed from the config file. A market
+    /// Pick up markets added to or removed from the recorded instruments
+    /// file. A market
     /// that joined starts from an empty book, as a fresh run does.
     async fn poll_markets(&mut self, state: &mut DrakeState, _at: &BlockRef) -> Result<bool> {
         let Some(refresh) = self.refresh.as_mut() else {

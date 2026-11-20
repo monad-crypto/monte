@@ -1,0 +1,11 @@
+{
+  "instrument": "LIGHTER.BTCUSDCP",
+  "market": {
+    "market_index": 1,
+    "market_type": "perp",
+    "symbol": "BTC"
+  },
+  "schema_version": 1,
+  "venue": "lighter",
+  "venue_config": {}
+}

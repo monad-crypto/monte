@@ -1,0 +1,10 @@
+{
+  "instrument": "OKX.ETHUSDTP",
+  "market": {
+    "category": "swap",
+    "inst_id": "ETH-USDT-SWAP"
+  },
+  "schema_version": 1,
+  "venue": "okx",
+  "venue_config": {}
+}

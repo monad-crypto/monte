@@ -1437,7 +1437,6 @@ output_path.write_text("timestamp,value\\n1,2\\n")
                 spec,
                 env={
                     "MARKET_DATA_ROOT": self.FIXTURES / "market_data",
-                    "MARKET_DATA_CONFIG": "crates/market_data/config/lighter-market-data.json",
                 },
             )
 
@@ -1479,7 +1478,6 @@ output_path.write_text("timestamp,value\\n1,2\\n")
                 spec,
                 env={
                     "MARKET_DATA_ROOT": self.FIXTURES / "market_data",
-                    "MARKET_DATA_CONFIG": "crates/market_data/config/lighter-market-data.json",
                 },
             )
 
@@ -1578,9 +1576,6 @@ output_path.write_text("timestamp,value\\n1,2\\n")
                 spec,
                 env={
                     "MARKET_DATA_ROOT": self.FIXTURES / "market_data",
-                    "MARKET_DATA_CONFIG": (
-                        "crates/market_data/config/databento-market-data.json"
-                    ),
                 },
             )
 

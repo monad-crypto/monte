@@ -1,0 +1,10 @@
+{
+  "instrument": "COINBASE.BTCUSD",
+  "market": {
+    "product_id": "BTC-USD",
+    "symbol": "BTCUSD"
+  },
+  "schema_version": 1,
+  "venue": "coinbase",
+  "venue_config": {}
+}

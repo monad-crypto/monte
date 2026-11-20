@@ -1,10 +1,10 @@
 //! Kuru as an [`OnchainVenue`] for the shared recorder engine.
 //!
 //! One book per market, keyed by order with raw on-chain sizes, feeds both the
-//! archive (incremental events and per-minute snapshots) and the live feed.
+//! archive (incremental events and per-minute snapshots) and the live stream.
 //! Kuru has no on-chain book to walk, so a run starts from an empty book and
-//! fills it from events; `MARKET_DATA_CONFIG` is re-read while running, so
-//! markets can be added or removed without a restart.
+//! fills it from events; the recorded instruments file is re-read while
+//! running, so markets can be added or removed without a restart.
 use super::*;
 use crate::onchain::{
     BlockOutput, BlockRef, DatasetSpec, Datasets, HeldMarkets, MarketKey, OnchainVenue, Seed,
@@ -45,27 +45,25 @@ pub(super) struct KuruVenue {
     refresh: Option<ConfigRefreshReceiver>,
 }
 
-/// What the config watcher hands back: the markets and their chain params.
+/// What the config watcher hands back: the markets, resolved again.
 pub(super) struct KuruConfigRefresh {
     pub(super) markets: Vec<MarketConfig>,
-    pub(super) params: Vec<MarketParams>,
 }
 
 type ConfigRefreshReceiver = tokio::sync::mpsc::UnboundedReceiver<KuruConfigRefresh>;
 
 fn market_key(market: &MarketConfig) -> MarketKey {
-    let symbol = live_instrument_symbol(&market.symbol);
     MarketKey {
         dir: address_hex(&market.address),
-        instrument: format!("KURU.{symbol}"),
-        symbol,
+        instrument: format!("KURU.{}", market.symbol),
+        symbol: market.symbol.clone(),
+        definition: market.definition.clone(),
     }
 }
 
 impl KuruVenue {
     pub(super) fn new(
         markets: Vec<MarketConfig>,
-        params: Vec<MarketParams>,
         write_start_ns: Option<i64>,
         write_end_ns: Option<i64>,
         refresh: Option<ConfigRefreshReceiver>,
@@ -73,28 +71,11 @@ impl KuruVenue {
         Self {
             addresses: markets.iter().map(|m| address_hex(&m.address)).collect(),
             markets: markets.iter().map(market_key).collect(),
-            params,
+            params: markets.iter().map(|m| m.params.clone()).collect(),
             write_start_ns,
             write_end_ns,
             refresh,
         }
-    }
-
-    /// Load `getMarketParams` for every market, which recording needs to scale
-    /// prices and sizes.
-    pub(super) async fn load_params(
-        rpc: &RpcClient,
-        markets: &[MarketConfig],
-    ) -> Result<Vec<MarketParams>> {
-        let mut params = Vec::with_capacity(markets.len());
-        for market in markets {
-            params.push(
-                rpc.market_params(market.address).await.with_context(|| {
-                    format!("failed to load market params for {}", market.symbol)
-                })?,
-            );
-        }
-        Ok(params)
     }
 
     fn index_of(&self, address_hex: &str) -> Option<usize> {
@@ -188,8 +169,8 @@ impl OnchainVenue for KuruVenue {
         Ok(state)
     }
 
-    /// Re-read `MARKET_DATA_CONFIG`, so a market can be added or removed
-    /// without restarting the writer.
+    /// Take the markets the recorded instruments file lists now, so a market
+    /// can be added or removed without restarting the recorder.
     async fn poll_markets(&mut self, state: &mut KuruState, _at: &BlockRef) -> Result<bool> {
         let Some(refresh) = self.refresh.as_mut() else {
             return Ok(false);
@@ -230,7 +211,7 @@ impl OnchainVenue for KuruVenue {
         state.markets = markets;
         self.addresses = addresses;
         self.markets = refresh.markets.iter().map(market_key).collect();
-        self.params = refresh.params;
+        self.params = refresh.markets.iter().map(|m| m.params.clone()).collect();
         self.rehydrate(state)?;
         Ok(true)
     }

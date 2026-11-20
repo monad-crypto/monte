@@ -1,0 +1,10 @@
+{
+  "instrument": "BINANCE.ETHUSDTP",
+  "market": {
+    "category": "perp",
+    "symbol": "ETHUSDT"
+  },
+  "schema_version": 1,
+  "venue": "binance",
+  "venue_config": {}
+}

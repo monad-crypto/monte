@@ -39,6 +39,16 @@ Recorder binaries live under `crates/market_data_recorder/src/bin` and
 `crates/market_data_backfill/src/bin`. `backfill.py` does not accept
 `--exchange crystal`; Crystal uses its own recorder.
 
+Every recorder, backfilling or not, requires `MARKET_DATA_RECORDED_INSTRUMENTS`:
+the path of a JSON file listing the markets to record. Every recorder lists
+native IDs: Databento `{"instruments": [{"raw_symbol": "SPY"}]}`, Perpl and
+Drake `{"instruments": [{"market_id": 10}]}`, Kuru, KURU2, and Crystal
+`{"instruments": [{"market_address": "0x..."}]}`. No recorder reads a market
+config, so `backfill.py` takes none; `backpopulate_missing_kuru_data.py`
+reads the same file to choose the markets it checks.
+There is no "all". `backfill.py` passes its own environment through to the
+recorder, so set it there.
+
 ## Common Flow
 
 1. Write backfill data to an isolated staging root.
@@ -117,9 +127,11 @@ PYTHONPATH=src python3 scripts/market_data/fixture.py plan \
 ## Databento
 
 - **Range:** timestamps. No block, RPC, or checkpoint options.
-- **Data:** historical `MBP-1` and `Trades` for the configured symbols, in the
-  same Avro event schema as live recording, then the shared finalize,
-  promote, catalog, and upload flow.
+- **Data:** historical `MBP-1` and `Trades` for the raw symbols the recorded
+  instruments file lists, in the same Avro event schema as live recording,
+  with the same `market_definition` header, then the shared finalize,
+  promote, catalog, and upload flow. It reads no market config; the dataset is `DATABENTO_DATASET` (default
+  `EQUS.MINI`).
 - **Environment:** `DATABENTO_API_KEY` (required);
   `DATABENTO_BACKFILL_CHUNK_SECONDS` bounds one API request window;
   `DATABENTO_BACKFILL_REQUEST_PAD_SECONDS` pads API requests before events
@@ -131,7 +143,6 @@ PYTHONPATH=src python3 scripts/market_data/backfill.py run \
   --start 2026-09-18T14:30:00Z \
   --end 2026-09-18T14:31:00Z \
   --market-data-root /data/market_data \
-  --config crates/market_data/config/databento-market-data.json \
   --segment-seconds 900
 ```
 
@@ -335,13 +346,13 @@ hash (EIP-1898) and `eth_getLogs`.
 
 ### Configuration
 
-- `crates/market_data/config/crystal-market-data.json` is the checked-in
-  config. It has the verified MON/USDC addresses, 18 base decimals, 6 quote
-  decimals, and scale factor `1000000000000000000000`. For other markets,
-  confirm addresses, token decimals, and scale factor from the deployed
-  contracts.
-- `distance` limits the ticks searched on each side; `max_levels` limits book
-  depth. Buckets use `interval=1` to preserve individual prices.
+- The recorded instruments file lists market addresses; the recorder reads
+  each market's token decimals and scale factor from the router and writes
+  them into every segment's header. MON/USDC
+  (`0x39fAE95717cfD4bdA22317F1c124660A166b6BEc`) has 18 base decimals, 6
+  quote decimals, and scale factor `1000000000000000000000`.
+- `CRYSTAL_DISTANCE` limits the ticks searched on each side;
+  `CRYSTAL_MAX_LEVELS` limits book depth. Buckets use `interval=1` to preserve individual prices.
 - The current contract subtracts distance from the bid tick without an
   overflow check, so keep distance below the current bid tick index. The
   decoder rejects a nonzero best bid with no bid levels.
@@ -361,7 +372,9 @@ hash (EIP-1898) and `eth_getLogs`.
 Bounded backfill:
 
 ```sh
-CRYSTAL_MARKET_DATA_CONFIG=crates/market_data/config/crystal-market-data.json \
+echo '{"instruments": [{"market_address": "0x39fAE95717cfD4bdA22317F1c124660A166b6BEc"}]}' \
+  > /tmp/crystal-instruments.json
+MARKET_DATA_RECORDED_INSTRUMENTS=/tmp/crystal-instruments.json \
 RPC_URL=https://your-monad-rpc \
 MARKET_DATA_ROOT=/absolute/path/market_data \
 START_BLOCK=100000 END_BLOCK=199999 \
@@ -406,16 +419,15 @@ Live recording (follow mode):
 - Publication does not overwrite existing files. A failed write can leave a
   hidden `.partial` file; inspect it before removing it and retrying.
 - With `MARKET_DATA_SEGMENT_SPOOL` set, each published file is announced to
-  the segment spool. Spool ingestion maps the market address to
-  `CRYSTAL.<symbol>` through the checked-in config and registers
+  the segment spool. Spool ingestion names the market from each segment's
+  `market_definition` header and registers
   `incremental` and `snapshot` segments for upload.
 
 ### Replay and limits
 
-- Use `CRYSTAL.MONUSDC` (or another configured symbol) with the existing
-  historical reader, signal sampling, or simulator. Replay uses
-  `market_data_config`, then `CRYSTAL_MARKET_DATA_CONFIG`, then the checked-in
-  config.
+- Use `CRYSTAL.MONUSDC` (or another recorded instrument) with the existing
+  historical reader, signal sampling, or simulator. Replay reads the market
+  from its segments' headers, else its market directory's sidecar.
 - Replay is order-by-order. It seeds each market's per-order book from the
   newest book snapshot at or before the requested start, then applies the
   archived `OrdersUpdated` and `Fill` events after that snapshot's block in

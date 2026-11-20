@@ -36,8 +36,7 @@ class DeploymentHostsTests(unittest.TestCase):
                     {
                         "name": "coinbase",
                         "binary": "coinbase_recorder",
-                        "config_env": "COINBASE_MARKET_DATA_CONFIG",
-                        "config_path": "/srv/algo-mm/crates/market_data/config/coinbase-market-data.json",
+                        "instruments": [{"product_id": "MON-USD"}],
                     }
                 ],
             }
@@ -158,6 +157,7 @@ class DeploymentHostsTests(unittest.TestCase):
             {
                 "name": f"binance-{category}",
                 "binary": "binance_recorder",
+                "instruments": [{"category": category, "symbol": "BTCUSDT"}],
                 "extra_env": {"BINANCE_CATEGORY": category},
             }
             for category in ("spot", "perp")
@@ -186,6 +186,38 @@ class DeploymentHostsTests(unittest.TestCase):
                 "algo-mm-recorder-binance-perp.service"
             ),
         )
+
+    def test_install_puts_recorded_instruments_files_where_units_read_them(self) -> None:
+        def install_command(instruments: object) -> str:
+            plan = build_host_deploy_plan(
+                host_config=HostDeployConfig.from_dict({"host": "example.invalid"}),
+                services_config=DeploymentConfig.from_dict(
+                    {
+                        "repo_path": "/srv/algo-mm",
+                        "recorders": [
+                            {
+                                "name": "kuru2",
+                                "binary": "kuru2_recorder",
+                                "instruments": instruments,
+                            }
+                        ],
+                    }
+                ),
+                services_config_path="production-services.json",
+            )
+            return next(
+                action.argv[-1]
+                for action in plan.actions
+                if action.description == "generate and install systemd services"
+            )
+
+        listed = install_command([{"market_address": "0xc9de"}])
+        copy = (
+            "install -m 0644 /tmp/algo-mm-production-services/etc/recorded-instruments/*.json "
+            "/etc/algo-mm/recorded-instruments/"
+        )
+        self.assertIn(copy, listed)
+        self.assertLess(listed.index(copy), listed.index("systemctl restart"))
 
     def test_host_config_rejects_the_renamed_enable_capture_services_key(self) -> None:
         with self.assertRaisesRegex(ValueError, "renamed to enable_recorders"):

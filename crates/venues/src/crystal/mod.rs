@@ -1,6 +1,7 @@
 //! Crystal order entry through the singleton router. No calls target the market
 //! implementation directly.
 mod abi;
+pub mod definition;
 mod events;
 mod live;
 mod rpc;

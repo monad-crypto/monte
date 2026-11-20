@@ -1,16 +1,11 @@
-use super::canonical_market_data_config_path;
 use super::continuation::ReplayContinuation;
 use super::level_archive::{LevelArchive, load_level_packets};
-use crate::kraken::{market_dir, normalize_symbol};
+use super::recorded_markets::market_dir_name;
 use crate::level_events::ArchivedTradeSide;
 use algo_mm_core::{InstrumentId, Timestamp};
 use algo_mm_engine::MarketDataPacket;
-use anyhow::{Context, Result, anyhow};
-use serde::Deserialize;
-use std::{
-    fs,
-    path::{Path, PathBuf},
-};
+use anyhow::{Result, anyhow};
+use std::path::Path;
 
 #[cfg(feature = "profiling")]
 use super::HistoricalReplayProfile;
@@ -32,7 +27,7 @@ pub(crate) fn load_test_packets(
     start_ns: Timestamp,
     end_ns: Timestamp,
 ) -> Result<Vec<MarketDataPacket>> {
-    KrakenHistoricalSource::new(None)?.load_packets(
+    KrakenHistoricalSource.load_packets(
         market_data_root,
         instrument,
         start_ns,
@@ -44,31 +39,9 @@ pub(crate) fn load_test_packets(
     )
 }
 
-pub(crate) struct KrakenHistoricalSource {
-    /// Instrument and archive directory of each configured pair.
-    markets: Vec<(String, String)>,
-}
+pub(crate) struct KrakenHistoricalSource;
 
 impl KrakenHistoricalSource {
-    pub(crate) fn new(market_data_config: Option<PathBuf>) -> Result<Self> {
-        let path = market_data_config
-            .unwrap_or_else(|| canonical_market_data_config_path("kraken-market-data.json"));
-        let raw = fs::read_to_string(&path)
-            .with_context(|| format!("failed to read config {}", path.display()))?;
-        let config: KrakenMarketDataConfigFile = serde_json::from_str(&raw)
-            .with_context(|| format!("failed to parse config {}", path.display()))?;
-        Ok(Self {
-            markets: config
-                .markets
-                .into_iter()
-                .map(|market| {
-                    let symbol = normalize_symbol(market.symbol.as_deref().unwrap_or(&market.pair));
-                    (format!("KRAKEN.{symbol}"), market_dir(&market.pair))
-                })
-                .collect(),
-        })
-    }
-
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn load_packets(
         &self,
@@ -80,12 +53,10 @@ impl KrakenHistoricalSource {
         continuation: Option<&mut ReplayContinuation>,
         #[cfg(feature = "profiling")] profile: Option<&mut HistoricalReplayProfile>,
     ) -> Result<Vec<MarketDataPacket>> {
+        let events = market_data_root.join("kraken").join("events");
         load_level_packets(
             &ARCHIVE,
-            &market_data_root
-                .join("kraken")
-                .join("events")
-                .join(self.market_dir(instrument)?),
+            &events.join(self.market_dir(&events, instrument)?),
             instrument,
             start_ns,
             end_ns,
@@ -96,55 +67,52 @@ impl KrakenHistoricalSource {
         )
     }
 
-    fn market_dir(&self, instrument: &InstrumentId) -> Result<&str> {
-        self.markets
-            .iter()
-            .find(|(configured, _)| configured == instrument.as_str())
-            .map(|(_, dir)| dir.as_str())
-            .ok_or_else(|| anyhow!("no Kraken market configured for instrument {instrument}"))
+    /// The market directory under `events` that `instrument` is recorded
+    /// in, named by its newest segment header or, for segments recorded
+    /// before the header existed, its sidecar.
+    fn market_dir(&self, events: &Path, instrument: &InstrumentId) -> Result<String> {
+        market_dir_name(events, instrument.as_str())?.ok_or_else(|| {
+            anyhow!(
+                "no Kraken market recorded under {} for instrument {instrument}",
+                events.display()
+            )
+        })
     }
-}
-
-#[derive(Deserialize)]
-struct KrakenMarketDataConfigFile {
-    #[serde(default)]
-    markets: Vec<KrakenMarketDataConfigMarket>,
-}
-
-#[derive(Deserialize)]
-struct KrakenMarketDataConfigMarket {
-    pair: String,
-    #[serde(default)]
-    symbol: Option<String>,
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::replay::recorded_markets::write_legacy_market;
+    use serde_json::json;
 
     #[test]
-    fn canonical_config_maps_each_pair_to_its_archive_directory() {
-        let source = KrakenHistoricalSource::new(None).unwrap();
-        let dir = |instrument: &str| {
-            source
-                .market_dir(&InstrumentId::from(instrument))
-                .unwrap()
-                .to_string()
-        };
-        assert_eq!(dir("KRAKEN.USDCUSD"), "USDC-USD");
+    fn a_sidecar_maps_a_pair_to_its_market_directory() {
+        let events = std::env::temp_dir().join(format!("kraken_sidecar_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&events);
         // Kraken's websocket v2 spells Bitcoin `BTC`, not the `XBT` its REST
-        // `AssetPairs` still reports, so the archive directory does too.
-        assert_eq!(dir("KRAKEN.BTCUSD"), "BTC-USD");
-        assert_eq!(dir("KRAKEN.ETHUSD"), "ETH-USD");
-        assert!(
-            source
-                .market_dir(&InstrumentId::from("KRAKEN.USDC/USD"))
-                .is_err()
+        // `AssetPairs` still reports, so the market directory does too.
+        write_legacy_market(
+            &events.join("BTC-USD"),
+            "kraken",
+            "KRAKEN.BTCUSD",
+            json!({"pair": "BTC/USD", "symbol": "BTCUSD"}),
+            json!({}),
         );
-        assert!(
+        let source = KrakenHistoricalSource;
+        assert_eq!(
             source
-                .market_dir(&InstrumentId::from("KRAKEN.XBTUSD"))
-                .is_err()
+                .market_dir(&events, &InstrumentId::from("KRAKEN.BTCUSD"))
+                .unwrap(),
+            "BTC-USD"
         );
+        for other in ["KRAKEN.BTC/USD", "KRAKEN.XBTUSD"] {
+            assert!(
+                source
+                    .market_dir(&events, &InstrumentId::from(other))
+                    .is_err()
+            );
+        }
+        let _ = std::fs::remove_dir_all(&events);
     }
 }

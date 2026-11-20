@@ -1,0 +1,10 @@
+{
+  "instrument": "BINANCE.BTCUSDT",
+  "market": {
+    "category": "spot",
+    "symbol": "BTCUSDT"
+  },
+  "schema_version": 1,
+  "venue": "binance",
+  "venue_config": {}
+}

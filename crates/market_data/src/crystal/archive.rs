@@ -1,11 +1,17 @@
-use super::CrystalConfig;
 use super::venue::CrystalVenue;
+use super::{CrystalConfig, CrystalMarket, WalkLimits};
 use crate::clickhouse::ClickHouseClient;
 use crate::evm_rpc::EvmRpcClient;
+use crate::onchain::resolve::{ResolveAt, listed_once};
 use crate::onchain::run::{RunConfig, run, run_with_source};
 use crate::onchain::source::ClickHouseLogSource;
-use anyhow::{Context, Result};
-use std::{env, path::Path};
+use crate::recorded_instruments::load_recorded;
+use algo_mm_venues::crystal::DEFAULT_ROUTER;
+use algo_mm_venues::crystal::definition::{self, MarketDefinition};
+use algo_mm_venues::evm::market_definition::ensure_distinct_names;
+use anyhow::{Context, Result, anyhow};
+use serde::Deserialize;
+use std::env;
 
 const RPC_TIMEOUT_SECS: u64 = 30;
 
@@ -13,10 +19,6 @@ const RPC_TIMEOUT_SECS: u64 = 30;
 /// `END_BLOCK`, or finalized-block follow mode with `FOLLOW=true`.
 pub async fn run_from_env() -> Result<()> {
     dotenvy::dotenv().ok();
-    let config = CrystalConfig::load(Path::new(
-        &env::var("CRYSTAL_MARKET_DATA_CONFIG")
-            .context("CRYSTAL_MARKET_DATA_CONFIG is required")?,
-    ))?;
     let rpc = EvmRpcClient::new(
         env::var("CRYSTAL_RPC_HTTP_URL")
             .or_else(|_| env::var("RPC_URL"))
@@ -27,7 +29,8 @@ pub async fn run_from_env() -> Result<()> {
         RPC_TIMEOUT_SECS,
     )?;
     let run_config = RunConfig::from_env()?;
-    let venue = CrystalVenue::new(config, rpc.clone());
+    let (config, definitions) = resolve_markets(&rpc, ResolveAt::from_env()?).await?;
+    let venue = CrystalVenue::new(config, rpc.clone()).with_definitions(definitions);
     let publisher = "crystal-market-data-writer";
 
     // A bounded backfill reads its logs from the ClickHouse mirror, which has
@@ -63,4 +66,71 @@ pub async fn run_from_env() -> Result<()> {
         }
         _ => run(venue, rpc, &run_config, publisher).await,
     }
+}
+
+/// One entry of the recorded instruments file: a market address. The
+/// instrument ID comes from the naming rule in
+/// `algo_mm_venues::crystal::definition`, never from the host.
+#[derive(Debug, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+struct RecordedMarket {
+    market_address: String,
+}
+
+/// The markets the recorded instruments file lists, resolved on the router
+/// (`CRYSTAL_ROUTER_ADDRESS`, else Crystal's) at `at`, and each one's
+/// definition as JSON for its segments' headers.
+pub(super) async fn resolve_markets(
+    rpc: &EvmRpcClient,
+    at: ResolveAt,
+) -> Result<(CrystalConfig, Vec<String>)> {
+    let router = env::var("CRYSTAL_ROUTER_ADDRESS")
+        .ok()
+        .filter(|router| !router.trim().is_empty())
+        .unwrap_or_else(|| DEFAULT_ROUTER.to_owned());
+    let limits = WalkLimits::from_env()?;
+    let addresses = listed_once(
+        "Crystal market address",
+        load_recorded::<RecordedMarket>()?
+            .into_iter()
+            .map(|entry| entry.market_address.to_ascii_lowercase())
+            .collect(),
+    )?;
+    let mut definitions: Vec<MarketDefinition> = Vec::with_capacity(addresses.len());
+    for address in &addresses {
+        let (address, router) = (address.as_str(), router.as_str());
+        let what = format!("Crystal market {address}");
+        definitions.push(
+            at.resolve(rpc, &what, move |views| async move {
+                definition::fetch_definition(&views, router, address).await
+            })
+            .await?,
+        );
+    }
+    ensure_distinct_names(
+        definition::VENUE,
+        definitions.iter().map(|definition| {
+            (
+                definition.instrument.as_str(),
+                definition.market_address.clone(),
+            )
+        }),
+    )
+    .map_err(|error| anyhow!(error))?;
+    let markets = definitions
+        .iter()
+        .map(|definition| CrystalMarket::from_definition(definition, &limits))
+        .collect::<Result<Vec<_>>>()?;
+    let json = definitions
+        .iter()
+        .map(|definition| {
+            serde_json::to_string(definition).context("failed to encode a Crystal definition")
+        })
+        .collect::<Result<Vec<_>>>()?;
+    let config = CrystalConfig {
+        router_address: router,
+        markets,
+    };
+    config.validate()?;
+    Ok((config, json))
 }

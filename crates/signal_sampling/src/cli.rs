@@ -62,7 +62,6 @@ pub(crate) struct Args {
     pub(crate) spec_path: Option<PathBuf>,
     pub(crate) output_path: Option<PathBuf>,
     pub(crate) market_data_root: Option<PathBuf>,
-    pub(crate) market_data_config: Option<PathBuf>,
     pub(crate) trace_json: bool,
     pub(crate) viewer_instruments: Vec<InstrumentId>,
     pub(crate) book_depth: usize,
@@ -89,12 +88,6 @@ impl Args {
                     parsed.market_data_root = Some(PathBuf::from(required_arg(
                         &mut args,
                         "--market-data-root",
-                    )?))
-                }
-                "--market-data-config" => {
-                    parsed.market_data_config = Some(PathBuf::from(required_arg(
-                        &mut args,
-                        "--market-data-config",
                     )?))
                 }
                 "--trace-json" => parsed.trace_json = true,
@@ -174,6 +167,6 @@ where
 
 fn print_usage() {
     eprintln!(
-        "usage: signal_sampling [--spec <PATH>] [--output-path <PATH>] [--market-data-root <PATH>] [--market-data-config <PATH>] [--trace-json [--viewer-instrument <INSTRUMENT>]... [--book-depth <N>] [--viewer-instrument-depth <INSTRUMENT=DEPTH>]...]"
+        "usage: signal_sampling [--spec <PATH>] [--output-path <PATH>] [--market-data-root <PATH>] [--trace-json [--viewer-instrument <INSTRUMENT>]... [--book-depth <N>] [--viewer-instrument-depth <INSTRUMENT=DEPTH>]...]"
     );
 }

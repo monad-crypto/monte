@@ -162,19 +162,12 @@ async fn recording_writes_the_expected_archive() {
     let root = std::env::temp_dir().join(format!("perpl-archive-{}", std::process::id()));
     let _ = fs::remove_dir_all(&root);
 
-    let raw = fs::read(concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/config/perpl-market-data.json"
-    ))
-    .expect("the checked-in Perpl config");
-    let config: PerplMarketDataConfigFile =
-        serde_json::from_slice(&raw).expect("valid Perpl config");
     let venue = PerplVenue::new(
         [
             0x34, 0xb6, 0x55, 0x2d, 0x57, 0xa3, 0x5a, 0x1d, 0x04, 0x2c, 0xca, 0xe1, 0x95, 0x1b,
             0xd1, 0xc3, 0x70, 0x11, 0x2a, 0x6f,
         ],
-        parse_markets(config).expect("markets"),
+        test_markets(),
         None,
         None,
         Duration::from_secs(60),
@@ -223,14 +216,7 @@ async fn recording_writes_the_expected_archive() {
 async fn recorded_archive(root: &Path) -> PerplVenue {
     let raw = fs::read(fixture_path("logs.json")).expect("recorded logs");
     let fixture: Fixture = serde_json::from_slice(&raw).expect("valid recorded logs");
-    let raw = fs::read(concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/config/perpl-market-data.json"
-    ))
-    .expect("the checked-in Perpl config");
-    let config: PerplMarketDataConfigFile =
-        serde_json::from_slice(&raw).expect("valid Perpl config");
-    let markets = parse_markets(config).expect("markets");
+    let markets = test_markets();
     let venue = PerplVenue::new(
         [
             0x34, 0xb6, 0x55, 0x2d, 0x57, 0xa3, 0x5a, 0x1d, 0x04, 0x2c, 0xca, 0xe1, 0x95, 0x1b,
@@ -332,18 +318,7 @@ fn recovery_reads_each_market_at_its_own_newest_snapshot() {
     let root =
         std::env::temp_dir().join(format!("perpl-recover-per-market-{}", std::process::id()));
     let _ = fs::remove_dir_all(&root);
-    let raw = fs::read(concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/config/perpl-market-data.json"
-    ))
-    .expect("the checked-in Perpl config");
-    let config: PerplMarketDataConfigFile =
-        serde_json::from_slice(&raw).expect("valid Perpl config");
-    let configs: Vec<_> = parse_markets(config)
-        .expect("markets")
-        .into_iter()
-        .take(2)
-        .collect();
+    let configs: Vec<_> = test_markets().into_iter().take(2).collect();
     assert_eq!(configs.len(), 2);
     let write = |config: &MarketConfig, index: i64, block: u64| {
         let book = PerplMarketState {

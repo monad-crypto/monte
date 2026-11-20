@@ -128,7 +128,6 @@ class SimulationViewerRequest:
     end: int | str
     init: int | str | None
     market_data_root: Path | str | None
-    market_data_config_path: Path | str | None
     actions_csv: Path | None
     fills_csv: Path | None
     book_depth: int | None
@@ -161,7 +160,6 @@ def build_simulation_viewer_request(
     end: int | str | None = None,
     init: int | str | None = None,
     market_data_root: str | Path | None = None,
-    market_data_config_path: str | Path | None = None,
     actions_csv: str | Path | None = None,
     fills_csv: str | Path | None = None,
     book_depth: int | None = None,
@@ -217,16 +215,6 @@ def build_simulation_viewer_request(
             prefer_base=False,
         )
     )
-    resolved_market_data_config = (
-        Path(market_data_config_path)
-        if market_data_config_path is not None
-        else _optional_resolved_path(
-            payload.get("market_data_config"),
-            base_dir=run_dir,
-            repo_root=repo,
-            prefer_base=False,
-        )
-    )
     resolved_actions_csv = (
         Path(actions_csv)
         if actions_csv is not None
@@ -257,7 +245,6 @@ def build_simulation_viewer_request(
         end=request_end,
         init=request_init,
         market_data_root=resolved_market_data_root,
-        market_data_config_path=resolved_market_data_config,
         actions_csv=resolved_actions_csv,
         fills_csv=resolved_fills_csv,
         book_depth=book_depth,
@@ -338,7 +325,6 @@ def serve_simulation_viewer(
             request.end,
             init_time=request.init,
             market_data_root=request.market_data_root,
-            market_data_config_path=request.market_data_config_path,
             binary_path=request.binary_path,
             book_depth=request.book_depth,
             reference_book_depth=request.reference_book_depth,
@@ -443,9 +429,6 @@ def simulation_trace_cache_path(
         "market_data_root": str(request.market_data_root)
         if request.market_data_root is not None
         else None,
-        "market_data_config_path": str(request.market_data_config_path)
-        if request.market_data_config_path is not None
-        else None,
         "book_depth": request.book_depth,
         "reference_book_depth": request.reference_book_depth,
         "traded_book_depth": request.traded_book_depth,
@@ -470,9 +453,6 @@ def request_summary(request: SimulationViewerRequest) -> JsonObject:
         "init": request.init,
         "market_data_root": str(request.market_data_root)
         if request.market_data_root is not None
-        else None,
-        "market_data_config_path": str(request.market_data_config_path)
-        if request.market_data_config_path is not None
         else None,
         "actions_csv": str(request.actions_csv) if request.actions_csv is not None else None,
         "fills_csv": str(request.fills_csv) if request.fills_csv is not None else None,
@@ -595,7 +575,6 @@ def main(argv: Sequence[str] | None = None) -> int:
         end=_timestamp_arg(args.end),
         init=_timestamp_arg(args.init),
         market_data_root=args.market_data_root,
-        market_data_config_path=args.market_data_config,
         actions_csv=args.actions_csv,
         fills_csv=args.fills_csv,
         book_depth=args.book_depth,
@@ -726,7 +705,6 @@ def _arg_parser() -> argparse.ArgumentParser:
         help="print --list-actions/--list-fills output as JSON",
     )
     parser.add_argument("--market-data-root", help="override simulation market_data_root")
-    parser.add_argument("--market-data-config", help="override simulation market_data_config")
     parser.add_argument("--actions-csv", help="override simulation actions CSV")
     parser.add_argument("--fills-csv", help="explicit fills/responses CSV")
     parser.add_argument("--book-depth", type=int, help="single depth for every book")

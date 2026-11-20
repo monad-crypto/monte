@@ -33,7 +33,6 @@ def build_signal_viewer(
     *,
     init_time: int | str | datetime | None = None,
     market_data_root: str | Path | None = None,
-    market_data_config_path: str | Path | None = None,
     binary_path: str | Path | Sequence[str | Path] | None = None,
     book_depth: int | None = None,
     reference_book_depth: int = DEFAULT_REFERENCE_BOOK_DEPTH,
@@ -94,8 +93,6 @@ def build_signal_viewer(
     env: dict[str, str | Path] = {}
     if market_data_root is not None:
         env["MARKET_DATA_ROOT"] = market_data_root
-    if market_data_config_path is not None:
-        env["MARKET_DATA_CONFIG"] = market_data_config_path
     trace_env = _sampling_env(env)
     spec_payload = spec.to_dict()
 

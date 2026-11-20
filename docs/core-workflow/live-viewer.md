@@ -32,9 +32,14 @@ subjects, envelope), see
   keeps its existing ladders live across that gap instead of resetting them.
 - A newly opened ladder, or a NATS reconnect, waits for a new book snapshot
   before its book is valid.
-- The instrument picker uses the local instrument metadata catalog and the
-  instruments reported by strategy status; it does not subscribe to book data
-  to find instruments.
+- The instrument picker lists the instruments live on the market-data
+  subjects, and those strategy status reports. To find them, a separate
+  discovery connection reads every message on the configured `--subject`s
+  for 5 seconds each minute and notes the instrument each envelope names; an
+  instrument drops off the list 15 minutes after it was last seen. Each pass
+  brings the whole live stream across the link for those 5 seconds; narrow
+  `--subject` to bound it. A new page gets the list in its first snapshot,
+  and an open page an `instruments` event when it changes.
 - Strategy status and log subscriptions are separate from book subscriptions.
 
 ### The `/events` stream

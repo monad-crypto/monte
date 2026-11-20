@@ -12,44 +12,21 @@ use crate::kuru::normalize::{
 use algo_mm_core::{InstrumentId, Side, Timestamp};
 use algo_mm_engine::{KuruSourceEventType, MarketDataPacket};
 use algo_mm_feed::BlockchainAttrs;
-use anyhow::{Context, Result, anyhow, bail};
+use anyhow::{Context, Result, anyhow};
 use serde::Deserialize;
-use std::{
-    fs,
-    path::{Path, PathBuf},
-};
+use std::path::{Path, PathBuf};
 
+use super::recorded_markets::market_dir_name;
 use super::{
-    ChainPosition, archived_side, canonical_market_data_config_path, collect_packets,
-    is_after_seed_position, mark_received, replay_incremental_start_ns,
+    ChainPosition, archived_side, collect_packets, is_after_seed_position, mark_received,
+    replay_incremental_start_ns,
 };
 #[cfg(feature = "profiling")]
 use super::{HistoricalReplayProfile, record_replay_avro_read, replay_profile_start};
 
-pub(crate) struct KuruHistoricalSource {
-    markets: Vec<KuruMarketConfig>,
-}
+pub(crate) struct KuruHistoricalSource;
 
 impl KuruHistoricalSource {
-    pub(crate) fn new(market_data_config: Option<PathBuf>) -> Result<Self> {
-        let config = KuruMarketDataConfigFile::load(market_data_config)?;
-        if config.markets.is_empty() {
-            bail!("market data config must contain at least one market");
-        }
-        Ok(Self {
-            markets: config
-                .markets
-                .into_iter()
-                .map(|market| {
-                    Ok(KuruMarketConfig {
-                        symbol: market.symbol,
-                        address: normalize_address(&market.address)?,
-                    })
-                })
-                .collect::<Result<Vec<_>>>()?,
-        })
-    }
-
     pub(crate) fn load_packets(
         &self,
         market_data_root: &Path,
@@ -61,7 +38,7 @@ impl KuruHistoricalSource {
         #[cfg(feature = "profiling")] mut profile: Option<&mut HistoricalReplayProfile>,
     ) -> Result<Vec<MarketDataPacket>> {
         let continuing = continuation.as_ref().is_some_and(|state| state.initialized);
-        let market = self.market_for_instrument(instrument)?;
+        let address = self.market_address(market_data_root, instrument)?;
         let start_ns_i64 = i64::try_from(start_ns).context("start_ts exceeds i64")?;
         let end_ns_i64 = i64::try_from(end_ns).context("end_ts exceeds i64")?;
         // Preserve Avro replay order: use one seed snapshot, then consume
@@ -71,7 +48,7 @@ impl KuruHistoricalSource {
         let seed_snapshot = if continuing {
             None
         } else {
-            self.latest_snapshot(market_data_root, &market.address, start_ns_i64)?
+            self.latest_snapshot(market_data_root, &address, start_ns_i64)?
         };
         #[cfg(feature = "profiling")]
         record_replay_avro_read(
@@ -124,7 +101,7 @@ impl KuruHistoricalSource {
         self.read_incrementals(
             segments,
             market_data_root,
-            &market.address,
+            &address,
             incremental_start_ns,
             end_ns_i64,
             seed_position.is_some(),
@@ -207,45 +184,18 @@ impl KuruHistoricalSource {
         Ok(())
     }
 
-    fn market_for_instrument(&self, instrument: &InstrumentId) -> Result<&KuruMarketConfig> {
-        self.markets
-            .iter()
-            .find(|market| market.instrument() == instrument.as_str())
-            .ok_or_else(|| anyhow!("no Kuru market configured for instrument {instrument}"))
-    }
-}
-
-#[derive(Default, Deserialize)]
-struct KuruMarketDataConfigFile {
-    #[serde(default)]
-    markets: Vec<KuruMarketDataConfigMarket>,
-}
-
-impl KuruMarketDataConfigFile {
-    fn load(path: Option<PathBuf>) -> Result<Self> {
-        let path =
-            path.unwrap_or_else(|| canonical_market_data_config_path("kuru-market-data.json"));
-        let raw = fs::read_to_string(&path)
-            .with_context(|| format!("failed to read config {}", path.display()))?;
-        serde_json::from_str(&raw)
-            .with_context(|| format!("failed to parse config {}", path.display()))
-    }
-}
-
-#[derive(Deserialize)]
-struct KuruMarketDataConfigMarket {
-    symbol: String,
-    address: String,
-}
-
-struct KuruMarketConfig {
-    symbol: String,
-    address: String,
-}
-
-impl KuruMarketConfig {
-    fn instrument(&self) -> String {
-        format!("KURU.{}", self.symbol.replace('/', "").to_ascii_uppercase())
+    /// The OrderBook address `instrument` is recorded under: the market
+    /// directory its newest segment header or, for segments recorded before
+    /// the header existed, its sidecar names.
+    fn market_address(&self, market_data_root: &Path, instrument: &InstrumentId) -> Result<String> {
+        let incremental = market_data_root.join("kuru").join("incremental");
+        let dir = market_dir_name(&incremental, instrument.as_str())?.ok_or_else(|| {
+            anyhow!(
+                "no Kuru market recorded under {} for instrument {instrument}",
+                incremental.display()
+            )
+        })?;
+        normalize_address(&dir)
     }
 }
 

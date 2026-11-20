@@ -9,7 +9,7 @@ import unittest
 
 from algo_trading.signal_sampling import SignalSampling, ClockSampler, SignalSamplingSpec, TradeSampler
 from algo_trading.signals import BookField, TradeAttrImpulse
-from tests.perpl_rpc_fixture import FIRST_BLOCK, LAST_OFFSET, START, rpc_server
+from tests.perpl_rpc_fixture import FIRST_BLOCK, LAST_OFFSET, MARKET_ID, START, rpc_server
 
 REPO = Path(__file__).resolve().parents[1]
 FIXTURE = REPO / 'tests/fixtures/perpl_book'
@@ -21,17 +21,25 @@ def build_binaries():
                    cwd=REPO, check=True)
 
 
+def recorded_markets(root):
+    """The recorder resolves the market the scenario trades from the fake
+    exchange's views, by its market ID."""
+    path = root / 'perpl-recorded-instruments.json'
+    path.write_text(json.dumps({'instruments': [{'market_id': MARKET_ID}]}))
+    return str(path)
+
+
 def write_fixture(root, span=241, end_offset=LAST_OFFSET):
     (root / ".env").write_text("")  # Stop dotenv from searching parent directories.
     with rpc_server() as url:
         # Do not inherit deployment credentials, publishers, or .env settings.
         env = {k: os.environ[k] for k in ('PATH', 'HOME') if k in os.environ}
         env.update(RPC_URL=url, RPC_WEBSOCKET_URL='ws://127.0.0.1:1',
-                   PERPL_MARKET_DATA_CONFIG=str(REPO/'crates/market_data/config/perpl-market-data.json'),
                    MARKET_DATA_ROOT=str(root/'market_data'), START_BLOCK=str(FIRST_BLOCK),
                    END_BLOCK=str(FIRST_BLOCK+end_offset),
                    BATCH_BLOCKS=str(span), AVRO_CODEC='null',
                    MARKET_DATA_SEGMENT_SPOOL='none',
+                   MARKET_DATA_RECORDED_INSTRUMENTS=recorded_markets(root),
                    # The fake RPC serves logs, not contract state, so the seed
                    # walk cannot run and there is no archive behind it. A real
                    # backfill refuses to start empty there; this recording

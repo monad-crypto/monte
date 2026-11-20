@@ -12,7 +12,6 @@ pub(crate) struct Args {
     pub(crate) stop_time: NaiveTime,
     pub(crate) event_filter: EventTypeFilter,
     pub(crate) market_data_root: PathBuf,
-    pub(crate) market_data_config: Option<PathBuf>,
 }
 
 impl Args {
@@ -27,7 +26,6 @@ impl Args {
         let mut event_filter = EventTypeFilter::empty();
         let mut saw_event_type = false;
         let mut market_data_root = None;
-        let mut market_data_config = None;
 
         while let Some(arg) = args.next() {
             match arg.as_str() {
@@ -57,12 +55,6 @@ impl Args {
                         "--market-data-root",
                     )?));
                 }
-                "--market-data-config" => {
-                    market_data_config = Some(PathBuf::from(required_arg(
-                        &mut args,
-                        "--market-data-config",
-                    )?));
-                }
                 "--help" | "-h" => {
                     print_usage();
                     std::process::exit(0);
@@ -86,7 +78,6 @@ impl Args {
                 EventTypeFilter::all()
             },
             market_data_root,
-            market_data_config,
         })
     }
 
@@ -105,7 +96,7 @@ impl Args {
 
 fn print_usage() {
     eprintln!(
-        "usage: feed_replay --instrument EXCHANGE.SYMBOL --date YYYY-MM-DD --start-time HH:MM[:SS[.frac]] --stop-time HH:MM[:SS[.frac]] [--type trade|trades|bbo|bbo_quantity|bbo_price|all]... [--market-data-root PATH] [--market-data-config PATH]"
+        "usage: feed_replay --instrument EXCHANGE.SYMBOL --date YYYY-MM-DD --start-time HH:MM[:SS[.frac]] --stop-time HH:MM[:SS[.frac]] [--type trade|trades|bbo|bbo_quantity|bbo_price|all]... [--market-data-root PATH]"
     );
     eprintln!();
     eprintln!("book output:");

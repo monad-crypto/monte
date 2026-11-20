@@ -406,9 +406,7 @@ function applySnapshot(snapshot) {
     }
   }
   latestStatus = snapshot.status || latestStatus;
-  for (const instrument of snapshot.available_instruments || []) {
-    if (!feeds.has(instrument)) feeds.set(instrument, { instrument, feed_id: instrument, channel: "default" });
-  }
+  addAvailableInstruments(snapshot.available_instruments);
   books.clear();
   for (const feed of snapshot.feeds || []) {
     feeds.set(feed.instrument, feed);
@@ -430,6 +428,14 @@ function applySnapshot(snapshot) {
   }
   updateFairValueMidpointEmas(performance.now());
   render();
+}
+
+// Instruments seen live; the server lists them in its first snapshot and
+// sends an `instruments` event when the list changes.
+function addAvailableInstruments(instruments) {
+  for (const instrument of instruments || []) {
+    if (!feeds.has(instrument)) feeds.set(instrument, { instrument, feed_id: instrument, channel: "default" });
+  }
 }
 
 function fairValueMidpointKey(strategy, actor) {
@@ -1510,6 +1516,10 @@ function syncLadderSubscriptions() {
   events.addEventListener("status", event => applySnapshot(JSON.parse(event.data)));
   events.addEventListener("strategies", event => applySnapshot(JSON.parse(event.data)));
   events.addEventListener("strategy_log", event => applyStrategyLog(JSON.parse(event.data)));
+  events.addEventListener("instruments", event => {
+    addAvailableInstruments(JSON.parse(event.data).available_instruments);
+    render();
+  });
   events.addEventListener("open", () => loadLogHistory());
 
   events.onerror = () => {
