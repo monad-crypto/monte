@@ -283,7 +283,7 @@ Kuru's archived segments still replay.
 | Maker fills | Live stream trades | `KURU2` live stream (must be in `feeds`) | Venue log polling | Venue log polling | Execution reports |
 | Taker fills | Receipt | Receipt, with fee share | Receipt, applied in chain order by polling | One fill per maker, fee split by size | Execution reports |
 | Resting orders at startup | Not cancelled; check by hand | Cancelled (own market only) | Cancelled | Cancelled | Cancelled |
-| Position at startup | Config | Config | Config | Account | Account |
+| Position at startup | Flat | Account: base balance less `target_base_quantity` | Account: base balance less `target_base_quantity` | Account position | Account position |
 | `post_only` required | No | No | Yes | Yes | No |
 | Shutdown grace | 5 s | 5 s | `shutdown_grace_secs` (30) | `shutdown_grace_secs` (30) | `shutdown_grace_secs` (10) |
 
