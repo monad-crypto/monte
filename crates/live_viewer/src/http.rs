@@ -418,11 +418,13 @@ pub(crate) fn ladder_instruments(raw: &str) -> BTreeSet<String> {
                 .chars()
                 .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-')
     };
+    // The venue is up to the first dot; a symbol may hold more, as a
+    // Hyperliquid builder-dex perp's does (`HYPERLIQUID.XYZ.ANTUSDCP`).
     raw.split(',')
         .filter(|instrument| {
-            instrument
-                .split_once('.')
-                .is_some_and(|(venue, symbol)| valid(venue) && valid(symbol))
+            instrument.split_once('.').is_some_and(|(venue, symbol)| {
+                valid(venue) && symbol.len() <= 64 && symbol.split('.').all(valid)
+            })
         })
         // Envelopes name instruments in upper case; match them.
         .map(str::to_ascii_uppercase)

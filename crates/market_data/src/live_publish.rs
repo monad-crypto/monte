@@ -233,6 +233,24 @@ pub fn new_publisher_session_id(prefix: &str) -> String {
     )
 }
 
+/// The full instrument ID for a live envelope's `exchange` and `instrument`.
+/// Recorders send either the full ID (`OKX.BTCUSDT`) or just its symbol, and a
+/// symbol can itself hold a dot (`XYZ.ANTUSDCP`, under `HYPERLIQUID`). So the
+/// field is a full ID only when it already starts with its venue and a dot;
+/// whether it contains a dot says nothing.
+pub fn envelope_instrument_id(exchange: &str, instrument: &str) -> String {
+    let exchange = exchange.to_ascii_uppercase();
+    let instrument = instrument.to_ascii_uppercase();
+    if instrument
+        .strip_prefix(exchange.as_str())
+        .is_some_and(|rest| rest.starts_with('.'))
+    {
+        instrument
+    } else {
+        format!("{exchange}.{instrument}")
+    }
+}
+
 pub fn market_data_subject(exchange: &str, instrument: &str, channel: &str) -> String {
     format!(
         "md.{}.{}.{}",
@@ -381,15 +399,7 @@ fn wire_envelope(meta: LiveEnvelopeMeta, updates: Vec<LiveMarketDataUpdate>) -> 
     if let Some(source_sequence) = meta.source_sequence {
         source.insert("source_sequence".to_string(), json!(source_sequence));
     }
-    let feed_instrument = if meta.instrument.contains('.') {
-        meta.instrument.to_ascii_uppercase()
-    } else {
-        format!(
-            "{}.{}",
-            meta.exchange.to_ascii_uppercase(),
-            meta.instrument.to_ascii_uppercase()
-        )
-    };
+    let feed_instrument = envelope_instrument_id(&meta.exchange, &meta.instrument);
     WireEnvelope {
         schema_version: 1,
         feed_id: format!("{}.{}", feed_instrument, meta.channel),

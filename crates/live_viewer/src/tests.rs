@@ -663,11 +663,20 @@ fn idle_nats_connection_tracks_ladders_and_reseeds_reopened_books() {
 
 #[test]
 fn events_drop_malformed_instruments_and_keep_the_rest() {
-    // A wildcard, a name without a venue, and an extra dot never subscribe,
-    // but the valid ladders beside them still do.
+    // A wildcard, a name without a venue, and an empty part never subscribe,
+    // but the valid ladders beside them still do. A symbol may hold a dot, as
+    // a Hyperliquid builder-dex perp's does.
     assert_eq!(
-        ladder_instruments("KURU.*,BTC,,KURU.MON.USDC,kuru.monusdc,COINBASE.BTC-USD"),
-        ["COINBASE.BTC-USD".to_owned(), "KURU.MONUSDC".to_owned()].into()
+        ladder_instruments(
+            "KURU.*,BTC,,KURU..USDC,KURU.MON.,kuru.monusdc,COINBASE.BTC-USD,\
+             hyperliquid.xyz.antusdcp"
+        ),
+        [
+            "COINBASE.BTC-USD".to_owned(),
+            "HYPERLIQUID.XYZ.ANTUSDCP".to_owned(),
+            "KURU.MONUSDC".to_owned()
+        ]
+        .into()
     );
     assert_eq!(ladder_instruments(&vec!["A.B"; 300].join(",")).len(), 1);
 }

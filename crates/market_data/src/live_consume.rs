@@ -868,15 +868,7 @@ fn book_levels(value: &JsonValue, keys: &[&str]) -> Result<Vec<FeedBookLevel>> {
 }
 
 fn canonical_instrument(exchange: &str, instrument: &str) -> String {
-    if instrument.contains('.') {
-        instrument.to_owned()
-    } else {
-        format!(
-            "{}.{}",
-            exchange.to_ascii_uppercase(),
-            instrument.to_ascii_uppercase()
-        )
-    }
+    crate::live_publish::envelope_instrument_id(exchange, instrument)
 }
 
 fn required_string(value: &JsonValue, keys: &[&str]) -> Result<String> {
@@ -1110,6 +1102,39 @@ mod answer_server_tests {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    /// A symbol may hold a dot: a Hyperliquid builder-dex perp's envelope
+    /// names `XYZ.ANTUSDCP` under `HYPERLIQUID`, and must not be taken for a
+    /// full instrument ID.
+    #[test]
+    fn a_dotted_symbol_gets_its_venue() {
+        for (exchange, instrument, id) in [
+            ("HYPERLIQUID", "XYZ.ANTUSDCP", "HYPERLIQUID.XYZ.ANTUSDCP"),
+            (
+                "HYPERLIQUID",
+                "HYPERLIQUID.XYZ.ANTUSDCP",
+                "HYPERLIQUID.XYZ.ANTUSDCP",
+            ),
+            ("hyperliquid", "MONUSDCP", "HYPERLIQUID.MONUSDCP"),
+            ("OKX", "OKX.BTCUSDT", "OKX.BTCUSDT"),
+            ("KURU", "MONUSDC", "KURU.MONUSDC"),
+        ] {
+            assert_eq!(
+                canonical_instrument(exchange, instrument),
+                id,
+                "{instrument}"
+            );
+        }
+        let payload = json!({
+            "schema_version": 1, "exchange": "HYPERLIQUID", "instrument": "XYZ.ANTUSDCP",
+            "channel": "default", "publisher_sequence": 1, "publisher_session_id": "s",
+            "packet_type": "Data", "event_ts_ns": 1_u64, "received_ts_ns": 1_u64, "updates": []
+        });
+        assert_eq!(
+            envelope_instrument(payload.to_string().as_bytes()).unwrap(),
+            Some(InstrumentId::from("HYPERLIQUID.XYZ.ANTUSDCP"))
+        );
+    }
 
     #[test]
     fn parses_book_snapshot_envelope() {
