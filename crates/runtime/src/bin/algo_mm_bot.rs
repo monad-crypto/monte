@@ -3788,6 +3788,142 @@ mod tests {
         assert_eq!(venue.poll().len(), 1);
     }
 
+    /// A canceled 7, of which the cancel removed 4: 3 filled just before the
+    /// cancel. With `fill` set, that fill arrives within the window.
+    fn cancel_shortfall(fill: Option<f64>, last_check_ns: u64) -> Vec<InternalOrderId> {
+        let mut orders = algo_mm_execution::OrderManager::new("Strategy:test");
+        let id = orders
+            .apply_intents(
+                [algo_mm_actors::OrderIntent::SubmitLimit {
+                    actor_id: "Quoter:q1".into(),
+                    instrument: "KURU2.TEST".into(),
+                    side: algo_mm_core::Side::Sell,
+                    price: 1733.1,
+                    quantity: 7.0,
+                    post_only: true,
+                }],
+                1,
+            )
+            .unwrap()[0]
+            .internal_order_id()
+            .clone();
+        let apply = |orders: &mut algo_mm_execution::OrderManager, event| {
+            orders.apply_order_event(event).unwrap();
+        };
+        apply(
+            &mut orders,
+            OrderEvent::Accepted {
+                timestamp: 2,
+                internal_order_id: id.clone(),
+                venue_order_id: "13042745".into(),
+                transaction_hash: None,
+            },
+        );
+        orders
+            .apply_intents(
+                [algo_mm_actors::OrderIntent::Cancel {
+                    actor_id: "Quoter:q1".into(),
+                    instrument: "KURU2.TEST".into(),
+                    side: algo_mm_core::Side::Sell,
+                }],
+                3,
+            )
+            .unwrap();
+        let inner = KuruExecutionVenue::new(
+            RecordingKuruClient::default(),
+            KuruMarket::new("KURU2.TEST", "0xmarket"),
+        );
+        let mut venue = KuruLiveSafetyVenue::new(inner);
+        venue
+            .inner
+            .client_mut()
+            .events
+            .push_back(KuruOrderEvent::CancelAccepted {
+                timestamp: 4,
+                internal_order_id: id.clone(),
+                transaction_hash: Some("0xcancel".to_owned()),
+                removed_quantity: Some(4.0),
+            });
+        for event in venue.poll() {
+            apply(&mut orders, event);
+        }
+        assert!(
+            venue
+                .check_cancel_removals(&orders, 1_000_000_000)
+                .is_empty()
+        );
+        assert_eq!(venue.cancel_shortfalls.len(), 1);
+        if let Some(quantity) = fill {
+            apply(
+                &mut orders,
+                OrderEvent::Filled {
+                    timestamp: 5,
+                    internal_order_id: id.clone(),
+                    fill_id: "kuru2:146875".to_owned(),
+                    liquidity: FillLiquidity::Passive,
+                    side: algo_mm_core::Side::Sell,
+                    price: 1733.1,
+                    quantity,
+                    fee_quote: 0.0,
+                    transaction_hash: None,
+                },
+            );
+        }
+        venue.check_cancel_removals(&orders, last_check_ns)
+    }
+
+    /// A cancel that removed less than its order had left is waiting on a
+    /// fill from just before it; that fill arriving settles it quietly.
+    #[test]
+    fn kuru_live_safety_venue_settles_a_cancel_shortfall_when_its_fill_arrives() {
+        assert!(cancel_shortfall(Some(3.0), 2_000_000_000).is_empty());
+        // Even after the window, once accounted for.
+        assert!(cancel_shortfall(Some(3.0), 40_000_000_000).is_empty());
+    }
+
+    /// A shortfall still open after the window means a fill never reached
+    /// the strategy: it is reported once, and only then.
+    #[test]
+    fn kuru_live_safety_venue_reports_a_fill_that_never_follows_its_cancel() {
+        assert!(cancel_shortfall(None, 30_000_000_000).is_empty());
+        assert_eq!(cancel_shortfall(None, 31_000_000_001).len(), 1);
+        // Only part of it arrived.
+        assert_eq!(cancel_shortfall(Some(1.0), 31_000_000_001).len(), 1);
+    }
+
+    /// A cancel that removed everything the order had left is not a shortfall.
+    #[test]
+    fn kuru_live_safety_venue_ignores_a_cancel_that_removed_what_was_left() {
+        let mut orders = algo_mm_execution::OrderManager::new("Strategy:test");
+        let mut venue = KuruLiveSafetyVenue::new(KuruExecutionVenue::new(
+            RecordingKuruClient::default(),
+            KuruMarket::new("KURU2.TEST", "0xmarket"),
+        ));
+        let id = orders
+            .apply_intents(
+                [algo_mm_actors::OrderIntent::SubmitLimit {
+                    actor_id: "Quoter:q1".into(),
+                    instrument: "KURU2.TEST".into(),
+                    side: algo_mm_core::Side::Buy,
+                    price: 1.0,
+                    quantity: 0.0018654036 + 0.0015117004 + 0.002622896,
+                    post_only: true,
+                }],
+                1,
+            )
+            .unwrap()[0]
+            .internal_order_id()
+            .clone();
+        venue
+            .cancel_removals
+            .push(algo_mm_venues::kuru::CancelRemoval {
+                internal_order_id: id,
+                removed_quantity: 0.002622896 + 0.0018654036 + 0.0015117004,
+            });
+        assert!(venue.check_cancel_removals(&orders, 1).is_empty());
+        assert!(venue.cancel_shortfalls.is_empty());
+    }
+
     #[test]
     fn kuru_live_safety_venue_keeps_a_partial_fill_resting_and_drops_stale_fills() {
         let inner = KuruExecutionVenue::new(

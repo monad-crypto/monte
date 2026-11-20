@@ -101,6 +101,13 @@ arrives before the market data carrying a trade one block earlier. The fill
 updates the order's filled quantity and the strategy's position, and the order
 stays `Canceled`. A fill for more than the order never filled is rejected.
 
+KURU2's cancel receipt also says how much the cancel removed. Removing less
+than the order had left unfilled means part of it filled just before the
+cancel. That fill normally follows from market data within a second or two. If
+it still hasn't 30 s later, `algo_mm_bot` logs `KURU2 missing fill: ...` with
+the size: the strategy's position is off by that much until a restart reads
+the account.
+
 ## One Cancel In Flight
 
 An order has at most one cancel in flight: once a cancel or modify is sent, the

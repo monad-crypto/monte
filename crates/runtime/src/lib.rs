@@ -1450,6 +1450,7 @@ mod tests {
                 timestamp: 3,
                 internal_order_id: buy.clone(),
                 transaction_hash: Some("0xcancel".to_owned()),
+                removed_quantity: None,
             });
         bot.poll_venue().unwrap();
         let order = bot.runner.engine.order_manager.live_order(&buy).unwrap();

@@ -2,11 +2,12 @@
 
 use super::live::{LiveRunner, LiveRuntime, LiveVenue};
 use super::*;
-use algo_mm_execution::LiveOrder;
+use algo_mm_execution::{LiveOrder, OrderManager};
 use algo_mm_runtime::venue_position::venue_starting_positions;
 use algo_mm_runtime::{
     Kuru2PassiveFill, build_guarded_kuru_runner_starting_at, kuru2_unmatched_own_fills,
 };
+use algo_mm_venues::kuru::CancelRemoval;
 
 type KuruLiveClient = GuardedKuruExecutionClient<KuruAsyncExecutionClient>;
 pub(super) type KuruLiveVenue = KuruLiveSafetyVenue<KuruLiveClient>;
@@ -164,8 +165,12 @@ impl LiveVenue for KuruLiveVenue {
             let unmatched = kuru2_unmatched_own_fills(packet, &orders, account_id);
             runner.venue.hold_fills(unmatched, packet.timestamp());
         }
-        process_kuru_market_data_order_fills(runner, packet)
-            .map_err(|error| CliError::Live(format!("{error:?}")))
+        let cycles = process_kuru_market_data_order_fills(runner, packet)
+            .map_err(|error| CliError::Live(format!("{error:?}")))?;
+        runner
+            .venue
+            .check_cancel_removals(&runner.engine.order_manager, packet.timestamp());
+        Ok(cycles)
     }
 
     /// Through Relay, sweep the KURU2 account's slots (see
@@ -195,6 +200,32 @@ pub(super) struct KuruLiveSafetyVenue<C> {
     /// KURU2 fills of ours market data reported before the receipt that gives
     /// their order its id: an order placed and filled in one block.
     held_fills: Vec<Kuru2PassiveFill>,
+    /// What acknowledged KURU2 cancels took off the book, not yet compared
+    /// with their orders.
+    pub(super) cancel_removals: Vec<CancelRemoval>,
+    /// Canceled orders part of which filled just before the cancel, without
+    /// that fill having reached the strategy yet.
+    pub(super) cancel_shortfalls: Vec<CancelShortfall>,
+}
+
+/// A cancel that removed less than its order had left unfilled.
+pub(super) struct CancelShortfall {
+    internal_order_id: InternalOrderId,
+    removed_quantity: f64,
+    /// When it was first seen, by market data time.
+    since_ns: u64,
+}
+
+/// What a canceled order filled before the cancel, beyond the fills the
+/// strategy has: its unfilled quantity less what the cancel removed.
+fn unaccounted_fill(order: &LiveOrder, removed_quantity: f64) -> f64 {
+    let gap = order.quantity - order.filled_quantity - removed_quantity;
+    // Sizes are decimal amounts summed in floating point.
+    if gap > order.quantity * 1e-9 {
+        gap
+    } else {
+        0.0
+    }
 }
 
 impl<C> KuruLiveSafetyVenue<C> {
@@ -207,7 +238,60 @@ impl<C> KuruLiveSafetyVenue<C> {
             pending_events: VecDeque::new(),
             pending_action_lifecycle_timestamps: VecDeque::new(),
             held_fills: Vec::new(),
+            cancel_removals: Vec::new(),
+            cancel_shortfalls: Vec::new(),
         }
+    }
+
+    /// Compare each acknowledged cancel's removed size with what its order
+    /// had left unfilled. Less means part of the order filled just before
+    /// the cancel; market data carries that fill a little after the cancel's
+    /// receipt, and once it lands the order is accounted for. One still short
+    /// [`KURU2_HELD_FILL_NS`] later never reached the strategy: its position
+    /// is wrong by that much until a restart reads the account.
+    /// Returns the orders whose fill went missing.
+    pub(super) fn check_cancel_removals(
+        &mut self,
+        orders: &OrderManager,
+        now_ns: u64,
+    ) -> Vec<InternalOrderId> {
+        let mut missing_fills = Vec::new();
+        for removal in self.cancel_removals.drain(..) {
+            let short = orders
+                .live_order(&removal.internal_order_id)
+                .is_some_and(|order| unaccounted_fill(order, removal.removed_quantity) > 0.0);
+            if short {
+                self.cancel_shortfalls.push(CancelShortfall {
+                    internal_order_id: removal.internal_order_id,
+                    removed_quantity: removal.removed_quantity,
+                    since_ns: now_ns,
+                });
+            }
+        }
+        self.cancel_shortfalls.retain(|shortfall| {
+            let Some(order) = orders.live_order(&shortfall.internal_order_id) else {
+                return false;
+            };
+            let missing = unaccounted_fill(order, shortfall.removed_quantity);
+            if missing <= 0.0 {
+                return false;
+            }
+            if now_ns.saturating_sub(shortfall.since_ns) <= KURU2_HELD_FILL_NS {
+                return true;
+            }
+            eprintln!(
+                "KURU2 missing fill: the cancel of {} removed {} of the {} it had \
+                 left unfilled, so {missing} filled before the cancel, but that fill \
+                 never reached the strategy within {}s; its position is off by it",
+                shortfall.internal_order_id,
+                shortfall.removed_quantity,
+                order.quantity - order.filled_quantity,
+                KURU2_HELD_FILL_NS / 1_000_000_000
+            );
+            missing_fills.push(shortfall.internal_order_id.clone());
+            false
+        });
+        missing_fills
     }
 
     /// Hold `fills` until an acceptance names their order, and drop held
@@ -427,6 +511,8 @@ impl<C: KuruExecutionClient> ExecutionVenue for KuruLiveSafetyVenue<C> {
 
     fn poll_with_timing(&mut self) -> Vec<TimedOrderEvent> {
         let events = self.inner.poll_with_timing();
+        self.cancel_removals
+            .extend(self.inner.take_cancel_removals());
         let gone = self.release_held_fills(events);
         let events = self.poll_events();
         // After the acceptances are recorded, which mark these orders live.

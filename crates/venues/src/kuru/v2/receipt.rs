@@ -1,7 +1,6 @@
 //! Reading a KURU2 receipt: each leg's result is the record its operation
 //! index tags, and our own records settle the slot book.
 use super::*;
-use std::collections::BTreeSet;
 
 /// What one operation produced, read from the receipt's tagged records.
 #[derive(Default)]
@@ -18,10 +17,11 @@ struct ReceiptResults {
     /// Each tagged operation's result.
     operations: BTreeMap<u8, OperationResult>,
     /// Every order of ours the transaction removed from the book, tagged or
-    /// not. An in-place replace removes the old order with an untagged delete
-    /// (its operation's tag goes to the new order), so a cancel leg is read
-    /// from here rather than from its operation.
-    deleted: BTreeSet<u64>,
+    /// not, with the raw size each delete took off. An in-place replace
+    /// removes the old order with an untagged delete (its operation's tag
+    /// goes to the new order), so a cancel leg is read from here rather than
+    /// from its operation.
+    deleted: BTreeMap<u64, u128>,
 }
 
 /// Group the receipt's records by operation, and apply what they say about
@@ -33,7 +33,7 @@ fn read_receipt(
     slots: &mut SlotBook,
 ) -> ReceiptResults {
     let mut results: BTreeMap<u8, OperationResult> = BTreeMap::new();
-    let mut deleted = BTreeSet::new();
+    let mut deleted = BTreeMap::new();
     let mut run: Vec<TradeRecord> = Vec::new();
     for log in &receipt.logs {
         if !log.address.eq_ignore_ascii_case(&ctx.market_address) {
@@ -53,7 +53,7 @@ fn read_receipt(
                         BookRecordKind::Live => slots.rested(record.slot_idx, record.order_id),
                         BookRecordKind::Delete => {
                             slots.gone(record.order_id);
-                            deleted.insert(record.order_id);
+                            deleted.insert(record.order_id, record.size);
                         }
                         BookRecordKind::Sentinel => {}
                     }
@@ -154,13 +154,14 @@ fn leg_events(
     // A cancel succeeded if its order left the book in this transaction:
     // cancelled alone, or replaced in place. Otherwise it was already gone.
     if let Kuru2Leg::Cancel { order_id, .. } = kind {
-        return vec![match results.deleted.contains(&order_id) {
-            true => KuruOrderEvent::CancelAccepted {
+        return vec![match results.deleted.get(&order_id) {
+            Some(size) => KuruOrderEvent::CancelAccepted {
                 timestamp,
                 internal_order_id: leg.internal_order_id.clone(),
                 transaction_hash: Some(tx_hash),
+                removed_quantity: Some(*size as f64 / params.size_precision as f64),
             },
-            false => leg.rejected(timestamp, NOT_LIVE_REASON, tx_hash),
+            None => leg.rejected(timestamp, NOT_LIVE_REASON, tx_hash),
         }];
     }
     let result = results.operations.get(&kind.operation_index());

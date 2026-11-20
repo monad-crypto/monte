@@ -490,10 +490,16 @@ fn receipt_outcomes_map_to_each_leg_by_operation_index() {
     assert!(matches!(
         &events[..],
         [
-            KuruOrderEvent::CancelAccepted { internal_order_id: c, .. },
+            KuruOrderEvent::CancelAccepted {
+                internal_order_id: c,
+                removed_quantity: Some(removed),
+                ..
+            },
             KuruOrderEvent::Accepted { internal_order_id: r, venue_order_id, .. },
             KuruOrderEvent::Rejected { internal_order_id: x, reason, .. },
         ] if c.as_str() == "cancel"
+            // The delete record's size: what the cancel took off the book.
+            && *removed == 1000.0
             && r.as_str() == "rests"
             && venue_order_id.as_str() == "300"
             && x.as_str() == "crosses"

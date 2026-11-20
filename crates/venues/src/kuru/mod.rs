@@ -276,6 +276,11 @@ pub enum KuruOrderEvent {
         timestamp: Timestamp,
         internal_order_id: InternalOrderId,
         transaction_hash: Option<String>,
+        /// The size the cancel took off the book, when the receipt says
+        /// (KURU2). Less than the order had left unfilled means part of it
+        /// filled just before the cancel, and that fill is still on its way.
+        #[serde(default)]
+        removed_quantity: Option<f64>,
     },
     CancelRejected {
         timestamp: Timestamp,
@@ -579,6 +584,7 @@ impl From<KuruOrderEvent> for OrderEvent {
                 timestamp,
                 internal_order_id,
                 transaction_hash,
+                ..
             } => Self::CancelAccepted {
                 timestamp,
                 internal_order_id,
@@ -2272,6 +2278,7 @@ fn events_from_receipt(
             timestamp: receipt.timestamp,
             internal_order_id: pending.internal_order_id.clone(),
             transaction_hash: Some(receipt.tx_hash.clone()),
+            removed_quantity: None,
         }],
     }
 }
@@ -2648,7 +2655,21 @@ pub struct KuruExecutionVenue<C> {
     client: C,
     market: KuruMarket,
     pending_events: VecDeque<OrderEvent>,
+    /// Each acknowledged cancel's removed size, where the receipt gave one;
+    /// the shared `OrderEvent` has no place for it.
+    cancel_removals: VecDeque<CancelRemoval>,
 }
+
+/// What one acknowledged cancel took off the book.
+#[derive(Clone, Debug, PartialEq)]
+pub struct CancelRemoval {
+    pub internal_order_id: InternalOrderId,
+    pub removed_quantity: f64,
+}
+
+/// Removals kept for a caller that does not take them, so they cannot grow
+/// without bound.
+const MAX_CANCEL_REMOVALS: usize = 1024;
 
 impl<C> KuruExecutionVenue<C> {
     pub fn new(client: C, market: KuruMarket) -> Self {
@@ -2656,6 +2677,29 @@ impl<C> KuruExecutionVenue<C> {
             client,
             market,
             pending_events: VecDeque::new(),
+            cancel_removals: VecDeque::new(),
+        }
+    }
+
+    /// The removed sizes of cancels acknowledged since the last call.
+    pub fn take_cancel_removals(&mut self) -> Vec<CancelRemoval> {
+        self.cancel_removals.drain(..).collect()
+    }
+
+    fn record_cancel_removal(&mut self, event: &KuruOrderEvent) {
+        if let KuruOrderEvent::CancelAccepted {
+            internal_order_id,
+            removed_quantity: Some(removed_quantity),
+            ..
+        } = event
+        {
+            if self.cancel_removals.len() == MAX_CANCEL_REMOVALS {
+                self.cancel_removals.pop_front();
+            }
+            self.cancel_removals.push_back(CancelRemoval {
+                internal_order_id: internal_order_id.clone(),
+                removed_quantity: *removed_quantity,
+            });
         }
     }
 
@@ -2764,15 +2808,18 @@ impl<C: KuruExecutionClient> ExecutionVenue for KuruExecutionVenue<C> {
     }
 
     fn poll_with_timing(&mut self) -> Vec<TimedOrderEvent> {
-        let pending_events = self.pending_events.drain(..).map(TimedOrderEvent::untimed);
-        let client_events = self
-            .client
-            .poll_events_with_timing()
-            .into_iter()
-            .map(|timed_event| {
-                TimedOrderEvent::new(OrderEvent::from(timed_event.event), timed_event.timing)
-            });
-        pending_events.chain(client_events).collect()
+        let client_events = self.client.poll_events_with_timing();
+        for timed_event in &client_events {
+            self.record_cancel_removal(&timed_event.event);
+        }
+        let client_events = client_events.into_iter().map(|timed_event| {
+            TimedOrderEvent::new(OrderEvent::from(timed_event.event), timed_event.timing)
+        });
+        self.pending_events
+            .drain(..)
+            .map(TimedOrderEvent::untimed)
+            .chain(client_events)
+            .collect()
     }
 
     fn defers_action_records_until_timing(&self) -> bool {

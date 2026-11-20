@@ -164,6 +164,7 @@ pub(super) fn events_from_receipt(
                         timestamp,
                         internal_order_id: leg.internal_order_id.clone(),
                         transaction_hash: Some(tx_hash.clone()),
+                        removed_quantity: None,
                     }
                 } else {
                     // The fill arrives from market data against the old venue id.
