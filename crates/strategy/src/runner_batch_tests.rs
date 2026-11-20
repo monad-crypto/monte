@@ -86,7 +86,6 @@ fn engine() -> StrategyEngine {
               "instrument": "REF.MONUSDC"
             }
           ],
-          "starting_position": 0,
           "pnl_monitor_params": {
             "drawdown_reduce": 500,
             "drawdown_shutdown": 1500,

@@ -62,7 +62,6 @@ pnl_mark_signal = SpreadFilteredMidpointFitSignal(
 
 strategy = Strategy(
     actors=[quoter],
-    starting_position=0,
     pnl_mark_signal=pnl_mark_signal,
     pnl_monitor_params={
         "drawdown_reduce": 500,

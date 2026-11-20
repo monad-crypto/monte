@@ -51,11 +51,15 @@ strategy simulation.
 | `signals` | no | Signal graph definitions used by Actors, PnL mark, and any composed Signals. |
 | `feeds` | no | Feed subscriptions. Python `Strategy` normally infers these from Actors and Signals. |
 | `global_position_projectors` | no | Projectors that convert instrument positions into equivalent positions for actors. |
-| `starting_position` | no | Legacy single-instrument starting position. Rejected when actors trade more than one instrument or when `starting_positions` is set. |
-| `starting_positions` | no | Instrument-keyed starting positions. Prefer this for multi-instrument strategies. |
 | `max_short_position` | no | Optional per-instrument short limit. A sell intent is dropped when that instrument's working and new sell quantity, less its position, would exceed it. |
 | `pnl_mark_signal` | no | Signal ID or instrument-to-Signal-ID map used to mark inventory for PnL monitoring. Formerly `pnl_valuation`, still accepted. |
 | `pnl_monitor_params` | yes | Drawdown and pause/resume parameters. |
+
+Where a run starts is not part of the strategy config: live, it is read from
+the account (see [Position At Startup](../operations/live-strategies.md#position-at-startup)),
+and a simulation sets `starting_positions` in its spec. The removed
+`starting_position` and `starting_positions` fields still load at `0`, with a
+warning to delete them; any other value is rejected.
 
 `pnl_monitor_params` currently recognizes:
 
@@ -91,6 +95,10 @@ must not contain `strategy` or `strategy_path`.
   (`relay`, the default, or `direct`) and the AccountCore `account_id`,
   required for `relay`; rejects unknown fields.
 - `Crystal`, `Perpl`, `HelloTrade`: their own fields.
+- `Kuru2` and `Crystal` also take `target_base_quantity`, the base balance
+  the account holds when flat. Required to trade live: the run starts at the
+  account's base balance minus it. See
+  [Position At Startup](../operations/live-strategies.md#position-at-startup).
 - `tick_size` is venue metadata for the executable instrument; the runtime
   rounds actor order prices to valid ticks with it.
 
@@ -174,7 +182,8 @@ Top-level simulation fields:
 | Field | Required | Meaning |
 | --- | --- | --- |
 | `strategy_path` | yes for single-case specs | Path to a separate Strategy JSON file. Relative paths resolve from the simulation config directory. |
-| `strategy_cases` | yes for batch specs | Cases, each with `strategy_path`, `output`, and an optional `name` (default `strategy_<n>`). |
+| `strategy_cases` | yes for batch specs | Cases, each with `strategy_path`, `output`, an optional `name` (default `strategy_<n>`), and optional `starting_positions` that replace the spec's for that case. |
+| `starting_positions` | no | Instrument-to-position map, in base units, where every case starts, e.g. `{"KURU.MONUSDC": -50000}`. Unlisted instruments start flat. |
 | `market_data_root` | yes | Root containing normalized historical market-data files. |
 | `market_data_config` | no | Optional market-data catalog/config override. |
 | `instruments` | yes | Feed instruments to replay. |

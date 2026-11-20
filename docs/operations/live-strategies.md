@@ -233,25 +233,36 @@ read and cancel its resting orders.
 ### Position At Startup
 
 A strategy counts position from its own fills, so a restart alone would quote
-as if flat.
+as if flat. Once its resting orders are cancelled, startup reads the account
+and starts from it; with nothing resting, no fill can move it between the read
+and the first quote. The Quoter's position limits and skew act on it, and PnL
+counts it as the starting position.
 
-- Perps (Perpl, HelloTrade): once resting orders are cancelled, startup reads
-  the account's position in the instrument and starts from it. The Quoter's
-  position limits and skew act on it, and PnL counts it as the starting
-  position. With nothing resting, no fill can move it between the read and the
-  first quote.
+- Perps (Perpl, HelloTrade): the account's position in the instrument.
+- Spot (KURU2, Crystal): the account's base balance minus the venue's
+  `target_base_quantity` in `runtime.json`, the base balance it holds when
+  flat.
+  - A fill moves the base balance by exactly its size, so a restart resumes
+    the inventory the last run left. Quote deposits and price moves do not
+    move it.
+  - A base deposit or withdrawal does: change `target_base_quantity` by the
+    same amount in the same change.
+  - Required: a spot strategy without it does not start live. To start flat
+    on the current balances, set it to the account's base balance.
+  - The balance counts funds reserved by resting orders (KURU2) or locked in
+    them (Crystal deposits); after the startup cancels there are none.
 - The read is the one the dashboard's wallet balances use (HelloTrade's
-  `account_summary`, Perpl's `getPosition`). It replaces any
-  `starting_position` or `starting_positions` entry for the instrument, and
-  the log says when they differ:
+  `account_summary`, Perpl's `getPosition`, KURU2 AccountCore balances,
+  Crystal deposited or wallet balances). The log shows it:
 
   ```text
-  HELLOTRADE.BTCUSDCP: starting from the account's position -0.00339206, not the strategy config's 0
+  WETH: base balance 0.046 less target_base_quantity 0.04
+  KURU2.WETHUSDC: starting from the account's position 0.006
   ```
 
 - A failed read stops startup.
-- Spot venues (Kuru, KURU2, Crystal) start from the strategy config: a spot
-  account's token balances are not a position.
+- The strategy config no longer sets a starting position: `starting_position`
+  and `starting_positions` still load at `0`, with a warning to delete them.
 - Code: `crates/runtime/src/venue_position.rs`.
 
 ## Venues
@@ -318,6 +329,7 @@ guardrails, and shutdown.
       "market_address": "0xc9dE998e272d59a19CEA3783C8dd44f87A86405D",
       "order_entry": "relay",
       "account_id": 54,
+      "target_base_quantity": 10000,
       "max_order_quantity": 2000,
       "max_order_quote_notional": 50
     },
@@ -332,6 +344,8 @@ guardrails, and shutdown.
   - `account_id`: the AccountCore account to trade. Required for `relay`,
     whose trading key owns no account; validation refuses a Relay config
     without it. With `direct` it defaults to the signer's own root account.
+  - `target_base_quantity`: required; see
+    [Position At Startup](#position-at-startup).
   - The order caps are optional. Unknown fields are rejected, so a misspelt
     cap fails validation rather than disabling the limit.
   - `tick_size` must be a whole multiple of the chain tick, such as
@@ -456,6 +470,7 @@ guardrails, and shutdown.
       "tick_size": 0.000001,
       "market_address": "0x39fAE95717cfD4bdA22317F1c124660A166b6BEc",
       "deposited_balances": true,
+      "target_base_quantity": 2000,
       "max_order_quantity": 500,
       "max_order_quote_notional": 20
     },
@@ -466,6 +481,8 @@ guardrails, and shutdown.
   - `deposited_balances` is required: `true` settles from Crystal deposited
     balances, `false` from the wallet through a router approval. They need
     different funding, so neither is a default.
+  - `target_base_quantity`: required; see
+    [Position At Startup](#position-at-startup).
   - Optional: `router_address` (default: Crystal's mainnet router),
     `pending_timeout_secs` (30; must exceed 22, the longest a send can run),
     `shutdown_grace_secs` (30). Unknown fields are rejected, including

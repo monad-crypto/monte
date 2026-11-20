@@ -6,14 +6,14 @@ use std::collections::BTreeMap;
 mod iteration_validation;
 mod validation;
 
-use validation::{
-    AllowNegative, finish_validation, validate_actors, validate_feed_settings, validate_feeds,
-    validate_global_position_projectors, validate_lookaheads, validate_optional_number,
-    validate_output_format, validate_output_signals, validate_pnl_mark_signal,
-    validate_pnl_monitor_params, validate_post_trade, validate_samplers, validate_signals,
-    validate_strategy_id, validate_strategy_venue_compatibility, validate_venue,
-};
 pub use validation::{ConfigError, ValidationError, ValidationRegistry};
+use validation::{
+    finish_validation, validate_actors, validate_feed_settings, validate_feeds,
+    validate_global_position_projectors, validate_lookaheads,
+    validate_optional_non_negative_number, validate_output_format, validate_output_signals,
+    validate_pnl_mark_signal, validate_pnl_monitor_params, validate_post_trade, validate_samplers,
+    validate_signals, validate_strategy_id, validate_strategy_venue_compatibility, validate_venue,
+};
 
 #[derive(Clone, Debug, PartialEq, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -151,6 +151,16 @@ impl VenueConfig {
     }
 
     /// The price tick the strategy engine rounds quotes to.
+    /// The spot venue's `target_base_quantity`; `None` on a perpetual or
+    /// when unset.
+    pub fn target_base_quantity(&self) -> Option<f64> {
+        match self {
+            Self::Kuru(venue) | Self::Kuru2(venue) => venue.target_base_quantity,
+            Self::Crystal(venue) => venue.target_base_quantity,
+            Self::HelloTrade(_) | Self::Perpl(_) => None,
+        }
+    }
+
     pub fn tick_size(&self) -> Option<f64> {
         match self {
             Self::Kuru(config) | Self::Kuru2(config) => config.tick_size,
@@ -206,6 +216,9 @@ pub struct KuruVenueConfig {
     pub market_address: Option<String>,
     #[serde(default)]
     pub symbol: Option<String>,
+    /// See [`CrystalVenueConfig::target_base_quantity`].
+    #[serde(default)]
+    pub target_base_quantity: Option<f64>,
     #[serde(flatten)]
     pub params: Map<String, Value>,
 }
@@ -240,6 +253,13 @@ pub struct CrystalVenueConfig {
     pub max_order_quantity: Option<f64>,
     #[serde(default)]
     pub max_order_quote_notional: Option<f64>,
+    /// The base balance the account holds when flat. A live run starts at the
+    /// account's base balance minus this, so a restart keeps the inventory
+    /// the last run left, and quote deposits or price moves do not move it.
+    /// Required to trade live: a spot account's balances are not a position
+    /// without it.
+    #[serde(default)]
+    pub target_base_quantity: Option<f64>,
 }
 
 /// A HelloTrade perpetual, traded over HelloTrade's websocket with orders the
@@ -342,10 +362,13 @@ pub struct StrategyConfig {
     pub feeds: Vec<FeedConfig>,
     #[serde(default)]
     pub global_position_projectors: Vec<GlobalPositionProjectorConfig>,
-    #[serde(default)]
-    pub starting_position: Option<f64>,
-    #[serde(default)]
-    pub starting_positions: BTreeMap<InstrumentId, f64>,
+    /// Removed fields, read only so strategy files that still set them to 0
+    /// keep loading until they are rewritten; any other value is rejected. A
+    /// live run starts from the account, and a simulation from its spec.
+    #[serde(default, rename = "starting_position")]
+    removed_starting_position: Option<f64>,
+    #[serde(default, rename = "starting_positions")]
+    removed_starting_positions: BTreeMap<InstrumentId, f64>,
     #[serde(default)]
     pub max_short_position: Option<f64>,
     #[serde(default)]
@@ -411,6 +434,13 @@ impl<'de> Deserialize<'de> for PnlMarkSignalConfig {
 }
 
 impl StrategyConfig {
+    /// Whether the file still names `starting_position` or
+    /// `starting_positions`. Validation has already rejected any value but 0;
+    /// the field only needs deleting.
+    pub fn names_removed_starting_position(&self) -> bool {
+        self.removed_starting_position.is_some() || !self.removed_starting_positions.is_empty()
+    }
+
     pub fn from_json(input: &str) -> Result<Self, ConfigError> {
         let config = serde_json::from_str(input)?;
         Self::validate_and_return(config, &ValidationRegistry::default())
@@ -434,24 +464,14 @@ impl StrategyConfig {
         );
         validate_feeds(&self.feeds, &mut errors);
         validate_feed_settings(&self.feed_settings, &self.feeds, &mut errors);
-        validate_optional_number(
-            self.starting_position,
-            "starting_position",
-            AllowNegative::Yes,
+        validate_removed_starting_positions(
+            self.removed_starting_position,
+            &self.removed_starting_positions,
             &mut errors,
         );
-        for (instrument, position) in &self.starting_positions {
-            validate_optional_number(
-                Some(*position),
-                &format!("starting_positions.{instrument}"),
-                AllowNegative::Yes,
-                &mut errors,
-            );
-        }
-        validate_optional_number(
+        validate_optional_non_negative_number(
             self.max_short_position,
             "max_short_position",
-            AllowNegative::No,
             &mut errors,
         );
         validate_pnl_mark_signal(
@@ -646,3 +666,28 @@ pub struct PnlMonitorParams {
 
 #[cfg(test)]
 mod tests;
+
+/// A strategy config no longer sets where a run starts: live, the account
+/// knows (a perpetual's position, a spot account's base balance against the
+/// venue's `target_base_quantity`), and a simulation sets `starting_positions`
+/// in its spec. Files that still say 0 load, so prod strategies keep
+/// restarting until they are rewritten.
+fn validate_removed_starting_positions(
+    starting_position: Option<f64>,
+    starting_positions: &BTreeMap<InstrumentId, f64>,
+    errors: &mut Vec<ValidationError>,
+) {
+    const MOVED: &str = "was removed from the strategy config: a live run starts from the \
+                         account, and a simulation sets starting_positions in its spec";
+    if starting_position.is_some_and(|position| position != 0.0) {
+        errors.push(ValidationError::new("starting_position", MOVED));
+    }
+    for (instrument, position) in starting_positions {
+        if *position != 0.0 {
+            errors.push(ValidationError::new(
+                format!("starting_positions.{instrument}"),
+                MOVED,
+            ));
+        }
+    }
+}

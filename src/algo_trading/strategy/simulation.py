@@ -74,6 +74,8 @@ class SimulationCase:
     strategy: Strategy
     output: SimulationOutput
     strategy_json: Path | None = None
+    #: Replaces the batch's ``starting_positions`` for this case.
+    starting_positions: Mapping[str, int | float] | None = None
 
     @property
     def strategy_json_path(self) -> Path:
@@ -85,6 +87,8 @@ class SimulationCase:
             "strategy_path": str(self.strategy_json_path),
             "output": self.output.to_dict(),
         }
+        if self.starting_positions is not None:
+            payload["starting_positions"] = dict(self.starting_positions)
         return payload
 
 
@@ -108,6 +112,9 @@ class StrategySimulationBatch:
     default_tick_size: float = 0.000001
     tick_sizes: Mapping[str, int | float] = field(default_factory=dict)
     market_data_config: Path | None = None
+    #: Where the run starts, per instrument; unlisted instruments start flat.
+    #: Simulation-only: a live run starts from the account.
+    starting_positions: Mapping[str, int | float] = field(default_factory=dict)
     config_json: Path | None = None
 
     def to_dict(self) -> JsonObject:
@@ -129,6 +136,8 @@ class StrategySimulationBatch:
             payload["init_ns"] = self.init_ns
         if self.market_data_config is not None:
             payload["market_data_config"] = str(self.market_data_config)
+        if self.starting_positions:
+            payload["starting_positions"] = dict(self.starting_positions)
         return payload
 
     def to_json(self, *, indent: int | None = 2) -> str:
@@ -222,6 +231,9 @@ class StrategySimulation:
     default_tick_size: float = 0.000001
     tick_sizes: Mapping[str, int | float] = field(default_factory=dict)
     market_data_config: Path | None = None
+    #: Where the run starts, per instrument; unlisted instruments start flat.
+    #: Simulation-only: a live run starts from the account.
+    starting_positions: Mapping[str, int | float] = field(default_factory=dict)
     strategy_json: Path | None = None
 
     def to_dict(self) -> JsonObject:
@@ -244,6 +256,8 @@ class StrategySimulation:
             payload["init_ns"] = self.init_ns
         if self.market_data_config is not None:
             payload["market_data_config"] = str(self.market_data_config)
+        if self.starting_positions:
+            payload["starting_positions"] = dict(self.starting_positions)
         return payload
 
     def to_json(self, *, indent: int | None = 2) -> str:

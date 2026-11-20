@@ -141,7 +141,6 @@ aggressor = Aggressor(
 
 strategy = Strategy(
     actors=[quoter, aggressor],
-    starting_position=0,
     max_short_position=500_000,
     pnl_monitor_params={'drawdown_reduce': 500, 'drawdown_shutdown': 1500},
 )

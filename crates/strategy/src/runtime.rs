@@ -149,6 +149,10 @@ pub struct RuntimeBuildOptions {
     pub default_cancel_identifier: CancelOrderIdentifier,
     pub cancel_identifiers: BTreeMap<InstrumentId, CancelOrderIdentifier>,
     pub submit_reject_policy: Option<SubmitRejectPolicyConfig>,
+    /// Where the run starts, per instrument. Not part of the strategy config:
+    /// live, the venue reads it from the account; a simulation takes it from
+    /// its spec. Unlisted instruments start flat.
+    pub starting_positions: BTreeMap<InstrumentId, f64>,
 }
 
 impl RuntimeBuildOptions {
@@ -161,6 +165,7 @@ impl RuntimeBuildOptions {
             default_cancel_identifier: CancelOrderIdentifier::default(),
             cancel_identifiers: BTreeMap::new(),
             submit_reject_policy: Some(SubmitRejectPolicyConfig::minimal_live()),
+            starting_positions: BTreeMap::new(),
         }
     }
 
@@ -191,6 +196,15 @@ impl RuntimeBuildOptions {
     ) -> Self {
         self.cancel_identifiers
             .insert(instrument.into(), cancel_identifier);
+        self
+    }
+
+    pub fn with_starting_position(
+        mut self,
+        instrument: impl Into<InstrumentId>,
+        position: f64,
+    ) -> Self {
+        self.starting_positions.insert(instrument.into(), position);
         self
     }
 
@@ -263,7 +277,7 @@ impl StrategyRuntime {
                 options,
             )?);
         }
-        runtime.positions_by_instrument = initial_positions_by_instrument(config, &runtime.actors)?;
+        runtime.positions_by_instrument = starting_positions(options)?;
         runtime.starting_positions_by_instrument = runtime.positions_by_instrument.clone();
         Ok(runtime)
     }
@@ -797,32 +811,19 @@ fn build_linear_projector(
 }
 
 /// Positions are per instrument because instruments trade in different units.
-/// The legacy scalar `starting_position` is accepted only when it names one
-/// instrument unambiguously.
-fn initial_positions_by_instrument(
-    config: &StrategyConfig,
-    actors: &[ActorSlot],
+fn starting_positions(
+    options: &RuntimeBuildOptions,
 ) -> Result<BTreeMap<InstrumentId, f64>, StrategyBuildError> {
-    let starting_position = config.starting_position.unwrap_or(0.0);
-    if starting_position == 0.0 {
-        return Ok(config.starting_positions.clone());
+    for (instrument, position) in &options.starting_positions {
+        if !position.is_finite() {
+            return Err(StrategyBuildError::InvalidField {
+                owner: "strategy".to_owned(),
+                field: "starting_positions",
+                message: format!("{instrument} starts at {position}, which is not finite"),
+            });
+        }
     }
-    if !config.starting_positions.is_empty() {
-        return Err(StrategyBuildError::InvalidField {
-            owner: "strategy".to_owned(),
-            field: "starting_position",
-            message: "cannot be combined with starting_positions".to_owned(),
-        });
-    }
-    let Some(instrument) = single_actor_instrument(actors) else {
-        return Err(StrategyBuildError::InvalidField {
-            owner: "strategy".to_owned(),
-            field: "starting_position",
-            message: "requires every actor to trade one instrument; use starting_positions"
-                .to_owned(),
-        });
-    };
-    Ok(BTreeMap::from([(instrument.clone(), starting_position)]))
+    Ok(options.starting_positions.clone())
 }
 
 fn build_actor_slot(
@@ -1004,14 +1005,6 @@ fn projector_owner(config: &GlobalPositionProjectorConfig, index: usize) -> Stri
         .as_ref()
         .cloned()
         .unwrap_or_else(|| format!("global_position_projectors[{index}]"))
-}
-
-fn single_actor_instrument(actors: &[ActorSlot]) -> Option<&InstrumentId> {
-    let mut instruments = actors.iter().map(|slot| &slot.instrument);
-    let first = instruments.next()?;
-    instruments
-        .all(|instrument| instrument == first)
-        .then_some(first)
 }
 
 fn required_actor_id(config: &ActorConfig, index: usize) -> Result<ActorId, StrategyBuildError> {

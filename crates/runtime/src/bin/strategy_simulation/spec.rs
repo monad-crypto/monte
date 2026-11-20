@@ -33,6 +33,10 @@ struct RawSimulationSpec {
     output: Option<OutputSpec>,
     #[serde(default)]
     strategy_cases: Vec<RawSimulationCaseSpec>,
+    /// Where every case starts, per instrument, unless the case sets its
+    /// own. Unlisted instruments start flat.
+    #[serde(default)]
+    starting_positions: BTreeMap<InstrumentId, f64>,
 }
 
 #[derive(Clone, Debug, Deserialize)]
@@ -43,6 +47,9 @@ struct RawSimulationCaseSpec {
     #[serde(default)]
     strategy_path: Option<PathBuf>,
     output: OutputSpec,
+    /// Replaces the spec's `starting_positions` for this case.
+    #[serde(default)]
+    starting_positions: Option<BTreeMap<InstrumentId, f64>>,
 }
 
 #[derive(Clone, Debug)]
@@ -64,6 +71,7 @@ pub(crate) struct SimulationStrategyCaseSpec {
     pub(crate) name: String,
     pub(crate) strategy: StrategyConfig,
     pub(crate) output: OutputSpec,
+    pub(crate) starting_positions: BTreeMap<InstrumentId, f64>,
 }
 
 impl SimulationSpec {
@@ -103,6 +111,16 @@ impl SimulationSpec {
                 bail!("duplicate simulation strategy case name {}", case.name);
             }
             case.strategy.validate()?;
+            if let Some((instrument, position)) = case
+                .starting_positions
+                .iter()
+                .find(|(_, position)| !position.is_finite())
+            {
+                bail!(
+                    "{}: starting_positions.{instrument} must be finite, not {position}",
+                    case.name
+                );
+            }
         }
         if self.instruments.is_empty() {
             bail!("simulation requires at least one feed instrument");
@@ -160,6 +178,7 @@ impl RawSimulationSpec {
                 name: "default".to_owned(),
                 strategy,
                 output,
+                starting_positions: self.starting_positions.clone(),
             }]);
         }
 
@@ -185,6 +204,10 @@ impl RawSimulationSpec {
                         .unwrap_or_else(|| format!("strategy_{}", index + 1)),
                     strategy,
                     output: case.output.clone(),
+                    starting_positions: case
+                        .starting_positions
+                        .clone()
+                        .unwrap_or_else(|| self.starting_positions.clone()),
                 })
             })
             .collect()

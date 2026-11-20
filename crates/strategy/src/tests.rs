@@ -1542,13 +1542,12 @@ fn quoter_config_json(id: &str, instrument: &str) -> String {
     )
 }
 
-fn starting_position_config(actors: &[String], starting_positions: &str) -> StrategyConfig {
+fn starting_position_config(actors: &[String]) -> StrategyConfig {
     StrategyConfig::from_json(&format!(
         r#"{{
           "actors": [{}],
           "signals": [{{"id": "Midpoint:fair", "type": "Midpoint", "instrument": "KURU.MONUSDC"}}],
           "feeds": [{{"instrument": "KURU.MONUSDC"}}, {{"instrument": "PERPL.MONAUSDP"}}],
-          {starting_positions},
           "pnl_monitor_params": {{"drawdown_reduce": 500, "drawdown_shutdown": 1500}}
         }}"#,
         actors.join(",")
@@ -1557,61 +1556,42 @@ fn starting_position_config(actors: &[String], starting_positions: &str) -> Stra
 }
 
 #[test]
-fn scalar_starting_position_seeds_the_only_traded_instrument() {
-    let config = starting_position_config(
-        &[
-            quoter_config_json("Quoter:a", "KURU.MONUSDC"),
-            quoter_config_json("Quoter:b", "KURU.MONUSDC"),
-        ],
-        r#""starting_position": -500"#,
-    );
+fn the_runtime_starts_at_the_positions_its_build_options_give() {
+    let config = starting_position_config(&[
+        quoter_config_json("Quoter:kuru", "KURU.MONUSDC"),
+        quoter_config_json("Quoter:perpl", "PERPL.MONAUSDP"),
+    ]);
+    let options = RuntimeBuildOptions::new(0.01).with_starting_position("KURU.MONUSDC", -500.0);
 
-    let runtime = StrategyRuntime::from_config(&config, &RuntimeBuildOptions::new(0.01)).unwrap();
+    let runtime = StrategyRuntime::from_config(&config, &options).unwrap();
 
     assert_eq!(
         runtime.positions_by_instrument(),
         &BTreeMap::from([(InstrumentId::from("KURU.MONUSDC"), -500.0)])
     );
+    assert_eq!(
+        runtime.starting_positions_by_instrument(),
+        runtime.positions_by_instrument()
+    );
+    assert_eq!(
+        runtime.position_for_instrument(&InstrumentId::from("PERPL.MONAUSDP")),
+        0.0
+    );
 }
 
 #[test]
-fn scalar_starting_position_is_rejected_when_actors_trade_several_instruments() {
-    let config = starting_position_config(
-        &[
-            quoter_config_json("Quoter:kuru", "KURU.MONUSDC"),
-            quoter_config_json("Quoter:perpl", "PERPL.MONAUSDP"),
-        ],
-        r#""starting_position": -500"#,
-    );
+fn a_non_finite_starting_position_is_rejected() {
+    let config = starting_position_config(&[quoter_config_json("Quoter:kuru", "KURU.MONUSDC")]);
+    let options = RuntimeBuildOptions::new(0.01).with_starting_position("KURU.MONUSDC", f64::NAN);
 
-    let error = StrategyRuntime::from_config(&config, &RuntimeBuildOptions::new(0.01))
+    let error = StrategyRuntime::from_config(&config, &options)
         .err()
         .unwrap();
 
     assert!(matches!(
         error,
         StrategyBuildError::InvalidField {
-            field: "starting_position",
-            ..
-        }
-    ));
-}
-
-#[test]
-fn scalar_starting_position_is_rejected_alongside_starting_positions() {
-    let config = starting_position_config(
-        &[quoter_config_json("Quoter:kuru", "KURU.MONUSDC")],
-        r#""starting_position": -500, "starting_positions": {"KURU.MONUSDC": -500}"#,
-    );
-
-    let error = StrategyRuntime::from_config(&config, &RuntimeBuildOptions::new(0.01))
-        .err()
-        .unwrap();
-
-    assert!(matches!(
-        error,
-        StrategyBuildError::InvalidField {
-            field: "starting_position",
+            field: "starting_positions",
             ..
         }
     ));
@@ -1622,7 +1602,7 @@ fn quoter_levels_config(levels: &str) -> StrategyConfig {
         "\"prop_maintain\": 0.3",
         &format!("\"prop_maintain\": 0.3, {levels}"),
     );
-    starting_position_config(&[quoter], r#""starting_position": 0"#)
+    starting_position_config(&[quoter])
 }
 
 #[test]
@@ -1709,7 +1689,6 @@ fn from_config_builds_runtime_with_actor_valuations() {
               "instrument": "OKX.MONUSDT"
             }
           ],
-          "starting_position": 0,
           "max_short_position": 10000,
           "pnl_monitor_params": {
             "drawdown_reduce": 500,
@@ -1851,10 +1830,6 @@ fn linear_projector_uses_initial_positions_and_fill_updates() {
               "instrument": "REF.MONUSDC"
             }
           ],
-          "starting_positions": {
-            "KURU.MONUSDC": 1000,
-            "EXCH.BIGMONUSD": -9
-          },
           "pnl_monitor_params": {
             "drawdown_reduce": 500,
             "drawdown_shutdown": 1500
@@ -1864,8 +1839,10 @@ fn linear_projector_uses_initial_positions_and_fill_updates() {
     )
     .unwrap();
 
-    let mut runtime =
-        StrategyRuntime::from_config(&config, &RuntimeBuildOptions::new(0.01)).unwrap();
+    let options = RuntimeBuildOptions::new(0.01)
+        .with_starting_position("KURU.MONUSDC", 1000.0)
+        .with_starting_position("EXCH.BIGMONUSD", -9.0);
+    let mut runtime = StrategyRuntime::from_config(&config, &options).unwrap();
     let fair_values = BTreeMap::from([(SignalId::from("Midpoint:fair"), fair_value(100.0, true))]);
     assert_eq!(
         runtime.position_for_instrument(&InstrumentId::from("KURU.MONUSDC")),
@@ -2160,7 +2137,6 @@ fn engine_uses_strategy_pnl_mark_signal() {
               "instrument": "OKX.MONUSDT"
             }
           ],
-          "starting_position": 0,
           "max_short_position": 10000,
           "pnl_mark_signal": "Midpoint:pnl",
           "pnl_monitor_params": {
@@ -2309,7 +2285,6 @@ fn engine_processes_book_events_through_valuation_and_strategy() {
               "instrument": "REF.MONUSDC"
             }
           ],
-          "starting_position": 0,
           "pnl_monitor_params": {
             "drawdown_reduce": 500,
             "drawdown_shutdown": 1500,
@@ -2529,7 +2504,6 @@ fn requote_after_buy_reject(reason: &str) -> (StrategyEngine, StrategyEngineCycl
               "instrument": "REF.MONUSDC"
             }
           ],
-          "starting_position": 0,
           "pnl_monitor_params": {
             "drawdown_reduce": 500,
             "drawdown_shutdown": 1500,
@@ -2872,7 +2846,6 @@ fn engine_warmup_updates_market_data_without_trading() {
               "instrument": "REF.MONUSDC"
             }
           ],
-          "starting_position": 0,
           "pnl_monitor_params": {
             "drawdown_reduce": 500,
             "drawdown_shutdown": 1500,
@@ -3002,7 +2975,6 @@ fn engine_time_clock_updates_clocked_valuation_and_trades_after_start() {
               "instrument": "REF.MONUSDC"
             }
           ],
-          "starting_position": 0,
           "pnl_monitor_params": {
             "drawdown_reduce": 500,
             "drawdown_shutdown": 1500,
@@ -3114,7 +3086,6 @@ fn engine_applies_order_events_to_execution_and_strategy_state() {
               "instrument": "REF.MONUSDC"
             }
           ],
-          "starting_position": 0,
           "pnl_monitor_params": {
             "drawdown_reduce": 500,
             "drawdown_shutdown": 1500,
@@ -3305,7 +3276,6 @@ fn runner_dispatches_requests_and_writes_post_trade_records() {
               "instrument": "REF.MONUSDC"
             }
           ],
-          "starting_position": 0,
           "pnl_monitor_params": {
             "drawdown_reduce": 500,
             "drawdown_shutdown": 1500,
@@ -3781,7 +3751,6 @@ fn quoter_with_reference_feed_config(quoter_fields: &str) -> StrategyConfig {
               "instrument": "REF.MONUSDC"
             }}
           ],
-          "starting_position": 0,
           "pnl_monitor_params": {{
             "drawdown_reduce": 500,
             "drawdown_shutdown": 1500,
@@ -4156,7 +4125,6 @@ fn strategy_quotes_only_once_every_feed_has_applied_a_snapshot() {
               "instrument": "REF.MONUSDC"
             }
           ],
-          "starting_position": 0,
           "pnl_monitor_params": {
             "drawdown_reduce": 500,
             "drawdown_shutdown": 1500,

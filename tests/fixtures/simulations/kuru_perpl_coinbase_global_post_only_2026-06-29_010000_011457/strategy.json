@@ -81,6 +81,5 @@
       "instrument": "COINBASE.MONUSD",
       "type": "Midpoint"
     }
-  ],
-  "starting_position": 0
+  ]
 }

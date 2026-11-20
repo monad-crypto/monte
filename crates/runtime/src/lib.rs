@@ -34,6 +34,7 @@ pub mod wallet_lock;
 pub mod wallet_telemetry;
 pub mod worker_venue;
 
+use std::collections::BTreeMap;
 use std::fmt;
 use std::fs::{File, OpenOptions};
 use std::io::{self, BufWriter};
@@ -680,8 +681,21 @@ pub fn build_strategy_engine_with_prod_strategy_id(
     signal_registry: &SignalRegistry,
     prod_strategy_id: u64,
 ) -> Result<StrategyEngine, RuntimeBuildError> {
+    build_strategy_engine_starting_at(config, signal_registry, prod_strategy_id, BTreeMap::new())
+}
+
+/// The strategy engine, starting at `starting_positions` (unlisted
+/// instruments start flat). Live, these come from the account; see
+/// [`venue_position`].
+pub fn build_strategy_engine_starting_at(
+    config: &RuntimeConfig,
+    signal_registry: &SignalRegistry,
+    prod_strategy_id: u64,
+    starting_positions: BTreeMap<InstrumentId, f64>,
+) -> Result<StrategyEngine, RuntimeBuildError> {
     config.validate()?;
-    let options = build_runtime_options_with_prod_strategy_id(config, prod_strategy_id)?;
+    let mut options = build_runtime_options_with_prod_strategy_id(config, prod_strategy_id)?;
+    options.starting_positions = starting_positions;
     Ok(StrategyEngine::from_config(
         &config.strategy,
         &options,
@@ -744,8 +758,36 @@ where
     C: KuruExecutionClient,
     S: PostTradeSink,
 {
-    let engine =
-        build_strategy_engine_with_prod_strategy_id(config, signal_registry, prod_strategy_id)?;
+    build_guarded_kuru_runner_starting_at(
+        config,
+        client,
+        sink,
+        signal_registry,
+        prod_strategy_id,
+        BTreeMap::new(),
+    )
+}
+
+/// [`build_guarded_kuru_runner_with_prod_strategy_id`], with the strategy
+/// starting at `starting_positions` instead of flat.
+pub fn build_guarded_kuru_runner_starting_at<C, S>(
+    config: &RuntimeConfig,
+    client: C,
+    sink: S,
+    signal_registry: &SignalRegistry,
+    prod_strategy_id: u64,
+    starting_positions: BTreeMap<InstrumentId, f64>,
+) -> Result<StrategyRunner<KuruExecutionVenue<GuardedKuruExecutionClient<C>>, S>, RuntimeBuildError>
+where
+    C: KuruExecutionClient,
+    S: PostTradeSink,
+{
+    let engine = build_strategy_engine_starting_at(
+        config,
+        signal_registry,
+        prod_strategy_id,
+        starting_positions,
+    )?;
     let market = build_kuru_market(&config.venue)?;
     let limits = build_kuru_execution_limits(&config.venue)?;
     let client = GuardedKuruExecutionClient::new(client, limits);
@@ -1510,7 +1552,6 @@ mod tests {
                   "drawdown_reduce": 500,
                   "drawdown_shutdown": 1500
                 },
-                "starting_position": 0,
                 "max_short_position": 500000
               },
               "post_trade": {

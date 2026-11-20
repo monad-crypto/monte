@@ -113,6 +113,13 @@ fn run(args: impl IntoIterator<Item = String>) -> Result<String, CliError> {
         load_secrets_env(path)?;
     }
     let config = read_config(&args.config_path, &args.strategy_path)?;
+    if config.strategy.names_removed_starting_position() {
+        eprintln!(
+            "warning: the strategy config still names starting_position or starting_positions; \
+             delete it. A live run starts from the account, and a simulation sets \
+             starting_positions in its spec"
+        );
+    }
 
     match args.mode {
         CliMode::ValidateOnly => Ok(format!(
@@ -4277,7 +4284,6 @@ mod tests {
               {"instrument": "OKX.XAUUSDTP"},
               {"instrument": "BINANCE.XAUTUSDTP"}
             ],
-            "starting_position": 0,
             "pnl_mark_signal": "Midpoint:fair",
             "pnl_monitor_params": {
               "drawdown_reduce": 500,
@@ -4359,7 +4365,6 @@ mod tests {
             {"instrument": "OKX.XAUUSDTP"},
             {"instrument": "BINANCE.XAUTUSDTP"}
           ],
-          "starting_position": 0,
           "pnl_mark_signal": "Midpoint:fair",
           "pnl_monitor_params": {
             "drawdown_reduce": 500,

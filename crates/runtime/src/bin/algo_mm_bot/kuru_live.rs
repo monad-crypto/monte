@@ -3,7 +3,10 @@
 use super::live::{LiveRunner, LiveRuntime, LiveVenue};
 use super::*;
 use algo_mm_execution::LiveOrder;
-use algo_mm_runtime::{Kuru2PassiveFill, kuru2_unmatched_own_fills};
+use algo_mm_runtime::venue_position::venue_starting_positions;
+use algo_mm_runtime::{
+    Kuru2PassiveFill, build_guarded_kuru_runner_starting_at, kuru2_unmatched_own_fills,
+};
 
 type KuruLiveClient = GuardedKuruExecutionClient<KuruAsyncExecutionClient>;
 pub(super) type KuruLiveVenue = KuruLiveSafetyVenue<KuruLiveClient>;
@@ -118,13 +121,17 @@ fn kuru_protocol_live_runtime(
     // reading anything from chain.
     algo_mm_runtime::wallet_lock::claim(&tx_client.address_hex())?;
     let params = params(&mut tx_client, &market)?;
+    // Read once the startup cancels have left nothing resting, so no fill
+    // moves the account before the first quote.
+    let starting_positions = venue_starting_positions(config).map_err(CliError::Live)?;
     let onchain_client = KuruAsyncExecutionClient::new(tx_client, params);
-    let runner = build_guarded_kuru_runner_with_prod_strategy_id(
+    let runner = build_guarded_kuru_runner_starting_at(
         config,
         onchain_client,
         sink,
         &signal_registry,
         prod_strategy_id,
+        starting_positions,
     )?;
     let runner = StrategyRunner::new(
         runner.engine,

@@ -64,7 +64,6 @@ const VALID_STRATEGY: &str = r#"
         "drawdown_reduce": 500,
         "drawdown_shutdown": 1500
       },
-      "starting_position": 0,
       "max_short_position": 500000
     }
     "#;
@@ -609,11 +608,43 @@ fn rejects_negative_pnl_mark_resume_delay_seconds() {
 }
 
 #[test]
-fn parses_strategy_starting_position_and_max_short_position() {
+fn parses_strategy_max_short_position() {
     let config = StrategyConfig::from_json(VALID_STRATEGY).unwrap();
 
-    assert_eq!(config.starting_position, Some(0.0));
     assert_eq!(config.max_short_position, Some(500_000.0));
+    assert!(!config.names_removed_starting_position());
+}
+
+fn strategy_with(field: &str) -> String {
+    VALID_STRATEGY.replace(
+        "\"max_short_position\": 500000",
+        &format!("\"max_short_position\": 500000,\n      {field}"),
+    )
+}
+
+#[test]
+fn a_removed_starting_position_of_zero_still_loads() {
+    for field in [
+        r#""starting_position": 0"#,
+        r#""starting_positions": {"KURU.MONUSDC": 0}"#,
+    ] {
+        let config = StrategyConfig::from_json(&strategy_with(field)).unwrap();
+        assert!(config.names_removed_starting_position(), "{field}");
+    }
+}
+
+#[test]
+fn a_removed_starting_position_other_than_zero_is_rejected() {
+    assert_validation_message_contains(
+        StrategyConfig::from_json(&strategy_with(r#""starting_position": -500"#)),
+        "starting_position: was removed from the strategy config",
+    );
+    assert_validation_message_contains(
+        StrategyConfig::from_json(&strategy_with(
+            r#""starting_positions": {"KURU.MONUSDC": 0, "OKX.MONUSDT": 2}"#,
+        )),
+        "starting_positions.OKX.MONUSDT: was removed from the strategy config",
+    );
 }
 
 #[test]
@@ -1620,6 +1651,32 @@ fn parses_kuru2_venue() {
         Some(42)
     );
     assert_eq!(venue.symbol, None);
+}
+
+#[test]
+fn spot_venues_take_a_non_negative_target_base_quantity() {
+    let kuru2 = format!("{KURU2_VENUE},\n    \"target_base_quantity\": 0.04");
+    let config = RuntimeConfig::from_json(&kuru2_runtime_json(&kuru2)).unwrap();
+    assert_eq!(config.venue.target_base_quantity(), Some(0.04));
+    let crystal = format!("{CRYSTAL_VENUE},\n    \"target_base_quantity\": 1500");
+    let config = RuntimeConfig::from_json(&crystal_runtime_json(&crystal)).unwrap();
+    assert_eq!(config.venue.target_base_quantity(), Some(1500.0));
+    let config = RuntimeConfig::from_json(&kuru2_runtime_json(KURU2_VENUE)).unwrap();
+    assert_eq!(config.venue.target_base_quantity(), None);
+
+    let negative = format!("{KURU2_VENUE},\n    \"target_base_quantity\": -0.04");
+    assert_validation_message_contains(
+        RuntimeConfig::from_json(&kuru2_runtime_json(&negative)),
+        "venue.target_base_quantity: must be non-negative",
+    );
+    let retired = valid_runtime_json().replace(
+        "\"symbol\": \"MON_USDC\"",
+        "\"symbol\": \"MON_USDC\",\n    \"target_base_quantity\": 1",
+    );
+    assert_validation_message_contains(
+        RuntimeConfig::from_json(&retired),
+        "venue.target_base_quantity: Kuru is retired",
+    );
 }
 
 #[test]

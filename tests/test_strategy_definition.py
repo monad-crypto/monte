@@ -99,7 +99,6 @@ class StrategyDefinitionTests(unittest.TestCase):
                     {"instrument": "KURU.MONUSDC"},
                     {"instrument": "OKX.MONUSDT"},
                 ],
-                "starting_position": 0,
                 "pnl_monitor_params": {
                     "drawdown_reduce": 500,
                     "drawdown_shutdown": 1500,
@@ -315,7 +314,6 @@ class StrategyDefinitionTests(unittest.TestCase):
         payload = Strategy(
             actors=[quoter],
             pnl_monitor_params={"drawdown_reduce": 500, "drawdown_shutdown": 1500},
-            starting_positions={"KURU.MONUSDC": 1000, "EXCH.BIGMONUSD": -9},
             global_position_projectors=[same_projector],
         ).to_dict()
 
@@ -335,10 +333,6 @@ class StrategyDefinitionTests(unittest.TestCase):
         self.assertEqual(
             payload["actors"][0]["global_position_projector_output_index"],
             0,
-        )
-        self.assertEqual(
-            payload["starting_positions"],
-            {"KURU.MONUSDC": 1000, "EXCH.BIGMONUSD": -9},
         )
 
     def test_iteration_limits_are_checked_and_serialized(self) -> None:
@@ -448,7 +442,6 @@ class StrategyDefinitionTests(unittest.TestCase):
         payload = Strategy(
             actors=[quoter],
             pnl_monitor_params={"drawdown_reduce": 500, "drawdown_shutdown": 1500},
-            starting_position=-500,
             max_short_position=10_000,
         ).to_dict()
 
@@ -458,7 +451,9 @@ class StrategyDefinitionTests(unittest.TestCase):
             [{"instrument": "KURU.MONUSDC"}, {"instrument": "OKX.MONUSDT"}],
         )
         self.assertEqual(payload["actors"][0]["valuation"], midpoint.id)
-        self.assertEqual(payload["starting_position"], -500)
+        # Where a run starts belongs to the run, not the strategy.
+        self.assertNotIn("starting_position", payload)
+        self.assertNotIn("starting_positions", payload)
         self.assertEqual(payload["max_short_position"], 10_000)
         self.assertNotIn("init_ts", payload)
         self.assertNotIn("start_ts", payload)

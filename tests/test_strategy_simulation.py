@@ -7,6 +7,7 @@ import json
 import shutil
 import subprocess
 from pathlib import Path
+from dataclasses import replace
 from tempfile import TemporaryDirectory
 import unittest
 
@@ -179,6 +180,88 @@ class StrategySimulationTests(unittest.TestCase):
             ).to_dict()["level_cancel_ahead_exponent"],
             1.5,
         )
+
+    def test_simulation_starting_positions_belong_to_the_spec(self) -> None:
+        output = SimulationOutput(
+            actions_csv=Path("/tmp/actions.csv"),
+            responses_csv=Path("/tmp/responses.csv"),
+        )
+        simulation = self._simulation(output)
+        self.assertNotIn("starting_positions", simulation.to_dict())
+
+        started = replace(simulation, starting_positions={"KURU.MONUSDC": 3000})
+        self.assertEqual(started.to_dict()["starting_positions"], {"KURU.MONUSDC": 3000})
+        self.assertNotIn("starting_positions", started.strategy.to_dict())
+        self.assertNotIn("starting_position", started.strategy.to_dict())
+        self.assertEqual(
+            SimulationCase(
+                "long", started.strategy, output, starting_positions={"KURU.MONUSDC": 1}
+            ).to_dict()["starting_positions"],
+            {"KURU.MONUSDC": 1},
+        )
+        self.assertNotIn(
+            "starting_positions",
+            SimulationCase("flat", started.strategy, output).to_dict(),
+        )
+
+    def test_a_case_starting_at_its_long_limit_only_quotes_asks(self) -> None:
+        cargo = shutil.which("cargo")
+        if cargo is None:
+            self.skipTest("cargo is required to run the Rust simulation backend")
+
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+
+            def output(name: str) -> SimulationOutput:
+                return SimulationOutput(
+                    actions_csv=root / name / "actions.csv",
+                    responses_csv=root / name / "responses.csv",
+                )
+
+            flat = self._simulation(output("flat"))
+            batch = StrategySimulationBatch(
+                cases=[
+                    SimulationCase("flat", flat.strategy, output("flat")),
+                    # iterations_max 3 of 1000: the Quoter is at its long limit.
+                    SimulationCase(
+                        "long",
+                        flat.strategy,
+                        output("long"),
+                        starting_positions={"KURU.MONUSDC": 3000},
+                    ),
+                ],
+                market_data_root=self.FIXTURES / "market_data",
+                start_ns=self.START_NS,
+                end_ns=self.END_NS,
+                simulator=SimulatorConfig("KURU.MONUSDC"),
+                instruments=["KURU.MONUSDC", "COINBASE.MONUSD"],
+                tick_sizes={"KURU.MONUSDC": 0.000001},
+                config_json=root / "simulation.json",
+            )
+
+            result = batch.run(self.REPO_ROOT, cargo=cargo)
+
+            def submits(name: str) -> list[tuple[str, float]]:
+                with (root / name / "actions.csv").open(newline="") as handle:
+                    return [
+                        (row["side"], float(row["position_instr"]))
+                        for row in csv.DictReader(handle)
+                        if row["action_type"] == "submit"
+                    ]
+
+            flat_submits = submits("flat")
+            long_submits = submits("long")
+            self.assertEqual(flat_submits[0][1], 0)
+            self.assertIn("buy", {side for side, _ in flat_submits})
+            # It starts at the limit and bids only once a sell fill takes it
+            # below.
+            self.assertEqual(long_submits[0], ("sell", 3000))
+            self.assertNotIn(
+                "buy", {side for side, position in long_submits if position >= 3000}
+            )
+            self.assertLess(min(position for _, position in long_submits), 3000)
+            stats = result.summary["strategies"]["long"]["instr_stats"]["KURU.MONUSDC"]
+            self.assertLess(stats["min_position"], 3000)
 
     def test_kuru_perpl_global_position_simulation_serializes(self) -> None:
         valuation = Midpoint("COINBASE.MONUSD")

@@ -46,8 +46,6 @@ The generated Strategy JSON fully specifies the Strategy. Top-level keys:
 | `signals` | Generated: every Signal referenced by Actor valuations and the PnL mark. |
 | `feeds` | Generated feed subscriptions. |
 | `feed_settings` | Optional instrument-to-settings map; see [Feed settings](#feed-settings). |
-| `starting_positions` | Optional instrument-to-position map, in each instrument's base units. |
-| `starting_position` | Legacy scalar starting position in base units, default `0`. Nonzero only when every Actor trades one instrument; cannot be combined with `starting_positions`. |
 | `max_short_position` | Optional absolute maximum short exposure in base units, per instrument; see [Position Model](#position-model). |
 | `global_position_projectors` | Optional position conversion definitions. |
 | `pnl_mark_signal` | Optional Signal ID, or instrument-to-Signal-ID map. Without it, the runtime uses the first Actor valuation for each instrument. |
@@ -151,10 +149,14 @@ Signal config:
 
 - The Strategy tracks a position in base units per traded instrument,
   independent of account token balances.
-- It starts flat unless `starting_positions` says otherwise, e.g.
-  `{"KURU.MONUSDC": -50_000}` starts short 50,000 MON on `KURU.MONUSDC`.
-- The account's actual base inventory is an implementation detail, but the
-  process must still hold enough base tokens to support spot DEX selling.
+- Where it starts belongs to the run, not the Strategy config:
+  - Live, it is read from the account: a perpetual's position, or on a spot
+    venue the base balance less the venue's `target_base_quantity`. See
+    [Position At Startup](../../operations/live-strategies.md#position-at-startup).
+  - A simulation starts flat unless its spec's `starting_positions` says
+    otherwise, e.g. `{"KURU.MONUSDC": -50_000}` starts short 50,000 MON on
+    `KURU.MONUSDC`.
+- A spot account must still hold enough base tokens to support selling.
 
 `max_short_position` is the Strategy-level short limit, per instrument,
 counting working sell orders:

@@ -1,178 +1,204 @@
-//! The position a perpetual account already holds when a strategy starts.
+//! The position an account already holds when a live strategy starts.
 //!
 //! A strategy counts its position from its own fills, so a restart would
 //! otherwise forget what the last run left on: it would quote as if flat while
 //! the account is long or short, and its position limits and skew would act
-//! on the wrong number. Every perpetual venue therefore reads the account's
-//! position once its startup cancels have left nothing resting, so no fill can
-//! move it before the first quote, and the strategy starts from it.
+//! on the wrong number. Each venue therefore reads the account once its
+//! startup cancels have left nothing resting, so no fill can move it before
+//! the first quote, and the strategy starts from it:
+//!
+//! - a perpetual (Perpl, HelloTrade) from the account's position;
+//! - a spot venue (KURU2, Crystal) from its base balance minus the venue's
+//!   `target_base_quantity`, the balance it holds when flat. A fill moves the
+//!   base balance by exactly its size, so a restart resumes the last run's
+//!   inventory, while quote deposits and price moves leave it alone.
 //!
 //! The read is the wallet telemetry's, so the strategy starts from the same
-//! position the dashboard shows. Spot venues start from the strategy config
-//! as before: a spot account's token balances are not a position.
+//! balances the dashboard shows.
 
 use crate::wallet_telemetry::balance_reader;
 use algo_mm_config::{RuntimeConfig, VenueConfig};
+use algo_mm_core::InstrumentId;
 use algo_mm_venues::{strategy_key, wallet_balances::WalletBalance};
+use std::collections::BTreeMap;
 
-/// `config` with the strategy starting from the account's position in the
-/// venue's instrument, or unchanged on a spot venue.
-pub fn with_venue_position(config: &RuntimeConfig) -> Result<RuntimeConfig, String> {
-    if !matches!(
-        config.venue,
-        VenueConfig::Perpl(_) | VenueConfig::HelloTrade(_)
-    ) {
-        return Ok(config.clone());
-    }
-    let address = strategy_key::from_env().and_then(|key| strategy_key::address(&key))?;
-    let balances = balance_reader(config, address)?
-        .read()
-        .map_err(|error| format!("cannot read the account's position: {error}"))?;
-    let position = position(&balances)?;
-    starting_from(config, position)
-}
-
-/// The signed position the wallet telemetry reports.
-fn position(balances: &[WalletBalance]) -> Result<f64, String> {
-    let balance = balances
-        .iter()
-        .find(|balance| balance.kind == "position")
-        .ok_or("the account read reports no position")?;
-    balance
-        .amount
-        .parse::<f64>()
-        .ok()
-        .filter(|position| position.is_finite())
-        .ok_or_else(|| format!("the account reports an invalid position {}", balance.amount))
-}
-
-/// `config` with its strategy starting at `position` in the venue's
-/// instrument. The venue's position replaces any the strategy config sets for
-/// that instrument: a configured starting position describes a simulation,
-/// and live, only the account knows what is on.
-fn starting_from(config: &RuntimeConfig, position: f64) -> Result<RuntimeConfig, String> {
+/// Where the strategy starts in the venue's instrument, read from the account.
+/// Empty for retired Kuru, which starts flat.
+pub fn venue_starting_positions(
+    config: &RuntimeConfig,
+) -> Result<BTreeMap<InstrumentId, f64>, String> {
+    let read = match &config.venue {
+        VenueConfig::Perpl(_) | VenueConfig::HelloTrade(_) => AccountRead::Position,
+        VenueConfig::Kuru2(_) | VenueConfig::Crystal(_) => {
+            AccountRead::BaseBalance(config.venue.target_base_quantity().ok_or(
+                "venue.target_base_quantity is required to trade spot live: set it to the base \
+                 balance the account holds when flat",
+            )?)
+        }
+        VenueConfig::Kuru(_) => return Ok(BTreeMap::new()),
+    };
     let instrument = config
         .venue
         .instrument()
         .ok_or("the venue names no instrument")?
         .clone();
-    let mut config = config.clone();
-    let strategy = &mut config.strategy;
-    let configured = strategy
-        .starting_positions
-        .remove(&instrument)
-        .or(strategy.starting_position.take())
-        .unwrap_or(0.0);
-    if configured != position {
-        eprintln!(
-            "{instrument}: starting from the account's position {position}, not the \
-             strategy config's {configured}"
-        );
+    let address = strategy_key::from_env().and_then(|key| strategy_key::address(&key))?;
+    let balances = balance_reader(config, address)?
+        .read()
+        .map_err(|error| format!("cannot read the account's balances: {error}"))?;
+    let position = read.position(&balances)?;
+    eprintln!("{instrument}: starting from the account's position {position}");
+    Ok(BTreeMap::from([(instrument, position)]))
+}
+
+enum AccountRead {
+    /// A perpetual's signed position.
+    Position,
+    /// A spot account's base balance less this target.
+    BaseBalance(f64),
+}
+
+impl AccountRead {
+    fn position(&self, balances: &[WalletBalance]) -> Result<f64, String> {
+        match self {
+            Self::Position => {
+                let balance = balances
+                    .iter()
+                    .find(|balance| balance.kind == "position")
+                    .ok_or("the account read reports no position")?;
+                amount(balance)
+            }
+            Self::BaseBalance(target) => {
+                // Spot readers report the base token first, then the quote.
+                let base = balances
+                    .first()
+                    .ok_or("the account read reports no base balance")?;
+                let held = amount(base)?;
+                let position = held - target;
+                eprintln!(
+                    "{}: base balance {held} less target_base_quantity {target}",
+                    base.asset
+                );
+                Ok(position)
+            }
+        }
     }
-    strategy.starting_positions.insert(instrument, position);
-    Ok(config)
+}
+
+fn amount(balance: &WalletBalance) -> Result<f64, String> {
+    balance
+        .amount
+        .parse::<f64>()
+        .ok()
+        .filter(|amount| amount.is_finite())
+        .ok_or_else(|| {
+            format!(
+                "the account reports an invalid {} {} {}",
+                balance.kind, balance.asset, balance.amount
+            )
+        })
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use algo_mm_core::InstrumentId;
-    use std::collections::BTreeMap;
 
-    fn config(starting: &str) -> RuntimeConfig {
+    fn balance(asset: &str, amount: &str, kind: &str) -> WalletBalance {
+        WalletBalance {
+            asset: asset.into(),
+            amount: amount.into(),
+            kind: kind.into(),
+        }
+    }
+
+    fn perp(position: &str) -> Vec<WalletBalance> {
+        vec![
+            balance("USDC", "200.78", "deposited collateral"),
+            balance("BTC", position, "position"),
+        ]
+    }
+
+    fn spot(base: &str) -> Vec<WalletBalance> {
+        vec![
+            balance("WETH", base, "deposited"),
+            balance("USDC", "100", "deposited"),
+        ]
+    }
+
+    #[test]
+    fn a_perpetual_starts_from_the_signed_position() {
+        let read = AccountRead::Position;
+        assert_eq!(read.position(&perp("-0.00339206")).unwrap(), -0.00339206);
+        assert_eq!(read.position(&perp("0")).unwrap(), 0.0);
+        assert!(read.position(&perp("NaN")).is_err());
+        assert!(read.position(&perp("")).is_err());
+        assert!(read.position(&perp("1")[..1]).is_err());
+    }
+
+    #[test]
+    fn a_spot_account_starts_from_its_base_balance_less_the_target() {
+        let read = AccountRead::BaseBalance(0.04);
+        assert!((read.position(&spot("0.046")).unwrap() - 0.006).abs() < 1e-12);
+        assert!((read.position(&spot("0.016")).unwrap() + 0.024).abs() < 1e-12);
+        assert_eq!(read.position(&spot("0.04")).unwrap(), 0.0);
+        assert!(read.position(&spot("NaN")).is_err());
+        assert!(read.position(&[]).is_err());
+    }
+
+    fn runtime(venue: &str) -> RuntimeConfig {
         RuntimeConfig::from_json(&format!(
             r#"{{
               "strategy_id": "Strategy:test",
-              "venue": {{"type": "HelloTrade", "instrument": "HELLOTRADE.BTCUSDCP",
-                         "tick_size": 0.1, "native_id": "BTC", "leverage": 5}},
+              "venue": {venue},
               "strategy": {{
                 "actors": [{{"id": "Quoter:q", "type": "Quoter", "valuation": "Midpoint:fair",
-                             "instrument": "HELLOTRADE.BTCUSDCP", "quantity": 0.001,
-                             "iterations_widen": 2, "iterations_max": 4, "baseline_edge_bps": 2,
+                             "instrument": "KURU2.WETHUSDC", "quantity": 0.006,
+                             "iterations_widen": 2, "iterations_max": 4, "baseline_edge_bps": 4,
                              "prop_skew_entry": 0.3, "prop_skew_exit": 0.15,
-                             "prop_maintain": 0.5}}],
+                             "prop_maintain": 0.4}}],
                 "signals": [{{"id": "Midpoint:fair", "type": "Midpoint",
-                              "instrument": "COINBASE.BTCUSD"}}],
-                {starting}
-                "pnl_monitor_params": {{"drawdown_reduce": 500, "drawdown_shutdown": 1500}}
+                              "instrument": "COINBASE.ETHUSD"}}],
+                "feeds": [{{"instrument": "KURU2.WETHUSDC"}}, {{"instrument": "COINBASE.ETHUSD"}}],
+                "pnl_monitor_params": {{"drawdown_reduce": 2, "drawdown_shutdown": 5}}
               }}
             }}"#
         ))
         .unwrap()
     }
 
-    fn balances(position: &str) -> Vec<WalletBalance> {
-        [
-            ("USDC", "200.78", "deposited collateral"),
-            ("BTC", position, "position"),
-        ]
-        .into_iter()
-        .map(|(asset, amount, kind)| WalletBalance {
-            asset: asset.into(),
-            amount: amount.into(),
-            kind: kind.into(),
-        })
-        .collect()
-    }
-
-    fn btc() -> InstrumentId {
-        InstrumentId::from("HELLOTRADE.BTCUSDCP")
-    }
-
     #[test]
-    fn reads_the_signed_position_the_telemetry_reports() {
-        assert_eq!(position(&balances("-0.00339206")).unwrap(), -0.00339206);
-        assert_eq!(position(&balances("0")).unwrap(), 0.0);
-        assert!(position(&balances("NaN")).is_err());
-        assert!(position(&balances("")).is_err());
-        assert!(position(&balances("1")[..1]).is_err());
-    }
-
-    #[test]
-    fn the_strategy_starts_from_the_account_position() {
-        let config = starting_from(&config(""), -0.00339206).unwrap();
-        assert_eq!(
-            config.strategy.starting_positions,
-            BTreeMap::from([(btc(), -0.00339206)])
+    fn a_spot_venue_without_a_target_does_not_start() {
+        let config = runtime(
+            r#"{"type": "Kuru2", "instrument": "KURU2.WETHUSDC", "tick_size": 0.01,
+                "market_address": "0x8121EE960066e4344A213F9aC7502395502aEe7a",
+                "account_id": 54}"#,
         );
-        let engine = crate::build_strategy_engine_with_prod_strategy_id(
+        let error = venue_starting_positions(&config).unwrap_err();
+        assert!(
+            error.contains("target_base_quantity is required"),
+            "{error}"
+        );
+    }
+
+    #[test]
+    fn the_engine_starts_at_the_position_it_is_given() {
+        let config = runtime(
+            r#"{"type": "Kuru2", "instrument": "KURU2.WETHUSDC", "tick_size": 0.01,
+                "market_address": "0x8121EE960066e4344A213F9aC7502395502aEe7a",
+                "account_id": 54, "target_base_quantity": 0.04}"#,
+        );
+        let weth = InstrumentId::from("KURU2.WETHUSDC");
+        let engine = crate::build_strategy_engine_starting_at(
             &config,
             &algo_mm_signals::SignalRegistry::with_builtins(),
-            4,
+            3,
+            BTreeMap::from([(weth.clone(), 0.006)]),
         )
         .unwrap();
-        assert_eq!(engine.strategy.position_for_instrument(&btc()), -0.00339206);
+        assert_eq!(engine.strategy.position_for_instrument(&weth), 0.006);
         assert_eq!(
             engine.strategy.starting_positions_by_instrument(),
-            &BTreeMap::from([(btc(), -0.00339206)])
-        );
-    }
-
-    #[test]
-    fn the_account_position_replaces_a_configured_one() {
-        for starting in [
-            r#""starting_position": 0.002,"#,
-            r#""starting_positions": {"HELLOTRADE.BTCUSDCP": 0.002},"#,
-        ] {
-            let config = starting_from(&config(starting), -0.001).unwrap();
-            assert_eq!(config.strategy.starting_position, None);
-            assert_eq!(
-                config.strategy.starting_positions,
-                BTreeMap::from([(btc(), -0.001)])
-            );
-        }
-    }
-
-    #[test]
-    fn positions_in_other_instruments_are_kept() {
-        let config = starting_from(
-            &config(r#""starting_positions": {"COINBASE.BTCUSD": 1.5},"#),
-            0.0,
-        )
-        .unwrap();
-        assert_eq!(
-            config.strategy.starting_positions,
-            BTreeMap::from([(InstrumentId::from("COINBASE.BTCUSD"), 1.5), (btc(), 0.0)])
+            &BTreeMap::from([(weth, 0.006)])
         );
     }
 }

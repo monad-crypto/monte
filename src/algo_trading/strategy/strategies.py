@@ -17,7 +17,6 @@ PnlMarkSignal = Signal | str | Mapping[str, Signal | str]
 class Strategy:
     actors: Sequence[Actor]
     pnl_monitor_params: Mapping[str, int | float]
-    starting_position: int | float = 0
     max_short_position: int | float | None = None
     feeds: Sequence[Mapping[str, Any]] | None = None
     #: What each feed does with its market data, keyed by instrument, e.g.
@@ -25,7 +24,6 @@ class Strategy:
     #: out take the defaults.
     feed_settings: Mapping[str, Mapping[str, Any]] | None = None
     pnl_mark_signal: PnlMarkSignal | None = None
-    starting_positions: Mapping[str, int | float] | None = None
     global_position_projectors: Sequence[GlobalPositionProjector] | None = None
 
     def to_dict(self) -> JsonObject:
@@ -39,7 +37,6 @@ class Strategy:
                 if self.feeds is not None
                 else self._infer_feeds(signal_objects)
             ),
-            "starting_position": self.starting_position,
             "pnl_monitor_params": dict(self.pnl_monitor_params),
         }
         if self.feed_settings:
@@ -51,8 +48,6 @@ class Strategy:
             payload["global_position_projectors"] = [
                 projector.to_json() for projector in projector_objects
             ]
-        if self.starting_positions is not None:
-            payload["starting_positions"] = dict(self.starting_positions)
         if self.max_short_position is not None:
             payload["max_short_position"] = self.max_short_position
         if self.pnl_mark_signal is not None:

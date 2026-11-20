@@ -236,10 +236,15 @@ In code: `ActorContext.instrument_position`,
 `position_instr` and `position_instr_after_fill`.
 Replaces: "strategy position" and `strategy_position`.
 
-**Starting positions**: configured per instrument with `starting_positions`.
-The legacy scalar `starting_position` is accepted only when every actor trades
-one instrument. Live on a perpetual venue, the account's position in the venue's
-instrument replaces the configured one.
+**Starting positions**: where a run starts, per instrument. Not part of the
+strategy config. Live, read from the account: a perpetual's position, or a
+spot account's base balance less the venue's `target_base_quantity`. In a
+simulation, the spec's `starting_positions`. In code:
+`RuntimeBuildOptions.starting_positions`.
+
+**Target base quantity**: the base balance a spot account holds when flat,
+set as `target_base_quantity` on a `Kuru2` or `Crystal` venue in
+`runtime.json`. A live run starts at the account's base balance minus it.
 
 **Global position**: positions in several instruments converted into an
 equivalent position by a global position projector, which states the

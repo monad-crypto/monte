@@ -523,10 +523,9 @@ pub(crate) fn validate_pnl_monitor_params(
         "pnl_monitor_params.drawdown_shutdown",
         errors,
     );
-    validate_optional_number(
+    validate_optional_non_negative_number(
         params.pnl_mark_resume_delay_seconds,
         "pnl_monitor_params.pnl_mark_resume_delay_seconds",
-        AllowNegative::No,
         errors,
     );
 
@@ -644,16 +643,9 @@ fn validate_actor_global_position_params(
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum AllowNegative {
-    Yes,
-    No,
-}
-
-pub(crate) fn validate_optional_number(
+pub(crate) fn validate_optional_non_negative_number(
     value: Option<f64>,
     path: &str,
-    allow_negative: AllowNegative,
     errors: &mut Vec<ValidationError>,
 ) -> Option<f64> {
     let value = value?;
@@ -661,7 +653,7 @@ pub(crate) fn validate_optional_number(
         errors.push(ValidationError::new(path, "must be finite"));
         return None;
     }
-    if allow_negative == AllowNegative::No && value < 0.0 {
+    if value < 0.0 {
         errors.push(ValidationError::new(path, "must be non-negative"));
         return None;
     }
@@ -887,6 +879,11 @@ pub(crate) fn validate_strategy_id(
 }
 
 pub(crate) fn validate_venue(venue: &VenueConfig, errors: &mut Vec<ValidationError>) {
+    validate_optional_non_negative_number(
+        venue.target_base_quantity(),
+        "venue.target_base_quantity",
+        errors,
+    );
     match venue {
         VenueConfig::Kuru(config) => validate_kuru_venue(config, errors),
         VenueConfig::Kuru2(config) => validate_kuru2_venue(config, errors),
@@ -1061,6 +1058,12 @@ fn validate_kuru_venue(venue: &KuruVenueConfig, errors: &mut Vec<ValidationError
     );
     validate_required_string_option(venue.symbol.as_deref(), "venue.symbol", errors);
     validate_kuru_order_params(venue, errors);
+    if venue.target_base_quantity.is_some() {
+        errors.push(ValidationError::new(
+            "venue.target_base_quantity",
+            "Kuru is retired and starts flat; target_base_quantity is for KURU2 and Crystal",
+        ));
+    }
 }
 
 const KURU2_PARAMS: [&str; 4] = [

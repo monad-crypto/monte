@@ -72,7 +72,7 @@ fn run_single_simulation(
     let total_start = profile_start(profile.enabled());
 
     let init_ns = init_ns(spec);
-    let options = runtime_options(spec);
+    let options = runtime_options(spec, case);
     let registry = SignalRegistry::with_builtins();
 
     #[cfg(feature = "profiling")]
@@ -235,7 +235,7 @@ fn run_multi_simulation(
 
     let mut cases = Vec::with_capacity(spec.strategy_cases.len());
     for case in &spec.strategy_cases {
-        let options = runtime_options(spec);
+        let options = runtime_options(spec, case);
         let engine = StrategyEngine::from_config(&case.strategy, &options, &registry)
             .with_context(|| format!("failed to build strategy case {}", case.name))?;
         #[cfg(feature = "profiling")]
@@ -561,8 +561,12 @@ fn init_ns(spec: &SimulationSpec) -> Timestamp {
         .unwrap_or_else(|| spec.start_ns.saturating_sub(DEFAULT_INIT_LOOKBACK_NS))
 }
 
-fn runtime_options(spec: &SimulationSpec) -> RuntimeBuildOptions {
+fn runtime_options(
+    spec: &SimulationSpec,
+    case: &SimulationStrategyCaseSpec,
+) -> RuntimeBuildOptions {
     let mut options = RuntimeBuildOptions::new(spec.default_tick_size);
+    options.starting_positions = case.starting_positions.clone();
     for (instrument, tick_size) in &spec.tick_sizes {
         options = options.with_tick_size(instrument.clone(), *tick_size);
     }

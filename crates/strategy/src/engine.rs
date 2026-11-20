@@ -170,7 +170,7 @@ impl StrategyEngine {
         )?;
         market_data.set_max_book_depth_bps(max_book_depth_bps_from_settings(&config.feed_settings));
         let strategy = StrategyRuntime::from_config(config, options)?;
-        let pnl_mark_signals = pnl_mark_signals_for_config(config)?;
+        let pnl_mark_signals = pnl_mark_signals_for_config(config, options)?;
         let pnl_mark_signal = pnl_mark_signals
             .values()
             .next()
@@ -1285,9 +1285,10 @@ impl StrategyEngine {
 
 fn pnl_mark_signals_for_config(
     config: &StrategyConfig,
+    options: &RuntimeBuildOptions,
 ) -> Result<BTreeMap<InstrumentId, SignalId>, StrategyEngineBuildError> {
     if let Some(pnl_mark_signal) = &config.pnl_mark_signal {
-        return normalize_pnl_mark_signal(pnl_mark_signal, config, "strategy");
+        return normalize_pnl_mark_signal(pnl_mark_signal, config, options);
     }
 
     let mut valuations = BTreeMap::new();
@@ -1307,11 +1308,11 @@ fn pnl_mark_signals_for_config(
 fn normalize_pnl_mark_signal(
     pnl_mark_signal: &PnlMarkSignalConfig,
     config: &StrategyConfig,
-    _owner: &str,
+    options: &RuntimeBuildOptions,
 ) -> Result<BTreeMap<InstrumentId, SignalId>, StrategyEngineBuildError> {
     match pnl_mark_signal {
         PnlMarkSignalConfig::Single(signal_id) => {
-            let instruments = pnl_mark_instruments(config);
+            let instruments = pnl_mark_instruments(config, options);
             if instruments.is_empty() {
                 return Err(StrategyEngineBuildError::MissingPnlMarkSignal);
             }
@@ -1324,7 +1325,7 @@ fn normalize_pnl_mark_signal(
             if valuations.is_empty() {
                 return Err(StrategyEngineBuildError::MissingPnlMarkSignal);
             }
-            for instrument in pnl_mark_instruments(config) {
+            for instrument in pnl_mark_instruments(config, options) {
                 if !valuations.contains_key(&instrument) {
                     return Err(StrategyEngineBuildError::MissingPnlMarkSignalForInstrument(
                         instrument,
@@ -1336,12 +1337,15 @@ fn normalize_pnl_mark_signal(
     }
 }
 
-fn pnl_mark_instruments(config: &StrategyConfig) -> BTreeSet<InstrumentId> {
+fn pnl_mark_instruments(
+    config: &StrategyConfig,
+    options: &RuntimeBuildOptions,
+) -> BTreeSet<InstrumentId> {
     config
         .actors
         .iter()
         .filter_map(|actor| actor.instrument.clone())
-        .chain(config.starting_positions.keys().cloned())
+        .chain(options.starting_positions.keys().cloned())
         .collect()
 }
 

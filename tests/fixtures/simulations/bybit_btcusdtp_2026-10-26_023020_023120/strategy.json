@@ -28,7 +28,6 @@
       "instrument": "BYBIT.BTCUSDTP"
     }
   ],
-  "starting_position": 0,
   "pnl_monitor_params": {
     "drawdown_reduce": 50,
     "drawdown_shutdown": 100,
