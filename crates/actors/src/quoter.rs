@@ -99,6 +99,7 @@ impl Quoter {
             ctx.mode,
             ctx.instrument_position,
             ctx.global_position,
+            0.0,
         )
     }
 

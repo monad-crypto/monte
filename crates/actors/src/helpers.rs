@@ -114,21 +114,30 @@ pub(crate) fn skewed_edges(
     }
 }
 
+/// Whether `side` may trade. `in_flight` is the signed quantity of the actor's
+/// unanswered IOCs on `side` (positive for buys, negative for sells; 0 for a
+/// Quoter): in `Normal` mode the entry side stops at `iterations_max` of the
+/// position, or at `iterations_max_with_inflights` of the position plus
+/// `in_flight`, locally and globally; in `ReducePosition` the position plus
+/// `in_flight` must still be on the side `side` reduces, so in-flight IOCs
+/// cannot carry it past flat.
 pub(crate) fn side_allowed(
     side: Side,
     params: &ActorParams,
     mode: StrategyMode,
     position: f64,
     global_position: Option<f64>,
+    in_flight: f64,
 ) -> bool {
     match mode {
         StrategyMode::Normal => {
-            !entry_stopped(side, &params.limits, position, params.quantity)
+            !entry_stopped(side, &params.limits, position, in_flight, params.quantity)
                 && !params.global_skew.is_some_and(|global_skew| {
                     entry_stopped(
                         side,
                         &global_skew.limits,
                         global_position.unwrap_or(0.0),
+                        in_flight,
                         params.quantity,
                     )
                 })
@@ -137,19 +146,30 @@ pub(crate) fn side_allowed(
             false
         }
         StrategyMode::ReducePosition => match side {
-            Side::Buy => position < 0.0,
-            Side::Sell => position > 0.0,
+            Side::Buy => position + in_flight < 0.0,
+            Side::Sell => position + in_flight > 0.0,
         },
     }
 }
 
-/// Whether `side` would grow a position that has reached `iterations_max`.
-fn entry_stopped(side: Side, limits: &IterationLimits, position: f64, quantity: f64) -> bool {
-    let grows = match side {
-        Side::Buy => position > 0.0,
-        Side::Sell => position < 0.0,
+/// Whether `side` would grow a position that has reached `iterations_max`, or
+/// whose position plus `in_flight` has reached `iterations_max_with_inflights`.
+fn entry_stopped(
+    side: Side,
+    limits: &IterationLimits,
+    position: f64,
+    in_flight: f64,
+    quantity: f64,
+) -> bool {
+    let at = |position: f64, threshold: f64| {
+        let grows = match side {
+            Side::Buy => position > 0.0,
+            Side::Sell => position < 0.0,
+        };
+        grows && reached(iterations(position, quantity), threshold)
     };
-    grows && reached(iterations(position, quantity), limits.iterations_max)
+    at(position, limits.iterations_max)
+        || at(position + in_flight, limits.iterations_max_with_inflights)
 }
 
 pub(crate) fn clipped_quantity(

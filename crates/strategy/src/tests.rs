@@ -1781,6 +1781,42 @@ fn builder_refuses_invalid_iteration_limits_without_validation() {
     }
 }
 
+/// Unvalidated configs are checked at build time too: an Aggressor's
+/// `iterations_max_with_inflights`, when set, is at least `iterations_max`.
+#[test]
+fn runtime_refuses_aggressor_iterations_max_with_inflights_below_iterations_max() {
+    let aggressor = |with_inflights: &str| {
+        let json = format!(
+            r#"{{
+              "actors": [{{
+                "id": "Aggressor:a1",
+                "type": "Aggressor",
+                "valuation": "Midpoint:fair",
+                "instrument": "KURU.MONUSDC",
+                "quantity": 1000,
+                "iterations_max": 100,
+                {with_inflights}
+                "baseline_edge_bps": 10,
+                "prop_skew_entry": 0,
+                "prop_skew_exit": 0
+              }}],
+              "signals": [{{"id": "Midpoint:fair", "type": "Midpoint", "instrument": "REF.MONUSDC"}}],
+              "feeds": [{{"instrument": "KURU.MONUSDC"}}, {{"instrument": "REF.MONUSDC"}}],
+              "pnl_monitor_params": {{"drawdown_reduce": 500, "drawdown_shutdown": 1500}}
+            }}"#
+        );
+        // Deserialize without `from_json`, which would validate first.
+        let config: StrategyConfig = serde_json::from_str(&json).unwrap();
+        StrategyRuntime::from_config(&config, &RuntimeBuildOptions::new(0.01))
+            .err()
+            .map(|error| error.to_string())
+    };
+    assert_eq!(aggressor(""), None);
+    assert_eq!(aggressor(r#""iterations_max_with_inflights": 120,"#), None);
+    let error = aggressor(r#""iterations_max_with_inflights": 90,"#).expect("must be refused");
+    assert!(error.contains("iterations_max_with_inflights"), "{error}");
+}
+
 #[test]
 fn linear_projector_uses_initial_positions_and_fill_updates() {
     let config = StrategyConfig::from_json(

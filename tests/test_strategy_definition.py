@@ -409,6 +409,44 @@ class StrategyDefinitionTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "^iterations_max must be positive"):
             Aggressor(**{**aggressor, "iterations_max": 0})
 
+        # The in-flight limits default to iterations_max and are written only
+        # when set, so an Aggressor without them keeps its id.
+        plain = Aggressor(**aggressor).to_json()
+        self.assertNotIn("iterations_max_with_inflights", plain)
+        self.assertNotIn("global_iterations_max_with_inflights", plain)
+        global_aggressor = {
+            key: value
+            for key, value in global_params.items()
+            if key != "global_iterations_widen"
+        }
+        buffered = Aggressor(
+            **aggressor,
+            **global_aggressor,
+            iterations_max_with_inflights=6,
+            global_iterations_max_with_inflights=4,
+        ).to_json()
+        self.assertEqual(buffered["iterations_max_with_inflights"], 6)
+        self.assertEqual(buffered["global_iterations_max_with_inflights"], 4)
+        unbuffered = Aggressor(**aggressor, **global_aggressor).to_json()
+        self.assertNotEqual(buffered["id"], unbuffered["id"])
+        for changes, message in [
+            (
+                {"iterations_max_with_inflights": 3},
+                "^iterations_max_with_inflights must be at least iterations_max",
+            ),
+            (
+                {**global_aggressor, "global_iterations_max_with_inflights": 2},
+                "^global_iterations_max_with_inflights must be at least global_iterations_max",
+            ),
+            (
+                {"global_iterations_max_with_inflights": 4},
+                "require global_position_projector",
+            ),
+        ]:
+            with self.subTest(changes=changes):
+                with self.assertRaisesRegex(ValueError, message):
+                    Aggressor(**{**aggressor, **changes})
+
     def test_actor_global_position_params_require_projector(self) -> None:
         with self.assertRaisesRegex(ValueError, "global_position_projector"):
             Quoter(

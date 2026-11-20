@@ -583,6 +583,7 @@ fn validate_actor_global_position_params(
     let global_fields = [
         "global_iterations_widen",
         "global_iterations_max",
+        "global_iterations_max_with_inflights",
         "prop_skew_global_entry_widen",
         "max_global_position",
         "prop_skew_global_entry",

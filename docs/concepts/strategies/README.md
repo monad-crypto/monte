@@ -128,6 +128,8 @@ Actor config:
   `prop_skew_entry_widen`, `prop_improve`,
   `price_change_mode`, `post_only`, `num_levels`, `level_spacing`; see
   [Actors](../actors.md#quoter).
+- Aggressor only: optional `iterations_max_with_inflights`; see
+  [Actors](../actors.md#aggressor).
 - Either type: optional global-position parameters; see
   [Actors](../actors.md#global-position).
 

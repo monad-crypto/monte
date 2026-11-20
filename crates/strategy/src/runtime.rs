@@ -913,6 +913,7 @@ fn actor_params(
                 "iterations_widen",
                 "iterations_max",
                 "prop_skew_entry_widen",
+                "iterations_max_with_inflights",
             ],
         )?,
         required_numeric_param(&config.params, &owner, "baseline_edge_bps")?,
@@ -929,6 +930,7 @@ fn actor_params(
                     "global_iterations_widen",
                     "global_iterations_max",
                     "prop_skew_global_entry_widen",
+                    "global_iterations_max_with_inflights",
                 ],
             )?,
             required_numeric_param(&config.params, &owner, "prop_skew_global_entry")?,
@@ -937,6 +939,7 @@ fn actor_params(
     } else if [
         "global_iterations_widen",
         "global_iterations_max",
+        "global_iterations_max_with_inflights",
         "prop_skew_global_entry",
         "prop_skew_global_exit",
         "prop_skew_global_entry_widen",
@@ -955,14 +958,16 @@ fn actor_params(
 }
 
 /// A Quoter's `[iterations_widen, iterations_max, entry widen]` limits; an Aggressor
-/// reads only `iterations_max`. Checked here too, since a config can be built
-/// without validation: `iterations_max >= iterations_widen > 0`, widen non-negative
-/// and 0 when absent (no widening at `iterations_widen`).
+/// reads `iterations_max` and `iterations_max_with_inflights`, which defaults to
+/// `iterations_max`. Checked here too, since a config can be built without
+/// validation: `iterations_max >= iterations_widen > 0`, widen non-negative and 0
+/// when absent (no widening at `iterations_widen`), and
+/// `iterations_max_with_inflights >= iterations_max`.
 fn iteration_limits(
     params: &Map<String, Value>,
     owner: &str,
     actor_type: &str,
-    [iterations_widen, iterations_max, widen]: [&'static str; 3],
+    [iterations_widen, iterations_max, widen, with_inflights]: [&'static str; 4],
 ) -> Result<algo_mm_actors::IterationLimits, StrategyBuildError> {
     let invalid = |field: &'static str, message: &str| StrategyBuildError::InvalidField {
         owner: owner.to_owned(),
@@ -974,7 +979,16 @@ fn iteration_limits(
         return Err(invalid(iterations_max, "must be positive"));
     }
     if actor_type != "Quoter" {
-        return Ok(algo_mm_actors::IterationLimits::aggressor(limit));
+        let with_inflights_limit = optional_numeric_param(params, owner, with_inflights, limit)?;
+        if !(with_inflights_limit >= limit) {
+            return Err(invalid(
+                with_inflights,
+                &format!("must be at least {iterations_max}"),
+            ));
+        }
+        return Ok(
+            algo_mm_actors::IterationLimits::aggressor(limit).with_inflights(with_inflights_limit)
+        );
     }
     let full_at = required_numeric_param(params, owner, iterations_widen)?;
     let extra = optional_numeric_param(params, owner, widen, 0.0)?;

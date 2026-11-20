@@ -190,6 +190,13 @@ pub struct ActorParams {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct IterationLimits {
     pub iterations_max: f64,
+    /// Aggressor only: the entry side also stops once the position plus the
+    /// unfilled quantity of its unanswered IOCs on that side reaches this many
+    /// iterations. At least `iterations_max`, so in-flight IOCs that may still
+    /// miss get a buffer above the largest filled position; equal to it by
+    /// default. A Quoter's is `iterations_max` and has no effect, since it
+    /// sends no IOCs.
+    pub iterations_max_with_inflights: f64,
     /// Quoter only: from `iterations_widen` iterations on, the entry side also
     /// takes `prop_skew_entry_widen`, quoting wider before it stops at
     /// `iterations_max`.
@@ -208,6 +215,7 @@ impl IterationLimits {
     pub fn quoter(iterations_widen: f64, iterations_max: f64, prop_skew_entry_widen: f64) -> Self {
         Self {
             iterations_max,
+            iterations_max_with_inflights: iterations_max,
             widen: Some(Widen {
                 iterations_widen,
                 prop_skew_entry_widen,
@@ -215,12 +223,21 @@ impl IterationLimits {
         }
     }
 
-    /// An Aggressor's limit: full skew, and no more entering, at `iterations_max`.
+    /// An Aggressor's limit: full skew, and no more entering, at `iterations_max`,
+    /// or once its in-flight IOCs would take it there.
     pub fn aggressor(iterations_max: f64) -> Self {
         Self {
             iterations_max,
+            iterations_max_with_inflights: iterations_max,
             widen: None,
         }
+    }
+
+    /// The limit on the position plus in-flight IOCs, when it is above
+    /// `iterations_max`.
+    pub fn with_inflights(mut self, iterations_max_with_inflights: f64) -> Self {
+        self.iterations_max_with_inflights = iterations_max_with_inflights;
+        self
     }
 }
 
@@ -292,6 +309,7 @@ mod tests {
                 StrategyMode::Normal,
                 position,
                 global_position,
+                0.0,
             )
         };
         (side(Side::Buy), side(Side::Sell))
@@ -1606,29 +1624,105 @@ mod tests {
         let aggressor = sample_aggressor();
         let mut context = ctx(99_500.0, StrategyMode::Normal, true, vec![]);
         context.book = crossed_book();
-        let sides = |intents: Vec<OrderIntent>| {
-            intents
-                .into_iter()
-                .map(|intent| match intent {
-                    OrderIntent::SubmitIoc { side, .. } => side,
-                    other => panic!("unexpected intent {other:?}"),
-                })
-                .collect::<Vec<_>>()
-        };
 
         // 99,500 of a 100,000 limit: one more buy is allowed.
         assert_eq!(
-            sides(aggressor.on_signal_update(&context)),
+            ioc_sides(aggressor.on_signal_update(&context)),
             [Side::Buy, Side::Sell]
         );
 
-        // 600 already in flight would reach the limit if it fills, so no
-        // further buy goes out until it is answered.
+        // With iterations_max_with_inflights left at iterations_max, 600
+        // already in flight would reach the limit if it fills, so no further
+        // buy goes out until it is answered.
         context.in_flight_ioc = InFlightIoc {
             buy: 600.0,
             sell: 0.0,
         };
-        assert_eq!(sides(aggressor.on_signal_update(&context)), [Side::Sell]);
+        assert_eq!(
+            ioc_sides(aggressor.on_signal_update(&context)),
+            [Side::Sell]
+        );
+    }
+
+    #[test]
+    fn aggressor_iterations_max_with_inflights_leaves_a_buffer_for_in_flight_iocs() {
+        let aggressor = Aggressor::new(ActorParams::new(
+            "Aggressor:a1",
+            "KURU.MONUSDC",
+            1000.0,
+            IterationLimits::aggressor(100.0).with_inflights(102.0),
+            1.0,
+            0.5,
+            0.25,
+        ));
+        let mut context = ctx(99_500.0, StrategyMode::Normal, true, vec![]);
+        context.book = crossed_book();
+
+        // 99,500 filled plus 600 in flight is under 102,000: buying goes on.
+        context.in_flight_ioc.buy = 600.0;
+        assert_eq!(
+            ioc_sides(aggressor.on_signal_update(&context)),
+            [Side::Buy, Side::Sell]
+        );
+
+        // Plus 2,500 in flight reaches 102,000: no further buy.
+        context.in_flight_ioc.buy = 2_500.0;
+        assert_eq!(
+            ioc_sides(aggressor.on_signal_update(&context)),
+            [Side::Sell]
+        );
+
+        // The filled position still stops at iterations_max with nothing in
+        // flight.
+        context.instrument_position = 100_000.0;
+        context.in_flight_ioc.buy = 0.0;
+        assert_eq!(
+            ioc_sides(aggressor.on_signal_update(&context)),
+            [Side::Sell]
+        );
+    }
+
+    #[test]
+    fn aggressor_counts_in_flight_iocs_toward_global_iterations_max() {
+        let aggressor = |global: IterationLimits| {
+            Aggressor::new(
+                ActorParams::new(
+                    "Aggressor:a1",
+                    "KURU.MONUSDC",
+                    1000.0,
+                    IterationLimits::aggressor(100.0),
+                    1.0,
+                    0.5,
+                    0.25,
+                )
+                .with_global_skew(global, 0.0, 0.0),
+            )
+        };
+        let mut context = ctx(0.0, StrategyMode::Normal, true, vec![]);
+        context.book = crossed_book();
+        // Global 50 of a 100 limit (0.1 iterations of 1,000).
+        context.global_position = Some(50.0);
+        context.in_flight_ioc.buy = 40.0;
+        assert_eq!(
+            ioc_sides(aggressor(IterationLimits::aggressor(0.1)).on_signal_update(&context)),
+            [Side::Buy, Side::Sell]
+        );
+
+        // 60 in flight would carry the global position to 110 if it fills.
+        context.in_flight_ioc.buy = 60.0;
+        assert_eq!(
+            ioc_sides(aggressor(IterationLimits::aggressor(0.1)).on_signal_update(&context)),
+            [Side::Sell]
+        );
+
+        // global_iterations_max_with_inflights of 0.2 leaves room for it.
+        assert_eq!(
+            ioc_sides(
+                aggressor(IterationLimits::aggressor(0.1).with_inflights(0.2))
+                    .on_signal_update(&context)
+            ),
+            [Side::Buy, Side::Sell]
+        );
     }
 
     #[test]
@@ -1680,6 +1774,17 @@ mod tests {
 
     fn sample_quoter() -> Quoter {
         Quoter::new(sample_actor_params("Quoter:q1"), 0.5)
+    }
+
+    /// The side of each IOC, in order; any other intent fails the test.
+    fn ioc_sides(intents: Vec<OrderIntent>) -> Vec<Side> {
+        intents
+            .into_iter()
+            .map(|intent| match intent {
+                OrderIntent::SubmitIoc { side, .. } => side,
+                other => panic!("unexpected intent {other:?}"),
+            })
+            .collect()
     }
 
     fn sample_aggressor() -> Aggressor {

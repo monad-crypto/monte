@@ -10,6 +10,7 @@ from pathlib import Path
 from dataclasses import replace
 from tempfile import TemporaryDirectory
 import unittest
+from typing import Any
 
 from algo_trading.fit_signals import SpreadFilteredMidpointFitSignal
 from algo_trading.signals import Midpoint
@@ -1052,6 +1053,31 @@ class StrategySimulationTests(unittest.TestCase):
                 wide.output.actions_csv.read_text(),
             )
             self.assertTrue(wide.output.responses_csv.exists())
+
+    def test_aggressor_in_flight_limit_out_of_reach_trades_as_before(self) -> None:
+        """With iterations_max_with_inflights far above iterations_max, in-flight
+        IOCs never stop the Aggressor, so it trades exactly as it did before they
+        counted: IOCs in flight carry the position past the 10,000 limit."""
+        cargo = shutil.which("cargo")
+        if cargo is None:
+            self.skipTest("cargo is required to run the Rust simulation backend")
+
+        with TemporaryDirectory() as tmp:
+            output = SimulationOutput(
+                actions_csv=Path(tmp) / "actions.csv",
+                responses_csv=Path(tmp) / "responses.csv",
+            )
+            result = self._aggressor_simulation(
+                output, iterations_max_with_inflights=1e9
+            ).run(self.REPO_ROOT, cargo=cargo)
+            stats = result.summary["instr_stats"]["KURU.MONUSDC"]
+            self.assertEqual(stats["num_submit_attempts"], 40)
+            self.assertEqual(stats["num_fills"], 34)
+            self.assertEqual(stats["ending_position"], -10_000.0)
+            self.assertAlmostEqual(result.summary["pnl"], 0.11100000000004684)
+            with output.actions_csv.open() as handle:
+                positions = [float(row["position_instr"]) for row in csv.DictReader(handle)]
+            self.assertEqual(min(positions), -11_000.0)
 
     def test_kuru_coinbase_aggressor_simulation_matches_fixtures(self) -> None:
         cargo = shutil.which("cargo")
@@ -2243,7 +2269,9 @@ class StrategySimulationTests(unittest.TestCase):
             tick_sizes={instrument: 0.000001},
         )
 
-    def _aggressor_simulation(self, output: SimulationOutput) -> StrategySimulation:
+    def _aggressor_simulation(
+        self, output: SimulationOutput, **aggressor_params: Any
+    ) -> StrategySimulation:
         valuation = Midpoint("COINBASE.MONUSD")
         aggressor = Aggressor(
             valuation=valuation,
@@ -2253,6 +2281,7 @@ class StrategySimulationTests(unittest.TestCase):
             baseline_edge_bps=0,
             prop_skew_entry=0,
             prop_skew_exit=0,
+            **aggressor_params,
         )
         strategy = Strategy(
             actors=[aggressor],

@@ -57,6 +57,19 @@ def _check_iterations(
         raise ValueError(f"{widen_name} must be non-negative")
 
 
+def _check_with_inflights(
+    prefix: str,
+    iterations_max: int | float,
+    with_inflights: int | float | None,
+) -> None:
+    """An Aggressor's `iterations_max_with_inflights`, if set, is at least its
+    `iterations_max`. `prefix` is `"global_"` for the global limits."""
+    if with_inflights is not None and not with_inflights >= iterations_max:
+        raise ValueError(
+            f"{prefix}iterations_max_with_inflights must be at least {prefix}iterations_max"
+        )
+
+
 @dataclass(frozen=True)
 class Actor:
     """Generic Strategy Actor definition used to generate Strategy JSON specs.
@@ -177,14 +190,14 @@ def _normalize_global_position_params(
     prop_skew_global_entry: int | float | None,
     prop_skew_global_exit: int | float | None,
     global_position_projector_output_index: int | None,
-    quoter_global_values: Sequence[Any] = (),
+    extra_global_values: Sequence[Any] = (),
 ) -> _GlobalParams:
     global_values = [
         global_iterations_max,
         prop_skew_global_entry,
         prop_skew_global_exit,
         global_position_projector_output_index,
-        *quoter_global_values,
+        *extra_global_values,
     ]
     if global_position_projector is None:
         if any(value is not None for value in global_values):
@@ -289,7 +302,7 @@ class Quoter(Actor):
             prop_skew_global_entry=prop_skew_global_entry,
             prop_skew_global_exit=prop_skew_global_exit,
             global_position_projector_output_index=global_position_projector_output_index,
-            quoter_global_values=(global_iterations_widen, prop_skew_global_entry_widen),
+            extra_global_values=(global_iterations_widen, prop_skew_global_entry_widen),
         )
         if global_params.projector is not None:
             if global_iterations_widen is None:
@@ -354,7 +367,16 @@ class Quoter(Actor):
 @dataclass(frozen=True)
 class Aggressor(Actor):
     """Takes liquidity while the position is under `iterations_max`; skew is full
-    there. An Aggressor does not widen, so it has no `iterations_widen`."""
+    there. An Aggressor does not widen, so it has no `iterations_widen`.
+
+    Its unanswered IOCs can still fill, so it also stops entering once the
+    position plus their unfilled quantity on that side reaches
+    `iterations_max_with_inflights` (default `iterations_max`; at least
+    `iterations_max`, for a buffer when in-flight IOCs often miss), and likewise
+    `global_iterations_max_with_inflights` against `global_iterations_max`."""
+
+    iterations_max_with_inflights: int | float | None
+    global_iterations_max_with_inflights: int | float | None
 
     def __init__(
         self,
@@ -370,8 +392,11 @@ class Aggressor(Actor):
         prop_skew_global_exit: int | float | None = None,
         global_position_projector: GlobalPositionProjector | str | None = None,
         global_position_projector_output_index: int | None = None,
+        iterations_max_with_inflights: int | float | None = None,
+        global_iterations_max_with_inflights: int | float | None = None,
     ) -> None:
         _check_iterations("", None, iterations_max, None)
+        _check_with_inflights("", iterations_max, iterations_max_with_inflights)
         global_params = _normalize_global_position_params(
             instrument=instrument,
             global_position_projector=global_position_projector,
@@ -379,9 +404,13 @@ class Aggressor(Actor):
             prop_skew_global_entry=prop_skew_global_entry,
             prop_skew_global_exit=prop_skew_global_exit,
             global_position_projector_output_index=global_position_projector_output_index,
+            extra_global_values=(global_iterations_max_with_inflights,),
         )
         if global_params.projector is not None:
             _check_iterations("global_", None, global_params.iterations_max, None)
+            _check_with_inflights(
+                "global_", global_params.iterations_max, global_iterations_max_with_inflights
+            )
         self._set_common(
             type="Aggressor",
             valuation=valuation,
@@ -393,3 +422,19 @@ class Aggressor(Actor):
             prop_skew_exit=prop_skew_exit,
             global_params=global_params,
         )
+        object.__setattr__(self, "iterations_max_with_inflights", iterations_max_with_inflights)
+        object.__setattr__(
+            self, "global_iterations_max_with_inflights", global_iterations_max_with_inflights
+        )
+
+    def _params_for_hash(self) -> JsonObject:
+        payload = super()._params_for_hash()
+        # Both default to their iterations_max, so they are written only when
+        # set, keeping the Actor id of a config without them.
+        if self.iterations_max_with_inflights is not None:
+            payload["iterations_max_with_inflights"] = self.iterations_max_with_inflights
+        if self.global_iterations_max_with_inflights is not None:
+            payload["global_iterations_max_with_inflights"] = (
+                self.global_iterations_max_with_inflights
+            )
+        return payload

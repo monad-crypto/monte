@@ -92,7 +92,8 @@ Both Actor types take these. Quoter-only parameters are under
 | `prop_skew_exit` | How much to tighten the side that would reduce the position. |
 
 A Quoter also takes `iterations_widen` and `prop_skew_entry_widen`; see
-[Edge And Position Skew](#edge-and-position-skew).
+[Edge And Position Skew](#edge-and-position-skew). An Aggressor also takes
+`iterations_max_with_inflights`; see [Aggressor](#aggressor).
 
 ## Edge And Position Skew
 
@@ -167,6 +168,9 @@ The edge of an existing price is measured as `(fair_value / price - 1) *
 - The limit stops new entry orders; it does not shrink them. Orders already
   resting when the position crosses it can still fill, so a ladder of
   `num_levels` bids can take the position past `iterations_max` in one sweep.
+- An Aggressor also counts its own unanswered IOCs against
+  `iterations_max_with_inflights` (and `global_iterations_max_with_inflights`);
+  see [Aggressor](#aggressor).
 
 [Strategy mode](strategies/README.md#strategy-state-machine) gates both
 Actor types:
@@ -346,8 +350,10 @@ depth_quoter = Quoter(
 
 `Aggressor` sends IOC orders when the book trades far enough through fair
 value. It never leaves resting liquidity, so it takes only the
-[shared parameters](#shared-parameters) (plus global-position ones), not
-`prop_maintain`, `prop_improve`, `price_change_mode`, or `post_only`.
+[shared parameters](#shared-parameters) (plus global-position ones) and
+`iterations_max_with_inflights` (default `iterations_max`, at least
+`iterations_max`), not `prop_maintain`, `prop_improve`, `price_change_mode`, or
+`post_only`.
 
 Using the skewed edges from [Edge And Position Skew](#edge-and-position-skew):
 
@@ -360,11 +366,26 @@ aggressor_sell_price = fair_value * (1 + ask_edge_bps / 10,000)   (min sell pric
 - If `aggressor_sell_price <= best bid`: IOC sell at `aggressor_sell_price`.
 - Otherwise do nothing.
 - IOC quantity is `quantity` capped at the best level's quantity.
-- IOCs it has sent and the venue has not answered count as filled on their
-  side (`ActorContext::in_flight_ioc`): toward `iterations_max`, and toward
-  the size `ReducePosition` allows. A burst of IOCs sent before the first fill
-  arrives cannot carry the position past the limit, or past flat. Skew uses
-  the filled position.
+- IOCs it has sent and the venue has not answered can still fill
+  (`ActorContext::in_flight_ioc`, the unfilled quantity per side). The side
+  that grows the position stops when the filled position reaches
+  `iterations_max`, or when the filled position plus that side's in-flight
+  quantity reaches `iterations_max_with_inflights`, and likewise for
+  `global_iterations_max` and `global_iterations_max_with_inflights`. Both
+  default to their `iterations_max`, so by default a burst of IOCs sent before
+  the first fill arrives cannot carry the position past the limit. Set them
+  higher for a buffer: IOCs often miss, and counting all of them as filled at
+  the limit can stop entering long before the position is near it. Skew uses
+  the filled position, with `iterations_max` as its full-effect point.
+- In `ReducePosition`, in-flight IOCs count in full toward the size allowed,
+  whatever `iterations_max_with_inflights` is, so they cannot carry the
+  position past flat. One that misses only delays the rest of the reduction
+  until it is answered.
+- Only the Aggressor's own IOCs count. Another Actor trading the same
+  instrument, an Aggressor or a Quoter, does not see them, though they share
+  the position. An IOC stays in flight until the venue answers it (a fill,
+  expiry or reject), so a venue adapter that never answers one would keep that
+  side stopped.
 
 ```python
 from algo_trading.strategy import Aggressor
@@ -396,6 +417,7 @@ projector fails config validation.
 | `global_position_projector` | The projector (object or id). |
 | `global_position_projector_output_index` | Which projector output is this Actor's global position. Inferred when the projector is passed as an object. |
 | `global_iterations_max` | Global position, in iterations of this Actor's `quantity`, at which the side that grows it stops, in addition to `iterations_max`. An Aggressor's global skew also reaches full effect here. |
+| `global_iterations_max_with_inflights` | Aggressor only, default `global_iterations_max`: the global position plus this Actor's in-flight IOCs on the side that grows it stops that side here. At least `global_iterations_max`. |
 | `global_iterations_widen` | Quoter only: where global skew reaches full effect and the global widen starts. Needs `global_iterations_max >= global_iterations_widen > 0`. |
 | `prop_skew_global_entry` | Widen the side that increases global position. |
 | `prop_skew_global_exit` | Tighten the side that reduces global position. |

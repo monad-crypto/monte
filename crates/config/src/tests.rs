@@ -699,7 +699,9 @@ fn rejects_max_position_naming_its_replacement() {
 }
 
 /// A Quoter needs `iterations_max >= iterations_widen > 0` and, if set, a
-/// non-negative widen; an Aggressor takes no `iterations_widen` or widen.
+/// non-negative widen; an Aggressor takes no `iterations_widen` or widen, and,
+/// if set, `iterations_max_with_inflights >= iterations_max`, which a Quoter
+/// does not take.
 #[test]
 fn validates_iteration_params() {
     // Equal thresholds and no widen: the old `max_position` behavior.
@@ -708,6 +710,32 @@ fn validates_iteration_params() {
         .replace("\"prop_skew_entry_widen\": 0,\n", "");
     assert_ne!(equal, VALID_STRATEGY);
     StrategyConfig::from_json(&equal).unwrap();
+
+    const AGGRESSOR_MAX: &str = "\"iterations_max\": 100,\n          \"baseline_edge_bps\": 1,";
+    let with_inflights = |value: &str| {
+        VALID_STRATEGY.replace(
+            AGGRESSOR_MAX,
+            &format!("{AGGRESSOR_MAX}\n          \"iterations_max_with_inflights\": {value},"),
+        )
+    };
+    // A buffer above iterations_max, or none.
+    StrategyConfig::from_json(&with_inflights("120")).unwrap();
+    StrategyConfig::from_json(&with_inflights("100")).unwrap();
+    for (value, expected) in [
+        (
+            "99",
+            "Aggressor:a1.iterations_max_with_inflights: must be at least iterations_max",
+        ),
+        (
+            "0",
+            "Aggressor:a1.iterations_max_with_inflights: must be positive",
+        ),
+    ] {
+        assert_validation_message_contains(
+            StrategyConfig::from_json(&with_inflights(value)),
+            expected,
+        );
+    }
 
     let cases = [
         (
@@ -729,6 +757,16 @@ fn validates_iteration_params() {
             "\"iterations_max\": 100,\n          \"baseline_edge_bps\": 1,",
             "\"iterations_max\": 100,\n          \"iterations_widen\": 50,\n          \"baseline_edge_bps\": 1,",
             "Aggressor:a1.iterations_widen: only applies to a Quoter; an Aggressor stops at iterations_max",
+        ),
+        (
+            "\"prop_skew_entry_widen\": 0,",
+            "\"prop_skew_entry_widen\": 0,\n          \"iterations_max_with_inflights\": 120,",
+            "Quoter:q1.iterations_max_with_inflights: only applies to an Aggressor; a Quoter sends no IOCs",
+        ),
+        (
+            "\"iterations_max\": 100,\n          \"baseline_edge_bps\": 1,",
+            "\"iterations_max\": 100,\n          \"global_iterations_max_with_inflights\": 2,\n          \"baseline_edge_bps\": 1,",
+            "global position params require global_position_projector",
         ),
         (
             "\"quantity\": 1000,\n          \"iterations_widen\"",
