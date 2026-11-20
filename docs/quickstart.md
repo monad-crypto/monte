@@ -2,17 +2,18 @@
 
 A newcomer's walkthrough: set up research locally and recording on a cloud
 server, then fit a valuation and run it as a strategy. The example trades
-`KURU2.MONUSDC` with `COINBASE.MONUSD` as the reference instrument.
+`KURU2.MONUSDC`, predicting `COINBASE.MONUSD` from signals on other MON
+markets.
 
 ## What runs where
 
 | Component | Usual location | Job |
 | --- | --- | --- |
-| Python research | Your local machine | Build signal sampling specs, orchestrate remote replay, fit models, and produce valuation and strategy JSON. |
 | Rust recording | Prod | Record market data to disk for replay. |
-| Rust signal sampling and simulation | Prod | Replay recorded data with a signal sampling spec to produce a sample table for fitting, or with a strategy config to run a strategy simulation. |
 | Postgres | Managed database | Store the segment index and computed hourly market stats. |
 | Data Dashboard | Local machine or Vercel | Read Postgres to show coverage and statistics. |
+| Rust signal sampling and simulation | Prod | Replay recorded data with a signal sampling spec to produce a sample table for fitting, or with a strategy config to run a strategy simulation. |
+| Python research | Your local machine | Build signal sampling specs, orchestrate remote replay, fit models, and produce valuation and strategy JSON. |
 | Rust production strategy | Prod | Load JSON, subscribe to live market data, and submit orders. |
 | LiveViewer | Prod, opened through an SSH tunnel | Show live ladders and strategy status, and send operator controls. |
 
@@ -47,6 +48,10 @@ cd algo-trading
 
 - Size CPU, memory, and disk for the instruments you will record. The host
   installer targets Debian/Ubuntu.
+- Hetzner is a good, inexpensive option: a dedicated server from its
+  [Server Auction](https://www.hetzner.com/sb) runs around $30/month. Auction
+  prices move with demand, and its dedicated servers are in Germany and
+  Finland only, so weigh that against the latency guidance below.
 - Choose the location by latency to the data and execution endpoints you need.
   Check current provider prices before ordering storage or compute.
 - Select your SSH public key when creating the server. Without one, run
@@ -70,8 +75,8 @@ the same SSH connection; access from your own terminal alone is not enough.
 
 > Run `ssh prod 'hostname'` to verify access. Read `AGENTS.md` and the deployment
 > docs. Set up this repository at `/srv/algo-mm` on prod. Install the required
-> Rust toolchain and build dependencies there. Set up local Python research
-> dependencies. Use the repo's host deployment helpers where possible.
+> Rust toolchain and build dependencies there. Use the repo's host deployment
+> helpers where possible.
 
 See [Deployment](operations/deployment.md) for host and service setup.
 
@@ -91,7 +96,9 @@ See [Deployment](operations/deployment.md) for host and service setup.
 cp -n .env.example .env
 ```
 
-Set these values, replacing the placeholders:
+Set these values, replacing the placeholders. Local `.env` values do not reach
+remote systemd services: ask your AI to install the service values in
+`/etc/algo-mm/algo-mm.env` on prod as well.
 
 ```dotenv
 # Local dashboard:
@@ -110,8 +117,6 @@ RPC_URL=https://your-monad-rpc-endpoint
 RPC_WEBSOCKET_URL=wss://your-monad-websocket-endpoint
 ```
 
-- Local `.env` values do not reach remote systemd services: ask your AI to
-  install the service values in `/etc/algo-mm/algo-mm.env` on prod.
 - Use local output paths when Python writes files on your own machine.
 - `CLICKHOUSE_URL` is needed only for backfills from that historical source.
 - Add venue API credentials when a recorded or execution venue requires them.
@@ -121,22 +126,25 @@ RPC_WEBSOCKET_URL=wss://your-monad-websocket-endpoint
 
 ## 6. Record market data
 
-Record both the instrument you want to trade and the model's reference
-instruments:
+Record every instrument the model and strategy use: the instrument you trade,
+the prediction target, and the reference instruments the signals read:
 
-> Set up persistent market-data recording on prod for KURU2.MONUSDC and
-> COINBASE.MONUSD. Use the venue configs under `crates/market_data/config`.
-> Write recordings to `/data/market_data`. Configure the segment spool and the
-> Postgres ingestion timer, including the segment index tables. Verify that
-> finalized segments appear on disk and that their time ranges appear in
-> Postgres. Show me the service names and how to read their logs.
+> Set up persistent market-data recording on prod for KURU2.MONUSDC,
+> COINBASE.MONUSD, KRAKEN.USDCUSD, BYBIT.MONUSDT, OKX.MONUSDT,
+> BINANCE.MONUSDTP, and OKX.MONUSDTP. Use the venue configs under
+> `crates/market_data/config`. Write recordings to `/data/market_data`.
+> Configure the segment spool and the Postgres ingestion timer, including the
+> segment index tables. Verify that finalized segments appear on disk and that
+> their time ranges appear in Postgres. Show me the service names and how to
+> read their logs.
 
 - Start from `deploy/production-services.json.example` and select the recorders
-  you need. Each recorder's `instruments` lists the instruments it records on
-  this host, here `KURU2.MONUSDC` and `COINBASE.MONUSD`; the example's lists are
-  only a starting set. The file is git-ignored, so your choice never shows up
-  as a repo diff. [Deployment](operations/deployment.md) covers service
-  generation and the separate ingestion and upload jobs.
+  you need: `kuru2`, `coinbase`, `kraken`, `bybit-spot`, `okx-spot`,
+  `binance-perp`, and `okx-perp`. Each recorder's `instruments` lists the
+  instruments it records on this host; set them to the instruments above, since
+  the example's lists are only a starting set. The file is git-ignored, so your
+  choice never shows up as a repo diff. [Deployment](operations/deployment.md)
+  covers service generation and the separate ingestion and upload jobs.
 - KURU2 has no on-chain book to walk, so a first recording has to start at the
   markets' deployment (`START_BLOCK` 113639000, as in the example services
   config) and catch up from there; later runs seed from the archive's newest
@@ -157,6 +165,7 @@ npm run dev
 ```
 
 - Open [http://127.0.0.1:8789](http://127.0.0.1:8789); Ctrl-C stops it.
+  Return to the repo root (`cd ..`) for the remaining steps.
 - Select venues, instrument families, and UTC dates, and confirm overlapping
   coverage for every model input.
 - It queries Postgres directly; you do not need local copies of the segments.
@@ -166,16 +175,20 @@ npm run dev
 
 ## 8. Fit a model and test on other dates
 
-Once you have a few hours of overlapping coverage, start a first fit. Pick a
-reference instrument for the same underlying asset: to trade `KURU2.MONUSDC`,
-predicting `COINBASE.MONUSD` is reasonable. Both represent MON, but the
-valuation still has to handle their different quote currencies and venue price
-differences.
+A few hours of overlapping coverage is enough to try the workflow end to end;
+a meaningful fit needs several days, so the training, validation, and test
+splits can each cover different dates. Pick a prediction target for the same
+underlying asset: to trade `KURU2.MONUSDC`, predicting `COINBASE.MONUSD` is
+reasonable. Both represent MON, but `KURU2.MONUSDC` is quoted in USDC and
+`COINBASE.MONUSD` in USD, so divide the target by `KRAKEN.USDCUSD` to put it in
+USDC and take the USDC/USD spread out of what the model has to learn. The
+valuation still has to handle the remaining venue price differences.
 
 > Fit a valuation for a strategy that trades KURU2.MONUSDC.
 >
 > - Choose reasonable training, validation, and test date splits.
-> - Use COINBASE.MONUSD as the prediction target.
+> - Use COINBASE.MONUSD divided by KRAKEN.USDCUSD as the prediction target,
+>   so it is in USDC like KURU2.MONUSDC.
 > - Build reasonable signal sets from these reference instruments:
 >   BYBIT.MONUSDT, OKX.MONUSDT, BINANCE.MONUSDTP, and OKX.MONUSDTP.
 > - Sample on trades in all of the reference instruments.
@@ -191,7 +204,7 @@ differences.
 - Select models and parameters on the validation dates; keep the test dates
   out of both.
 - If the data does not cover separate training, validation, and test dates,
-  record more. A few hours tests the workflow, not model quality.
+  record more before trusting the results.
 - See [Fitting a Model](core-workflow/fitting-a-model.md) and
   [Build a Strategy](core-workflow/build-a-strategy.md).
 
