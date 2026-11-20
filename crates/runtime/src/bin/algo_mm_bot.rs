@@ -3798,7 +3798,7 @@ mod tests {
                     actor_id: "Quoter:q1".into(),
                     instrument: "KURU2.TEST".into(),
                     side: algo_mm_core::Side::Sell,
-                    price: 1733.1,
+                    price: 100.0,
                     quantity: 7.0,
                     post_only: true,
                 }],
@@ -3815,7 +3815,7 @@ mod tests {
             OrderEvent::Accepted {
                 timestamp: 2,
                 internal_order_id: id.clone(),
-                venue_order_id: "13042745".into(),
+                venue_order_id: "700".into(),
                 transaction_hash: None,
             },
         );
@@ -3859,10 +3859,10 @@ mod tests {
                 OrderEvent::Filled {
                     timestamp: 5,
                     internal_order_id: id.clone(),
-                    fill_id: "kuru2:146875".to_owned(),
+                    fill_id: "kuru2:70".to_owned(),
                     liquidity: FillLiquidity::Passive,
                     side: algo_mm_core::Side::Sell,
-                    price: 1733.1,
+                    price: 100.0,
                     quantity,
                     fee_quote: 0.0,
                     transaction_hash: None,
@@ -3906,7 +3906,7 @@ mod tests {
                     instrument: "KURU2.TEST".into(),
                     side: algo_mm_core::Side::Buy,
                     price: 1.0,
-                    quantity: 0.0018654036 + 0.0015117004 + 0.002622896,
+                    quantity: 0.3 + 0.6 + 0.1,
                     post_only: true,
                 }],
                 1,
@@ -3918,7 +3918,7 @@ mod tests {
             .cancel_removals
             .push(algo_mm_venues::kuru::CancelRemoval {
                 internal_order_id: id,
-                removed_quantity: 0.002622896 + 0.0018654036 + 0.0015117004,
+                removed_quantity: 0.1 + 0.3 + 0.6,
             });
         assert!(venue.check_cancel_removals(&orders, 1).is_empty());
         assert!(venue.cancel_shortfalls.is_empty());
