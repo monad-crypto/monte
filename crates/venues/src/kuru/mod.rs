@@ -2439,8 +2439,16 @@ fn scale_to_raw_u128(field: &str, value: f64, precision: u128) -> Result<u128, K
             "{field} exceeds uint128: {scaled}"
         )));
     }
-    let epsilon = 1e-9_f64.max(scaled.abs() * 1e-12);
-    Ok((scaled + epsilon).floor() as u128)
+    // Within float noise of a whole unit, take that unit; otherwise round
+    // down. Adding the tolerance before flooring instead would round up by
+    // whole units once it exceeds one, as it does past 1e12 raw units.
+    let nearest = scaled.round();
+    let tolerance = 1e-9_f64.max(scaled.abs() * 1e-12);
+    if (scaled - nearest).abs() <= tolerance {
+        Ok(nearest as u128)
+    } else {
+        Ok(scaled.floor() as u128)
+    }
 }
 
 fn pow10_u128(decimals: u32) -> Result<u128, KuruClientError> {
@@ -3059,6 +3067,30 @@ mod tests {
         SubmitIoc(KuruIocOrderRequest),
         Cancel(KuruCancelOrderRequest),
         BatchUpdate(Vec<KuruCancelOrderRequest>, Vec<KuruLimitOrderRequest>),
+    }
+
+    #[test]
+    fn scale_to_raw_u128_never_rounds_up_by_whole_units() {
+        // 800 MON at KURU2's size precision of 1e10 is 8e12 raw units, where
+        // a relative tolerance is 8 units: the order must still be exactly
+        // 8e12, or its fill exceeds the order the strategy placed.
+        assert_eq!(
+            scale_to_raw_u128("size", 800.0, 10_000_000_000).unwrap(),
+            8_000_000_000_000
+        );
+        assert_eq!(
+            scale_to_raw_u128("size", 123_456.789, 10_000_000_000).unwrap(),
+            1_234_567_890_000_000
+        );
+        // Float noise just below a whole unit still lands on it.
+        assert_eq!(scale_to_raw_u128("size", 0.1 + 0.2, 10).unwrap(), 3);
+        // A real fraction of a unit rounds down.
+        assert_eq!(scale_to_raw_u128("size", 2.675, 100).unwrap(), 267);
+        assert_eq!(
+            scale_to_raw_u128("size", 1.0000001, 1_000_000).unwrap(),
+            1_000_000
+        );
+        assert_eq!(scale_to_raw_u128("size", 1.9999, 1).unwrap(), 1);
     }
 
     fn expiring_pending(deadline: Instant) -> PendingSubmittedKuruTransaction {
