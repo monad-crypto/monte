@@ -12,14 +12,15 @@ markets.
 | Recorder | Prod | One per venue: record market data to disk for replay and publish it live. |
 | Postgres | Managed database | Store the segment index and computed hourly market stats. |
 | Data Dashboard | Local machine or Vercel | Read Postgres to show coverage and statistics. |
-| Rust signal sampling and simulation | Prod | Replay recorded data with a signal sampling spec to produce a sample table for fitting, or with a strategy config to run a strategy simulation. |
+| Signal sampling and strategy simulation | Prod | Replay recorded data with a signal sampling spec to produce a sample table for fitting, or with a strategy config to run a strategy simulation. |
 | Python research | Your local machine | Build signal sampling specs, orchestrate remote replay, fit models, and produce valuation and strategy JSON. |
-| Rust production strategy | Prod | Load JSON, subscribe to live market data, and submit orders. |
+| Strategy process | Prod | Load JSON, subscribe to live market data, and submit orders. |
 | LiveViewer | Prod, opened through an SSH tunnel | Show live ladders and strategy status, and send operator controls. |
 
-- Recorders are Rust binaries (`<venue>_recorder`), built from this repo on
-  prod and run as systemd services; Binance, Bybit, and OKX get one per
-  category (spot and perp).
+- Recorders (`<venue>_recorder`), signal sampling and strategy simulation,
+  the strategy process (`algo_mm_bot`), and LiveViewer are Rust binaries built
+  from this repo on prod. Recorders run as systemd services; Binance, Bybit, and OKX get
+  one per category (spot and perp).
 - The sample table can come back to your local machine without copying the
   market-data archive.
 - Production uses the exported signal configuration; the Python fitting
