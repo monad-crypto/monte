@@ -3,7 +3,7 @@
     "edge_3": {
       "closed_usd": 2020.4968905738363,
       "instr_stats": {
-        "KURU.MONUSDC": {
+        "KURU1.MONUSDC": {
           "aggr_volume": 63211.0,
           "ending_mark_price": 0.018821,
           "ending_position": -107496.178817,
@@ -25,7 +25,7 @@
     "edge_3_clone": {
       "closed_usd": 2020.4968905738363,
       "instr_stats": {
-        "KURU.MONUSDC": {
+        "KURU1.MONUSDC": {
           "aggr_volume": 63211.0,
           "ending_mark_price": 0.018821,
           "ending_position": -107496.178817,
@@ -47,7 +47,7 @@
     "edge_3_prop_improve_0_2": {
       "closed_usd": 2020.4968905738363,
       "instr_stats": {
-        "KURU.MONUSDC": {
+        "KURU1.MONUSDC": {
           "aggr_volume": 73211.0,
           "ending_mark_price": 0.018821,
           "ending_position": -107496.178817,
@@ -69,7 +69,7 @@
     "edge_3_submit_then_cancel": {
       "closed_usd": 2084.3093105738362,
       "instr_stats": {
-        "KURU.MONUSDC": {
+        "KURU1.MONUSDC": {
           "aggr_volume": 56606.0,
           "ending_mark_price": 0.018821,
           "ending_position": -110891.178817,
@@ -91,7 +91,7 @@
     "edge_5": {
       "closed_usd": 1612.8454946859713,
       "instr_stats": {
-        "KURU.MONUSDC": {
+        "KURU1.MONUSDC": {
           "aggr_volume": 66577.0,
           "ending_mark_price": 0.018821,
           "ending_position": -85728.550583,
