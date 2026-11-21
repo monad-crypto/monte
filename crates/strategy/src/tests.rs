@@ -91,6 +91,37 @@ fn pnl_monitor_enters_reduce_and_shutdown_modes() {
     let shutdown = mark(&mut state, fair_value(100.0, true)).unwrap();
     assert_eq!(shutdown.mode, StrategyMode::Stopped);
     assert_eq!(shutdown.drawdown, 1600.0);
+
+    let messages: Vec<String> = state
+        .take_mode_changes()
+        .iter()
+        .map(ModeChange::message)
+        .collect();
+    assert_eq!(
+        messages,
+        [
+            "strategy mode Normal -> ReducePosition: drawdown 600.0000 reached drawdown_reduce 500",
+            "strategy mode ReducePosition -> Stopped: drawdown 1600.0000 reached drawdown_shutdown 1500",
+        ]
+    );
+}
+
+/// A mode change is recorded only when the mode changes, and the record is
+/// bounded so a run that never takes them does not grow without limit.
+#[test]
+fn set_mode_records_only_real_changes_and_keeps_the_latest() {
+    let mut state = flat_state(DrawdownParams::new(500.0, 1500.0));
+    state.set_mode(StrategyMode::Normal, "no change");
+    assert!(state.take_mode_changes().is_empty());
+
+    for _ in 0..100 {
+        state.set_mode(StrategyMode::Stopped, "stop");
+        state.set_mode(StrategyMode::Normal, "resume");
+    }
+    let changes = state.take_mode_changes();
+    assert_eq!(changes.len(), 64);
+    assert_eq!(changes.last().unwrap().reason, "resume");
+    assert!(state.take_mode_changes().is_empty());
 }
 
 #[test]
@@ -2506,8 +2537,47 @@ fn engine_submit_reject_policy_ignores_a_modify_of_an_order_already_gone() {
     )));
 }
 
+/// When the submit reject policy stops the strategy, the mode change says
+/// so, with the rejects that crossed its threshold and the last reason.
+#[test]
+fn submit_reject_policy_stop_records_why() {
+    let options = RuntimeBuildOptions::new(0.01)
+        .with_strategy_id("Strategy:engine")
+        .with_submit_reject_policy(SubmitRejectPolicyConfig {
+            actor_reject_threshold: 1,
+            ..SubmitRejectPolicyConfig::minimal_live()
+        });
+    let (mut engine, _, _) = requote_after_buy_reject_with("post-only order would cross", options);
+
+    assert_eq!(engine.strategy.state.mode, StrategyMode::Stopped);
+    let changes = engine.take_mode_changes();
+    let stop = changes
+        .iter()
+        .find(|change| change.to == StrategyMode::Stopped)
+        .expect("a change to Stopped");
+    assert_eq!(
+        stop.message(),
+        format!(
+            "strategy mode {:?} -> Stopped: submit reject policy: 1 rejects for Quoter:engine \
+             on KURU1.MONUSDC within 10s (threshold 1); last: post-only order would cross",
+            stop.from
+        )
+    );
+    assert!(engine.take_mode_changes().is_empty());
+}
+
 /// Quote, reject the bid with `reason`, then requote the same bid price.
 fn requote_after_buy_reject(reason: &str) -> (StrategyEngine, StrategyEngineCycle, f64) {
+    requote_after_buy_reject_with(
+        reason,
+        RuntimeBuildOptions::new(0.01).with_strategy_id("Strategy:engine"),
+    )
+}
+
+fn requote_after_buy_reject_with(
+    reason: &str,
+    options: RuntimeBuildOptions,
+) -> (StrategyEngine, StrategyEngineCycle, f64) {
     let config = StrategyConfig::from_json(
         r#"
         {
@@ -2550,12 +2620,8 @@ fn requote_after_buy_reject(reason: &str) -> (StrategyEngine, StrategyEngineCycl
         "#,
     )
     .unwrap();
-    let mut engine = StrategyEngine::from_config(
-        &config,
-        &RuntimeBuildOptions::new(0.01).with_strategy_id("Strategy:engine"),
-        &SignalRegistry::with_builtins(),
-    )
-    .unwrap();
+    let mut engine =
+        StrategyEngine::from_config(&config, &options, &SignalRegistry::with_builtins()).unwrap();
     seed_feeds(&mut engine);
 
     engine
@@ -3447,6 +3513,14 @@ fn runner_shutdown_cancels_open_orders_and_records_shutdown_actions() {
     let shutdown_cycle = runner.request_shutdown_cancels(10).unwrap();
 
     assert_eq!(runner.engine.strategy.state.mode, StrategyMode::Stopped);
+    assert!(
+        runner
+            .engine
+            .take_mode_changes()
+            .iter()
+            .any(|change| change.to == StrategyMode::Stopped
+                && change.reason == "shutdown requested")
+    );
     assert_eq!(shutdown_cycle.order_requests.len(), 2);
     assert!(
         shutdown_cycle

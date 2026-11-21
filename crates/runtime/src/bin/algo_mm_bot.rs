@@ -562,6 +562,7 @@ fn run_shadow_live_loop(
 ) -> Result<String, CliError> {
     loop {
         drain_shadow_controls(runtime, comms, stats)?;
+        runtime.log_mode_changes(now_timestamp_ns());
         if runtime.release_expired_feed_holds(now_timestamp_ns()) {
             runtime.publish_status_if_due(comms, now_timestamp_ns());
         }
@@ -576,6 +577,7 @@ fn run_shadow_live_loop(
             let cycles = runtime.on_timed_event(now)?;
             stats.record_market_cycles(&cycles);
             drain_shadow_venue(runtime, stats)?;
+            runtime.log_mode_changes(now_timestamp_ns());
             runtime.publish_status_if_due(comms, now_timestamp_ns());
             continue;
         }
@@ -599,6 +601,7 @@ fn run_shadow_live_loop(
                 let cycles = runtime.on_envelope(envelope, packet_receive_ts)?;
                 stats.record_market_cycles(&cycles);
                 drain_shadow_venue(runtime, stats)?;
+                runtime.log_mode_changes(now_timestamp_ns());
                 runtime.publish_status_if_due(comms, now_timestamp_ns());
             }
             Ok(None) => stats.heartbeats += 1,
@@ -1128,7 +1131,23 @@ impl ShadowRuntime {
 
     fn apply_initial_mode(&mut self, mode: Option<StrategyMode>) {
         if let Some(mode) = mode {
-            self.runner.engine.strategy.state.mode = mode;
+            self.runner
+                .engine
+                .strategy
+                .state
+                .set_mode(mode, "initial mode at startup");
+        }
+    }
+
+    /// See [`log_mode_changes`].
+    fn log_mode_changes(&mut self, now: u64) {
+        if log_mode_changes(
+            &mut self.runner.engine,
+            &mut self.strategy_log,
+            "shadow-live",
+            now,
+        ) {
+            self.status_dirty = true;
         }
     }
 
@@ -1645,6 +1664,28 @@ fn feed_cross_changes(
 /// Print and log every stale order a feed removed while applying the last
 /// packet: each means the book had missed an update, usually a cancel. See
 /// `Feed::remove_stale_orders`.
+/// Log each strategy mode change since the last call, with why it changed: to
+/// stdout and the strategy log, as an error when it stops the strategy.
+/// Returns whether there was one, so the caller can republish status.
+fn log_mode_changes(
+    engine: &mut StrategyEngine,
+    strategy_log: &mut strategy_control::StrategyLog,
+    prefix: &str,
+    now: u64,
+) -> bool {
+    let changes = engine.take_mode_changes();
+    for change in &changes {
+        let message = change.message();
+        println!("{prefix} {message}");
+        if change.to == StrategyMode::Stopped {
+            strategy_log.error(now, message);
+        } else {
+            strategy_log.info(now, message);
+        }
+    }
+    !changes.is_empty()
+}
+
 fn log_stale_order_removals(
     engine: &mut StrategyEngine,
     strategy_log: &mut strategy_control::StrategyLog,
@@ -2366,6 +2407,39 @@ mod tests {
             "an instrument with no feed is never held"
         );
         assert!(!market_data.feed_is_gapped(&other));
+    }
+
+    /// Every mode change is logged once, whatever made it: here the startup
+    /// mode and then a control command. Logging one marks status dirty so the
+    /// viewer sees the new mode.
+    #[test]
+    fn mode_changes_are_logged_once_each() {
+        let config = RuntimeConfig::from_json(runtime_config_json()).unwrap();
+        let sink = open_post_trade_sink(&config).unwrap();
+        let mut runtime = ShadowRuntime::from_config(&config, sink, 0).unwrap();
+
+        runtime.apply_initial_mode(Some(StrategyMode::Stopped));
+        runtime.status_dirty = false;
+        runtime.log_mode_changes(1);
+        assert!(runtime.status_dirty);
+        runtime.status_dirty = false;
+        runtime.log_mode_changes(2);
+        assert!(!runtime.status_dirty);
+
+        strategy_control::apply_control_command(
+            &mut runtime.runner.engine,
+            None,
+            &strategy_control::StrategyControlCommand::SetMode {
+                mode: "normal".to_owned(),
+            },
+        )
+        .unwrap();
+        let changes = runtime.runner.engine.take_mode_changes();
+        assert_eq!(changes.len(), 1);
+        assert_eq!(
+            changes[0].message(),
+            "strategy mode Stopped -> Normal: set by control command"
+        );
     }
 
     /// The sequence belongs to the envelope, not to the packet: an envelope

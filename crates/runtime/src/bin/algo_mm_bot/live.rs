@@ -196,6 +196,7 @@ fn after_strategy_cycles<V: LiveVenue>(
     if let Some(summary) = maybe_handle_cancel_reject_policy(runtime, stats)? {
         return Ok(Some(summary));
     }
+    runtime.log_mode_changes(now_timestamp_ns());
     runtime.publish_status_if_due(comms, now_timestamp_ns());
     Ok(None)
 }
@@ -224,6 +225,7 @@ fn between_messages<V: LiveVenue>(
     if runtime.release_expired_feed_holds(now_timestamp_ns()) {
         runtime.publish_status_if_due(comms, now_timestamp_ns());
     }
+    runtime.log_mode_changes(now_timestamp_ns());
     Ok(None)
 }
 
@@ -857,7 +859,18 @@ impl<V: LiveVenue> LiveRuntime<V> {
 
     fn apply_initial_mode(&mut self, mode: Option<StrategyMode>) {
         if let Some(mode) = mode {
-            self.runner.engine.strategy.state.mode = mode;
+            self.runner
+                .engine
+                .strategy
+                .state
+                .set_mode(mode, "initial mode at startup");
+        }
+    }
+
+    /// See [`log_mode_changes`].
+    fn log_mode_changes(&mut self, now: u64) {
+        if log_mode_changes(&mut self.runner.engine, &mut self.strategy_log, "live", now) {
+            self.status_dirty = true;
         }
     }
 

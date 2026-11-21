@@ -1,8 +1,29 @@
 use algo_mm_actors::StrategyMode;
 use algo_mm_core::{Side, Timestamp};
+use std::collections::VecDeque;
 
 pub const DEFAULT_PNL_VALUATION_RESUME_DELAY_SECONDS: f64 = 10.0;
 const NS_PER_SECOND: f64 = 1_000_000_000.0;
+/// Mode changes kept until a caller takes them. A run nobody reads them from,
+/// such as a simulation, keeps only the latest.
+const MAX_PENDING_MODE_CHANGES: usize = 64;
+
+/// The strategy's mode changed, and why.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ModeChange {
+    pub from: StrategyMode,
+    pub to: StrategyMode,
+    pub reason: String,
+}
+
+impl ModeChange {
+    pub fn message(&self) -> String {
+        format!(
+            "strategy mode {:?} -> {:?}: {}",
+            self.from, self.to, self.reason
+        )
+    }
+}
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct DrawdownParams {
@@ -46,6 +67,8 @@ pub struct StrategyState {
     pub drawdown_params: DrawdownParams,
     pub max_short_position: Option<f64>,
     pub pnl_marks_valid_since: Option<Timestamp>,
+    /// Mode changes not yet taken; see [`StrategyState::take_mode_changes`].
+    pub mode_changes: VecDeque<ModeChange>,
 }
 
 impl StrategyState {
@@ -64,6 +87,7 @@ impl StrategyState {
             drawdown_params,
             max_short_position: None,
             pnl_marks_valid_since: None,
+            mode_changes: VecDeque::new(),
         }
     }
 
@@ -78,6 +102,7 @@ impl StrategyState {
             drawdown_params,
             max_short_position: None,
             pnl_marks_valid_since: None,
+            mode_changes: VecDeque::new(),
         }
     }
 
@@ -118,12 +143,18 @@ impl StrategyState {
         if threshold_enabled(self.drawdown_params.drawdown_shutdown)
             && drawdown >= self.drawdown_params.drawdown_shutdown
         {
-            self.mode = StrategyMode::Stopped;
+            self.set_mode(
+                StrategyMode::Stopped,
+                format!(
+                    "drawdown {drawdown:.4} reached drawdown_shutdown {}",
+                    self.drawdown_params.drawdown_shutdown
+                ),
+            );
         } else if self.mode != StrategyMode::Stopped
             && threshold_enabled(self.drawdown_params.drawdown_reduce)
             && drawdown >= self.drawdown_params.drawdown_reduce
         {
-            self.enter_reduce_position();
+            self.enter_reduce_position(drawdown);
         }
 
         Some(StrategyMetrics {
@@ -152,15 +183,37 @@ impl StrategyState {
     }
 
     pub fn reset_to_normal(&mut self) {
-        self.mode = StrategyMode::Normal;
+        self.set_mode(StrategyMode::Normal, "reset to normal");
+    }
+
+    /// Set the mode, recording the change and `reason` if it changes.
+    pub fn set_mode(&mut self, mode: StrategyMode, reason: impl Into<String>) {
+        if mode == self.mode {
+            return;
+        }
+        if self.mode_changes.len() >= MAX_PENDING_MODE_CHANGES {
+            self.mode_changes.pop_front();
+        }
+        self.mode_changes.push_back(ModeChange {
+            from: self.mode,
+            to: mode,
+            reason: reason.into(),
+        });
+        self.mode = mode;
+    }
+
+    /// The mode changes since the last call, oldest first.
+    pub fn take_mode_changes(&mut self) -> Vec<ModeChange> {
+        self.mode_changes.drain(..).collect()
     }
 
     fn pause_for_invalid_fair_value(&mut self) {
-        self.mode = match self.mode {
+        let mode = match self.mode {
             StrategyMode::Normal => StrategyMode::NormalPaused,
             StrategyMode::ReducePosition => StrategyMode::ReducePositionPaused,
             mode => mode,
         };
+        self.set_mode(mode, "PnL marks invalid");
     }
 
     /// When a paused strategy resumes, if its PnL marks stay valid until then:
@@ -183,21 +236,29 @@ impl StrategyState {
     }
 
     fn resume_after_valid_fair_value(&mut self) {
-        self.mode = match self.mode {
+        let mode = match self.mode {
             StrategyMode::NormalPaused => StrategyMode::Normal,
             StrategyMode::ReducePositionPaused => StrategyMode::ReducePosition,
             mode => mode,
         };
+        self.set_mode(mode, "PnL marks valid again");
     }
 
-    fn enter_reduce_position(&mut self) {
-        self.mode = match self.mode {
+    fn enter_reduce_position(&mut self, drawdown: f64) {
+        let mode = match self.mode {
             StrategyMode::NormalPaused | StrategyMode::ReducePositionPaused => {
                 StrategyMode::ReducePositionPaused
             }
             StrategyMode::Stopped => StrategyMode::Stopped,
             _ => StrategyMode::ReducePosition,
         };
+        self.set_mode(
+            mode,
+            format!(
+                "drawdown {drawdown:.4} reached drawdown_reduce {}",
+                self.drawdown_params.drawdown_reduce
+            ),
+        );
     }
 }
 

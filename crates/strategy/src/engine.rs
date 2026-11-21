@@ -501,11 +501,19 @@ impl StrategyEngine {
         self.on_order_event_with_context(event, &fair_values, &books)
     }
 
+    /// The strategy's mode changes since the last call, oldest first, each
+    /// with why it changed.
+    pub fn take_mode_changes(&mut self) -> Vec<crate::ModeChange> {
+        self.strategy.state.take_mode_changes()
+    }
+
     pub fn request_shutdown_cancels(
         &mut self,
         timestamp: Timestamp,
     ) -> Result<StrategyEngineCycle, OrderManagerError> {
-        self.strategy.state.mode = StrategyMode::Stopped;
+        self.strategy
+            .state
+            .set_mode(StrategyMode::Stopped, "shutdown requested");
         self.cancel_all_open_orders(timestamp, ActionTriggerType::Shutdown)
     }
 
@@ -673,7 +681,19 @@ impl StrategyEngine {
             {
                 let action = policy.record_rejected_order(&order, timestamp);
                 if action.stop_strategy {
-                    self.strategy.state.mode = StrategyMode::Stopped;
+                    let config = policy.config();
+                    let reason_text = format!(
+                        "submit reject policy: {} rejects for {} on {} within {}s \
+                         (threshold {}); last: {reason}",
+                        action.actor_rejects,
+                        order.actor_id,
+                        order.instrument,
+                        config.actor_reject_window_ns / 1_000_000_000,
+                        config.actor_reject_threshold,
+                    );
+                    self.strategy
+                        .state
+                        .set_mode(StrategyMode::Stopped, reason_text);
                 }
             }
             if let OrderEvent::Filled {

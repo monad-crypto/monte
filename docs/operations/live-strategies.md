@@ -315,6 +315,12 @@ holds only what it saw live, so this file is the durable copy.
   `cancel_reject`, `modify_reject`, `error`, `warn`, or `info`. Acks are
   logged when the venue answers, with the carrying transaction where there is
   one. A modify logs once, as the new order's `modify_ack` or `modify_reject`.
+- Every strategy mode change is logged with its cause, as
+  `strategy mode <from> -> <to>: <reason>`, and printed to the journal. The
+  cause is the startup mode, a control command, invalid or valid again PnL
+  marks, a drawdown threshold, the submit reject policy (with its reject
+  count, actor, instrument, window, and last reason), or shutdown. A change to
+  `Stopped` is an `error`; any other is `info`.
 - A full telemetry queue drops a whole batch, from the file as well as the
   bus, so a jump in `sequence` means missing entries.
 - The status-publisher thread writes and flushes the file after each batch,

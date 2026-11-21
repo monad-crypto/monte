@@ -34,6 +34,9 @@ impl SubmitRejectPolicyConfig {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) struct SubmitRejectPolicyAction {
     pub stop_strategy: bool,
+    /// The actor's rejects on the instrument within the window, this one
+    /// included.
+    pub actor_rejects: usize,
 }
 
 #[derive(Clone, Debug)]
@@ -108,6 +111,10 @@ impl SubmitRejectPolicy {
         !blocked_until(&mut self.side_blocked_until, &side_key, timestamp)
     }
 
+    pub fn config(&self) -> &SubmitRejectPolicyConfig {
+        &self.config
+    }
+
     pub fn record_rejected_order(
         &mut self,
         order: &LiveOrder,
@@ -135,6 +142,7 @@ impl SubmitRejectPolicy {
         SubmitRejectPolicyAction {
             stop_strategy: self.config.stop_strategy_on_actor_threshold
                 && actor_rejects.len() >= self.config.actor_reject_threshold,
+            actor_rejects: actor_rejects.len(),
         }
     }
 

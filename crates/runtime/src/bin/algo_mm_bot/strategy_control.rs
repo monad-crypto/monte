@@ -195,7 +195,10 @@ pub(crate) fn apply_control_command(
 ) -> Result<&'static str, String> {
     match command {
         StrategyControlCommand::SetMode { mode } => {
-            engine.strategy.state.mode = parse_settable_mode(mode)?;
+            engine
+                .strategy
+                .state
+                .set_mode(parse_settable_mode(mode)?, "set by control command");
             Ok("mode updated")
         }
         StrategyControlCommand::SetDrawdownParams {
