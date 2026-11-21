@@ -62,6 +62,36 @@ impl EnvelopeTimings {
         }
     }
 
+    /// Count one envelope's delivery: from the recorder's publish at
+    /// `published_ns` to the loop reading it at `received_ns`. That is the
+    /// NATS hop plus however long the loop took to wake or to finish the
+    /// envelope before. Wall clocks, so it holds only on the recorder's host.
+    pub(super) fn record_delivery(&mut self, published_ns: Option<u64>, received_ns: u64) {
+        if let Some(published_ns) = published_ns {
+            let elapsed = Duration::from_nanos(received_ns.saturating_sub(published_ns));
+            self.record(elapsed, "");
+        }
+    }
+
+    /// The window's delivery fields for the status line, then start a new
+    /// window.
+    pub(super) fn take_delivery_fields(&mut self) -> String {
+        let fields = if self.count == 0 {
+            "delivery_timed=0".to_owned()
+        } else {
+            format!(
+                "delivery_timed={} delivery_p50_us={} delivery_p90_us={} delivery_p99_us={} delivery_max_us={}",
+                self.count,
+                micros(self.quantile_ns(0.50)),
+                micros(self.quantile_ns(0.90)),
+                micros(self.quantile_ns(0.99)),
+                micros(self.max_ns),
+            )
+        };
+        *self = Self::default();
+        fields
+    }
+
     /// The window's fields for the status line, then start a new window.
     pub(super) fn take_status_fields(&mut self) -> String {
         let mut fields = format!("envelopes_timed={}", self.count);
@@ -181,5 +211,19 @@ mod tests {
         assert!(fields.ends_with("envelopes_over_10ms=1"), "{fields}");
 
         assert_eq!(timings.take_status_fields(), "envelopes_timed=0");
+    }
+
+    #[test]
+    fn delivery_fields_skip_envelopes_without_a_publish_time() {
+        let mut deliveries = EnvelopeTimings::default();
+        deliveries.record_delivery(Some(1_000_000), 1_130_000);
+        deliveries.record_delivery(None, 1_130_000);
+        // A publish stamped after the read, from clock skew, counts as zero.
+        deliveries.record_delivery(Some(2_000_000), 1_000_000);
+
+        let fields = deliveries.take_delivery_fields();
+        assert!(fields.starts_with("delivery_timed=2 "), "{fields}");
+        assert!(fields.ends_with(" delivery_max_us=130"), "{fields}");
+        assert_eq!(deliveries.take_delivery_fields(), "delivery_timed=0");
     }
 }

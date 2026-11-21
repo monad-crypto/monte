@@ -10,7 +10,7 @@ use algo_mm_execution::{
     SubmitOrderRequest, TimedActionLifecycle, TimedOrderEvent, split_replaces,
 };
 use algo_mm_market_data::live_consume::{
-    EnvelopeMeta, NatsClient, ParsedEnvelope, market_data_subject_for_instrument,
+    EnvelopeMeta, NatsClient, NatsMessage, ParsedEnvelope, market_data_subject_for_instrument,
     parse_market_data_envelope,
 };
 use algo_mm_market_data::live_publish::nats_addr_from_url;
@@ -247,6 +247,8 @@ impl CliArgs {
         let mut strategy_control_subject = None;
         let mut strategy_log_dir = None;
         let mut initial_strategy_mode = Some(StrategyMode::Stopped);
+        let mut busy_poll = false;
+        let mut pin_cpu = None;
         let mut args = args.into_iter();
 
         while let Some(arg) = args.next() {
@@ -339,6 +341,13 @@ impl CliArgs {
                     let value = next_cli_value(&mut args, "--initial-strategy-mode")?;
                     initial_strategy_mode = Some(parse_initial_strategy_mode(&value)?);
                 }
+                "--busy-poll" => busy_poll = true,
+                "--pin-cpu" => {
+                    let value = next_cli_value(&mut args, "--pin-cpu")?;
+                    pin_cpu = Some(value.parse::<usize>().map_err(|_| {
+                        CliError::Usage("--pin-cpu requires a CPU number".to_owned())
+                    })?);
+                }
                 "--validate-only" => set_mode(&mut mode, CliMode::ValidateOnly)?,
                 "--dry-run" => set_mode(&mut mode, CliMode::DryRun)?,
                 "--shadow-live" => set_mode(
@@ -375,6 +384,8 @@ impl CliArgs {
                 strategy_control_subject,
                 strategy_log_dir,
                 initial_strategy_mode,
+                busy_poll,
+                pin_cpu,
             };
             mode = Some(match mode {
                 Some(CliMode::ShadowLive(_)) => CliMode::ShadowLive(settings),
@@ -422,6 +433,11 @@ struct ShadowLiveSettings {
     /// post-trade output, `none` means no file.
     strategy_log_dir: Option<PathBuf>,
     initial_strategy_mode: Option<StrategyMode>,
+    /// `--busy-poll`: wait for market data by spinning on the socket instead
+    /// of sleeping in the kernel. Costs a whole core.
+    busy_poll: bool,
+    /// `--pin-cpu`: the CPU the loop's thread runs on.
+    pin_cpu: Option<usize>,
 }
 
 fn set_mode(mode: &mut Option<CliMode>, next: CliMode) -> Result<(), CliError> {
@@ -452,7 +468,7 @@ fn parse_initial_strategy_mode(value: &str) -> Result<StrategyMode, CliError> {
 }
 
 fn usage() -> &'static str {
-    "usage: algo_mm_bot --config <RUNTIME_JSON> --strategy <STRATEGY_JSON> [--secrets-env PATH] [--prod-strategy-id ID] (--validate-only | --dry-run | --shadow-live | --live [--nats-url URL] [--subject SUBJECT]... [--max-messages N] [--initial-strategy-mode MODE] [--strategy-status-subject SUBJECT] [--strategy-control-subject SUBJECT] [--strategy-log-dir DIR|none])"
+    "usage: algo_mm_bot --config <RUNTIME_JSON> --strategy <STRATEGY_JSON> [--secrets-env PATH] [--prod-strategy-id ID] (--validate-only | --dry-run | --shadow-live | --live [--nats-url URL] [--subject SUBJECT]... [--max-messages N] [--initial-strategy-mode MODE] [--strategy-status-subject SUBJECT] [--strategy-control-subject SUBJECT] [--strategy-log-dir DIR|none] [--busy-poll] [--pin-cpu CPU])"
 }
 
 #[derive(Debug)]
@@ -550,6 +566,7 @@ fn run_shadow_live(
 
     // However the loop ends, the strategy log's tail is only worth having if it
     // goes out before the process does.
+    pin_loop_thread(settings.pin_cpu)?;
     let result = run_shadow_live_loop(&mut runtime, &comms, &mut client, &settings, &mut stats);
     runtime.strategy_log.flush();
     result
@@ -583,8 +600,8 @@ fn run_shadow_live_loop(
             runtime.publish_status_if_due(comms, now_timestamp_ns());
             continue;
         }
-        let Some(message) = client
-            .next_message_timeout(live_poll_timeout(runtime.next_wakeup_ns(), now))
+        let timeout = live_poll_timeout(runtime.next_wakeup_ns(), now);
+        let Some(message) = next_live_message(client, timeout, settings.busy_poll)
             .map_err(|error| CliError::Shadow(format!("{error:#}")))?
         else {
             continue;
@@ -596,6 +613,9 @@ fn run_shadow_live_loop(
         match parse_market_data_envelope(&message.payload) {
             Ok(Some(envelope)) => {
                 stats.record_meta(&envelope.meta);
+                stats
+                    .delivery_timings
+                    .record_delivery(envelope.meta.published_ts_ns, packet_receive_ts);
                 stats.packets += u64::from(envelope.packet.is_some());
                 let instrument = envelope.meta.instrument.clone();
                 // Every envelope goes to the runtime, with or without a
@@ -696,6 +716,60 @@ fn live_poll_timeout(next_wakeup_ns: Option<u64>, now_ns: u64) -> Duration {
         Duration::from_nanos(next_wakeup_ns.saturating_sub(now_ns))
             .clamp(MIN_LIVE_NATS_POLL_TIMEOUT, LIVE_NATS_POLL_TIMEOUT)
     })
+}
+
+/// The next market data message, or `None` once `timeout` passes without one:
+/// spinning on the socket with `busy_poll`, else sleeping in the kernel.
+fn next_live_message(
+    client: &mut NatsClient,
+    timeout: Duration,
+    busy_poll: bool,
+) -> anyhow::Result<Option<NatsMessage>> {
+    if busy_poll {
+        client.next_message_busy_poll(Instant::now() + timeout)
+    } else {
+        client.next_message_timeout(timeout)
+    }
+}
+
+/// Pin the calling thread, the live loop's, to `cpu`. Threads started
+/// before this keep the CPUs they had, so the venue's, control, and
+/// post-trade threads do not compete with the loop for its core; a thread
+/// the loop starts later inherits the pin.
+fn pin_loop_thread(cpu: Option<usize>) -> Result<(), CliError> {
+    let Some(cpu) = cpu else {
+        return Ok(());
+    };
+    pin_current_thread(cpu)
+        .map_err(|error| CliError::Usage(format!("--pin-cpu {cpu}: {error}")))?;
+    println!("live loop pinned to cpu {cpu}");
+    Ok(())
+}
+
+#[cfg(target_os = "linux")]
+fn pin_current_thread(cpu: usize) -> std::io::Result<()> {
+    if cpu >= libc::CPU_SETSIZE as usize {
+        return Err(std::io::Error::other("CPU number out of range"));
+    }
+    // SAFETY: `set` is a zeroed `cpu_set_t` that outlives the calls, `cpu` is
+    // in range for it, and pid 0 means the calling thread.
+    let result = unsafe {
+        let mut set: libc::cpu_set_t = std::mem::zeroed();
+        libc::CPU_SET(cpu, &mut set);
+        libc::sched_setaffinity(0, std::mem::size_of::<libc::cpu_set_t>(), &set)
+    };
+    if result == 0 {
+        Ok(())
+    } else {
+        Err(std::io::Error::last_os_error())
+    }
+}
+
+#[cfg(not(target_os = "linux"))]
+fn pin_current_thread(_cpu: usize) -> std::io::Result<()> {
+    Err(std::io::Error::other(
+        "CPU pinning is only supported on Linux",
+    ))
 }
 
 /// The earliest of some times.
@@ -1776,6 +1850,9 @@ struct ShadowLiveStats {
     /// Time from reading each envelope to being ready for the next, since
     /// the last status line.
     envelope_timings: envelope_timing::EnvelopeTimings,
+    /// Time from each envelope's publish to reading it, since the last
+    /// status line.
+    delivery_timings: envelope_timing::EnvelopeTimings,
 }
 
 impl ShadowLiveStats {
@@ -1823,7 +1900,7 @@ impl ShadowLiveStats {
             .collect::<Vec<_>>()
             .join(",");
         format!(
-            "shadow-live messages={} packets={} heartbeats={} bad_envelopes={} market_cycles={} order_event_cycles={} order_requests={} action_records={} fills={} post_trade_enqueued={} post_trade_dropped_full={} post_trade_dropped_disconnected={} post_trade_write_errors={} {} last_event_ts=[{}]",
+            "shadow-live messages={} packets={} heartbeats={} bad_envelopes={} market_cycles={} order_event_cycles={} order_requests={} action_records={} fills={} post_trade_enqueued={} post_trade_dropped_full={} post_trade_dropped_disconnected={} post_trade_write_errors={} {} {} last_event_ts=[{}]",
             self.messages,
             self.packets,
             self.heartbeats,
@@ -1838,6 +1915,7 @@ impl ShadowLiveStats {
             post_trade.dropped_disconnected,
             post_trade.write_errors,
             self.envelope_timings.take_status_fields(),
+            self.delivery_timings.take_delivery_fields(),
             feeds
         )
     }
@@ -1980,6 +2058,9 @@ mod tests {
                 "10".to_owned(),
                 "--status-every-messages".to_owned(),
                 "5".to_owned(),
+                "--busy-poll".to_owned(),
+                "--pin-cpu".to_owned(),
+                "7".to_owned(),
             ])
             .unwrap(),
             CliArgs {
@@ -1996,6 +2077,8 @@ mod tests {
                     strategy_control_subject: None,
                     strategy_log_dir: None,
                     initial_strategy_mode: Some(StrategyMode::Stopped),
+                    busy_poll: true,
+                    pin_cpu: Some(7),
                 }),
                 prod_strategy_id: 0,
             }
@@ -2031,6 +2114,8 @@ mod tests {
                     strategy_control_subject: None,
                     strategy_log_dir: None,
                     initial_strategy_mode: Some(StrategyMode::Stopped),
+                    busy_poll: false,
+                    pin_cpu: None,
                 }),
                 prod_strategy_id: 0,
             }
@@ -2072,6 +2157,8 @@ mod tests {
                 strategy_control_subject: None,
                 strategy_log_dir: None,
                 initial_strategy_mode: Some(initial),
+                busy_poll: false,
+                pin_cpu: None,
             };
             assert_eq!(
                 CliArgs::parse([
@@ -2127,6 +2214,8 @@ mod tests {
                     strategy_control_subject: None,
                     strategy_log_dir: None,
                     initial_strategy_mode: Some(StrategyMode::Stopped),
+                    busy_poll: false,
+                    pin_cpu: None,
                 }),
                 prod_strategy_id: 0,
             }
@@ -3256,6 +3345,7 @@ mod tests {
         assert!(line.contains("post_trade_write_errors=3"));
         assert!(line.contains("last_event_ts=[KURU2.XAUT0USDC:123]"));
         assert!(line.contains(" envelopes_timed=0 "), "{line}");
+        assert!(line.contains(" delivery_timed=0 "), "{line}");
     }
 
     #[test]

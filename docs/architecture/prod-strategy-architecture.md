@@ -466,6 +466,12 @@ process without graceful shutdown.
 - An envelope that takes longer than the gap to the next one makes the next
   wait in the socket, so a high `envelope_max_us` or `envelopes_over_10ms`
   shows where a backlog comes from.
+- Delivery, from the recorder's publish (the envelope's `published_ts_ns`)
+  to the loop's read, is reported the same way: `delivery_timed`,
+  `delivery_p50_us`, `delivery_p90_us`, `delivery_p99_us`, and
+  `delivery_max_us`. It covers the NATS hop, the loop waking, and any wait
+  behind the envelope before. It compares wall clocks, so it holds only when
+  the recorder runs on the strategy's host.
 
 ## Operational Assumptions
 

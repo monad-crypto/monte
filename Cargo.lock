@@ -163,6 +163,7 @@ dependencies = [
  "algo-mm-venues",
  "anyhow",
  "dotenvy",
+ "libc",
  "serde",
  "serde_json",
  "tikv-jemallocator",

@@ -17,7 +17,8 @@ use serde::de::IgnoredAny;
 use serde_json::Value as JsonValue;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::TcpStream;
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::os::fd::AsRawFd;
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 #[cfg(test)]
 mod parse_bench;
@@ -31,6 +32,12 @@ use wire::{WireEnvelope, WireUpdate};
 /// cannot do its other work until the payload lands; a client on a slow link
 /// raises it with `set_payload_read_timeout`.
 const DEFAULT_PAYLOAD_READ_TIMEOUT: Duration = Duration::from_secs(2);
+
+/// How long a busy-polling read waits once bytes have arrived. Bytes that
+/// complete a message return at once; this only bounds the wait when they
+/// were a protocol line such as `PING`, or part of a line, so the poll goes
+/// back to spinning instead of sleeping in the kernel.
+const BUSY_POLL_READ_TIMEOUT: Duration = Duration::from_micros(1);
 
 #[derive(Clone, Debug)]
 pub struct ParsedEnvelope {
@@ -127,6 +134,24 @@ impl NatsClient {
     pub fn next_message_timeout(&mut self, timeout: Duration) -> Result<Option<NatsMessage>> {
         self.set_read_timeout(Some(timeout))?;
         self.next_message_inner(true)
+    }
+
+    /// Wait for the next message until `deadline` by spinning on the socket
+    /// instead of sleeping in the kernel, so the thread stays on its core with
+    /// a warm cache and sees a message as soon as it lands. Costs a whole core
+    /// while it waits. Returns `None` once `deadline` passes with no message.
+    pub fn next_message_busy_poll(&mut self, deadline: Instant) -> Result<Option<NatsMessage>> {
+        loop {
+            if self.has_pending_data()?
+                && let Some(message) = self.next_message_timeout(BUSY_POLL_READ_TIMEOUT)?
+            {
+                return Ok(Some(message));
+            }
+            if Instant::now() >= deadline {
+                return Ok(None);
+            }
+            std::hint::spin_loop();
+        }
     }
 
     /// Whether bytes have arrived that are not read yet, buffered or on the
@@ -272,19 +297,31 @@ impl NatsClient {
 
 /// Whether bytes have arrived that are not read yet, buffered or on the
 /// socket, without blocking. A closed connection counts: the next read
-/// reports it.
+/// reports it. One `recv(MSG_PEEK | MSG_DONTWAIT)`, leaving the socket
+/// blocking, since a busy-polling loop calls this millions of times a second.
 fn has_pending(reader: &BufReader<TcpStream>) -> std::io::Result<bool> {
     if !reader.buffer().is_empty() {
         return Ok(true);
     }
-    let stream = reader.get_ref();
-    stream.set_nonblocking(true)?;
-    let peeked = stream.peek(&mut [0_u8; 1]);
-    stream.set_nonblocking(false)?;
-    match peeked {
-        Ok(_) => Ok(true),
-        Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => Ok(false),
-        Err(error) => Err(error),
+    let mut byte = 0_u8;
+    // SAFETY: the fd is the open socket `reader` owns, and the buffer is one
+    // writable byte that outlives the call.
+    let peeked = unsafe {
+        libc::recv(
+            reader.get_ref().as_raw_fd(),
+            (&raw mut byte).cast(),
+            1,
+            libc::MSG_PEEK | libc::MSG_DONTWAIT,
+        )
+    };
+    if peeked >= 0 {
+        return Ok(true);
+    }
+    let error = std::io::Error::last_os_error();
+    match error.kind() {
+        std::io::ErrorKind::WouldBlock => Ok(false),
+        std::io::ErrorKind::Interrupted => has_pending(reader),
+        _ => Err(error),
     }
 }
 
@@ -1105,6 +1142,93 @@ mod answer_server_tests {
         settle();
         let error = answer_server(&mut reader, &mut writer).unwrap_err();
         assert_eq!(error.kind(), std::io::ErrorKind::UnexpectedEof);
+    }
+}
+
+#[cfg(test)]
+mod busy_poll_tests {
+    use super::*;
+    use std::net::TcpListener;
+
+    fn connected() -> (NatsClient, TcpStream) {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let stream = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
+        let (server, _) = listener.accept().unwrap();
+        server
+            .set_read_timeout(Some(Duration::from_secs(5)))
+            .unwrap();
+        let client = NatsClient {
+            reader: BufReader::new(stream.try_clone().unwrap()),
+            writer: stream,
+            pending_line: String::new(),
+            payload_read_timeout: DEFAULT_PAYLOAD_READ_TIMEOUT,
+        };
+        (client, server)
+    }
+
+    fn poll(client: &mut NatsClient) -> Result<Option<NatsMessage>> {
+        client.next_message_busy_poll(Instant::now() + Duration::from_secs(5))
+    }
+
+    #[test]
+    fn nothing_sent_returns_none_at_the_deadline() {
+        let (mut client, _server) = connected();
+        let start = Instant::now();
+        let message = client
+            .next_message_busy_poll(start + Duration::from_millis(20))
+            .unwrap();
+        assert_eq!(message, None);
+        assert!(start.elapsed() >= Duration::from_millis(20));
+    }
+
+    #[test]
+    fn a_ping_is_answered_and_the_next_message_returned() {
+        let (mut client, mut server) = connected();
+        server.write_all(b"PING\r\n").unwrap();
+        let sender = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(20));
+            server.write_all(b"MSG md.a 1 5\r\nhello\r\n").unwrap();
+            let mut pong = [0_u8; 6];
+            server.read_exact(&mut pong).unwrap();
+            pong
+        });
+        let message = poll(&mut client).unwrap().unwrap();
+        assert_eq!(message.subject, "md.a");
+        assert_eq!(message.payload, b"hello");
+        assert_eq!(&sender.join().unwrap(), b"PONG\r\n");
+    }
+
+    #[test]
+    fn a_message_split_across_writes_arrives_whole() {
+        let (mut client, mut server) = connected();
+        server.write_all(b"MSG md.a 1 11\r\nhel").unwrap();
+        let sender = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(20));
+            server.write_all(b"lo world\r\n").unwrap();
+            server
+        });
+        let message = poll(&mut client).unwrap().unwrap();
+        assert_eq!(message.payload, b"hello world");
+        drop(sender.join().unwrap());
+
+        let (mut client, mut server) = connected();
+        server.write_all(b"MSG md.a").unwrap();
+        let sender = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(20));
+            server.write_all(b" 1 2\r\nok\r\n").unwrap();
+            server
+        });
+        let message = poll(&mut client).unwrap().unwrap();
+        assert_eq!(message.payload, b"ok");
+        drop(sender.join().unwrap());
+    }
+
+    #[test]
+    fn a_closed_connection_is_an_error() {
+        let (mut client, server) = connected();
+        drop(server);
+        let error = poll(&mut client).unwrap_err();
+        assert!(error.to_string().contains("closed"), "{error:#}");
     }
 }
 

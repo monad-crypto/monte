@@ -72,6 +72,7 @@ pub(super) fn run_live<V: LiveVenue>(
         .strategy_log
         .info(now_timestamp_ns(), format!("started {startup_line}"));
     runtime.publish_status_force(&comms, now_timestamp_ns());
+    pin_loop_thread(settings.pin_cpu)?;
 
     loop {
         if shutdown_requested() {
@@ -108,7 +109,7 @@ pub(super) fn run_live<V: LiveVenue>(
         }
 
         let timeout = live_poll_timeout(runtime.next_wakeup_ns(), now);
-        let message = match client.next_message_timeout(timeout) {
+        let message = match next_live_message(&mut client, timeout, settings.busy_poll) {
             Ok(Some(message)) => message,
             Ok(None) => continue,
             Err(_) if shutdown_requested() => {
@@ -123,6 +124,9 @@ pub(super) fn run_live<V: LiveVenue>(
         match parse_market_data_envelope(&message.payload) {
             Ok(Some(envelope)) => {
                 stats.record_meta(&envelope.meta);
+                stats
+                    .delivery_timings
+                    .record_delivery(envelope.meta.published_ts_ns, packet_receive_ts);
                 stats.packets += u64::from(envelope.packet.is_some());
                 let instrument = envelope.meta.instrument.clone();
                 // Every envelope goes to the runtime, with or without a

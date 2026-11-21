@@ -38,6 +38,7 @@ works: [Prod Strategy Architecture](../architecture/prod-strategy-architecture.m
   - [Orders Resting At Startup](#orders-resting-at-startup)
   - [Position At Startup](#position-at-startup)
 - [Venues](#venues)
+- [Busy Polling And CPU Pinning](#busy-polling-and-cpu-pinning)
 - [Strategy Log File](#strategy-log-file)
 
 ## Modes
@@ -287,6 +288,29 @@ counts it as the starting position.
 Each venue differs in order entry, funding, startup checks, modify support,
 and how fills arrive. See [Live Venues](live-venues/README.md) for the comparison
 table and each venue's setup.
+
+## Busy Polling And CPU Pinning
+
+Off by default. Both modes take two flags that trade a core for latency:
+
+- `--busy-poll`: the loop waits for market data by spinning on the NATS
+  socket instead of sleeping in the kernel, so it sees a packet as soon as it
+  lands and runs it on a warm cache. It uses a whole core all the time, even
+  while the feed is quiet.
+- `--pin-cpu N`: pins the loop's thread to CPU `N` once startup is done.
+  Threads started before it (the venue's sender and receipt threads, control,
+  status, post-trade) keep their CPUs, so they do not compete with the loop.
+- Use them together. Busy polling without a pin lets the scheduler move the
+  spinning thread; a pin without busy polling still sleeps between packets.
+- The core should belong to the loop alone. A pin keeps the loop on its core
+  but not other processes off it; for that, keep the rest of the host off the
+  core, for example with `isolcpus=N` on the kernel command line, or with
+  `systemctl set-property system.slice AllowedCPUs=...` (and the same for
+  `user.slice` and `init.scope`) to exclude it without a reboot.
+- Compare with the status line's timings
+  ([Envelope Timing](../architecture/prod-strategy-architecture.md#envelope-timing)):
+  the `delivery_*` fields show the wake-up, the `envelope_*` fields the
+  turnaround.
 
 ## Strategy Log File
 
