@@ -8,29 +8,33 @@ the resulting datasets.
 
 ## Start Here
 
-1. [Quickstart](quickstart.md): set up a server, record data, fit a model, and
-   run a strategy.
-2. [System Overview](architecture/overview.md): how the processes and the
-   packet path fit together. Read this before anything below.
-3. [Quant Workflow](quant-workflow.md): the research loop, step by step, with
-   links to each how-to.
-4. [Glossary](glossary.md): canonical terms and the names they replace.
+A reading path for someone new. Each step names the pages that matter; the
+sections below index everything else.
 
-The Python research workflow is also shown end to end in
-[examples/build_strategy.ipynb](../examples/build_strategy.ipynb).
+1. **Get it running.** [Quickstart](quickstart.md) sets up a server, records
+   data, fits a model, and runs a strategy. Skim the [Glossary](glossary.md)
+   once: terms like segment, feed, and valuation have exact meanings here.
+2. **See the whole system.** [System Overview](architecture/overview.md) for
+   the processes and packet path, then [Quant Workflow](quant-workflow.md) for
+   the research loop.
+3. **Learn the concepts, bottom up.** [Market Data](concepts/market-data.md),
+   [Signals](concepts/signals.md), [Strategies](concepts/strategies/README.md),
+   and [Actors](concepts/actors.md). The rest of [Concepts](#concepts) goes
+   deeper on each layer.
+4. **Run the research loop.** [Sample Signals](core-workflow/signal-sampling.md),
+   [Fit a Model](core-workflow/fitting-a-model.md), and
+   [Build a Strategy and Simulate](core-workflow/build-a-strategy.md). The
+   same loop runs end to end in
+   [examples/build_strategy.ipynb](../examples/build_strategy.ipynb).
+5. **Go live.** [Running Live Strategies](operations/live-strategies.md) in
+   shadow mode first, then [Live Venues](operations/live-venues.md) for your
+   venue, watched in [LiveViewer](core-workflow/live-viewer.md).
+6. **Before your first PR.** Read [AGENTS.md](../AGENTS.md) and
+   [Testing](core-workflow/testing.md): fixtures are the behavior spec, and
+   reviewers read their diffs.
 
-## Core Principles
-
-- Modularity: keep components small, explicit, and easy to compose.
-- Minimize differences between research and production.
-- Minimize codepath differences between venues. Venue differences live mainly
-  in the venue parsers and the exchange simulator; Signals can still be
-  venue-specific when needed.
-- Rust defines runtime components; Python configures them.
-- Python config objects are immutable, with deterministic hashes derived from
-  their parameters.
-- Prefer many simple Signals that compose. Write a new Signal when complex
-  stateful behavior is needed.
+Adding a venue or changing a recorder or parser? Read
+[Market Data Internals](#market-data-internals) after step 3.
 
 ## Concepts
 
@@ -82,6 +86,19 @@ How the system works, layer by layer from market data up to orders.
   [Use LiveViewer](core-workflow/live-viewer.md),
   [Run Feed Replay](core-workflow/feed-replay.md),
   [Profile](core-workflow/profiling.md)
+
+## Core Principles
+
+- Modularity: keep components small, explicit, and easy to compose.
+- Minimize differences between research and production.
+- Minimize codepath differences between venues. Venue differences live mainly
+  in the venue parsers and the exchange simulator; Signals can still be
+  venue-specific when needed.
+- Rust defines runtime components; Python configures them.
+- Python config objects are immutable, with deterministic hashes derived from
+  their parameters.
+- Prefer many simple Signals that compose. Write a new Signal when complex
+  stateful behavior is needed.
 
 ## Production
 
