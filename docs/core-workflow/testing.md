@@ -148,7 +148,7 @@ On-chain test data (Kuru, Perpl, Drake) comes from
 minute before the window and the events through 60 seconds after it, as
 `SEGMENT_SECONDS=900` segments. Run it with `plan` first, then `run`; the full
 example is in
-[Data Backfill](../operations/data-backfill.md#fixture-data). Keep windows
+[Data Backfill](../operations/data-backfill/fixtures.md). Keep windows
 short: every segment is checked in.
 
 ## Reviewing A Fixture Diff

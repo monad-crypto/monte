@@ -58,7 +58,7 @@ multi-level source update produces one callback, not one per level.
 - Coinbase archives keep the venue's maker side; the replay normalizer and the
   live publisher convert it to aggressor side.
 - HelloTrade and unknown-side Databento records need direction inference; see
-  [Live recording setup](../operations/recorder-setup.md).
+  [Live recording setup](../operations/recorder-setup/README.md).
 - A `TradeOrderUpdate` carries both a book change and a trade. Kuru, KURU2,
   Perpl, Drake, and Crystal use typed variants, so consumers can read the
   shared book or trade view without duplicating the event.
@@ -71,7 +71,7 @@ multi-level source update produces one callback, not one per level.
   owner IDs, chain attributes.
 - Do not infer a field from a proposed class hierarchy. The references are the
   Rust type and the venue Avro schema; see
-  [Storage and replay specification](../reference/market-data-spec.md).
+  [Storage and replay specification](../reference/market-data-spec/README.md).
 
 ## Venue mapping
 

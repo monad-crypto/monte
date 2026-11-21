@@ -2,7 +2,7 @@
 
 Operator runbook for `algo_mm_bot`: shadow mode, live mode, secrets, wallets,
 pre-trade checks, and the strategy log file. Per-venue setup is in
-[Live Venues](live-venues.md). For how the live process works (threads,
+[Live Venues](live-venues/README.md). For how the live process works (threads,
 sending, order events, rejects, shutdown), see
 [Prod Strategy Architecture](../architecture/prod-strategy-architecture.md).
 
@@ -17,7 +17,7 @@ sending, order events, rejects, shutdown), see
 - Both load in `Stopped` unless `--initial-strategy-mode normal` is passed.
 - There is no per-venue flag: `--live` reads `venue.type` from `runtime.json`
   (`Kuru2`, `Crystal`, `Perpl`, or `HelloTrade`). `Kuru` still loads, but the
-  venue is retired; see [Kuru Live (retired)](live-venues.md#kuru-live-retired).
+  venue is retired; see [Kuru Live (retired)](live-venues/kuru.md).
 
 ## Contents
 
@@ -94,7 +94,7 @@ shadow mode creates no fills.
 Every venue runs on one live loop (live stream, control and status, post-trade
 records, reject policies, graceful shutdown); see
 [Prod Strategy Architecture](../architecture/prod-strategy-architecture.md).
-[Live Venues](live-venues.md) covers only what differs.
+[Live Venues](live-venues/README.md) covers only what differs.
 
 ### Strategy Directory
 
@@ -154,7 +154,7 @@ the same on every venue:
   wallet's strategy is live, refuses to start and names the holder.
 - KURU2 trades an AccountCore account that keys other than the signer can be
   granted, so it also locks the account. Through Kuru Relay, a strategy's key
-  and its funds are separate; see [Kuru2 Live](live-venues.md#kuru2-live).
+  and its funds are separate; see [Kuru2 Live](live-venues/kuru2.md).
 
 ### Check Before Trading
 
@@ -166,7 +166,7 @@ the same on every venue:
    ```
 
 2. Against the venue: loads secrets, takes the wallet lock, and runs the
-   venue's startup checks (see [Live Venues](live-venues.md)), without sending an order or
+   venue's startup checks (see [Live Venues](live-venues/README.md)), without sending an order or
    connecting to NATS.
 
    ```sh
@@ -264,7 +264,7 @@ counts it as the starting position.
 ## Venues
 
 Each venue differs in order entry, funding, startup checks, modify support,
-and how fills arrive. See [Live Venues](live-venues.md) for the comparison
+and how fills arrive. See [Live Venues](live-venues/README.md) for the comparison
 table and each venue's setup.
 
 ## Strategy Log File

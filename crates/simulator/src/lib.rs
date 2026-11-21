@@ -4,7 +4,7 @@
 //! It is deterministic for a fixed market-data input, simulator config,
 //! strategy config, and software version.
 //!
-//! The queue and fill rules are in `docs/concepts/simulator-fill-model.md`.
+//! The queue and fill rules are in `docs/concepts/simulator-fill-model/README.md`.
 
 mod config;
 mod csv;

@@ -2,7 +2,8 @@
 //!
 //! Such a venue never says which order left a level, so an order of ours
 //! keeps an estimate of the real quantity ahead of it instead of a place
-//! behind a named order. See "Level Venues" in the README.
+//! behind a named order. See
+//! `docs/concepts/simulator-fill-model/level-venues.md`.
 
 use super::{CrossedRealLiquidity, LevelKey};
 use crate::util::QTY_EPSILON;
@@ -24,8 +25,8 @@ pub(super) enum QueueModel {
 impl QueueModel {
     /// The model for a venue's instrument, or `None` where neither fits. A
     /// level venue is enabled here once it is known how its trades are
-    /// ordered against the book messages that show them; see "Enabled
-    /// Venues" in the README.
+    /// ordered against the book messages that show them; see
+    /// `docs/concepts/simulator-fill-model/level-venue-measurements.md`.
     pub(super) fn for_instrument(instrument: &algo_mm_core::InstrumentId) -> Option<Self> {
         let levels = |images, book_lead_ns| {
             Some(Self::Levels(LevelFeed {

@@ -320,5 +320,5 @@ not recompute the Python hash to verify them.
   upload job records upload progress separately.
 - The Data Dashboard reads the segment index directly.
 - Manifest exports support object-store fetch and historical research.
-- See [Data backfill](../operations/data-backfill.md) for historical repair
+- See [Data backfill](../operations/data-backfill/README.md) for historical repair
   and [Build a strategy](../core-workflow/build-a-strategy.md) for simulation.

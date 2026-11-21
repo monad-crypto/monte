@@ -97,7 +97,7 @@ must not contain `strategy` or `strategy_path`.
 - `Perpl`: `instrument` (its market ID comes from
   `crates/market_data/config/perpl-market-ids.json`), `tick_size`,
   `leverage`, and limits; see
-  [Perpl Live](../operations/live-venues.md#perpl-live).
+  [Perpl Live](../operations/live-venues/perpl.md).
 - `Crystal`, `HelloTrade`: their own fields.
 - `Kuru2` and `Crystal` also take `target_base_quantity`, the base balance
   the account holds when flat. Required to trade live: the run starts at the
@@ -213,7 +213,7 @@ Simulator timing fields:
 `instrument` must be on an order-by-order venue (Kuru, KURU2, Perpl, Drake,
 Crystal) or a level venue (Binance, Bybit, Coinbase, HelloTrade, Hyperliquid,
 Kraken, Lighter, OKX; see
-[Level Venues](../concepts/simulator-fill-model.md#level-venues)); strategy
+[Level Venues](../concepts/simulator-fill-model/level-venues.md)); strategy
 simulation rejects any other.
 
 See [Execution And Simulator Semantics](../concepts/execution-and-simulator-semantics.md)
@@ -257,4 +257,4 @@ across instruments, which can trade in different units.
 - [SignalSampling](../core-workflow/signal-sampling.md)
 - [Build A Strategy](../core-workflow/build-a-strategy.md)
 - [Strategies](../concepts/strategies/README.md)
-- [Simulator Fill Model](../concepts/simulator-fill-model.md)
+- [Simulator Fill Model](../concepts/simulator-fill-model/README.md)

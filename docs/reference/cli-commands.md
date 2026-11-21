@@ -216,7 +216,7 @@ updates.
 
 ## Market Data Maintenance
 
-See also [Data Backfill](../operations/data-backfill.md).
+See also [Data Backfill](../operations/data-backfill/README.md).
 
 ### Backfill and recorders
 
@@ -409,7 +409,7 @@ EIP-7702 delegation, in one Relay request). The env file holds `RPC_URL`,
 `KURU2_OWNER_PRIVATE_KEY`, and `STRATEGY_PRIVATE_KEY`; run it where the owner
 key lives, not on the trading host. Without `--submit` it only checks and
 prints the plan. See
-[Kuru2 Live](../operations/live-venues.md#kuru2-live):
+[Kuru2 Live](../operations/live-venues/kuru2.md):
 
 ```sh
 cargo run -q -p algo-mm-runtime --bin kuru2_onboard -- \
@@ -423,4 +423,4 @@ cargo run -q -p algo-mm-runtime --bin kuru2_onboard -- \
 - [Signal Viewer](../core-workflow/signal-viewer.md)
 - [Build A Strategy](../core-workflow/build-a-strategy.md)
 - [Market Stats](../operations/market-stats.md)
-- [Data Backfill](../operations/data-backfill.md)
+- [Data Backfill](../operations/data-backfill/README.md)

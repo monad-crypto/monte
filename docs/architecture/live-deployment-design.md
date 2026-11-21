@@ -3,7 +3,7 @@
 How the production system is built: its services, the live stream transport
 and envelope, the segment lifecycle, and host layout. For commands, see
 [Deployment](../operations/deployment.md); for recorder settings, see
-[Live recording setup](../operations/recorder-setup.md).
+[Live recording setup](../operations/recorder-setup/README.md).
 
 ## Contents
 
@@ -191,7 +191,7 @@ and fetch examples.
   interval for stateful signals.
 - Backfills use isolated staging and checkpoint paths; finalize and inspect
   their files before promotion. See
-  [Data backfill](../operations/data-backfill.md).
+  [Data backfill](../operations/data-backfill/README.md).
 
 ## Host layout
 

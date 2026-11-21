@@ -195,7 +195,7 @@ KURU2 runs on and takes its component names from; Kuru itself is retired and
 nothing trades it. Crystal and Perpl send and allocate nonces the same way,
 through the shared `evm::sync_send`, but sign on their order-entry thread
 (`evm::transport` and `evm::live`). For how each venue differs, see
-[Live Venues](../operations/live-venues.md).
+[Live Venues](../operations/live-venues/README.md).
 
 ### Sending
 
@@ -249,7 +249,7 @@ through the shared `evm::sync_send`, but sign on their order-entry thread
 - Gas limits are fixed per action (overridable by environment); a
   `batchUpdate` sizes its own limit from its number of cancels and submits.
   Per-venue values are in the
-  [venue table](../operations/live-venues.md#comparison).
+  [venue table](../operations/live-venues/README.md#comparison).
 - There is no per-action gas estimate: this avoids an RPC round trip per order
   and gives a predictable bound for submission.
 - The strategy config selects post-only behavior and the price-change mode;

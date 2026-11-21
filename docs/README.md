@@ -27,7 +27,7 @@ sections below index everything else.
    same loop runs end to end in
    [examples/build_strategy.ipynb](../examples/build_strategy.ipynb).
 5. **Go live.** [Running Live Strategies](operations/live-strategies.md) in
-   shadow mode first, then [Live Venues](operations/live-venues.md) for your
+   shadow mode first, then [Live Venues](operations/live-venues/README.md) for your
    venue, watched in [LiveViewer](core-workflow/live-viewer.md).
 6. **Before your first PR.** Read [AGENTS.md](../AGENTS.md) and
    [Testing](core-workflow/testing.md): fixtures are the behavior spec, and
@@ -66,7 +66,7 @@ How the system works, layer by layer from market data up to orders.
     modifies, and rejects.
   - [Execution And Simulator Semantics](concepts/execution-and-simulator-semantics.md):
     how the simulator answers orders and models latency.
-    - [Simulator Fill Model](concepts/simulator-fill-model.md): queue
+    - [Simulator Fill Model](concepts/simulator-fill-model/README.md): queue
       position, passive fills, and the level-venue queue estimate.
 
 ## How-To
@@ -114,17 +114,17 @@ How the system works, layer by layer from market data up to orders.
 - Running it:
   - [Deployment](operations/deployment.md)
   - [Running Live Strategies](operations/live-strategies.md)
-  - [Live Venues](operations/live-venues.md): per-venue setup, funding,
+  - [Live Venues](operations/live-venues/README.md): per-venue setup, funding,
     and startup checks.
     - [Kuru Relay Order Entry](architecture/kuru-relay.md): how KURU2 orders
       are signed and sent through Kuru Relay.
   - [Tracking Production Strategies](operations/strategy-repo.md)
 - Market data operations:
-  - [Live Recording Setup](operations/recorder-setup.md): recorder
+  - [Live Recording Setup](operations/recorder-setup/README.md): recorder
     environment, per-venue settings, supervision, and repair.
   - [Data Dashboard](operations/dashboard.md)
   - [Market Stats](operations/market-stats.md)
-  - [Data Backfill](operations/data-backfill.md)
+  - [Data Backfill](operations/data-backfill/README.md)
 
 ## Reference
 
@@ -149,7 +149,7 @@ and signal work does not need these.
   updates, and the per-venue mapping.
 - [Market Data Correctness](architecture/market-data-correctness.md): the
   invariants every venue parser and recorder must hold.
-- [Market Data Storage And Replay Spec](reference/market-data-spec.md): wire
+- [Market Data Storage And Replay Spec](reference/market-data-spec/README.md): wire
   formats, segment schemas, and the on-chain recording engine.
   - [Binance Streams](reference/binance-streams.md): every field on the
     Binance streams and which the recorder keeps.

@@ -143,7 +143,7 @@ packets/updates, models fixed submit/cancel latency in market-data time, tracks
 queue position behind real book orders, and emits normalized order events for
 accepted, canceled, rejected, and filled simulated orders. It should not create
 synthetic market-data updates. See
-[Simulator Fill Model](../docs/concepts/simulator-fill-model.md) for the
+[Simulator Fill Model](../docs/concepts/simulator-fill-model/README.md) for the
 queue-position and fill-matching rules.
 
 Strategy simulation can also run multiple strategy cases over one shared

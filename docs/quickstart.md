@@ -230,7 +230,7 @@ prediction target and the execution instrument can differ.
 - Two KURU2 requirements catch people out: `feeds` must include
   `KURU2.MONUSDC` itself, because maker fills come from its live stream, and
   the funds must sit in AccountCore rather than the wallet, deposited before
-  the first run. See [Kuru2 Live](operations/live-venues.md#kuru2-live).
+  the first run. See [Kuru2 Live](operations/live-venues/kuru2.md).
 - Commands and services: [Running Live Strategies](operations/live-strategies.md)
   and [Deployment](operations/deployment.md).
 - Keeping each prod strategy's configs and history in a team repo:

@@ -4,12 +4,12 @@ How recorders turn venue data into segments and the live stream, and the
 contract every recorder keeps so replay, the segment index, and live
 consumers can trust what it wrote. This is the model; the detail lives in:
 
-- [Live recording setup](../operations/recorder-setup.md): the
+- [Live recording setup](../operations/recorder-setup/README.md): the
   websocket recorders' contract, environment, per-venue settings, smoke
   tests, supervision, and repair.
-- [Market data storage and replay spec](../reference/market-data-spec.md):
+- [Market data storage and replay spec](../reference/market-data-spec/README.md):
   the shared on-chain recording engine and each on-chain venue's storage.
-- [Data Backfill](../operations/data-backfill.md): bounded runs over a past
+- [Data Backfill](../operations/data-backfill/README.md): bounded runs over a past
   range.
 
 ## Contents
@@ -131,7 +131,7 @@ stop recorders with SIGINT and allow 60 seconds before killing them.
   (from the archive, or by walking the chain at that snapshot's block), and
   re-records the open window into its single segment. There is no checkpoint
   file, except Perpl's expired-order metadata. Details are under "Resume" in
-  the [on-chain engine spec](../reference/market-data-spec.md#on-chain-recording-engine).
+  the [on-chain engine spec](../reference/market-data-spec/onchain-engine.md).
 
 ## Connections
 
@@ -190,7 +190,7 @@ Where recorders do not yet meet the contract above:
 
 - HelloTrade's own archive writer does not finalize a crashed run's open
   segment on start (the finalizer binary in
-  [Live recording setup](../operations/recorder-setup.md#finalizer-and-repair)
+  [Live recording setup](../operations/recorder-setup/repair.md)
   does), and starts its first segment at its first event rather than when
   recording started.
 - Live publishing is best-effort: when its queue (8,192 envelopes,

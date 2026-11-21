@@ -47,7 +47,7 @@ the validator records explicitly. Known exceptions:
   consumer (`level_events::is_print`).
 - HelloTrade reports trade corrections that replay cannot retract.
 
-See [Live recording setup](../operations/recorder-setup.md).
+See [Live recording setup](../operations/recorder-setup/README.md).
 
 ### Numeric Fields
 

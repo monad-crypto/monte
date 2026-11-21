@@ -16,7 +16,7 @@ pub struct OrderBookExchangeSimulatorConfig {
     /// On a level venue, the share of a level's canceled quantity that was
     /// ahead of an order of ours is `(ahead / level) ^ exponent`. 1 spreads
     /// cancels evenly through the queue; above 1 puts them toward the back.
-    /// See "Level Venues" in the README.
+    /// See `docs/concepts/simulator-fill-model/level-venues.md`.
     pub level_cancel_ahead_exponent: f64,
 }
 

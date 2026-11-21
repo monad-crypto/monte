@@ -1,5 +1,5 @@
 //! What the simulator does with a level venue's book messages and trades.
-//! See "Level Venues" in the README.
+//! See `docs/concepts/simulator-fill-model/level-venues.md`.
 
 use super::{LevelKey, LevelQueuePosition, OrderBookExchangeSimulator};
 use crate::util::QTY_EPSILON;

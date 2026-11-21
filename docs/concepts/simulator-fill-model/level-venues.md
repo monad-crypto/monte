@@ -1,0 +1,165 @@
+# Level Venues
+
+How the simulator estimates a simulated order's queue position on a venue
+that sends aggregate quantities per price level instead of orders. Read
+[Simulator Fill Model](README.md) first for the order-by-order queue and
+trade-through rules.
+
+A level venue never says which order left a level, so a simulated order keeps
+an estimate of the real quantity ahead of it instead of a place behind a
+named order. Each venue's measurements are in
+[Level Venue Measurements](level-venue-measurements.md).
+
+## Contents
+
+- [What the model needs](#what-the-model-needs)
+- [Queue estimate](#queue-estimate)
+- [Cancels](#cancels)
+- [Levels out of view](#levels-out-of-view)
+- [Book messages that cross our orders](#book-messages-that-cross-our-orders)
+- [Crossing and post-only](#crossing-and-post-only)
+- [Trades and the levels they took](#trades-and-the-levels-they-took)
+- [Books That Lead Their Trades](#books-that-lead-their-trades)
+
+## What the model needs
+
+- **The quantities of the levels each book message covers.**
+- **How the venue's trades are ordered against the book messages that show
+  them.** When a trade arrives first, a level's change between two book
+  messages is its trades plus its net cancels and joins. Venues whose book
+  can show a trade first are handled in
+  [Books That Lead Their Trades](#books-that-lead-their-trades).
+
+Venues send their levels one of two ways:
+
+| Kind | Venues | Each book message |
+| --- | --- | --- |
+| Images | Binance, HelloTrade, Hyperliquid | Every level the venue shows |
+| Changes | Bybit, Coinbase, Kraken, Lighter, OKX | The new quantity of each level that moved, after the whole book once on subscribe. Bybit and Kraken also send an image every minute. |
+
+On a venue that sends changes, a level keeps the quantity its last change gave
+it. A level a change leaves resting removes the levels on the other side that
+it crosses, as the strategy's feed does
+(`Feed::apply_multi_level_book_update_uncrossed`).
+
+## Queue estimate
+
+An order of ours keeps two numbers, neither of which ever includes our own
+orders:
+
+- the real quantity ahead of it, and
+- the level's real quantity as last shown, less the trades at its price since.
+
+How they move:
+
+- **Joining:** behind the level's whole quantity. An order priced better than
+  any level is at the front.
+- **Trade at its price:** takes the quantity ahead first; the part past it
+  fills the order. The earlier of two orders of ours at one price fills
+  first.
+- **Trade priced through orders of ours:** fills them best price first, up to
+  the trade's quantity, as on any venue (see
+  [Trade-throughs](README.md#trade-throughs)). It also leaves nothing ahead of
+  them: the taker took what rested at those prices on the way, whether or not
+  it had quantity left to fill ours.
+- **Book message, level dropped:** the part trades since the last message do
+  not explain was canceled; see [Cancels](#cancels).
+- **Book message, level rose:** orders joined behind ours.
+- **Only levels with an order of ours on them are looked at.**
+- **A modify** is a new order at the back of its level, as on any venue.
+
+## Cancels
+
+The share of a cancel that was ahead of ours is `(ahead / level) ^ k`, with
+`k` the simulator's `level_cancel_ahead_exponent` (default 2).
+
+- **Above 1, cancels come more from the back**, where the newest orders are.
+  With the default, a tenth of the level ahead takes a hundredth of a cancel,
+  and half of it a quarter.
+- **`k = 1`** spreads cancels evenly.
+- **Bounded by the queue:** no more than was ahead, and at least whatever
+  exceeded the quantity behind. A cancel with nothing behind ours was all
+  ahead of it.
+- **An approximation.** The venue removed whole orders, each either ahead of
+  ours or behind it; the levels give no way to tell which, so the cancel is
+  split by a fraction.
+
+## Levels out of view
+
+- **A level missing from a message that shows prices beyond it** emptied, and
+  puts ours at the front.
+- **An order beyond the deepest level shown** is out of view: its place is
+  unknown until its level is shown, and then it joins the back. On a venue
+  that sends changes, the deepest level shown is the deepest the book holds.
+- **A level past an image's edge** did not empty. An image reaches only so
+  deep, so the level holds what it last showed, less the trades since, until
+  an image reaches it again:
+  - An order of ours on it keeps the quantity it had ahead.
+  - One joining there joins behind what the level last held, rather than
+    resting out of view.
+  - Read the other way, every move of the touch would take the far end of the
+    book as canceled, and, on a venue whose book leads its trades, as traded.
+
+## Book messages that cross our orders
+
+A book message showing the other side at or through the price of a resting
+order of ours fills it at its own price. On the venue, the order resting
+there would have traded with ours on its way in rather than rest. No trade
+prints for it, since the venue had no order of ours to trade with.
+
+- **Only what those levels hold.** Each order of ours fills from the level
+  nearest its price first, best-priced order first, so a level further
+  through is left for an order that it crosses and the nearer ones do not.
+- **Taken from those levels**, as an aggressive order of ours takes it, so a
+  later message still showing it fills nothing more.
+- **A crossed book fills nothing.** If the message's own best bid is at or
+  above its best ask, it says nothing about which side is stale, and the real
+  orders ahead of ours would have met the crossing order first.
+
+## Crossing and post-only
+
+- **An order crossing the levels** takes the best levels first, at their
+  prices.
+- **What our orders took stays taken**, whether by crossing on submit or by a
+  book message filling them, while later messages still show it. It comes
+  back only as far as a level grows past it.
+- **A post-only order** crossing only liquidity ours already took is rejected
+  with `post_only_would_cross_simulated_liquidity`.
+
+## Trades and the levels they took
+
+A trade also takes the levels priced better than it, and its quantity from
+its own level, until the next book message shows them: the next image, or on
+a venue that sends changes, the next change to that level.
+
+- **A new order of ours** joins behind what is left.
+- **A post-only order** is not rejected against liquidity a trade already
+  took.
+- **On a venue that sends changes,** a trade no change shows within a second
+  was one the book had already shown, and the level stands as last shown.
+  Changes follow their trades within 150 ms on Bybit, OKX, and Lighter, 4 ms
+  on Kraken, and 600 ms on Coinbase.
+
+## Books That Lead Their Trades
+
+On Coinbase and Hyperliquid, the book message that shows a trade often
+arrives before the trade. Read as above, the drop would count as a cancel,
+taking a share of the quantity ahead of ours, and the trade that follows
+would take the quantity ahead again. So on those venues a drop no trade has
+explained is kept for a short window, the venue's **book lead**:
+
+- **The drop counts as a cancel**, as anywhere, and an order of ours remembers
+  how much of it came from ahead.
+- **A trade at its price within the window that the drop explains** is the
+  trade the book already showed:
+  - For an order there at the drop, the trade took the front of the queue
+    instead. The share counted as a cancel ahead goes back, and the trade
+    takes the quantity ahead first and fills the order with whatever it gets
+    past it.
+  - An order that joined after the drop joined behind the level without it,
+    so the trade moves it nowhere.
+- **A trade the book fully showed** does not take its quantity from the level,
+  or the levels priced better than it, again: the book already shows them.
+  Only the part of a trade past the drop does.
+- **Once the window passes,** a drop stays a cancel, and a later trade at the
+  price is one the book has not shown.
