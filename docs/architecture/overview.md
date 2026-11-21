@@ -309,8 +309,9 @@ not recompute the Python hash to verify them.
   explicitly if you need a file.
 - Live output can use JSONL, actions CSV, and responses CSV. The asynchronous
   writer exposes dropped-record and write-error counters.
-- Checks: [CLI commands](../reference/cli-commands.md). Fixture review and
-  optimization rules: [AGENTS.md](../../AGENTS.md).
+- Checks: [CLI commands](../reference/cli-commands.md). Fixture review:
+  [Testing](../core-workflow/testing.md). Optimization rules:
+  [AGENTS.md](../../AGENTS.md).
 
 ## Storage And Research
 

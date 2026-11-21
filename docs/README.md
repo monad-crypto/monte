@@ -78,6 +78,8 @@ How the system works, layer by layer from market data up to orders.
   [Fit a Model](core-workflow/fitting-a-model.md),
   [Build a Strategy and Simulate](core-workflow/build-a-strategy.md),
   [Conduct Post-Trade Analysis](core-workflow/post-trade-analysis.md)
+- Tests:
+  [Run, Regenerate, and Review Fixtures](core-workflow/testing.md)
 - Tools:
   [Use LiveViewer](core-workflow/live-viewer.md),
   [Run Feed Replay](core-workflow/feed-replay.md),
