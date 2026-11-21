@@ -22,7 +22,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 #[cfg(test)]
 mod parse_bench;
 mod wire;
-use wire::{WireEnvelope, WireUpdate};
+use wire::{FlatLevel, FlatUpdate, WireEnvelope, WireUpdate};
 
 /// How long the rest of a message may take once its `MSG` line has been read.
 /// The idle timeout only bounds waiting for a message to start, so a payload
@@ -434,6 +434,51 @@ fn parse_venue_envelope(payload: &[u8]) -> Result<Option<ParsedEnvelope>> {
     for update in updates {
         let mut normalized = match update {
             WireUpdate::Update(update) => vec![*update],
+            WireUpdate::Flat(FlatUpdate::BookDelta {
+                side,
+                price,
+                qty_before,
+                qty_after,
+                level,
+            }) => {
+                let mut update = BookUpdate::new(
+                    timestamp_ns,
+                    side,
+                    price,
+                    qty_before.unwrap_or(0.0),
+                    qty_after,
+                );
+                if let Some(level) = level {
+                    update = update.with_level(level as usize);
+                }
+                pending_book_updates.push(update);
+                continue;
+            }
+            WireUpdate::Flat(FlatUpdate::Trade {
+                side,
+                price,
+                quantity,
+            }) => vec![MarketDataUpdate::trade_update(
+                meta.instrument.clone(),
+                TradeUpdate::new(timestamp_ns, side, price, quantity),
+            )],
+            WireUpdate::Flat(FlatUpdate::BookSnapshot {
+                bids,
+                asks,
+                recorder,
+            }) => {
+                let snapshot = BookSnapshot::new(
+                    timestamp_ns,
+                    meta.instrument.clone(),
+                    flat_levels(bids),
+                    flat_levels(asks),
+                );
+                if recorder {
+                    vec![MarketDataUpdate::recorder_book_snapshot(snapshot)]
+                } else {
+                    vec![MarketDataUpdate::book_snapshot(snapshot)]
+                }
+            }
             WireUpdate::Legacy(value) => {
                 if update_type(&value)? == "bookdelta" {
                     pending_book_updates.push(book_update_from_value(&value, timestamp_ns)?);
@@ -470,6 +515,17 @@ fn parse_venue_envelope(payload: &[u8]) -> Result<Option<ParsedEnvelope>> {
         Some(MarketDataPacket::new(parsed_updates))
     };
     Ok(Some(ParsedEnvelope { meta, packet }))
+}
+
+fn flat_levels(levels: Vec<FlatLevel>) -> Vec<FeedBookLevel> {
+    levels
+        .into_iter()
+        .map(|level| {
+            // `FlatUpdate` only takes an `order_count` that fits.
+            let order_count = level.order_count.map(|count| count as u32);
+            FeedBookLevel::aggregate(level.price, level.quantity).with_order_count(order_count)
+        })
+        .collect()
 }
 
 fn flush_pending_book_updates(
@@ -1144,6 +1200,126 @@ mod tests {
             envelope_instrument(payload.to_string().as_bytes()).unwrap(),
             Some(InstrumentId::from("HYPERLIQUID.XYZ.ANTUSDCP"))
         );
+    }
+
+    /// Flat book deltas, trades, and book snapshots in exactly the shape the
+    /// exchange recorders send, and spellings next to it that only the
+    /// field-by-field parser takes.
+    const FLAT_AND_NEAR_FLAT_UPDATES: &[&str] = &[
+        r#"{"price":60338.51,"qty_after":0.0,"side":"buy","type":"BookDelta"}"#,
+        r#"{"type":"BookDelta","side":"SELL","price":1,"qty_after":2,"qty_before":3,"level":4}"#,
+        r#"{"price":1.5,"qty_after":2.5,"side":"b","type":"bookdelta"}"#,
+        r#"{"price":60275.05,"quantity":0.00335135,"side":"sell","trade_id":"1142120281","type":"Trade"}"#,
+        r#"{"price":2.0,"quantity":1e-05,"side":"Bid","type":"TRADE"}"#,
+        r#"{"asks":[{"price":1.02,"quantity":11.0}],"bids":[{"price":1.01,"quantity":10.0,"order_count":3}],"type":"BookSnapshot"}"#,
+        r#"{"asks":[],"bids":[{"price":1.01,"quantity":10.0}],"recorder":true,"type":"BookSnapshot"}"#,
+        r#"{"asks":[],"bids":[],"recorder":false,"type":"BookSnapshot"}"#,
+        // A repeated key keeps its last value on either path.
+        r#"{"price":1.0,"price":3.0,"qty_after":2.0,"side":"buy","type":"BookDelta"}"#,
+        r#"{"price":1.0,"qty_after":2.0,"side":"buy","side":"sell","type":"BookDelta"}"#,
+        // Field-by-field only:
+        r#"{"price":1.0,"qtyAfter":2.0,"side":"buy","type":"BookDelta"}"#,
+        r#"{"price":"1.0","qty_after":2.0,"side":"buy","type":"BookDelta"}"#,
+        r#"{"price":1.0,"qty_after":2.0,"qty_before":null,"side":"buy","type":"BookDelta"}"#,
+        r#"{"price":1.0,"qty_after":2.0,"level":"3","side":"buy","type":"BookDelta"}"#,
+        r#"{"price":1.0,"qty_after":2.0,"level":1.5,"side":"buy","type":"BookDelta"}"#,
+        r#"{"price":1.0,"qty_after":2.0,"quantity":9.0,"side":"buy","type":"BookDelta"}"#,
+        r#"{"price":1.0,"qty_after":2.0,"side":"buy","type":"book_delta"}"#,
+        r#"{"price":1.0,"qty_after":2.0,"side":"B-U-Y","type":"BookDelta"}"#,
+        r#"{"price":1.0,"qty_after":2.0,"side":"hold","type":"BookDelta"}"#,
+        r#"{"price":1.0,"qty_after":2.0,"type":"BookDelta"}"#,
+        r#"{"price":1.0,"qty_after":2.0,"side":"buy","kind":"Trade","type":"BookDelta"}"#,
+        r#"{"price":1.0,"qty_after":2.0,"side":"buy","venue":"x","type":"BookDelta"}"#,
+        r#"{"price":1.0,"qty_after":2.0,"side":"buy","type":"BookDelta"}"#,
+        r#"{"price":1.0,"qty_after":2.0,"side":"buy","type":"BookDelta"}"#,
+        r#"{"price":1.0,"qty":2.0,"side":"buy","type":"Trade"}"#,
+        r#"{"price":1.0,"quantity":2.0,"trade_side":"buy","type":"Trade"}"#,
+        r#"{"price":1.0,"quantity":2.0,"side":"buy","level":1,"type":"Trade"}"#,
+        r#"{"price":1.0,"quantity":null,"side":"buy","type":"Trade"}"#,
+        r#"{"asks":[{"px":1.02,"quantity":11.0}],"bids":[],"type":"BookSnapshot"}"#,
+        r#"{"asks":[{"price":1.02,"quantity":11.0,"order_count":null}],"bids":[],"type":"BookSnapshot"}"#,
+        r#"{"asks":[{"price":1.02,"quantity":11.0,"order_count":"2"}],"bids":[],"type":"BookSnapshot"}"#,
+        r#"{"asks":[{"price":1.02,"quantity":11.0,"order_count":4294967296}],"bids":[],"type":"BookSnapshot"}"#,
+        r#"{"asks":[{"price":1.02,"quantity":11.0,"orders":[{"order_id":"o","quantity":11.0}]}],"bids":[],"type":"BookSnapshot"}"#,
+        r#"{"asks":[],"bids":[],"recorder":"yes","type":"BookSnapshot"}"#,
+        r#"{"asks":[],"type":"BookSnapshot"}"#,
+        r#"{"type":"Status"}"#,
+    ];
+
+    fn envelope_with_updates(updates: &[String]) -> String {
+        format!(
+            r#"{{"exchange":"OKX","instrument":"BTCUSDT","publisher_sequence":1,"received_ts_ns":5,"updates":[{}]}}"#,
+            updates.join(",")
+        )
+    }
+
+    /// The same update with a field no shape allows, which sends it down the
+    /// field-by-field path; that parser ignores the field.
+    fn forced_field_by_field(update: &str) -> String {
+        format!(r#"{{"zz_force_field_by_field":0,{}"#, &update[1..])
+    }
+
+    /// The typed flat path and the field-by-field parser agree on every
+    /// update, alone and mixed into one envelope: the same packet, or both an
+    /// error.
+    #[test]
+    fn flat_updates_parse_as_the_field_by_field_parser_does() {
+        let mut parsed_together = Vec::new();
+        for update in FLAT_AND_NEAR_FLAT_UPDATES {
+            let direct =
+                parse_market_data_envelope(envelope_with_updates(&[update.to_string()]).as_bytes());
+            let forced = parse_market_data_envelope(
+                envelope_with_updates(&[forced_field_by_field(update)]).as_bytes(),
+            );
+            match (direct, forced) {
+                (Ok(direct), Ok(forced)) => {
+                    let (direct, forced) = (direct.unwrap(), forced.unwrap());
+                    assert_eq!(direct.packet, forced.packet, "{update}");
+                    if direct.packet.is_some() {
+                        parsed_together.push(update.to_string());
+                    }
+                }
+                (Err(_), Err(_)) => {}
+                (direct, forced) => panic!(
+                    "{update}: flat path {:?}, field-by-field {:?}",
+                    direct.map(|parsed| parsed.map(|parsed| parsed.packet)),
+                    forced.map(|parsed| parsed.map(|parsed| parsed.packet)),
+                ),
+            }
+        }
+        assert!(parsed_together.len() > 20, "{}", parsed_together.len());
+        let forced: Vec<_> = parsed_together
+            .iter()
+            .map(|update| forced_field_by_field(update))
+            .collect();
+        let direct = parse_market_data_envelope(envelope_with_updates(&parsed_together).as_bytes())
+            .unwrap()
+            .unwrap();
+        let forced = parse_market_data_envelope(envelope_with_updates(&forced).as_bytes())
+            .unwrap()
+            .unwrap();
+        assert_eq!(direct.packet, forced.packet);
+    }
+
+    /// A flat recorder snapshot still comes out flagged, so a seeded feed can
+    /// drop it, and consecutive flat deltas still merge into one update.
+    #[test]
+    fn flat_updates_keep_the_recorder_flag_and_merge_deltas() {
+        let updates = [
+            r#"{"price":1.0,"qty_after":2.0,"side":"buy","type":"BookDelta"}"#.to_owned(),
+            r#"{"price":1.1,"qty_after":3.0,"side":"sell","type":"BookDelta"}"#.to_owned(),
+            r#"{"asks":[],"bids":[{"price":1.0,"quantity":2.0}],"recorder":true,"type":"BookSnapshot"}"#.to_owned(),
+            r#"{"price":1.0,"quantity":0.5,"side":"sell","trade_id":"7","type":"Trade"}"#.to_owned(),
+        ];
+        let packet = parse_market_data_envelope(envelope_with_updates(&updates).as_bytes())
+            .unwrap()
+            .unwrap()
+            .packet
+            .unwrap();
+        let updates = packet.updates();
+        assert_eq!(updates.len(), 3);
+        assert!(updates[1].is_recorder_book_snapshot());
+        assert_eq!(packet.instrument().as_str(), "OKX.BTCUSDT");
     }
 
     fn trade_update_value() -> JsonValue {
