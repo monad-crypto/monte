@@ -1377,8 +1377,8 @@ class StrategySimulationTests(unittest.TestCase):
             )
 
     def test_hellotrade_btcusdcp_simulation_matches_fixtures(self) -> None:
-        """Prod strategy 4 quoting HELLOTRADE.BTCUSDCP, a level venue, with its
-        edge cut from 2 bps to 0.5 so that it meets HelloTrade's own offers.
+        """A Quoter on HELLOTRADE.BTCUSDCP, a level venue, with a 0.5 bp edge
+        so that it meets HelloTrade's own offers.
 
         The minute is inside a burst of 0.0002 BTC buys. One prints at
         81665.74, through our ask at 81664.7, and fills it for the 0.0002

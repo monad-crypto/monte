@@ -3638,9 +3638,9 @@ fn a_crossed_book_cancels_each_quote_as_it_is_acknowledged() {
     );
 }
 
-/// Strategy 2's crash, end to end: a Quoter in `modify` mode reprices both
-/// quotes, the strategy shuts down while the modifies are in flight, and then
-/// the venue confirms them. Nothing can be canceled until the new orders are
+/// The same crash end to end: a Quoter in `modify` mode reprices both quotes,
+/// the strategy shuts down while the modifies are in flight, and then the
+/// venue confirms them. Nothing can be canceled until the new orders are
 /// acknowledged, and then they are.
 #[test]
 fn shutdown_during_modifies_cancels_the_new_orders_once_acknowledged() {

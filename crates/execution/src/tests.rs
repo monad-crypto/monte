@@ -351,9 +351,10 @@ fn modify_of_an_order_that_fills_first_rejects_only_the_new_order() {
     assert_eq!(status(&manager, &child), OrderStatus::Rejected);
 }
 
-/// Strategy 2's crash: a cancel while a modify was in flight, then the
-/// modify's confirmation. The orders of a modify cannot be canceled or modified
-/// again until the venue answers, and the answer never conflicts with them.
+/// A crash seen live with a Quoter in `modify` mode: a cancel while a modify
+/// was in flight, then the modify's confirmation. The orders of a modify cannot
+/// be canceled or modified again until the venue answers, and the answer never
+/// conflicts with them.
 #[test]
 fn modify_in_flight_waits_for_the_venue_before_the_next_action() {
     let mut manager = manager_with_live_bid().with_cancel_identifier_for_instrument(
