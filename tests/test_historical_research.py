@@ -137,16 +137,6 @@ class HistoricalResearchTests(unittest.TestCase):
             self.assertTrue((market_data_root / relative).exists())
             self.assertTrue((market_data_root / "coinbase/events/MON-USD/legacy-market.json").exists())
 
-    def test_config_rejects_the_renamed_signal_dump_binary_path_key(self) -> None:
-        with self.assertRaisesRegex(ValueError, "renamed to signal_sampling_binary_path"):
-            HistoricalResearchConfig.from_dict(
-                {
-                    "market_data_root": "/data/market_data",
-                    "catalog_root": "/data/catalog",
-                    "signal_dump_binary_path": "target/release/signal_dump",
-                }
-            )
-
     def test_signal_sampling_invokes_sampling_binary_with_market_data_env(self) -> None:
         with TemporaryDirectory() as tmp:
             root = Path(tmp)

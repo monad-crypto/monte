@@ -65,8 +65,6 @@ class HistoricalResearchConfig:
         if not isinstance(data, dict):
             raise ValueError("historical research config must be a JSON object")
         base_dir = base_dir or Path.cwd()
-        if "signal_dump_binary_path" in data:
-            raise ValueError("signal_dump_binary_path was renamed to signal_sampling_binary_path")
         return cls(
             market_data_root=_required_path(data, "market_data_root", base_dir=base_dir),
             catalog_root=_required_path(data, "catalog_root", base_dir=base_dir),

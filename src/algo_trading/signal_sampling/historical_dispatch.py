@@ -89,8 +89,6 @@ class DispatchConfig:
         servers = data.get("servers")
         if not isinstance(servers, list) or not servers:
             raise ValueError("dispatch config requires a non-empty servers list")
-        if "signal_dump_command" in data:
-            raise ValueError("signal_dump_command was renamed to signal_sampling_command")
 
         return cls(
             servers=tuple(_server_from_dict(item, base_dir=base_dir) for item in servers),
@@ -451,8 +449,6 @@ def _server_from_dict(data: JsonObject, *, base_dir: Path) -> HistoricalServer:
         _partition_from_value(value)
         for value in data.get("cached_partitions", [])
     )
-    if "signal_dump_command" in data:
-        raise ValueError(f"servers.{name}.signal_dump_command was renamed to signal_sampling_command")
     return HistoricalServer(
         name=name,
         host=_optional_str(data.get("host")),

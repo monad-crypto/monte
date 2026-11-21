@@ -529,17 +529,6 @@ class DeploymentServicesTests(unittest.TestCase):
             service = next(s for s in config.recorders if s.name == f"binance-{category}")
             self.assertIn(f"Environment=BINANCE_CATEGORY={category}", recorder_unit(config, service))
 
-    def test_stats_job_rejects_the_renamed_signal_dump_binary_key(self) -> None:
-        with self.assertRaisesRegex(ValueError, "renamed to signal_sampling_binary"):
-            DeploymentConfig.from_dict(
-                {
-                    "repo_path": "/srv/algo-mm",
-                    "market_data_root": "/data/market_data",
-                    "catalog_root": "/data/catalog",
-                    "market_stats_job": {"signal_dump_binary": "target/release/signal_dump"},
-                }
-            )
-
     def test_stats_job_discovers_instruments_with_local_segments(self) -> None:
         config = DeploymentConfig.from_dict(
             {

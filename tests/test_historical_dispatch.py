@@ -110,17 +110,6 @@ class HistoricalDispatchTests(unittest.TestCase):
         key = _partition_from_value("HYPERLIQUID.XYZ.ANTUSDCP/2026-11-20")
         self.assertEqual((key.exchange, key.instrument), ("HYPERLIQUID", "XYZ.ANTUSDCP"))
 
-    def test_config_rejects_the_renamed_signal_dump_command_key(self) -> None:
-        server = {"name": "historical-1", "market_data_root": "/data/market_data"}
-        with self.assertRaisesRegex(ValueError, "renamed to signal_sampling_command"):
-            DispatchConfig.from_dict(
-                {"servers": [server], "signal_dump_command": "target/release/signal_dump"}
-            )
-        with self.assertRaisesRegex(ValueError, "renamed to signal_sampling_command"):
-            DispatchConfig.from_dict(
-                {"servers": [{**server, "signal_dump_command": "target/release/signal_dump"}]}
-            )
-
     def test_missing_manifest_fails_unless_allowed(self) -> None:
         with TemporaryDirectory() as tmp:
             config = DispatchConfig.from_dict(

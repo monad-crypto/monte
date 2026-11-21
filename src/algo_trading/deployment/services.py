@@ -905,8 +905,6 @@ def _market_stats_job_from_dict(data: Any) -> MarketStatsJob:
     instruments = data.get("instruments", [])
     if not isinstance(instruments, list):
         raise ValueError("market_stats_job.instruments must be an array")
-    if "signal_dump_binary" in data:
-        raise ValueError("market_stats_job.signal_dump_binary was renamed to signal_sampling_binary")
     return MarketStatsJob(
         enabled=bool(data.get("enabled", False)),
         output_root=str(data.get("output_root", DEFAULT_MARKET_STATS_OUTPUT_ROOT)),
