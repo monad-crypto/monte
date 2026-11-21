@@ -1,33 +1,33 @@
 # Signal Sampling
 
-How to replay historical market data through a signal graph and write sampled
-Signal values to CSV for fitting or analysis. For researchers building
-datasets and for anyone writing signal sampling tests.
+- **A row is written only when a sampler fires.** Its columns are the output
+  Signals, one `1`/`0` column per sampler, and any lookaheads; an invalid
+  Signal or unresolved lookahead is a blank cell.
+- **Book and trade samplers write at most one row per packet by default,**
+  with packet-final values; `intra_packet=True` writes one per matching
+  update instead. Which phase a sampler writes in decides which values it
+  sees.
+- **Lookaheads are fitting targets, never live inputs.** Each records a
+  Signal's value at a later time, trade count, BBO change, or volume.
+- **Warmup feeds Signals without writing rows,** so they are settled when
+  sampling starts.
+- **It replays through the same event loop and Signal graph** as strategy
+  simulation and live trading.
+- **Only a successful exit means a complete CSV;** a failed run can leave a
+  partial file.
+
+Phase order: [Packet Lifecycle](../architecture/packet-lifecycle.md#signal-sampling-consumer).
+Choosing Signals: [Signal Library](signal-library.md). Viewing a run:
+[Signal Viewer](signal-viewer.md).
 
 ## Contents
 
-- [Overview](#overview)
 - [Samplers](#samplers)
 - [Lookaheads](#lookaheads)
 - [Packet Timing](#packet-timing)
 - [Signal Sampling Specs](#signal-sampling-specs)
 - [Output](#output)
 - [Example](#example)
-
-## Overview
-
-- Each output row is one sampling point; columns are Signals, sampler
-  indicators, and optional lookaheads.
-- A run is configured by:
-  - `output_signals`: values to write.
-  - `samplers`: conditions that select rows.
-  - `lookaheads`: future observations, for research labels.
-  - a time range: warmup start, sampling start, and sampling end. During
-    warmup, Signals receive data but no rows are written.
-- It uses the same `VenueEventLoop` as strategy simulation and live trading.
-  The loop delivers historical `MarketDataPacket`s and scheduled clock events
-  to signal sampling's handler, which owns sampling, lookaheads, and CSV
-  output.
 
 ## Samplers
 
@@ -149,6 +149,12 @@ The Rust `signal_sampling` binary consumes the JSON it produces.
 
 - Arguments: `signals`, `output_signals`, `samplers`, `lookaheads`, `init_ts`,
   `start_ts`, `end_ts`, `output_path` or `name`, `output_format`.
+- The time range is warmup start (`init_ts`), sampling start (`start_ts`),
+  and sampling end (`end_ts`). During warmup, Signals receive data but no
+  rows are written.
+- The shared `VenueEventLoop` delivers historical `MarketDataPacket`s and
+  scheduled clock events to signal sampling's handler, which owns sampling,
+  lookaheads, and CSV output.
 - It infers the instruments to replay from signals, samplers, and lookaheads
   and emits them as the JSON `feeds` field; `feeds` is not a constructor
   argument.

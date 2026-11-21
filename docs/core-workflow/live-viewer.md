@@ -1,9 +1,21 @@
 # LiveViewer
 
-How to run and use LiveViewer (`live_viewer`), the realtime order-book and
-strategy viewer for the live stream. For the live stream itself (transport,
-subjects, envelope), see
-[Live deployment design](../architecture/live-deployment-design.md#envelope).
+- **It shows live ladders and every strategy's status from NATS,** keeping
+  the same Feed state a strategy would. Its only writes are the strategy
+  controls (mode, drawdown limits, high-water mark reset), sent over NATS to
+  the running bots.
+- **It binds to `127.0.0.1:8787` by default; do not expose that port.** Reach
+  it through an SSH tunnel, or put an authenticating proxy in front.
+- **Run a local viewer against production NATS with `--read-only`,**
+  otherwise its controls reach the live bots.
+- **A ladder shows a book only once it is open and a new snapshot arrives.**
+  The viewer subscribes only to instruments with open ladders.
+- **It keeps only what it saw live,** the last 2000 log lines per strategy.
+  The bot's strategy log file is the complete record of a run.
+- **A strategy that stops publishing stays listed,** as Stale, then Offline.
+
+The live stream itself (transport, subjects, envelope):
+[Live Deployment Design](../architecture/live-deployment-design.md#envelope).
 
 ## Contents
 
@@ -76,18 +88,6 @@ cargo run -p algo-mm-live-viewer --bin live_viewer -- \
 Then open `http://127.0.0.1:8787/`.
 
 ## Develop the UI Against Live Data
-
-The strategy table's **Δ Mid bps** column shows a browser-local EMA of
-`(actor fair value - instrument midpoint) / instrument midpoint * 10,000`,
-with a 10-second half-life. Positive values mean above midpoint. It updates
-on received snapshots using elapsed time, and starts at the first valid
-sample. Equal displayed results for actors on the same instrument share a
-line; hover to see the instrument and actor names.
-
-The browser needs the instrument's ladder open to receive its book. A dash
-means no valid midpoint or current actor data is available. Invalid data,
-stale strategy telemetry, and strategy restarts reset the affected EMA;
-refreshing the page resets all EMAs.
 
 The page is compiled into the binary, so a UI change normally needs a rebuild
 and restart, which loses the books and strategy log lines the viewer has
@@ -165,6 +165,20 @@ beside the ladders.
   cancels, markouts, a mode control, and a **Risk** toggle.
 - A strategy publishing fresh telemetry shows as Online; one that stops stays
   listed as Stale, then Offline.
+
+### Δ Mid bps
+
+The strategy table's **Δ Mid bps** column shows a browser-local EMA of
+`(actor fair value - instrument midpoint) / instrument midpoint * 10,000`,
+with a 10-second half-life. Positive values mean above midpoint. It updates
+on received snapshots using elapsed time, and starts at the first valid
+sample. Equal displayed results for actors on the same instrument share a
+line; hover to see the instrument and actor names.
+
+The browser needs the instrument's ladder open to receive its book. A dash
+means no valid midpoint or current actor data is available. Invalid data,
+stale strategy telemetry, and strategy restarts reset the affected EMA;
+refreshing the page resets all EMAs.
 
 ### Sorting
 

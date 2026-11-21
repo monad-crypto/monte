@@ -1,9 +1,25 @@
 # Testing
 
-How the test suites are organized, which fixtures pin which behavior, and
-how to regenerate and review them. Fixtures are this repo's behavior spec:
-a change to signals, venue parsers, actors, or strategies shows up as a
-fixture diff, and that diff is what a reviewer reads.
+- **Fixtures are the behavior spec.** A change to signals, venue parsers,
+  actors, or strategies shows up as a fixture diff, and that diff is what a
+  reviewer reads.
+- **Run both suites before a PR, whatever the change touches.** The Python
+  signal sampling and simulation tests build and run the Rust binaries, so a
+  Rust-only change can break them. The Python suite needs Python 3.10+.
+- **Never edit a fixture by hand, or regenerate one just to pass.**
+  Regenerate it, then explain every changed row, column, and value;
+  unexplained churn blocks the commit.
+- **There is no single regenerate switch.** Each signal sampling test file
+  reads its own environment variable; simulation fixtures use
+  `REGENERATE_SIMULATION_FIXTURES=1`.
+- **Before changing a signal or venue parser,** make sure a signal sampling
+  test shows the current behavior, adding one in an earlier commit if not.
+- **Every input is checked in;** CI downloads no data, and tests that call
+  live venue APIs or a chain are `#[ignore]`d.
+
+Commands: [CLI Commands](../reference/cli-commands.md#fixture-checks).
+Writing a signal sampling test:
+[Write a New Signal](writing-a-new-signal.md).
 
 ## Contents
 

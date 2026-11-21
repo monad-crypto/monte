@@ -1,9 +1,22 @@
 # Build A Strategy
 
-How to configure a Strategy in Python, simulate it over recorded market data,
-and check the results before live trading. Concepts live elsewhere:
-[Strategies](../concepts/strategies/README.md),
-[Actors](../concepts/actors/README.md), and
+- **You configure a Strategy in Python and run it in Rust.** `Strategy`
+  collects the Signals its Actor valuations and PnL mark reference and infers
+  the feeds; you list neither.
+- **Simulation runs the same code as live.** Signals, Actors, and the order
+  manager run unchanged; the exchange simulator stands in for the venue.
+- **The simulator records zero fees.** Account for fees and gas in a separate
+  cost analysis.
+- **Simulate out of sample from the fitting period** before trading live, and
+  review when the valuation was invalid or produced outliers.
+- **Compare parameter sets in one batch.** It reads data and evaluates Signals
+  once, and each case gets its own simulator copy, so cases never take each
+  other's liquidity.
+- **Positions are per instrument,** so they appear in the action and response
+  CSVs, not in `states.csv`.
+
+Concepts: [Strategies](../concepts/strategies/README.md),
+[Actors](../concepts/actors/README.md). Simulator rules:
 [Execution And Simulator Semantics](../concepts/execution-and-simulator-semantics.md).
 
 ## Contents

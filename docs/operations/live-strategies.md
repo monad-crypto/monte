@@ -1,26 +1,31 @@
 # Running Live Strategies
 
-Operator runbook for `algo_mm_bot`: shadow mode, live mode, secrets, wallets,
-pre-trade checks, and the strategy log file. Per-venue setup is in
-[Live Venues](live-venues/README.md). For how the live process works (threads,
-sending, order events, rejects, shutdown), see
-[Prod Strategy Architecture](../architecture/prod-strategy-architecture.md).
+- **Run shadow mode first.** It runs the same config, Signals, Actors, and
+  live packet path as live mode, but a local client acknowledges every order:
+  nothing reaches the venue, and no fills are invented.
+- **A strategy loads in `Stopped` by default** and sends nothing until an
+  operator sets a mode, unless started with `--initial-strategy-mode normal`.
+  Check it in LiveViewer, then set `Normal`.
+- **One wallet per strategy.** Startup locks the signer address (KURU2 also
+  locks its account), so a second strategy with the same key refuses to
+  start.
+- **Check before trading:** `--dry-run` builds the strategy offline, and
+  `--live --max-messages 0` runs the venue's startup checks without sending an
+  order.
+- **Startup cleans up and reads the account.** On KURU2, Crystal, Perpl, and
+  HelloTrade it cancels orders left resting in its market, then starts from
+  the account's position. It refuses to start on a pending transaction, an
+  order in another market (KURU2 checks only its own), or a failed position
+  read.
+- **Every ack, fill, and reject is written to a per-run strategy log file,**
+  the durable copy of what LiveViewer shows.
 
-| Mode | Flag | Orders |
-| --- | --- | --- |
-| Shadow | `--shadow-live` | Never sent. A local client acknowledges them. |
-| Live | `--live` | Signed and sent to the venue `runtime.json` names: on chain, or over HelloTrade's websocket. |
-
-- Both modes share the runtime config, signal graph, actor logic, post-trade
-  action records, and `VenueEventLoop::process_live_packet` path; only the
-  execution client differs.
-- Both load in `Stopped` unless `--initial-strategy-mode normal` is passed.
-- There is no per-venue flag: `--live` reads `venue.type` from `runtime.json`
-  (`Kuru2`, `Crystal`, `Perpl`, or `HelloTrade`). `Kuru` still loads, but the
-  venue is retired; see [Kuru Live (retired)](live-venues/kuru.md).
+Per-venue setup: [Live Venues](live-venues/README.md). How the live process
+works: [Prod Strategy Architecture](../architecture/prod-strategy-architecture.md).
 
 ## Contents
 
+- [Modes](#modes)
 - [Shadow Mode](#shadow-mode)
   - [Run](#run)
   - [Smoke Test](#smoke-test)
@@ -34,6 +39,21 @@ sending, order events, rejects, shutdown), see
   - [Position At Startup](#position-at-startup)
 - [Venues](#venues)
 - [Strategy Log File](#strategy-log-file)
+
+## Modes
+
+| Mode | Flag | Orders |
+| --- | --- | --- |
+| Shadow | `--shadow-live` | Never sent. A local client acknowledges them. |
+| Live | `--live` | Signed and sent to the venue `runtime.json` names: on chain, or over HelloTrade's websocket. |
+
+- Both modes share the runtime config, signal graph, actor logic, post-trade
+  action records, and `VenueEventLoop::process_live_packet` path; only the
+  execution client differs.
+- Both load in `Stopped` unless `--initial-strategy-mode normal` is passed.
+- There is no per-venue flag: `--live` reads `venue.type` from `runtime.json`
+  (`Kuru2`, `Crystal`, `Perpl`, or `HelloTrade`). `Kuru` still loads, but the
+  venue is retired; see [Kuru Live (retired)](live-venues/kuru.md).
 
 ## Shadow Mode
 
@@ -59,7 +79,8 @@ target/release/algo_mm_bot \
 ```
 
 Subjects are derived from `strategy.feeds`; pass `--subject` one or more times
-to override. For the XAUT strategy the derived subjects are:
+to override. For example, feeds on `BINANCE.XAUTUSDTP`, `KURU.XAUT0USDC`, and
+`OKX.XAUUSDTP` derive:
 
 ```text
 md.binance.xautusdtp.default

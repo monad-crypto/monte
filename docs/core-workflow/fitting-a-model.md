@@ -1,13 +1,39 @@
 # Fitting A Model
 
-How to fit a valuation: a signal that signal sampling, strategy simulation, and
-live strategies can all run. For researchers turning a sample table into a
-strategy input.
+- **Fit on values from the same Signal graph that will run live.** The final
+  valuation must be ordinary Signals, such as `LinearCombination`,
+  `Expression`, `Cond`, and book and trade source Signals; research code only
+  chooses columns and fits coefficients.
+- **Lookaheads are labels, never inputs.** They must never appear in the
+  valuation an Actor uses.
+- **Sampling picks which rows you fit on, not when the model runs:** the
+  valuation evaluates on every packet where its inputs change.
+- **Put recurring invalidity in the Signal graph, not in pandas.** A spread
+  filter or invalid reference makes simulation and live trading pause in the
+  same regime; dropping rows only hides it.
+- **Start with a zero-intercept linear model;** it converts to a
+  `LinearCombination` with no constant bias on fair value.
+- **Select on out-of-sample simulation as well as fit quality,** against
+  simple baselines such as the current midpoint.
 
-The core rule: fit on values produced by the same signal graph that will run in
-simulation and live trading. Research code may choose columns and fit
-coefficients, but the final valuation must be ordinary signals such as
-`LinearCombination`, `Expression`, `Cond`, and book/trade source signals.
+Producing the sample table: [Signal Sampling](signal-sampling.md). Choosing
+Signals: [Signal Library](signal-library.md). Using the valuation:
+[Build A Strategy](build-a-strategy.md).
+
+## Contents
+
+- [Workflow](#workflow)
+- [Choose Inputs](#choose-inputs)
+- [Build Candidate Signals](#build-candidate-signals)
+- [Build A Matrix](#build-a-matrix)
+- [Define Targets](#define-targets)
+- [Clean And Validate Rows](#clean-and-validate-rows)
+- [Fit And Select](#fit-and-select)
+- [Convert Back To Signals](#convert-back-to-signals)
+- [Analyze Valuation Quality](#analyze-valuation-quality)
+- [Simulate Before Promotion](#simulate-before-promotion)
+- [Checklist](#checklist)
+- [Related Docs](#related-docs)
 
 ## Workflow
 

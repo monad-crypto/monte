@@ -1,8 +1,20 @@
 # Aggressor
 
-`Aggressor` sends IOC orders when the book trades far enough through fair
-value. It never leaves resting liquidity. Read [Actors](README.md) first for
-fair value, edge, skew, and limits, which every Actor shares.
+- **An Aggressor sends IOC orders and never rests liquidity.** It buys at
+  `aggressor_buy_price` when the best ask is at or below it, sells at
+  `aggressor_sell_price` when the best bid is at or above it, and otherwise
+  does nothing.
+- **IOC size is `quantity`, capped at the best level's quantity.**
+- **Unanswered IOCs count toward a limit.** The side that grows the position
+  stops once the filled position plus that side's in-flight IOCs reaches
+  `iterations_max_with_inflights`, which defaults to `iterations_max`, so a
+  burst of IOCs cannot carry the position past the limit. Raise it for a
+  buffer, since IOCs often miss.
+- **Only this Aggressor's IOCs count,** and each stays in flight until a fill,
+  expiry, or reject.
+
+Read [Actors](README.md) first for fair value, edge, skew, and limits.
+Related: [Quoter](quoter.md), [Global Position](global-position.md).
 
 ## Contents
 

@@ -1,8 +1,23 @@
 # Quoter
 
-`Quoter` rests limit orders around fair value and keeps them while they stay
-good enough. Read [Actors](README.md) first for fair value, edge, skew, and
-limits, which every Actor shares.
+- **A Quoter rests limit orders around fair value** and keeps each one while
+  its edge stays inside a band, so small fair-value moves do not churn cancels
+  and submits.
+- **An order is repriced** when its edge drops below
+  `side_edge * (1 - prop_maintain)`, when its edge exceeds
+  `side_edge * (1 + prop_improve)` and a tighter price is available, or when
+  it is larger than the desired size.
+- **Between `iterations_widen` and `iterations_max` it keeps quoting the entry
+  side, but wider** by `prop_skew_entry_widen` (default `0`: no widening). At
+  `iterations_max` that side stops.
+- **`price_change_mode` sequences a reprice** (default `cancel_and_submit`).
+  `modify` needs a venue with a native modify (Crystal, Perpl, the simulator)
+  and a single level.
+- **`num_levels > 1` rests a ladder** spaced by `level_spacing`. The band
+  applies to the innermost order; while it holds, the ladder holds.
+
+Read [Actors](README.md) first for fair value, edge, skew, and limits.
+Related: [Aggressor](aggressor.md), [Global Position](global-position.md).
 
 ## Contents
 

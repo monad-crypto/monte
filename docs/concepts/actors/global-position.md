@@ -1,16 +1,21 @@
 # Global Position
 
-How an Actor reacts to inventory across all of a Strategy's instruments, not
-just its own. Read [Actors](README.md) first for local edge, skew, and
-limits.
-
-A `GlobalPositionProjector` reads the positions of all instruments and
-expresses them as an equivalent position in each configured instrument.
-
-- It is optional. Without `global_position_projector`, an Actor uses only
-  `instrument_position`.
-- Setting any other global-position parameter without a projector fails
+- **A global position projector converts every instrument's position into an
+  equivalent position in each configured instrument,** so an Actor can react
+  to the Strategy's total inventory, not just its own instrument's.
+- **It is optional.** Without `global_position_projector`, an Actor uses only
+  `instrument_position`, and setting any other global-position parameter fails
   config validation.
+- **Global skew follows the same rules as local skew and adds to it.** The
+  two are independent: they can widen opposite sides, and either limit can
+  stop a side.
+- **`global_iterations_max` is a second hard side limit,** counted in
+  iterations of this Actor's `quantity`.
+- **`LinearProjector` converts with one weight per instrument:**
+  `projected_position[i] = dot(weights, positions) / weights[i]`.
+
+Read [Actors](README.md) first for local edge, skew, and limits. Related:
+[Quoter](quoter.md), [Aggressor](aggressor.md).
 
 ## Contents
 
