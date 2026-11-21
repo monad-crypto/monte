@@ -78,11 +78,13 @@ Open the local checkout in your AI coding tool and confirm its terminal can use
 the same SSH connection; access from your own terminal alone is not enough.
 
 > Run `ssh prod 'hostname'` to verify access. Read `AGENTS.md` and the deployment
-> docs. Set up this repository at `/srv/algo-mm` on prod. Install the required
-> Rust toolchain and build dependencies there. Use the repo's host deployment
-> helpers where possible.
+> docs, starting with the minimal deployment. Set up this repository at
+> `/srv/algo-mm` on prod. Install the required Rust toolchain and build
+> dependencies there. Use the repo's host deployment helpers where possible.
 
-See [Deployment](operations/deployment.md) for host and service setup.
+[Minimal Deployment](operations/deployment.md#minimal-deployment) lists the
+two configs that drive the setup, which services a host needs, and which of
+them the host helper installs.
 
 ## 4. Create a Postgres database
 
@@ -135,12 +137,12 @@ the prediction target, and the reference instruments the signals read:
 
 > Set up persistent market-data recording on prod for KURU2.MONUSDC,
 > COINBASE.MONUSD, KRAKEN.USDCUSD, BYBIT.MONUSDT, OKX.MONUSDT,
-> BINANCE.MONUSDTP, and OKX.MONUSDTP. Use the venue configs under
-> `crates/market_data/config`. Write recordings to `/data/market_data`.
-> Configure the segment spool and the Postgres ingestion timer, including the
-> segment index tables. Verify that finalized segments appear on disk and that
-> their time ranges appear in Postgres. Show me the service names and how to
-> read their logs.
+> BINANCE.MONUSDTP, and OKX.MONUSDTP. List each one under its recorder's
+> `instruments` in `deploy/production-services.json`. Write recordings to
+> `/data/market_data`. Configure the segment spool and the Postgres ingestion
+> timer, including the segment index tables. Verify that finalized segments
+> appear on disk and that their time ranges appear in Postgres. Show me the
+> service names and how to read their logs.
 
 - Start from `deploy/production-services.json.example` and select the recorders
   you need: `kuru2`, `coinbase`, `kraken`, `bybit-spot`, `okx-spot`,
@@ -225,6 +227,8 @@ prediction target and the execution instrument can differ.
 
 - The Rust strategy process loads the JSON, subscribes to live market data,
   evaluates the valuation, and submits orders to the configured venue.
+- The live stream runs over NATS, which the host helper does not install;
+  see [Minimal Deployment](operations/deployment.md#minimal-deployment).
 - Two KURU2 requirements catch people out: `feeds` must include
   `KURU2.MONUSDC` itself, because maker fills come from its live stream, and
   the funds must sit in AccountCore rather than the wallet, deposited before

@@ -4,6 +4,49 @@ How to generate, install, and operate the production services (recorders,
 spool ingestion, upload, stats, LiveViewer). For how the pieces fit together,
 see [Live Deployment Design](../architecture/live-deployment-design.md).
 
+## Minimal Deployment
+
+What a single prod host needs to record, fit, and trade. Everything is driven
+by two git-ignored configs under `deploy/`:
+
+- `production-services.json`, copied from `production-services.json.example`:
+  paths, the recorders and the instruments each one records, and which
+  optional jobs to generate. See [Generate Services](#generate-services).
+- `production-host.json`, copied from `production-host.json.example`: how to
+  reach the host (SSH target, repo URL, Rust toolchain).
+
+`scripts/deployment/hosts.py` prints the plan for a host; `--execute` runs it.
+It installs build packages and Rust, checks out and builds the repo, generates
+the services bundle, installs the env file only if it does not exist yet, and
+enables the timers and recorder units:
+
+```sh
+PYTHONPATH=src python3 scripts/deployment/hosts.py \
+  --host-config deploy/production-host.json \
+  --services-config deploy/production-services.json
+```
+
+| Piece | Needed for | Installed by the helper |
+| --- | --- | --- |
+| `/etc/algo-mm/algo-mm.env` | Everything | A template, if missing; fill in its values |
+| Recorders (`algo-mm-recorder-<name>.service`) | Recording | Yes, one per entry under `recorders` |
+| `algo-mm-spool-ingest.timer` | Coverage in the segment index and on the Data Dashboard | Yes; set `MARKET_DATA_SEGMENTS_DATABASE_URL`, or each run skips |
+| NATS server on `127.0.0.1:4222` | The live stream: strategy processes and LiveViewer | No; install it yourself |
+| Strategy process (`algo_mm_bot`) | Trading | No; see [Running Live Strategies](live-strategies.md) |
+| `algo-mm-catalog-upload.timer`, `algo-mm-manifest-export.timer` | Object-storage copies and historical fetch | Always enabled; they fail without a real `rclone_remote` |
+| `algo-mm-hourly-market-stats.timer` | Hourly statistics on the Data Dashboard | When `market_stats_job.enabled` |
+| `algo-mm-live-viewer.service` | LiveViewer | When `viewer_service.enabled` |
+
+- The minimum to record is the env file, the recorders, and spool ingestion.
+  The Data Dashboard shows locally finalized segments, so coverage does not
+  wait for uploads.
+- Recording does not need NATS: recorders publish the live stream best-effort,
+  logging failed connects, and keep writing segments without it. Trading and
+  LiveViewer do.
+- Without object storage, research replays on this host. Disable the upload
+  and manifest-export timers rather than leave them failing:
+  `systemctl disable --now algo-mm-catalog-upload.timer algo-mm-manifest-export.timer`.
+
 ## Generate Services
 
 Service scaffolding is generated from a JSON config. Copy
