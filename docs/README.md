@@ -63,7 +63,7 @@ How the system works, layer by layer from market data up to orders.
   - How the order manager and simulator work underneath:
     [Strategy Internals](#strategy-internals).
 
-## How-To
+## Research
 
 - Signals:
   [Write a New Signal](core-workflow/writing-a-new-signal.md),
@@ -74,10 +74,7 @@ How the system works, layer by layer from market data up to orders.
   [Fit a Model](core-workflow/fitting-a-model.md),
   [Build a Strategy and Simulate](core-workflow/build-a-strategy.md),
   [Conduct Post-Trade Analysis](core-workflow/post-trade-analysis.md)
-- Tests:
-  [Run, Regenerate, and Review Fixtures](core-workflow/testing.md)
 - Tools:
-  [Use LiveViewer](core-workflow/live-viewer.md),
   [Run Feed Replay](core-workflow/feed-replay.md),
   [Profile](core-workflow/profiling.md)
 
@@ -112,6 +109,8 @@ How the system works, layer by layer from market data up to orders.
     and startup checks.
     - [Kuru Relay Order Entry](architecture/kuru-relay.md): how KURU2 orders
       are signed and sent through Kuru Relay.
+  - [Use LiveViewer](core-workflow/live-viewer.md): live ladders, strategy
+    status, and operator controls.
   - [Tracking Production Strategies](operations/strategy-repo.md)
 - Market data operations:
   - [Live Recording Setup](operations/recorder-setup/README.md): recorder
@@ -129,6 +128,8 @@ How the system works, layer by layer from market data up to orders.
   and behavior.
 - [Instruments](reference/instruments.md)
 - [Instrument Metadata](reference/instrument-metadata.md)
+- [Testing](core-workflow/testing.md): the suites, which fixtures pin which
+  behavior, and how to regenerate and review them.
 
 ## Market Data Internals
 
