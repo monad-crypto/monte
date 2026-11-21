@@ -1,7 +1,7 @@
 //! KURU2 order entry: Kuru's second-generation spot OrderBook.
 //!
-//! The transport is v1's (signer, nonces, sync sends, receipt polling); this
-//! module only changes what is sent and how a receipt reads:
+//! The transport (signer, nonces, sync sends, receipt polling) is in
+//! `kuru`; this module decides what is sent and how a receipt reads:
 //!
 //! - Resting orders and cancels go through `replaceBySlotPacked`, one 32-byte
 //!   op per order, on a slot this venue chooses ([`slots`]). A cancel of an
@@ -534,7 +534,7 @@ pub(super) fn packed_transaction(
             to: market_address,
             data,
             value: 0,
-            gas_limit: Some(gas_limit),
+            gas_limit,
         },
         pending,
         kuru2_intent: Some((intent, client_order_id)),
@@ -575,7 +575,7 @@ pub(super) fn ioc_transaction(
             to: request.market_address,
             data,
             value: 0,
-            gas_limit: Some(ctx.gas.ioc),
+            gas_limit: ctx.gas.ioc,
         },
         pending: pending_leg(
             request.internal_order_id,

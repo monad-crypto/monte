@@ -161,6 +161,11 @@ mod tests {
     use std::time::Instant;
 
     const MARKET: &str = "0x00000000000000000000000000000000000000aa";
+    /// What a one-cancel packed call is priced at.
+    fn cancel_gas() -> u64 {
+        let gas = v2::Kuru2Gas::default();
+        gas.packed_base + gas.packed_per_op
+    }
 
     fn client(url: &str) -> KuruAsyncExecutionClient {
         let config = KuruRpcTransactionClientConfig::new(
@@ -169,7 +174,8 @@ mod tests {
         )
         .with_chain_id(143)
         .with_fees(100, 2);
-        let params = KuruOrderBookParams::new(1_000_000, 1_000_000, 6, 6);
+        // The account rests order 7, which `cancel` cancels.
+        let params = test_params(&[(0, 7)]);
         KuruAsyncExecutionClient::new(KuruRpcTransactionClient::try_new(config).unwrap(), params)
     }
 
@@ -179,7 +185,7 @@ mod tests {
                 timestamp: 1,
                 internal_order_id: InternalOrderId::from("c1"),
                 venue_order_id: VenueOrderId::from("7"),
-                instrument: InstrumentId::from("KURU1.XAUT0USDC"),
+                instrument: InstrumentId::from("KURU2.XAUT0USDC"),
                 market_address: MARKET.to_owned(),
                 side: Side::Buy,
                 is_buy: true,
@@ -213,7 +219,7 @@ mod tests {
         KuruSendOutcomes {
             rpc: JsonRpc::new("http://127.0.0.1:1", None).unwrap(),
             gas_spent: GasSpent::default(),
-            params: KuruOrderBookParams::new(1_000_000, 1_000_000, 6, 6),
+            params: test_params(&[]),
             submitted_tx,
             event_tx: mpsc::channel().0,
             action_timing_tx: mpsc::channel().0,
@@ -230,9 +236,15 @@ mod tests {
                 to: MARKET.to_owned(),
                 data: Vec::new(),
                 value: 0,
-                gas_limit: None,
+                gas_limit: cancel_gas(),
             },
-            pending: PendingKuruTransaction::submit_limit(InternalOrderId::from("c1"), Side::Buy),
+            pending: PendingKuruTransaction {
+                internal_order_id: InternalOrderId::from("c1"),
+                action: KuruOnchainAction::Cancel,
+                side: Some(Side::Buy),
+                batch: Vec::new(),
+                kuru2: None,
+            },
             kuru2_intent: None,
         }
     }
@@ -247,7 +259,7 @@ mod tests {
 
         outcomes.poll(
             "0x0a".to_owned(),
-            KURU_CANCEL_GAS_LIMIT,
+            cancel_gas(),
             pending_request(),
             ActionLifecycleTimestamps::default(),
         );
@@ -272,14 +284,13 @@ mod tests {
         cancel(&mut client);
         let event = wait_for_events(&mut client, 1).remove(0);
 
-        assert!(matches!(event.event, KuruOrderEvent::CancelAccepted { .. }));
+        // The receipt has no book log, so the order was already gone; how
+        // receipts map to events is `v2`'s, tested there.
+        assert!(matches!(event.event, KuruOrderEvent::CancelRejected { .. }));
         assert!(event.timing.receipt_observed_ts.is_some());
         assert_eq!(event.timing.chain_block_ts, None);
         assert_eq!(client.poll_action_lifecycle_timestamps().len(), 1);
-        assert_eq!(
-            client.gas_spent().wei(),
-            u128::from(KURU_CANCEL_GAS_LIMIT) * 100
-        );
+        assert_eq!(client.gas_spent().wei(), u128::from(cancel_gas()) * 100);
         server.join().unwrap();
     }
 
@@ -307,10 +318,7 @@ mod tests {
         let event = wait_for_events(&mut client, 1).remove(0);
 
         assert!(matches!(event.event, KuruOrderEvent::CancelRejected { .. }));
-        assert_eq!(
-            client.gas_spent().wei(),
-            u128::from(KURU_CANCEL_GAS_LIMIT) * 100
-        );
+        assert_eq!(client.gas_spent().wei(), u128::from(cancel_gas()) * 100);
         let params = server.join().unwrap();
         assert_eq!(params[2], params[1], "resends the same signed bytes");
         let raw = decode_hex_data(params[1][0].as_str().unwrap()).unwrap();
@@ -394,70 +402,5 @@ mod tests {
             params[1], params[4],
             "refetched nonce, not the rejected one"
         );
-    }
-
-    fn log(signature: &str, words: &[u128]) -> Value {
-        let mut data = Vec::new();
-        for word in words {
-            push_word_u128(&mut data, *word);
-        }
-        json!({"address": MARKET, "topics": [event_topic_hex(signature)], "data": hex_data(&data)})
-    }
-
-    #[test]
-    fn batch_update_is_one_transaction_with_an_event_per_order() {
-        let logs = json!([
-            log(
-                "OrderCreated(uint40,address,uint96,uint32,bool)",
-                &[42, 0, 1, 1, 1]
-            ),
-            log("OrdersCanceled(uint40[],address)", &[64, 0, 1, 7]),
-        ]);
-        let (url, server) = mock_rpc(vec![
-            ("eth_getTransactionCount", json!({"result": "0x0"})),
-            (
-                "eth_sendRawTransactionSync",
-                json!({"result": {"transactionHash": "0x01", "status": "0x1", "blockNumber": "0x10", "logs": logs}}),
-            ),
-        ]);
-        let mut client = client(&url);
-        let old = KuruCancelOrderRequest {
-            timestamp: 1,
-            internal_order_id: InternalOrderId::from("old"),
-            venue_order_id: VenueOrderId::from("7"),
-            instrument: InstrumentId::from("KURU1.XAUT0USDC"),
-            market_address: MARKET.to_owned(),
-            side: Side::Buy,
-            is_buy: true,
-        };
-        let new = KuruLimitOrderRequest {
-            timestamp: 1,
-            internal_order_id: InternalOrderId::from("new"),
-            instrument: InstrumentId::from("KURU1.XAUT0USDC"),
-            market_address: MARKET.to_owned(),
-            side: Side::Buy,
-            is_buy: true,
-            price: 99.5,
-            size: 10.0,
-            post_only: true,
-        };
-
-        client.batch_update(vec![old], vec![new]).unwrap();
-        let events: Vec<KuruOrderEvent> = wait_for_events(&mut client, 2)
-            .into_iter()
-            .map(|timed| timed.event)
-            .collect();
-
-        assert!(events.iter().any(|event| matches!(
-            event,
-            KuruOrderEvent::CancelAccepted { internal_order_id, .. } if internal_order_id.as_str() == "old"
-        )));
-        assert!(events.iter().any(|event| matches!(
-            event,
-            KuruOrderEvent::Accepted { internal_order_id, venue_order_id, .. }
-                if internal_order_id.as_str() == "new" && venue_order_id.as_str() == "42"
-        )));
-        assert_eq!(client.poll_action_lifecycle_timestamps().len(), 2);
-        server.join().unwrap();
     }
 }

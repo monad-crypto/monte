@@ -32,7 +32,7 @@ use algo_mm_venues::kuru::v2::{
 use algo_mm_venues::kuru::{
     GuardedKuruExecutionClient, KuruAsyncExecutionClient, KuruCancelOrderRequest, KuruClientError,
     KuruExecutionClient, KuruExecutionVenue, KuruIocOrderRequest, KuruLimitOrderRequest,
-    KuruMarket, KuruOrderBookParams, KuruOrderEvent, KuruProtocol, KuruRpcTransactionClient,
+    KuruMarket, KuruOrderBookParams, KuruOrderEvent, KuruRpcTransactionClient,
 };
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
@@ -57,7 +57,7 @@ mod worker_live;
 
 #[cfg(test)]
 use kuru_live::KuruLiveSafetyVenue;
-use kuru_live::{kuru_live_runtime, kuru2_live_runtime};
+use kuru_live::kuru2_live_runtime;
 use live::run_live;
 #[cfg(test)]
 use live::{CancelRejectPolicy, live_error_after_shutdown_result};
@@ -130,8 +130,8 @@ fn run(args: impl IntoIterator<Item = String>) -> Result<String, CliError> {
             let sink = open_post_trade_sink(&config)?;
             match &config.venue {
                 // KURU2's market, account, and slots are read from chain, which
-                // a dry run does not need; the order mapping is Kuru's either way.
-                VenueConfig::Kuru(_) | VenueConfig::Kuru2(_) => {
+                // a dry run does not need.
+                VenueConfig::Kuru2(_) => {
                     let _runner = build_guarded_kuru_runner_with_prod_strategy_id(
                         &config,
                         NoopKuruClient,
@@ -161,13 +161,6 @@ fn run(args: impl IntoIterator<Item = String>) -> Result<String, CliError> {
         // The config names the venue, so it alone picks order entry and fill
         // handling; the command line only says "trade".
         CliMode::Live(settings) => match &config.venue {
-            VenueConfig::Kuru(_) => run_live(
-                &config,
-                &args.config_path,
-                args.prod_strategy_id,
-                settings,
-                |sink| kuru_live_runtime(&config, sink, args.prod_strategy_id),
-            ),
             VenueConfig::Kuru2(_) => run_live(
                 &config,
                 &args.config_path,
@@ -1949,7 +1942,7 @@ mod tests {
                 "--nats-url".to_owned(),
                 "nats://localhost:4223".to_owned(),
                 "--subject".to_owned(),
-                "md.kuru.xaut0usdc.default".to_owned(),
+                "md.kuru2.xaut0usdc.default".to_owned(),
                 "--max-messages".to_owned(),
                 "10".to_owned(),
                 "--status-every-messages".to_owned(),
@@ -1963,7 +1956,7 @@ mod tests {
                 mode: CliMode::ShadowLive(ShadowLiveSettings {
                     nats_label: "nats://localhost:4223".to_owned(),
                     nats_addr: "localhost:4223".to_owned(),
-                    subjects: vec!["md.kuru.xaut0usdc.default".to_owned()],
+                    subjects: vec!["md.kuru2.xaut0usdc.default".to_owned()],
                     max_messages: Some(10),
                     status_every_messages: 5,
                     strategy_status_subject: None,
@@ -2101,16 +2094,14 @@ mod tests {
                 "--strategy".to_owned(),
                 "strategy.json".to_owned(),
                 "--secrets-env".to_owned(),
-                "/data/runtime/kuru_xaut0usdc/qty_0p05_edge_2bps/secrets.env".to_owned(),
+                "/data/runtime/example/secrets.env".to_owned(),
                 "--live".to_owned(),
             ])
             .unwrap(),
             CliArgs {
                 config_path: PathBuf::from("bot.json"),
                 strategy_path: PathBuf::from("strategy.json"),
-                secrets_env_path: Some(PathBuf::from(
-                    "/data/runtime/kuru_xaut0usdc/qty_0p05_edge_2bps/secrets.env"
-                )),
+                secrets_env_path: Some(PathBuf::from("/data/runtime/example/secrets.env")),
                 mode: CliMode::Live(ShadowLiveSettings {
                     nats_label: "nats://127.0.0.1:4222".to_owned(),
                     nats_addr: "127.0.0.1:4222".to_owned(),
@@ -2485,7 +2476,7 @@ mod tests {
         for (offset_ns, instrument) in [
             (0, "OKX.XAUUSDTP"),
             (1_000, "BINANCE.XAUTUSDTP"),
-            (2_000, "KURU1.XAUT0USDC"),
+            (2_000, "KURU2.XAUT0USDC"),
         ] {
             runtime
                 .on_market_data_packet(snapshot(instrument), start_ns + offset_ns, lifecycle, None)
@@ -2546,7 +2537,7 @@ mod tests {
                 ),
             ))),
         };
-        for instrument in ["OKX.XAUUSDTP", "BINANCE.XAUTUSDTP", "KURU1.XAUT0USDC"] {
+        for instrument in ["OKX.XAUUSDTP", "BINANCE.XAUTUSDTP", "KURU2.XAUT0USDC"] {
             runtime
                 .on_envelope(envelope(instrument, 1), start_ns)
                 .unwrap();
@@ -2739,7 +2730,7 @@ mod tests {
             ))
         };
 
-        for instrument in ["OKX.XAUUSDTP", "BINANCE.XAUTUSDTP", "KURU1.XAUT0USDC"] {
+        for instrument in ["OKX.XAUUSDTP", "BINANCE.XAUTUSDTP", "KURU2.XAUT0USDC"] {
             runtime
                 .on_market_data_packet(
                     snapshot(instrument, 2400.0, 2401.0),
@@ -2755,7 +2746,7 @@ mod tests {
         // The traded book's best bid moves above its best ask.
         let cycles = runtime
             .on_market_data_packet(
-                snapshot("KURU1.XAUT0USDC", 2402.0, 2401.0),
+                snapshot("KURU2.XAUT0USDC", 2402.0, 2401.0),
                 now_timestamp_ns(),
                 lifecycle,
                 None,
@@ -2791,7 +2782,7 @@ mod tests {
         // An uncrossed book releases the hold.
         runtime
             .on_market_data_packet(
-                snapshot("KURU1.XAUT0USDC", 2400.0, 2401.0),
+                snapshot("KURU2.XAUT0USDC", 2400.0, 2401.0),
                 now_timestamp_ns(),
                 lifecycle,
                 None,
@@ -2924,7 +2915,7 @@ mod tests {
         for (received_ns, instrument) in [
             (recorded_ns + 1_000, "OKX.XAUUSDTP"),
             (recorded_ns + 2_000, "BINANCE.XAUTUSDTP"),
-            (recorded_ns + 3_000, "KURU1.XAUT0USDC"),
+            (recorded_ns + 3_000, "KURU2.XAUT0USDC"),
         ] {
             let cycles = runtime
                 .on_market_data_packet(
@@ -2971,7 +2962,7 @@ mod tests {
         let sink = open_post_trade_sink(&config).unwrap();
         let mut runtime = ShadowRuntime::from_config(&config, sink, 0).unwrap();
         let lifecycle = ActionLifecycleTimestamps::default();
-        let kuru = InstrumentId::from("KURU1.XAUT0USDC");
+        let kuru = InstrumentId::from("KURU2.XAUT0USDC");
         runtime
             .on_market_data_packet(
                 MarketDataPacket::single(MarketDataUpdate::book_snapshot(
@@ -3108,7 +3099,7 @@ mod tests {
         };
 
         let now = now_timestamp_ns();
-        for instrument in ["OKX.XAUUSDTP", "BINANCE.XAUTUSDTP", "KURU1.XAUT0USDC"] {
+        for instrument in ["OKX.XAUUSDTP", "BINANCE.XAUTUSDTP", "KURU2.XAUT0USDC"] {
             runtime
                 .on_market_data_packet(
                     snapshot(instrument, now),
@@ -3147,7 +3138,7 @@ mod tests {
         // Fresh data on another feed moves the book but quotes nothing.
         runtime
             .on_market_data_packet(
-                snapshot("KURU1.XAUT0USDC", now_timestamp_ns()),
+                snapshot("KURU2.XAUT0USDC", now_timestamp_ns()),
                 now_timestamp_ns(),
                 lifecycle,
                 None,
@@ -3186,7 +3177,7 @@ mod tests {
             shadow_subjects(&config, &[]).unwrap(),
             vec![
                 "md.binance.xautusdtp.default".to_owned(),
-                "md.kuru.xaut0usdc.default".to_owned(),
+                "md.kuru2.xaut0usdc.default".to_owned(),
                 "md.okx.xauusdtp.default".to_owned(),
             ]
         );
@@ -3202,7 +3193,7 @@ mod tests {
         };
         stats
             .last_event_ts_by_instrument
-            .insert("KURU1.XAUT0USDC".to_owned(), 123);
+            .insert("KURU2.XAUT0USDC".to_owned(), 123);
 
         let line = stats.status_line(algo_mm_post_trade::AsyncPostTradeMetrics {
             enqueued: 4,
@@ -3215,7 +3206,7 @@ mod tests {
         assert!(line.contains("post_trade_dropped_full=1"));
         assert!(line.contains("post_trade_dropped_disconnected=2"));
         assert!(line.contains("post_trade_write_errors=3"));
-        assert!(line.contains("last_event_ts=[KURU1.XAUT0USDC:123]"));
+        assert!(line.contains("last_event_ts=[KURU2.XAUT0USDC:123]"));
     }
 
     #[test]
@@ -3252,7 +3243,7 @@ mod tests {
                 timestamp: 10,
                 internal_order_id: "client-1".into(),
                 actor_id: "Quoter:q".into(),
-                instrument: "KURU1.XAUT0USDC".into(),
+                instrument: "KURU2.XAUT0USDC".into(),
                 side: algo_mm_core::Side::Buy,
                 order_type: algo_mm_core::OrderType::Limit,
                 time_in_force: algo_mm_core::TimeInForce::Gtc,
@@ -3278,7 +3269,7 @@ mod tests {
                 internal_order_id: "client-1".into(),
                 venue_order_id: None,
                 actor_id: "Quoter:q".into(),
-                instrument: "KURU1.XAUT0USDC".into(),
+                instrument: "KURU2.XAUT0USDC".into(),
                 side: algo_mm_core::Side::Buy,
             })
             .unwrap();
@@ -3489,7 +3480,7 @@ mod tests {
     fn kuru_live_safety_venue_expires_cancel_missing_from_local_book() {
         let inner = KuruExecutionVenue::new(
             RecordingKuruClient::default(),
-            KuruMarket::new("KURU1.TEST", "0xmarket"),
+            KuruMarket::new("KURU2.TEST", "0xmarket"),
         );
         let mut venue = KuruLiveSafetyVenue::new(inner);
 
@@ -3589,7 +3580,7 @@ mod tests {
     fn batch_failure_preserves_locally_expired_cancel_timing() {
         let inner = KuruExecutionVenue::new(
             RecordingKuruClient::default(),
-            KuruMarket::new("KURU1.TEST", "0xmarket"),
+            KuruMarket::new("KURU2.TEST", "0xmarket"),
         );
         let mut venue = KuruLiveSafetyVenue::new(inner);
         venue.live_venue_order_ids.insert("venue-2".into());
@@ -3618,7 +3609,7 @@ mod tests {
     fn kuru_live_safety_venue_allows_cancel_after_submit_ack() {
         let inner = KuruExecutionVenue::new(
             RecordingKuruClient::default(),
-            KuruMarket::new("KURU1.TEST", "0xmarket"),
+            KuruMarket::new("KURU2.TEST", "0xmarket"),
         );
         let mut venue = KuruLiveSafetyVenue::new(inner);
         venue
@@ -3654,7 +3645,7 @@ mod tests {
     fn kuru_live_safety_venue_removes_orders_from_market_data() {
         let inner = KuruExecutionVenue::new(
             RecordingKuruClient::default(),
-            KuruMarket::new("KURU1.TEST", "0xmarket"),
+            KuruMarket::new("KURU2.TEST", "0xmarket"),
         );
         let mut venue = KuruLiveSafetyVenue::new(inner);
         venue
@@ -3671,7 +3662,7 @@ mod tests {
 
         venue.apply_market_data_packet(&MarketDataPacket::single(
             algo_mm_engine::MarketDataUpdate::kuru_cancel_order(
-                "KURU1.TEST",
+                "KURU2.TEST",
                 algo_mm_engine::KuruCancelOrderUpdate {
                     order_book_update: algo_mm_feed::OrderBookUpdate::new(
                         algo_mm_feed::BookUpdate::new(11, algo_mm_core::Side::Buy, 1.0, 1.0, 0.0),
@@ -4104,7 +4095,7 @@ mod tests {
             }}"#,
             dir.join("post-trade.jsonl").to_string_lossy()
         );
-        let strategy = strategy_json().replace("KURU1.XAUT0USDC", "HELLOTRADE.BTCUSDCP");
+        let strategy = strategy_json().replace("KURU2.XAUT0USDC", "HELLOTRADE.BTCUSDCP");
         assert_validates_and_dry_runs_offline(&dir, &config, &strategy);
     }
 
@@ -4153,7 +4144,7 @@ mod tests {
 
     fn crystal_strategy_json() -> String {
         strategy_json()
-            .replace("KURU1.XAUT0USDC", "CRYSTAL.MONUSDC")
+            .replace("KURU2.XAUT0USDC", "CRYSTAL.MONUSDC")
             .replace(
                 "\"price_change_mode\": \"cancel_and_submit\"",
                 "\"price_change_mode\": \"cancel_and_submit\",\n              \"post_only\": true",
@@ -4219,7 +4210,7 @@ mod tests {
             internal_order_id: internal_order_id.into(),
             venue_order_id: Some(venue_order_id.into()),
             actor_id: "Quoter:q".into(),
-            instrument: "KURU1.TEST".into(),
+            instrument: "KURU2.TEST".into(),
             side: algo_mm_core::Side::Buy,
         }
     }
@@ -4251,11 +4242,11 @@ mod tests {
         {
           "strategy_id": "Strategy:test",
           "venue": {
-            "type": "Kuru1",
-            "instrument": "KURU1.XAUT0USDC",
+            "type": "Kuru2",
+            "instrument": "KURU2.XAUT0USDC",
             "tick_size": 0.000001,
             "market_address": "0xmarket",
-            "symbol": "XAUT0_USDC"
+            "order_entry": "direct"
           },
           "strategy": {
             "actors": [
@@ -4263,7 +4254,7 @@ mod tests {
                 "id": "Quoter:q",
                 "type": "Quoter",
                 "valuation": "Midpoint:fair",
-                "instrument": "KURU1.XAUT0USDC",
+                "instrument": "KURU2.XAUT0USDC",
                 "quantity": 0.05,
                 "iterations_widen": 4,
                 "iterations_max": 8,
@@ -4278,11 +4269,11 @@ mod tests {
               {
                 "id": "Midpoint:fair",
                 "type": "Midpoint",
-                "instrument": "KURU1.XAUT0USDC"
+                "instrument": "KURU2.XAUT0USDC"
               }
             ],
             "feeds": [
-              {"instrument": "KURU1.XAUT0USDC"},
+              {"instrument": "KURU2.XAUT0USDC"},
               {"instrument": "OKX.XAUUSDTP"},
               {"instrument": "BINANCE.XAUTUSDTP"}
             ],
@@ -4304,11 +4295,11 @@ mod tests {
         {
           "strategy_id": "Strategy:test",
           "venue": {
-            "type": "Kuru1",
-            "instrument": "KURU1.XAUT0USDC",
+            "type": "Kuru2",
+            "instrument": "KURU2.XAUT0USDC",
             "tick_size": 0.000001,
             "market_address": "0xmarket",
-            "symbol": "XAUT0_USDC"
+            "order_entry": "direct"
           },
           "strategy_path": "strategy.json",
           "post_trade": {
@@ -4323,11 +4314,11 @@ mod tests {
         {
           "strategy_id": "Strategy:test",
           "venue": {
-            "type": "Kuru1",
-            "instrument": "KURU1.XAUT0USDC",
+            "type": "Kuru2",
+            "instrument": "KURU2.XAUT0USDC",
             "tick_size": 0.000001,
             "market_address": "0xmarket",
-            "symbol": "XAUT0_USDC"
+            "order_entry": "direct"
           },
           "post_trade": {
             "jsonl_path": "target/test-post-trade.jsonl"
@@ -4344,7 +4335,7 @@ mod tests {
               "id": "Quoter:q",
               "type": "Quoter",
               "valuation": "Midpoint:fair",
-              "instrument": "KURU1.XAUT0USDC",
+              "instrument": "KURU2.XAUT0USDC",
               "quantity": 0.05,
               "iterations_widen": 4,
               "iterations_max": 8,
@@ -4359,11 +4350,11 @@ mod tests {
             {
               "id": "Midpoint:fair",
               "type": "Midpoint",
-              "instrument": "KURU1.XAUT0USDC"
+              "instrument": "KURU2.XAUT0USDC"
             }
           ],
           "feeds": [
-            {"instrument": "KURU1.XAUT0USDC"},
+            {"instrument": "KURU2.XAUT0USDC"},
             {"instrument": "OKX.XAUUSDTP"},
             {"instrument": "BINANCE.XAUTUSDTP"}
           ],

@@ -79,7 +79,7 @@ where
     Ok(cycles)
 }
 
-/// Whether `packet` carries a Kuru trade against a resting order, the only
+/// Whether `packet` carries a KURU2 trade against a resting order, the only
 /// update fill matching reads. The order manager keeps every order it has
 /// seen, so collecting them costs more the longer a strategy runs; most
 /// packets are other venues' and skip it.
@@ -87,9 +87,7 @@ fn has_kuru_trade_order(packet: &MarketDataPacket) -> bool {
     packet.updates().iter().any(|update| {
         matches!(
             update.payload,
-            MarketDataUpdatePayload::TradeOrder(
-                TradeOrderUpdate::Kuru(_) | TradeOrderUpdate::Kuru2(_)
-            )
+            MarketDataUpdatePayload::TradeOrder(TradeOrderUpdate::Kuru2(_))
         )
     })
 }
@@ -110,42 +108,16 @@ fn kuru_market_data_order_fill_events(
     packet: &MarketDataPacket,
     orders: Vec<&LiveOrder>,
 ) -> Vec<OrderEvent> {
-    let mut events = Vec::new();
-    for update in packet.updates() {
-        if let MarketDataUpdatePayload::TradeOrder(TradeOrderUpdate::Kuru2(trade)) = &update.payload
-        {
-            events.extend(kuru2_market_data_order_fill(update, trade, &orders));
-            continue;
-        }
-        let MarketDataUpdatePayload::TradeOrder(TradeOrderUpdate::Kuru(trade)) = &update.payload
-        else {
-            continue;
-        };
-        let venue_order_id = trade.order_id.to_string();
-        let Some(order) = orders.iter().copied().find(|order| {
-            order.is_open()
-                && &order.instrument == update.instrument()
-                && order
-                    .venue_order_id
-                    .as_ref()
-                    .is_some_and(|id| id.as_str() == venue_order_id)
-        }) else {
-            continue;
-        };
-        events.push(OrderEvent::Filled {
-            timestamp: trade.trade_update.timestamp,
-            internal_order_id: order.internal_order_id.clone(),
-            fill_id: kuru_market_data_order_fill_id(trade),
-            liquidity: FillLiquidity::Passive,
-            side: trade.maker_side,
-            price: trade.price,
-            quantity: trade.filled_size,
-            fee_quote: 0.0,
-            transaction_hash: trade_transaction_hash(&trade.order_book_update),
-            left_book: false,
-        });
-    }
-    events
+    packet
+        .updates()
+        .iter()
+        .filter_map(|update| match &update.payload {
+            MarketDataUpdatePayload::TradeOrder(TradeOrderUpdate::Kuru2(trade)) => {
+                kuru2_market_data_order_fill(update, trade, &orders)
+            }
+            _ => None,
+        })
+        .collect()
 }
 
 /// The transaction a market data trade happened in, when the stream names it.
@@ -266,33 +238,6 @@ pub fn kuru2_unmatched_own_fills(
         .collect()
 }
 
-fn kuru_market_data_order_fill_id(trade: &algo_mm_engine::KuruTradeOrderUpdate) -> String {
-    if let Some(attrs) = trade
-        .order_book_update
-        .book_update
-        .blockchain_attrs
-        .as_ref()
-    {
-        if let Some(transaction_hash) = attrs.transaction_hash.as_ref() {
-            return format!("{}:{}", transaction_hash, attrs.log_index);
-        }
-        if let Some(transaction_index) = attrs.transaction_index {
-            return format!(
-                "kuru:{}:{}:{}",
-                attrs.block_number, transaction_index, attrs.log_index
-            );
-        }
-        return format!("kuru:{}:{}", attrs.block_number, attrs.log_index);
-    }
-    format!(
-        "kuru:{}:{}:{}:{}",
-        trade.order_id,
-        trade.trade_update.timestamp,
-        trade.filled_size_raw,
-        trade.remaining_size_raw
-    )
-}
-
 impl fmt::Display for RuntimeBuildError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
@@ -373,7 +318,6 @@ pub fn build_runtime_options_with_prod_strategy_id(
 
 fn cancel_identifier_for_venue(venue: &VenueConfig) -> CancelOrderIdentifier {
     cancel_identifier_for_exchange(&match venue {
-        VenueConfig::Kuru(_) => SourceExchange::Kuru,
         VenueConfig::Kuru2(_) => SourceExchange::Kuru2,
         VenueConfig::Perpl(_) => SourceExchange::Perpl,
         VenueConfig::Crystal(_) => SourceExchange::Crystal,
@@ -389,15 +333,13 @@ pub fn build_kuru_market(venue_config: &VenueConfig) -> Result<KuruMarket, Runti
         .ok_or(RuntimeBuildError::MissingField("venue.instrument"))?;
     // KURU2 trades on chain only, so it needs no exchange symbol; name the
     // market after its instrument.
-    let symbol = match (venue_config, &venue.symbol) {
-        (_, Some(symbol)) => symbol.clone(),
-        (VenueConfig::Kuru2(_), None) => instrument
+    let symbol = venue.symbol.clone().unwrap_or_else(|| {
+        instrument
             .as_str()
             .split_once('.')
             .map_or(instrument.as_str(), |(_, symbol)| symbol)
-            .to_owned(),
-        (_, None) => return Err(RuntimeBuildError::MissingField("venue.symbol")),
-    };
+            .to_owned()
+    });
     Ok(KuruMarket::with_symbol(
         instrument,
         venue
@@ -650,7 +592,7 @@ pub fn open_jsonl_post_trade_sink(
 
 fn ensure_kuru_venue(venue: &VenueConfig) -> Result<&KuruVenueConfig, RuntimeBuildError> {
     match venue {
-        VenueConfig::Kuru(config) | VenueConfig::Kuru2(config) => Ok(config),
+        VenueConfig::Kuru2(config) => Ok(config),
         other => Err(RuntimeBuildError::UnsupportedVenue(
             other.venue_type().to_owned(),
         )),
@@ -662,7 +604,7 @@ mod tests {
     use super::*;
 
     use algo_mm_core::{Side, VenueOrderId};
-    use algo_mm_engine::{BookSnapshot, KuruTradeOrderUpdate, MarketDataUpdate};
+    use algo_mm_engine::{BookSnapshot, MarketDataUpdate};
     use algo_mm_feed::{BlockchainAttrs, BookUpdate, FeedBookLevel, OrderBookUpdate, TradeUpdate};
     use algo_mm_post_trade::InMemoryPostTradeSink;
     use algo_mm_venues::kuru::{
@@ -705,7 +647,7 @@ mod tests {
         }
     }
 
-    /// A KURU1.MONUSDC runner quoting both sides of a seeded book, fed market
+    /// A KURU2.MONUSDC runner quoting both sides of a seeded book, fed market
     /// data the way live trading feeds it: our fills in a packet, then the
     /// packet.
     struct Bot {
@@ -723,7 +665,7 @@ mod tests {
             };
             bot.on_market_data_packet(MarketDataPacket::book_snapshot(BookSnapshot::new(
                 1_711_000_000_000_000_000,
-                InstrumentId::from("KURU1.MONUSDC"),
+                InstrumentId::from("KURU2.MONUSDC"),
                 vec![FeedBookLevel::aggregate(99.0, 10.0)],
                 vec![FeedBookLevel::aggregate(101.0, 11.0)],
             )))
@@ -758,7 +700,7 @@ mod tests {
         assert_eq!(options.strategy_id.as_str(), "Strategy:test");
         assert_eq!(options.prod_strategy_id, 0);
         assert_eq!(options.default_tick_size, 0.01);
-        let instrument = InstrumentId::from("KURU1.MONUSDC");
+        let instrument = InstrumentId::from("KURU2.MONUSDC");
         assert_eq!(
             options.cancel_identifier_for(&instrument),
             CancelOrderIdentifier::VenueOrderId
@@ -772,15 +714,15 @@ mod tests {
 
         let market = build_kuru_market(&config.venue).unwrap();
 
-        assert_eq!(market.instrument.as_str(), "KURU1.MONUSDC");
+        assert_eq!(market.instrument.as_str(), "KURU2.MONUSDC");
         assert_eq!(market.market_address, "0xmarket");
-        assert_eq!(market.symbol, "MON_USDC");
+        assert_eq!(market.symbol, "MONUSDC");
     }
 
     #[test]
     fn builds_guarded_runner_with_external_prod_strategy_id_and_limits() {
         let mut config = valid_config();
-        let VenueConfig::Kuru(venue) = &mut config.venue else {
+        let VenueConfig::Kuru2(venue) = &mut config.venue else {
             unreachable!("the fixture is a Kuru venue")
         };
         venue
@@ -835,73 +777,6 @@ mod tests {
     }
 
     #[test]
-    fn kuru_runtime_records_market_data_trade_order_as_passive_fill() {
-        let mut bot = Bot::quoting();
-        let buy_internal_order_id = match &bot.runner.venue.client().calls[0] {
-            KuruCall::SubmitLimit(request) => request.internal_order_id.clone(),
-            call => panic!("expected first call to submit a limit order, got {call:?}"),
-        };
-        bot.runner
-            .venue
-            .client_mut()
-            .events
-            .push_back(KuruOrderEvent::Accepted {
-                timestamp: 1_711_000_000_000_000_000,
-                internal_order_id: buy_internal_order_id.clone(),
-                venue_order_id: VenueOrderId::from("12066455"),
-                transaction_hash: Some("0xsubmit".to_owned()),
-            });
-        bot.poll_venue().unwrap();
-
-        let timestamp = 1_711_000_000_100_000_000;
-        let attrs = BlockchainAttrs::new(54_467_392, 12, 34).with_transaction_hash(
-            "0xc6106519a757afe9d5b01a13e6026f490e8a94f5d45894269b5762d74b7f8f3b",
-        );
-        let order_book_update = OrderBookUpdate::new(
-            BookUpdate::new(timestamp, Side::Buy, 99.0, 1000.0, 999.998)
-                .with_blockchain_attrs(attrs),
-            "12066455",
-            999.998,
-        );
-        let packet = MarketDataPacket::single(MarketDataUpdate::kuru_trade_order(
-            "KURU1.MONUSDC",
-            KuruTradeOrderUpdate {
-                order_book_update,
-                trade_update: TradeUpdate::new(timestamp, Side::Sell, 99.0, 0.002),
-                order_id: 12_066_455,
-                maker: "0xmaker".to_owned(),
-                taker: "0xtaker".to_owned(),
-                maker_side: Side::Buy,
-                taker_side: Side::Sell,
-                price_raw: "9900000".to_owned(),
-                price: 99.0,
-                filled_size_raw: "2000".to_owned(),
-                filled_size: 0.002,
-                remaining_size_raw: "999998000".to_owned(),
-                remaining_size: 999.998,
-                notional: 0.198,
-            },
-        ));
-
-        bot.on_market_data_packet(packet).unwrap();
-
-        let order = bot
-            .runner
-            .engine
-            .order_manager
-            .live_order(&buy_internal_order_id)
-            .unwrap();
-        assert_eq!(order.filled_quantity, 0.002);
-        assert_eq!(
-            bot.runner
-                .engine
-                .strategy
-                .position_for_instrument(&InstrumentId::from("KURU1.MONUSDC")),
-            0.002
-        );
-    }
-
-    #[test]
     fn kuru2_market_data_trade_order_is_a_passive_fill_with_its_maker_fee() {
         let mut bot = Bot::quoting();
         let buy_internal_order_id = match &bot.runner.venue.client().calls[0] {
@@ -924,7 +799,7 @@ mod tests {
         // A fill of another order at the same price is not ours.
         let fill_leaving = |order_id: u64, trade_id: u64, remaining_size_raw: u128| {
             MarketDataUpdate::kuru2_trade_order(
-                "KURU1.MONUSDC",
+                "KURU2.MONUSDC",
                 algo_mm_engine::Kuru2TradeOrderUpdate {
                     order_book_update: OrderBookUpdate::new(
                         BookUpdate::new(timestamp, Side::Buy, 99.0, 1000.0, 999.998)
@@ -1044,7 +919,7 @@ mod tests {
         bot.poll_venue().unwrap();
         let order = bot.runner.engine.order_manager.live_order(&buy).unwrap();
         assert_eq!(order.status, OrderStatus::Canceled);
-        let instrument = InstrumentId::from("KURU1.MONUSDC");
+        let instrument = InstrumentId::from("KURU2.MONUSDC");
         assert_eq!(
             bot.runner
                 .engine
@@ -1055,7 +930,7 @@ mod tests {
 
         // The trade was in the block before the cancel: 0.002 filled, 999.998 left.
         let trade = MarketDataUpdate::kuru2_trade_order(
-            "KURU1.MONUSDC",
+            "KURU2.MONUSDC",
             algo_mm_engine::Kuru2TradeOrderUpdate {
                 order_book_update: OrderBookUpdate::new(
                     BookUpdate::new(4, Side::Buy, 99.0, 1000.0, 999.998).with_blockchain_attrs(
@@ -1123,7 +998,7 @@ mod tests {
 
         let fill = |order_id: u64, trade_id: u64, maker_account_id: u64, remaining: u128| {
             MarketDataUpdate::kuru2_trade_order(
-                "KURU1.MONUSDC",
+                "KURU2.MONUSDC",
                 algo_mm_engine::Kuru2TradeOrderUpdate {
                     order_book_update: OrderBookUpdate::new(
                         BookUpdate::new(5, Side::Buy, 99.0, 1.0, 0.0).with_blockchain_attrs(
@@ -1195,11 +1070,11 @@ mod tests {
             {
               "strategy_id": "Strategy:test",
               "venue": {
-                "type": "Kuru1",
-                "instrument": "KURU1.MONUSDC",
+                "type": "Kuru2",
+                "instrument": "KURU2.MONUSDC",
                 "tick_size": 0.01,
                 "market_address": "0xmarket",
-                "symbol": "MON_USDC"
+                "order_entry": "direct"
               },
               "strategy": {
                 "actors": [
@@ -1207,7 +1082,7 @@ mod tests {
                     "id": "Quoter:q1",
                     "type": "Quoter",
                     "valuation": "LinearCombination:fair",
-                    "instrument": "KURU1.MONUSDC",
+                    "instrument": "KURU2.MONUSDC",
                     "quantity": 1000,
                     "iterations_widen": 50,
                     "iterations_max": 100,
@@ -1221,7 +1096,7 @@ mod tests {
                   {
                     "id": "Midpoint:spot",
                     "type": "Midpoint",
-                    "instrument": "KURU1.MONUSDC"
+                    "instrument": "KURU2.MONUSDC"
                   },
                   {
                     "id": "LinearCombination:fair",
@@ -1232,7 +1107,7 @@ mod tests {
                 ],
                 "feeds": [
                   {
-                    "instrument": "KURU1.MONUSDC"
+                    "instrument": "KURU2.MONUSDC"
                   }
                 ],
                 "pnl_mark_signal": "LinearCombination:fair",

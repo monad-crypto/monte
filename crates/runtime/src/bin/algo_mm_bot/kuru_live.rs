@@ -19,20 +19,8 @@ const KURU_SHUTDOWN_GRACE: Duration = Duration::from_secs(5);
 /// its order is held. A receipt follows its block within about a second.
 const KURU2_HELD_FILL_NS: u64 = 30_000_000_000;
 
-/// Build the Kuru runtime: market parameters from chain, the async RPC client
-/// behind the configured limits, and the local-book safety venue around it.
-pub(super) fn kuru_live_runtime(
-    config: &RuntimeConfig,
-    sink: RuntimePostTradeSink,
-    prod_strategy_id: u64,
-) -> Result<LiveRuntime<KuruLiveVenue>, CliError> {
-    kuru_protocol_live_runtime(config, sink, prod_strategy_id, |tx_client, market| {
-        Ok(tx_client.fetch_orderbook_params(&market.market_address)?)
-    })
-}
-
-/// Build the KURU2 runtime: Kuru's runtime, sending KURU2 calls through Kuru
-/// Relay unless the venue's `order_entry` is `direct`. Startup reads the market's scales,
+/// Build the KURU2 runtime, sending its calls through Kuru Relay unless the
+/// venue's `order_entry` is `direct`. Startup reads the market's scales,
 /// resolves and checks the trading account, logs in to Relay, and, once every
 /// check has passed, cancels the orders the account already rests in the
 /// market.
@@ -58,7 +46,7 @@ pub(super) fn kuru2_live_runtime(
                 .into(),
         ));
     }
-    kuru_protocol_live_runtime(config, sink, prod_strategy_id, |tx_client, market| {
+    build_kuru_live_runtime(config, sink, prod_strategy_id, |tx_client, market| {
         let params = fetch_kuru2_params(
             tx_client,
             &market.market_address,
@@ -68,13 +56,11 @@ pub(super) fn kuru2_live_runtime(
         check_kuru2_tick_size(&params, tick_size)?;
         // Other keys may trade the same account, so claim it as well as the
         // signer: two strategies on one account would net into one balance.
-        if let KuruProtocol::V2(context) = &params.protocol {
-            algo_mm_runtime::wallet_lock::claim_account(&format!(
-                "kuru2-{}-account-{}",
-                tx_client.chain_id(),
-                context.account_id
-            ))?;
-        }
+        algo_mm_runtime::wallet_lock::claim_account(&format!(
+            "kuru2-{}-account-{}",
+            tx_client.chain_id(),
+            params.kuru2.account_id
+        ))?;
         // Each extra trading key is a wallet like the signer: lock it too.
         for wallet in connect_kuru2_order_entry(tx_client, &params, order_entry)? {
             algo_mm_runtime::wallet_lock::claim(&wallet)?;
@@ -90,9 +76,7 @@ fn check_kuru2_tick_size(
     params: &KuruOrderBookParams,
     tick_size: Option<f64>,
 ) -> Result<(), CliError> {
-    let KuruProtocol::V2(context) = &params.protocol else {
-        return Ok(());
-    };
+    let context = &params.kuru2;
     let tick_size =
         tick_size.ok_or_else(|| CliError::Live("venue.tick_size is required".into()))?;
     let raw = tick_size * params.price_precision as f64;
@@ -106,7 +90,7 @@ fn check_kuru2_tick_size(
     Ok(())
 }
 
-fn kuru_protocol_live_runtime(
+fn build_kuru_live_runtime(
     config: &RuntimeConfig,
     sink: RuntimePostTradeSink,
     prod_strategy_id: u64,
@@ -118,8 +102,7 @@ fn kuru_protocol_live_runtime(
     let signal_registry = SignalRegistry::with_builtins();
     let market = build_kuru_market(&config.venue)?;
     let mut tx_client = KuruRpcTransactionClient::from_env()?;
-    // Both protocols trade from the signer's wallet, so both claim it before
-    // reading anything from chain.
+    // Claim the signer's wallet before reading anything from chain.
     algo_mm_runtime::wallet_lock::claim(&tx_client.address_hex())?;
     let params = params(&mut tx_client, &market)?;
     // Read once the startup cancels have left nothing resting, so no fill

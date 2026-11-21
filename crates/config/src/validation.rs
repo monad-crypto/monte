@@ -886,7 +886,6 @@ pub(crate) fn validate_venue(venue: &VenueConfig, errors: &mut Vec<ValidationErr
         errors,
     );
     match venue {
-        VenueConfig::Kuru(config) => validate_kuru_venue(config, errors),
         VenueConfig::Kuru2(config) => validate_kuru2_venue(config, errors),
         VenueConfig::Crystal(config) => validate_crystal_venue(config, errors),
         VenueConfig::HelloTrade(config) => validate_hellotrade_venue(config, errors),
@@ -1044,29 +1043,6 @@ fn validate_perpl_venue(venue: &PerplVenueConfig, errors: &mut Vec<ValidationErr
     );
 }
 
-fn validate_kuru_venue(venue: &KuruVenueConfig, errors: &mut Vec<ValidationError>) {
-    if venue.instrument.is_none() {
-        errors.push(ValidationError::new(
-            "venue.instrument",
-            "missing instrument",
-        ));
-    }
-    validate_positive_option(venue.tick_size, "venue.tick_size", errors);
-    validate_required_string_option(
-        venue.market_address.as_deref(),
-        "venue.market_address",
-        errors,
-    );
-    validate_required_string_option(venue.symbol.as_deref(), "venue.symbol", errors);
-    validate_kuru_order_params(venue, errors);
-    if venue.target_base_quantity.is_some() {
-        errors.push(ValidationError::new(
-            "venue.target_base_quantity",
-            "Kuru is retired and starts flat; target_base_quantity is for KURU2 and Crystal",
-        ));
-    }
-}
-
 const KURU2_PARAMS: [&str; 4] = [
     "account_id",
     "max_order_quantity",
@@ -1074,7 +1050,7 @@ const KURU2_PARAMS: [&str; 4] = [
     "order_entry",
 ];
 
-/// KURU2 takes Kuru's fields, but its own instruments, an AccountCore
+/// KURU2 takes its own instruments, an AccountCore
 /// `account_id` (a `uint40`), and `order_entry`; `symbol` is not needed.
 /// `order_entry` is `relay` (the default: signed intents sent by Kuru Relay)
 /// or `direct` (the signer's own transactions). Relay needs `account_id`,

@@ -61,11 +61,10 @@ impl RuntimeConfig {
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum VenueConfig {
-    Kuru(KuruVenueConfig),
-    /// Kuru's second-generation spot protocol. Same fields as Kuru, plus
-    /// `order_entry` (`relay`, the default, or `direct`) and `account_id`,
-    /// the AccountCore account to trade: required for `relay`; for `direct`
-    /// it defaults to the signer's own root account.
+    /// Kuru's second-generation spot protocol. Besides the market, it takes
+    /// `order_entry` (`relay`, the default, or `direct`) and `account_id`, the
+    /// AccountCore account to trade: required for `relay`; for `direct` it
+    /// defaults to the signer's own root account.
     Kuru2(KuruVenueConfig),
     Crystal(CrystalVenueConfig),
     HelloTrade(HelloTradeVenueConfig),
@@ -89,11 +88,9 @@ impl<'de> Deserialize<'de> for VenueConfig {
             .ok_or_else(|| de::Error::custom("venue.type: must be a string"))?;
         match venue_type {
             // "Kuru" is the type's name before the venue became KURU1.
-            "Kuru1" | "Kuru" => {
-                let config = serde_json::from_value(Value::Object(object.clone()))
-                    .map_err(de::Error::custom)?;
-                Ok(Self::Kuru(config))
-            }
+            "Kuru1" | "Kuru" => Err(de::Error::custom(format!(
+                "venue type {venue_type} is retired: KURU1 is no longer traded"
+            ))),
             "Kuru2" => {
                 let config = serde_json::from_value(Value::Object(object.clone()))
                     .map_err(de::Error::custom)?;
@@ -128,13 +125,12 @@ impl VenueConfig {
     pub fn supports_native_modify(&self) -> bool {
         match self {
             Self::Crystal(_) | Self::Perpl(_) => true,
-            Self::Kuru(_) | Self::Kuru2(_) | Self::HelloTrade(_) => false,
+            Self::Kuru2(_) | Self::HelloTrade(_) => false,
         }
     }
 
     pub fn venue_type(&self) -> &'static str {
         match self {
-            Self::Kuru(_) => "Kuru1",
             Self::Kuru2(_) => "Kuru2",
             Self::Crystal(_) => "Crystal",
             Self::HelloTrade(_) => "HelloTrade",
@@ -144,7 +140,7 @@ impl VenueConfig {
 
     pub fn instrument(&self) -> Option<&InstrumentId> {
         match self {
-            Self::Kuru(config) | Self::Kuru2(config) => config.instrument.as_ref(),
+            Self::Kuru2(config) => config.instrument.as_ref(),
             Self::Crystal(config) => config.instrument.as_ref(),
             Self::HelloTrade(config) => config.instrument.as_ref(),
             Self::Perpl(config) => config.instrument.as_ref(),
@@ -156,7 +152,7 @@ impl VenueConfig {
     /// when unset.
     pub fn target_base_quantity(&self) -> Option<f64> {
         match self {
-            Self::Kuru(venue) | Self::Kuru2(venue) => venue.target_base_quantity,
+            Self::Kuru2(venue) => venue.target_base_quantity,
             Self::Crystal(venue) => venue.target_base_quantity,
             Self::HelloTrade(_) | Self::Perpl(_) => None,
         }
@@ -164,45 +160,38 @@ impl VenueConfig {
 
     pub fn tick_size(&self) -> Option<f64> {
         match self {
-            Self::Kuru(config) | Self::Kuru2(config) => config.tick_size,
+            Self::Kuru2(config) => config.tick_size,
             Self::Crystal(config) => config.tick_size,
             Self::HelloTrade(config) => config.tick_size,
             Self::Perpl(config) => config.tick_size,
         }
     }
 
-    pub fn as_kuru(&self) -> Option<&KuruVenueConfig> {
-        match self {
-            Self::Kuru(config) => Some(config),
-            Self::Kuru2(_) | Self::Crystal(_) | Self::HelloTrade(_) | Self::Perpl(_) => None,
-        }
-    }
-
     pub fn as_kuru2(&self) -> Option<&KuruVenueConfig> {
         match self {
             Self::Kuru2(config) => Some(config),
-            Self::Kuru(_) | Self::Crystal(_) | Self::HelloTrade(_) | Self::Perpl(_) => None,
+            Self::Crystal(_) | Self::HelloTrade(_) | Self::Perpl(_) => None,
         }
     }
 
     pub fn as_crystal(&self) -> Option<&CrystalVenueConfig> {
         match self {
             Self::Crystal(config) => Some(config),
-            Self::Kuru(_) | Self::Kuru2(_) | Self::HelloTrade(_) | Self::Perpl(_) => None,
+            Self::Kuru2(_) | Self::HelloTrade(_) | Self::Perpl(_) => None,
         }
     }
 
     pub fn as_perpl(&self) -> Option<&PerplVenueConfig> {
         match self {
             Self::Perpl(config) => Some(config),
-            Self::Kuru(_) | Self::Kuru2(_) | Self::Crystal(_) | Self::HelloTrade(_) => None,
+            Self::Kuru2(_) | Self::Crystal(_) | Self::HelloTrade(_) => None,
         }
     }
 
     pub fn as_hellotrade(&self) -> Option<&HelloTradeVenueConfig> {
         match self {
             Self::HelloTrade(config) => Some(config),
-            Self::Kuru(_) | Self::Kuru2(_) | Self::Crystal(_) | Self::Perpl(_) => None,
+            Self::Kuru2(_) | Self::Crystal(_) | Self::Perpl(_) => None,
         }
     }
 }

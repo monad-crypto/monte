@@ -106,22 +106,21 @@ pub fn fetch_kuru2_params(
         )));
     }
 
-    let mut params = KuruOrderBookParams::new(
+    Ok(KuruOrderBookParams::new(
         price_precision,
         size_precision,
         base_decimals,
         u32::try_from(quote_decimals)
             .map_err(|_| KuruClientError::new("KURU2 quoteTokenDecimals exceeds u32"))?,
-    );
-    params.protocol = KuruProtocol::V2(Arc::new(Kuru2Context::new(
-        account_id,
-        market_address,
-        tick_size,
-        min_quote_notional,
-        gas,
-        SlotBook::with_occupants(&[]),
-    )));
-    Ok(params)
+        Arc::new(Kuru2Context::new(
+            account_id,
+            market_address,
+            tick_size,
+            min_quote_notional,
+            gas,
+            SlotBook::with_occupants(&[]),
+        )),
+    ))
 }
 
 /// How KURU2 calls reach the chain.
@@ -172,9 +171,7 @@ pub fn connect_kuru2_order_entry(
     params: &KuruOrderBookParams,
     entry: Kuru2OrderEntry,
 ) -> Result<Vec<String>, KuruClientError> {
-    let KuruProtocol::V2(context) = &params.protocol else {
-        return Err(KuruClientError::new("not a KURU2 market"));
-    };
+    let context = &params.kuru2;
     if entry == Kuru2OrderEntry::Direct {
         client.kuru2_relays = Vec::new();
         return Ok(Vec::new());
@@ -222,9 +219,7 @@ pub fn cancel_kuru2_resting_at_startup(
     client: &mut KuruRpcTransactionClient,
     params: &KuruOrderBookParams,
 ) -> Result<(), KuruClientError> {
-    let KuruProtocol::V2(context) = &params.protocol else {
-        return Err(KuruClientError::new("not a KURU2 market"));
-    };
+    let context = &params.kuru2;
     if client.kuru2_relays.is_empty() {
         // Kept, so the startup cancels and the live sender continue from it
         // rather than check again.

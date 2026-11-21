@@ -20,9 +20,6 @@ pub struct WalletBalance {
 
 #[derive(Clone)]
 pub enum BalanceSource {
-    Kuru {
-        market: String,
-    },
     Kuru2 {
         market: String,
         account_id: Option<u64>,
@@ -84,22 +81,6 @@ impl BalanceReader {
             .ok_or_else(|| EvmError::new("Balance RPC is not configured"))?;
         let owner = address_word(&parse_address(&self.owner)?);
         match &self.source {
-            BalanceSource::Kuru { market } => {
-                let params = self.call(market, "getMarketParams()", &[])?;
-                // base token / decimals are words 2/3; quote are 4/5.
-                let margin = self.address(market, "marginAccount()")?;
-                let mut balances = Vec::new();
-                for index in [2, 4] {
-                    let token = word_address(&params, index)?;
-                    let raw = self.call(
-                        &margin,
-                        "getBalance(address,address)",
-                        &[owner, address_word(&parse_address(&token)?)],
-                    )?;
-                    balances.push(self.token_balance(&token, &raw, "deposited available")?);
-                }
-                Ok(balances)
-            }
             BalanceSource::Kuru2 { market, account_id } => {
                 let core = self.address(market, "accountCore()")?;
                 let account = match account_id {
@@ -519,8 +500,9 @@ mod tests {
             "eth_getBalance",
             json!({"jsonrpc":"2.0","id":1,"result":"0x1bc16d674ec80000"}),
         )]);
-        let source = BalanceSource::Kuru {
+        let source = BalanceSource::Kuru2 {
             market: owner.into(),
+            account_id: None,
         };
         let reader = BalanceReader::new(source.clone(), owner.into(), Some(url)).unwrap();
         assert_eq!(reader.native_balance().unwrap().as_deref(), Some("2"));
@@ -541,9 +523,6 @@ mod live_tests {
             std::env::var("WALLET_RPC_URL").unwrap_or_else(|_| "https://rpc.monad.xyz".into());
         let owner = "0x2ac5ab63587d12f547ae04437a18cfe0eb8f8935";
         let sources = [
-            BalanceSource::Kuru {
-                market: "0x065c9d28e428a0db40191a54d33d5b7c71a9c394".into(),
-            },
             BalanceSource::Kuru2 {
                 market: "0xc9dE998e272d59a19CEA3783C8dd44f87A86405D".into(),
                 account_id: Some(1),

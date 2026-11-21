@@ -94,7 +94,7 @@ impl WalletMonitor {
         }));
         let weak = Arc::downgrade(&state);
         let instrument = match &config.venue {
-            VenueConfig::Kuru(v) | VenueConfig::Kuru2(v) => v.instrument.clone(),
+            VenueConfig::Kuru2(v) => v.instrument.clone(),
             VenueConfig::Crystal(v) => v.instrument.clone(),
             VenueConfig::Perpl(v) => v.instrument.clone(),
             VenueConfig::HelloTrade(v) => v.instrument.clone(),
@@ -174,9 +174,6 @@ pub(crate) fn balance_reader(
             .ok_or_else(|| "Missing market address".to_owned())
     };
     let source = match &config.venue {
-        VenueConfig::Kuru(v) => BalanceSource::Kuru {
-            market: required(&v.market_address)?,
-        },
         VenueConfig::Kuru2(v) => BalanceSource::Kuru2 {
             market: required(&v.market_address)?,
             account_id: v.params.get("account_id").and_then(|v| v.as_u64()),
@@ -220,7 +217,7 @@ pub(crate) fn balance_reader(
     } else {
         Some(
             fees::rpc_url_from_env(match &config.venue {
-                VenueConfig::Kuru(_) | VenueConfig::Kuru2(_) => "Kuru",
+                VenueConfig::Kuru2(_) => "Kuru",
                 VenueConfig::Crystal(_) => "Crystal",
                 _ => "Perpl",
             })

@@ -23,7 +23,6 @@ use algo_mm_venues::{strategy_key, wallet_balances::WalletBalance};
 use std::collections::BTreeMap;
 
 /// Where the strategy starts in the venue's instrument, read from the account.
-/// Empty for retired Kuru, which starts flat.
 pub fn venue_starting_positions(
     config: &RuntimeConfig,
 ) -> Result<BTreeMap<InstrumentId, f64>, String> {
@@ -35,7 +34,6 @@ pub fn venue_starting_positions(
                  balance the account holds when flat",
             )?)
         }
-        VenueConfig::Kuru(_) => return Ok(BTreeMap::new()),
     };
     let instrument = config
         .venue

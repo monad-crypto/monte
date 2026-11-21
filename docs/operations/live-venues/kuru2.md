@@ -1,9 +1,8 @@
 # Kuru2 Live
 
-- **KURU2 is Kuru's second-generation spot protocol on Monad,** the Kuru
-  runtime with a different order encoding. Orders go through Kuru Relay by
-  default (`order_entry: relay`), which pays the gas; `direct` sends the
-  strategy key's own transactions.
+- **KURU2 is Kuru's second-generation spot protocol on Monad.** Orders go
+  through Kuru Relay by default (`order_entry: relay`), which pays the gas;
+  `direct` sends the strategy key's own transactions.
 - **Each strategy needs its own root account, an owner key, and a separate
   trading key.** The owner key funds the account and grants, off the trading
   host; the trading key holds no funds and only signs intents. The keys must
@@ -101,8 +100,7 @@ In `secrets.env`:
 | `KURU2_PACKED_OP_GAS` | 100,000 | `direct` only. Added gas per order in a packed call. |
 | `KURU2_IOC_GAS` | 600,000 | `direct` only. Gas limit of an IOC. |
 
-With `direct`, gas limits are per call, not `KURU_GAS_LIMIT`. Monad charges
-the limit, not gas used.
+With `direct`, Monad charges the gas limit, not gas used.
 
 ## Keys And Accounts
 

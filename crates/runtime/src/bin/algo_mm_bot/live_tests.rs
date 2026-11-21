@@ -72,7 +72,7 @@ fn quoting_runtime(venue: &ThreadedVenue) -> LiveRuntime<ThreadedVenue> {
     let runner = StrategyRunner::new(engine, venue.clone(), sink);
     let mut runtime = LiveRuntime::new(runner, &config, Duration::ZERO).unwrap();
     runtime.apply_initial_mode(Some(StrategyMode::Normal));
-    for instrument in ["OKX.XAUUSDTP", "BINANCE.XAUTUSDTP", "KURU1.XAUT0USDC"] {
+    for instrument in ["OKX.XAUUSDTP", "BINANCE.XAUTUSDTP", "KURU2.XAUT0USDC"] {
         let snapshot = MarketDataPacket::single(MarketDataUpdate::book_snapshot(
             algo_mm_engine::BookSnapshot::new(
                 now_timestamp_ns(),
@@ -222,7 +222,7 @@ fn the_markout_timer_scores_fills_and_packets_do_not() {
         let packet = MarketDataPacket::single(algo_mm_engine::MarketDataUpdate::book_snapshot(
             algo_mm_engine::BookSnapshot::new(
                 now_timestamp_ns(),
-                "KURU1.XAUT0USDC",
+                "KURU2.XAUT0USDC",
                 vec![algo_mm_feed::FeedBookLevel::aggregate(2400.0, 1.0)],
                 vec![algo_mm_feed::FeedBookLevel::aggregate(2401.0, 1.0)],
             ),

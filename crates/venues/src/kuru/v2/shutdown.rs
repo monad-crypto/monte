@@ -95,9 +95,7 @@ impl Kuru2Sweep {
         mut self,
         params: &KuruOrderBookParams,
     ) -> Result<usize, KuruClientError> {
-        let KuruProtocol::V2(context) = &params.protocol else {
-            return Err(KuruClientError::new("not a KURU2 market"));
-        };
+        let context = &params.kuru2;
         let (latest_nonce, latest_deadline) = self.gate.close();
         let quiet_at = UNIX_EPOCH + Duration::from_secs(latest_deadline) + BLOCK_TIME_MARGIN;
         if let Ok(wait) = quiet_at.duration_since(SystemTime::now()) {

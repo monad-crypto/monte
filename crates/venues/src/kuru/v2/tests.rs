@@ -17,9 +17,7 @@ fn context(occupants: &[(u8, u64)]) -> Arc<Kuru2Context> {
 }
 
 fn params(context: &Arc<Kuru2Context>) -> KuruOrderBookParams {
-    let mut params = KuruOrderBookParams::new(100_000_000, MON, 18, 6);
-    params.protocol = KuruProtocol::V2(context.clone());
-    params
+    KuruOrderBookParams::new(100_000_000, MON, 18, 6, context.clone())
 }
 
 fn limit(id: &str, side: Side, price: f64, size: f64) -> KuruLimitOrderRequest {
@@ -164,7 +162,7 @@ fn a_batch_replaces_in_place_then_places_into_free_slots_and_prices_gas_per_leg(
     };
     assert_eq!(ops.len(), 2);
     // Gas is priced per leg: the replace op does two legs' work.
-    assert_eq!(request.request.gas_limit, Some(420_000 + 3 * 100_000));
+    assert_eq!(request.request.gas_limit, 420_000 + 3 * 100_000);
     assert_eq!(context.free_slots(), 60);
 }
 
@@ -620,7 +618,7 @@ fn an_ioc_reports_each_fill_with_its_share_of_the_match_fee_then_expires() {
     let params = params(&context);
     let request =
         ioc_transaction(&params, &context, ioc("take", Side::Buy, 0.0207, 2000.0)).unwrap();
-    assert_eq!(request.request.gas_limit, Some(600_000));
+    assert_eq!(request.request.gas_limit, 600_000);
     let logs = vec![trades_log(&[
         Trade {
             user: 30,

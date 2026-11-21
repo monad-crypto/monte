@@ -209,9 +209,9 @@ see [LiveViewer](../core-workflow/live-viewer/README.md) for running it.
 ## Order Submission And Order Events
 
 The general decision: transaction submission and receipt handling are
-separated from the strategy loop. This section describes the Kuru path, which
-KURU2 runs on and takes its component names from; Kuru itself is retired and
-nothing trades it. Crystal and Perpl send and allocate nonces the same way,
+separated from the strategy loop. This section describes the KURU2 path, whose
+components keep the Kuru names (`KuruAsyncExecutionClient` and the like).
+Crystal and Perpl send and allocate nonces the same way,
 through the shared `evm::sync_send`, but sign on their order-entry thread
 (`evm::transport` and `evm::live`). For how each venue differs, see
 [Live Venues](../operations/live-venues/README.md).
@@ -251,22 +251,22 @@ through the shared `evm::sync_send`, but sign on their order-entry thread
 ### Batched Replacements
 
 - When a cycle replaces orders on one side, that side's cancels and post-only
-  limit orders go out as one `batchUpdate`: the stale quote is cancelled and
-  its replacement placed atomically, for about 30% less gas than separate
-  transactions.
-- If the batch reverts (for example the replacement would cross), its orders
-  are rejected and the old quote stays live. The strategy retries rolled-back
-  cancels independently and holds new limit quotes on that side until the old
-  orders are cancelled, filled, or expired.
+  limit orders go out as one `replaceBySlotPacked`: a replaced order's new
+  order takes its slot in the same op (see
+  [Kuru2 Live](../operations/live-venues/kuru2.md#orders)).
+- A leg that cannot apply does not revert the call: a cancel of an order
+  already off the book is rejected with `order already filled`, and a
+  post-only order that would cross with `post-only order would cross`.
+- If the call reverts anyway, every leg is rejected and the old quote stays
+  live. The strategy retries rolled-back cancels independently and holds new
+  limit quotes on that side until the old orders are cancelled, filled, or
+  expired.
 - Cancel-only cycles, such as shutdown, are not batched.
-- On prod on 2026-09-23, at 6 actions per 0.5 s, this cut median
-  action-to-event latency from 1,910 ms (send, then poll) to 301 ms (measured
-  with `cargo run --release -p algo-mm-venues --example kuru_tx_latency`).
 
 ### Gas
 
-- Gas limits are fixed per action (overridable by environment); a
-  `batchUpdate` sizes its own limit from its number of cancels and submits.
+- Each call carries a fixed gas limit: a packed call sizes its own from its
+  number of orders, and an IOC has its own. Through Kuru Relay, Relay pays.
   Per-venue values are in the
   [venue table](../operations/live-venues/README.md#comparison).
 - There is no per-action gas estimate: this avoids an RPC round trip per order
@@ -278,11 +278,11 @@ through the shared `evm::sync_send`, but sign on their order-entry thread
 
 | Event | Source |
 | --- | --- |
-| `Accepted` | The submit receipt's `OrderCreated` log, which carries the Kuru order id used as the venue order id. An IOC uses its transaction hash. |
-| Taker fill | `Trade` logs in the submit receipt: IOC orders, or a limit order that crosses on arrival. |
-| Passive (maker) fill | Kuru trade updates on the live stream, matched to open orders by maker order id. |
+| `Accepted` | The receipt's live book record for the order's op, which carries the Kuru order id used as the venue order id. An order that does not rest, such as an IOC, uses its transaction hash. |
+| Taker fill | Trade records in the receipt: IOC orders, or a limit order that crosses on arrival. |
+| Passive (maker) fill | `KURU2` trade updates on the live stream, matched to open orders by maker order id. |
 | `Expired` | An IOC's unfilled remainder, from its receipt, or a cancel suppressed by the [cancel guard](#cancel-guard). |
-| `CancelAccepted` | The cancel receipt, or the `OrdersCanceled` log of a `batchUpdate`. |
+| `CancelAccepted` | The receipt shows the order left the book in that transaction. |
 | `Rejected`, `CancelRejected` | A reverted receipt. See [Rejects](#rejects). |
 
 - There is no separate fill polling. The live stream follows finalized blocks,
@@ -301,8 +301,8 @@ Many actions can be in flight at once, across orders and sides. For one order
   submit receipt arrives. Actors see `can_cancel_pending_submit = false` and
   leave `PendingSubmit` orders alone.
 - An order with a cancel in flight is not cancelled again.
-- Kuru and KURU2 have no native modify, so startup rejects a Quoter in
-  `modify` mode on them.
+- KURU2 has no native modify, so startup rejects a Quoter in `modify` mode on
+  it.
 - The Quoter's `price_change_mode` sets the per-side sequence (see
   [Actors](../concepts/actors/README.md)). In `submit_then_cancel`, a side waits for
   its replacement's receipt before cancelling the stale quote, so both rest
@@ -334,22 +334,18 @@ On-chain order-book venues check each cancel locally before sending it:
 
 A submit is `Rejected` when:
 
+- it is a post-only order that would cross (`post-only order would cross`),
+  usually because the local book was behind the chain;
 - its transaction reverts. The reason is decoded with
-  `debug_traceTransaction` against Kuru's errors, for example
-  `PostOnlyError()` (the post-only order would cross, usually because the local
-  book was behind the chain), `PriceError()`, `TickSizeError()`, `SizeError()`,
-  `InsufficientBalance()`, `MarketStateError()`, or the tracer's own error such
-  as `out of gas`;
-- a limit order's transaction succeeds without an `OrderCreated` log or a fill;
-- its `batchUpdate` reverts: every submit leg is rejected with the batch's
-  revert reason.
+  `debug_traceTransaction` against Kuru's errors, or is the tracer's own error
+  such as `out of gas`;
+- the call succeeds without a result for its op.
 
 A cancel is `CancelRejected` when:
 
-- its transaction reverts, usually `OrderAlreadyFilledOrCancelled()` because a
-  fill landed first;
-- in a `batchUpdate`, the order was already filled (`order already filled`);
-- its `batchUpdate` reverts (`atomic cancel/replace batch reverted`).
+- the order had already left the book, usually because a fill landed first
+  (`order already filled`);
+- its packed call reverts (`atomic cancel/replace batch reverted`).
 
 Revert tracing is bounded at 2 s and delays the reject by up to that long; if
 it fails, the reason stays `transaction reverted`. Problems caught before the
@@ -386,7 +382,7 @@ reject/resubmit loop:
 
 - Submit rejects never end the process: after a stop it keeps running and
   cancels its orders until an operator sets a mode.
-- Counted: submit legs of a reverted `batchUpdate`, and the new order of a
+- Counted: submit legs of a reverted packed call, and the new order of a
   rejected modify. The same cooldowns also hold back a matching modify.
 - Not counted: a modify of an order that had already left the book
   (`replaced order already left the book`).

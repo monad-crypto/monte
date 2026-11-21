@@ -8,7 +8,7 @@ const VALID_STRATEGY: &str = r#"
           "id": "Quoter:q1",
           "type": "Quoter",
           "valuation": "LinearCombination:fair",
-          "instrument": "KURU1.MONUSDC",
+          "instrument": "KURU2.MONUSDC",
           "quantity": 1000,
           "iterations_widen": 50,
           "iterations_max": 100,
@@ -22,7 +22,7 @@ const VALID_STRATEGY: &str = r#"
           "id": "Aggressor:a1",
           "type": "Aggressor",
           "valuation": "LinearCombination:fair",
-          "instrument": "KURU1.MONUSDC",
+          "instrument": "KURU2.MONUSDC",
           "quantity": 1000,
           "iterations_max": 100,
           "baseline_edge_bps": 1,
@@ -54,7 +54,7 @@ const VALID_STRATEGY: &str = r#"
           "instrument": "COINBASE.MONUSD"
         },
         {
-          "instrument": "KURU1.MONUSDC"
+          "instrument": "KURU2.MONUSDC"
         },
         {
           "instrument": "OKX.MONUSDT"
@@ -197,7 +197,7 @@ fn parses_global_position_projectors() {
         {
           "id": "LinearProjector:mon_bigmon",
           "type": "LinearProjector",
-          "instruments": ["KURU1.MONUSDC", "EXCH.BIGMONUSD"],
+          "instruments": ["KURU2.MONUSDC", "EXCH.BIGMONUSD"],
           "weights": [1, 100]
         }
       ],
@@ -259,7 +259,7 @@ fn rejects_linear_projector_with_mismatched_weights() {
         {
           "id": "LinearProjector:bad",
           "type": "LinearProjector",
-          "instruments": ["KURU1.MONUSDC", "EXCH.BIGMONUSD"],
+          "instruments": ["KURU2.MONUSDC", "EXCH.BIGMONUSD"],
           "weights": [1]
         }
       ],
@@ -325,17 +325,21 @@ fn parses_valid_strategy_run_json() {
     assert_eq!(config.strategy.feeds.len(), 3);
 }
 
+/// KURU1 is retired: a config naming it, by either name, fails to load
+/// rather than trade it.
 #[test]
-fn reads_a_config_written_before_the_kuru1_rename() {
-    let json = valid_runtime_json()
-        .replace("\"type\": \"Kuru1\"", "\"type\": \"Kuru\"")
-        .replace("KURU1.", "KURU.");
-    assert!(json.contains("\"type\": \"Kuru\"") && json.contains("KURU.MONUSDC"));
-    let config = RuntimeConfig::from_json(&json).unwrap();
-    assert_eq!(config.venue.venue_type(), "Kuru1");
-    let venue = config.venue.as_kuru().unwrap();
-    assert_eq!(venue.instrument, Some(InstrumentId::from("KURU1.MONUSDC")));
-    assert_eq!(venue.instrument.as_ref().map(InstrumentId::as_str), Some("KURU1.MONUSDC"));
+fn rejects_the_retired_kuru1_venue() {
+    for venue_type in ["Kuru1", "Kuru"] {
+        let json = valid_runtime_json().replace(
+            "\"type\": \"Kuru2\"",
+            &format!("\"type\": \"{venue_type}\""),
+        );
+        let error = RuntimeConfig::from_json(&json).unwrap_err().to_string();
+        assert!(
+            error.contains(&format!("venue type {venue_type} is retired")),
+            "{error}"
+        );
+    }
 }
 
 #[test]
@@ -347,12 +351,15 @@ fn parses_valid_runtime_json() {
         config.strategy.pnl_mark_signal,
         Some(PnlMarkSignalConfig::single("LinearCombination:fair"))
     );
-    assert_eq!(config.venue.venue_type(), "Kuru1");
-    let venue = config.venue.as_kuru().unwrap();
-    assert_eq!(venue.instrument, Some(InstrumentId::from("KURU1.MONUSDC")));
+    assert_eq!(config.venue.venue_type(), "Kuru2");
+    let venue = config.venue.as_kuru2().unwrap();
+    assert_eq!(venue.instrument, Some(InstrumentId::from("KURU2.MONUSDC")));
     assert_eq!(venue.tick_size, Some(0.01));
     assert_eq!(venue.market_address.as_deref(), Some("0xmarket"));
-    assert_eq!(venue.symbol.as_deref(), Some("MON_USDC"));
+    assert_eq!(
+        venue.params.get("order_entry"),
+        Some(&Value::from("direct"))
+    );
     assert_eq!(
         config.post_trade.unwrap().jsonl_path.as_deref(),
         Some("logs/post_trade.jsonl")
@@ -363,25 +370,25 @@ fn parses_valid_runtime_json() {
 fn parses_kuru_order_limits() {
     let json = valid_runtime_json().replace(
         r#"  "venue": {
-    "type": "Kuru1",
-    "instrument": "KURU1.MONUSDC",
+    "type": "Kuru2",
+    "instrument": "KURU2.MONUSDC",
     "tick_size": 0.01,
     "market_address": "0xmarket",
-    "symbol": "MON_USDC"
+    "order_entry": "direct"
   },"#,
         r#"  "venue": {
-    "type": "Kuru1",
-    "instrument": "KURU1.MONUSDC",
+    "type": "Kuru2",
+    "instrument": "KURU2.MONUSDC",
     "tick_size": 0.01,
     "market_address": "0xmarket",
-    "symbol": "MON_USDC",
+    "order_entry": "direct",
     "max_order_quantity": 0.05,
     "max_order_quote_notional": 250
   },"#,
     );
 
     let config = RuntimeConfig::from_json(&json).unwrap();
-    let venue = config.venue.as_kuru().unwrap();
+    let venue = config.venue.as_kuru2().unwrap();
 
     assert_eq!(
         venue
@@ -403,18 +410,18 @@ fn parses_kuru_order_limits() {
 fn rejects_non_positive_kuru_order_limit() {
     let json = valid_runtime_json().replace(
         r#"  "venue": {
-    "type": "Kuru1",
-    "instrument": "KURU1.MONUSDC",
+    "type": "Kuru2",
+    "instrument": "KURU2.MONUSDC",
     "tick_size": 0.01,
     "market_address": "0xmarket",
-    "symbol": "MON_USDC"
+    "order_entry": "direct"
   },"#,
         r#"  "venue": {
-    "type": "Kuru1",
-    "instrument": "KURU1.MONUSDC",
+    "type": "Kuru2",
+    "instrument": "KURU2.MONUSDC",
     "tick_size": 0.01,
     "market_address": "0xmarket",
-    "symbol": "MON_USDC",
+    "order_entry": "direct",
     "max_order_quantity": 0
   },"#,
     );
@@ -428,8 +435,8 @@ fn rejects_non_positive_kuru_order_limit() {
 #[test]
 fn rejects_kuru_venue_limit_post_only() {
     let json = valid_runtime_json().replace(
-        "\"symbol\": \"MON_USDC\"",
-        "\"symbol\": \"MON_USDC\", \"limit_post_only\": true",
+        "\"order_entry\": \"direct\"",
+        "\"order_entry\": \"direct\", \"limit_post_only\": true",
     );
 
     assert_validation_message_contains(
@@ -441,8 +448,8 @@ fn rejects_kuru_venue_limit_post_only() {
 #[test]
 fn rejects_kuru_venue_ioc_fill_or_kill() {
     let json = valid_runtime_json().replace(
-        "\"symbol\": \"MON_USDC\"",
-        "\"symbol\": \"MON_USDC\", \"ioc_fill_or_kill\": true",
+        "\"order_entry\": \"direct\"",
+        "\"order_entry\": \"direct\", \"ioc_fill_or_kill\": true",
     );
 
     assert_validation_message_contains(
@@ -454,8 +461,8 @@ fn rejects_kuru_venue_ioc_fill_or_kill() {
 #[test]
 fn rejects_kuru_venue_ioc_use_margin() {
     let json = valid_runtime_json().replace(
-        "\"symbol\": \"MON_USDC\"",
-        "\"symbol\": \"MON_USDC\", \"ioc_use_margin\": true",
+        "\"order_entry\": \"direct\"",
+        "\"order_entry\": \"direct\", \"ioc_use_margin\": true",
     );
 
     assert_validation_message_contains(
@@ -483,7 +490,7 @@ fn rejects_runtime_without_venue_tick_size() {
 
 #[test]
 fn rejects_unknown_venue_type() {
-    let json = valid_runtime_json().replace("\"type\": \"Kuru1\"", "\"type\": \"OtherVenue\"");
+    let json = valid_runtime_json().replace("\"type\": \"Kuru2\"", "\"type\": \"OtherVenue\"");
 
     assert_json_error_contains(RuntimeConfig::from_json(&json), "OtherVenue");
 }
@@ -504,15 +511,15 @@ fn rejects_top_level_runtime_pnl_mark_signal() {
 #[test]
 fn rejects_runtime_actor_instrument_that_does_not_match_single_venue() {
     let strategy = VALID_STRATEGY.replacen(
-        "\"instrument\": \"KURU1.MONUSDC\",\n          \"quantity\": 1000",
-        "\"instrument\": \"KURU1.OTHER\",\n          \"quantity\": 1000",
+        "\"instrument\": \"KURU2.MONUSDC\",\n          \"quantity\": 1000",
+        "\"instrument\": \"KURU2.OTHER\",\n          \"quantity\": 1000",
         1,
     );
     let json = valid_runtime_json_with_strategy(&strategy);
 
     assert_validation_message_contains(
         RuntimeConfig::from_json(&json),
-        "actor instrument KURU1.OTHER does not match venue instrument KURU1.MONUSDC",
+        "actor instrument KURU2.OTHER does not match venue instrument KURU2.MONUSDC",
     );
 }
 
@@ -548,7 +555,7 @@ fn rejects_signal_dependency_cycles() {
               "id": "Quoter:q1",
               "type": "Quoter",
               "valuation": "LinearCombination:a",
-              "instrument": "KURU1.MONUSDC",
+              "instrument": "KURU2.MONUSDC",
               "quantity": 1000,
               "iterations_widen": 50,
               "iterations_max": 100,
@@ -639,7 +646,7 @@ fn strategy_with(field: &str) -> String {
 fn a_removed_starting_position_of_zero_still_loads() {
     for field in [
         r#""starting_position": 0"#,
-        r#""starting_positions": {"KURU1.MONUSDC": 0}"#,
+        r#""starting_positions": {"KURU2.MONUSDC": 0}"#,
     ] {
         let config = StrategyConfig::from_json(&strategy_with(field)).unwrap();
         assert!(config.names_removed_starting_position(), "{field}");
@@ -654,7 +661,7 @@ fn a_removed_starting_position_other_than_zero_is_rejected() {
     );
     assert_validation_message_contains(
         StrategyConfig::from_json(&strategy_with(
-            r#""starting_positions": {"KURU1.MONUSDC": 0, "OKX.MONUSDT": 2}"#,
+            r#""starting_positions": {"KURU2.MONUSDC": 0, "OKX.MONUSDT": 2}"#,
         )),
         "starting_positions.OKX.MONUSDT: was removed from the strategy config",
     );
@@ -917,7 +924,7 @@ fn parses_valid_signal_sampling_json() {
             {
               "id": "BookField:kuru_best_bid_price",
               "type": "BookField",
-              "instrument": "KURU1.MONUSDC",
+              "instrument": "KURU2.MONUSDC",
               "side": "bid",
               "field": "price",
               "level": 0
@@ -1401,24 +1408,24 @@ fn rejects_feed_without_instrument() {
     );
 }
 
-const KURU_VENUE: &str = r#""venue": {
-    "type": "Kuru1",
-    "instrument": "KURU1.MONUSDC",
+const DEFAULT_VENUE: &str = r#""venue": {
+    "type": "Kuru2",
+    "instrument": "KURU2.MONUSDC",
     "tick_size": 0.01,
     "market_address": "0xmarket",
-    "symbol": "MON_USDC"
+    "order_entry": "direct"
   }"#;
 
-/// The valid runtime JSON trading Crystal instead of Kuru, with `venue` as the
+/// The valid runtime JSON trading Crystal instead of KURU2, with `venue` as the
 /// body of the venue object.
 fn crystal_runtime_json(venue: &str) -> String {
     let json = valid_runtime_json();
-    assert!(json.contains(KURU_VENUE));
+    assert!(json.contains(DEFAULT_VENUE));
     json.replace(
-        KURU_VENUE,
+        DEFAULT_VENUE,
         &format!("\"venue\": {{\n    \"type\": \"Crystal\",\n{venue}\n  }}"),
     )
-    .replace("KURU1.MONUSDC", "CRYSTAL.MONUSDC")
+    .replace("KURU2.MONUSDC", "CRYSTAL.MONUSDC")
     // Crystal only accepts post-only resting orders.
     .replace(
         "\"prop_maintain\": 0.3",
@@ -1437,7 +1444,7 @@ fn parses_crystal_venue() {
     let config = RuntimeConfig::from_json(&crystal_runtime_json(CRYSTAL_VENUE)).unwrap();
 
     assert_eq!(config.venue.venue_type(), "Crystal");
-    assert!(config.venue.as_kuru().is_none());
+    assert!(config.venue.as_kuru2().is_none());
     assert_eq!(
         config.venue.instrument(),
         Some(&InstrumentId::from("CRYSTAL.MONUSDC"))
@@ -1503,10 +1510,10 @@ fn crystal_venue_rejects_unknown_fields() {
 fn perpl_runtime_json(venue: &str) -> String {
     valid_runtime_json()
         .replace(
-            KURU_VENUE,
+            DEFAULT_VENUE,
             &format!("\"venue\": {{\n    \"type\": \"Perpl\",\n{venue}\n  }}"),
         )
-        .replace("KURU1.MONUSDC", "PERPL.MONAUSDP")
+        .replace("KURU2.MONUSDC", "PERPL.MONAUSDP")
         // Perpl only accepts post-only resting orders.
         .replace(
             "\"prop_maintain\": 0.3",
@@ -1591,10 +1598,10 @@ fn perpl_venue_rejects_unknown_fields() {
 fn hellotrade_runtime_json(venue: &str) -> String {
     valid_runtime_json()
         .replace(
-            KURU_VENUE,
+            DEFAULT_VENUE,
             &format!("\"venue\": {{\n    \"type\": \"HelloTrade\",\n{venue}\n  }}"),
         )
-        .replace("KURU1.MONUSDC", "HELLOTRADE.BTCUSDCP")
+        .replace("KURU2.MONUSDC", "HELLOTRADE.BTCUSDCP")
 }
 
 const HELLOTRADE_VENUE: &str = r#"    "instrument": "HELLOTRADE.BTCUSDCP",
@@ -1671,12 +1678,10 @@ fn hellotrade_venue_rejects_unknown_fields_and_networks() {
 
 /// The valid runtime JSON trading KURU2, with `venue` as the venue body.
 fn kuru2_runtime_json(venue: &str) -> String {
-    valid_runtime_json()
-        .replace(
-            KURU_VENUE,
-            &format!("\"venue\": {{\n    \"type\": \"Kuru2\",\n{venue}\n  }}"),
-        )
-        .replace("KURU1.MONUSDC", "KURU2.MONUSDC")
+    valid_runtime_json().replace(
+        DEFAULT_VENUE,
+        &format!("\"venue\": {{\n    \"type\": \"Kuru2\",\n{venue}\n  }}"),
+    )
 }
 
 const KURU2_VENUE: &str = r#"    "instrument": "KURU2.MONUSDC",
@@ -1690,7 +1695,6 @@ fn parses_kuru2_venue() {
     let config = RuntimeConfig::from_json(&kuru2_runtime_json(KURU2_VENUE)).unwrap();
 
     assert_eq!(config.venue.venue_type(), "Kuru2");
-    assert!(config.venue.as_kuru().is_none());
     assert_eq!(
         config.venue.instrument(),
         Some(&InstrumentId::from("KURU2.MONUSDC"))
@@ -1719,14 +1723,6 @@ fn spot_venues_take_a_non_negative_target_base_quantity() {
     assert_validation_message_contains(
         RuntimeConfig::from_json(&kuru2_runtime_json(&negative)),
         "venue.target_base_quantity: must be non-negative",
-    );
-    let retired = valid_runtime_json().replace(
-        "\"symbol\": \"MON_USDC\"",
-        "\"symbol\": \"MON_USDC\",\n    \"target_base_quantity\": 1",
-    );
-    assert_validation_message_contains(
-        RuntimeConfig::from_json(&retired),
-        "venue.target_base_quantity: Kuru is retired",
     );
 }
 
@@ -1776,7 +1772,6 @@ fn modify_quoters_need_a_venue_with_a_native_modify() {
         assert!(config.venue.supports_native_modify());
     }
     for (json, venue_type) in [
-        (valid_runtime_json(), "Kuru1"),
         (kuru2_runtime_json(KURU2_VENUE), "Kuru2"),
         (hellotrade_runtime_json(HELLOTRADE_VENUE), "HelloTrade"),
     ] {
@@ -1832,11 +1827,11 @@ fn valid_runtime_json_with_strategy(strategy: &str) -> String {
         r#"{{
   "strategy_id": "Strategy:test",
   "venue": {{
-    "type": "Kuru1",
-    "instrument": "KURU1.MONUSDC",
+    "type": "Kuru2",
+    "instrument": "KURU2.MONUSDC",
     "tick_size": 0.01,
     "market_address": "0xmarket",
-    "symbol": "MON_USDC"
+    "order_entry": "direct"
   }},
   "strategy": {strategy},
   "post_trade": {{

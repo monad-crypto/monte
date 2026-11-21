@@ -52,8 +52,8 @@ works: [Prod Strategy Architecture](../architecture/prod-strategy-architecture.m
   execution client differs.
 - Both load in `Stopped` unless `--initial-strategy-mode normal` is passed.
 - There is no per-venue flag: `--live` reads `venue.type` from `runtime.json`
-  (`Kuru2`, `Crystal`, `Perpl`, or `HelloTrade`). `Kuru` still loads, but the
-  venue is retired; see [Kuru Live (retired)](live-venues/kuru.md).
+  (`Kuru2`, `Crystal`, `Perpl`, or `HelloTrade`). A config for the retired
+  KURU1 (`Kuru1`, or the older `Kuru`) is refused.
 
 ## Shadow Mode
 
