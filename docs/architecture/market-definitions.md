@@ -129,10 +129,9 @@ is kept in `ASSETS` in `crates/venues/src/drake.rs`.
 Segments recorded before a venue resolved its own markets have no
 `market_definition`. Those markets used to be named by a checked-in config,
 `crates/market_data/config/<venue>-market-data.json`. Those configs are
-deleted. A one-time migration,
-`scripts/market_data/write_market_sidecars.py`,
-wrote what each config said about each market directory into a sidecar
-beside its segments, `legacy-market.json`. Sidecars are the only place these
+deleted. A one-time migration, since removed, wrote what each config said
+about each market directory into a sidecar beside its segments,
+`legacy-market.json`. Sidecars are the only place these
 legacy market facts live. Do not add a new one by hand: a market recorded
 today names itself in its headers.
 

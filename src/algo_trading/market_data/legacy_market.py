@@ -3,10 +3,9 @@
 A market directory holds one market's segments for one stream, such as
 `perpl/order_events/31/`, each under `YYYY/MM/DD/`. Segments recorded before
 their venue wrote a `market_definition` into each segment's header say
-nothing about their market. A one-time migration
-(`scripts/market_data/write_market_sidecars.py`) wrote what the venue's old
-checked-in config said about each such market into a sidecar beside its
-segments. Readers use a segment's header first and its market directory's
+nothing about their market. A one-time migration, since removed, wrote what
+the venue's old checked-in config said about each such market into a sidecar
+beside its segments. Readers use a segment's header first and its market directory's
 sidecar second, never a checked-in config. See
 docs/architecture/market-definitions.md.
 """
