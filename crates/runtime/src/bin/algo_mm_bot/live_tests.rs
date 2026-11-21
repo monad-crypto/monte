@@ -161,6 +161,32 @@ fn a_venue_failure_stops_the_run_while_the_feed_is_quiet() {
     );
 }
 
+/// A run that ends logs its mode changes on the way out: the shutdown's own
+/// change to `Stopped`, and any the last cycle made before the exit.
+#[test]
+fn shutdown_logs_pending_mode_changes() {
+    let venue = ThreadedVenue::default();
+    let mut runtime = quoting_runtime(&venue);
+    let comms = strategy_control::StrategyComms::offline("Strategy:test");
+    let mut stats = ShadowLiveStats::default();
+    runtime.runner.engine.take_mode_changes();
+
+    runtime
+        .runner
+        .engine
+        .strategy
+        .state
+        .set_mode(StrategyMode::ReducePosition, "set before the failure");
+    venue.state().failure = Some(ExecutionError::new("nonce moved under the venue"));
+    between_messages(&mut runtime, &comms, &mut stats).unwrap_err();
+
+    assert_eq!(
+        runtime.runner.engine.strategy.state.mode,
+        StrategyMode::Stopped
+    );
+    assert!(runtime.runner.engine.take_mode_changes().is_empty());
+}
+
 /// Markouts are scored by their own timer tick, not by packets: a packet that
 /// moves the marks scores nothing, and the first tick at or after a fill's
 /// horizon scores it. The shorter horizons score before the longer ones.

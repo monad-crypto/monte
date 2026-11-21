@@ -1661,9 +1661,6 @@ fn feed_cross_changes(
     crossed.chain(uncrossed).collect()
 }
 
-/// Print and log every stale order a feed removed while applying the last
-/// packet: each means the book had missed an update, usually a cancel. See
-/// `Feed::remove_stale_orders`.
 /// Log each strategy mode change since the last call, with why it changed: to
 /// stdout and the strategy log, as an error when it stops the strategy.
 /// Returns whether there was one, so the caller can republish status.
@@ -1686,6 +1683,9 @@ fn log_mode_changes(
     !changes.is_empty()
 }
 
+/// Print and log every stale order a feed removed while applying the last
+/// packet: each means the book had missed an update, usually a cancel. See
+/// `Feed::remove_stale_orders`.
 fn log_stale_order_removals(
     engine: &mut StrategyEngine,
     strategy_log: &mut strategy_control::StrategyLog,

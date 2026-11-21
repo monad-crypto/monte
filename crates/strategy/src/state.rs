@@ -143,13 +143,10 @@ impl StrategyState {
         if threshold_enabled(self.drawdown_params.drawdown_shutdown)
             && drawdown >= self.drawdown_params.drawdown_shutdown
         {
-            self.set_mode(
-                StrategyMode::Stopped,
-                format!(
-                    "drawdown {drawdown:.4} reached drawdown_shutdown {}",
-                    self.drawdown_params.drawdown_shutdown
-                ),
-            );
+            let threshold = self.drawdown_params.drawdown_shutdown;
+            self.set_mode_with(StrategyMode::Stopped, || {
+                format!("drawdown {drawdown:.4} reached drawdown_shutdown {threshold}")
+            });
         } else if self.mode != StrategyMode::Stopped
             && threshold_enabled(self.drawdown_params.drawdown_reduce)
             && drawdown >= self.drawdown_params.drawdown_reduce
@@ -188,6 +185,12 @@ impl StrategyState {
 
     /// Set the mode, recording the change and `reason` if it changes.
     pub fn set_mode(&mut self, mode: StrategyMode, reason: impl Into<String>) {
+        self.set_mode_with(mode, || reason.into());
+    }
+
+    /// [`Self::set_mode`], building the reason only if the mode changes: for
+    /// callers that run every cycle and would otherwise format one each time.
+    pub fn set_mode_with(&mut self, mode: StrategyMode, reason: impl FnOnce() -> String) {
         if mode == self.mode {
             return;
         }
@@ -197,7 +200,7 @@ impl StrategyState {
         self.mode_changes.push_back(ModeChange {
             from: self.mode,
             to: mode,
-            reason: reason.into(),
+            reason: reason(),
         });
         self.mode = mode;
     }
@@ -252,13 +255,10 @@ impl StrategyState {
             StrategyMode::Stopped => StrategyMode::Stopped,
             _ => StrategyMode::ReducePosition,
         };
-        self.set_mode(
-            mode,
-            format!(
-                "drawdown {drawdown:.4} reached drawdown_reduce {}",
-                self.drawdown_params.drawdown_reduce
-            ),
-        );
+        let threshold = self.drawdown_params.drawdown_reduce;
+        self.set_mode_with(mode, || {
+            format!("drawdown {drawdown:.4} reached drawdown_reduce {threshold}")
+        });
     }
 }
 

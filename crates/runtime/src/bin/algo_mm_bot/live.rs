@@ -274,6 +274,9 @@ fn graceful_shutdown<V: LiveVenue>(
             .strategy_log
             .error(now_timestamp_ns(), format!("shutdown sweep: {error}"));
     }
+    // Includes the shutdown's own change to `Stopped`, and any change the
+    // last cycle made before the exit that brought us here.
+    runtime.log_mode_changes(now_timestamp_ns());
     runtime.strategy_log.flush();
     shutdown_outcome(result, sweep)
 }
@@ -339,6 +342,7 @@ fn maybe_handle_cancel_reject_policy<V: LiveVenue>(
         runtime
             .strategy_log
             .error(now_timestamp_ns(), format!("stopping: {reason}"));
+        runtime.log_mode_changes(now_timestamp_ns());
         runtime.strategy_log.flush();
         return Err(CliError::Live(reason));
     }
