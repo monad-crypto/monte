@@ -1,50 +1,41 @@
 # Strategies
 
-What a Strategy is, how it tracks position and PnL, and its state machine
-(`StrategyMode`). For strategy authors and operators.
+- **A Strategy is one configured trading unit:** a set of Actors and their
+  valuation Signals, sharing one PnL monitor, with position limits and a mode.
+  Python builds its JSON; Rust runs it, live and in simulation.
+- **It holds one position per instrument, in base units,** never summed
+  across instruments. Live, the starting position is read from the account; a
+  simulation starts flat unless its spec says otherwise.
+- **`max_short_position` caps short exposure per instrument,** counting
+  working sell orders: no sell is sent that would push past it.
+- **The objective is to accumulate quote, not base:** sell above fair value,
+  buy below it, and lean back toward flat.
+- **The PnL monitor tracks drawdown from the high-water mark,** counting
+  realized PnL and marked inventory. Past `drawdown_reduce` the Strategy only
+  reduces its position; past `drawdown_shutdown` it stops.
+- **Its mode decides what it may do:** `Normal`, `ReducePosition`, paused
+  variants while the PnL mark is invalid, and `Stopped`, which only an
+  operator can lift. Live starts in `Stopped` by default.
+- **Every order goes through the order manager,** the same way live and in
+  simulation. Repeated submit rejects block a side, then stop the Strategy.
 
-- This page: overview, position model, PnL monitor, and state machine.
-- [Strategy Config](config.md): the Strategy JSON keys, feed settings, and a
-  two-instrument example.
-- [Actors](../actors/README.md): how Actors price and size orders.
-- [Build A Strategy](../../core-workflow/build-a-strategy.md): the Python
-  workflow.
+Every config key: [Strategy Config](config.md). Pricing and sizing orders:
+[Actors](../actors/README.md). The Python workflow:
+[Build A Strategy](../../core-workflow/build-a-strategy.md).
 
 ## Contents
 
-- [Overview](#overview)
 - [Position Model](#position-model)
 - [PnL Monitor](#pnl-monitor)
 - [Strategy State Machine](#strategy-state-machine)
 - [Orders](#orders)
 
-## Overview
-
-A Strategy is the executable trading unit. It binds Actors, their valuation
-Signals, position and exposure limits, PnL controls, and runtime state into
-one config.
-
-- **Python builds, Rust runs.** Python helpers build immutable config objects
-  and generate Strategy JSON; Rust executes it in live trading or strategy
-  simulation.
-- **One position per instrument.** A Strategy can trade several instruments.
-  Each Actor uses its own instrument's position, plus an optional
-  [projected global position](../actors/global-position.md).
-
-| Part | Role |
-| --- | --- |
-| `actors` | `Quoter` and `Aggressor` components that decide orders from a valuation Signal and their parameters. |
-| `signals` | The Signal graph used by Actors and the PnL mark. |
-| Position and exposure settings | See [Position Model](#position-model). |
-| PnL monitor | See [PnL Monitor](#pnl-monitor). |
-| Runtime state | The mode that decides whether the Strategy trades normally, only reduces risk, pauses, or stops. |
-
-The JSON keys for each part are in [Strategy Config](config.md).
-
 ## Position Model
 
 - **Base units, per instrument.** The Strategy tracks a position in base units
   per traded instrument, independent of account token balances.
+- **Each Actor uses its own instrument's position,** plus an optional
+  [projected global position](../actors/global-position.md).
 - **The starting position belongs to the run,** not the Strategy config:
   - Live, it is read from the account: a perpetual's position, or on a spot
     venue the base balance less the venue's `target_base_quantity`. See

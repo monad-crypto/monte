@@ -1,7 +1,28 @@
 # System Overview
 
-How the system fits together, from venue data to orders and sample tables.
-Read this first; other docs go deeper on each piece.
+- **Recorders turn venue data into segments and a live stream.** Each
+  recorder writes segments (Avro files) for replay and publishes the same
+  normalized data on NATS. The live stream is best-effort, never an archive.
+- **Rust runs everything; Python configures and analyzes.** Rust runs market
+  data, Signals, strategies, and simulation. Python builds the JSON configs,
+  launches the Rust binaries, reads their outputs, and fits models.
+- **Research and live share one packet path.** Signal sampling, strategy
+  simulation, and live trading use the same packets, Engine, Signal graph,
+  and Actors. Only the packet source, the clock, and the execution venue
+  differ.
+- **Each packet runs in three phases:** market updates, end of packet, then
+  after packet. Actors and samplers act only after the Signals have settled.
+- **Time differs by mode.** Replay runs on the packet timestamps in the
+  segments; live runs on the time the strategy process received each packet.
+- **Execution differs by mode.** Simulation sends orders to an exchange
+  simulator that models latency; shadow live acknowledges them locally
+  without fills; live signs them for the venue. Live strategies start in
+  `Stopped` mode unless told otherwise.
+
+Deeper: [Packet Lifecycle](packet-lifecycle.md),
+[Object Configuration](object-configuration.md),
+[Market Data](../concepts/market-data.md), [Signals](../concepts/signals.md),
+[Strategies](../concepts/strategies/README.md).
 
 ## Contents
 

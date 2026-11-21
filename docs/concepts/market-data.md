@@ -1,41 +1,37 @@
 # Market Data
 
-What venues send, how it becomes normalized packets, and the corrections the
-Engine applies to a book. Read this before signals or strategies. Each venue's
-channels, message rates, and book depth are in
-[Venue Book Messages](../architecture/venue-book-messages.md).
+- **Every venue's data becomes the same normalized packets.** Instruments are
+  named `VENUE.SYMBOL`, the Engine keeps one book (a Feed) per instrument, and
+  Signals read it. Replay and live share this path, so signal sampling,
+  simulation, and live trading see the same book.
+- **Venues come in two kinds.** Centralized venues send aggregate price levels
+  on a throttle, with trades on a separate stream that can arrive before the
+  book reflects them. On-chain venues send every order change, so the book is
+  rebuilt order by order, on block time.
+- **The Engine corrects each kind of book.** On most level venues it applies a
+  trade to the book as soon as the trade arrives; on order-by-order venues it
+  removes orders that later evidence proves stale.
+- **Live runs on the strategy's receive time, replay on the recorder's.**
+  Replay cannot reproduce the trip from recorder to strategy, so it runs
+  slightly ahead of what live saw.
+- **Most level books are cut to 200 bps from the midpoint by default,**
+  however deep the venue sends them; Databento and HelloTrade are not.
+- **While any feed is invalid, the strategy does not trade.** Unseeded,
+  stale, crossed, or gapped feeds stop every Actor until all are valid again.
+
+Packets and updates: [Market Update Types](../architecture/market-update-types.md).
+Seeding a book: [Market Data Feeds](../architecture/market-data-feeds.md).
+Per-venue detail: [Venue Book Messages](../architecture/venue-book-messages.md).
+Inspecting a book: [Feed Replay](../core-workflow/feed-replay.md).
 
 ## Contents
 
-- [Overview](#overview)
 - [Venue Feed Models](#venue-feed-models)
 - [Which Clock A Packet Runs On](#which-clock-a-packet-runs-on)
 - [How Much Book The Engine Keeps](#how-much-book-the-engine-keeps)
 - [When A Feed Is Invalid](#when-a-feed-is-invalid)
 - [Adjusting Books for Trades](#adjusting-books-for-trades)
 - [Removing Stale Orders in Order-by-Order Sources](#removing-stale-orders-in-order-by-order-sources)
-
-## Overview
-
-- **Instruments** are named `VENUE.SYMBOL`, such as `COINBASE.MONUSD` or
-  `BINANCE.MONUSDTP`; see [Instruments](../reference/instruments.md).
-- **Venue parsing happens before the Engine.** Recorders write segments and
-  the live stream; replay turns segments into normalized `MarketDataPacket`s.
-- **A packet is the atomic ordering boundary.** One source message or chain
-  transaction can produce several updates in one packet: book snapshots,
-  level updates, order updates, trades, and combined trade and order updates.
-  See [Market Update Types](../architecture/market-update-types.md).
-- **One Feed per instrument.** `MarketDataEngine` owns a `Feed` per
-  instrument, and signals subscribe to its book and trade callbacks.
-- **Replay and live share this path,** so signal sampling, simulation, and
-  live trading all see the book an actor would see live.
-
-Related:
-
-- Seeding and recovering a book:
-  [Market Data Feeds](../architecture/market-data-feeds.md).
-- Replay vs live: [System Overview](../architecture/overview.md#replay-vs-live).
-- Inspecting a book: [Feed Replay](../core-workflow/feed-replay.md).
 
 ## Venue Feed Models
 

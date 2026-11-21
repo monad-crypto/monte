@@ -1,14 +1,23 @@
 # Actors
 
-How Actors turn a fair-value Signal into orders. For strategy authors tuning
-`Quoter` and `Aggressor` configs.
+- **An Actor trades one instrument around its valuation Signal,** its fair
+  value. While that Signal is invalid, the Actor places no orders.
+- **A `Quoter` rests limit orders; an `Aggressor` sends IOCs** when the book
+  trades far enough through fair value. Several Actors can share an
+  instrument and its position.
+- **Edge is how far inside fair value an Actor must trade,** set by
+  `baseline_edge_bps` and rounded outward to the price grid.
+- **Position skews edge back toward flat:** the side that would grow the
+  position widens, the side that would shrink it tightens.
+- **`iterations_max` is a hard side limit.** At that position the growing
+  side stops, but orders already resting can still fill past it.
+- **Strategy mode gates every Actor:** `ReducePosition` trades only toward
+  flat, and the paused modes and `Stopped` cancel resting orders and send
+  none.
 
-- This page: what every Actor shares, meaning inputs, fair value, edge and
-  skew, limits, and when it reevaluates.
-- [Quoter](quoter.md): resting limit orders, repricing, and ladders.
-- [Aggressor](aggressor.md): IOC orders and in-flight limits.
-- [Global Position](global-position.md): skew and limits from inventory
-  across instruments.
+Per type: [Quoter](quoter.md), [Aggressor](aggressor.md), and
+[Global Position](global-position.md) for skew and limits across
+instruments.
 
 ## Contents
 
