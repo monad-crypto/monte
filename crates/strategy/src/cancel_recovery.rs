@@ -71,9 +71,10 @@ impl CancelRecovery {
 
 /// Whether this rolled-back cancel is the parent's leg of a modify still
 /// waiting on the venue: a new order naming the parent was sent and has not
-/// been accepted, rejected, or withdrawn. Terminal orders stay in the order
-/// manager, so a modify that already failed must not keep the parent out of
-/// recovery when a later standalone cancel of it rolls back too.
+/// been accepted, rejected, or withdrawn. Terminal orders can stay in the
+/// order manager (only canceled ones are pruned, after a while), so a modify
+/// that already failed must not keep the parent out of recovery when a later
+/// standalone cancel of it rolls back too.
 fn has_replace_in_flight(manager: &OrderManager, internal_order_id: &InternalOrderId) -> bool {
     manager.orders().values().any(|order| {
         order.parent_internal_order_id.as_ref() == Some(internal_order_id)

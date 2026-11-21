@@ -10,7 +10,13 @@ use algo_mm_actors::{ActorOrderStatus, InFlightIoc, OrderIntent, RestingOrder};
 use algo_mm_core::{
     ActorId, InstrumentId, InternalOrderId, OrderType, Side, StrategyId, TimeInForce, Timestamp,
 };
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
+
+/// How long a canceled order stays in the order manager. A fill can still
+/// arrive for it after the cancel (see `apply_fill_after_cancel`), so it is
+/// kept well past that; then it is pruned, or a long run would keep every
+/// order it ever placed.
+pub const CANCELED_ORDER_RETENTION_NS: Timestamp = 120 * 1_000_000_000;
 
 pub struct OrderManager {
     strategy_id: StrategyId,
@@ -21,6 +27,8 @@ pub struct OrderManager {
     resting_order_ids_by_actor_instrument:
         BTreeMap<RestingOrderIndexKey, BTreeSet<InternalOrderId>>,
     open_ioc_ids_by_actor_instrument: BTreeMap<RestingOrderIndexKey, BTreeSet<InternalOrderId>>,
+    /// Orders in the order they were canceled, with when, for pruning.
+    canceled: VecDeque<(Timestamp, InternalOrderId)>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -50,6 +58,7 @@ impl OrderManager {
             orders: BTreeMap::new(),
             resting_order_ids_by_actor_instrument: BTreeMap::new(),
             open_ioc_ids_by_actor_instrument: BTreeMap::new(),
+            canceled: VecDeque::new(),
         }
     }
 
@@ -130,6 +139,7 @@ impl OrderManager {
         intents: impl IntoIterator<Item = OrderIntent>,
         timestamp: Timestamp,
     ) -> Result<Vec<OrderRequest>, OrderManagerError> {
+        self.prune_canceled(timestamp);
         let mut requests = Vec::new();
         for intent in intents {
             match intent {
@@ -231,11 +241,15 @@ impl OrderManager {
         event: OrderEvent,
     ) -> Result<Option<OrderEvent>, OrderManagerError> {
         let internal_order_id = event.internal_order_id().clone();
+        if !self.orders.contains_key(&internal_order_id) && self.was_pruned(&internal_order_id) {
+            return Ok(None);
+        }
         let index_update = {
             let order = self
                 .orders
                 .get_mut(&internal_order_id)
                 .ok_or_else(|| OrderManagerError::UnknownOrder(internal_order_id.clone()))?;
+            let was_canceled = order.status == OrderStatus::Canceled;
             let key = RestingOrderIndexKey::from_order(order);
             let was_resting = order.is_resting();
             let was_open_ioc = order.is_open_ioc();
@@ -276,6 +290,10 @@ impl OrderManager {
                 }
                 OrderEvent::Expired { timestamp, .. } => apply_expired(order, *timestamp)?,
             };
+            if !was_canceled && order.status == OrderStatus::Canceled {
+                self.canceled
+                    .push_back((event.timestamp(), internal_order_id.clone()));
+            }
 
             RestingIndexUpdate {
                 key,
@@ -291,6 +309,41 @@ impl OrderManager {
         let changed = index_update.changed;
         self.apply_resting_index_update(index_update);
         Ok(changed.then_some(event))
+    }
+
+    /// Drop orders canceled at least [`CANCELED_ORDER_RETENTION_NS`] before
+    /// `now`. A canceled order rests nowhere, so no index refers to it.
+    fn prune_canceled(&mut self, now: Timestamp) {
+        while let Some((canceled_at, _)) = self.canceled.front() {
+            if canceled_at.saturating_add(CANCELED_ORDER_RETENTION_NS) > now {
+                break;
+            }
+            let (_, internal_order_id) = self.canceled.pop_front().expect("front exists");
+            if self
+                .orders
+                .get(&internal_order_id)
+                .is_some_and(|order| order.status == OrderStatus::Canceled)
+            {
+                self.orders.remove(&internal_order_id);
+            }
+        }
+    }
+
+    /// Whether `internal_order_id` names an order this manager created that
+    /// is no longer kept: its id has this strategy's prefix and a nonce
+    /// already issued. A late event for one is ignored rather than failing.
+    fn was_pruned(&self, internal_order_id: &InternalOrderId) -> bool {
+        let Some(rest) = internal_order_id
+            .as_str()
+            .strip_prefix(self.strategy_id.as_str())
+            .and_then(|rest| rest.strip_prefix('|'))
+        else {
+            return false;
+        };
+        rest.rsplit('|')
+            .next()
+            .and_then(|nonce| nonce.parse::<u64>().ok())
+            .is_some_and(|nonce| nonce < self.next_nonce)
     }
 
     fn submit_order(

@@ -1525,3 +1525,102 @@ fn recording_venue_records_requests_and_drains_events() {
     );
     assert!(venue.poll().is_empty());
 }
+
+fn canceled_bid(canceled_at: u64) -> (OrderManager, InternalOrderId) {
+    let bid = InternalOrderId::from("Strategy:test|Quoter:q1|buy|1");
+    let mut manager = manager_with_live_bid();
+    manager
+        .apply_intents([cancel_bid()], canceled_at - 1)
+        .unwrap();
+    manager
+        .apply_order_event(OrderEvent::CancelAccepted {
+            timestamp: canceled_at,
+            internal_order_id: bid.clone(),
+            transaction_hash: None,
+        })
+        .unwrap();
+    (manager, bid)
+}
+
+/// A canceled order is kept for [`CANCELED_ORDER_RETENTION_NS`], so a fill
+/// that arrives after its cancel still counts, then pruned the next time
+/// intents are applied, so a long run does not keep every order it placed.
+#[test]
+fn canceled_order_is_pruned_after_its_retention() {
+    let canceled_at = 1_000;
+    let (mut manager, bid) = canceled_bid(canceled_at);
+
+    let just_before = canceled_at + CANCELED_ORDER_RETENTION_NS - 1;
+    manager.apply_intents([], just_before).unwrap();
+    assert_eq!(status(&manager, &bid), OrderStatus::Canceled);
+    // A fill after the cancel still lands within the retention.
+    manager
+        .apply_order_event(bid_fill(just_before, &bid, "late-fill", 4.0))
+        .unwrap();
+    assert_eq!(manager.live_order(&bid).unwrap().filled_quantity, 4.0);
+
+    manager
+        .apply_intents([], canceled_at + CANCELED_ORDER_RETENTION_NS)
+        .unwrap();
+    assert!(manager.live_order(&bid).is_none());
+    assert!(manager.orders().is_empty());
+}
+
+/// Only canceled orders are pruned: one that filled, was rejected, or is
+/// still open stays.
+#[test]
+fn only_canceled_orders_are_pruned() {
+    let bid = InternalOrderId::from("Strategy:test|Quoter:q1|buy|1");
+    let mut manager = manager_with_live_bid();
+    manager
+        .apply_order_event(bid_fill(120, &bid, "fill", 10.0))
+        .unwrap();
+    assert_eq!(status(&manager, &bid), OrderStatus::Filled);
+    manager
+        .apply_intents([], 120 + 10 * CANCELED_ORDER_RETENTION_NS)
+        .unwrap();
+    assert_eq!(status(&manager, &bid), OrderStatus::Filled);
+
+    let mut manager = manager_with_live_bid();
+    manager
+        .apply_intents([], 110 + 10 * CANCELED_ORDER_RETENTION_NS)
+        .unwrap();
+    assert_eq!(status(&manager, &bid), OrderStatus::Resting);
+}
+
+/// A late event for an order already pruned is ignored, not an error that
+/// would stop the strategy. An id this manager never issued still is one.
+#[test]
+fn late_event_for_a_pruned_order_is_ignored() {
+    let canceled_at = 1_000;
+    let (mut manager, bid) = canceled_bid(canceled_at);
+    let after = canceled_at + CANCELED_ORDER_RETENTION_NS;
+    manager.apply_intents([], after).unwrap();
+    assert!(manager.live_order(&bid).is_none());
+
+    for event in [
+        OrderEvent::CancelAccepted {
+            timestamp: after + 1,
+            internal_order_id: bid.clone(),
+            transaction_hash: None,
+        },
+        cancel_rejected(after + 2, &bid, "rate limited"),
+        bid_fill(after + 3, &bid, "very-late-fill", 1.0),
+    ] {
+        assert_eq!(manager.apply_order_event(event).unwrap(), None);
+    }
+
+    for unknown in [
+        "Strategy:test|Quoter:q1|buy|2",
+        "Strategy:other|Quoter:q1|buy|1",
+        "not-an-order",
+    ] {
+        let error = manager
+            .apply_order_event(bid_fill(after, &InternalOrderId::from(unknown), "x", 1.0))
+            .unwrap_err();
+        assert!(
+            matches!(error, OrderManagerError::UnknownOrder(_)),
+            "{unknown}"
+        );
+    }
+}
