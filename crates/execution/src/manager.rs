@@ -1,6 +1,6 @@
 use crate::transitions::{
     apply_accepted, apply_cancel_accepted, apply_cancel_rejected, apply_expired, apply_fill,
-    apply_rejected, validate_positive_finite,
+    apply_left_book, apply_rejected, validate_positive_finite,
 };
 use crate::{
     CancelOrderIdentifier, CancelOrderRequest, LiveOrder, OrderEvent, OrderManagerError,
@@ -262,10 +262,18 @@ impl OrderManager {
                     price,
                     quantity,
                     fee_quote,
+                    left_book,
                     ..
-                } => apply_fill(
-                    order, *timestamp, fill_id, *side, *price, *quantity, *fee_quote,
-                )?,
+                } => {
+                    let filled = apply_fill(
+                        order, *timestamp, fill_id, *side, *price, *quantity, *fee_quote,
+                    )?;
+                    if *left_book {
+                        apply_left_book(order, *timestamp) || filled
+                    } else {
+                        filled
+                    }
+                }
                 OrderEvent::Expired { timestamp, .. } => apply_expired(order, *timestamp)?,
             };
 

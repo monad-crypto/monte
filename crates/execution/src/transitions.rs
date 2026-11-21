@@ -178,6 +178,27 @@ pub(crate) fn apply_fill(
     Ok(true)
 }
 
+/// The venue reported the order left the book with a fill, so whatever the
+/// fill quantities leave is a remainder no fill will ever take: for example
+/// one raw size unit a venue discarded as dust. The order is filled, which
+/// also ends a `PendingFill` wait. Runs after the fill is applied.
+pub(crate) fn apply_left_book(order: &mut LiveOrder, timestamp: Timestamp) -> bool {
+    if !matches!(
+        order.status,
+        OrderStatus::PendingSubmit
+            | OrderStatus::Resting
+            | OrderStatus::PendingCancel
+            | OrderStatus::PendingSubmitAndCancel
+            | OrderStatus::PendingFill
+    ) {
+        return false;
+    }
+    order.remaining_quantity = 0.0;
+    order.status = OrderStatus::Filled;
+    order.updated_timestamp = timestamp;
+    true
+}
+
 /// A fill can reach us after its order's cancel was acknowledged: the venue
 /// filled part of the order, then the cancel removed the rest. On KURU2 the
 /// cancel's receipt arrives before the market data carrying a trade one block

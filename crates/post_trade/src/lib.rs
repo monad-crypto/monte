@@ -379,6 +379,7 @@ impl FillRecord {
             quantity,
             fee_quote,
             transaction_hash,
+            left_book: _,
         } = event
         else {
             return None;
@@ -586,6 +587,7 @@ mod tests {
             quantity: 100.0,
             fee_quote: 0.10,
             transaction_hash: Some("0xabc".to_owned()),
+            left_book: false,
         };
 
         let record = FillRecord::from_order_event(&event, &order, context()).unwrap();
@@ -735,6 +737,7 @@ mod tests {
                 quantity: 100.0,
                 fee_quote: 0.10,
                 transaction_hash: None,
+                left_book: false,
             },
             &live_order(Side::Buy, 900.0),
             context(),
@@ -875,6 +878,7 @@ mod tests {
                 quantity: 1000.0 - remaining_quantity,
                 fee_quote: 0.10,
                 transaction_hash: None,
+                left_book: false,
             })
             .unwrap();
         manager.live_order(&internal_order_id).unwrap().clone()

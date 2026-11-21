@@ -104,6 +104,7 @@ impl HelloTradeOrders {
                 quantity,
                 fee_quote: price * quantity * rate,
                 transaction_hash: None,
+                left_book: false,
             });
         }
         let requested = !matches!(order.cancel, CancelState::None);

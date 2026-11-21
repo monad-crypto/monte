@@ -480,6 +480,7 @@ mod tests {
             quantity: 20.0,
             fee_quote: 0.0,
             transaction_hash: Some("0xtrade".to_owned()),
+            left_book: false,
         };
         let entry = apply(&mut manager, fill).unwrap();
         assert_eq!(entry.kind, StrategyLogKind::Fill);

@@ -62,6 +62,11 @@ pub enum OrderEvent {
         fee_quote: f64,
         /// The transaction the trade happened in, on an on-chain venue.
         transaction_hash: Option<String>,
+        /// The venue reports the order left the book with this fill, so no
+        /// more fills will come. The order is filled even if the quantities
+        /// leave a remainder: a venue can drop an untradeable dust remainder
+        /// rather than fill it.
+        left_book: bool,
     },
     Expired {
         timestamp: Timestamp,

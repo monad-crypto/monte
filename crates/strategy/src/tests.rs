@@ -3204,6 +3204,7 @@ fn engine_applies_order_events_to_execution_and_strategy_state() {
             quantity: 100.0,
             fee_quote: 0.10,
             transaction_hash: None,
+            left_book: false,
         })
         .unwrap();
 
@@ -3245,6 +3246,7 @@ fn engine_applies_order_events_to_execution_and_strategy_state() {
             quantity: 100.0,
             fee_quote: 0.10,
             transaction_hash: None,
+            left_book: false,
         })
         .unwrap();
 
@@ -3395,6 +3397,7 @@ fn runner_dispatches_requests_and_writes_post_trade_records() {
         quantity: 100.0,
         fee_quote: 0.10,
         transaction_hash: None,
+        left_book: false,
     });
 
     let cycles = runner.poll_venue().unwrap();

@@ -484,6 +484,7 @@ fn fill(
         quantity,
         fee_quote: cx.params.collateral(trade.fee),
         transaction_hash: Some(at.hash.to_owned()),
+        left_book: false,
     })
 }
 

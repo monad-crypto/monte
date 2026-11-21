@@ -18,6 +18,7 @@ fn maker_rebate_is_a_negative_fee_but_nonfinite_fees_are_rejected() {
         quantity: 1.0,
         fee_quote: -0.01,
         transaction_hash: None,
+        left_book: false,
     };
     manager.apply_order_event(fill).unwrap();
     assert_eq!(
@@ -37,6 +38,7 @@ fn maker_rebate_is_a_negative_fee_but_nonfinite_fees_are_rejected() {
                     quantity: 1.0,
                     fee_quote,
                     transaction_hash: None,
+                    left_book: false,
                 })
                 .is_err()
         );
@@ -334,6 +336,7 @@ fn modify_of_an_order_that_fills_first_rejects_only_the_new_order() {
             quantity: 10.0,
             fee_quote: 0.0,
             transaction_hash: None,
+            left_book: false,
         })
         .unwrap();
     let replacement = Replacement {
@@ -411,6 +414,7 @@ fn modify_waits_for_the_venue_order_id_the_cancel_needs() {
             quantity: 4.0,
             fee_quote: 0.0,
             transaction_hash: None,
+            left_book: false,
         })
         .unwrap();
     assert_eq!(status(&manager, &parent), OrderStatus::Resting);
@@ -681,6 +685,7 @@ fn pending_cancel_remains_cancelable_after_partial_fill() {
             quantity: 3.0,
             fee_quote: 0.0,
             transaction_hash: None,
+            left_book: false,
         })
         .unwrap();
     let order = manager.live_order(&internal_order_id).unwrap();
@@ -757,6 +762,7 @@ fn a_fill_after_the_cancel_is_acknowledged_still_counts() {
         quantity,
         fee_quote: 0.01,
         transaction_hash: None,
+        left_book: false,
     };
 
     assert!(
@@ -901,6 +907,7 @@ fn late_cancel_responses_after_full_fill_are_idempotent() {
                 quantity: 7.0,
                 fee_quote: 0.0,
                 transaction_hash: None,
+                left_book: false,
             })
             .unwrap();
         assert_eq!(
@@ -961,6 +968,7 @@ fn bid_fill(
         quantity,
         fee_quote: 0.0,
         transaction_hash: None,
+        left_book: false,
     }
 }
 
@@ -1038,6 +1046,73 @@ fn cancel_rejected_as_already_filled_waits_for_the_fill() {
         .apply_order_event(cancel_rejected(130, &bid, "rate limited"))
         .unwrap();
     assert_eq!(status(&manager, &bid), OrderStatus::Resting);
+}
+
+/// A venue can close an order with a fill that leaves a remainder: KURU2 can
+/// fill an order one raw size unit short and report it gone, dropping that
+/// unit as dust. Subtracting the fills then leaves about 1e-10, so without
+/// the venue's word the order waits in `PendingFill` for a fill that never
+/// comes. A fill that left the book fills the order, whether the
+/// already-filled cancel reject arrives before the last fill or after it.
+#[test]
+fn fill_that_left_the_book_fills_the_order_despite_a_remainder() {
+    let bid = InternalOrderId::from("Strategy:test|Quoter:q1|buy|1");
+    let last_fill = |left_book| {
+        let mut fill = bid_fill(150, &bid, "fill-2", 0.000_876_543_2);
+        if let OrderEvent::Filled {
+            left_book: flag, ..
+        } = &mut fill
+        {
+            *flag = left_book;
+        }
+        fill
+    };
+    let live = || {
+        let mut manager = manager_with_live_bid_of(0.004);
+        manager
+            .apply_order_event(bid_fill(140, &bid, "fill-1", 0.003_123_456_7))
+            .unwrap();
+        manager.apply_intents([cancel_bid()], 145).unwrap();
+        manager
+    };
+
+    // Without the venue's word, the remainder keeps it waiting.
+    let mut manager = live();
+    manager.apply_order_event(last_fill(false)).unwrap();
+    manager
+        .apply_order_event(cancel_rejected(160, &bid, ORDER_ALREADY_FILLED_REASON))
+        .unwrap();
+    assert_eq!(status(&manager, &bid), OrderStatus::PendingFill);
+    assert!(manager.live_order(&bid).unwrap().remaining_quantity > 0.0);
+
+    // The fill lands first; the reject that follows changes nothing.
+    let mut manager = live();
+    assert!(
+        manager
+            .apply_order_event(last_fill(true))
+            .unwrap()
+            .is_some()
+    );
+    assert_eq!(status(&manager, &bid), OrderStatus::Filled);
+    assert!(
+        manager
+            .apply_order_event(cancel_rejected(160, &bid, ORDER_ALREADY_FILLED_REASON))
+            .unwrap()
+            .is_none()
+    );
+    assert_eq!(status(&manager, &bid), OrderStatus::Filled);
+
+    // The reject lands first and the order waits; the fill ends the wait.
+    let mut manager = live();
+    manager
+        .apply_order_event(cancel_rejected(148, &bid, ORDER_ALREADY_FILLED_REASON))
+        .unwrap();
+    assert_eq!(status(&manager, &bid), OrderStatus::PendingFill);
+    manager.apply_order_event(last_fill(true)).unwrap();
+    let order = manager.live_order(&bid).unwrap();
+    assert_eq!(order.status, OrderStatus::Filled);
+    assert_eq!(order.remaining_quantity, 0.0);
+    assert!((order.filled_quantity - 0.003_999_999_9).abs() < 1e-15);
 }
 
 /// A modify sent as a cancel and a separate submit, of a bid that had just
@@ -1189,6 +1264,7 @@ fn ioc_submit_can_fill_partially_and_expire_remaining_quantity() {
             quantity: 5.0,
             fee_quote: 0.02,
             transaction_hash: None,
+            left_book: false,
         })
         .unwrap();
 
@@ -1245,6 +1321,7 @@ fn in_flight_ioc_counts_unanswered_ioc_quantity_per_side() {
             quantity: 5.0,
             fee_quote: 0.02,
             transaction_hash: None,
+            left_book: false,
         })
         .unwrap();
     assert_eq!(manager.in_flight_ioc_for(&actor, &instrument).sell, 7.0);
@@ -1280,6 +1357,7 @@ fn duplicate_events_are_idempotent() {
         quantity: 4.0,
         fee_quote: 0.01,
         transaction_hash: None,
+        left_book: false,
     };
 
     assert!(manager.apply_order_event(fill.clone()).unwrap().is_some());
@@ -1338,6 +1416,7 @@ fn terminal_gtc_orders_are_removed_from_resting_lookups() {
             quantity: 10.0,
             fee_quote: 0.0,
             transaction_hash: None,
+            left_book: false,
         })
         .unwrap();
 
@@ -1380,6 +1459,10 @@ fn terminal_gtc_orders_are_removed_from_resting_lookups() {
 }
 
 fn manager_with_live_bid() -> OrderManager {
+    manager_with_live_bid_of(10.0)
+}
+
+fn manager_with_live_bid_of(quantity: f64) -> OrderManager {
     let mut manager = OrderManager::new("Strategy:test");
     let requests = manager
         .apply_intents(
@@ -1388,7 +1471,7 @@ fn manager_with_live_bid() -> OrderManager {
                 instrument: InstrumentId::from("KURU.MONUSDC"),
                 side: Side::Buy,
                 price: 99.5,
-                quantity: 10.0,
+                quantity,
                 post_only: false,
             }],
             100,

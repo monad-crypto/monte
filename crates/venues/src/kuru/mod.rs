@@ -619,6 +619,7 @@ impl From<KuruOrderEvent> for OrderEvent {
                 quantity,
                 fee_quote,
                 transaction_hash,
+                left_book: false,
             },
             KuruOrderEvent::Expired {
                 timestamp,
@@ -3559,6 +3560,7 @@ mod tests {
                     quantity: 3.0,
                     fee_quote: 0.01,
                     transaction_hash: None,
+                    left_book: false,
                 }
             ]
         );

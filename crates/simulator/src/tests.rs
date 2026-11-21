@@ -192,6 +192,7 @@ fn front_order_fills_from_trade_without_creating_market_data() {
             quantity: 4.0,
             fee_quote: 0.0,
             transaction_hash: None,
+            left_book: false,
         }]
     );
     assert_eq!(
@@ -235,6 +236,7 @@ fn passive_order_fills_when_trade_prints_through_its_price() {
             quantity: 4.0,
             fee_quote: 0.0,
             transaction_hash: None,
+            left_book: false,
         }]
     );
     assert_eq!(
@@ -368,6 +370,7 @@ fn fill_event_waits_for_positive_fill_delta() {
             quantity: 10.0,
             fee_quote: 0.0,
             transaction_hash: None,
+            left_book: false,
         }]
     );
 }
@@ -447,6 +450,7 @@ fn fill_event_timestamp_allows_negative_fill_delta_after_acceptance() {
                 quantity: 10.0,
                 fee_quote: 0.0,
                 transaction_hash: None,
+                left_book: false,
             }
         ]
     );
@@ -491,6 +495,7 @@ fn same_price_trade_is_eaten_by_simulated_orders_before_traded_real_order() {
             quantity: 2.0,
             fee_quote: 0.0,
             transaction_hash: None,
+            left_book: false,
         }]
     );
     assert!(simulator.live_order(&order_1).is_none());
@@ -515,6 +520,7 @@ fn same_price_trade_is_eaten_by_simulated_orders_before_traded_real_order() {
             quantity: 1.0,
             fee_quote: 0.0,
             transaction_hash: None,
+            left_book: false,
         }]
     );
     assert_eq!(simulator.live_order(&order_2).unwrap().remaining_size, 1.0);
@@ -557,6 +563,7 @@ fn crossing_submit_matches_resting_orders_at_resting_price_and_caps_liquidity() 
                 quantity: 2.0,
                 fee_quote: 0.0,
                 transaction_hash: None,
+                left_book: false,
             },
         ]
     );
@@ -595,6 +602,7 @@ fn crossing_submit_matches_resting_orders_at_resting_price_and_caps_liquidity() 
                 quantity: 1.0,
                 fee_quote: 0.0,
                 transaction_hash: None,
+                left_book: false,
             },
         ]
     );
@@ -868,6 +876,7 @@ fn post_only_submit_reports_crossing_simulated_only_liquidity() {
             quantity: 3.0,
             fee_quote: 0.0,
             transaction_hash: None,
+            left_book: false,
         }]
     );
     assert_eq!(
@@ -954,6 +963,7 @@ fn ioc_submit_crosses_real_liquidity_and_expires_unfilled_remainder() {
                 quantity: 3.0,
                 fee_quote: 0.0,
                 transaction_hash: None,
+                left_book: false,
             },
             OrderEvent::Expired {
                 timestamp: 1,

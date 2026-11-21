@@ -350,6 +350,7 @@ fn kuru_market_data_order_fill_events(
             quantity: trade.filled_size,
             fee_quote: 0.0,
             transaction_hash: trade_transaction_hash(&trade.order_book_update),
+            left_book: false,
         });
     }
     events
@@ -439,6 +440,7 @@ impl Kuru2PassiveFill {
             quantity: self.quantity,
             fee_quote: self.fee_quote,
             transaction_hash: self.transaction_hash.clone(),
+            left_book: self.left_book,
         }
     }
 }
@@ -1350,7 +1352,7 @@ mod tests {
 
         let timestamp = 1_711_000_000_100_000_000;
         // A fill of another order at the same price is not ours.
-        let fill = |order_id: u64, trade_id: u64| {
+        let fill_leaving = |order_id: u64, trade_id: u64, remaining_size_raw: u128| {
             MarketDataUpdate::kuru2_trade_order(
                 "KURU.MONUSDC",
                 algo_mm_engine::Kuru2TradeOrderUpdate {
@@ -1374,14 +1376,15 @@ mod tests {
                     price: 99.0,
                     filled_size_raw: 20_000_000,
                     filled_size: 0.002,
-                    remaining_size_raw: 9_999_980_000_000,
-                    remaining_size: 999.998,
+                    remaining_size_raw,
+                    remaining_size: remaining_size_raw as f64 / 1e10,
                     notional: 0.198,
                     maker_fee_pps: 1_000,
                     maker_fee_quote: 0.000019,
                 },
             )
         };
+        let fill = |order_id, trade_id| fill_leaving(order_id, trade_id, 9_999_980_000_000);
         bot.on_market_data_packet(MarketDataPacket::new(vec![fill(1, 7), fill(396_558, 8)]))
             .unwrap();
 
@@ -1403,10 +1406,23 @@ mod tests {
                 fee_quote,
                 liquidity: FillLiquidity::Passive,
                 transaction_hash: Some(transaction_hash),
+                left_book: false,
                 ..
             }] if fill_id == "kuru2:8"
                 && *fee_quote == 0.000019
                 && transaction_hash == "0xtrade"
+        ));
+        // A fill that leaves nothing of the order says it left the book.
+        let fills = kuru_market_data_order_fill_events(
+            &MarketDataPacket::single(fill_leaving(396_558, 9, 0)),
+            vec![order],
+        );
+        assert!(matches!(
+            &fills[..],
+            [OrderEvent::Filled {
+                left_book: true,
+                ..
+            }]
         ));
     }
 

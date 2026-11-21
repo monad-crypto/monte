@@ -178,6 +178,7 @@ fn fill_or_expiry_clears_recovery_but_partial_fill_does_not() {
                 quantity: 4.0,
                 fee_quote: 0.0,
                 transaction_hash: None,
+                left_book: false,
             })
             .unwrap();
         assert!(
@@ -203,6 +204,7 @@ fn fill_or_expiry_clears_recovery_but_partial_fill_does_not() {
                 quantity: 6.0,
                 fee_quote: 0.0,
                 transaction_hash: None,
+                left_book: false,
             }
         };
         engine.on_order_event(terminal).unwrap();

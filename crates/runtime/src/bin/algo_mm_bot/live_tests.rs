@@ -206,6 +206,7 @@ fn the_markout_timer_scores_fills_and_packets_do_not() {
             quantity: order.remaining_quantity,
             fee_quote: 0.0,
             transaction_hash: None,
+            left_book: false,
         },
     ];
     between_messages(&mut runtime, &comms, &mut stats).unwrap();

@@ -212,6 +212,7 @@ pub(super) fn apply(
                     quantity,
                     fee_quote,
                     transaction_hash: Some(receipt.transaction_hash.clone()),
+                    left_book: false,
                 });
             }
             CrystalEvent::Trade {
@@ -246,6 +247,7 @@ pub(super) fn apply(
                     quantity,
                     fee_quote: 0.0,
                     transaction_hash: Some(receipt.transaction_hash.clone()),
+                    left_book: false,
                 });
             }
         }

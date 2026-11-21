@@ -3762,6 +3762,7 @@ mod tests {
                 quantity: 0.006,
                 fee_quote: 0.0,
                 transaction_hash: Some("0xtrade".to_owned()),
+                left_book: true,
             }
         );
         assert!(
@@ -3977,6 +3978,7 @@ mod tests {
             quantity,
             fee_quote: 0.0,
             transaction_hash: None,
+            left_book: false,
         };
         let mut diagnostics = strategy_control::StrategyActionDiagnostics::default();
         for cycle in [
