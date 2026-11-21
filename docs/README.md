@@ -39,18 +39,12 @@ How the system works, layer by layer from market data up to orders.
 - **Market data**
   - [Market Data](concepts/market-data.md): what each venue sends and the
     corrections applied to a book.
-  - [Recording](architecture/recording.md): how recorders write segments and
-    the live stream, and the contract every recorder keeps.
-  - [Market Data Feeds](architecture/market-data-feeds.md): how a feed is
-    seeded, maintained, and recovered.
   - [Feed Validity](architecture/feed-validity.md): every way a feed becomes
     invalid and stops a strategy quoting.
-  - [Market Update Types](architecture/market-update-types.md): packets,
-    updates, and the per-venue mapping.
   - [Timestamps](concepts/timestamps.md): which clock a packet runs on, in
     replay and live.
-  - [Market Data Correctness](architecture/market-data-correctness.md): the
-    invariants every venue parser and recorder must hold.
+  - How recorders, parsers, and feeds work underneath:
+    [Market Data Internals](#market-data-internals).
 - **Engine**
   - [Packet Lifecycle](architecture/packet-lifecycle.md): exact callback order
     within a packet and clock event.
@@ -68,8 +62,8 @@ How the system works, layer by layer from market data up to orders.
     modifies, and rejects.
   - [Execution And Simulator Semantics](concepts/execution-and-simulator-semantics.md):
     how the simulator answers orders and models latency.
-  - [Simulator Fill Model](concepts/simulator-fill-model.md): queue position,
-    passive fills, and the level-venue queue estimate.
+    - [Simulator Fill Model](concepts/simulator-fill-model.md): queue
+      position, passive fills, and the level-venue queue estimate.
 
 ## How-To
 
@@ -98,8 +92,6 @@ How the system works, layer by layer from market data up to orders.
     and [risk and shutdown](architecture/prod-strategy-architecture.md#risk-and-shutdown-behavior).
   - [Live Deployment Design](architecture/live-deployment-design.md): services,
     the live stream, and its envelope.
-  - [Kuru Relay Order Entry](architecture/kuru-relay.md): how KURU2 orders
-    are signed and sent through Kuru Relay.
   - [Segment Index](architecture/segment-index.md): how finalized segments
     are registered, uploaded, and exported.
 - Running it:
@@ -107,6 +99,8 @@ How the system works, layer by layer from market data up to orders.
   - [Running Live Strategies](operations/live-strategies.md)
   - [Live Venues](operations/live-venues.md): per-venue setup, funding,
     and startup checks.
+    - [Kuru Relay Order Entry](architecture/kuru-relay.md): how KURU2 orders
+      are signed and sent through Kuru Relay.
   - [Tracking Production Strategies](operations/strategy-repo.md)
 - Market data operations:
   - [Live Recording Setup](operations/recorder-setup.md): recorder
@@ -124,10 +118,24 @@ How the system works, layer by layer from market data up to orders.
   and behavior.
 - [Instruments](reference/instruments.md)
 - [Instrument Metadata](reference/instrument-metadata.md)
+
+## Market Data Internals
+
+For adding a venue or changing a recorder, venue parser, or feed. Strategy
+and signal work does not need these.
+
+- [Recording](architecture/recording.md): how recorders write segments and
+  the live stream, and the contract every recorder keeps.
+- [Market Data Feeds](architecture/market-data-feeds.md): how a feed is
+  seeded, maintained, and recovered.
+- [Market Update Types](architecture/market-update-types.md): packets,
+  updates, and the per-venue mapping.
+- [Market Data Correctness](architecture/market-data-correctness.md): the
+  invariants every venue parser and recorder must hold.
 - [Market Data Storage And Replay Spec](reference/market-data-spec.md): wire
   formats, segment schemas, and the on-chain recording engine.
-- [Binance Streams](reference/binance-streams.md): every field on the Binance
-  streams and which the recorder keeps.
+  - [Binance Streams](reference/binance-streams.md): every field on the
+    Binance streams and which the recorder keeps.
 
 ## Analysis
 
