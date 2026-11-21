@@ -113,7 +113,7 @@ Segments recorded before a venue resolved its own markets have no
 `market_definition`. Those markets used to be named by a checked-in config,
 `crates/market_data/config/<venue>-market-data.json`. Those configs are
 deleted. A one-time migration,
-[`scripts/market_data/write_market_sidecars.py`](../operations/market-sidecar-migration.md),
+`scripts/market_data/write_market_sidecars.py`,
 wrote what each config said about each market directory into a sidecar
 beside its segments, `legacy-market.json`. Sidecars are the only place these
 legacy market facts live. Do not add a new one by hand: a market recorded
@@ -159,6 +159,20 @@ precisions); every other venue needs only the market directory's name.
 A copy of the archive needs the sidecars too. Prefetch
 (`signal_sampling/cloud_prefetch.py`, through `market_data/sync.py`) fetches a
 market directory's sidecar with the segments it downloads.
+
+The script stays for two cases. Both read the retired configs from the
+revision before the commit that deleted them (`--config-rev`), and both
+should run with `--dry-run` first:
+
+- A local market-data root fetched before the migration has its segments but
+  no sidecars, and prefetch will not fetch them. Run the script over it with
+  `--market-data-root`.
+- A market directory that spool ingestion or the catalog build reports as
+  unresolved needs its sidecar written. The script reports such directories
+  under `unmapped`, and never overwrites a sidecar that differs (it reports
+  it under `conflicts` and exits 1). The uploader copies segments, not
+  sidecars, so copy a new sidecar to the bucket by hand with
+  `rclone copy --include '*/legacy-market.json' --ignore-existing`.
 
 ## Quantity units
 

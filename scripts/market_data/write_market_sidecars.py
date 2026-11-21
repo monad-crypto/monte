@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """Write `legacy-market.json` sidecars into market directories; see
 src/algo_trading/market_data/market_sidecars.py and
-docs/operations/market-sidecar-migration.md."""
+docs/architecture/market-definitions.md
+("Older segments: sidecars")."""
 from __future__ import annotations
 
 import sys

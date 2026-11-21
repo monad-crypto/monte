@@ -24,7 +24,8 @@ Any other is reported as unmapped.
 Idempotent: a sidecar already holding the same content is left alone, and a
 different one is never overwritten but reported as a conflict.
 
-See docs/operations/market-sidecar-migration.md.
+See docs/architecture/market-definitions.md
+("Older segments: sidecars").
 """
 
 from __future__ import annotations

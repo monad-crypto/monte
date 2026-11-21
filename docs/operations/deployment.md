@@ -259,8 +259,8 @@ recorder's `instruments` and backfill the range it covers.
 - A segment's market comes from the `market_definition` its header carries,
   else from its market directory's sidecar (`legacy-market.json`), written
   for segments recorded before their venue wrote definitions; see
-  [Market Sidecar Migration](market-sidecar-migration.md). No checked-in
-  config is read.
+  [Older segments: sidecars](../architecture/market-definitions.md#older-segments-sidecars).
+  No checked-in config is read.
 - The importer never falls back to raw addresses, numeric IDs, or directory
   names as symbols, for any venue.
 - Spool ingestion logs the unresolved market directory and event path,
