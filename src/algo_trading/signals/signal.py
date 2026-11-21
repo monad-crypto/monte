@@ -5,6 +5,8 @@ import hashlib
 import json
 from typing import Any, Mapping, Sequence
 
+from algo_trading.market_data.venue_names import canonicalize_payload
+
 JsonObject = dict[str, Any]
 
 
@@ -27,6 +29,11 @@ class Signal:
 
     name: str
     params: Mapping[str, Any] = field(default_factory=dict)
+
+    def __post_init__(self) -> None:
+        # A renamed venue's old name (`KURU.MONUSDC`) is stored as its current
+        # one, so either name gives the same Signal and the same ID.
+        object.__setattr__(self, "params", canonicalize_payload(dict(self.params)))
 
     def __add__(self, other: object) -> object:
         return self._binary_expression("s0+s1", other)

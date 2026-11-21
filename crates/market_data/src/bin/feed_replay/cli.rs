@@ -142,7 +142,7 @@ mod tests {
     fn parse_args(extra: &[&str]) -> Args {
         let mut args = vec![
             "--instrument",
-            "KURU.MONUSDC",
+            "KURU1.MONUSDC",
             "--date",
             "2026-05-26",
             "--start-time",
@@ -180,7 +180,7 @@ mod tests {
     fn args_reject_feed_book() {
         let mut args = vec![
             "--instrument",
-            "KURU.MONUSDC",
+            "KURU1.MONUSDC",
             "--date",
             "2026-05-26",
             "--start-time",

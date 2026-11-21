@@ -43,7 +43,7 @@ class MarketDataAvailabilityTests(unittest.TestCase):
             window = select_available_window(
                 catalog_root=catalog_root,
                 instruments=(
-                    "KURU.XAUT0USDC",
+                    "KURU1.XAUT0USDC",
                     "BINANCE.XAUTUSDTP",
                     "OKX.XAUUSDTP",
                 ),
@@ -83,7 +83,7 @@ class MarketDataAvailabilityTests(unittest.TestCase):
             ):
                 select_available_window(
                     catalog_root=catalog_root,
-                    instruments=("KURU.XAUT0USDC", "BINANCE.XAUTUSDTP"),
+                    instruments=("KURU1.XAUT0USDC", "BINANCE.XAUTUSDTP"),
                     start_ns=base + 100,
                     end_ns=base + 300,
                 )
@@ -91,7 +91,7 @@ class MarketDataAvailabilityTests(unittest.TestCase):
     def test_manifest_relative_paths_cover_utc_days(self) -> None:
         self.assertEqual(
             manifest_relative_paths(
-                ("KURU.XAUT0USDC", "BINANCE.XAUTUSDTP"),
+                ("KURU1.XAUT0USDC", "BINANCE.XAUTUSDTP"),
                 start="2026-06-22T23:59:00Z",
                 end="2026-06-23T00:01:00Z",
             ),

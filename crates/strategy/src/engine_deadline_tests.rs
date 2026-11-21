@@ -19,7 +19,7 @@ fn engine() -> StrategyEngine {
               "id": "Quoter:test",
               "type": "Quoter",
               "valuation": "Midpoint:fair",
-              "instrument": "KURU.MONUSDC",
+              "instrument": "KURU1.MONUSDC",
               "quantity": 1000,
               "iterations_widen": 50,
               "iterations_max": 100,
@@ -32,7 +32,7 @@ fn engine() -> StrategyEngine {
           "signals": [
             {"id": "Midpoint:fair", "type": "Midpoint", "instrument": "REF.MONUSDC"}
           ],
-          "feeds": [{"instrument": "KURU.MONUSDC"}, {"instrument": "REF.MONUSDC"}],
+          "feeds": [{"instrument": "KURU1.MONUSDC"}, {"instrument": "REF.MONUSDC"}],
           "pnl_monitor_params": {
             "drawdown_reduce": 500,
             "drawdown_shutdown": 1500,
@@ -49,7 +49,7 @@ fn engine() -> StrategyEngine {
     )
     .unwrap();
     // Seeded empty, as a recorder's first snapshot can be, then built up.
-    for instrument in ["KURU.MONUSDC", "REF.MONUSDC"] {
+    for instrument in ["KURU1.MONUSDC", "REF.MONUSDC"] {
         engine.market_data.on_book_snapshot(BookSnapshot::new(
             0,
             instrument,
@@ -65,8 +65,8 @@ fn engine() -> StrategyEngine {
     for (instrument, side, price) in [
         ("REF.MONUSDC", Side::Buy, 99.0),
         ("REF.MONUSDC", Side::Sell, 101.0),
-        ("KURU.MONUSDC", Side::Buy, 99.0),
-        ("KURU.MONUSDC", Side::Sell, 101.0),
+        ("KURU1.MONUSDC", Side::Buy, 99.0),
+        ("KURU1.MONUSDC", Side::Sell, 101.0),
     ] {
         engine
             .on_market_data_packet(MarketDataPacket::book_update(

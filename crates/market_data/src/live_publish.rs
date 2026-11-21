@@ -679,7 +679,7 @@ mod tests {
     fn snapshot_order_ids_survive_a_publish_and_consume_round_trip() {
         let snapshot = BookSnapshot::new(
             7,
-            InstrumentId::from("KURU.MONUSDC"),
+            InstrumentId::from("KURU1.MONUSDC"),
             vec![FeedBookLevel::new(
                 1.0,
                 vec![BookOrder::new("11", 2.0), BookOrder::new("12", 3.0)],
@@ -723,7 +723,7 @@ mod tests {
             0.0,
         );
         let update = MarketDataUpdate::kuru_trade_order(
-            "KURU.XAUT0USDC",
+            "KURU1.XAUT0USDC",
             KuruTradeOrderUpdate {
                 order_book_update,
                 trade_update: TradeUpdate::new(timestamp, Side::Sell, 4032.41, 0.002),
@@ -951,7 +951,7 @@ mod tests {
                 "kuru",
                 "MONUSDC",
                 MarketDataUpdate::kuru_add_order(
-                    "KURU.MONUSDC",
+                    "KURU1.MONUSDC",
                     KuruSourceEventType::FlipOrderCreated,
                     KuruAddOrderUpdate {
                         order_book_update: order(Side::Buy, 0.0215, "123", 4.0),
@@ -972,7 +972,7 @@ mod tests {
                 "kuru",
                 "MONUSDC",
                 MarketDataUpdate::kuru_cancel_order(
-                    "KURU.MONUSDC",
+                    "KURU1.MONUSDC",
                     KuruCancelOrderUpdate {
                         order_book_update: order(Side::Sell, 0.0216, "125", 0.0),
                         order_id: 125,
@@ -989,7 +989,7 @@ mod tests {
                 "kuru",
                 "MONUSDC",
                 MarketDataUpdate::kuru_trade_order(
-                    "KURU.MONUSDC",
+                    "KURU1.MONUSDC",
                     KuruTradeOrderUpdate {
                         order_book_update: order(Side::Sell, 0.0216, "126", 1.5),
                         trade_update: trade(Side::Buy, 0.0216, 2.5),

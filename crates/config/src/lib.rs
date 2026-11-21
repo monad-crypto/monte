@@ -88,7 +88,8 @@ impl<'de> Deserialize<'de> for VenueConfig {
             .as_str()
             .ok_or_else(|| de::Error::custom("venue.type: must be a string"))?;
         match venue_type {
-            "Kuru" => {
+            // "Kuru" is the type's name before the venue became KURU1.
+            "Kuru1" | "Kuru" => {
                 let config = serde_json::from_value(Value::Object(object.clone()))
                     .map_err(de::Error::custom)?;
                 Ok(Self::Kuru(config))
@@ -133,7 +134,7 @@ impl VenueConfig {
 
     pub fn venue_type(&self) -> &'static str {
         match self {
-            Self::Kuru(_) => "Kuru",
+            Self::Kuru(_) => "Kuru1",
             Self::Kuru2(_) => "Kuru2",
             Self::Crystal(_) => "Crystal",
             Self::HelloTrade(_) => "HelloTrade",

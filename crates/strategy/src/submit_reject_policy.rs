@@ -428,7 +428,7 @@ mod tests {
     fn submit(side: Side, price: f64, quantity: f64) -> OrderIntent {
         OrderIntent::SubmitLimit {
             actor_id: ActorId::from("Quoter:q"),
-            instrument: InstrumentId::from("KURU.XAUT0USDC"),
+            instrument: InstrumentId::from("KURU1.XAUT0USDC"),
             side,
             price,
             quantity,
@@ -439,7 +439,7 @@ mod tests {
     fn modify(side: Side, price: f64, quantity: f64) -> OrderIntent {
         OrderIntent::ModifyLimit {
             actor_id: ActorId::from("Quoter:q"),
-            instrument: InstrumentId::from("KURU.XAUT0USDC"),
+            instrument: InstrumentId::from("KURU1.XAUT0USDC"),
             side,
             price,
             quantity,
@@ -452,7 +452,7 @@ mod tests {
             .apply_intents(
                 [OrderIntent::SubmitLimit {
                     actor_id: ActorId::from("Quoter:q"),
-                    instrument: InstrumentId::from("KURU.XAUT0USDC"),
+                    instrument: InstrumentId::from("KURU1.XAUT0USDC"),
                     side,
                     price,
                     quantity,

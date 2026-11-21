@@ -20,7 +20,7 @@ use std::fs;
 fn multi_instrument_simulator_routes_requests_by_instrument() {
     let mut simulator = MultiInstrumentOrderBookExchangeSimulator::new(vec![
         (
-            InstrumentId::from("KURU.MONUSDC"),
+            InstrumentId::from("KURU1.MONUSDC"),
             OrderBookExchangeSimulatorConfig::new(1, 0),
         ),
         (
@@ -31,7 +31,7 @@ fn multi_instrument_simulator_routes_requests_by_instrument() {
     .unwrap();
 
     simulator
-        .submit(submit_request("kuru-1", "KURU.MONUSDC", Side::Buy))
+        .submit(submit_request("kuru-1", "KURU1.MONUSDC", Side::Buy))
         .unwrap();
     simulator
         .submit(submit_request("perpl-1", "PERPL.MONAUSDP", Side::Sell))
@@ -104,7 +104,7 @@ fn submitted_order_reanchors_when_attached_real_order_cancels() {
     let mut simulator = simulator(0, 0);
     simulator.on_book_snapshot(&BookSnapshot::new(
         0,
-        "KURU.MONUSDC",
+        "KURU1.MONUSDC",
         vec![FeedBookLevel::new(
             100.0,
             vec![BookOrder::new("real-a", 3.0), BookOrder::new("real-b", 4.0)],
@@ -130,7 +130,7 @@ fn submitted_order_reanchors_when_attached_real_order_cancels() {
     );
 
     simulator.on_order_book_update(
-        &InstrumentId::from("KURU.MONUSDC"),
+        &InstrumentId::from("KURU1.MONUSDC"),
         &OrderBookUpdate::new(
             BookUpdate::new(2, Side::Buy, 100.0, 7.0, 3.0),
             "real-b",
@@ -146,7 +146,7 @@ fn submitted_order_reanchors_when_attached_real_order_cancels() {
     );
 
     simulator.on_order_book_update(
-        &InstrumentId::from("KURU.MONUSDC"),
+        &InstrumentId::from("KURU1.MONUSDC"),
         &OrderBookUpdate::new(
             BookUpdate::new(3, Side::Buy, 100.0, 3.0, 0.0),
             "real-a",
@@ -176,7 +176,7 @@ fn front_order_fills_from_trade_without_creating_market_data() {
     simulator.poll_order_events();
 
     simulator.on_trade_update(
-        &InstrumentId::from("KURU.MONUSDC"),
+        &InstrumentId::from("KURU1.MONUSDC"),
         &TradeUpdate::new(2, Side::Buy, 101.0, 4.0),
     );
 
@@ -220,7 +220,7 @@ fn passive_order_fills_when_trade_prints_through_its_price() {
     simulator.poll_order_events();
 
     simulator.on_trade_update(
-        &InstrumentId::from("KURU.MONUSDC"),
+        &InstrumentId::from("KURU1.MONUSDC"),
         &TradeUpdate::new(2, Side::Buy, 101.0, 4.0),
     );
 
@@ -264,7 +264,7 @@ fn trade_through_fills_best_price_first_up_to_the_trade_quantity() {
     simulator.poll_events();
 
     simulator.on_trade_update(
-        &InstrumentId::from("KURU.MONUSDC"),
+        &InstrumentId::from("KURU1.MONUSDC"),
         &TradeUpdate::new(2, Side::Buy, 101.0, 4.0),
     );
     assert_eq!(
@@ -273,7 +273,7 @@ fn trade_through_fills_best_price_first_up_to_the_trade_quantity() {
     );
 
     simulator.on_trade_update(
-        &InstrumentId::from("KURU.MONUSDC"),
+        &InstrumentId::from("KURU1.MONUSDC"),
         &TradeUpdate::new(3, Side::Buy, 101.0, 4.0),
     );
     assert_eq!(
@@ -297,7 +297,7 @@ fn trade_through_and_same_price_fills_share_the_trade_quantity() {
     simulator.poll_order_events();
 
     simulator.on_trade_update(
-        &InstrumentId::from("KURU.MONUSDC"),
+        &InstrumentId::from("KURU1.MONUSDC"),
         &TradeUpdate::new(2, Side::Buy, 101.0, 4.0),
     );
     assert_eq!(
@@ -332,7 +332,7 @@ fn order_trade_through_leaves_nothing_for_our_order_at_the_trade_price() {
 #[test]
 fn fill_event_waits_for_positive_fill_delta() {
     let mut simulator = OrderBookExchangeSimulator::new(
-        "KURU.MONUSDC",
+        "KURU1.MONUSDC",
         OrderBookExchangeSimulatorConfig::new(0, 0).with_fill_delta_vs_md_ms(5),
     );
     let local_order_id = InternalOrderId::from("local-1");
@@ -346,7 +346,7 @@ fn fill_event_waits_for_positive_fill_delta() {
     simulator.poll_order_events();
 
     simulator.on_trade_update(
-        &InstrumentId::from("KURU.MONUSDC"),
+        &InstrumentId::from("KURU1.MONUSDC"),
         &TradeUpdate::new(2, Side::Buy, 101.0, 10.0),
     );
 
@@ -413,7 +413,7 @@ fn negative_fill_delta_requires_request_latencies_at_least_lookahead() {
 #[test]
 fn fill_event_timestamp_allows_negative_fill_delta_after_acceptance() {
     let mut simulator = OrderBookExchangeSimulator::new(
-        "KURU.MONUSDC",
+        "KURU1.MONUSDC",
         OrderBookExchangeSimulatorConfig::new(5, 5).with_fill_delta_vs_md_ms(-5),
     );
     let local_order_id = InternalOrderId::from("local-1");
@@ -425,7 +425,7 @@ fn fill_event_timestamp_allows_negative_fill_delta_after_acceptance() {
         .unwrap();
 
     simulator.on_trade_update(
-        &InstrumentId::from("KURU.MONUSDC"),
+        &InstrumentId::from("KURU1.MONUSDC"),
         &TradeUpdate::new(5_000_002, Side::Buy, 101.0, 10.0),
     );
 
@@ -501,7 +501,7 @@ fn same_price_trade_is_eaten_by_simulated_orders_before_traded_real_order() {
     assert!(simulator.live_order(&order_1).is_none());
 
     simulator.on_order_book_update(
-        &InstrumentId::from("KURU.MONUSDC"),
+        &InstrumentId::from("KURU1.MONUSDC"),
         &OrderBookUpdate::new(BookUpdate::new(7, Side::Sell, 100.0, 7.0, 5.0), "B", 0.0),
     );
     simulator.on_market_data_update(&kuru_trade_order_update(8, Side::Buy, 100.0, 1.0, "A", 0.0));
@@ -531,7 +531,7 @@ fn crossing_submit_matches_resting_orders_at_resting_price_and_caps_liquidity() 
     let mut simulator = simulator(0, 0);
     simulator.on_book_snapshot(&BookSnapshot::new(
         0,
-        "KURU.MONUSDC",
+        "KURU1.MONUSDC",
         Vec::<FeedBookLevel>::new(),
         vec![FeedBookLevel::new(
             100.0,
@@ -570,7 +570,7 @@ fn crossing_submit_matches_resting_orders_at_resting_price_and_caps_liquidity() 
     assert!(simulator.live_order(&first).is_none());
 
     simulator.on_order_book_update(
-        &InstrumentId::from("KURU.MONUSDC"),
+        &InstrumentId::from("KURU1.MONUSDC"),
         &OrderBookUpdate::new(
             BookUpdate::new(2, Side::Sell, 100.0, 3.0, 3.0),
             "real-a",
@@ -610,7 +610,7 @@ fn crossing_submit_matches_resting_orders_at_resting_price_and_caps_liquidity() 
     assert!(simulator.real_queue(Side::Sell, 100.0).is_empty());
 
     simulator.on_order_book_update(
-        &InstrumentId::from("KURU.MONUSDC"),
+        &InstrumentId::from("KURU1.MONUSDC"),
         &OrderBookUpdate::new(
             BookUpdate::new(4, Side::Sell, 100.0, 3.0, 3.0),
             "real-a",
@@ -641,7 +641,7 @@ fn post_only_submit_rejects_instead_of_crossing_resting_liquidity() {
     let mut simulator = simulator(0, 0);
     simulator.on_book_snapshot(&BookSnapshot::new(
         0,
-        "KURU.MONUSDC",
+        "KURU1.MONUSDC",
         Vec::<FeedBookLevel>::new(),
         vec![FeedBookLevel::new(
             100.0,
@@ -655,7 +655,7 @@ fn post_only_submit_rejects_instead_of_crossing_resting_liquidity() {
             timestamp: 1,
             internal_order_id: local_order_id.clone(),
             actor_id: ActorId::from("Quoter:q1"),
-            instrument: InstrumentId::from("KURU.MONUSDC"),
+            instrument: InstrumentId::from("KURU1.MONUSDC"),
             side: Side::Buy,
             order_type: OrderType::Limit,
             time_in_force: TimeInForce::Gtc,
@@ -890,7 +890,7 @@ fn post_only_submit_reports_crossing_simulated_only_liquidity() {
             timestamp: 4,
             internal_order_id: post_only_order_id.clone(),
             actor_id: ActorId::from("Quoter:q1"),
-            instrument: InstrumentId::from("KURU.MONUSDC"),
+            instrument: InstrumentId::from("KURU1.MONUSDC"),
             side: Side::Buy,
             order_type: OrderType::Limit,
             time_in_force: TimeInForce::Gtc,
@@ -919,7 +919,7 @@ fn ioc_submit_crosses_real_liquidity_and_expires_unfilled_remainder() {
     let mut simulator = simulator(0, 0);
     simulator.on_book_snapshot(&BookSnapshot::new(
         0,
-        "KURU.MONUSDC",
+        "KURU1.MONUSDC",
         Vec::<FeedBookLevel>::new(),
         vec![FeedBookLevel::new(
             100.0,
@@ -933,7 +933,7 @@ fn ioc_submit_crosses_real_liquidity_and_expires_unfilled_remainder() {
             timestamp: 1,
             internal_order_id: local_order_id.clone(),
             actor_id: ActorId::from("Aggressor:a1"),
-            instrument: InstrumentId::from("KURU.MONUSDC"),
+            instrument: InstrumentId::from("KURU1.MONUSDC"),
             side: Side::Buy,
             order_type: OrderType::Ioc,
             time_in_force: TimeInForce::Ioc,
@@ -999,7 +999,7 @@ fn writes_order_and_fill_csv_logs() {
     simulator.poll_order_events();
 
     simulator.on_trade_update(
-        &InstrumentId::from("KURU.MONUSDC"),
+        &InstrumentId::from("KURU1.MONUSDC"),
         &TradeUpdate::new(2, Side::Buy, 101.0, 4.0),
     );
 
@@ -1065,7 +1065,7 @@ fn cancel_accepts_when_market_data_reaches_cancel_latency() {
 fn cancel_of_a_filled_order_is_rejected_as_already_filled() {
     let mut simulator = simulator_with_resting_bid(0);
     simulator.on_trade_update(
-        &InstrumentId::from("KURU.MONUSDC"),
+        &InstrumentId::from("KURU1.MONUSDC"),
         &TradeUpdate::new(2, Side::Sell, 100.0, 10.0),
     );
     simulator.poll_order_events();
@@ -1120,7 +1120,7 @@ fn replace_request(timestamp: Timestamp, price: f64, post_only: bool) -> Replace
             internal_order_id: InternalOrderId::from("local-1"),
             venue_order_id: Some(VenueOrderId::from("sim-1")),
             actor_id: ActorId::from("Actor:test"),
-            instrument: InstrumentId::from("KURU.MONUSDC"),
+            instrument: InstrumentId::from("KURU1.MONUSDC"),
             side: Side::Buy,
         },
         submit: SubmitOrderRequest {
@@ -1129,7 +1129,7 @@ fn replace_request(timestamp: Timestamp, price: f64, post_only: bool) -> Replace
             price,
             quantity: 4.0,
             post_only,
-            ..submit_request("local-2", "KURU.MONUSDC", Side::Buy)
+            ..submit_request("local-2", "KURU1.MONUSDC", Side::Buy)
         },
     }
 }
@@ -1182,7 +1182,7 @@ fn replace_of_a_filled_order_rejects_only_the_new_order() {
     simulator.replace(replace_request(10, 99.5, false)).unwrap();
     // The parent fills while the replace is in flight.
     simulator.on_trade_update(
-        &InstrumentId::from("KURU.MONUSDC"),
+        &InstrumentId::from("KURU1.MONUSDC"),
         &TradeUpdate::new(2_000_000, Side::Sell, 100.0, 10.0),
     );
     simulator.advance_to(5_000_010);
@@ -1227,7 +1227,7 @@ fn fill_leaving_only_float_noise_reports_the_whole_order() {
     let trade_size = 6.324 / 0.02108;
     assert!(trade_size < 300.0);
     simulator.on_trade_update(
-        &InstrumentId::from("KURU.MONUSDC"),
+        &InstrumentId::from("KURU1.MONUSDC"),
         &TradeUpdate::new(2, Side::Sell, 0.02108, trade_size),
     );
 
@@ -1248,7 +1248,7 @@ fn post_only_replace_that_would_cross_leaves_the_parent_resting() {
     let mut simulator = simulator_with_resting_bid(0);
     simulator.on_book_snapshot(&BookSnapshot::new(
         2,
-        "KURU.MONUSDC",
+        "KURU1.MONUSDC",
         Vec::<FeedBookLevel>::new(),
         vec![FeedBookLevel::new(
             101.0,
@@ -1290,7 +1290,7 @@ fn post_only_replace_that_would_cross_leaves_the_parent_resting() {
 #[test]
 fn cancel_of_the_new_order_before_its_replace_arrives_cancels_both() {
     let mut simulator = OrderBookExchangeSimulator::new(
-        "KURU.MONUSDC",
+        "KURU1.MONUSDC",
         OrderBookExchangeSimulatorConfig::new(0, 1).with_modify_latency_to_md_ms(5),
     );
     simulator
@@ -1343,7 +1343,7 @@ fn market_data_update_entrypoint_processes_order_stream() {
     let mut simulator = simulator(0, 0);
     simulator.on_market_data_update(&MarketDataUpdate::book_snapshot(BookSnapshot::new(
         1,
-        "KURU.MONUSDC",
+        "KURU1.MONUSDC",
         vec![FeedBookLevel::new(
             100.0,
             vec![BookOrder::new("real-a", 3.0)],
@@ -1377,7 +1377,7 @@ fn simulator(
     cancel_latency_to_md_ms: u64,
 ) -> OrderBookExchangeSimulator {
     OrderBookExchangeSimulator::new(
-        "KURU.MONUSDC",
+        "KURU1.MONUSDC",
         OrderBookExchangeSimulatorConfig::new(submit_latency_to_md_ms, cancel_latency_to_md_ms),
     )
 }
@@ -1410,7 +1410,7 @@ fn add_real_order(
     quantity: f64,
 ) {
     simulator.on_order_book_update(
-        &InstrumentId::from("KURU.MONUSDC"),
+        &InstrumentId::from("KURU1.MONUSDC"),
         &OrderBookUpdate::new(
             BookUpdate::new(timestamp, side, price, 0.0, quantity),
             order_id,
@@ -1429,7 +1429,7 @@ fn kuru_trade_order_update(
 ) -> MarketDataUpdate {
     let maker_side = opposite_side(taker_side);
     MarketDataUpdate::kuru_trade_order(
-        "KURU.MONUSDC",
+        "KURU1.MONUSDC",
         KuruTradeOrderUpdate {
             order_book_update: OrderBookUpdate::new(
                 BookUpdate::new(timestamp, maker_side, price, 0.0, order_qty_after),
@@ -1456,7 +1456,7 @@ fn kuru_trade_order_update(
 #[test]
 fn venue_priority_change_moves_real_order_behind_simulated_order() {
     let mut simulator = simulator(0, 0);
-    let instrument = InstrumentId::from("KURU.MONUSDC");
+    let instrument = InstrumentId::from("KURU1.MONUSDC");
     let mut real = OrderBookUpdate::new(
         BookUpdate::new(1, Side::Sell, 100.0, 0.0, 10.0),
         "real",

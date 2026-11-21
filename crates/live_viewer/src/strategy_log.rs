@@ -202,7 +202,7 @@ pub(crate) fn format_entry(entry: &StrategyLogEntry) -> String {
     }
 }
 
-/// `KURU.MONUSDC` -> (`MON`, `USDC`); perpetuals drop their trailing `P`.
+/// `KURU1.MONUSDC` -> (`MON`, `USDC`); perpetuals drop their trailing `P`.
 pub(crate) fn split_symbol(instrument: &str) -> (String, String) {
     let symbol = instrument.rsplit('.').next().unwrap_or(instrument);
     for candidate in [symbol, symbol.strip_suffix('P').unwrap_or(symbol)] {
@@ -235,7 +235,7 @@ mod tests {
             timestamp_ns: 1,
             kind: kind.to_owned(),
             internal_order_id: Some("Strategy:test|Quoter:q1|buy|1".to_owned()),
-            instrument: Some("KURU.MONUSDC".to_owned()),
+            instrument: Some("KURU1.MONUSDC".to_owned()),
             side: Some(side.to_owned()),
             price: Some(price),
             quantity: Some(quantity),
@@ -327,14 +327,14 @@ mod tests {
         // A feed repairing its book is a warning, which "Errors only" keeps.
         let warn = StrategyLogEntry {
             message: Some(
-                "feed KURU.MONUSDC removed 1 stale bid (20 at 0.0215) crossed by a trade at 0.0213"
+                "feed KURU1.MONUSDC removed 1 stale bid (20 at 0.0215) crossed by a trade at 0.0213"
                     .to_owned(),
             ),
             ..entry("warn", "", 0.0, 0.0)
         };
         assert_eq!(
             format_entry(&warn),
-            "WARN feed KURU.MONUSDC removed 1 stale bid (20 at 0.0215) crossed by a trade at 0.0213"
+            "WARN feed KURU1.MONUSDC removed 1 stale bid (20 at 0.0215) crossed by a trade at 0.0213"
         );
         assert_eq!(entry_level("info"), "info");
         assert_eq!(entry_level("warn"), "warn");
@@ -344,9 +344,9 @@ mod tests {
     #[test]
     fn splits_spot_and_perp_symbols() {
         let split = |instrument| split_symbol(instrument);
-        assert_eq!(split("KURU.MONUSDC"), ("MON".into(), "USDC".into()));
-        assert_eq!(split("KURU.AUSDUSDC"), ("AUSD".into(), "USDC".into()));
-        assert_eq!(split("KURU.XAUT0USDC"), ("XAUT0".into(), "USDC".into()));
+        assert_eq!(split("KURU1.MONUSDC"), ("MON".into(), "USDC".into()));
+        assert_eq!(split("KURU1.AUSDUSDC"), ("AUSD".into(), "USDC".into()));
+        assert_eq!(split("KURU1.XAUT0USDC"), ("XAUT0".into(), "USDC".into()));
         assert_eq!(split("PERPL.BTCAUSDP"), ("BTC".into(), "AUSD".into()));
         assert_eq!(split("BINANCE.ETHUSDTP"), ("ETH".into(), "USDT".into()));
         assert_eq!(split("COINBASE.BTCUSD"), ("BTC".into(), "USD".into()));

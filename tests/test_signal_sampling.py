@@ -184,18 +184,18 @@ class SignalSamplingSpecTests(unittest.TestCase):
         )
 
     def test_single_input_expression_readable_str_expands_inline(self) -> None:
-        instr = "KURU.MONUSDC"
+        instr = "KURU1.MONUSDC"
         signal = Expression("s0 != 0", [TradeAttrImpulse(instr, "quantity")])
 
         self.assertEqual(
             signal.readable_str(expand=True),
-            "Expression(s0 != 0, s0=TradeAttrImpulse(KURU.MONUSDC, quantity))",
+            "Expression(s0 != 0, s0=TradeAttrImpulse(KURU1.MONUSDC, quantity))",
         )
 
     def test_single_input_expression_readable_str_keeps_nested_child_expanded(
         self,
     ) -> None:
-        instr = "KURU.MONUSDC"
+        instr = "KURU1.MONUSDC"
         signal = Expression(
             "s0 != 0",
             [PreviousPacket(TradeAttrImpulse(instr, "quantity"))],
@@ -207,13 +207,13 @@ class SignalSamplingSpecTests(unittest.TestCase):
                 [
                     "Expression(s0 != 0)",
                     "  s0: PreviousPacket(input=TradeAttrImpulse)",
-                    "    input: TradeAttrImpulse(KURU.MONUSDC, quantity)",
+                    "    input: TradeAttrImpulse(KURU1.MONUSDC, quantity)",
                 ]
             ),
         )
 
     def test_signal_readable_str_labels_previous_packet_input(self) -> None:
-        instr = "KURU.MONUSDC"
+        instr = "KURU1.MONUSDC"
         signal = Expression(
             "s0+s1",
             [
@@ -227,9 +227,9 @@ class SignalSamplingSpecTests(unittest.TestCase):
             "\n".join(
                 [
                     "Expression(s0+s1)",
-                    "  s0: Midpoint(KURU.MONUSDC)",
+                    "  s0: Midpoint(KURU1.MONUSDC)",
                     "  s1: PreviousPacket(input=TradeAttrImpulse)",
-                    "    input: TradeAttrImpulse(KURU.MONUSDC, price)",
+                    "    input: TradeAttrImpulse(KURU1.MONUSDC, price)",
                 ]
             ),
         )
@@ -473,49 +473,49 @@ class SignalSamplingSpecTests(unittest.TestCase):
             PriceForRestingQuantity("COINBASE.MONUSD", max_depth_bps=25, max_size=0)
 
     def test_market_data_counter_serializes_mode_and_instrument(self) -> None:
-        signal = MarketDataCounter("KURU.MONUSDC", "packets")
+        signal = MarketDataCounter("KURU1.MONUSDC", "packets")
 
         payload = signal.to_json()
 
         self.assertEqual(payload["id"], signal.id)
         self.assertTrue(payload["id"].startswith("MarketDataCounter:"))
         self.assertEqual(payload["type"], "MarketDataCounter")
-        self.assertEqual(payload["instrument"], "KURU.MONUSDC")
+        self.assertEqual(payload["instrument"], "KURU1.MONUSDC")
         self.assertEqual(payload["mode"], "packets")
-        self.assertEqual(signal.required_instruments, {"KURU.MONUSDC"})
-        self.assertEqual(MarketDataCounter("KURU.MONUSDC", "updates").mode, "updates")
+        self.assertEqual(signal.required_instruments, {"KURU1.MONUSDC"})
+        self.assertEqual(MarketDataCounter("KURU1.MONUSDC", "updates").mode, "updates")
         with self.assertRaisesRegex(ValueError, "mode"):
-            MarketDataCounter("KURU.MONUSDC", "events")
+            MarketDataCounter("KURU1.MONUSDC", "events")
 
     def test_trade_packet_accumulator_impulse_serializes_attr_and_instrument(self) -> None:
-        signal = TradePacketAccumulatorImpulse("KURU.MONUSDC", "signed_quantity")
+        signal = TradePacketAccumulatorImpulse("KURU1.MONUSDC", "signed_quantity")
 
         payload = signal.to_json()
 
         self.assertEqual(payload["id"], signal.id)
         self.assertTrue(payload["id"].startswith("TradePacketAccumulatorImpulse:"))
         self.assertEqual(payload["type"], "TradePacketAccumulatorImpulse")
-        self.assertEqual(payload["instrument"], "KURU.MONUSDC")
+        self.assertEqual(payload["instrument"], "KURU1.MONUSDC")
         self.assertEqual(payload["attr"], "signed_quantity")
-        self.assertEqual(signal.required_instruments, {"KURU.MONUSDC"})
+        self.assertEqual(signal.required_instruments, {"KURU1.MONUSDC"})
         self.assertEqual(
-            TradePacketAccumulatorImpulse("KURU.MONUSDC", "count").attr,
+            TradePacketAccumulatorImpulse("KURU1.MONUSDC", "count").attr,
             "count",
         )
         self.assertEqual(
-            TradePacketAccumulatorImpulse("KURU.MONUSDC", "quantity").attr,
+            TradePacketAccumulatorImpulse("KURU1.MONUSDC", "quantity").attr,
             "quantity",
         )
         self.assertEqual(
-            TradePacketAccumulatorImpulse("KURU.MONUSDC", "average_price").attr,
+            TradePacketAccumulatorImpulse("KURU1.MONUSDC", "average_price").attr,
             "average_price",
         )
         with self.assertRaisesRegex(ValueError, "attr"):
-            TradePacketAccumulatorImpulse("KURU.MONUSDC", "price")
+            TradePacketAccumulatorImpulse("KURU1.MONUSDC", "price")
 
     def test_hold_signal_serializes_dependencies(self) -> None:
-        trade_price = TradeAttrImpulse("KURU.MONUSDC", "price")
-        trade_quantity = TradeAttrImpulse("KURU.MONUSDC", "quantity")
+        trade_price = TradeAttrImpulse("KURU1.MONUSDC", "price")
+        trade_quantity = TradeAttrImpulse("KURU1.MONUSDC", "quantity")
         signal = Hold(trade_price, trade_quantity)
 
         payload = signal.to_json()
@@ -526,10 +526,10 @@ class SignalSamplingSpecTests(unittest.TestCase):
         self.assertEqual(payload["input_signal"], trade_price.id)
         self.assertEqual(payload["update_signal"], trade_quantity.id)
         self.assertEqual(signal.dependencies(), [trade_price, trade_quantity])
-        self.assertEqual(signal.required_instruments, {"KURU.MONUSDC"})
+        self.assertEqual(signal.required_instruments, {"KURU1.MONUSDC"})
 
     def test_previous_packet_signal_serializes_dependency(self) -> None:
-        packet_quantity = TradePacketAccumulatorImpulse("KURU.MONUSDC", "quantity")
+        packet_quantity = TradePacketAccumulatorImpulse("KURU1.MONUSDC", "quantity")
         signal = PreviousPacket(packet_quantity)
 
         payload = signal.to_json()
@@ -539,10 +539,10 @@ class SignalSamplingSpecTests(unittest.TestCase):
         self.assertEqual(payload["type"], "PreviousPacket")
         self.assertEqual(payload["input_signal"], packet_quantity.id)
         self.assertEqual(signal.dependencies(), [packet_quantity])
-        self.assertEqual(signal.required_instruments, {"KURU.MONUSDC"})
+        self.assertEqual(signal.required_instruments, {"KURU1.MONUSDC"})
 
     def test_accumulator_serializes_signal_refs_and_optional_reset(self) -> None:
-        input_signal = TradePacketAccumulatorImpulse("KURU.MONUSDC", "signed_quantity")
+        input_signal = TradePacketAccumulatorImpulse("KURU1.MONUSDC", "signed_quantity")
         accumulator = Accumulator(input_signal, input_signal)
 
         payload = accumulator.to_json()
@@ -553,7 +553,7 @@ class SignalSamplingSpecTests(unittest.TestCase):
         self.assertEqual(payload["snap_signal"], input_signal.id)
         self.assertIsNone(payload["reset_signal"])
         self.assertEqual(accumulator.dependencies(), [input_signal])
-        self.assertEqual(accumulator.required_instruments, {"KURU.MONUSDC"})
+        self.assertEqual(accumulator.required_instruments, {"KURU1.MONUSDC"})
 
         reset_signal = Constant(0)
         with_reset = Accumulator(input_signal, input_signal, reset_signal)
@@ -627,7 +627,7 @@ class SignalSamplingSpecTests(unittest.TestCase):
     def test_constructor_backed_properties_are_available(self) -> None:
         price_for_size = PriceForSize("COINBASE.MONUSD", 1000, metric="ask")
         price_for_notional = PriceForNotional("COINBASE.MONUSD", 5000, metric="bid")
-        book_field = BookField("KURU.MONUSDC", "ask", "quantity", level=2)
+        book_field = BookField("KURU1.MONUSDC", "ask", "quantity", level=2)
         clock = ClockSampler(interval_ms=250)
         midpoint = Midpoint("COINBASE.MONUSD")
         time_lookahead = TimeLookahead(midpoint, seconds=1.5)
@@ -646,7 +646,7 @@ class SignalSamplingSpecTests(unittest.TestCase):
             "COINBASE.MONUSD",
             length=4,
         )
-        volume_lookahead = VolumeLookahead(midpoint, "KURU.MONUSDC", 10_000)
+        volume_lookahead = VolumeLookahead(midpoint, "KURU1.MONUSDC", 10_000)
         clock_signal = Constant(1.0)
         threshold = Constant(0.01)
         signal_lookahead = SignalLookahead(midpoint, clock_signal, threshold)
@@ -668,7 +668,7 @@ class SignalSamplingSpecTests(unittest.TestCase):
         self.assertEqual(bbo_quantity_lookahead.signal, midpoint)
         self.assertEqual(bbo_quantity_lookahead.instrument, "COINBASE.MONUSD")
         self.assertEqual(bbo_quantity_lookahead.length, 4)
-        self.assertEqual(volume_lookahead.instrument, "KURU.MONUSDC")
+        self.assertEqual(volume_lookahead.instrument, "KURU1.MONUSDC")
         self.assertEqual(volume_lookahead.volume, 10_000)
         self.assertEqual(signal_lookahead.observation_signal, midpoint)
         self.assertEqual(signal_lookahead.clock_signal, clock_signal)
@@ -814,7 +814,7 @@ class SignalSamplingSpecTests(unittest.TestCase):
     def test_builtin_signals_declare_required_instruments(self) -> None:
         coinbase = PriceForSize("COINBASE.MONUSD", 10000)
         okx = Midpoint("OKX.MONUSDT")
-        kuru_trade = TradeAttrImpulse("KURU.MONUSDC", "signed_quantity")
+        kuru_trade = TradeAttrImpulse("KURU1.MONUSDC", "signed_quantity")
         clock = Constant(1.0)
         length = Constant(3.0)
 
@@ -822,14 +822,14 @@ class SignalSamplingSpecTests(unittest.TestCase):
             (coinbase, {"COINBASE.MONUSD"}),
             (Invalid(), set()),
             (okx, {"OKX.MONUSDT"}),
-            (BookField("KURU.MONUSDC", "bid", "price"), {"KURU.MONUSDC"}),
-            (BlockchainAttr("KURU.MONUSDC", "BlockNumber"), {"KURU.MONUSDC"}),
-            (BlockchainAttr("KURU.MONUSDC", "TransactionHash"), {"KURU.MONUSDC"}),
-            (kuru_trade, {"KURU.MONUSDC"}),
+            (BookField("KURU1.MONUSDC", "bid", "price"), {"KURU1.MONUSDC"}),
+            (BlockchainAttr("KURU1.MONUSDC", "BlockNumber"), {"KURU1.MONUSDC"}),
+            (BlockchainAttr("KURU1.MONUSDC", "TransactionHash"), {"KURU1.MONUSDC"}),
+            (kuru_trade, {"KURU1.MONUSDC"}),
             (clock, set()),
             (
                 Cond(coinbase, okx, kuru_trade),
-                {"COINBASE.MONUSD", "OKX.MONUSDT", "KURU.MONUSDC"},
+                {"COINBASE.MONUSD", "OKX.MONUSDT", "KURU1.MONUSDC"},
             ),
             (
                 Expression("a + b", [coinbase, okx]),
@@ -961,7 +961,7 @@ class SignalSamplingSpecTests(unittest.TestCase):
     def test_generic_signal_and_nested_signal_serialize(self) -> None:
         okx = Midpoint("OKX.MONUSDT")
         coinbase = PriceForSize("COINBASE.MONUSD", 10000)
-        kuru = Midpoint("KURU.MONUSDC")
+        kuru = Midpoint("KURU1.MONUSDC")
         linear = LinearCombination(
             weights=[0.75, 0.25],
             signals=[coinbase, kuru],
@@ -973,7 +973,7 @@ class SignalSamplingSpecTests(unittest.TestCase):
 
         self.assertEqual(
             custom.required_instruments,
-            {"OKX.MONUSDT", "COINBASE.MONUSD", "KURU.MONUSDC"},
+            {"OKX.MONUSDT", "COINBASE.MONUSD", "KURU1.MONUSDC"},
         )
         self.assertEqual(custom.instruments(), custom.required_instruments)
         self.assertEqual(custom.to_json()["signals"], [okx.id, linear.id])
@@ -999,13 +999,13 @@ class SignalSamplingSpecTests(unittest.TestCase):
         )
 
     def test_signal_sampling_can_select_outputs_separately_from_dependencies(self) -> None:
-        trade = TradeAttrImpulse("KURU.MONUSDC", "signed_quantity")
+        trade = TradeAttrImpulse("KURU1.MONUSDC", "signed_quantity")
         trade1 = LinearCombination(weights=[1.0], signals=[trade])
 
         payload = SignalSamplingSpec(
             signals=[trade1],
             output_signals=[trade1],
-            samplers=[TradeSampler(instrument="KURU.MONUSDC")],
+            samplers=[TradeSampler(instrument="KURU1.MONUSDC")],
         ).to_dict()
 
         self.assertEqual(
@@ -1129,7 +1129,7 @@ output_path.write_text("timestamp,value\\n1,2\\n")
             )
 
     def test_kuru_monusdc_bbo_csv_signal_sampling_uses_rust_engine(self) -> None:
-        instrument = "KURU.MONUSDC"
+        instrument = "KURU1.MONUSDC"
         fields = [
             BookField(instrument, "bid", "price", 0),
             BookField(instrument, "bid", "quantity", 0),
@@ -1174,7 +1174,7 @@ output_path.write_text("timestamp,value\\n1,2\\n")
             self.assertFalse(metadata_path.exists())
 
     def test_named_signal_sampling_writes_under_signal_sampling_root(self) -> None:
-        instrument = "KURU.MONUSDC"
+        instrument = "KURU1.MONUSDC"
         signal = BookField(instrument, "bid", "price", 0)
 
         with TemporaryDirectory() as tmpdir:
@@ -1280,7 +1280,7 @@ output_path.write_text("timestamp,value\\n1,2\\n")
             )
 
     def test_sampling_updates_dependent_signals_before_sampling(self) -> None:
-        instrument = "KURU.MONUSDC"
+        instrument = "KURU1.MONUSDC"
         mid = Midpoint(instrument)
         mid1 = LinearCombination(weights=[1.0], signals=[mid])
 
@@ -1310,7 +1310,7 @@ output_path.write_text("timestamp,value\\n1,2\\n")
             self.assertEqual(row[mid.id], row[mid1.id])
 
     def test_price_for_resting_quantity_csv_signal_sampling_uses_rust_engine(self) -> None:
-        instrument = "KURU.MONUSDC"
+        instrument = "KURU1.MONUSDC"
         bid_price = BookField(instrument, "bid", "price", 0)
         bid_quantity = BookField(instrument, "bid", "quantity", 0)
         ask_price = BookField(instrument, "ask", "price", 0)
@@ -2453,7 +2453,7 @@ output_path.write_text("timestamp,value\\n1,2\\n")
             self.assert_matches_fixture(output_path.read_text(), fixture_stem)
 
     def test_kuru_monusdc_trade_csv_signal_sampling_uses_rust_engine(self) -> None:
-        instrument = "KURU.MONUSDC"
+        instrument = "KURU1.MONUSDC"
         fields = [
             BookField(instrument, "bid", "price", 0),
             BookField(instrument, "bid", "quantity", 0),
@@ -2492,7 +2492,7 @@ output_path.write_text("timestamp,value\\n1,2\\n")
             self.assert_matches_fixture(output_path.read_text(), fixture_stem)
 
     def test_kuru_monusdc_trade_attr_impulse_csv_signal_sampling_uses_rust_engine(self) -> None:
-        instrument = "KURU.MONUSDC"
+        instrument = "KURU1.MONUSDC"
         tai = TradeAttrImpulse(instrument, "signed_quantity")
         tai1 = LinearCombination(weights=[1.0], signals=[tai])
         fields = [
@@ -2531,7 +2531,7 @@ output_path.write_text("timestamp,value\\n1,2\\n")
     def test_kuru_monusdc_trade_attr_impulse_and_bbo_sampling_2026_06_21(
         self,
     ) -> None:
-        instrument = "KURU.MONUSDC"
+        instrument = "KURU1.MONUSDC"
         fields = [
             TradeAttrImpulse(instrument, "side"),
             TradeAttrImpulse(instrument, "price"),
@@ -2569,7 +2569,7 @@ output_path.write_text("timestamp,value\\n1,2\\n")
             self.assert_matches_fixture(output_path.read_text(), fixture_stem)
 
     def test_kuru_monusdc_eop_signal_sampler_csv_signal_sampling_uses_rust_engine(self) -> None:
-        instrument = "KURU.MONUSDC"
+        instrument = "KURU1.MONUSDC"
         signed_quantity = TradeAttrImpulse(instrument, "signed_quantity")
         price = TradeAttrImpulse(instrument, "price")
         block_number = BlockchainAttr(instrument, "BlockNumber")
@@ -2609,7 +2609,7 @@ output_path.write_text("timestamp,value\\n1,2\\n")
     def test_kuru_monusdc_trade_attr_impulse_dependent_only_csv_signal_sampling_uses_rust_engine(
         self,
     ) -> None:
-        instrument = "KURU.MONUSDC"
+        instrument = "KURU1.MONUSDC"
         ts = TradeAttrImpulse(instrument, "signed_quantity")
         ts1 = LinearCombination(weights=[1.0], signals=[ts])
         price = TradeAttrImpulse(instrument, "price")
@@ -2646,7 +2646,7 @@ output_path.write_text("timestamp,value\\n1,2\\n")
     def test_kuru_monusdc_cond_on_trade_attr_impulse_csv_signal_sampling_uses_rust_engine(
         self,
     ) -> None:
-        instrument = "KURU.MONUSDC"
+        instrument = "KURU1.MONUSDC"
         trade_size = TradeAttrImpulse(instrument, "signed_quantity")
         trade_price = TradeAttrImpulse(instrument, "price")
         is_trade = Cond(
@@ -2687,7 +2687,7 @@ output_path.write_text("timestamp,value\\n1,2\\n")
     def test_kuru_monusdc_expression_on_trade_attr_impulse_csv_signal_sampling_uses_rust_engine(
         self,
     ) -> None:
-        instrument = "KURU.MONUSDC"
+        instrument = "KURU1.MONUSDC"
         trade_size = TradeAttrImpulse(instrument, "signed_quantity")
         trade_price = TradeAttrImpulse(instrument, "price")
         is_trade = Expression("!(s0 == 0)", [trade_size])
@@ -2738,7 +2738,7 @@ output_path.write_text("timestamp,value\\n1,2\\n")
     def test_kuru_monusdc_ema_trade_price_csv_signal_sampling_uses_rust_engine(
         self,
     ) -> None:
-        instrument = "KURU.MONUSDC"
+        instrument = "KURU1.MONUSDC"
         trade_price = TradeAttrImpulse(instrument, "price")
         trade_size = TradeAttrImpulse(instrument, "signed_quantity")
         clock = Expression("!(s0 == 0)", [trade_size])
@@ -2775,7 +2775,7 @@ output_path.write_text("timestamp,value\\n1,2\\n")
     def test_kuru_monusdc_weighted_ema_trade_price_csv_signal_sampling_uses_rust_engine(
         self,
     ) -> None:
-        instrument = "KURU.MONUSDC"
+        instrument = "KURU1.MONUSDC"
         trade_price = TradeAttrImpulse(instrument, "price")
         trade_quantity = TradeAttrImpulse(instrument, "quantity")
         clock = Expression("s0 != 0", [trade_quantity])
@@ -2816,7 +2816,7 @@ output_path.write_text("timestamp,value\\n1,2\\n")
     def test_kuru_monusdc_volume_clocked_ema_trade_price_csv_signal_sampling_uses_rust_engine(
         self,
     ) -> None:
-        instrument = "KURU.MONUSDC"
+        instrument = "KURU1.MONUSDC"
         trade_price = TradeAttrImpulse(instrument, "price")
         trade_quantity = TradeAttrImpulse(instrument, "quantity")
         volume_clocked_ema = VolumeClockedEMA(
@@ -2855,7 +2855,7 @@ output_path.write_text("timestamp,value\\n1,2\\n")
     def test_kuru_monusdc_time_clock_and_trade_sampler_csv_signal_sampling_uses_rust_engine(
         self,
     ) -> None:
-        instrument = "KURU.MONUSDC"
+        instrument = "KURU1.MONUSDC"
         x = TimeClock(1)
         doubled_clock = Expression("s0 * 2", [x])
         accumulator = Accumulator(input_signal=x, snap_signal=x)
@@ -2895,7 +2895,7 @@ output_path.write_text("timestamp,value\\n1,2\\n")
     def test_kuru_monusdc_flip_order_created_csv_signal_sampling_uses_rust_engine(
         self,
     ) -> None:
-        instrument = "KURU.MONUSDC"
+        instrument = "KURU1.MONUSDC"
         fields = [
             BlockchainAttr(instrument, "BlockNumber"),
             BlockchainAttr(instrument, "TransactionIndex"),

@@ -5,6 +5,7 @@ import hashlib
 import json
 from typing import Any, Mapping, NamedTuple, Sequence
 
+from algo_trading.market_data.venue_names import canonical_instrument_id
 from algo_trading.signals import Signal
 
 from .projectors import GlobalPositionProjector
@@ -167,7 +168,7 @@ class Actor:
             raise ValueError("quantity must be positive")
         object.__setattr__(self, "type", type)
         object.__setattr__(self, "valuation", valuation)
-        object.__setattr__(self, "instrument", instrument)
+        object.__setattr__(self, "instrument", canonical_instrument_id(instrument))
         object.__setattr__(self, "quantity", quantity)
         object.__setattr__(self, "iterations_max", iterations_max)
         object.__setattr__(self, "baseline_edge_bps", baseline_edge_bps)
@@ -229,7 +230,7 @@ def _normalize_global_position_params(
             )
         try:
             global_position_projector_output_index = (
-                projector_instruments.index(instrument)
+                list(projector_instruments).index(canonical_instrument_id(instrument))
             )
         except ValueError as exc:
             raise ValueError(

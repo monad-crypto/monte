@@ -1,4 +1,4 @@
-"""Sample relative-price fit signals pricing KURU.MONUSDC against BYBIT.MONUSDTP.
+"""Sample relative-price fit signals pricing KURU1.MONUSDC against BYBIT.MONUSDTP.
 
 Both legs walk $10,000 of book. Around 15:00 UTC on 2026-06-28 the Kuru MON
 book often holds less than that within 25 bps of the best price, so the traded
@@ -21,7 +21,7 @@ from algo_trading.signals import BookField, PriceForNotional, TradeAttrImpulse
 
 FIXTURES = Path(__file__).parent / 'fixtures'
 EXPECTED = FIXTURES / 'kuru_monusdc_relative_price_2026-06-28_145100_152100.csv'
-INSTRUMENT = 'KURU.MONUSDC'
+INSTRUMENT = 'KURU1.MONUSDC'
 REF_INSTRUMENT = 'BYBIT.MONUSDTP'
 NOTIONAL = 10_000
 

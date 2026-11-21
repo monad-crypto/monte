@@ -479,7 +479,7 @@
       const params = new URLSearchParams(window.location.search);
       return {
         granularity: params.get("granularity") === "days" ? "days" : "hours",
-        instrument: params.get("instrument") || "KURU.MONUSDC",
+        instrument: params.get("instrument") || "KURU1.MONUSDC",
         start: params.get("start") || params.get("date") || addUtcDays(todayDateString(), -1),
         end: params.get("end") || params.get("date") || params.get("start") || addUtcDays(todayDateString(), -1),
       };

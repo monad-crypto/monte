@@ -1630,7 +1630,7 @@ mod tests {
             {
               "strategy_id": "Strategy:test",
               "venue": {
-                "type": "Kuru",
+                "type": "Kuru1",
                 "instrument": "KURU1.MONUSDC",
                 "tick_size": 0.01,
                 "market_address": "0xmarket",

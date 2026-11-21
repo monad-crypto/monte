@@ -275,7 +275,7 @@ mod tests {
 
     #[test]
     fn a_fill_counts_toward_each_horizon_once_that_much_time_has_passed() {
-        let instrument = InstrumentId::from("KURU.MONUSDC");
+        let instrument = InstrumentId::from("KURU1.MONUSDC");
         let mut markouts = FillMarkouts::default();
         markouts.record_fill(10 * SECOND, instrument.clone(), Side::Buy, 2.0, 100.0);
         markouts.record_fill(10 * SECOND, instrument, Side::Sell, 2.5, 10.0);
@@ -300,7 +300,7 @@ mod tests {
     #[test]
     fn a_fill_waits_for_a_valid_mark() {
         let mut markouts = FillMarkouts::default();
-        markouts.record_fill(0, "KURU.MONUSDC".into(), Side::Sell, 1.0, 3.0);
+        markouts.record_fill(0, "KURU1.MONUSDC".into(), Side::Sell, 1.0, 3.0);
 
         markouts.mark(SECOND, |_| None);
         assert_eq!(quotes(&markouts), [0.0; 5]);
@@ -333,7 +333,7 @@ mod tests {
         let mut markouts = FillMarkouts::default();
         assert_eq!(markouts.next_due_ns, Timestamp::MAX, "nothing pending");
 
-        markouts.record_fill(0, "KURU.MONUSDC".into(), Side::Buy, 2.0, 100.0);
+        markouts.record_fill(0, "KURU1.MONUSDC".into(), Side::Buy, 2.0, 100.0);
         assert_eq!(markouts.next_due_ns, SECOND, "the 1s horizon is due first");
 
         // Drain every horizon: 100 * (2.5 - 2) at each.
@@ -342,7 +342,7 @@ mod tests {
         assert_eq!(markouts.next_due_ns, Timestamp::MAX, "all drained");
 
         // A fill recorded long after that still scores.
-        markouts.record_fill(60 * SECOND, "KURU.MONUSDC".into(), Side::Buy, 2.0, 100.0);
+        markouts.record_fill(60 * SECOND, "KURU1.MONUSDC".into(), Side::Buy, 2.0, 100.0);
         assert_eq!(markouts.next_due_ns, 61 * SECOND);
         tick_through(&mut markouts, 60 * SECOND, 61 * SECOND, |_| Some(2.5));
         assert_eq!(quotes(&markouts)[0], 100.0, "the later fill scored too");
@@ -353,7 +353,7 @@ mod tests {
     #[test]
     fn an_invalid_mark_leaves_the_next_due_gate_open() {
         let mut markouts = FillMarkouts::default();
-        markouts.record_fill(0, "KURU.MONUSDC".into(), Side::Buy, 2.0, 100.0);
+        markouts.record_fill(0, "KURU1.MONUSDC".into(), Side::Buy, 2.0, 100.0);
 
         tick_through(&mut markouts, 0, SECOND, |_| None);
         assert!(
@@ -381,7 +381,7 @@ mod tests {
     #[test]
     fn a_fill_the_mark_was_invalid_through_goes_uncounted_not_marked_late() {
         let mut markouts = FillMarkouts::default();
-        markouts.record_fill(0, "KURU.MONUSDC".into(), Side::Buy, 2.0, 100.0);
+        markouts.record_fill(0, "KURU1.MONUSDC".into(), Side::Buy, 2.0, 100.0);
 
         // The mark is invalid for the first three seconds, so the 1s and 2s
         // tolerances run out while it is gone.
@@ -404,7 +404,7 @@ mod tests {
     #[test]
     fn an_unmarkable_instrument_does_not_cost_the_others_their_fills() {
         let mut markouts = FillMarkouts::default();
-        markouts.record_fill(0, "KURU.MONUSDC".into(), Side::Buy, 2.0, 100.0);
+        markouts.record_fill(0, "KURU1.MONUSDC".into(), Side::Buy, 2.0, 100.0);
         markouts.record_fill(0, "CRYSTAL.MONUSDC".into(), Side::Buy, 1.0, 10.0);
         let only_crystal_marks =
             |instrument: &InstrumentId| (instrument.as_str() == "CRYSTAL.MONUSDC").then_some(1.5);

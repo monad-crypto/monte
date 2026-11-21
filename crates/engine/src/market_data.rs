@@ -1368,7 +1368,7 @@ mod tests {
 
     #[test]
     fn an_onchain_venue_is_order_by_order() {
-        for instrument in ["KURU.MONUSDC", "KURU2.WETHUSDC", "PERPL.MONAUSDP"] {
+        for instrument in ["KURU1.MONUSDC", "KURU2.WETHUSDC", "PERPL.MONAUSDP"] {
             let exchange = exchange(instrument);
             assert!(exchange.is_onchain(), "{instrument}");
             assert!(exchange.is_order_by_order(), "{instrument}");

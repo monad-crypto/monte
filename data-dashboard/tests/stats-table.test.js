@@ -8,7 +8,7 @@ const aggregate = rows => JSON.parse(JSON.stringify(context.dailyStatsRows(rows)
 const spreads = ['avg_bbo_spread_bps', ...[100, 1000, 10000, 25000, 50000, 100000].map(n => `spread_bps_${n}`)];
 const sums = ['trade_count', 'base_volume', 'notional', 'buy_notional', 'sell_notional', 'packet_count', 'update_count'];
 function row(hour, value, date = '2026-09-20') {
-  return { instrument: 'KURU.MONUSDC', date, hour, start_price: 100 + hour,
+  return { instrument: 'KURU1.MONUSDC', date, hour, start_price: 100 + hour,
     min_trade_price: 90 - hour, max_trade_price: 110 + hour,
     ...Object.fromEntries([...spreads, ...sums].map(field => [field, value])) };
 }
@@ -45,6 +45,6 @@ test('groups by UTC date and instrument, sorts days, and handles empty input', (
     { ...row(0, 7), instrument: 'OTHER' }];
   const days = aggregate(rows);
   assert.deepEqual(days.map(day => [day.date, day.instrument, day.trade_count]), [
-    ['2026-09-20', 'KURU.MONUSDC', 3], ['2026-09-20', 'OTHER', 7], ['2026-09-21', 'KURU.MONUSDC', 3],
+    ['2026-09-20', 'KURU1.MONUSDC', 3], ['2026-09-20', 'OTHER', 7], ['2026-09-21', 'KURU1.MONUSDC', 3],
   ]);
 });

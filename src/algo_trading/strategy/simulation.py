@@ -7,6 +7,7 @@ from pathlib import Path
 import subprocess
 from typing import Any, Mapping, Sequence
 
+from algo_trading.market_data.venue_names import canonicalize_payload
 from .strategies import Strategy
 
 JsonObject = dict[str, Any]
@@ -135,7 +136,7 @@ class StrategySimulationBatch:
             payload["init_ns"] = self.init_ns
         if self.starting_positions:
             payload["starting_positions"] = dict(self.starting_positions)
-        return payload
+        return canonicalize_payload(payload)
 
     def to_json(self, *, indent: int | None = 2) -> str:
         return json.dumps(self.to_dict(), indent=indent)
@@ -252,7 +253,7 @@ class StrategySimulation:
             payload["init_ns"] = self.init_ns
         if self.starting_positions:
             payload["starting_positions"] = dict(self.starting_positions)
-        return payload
+        return canonicalize_payload(payload)
 
     def to_json(self, *, indent: int | None = 2) -> str:
         return json.dumps(self.to_dict(), indent=indent)

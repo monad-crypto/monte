@@ -2,10 +2,10 @@
   "actors": [
     {
       "baseline_edge_bps": 3,
-      "global_position_projector": "LinearProjector:2b58d0006b6fada8",
+      "global_position_projector": "LinearProjector:884b5c37e4ad8c4c",
       "global_position_projector_output_index": 0,
       "id": "Quoter:687fd807c53597f4",
-      "instrument": "KURU.MONUSDC",
+      "instrument": "KURU1.MONUSDC",
       "post_only": true,
       "price_change_mode": "cancel_and_submit",
       "prop_maintain": 0.1,
@@ -23,7 +23,7 @@
     },
     {
       "baseline_edge_bps": 5,
-      "global_position_projector": "LinearProjector:2b58d0006b6fada8",
+      "global_position_projector": "LinearProjector:884b5c37e4ad8c4c",
       "global_position_projector_output_index": 1,
       "id": "Quoter:d8bf60b5de320128",
       "instrument": "PERPL.MONAUSDP",
@@ -48,7 +48,7 @@
       "instrument": "COINBASE.MONUSD"
     },
     {
-      "instrument": "KURU.MONUSDC"
+      "instrument": "KURU1.MONUSDC"
     },
     {
       "instrument": "PERPL.MONAUSDP"
@@ -56,9 +56,9 @@
   ],
   "global_position_projectors": [
     {
-      "id": "LinearProjector:2b58d0006b6fada8",
+      "id": "LinearProjector:884b5c37e4ad8c4c",
       "instruments": [
-        "KURU.MONUSDC",
+        "KURU1.MONUSDC",
         "PERPL.MONAUSDP"
       ],
       "type": "LinearProjector",

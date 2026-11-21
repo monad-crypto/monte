@@ -1,7 +1,9 @@
 from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
+import hashlib
 import importlib
+import json
 import pkgutil
 import re
 from typing import Any, Callable
@@ -44,7 +46,7 @@ def deserialize_signal_closure(
         finally:
             visiting.pop()
 
-        if signal.id != signal_id:
+        if signal.id != signal_id and not _stored_id_matches(spec, signal_id):
             raise ValueError(
                 f"deserialized {type_name} id mismatch: expected {signal_id}, got {signal.id}"
             )
@@ -54,6 +56,21 @@ def deserialize_signal_closure(
     for spec in specs:
         build(str(spec["id"]))
     return signals
+
+
+def _stored_id_matches(spec: Mapping[str, Any], signal_id: str) -> bool:
+    """Whether `signal_id` is the ID of `spec`'s params exactly as stored.
+
+    A file saved before a venue rename (`KURU.MONUSDC`, now `KURU1.MONUSDC`)
+    keeps the IDs of its old names. Its Signals load under the current name,
+    which gives them new IDs, so the stored ID is checked against the params
+    as written instead.
+    """
+    params = {key: value for key, value in spec.items() if key not in {"id", "type"}}
+    digest = hashlib.sha256(
+        json.dumps(params, sort_keys=True, separators=(",", ":")).encode("utf-8")
+    ).hexdigest()[:16]
+    return signal_id == f"{spec['type']}:{digest}"
 
 
 def deserialize_signal(

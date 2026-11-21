@@ -32,17 +32,17 @@ test("loads instruments, dates, and selected hourly rows", async () => {
   async function query(sql, params = []) {
     calls.push({ sql, params });
     if (sql.includes("SELECT DISTINCT instrument")) {
-      return [{ instrument: "COINBASE.MONUSD" }, { instrument: "KURU.MONUSDC" }];
+      return [{ instrument: "COINBASE.MONUSD" }, { instrument: "KURU1.MONUSDC" }];
     }
     if (sql.includes("SELECT DISTINCT to_char")) {
-      assert.deepEqual(params, ["KURU.MONUSDC"]);
+      assert.deepEqual(params, [["KURU1.MONUSDC", "KURU.MONUSDC"]]);
       return [{ date: "2026-06-21" }, { date: "2026-06-20" }];
     }
     if (sql.includes("SELECT") && sql.includes("trade_count")) {
-      assert.deepEqual(params, ["KURU.MONUSDC", "2026-06-20", "2026-06-20"]);
+      assert.deepEqual(params, [["KURU1.MONUSDC", "KURU.MONUSDC"], "2026-06-20", "2026-06-20"]);
       return [
         {
-          instrument: "KURU.MONUSDC",
+          instrument: "KURU1.MONUSDC",
           date: "2026-06-20",
           hour: "0",
           trade_count: "12",
@@ -71,13 +71,13 @@ test("loads instruments, dates, and selected hourly rows", async () => {
   const result = await loadHourlyStats({
     query,
     tableName: '"hourly_market_stats"',
-    requestedInstrument: "KURU.MONUSDC",
+    requestedInstrument: "KURU1.MONUSDC",
     requestedDate: "2026-06-20",
   });
 
-  assert.deepEqual(result.instruments, ["COINBASE.MONUSD", "KURU.CBBTCUSDC", "KURU.MONUSDC", "KURU.WETHUSDC", "KURU.XAUT0USDC"]);
+  assert.deepEqual(result.instruments, ["COINBASE.MONUSD", "KURU1.CBBTCUSDC", "KURU1.MONUSDC", "KURU1.WETHUSDC", "KURU1.XAUT0USDC"]);
   assert.deepEqual(result.dates, ["2026-06-21", "2026-06-20"]);
-  assert.equal(result.selected_instrument, "KURU.MONUSDC");
+  assert.equal(result.selected_instrument, "KURU1.MONUSDC");
   assert.equal(result.selected_date, "2026-06-20");
   assert.equal(result.rows.length, 1);
   assert.equal(result.rows[0].trade_count, 12);
@@ -128,7 +128,7 @@ test("returns an empty payload when the stats table does not exist yet", async (
     tableName: '"hourly_market_stats"',
   });
 
-  assert.deepEqual(result.instruments, ["KURU.CBBTCUSDC", "KURU.MONUSDC", "KURU.WETHUSDC", "KURU.XAUT0USDC"]);
+  assert.deepEqual(result.instruments, ["KURU1.CBBTCUSDC", "KURU1.MONUSDC", "KURU1.WETHUSDC", "KURU1.XAUT0USDC"]);
   assert.deepEqual(result.rows, []);
   assert.equal(result.row_count, 0);
   assert.deepEqual(result.warnings, ["hourly_market_stats does not exist yet"]);
@@ -136,7 +136,7 @@ test("returns an empty payload when the stats table does not exist yet", async (
 
 test("normalizes nullable numeric fields", () => {
   const row = normalizeStatsRow({
-    instrument: "KURU.MONUSDC",
+    instrument: "KURU1.MONUSDC",
     date: new Date("2026-06-21T00:00:00Z"),
     hour: "3",
     trade_count: "4",
@@ -176,12 +176,12 @@ test("loads an inclusive range in date and hour order without falling back to av
   const result = await loadHourlyStats({
     requestedStart: "2026-06-19", requestedEnd: "2026-06-21",
     query: async (sql, params) => {
-      if (sql.includes("SELECT DISTINCT instrument")) return [{ instrument: "KURU.MONUSDC" }];
+      if (sql.includes("SELECT DISTINCT instrument")) return [{ instrument: "KURU1.MONUSDC" }];
       if (sql.includes("SELECT DISTINCT to_char")) return [{ date: "2026-06-20" }];
       assert.match(sql, /date >= \$2::date AND date <= \$3::date/);
       assert.match(sql, /ORDER BY date, hour/);
-      assert.deepEqual(params, ["KURU.MONUSDC", "2026-06-19", "2026-06-21"]);
-      return [{ instrument: "KURU.MONUSDC", date: "2026-06-20", hour: 23 }];
+      assert.deepEqual(params, [["KURU1.MONUSDC", "KURU.MONUSDC"], "2026-06-19", "2026-06-21"]);
+      return [{ instrument: "KURU1.MONUSDC", date: "2026-06-20", hour: 23 }];
     },
   });
   assert.equal(result.selected_start, "2026-06-19");
@@ -204,9 +204,9 @@ test("uses yesterday when populated and never falls forward into later data", as
     const result = await loadHourlyStats({
       now: new Date("2026-06-24T00:30:00Z"),
       query: async (sql, params) => {
-        if (sql.includes("SELECT DISTINCT instrument")) return [{ instrument: "KURU.MONUSDC" }];
+        if (sql.includes("SELECT DISTINCT instrument")) return [{ instrument: "KURU1.MONUSDC" }];
         if (sql.includes("SELECT DISTINCT to_char")) return dates.map(date => ({ date }));
-        assert.deepEqual(params, ["KURU.MONUSDC", "2026-06-23", "2026-06-23"]);
+        assert.deepEqual(params, [["KURU1.MONUSDC", "KURU.MONUSDC"], "2026-06-23", "2026-06-23"]);
         return [];
       },
     });
@@ -220,10 +220,10 @@ test("an empty requested range falls back to the latest day at or before its end
   const result = await loadHourlyStats({
     requestedStart: "2026-06-19", requestedEnd: "2026-06-21",
     query: async (sql, params) => {
-      if (sql.includes("SELECT DISTINCT instrument")) return [{ instrument: "KURU.MONUSDC" }];
+      if (sql.includes("SELECT DISTINCT instrument")) return [{ instrument: "KURU1.MONUSDC" }];
       if (sql.includes("SELECT DISTINCT to_char")) return [{ date: "2026-06-25" }, { date: "2026-06-18" }];
-      assert.deepEqual(params, ["KURU.MONUSDC", "2026-06-18", "2026-06-18"]);
-      return [{ instrument: "KURU.MONUSDC", date: "2026-06-18", hour: 12 }];
+      assert.deepEqual(params, [["KURU1.MONUSDC", "KURU.MONUSDC"], "2026-06-18", "2026-06-18"]);
+      return [{ instrument: "KURU1.MONUSDC", date: "2026-06-18", hour: 12 }];
     },
   });
   assert.equal(result.fallback_date, "2026-06-18");
@@ -232,12 +232,12 @@ test("an empty requested range falls back to the latest day at or before its end
 
 
 test("new Kuru markets remain selectable before their first stats rows", async () => {
-  for (const instrument of ["KURU.CBBTCUSDC", "KURU.WETHUSDC", "KURU.XAUT0USDC"]) {
+  for (const instrument of ["KURU1.CBBTCUSDC", "KURU1.WETHUSDC", "KURU1.XAUT0USDC"]) {
     const result = await loadHourlyStats({
       requestedInstrument: instrument,
       query: async (sql, params) => {
-        if (sql.includes("SELECT DISTINCT instrument")) return [{ instrument: "KURU.MONUSDC" }];
-        assert.equal(params[0], instrument);
+        if (sql.includes("SELECT DISTINCT instrument")) return [{ instrument: "KURU1.MONUSDC" }];
+        assert.deepEqual(params[0], [instrument, instrument.replace("KURU1.", "KURU.")]);
         return [];
       },
     });
@@ -253,4 +253,24 @@ test("requires the shared dashboard URL without platform fallbacks", () => {
     MARKET_STATS_DATABASE_URL: "postgresql://platform",
     POSTGRES_URL: "postgresql://platform",
   }), /DATABASE_URL/);
+});
+
+test("a link naming the old KURU venue selects its KURU1 instrument and reads rows stored under either name", async () => {
+  const seen = [];
+  const result = await loadHourlyStats({
+    query: async (sql, params) => {
+      seen.push(params);
+      if (/DISTINCT instrument/.test(sql)) return [{ instrument: "KURU.MONUSDC" }];
+      if (/DISTINCT to_char/.test(sql)) return [{ date: "2026-06-20" }];
+      return [{ instrument: "KURU.MONUSDC", date: "2026-06-20", hour: 0 }];
+    },
+    requestedInstrument: "KURU.MONUSDC",
+    requestedDate: "2026-06-20",
+    now: new Date("2026-06-22T00:00:00Z"),
+  });
+  assert.equal(result.selected_instrument, "KURU1.MONUSDC");
+  assert.ok(result.instruments.includes("KURU1.MONUSDC"));
+  assert.ok(!result.instruments.includes("KURU.MONUSDC"));
+  assert.deepEqual(seen[1][0], ["KURU1.MONUSDC", "KURU.MONUSDC"]);
+  assert.equal(result.rows[0].instrument, "KURU1.MONUSDC");
 });

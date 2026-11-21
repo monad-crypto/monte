@@ -80,7 +80,7 @@ fn time_lookaheads_survive_draining_and_out_of_range_cells_do_not_block() {
 fn unresolved_event_lookaheads_remain_blank_at_end() {
     let (mut sampling, engine) = sampling(json!([
         {"id": "TradeCountLookahead:one", "type": "TradeCountLookahead", "signal": "Constant:x",
-         "instrument": "KURU.MONUSDC", "length": 1}
+         "instrument": "KURU1.MONUSDC", "length": 1}
     ]));
     let mut output = Vec::new();
     for second in 1..4 {

@@ -3205,7 +3205,7 @@ mod tests {
             vec![KuruCall::SubmitLimit(KuruLimitOrderRequest {
                 timestamp: 100,
                 internal_order_id: InternalOrderId::from("Strategy:s|Quoter:q|buy|1"),
-                instrument: InstrumentId::from("KURU.MONUSDC"),
+                instrument: InstrumentId::from("KURU1.MONUSDC"),
                 market_address: "0xmarket".to_owned(),
                 side: Side::Buy,
                 is_buy: true,
@@ -3230,7 +3230,7 @@ mod tests {
             vec![KuruCall::SubmitLimit(KuruLimitOrderRequest {
                 timestamp: 100,
                 internal_order_id: InternalOrderId::from("Strategy:s|Quoter:q|buy|1"),
-                instrument: InstrumentId::from("KURU.MONUSDC"),
+                instrument: InstrumentId::from("KURU1.MONUSDC"),
                 market_address: "0xmarket".to_owned(),
                 side: Side::Buy,
                 is_buy: true,
@@ -3248,7 +3248,7 @@ mod tests {
             timestamp: 100,
             internal_order_id: InternalOrderId::from("Strategy:s|Aggressor:a|buy|1"),
             actor_id: algo_mm_core::ActorId::from("Aggressor:a"),
-            instrument: InstrumentId::from("KURU.MONUSDC"),
+            instrument: InstrumentId::from("KURU1.MONUSDC"),
             side: Side::Buy,
             order_type: OrderType::Ioc,
             time_in_force: TimeInForce::Ioc,
@@ -3274,7 +3274,7 @@ mod tests {
             timestamp: 100,
             internal_order_id: InternalOrderId::from("Strategy:s|Aggressor:a|sell|1"),
             actor_id: algo_mm_core::ActorId::from("Aggressor:a"),
-            instrument: InstrumentId::from("KURU.MONUSDC"),
+            instrument: InstrumentId::from("KURU1.MONUSDC"),
             side: Side::Sell,
             order_type: OrderType::Ioc,
             time_in_force: TimeInForce::Ioc,
@@ -3301,7 +3301,7 @@ mod tests {
             internal_order_id: InternalOrderId::from("Strategy:s|Quoter:q|buy|1"),
             venue_order_id: None,
             actor_id: algo_mm_core::ActorId::from("Quoter:q"),
-            instrument: InstrumentId::from("KURU.MONUSDC"),
+            instrument: InstrumentId::from("KURU1.MONUSDC"),
             side: Side::Buy,
         };
 
@@ -3324,7 +3324,7 @@ mod tests {
                 internal_order_id: InternalOrderId::from("Strategy:s|Quoter:q|sell|1"),
                 venue_order_id: Some(VenueOrderId::from("11560335")),
                 actor_id: algo_mm_core::ActorId::from("Quoter:q"),
-                instrument: InstrumentId::from("KURU.MONUSDC"),
+                instrument: InstrumentId::from("KURU1.MONUSDC"),
                 side: Side::Sell,
             })
             .unwrap();
@@ -3335,7 +3335,7 @@ mod tests {
                 timestamp: 200,
                 internal_order_id: InternalOrderId::from("Strategy:s|Quoter:q|sell|1"),
                 venue_order_id: VenueOrderId::from("11560335"),
-                instrument: InstrumentId::from("KURU.MONUSDC"),
+                instrument: InstrumentId::from("KURU1.MONUSDC"),
                 market_address: "0xmarket".to_owned(),
                 side: Side::Sell,
                 is_buy: false,
@@ -3350,7 +3350,7 @@ mod tests {
                 internal_order_id: InternalOrderId::from("Strategy:s|Quoter:q|old|1"),
                 venue_order_id: Some(VenueOrderId::from("11560335")),
                 actor_id: algo_mm_core::ActorId::from("Quoter:q"),
-                instrument: InstrumentId::from("KURU.MONUSDC"),
+                instrument: InstrumentId::from("KURU1.MONUSDC"),
                 side,
             }),
             OrderRequest::Submit(SubmitOrderRequest {
@@ -3572,7 +3572,7 @@ mod tests {
         let market = market();
         let mut venue = KuruExecutionVenue::new(FakeKuruClient::default(), market);
         let mut request = limit_submit(Side::Buy);
-        request.instrument = InstrumentId::from("KURU.OTHER");
+        request.instrument = InstrumentId::from("KURU1.OTHER");
 
         let error = venue.submit(request).unwrap_err();
 
@@ -3622,7 +3622,7 @@ mod tests {
             timestamp: 100,
             internal_order_id: InternalOrderId::from("Strategy:s|Aggressor:a|buy|1"),
             actor_id: algo_mm_core::ActorId::from("Aggressor:a"),
-            instrument: InstrumentId::from("KURU.MONUSDC"),
+            instrument: InstrumentId::from("KURU1.MONUSDC"),
             side: Side::Buy,
             order_type: OrderType::Ioc,
             time_in_force: TimeInForce::Ioc,
@@ -3651,7 +3651,7 @@ mod tests {
             timestamp: 200,
             internal_order_id: InternalOrderId::from("Strategy:s|Quoter:q|sell|1"),
             venue_order_id: VenueOrderId::from("11560335"),
-            instrument: InstrumentId::from("KURU.MONUSDC"),
+            instrument: InstrumentId::from("KURU1.MONUSDC"),
             market_address: "0xmarket".to_owned(),
             side: Side::Sell,
             is_buy: false,
@@ -3707,7 +3707,7 @@ mod tests {
             timestamp: 200,
             internal_order_id: InternalOrderId::from("Strategy:s|Quoter:q|sell|1"),
             venue_order_id: VenueOrderId::from("11560335"),
-            instrument: InstrumentId::from("KURU.MONUSDC"),
+            instrument: InstrumentId::from("KURU1.MONUSDC"),
             market_address: "0xmarket".to_owned(),
             side: Side::Sell,
             is_buy: false,
@@ -3929,7 +3929,7 @@ mod tests {
         )
         .unwrap();
         let mut feed = Feed::from_levels(
-            "KURU.MONUSDC",
+            "KURU1.MONUSDC",
             vec![FeedBookLevel::aggregate(100.50, 1.0)],
             vec![FeedBookLevel::aggregate(100.51, 8.2)],
         );
@@ -3962,7 +3962,7 @@ mod tests {
             bids: Vec::new(),
             asks: Vec::new(),
         };
-        let mut feed = Feed::new("KURU.MONUSDC");
+        let mut feed = Feed::new("KURU1.MONUSDC");
 
         assert_eq!(
             update.apply_to_feed(&market(), &mut feed).unwrap_err(),
@@ -4112,7 +4112,7 @@ mod tests {
     }
 
     fn market() -> KuruMarket {
-        KuruMarket::with_symbol("KURU.MONUSDC", "0xmarket", "MON_USDC")
+        KuruMarket::with_symbol("KURU1.MONUSDC", "0xmarket", "MON_USDC")
     }
 
     fn orderbook_params() -> KuruOrderBookParams {
@@ -4160,7 +4160,7 @@ mod tests {
                 if side == Side::Buy { "buy" } else { "sell" }
             )),
             actor_id: algo_mm_core::ActorId::from("Quoter:q"),
-            instrument: InstrumentId::from("KURU.MONUSDC"),
+            instrument: InstrumentId::from("KURU1.MONUSDC"),
             side,
             order_type: OrderType::Limit,
             time_in_force: TimeInForce::Gtc,

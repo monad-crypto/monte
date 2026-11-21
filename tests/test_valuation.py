@@ -76,7 +76,7 @@ class SignalSerializationTests(unittest.TestCase):
         loaded = signal_from_dict(signal_to_dict(valuation))
         quoter = Quoter(
             valuation=loaded,
-            instrument="KURU.MONUSDC",
+            instrument="KURU1.MONUSDC",
             quantity=1000,
             iterations_widen=3,
             iterations_max=3,
@@ -88,14 +88,14 @@ class SignalSerializationTests(unittest.TestCase):
 
         payload = Strategy(
             actors=[quoter],
-            pnl_mark_signal=Midpoint("KURU.MONUSDC"),
+            pnl_mark_signal=Midpoint("KURU1.MONUSDC"),
             pnl_monitor_params={"drawdown_reduce": 500, "drawdown_shutdown": 1000},
         ).to_dict()
 
         self.assertEqual(payload["actors"][0]["valuation"], valuation.id)
         self.assertEqual(
             {signal["id"] for signal in payload["signals"]},
-            {signal.id for signal in loaded.closure()} | {Midpoint("KURU.MONUSDC").id},
+            {signal.id for signal in loaded.closure()} | {Midpoint("KURU1.MONUSDC").id},
         )
 
     def test_deserializes_supported_signal_types(self) -> None:
@@ -131,8 +131,8 @@ class SignalSerializationTests(unittest.TestCase):
             PriceForRestingQuantity("COINBASE.MONUSD", max_depth_bps=25, levels=2),
             trade_price,
             TradePacketAccumulatorImpulse("BINANCE.MONUSDTP", "quantity"),
-            BlockchainAttr("KURU.MONUSDC", "BlockNumber"),
-            MarketDataCounter("KURU.MONUSDC", "packets"),
+            BlockchainAttr("KURU1.MONUSDC", "BlockNumber"),
+            MarketDataCounter("KURU1.MONUSDC", "packets"),
             Invalid(),
             time_clock,
             PreviousPacket(trade_price),
@@ -171,7 +171,7 @@ class SignalSerializationTests(unittest.TestCase):
         valuation = Midpoint("COINBASE.MONUSD")
         quoter = Quoter(
             valuation=valuation,
-            instrument="KURU.MONUSDC",
+            instrument="KURU1.MONUSDC",
             quantity=1000,
             iterations_widen=3,
             iterations_max=3,
@@ -182,7 +182,7 @@ class SignalSerializationTests(unittest.TestCase):
         )
         strategy = Strategy(
             actors=[quoter],
-            pnl_mark_signal=Midpoint("KURU.MONUSDC"),
+            pnl_mark_signal=Midpoint("KURU1.MONUSDC"),
             pnl_monitor_params={"drawdown_reduce": 500, "drawdown_shutdown": 1000},
         )
 

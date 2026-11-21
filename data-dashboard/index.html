@@ -557,6 +557,11 @@
       for (const key of Object.keys(filterState)) {
         filterState[key] = params.has(key) ? new Set(params.getAll(key).filter(Boolean)) : null;
       }
+      // A link saved before a venue rename names it by its old name.
+      if (filterState.exchange !== null) {
+        const renamed = { KURU: "KURU1" };
+        filterState.exchange = new Set([...filterState.exchange].map(name => renamed[name] || name));
+      }
       // Keep existing shared product links useful after the filter rename.
       if (!params.has("family") && params.has("product")) {
         filterState.family = new Set(params.getAll("product").filter(Boolean).map(instrumentFamily));
@@ -571,7 +576,7 @@
       // Keep supported venues selectable even when the date range has no data.
       const supportedExchanges = [
         "BINANCE", "BYBIT", "COINBASE", "CRYSTAL", "DATABENTO", "DRAKE", "HELLOTRADE",
-        "HYPERLIQUID", "KRAKEN", "KURU", "LIGHTER", "OKX", "PERPL",
+        "HYPERLIQUID", "KRAKEN", "KURU1", "LIGHTER", "OKX", "PERPL",
       ];
       const counts = new Map(key === "exchange" ? supportedExchanges.map(name => [name, 0]) : []);
       const optionExchanges = new Map();

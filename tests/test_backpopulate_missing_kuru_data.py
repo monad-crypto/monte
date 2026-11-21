@@ -79,7 +79,7 @@ class BackpopulateMissingKuruDataTests(unittest.TestCase):
                 backpopulate.load_markets(path),
                 [backpopulate.Market("0x065c9d28e428a0db40191a54d33d5b7c71a9c394")],
             )
-            for contents in ('{"instruments": []}', '{"instruments": ["KURU.MONUSDC"]}'):
+            for contents in ('{"instruments": []}', '{"instruments": ["KURU1.MONUSDC"]}'):
                 path.write_text(contents)
                 with self.subTest(contents=contents), self.assertRaises(SystemExit):
                     backpopulate.load_markets(path)

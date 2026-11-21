@@ -4,7 +4,7 @@
       "id": "Quoter:288e0622db146bfb",
       "type": "Quoter",
       "valuation": "Midpoint:28a51140ae0ab274",
-      "instrument": "KURU.MONUSDC",
+      "instrument": "KURU1.MONUSDC",
       "quantity": 1000,
       "iterations_widen": 100,
       "iterations_max": 100,
@@ -15,7 +15,7 @@
       "prop_skew_global_exit": 0.1,
       "global_iterations_widen": 10,
       "global_iterations_max": 10,
-      "global_position_projector": "LinearProjector:2b58d0006b6fada8",
+      "global_position_projector": "LinearProjector:884b5c37e4ad8c4c",
       "global_position_projector_output_index": 0,
       "prop_maintain": 0.1,
       "price_change_mode": "cancel_and_submit"
@@ -35,7 +35,7 @@
       "prop_skew_global_exit": 0.1,
       "global_iterations_widen": 10,
       "global_iterations_max": 10,
-      "global_position_projector": "LinearProjector:2b58d0006b6fada8",
+      "global_position_projector": "LinearProjector:884b5c37e4ad8c4c",
       "global_position_projector_output_index": 1,
       "prop_maintain": 0.1,
       "price_change_mode": "cancel_and_submit"
@@ -53,7 +53,7 @@
       "instrument": "COINBASE.MONUSD"
     },
     {
-      "instrument": "KURU.MONUSDC"
+      "instrument": "KURU1.MONUSDC"
     },
     {
       "instrument": "PERPL.MONAUSDP"
@@ -66,10 +66,10 @@
   },
   "global_position_projectors": [
     {
-      "id": "LinearProjector:2b58d0006b6fada8",
+      "id": "LinearProjector:884b5c37e4ad8c4c",
       "type": "LinearProjector",
       "instruments": [
-        "KURU.MONUSDC",
+        "KURU1.MONUSDC",
         "PERPL.MONAUSDP"
       ],
       "weights": [

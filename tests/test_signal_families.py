@@ -112,24 +112,24 @@ class SignalFamiliesTests(unittest.TestCase):
             get_pfn_signals("OKX.MONUSDT", notionals=[0])
 
     def test_book_walk_families_pass_max_depth_bps_to_signals(self) -> None:
-        pfn = get_pfn_signals("KURU.XAUT0USDC", notionals=[1000], max_depth_bps=25)
+        pfn = get_pfn_signals("KURU1.XAUT0USDC", notionals=[1000], max_depth_bps=25)
         pfs = get_pfs_signals(
-            "KURU.XAUT0USDC", quantities=[0.3], metric="bid", max_depth_bps=25
+            "KURU1.XAUT0USDC", quantities=[0.3], metric="bid", max_depth_bps=25
         )
 
-        self.assert_fit_signal_names(pfn, ["pfn_1000_d25_KURU.XAUT0USDC"])
-        self.assert_fit_signal_names(pfs, ["pfs_bid_0.3_d25_KURU.XAUT0USDC"])
+        self.assert_fit_signal_names(pfn, ["pfn_1000_d25_KURU1.XAUT0USDC"])
+        self.assert_fit_signal_names(pfs, ["pfs_bid_0.3_d25_KURU1.XAUT0USDC"])
         self.assertEqual(
             self.concrete_signals(pfn + pfs),
             [
                 PriceForNotional(
-                    "KURU.XAUT0USDC",
+                    "KURU1.XAUT0USDC",
                     1000,
                     invalid_if_out_of_size=False,
                     max_depth_bps=25,
                 ),
                 PriceForSize(
-                    "KURU.XAUT0USDC",
+                    "KURU1.XAUT0USDC",
                     0.3,
                     metric="bid",
                     invalid_if_out_of_size=False,
@@ -138,18 +138,18 @@ class SignalFamiliesTests(unittest.TestCase):
             ],
         )
         self.assertEqual(pfn[0].get_signal().to_json()["max_depth_bps"], 25)
-        self.assertEqual(PriceForNotionalFitSignal("KURU.XAUT0USDC", 1000), pfn[0])
+        self.assertEqual(PriceForNotionalFitSignal("KURU1.XAUT0USDC", 1000), pfn[0])
         # Unset depth keeps the original params, so existing signal ids are stable.
-        unbounded = PriceForNotional("KURU.XAUT0USDC", 1000, invalid_if_out_of_size=False)
+        unbounded = PriceForNotional("KURU1.XAUT0USDC", 1000, invalid_if_out_of_size=False)
         self.assertNotIn("max_depth_bps", unbounded.to_json())
         self.assertIsNone(unbounded.max_depth_bps)
-        float_bps = get_pfn_signals("KURU.XAUT0USDC", notionals=[1000], max_depth_bps=25.0)
-        self.assert_fit_signal_names(float_bps, ["pfn_1000_d25_KURU.XAUT0USDC"])
+        float_bps = get_pfn_signals("KURU1.XAUT0USDC", notionals=[1000], max_depth_bps=25.0)
+        self.assert_fit_signal_names(float_bps, ["pfn_1000_d25_KURU1.XAUT0USDC"])
         self.assertEqual(float_bps[0].get_signal().id, pfn[0].get_signal().id)
         with self.assertRaisesRegex(ValueError, "max_depth_bps"):
-            PriceForNotional("KURU.XAUT0USDC", 1000, max_depth_bps=-1)
+            PriceForNotional("KURU1.XAUT0USDC", 1000, max_depth_bps=-1)
         with self.assertRaisesRegex(ValueError, "max_depth_bps"):
-            PriceForSize("KURU.XAUT0USDC", 1, max_depth_bps=True)
+            PriceForSize("KURU1.XAUT0USDC", 1, max_depth_bps=True)
 
     def test_get_pfs_signals_accepts_custom_quantity_options(self) -> None:
         fit_signals = get_pfs_signals(

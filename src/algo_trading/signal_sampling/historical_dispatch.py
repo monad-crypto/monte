@@ -11,7 +11,7 @@ import subprocess
 import sys
 from typing import Any
 
-from algo_trading.market_data.venue_names import persisted_venue
+from algo_trading.market_data.venue_names import canonical_instrument_id, persisted_venue
 
 JsonObject = dict[str, Any]
 NS_PER_SECOND = 1_000_000_000
@@ -590,10 +590,9 @@ def _shard_output_path(
             if server.repo_path
             else "historical-dispatch-output"
         )
-    filename = (
-        f"{key.exchange}.{key.instrument}.{key.channel}."
-        f"{key.date}.{start_ns}_{end_ns}.csv"
-    )
+    # Outputs use the current venue name; only archive paths keep the old one.
+    instrument_id = canonical_instrument_id(f"{key.exchange}.{key.instrument}")
+    filename = f"{instrument_id}.{key.channel}.{key.date}.{start_ns}_{end_ns}.csv"
     return f"{root.rstrip('/')}/{job_id}/{filename}"
 
 

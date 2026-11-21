@@ -114,12 +114,12 @@ fn snapshot_metadata_uses_last_applied_market_position() {
             flipped_price_raw: 0,
         },
     };
-    remove_crossed_orders(&mut orders, &event, &params, "KURU.MONUSDC").unwrap();
+    remove_crossed_orders(&mut orders, &event, &params, "KURU1.MONUSDC").unwrap();
     assert!(orders.is_empty());
 
     let book = normalizer_from_active_orders(orders.values(), &params).unwrap();
     let update = book
-        .book_snapshot(2, algo_mm_core::InstrumentId::from("KURU.MONUSDC"))
+        .book_snapshot(2, algo_mm_core::InstrumentId::from("KURU1.MONUSDC"))
         .unwrap();
     let algo_mm_engine::MarketDataUpdatePayload::Snapshot(
         algo_mm_engine::SnapshotUpdate::BookSnapshot(snapshot),

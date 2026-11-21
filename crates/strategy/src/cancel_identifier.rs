@@ -42,7 +42,7 @@ mod tests {
 
     #[test]
     fn instruments_cancel_as_their_live_venue_does() {
-        for instrument in ["KURU.MONUSDC", "KURU2.MONUSDC", "PERPL.MONAUSDP"] {
+        for instrument in ["KURU1.MONUSDC", "KURU2.MONUSDC", "PERPL.MONAUSDP"] {
             assert_eq!(
                 cancel_identifier_for_instrument(&InstrumentId::from(instrument)),
                 CancelOrderIdentifier::VenueOrderId,

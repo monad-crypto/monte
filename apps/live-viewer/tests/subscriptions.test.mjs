@@ -11,7 +11,7 @@ for (const path of ["../main.js", "../../../crates/live_viewer/src/ui/viewer.js"
     const start = source.indexOf("let events;");
     const end = source.indexOf("\nsyncLadderSubscriptions();", start);
     const connections = [];
-    const ladders = new Set(["KURU.MONUSDC"]);
+    const ladders = new Set(["KURU1.MONUSDC"]);
     const books = new Map();
     let received;
     const context = vm.createContext({
@@ -33,18 +33,18 @@ for (const path of ["../main.js", "../../../crates/live_viewer/src/ui/viewer.js"
     vm.runInContext(source.slice(start, end), context);
     const sync = () => vm.runInContext("syncLadderSubscriptions()", context);
     sync();
-    assert.equal(connections[0].url.searchParams.get("instruments"), "KURU.MONUSDC");
+    assert.equal(connections[0].url.searchParams.get("instruments"), "KURU1.MONUSDC");
     sync();
     assert.equal(connections.length, 1);
     ladders.add("COINBASE.BTCUSD");
     sync();
     assert.equal(connections[0].closed, true);
-    assert.equal(connections[1].url.searchParams.get("instruments"), "COINBASE.BTCUSD,KURU.MONUSDC");
-    ladders.delete("KURU.MONUSDC");
-    ladders.add("KURU.MONUSDC");
+    assert.equal(connections[1].url.searchParams.get("instruments"), "COINBASE.BTCUSD,KURU1.MONUSDC");
+    ladders.delete("KURU1.MONUSDC");
+    ladders.add("KURU1.MONUSDC");
     sync();
     assert.equal(connections.length, 2, "reordering does not reconnect");
-    books.set("KURU.MONUSDC", { valid: true });
+    books.set("KURU1.MONUSDC", { valid: true });
     ladders.clear();
     sync();
     assert.equal(connections[2].url.searchParams.get("instruments"), "");

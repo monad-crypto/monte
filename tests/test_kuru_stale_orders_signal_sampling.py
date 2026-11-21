@@ -12,7 +12,7 @@ EXPECTED = FIXTURES / 'kuru_monusdc_stale_bid_2026-08-06_132000_132900.csv'
 
 
 def sample_stale_bid(output_path: Path) -> None:
-    instrument = 'KURU.MONUSDC'
+    instrument = 'KURU1.MONUSDC'
     fields = [
         BookField(instrument, 'bid', 'price', 0),
         BookField(instrument, 'bid', 'quantity', 0),

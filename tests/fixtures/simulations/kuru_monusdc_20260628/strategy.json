@@ -3,7 +3,7 @@
     {
       "baseline_edge_bps": 3,
       "id": "Quoter:a676413c092b4a85",
-      "instrument": "KURU.MONUSDC",
+      "instrument": "KURU1.MONUSDC",
       "price_change_mode": "cancel_and_submit",
       "prop_maintain": 0.0,
       "prop_skew_entry": 0.0,
@@ -29,14 +29,14 @@
       "instrument": "COINBASE.MONUSD"
     },
     {
-      "instrument": "KURU.MONUSDC"
+      "instrument": "KURU1.MONUSDC"
     }
   ],
   "pnl_monitor_params": {
     "drawdown_reduce": 4000,
     "drawdown_shutdown": 5000
   },
-  "pnl_mark_signal": "Cond:fd804eec503d88a0",
+  "pnl_mark_signal": "Cond:90f227da5c7740e0",
   "signals": [
     {
       "id": "Midpoint:28a51140ae0ab274",
@@ -263,32 +263,32 @@
     },
     {
       "field": "price",
-      "id": "BookField:89f35f45c93318f0",
-      "instrument": "KURU.MONUSDC",
+      "id": "BookField:41fc5e2d7bd7010e",
+      "instrument": "KURU1.MONUSDC",
       "level": 0,
       "side": "bid",
       "type": "BookField"
     },
     {
       "field": "price",
-      "id": "BookField:6c7627ade8368672",
-      "instrument": "KURU.MONUSDC",
+      "id": "BookField:8d3563d2501cff6d",
+      "instrument": "KURU1.MONUSDC",
       "level": 0,
       "side": "ask",
       "type": "BookField"
     },
     {
       "expression": "(s1 - s0) * 2 / (s1 + s0) <= 0.01",
-      "id": "Expression:73031bf677bfd38d",
+      "id": "Expression:7d0aabfa697a3492",
       "signals": [
-        "BookField:89f35f45c93318f0",
-        "BookField:6c7627ade8368672"
+        "BookField:41fc5e2d7bd7010e",
+        "BookField:8d3563d2501cff6d"
       ],
       "type": "Expression"
     },
     {
-      "id": "Midpoint:529a053ffdbe883e",
-      "instrument": "KURU.MONUSDC",
+      "id": "Midpoint:4baf73db748e8dda",
+      "instrument": "KURU1.MONUSDC",
       "type": "Midpoint"
     },
     {
@@ -296,10 +296,10 @@
       "type": "Invalid"
     },
     {
-      "condition": "Expression:73031bf677bfd38d",
-      "id": "Cond:fd804eec503d88a0",
+      "condition": "Expression:7d0aabfa697a3492",
+      "id": "Cond:90f227da5c7740e0",
       "signal_if_false": "Invalid:44136fa355b3678a",
-      "signal_if_true": "Midpoint:529a053ffdbe883e",
+      "signal_if_true": "Midpoint:4baf73db748e8dda",
       "type": "Cond"
     }
   ]

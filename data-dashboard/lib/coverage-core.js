@@ -1,5 +1,7 @@
 "use strict";
 
+const { canonicalInstrumentId, canonicalVenue, storedVenues } = require("./venue-names");
+
 const crypto = require("crypto");
 const { cachedCatalogValue, invalidateCatalogCache } = require("./coverage-cache");
 
@@ -53,7 +55,7 @@ async function handleCoverageRequest(req, res) {
   }
 
   const exchanges = requestUrl.searchParams.has("exchange")
-    ? requestUrl.searchParams.getAll("exchange").filter(Boolean).map(value => value.toUpperCase())
+    ? requestUrl.searchParams.getAll("exchange").filter(Boolean).flatMap(value => storedVenues(value))
     : null;
   const dbConfig = buildSegmentDbConfigFromEnv(process.env);
   const coverage = await loadCoverageFromDatabase({
@@ -253,7 +255,10 @@ async function loadCoverageFromBucket(config, startNs, endNs, fetchImpl, { excha
   const instruments = new Map();
   for (const key of keys) {
     const [exchange, raw_id] = key.slice(config.catalogPrefix.length + 1).split("/");
-    instruments.set(`${exchange}.${raw_id}`, { exchange, raw_id });
+    instruments.set(canonicalInstrumentId(`${exchange}.${raw_id}`), {
+      exchange: canonicalVenue(exchange),
+      raw_id,
+    });
   }
   const selectedKeys = exchanges === null ? keys : keys.filter(key =>
     exchanges.includes(key.slice(config.catalogPrefix.length + 1).split("/")[0].toUpperCase()));
@@ -324,8 +329,8 @@ async function loadCoverageFromDatabase({ query, tableName, sourceLabel, startNs
     [String(endNs), String(startNs)],
   );
   coverage.available_instruments = [...new Map(options.map(row => [
-    `${row.exchange}.${row.venue_symbol}`,
-    { exchange: String(row.exchange).toUpperCase(), raw_id: row.venue_symbol },
+    canonicalInstrumentId(`${String(row.exchange).toUpperCase()}.${row.venue_symbol}`),
+    { exchange: canonicalVenue(String(row.exchange).toUpperCase()), raw_id: row.venue_symbol },
   ])).values()];
   return coverage;
 }
@@ -565,7 +570,13 @@ function scanCatalogRows({ sourceLabel, rows, startNs, endNs, generatedAtNs }) {
   return finishCoverage(exchangeBuilders, sourceLabel, startNs, endNs, generatedAtNs);
 }
 
-function addSegment(exchangeBuilders, segment) {
+function addSegment(exchangeBuilders, rawSegment) {
+  // Rows and catalog paths keep a renamed venue's old name; show the current one.
+  const segment = {
+    ...rawSegment,
+    exchangeName: canonicalVenue(rawSegment.exchangeName),
+    instrumentId: canonicalInstrumentId(rawSegment.instrumentId),
+  };
   if (!exchangeBuilders.has(segment.exchangeName)) {
     exchangeBuilders.set(segment.exchangeName, { instruments: new Map() });
   }

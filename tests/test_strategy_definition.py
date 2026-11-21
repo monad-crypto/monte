@@ -11,7 +11,7 @@ from algo_trading.strategy import Strategy, StrategyRun
 
 class StrategyDefinitionTests(unittest.TestCase):
     def test_strategy_formulation_from_doc_generates_json(self) -> None:
-        instr = "KURU.MONUSDC"
+        instr = "KURU1.MONUSDC"
         coinbase = PriceForSize(instrument="COINBASE.MONUSD", target_qty=10000)
         okx = Midpoint(instrument="OKX.MONUSDT")
         fair_value = LinearCombination(weights=[0.8, 0.2], signals=[coinbase, okx])
@@ -96,7 +96,7 @@ class StrategyDefinitionTests(unittest.TestCase):
                 ],
                 "feeds": [
                     {"instrument": "COINBASE.MONUSD"},
-                    {"instrument": "KURU.MONUSDC"},
+                    {"instrument": "KURU1.MONUSDC"},
                     {"instrument": "OKX.MONUSDT"},
                 ],
                 "pnl_monitor_params": {
@@ -110,7 +110,7 @@ class StrategyDefinitionTests(unittest.TestCase):
         fair_value = Midpoint("COINBASE.MONUSD")
         default_quoter = Quoter(
             valuation=fair_value,
-            instrument="KURU.MONUSDC",
+            instrument="KURU1.MONUSDC",
             quantity=1000,
             iterations_widen=100,
             iterations_max=100,
@@ -121,7 +121,7 @@ class StrategyDefinitionTests(unittest.TestCase):
         )
         post_only_quoter = Quoter(
             valuation=fair_value,
-            instrument="KURU.MONUSDC",
+            instrument="KURU1.MONUSDC",
             quantity=1000,
             iterations_widen=100,
             iterations_max=100,
@@ -140,7 +140,7 @@ class StrategyDefinitionTests(unittest.TestCase):
         fair_value = Midpoint("COINBASE.MONUSD")
         default_quoter = Quoter(
             valuation=fair_value,
-            instrument="KURU.MONUSDC",
+            instrument="KURU1.MONUSDC",
             quantity=1000,
             iterations_widen=100,
             iterations_max=100,
@@ -151,7 +151,7 @@ class StrategyDefinitionTests(unittest.TestCase):
         )
         improved_quoter = Quoter(
             valuation=fair_value,
-            instrument="KURU.MONUSDC",
+            instrument="KURU1.MONUSDC",
             quantity=1000,
             iterations_widen=100,
             iterations_max=100,
@@ -169,7 +169,7 @@ class StrategyDefinitionTests(unittest.TestCase):
     def test_quoter_levels_serialize_only_when_set(self) -> None:
         params = {
             "valuation": Midpoint("COINBASE.MONUSD"),
-            "instrument": "KURU.MONUSDC",
+            "instrument": "KURU1.MONUSDC",
             "quantity": 1000,
             "iterations_widen": 100,
             "iterations_max": 100,
@@ -202,7 +202,7 @@ class StrategyDefinitionTests(unittest.TestCase):
         valuation = Midpoint("COINBASE.MONUSD")
         quoter = Quoter(
             valuation=valuation,
-            instrument="KURU.MONUSDC",
+            instrument="KURU1.MONUSDC",
             quantity=1000,
             iterations_widen=100,
             iterations_max=100,
@@ -228,14 +228,14 @@ class StrategyDefinitionTests(unittest.TestCase):
         # The feeds themselves stay generated, carrying no settings.
         self.assertEqual(
             configured["feeds"],
-            [{"instrument": "COINBASE.MONUSD"}, {"instrument": "KURU.MONUSDC"}],
+            [{"instrument": "COINBASE.MONUSD"}, {"instrument": "KURU1.MONUSDC"}],
         )
 
     def test_actor_ids_are_deterministic(self) -> None:
         valuation = Midpoint("OKX.MONUSDT")
         first = Quoter(
             valuation=valuation,
-            instrument="KURU.MONUSDC",
+            instrument="KURU1.MONUSDC",
             quantity=1000,
             iterations_widen=100,
             iterations_max=100,
@@ -246,7 +246,7 @@ class StrategyDefinitionTests(unittest.TestCase):
         )
         second = Quoter(
             valuation=valuation,
-            instrument="KURU.MONUSDC",
+            instrument="KURU1.MONUSDC",
             quantity=1000,
             iterations_widen=100,
             iterations_max=100,
@@ -257,7 +257,7 @@ class StrategyDefinitionTests(unittest.TestCase):
         )
         different = Quoter(
             valuation=valuation,
-            instrument="KURU.MONUSDC",
+            instrument="KURU1.MONUSDC",
             quantity=2000,
             iterations_widen=50,
             iterations_max=50,
@@ -268,7 +268,7 @@ class StrategyDefinitionTests(unittest.TestCase):
         )
         different_mode = Quoter(
             valuation=valuation,
-            instrument="KURU.MONUSDC",
+            instrument="KURU1.MONUSDC",
             quantity=1000,
             iterations_widen=100,
             iterations_max=100,
@@ -287,16 +287,16 @@ class StrategyDefinitionTests(unittest.TestCase):
     def test_linear_projector_serializes_once_for_global_position_actor(self) -> None:
         valuation = Midpoint("OKX.MONUSDT")
         projector = LinearProjector(
-            instruments=["KURU.MONUSDC", "EXCH.BIGMONUSD"],
+            instruments=["KURU1.MONUSDC", "EXCH.BIGMONUSD"],
             weights=[1, 100],
         )
         same_projector = LinearProjector(
-            instruments=["KURU.MONUSDC", "EXCH.BIGMONUSD"],
+            instruments=["KURU1.MONUSDC", "EXCH.BIGMONUSD"],
             weights=[1, 100],
         )
         quoter = Quoter(
             valuation=valuation,
-            instrument="KURU.MONUSDC",
+            instrument="KURU1.MONUSDC",
             quantity=1000,
             iterations_widen=100,
             iterations_max=100,
@@ -324,7 +324,7 @@ class StrategyDefinitionTests(unittest.TestCase):
                 {
                     "id": projector.id,
                     "type": "LinearProjector",
-                    "instruments": ["KURU.MONUSDC", "EXCH.BIGMONUSD"],
+                    "instruments": ["KURU1.MONUSDC", "EXCH.BIGMONUSD"],
                     "weights": [1, 100],
                 }
             ],
@@ -336,10 +336,10 @@ class StrategyDefinitionTests(unittest.TestCase):
         )
 
     def test_iteration_limits_are_checked_and_serialized(self) -> None:
-        projector = LinearProjector(["KURU.MONUSDC", "EXCH.BIGMONUSD"], [1, 100])
+        projector = LinearProjector(["KURU1.MONUSDC", "EXCH.BIGMONUSD"], [1, 100])
         base = {
             "valuation": Midpoint("COINBASE.MONUSD"),
-            "instrument": "KURU.MONUSDC",
+            "instrument": "KURU1.MONUSDC",
             "quantity": 1000,
             "iterations_widen": 2,
             "iterations_max": 4,
@@ -451,7 +451,7 @@ class StrategyDefinitionTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "global_position_projector"):
             Quoter(
                 valuation=Midpoint("OKX.MONUSDT"),
-                instrument="KURU.MONUSDC",
+                instrument="KURU1.MONUSDC",
                 quantity=1000,
                 iterations_widen=100,
                 iterations_max=100,
@@ -467,7 +467,7 @@ class StrategyDefinitionTests(unittest.TestCase):
         midpoint = Midpoint("OKX.MONUSDT")
         quoter = Quoter(
             valuation=midpoint,
-            instrument="KURU.MONUSDC",
+            instrument="KURU1.MONUSDC",
             quantity=1000,
             iterations_widen=100,
             iterations_max=100,
@@ -486,7 +486,7 @@ class StrategyDefinitionTests(unittest.TestCase):
         self.assertEqual([signal["id"] for signal in payload["signals"]], [midpoint.id])
         self.assertEqual(
             payload["feeds"],
-            [{"instrument": "KURU.MONUSDC"}, {"instrument": "OKX.MONUSDT"}],
+            [{"instrument": "KURU1.MONUSDC"}, {"instrument": "OKX.MONUSDT"}],
         )
         self.assertEqual(payload["actors"][0]["valuation"], midpoint.id)
         # Where a run starts belongs to the run, not the strategy.
@@ -502,7 +502,7 @@ class StrategyDefinitionTests(unittest.TestCase):
         pnl_mark_signal = SpreadFilteredMidpointFitSignal("COINBASE.MONUSDC").get_signal()
         quoter = Quoter(
             valuation=actor_valuation,
-            instrument="KURU.MONUSDC",
+            instrument="KURU1.MONUSDC",
             quantity=1000,
             iterations_widen=100,
             iterations_max=100,
@@ -526,7 +526,7 @@ class StrategyDefinitionTests(unittest.TestCase):
             payload["feeds"],
             [
                 {"instrument": "COINBASE.MONUSDC"},
-                {"instrument": "KURU.MONUSDC"},
+                {"instrument": "KURU1.MONUSDC"},
                 {"instrument": "OKX.MONUSDT"},
             ],
         )
@@ -537,7 +537,7 @@ class StrategyDefinitionTests(unittest.TestCase):
         perpl_pnl = Midpoint("PERPL.MONAUSDP")
         quoter = Quoter(
             valuation=actor_valuation,
-            instrument="KURU.MONUSDC",
+            instrument="KURU1.MONUSDC",
             quantity=1000,
             iterations_widen=100,
             iterations_max=100,
@@ -550,7 +550,7 @@ class StrategyDefinitionTests(unittest.TestCase):
         payload = Strategy(
             actors=[quoter],
             pnl_mark_signal={
-                "KURU.MONUSDC": kuru_pnl,
+                "KURU1.MONUSDC": kuru_pnl,
                 "PERPL.MONAUSDP": perpl_pnl,
             },
             pnl_monitor_params={"drawdown_reduce": 500, "drawdown_shutdown": 1500},
@@ -560,7 +560,7 @@ class StrategyDefinitionTests(unittest.TestCase):
         self.assertEqual(
             payload["pnl_mark_signal"],
             {
-                "KURU.MONUSDC": kuru_pnl.id,
+                "KURU1.MONUSDC": kuru_pnl.id,
                 "PERPL.MONAUSDP": perpl_pnl.id,
             },
         )
@@ -570,7 +570,7 @@ class StrategyDefinitionTests(unittest.TestCase):
             payload["feeds"],
             [
                 {"instrument": "COINBASE.MONUSDC"},
-                {"instrument": "KURU.MONUSDC"},
+                {"instrument": "KURU1.MONUSDC"},
                 {"instrument": "OKX.MONUSDT"},
                 {"instrument": "PERPL.MONAUSDP"},
             ],
@@ -580,7 +580,7 @@ class StrategyDefinitionTests(unittest.TestCase):
         midpoint = Midpoint("OKX.MONUSDT")
         quoter = Quoter(
             valuation=midpoint,
-            instrument="KURU.MONUSDC",
+            instrument="KURU1.MONUSDC",
             quantity=1000,
             iterations_widen=100,
             iterations_max=100,

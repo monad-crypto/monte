@@ -65,7 +65,7 @@ The Stats page defaults to yesterday in UTC. Start and end dates are inclusive.
 Use the date arrows to move one date, or the range arrows to move both dates.
 After typing dates, select Refresh to load the range.
 
-`/api/hourly-stats?instrument=KURU.MONUSDC&start=2026-06-19&end=2026-06-21`
+`/api/hourly-stats?instrument=KURU1.MONUSDC&start=2026-06-19&end=2026-06-21`
 returns rows in date and hour order. The old `date` parameter still selects one
 day. If the range has no data, the API selects the latest available day at or
 before the requested end date. If there is no earlier data, it returns no rows.

@@ -510,7 +510,7 @@ mod tests {
                 }),
                 1,
                 None,
-                InstrumentId::from("KURU.MONUSDC"),
+                InstrumentId::from("KURU1.MONUSDC"),
             )
             .unwrap();
 

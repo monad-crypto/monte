@@ -32,14 +32,14 @@ fn cycle(post_only: bool) -> Vec<OrderRequest> {
             internal_order_id: old.into(),
             venue_order_id: Some("42".into()),
             actor_id: "Quoter:q".into(),
-            instrument: "KURU.MONUSDC".into(),
+            instrument: "KURU1.MONUSDC".into(),
             side,
         }));
         requests.push(OrderRequest::Submit(SubmitOrderRequest {
             timestamp: 1,
             internal_order_id: new.into(),
             actor_id: "Quoter:q".into(),
-            instrument: "KURU.MONUSDC".into(),
+            instrument: "KURU1.MONUSDC".into(),
             side,
             price: 100.0,
             quantity: 1.0,
@@ -56,7 +56,7 @@ fn cycle(post_only: bool) -> Vec<OrderRequest> {
 fn sequential_client_preserves_partial_progress_within_a_side() {
     let mut venue = KuruExecutionVenue::new(
         SequentialClient,
-        KuruMarket::new("KURU.MONUSDC", "0xmarket"),
+        KuruMarket::new("KURU1.MONUSDC", "0xmarket"),
     );
     let error = venue.send_batch(&cycle(true)).unwrap_err();
     assert_eq!(error.error.message(), "Kuru client error: submit failed");
@@ -72,7 +72,7 @@ fn sequential_client_preserves_partial_progress_within_a_side() {
 fn unbatched_cycle_reports_successful_requests_in_strategy_order() {
     let mut venue = KuruExecutionVenue::new(
         SequentialClient,
-        KuruMarket::new("KURU.MONUSDC", "0xmarket"),
+        KuruMarket::new("KURU1.MONUSDC", "0xmarket"),
     );
     let error = venue.send_batch(&cycle(false)).unwrap_err();
     let ids: Vec<_> = error

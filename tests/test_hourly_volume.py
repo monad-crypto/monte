@@ -90,7 +90,7 @@ class HourlyVolumeTests(unittest.TestCase):
             other_date = root / "KURU" / "MONUSDC" / "default" / "2026-06-20"
             other_date.mkdir(parents=True)
             (other_date / "manifest.json").write_text(
-                json.dumps({"instrument_id": "KURU.MONUSDC"}),
+                json.dumps({"instrument_id": "KURU1.MONUSDC"}),
                 encoding="utf-8",
             )
 
@@ -109,7 +109,7 @@ class HourlyVolumeTests(unittest.TestCase):
 
             rows = aggregate_sampling_csv(
                 path,
-                instrument="KURU.MONUSDC",
+                instrument="KURU1.MONUSDC",
                 day=date(2026, 6, 21),
                 start_ns=1782000000000000000,
             )

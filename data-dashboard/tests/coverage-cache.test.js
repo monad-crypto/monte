@@ -27,7 +27,7 @@ test('extending a filtered range fetches only the added day and preserves other 
   const ns=day=>Date.parse(day)*1e6;
   const first=await loadCoverageFromBucket(config,ns('2026-06-22'),ns('2026-06-23'),fetch,{exchanges:['KURU']});
   assert.equal(calls.length,2);
-  assert.equal(first.exchanges[0].name,'KURU');
+  assert.equal(first.exchanges[0].name,'KURU1');
   assert.equal(first.available_instruments.length,2);
   const second=await loadCoverageFromBucket(config,ns('2026-06-22'),ns('2026-06-24'),fetch,{exchanges:['KURU']});
   assert.equal(calls.length,3);
@@ -50,7 +50,7 @@ test('database exchange filter is parameterized and options cover all exchanges'
 
 test('compact summaries preserve overlapping coverage and filter families without file or interval arrays', () => {
   const {scanCatalogRows, summarizeCoverage} = require('../lib/coverage-core');
-  const rows=[['KURU','KURU.MONUSDC','MONUSDC',0,6],['KURU','KURU.WETHUSDC','WETHUSDC',4,10],['BINANCE','BINANCE.ETHUSDT','ETHUSDT',2,8]].map(([exchange,instrument_id,venue_symbol,segment_start_ns,segment_end_ns])=>({exchange,instrument_id,venue_symbol,segment_start_ns,segment_end_ns,stream:'events',object_key:instrument_id,byte_size:100}));
+  const rows=[['KURU','KURU1.MONUSDC','MONUSDC',0,6],['KURU','KURU1.WETHUSDC','WETHUSDC',4,10],['BINANCE','BINANCE.ETHUSDT','ETHUSDT',2,8]].map(([exchange,instrument_id,venue_symbol,segment_start_ns,segment_end_ns])=>({exchange,instrument_id,venue_symbol,segment_start_ns,segment_end_ns,stream:'events',object_key:instrument_id,byte_size:100}));
   const original=scanCatalogRows({rows,sourceLabel:'test',startNs:0,endNs:10,generatedAtNs:0});
   const compact=summarizeCoverage(original);
   assert.equal(compact.covered_ns,10);
@@ -72,7 +72,7 @@ test('compact summaries preserve overlapping coverage and filter families withou
 test('daily squares include empty dates and union overlapping streams with clipped boundary days', () => {
   const {scanCatalogRows, summarizeCoverage} = require('../lib/coverage-core');
   const ns=date=>Date.parse(date)*1e6;
-  const rows=[['2026-06-22T12:00Z','2026-06-23T06:00Z'],['2026-06-22T18:00Z','2026-06-23T12:00Z'],['2026-06-25T00:00Z','2026-06-25T03:00Z']].map(([a,b],i)=>({exchange:'KURU',instrument_id:'KURU.MONUSDC',venue_symbol:'MONUSDC',segment_start_ns:ns(a),segment_end_ns:ns(b),stream:String(i),object_key:String(i),byte_size:10}));
+  const rows=[['2026-06-22T12:00Z','2026-06-23T06:00Z'],['2026-06-22T18:00Z','2026-06-23T12:00Z'],['2026-06-25T00:00Z','2026-06-25T03:00Z']].map(([a,b],i)=>({exchange:'KURU',instrument_id:'KURU1.MONUSDC',venue_symbol:'MONUSDC',segment_start_ns:ns(a),segment_end_ns:ns(b),stream:String(i),object_key:String(i),byte_size:10}));
   const result=summarizeCoverage(scanCatalogRows({rows,sourceLabel:'test',startNs:ns('2026-06-22T12:00Z'),endNs:ns('2026-06-25T06:00Z'),generatedAtNs:0}));
   assert.deepEqual(result.daily_dates,['2026-06-22','2026-06-23','2026-06-24','2026-06-25']);
   assert.deepEqual(result.exchanges[0].instruments[0].daily_coverage,[100,50,0,50]);

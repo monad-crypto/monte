@@ -1,6 +1,6 @@
 """Sample Kuru XAUt0 book pricing while a 2-cent bid sits behind thin real depth.
 
-On 2026-09-16 around 13:16 UTC the KURU.XAUT0USDC bid side held about $1,000
+On 2026-09-16 around 13:16 UTC the KURU1.XAUT0USDC bid side held about $1,000
 of real depth near $4,359 plus a 5 oz bid at $0.02. Book walks that run past
 the real depth price the remainder at $0.02, which collapses the bid-side
 average price and halves the mean. The max_depth_bps variants ignore that bid.
@@ -16,7 +16,7 @@ from algo_trading.signals import BookField, PriceForNotional, PriceForSize, Trad
 
 FIXTURES = Path(__file__).parent / 'fixtures'
 EXPECTED = FIXTURES / 'kuru_xaut0usdc_book_depth_pricing_2026-09-16_131630_132430.csv'
-INSTRUMENT = 'KURU.XAUT0USDC'
+INSTRUMENT = 'KURU1.XAUT0USDC'
 
 
 def book_depth_signals():

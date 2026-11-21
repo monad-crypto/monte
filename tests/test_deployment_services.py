@@ -37,7 +37,7 @@ class DeploymentServicesTests(unittest.TestCase):
                     "enabled": True,
                     "output_root": "/data/hourly-stats",
                     "on_calendar": "*-*-* 02:30:00 UTC",
-                    "instruments": ["KURU.MONUSDC", "PERPL.MONAUSDP"],
+                    "instruments": ["KURU1.MONUSDC", "PERPL.MONAUSDP"],
                     "fetch": True,
                     "refresh_manifest": True,
                     "database_upload": True,
@@ -123,7 +123,7 @@ class DeploymentServicesTests(unittest.TestCase):
             self.assertIn("--remote \"$REMOTE\"", stats_script)
             self.assertIn("--fetch", stats_script)
             self.assertIn("--refresh-manifest", stats_script)
-            self.assertIn("--instrument KURU.MONUSDC", stats_script)
+            self.assertIn("--instrument KURU1.MONUSDC", stats_script)
             self.assertIn("--instrument PERPL.MONAUSDP", stats_script)
             self.assertIn("scripts/market_data/hourly_market_stats_db.py upsert", stats_script)
             self.assertIn("--database-url-env MARKET_STATS_DATABASE_URL", stats_script)
@@ -441,7 +441,7 @@ class DeploymentServicesTests(unittest.TestCase):
                             {
                                 "name": "unit",
                                 "binary": binary,
-                                "instruments": ["KURU.MONUSDC"],
+                                "instruments": ["KURU1.MONUSDC"],
                                 "extra_env": {f"{binary.split('_')[0].upper()}_CATEGORY": "spot"},
                             }
                         ],

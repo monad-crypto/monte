@@ -327,7 +327,7 @@ mod tests {
     fn iteration_quoter_params() -> ActorParams {
         ActorParams::new(
             "Quoter:q1",
-            "KURU.MONUSDC",
+            "KURU1.MONUSDC",
             0.1,
             IterationLimits::quoter(2.0, 4.0, 1.0),
             10.0,
@@ -377,7 +377,7 @@ mod tests {
     fn aggressor_skews_to_iterations_max_and_stops_there_without_widening() {
         let params = ActorParams::new(
             "Aggressor:a1",
-            "KURU.MONUSDC",
+            "KURU1.MONUSDC",
             0.1,
             IterationLimits::aggressor(4.0),
             10.0,
@@ -424,7 +424,7 @@ mod tests {
             vec![
                 OrderIntent::SubmitLimit {
                     actor_id: ActorId::from("Quoter:q1"),
-                    instrument: InstrumentId::from("KURU.MONUSDC"),
+                    instrument: InstrumentId::from("KURU1.MONUSDC"),
                     side: Side::Buy,
                     price: 99.98,
                     quantity: 1000.0,
@@ -432,7 +432,7 @@ mod tests {
                 },
                 OrderIntent::SubmitLimit {
                     actor_id: ActorId::from("Quoter:q1"),
-                    instrument: InstrumentId::from("KURU.MONUSDC"),
+                    instrument: InstrumentId::from("KURU1.MONUSDC"),
                     side: Side::Sell,
                     price: 100.02,
                     quantity: 1000.0,
@@ -476,7 +476,7 @@ mod tests {
             quoter.on_signal_update(&context),
             vec![OrderIntent::Cancel {
                 actor_id: ActorId::from("Quoter:q1"),
-                instrument: InstrumentId::from("KURU.MONUSDC"),
+                instrument: InstrumentId::from("KURU1.MONUSDC"),
                 side: Side::Buy,
             }]
         );
@@ -492,7 +492,7 @@ mod tests {
             vec![
                 OrderIntent::SubmitLimit {
                     actor_id: ActorId::from("Quoter:q1"),
-                    instrument: InstrumentId::from("KURU.MONUSDC"),
+                    instrument: InstrumentId::from("KURU1.MONUSDC"),
                     side: Side::Buy,
                     price: 99.97,
                     quantity: 1000.0,
@@ -500,7 +500,7 @@ mod tests {
                 },
                 OrderIntent::SubmitLimit {
                     actor_id: ActorId::from("Quoter:q1"),
-                    instrument: InstrumentId::from("KURU.MONUSDC"),
+                    instrument: InstrumentId::from("KURU1.MONUSDC"),
                     side: Side::Sell,
                     price: 100.02,
                     quantity: 1000.0,
@@ -570,7 +570,7 @@ mod tests {
                     timestamp: 10,
                     internal_order_id: new_buy.internal_order_id.clone(),
                     actor_id: ActorId::from("Quoter:q1"),
-                    instrument: InstrumentId::from("KURU.MONUSDC"),
+                    instrument: InstrumentId::from("KURU1.MONUSDC"),
                     side: Side::Buy,
                     status: ActorOrderStatus::Resting,
                     remaining_quantity: 1000.0,
@@ -590,7 +590,7 @@ mod tests {
             quoter.on_signal_update(&ctx(100_000.0, StrategyMode::Normal, true, vec![])),
             vec![OrderIntent::SubmitLimit {
                 actor_id: ActorId::from("Quoter:q1"),
-                instrument: InstrumentId::from("KURU.MONUSDC"),
+                instrument: InstrumentId::from("KURU1.MONUSDC"),
                 side: Side::Sell,
                 price: 100.02,
                 quantity: 1000.0,
@@ -601,7 +601,7 @@ mod tests {
             quoter.on_signal_update(&ctx(-100_000.0, StrategyMode::Normal, true, vec![])),
             vec![OrderIntent::SubmitLimit {
                 actor_id: ActorId::from("Quoter:q1"),
-                instrument: InstrumentId::from("KURU.MONUSDC"),
+                instrument: InstrumentId::from("KURU1.MONUSDC"),
                 side: Side::Buy,
                 price: 99.98,
                 quantity: 1000.0,
@@ -650,7 +650,7 @@ mod tests {
             quoter.on_signal_update(&context),
             vec![OrderIntent::SubmitLimit {
                 actor_id: ActorId::from("Quoter:q1"),
-                instrument: InstrumentId::from("KURU.MONUSDC"),
+                instrument: InstrumentId::from("KURU1.MONUSDC"),
                 side: Side::Sell,
                 price: 100.02,
                 quantity: 1000.0,
@@ -663,7 +663,7 @@ mod tests {
             quoter.on_signal_update(&context),
             vec![OrderIntent::SubmitLimit {
                 actor_id: ActorId::from("Quoter:q1"),
-                instrument: InstrumentId::from("KURU.MONUSDC"),
+                instrument: InstrumentId::from("KURU1.MONUSDC"),
                 side: Side::Buy,
                 price: 99.98,
                 quantity: 1000.0,
@@ -677,7 +677,7 @@ mod tests {
         let quoter = Quoter::new(
             ActorParams::new(
                 "Quoter:q1",
-                "KURU.MONUSDC",
+                "KURU1.MONUSDC",
                 1000.0,
                 IterationLimits::quoter(50.0, 100.0, 0.0),
                 10.0,
@@ -695,7 +695,7 @@ mod tests {
             vec![
                 OrderIntent::SubmitLimit {
                     actor_id: ActorId::from("Quoter:q1"),
-                    instrument: InstrumentId::from("KURU.MONUSDC"),
+                    instrument: InstrumentId::from("KURU1.MONUSDC"),
                     side: Side::Buy,
                     price: 99.87,
                     quantity: 1000.0,
@@ -703,7 +703,7 @@ mod tests {
                 },
                 OrderIntent::SubmitLimit {
                     actor_id: ActorId::from("Quoter:q1"),
-                    instrument: InstrumentId::from("KURU.MONUSDC"),
+                    instrument: InstrumentId::from("KURU1.MONUSDC"),
                     side: Side::Sell,
                     price: 100.09,
                     quantity: 1000.0,
@@ -723,7 +723,7 @@ mod tests {
             intents,
             vec![OrderIntent::SubmitLimit {
                 actor_id: ActorId::from("Quoter:q1"),
-                instrument: InstrumentId::from("KURU.MONUSDC"),
+                instrument: InstrumentId::from("KURU1.MONUSDC"),
                 side: Side::Buy,
                 price: 99.98,
                 quantity: 500.0,
@@ -740,35 +740,35 @@ mod tests {
             quoter.on_signal_update(&ctx(0.0, StrategyMode::Stopped, true, vec![])),
             vec![OrderIntent::CancelAllForActor {
                 actor_id: ActorId::from("Quoter:q1"),
-                instrument: InstrumentId::from("KURU.MONUSDC"),
+                instrument: InstrumentId::from("KURU1.MONUSDC"),
             }]
         );
         assert_eq!(
             quoter.on_signal_update(&ctx(0.0, StrategyMode::NormalPaused, true, vec![])),
             vec![OrderIntent::CancelAllForActor {
                 actor_id: ActorId::from("Quoter:q1"),
-                instrument: InstrumentId::from("KURU.MONUSDC"),
+                instrument: InstrumentId::from("KURU1.MONUSDC"),
             }]
         );
         assert_eq!(
             quoter.on_signal_update(&ctx(0.0, StrategyMode::ReducePositionPaused, true, vec![])),
             vec![OrderIntent::CancelAllForActor {
                 actor_id: ActorId::from("Quoter:q1"),
-                instrument: InstrumentId::from("KURU.MONUSDC"),
+                instrument: InstrumentId::from("KURU1.MONUSDC"),
             }]
         );
         assert_eq!(
             quoter.on_signal_update(&ctx(0.0, StrategyMode::Normal, false, vec![])),
             vec![OrderIntent::CancelAllForActor {
                 actor_id: ActorId::from("Quoter:q1"),
-                instrument: InstrumentId::from("KURU.MONUSDC"),
+                instrument: InstrumentId::from("KURU1.MONUSDC"),
             }]
         );
         assert_eq!(
             quoter.on_signal_valid_update(&ctx(0.0, StrategyMode::Normal, false, vec![])),
             vec![OrderIntent::CancelAllForActor {
                 actor_id: ActorId::from("Quoter:q1"),
-                instrument: InstrumentId::from("KURU.MONUSDC"),
+                instrument: InstrumentId::from("KURU1.MONUSDC"),
             }]
         );
         assert!(
@@ -823,12 +823,12 @@ mod tests {
             vec![
                 OrderIntent::Cancel {
                     actor_id: ActorId::from("Quoter:q1"),
-                    instrument: InstrumentId::from("KURU.MONUSDC"),
+                    instrument: InstrumentId::from("KURU1.MONUSDC"),
                     side: Side::Buy,
                 },
                 OrderIntent::SubmitLimit {
                     actor_id: ActorId::from("Quoter:q1"),
-                    instrument: InstrumentId::from("KURU.MONUSDC"),
+                    instrument: InstrumentId::from("KURU1.MONUSDC"),
                     side: Side::Buy,
                     price: 99.98,
                     quantity: 1000.0,
@@ -836,12 +836,12 @@ mod tests {
                 },
                 OrderIntent::Cancel {
                     actor_id: ActorId::from("Quoter:q1"),
-                    instrument: InstrumentId::from("KURU.MONUSDC"),
+                    instrument: InstrumentId::from("KURU1.MONUSDC"),
                     side: Side::Sell,
                 },
                 OrderIntent::SubmitLimit {
                     actor_id: ActorId::from("Quoter:q1"),
-                    instrument: InstrumentId::from("KURU.MONUSDC"),
+                    instrument: InstrumentId::from("KURU1.MONUSDC"),
                     side: Side::Sell,
                     price: 100.02,
                     quantity: 1000.0,
@@ -869,12 +869,12 @@ mod tests {
             vec![
                 OrderIntent::Cancel {
                     actor_id: ActorId::from("Quoter:q1"),
-                    instrument: InstrumentId::from("KURU.MONUSDC"),
+                    instrument: InstrumentId::from("KURU1.MONUSDC"),
                     side: Side::Buy,
                 },
                 OrderIntent::SubmitLimit {
                     actor_id: ActorId::from("Quoter:q1"),
-                    instrument: InstrumentId::from("KURU.MONUSDC"),
+                    instrument: InstrumentId::from("KURU1.MONUSDC"),
                     side: Side::Buy,
                     price: 99.98,
                     quantity: 1000.0,
@@ -932,12 +932,12 @@ mod tests {
             vec![
                 OrderIntent::Cancel {
                     actor_id: ActorId::from("Quoter:q1"),
-                    instrument: InstrumentId::from("KURU.MONUSDC"),
+                    instrument: InstrumentId::from("KURU1.MONUSDC"),
                     side: Side::Buy,
                 },
                 OrderIntent::SubmitLimit {
                     actor_id: ActorId::from("Quoter:q1"),
-                    instrument: InstrumentId::from("KURU.MONUSDC"),
+                    instrument: InstrumentId::from("KURU1.MONUSDC"),
                     side: Side::Buy,
                     price: 99.98,
                     quantity: 1000.0,
@@ -963,7 +963,7 @@ mod tests {
                 timestamp: 10,
                 internal_order_id: InternalOrderId::from("accepted-buy"),
                 actor_id: ActorId::from("Quoter:q1"),
-                instrument: InstrumentId::from("KURU.MONUSDC"),
+                instrument: InstrumentId::from("KURU1.MONUSDC"),
                 side: Side::Buy,
                 status: ActorOrderStatus::Resting,
                 remaining_quantity: 1000.0,
@@ -977,12 +977,12 @@ mod tests {
             vec![
                 OrderIntent::Cancel {
                     actor_id: ActorId::from("Quoter:q1"),
-                    instrument: InstrumentId::from("KURU.MONUSDC"),
+                    instrument: InstrumentId::from("KURU1.MONUSDC"),
                     side: Side::Buy,
                 },
                 OrderIntent::SubmitLimit {
                     actor_id: ActorId::from("Quoter:q1"),
-                    instrument: InstrumentId::from("KURU.MONUSDC"),
+                    instrument: InstrumentId::from("KURU1.MONUSDC"),
                     side: Side::Buy,
                     price: 99.98,
                     quantity: 1000.0,
@@ -1013,7 +1013,7 @@ mod tests {
             intents,
             vec![OrderIntent::ModifyLimit {
                 actor_id: ActorId::from("Quoter:q1"),
-                instrument: InstrumentId::from("KURU.MONUSDC"),
+                instrument: InstrumentId::from("KURU1.MONUSDC"),
                 side: Side::Buy,
                 price: 99.98,
                 quantity: 1000.0,
@@ -1042,7 +1042,7 @@ mod tests {
             intents,
             vec![OrderIntent::ModifyLimit {
                 actor_id: ActorId::from("Quoter:q1"),
-                instrument: InstrumentId::from("KURU.MONUSDC"),
+                instrument: InstrumentId::from("KURU1.MONUSDC"),
                 side: Side::Buy,
                 price: 99.98,
                 quantity: 1000.0,
@@ -1084,7 +1084,7 @@ mod tests {
             reprice_intents,
             vec![OrderIntent::ModifyLimit {
                 actor_id: ActorId::from("Quoter:q1"),
-                instrument: InstrumentId::from("KURU.MONUSDC"),
+                instrument: InstrumentId::from("KURU1.MONUSDC"),
                 side: Side::Buy,
                 price: 99.98,
                 quantity: 1000.0,
@@ -1113,7 +1113,7 @@ mod tests {
             intents,
             vec![OrderIntent::Cancel {
                 actor_id: ActorId::from("Quoter:q1"),
-                instrument: InstrumentId::from("KURU.MONUSDC"),
+                instrument: InstrumentId::from("KURU1.MONUSDC"),
                 side: Side::Buy,
             }]
         );
@@ -1129,7 +1129,7 @@ mod tests {
                 timestamp: 10,
                 internal_order_id: InternalOrderId::from("old-buy"),
                 actor_id: ActorId::from("Quoter:q1"),
-                instrument: InstrumentId::from("KURU.MONUSDC"),
+                instrument: InstrumentId::from("KURU1.MONUSDC"),
                 side: Side::Buy,
                 status: ActorOrderStatus::Canceled,
                 remaining_quantity: 0.0,
@@ -1142,7 +1142,7 @@ mod tests {
             submit_after_cancel,
             vec![OrderIntent::SubmitLimit {
                 actor_id: ActorId::from("Quoter:q1"),
-                instrument: InstrumentId::from("KURU.MONUSDC"),
+                instrument: InstrumentId::from("KURU1.MONUSDC"),
                 side: Side::Buy,
                 price: 99.98,
                 quantity: 1000.0,
@@ -1184,7 +1184,7 @@ mod tests {
             )),
             vec![OrderIntent::SubmitLimit {
                 actor_id: ActorId::from("Quoter:q1"),
-                instrument: InstrumentId::from("KURU.MONUSDC"),
+                instrument: InstrumentId::from("KURU1.MONUSDC"),
                 side: Side::Buy,
                 price: 99.98,
                 quantity: 1000.0,
@@ -1224,7 +1224,7 @@ mod tests {
                 timestamp: 10,
                 internal_order_id: InternalOrderId::from("new-buy"),
                 actor_id: ActorId::from("Quoter:q1"),
-                instrument: InstrumentId::from("KURU.MONUSDC"),
+                instrument: InstrumentId::from("KURU1.MONUSDC"),
                 side: Side::Buy,
                 status: ActorOrderStatus::Resting,
                 remaining_quantity: 1000.0,
@@ -1237,7 +1237,7 @@ mod tests {
             cancel_old_after_ack,
             vec![OrderIntent::CancelOrder {
                 actor_id: ActorId::from("Quoter:q1"),
-                instrument: InstrumentId::from("KURU.MONUSDC"),
+                instrument: InstrumentId::from("KURU1.MONUSDC"),
                 internal_order_id: InternalOrderId::from("old-buy"),
             }]
         );
@@ -1525,7 +1525,7 @@ mod tests {
         let aggressor = sample_aggressor();
         let mut context = ctx(0.0, StrategyMode::Normal, true, vec![]);
         context.book = BookEvent::new(
-            "KURU.MONUSDC",
+            "KURU1.MONUSDC",
             vec![BookLevel::new(100.02, 700.0)],
             vec![BookLevel::new(99.98, 600.0)],
         );
@@ -1537,14 +1537,14 @@ mod tests {
             vec![
                 OrderIntent::SubmitIoc {
                     actor_id: ActorId::from("Aggressor:a1"),
-                    instrument: InstrumentId::from("KURU.MONUSDC"),
+                    instrument: InstrumentId::from("KURU1.MONUSDC"),
                     side: Side::Buy,
                     limit_price: 99.99,
                     quantity: 600.0,
                 },
                 OrderIntent::SubmitIoc {
                     actor_id: ActorId::from("Aggressor:a1"),
-                    instrument: InstrumentId::from("KURU.MONUSDC"),
+                    instrument: InstrumentId::from("KURU1.MONUSDC"),
                     side: Side::Sell,
                     limit_price: 100.01,
                     quantity: 700.0,
@@ -1563,7 +1563,7 @@ mod tests {
             aggressor.on_signal_update(&context),
             vec![OrderIntent::SubmitIoc {
                 actor_id: ActorId::from("Aggressor:a1"),
-                instrument: InstrumentId::from("KURU.MONUSDC"),
+                instrument: InstrumentId::from("KURU1.MONUSDC"),
                 side: Side::Sell,
                 limit_price: 100.00750000000001,
                 quantity: 700.0,
@@ -1575,7 +1575,7 @@ mod tests {
             aggressor.on_signal_update(&context),
             vec![OrderIntent::SubmitIoc {
                 actor_id: ActorId::from("Aggressor:a1"),
-                instrument: InstrumentId::from("KURU.MONUSDC"),
+                instrument: InstrumentId::from("KURU1.MONUSDC"),
                 side: Side::Buy,
                 limit_price: 99.99249999999999,
                 quantity: 600.0,
@@ -1588,7 +1588,7 @@ mod tests {
         let aggressor = Aggressor::new(
             ActorParams::new(
                 "Aggressor:a1",
-                "KURU.MONUSDC",
+                "KURU1.MONUSDC",
                 1000.0,
                 IterationLimits::aggressor(100.0),
                 1.0,
@@ -1605,7 +1605,7 @@ mod tests {
             aggressor.on_signal_update(&context),
             vec![OrderIntent::SubmitIoc {
                 actor_id: ActorId::from("Aggressor:a1"),
-                instrument: InstrumentId::from("KURU.MONUSDC"),
+                instrument: InstrumentId::from("KURU1.MONUSDC"),
                 side: Side::Sell,
                 limit_price: 100.01,
                 quantity: 700.0,
@@ -1617,7 +1617,7 @@ mod tests {
             aggressor.on_signal_update(&context),
             vec![OrderIntent::SubmitIoc {
                 actor_id: ActorId::from("Aggressor:a1"),
-                instrument: InstrumentId::from("KURU.MONUSDC"),
+                instrument: InstrumentId::from("KURU1.MONUSDC"),
                 side: Side::Buy,
                 limit_price: 99.99,
                 quantity: 600.0,
@@ -1654,7 +1654,7 @@ mod tests {
     fn aggressor_iterations_max_with_inflights_leaves_a_buffer_for_in_flight_iocs() {
         let aggressor = Aggressor::new(ActorParams::new(
             "Aggressor:a1",
-            "KURU.MONUSDC",
+            "KURU1.MONUSDC",
             1000.0,
             IterationLimits::aggressor(100.0).with_inflights(102.0),
             1.0,
@@ -1694,7 +1694,7 @@ mod tests {
             Aggressor::new(
                 ActorParams::new(
                     "Aggressor:a1",
-                    "KURU.MONUSDC",
+                    "KURU1.MONUSDC",
                     1000.0,
                     IterationLimits::aggressor(100.0),
                     1.0,
@@ -1766,7 +1766,7 @@ mod tests {
             aggressor.on_signal_update(&context),
             vec![OrderIntent::SubmitIoc {
                 actor_id: ActorId::from("Aggressor:a1"),
-                instrument: InstrumentId::from("KURU.MONUSDC"),
+                instrument: InstrumentId::from("KURU1.MONUSDC"),
                 side: Side::Sell,
                 limit_price: 100.00998750000001,
                 quantity: 500.0,
@@ -1800,7 +1800,7 @@ mod tests {
     fn sample_aggressor() -> Aggressor {
         Aggressor::new(ActorParams::new(
             "Aggressor:a1",
-            "KURU.MONUSDC",
+            "KURU1.MONUSDC",
             1000.0,
             IterationLimits::aggressor(100.0),
             1.0,
@@ -1812,7 +1812,7 @@ mod tests {
     fn sample_actor_params(id: &str) -> ActorParams {
         ActorParams::new(
             id,
-            "KURU.MONUSDC",
+            "KURU1.MONUSDC",
             1000.0,
             IterationLimits::quoter(50.0, 100.0, 0.0),
             2.0,
@@ -1839,7 +1839,7 @@ mod tests {
     fn submit_limit_quantity(side: Side, price: f64, quantity: f64) -> OrderIntent {
         OrderIntent::SubmitLimit {
             actor_id: ActorId::from("Quoter:q1"),
-            instrument: InstrumentId::from("KURU.MONUSDC"),
+            instrument: InstrumentId::from("KURU1.MONUSDC"),
             side,
             price,
             quantity,
@@ -1850,7 +1850,7 @@ mod tests {
     fn cancel_order(order: &RestingOrder) -> OrderIntent {
         OrderIntent::CancelOrder {
             actor_id: ActorId::from("Quoter:q1"),
-            instrument: InstrumentId::from("KURU.MONUSDC"),
+            instrument: InstrumentId::from("KURU1.MONUSDC"),
             internal_order_id: order.internal_order_id.clone(),
         }
     }
@@ -1888,7 +1888,7 @@ mod tests {
 
     fn crossed_book() -> BookEvent {
         BookEvent::new(
-            "KURU.MONUSDC",
+            "KURU1.MONUSDC",
             vec![BookLevel::new(100.02, 700.0)],
             vec![BookLevel::new(99.98, 600.0)],
         )
@@ -1909,7 +1909,7 @@ mod tests {
                 is_valid: fair_value_valid,
             },
             book: BookEvent::new(
-                "KURU.MONUSDC",
+                "KURU1.MONUSDC",
                 vec![BookLevel::new(99.0, 1000.0)],
                 vec![BookLevel::new(101.0, 1000.0)],
             ),

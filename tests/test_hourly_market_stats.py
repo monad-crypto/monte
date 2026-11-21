@@ -61,7 +61,7 @@ class HourlyMarketStatsTests(unittest.TestCase):
 
             result = compute_daily_hourly_market_stats(
                 day=date(2026, 6, 21),
-                instruments=["KURU.MONUSDC"],
+                instruments=["KURU1.MONUSDC"],
                 market_data_root=root / "market_data",
                 catalog_root=root / "catalog",
                 signal_sampling_binary_path=fake_signal_sampling,
@@ -117,7 +117,7 @@ class HourlyMarketStatsTests(unittest.TestCase):
 
             self.assertEqual(len(result.rows), 24)
             first = result.rows[0]
-            self.assertEqual(first.instrument, "KURU.MONUSDC")
+            self.assertEqual(first.instrument, "KURU1.MONUSDC")
             self.assertEqual(first.date, date(2026, 6, 21))
             self.assertEqual(first.hour, 0)
             self.assertEqual(first.trade_count, 2)
@@ -182,14 +182,14 @@ class HourlyMarketStatsTests(unittest.TestCase):
 
             result = compute_daily_hourly_market_stats(
                 day=date(2026, 6, 21),
-                instruments=["BYBIT.BTCUSDT", "KURU.MONUSDC"],
+                instruments=["BYBIT.BTCUSDT", "KURU1.MONUSDC"],
                 market_data_root=root / "market_data",
                 catalog_root=root / "catalog",
                 signal_sampling_binary_path=fake,
                 keep_going=True,
             )
 
-            self.assertEqual({row.instrument for row in result.rows}, {"KURU.MONUSDC"})
+            self.assertEqual({row.instrument for row in result.rows}, {"KURU1.MONUSDC"})
             self.assertEqual(len(result.rows), 24)
             self.assertEqual(result.rows[0].trade_count, 1)
             self.assertEqual([f.instrument for f in result.failures], ["BYBIT.BTCUSDT"])
@@ -205,7 +205,7 @@ class HourlyMarketStatsTests(unittest.TestCase):
             with self.assertRaises(subprocess.CalledProcessError):
                 compute_daily_hourly_market_stats(
                     day=date(2026, 6, 21),
-                    instruments=["BYBIT.BTCUSDT", "KURU.MONUSDC"],
+                    instruments=["BYBIT.BTCUSDT", "KURU1.MONUSDC"],
                     market_data_root=root / "market_data",
                     catalog_root=root / "catalog",
                     signal_sampling_binary_path=fake,
@@ -226,7 +226,7 @@ class HourlyMarketStatsTests(unittest.TestCase):
                         "--instrument",
                         "BYBIT.BTCUSDT",
                         "--instrument",
-                        "KURU.MONUSDC",
+                        "KURU1.MONUSDC",
                         "--market-data-root",
                         str(root / "market_data"),
                         "--catalog-root",
@@ -244,7 +244,7 @@ class HourlyMarketStatsTests(unittest.TestCase):
             self.assertEqual(rc, 1)
             lines = output.read_text(encoding="utf-8").splitlines()
             self.assertEqual(len(lines), 25)
-            self.assertTrue(all(line.startswith("KURU.MONUSDC,") for line in lines[1:]))
+            self.assertTrue(all(line.startswith("KURU1.MONUSDC,") for line in lines[1:]))
             self.assertIn("skipped BYBIT.BTCUSDT", stderr.getvalue())
             self.assertIn("Failed to read header", stderr.getvalue())
 
@@ -277,15 +277,15 @@ class HourlyMarketStatsTests(unittest.TestCase):
             self.assertIn("Failed to read header", stderr.getvalue())
 
     def test_market_stats_signal_sampling_spec_includes_output_signals(self) -> None:
-        signals = market_stats_signals(instrument="KURU.MONUSDC")
+        signals = market_stats_signals(instrument="KURU1.MONUSDC")
         spec = market_stats_signal_sampling_spec(
             start_ns=1,
             end_ns=2,
             output_path="/tmp/stats.csv",
             signals=signals,
             samplers=MarketStatsSamplers(
-                book=BookSampler("KURU.MONUSDC"),
-                trade=TradeSampler("KURU.MONUSDC"),
+                book=BookSampler("KURU1.MONUSDC"),
+                trade=TradeSampler("KURU1.MONUSDC"),
                 clock=ClockSampler(60_000),
             ),
         ).to_dict()
@@ -295,7 +295,7 @@ class HourlyMarketStatsTests(unittest.TestCase):
         self.assertEqual(spec["output_signals"][5:11], [s.id for s in signals.notional_spreads])
         self.assertEqual(spec["output_signals"][11], signals.packet_counter.id)
         self.assertEqual(spec["output_signals"][12], signals.update_counter.id)
-        self.assertEqual(spec["feeds"], [{"instrument": "KURU.MONUSDC"}])
+        self.assertEqual(spec["feeds"], [{"instrument": "KURU1.MONUSDC"}])
 
     def test_aggregate_sampling_csv_handles_empty_hours_and_invalid_samples(self) -> None:
         with TemporaryDirectory() as tmp:
@@ -331,7 +331,7 @@ class HourlyMarketStatsTests(unittest.TestCase):
 
             rows = aggregate_sampling_csv(
                 path,
-                instrument="KURU.MONUSDC",
+                instrument="KURU1.MONUSDC",
                 day=date(2026, 6, 21),
                 start_ns=1782000000000000000,
                 columns=columns,
@@ -417,7 +417,7 @@ class HourlyMarketStatsTests(unittest.TestCase):
                 "--date",
                 "2026-06-21",
                 "--instrument",
-                "KURU.MONUSDC",
+                "KURU1.MONUSDC",
                 "--format",
                 "csv",
             ]
@@ -432,7 +432,7 @@ class HourlyMarketStatsTests(unittest.TestCase):
         self.assertIn("--market-data-root /data/market_data", remote)
         self.assertIn("--catalog-root /data/algo-mm-catalog", remote)
         self.assertIn("--signal-sampling-binary target/release/signal_sampling", remote)
-        self.assertIn("--instrument KURU.MONUSDC", remote)
+        self.assertIn("--instrument KURU1.MONUSDC", remote)
         self.assertIn("--format csv", remote)
         self.assertNotIn("--keep-going", remote)
 

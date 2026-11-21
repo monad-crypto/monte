@@ -55,10 +55,10 @@ fn unchunked_csv(config: SignalSamplingConfig) -> String {
 #[test]
 fn chunks_preserve_books_signals_clocks_and_lookaheads_across_feeds() {
     for instruments in [
-        vec!["KURU.MONUSDC"],
+        vec!["KURU1.MONUSDC"],
         vec!["PERPL.MONAUSDP"],
         vec!["COINBASE.MONUSD"],
-        vec!["KURU.MONUSDC", "PERPL.MONAUSDP", "COINBASE.MONUSD"],
+        vec!["KURU1.MONUSDC", "PERPL.MONAUSDP", "COINBASE.MONUSD"],
     ] {
         let expected = unchunked_csv(config(&instruments));
         assert!(expected.lines().count() > 60);
@@ -96,7 +96,7 @@ fn chunks_preserve_books_signals_clocks_and_lookaheads_across_feeds() {
 #[test]
 fn chunked_read_errors_propagate_even_after_streaming_output() {
     let mut run =
-        HistoricalSignalSamplingRun::new(config(&["KURU.MONUSDC"]), Some(fixture_root())).unwrap();
+        HistoricalSignalSamplingRun::new(config(&["KURU1.MONUSDC"]), Some(fixture_root())).unwrap();
     // An unsupported feed makes the deferred reader fail on its first chunk.
     run.replay = HistoricalReplayRun::new(
         HistoricalMarketDataReader::new(Some(fixture_root())).unwrap(),
@@ -116,7 +116,7 @@ fn empty_chunks_preserve_clock_samples() {
     let json = json!({
         "signals": [], "output_signals": [],
         "samplers": [{"id": "ClockSampler:second", "type": "ClockSampler", "interval_ms": 1000}],
-        "feeds": [{"instrument": "KURU.MONUSDC"}],
+        "feeds": [{"instrument": "KURU1.MONUSDC"}],
         "init_ts": 0, "start_ts": 10_000_000_000_u64, "end_ts": 15_000_000_000_u64
     })
     .to_string();
@@ -133,13 +133,13 @@ fn empty_chunks_preserve_clock_samples() {
 
 #[test]
 fn continuation_does_not_reseed_stale_orders_or_drop_boundary_trades() {
-    let mut sampling = config(&["KURU.MONUSDC"]);
+    let mut sampling = config(&["KURU1.MONUSDC"]);
     sampling.init_ts = Some(json!("2026-08-06T13:16:00Z"));
     sampling.start_ts = Some(json!("2026-08-06T13:20:00Z"));
     sampling.end_ts = Some(json!("2026-08-06T13:29:00Z"));
     sampling.samplers.push(
         serde_json::from_value(json!({
-            "id": "BookSampler:all", "type": "BookSampler", "instrument": "KURU.MONUSDC"
+            "id": "BookSampler:all", "type": "BookSampler", "instrument": "KURU1.MONUSDC"
         }))
         .unwrap(),
     );

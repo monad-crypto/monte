@@ -39,7 +39,7 @@ class HistoricalDispatchTests(unittest.TestCase):
                             "market_data_root": "/data/market_data",
                             "output_root": "/data/outputs",
                             "cached_partitions": [
-                                "KURU.MONUSDC/default/2026-06-01",
+                                "KURU1.MONUSDC/default/2026-06-01",
                             ],
                         },
                         {
@@ -48,7 +48,7 @@ class HistoricalDispatchTests(unittest.TestCase):
                             "repo_path": "/srv/algo-mm",
                             "market_data_root": "/data/market_data",
                             "cached_partitions": [
-                                "KURU.MONUSDC/default/2026-06-02",
+                                "KURU1.MONUSDC/default/2026-06-02",
                             ],
                         },
                     ],
@@ -58,7 +58,7 @@ class HistoricalDispatchTests(unittest.TestCase):
                 "samplers": [],
                 "signals": [],
                 "output_signals": [],
-                "feeds": [{"instrument": "KURU.MONUSDC"}],
+                "feeds": [{"instrument": "KURU1.MONUSDC"}],
                 "init_ts": "2026-06-01T11:00:00Z",
                 "start_ts": "2026-06-01T12:00:00Z",
                 "end_ts": "2026-06-03T00:30:00Z",
@@ -95,7 +95,7 @@ class HistoricalDispatchTests(unittest.TestCase):
             self.assertIn("ssh", plan.shards[0].argv[0])
             self.assertIn("--market-data-root /data/market_data", plan.shards[0].argv[-1])
             self.assertIn(
-                "--output-path /data/outputs/job-a/KURU.MONUSDC.default.2026-06-01",
+                "--output-path /data/outputs/job-a/KURU1.MONUSDC.default.2026-06-01",
                 plan.shards[0].argv[-1],
             )
 
@@ -138,7 +138,7 @@ class HistoricalDispatchTests(unittest.TestCase):
                 "samplers": [],
                 "signals": [],
                 "output_signals": [],
-                "feeds": [{"instrument": "KURU.MONUSDC"}],
+                "feeds": [{"instrument": "KURU1.MONUSDC"}],
                 "start_ts": "2026-06-01T00:00:00Z",
                 "end_ts": "2026-06-01T00:01:00Z",
             }
@@ -180,7 +180,7 @@ class HistoricalDispatchTests(unittest.TestCase):
                 "samplers": [],
                 "signals": [],
                 "output_signals": [],
-                "feeds": [{"instrument": "KURU.MONUSDC"}],
+                "feeds": [{"instrument": "KURU1.MONUSDC"}],
                 "start_ts": "2026-06-01T00:00:00Z",
                 "end_ts": "2026-06-01T00:01:00Z",
             }

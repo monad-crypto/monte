@@ -53,7 +53,7 @@ fn submit_limit_creates_pending_order_and_venue_request() {
         .apply_intents(
             [OrderIntent::SubmitLimit {
                 actor_id: ActorId::from("Quoter:q1"),
-                instrument: InstrumentId::from("KURU.MONUSDC"),
+                instrument: InstrumentId::from("KURU1.MONUSDC"),
                 side: Side::Buy,
                 price: 99.5,
                 quantity: 10.0,
@@ -70,7 +70,7 @@ fn submit_limit_creates_pending_order_and_venue_request() {
             timestamp: 100,
             internal_order_id: internal_order_id.clone(),
             actor_id: ActorId::from("Quoter:q1"),
-            instrument: InstrumentId::from("KURU.MONUSDC"),
+            instrument: InstrumentId::from("KURU1.MONUSDC"),
             side: Side::Buy,
             order_type: OrderType::Limit,
             time_in_force: TimeInForce::Gtc,
@@ -94,7 +94,7 @@ fn accepted_and_cancel_lifecycle_updates_status() {
         .apply_intents(
             [OrderIntent::Cancel {
                 actor_id: ActorId::from("Quoter:q1"),
-                instrument: InstrumentId::from("KURU.MONUSDC"),
+                instrument: InstrumentId::from("KURU1.MONUSDC"),
                 side: Side::Buy,
             }],
             120,
@@ -108,7 +108,7 @@ fn accepted_and_cancel_lifecycle_updates_status() {
             internal_order_id: internal_order_id.clone(),
             venue_order_id: Some(VenueOrderId::from("venue-1")),
             actor_id: ActorId::from("Quoter:q1"),
-            instrument: InstrumentId::from("KURU.MONUSDC"),
+            instrument: InstrumentId::from("KURU1.MONUSDC"),
             side: Side::Buy,
         })]
     );
@@ -134,7 +134,7 @@ fn accepted_and_cancel_lifecycle_updates_status() {
 fn modify_bid(price: f64, quantity: f64) -> OrderIntent {
     OrderIntent::ModifyLimit {
         actor_id: ActorId::from("Quoter:q1"),
-        instrument: InstrumentId::from("KURU.MONUSDC"),
+        instrument: InstrumentId::from("KURU1.MONUSDC"),
         side: Side::Buy,
         price,
         quantity,
@@ -144,7 +144,7 @@ fn modify_bid(price: f64, quantity: f64) -> OrderIntent {
 fn cancel_bid() -> OrderIntent {
     OrderIntent::Cancel {
         actor_id: ActorId::from("Quoter:q1"),
-        instrument: InstrumentId::from("KURU.MONUSDC"),
+        instrument: InstrumentId::from("KURU1.MONUSDC"),
         side: Side::Buy,
     }
 }
@@ -171,14 +171,14 @@ fn modify_cancels_the_parent_and_submits_a_new_order() {
                 internal_order_id: parent.clone(),
                 venue_order_id: Some(VenueOrderId::from("venue-1")),
                 actor_id: ActorId::from("Quoter:q1"),
-                instrument: InstrumentId::from("KURU.MONUSDC"),
+                instrument: InstrumentId::from("KURU1.MONUSDC"),
                 side: Side::Buy,
             },
             submit: SubmitOrderRequest {
                 timestamp: 120,
                 internal_order_id: child.clone(),
                 actor_id: ActorId::from("Quoter:q1"),
-                instrument: InstrumentId::from("KURU.MONUSDC"),
+                instrument: InstrumentId::from("KURU1.MONUSDC"),
                 side: Side::Buy,
                 order_type: OrderType::Limit,
                 time_in_force: TimeInForce::Gtc,
@@ -199,7 +199,7 @@ fn modify_cancels_the_parent_and_submits_a_new_order() {
     assert_eq!(
         manager.resting_orders_for(
             &ActorId::from("Quoter:q1"),
-            &InstrumentId::from("KURU.MONUSDC")
+            &InstrumentId::from("KURU1.MONUSDC")
         ),
         vec![
             RestingOrder {
@@ -237,7 +237,7 @@ fn modify_cancels_the_parent_and_submits_a_new_order() {
     assert_eq!(
         manager.resting_orders_for(
             &ActorId::from("Quoter:q1"),
-            &InstrumentId::from("KURU.MONUSDC")
+            &InstrumentId::from("KURU1.MONUSDC")
         ),
         vec![RestingOrder {
             internal_order_id: child,
@@ -264,12 +264,12 @@ fn cancel_and_submit_does_not_name_a_parent() {
             [
                 OrderIntent::Cancel {
                     actor_id: ActorId::from("Quoter:q1"),
-                    instrument: InstrumentId::from("KURU.MONUSDC"),
+                    instrument: InstrumentId::from("KURU1.MONUSDC"),
                     side: Side::Buy,
                 },
                 OrderIntent::SubmitLimit {
                     actor_id: ActorId::from("Quoter:q1"),
-                    instrument: InstrumentId::from("KURU.MONUSDC"),
+                    instrument: InstrumentId::from("KURU1.MONUSDC"),
                     side: Side::Buy,
                     price: 99.25,
                     quantity: 6.0,
@@ -357,7 +357,7 @@ fn modify_of_an_order_that_fills_first_rejects_only_the_new_order() {
 #[test]
 fn modify_in_flight_waits_for_the_venue_before_the_next_action() {
     let mut manager = manager_with_live_bid()
-        .with_cancel_identifier_for_instrument("KURU.MONUSDC", CancelOrderIdentifier::VenueOrderId);
+        .with_cancel_identifier_for_instrument("KURU1.MONUSDC", CancelOrderIdentifier::VenueOrderId);
     let parent = InternalOrderId::from("Strategy:test|Quoter:q1|buy|1");
     let child = InternalOrderId::from("Strategy:test|Quoter:q1|buy|2");
     manager
@@ -388,12 +388,12 @@ fn modify_in_flight_waits_for_the_venue_before_the_next_action() {
 #[test]
 fn modify_waits_for_the_venue_order_id_the_cancel_needs() {
     let mut manager = OrderManager::new("Strategy:test")
-        .with_cancel_identifier_for_instrument("KURU.MONUSDC", CancelOrderIdentifier::VenueOrderId);
+        .with_cancel_identifier_for_instrument("KURU1.MONUSDC", CancelOrderIdentifier::VenueOrderId);
     let requests = manager
         .apply_intents(
             [OrderIntent::SubmitLimit {
                 actor_id: ActorId::from("Quoter:q1"),
-                instrument: InstrumentId::from("KURU.MONUSDC"),
+                instrument: InstrumentId::from("KURU1.MONUSDC"),
                 side: Side::Buy,
                 price: 99.5,
                 quantity: 10.0,
@@ -498,7 +498,7 @@ fn default_internal_order_id_cancel_policy_can_cancel_before_submit_acceptance()
         .apply_intents(
             [OrderIntent::SubmitLimit {
                 actor_id: ActorId::from("Quoter:q1"),
-                instrument: InstrumentId::from("KURU.MONUSDC"),
+                instrument: InstrumentId::from("KURU1.MONUSDC"),
                 side: Side::Sell,
                 price: 101.0,
                 quantity: 7.0,
@@ -513,7 +513,7 @@ fn default_internal_order_id_cancel_policy_can_cancel_before_submit_acceptance()
         .apply_intents(
             [OrderIntent::Cancel {
                 actor_id: ActorId::from("Quoter:q1"),
-                instrument: InstrumentId::from("KURU.MONUSDC"),
+                instrument: InstrumentId::from("KURU1.MONUSDC"),
                 side: Side::Sell,
             }],
             101,
@@ -526,7 +526,7 @@ fn default_internal_order_id_cancel_policy_can_cancel_before_submit_acceptance()
             internal_order_id: internal_order_id.clone(),
             venue_order_id: None,
             actor_id: ActorId::from("Quoter:q1"),
-            instrument: InstrumentId::from("KURU.MONUSDC"),
+            instrument: InstrumentId::from("KURU1.MONUSDC"),
             side: Side::Sell,
         })]
     );
@@ -566,12 +566,12 @@ fn default_internal_order_id_cancel_policy_can_cancel_before_submit_acceptance()
 #[test]
 fn venue_order_id_cancel_policy_waits_for_submit_acceptance() {
     let mut manager = OrderManager::new("Strategy:test")
-        .with_cancel_identifier_for_instrument("KURU.MONUSDC", CancelOrderIdentifier::VenueOrderId);
+        .with_cancel_identifier_for_instrument("KURU1.MONUSDC", CancelOrderIdentifier::VenueOrderId);
     let submit_requests = manager
         .apply_intents(
             [OrderIntent::SubmitLimit {
                 actor_id: ActorId::from("Quoter:q1"),
-                instrument: InstrumentId::from("KURU.MONUSDC"),
+                instrument: InstrumentId::from("KURU1.MONUSDC"),
                 side: Side::Sell,
                 price: 101.0,
                 quantity: 7.0,
@@ -586,7 +586,7 @@ fn venue_order_id_cancel_policy_waits_for_submit_acceptance() {
         .apply_intents(
             [OrderIntent::Cancel {
                 actor_id: ActorId::from("Quoter:q1"),
-                instrument: InstrumentId::from("KURU.MONUSDC"),
+                instrument: InstrumentId::from("KURU1.MONUSDC"),
                 side: Side::Sell,
             }],
             101,
@@ -617,7 +617,7 @@ fn venue_order_id_cancel_policy_waits_for_submit_acceptance() {
         .apply_intents(
             [OrderIntent::Cancel {
                 actor_id: ActorId::from("Quoter:q1"),
-                instrument: InstrumentId::from("KURU.MONUSDC"),
+                instrument: InstrumentId::from("KURU1.MONUSDC"),
                 side: Side::Sell,
             }],
             103,
@@ -630,7 +630,7 @@ fn venue_order_id_cancel_policy_waits_for_submit_acceptance() {
             internal_order_id,
             venue_order_id: Some(VenueOrderId::from("venue-1")),
             actor_id: ActorId::from("Quoter:q1"),
-            instrument: InstrumentId::from("KURU.MONUSDC"),
+            instrument: InstrumentId::from("KURU1.MONUSDC"),
             side: Side::Sell,
         })]
     );
@@ -643,7 +643,7 @@ fn pending_cancel_remains_cancelable_after_partial_fill() {
         .apply_intents(
             [OrderIntent::SubmitLimit {
                 actor_id: ActorId::from("Quoter:q1"),
-                instrument: InstrumentId::from("KURU.MONUSDC"),
+                instrument: InstrumentId::from("KURU1.MONUSDC"),
                 side: Side::Sell,
                 price: 101.0,
                 quantity: 7.0,
@@ -666,7 +666,7 @@ fn pending_cancel_remains_cancelable_after_partial_fill() {
         .apply_intents(
             [OrderIntent::Cancel {
                 actor_id: ActorId::from("Quoter:q1"),
-                instrument: InstrumentId::from("KURU.MONUSDC"),
+                instrument: InstrumentId::from("KURU1.MONUSDC"),
                 side: Side::Sell,
             }],
             102,
@@ -716,7 +716,7 @@ fn a_fill_after_the_cancel_is_acknowledged_still_counts() {
         .apply_intents(
             [OrderIntent::SubmitLimit {
                 actor_id: ActorId::from("Quoter:q1"),
-                instrument: InstrumentId::from("KURU.MONUSDC"),
+                instrument: InstrumentId::from("KURU1.MONUSDC"),
                 side: Side::Sell,
                 price: 101.0,
                 quantity: 7.0,
@@ -739,7 +739,7 @@ fn a_fill_after_the_cancel_is_acknowledged_still_counts() {
         .apply_intents(
             [OrderIntent::Cancel {
                 actor_id: ActorId::from("Quoter:q1"),
-                instrument: InstrumentId::from("KURU.MONUSDC"),
+                instrument: InstrumentId::from("KURU1.MONUSDC"),
                 side: Side::Sell,
             }],
             102,
@@ -818,7 +818,7 @@ fn submit_rejection_after_pending_submit_cancel_marks_order_rejected() {
         .apply_intents(
             [OrderIntent::SubmitLimit {
                 actor_id: ActorId::from("Quoter:q1"),
-                instrument: InstrumentId::from("KURU.MONUSDC"),
+                instrument: InstrumentId::from("KURU1.MONUSDC"),
                 side: Side::Sell,
                 price: 101.0,
                 quantity: 7.0,
@@ -833,7 +833,7 @@ fn submit_rejection_after_pending_submit_cancel_marks_order_rejected() {
         .apply_intents(
             [OrderIntent::Cancel {
                 actor_id: ActorId::from("Quoter:q1"),
-                instrument: InstrumentId::from("KURU.MONUSDC"),
+                instrument: InstrumentId::from("KURU1.MONUSDC"),
                 side: Side::Sell,
             }],
             101,
@@ -867,7 +867,7 @@ fn late_cancel_responses_after_full_fill_are_idempotent() {
             .apply_intents(
                 [OrderIntent::SubmitLimit {
                     actor_id: ActorId::from("Quoter:q1"),
-                    instrument: InstrumentId::from("KURU.MONUSDC"),
+                    instrument: InstrumentId::from("KURU1.MONUSDC"),
                     side: Side::Sell,
                     price: 101.0,
                     quantity: 7.0,
@@ -890,7 +890,7 @@ fn late_cancel_responses_after_full_fill_are_idempotent() {
             .apply_intents(
                 [OrderIntent::Cancel {
                     actor_id: ActorId::from("Quoter:q1"),
-                    instrument: InstrumentId::from("KURU.MONUSDC"),
+                    instrument: InstrumentId::from("KURU1.MONUSDC"),
                     side: Side::Sell,
                 }],
                 102,
@@ -979,7 +979,7 @@ fn bid_fill(
 fn cancel_rejected_as_already_filled_waits_for_the_fill() {
     let bid = InternalOrderId::from("Strategy:test|Quoter:q1|buy|1");
     let quoter = ActorId::from("Quoter:q1");
-    let instrument = InstrumentId::from("KURU.MONUSDC");
+    let instrument = InstrumentId::from("KURU1.MONUSDC");
 
     let mut manager = manager_with_live_bid();
     manager.apply_intents([cancel_bid()], 120).unwrap();
@@ -1159,7 +1159,7 @@ fn cancel_all_for_actor_only_cancels_matching_open_resting_orders() {
             [
                 OrderIntent::SubmitLimit {
                     actor_id: ActorId::from("Quoter:q1"),
-                    instrument: InstrumentId::from("KURU.MONUSDC"),
+                    instrument: InstrumentId::from("KURU1.MONUSDC"),
                     side: Side::Buy,
                     price: 99.0,
                     quantity: 5.0,
@@ -1167,7 +1167,7 @@ fn cancel_all_for_actor_only_cancels_matching_open_resting_orders() {
                 },
                 OrderIntent::SubmitLimit {
                     actor_id: ActorId::from("Quoter:q1"),
-                    instrument: InstrumentId::from("KURU.MONUSDC"),
+                    instrument: InstrumentId::from("KURU1.MONUSDC"),
                     side: Side::Sell,
                     price: 101.0,
                     quantity: 7.0,
@@ -1175,7 +1175,7 @@ fn cancel_all_for_actor_only_cancels_matching_open_resting_orders() {
                 },
                 OrderIntent::SubmitLimit {
                     actor_id: ActorId::from("Quoter:q2"),
-                    instrument: InstrumentId::from("KURU.MONUSDC"),
+                    instrument: InstrumentId::from("KURU1.MONUSDC"),
                     side: Side::Sell,
                     price: 102.0,
                     quantity: 11.0,
@@ -1201,7 +1201,7 @@ fn cancel_all_for_actor_only_cancels_matching_open_resting_orders() {
         .apply_intents(
             [OrderIntent::CancelAllForActor {
                 actor_id: ActorId::from("Quoter:q1"),
-                instrument: InstrumentId::from("KURU.MONUSDC"),
+                instrument: InstrumentId::from("KURU1.MONUSDC"),
             }],
             200,
         )
@@ -1214,7 +1214,7 @@ fn cancel_all_for_actor_only_cancels_matching_open_resting_orders() {
         manager
             .resting_orders_for(
                 &ActorId::from("Quoter:q2"),
-                &InstrumentId::from("KURU.MONUSDC")
+                &InstrumentId::from("KURU1.MONUSDC")
             )
             .len(),
         1
@@ -1228,7 +1228,7 @@ fn ioc_submit_can_fill_partially_and_expire_remaining_quantity() {
         .apply_intents(
             [OrderIntent::SubmitIoc {
                 actor_id: ActorId::from("Aggressor:a1"),
-                instrument: InstrumentId::from("KURU.MONUSDC"),
+                instrument: InstrumentId::from("KURU1.MONUSDC"),
                 side: Side::Sell,
                 limit_price: 100.5,
                 quantity: 12.0,
@@ -1290,7 +1290,7 @@ fn ioc_submit_can_fill_partially_and_expire_remaining_quantity() {
 fn in_flight_ioc_counts_unanswered_ioc_quantity_per_side() {
     let mut manager = OrderManager::new("Strategy:test");
     let actor = ActorId::from("Aggressor:a1");
-    let instrument = InstrumentId::from("KURU.MONUSDC");
+    let instrument = InstrumentId::from("KURU1.MONUSDC");
     let ioc = |side, quantity| OrderIntent::SubmitIoc {
         actor_id: actor.clone(),
         instrument: instrument.clone(),
@@ -1376,7 +1376,7 @@ fn resting_orders_exclude_iocs_and_completed_orders() {
         .apply_intents(
             [OrderIntent::SubmitIoc {
                 actor_id: ActorId::from("Quoter:q1"),
-                instrument: InstrumentId::from("KURU.MONUSDC"),
+                instrument: InstrumentId::from("KURU1.MONUSDC"),
                 side: Side::Sell,
                 limit_price: 101.0,
                 quantity: 2.0,
@@ -1388,7 +1388,7 @@ fn resting_orders_exclude_iocs_and_completed_orders() {
     assert_eq!(
         manager.resting_orders_for(
             &ActorId::from("Quoter:q1"),
-            &InstrumentId::from("KURU.MONUSDC")
+            &InstrumentId::from("KURU1.MONUSDC")
         ),
         vec![RestingOrder {
             internal_order_id: InternalOrderId::from("Strategy:test|Quoter:q1|buy|1"),
@@ -1423,7 +1423,7 @@ fn terminal_gtc_orders_are_removed_from_resting_lookups() {
     assert_eq!(
         manager.resting_orders_for(
             &ActorId::from("Quoter:q1"),
-            &InstrumentId::from("KURU.MONUSDC")
+            &InstrumentId::from("KURU1.MONUSDC")
         ),
         Vec::<RestingOrder>::new()
     );
@@ -1432,7 +1432,7 @@ fn terminal_gtc_orders_are_removed_from_resting_lookups() {
         .apply_intents(
             [OrderIntent::SubmitLimit {
                 actor_id: ActorId::from("Quoter:q1"),
-                instrument: InstrumentId::from("KURU.MONUSDC"),
+                instrument: InstrumentId::from("KURU1.MONUSDC"),
                 side: Side::Buy,
                 price: 99.0,
                 quantity: 4.0,
@@ -1445,7 +1445,7 @@ fn terminal_gtc_orders_are_removed_from_resting_lookups() {
     assert_eq!(
         manager.resting_orders_for(
             &ActorId::from("Quoter:q1"),
-            &InstrumentId::from("KURU.MONUSDC")
+            &InstrumentId::from("KURU1.MONUSDC")
         ),
         vec![RestingOrder {
             internal_order_id: InternalOrderId::from("Strategy:test|Quoter:q1|buy|2"),
@@ -1468,7 +1468,7 @@ fn manager_with_live_bid_of(quantity: f64) -> OrderManager {
         .apply_intents(
             [OrderIntent::SubmitLimit {
                 actor_id: ActorId::from("Quoter:q1"),
-                instrument: InstrumentId::from("KURU.MONUSDC"),
+                instrument: InstrumentId::from("KURU1.MONUSDC"),
                 side: Side::Buy,
                 price: 99.5,
                 quantity,
@@ -1495,7 +1495,7 @@ fn recording_venue_records_requests_and_drains_events() {
         timestamp: 100,
         internal_order_id: InternalOrderId::from("Strategy:test|Quoter:q1|buy|1"),
         actor_id: ActorId::from("Quoter:q1"),
-        instrument: InstrumentId::from("KURU.MONUSDC"),
+        instrument: InstrumentId::from("KURU1.MONUSDC"),
         side: Side::Buy,
         order_type: OrderType::Limit,
         time_in_force: TimeInForce::Gtc,

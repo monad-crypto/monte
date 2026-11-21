@@ -54,7 +54,7 @@ impl SharedState {
 
     pub(crate) fn open_ladders(&self, instruments: BTreeSet<String>) -> LadderInterest {
         // Envelopes name a renamed venue by its current name; a saved link
-        // may still use the old one (`KURU.MONUSDC`).
+        // may still use the old one (`KURU1.MONUSDC`).
         let instruments: BTreeSet<String> = instruments
             .into_iter()
             .map(|instrument| algo_mm_core::canonical_id(&instrument).into_owned())

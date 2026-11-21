@@ -1,6 +1,8 @@
 "use strict";
 
-const PROFILED_KURU_INSTRUMENTS = ["KURU.CBBTCUSDC", "KURU.MONUSDC", "KURU.WETHUSDC", "KURU.XAUT0USDC"];
+const { canonicalInstrumentId, storedInstrumentIds } = require("./venue-names");
+
+const PROFILED_KURU_INSTRUMENTS = ["KURU1.CBBTCUSDC", "KURU1.MONUSDC", "KURU1.WETHUSDC", "KURU1.XAUT0USDC"];
 const DEFAULT_TABLE_NAME = "hourly_market_stats";
 const TABLE_RE = /^[A-Za-z_][A-Za-z0-9_]*(\.[A-Za-z_][A-Za-z0-9_]*)?$/;
 
@@ -79,6 +81,8 @@ async function loadHourlyStats({
   requestedEnd = "",
   now = new Date(),
 }) {
+  // A saved link may name a renamed venue by its old name.
+  requestedInstrument = requestedInstrument ? canonicalInstrumentId(requestedInstrument) : "";
   const yesterday = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate() - 1)).toISOString().slice(0, 10);
   let start = requestedStart || requestedDate || yesterday;
   let end = requestedEnd || requestedDate || start;
@@ -92,7 +96,7 @@ async function loadHourlyStats({
   try {
     instruments = (
       await query(`SELECT DISTINCT instrument FROM ${tableName} ORDER BY instrument`)
-    ).map((row) => String(row.instrument));
+    ).map((row) => canonicalInstrumentId(String(row.instrument)));
   } catch (error) {
     if (!isMissingTableError(error)) {
       throw error;
@@ -102,7 +106,7 @@ async function loadHourlyStats({
       warning: `${tableName.replace(/"/g, "")} does not exist yet`,
     });
   }
-  const defaultInstrument = instruments[0] || "KURU.MONUSDC";
+  const defaultInstrument = instruments[0] || "KURU1.MONUSDC";
   instruments = [...new Set([...instruments, ...PROFILED_KURU_INSTRUMENTS])].sort();
   const selectedInstrument = instruments.includes(requestedInstrument)
     ? requestedInstrument
@@ -113,9 +117,9 @@ async function loadHourlyStats({
         await query(
           `SELECT DISTINCT to_char(date, 'YYYY-MM-DD') AS date
            FROM ${tableName}
-           WHERE instrument = $1
+           WHERE instrument = ANY($1::text[])
            ORDER BY date DESC`,
-          [selectedInstrument],
+          [storedInstrumentIds(selectedInstrument)],
         )
       ).map((row) => String(row.date))
     : [];
@@ -153,9 +157,9 @@ async function loadHourlyStats({
                 packet_count,
                 update_count
              FROM ${tableName}
-             WHERE instrument = $1 AND date >= $2::date AND date <= $3::date
+             WHERE instrument = ANY($1::text[]) AND date >= $2::date AND date <= $3::date
              ORDER BY date, hour`,
-            [selectedInstrument, start, end],
+            [storedInstrumentIds(selectedInstrument), start, end],
           )
         ).map(normalizeStatsRow)
       : [];
@@ -181,7 +185,7 @@ function emptyHourlyStatsPayload({ tableName, start, end, requestedInstrument, w
     table: tableName.replace(/"/g, ""),
     instruments: [...PROFILED_KURU_INSTRUMENTS],
     dates: [],
-    selected_instrument: PROFILED_KURU_INSTRUMENTS.includes(requestedInstrument) ? requestedInstrument : "KURU.MONUSDC",
+    selected_instrument: PROFILED_KURU_INSTRUMENTS.includes(requestedInstrument) ? requestedInstrument : "KURU1.MONUSDC",
     selected_date: start,
     selected_start: start,
     selected_end: end,
@@ -197,7 +201,7 @@ function isMissingTableError(error) {
 
 function normalizeStatsRow(row) {
   return {
-    instrument: String(row.instrument),
+    instrument: canonicalInstrumentId(String(row.instrument)),
     date: dateText(row.date),
     hour: toInteger(row.hour),
     trade_count: toInteger(row.trade_count),

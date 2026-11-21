@@ -55,7 +55,7 @@ class HistoricalResearchTests(unittest.TestCase):
 
     def test_partitions_for_range_splits_by_day_and_deduplicates(self) -> None:
         partitions = partitions_for_range(
-            ["KURU.MONUSDC", "KURU.MONUSDC", "COINBASE.MONUSD"],
+            ["KURU1.MONUSDC", "KURU1.MONUSDC", "COINBASE.MONUSD"],
             start="2026-06-01T12:00:00Z",
             end="2026-06-03T00:30:00Z",
         )
@@ -437,7 +437,7 @@ class HistoricalResearchTests(unittest.TestCase):
             valuation = Midpoint("COINBASE.MONUSD")
             quoter = Quoter(
                 valuation=valuation,
-                instrument="KURU.MONUSDC",
+                instrument="KURU1.MONUSDC",
                 quantity=1000,
                 iterations_widen=3,
                 iterations_max=3,
@@ -459,9 +459,9 @@ class HistoricalResearchTests(unittest.TestCase):
                 start_ns=1782018000000000000,
                 end_ns=1782018300000000000,
                 output=output,
-                simulator=SimulatorConfig("KURU.MONUSDC"),
-                instruments=["KURU.MONUSDC", "COINBASE.MONUSD"],
-                tick_sizes={"KURU.MONUSDC": 0.000001},
+                simulator=SimulatorConfig("KURU1.MONUSDC"),
+                instruments=["KURU1.MONUSDC", "COINBASE.MONUSD"],
+                tick_sizes={"KURU1.MONUSDC": 0.000001},
             )
             client = RemoteHistoricalResearchClient(
                 RemoteHistoricalResearchConfig(
@@ -489,7 +489,7 @@ class HistoricalResearchTests(unittest.TestCase):
                                 "pnl": 0.0,
                                 "closed_usd": 0.0,
                                 "instr_stats": {
-                                    "KURU.MONUSDC": {
+                                    "KURU1.MONUSDC": {
                                         "ending_position": 0.0,
                                         "num_fills": 0,
                                         "num_submit_attempts": 1,
@@ -527,7 +527,7 @@ class HistoricalResearchTests(unittest.TestCase):
                 result = client.run_simulation(simulation, runner=fake_runner)
 
             self.assertEqual(
-                result.summary["instr_stats"]["KURU.MONUSDC"]["num_submit_attempts"],
+                result.summary["instr_stats"]["KURU1.MONUSDC"]["num_submit_attempts"],
                 1,
             )
             self.assertEqual(
@@ -549,7 +549,7 @@ class HistoricalResearchTests(unittest.TestCase):
                         "pnl": 0.0,
                         "closed_usd": 0.0,
                         "instr_stats": {
-                            "KURU.MONUSDC": {
+                            "KURU1.MONUSDC": {
                                 "ending_position": 0.0,
                                 "num_fills": 0,
                                 "num_submit_attempts": 1,
@@ -580,7 +580,7 @@ class HistoricalResearchTests(unittest.TestCase):
                 uploaded_spec["strategy_path"],
                 (
                     "/data/historical_outputs/"
-                    "simulation_KURU.MONUSDC_1782018000000000000_1782018300000000000/"
+                    "simulation_KURU1.MONUSDC_1782018000000000000_1782018300000000000/"
                     "strategy.json"
                 ),
             )
@@ -589,17 +589,17 @@ class HistoricalResearchTests(unittest.TestCase):
                 {
                     "actions_csv": (
                         "/data/historical_outputs/"
-                        "simulation_KURU.MONUSDC_1782018000000000000_1782018300000000000/"
+                        "simulation_KURU1.MONUSDC_1782018000000000000_1782018300000000000/"
                         "actions.csv"
                     ),
                     "responses_csv": (
                         "/data/historical_outputs/"
-                        "simulation_KURU.MONUSDC_1782018000000000000_1782018300000000000/"
+                        "simulation_KURU1.MONUSDC_1782018000000000000_1782018300000000000/"
                         "responses.csv"
                     ),
                     "states_csv": (
                         "/data/historical_outputs/"
-                        "simulation_KURU.MONUSDC_1782018000000000000_1782018300000000000/"
+                        "simulation_KURU1.MONUSDC_1782018000000000000_1782018300000000000/"
                         "states.csv"
                     ),
                 },
@@ -611,7 +611,7 @@ class HistoricalResearchTests(unittest.TestCase):
                 for command in ssh_commands
                 if "scripts/signal_sampling/historical_research.py prefetch" in command
             )
-            self.assertIn("--instrument KURU.MONUSDC", prefetch_run)
+            self.assertIn("--instrument KURU1.MONUSDC", prefetch_run)
             self.assertIn("--instrument COINBASE.MONUSD", prefetch_run)
             remote_run = next(
                 command
@@ -622,7 +622,7 @@ class HistoricalResearchTests(unittest.TestCase):
                 "MARKET_DATA_ROOT=/data/market_data "
                 "target/release/strategy_simulation "
                 "--config /data/historical_outputs/"
-                "simulation_KURU.MONUSDC_1782018000000000000_1782018300000000000/"
+                "simulation_KURU1.MONUSDC_1782018000000000000_1782018300000000000/"
                 "simulation.json",
                 remote_run,
             )
@@ -640,7 +640,7 @@ class HistoricalResearchTests(unittest.TestCase):
                     actors=[
                         Quoter(
                             valuation=valuation,
-                            instrument="KURU.MONUSDC",
+                            instrument="KURU1.MONUSDC",
                             quantity=1000,
                             iterations_widen=3,
                             iterations_max=3,
@@ -679,9 +679,9 @@ class HistoricalResearchTests(unittest.TestCase):
                 market_data_root=Path("/local/market_data"),
                 start_ns=1782018000000000000,
                 end_ns=1782018300000000000,
-                simulator=SimulatorConfig("KURU.MONUSDC"),
-                instruments=["KURU.MONUSDC", "COINBASE.MONUSD"],
-                tick_sizes={"KURU.MONUSDC": 0.000001},
+                simulator=SimulatorConfig("KURU1.MONUSDC"),
+                instruments=["KURU1.MONUSDC", "COINBASE.MONUSD"],
+                tick_sizes={"KURU1.MONUSDC": 0.000001},
                 config_json=root / "simulation.json",
             )
             client = RemoteHistoricalResearchClient(
@@ -705,7 +705,7 @@ class HistoricalResearchTests(unittest.TestCase):
                         "pnl": 0.0,
                         "closed_usd": 0.0,
                         "instr_stats": {
-                            "KURU.MONUSDC": {
+                            "KURU1.MONUSDC": {
                                 "ending_position": 0.0,
                                 "num_fills": 0,
                                 "num_submit_attempts": 1,
@@ -724,7 +724,7 @@ class HistoricalResearchTests(unittest.TestCase):
                         "pnl": 1.0,
                         "closed_usd": 1.0,
                         "instr_stats": {
-                            "KURU.MONUSDC": {
+                            "KURU1.MONUSDC": {
                                 "ending_position": 1000.0,
                                 "num_fills": 1,
                                 "num_submit_attempts": 2,
@@ -832,7 +832,7 @@ class HistoricalResearchTests(unittest.TestCase):
                 [
                     "partitions",
                     "--instrument",
-                    "KURU.MONUSDC",
+                    "KURU1.MONUSDC",
                     "--start",
                     "2026-06-01T00:00:00Z",
                     "--end",

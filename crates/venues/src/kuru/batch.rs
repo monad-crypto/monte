@@ -229,7 +229,7 @@ mod tests {
             timestamp: 1,
             internal_order_id: InternalOrderId::from(id),
             venue_order_id: VenueOrderId::from(venue_order_id.to_string()),
-            instrument: InstrumentId::from("KURU.MONUSDC"),
+            instrument: InstrumentId::from("KURU1.MONUSDC"),
             market_address: MARKET.to_owned(),
             side: Side::Buy,
             is_buy: true,
@@ -240,7 +240,7 @@ mod tests {
         KuruLimitOrderRequest {
             timestamp: 1,
             internal_order_id: InternalOrderId::from(id),
-            instrument: InstrumentId::from("KURU.MONUSDC"),
+            instrument: InstrumentId::from("KURU1.MONUSDC"),
             market_address: MARKET.to_owned(),
             side,
             is_buy: side == Side::Buy,
@@ -397,13 +397,13 @@ mod tests {
 
     #[test]
     fn only_cycles_of_cancels_and_post_only_limits_batch() {
-        let market = KuruMarket::new("KURU.MONUSDC", MARKET);
+        let market = KuruMarket::new("KURU1.MONUSDC", MARKET);
         let submit = |post_only| {
             OrderRequest::Submit(SubmitOrderRequest {
                 timestamp: 1,
                 internal_order_id: InternalOrderId::from("new"),
                 actor_id: ActorId::from("Quoter:q"),
-                instrument: InstrumentId::from("KURU.MONUSDC"),
+                instrument: InstrumentId::from("KURU1.MONUSDC"),
                 side: Side::Sell,
                 order_type: OrderType::Limit,
                 time_in_force: TimeInForce::Gtc,
@@ -417,7 +417,7 @@ mod tests {
             internal_order_id: InternalOrderId::from("old"),
             venue_order_id: Some(VenueOrderId::from("42")),
             actor_id: ActorId::from("Quoter:q"),
-            instrument: InstrumentId::from("KURU.MONUSDC"),
+            instrument: InstrumentId::from("KURU1.MONUSDC"),
             side: Side::Sell,
         });
 

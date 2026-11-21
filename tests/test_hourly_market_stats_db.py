@@ -69,7 +69,7 @@ class HourlyMarketStatsDbTests(unittest.TestCase):
             path.write_text(
                 ",".join(EXPECTED_COLUMNS)
                 + "\n"
-                + "KURU.MONUSDC,2026-06-21,0,1,2,3,3,0,10,20,30,40,45,48,50,0.021,0.02,0.03,4,5\n",
+                + "KURU1.MONUSDC,2026-06-21,0,1,2,3,3,0,10,20,30,40,45,48,50,0.021,0.02,0.03,4,5\n",
                 encoding="utf-8",
             )
             calls: list[tuple[list[str], dict[str, str]]] = []
@@ -81,7 +81,7 @@ class HourlyMarketStatsDbTests(unittest.TestCase):
             ) -> subprocess.CompletedProcess[str]:
                 calls.append((argv, env))
                 script = Path(argv[-1]).read_text(encoding="utf-8")
-                self.assertIn("KURU.MONUSDC", path.read_text(encoding="utf-8"))
+                self.assertIn("KURU1.MONUSDC", path.read_text(encoding="utf-8"))
                 self.assertIn("\\copy hourly_market_stats_stage", script)
                 return subprocess.CompletedProcess(argv, 0, "", "")
 

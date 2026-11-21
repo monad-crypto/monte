@@ -551,7 +551,7 @@ mod tests {
             timestamp: 100,
             internal_order_id: InternalOrderId::from("Strategy:s|Quoter:q|buy|1"),
             actor_id: ActorId::from("Quoter:q"),
-            instrument: InstrumentId::from("KURU.MONUSDC"),
+            instrument: InstrumentId::from("KURU1.MONUSDC"),
             side: Side::Buy,
             order_type: OrderType::Limit,
             time_in_force: TimeInForce::Gtc,
@@ -686,7 +686,7 @@ mod tests {
             internal_order_id: InternalOrderId::from("Strategy:s|Quoter:q|buy|1"),
             venue_order_id: Some(algo_mm_core::VenueOrderId::from("11560335")),
             actor_id: ActorId::from("Quoter:q"),
-            instrument: InstrumentId::from("KURU.MONUSDC"),
+            instrument: InstrumentId::from("KURU1.MONUSDC"),
             side: Side::Buy,
         });
 
@@ -716,7 +716,7 @@ mod tests {
                 timestamp: 100,
                 internal_order_id: InternalOrderId::from("Strategy:s|Quoter:q|buy|1"),
                 actor_id: ActorId::from("Quoter:q"),
-                instrument: InstrumentId::from("KURU.MONUSDC"),
+                instrument: InstrumentId::from("KURU1.MONUSDC"),
                 side: Side::Buy,
                 order_type: OrderType::Limit,
                 time_in_force: TimeInForce::Gtc,
@@ -762,7 +762,7 @@ mod tests {
                 internal_order_id: InternalOrderId::from("Strategy:s|Quoter:q|buy|1"),
                 venue_order_id: Some(algo_mm_core::VenueOrderId::from("11560335")),
                 actor_id: ActorId::from("Quoter:q"),
-                instrument: InstrumentId::from("KURU.MONUSDC"),
+                instrument: InstrumentId::from("KURU1.MONUSDC"),
                 side: Side::Buy,
             }),
             context(),
@@ -786,7 +786,7 @@ mod tests {
                 internal_order_id: InternalOrderId::from("Strategy:s|Quoter:q|buy|1"),
                 venue_order_id: Some(algo_mm_core::VenueOrderId::from("11560335")),
                 actor_id: ActorId::from("Quoter:q"),
-                instrument: InstrumentId::from("KURU.MONUSDC"),
+                instrument: InstrumentId::from("KURU1.MONUSDC"),
                 side: Side::Buy,
             }),
             context(),
@@ -831,7 +831,7 @@ mod tests {
                 is_valid: true,
             },
             &BookEvent::new(
-                "KURU.MONUSDC",
+                "KURU1.MONUSDC",
                 vec![BookLevel::new(99.0, 1000.0)],
                 vec![BookLevel::new(101.0, 2000.0)],
             ),
@@ -849,7 +849,7 @@ mod tests {
             .apply_intents(
                 [OrderIntent::SubmitLimit {
                     actor_id: ActorId::from("Quoter:q"),
-                    instrument: InstrumentId::from("KURU.MONUSDC"),
+                    instrument: InstrumentId::from("KURU1.MONUSDC"),
                     side,
                     price: 99.0,
                     quantity: 1000.0,

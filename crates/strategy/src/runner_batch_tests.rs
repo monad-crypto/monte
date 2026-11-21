@@ -51,7 +51,7 @@ impl ExecutionVenue for PartialVenue {
     }
 }
 
-/// A Quoter on `KURU.MONUSDC` priced from `REF.MONUSDC`.
+/// A Quoter on `KURU1.MONUSDC` priced from `REF.MONUSDC`.
 fn engine() -> StrategyEngine {
     let config = StrategyConfig::from_json(
         r#"
@@ -61,7 +61,7 @@ fn engine() -> StrategyEngine {
               "id": "Quoter:runner",
               "type": "Quoter",
               "valuation": "Midpoint:fair",
-              "instrument": "KURU.MONUSDC",
+              "instrument": "KURU1.MONUSDC",
               "quantity": 1000,
               "iterations_widen": 50,
               "iterations_max": 100,
@@ -80,7 +80,7 @@ fn engine() -> StrategyEngine {
           ],
           "feeds": [
             {
-              "instrument": "KURU.MONUSDC"
+              "instrument": "KURU1.MONUSDC"
             },
             {
               "instrument": "REF.MONUSDC"
@@ -120,14 +120,14 @@ fn partial_batch_failure_preserves_both_legs_until_timing_arrives() {
             internal_order_id: old.into(),
             venue_order_id: Some(old.into()),
             actor_id: "Quoter:runner".into(),
-            instrument: "KURU.MONUSDC".into(),
+            instrument: "KURU1.MONUSDC".into(),
             side,
         }));
         requests.push(OrderRequest::Submit(SubmitOrderRequest {
             timestamp: 1,
             internal_order_id: new.into(),
             actor_id: "Quoter:runner".into(),
-            instrument: "KURU.MONUSDC".into(),
+            instrument: "KURU1.MONUSDC".into(),
             side,
             price: 100.0,
             quantity: 1.0,

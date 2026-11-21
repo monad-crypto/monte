@@ -64,7 +64,7 @@ fn crossing_evidence_removes_all_strictly_worse_orders_without_publishing_remova
                 creation(opposite_side(resting_side), 100.0)
             };
             let updates = book
-                .apply_incremental_action(action, 100, None, InstrumentId::from("KURU.MONUSDC"))
+                .apply_incremental_action(action, 100, None, InstrumentId::from("KURU1.MONUSDC"))
                 .unwrap();
             // Only the event itself goes out; a consumer's feed removes the
             // same orders on its own.
@@ -87,7 +87,7 @@ fn crossing_evidence_removes_all_strictly_worse_orders_without_publishing_remova
                     late_cancel,
                     101,
                     None,
-                    InstrumentId::from("KURU.MONUSDC")
+                    InstrumentId::from("KURU1.MONUSDC")
                 )
                 .unwrap()
                 .is_empty()
@@ -104,7 +104,7 @@ fn creation_keeps_same_side_orders() {
             creation(side, 100.0),
             100,
             None,
-            InstrumentId::from("KURU.MONUSDC"),
+            InstrumentId::from("KURU1.MONUSDC"),
         )
         .unwrap();
         assert_eq!(book.orders.len(), 3);

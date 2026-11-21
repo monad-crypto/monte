@@ -8,18 +8,18 @@ const parts = context.statsInstrumentParts;
 const options = (items, filters, key) => JSON.parse(JSON.stringify(context.statsInstrumentOptions(items.map(parts), filters, key)));
 
 test('families normalize quote currencies and wrapped assets', () => {
-  for (const [instrument, family] of [['KURU.CBBTCUSDC', 'BTC'], ['KURU.WETHUSDC', 'ETH'], ['COINBASE.BTC-USD', 'BTC'], ['PERPL.ETHUSDP', 'ETH'], ['KURU.XAUT0USDC', 'XAUT'], ['KURU.MONUSDC', 'MON'], ['HYPERLIQUID.XYZ.ANTUSDCP', 'ANT'], ['HYPERLIQUID.XYZ.GOLDUSDCP', 'GOLD']]) {
+  for (const [instrument, family] of [['KURU1.CBBTCUSDC', 'BTC'], ['KURU1.WETHUSDC', 'ETH'], ['COINBASE.BTC-USD', 'BTC'], ['PERPL.ETHUSDP', 'ETH'], ['KURU1.XAUT0USDC', 'XAUT'], ['KURU1.MONUSDC', 'MON'], ['HYPERLIQUID.XYZ.ANTUSDCP', 'ANT'], ['HYPERLIQUID.XYZ.GOLDUSDCP', 'GOLD']]) {
     assert.equal(parts(instrument).family, family);
     assert.equal(parts(instrument).exchange, instrument.split('.')[0]);
   }
 });
 
 test('counts reflect other filters; exchanges sort alphabetically with empty or active filters', () => {
-  const items = ['KURU.CBBTCUSDC', 'KURU.WETHUSDC', 'COINBASE.BTC-USD'];
+  const items = ['KURU1.CBBTCUSDC', 'KURU1.WETHUSDC', 'COINBASE.BTC-USD'];
   const filters = { exchange: new Set(), family: new Set() };
-  assert.deepEqual(options(items, filters, 'exchange'), [['COINBASE', 1], ['KURU', 2]]);
+  assert.deepEqual(options(items, filters, 'exchange'), [['COINBASE', 1], ['KURU1', 2]]);
   filters.family.add('ETH');
-  assert.deepEqual(options(items, filters, 'exchange'), [['COINBASE', 0], ['KURU', 1]]);
+  assert.deepEqual(options(items, filters, 'exchange'), [['COINBASE', 0], ['KURU1', 1]]);
   filters.exchange.add('COINBASE');
   assert.deepEqual(options(items, filters, 'family'), [['BTC', 1], ['ETH', 0]]);
 });

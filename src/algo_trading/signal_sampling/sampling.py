@@ -12,6 +12,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from typing import Any
 
+from algo_trading.market_data.venue_names import canonicalize_payload
 from algo_trading.signal_sampling._spec import (
     JsonObject,
     json_value as _json_value,
@@ -199,7 +200,7 @@ class SignalSamplingSpec:
             spec["output_path"] = self._output_path
         if self.output_format is not None:
             spec["output_format"] = self.output_format
-        return spec
+        return canonicalize_payload(spec)
 
     def to_json(self, *, indent: int | None = 2) -> str:
         return json.dumps(self.to_dict(), indent=indent)

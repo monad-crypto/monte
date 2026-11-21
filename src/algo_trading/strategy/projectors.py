@@ -6,6 +6,8 @@ import json
 from math import isfinite
 from typing import Any, Mapping, Sequence
 
+from algo_trading.market_data.venue_names import canonical_instrument_id
+
 JsonObject = dict[str, Any]
 
 
@@ -61,7 +63,7 @@ class LinearProjector(GlobalPositionProjector):
         super().__init__(
             name="LinearProjector",
             params={
-                "instruments": list(instruments),
+                "instruments": [canonical_instrument_id(item) for item in instruments],
                 "weights": list(weights),
             },
         )

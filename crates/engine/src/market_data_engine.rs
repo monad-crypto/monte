@@ -1475,12 +1475,12 @@ mod aggregate_books_for_tests {
     /// `aggregate_books` holds for them.
     #[test]
     fn builds_only_the_named_books() {
-        let mut engine = engine(&["KURU.MONUSDC", "COINBASE.MONUSD", "KURU2.WETHUSDC"]);
-        seed(&mut engine, "KURU.MONUSDC");
+        let mut engine = engine(&["KURU1.MONUSDC", "COINBASE.MONUSD", "KURU2.WETHUSDC"]);
+        seed(&mut engine, "KURU1.MONUSDC");
         seed(&mut engine, "COINBASE.MONUSD");
         let named = [
-            InstrumentId::from("KURU.MONUSDC"),
-            InstrumentId::from("KURU.MONUSDC"),
+            InstrumentId::from("KURU1.MONUSDC"),
+            InstrumentId::from("KURU1.MONUSDC"),
             InstrumentId::from("KURU2.WETHUSDC"),
             InstrumentId::from("UNKNOWN.FEED"),
         ];
@@ -1489,13 +1489,13 @@ mod aggregate_books_for_tests {
 
         assert_eq!(
             books.keys().collect::<Vec<_>>(),
-            vec![&InstrumentId::from("KURU.MONUSDC")]
+            vec![&InstrumentId::from("KURU1.MONUSDC")]
         );
         assert_eq!(
-            books.get(&InstrumentId::from("KURU.MONUSDC")),
+            books.get(&InstrumentId::from("KURU1.MONUSDC")),
             engine
                 .aggregate_books()
-                .get(&InstrumentId::from("KURU.MONUSDC"))
+                .get(&InstrumentId::from("KURU1.MONUSDC"))
         );
     }
 }

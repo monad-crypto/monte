@@ -82,7 +82,7 @@ impl SimulationSpec {
         let spec = Self {
             strategy_cases,
             market_data_root: raw.market_data_root,
-            // Two names for one market (`KURU.MONUSDC`, `KURU1.MONUSDC`) read
+            // Two names for one market (`KURU1.MONUSDC`, `KURU1.MONUSDC`) read
             // as one instrument; replay it once.
             instruments: dedup_in_order(raw.instruments),
             start_ns: raw.start_ns,
@@ -286,12 +286,12 @@ mod tests {
             r#"{
               "strategy_path": "strategy.json",
               "market_data_root": "/data/market_data",
-              "instruments": ["KURU.MONUSDC"],
+              "instruments": ["KURU1.MONUSDC"],
               "start_ns": 1,
               "end_ns": 2,
               "default_tick_size": 0.000001,
               "simulator": {
-                "instrument": "KURU.MONUSDC"
+                "instrument": "KURU1.MONUSDC"
               },
               "output": {
                 "actions_csv": "actions.csv",
@@ -308,7 +308,7 @@ mod tests {
         assert_eq!(spec.strategy_cases[0].strategy.feeds.len(), 1);
         assert_eq!(
             spec.strategy_cases[0].strategy.feeds[0].params["instrument"],
-            serde_json::json!("KURU.MONUSDC")
+            serde_json::json!("KURU1.MONUSDC")
         );
         std::fs::remove_dir_all(dir).unwrap();
     }
@@ -323,12 +323,12 @@ mod tests {
             &simulation_path,
             r#"{
               "market_data_root": "/data/market_data",
-              "instruments": ["KURU.MONUSDC"],
+              "instruments": ["KURU1.MONUSDC"],
               "start_ns": 1,
               "end_ns": 2,
               "default_tick_size": 0.000001,
               "simulator": {
-                "instrument": "KURU.MONUSDC"
+                "instrument": "KURU1.MONUSDC"
               },
               "strategy_cases": [
                 {
@@ -375,13 +375,13 @@ mod tests {
             r#"{
               "strategy_path": "strategy.json",
               "market_data_root": "/data/market_data",
-              "instruments": ["KURU.MONUSDC", "PERPL.MONAUSDP"],
+              "instruments": ["KURU1.MONUSDC", "PERPL.MONAUSDP"],
               "start_ns": 1,
               "end_ns": 2,
               "default_tick_size": 0.000001,
               "simulators": [
                 {
-                  "instrument": "KURU.MONUSDC",
+                  "instrument": "KURU1.MONUSDC",
                   "submit_latency_to_md_ms": 1
                 },
                 {
@@ -400,7 +400,7 @@ mod tests {
         let spec = SimulationSpec::from_path(&simulation_path).unwrap();
 
         assert_eq!(spec.simulators.len(), 2);
-        assert_eq!(spec.simulators[0].instrument, "KURU.MONUSDC".into());
+        assert_eq!(spec.simulators[0].instrument, "KURU1.MONUSDC".into());
         assert_eq!(spec.simulators[0].submit_latency_to_md_ms, 1);
         assert_eq!(spec.simulators[1].instrument, "PERPL.MONAUSDP".into());
         assert_eq!(spec.simulators[1].submit_latency_to_md_ms, 2);
@@ -420,12 +420,12 @@ mod tests {
                   "strategy": {},
                   "strategy_path": "strategy.json",
                   "market_data_root": "/data/market_data",
-                  "instruments": ["KURU.MONUSDC"],
+                  "instruments": ["KURU1.MONUSDC"],
                   "start_ns": 1,
                   "end_ns": 2,
                   "default_tick_size": 0.000001,
                   "simulator": {{
-                    "instrument": "KURU.MONUSDC"
+                    "instrument": "KURU1.MONUSDC"
                   }},
                   "output": {{
                     "actions_csv": "actions.csv",
@@ -455,13 +455,13 @@ mod tests {
             r#"{
               "strategy_path": "strategy.json",
               "market_data_root": "/data/market_data",
-              "instruments": ["KURU.MONUSDC"],
+              "instruments": ["KURU1.MONUSDC"],
               "start_ns": 1,
               "end_ns": 2,
               "default_tick_size": 0.000001,
               "pnl_mark_signal": "Midpoint:fair",
               "simulator": {
-                "instrument": "KURU.MONUSDC"
+                "instrument": "KURU1.MONUSDC"
               },
               "output": {
                 "actions_csv": "actions.csv",
@@ -522,12 +522,12 @@ mod tests {
                 r#"{{
               "strategy_path": "strategy.json",
               "market_data_root": "/data/market_data",
-              "instruments": ["KURU.MONUSDC", "{instrument}"],
+              "instruments": ["KURU1.MONUSDC", "{instrument}"],
               "start_ns": 1,
               "end_ns": 2,
               "default_tick_size": 0.000001,
               "simulators": [
-                {{"instrument": "KURU.MONUSDC"}},
+                {{"instrument": "KURU1.MONUSDC"}},
                 {{"instrument": "{instrument}"}}
               ],
               "output": {{
@@ -554,7 +554,7 @@ mod tests {
           "signals": [],
           "feeds": [
             {
-              "instrument": "KURU.MONUSDC"
+              "instrument": "KURU1.MONUSDC"
             }
           ],
           "pnl_monitor_params": {

@@ -326,6 +326,19 @@ fn parses_valid_strategy_run_json() {
 }
 
 #[test]
+fn reads_a_config_written_before_the_kuru1_rename() {
+    let json = valid_runtime_json()
+        .replace("\"type\": \"Kuru1\"", "\"type\": \"Kuru\"")
+        .replace("KURU1.", "KURU.");
+    assert!(json.contains("\"type\": \"Kuru\"") && json.contains("KURU.MONUSDC"));
+    let config = RuntimeConfig::from_json(&json).unwrap();
+    assert_eq!(config.venue.venue_type(), "Kuru1");
+    let venue = config.venue.as_kuru().unwrap();
+    assert_eq!(venue.instrument, Some(InstrumentId::from("KURU1.MONUSDC")));
+    assert_eq!(venue.instrument.as_ref().map(InstrumentId::as_str), Some("KURU1.MONUSDC"));
+}
+
+#[test]
 fn parses_valid_runtime_json() {
     let config = RuntimeConfig::from_json(&valid_runtime_json()).unwrap();
 
@@ -334,7 +347,7 @@ fn parses_valid_runtime_json() {
         config.strategy.pnl_mark_signal,
         Some(PnlMarkSignalConfig::single("LinearCombination:fair"))
     );
-    assert_eq!(config.venue.venue_type(), "Kuru");
+    assert_eq!(config.venue.venue_type(), "Kuru1");
     let venue = config.venue.as_kuru().unwrap();
     assert_eq!(venue.instrument, Some(InstrumentId::from("KURU1.MONUSDC")));
     assert_eq!(venue.tick_size, Some(0.01));
@@ -350,14 +363,14 @@ fn parses_valid_runtime_json() {
 fn parses_kuru_order_limits() {
     let json = valid_runtime_json().replace(
         r#"  "venue": {
-    "type": "Kuru",
+    "type": "Kuru1",
     "instrument": "KURU1.MONUSDC",
     "tick_size": 0.01,
     "market_address": "0xmarket",
     "symbol": "MON_USDC"
   },"#,
         r#"  "venue": {
-    "type": "Kuru",
+    "type": "Kuru1",
     "instrument": "KURU1.MONUSDC",
     "tick_size": 0.01,
     "market_address": "0xmarket",
@@ -390,14 +403,14 @@ fn parses_kuru_order_limits() {
 fn rejects_non_positive_kuru_order_limit() {
     let json = valid_runtime_json().replace(
         r#"  "venue": {
-    "type": "Kuru",
+    "type": "Kuru1",
     "instrument": "KURU1.MONUSDC",
     "tick_size": 0.01,
     "market_address": "0xmarket",
     "symbol": "MON_USDC"
   },"#,
         r#"  "venue": {
-    "type": "Kuru",
+    "type": "Kuru1",
     "instrument": "KURU1.MONUSDC",
     "tick_size": 0.01,
     "market_address": "0xmarket",
@@ -470,7 +483,7 @@ fn rejects_runtime_without_venue_tick_size() {
 
 #[test]
 fn rejects_unknown_venue_type() {
-    let json = valid_runtime_json().replace("\"type\": \"Kuru\"", "\"type\": \"OtherVenue\"");
+    let json = valid_runtime_json().replace("\"type\": \"Kuru1\"", "\"type\": \"OtherVenue\"");
 
     assert_json_error_contains(RuntimeConfig::from_json(&json), "OtherVenue");
 }
@@ -1389,7 +1402,7 @@ fn rejects_feed_without_instrument() {
 }
 
 const KURU_VENUE: &str = r#""venue": {
-    "type": "Kuru",
+    "type": "Kuru1",
     "instrument": "KURU1.MONUSDC",
     "tick_size": 0.01,
     "market_address": "0xmarket",
@@ -1763,7 +1776,7 @@ fn modify_quoters_need_a_venue_with_a_native_modify() {
         assert!(config.venue.supports_native_modify());
     }
     for (json, venue_type) in [
-        (valid_runtime_json(), "Kuru"),
+        (valid_runtime_json(), "Kuru1"),
         (kuru2_runtime_json(KURU2_VENUE), "Kuru2"),
         (hellotrade_runtime_json(HELLOTRADE_VENUE), "HelloTrade"),
     ] {
@@ -1819,7 +1832,7 @@ fn valid_runtime_json_with_strategy(strategy: &str) -> String {
         r#"{{
   "strategy_id": "Strategy:test",
   "venue": {{
-    "type": "Kuru",
+    "type": "Kuru1",
     "instrument": "KURU1.MONUSDC",
     "tick_size": 0.01,
     "market_address": "0xmarket",

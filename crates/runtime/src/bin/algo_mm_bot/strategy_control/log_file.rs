@@ -93,7 +93,7 @@ mod tests {
             timestamp_ns: 200,
             kind,
             internal_order_id: Some("Strategy:test|Quoter:q1|buy|1".to_owned()),
-            instrument: Some("KURU.MONUSDC".to_owned()),
+            instrument: Some("KURU1.MONUSDC".to_owned()),
             side: Some("buy"),
             price: Some(price),
             quantity: Some(120.0),
@@ -145,7 +145,7 @@ mod tests {
         assert_eq!(lines[0]["sequence"], 4);
         assert_eq!(lines[0]["kind"], "ack");
         assert_eq!(lines[0]["price"], 0.0341);
-        assert_eq!(lines[0]["instrument"], "KURU.MONUSDC");
+        assert_eq!(lines[0]["instrument"], "KURU1.MONUSDC");
         assert_eq!(lines[1]["kind"], "cancel_ack");
         std::fs::remove_dir_all(&dir).unwrap();
     }

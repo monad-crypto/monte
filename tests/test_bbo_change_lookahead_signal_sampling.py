@@ -35,7 +35,7 @@ CASES = [
     ),
     (
         'kuru_monusdc_bbo_change_lookahead_2026-06-28_150000_152000',
-        'KURU.MONUSDC',
+        'KURU1.MONUSDC',
         '2026-06-28T14:46:00 GMT', '2026-06-28T15:00:00 GMT', '2026-06-28T15:20:00 GMT',
     ),
 ]

@@ -1,4 +1,4 @@
-timestamp,BookSampler:4390f90466295ba6,TradeSampler:9de2f2c5cf98d789,trade_side,trade_price,trade_quantity,trade_signed_quantity,best_bid_price_0,best_bid_quantity_0,best_ask_quantity_0,best_ask_price_0
+timestamp,BookSampler:1904744cf005c534,TradeSampler:d193cbf5548de5dc,trade_side,trade_price,trade_quantity,trade_signed_quantity,best_bid_price_0,best_bid_quantity_0,best_ask_quantity_0,best_ask_price_0
 1782068400000000000,1,0,0.000000,0.000000,0.000000,0.000000,0.021060,8000.000000,142482.000000,0.021062
 1782068400000000000,1,0,0.000000,0.000000,0.000000,0.000000,0.021060,8000.000000,18926.760718,0.021063
 1782068401000000000,1,1,1.000000,0.021063,1000.189906,1000.189906,0.021060,8000.000000,17926.570811,0.021063

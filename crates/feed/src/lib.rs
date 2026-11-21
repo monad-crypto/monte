@@ -1423,7 +1423,7 @@ mod tests {
     /// the simulator queues against.
     #[test]
     fn an_order_feed_keeps_every_level() {
-        let mut feed = Feed::new("KURU.MONUSDC").with_max_book_depth_bps(Some(200.0));
+        let mut feed = Feed::new("KURU1.MONUSDC").with_max_book_depth_bps(Some(200.0));
         for i in 0..40 {
             feed.update_order_quantity(
                 1,
@@ -1456,7 +1456,7 @@ mod tests {
     #[test]
     fn an_unchanged_side_shares_its_aggregate() {
         let feed = Feed::from_levels(
-            "KURU.MONUSDC",
+            "KURU1.MONUSDC",
             vec![FeedBookLevel::aggregate(100.0, 5.0)],
             vec![FeedBookLevel::aggregate(101.0, 2.0)],
         );
@@ -1472,7 +1472,7 @@ mod tests {
     /// `BookEvent` carries cannot outlive the levels it came from.
     #[test]
     fn a_level_update_is_visible_to_the_next_read() {
-        let mut feed = Feed::new("KURU.MONUSDC");
+        let mut feed = Feed::new("KURU1.MONUSDC");
         feed.update_level_quantity(1, Side::Buy, 100.0, 5.0);
         let before = feed.to_book_event();
         assert_eq!(before.best_bid(), Some(AggregateBookLevel::new(100.0, 5.0)));
@@ -1488,7 +1488,7 @@ mod tests {
     /// A better price arriving must reorder what the next read calls best.
     #[test]
     fn a_new_best_level_is_visible_to_the_next_read() {
-        let mut feed = Feed::new("KURU.MONUSDC");
+        let mut feed = Feed::new("KURU1.MONUSDC");
         feed.update_level_quantity(1, Side::Buy, 100.0, 5.0);
         assert_eq!(
             feed.to_book_event().best_bid(),
@@ -1506,7 +1506,7 @@ mod tests {
     /// A level emptied to nothing must leave the next read as well.
     #[test]
     fn a_removed_level_is_gone_from_the_next_read() {
-        let mut feed = Feed::new("KURU.MONUSDC");
+        let mut feed = Feed::new("KURU1.MONUSDC");
         feed.update_level_quantity(1, Side::Buy, 100.0, 5.0);
         feed.update_level_quantity(2, Side::Buy, 99.0, 3.0);
         assert_eq!(feed.to_book_event().bids.len(), 2);
@@ -1522,7 +1522,7 @@ mod tests {
     /// to reach the next read too.
     #[test]
     fn an_order_update_is_visible_to_the_next_read() {
-        let mut feed = Feed::new("KURU.MONUSDC");
+        let mut feed = Feed::new("KURU1.MONUSDC");
         feed.update_order_quantity(1, Side::Buy, 100.0, "a", 4.0);
         assert_eq!(
             feed.to_book_event().best_bid(),
@@ -1540,7 +1540,7 @@ mod tests {
     #[test]
     fn books_sort_levels_best_to_worst() {
         let feed = Feed::from_levels(
-            "KURU.MONUSDC",
+            "KURU1.MONUSDC",
             vec![
                 FeedBookLevel::aggregate(99.0, 5.0),
                 FeedBookLevel::aggregate(101.0, 2.0),
@@ -1559,7 +1559,7 @@ mod tests {
 
     #[test]
     fn feed_updates_book_and_reports_before_after_quantities() {
-        let mut feed = Feed::new("KURU.MONUSDC");
+        let mut feed = Feed::new("KURU1.MONUSDC");
 
         assert_eq!(
             feed.update_level_quantity(1, Side::Buy, 100.0, 5.0),
@@ -1634,7 +1634,7 @@ mod tests {
 
     #[test]
     fn feed_updates_order_quantities_without_collapsing_level_orders() {
-        let mut feed = Feed::new("KURU.MONUSDC");
+        let mut feed = Feed::new("KURU1.MONUSDC");
 
         let first = feed.update_order_quantity(1, Side::Buy, 100.0, "1", 2.0);
         assert_eq!(
@@ -1945,7 +1945,7 @@ mod tests {
     /// updates describe only what changed since the consumer connected.
     #[test]
     fn a_feed_stays_invalid_until_it_holds_a_whole_book() {
-        let mut feed = Feed::new("KURU.MONUSDC");
+        let mut feed = Feed::new("KURU1.MONUSDC");
         assert!(!feed.is_valid());
 
         feed.apply_book_update(&BookUpdate::new(1, Side::Buy, 100.0, 0.0, 5.0));
@@ -1953,7 +1953,7 @@ mod tests {
         assert!(!feed.is_valid());
 
         let seeded = Feed::from_levels(
-            "KURU.MONUSDC",
+            "KURU1.MONUSDC",
             vec![FeedBookLevel::aggregate(100.0, 5.0)],
             Vec::new(),
         );
@@ -2028,7 +2028,7 @@ mod tests {
     /// minute for it to wait for.
     #[test]
     fn order_updates_do_not_seed_a_feed() {
-        let mut feed = Feed::new("KURU.MONUSDC");
+        let mut feed = Feed::new("KURU1.MONUSDC");
         for index in 0..LEVEL_UPDATES_TO_SEED * 2 {
             feed.update_order_quantity(
                 index as u64 + 1,

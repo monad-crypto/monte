@@ -12,7 +12,7 @@ fn engine() -> StrategyEngine {
               "id": "Quoter:runner",
               "type": "Quoter",
               "valuation": "Midpoint:fair",
-              "instrument": "KURU.MONUSDC",
+              "instrument": "KURU1.MONUSDC",
               "quantity": 1000,
               "iterations_widen": 50,
               "iterations_max": 100,
@@ -31,7 +31,7 @@ fn engine() -> StrategyEngine {
           ],
           "feeds": [
             {
-              "instrument": "KURU.MONUSDC"
+              "instrument": "KURU1.MONUSDC"
             },
             {
               "instrument": "REF.MONUSDC"
@@ -58,7 +58,7 @@ fn engine() -> StrategyEngine {
 fn submit(side: Side, price: f64) -> OrderIntent {
     OrderIntent::SubmitLimit {
         actor_id: "Quoter:runner".into(),
-        instrument: "KURU.MONUSDC".into(),
+        instrument: "KURU1.MONUSDC".into(),
         side,
         price,
         quantity: 10.0,
@@ -84,7 +84,7 @@ fn start_recovery(engine: &mut StrategyEngine) -> InternalOrderId {
             vec![
                 OrderIntent::CancelOrder {
                     actor_id: "Quoter:runner".into(),
-                    instrument: "KURU.MONUSDC".into(),
+                    instrument: "KURU1.MONUSDC".into(),
                     internal_order_id: id.clone(),
                 },
                 submit(Side::Buy, 100.0),
@@ -218,7 +218,7 @@ fn fill_or_expiry_clears_recovery_but_partial_fill_does_not() {
 fn modify_bid(price: f64) -> OrderIntent {
     OrderIntent::ModifyLimit {
         actor_id: "Quoter:runner".into(),
-        instrument: "KURU.MONUSDC".into(),
+        instrument: "KURU1.MONUSDC".into(),
         side: Side::Buy,
         price,
         quantity: 10.0,
@@ -305,7 +305,7 @@ fn a_rollback_after_a_failed_modify_still_recovers_the_old_order() {
         .apply_order_intents(
             vec![OrderIntent::CancelOrder {
                 actor_id: "Quoter:runner".into(),
-                instrument: "KURU.MONUSDC".into(),
+                instrument: "KURU1.MONUSDC".into(),
                 internal_order_id: parent.clone(),
             }],
             5,

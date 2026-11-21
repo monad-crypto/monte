@@ -4,6 +4,7 @@ from dataclasses import dataclass
 import json
 from typing import Any, Mapping, Sequence
 
+from algo_trading.market_data.venue_names import canonical_instrument_id, canonicalize_payload
 from algo_trading.signals import Signal
 
 from .actors import Actor
@@ -52,7 +53,7 @@ class Strategy:
             payload["max_short_position"] = self.max_short_position
         if self.pnl_mark_signal is not None:
             payload["pnl_mark_signal"] = _pnl_mark_signal_to_json(self.pnl_mark_signal)
-        return payload
+        return canonicalize_payload(payload)
 
     def to_json(self, *, indent: int | None = 2) -> str:
         return json.dumps(self.to_dict(), indent=indent)
@@ -78,7 +79,7 @@ class Strategy:
         return list(projectors.values())
 
     def _infer_feeds(self, signals: Sequence[Signal]) -> list[JsonObject]:
-        instruments = {actor.instrument for actor in self.actors}
+        instruments = {canonical_instrument_id(actor.instrument) for actor in self.actors}
         for signal in signals:
             instruments.update(signal.required_instruments)
         return [{"instrument": instrument} for instrument in sorted(instruments)]

@@ -6,7 +6,7 @@ const SECOND: Timestamp = 1_000_000_000;
 
 fn book(block_ns: Timestamp, received_ns: Option<Timestamp>) -> MarketDataUpdate {
     let mut update = MarketDataUpdate::book_update(
-        "KURU.MONUSDC",
+        "KURU1.MONUSDC",
         BookUpdate::new(block_ns, Side::Buy, 1.0, 0.0, 2.0),
     );
     update.header.source_received_timestamp_ns = received_ns;
@@ -15,7 +15,7 @@ fn book(block_ns: Timestamp, received_ns: Option<Timestamp>) -> MarketDataUpdate
 
 fn trade(block_ns: Timestamp, received_ns: Option<Timestamp>) -> MarketDataUpdate {
     let mut update = MarketDataUpdate::trade_update(
-        "KURU.MONUSDC",
+        "KURU1.MONUSDC",
         TradeUpdate::new(block_ns, Side::Sell, 1.0, 2.0),
     );
     update.header.source_received_timestamp_ns = received_ns;

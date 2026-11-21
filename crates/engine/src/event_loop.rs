@@ -655,7 +655,7 @@ mod tests {
 
     fn trade_packet(timestamp_ns: Timestamp) -> MarketDataPacket {
         MarketDataPacket::new(vec![MarketDataUpdate::trade_update(
-            "KURU.MONUSDC",
+            "KURU1.MONUSDC",
             TradeUpdate::new(timestamp_ns, Side::Buy, 10.0, 1.0),
         )])
     }

@@ -49,8 +49,8 @@ class KuruXaut0RuntimeConfigTests(unittest.TestCase):
         self.assertEqual(
             payload["venue"],
             {
-                "type": "Kuru",
-                "instrument": "KURU.XAUT0USDC",
+                "type": "Kuru1",
+                "instrument": "KURU1.XAUT0USDC",
                 "market_address": "0x851145eaefdc37956b08da829fa31722199f3f07",
                 "symbol": "XAUT0_USDC",
                 "tick_size": 0.01,
@@ -63,7 +63,7 @@ class KuruXaut0RuntimeConfigTests(unittest.TestCase):
         self.assertEqual(len(strategy["actors"]), 1)
         actor = strategy["actors"][0]
         self.assertEqual(actor["type"], "Quoter")
-        self.assertEqual(actor["instrument"], "KURU.XAUT0USDC")
+        self.assertEqual(actor["instrument"], "KURU1.XAUT0USDC")
         self.assertEqual(actor["quantity"], 0.002)
         self.assertEqual(actor["iterations_widen"], 8)
         self.assertEqual(actor["iterations_max"], 8)
@@ -74,7 +74,7 @@ class KuruXaut0RuntimeConfigTests(unittest.TestCase):
         feed_instruments = {feed["instrument"] for feed in strategy["feeds"]}
         self.assertEqual(
             feed_instruments,
-            {"KURU.XAUT0USDC", "OKX.XAUUSDTP", "BINANCE.XAUTUSDTP"},
+            {"KURU1.XAUT0USDC", "OKX.XAUUSDTP", "BINANCE.XAUTUSDTP"},
         )
         signal_ids = {signal["id"] for signal in strategy["signals"]}
         self.assertIn(strategy["pnl_mark_signal"], signal_ids)

@@ -24,7 +24,7 @@ use algo_mm_venues::kuru::{
     KuruAsyncExecutionClient, KuruCancelOrderRequest, KuruExecutionClient, KuruRpcTransactionClient,
 };
 
-const DEFAULT_MARKET: &str = "0x851145eaefdc37956b08da829fa31722199f3f07"; // KURU.XAUT0USDC
+const DEFAULT_MARKET: &str = "0x851145eaefdc37956b08da829fa31722199f3f07"; // KURU1.XAUT0USDC
 const EVENT_TIMEOUT: Duration = Duration::from_secs(30);
 
 struct Args {
@@ -96,7 +96,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     timestamp: enqueue_ts,
                     internal_order_id: InternalOrderId::from(id.clone()),
                     venue_order_id: VenueOrderId::from(venue_order_id.to_string()),
-                    instrument: InstrumentId::from("KURU.XAUT0USDC"),
+                    instrument: InstrumentId::from("KURU1.XAUT0USDC"),
                     market_address: args.market.clone(),
                     side: Side::Buy,
                     is_buy: true,

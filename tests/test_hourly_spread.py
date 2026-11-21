@@ -130,7 +130,7 @@ class HourlySpreadTests(unittest.TestCase):
 
             rows = aggregate_sampling_csv(
                 path,
-                instrument="KURU.MONUSDC",
+                instrument="KURU1.MONUSDC",
                 day=date(2026, 6, 21),
                 start_ns=1782000000000000000,
                 lot_size=10000,

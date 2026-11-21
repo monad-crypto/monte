@@ -511,7 +511,7 @@ mod tests {
                 timestamp_ns: 200,
                 kind,
                 internal_order_id: Some("Strategy:test|Quoter:q1|buy|1".to_owned()),
-                instrument: Some("KURU.MONUSDC".to_owned()),
+                instrument: Some("KURU1.MONUSDC".to_owned()),
                 side: Some("buy"),
                 price: Some(0.0341),
                 quantity: Some(120.0),
