@@ -91,7 +91,7 @@ Each recorder entry lists the instruments that unit records under
   [Market definitions](../architecture/market-definitions.md).
 - Kuru, KURU2, and Crystal list `{"market_address": "0x..."}`, and Perpl and
   Drake `{"market_id": 10}`; see
-  [On-chain venues](../../crates/market_data/RECORDER_SETUP.md#on-chain-venues).
+  [On-chain venues](recorder-setup.md#on-chain-venues).
   A new Drake market still needs a commit, since the chain does not name its
   asset. Since these IDs say nothing to a reader, give each entry a
   `"comment"` naming its market, as the example config does; recorders ignore
@@ -111,19 +111,19 @@ Each recorder entry lists the instruments that unit records under
 
   `validate` checks only the shape of these entries; the recorder refuses to
   start on a coin the venue does not list. See
-  [Hyperliquid](../../crates/market_data/RECORDER_SETUP.md#hyperliquid).
+  [Hyperliquid](recorder-setup.md#hyperliquid).
 - Binance, Bybit, and OKX list their own IDs the same way: Binance
   `{"category": "spot" | "perp", "symbol": "BTCUSDT"}`, Bybit
   `{"category": "spot" | "linear", "symbol": "BTCUSDT"}`, and OKX
   `{"inst_id": "BTC-USDT-SWAP"}`. See
-  [RECORDER_SETUP](../../crates/market_data/RECORDER_SETUP.md#binance).
+  [Recorder Setup](recorder-setup.md#binance).
 - Coinbase, Kraken, Lighter, Databento, and HelloTrade do the same with their
   own native IDs: `{"product_id": "MON-USD"}`, `{"pair": "BTC/USD"}`,
   `{"market_index": 91}`, `{"raw_symbol": "SPY"}` (Databento, within
   `DATABENTO_DATASET`), and `{"native_id": "BTC"}` (HelloTrade, the name its
   strategy venue block uses). See each
   venue's section in
-  [RECORDER_SETUP.md](../../crates/market_data/RECORDER_SETUP.md#venues).
+  [Recorder Setup](recorder-setup.md#venues).
 - A one-category unit (`BINANCE_CATEGORY`, `BYBIT_CATEGORY`, `OKX_CATEGORY`)
   lists only instruments of its category; `validate` rejects an entry of the
   other one, and so does the recorder.

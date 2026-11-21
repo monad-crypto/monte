@@ -158,7 +158,8 @@ impl Kuru2OrderEntry {
 }
 
 /// Extra trading keys, comma-separated, each granted `TRADE` on the same
-/// account. Each one adds an intent in flight; see `RELAY.md`.
+/// account. Each one adds an intent in flight; see
+/// `docs/architecture/kuru-relay.md`.
 pub const ADDITIONAL_TRADING_KEYS: &str = "KURU2_ADDITIONAL_TRADING_KEYS";
 
 /// Set up `entry` for the market in `params`. For Relay: check the signer

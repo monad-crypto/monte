@@ -51,6 +51,8 @@ How the system works, layer by layer from market data up to orders.
     replay and live.
   - [Market Data Correctness](architecture/market-data-correctness.md): the
     invariants every venue parser and recorder must hold.
+  - [Handling Leading Trades](concepts/leading-trades.md): trades that arrive
+    before the book update that removes their liquidity.
 - **Engine**
   - [Packet Lifecycle](architecture/packet-lifecycle.md): exact callback order
     within a packet and clock event.
@@ -96,6 +98,8 @@ How the system works, layer by layer from market data up to orders.
     and [risk and shutdown](architecture/prod-strategy-architecture.md#risk-and-shutdown-behavior).
   - [Live Deployment Design](architecture/live-deployment-design.md): services,
     the live stream, and its envelope.
+  - [Kuru Relay Order Entry](architecture/kuru-relay.md): how KURU2 orders
+    are signed and sent through Kuru Relay.
   - [Segment Index](architecture/segment-index.md): how finalized segments
     are registered, uploaded, and exported.
 - Running it:
@@ -105,7 +109,7 @@ How the system works, layer by layer from market data up to orders.
     and startup checks.
   - [Tracking Production Strategies](operations/strategy-repo.md)
 - Market data operations:
-  - [Live Recording Setup](../crates/market_data/RECORDER_SETUP.md): recorder
+  - [Live Recording Setup](operations/recorder-setup.md): recorder
     environment, per-venue settings, supervision, and repair.
   - [Data Dashboard](operations/dashboard.md)
   - [Market Stats](operations/market-stats.md)
@@ -118,7 +122,7 @@ How the system works, layer by layer from market data up to orders.
 - [Config Schema](reference/config-schema.md)
 - [Instruments](reference/instruments.md)
 - [Instrument Metadata](reference/instrument-metadata.md)
-- [Market Data Storage And Replay Spec](../crates/market_data/SPEC.md): wire
+- [Market Data Storage And Replay Spec](reference/market-data-spec.md): wire
   formats, segment schemas, and the on-chain recording engine.
 - [Binance Streams](reference/binance-streams.md): every field on the Binance
   streams and which the recorder keeps.

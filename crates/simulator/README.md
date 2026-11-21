@@ -316,7 +316,7 @@ recording the simulation fixtures cut from.
   ETH/USD, 0.2 ms or less at the median. Kraken has no MON market, so those
   are from USDC/USD on 2026-11-11 from 05:29 UTC and BTC/USD and ETH/USD the
   same day from 13:06
-  ([Kraken](../market_data/handling-leading-trades.md#kraken)). BTC/USD and
+  ([Kraken](../../docs/concepts/leading-trades.md#kraken)). BTC/USD and
   ETH/USD rest at the subscribed 1,000 levels a side, so the recorder drops
   the level that fell out of depth on about a third of its book messages and
   archives a removal for it; a replayed book matches the one it verified.

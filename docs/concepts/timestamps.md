@@ -37,7 +37,7 @@ comparing replay results with live, or reading on-chain timing.
 | **On-chain**<br>(Crystal, Kuru, KURU2, Perpl, Drake) | The recorder's receive time, `receivedTimestampNs`, or the **block time** for a row recorded without one (backfilled). Rows are read on block time and restamped afterwards; see [On-Chain Replay](#on-chain-replay). |
 
 The archived field holding receive time per venue is in the clock-field table
-in [`crates/market_data/SPEC.md`](../../crates/market_data/SPEC.md)
+in the [market data spec](../reference/market-data-spec.md)
 ("Timestamp Basis"). Two are not named what you would guess: Databento's
 `tsRecvNs` is Databento's gateway rather than our host, and HelloTrade stores
 receive time under `timestampNs`.
@@ -123,7 +123,7 @@ Beyond backfilled rows, two things stay on block time for on-chain venues:
 | Live envelope parsing and restamping | `crates/market_data/src/live_consume.rs` |
 | Live strategy time | `set_live_now_ns` in `crates/engine/src/market_data_engine.rs`, set per packet and clock event in `crates/runtime/src/bin/algo_mm_bot.rs` and `algo_mm_bot/live.rs` |
 | Feed age | `update_feed_age` in `crates/runtime/src/bin/algo_mm_bot.rs` |
-| Per-venue field table, archive format | `crates/market_data/SPEC.md` |
+| Per-venue field table, archive format | [Market data spec](../reference/market-data-spec.md) |
 
 [Replay vs Live](../architecture/overview.md#replay-vs-live) covers a separate question: how packets
 are ordered against clock events at a given timestamp. This page covers where

@@ -16,10 +16,10 @@ Live-only venues:
 - OKX
 
 The on-chain venues (Crystal, KURU2, Perpl, and Drake) backfill from chain
-RPC; their storage contracts are in [SPEC.md](SPEC.md). Kuru is retired and
+RPC; their storage contracts are in the [market data spec](../reference/market-data-spec.md). Kuru is retired and
 no longer recorded, but its contract is documented there too, for the archived
 segments that still replay. Databento backfills from its historical API.
-See [Data backfill](../../docs/operations/data-backfill.md).
+See [Data backfill](data-backfill.md).
 For live-only venues, stopped recording leaves a gap.
 An independent recording can supply the missing data.
 
@@ -47,11 +47,11 @@ An independent recording can supply the missing data.
 
 The rotating WebSocket recorders and Databento use this contract.
 The on-chain venues use the shared
-[on-chain recording engine](SPEC.md#on-chain-recording-engine) instead.
+[on-chain recording engine](../reference/market-data-spec.md#on-chain-recording-engine) instead.
 HelloTrade writes through its own archive writer, which does not yet
 finalize a crashed run's open file on start (run the finalizer below) and
 starts its first file at its first event. Why the contract is shaped this
-way is in [Recording](../../docs/architecture/recording.md).
+way is in [Recording](../architecture/recording.md).
 
 Each rotating writer:
 
@@ -133,7 +133,7 @@ Notes:
 - `MARKET_DATA_RECORDED_INSTRUMENTS` is required too, and is per recorder
   rather than shared: set it on each unit, never in a shared environment file.
   Generated units take it from each recorder's `instruments`; see
-  [Deployment](../../docs/operations/deployment.md#recorded-instruments).
+  [Deployment](deployment.md#recorded-instruments).
 - Omit `RUN_SECONDS` for persistent recordings.
 - `RUN_SECONDS` is useful for smoke tests.
 - Recorders with config-refresh support check the file mtime every 60 seconds and
@@ -161,7 +161,7 @@ No market config is checked in. Each recorder lists its markets in its
 recorded instruments file and writes each market's definition into every
 segment's header. Segments recorded before their venue did that name their
 market through their market directory's sidecar, `legacy-market.json`; see
-[market definitions](../../docs/architecture/market-definitions.md#older-segments-sidecars).
+[market definitions](../architecture/market-definitions.md#older-segments-sidecars).
 
 | Venue | Binary | Recorded instruments |
 | --- | --- | --- |
@@ -492,7 +492,7 @@ interval, live trades, snapshot boundaries, corrections, and instrument metadata
 Depth can be 1/5/10/20/100 (`HELLOTRADE_LEVELS`, default 20) and interval
 100/1000/2000 ms (`HELLOTRADE_ORDERBOOK_INTERVAL_MS`, default 100).
 Avro files are stored under `hellotrade/events/<raw_symbol>/YYYY/MM/DD/` and use
-[schemas/hellotrade_market_event.avsc](schemas/hellotrade_market_event.avsc).
+[schemas/hellotrade_market_event.avsc](../../crates/market_data/schemas/hellotrade_market_event.avsc).
 Each record has typed receive/source timestamps, session ID, sequence, symbol,
 and checkpoint flag. A typed Avro union holds book levels (including order
 counts), trades with inferred side and snapshot flag, snapshot-end markers,
@@ -691,7 +691,7 @@ rejects, after 15 seconds with no message (Kraken sends a heartbeat every
 second), and after three book checksum mismatches with no verified update
 between them. Supervision restarts it; a single mismatch is recovered from by
 resubscribing the pair for a new snapshot. See the Kraken section of
-[SPEC.md](SPEC.md#kraken-spot-public-market-data).
+[the market data spec](../reference/market-data-spec.md#kraken-spot-public-market-data).
 
 ### OKX
 
@@ -806,7 +806,7 @@ For each live-only venue:
    unless a recorder still has them open.
 
 For the on-chain venues, see the
-[on-chain recording engine](SPEC.md#on-chain-recording-engine). Omitting
+[on-chain recording engine](../reference/market-data-spec.md#on-chain-recording-engine). Omitting
 `END_BLOCK` makes the recorder follow the chain. A bounded backfill sets
 `START_BLOCK` and `END_BLOCK` (inclusive, already finalized) and exits after
 writing the windows it closes; `END_BLOCK` without `START_BLOCK` is rejected.

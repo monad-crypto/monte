@@ -8,7 +8,7 @@
 //! poller has settled its transaction before it takes the next call. With
 //! several keys on the account, several calls are in flight at once, one per
 //! key, taken from one queue in the order the strategy sent them. Why that
-//! is safe across keys is in `RELAY.md`.
+//! is safe across keys is in `docs/architecture/kuru-relay.md`.
 //!
 //! As with a direct send, a refusal is fatal but does not stop the worker,
 //! so graceful-shutdown cancels still go out. A send whose reply was lost

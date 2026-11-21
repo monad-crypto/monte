@@ -3,7 +3,7 @@
 How the production system is built: its services, the live stream transport
 and envelope, the segment lifecycle, and host layout. For commands, see
 [Deployment](../operations/deployment.md); for recorder settings, see
-[Live recording setup](../../crates/market_data/RECORDER_SETUP.md).
+[Live recording setup](../operations/recorder-setup.md).
 
 ## Contents
 

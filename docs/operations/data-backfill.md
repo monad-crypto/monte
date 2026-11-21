@@ -69,7 +69,7 @@ because the checked-in Kuru fixtures still reproduce from them.
 | Venue | Entry point | Range given by | Book seed for a bounded run | Repair procedures |
 | --- | --- | --- | --- | --- |
 | Databento | `backfill.py --exchange databento` | Timestamps | None (level data) | None |
-| Kuru (retired) | `backfill.py --exchange kuru` | Blocks | See the storage contract in [SPEC.md](../../crates/market_data/SPEC.md#kuru-recorder-behavior) | None |
+| Kuru (retired) | `backfill.py --exchange kuru` | Blocks | See the storage contract in [the market data spec](../reference/market-data-spec.md#kuru-recorder-behavior) | None |
 | Drake | `backfill.py --exchange drake` | Blocks | Newest archived book snapshot; chain walk fallback | None |
 | Perpl | `backfill.py --exchange perpl` | Blocks | Chain walk at `START_BLOCK - 1` | Closing orders; V1/V2 and expiry |
 | Crystal | `crystal_recorder` with `END_BLOCK` | Blocks | Chain walk at `START_BLOCK - 1` | None |
@@ -78,7 +78,7 @@ Other on-chain venues, such as KURU2, backfill by running their recorder with
 `END_BLOCK`. Live-only venues (Binance, Bybit, Coinbase, HelloTrade,
 Hyperliquid, Kraken, Lighter, OKX) cannot be backfilled: stopped recording
 leaves a gap that only an independent recording can fill. See
-[Live recording setup](../../crates/market_data/RECORDER_SETUP.md).
+[Live recording setup](recorder-setup.md).
 
 ## Fixture Data
 
@@ -362,7 +362,7 @@ Crystal runs on the shared on-chain engine, so windows, book snapshots,
 resume, the spool, the live stream, and the general backfill advice
 (parallel runs, RPC retries, `.partial` files) are as in
 [Recording](../architecture/recording.md#on-chain-backfill-notes) and the
-[on-chain engine spec](../../crates/market_data/SPEC.md#on-chain-recording-engine).
+[on-chain engine spec](../reference/market-data-spec.md#on-chain-recording-engine).
 What is specific to Crystal:
 
 - The router receives all calls and log filters. Book snapshots walk the
@@ -393,7 +393,7 @@ Follow mode: omit `END_BLOCK` and set `RPC_WEBSOCKET_URL` (or
 
 Segments are stored under `crystal/incremental/<market_address>/YYYY/MM/DD/`
 and `crystal/snapshot/<market_address>/YYYY/MM/DD/`; see the
-[Crystal recorder spec](../../crates/market_data/SPEC.md#crystal-recorder-behavior).
+[Crystal recorder spec](../reference/market-data-spec.md#crystal-recorder-behavior).
 
 ### Replay and limits
 
@@ -443,9 +443,9 @@ Test coverage:
 
 ## References
 
-- [Live recording setup](../../crates/market_data/RECORDER_SETUP.md):
+- [Live recording setup](recorder-setup.md):
   recorder settings and the finalizer and repair tools.
-- [Market data storage spec](../../crates/market_data/SPEC.md): on-chain
+- [Market data storage spec](../reference/market-data-spec.md): on-chain
   recorder storage contracts.
 - [Live deployment design](../architecture/live-deployment-design.md#historical-jobs):
   how backfills fit the archive lifecycle.

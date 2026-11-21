@@ -5,22 +5,22 @@ This document is the durable implementation contract for the
 exchange parser/normalization behavior used by the
 `algo-mm-market-data-recorder` and `algo-mm-market-data-backfill` binaries.
 Operational setup for live-only websocket recording is kept in
-[RECORDER_SETUP.md](RECORDER_SETUP.md).
+[Recorder Setup](../operations/recorder-setup.md).
 
 Quantity conversion is controlled by
-[`config/instrument-metadata.json`](config/instrument-metadata.json), keyed by
+[`config/instrument-metadata.json`](../../crates/market_data/config/instrument-metadata.json), keyed by
 canonical instrument. Archives and publisher envelopes retain decoded venue
 quantities. Historical replay and live consumers convert book and trade
 quantities into underlying units before delivering engine packets; prices and raw
 wire fields are preserved. One multiplier applies to all of history. See
-[instrument metadata](../../docs/reference/instrument-metadata.md) for the schema,
+[instrument metadata](instrument-metadata.md) for the schema,
 override configuration, contract values, and stats backfills.
 
 Related documents:
 
 - Live-only recorder setup and output path summaries for Binance, Bybit, Kraken,
   Lighter, OKX, Hyperliquid, and Coinbase live in
-  [RECORDER_SETUP.md](RECORDER_SETUP.md).
+  [Recorder Setup](../operations/recorder-setup.md).
 - Kuru and Perpl sections below describe the chain/RPC recorder behavior
   implemented by `algo-mm-market-data-recorder` binaries using schemas and
   helpers from this crate.
@@ -98,7 +98,7 @@ data/
 ```
 
 The authoritative schema is
-[schemas/hyperliquid_market_event.avsc](schemas/hyperliquid_market_event.avsc).
+[schemas/hyperliquid_market_event.avsc](../../crates/market_data/schemas/hyperliquid_market_event.avsc).
 
 Live websocket recording opens the first file with `<segment_start_ns>` equal to
 the recording start timestamp. The recorder cuts over at even `SEGMENT_SECONDS`
@@ -152,7 +152,7 @@ data/
 ```
 
 The authoritative schema is
-[schemas/coinbase_market_event.avsc](schemas/coinbase_market_event.avsc).
+[schemas/coinbase_market_event.avsc](../../crates/market_data/schemas/coinbase_market_event.avsc).
 
 Live websocket recording follows the same segment naming contract as Hyperliquid:
 the first segment starts at recording start, configured `SEGMENT_SECONDS` segments
@@ -177,7 +177,7 @@ The live publisher also emits aggressor side.
 
 Kraken recording uses the public spot websocket v2 endpoint,
 `wss://ws.kraken.com/v2`, from `kraken_recorder`, for the pairs its recorded
-instruments file lists (see [RECORDER_SETUP.md](RECORDER_SETUP.md#kraken)).
+instruments file lists (see [Recorder Setup](../operations/recorder-setup.md#kraken)).
 Kraken's websocket v2 spells Bitcoin `BTC`, so the instrument is
 `KRAKEN.BTCUSD` and the archive directory `BTC-USD`; its REST `AssetPairs`
 still reports the same pair as `XBT/USD`, which the instrument metadata check
@@ -203,7 +203,7 @@ data/
 ```
 
 The authoritative schema is
-[schemas/kraken_market_event.avsc](schemas/kraken_market_event.avsc). The
+[schemas/kraken_market_event.avsc](../../crates/market_data/schemas/kraken_market_event.avsc). The
 instrument is `KRAKEN.<symbol>`, `KRAKEN.USDCUSD`.
 
 Kraken numbers no spot book message, so its checksum is the only check that
@@ -256,7 +256,7 @@ Historical replay is split into two layers:
 
 Readers preserve record order within each loaded feed window.
 CSV signal sampling loads one-minute windows, which can change order across window boundaries.
-See [Signal sampling input memory](../../docs/core-workflow/profiling.md#signal-sampling-input-memory). When a run includes multiple feeds,
+See [Signal sampling input memory](../core-workflow/profiling.md#signal-sampling-input-memory). When a run includes multiple feeds,
 `HistoricalReplayRun` performs the only cross-feed merge: it repeatedly selects
 the lowest-timestamp stream head, using the configured feed order to break ties.
 This keeps multi-feed historical runs deterministic without changing the
@@ -267,7 +267,7 @@ authoritative order of events inside a feed.
 This section is the archive-side detail: which field each venue stores, and
 how files are segmented and read. For the behavior a strategy sees, laid out
 as on-chain versus off-chain across replay and live, see
-[Timestamps](../../docs/concepts/timestamps.md).
+[Timestamps](../concepts/timestamps.md).
 
 Replay stamps every market-data row with the time the data was received, and
 live stamps it the same way, so a strategy sees one ordering in production and
@@ -454,8 +454,8 @@ Where:
 
 The authoritative Avro schemas are:
 
-- [schemas/kuru_market_event.avsc](schemas/kuru_market_event.avsc)
-- [schemas/kuru_orderbook_snapshot.avsc](schemas/kuru_orderbook_snapshot.avsc)
+- [schemas/kuru_market_event.avsc](../../crates/market_data/schemas/kuru_market_event.avsc)
+- [schemas/kuru_orderbook_snapshot.avsc](../../crates/market_data/schemas/kuru_orderbook_snapshot.avsc)
 
 Rows omit fields that are constant for an entire per-market file:
 
@@ -633,7 +633,7 @@ At minimum that state should include:
 Before a trade or order creation, remove resting orders that conflict with its price.
 Use strict comparisons. Publish nothing for the removal: every consumer's feed
 removes the same orders itself.
-See [Removal of stale orders and levels](../../docs/architecture/market-update-types.md#removal-of-stale-orders-and-levels).
+See [Removal of stale orders and levels](../architecture/market-update-types.md#removal-of-stale-orders-and-levels).
 
 When an `OrderCreated` event is received:
 
@@ -722,7 +722,7 @@ history from a verified boundary in an isolated data root.
 
 Monad announces each block as `Proposed`, `Voted`, `Finalized` (about 0.65s
 after proposal), and `Verified`. The shared tracker
-([src/monad_blocks.rs](src/monad_blocks.rs)) subscribes to `monadNewHeads`, and
+([src/monad_blocks.rs](../../crates/market_data/src/monad_blocks.rs)) subscribes to `monadNewHeads`, and
 each `Finalized` notification lets a recorder record through that block with its
 usual `eth_getLogs` requests. After a websocket drop it reconnects with backoff
 and reads the finalized head over RPC, so missed notifications only delay
@@ -747,7 +747,7 @@ of `START_BLOCK`, or as of `END_BLOCK` for a market deployed after it. Every
 segment's header carries the definition under `market_definition`. Replay
 names a market from its segments' headers, else, for the five markets recorded
 before the header existed, from its market directory's sidecar; see
-[market definitions](../../docs/architecture/market-definitions.md#older-segments-sidecars).
+[market definitions](../architecture/market-definitions.md#older-segments-sidecars).
 
 The root market data folder, `MARKET_DATA_ROOT`, is required. Kuru data is
 stored under `MARKET_DATA_ROOT/kuru`.
@@ -885,8 +885,8 @@ Where:
 
 The authoritative Avro schemas are:
 
-- [schemas/perpl_order_event.avsc](schemas/perpl_order_event.avsc)
-- [schemas/perpl_snapshot.avsc](schemas/perpl_snapshot.avsc)
+- [schemas/perpl_order_event.avsc](../../crates/market_data/schemas/perpl_order_event.avsc)
+- [schemas/perpl_snapshot.avsc](../../crates/market_data/schemas/perpl_snapshot.avsc)
 
 OCF metadata keys are the engine's, as for Kuru: `exchange` (`PERPL`),
 `instrument` (for example `PERPL.MONAUSDP`), `market` (the numeric market id),
@@ -988,7 +988,7 @@ definition under `market_definition`. The exchange is Perpl's mainnet
 deployment unless `PERPL_INSTANCE_ADDRESS` or `INSTANCE_ADDRESS` overrides
 it. Its segments recorded before the header existed name their market through their
 market directory's sidecar, `legacy-market.json` (see
-[market definitions](../../docs/architecture/market-definitions.md#older-segments-sidecars)),
+[market definitions](../architecture/market-definitions.md#older-segments-sidecars)),
 which replay and the segment catalog read after the header.
 
 The root market data folder, `MARKET_DATA_ROOT`, is required. Perpl data is
@@ -1023,7 +1023,7 @@ All timestamps are UTC.
 ## On-chain Recording Engine
 
 On-chain venues share one recording loop
-([src/onchain/engine.rs](src/onchain/engine.rs)); each venue implements
+([src/onchain/engine.rs](../../crates/market_data/src/onchain/engine.rs)); each venue implements
 `OnchainVenue` (log filters, applying a block's logs to its book, snapshots, an
 optional chain seed and verification, and an optional market-list poll).
 Crystal, Kuru, KURU2, Perpl, and Drake all use it.
@@ -1171,8 +1171,8 @@ Where:
 
 The authoritative Avro schemas are:
 
-- [schemas/crystal_market_event.avsc](schemas/crystal_market_event.avsc)
-- [schemas/crystal_orderbook_snapshot.avsc](schemas/crystal_orderbook_snapshot.avsc)
+- [schemas/crystal_market_event.avsc](../../crates/market_data/schemas/crystal_market_event.avsc)
+- [schemas/crystal_orderbook_snapshot.avsc](../../crates/market_data/schemas/crystal_orderbook_snapshot.avsc)
 
 Sizes are stored as raw venue units (quote-denominated for bids, base-denominated
 for asks); the replay layer converts to base units using the market decimals.
@@ -1211,7 +1211,7 @@ segment's header carries the definition under `market_definition`. The
 router is Crystal's mainnet router unless `CRYSTAL_ROUTER_ADDRESS` overrides
 it. Its segments recorded before the header existed name their market through their
 market directory's sidecar, `legacy-market.json` (see
-[market definitions](../../docs/architecture/market-definitions.md#older-segments-sidecars)),
+[market definitions](../architecture/market-definitions.md#older-segments-sidecars)),
 which replay and the segment catalog read after the header. Crystal data is stored under
 `MARKET_DATA_ROOT/crystal`.
 
@@ -1325,8 +1325,8 @@ Where:
 
 The authoritative Avro schemas are:
 
-- [schemas/kuru2_market_event.avsc](schemas/kuru2_market_event.avsc)
-- [schemas/kuru2_orderbook_snapshot.avsc](schemas/kuru2_orderbook_snapshot.avsc)
+- [schemas/kuru2_market_event.avsc](../../crates/market_data/schemas/kuru2_market_event.avsc)
+- [schemas/kuru2_orderbook_snapshot.avsc](../../crates/market_data/schemas/kuru2_orderbook_snapshot.avsc)
 
 ### Seeding and Verification
 
@@ -1374,7 +1374,7 @@ size and passive spread replay needs for passive bands. The ten USDC
 markets recorded before the header existed (MON, WETH, cbBTC, XAUt0, NVDAx,
 SPYx, QQQx, TSLAx, EWYx, ANTx) name theirs, with the units replay needs,
 through their market directory's sidecar, `legacy-market.json` (see
-[market definitions](../../docs/architecture/market-definitions.md#older-segments-sidecars)),
+[market definitions](../architecture/market-definitions.md#older-segments-sidecars)),
 which replay and the segment catalog read after the header. KURU2 data is
 stored under `MARKET_DATA_ROOT/kuru2`.
 

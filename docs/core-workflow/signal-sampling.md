@@ -154,7 +154,7 @@ The Rust `signal_sampling` binary consumes the JSON it produces.
   argument.
 
 Common output Signals, from `algo_trading.signals` (grouped under
-[`src/algo_trading/signals/`](../../src/algo_trading/signals/)):
+[`src/algo_trading/signals/`](../../src/algo_trading/signals)):
 
 - `BookField`: `price` or `quantity` of a bid or ask book level.
 - `BlockchainAttr`: on-chain venue metadata such as block number, transaction

@@ -115,7 +115,7 @@ guardrails, and shutdown.
     `RATE_LIMITED` and other retryable refusals are retried up to 3 times
     first, and an expired token logs in again once. How ordering, keys,
     slots, and receipts work:
-    [KURU2 Order Entry Through Kuru Relay](../../crates/venues/src/kuru/v2/RELAY.md).
+    [KURU2 Order Entry Through Kuru Relay](../architecture/kuru-relay.md).
   - `direct`: the strategy key sends its own transactions to the market and
     pays its own gas, as before Relay.
   - `KURU2_ADDITIONAL_TRADING_KEYS` (in `secrets.env`, `relay` only):

@@ -3,7 +3,7 @@
 How the KURU2 venue sends orders through [Kuru Relay](https://docs.kuru.io/api/relay/rest):
 keys and accounts, intent ordering, trading keys in parallel, order slots, and
 how receipts are read. For running a strategy (onboarding, config, env vars),
-see [Kuru2 Live](../../../../../docs/operations/live-venues.md#kuru2-live).
+see [Kuru2 Live](../operations/live-venues.md#kuru2-live).
 
 ## Contents
 

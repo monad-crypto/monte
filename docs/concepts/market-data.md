@@ -268,7 +268,7 @@ dispatching the trade callback:
   whose updates already carry the book change.
 
 The timing analysis is in
-[`crates/market_data/handling-leading-trades.md`](../../crates/market_data/handling-leading-trades.md).
+[Handling Leading Trades](leading-trades.md).
 
 ## Removing Stale Orders in Order-by-Order Sources
 
