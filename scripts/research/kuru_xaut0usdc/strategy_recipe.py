@@ -23,7 +23,7 @@ from algo_trading.fitting import load_signal  # noqa: E402
 from algo_trading.strategy import Quoter, Strategy  # noqa: E402
 
 
-TARGET_INSTRUMENT = "KURU.XAUT0USDC"
+TARGET_INSTRUMENT = "KURU1.XAUT0USDC"
 REFERENCE_INSTRUMENTS = ["OKX.XAUUSDTP", "BINANCE.XAUTUSDTP"]
 DEFAULT_VALUATION_PATH = Path(__file__).with_name("kuru_xaut0usdc_valuation.json")
 QUANTITIES = [0.002, 0.004]

@@ -30,8 +30,8 @@ No list of instruments is checked in, and no venue config defines one.
   header, or for segments recorded before their venue wrote one, its
   `legacy-market.json` sidecar.
 
-KURU (the first protocol) is retired: nothing trades or records it, and its
-instruments exist only in archived data.
+KURU1 (the first protocol, archived as `KURU`) is retired: nothing trades or
+records it, and its instruments exist only in archived data.
 
 Add quantity metadata for each new instrument ID that needs it, and keep
 metadata for delisted instruments so old archives remain readable; see

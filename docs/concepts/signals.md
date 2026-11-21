@@ -124,7 +124,7 @@ Dependencies are used to:
 How the two interact:
 
 - **They are independent.** Depending on `Midpoint(KURU2.MONUSDC)` does not
-  deliver KURU book callbacks; the dependent is called after `Midpoint`
+  deliver KURU2 book callbacks; the dependent is called after `Midpoint`
   returns a dirty `SignalUpdate`.
 - **Shared subscriptions run in Signal order.** If `A` and `B` both subscribe
   to the same feed callback and `B` depends on `A`, `A` is called first.

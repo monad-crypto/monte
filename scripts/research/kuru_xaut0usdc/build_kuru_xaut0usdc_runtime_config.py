@@ -127,7 +127,7 @@ def build_runtime_config_payload(
         post_trade_responses_csv = str(post_trade_responses_csv).format(case_name=case_name)
 
     venue = {
-        "type": "Kuru",
+        "type": "Kuru1",
         "instrument": TARGET_INSTRUMENT,
         "market_address": market_address,
         "symbol": symbol,
@@ -235,7 +235,7 @@ def live_command(
 
 def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(
-        description="Build a live Kuru RuntimeConfig for the KURU.XAUT0USDC strategy."
+        description="Build a live Kuru RuntimeConfig for the KURU1.XAUT0USDC strategy."
     )
     parser.add_argument(
         "--case-name",

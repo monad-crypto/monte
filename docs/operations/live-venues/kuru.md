@@ -4,7 +4,8 @@ Nothing trades Kuru any more; use [Kuru2 Live](kuru2.md) instead. This page
 describes the path as it was, since KURU2 shares most of it. See
 [Live Venues](README.md) for the comparison with other venues.
 
-- **Config**: `venue.type` `Kuru`.
+- **Config**: `venue.type` `Kuru1` (older configs say `Kuru`, which still
+  reads), trading `KURU1.*` instruments.
 - **Optional `secrets.env` tuning**:
   - `KURU_CHAIN_ID`: read from the RPC (`eth_chainId`) when unset.
   - `KURU_GAS_LIMIT`: gas limit for a single submit or cancel (default

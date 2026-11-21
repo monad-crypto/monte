@@ -103,7 +103,9 @@ commit messages. Use these terms; do not introduce synonyms.
   - Replaces: `KURU` as the venue ID. Everything persisted before the rename
     keeps `KURU` (segment headers, sidecars, OCF metadata, archive and catalog
     paths, segment index and stats rows, old configs). Readers accept it and
-    read it as `KURU1`; see `RENAMED_VENUES` in `crates/core/src/lib.rs`.
+    read it as `KURU1`, and the Data Dashboard shows it as `KURU1`; see
+    `RENAMED_VENUES` in `crates/core/src/lib.rs`. The runtime venue type is
+    `Kuru1` (`Kuru` still reads).
 - **Kuru Relay**: Kuru's hosted service that sends KURU2 orders for a delegated
   trading EOA and pays their gas. The EOA signs each action as a
   **trading-wallet intent** (EIP-712, `KuruTradingWallet` domain); Relay checks

@@ -4,7 +4,7 @@ from algo_trading.signal_sampling import build_signal_viewer
 from algo_trading.signals import PriceForSize
 
 
-instr = "KURU.MONUSDC"
+instr = "KURU1.MONUSDC"
 signal = PriceForSize(instr, target_qty=10000, metric="mean")
 
 starttime = "2026-06-29 01:00:00Z"

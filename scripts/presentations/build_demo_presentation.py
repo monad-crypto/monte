@@ -42,7 +42,7 @@ EMA_SIGNAL_SNIPPET = """impl EmaSignal {
 
 EMA_PYTHON_SNIPPET = """from algo_trading.signals import Constant, EMA, Expression, TradeAttrImpulse
 
-kuru = "KURU.MONUSDC"
+kuru = "KURU1.MONUSDC"
 
 trade_price = TradeAttrImpulse(kuru, "price")
 trade_size = TradeAttrImpulse(kuru, "signed_quantity")
@@ -60,7 +60,7 @@ trade_price_ema = EMA(
 FEATURE_SAMPLING_SNIPPET = """from algo_trading.signal_sampling import SignalSamplingSpec, BookSampler, TradeSampler
 from algo_trading.signals import Constant, EMA, Expression, PriceForSize, TradeAttrImpulse
 
-kuru = "KURU.MONUSDC"
+kuru = "KURU1.MONUSDC"
 sizes = [1_000, 5_000, 10_000, 25_000]
 depth = [PriceForSize("COINBASE.MONUSD", target_qty=s) for s in sizes]
 
@@ -118,7 +118,7 @@ ACTOR_SNIPPET = """from algo_trading.strategy import Quoter
 from algo_trading.signals import LinearCombination, PriceForSize
 from algo_trading.strategy import Strategy
 
-kuru = "KURU.MONUSDC"
+kuru = "KURU1.MONUSDC"
 sizes = [1_000, 5_000, 10_000]
 features = [PriceForSize("COINBASE.MONUSD", target_qty=s) for s in sizes]
 

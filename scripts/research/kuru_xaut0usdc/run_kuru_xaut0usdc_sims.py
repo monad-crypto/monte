@@ -163,7 +163,7 @@ def print_result(output_dir: Path, result: SimulationBatchResult) -> None:
 
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(
-        description="Run KURU.XAUT0USDC strategy simulations over several Quoter configs."
+        description="Run KURU1.XAUT0USDC strategy simulations over several Quoter configs."
     )
     parser.add_argument("--start", default=DEFAULT_START, help="simulation start ISO time or ns")
     parser.add_argument("--end", default=DEFAULT_END, help="simulation end ISO time or ns")

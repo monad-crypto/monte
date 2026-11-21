@@ -419,7 +419,7 @@
       <div class="content">
         <pre><code>from algo_trading.signals import Constant, EMA, Expression, TradeAttrImpulse
 
-kuru = &quot;KURU.MONUSDC&quot;
+kuru = &quot;KURU1.MONUSDC&quot;
 
 trade_price = TradeAttrImpulse(kuru, &quot;price&quot;)
 trade_size = TradeAttrImpulse(kuru, &quot;signed_quantity&quot;)
@@ -455,7 +455,7 @@ trade_price_ema = EMA(
         <pre><code>from algo_trading.signal_sampling import SignalSamplingSpec, BookSampler, TradeSampler
 from algo_trading.signals import Constant, EMA, Expression, PriceForSize, TradeAttrImpulse
 
-kuru = &quot;KURU.MONUSDC&quot;
+kuru = &quot;KURU1.MONUSDC&quot;
 sizes = [1_000, 5_000, 10_000, 25_000]
 depth = [PriceForSize(&quot;COINBASE.MONUSD&quot;, target_qty=s) for s in sizes]
 
@@ -578,7 +578,7 @@ intercept = model.intercept_</code></pre>
 from algo_trading.signals import LinearCombination, PriceForSize
 from algo_trading.strategy import Strategy
 
-kuru = &quot;KURU.MONUSDC&quot;
+kuru = &quot;KURU1.MONUSDC&quot;
 sizes = [1_000, 5_000, 10_000]
 features = [PriceForSize(&quot;COINBASE.MONUSD&quot;, target_qty=s) for s in sizes]
 

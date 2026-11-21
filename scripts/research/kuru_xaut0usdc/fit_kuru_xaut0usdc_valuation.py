@@ -62,7 +62,7 @@ from algo_trading.signal_families.trade_price import get_event_weighted_ema_trad
 from algo_trading.signals import LinearCombination, Signal
 
 
-TARGET_INSTRUMENT = "KURU.XAUT0USDC"
+TARGET_INSTRUMENT = "KURU1.XAUT0USDC"
 FIT_INSTRUMENT_NAME = "kuru"
 REFERENCE_INSTRUMENTS = {
     "okx-p": "OKX.XAUUSDTP",
@@ -479,7 +479,7 @@ def existing_json(path: Path) -> object | None:
 
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(
-        description="Fit a KURU.XAUT0USDC valuation from OKX and Binance XAU/XAUT references."
+        description="Fit a KURU1.XAUT0USDC valuation from OKX and Binance XAU/XAUT references."
     )
     parser.add_argument(
         "--reference-time",
