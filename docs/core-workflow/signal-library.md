@@ -2,7 +2,7 @@
 
 How to pick and compose library Signals and fit signals for research, and
 when to add a new one. The full catalog is
-[`crates/signals/SIGNALS.md`](../../crates/signals/SIGNALS.md); validity and
+[Signal Types](../reference/signal-types.md); validity and
 impulse semantics are in [Signals](../concepts/signals.md).
 
 Use the library first: most strategy features should be compositions of

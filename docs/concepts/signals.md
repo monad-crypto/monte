@@ -28,7 +28,7 @@ Signals; to implement one, see
   Signals. Signals are the feature layer shared by signal sampling, replay,
   and live Actors.
 - Rust implementations live in the `signals` crate; the catalog of built-in
-  Signals is [`crates/signals/SIGNALS.md`](../../crates/signals/SIGNALS.md).
+  Signals is [Signal Types](../reference/signal-types.md).
 - Python wrappers live under `src/algo_trading/signals/`.
 - To pick from the library, see
   [Signal Library](../core-workflow/signal-library.md).

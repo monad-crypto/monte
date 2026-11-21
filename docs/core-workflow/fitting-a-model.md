@@ -55,7 +55,7 @@ deltas against the fit instrument midpoint before regression.
 
 When no recipe fits, compose lower-level signals directly: see
 [Use the Signal Library](signal-library.md) and
-[Signals](../../crates/signals/SIGNALS.md).
+[Signal Types](../reference/signal-types.md).
 
 ## Build A Matrix
 

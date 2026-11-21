@@ -230,7 +230,9 @@ fn on_before_end_of_packet(&mut self, ctx: &SignalContext) -> SignalUpdate {
 4. Add feed or packet subscriptions only for callbacks the Signal needs.
 5. Return precise `SignalUpdate` flags whenever value or validity changes.
 6. Add a Python wrapper that emits deterministic config and IDs.
-7. Add tests (below).
+7. Document its parameters and behavior in
+   [Signal Types](../reference/signal-types.md).
+8. Add tests (below).
 
 ## Testing
 

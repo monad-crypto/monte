@@ -71,7 +71,7 @@ warning to delete them; any other value is rejected.
 
 Actor and Signal type-specific fields are validated by their registries. See
 [Actors](../concepts/actors.md) and
-[Signals](../../crates/signals/SIGNALS.md).
+[Signal Types](signal-types.md).
 
 ## Runtime Config
 

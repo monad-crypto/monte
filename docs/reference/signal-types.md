@@ -1,8 +1,10 @@
-# Signals
+# Signal Types
 
-This crate builds and runs signal graphs from `SignalConfig` entries. Every
-signal config has an `id` and a `type`; the parameters below are the additional
-fields used by each signal type.
+Every Signal type in the `signals` crate, with its parameters, valid values,
+and behavior. Every signal config has an `id` and a `type`; the parameters
+below are the additional fields each type uses. How Signals work (validity,
+impulses, callbacks) is in [Signals](../concepts/signals.md); how to choose
+and compose them is in [Signal Library](../core-workflow/signal-library.md).
 
 Python signal wrappers live in `src/algo_trading/signals`. They compute
 deterministic signal ids as:
@@ -113,7 +115,7 @@ The signal resets during after-packet cleanup.
 | --- | --- | --- | --- |
 | `Invalid` | none | | Always invalid. |
 | `Constant` | `value` | numeric | Always emits `value`.<br>Starts valid.<br>Has no dependencies or feed subscriptions. |
-| `TimeClock` | `interval_seconds` | positive numeric | Starts valid at `0.0`.<br>Emits `1.0` on each tick of the runtime's clock with this interval; the graph routes it no other clock's ticks. Every tick also runs the strategy's time-clock cycle, which re-prices Actors only if their valuation changed; see [Clock Ticks](../../docs/architecture/packet-lifecycle.md#clock-ticks).<br>Resets to `0.0` during time-clock cleanup.<br>Useful as an EMA clock for fixed-time sampling. |
+| `TimeClock` | `interval_seconds` | positive numeric | Starts valid at `0.0`.<br>Emits `1.0` on each tick of the runtime's clock with this interval; the graph routes it no other clock's ticks. Every tick also runs the strategy's time-clock cycle, which re-prices Actors only if their valuation changed; see [Clock Ticks](../architecture/packet-lifecycle.md#clock-ticks).<br>Resets to `0.0` during time-clock cleanup.<br>Useful as an EMA clock for fixed-time sampling. |
 | `Now` | none | | Emits the graph's `now_ns`, the timestamp of the packet, time-clock event, or signal sampling `ClockSampler` tick being applied, as integer nanoseconds. Live, a packet's is the time the strategy process received it.<br>Updates before the event is applied and holds through the event's tail, so every callback for one packet reads the same value.<br>Starts invalid until the first event.<br>Arithmetic in `Expression` converts it to a float, which rounds a current timestamp to a multiple of 256 ns. |
 | `Cond` | `condition`<br>`signal_if_true`<br>`signal_if_false` | parameters are signal ids | Emits `signal_if_true` when `condition != 0.0`, otherwise emits `signal_if_false`.<br>Valid only when `condition` and the selected branch are valid. |
 | `Accumulator` | `input_signal`<br>`snap_signal`<br>`reset_signal` | parameters are signal ids<br>`reset_signal` may be omitted or `null` | Maintains a rolling numeric value starting at `0.0`.<br>During the pre-reset end-of-packet phase, a nonzero `reset_signal` resets to `0.0`.<br>Otherwise, a nonzero `snap_signal` adds `input_signal`.<br>Invalid if a required dependency is invalid or non-numeric. |
@@ -167,14 +169,9 @@ Signals that read directly from market data explicitly subscribe to a feed:
 - trade-update subscribers: `TradeAttrImpulse`,
   `TradePacketAccumulatorImpulse`, `MarketDataCounter`
 
-Book-update subscriptions cover both callback shapes. Single-level and
-order-book changes are delivered through `on_book_update`. Snapshots and
-aggregate venue messages that touch multiple levels are delivered through
-`on_multi_level_book_update` after the Feed has applied the whole batch.
-Built-in book Signals recompute once from the final Feed state for that batch.
-The default `Signal` implementation falls back to `on_book_update` using the
-last touched level, so custom Signals can opt into the batch callback only when
-they need it.
+Book-update subscribers receive both single-level and multi-level book
+callbacks; see
+[Market-Data Callbacks](../concepts/signals.md#market-data-callbacks).
 
 Signals that depend on other signals declare signal dependencies:
 
@@ -188,19 +185,13 @@ Signals that depend on other signals declare signal dependencies:
 - `VolumeClockedEMA`
 - `LinearCombination`
 
-The signal graph invokes feed callbacks and dependency callbacks in topological
-order. After-packet cleanup callbacks also run in topological order, then
-downstream signals are recomputed for any signal changed during cleanup. The
-full market-update, end-of-packet, and after-packet callback order is documented
-in [Packet Lifecycle](../../docs/architecture/packet-lifecycle.md); the
-callback model is explained in [Signals](../../docs/concepts/signals.md).
+How subscriptions and dependencies differ is in
+[Dependencies Vs Feed Subscriptions](../concepts/signals.md#dependencies-vs-feed-subscriptions);
+the exact callback order is in
+[Packet Lifecycle](../architecture/packet-lifecycle.md).
 
 ## Impulse Signals
 
-An impulse signal has a value that is meaningful only within the market data
-packet that produced it. It typically sets a nonzero value from a feed callback,
-lets downstream signals, actors, or signal sampling observe it, then resets itself
-in `on_after_packet` before the next packet.
-
 `TradeAttrImpulse` and `TradePacketAccumulatorImpulse` are the current impulse
-signals.
+signals: their value lasts only for the packet that produced it. See
+[Impulses](../concepts/signals.md#impulses).

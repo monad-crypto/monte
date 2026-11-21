@@ -120,6 +120,8 @@ How the system works, layer by layer from market data up to orders.
 - [Glossary](glossary.md)
 - [CLI Commands](reference/cli-commands.md)
 - [Config Schema](reference/config-schema.md)
+- [Signal Types](reference/signal-types.md): every Signal type's parameters
+  and behavior.
 - [Instruments](reference/instruments.md)
 - [Instrument Metadata](reference/instrument-metadata.md)
 - [Market Data Storage And Replay Spec](reference/market-data-spec.md): wire
