@@ -8,9 +8,10 @@
 //! order it was listed. A side that repeats a price or lists it out of order
 //! takes the change-by-change path instead.
 
-use crate::{BookUpdate, level_order};
+use crate::{BookUpdate, FeedBookLevel, level_order, set_found_level_quantity};
 use algo_mm_core::Side;
 use std::cmp::Ordering;
+use std::collections::VecDeque;
 
 /// How a batch lists one side's changes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -30,33 +31,96 @@ impl ListedOrder {
     }
 }
 
-/// How `updates` list the changes on `side`. A side with no changes, or one,
-/// is in book order.
-pub(crate) fn listed_order(updates: &[BookUpdate], side: Side) -> ListedOrder {
-    let mut prices = updates
-        .iter()
-        .filter(|update| update.side == side)
-        .map(|update| update.price);
-    let Some(mut previous) = prices.next() else {
-        return ListedOrder::BookOrder;
-    };
-    if previous.is_nan() {
-        return ListedOrder::Unordered;
-    }
-    let mut listed = None;
-    for price in prices {
-        // NaN compares equal under `level_order`, so it lands here too.
-        let step = match level_order(side, previous, price) {
-            Ordering::Less => ListedOrder::BookOrder,
-            Ordering::Greater => ListedOrder::ReverseBookOrder,
-            Ordering::Equal => return ListedOrder::Unordered,
-        };
-        if *listed.get_or_insert(step) != step {
-            return ListedOrder::Unordered;
+/// How `updates` list each side's changes, as `[bids, asks]`, in one pass
+/// over the batch. A side with no changes, or one, is in book order.
+pub(crate) fn listed_orders(updates: &[BookUpdate]) -> [ListedOrder; 2] {
+    // Per side: the last price seen, and how the side is listed so far,
+    // `None` until it has a second price.
+    let mut previous: [Option<f64>; 2] = [None, None];
+    let mut listed: [Option<ListedOrder>; 2] = [None, None];
+    for update in updates {
+        let index = side_index(update.side);
+        if listed[index] == Some(ListedOrder::Unordered) {
+            continue;
         }
-        previous = price;
+        let price = update.price;
+        if let Some(previous) = previous[index] {
+            // NaN compares equal under `level_order`, so it lands here too.
+            let step = match level_order(update.side, previous, price) {
+                Ordering::Less => ListedOrder::BookOrder,
+                Ordering::Greater => ListedOrder::ReverseBookOrder,
+                Ordering::Equal => ListedOrder::Unordered,
+            };
+            if *listed[index].get_or_insert(step) != step {
+                listed[index] = Some(ListedOrder::Unordered);
+            }
+        } else if price.is_nan() {
+            listed[index] = Some(ListedOrder::Unordered);
+        }
+        previous[index] = Some(price);
     }
-    listed.unwrap_or(ListedOrder::BookOrder)
+    listed.map(|listed| listed.unwrap_or(ListedOrder::BookOrder))
+}
+
+/// Set each change's quantity on `levels`, given the changes best first and
+/// at distinct prices.
+///
+/// Each change's price is worse than the last one's, so everything better
+/// than where the last one was found stays better, and the search for the
+/// next starts there. It gallops: a message's changes mostly sit close
+/// together near the touch, so most are found a few levels on, without
+/// searching the deep tail of a Binance side thousands of levels long.
+pub(crate) fn set_in_book_order<'a>(
+    levels: &mut VecDeque<FeedBookLevel>,
+    side: Side,
+    changes: impl Iterator<Item = &'a BookUpdate>,
+) {
+    let mut cursor = 0;
+    for change in changes {
+        let found = level_search_from(levels, side, change.price, cursor);
+        cursor = match found {
+            Ok(index) | Err(index) => index,
+        };
+        set_found_level_quantity(levels, found, change.price, change.qty_after);
+    }
+}
+
+/// `level_search` for a price no better than the level at `from`, or than
+/// the end of the side if `from` is its length: probes 1, 2, 4, ... levels on
+/// from `from` until one is past `price`, then binary searches the last
+/// stretch.
+fn level_search_from(
+    levels: &VecDeque<FeedBookLevel>,
+    side: Side,
+    price: f64,
+    from: usize,
+) -> Result<usize, usize> {
+    // Every level before `low` is better than `price`; the level at `high`,
+    // once probed, is not.
+    let mut low = from;
+    let mut high = from;
+    let mut step = 1;
+    while high < levels.len() {
+        match level_order(side, levels[high].price, price) {
+            Ordering::Less => {
+                low = high + 1;
+                high = low + step;
+                step *= 2;
+            }
+            Ordering::Equal => return Ok(high),
+            Ordering::Greater => break,
+        }
+    }
+    let mut high = high.min(levels.len());
+    while low < high {
+        let middle = low + (high - low) / 2;
+        match level_order(side, levels[middle].price, price) {
+            Ordering::Less => low = middle + 1,
+            Ordering::Equal => return Ok(middle),
+            Ordering::Greater => high = middle,
+        }
+    }
+    Err(low)
 }
 
 /// `[bids, asks]`, for indexing per-side results by `Side`.
@@ -82,15 +146,21 @@ mod tests {
     #[test]
     fn a_side_listed_best_first_is_in_book_order() {
         let batch = updates(&[(Side::Sell, 101.0), (Side::Buy, 99.0), (Side::Sell, 102.0)]);
-        assert_eq!(listed_order(&batch, Side::Sell), ListedOrder::BookOrder);
-        assert_eq!(listed_order(&batch, Side::Buy), ListedOrder::BookOrder);
+        assert_eq!(
+            listed_orders(&batch)[side_index(Side::Sell)],
+            ListedOrder::BookOrder
+        );
+        assert_eq!(
+            listed_orders(&batch)[side_index(Side::Buy)],
+            ListedOrder::BookOrder
+        );
     }
 
     #[test]
     fn bids_listed_from_the_lowest_price_are_in_reverse_book_order() {
         let batch = updates(&[(Side::Buy, 98.0), (Side::Buy, 99.0), (Side::Buy, 99.5)]);
         assert_eq!(
-            listed_order(&batch, Side::Buy),
+            listed_orders(&batch)[side_index(Side::Buy)],
             ListedOrder::ReverseBookOrder
         );
     }
@@ -98,21 +168,57 @@ mod tests {
     #[test]
     fn a_repeated_or_out_of_order_price_is_unordered() {
         let repeated = updates(&[(Side::Sell, 101.0), (Side::Sell, 101.0)]);
-        assert_eq!(listed_order(&repeated, Side::Sell), ListedOrder::Unordered);
+        assert_eq!(
+            listed_orders(&repeated)[side_index(Side::Sell)],
+            ListedOrder::Unordered
+        );
         let zigzag = updates(&[
             (Side::Sell, 101.0),
             (Side::Sell, 103.0),
             (Side::Sell, 102.0),
         ]);
-        assert_eq!(listed_order(&zigzag, Side::Sell), ListedOrder::Unordered);
+        assert_eq!(
+            listed_orders(&zigzag)[side_index(Side::Sell)],
+            ListedOrder::Unordered
+        );
     }
 
     #[test]
     fn a_nan_price_is_unordered() {
         let alone = updates(&[(Side::Buy, f64::NAN)]);
-        assert_eq!(listed_order(&alone, Side::Buy), ListedOrder::Unordered);
+        assert_eq!(
+            listed_orders(&alone)[side_index(Side::Buy)],
+            ListedOrder::Unordered
+        );
         let later = updates(&[(Side::Buy, 99.0), (Side::Buy, f64::NAN)]);
-        assert_eq!(listed_order(&later, Side::Buy), ListedOrder::Unordered);
+        assert_eq!(
+            listed_orders(&later)[side_index(Side::Buy)],
+            ListedOrder::Unordered
+        );
+    }
+
+    #[test]
+    fn a_search_from_any_cursor_before_the_price_finds_what_a_full_search_does() {
+        let asks = (0..37)
+            .map(|i| FeedBookLevel::aggregate(100.0 + i as f64, 1.0))
+            .collect::<VecDeque<_>>();
+        let bids = asks.iter().rev().cloned().collect::<VecDeque<_>>();
+        for (side, levels) in [(Side::Sell, &asks), (Side::Buy, &bids)] {
+            for doubled in 190..=280 {
+                let price = doubled as f64 / 2.0;
+                let full = crate::level_search(levels, side, price);
+                let bound = match full {
+                    Ok(index) | Err(index) => index,
+                };
+                for from in 0..=bound {
+                    assert_eq!(
+                        level_search_from(levels, side, price, from),
+                        full,
+                        "{side:?} {price} from {from}"
+                    );
+                }
+            }
+        }
     }
 
     /// A small xorshift generator, so the batches are random but repeatable.

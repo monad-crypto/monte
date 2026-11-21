@@ -15,6 +15,7 @@ mod stale_orders;
 pub use book_orders::BookOrders;
 pub use stale_orders::{OrderKeyedBook, remove_orders_crossed_by};
 
+use level_batch::ListedOrder;
 use side_levels::SideLevels;
 
 const TRADE_IMPACT_QTY_EPSILON: f64 = 1e-9;
@@ -484,10 +485,7 @@ impl Feed {
     }
 
     fn apply_book_update_untrimmed(&mut self, update: &BookUpdate) {
-        self.level_updates = self.level_updates.saturating_add(1);
-        if self.level_updates_seed && self.level_updates >= LEVEL_UPDATES_TO_SEED {
-            self.valid = true;
-        }
+        self.record_level_update(update);
         match update.side {
             Side::Buy => {
                 self.buy_book
@@ -498,16 +496,57 @@ impl Feed {
                     .set_level_quantity(update.price, update.qty_after);
             }
         }
+    }
+
+    /// What a level update does to the feed besides changing its level.
+    fn record_level_update(&mut self, update: &BookUpdate) {
+        self.level_updates = self.level_updates.saturating_add(1);
+        if self.level_updates_seed && self.level_updates >= LEVEL_UPDATES_TO_SEED {
+            self.valid = true;
+        }
         if let Some(attrs) = update.blockchain_attrs.clone() {
             self.blockchain_attrs = Some(attrs);
         }
     }
 
     pub fn apply_multi_level_book_update(&mut self, update: &MultiLevelBookUpdate) {
-        for level_update in &update.updates {
-            self.apply_book_update_untrimmed(level_update);
-        }
+        self.apply_level_batch(update);
         self.trim_to_depth();
+    }
+
+    /// Apply every level in `update`, untrimmed, returning how it listed each
+    /// side's changes. A side listed in price order, either way round, is
+    /// applied in book order with one search cursor moving down the side,
+    /// which ends where the last change was found; any other side is applied
+    /// change by change in the order listed. See `level_batch`.
+    fn apply_level_batch(&mut self, update: &MultiLevelBookUpdate) -> [ListedOrder; 2] {
+        let listed = level_batch::listed_orders(&update.updates);
+        for level_update in &update.updates {
+            match listed[level_batch::side_index(level_update.side)] {
+                ListedOrder::Unordered => self.apply_book_update_untrimmed(level_update),
+                _ => self.record_level_update(level_update),
+            }
+        }
+        for side in [Side::Buy, Side::Sell] {
+            let changes = update.updates.iter().filter(|change| change.side == side);
+            let levels = match side {
+                Side::Buy => &mut self.buy_book.levels,
+                Side::Sell => &mut self.sell_book.levels,
+            };
+            match listed[level_batch::side_index(side)] {
+                // Reaching for the levels drops the side's aggregate, so a
+                // side the batch leaves alone is not reached for.
+                _ if changes.clone().next().is_none() => {}
+                ListedOrder::BookOrder => {
+                    level_batch::set_in_book_order(levels.levels_mut(), side, changes);
+                }
+                ListedOrder::ReverseBookOrder => {
+                    level_batch::set_in_book_order(levels.levels_mut(), side, changes.rev());
+                }
+                ListedOrder::Unordered => {}
+            }
+        }
+        listed
     }
 
     /// Drop the levels this feed holds further than `max_book_depth_bps` from
@@ -572,18 +611,17 @@ impl Feed {
         &mut self,
         update: &MultiLevelBookUpdate,
     ) -> Vec<StaleOrderRemoval> {
-        self.apply_multi_level_book_update(update);
-        let distinct = [Side::Buy, Side::Sell]
-            .map(|side| level_batch::listed_order(&update.updates, side).distinct());
+        let listed = self.apply_level_batch(update);
+        self.trim_to_depth();
         let evidence = update
             .updates
             .iter()
-            .filter_map(
-                |level_update| match distinct[level_batch::side_index(level_update.side)] {
+            .filter_map(|level_update| {
+                match listed[level_batch::side_index(level_update.side)].distinct() {
                     true => self.distinct_level_evidence(level_update),
                     false => self.resting_level_evidence(level_update),
-                },
-            )
+                }
+            })
             .collect::<Vec<_>>();
         // A batch that crosses itself says both sides at once and so says
         // nothing about which one is stale. Removing on it would take the
@@ -1276,7 +1314,19 @@ fn set_level_quantity(
     price: f64,
     quantity: f64,
 ) -> f64 {
-    match level_search(levels, side, price) {
+    let found = level_search(levels, side, price);
+    set_found_level_quantity(levels, found, price, quantity)
+}
+
+/// `set_level_quantity` once `price` has been searched for: `found` is
+/// `level_search`'s answer.
+fn set_found_level_quantity(
+    levels: &mut VecDeque<FeedBookLevel>,
+    found: Result<usize, usize>,
+    price: f64,
+    quantity: f64,
+) -> f64 {
+    match found {
         // A price keeps its slot when only its quantity changes, so no change
         // has to re-sort the side.
         Ok(index) if quantity <= 0.0 => levels.remove(index).map_or(0.0, |level| level.quantity()),
