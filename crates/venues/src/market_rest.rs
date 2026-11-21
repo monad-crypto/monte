@@ -36,29 +36,5 @@ pub(crate) fn is_symbol(symbol: &str) -> bool {
             .all(|byte| byte.is_ascii_uppercase() || byte.is_ascii_digit())
 }
 
-/// `value` uppercased, keeping only ASCII letters and digits: one part of an
-/// instrument symbol. Refuses a value with none.
-pub(crate) fn symbol_part(venue: &str, value: &str) -> Result<String, String> {
-    let part: String = value
-        .chars()
-        .filter(char::is_ascii_alphanumeric)
-        .map(|ch| ch.to_ascii_uppercase())
-        .collect();
-    if part.is_empty() {
-        return Err(format!("{venue} name {value:?} has no letters or digits"));
-    }
-    Ok(part)
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_symbol_part_is_uppercase_letters_and_digits() {
-        assert_eq!(symbol_part("V", "weETH").unwrap(), "WEETH");
-        assert_eq!(symbol_part("V", "BRK.B").unwrap(), "BRKB");
-        assert_eq!(symbol_part("V", "1000PEPE").unwrap(), "1000PEPE");
-        assert!(symbol_part("V", "/-").is_err());
-    }
-}
+/// One part of an instrument symbol, from a venue's spelling.
+pub(crate) use crate::evm::market_definition::symbol_part;

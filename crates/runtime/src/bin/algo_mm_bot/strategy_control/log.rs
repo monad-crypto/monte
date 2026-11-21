@@ -250,35 +250,21 @@ mod tests {
     /// are a contract: a stale feed is an error, its recovery is info, and a
     /// feed removing stale orders is a warning.
     #[test]
-    fn message_kinds_serialize_as_the_viewer_expects() {
-        assert_eq!(
-            serde_json::to_value(StrategyLogKind::Error).unwrap(),
-            serde_json::json!("error")
-        );
-        assert_eq!(
-            serde_json::to_value(StrategyLogKind::Warn).unwrap(),
-            serde_json::json!("warn")
-        );
-        assert_eq!(
-            serde_json::to_value(StrategyLogKind::Info).unwrap(),
-            serde_json::json!("info")
-        );
-    }
-
-    #[test]
-    fn order_kinds_serialize_as_the_viewer_expects() {
-        let kinds = [
-            StrategyLogKind::Ack,
-            StrategyLogKind::CancelAck,
-            StrategyLogKind::ModifyAck,
-            StrategyLogKind::ModifyReject,
-        ]
-        .map(|kind| serde_json::to_value(kind).unwrap());
-        assert_eq!(
-            kinds,
-            ["ack", "cancel_ack", "modify_ack", "modify_reject"]
-                .map(|kind| serde_json::json!(kind))
-        );
+    fn kinds_serialize_as_the_viewer_expects() {
+        for (kind, wire) in [
+            (StrategyLogKind::Ack, "ack"),
+            (StrategyLogKind::CancelAck, "cancel_ack"),
+            (StrategyLogKind::ModifyAck, "modify_ack"),
+            (StrategyLogKind::Fill, "fill"),
+            (StrategyLogKind::Reject, "reject"),
+            (StrategyLogKind::CancelReject, "cancel_reject"),
+            (StrategyLogKind::ModifyReject, "modify_reject"),
+            (StrategyLogKind::Error, "error"),
+            (StrategyLogKind::Warn, "warn"),
+            (StrategyLogKind::Info, "info"),
+        ] {
+            assert_eq!(serde_json::to_value(kind).unwrap(), serde_json::json!(wire));
+        }
     }
 
     const BID: &str = "Strategy:test|Quoter:q1|buy|1";

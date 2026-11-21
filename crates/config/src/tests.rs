@@ -402,43 +402,31 @@ fn rejects_non_positive_kuru_order_limit() {
     );
 }
 
+/// Order behavior a Kuru venue does not take as a venue field says where it
+/// belongs instead.
 #[test]
-fn rejects_kuru_venue_limit_post_only() {
-    let json = valid_runtime_json().replace(
-        "\"order_entry\": \"direct\"",
-        "\"order_entry\": \"direct\", \"limit_post_only\": true",
-    );
+fn rejects_kuru_venue_order_behavior_fields() {
+    for (field, message) in [
+        (
+            "limit_post_only",
+            "venue.limit_post_only: post-only behavior belongs on Quoter.post_only",
+        ),
+        (
+            "ioc_fill_or_kill",
+            "venue.ioc_fill_or_kill: Kuru IOC orders always allow partial fills",
+        ),
+        (
+            "ioc_use_margin",
+            "venue.ioc_use_margin: Kuru IOC orders always use spot mode",
+        ),
+    ] {
+        let json = valid_runtime_json().replace(
+            "\"order_entry\": \"direct\"",
+            &format!("\"order_entry\": \"direct\", \"{field}\": true"),
+        );
 
-    assert_validation_message_contains(
-        RuntimeConfig::from_json(&json),
-        "venue.limit_post_only: post-only behavior belongs on Quoter.post_only",
-    );
-}
-
-#[test]
-fn rejects_kuru_venue_ioc_fill_or_kill() {
-    let json = valid_runtime_json().replace(
-        "\"order_entry\": \"direct\"",
-        "\"order_entry\": \"direct\", \"ioc_fill_or_kill\": true",
-    );
-
-    assert_validation_message_contains(
-        RuntimeConfig::from_json(&json),
-        "venue.ioc_fill_or_kill: Kuru IOC orders always allow partial fills",
-    );
-}
-
-#[test]
-fn rejects_kuru_venue_ioc_use_margin() {
-    let json = valid_runtime_json().replace(
-        "\"order_entry\": \"direct\"",
-        "\"order_entry\": \"direct\", \"ioc_use_margin\": true",
-    );
-
-    assert_validation_message_contains(
-        RuntimeConfig::from_json(&json),
-        "venue.ioc_use_margin: Kuru IOC orders always use spot mode",
-    );
+        assert_validation_message_contains(RuntimeConfig::from_json(&json), message);
+    }
 }
 
 #[test]

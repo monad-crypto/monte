@@ -267,7 +267,11 @@ mod tests {
     fn name_parts_keep_letters_and_digits() {
         assert_eq!(symbol_part("TEST", "XAUt0").unwrap(), "XAUT0");
         assert_eq!(symbol_part("TEST", "SOL_v2").unwrap(), "SOLV2");
+        assert_eq!(symbol_part("TEST", "weETH").unwrap(), "WEETH");
+        assert_eq!(symbol_part("TEST", "BRK.B").unwrap(), "BRKB");
+        assert_eq!(symbol_part("TEST", "1000PEPE").unwrap(), "1000PEPE");
         assert!(symbol_part("TEST", "_").is_err());
+        assert!(symbol_part("TEST", "/-").is_err());
     }
 
     #[test]

@@ -1398,44 +1398,40 @@ mod depth_cap_tests {
         engine
     }
 
-    /// A capped venue a strategy says nothing about takes the default.
     #[test]
-    fn a_capped_venue_feed_takes_the_default() {
-        assert_eq!(
-            engine("COINBASE.ETHUSD", None)
-                .max_book_depth_bps_for(&InstrumentId::from("COINBASE.ETHUSD")),
-            Some(DEFAULT_MAX_BOOK_DEPTH_BPS)
-        );
-    }
-
-    /// An uncapped venue keeps every level, asked or not.
-    #[test]
-    fn an_uncapped_venue_feed_keeps_every_level() {
-        assert_eq!(
-            engine("KURU2.WETHUSDC", Some(50.0))
-                .max_book_depth_bps_for(&InstrumentId::from("KURU2.WETHUSDC")),
-            None
-        );
-    }
-
-    /// A setting reaches the feed it names.
-    #[test]
-    fn a_configured_depth_reaches_the_feed() {
-        assert_eq!(
-            engine("COINBASE.ETHUSD", Some(500.0))
-                .max_book_depth_bps_for(&InstrumentId::from("COINBASE.ETHUSD")),
-            Some(500.0)
-        );
-    }
-
-    /// `0` asks for every level, overriding the default.
-    #[test]
-    fn a_depth_of_zero_keeps_every_level() {
-        assert_eq!(
-            engine("COINBASE.ETHUSD", Some(0.0))
-                .max_book_depth_bps_for(&InstrumentId::from("COINBASE.ETHUSD")),
-            None
-        );
+    fn a_feed_takes_its_configured_depth_cap() {
+        for (instrument, setting, expected, why) in [
+            (
+                "COINBASE.ETHUSD",
+                None,
+                Some(DEFAULT_MAX_BOOK_DEPTH_BPS),
+                "a capped venue a strategy says nothing about takes the default",
+            ),
+            (
+                "KURU2.WETHUSDC",
+                Some(50.0),
+                None,
+                "an uncapped venue keeps every level, asked or not",
+            ),
+            (
+                "COINBASE.ETHUSD",
+                Some(500.0),
+                Some(500.0),
+                "a setting reaches the feed it names",
+            ),
+            (
+                "COINBASE.ETHUSD",
+                Some(0.0),
+                None,
+                "0 asks for every level, overriding the default",
+            ),
+        ] {
+            assert_eq!(
+                engine(instrument, setting).max_book_depth_bps_for(&InstrumentId::from(instrument)),
+                expected,
+                "{why}"
+            );
+        }
     }
 }
 

@@ -649,44 +649,6 @@ mod tests {
         assert_eq!(snapshot.asks[0].order_count, None);
     }
 
-    #[test]
-    fn perpl_expiry_round_trips_as_order_expired() {
-        let timestamp = 1_784_180_500_000_000_000_u64;
-        let timestamp_i64 = i64::try_from(timestamp).unwrap();
-        let update = MarketDataUpdate::perpl_order_update(
-            "PERPL.MONAUSDP",
-            PerplSourceEventType::OrderExpired,
-            OrderBookUpdate::new(
-                BookUpdate::new(timestamp, Side::Buy, 0.031, 10.0, 0.0),
-                "25:14",
-                0.0,
-            ),
-        );
-        let envelope = market_data_envelope(
-            LiveEnvelopeMeta::new(
-                "perpl",
-                "MONAUSDP",
-                1,
-                "session-1",
-                timestamp_i64,
-                timestamp_i64,
-            ),
-            live_updates_from_market_data_updates(vec![update]),
-        );
-
-        let parsed = parse_market_data_envelope(envelope.to_string().as_bytes())
-            .unwrap()
-            .unwrap();
-        let packet = parsed.packet.unwrap();
-        let update = &packet.updates()[0];
-        assert_eq!(
-            update.header.source_event_type,
-            SourceEventType::Perpl(PerplSourceEventType::OrderExpired)
-        );
-        // An expiry removes depth, so it must not arrive as a change.
-        assert_eq!(update.as_order_book_update().unwrap().order_qty_after, 0.0);
-    }
-
     const T: u64 = 1_792_783_860_000_000_000;
 
     /// An order update with every optional field set, so a dropped one shows.
@@ -1051,6 +1013,16 @@ mod tests {
                     "PERPL.MONAUSDP",
                     PerplSourceEventType::OrderCancelledByAuthority,
                     order(Side::Sell, 0.031, "25:14", 0.0),
+                ),
+            ),
+            // An expiry removes depth, so it must not arrive as a change.
+            (
+                "perpl",
+                "MONAUSDP",
+                MarketDataUpdate::perpl_order_update(
+                    "PERPL.MONAUSDP",
+                    PerplSourceEventType::OrderExpired,
+                    order(Side::Buy, 0.031, "25:15", 0.0),
                 ),
             ),
             (

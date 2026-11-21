@@ -16,56 +16,36 @@ use algo_mm_feed::{BookOrder, BookUpdate, FeedBookLevel, OrderBookUpdate, TradeU
 use algo_mm_signals::SignalRegistry;
 use std::collections::BTreeSet;
 
+/// Without `init_ts`, warmup starts ten seconds before `start_ts`, or at zero
+/// when that would be negative; an explicit `init_ts` is used as given.
 #[test]
-fn omitted_init_ts_defaults_to_ten_seconds_before_start_ts() {
-    let json = r#"{
-          "samplers": [],
-          "signals": [],
-          "output_signals": [],
-          "feeds": [],
-          "start_ts": 20000000000,
-          "end_ts": 30000000000,
-          "output_format": "csv"
-        }"#;
-    let config = SignalSamplingConfig::from_json(json).unwrap();
+fn init_ts_defaults_to_ten_seconds_before_start_ts() {
+    for (init_ts, start_ts, expected) in [
+        (None, 20_000_000_000_u64, 10_000_000_000_u64),
+        (None, 5_000_000_000, 0),
+        (Some(123_u64), 20_000_000_000, 123),
+    ] {
+        let init = init_ts.map_or(String::new(), |init| format!(r#""init_ts": {init},"#));
+        let json = format!(
+            r#"{{
+              "samplers": [],
+              "signals": [],
+              "output_signals": [],
+              "feeds": [],
+              {init}
+              "start_ts": {start_ts},
+              "end_ts": 30000000000,
+              "output_format": "csv"
+            }}"#
+        );
+        let config = SignalSamplingConfig::from_json(&json).unwrap();
 
-    assert_eq!(
-        init_ns_from_config(&config, 20_000_000_000).unwrap(),
-        10_000_000_000
-    );
-}
-
-#[test]
-fn omitted_init_ts_saturates_at_zero() {
-    let json = r#"{
-          "samplers": [],
-          "signals": [],
-          "output_signals": [],
-          "feeds": [],
-          "start_ts": 5000000000,
-          "end_ts": 30000000000,
-          "output_format": "csv"
-        }"#;
-    let config = SignalSamplingConfig::from_json(json).unwrap();
-
-    assert_eq!(init_ns_from_config(&config, 5_000_000_000).unwrap(), 0);
-}
-
-#[test]
-fn explicit_init_ts_is_honored() {
-    let json = r#"{
-          "samplers": [],
-          "signals": [],
-          "output_signals": [],
-          "feeds": [],
-          "init_ts": 123,
-          "start_ts": 20000000000,
-          "end_ts": 30000000000,
-          "output_format": "csv"
-        }"#;
-    let config = SignalSamplingConfig::from_json(json).unwrap();
-
-    assert_eq!(init_ns_from_config(&config, 20_000_000_000).unwrap(), 123);
+        assert_eq!(
+            init_ns_from_config(&config, start_ts).unwrap(),
+            expected,
+            "init_ts {init_ts:?}, start_ts {start_ts}"
+        );
+    }
 }
 
 #[test]
@@ -742,7 +722,10 @@ fn book_samplers_on_a_trade_that_removes_stale_orders() {
 
     // A sell at 9 would have filled the bid at 10, so that bid is stale.
     apply_packet_to_sampling(
-        MarketDataPacket::trade_update("KURU1.MONUSDC", TradeUpdate::new(200, Side::Sell, 9.0, 1.0)),
+        MarketDataPacket::trade_update(
+            "KURU1.MONUSDC",
+            TradeUpdate::new(200, Side::Sell, 9.0, 1.0),
+        ),
         &mut market_data,
         &mut signal_sampling,
     );

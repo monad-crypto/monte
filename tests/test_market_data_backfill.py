@@ -112,73 +112,41 @@ class MarketDataBackfillTests(unittest.TestCase):
             self.assertEqual(plan.writer_env["AVRO_CODEC"], "null")
             self.assertEqual(plan.writer_env["SEGMENT_SECONDS"], "900")
 
-    def test_perpl_plan_uses_same_backfill_shape(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            request = BackfillRequest(
-                exchange="perpl",
-                write_start_ns=100,
-                write_end_ns=200,
-                market_data_root=root / "market_data",
-                staging_root=root / "staging",
-                repo_root=Path("/repo"),
-                replay_start_block=10,
-                end_block=20,
-                skip_catalog=True,
-            )
+    def test_onchain_plans_run_their_recorder_without_a_config(self) -> None:
+        for exchange in ["perpl", "drake"]:
+            with self.subTest(exchange=exchange), TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                request = BackfillRequest(
+                    exchange=exchange,
+                    write_start_ns=100,
+                    write_end_ns=200,
+                    market_data_root=root / "market_data",
+                    staging_root=root / "staging",
+                    repo_root=Path("/repo"),
+                    replay_start_block=10,
+                    end_block=20,
+                    skip_catalog=True,
+                )
 
-            plan = build_backfill_plan(request)
+                plan = build_backfill_plan(request)
 
-            self.assertEqual(
-                plan.writer_command,
-                (
-                    "cargo",
-                    "run",
-                    "-q",
-                    "-p",
-                    "algo-mm-market-data-recorder",
-                    "--bin",
-                    "perpl_recorder",
-                ),
-            )
-            # The recorder resolves the markets the caller's recorded
-            # instruments file lists, and reads no checked-in config.
-            self.assertNotIn("PERPL_MARKET_DATA_CONFIG", plan.writer_env)
-            self.assertNotIn("MARKET_DATA_CONFIG", plan.writer_env)
-            self.assertNotIn("FOLLOW", plan.writer_env)
-
-    def test_drake_plan_uses_drake_writer_without_a_config(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            request = BackfillRequest(
-                exchange="drake",
-                write_start_ns=100,
-                write_end_ns=200,
-                market_data_root=root / "market_data",
-                staging_root=root / "staging",
-                repo_root=Path("/repo"),
-                replay_start_block=10,
-                end_block=20,
-                skip_catalog=True,
-            )
-
-            plan = build_backfill_plan(request)
-
-            self.assertEqual(
-                plan.writer_command,
-                (
-                    "cargo",
-                    "run",
-                    "-q",
-                    "-p",
-                    "algo-mm-market-data-recorder",
-                    "--bin",
-                    "drake_recorder",
-                ),
-            )
-            self.assertNotIn("DRAKE_MARKET_DATA_CONFIG", plan.writer_env)
-            self.assertNotIn("MARKET_DATA_CONFIG", plan.writer_env)
-            self.assertNotIn("FOLLOW", plan.writer_env)
+                self.assertEqual(
+                    plan.writer_command,
+                    (
+                        "cargo",
+                        "run",
+                        "-q",
+                        "-p",
+                        "algo-mm-market-data-recorder",
+                        "--bin",
+                        f"{exchange}_recorder",
+                    ),
+                )
+                # The recorder resolves the markets the caller's recorded
+                # instruments file lists, and reads no checked-in config.
+                self.assertNotIn(f"{exchange.upper()}_MARKET_DATA_CONFIG", plan.writer_env)
+                self.assertNotIn("MARKET_DATA_CONFIG", plan.writer_env)
+                self.assertNotIn("FOLLOW", plan.writer_env)
 
     def test_databento_plan_uses_timestamp_only_backfill(self) -> None:
         with TemporaryDirectory() as tmp:

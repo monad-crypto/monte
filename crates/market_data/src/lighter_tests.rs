@@ -165,29 +165,22 @@ fn reloading_config_does_not_reclaim_the_archive() {
     });
 }
 
+/// An order book message replaces the book unless it is an update to a book
+/// already seeded: the first one is a snapshot whatever its label.
 #[test]
-fn first_order_book_message_is_snapshot_even_when_labeled_update() {
-    assert!(should_treat_order_book_as_snapshot(
-        false,
-        Some("update/order_book")
-    ));
-}
-
-#[test]
-fn initialized_order_book_update_is_delta() {
-    assert!(!should_treat_order_book_as_snapshot(
-        true,
-        Some("update/order_book")
-    ));
-}
-
-#[test]
-fn non_update_order_book_message_is_snapshot() {
-    assert!(should_treat_order_book_as_snapshot(
-        true,
-        Some("subscribed/order_book")
-    ));
-    assert!(should_treat_order_book_as_snapshot(true, None));
+fn an_order_book_message_is_a_snapshot_unless_it_updates_a_seeded_book() {
+    for (book_initialized, message_type, snapshot) in [
+        (false, Some("update/order_book"), true),
+        (true, Some("update/order_book"), false),
+        (true, Some("subscribed/order_book"), true),
+        (true, None, true),
+    ] {
+        assert_eq!(
+            should_treat_order_book_as_snapshot(book_initialized, message_type),
+            snapshot,
+            "initialized {book_initialized}, type {message_type:?}"
+        );
+    }
 }
 
 fn sample_events() -> Vec<LighterEvent> {

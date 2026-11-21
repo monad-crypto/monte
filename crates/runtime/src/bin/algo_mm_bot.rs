@@ -1999,69 +1999,51 @@ mod tests {
     }
 
     #[test]
-    fn parses_initial_strategy_mode_normal_for_live_mode() {
-        assert_eq!(
-            CliArgs::parse([
-                "--config".to_owned(),
-                "bot.json".to_owned(),
-                "--strategy".to_owned(),
-                "strategy.json".to_owned(),
-                "--live".to_owned(),
-                "--initial-strategy-mode".to_owned(),
-                "normal".to_owned(),
-            ])
-            .unwrap(),
-            CliArgs {
-                config_path: PathBuf::from("bot.json"),
-                strategy_path: PathBuf::from("strategy.json"),
-                secrets_env_path: None,
-                mode: CliMode::Live(ShadowLiveSettings {
-                    nats_label: "nats://127.0.0.1:4222".to_owned(),
-                    nats_addr: "127.0.0.1:4222".to_owned(),
-                    subjects: Vec::new(),
-                    max_messages: None,
-                    status_every_messages: 1_000,
-                    strategy_status_subject: None,
-                    strategy_control_subject: None,
-                    strategy_log_dir: None,
-                    initial_strategy_mode: Some(StrategyMode::Normal),
-                }),
-                prod_strategy_id: 0,
-            }
-        );
-    }
-
-    #[test]
-    fn parses_initial_strategy_mode_for_live_mode() {
-        assert_eq!(
-            CliArgs::parse([
-                "--config".to_owned(),
-                "bot.json".to_owned(),
-                "--strategy".to_owned(),
-                "strategy.json".to_owned(),
-                "--shadow-live".to_owned(),
-                "--initial-strategy-mode".to_owned(),
-                "ReducePosition".to_owned(),
-            ])
-            .unwrap(),
-            CliArgs {
-                config_path: PathBuf::from("bot.json"),
-                strategy_path: PathBuf::from("strategy.json"),
-                secrets_env_path: None,
-                mode: CliMode::ShadowLive(ShadowLiveSettings {
-                    nats_label: "nats://127.0.0.1:4222".to_owned(),
-                    nats_addr: "127.0.0.1:4222".to_owned(),
-                    subjects: Vec::new(),
-                    max_messages: None,
-                    status_every_messages: 1_000,
-                    strategy_status_subject: None,
-                    strategy_control_subject: None,
-                    strategy_log_dir: None,
-                    initial_strategy_mode: Some(StrategyMode::ReducePosition),
-                }),
-                prod_strategy_id: 0,
-            }
-        );
+    fn parses_initial_strategy_mode_for_live_and_shadow_live() {
+        for (flag, value, initial) in [
+            ("--live", "normal", StrategyMode::Normal),
+            (
+                "--shadow-live",
+                "ReducePosition",
+                StrategyMode::ReducePosition,
+            ),
+        ] {
+            let settings = ShadowLiveSettings {
+                nats_label: "nats://127.0.0.1:4222".to_owned(),
+                nats_addr: "127.0.0.1:4222".to_owned(),
+                subjects: Vec::new(),
+                max_messages: None,
+                status_every_messages: 1_000,
+                strategy_status_subject: None,
+                strategy_control_subject: None,
+                strategy_log_dir: None,
+                initial_strategy_mode: Some(initial),
+            };
+            assert_eq!(
+                CliArgs::parse([
+                    "--config".to_owned(),
+                    "bot.json".to_owned(),
+                    "--strategy".to_owned(),
+                    "strategy.json".to_owned(),
+                    flag.to_owned(),
+                    "--initial-strategy-mode".to_owned(),
+                    value.to_owned(),
+                ])
+                .unwrap(),
+                CliArgs {
+                    config_path: PathBuf::from("bot.json"),
+                    strategy_path: PathBuf::from("strategy.json"),
+                    secrets_env_path: None,
+                    mode: if flag == "--live" {
+                        CliMode::Live(settings)
+                    } else {
+                        CliMode::ShadowLive(settings)
+                    },
+                    prod_strategy_id: 0,
+                },
+                "{flag} {value}"
+            );
+        }
     }
 
     #[test]

@@ -106,65 +106,30 @@ class StrategyDefinitionTests(unittest.TestCase):
             },
         )
 
-    def test_quoter_post_only_serializes_only_when_enabled(self) -> None:
+    def test_quoter_options_serialize_only_when_set(self) -> None:
         fair_value = Midpoint("COINBASE.MONUSD")
-        default_quoter = Quoter(
-            valuation=fair_value,
-            instrument="KURU1.MONUSDC",
-            quantity=1000,
-            iterations_widen=100,
-            iterations_max=100,
-            baseline_edge_bps=2,
-            prop_skew_entry=0.5,
-            prop_skew_exit=0.25,
-            prop_maintain=0.3,
-        )
-        post_only_quoter = Quoter(
-            valuation=fair_value,
-            instrument="KURU1.MONUSDC",
-            quantity=1000,
-            iterations_widen=100,
-            iterations_max=100,
-            baseline_edge_bps=2,
-            prop_skew_entry=0.5,
-            prop_skew_exit=0.25,
-            prop_maintain=0.3,
-            post_only=True,
-        )
 
-        self.assertNotIn("post_only", default_quoter.to_json())
-        self.assertEqual(post_only_quoter.to_json()["post_only"], True)
-        self.assertNotEqual(default_quoter.id, post_only_quoter.id)
+        def quoter(**options):
+            return Quoter(
+                valuation=fair_value,
+                instrument="KURU1.MONUSDC",
+                quantity=1000,
+                iterations_widen=100,
+                iterations_max=100,
+                baseline_edge_bps=2,
+                prop_skew_entry=0.5,
+                prop_skew_exit=0.25,
+                prop_maintain=0.3,
+                **options,
+            )
 
-    def test_quoter_prop_improve_serializes_only_when_nonzero(self) -> None:
-        fair_value = Midpoint("COINBASE.MONUSD")
-        default_quoter = Quoter(
-            valuation=fair_value,
-            instrument="KURU1.MONUSDC",
-            quantity=1000,
-            iterations_widen=100,
-            iterations_max=100,
-            baseline_edge_bps=2,
-            prop_skew_entry=0.5,
-            prop_skew_exit=0.25,
-            prop_maintain=0.3,
-        )
-        improved_quoter = Quoter(
-            valuation=fair_value,
-            instrument="KURU1.MONUSDC",
-            quantity=1000,
-            iterations_widen=100,
-            iterations_max=100,
-            baseline_edge_bps=2,
-            prop_skew_entry=0.5,
-            prop_skew_exit=0.25,
-            prop_maintain=0.3,
-            prop_improve=0.5,
-        )
-
-        self.assertNotIn("prop_improve", default_quoter.to_json())
-        self.assertEqual(improved_quoter.to_json()["prop_improve"], 0.5)
-        self.assertNotEqual(default_quoter.id, improved_quoter.id)
+        default_quoter = quoter()
+        for option, value in [("post_only", True), ("prop_improve", 0.5)]:
+            with self.subTest(option=option):
+                configured = quoter(**{option: value})
+                self.assertNotIn(option, default_quoter.to_json())
+                self.assertEqual(configured.to_json()[option], value)
+                self.assertNotEqual(default_quoter.id, configured.id)
 
     def test_quoter_levels_serialize_only_when_set(self) -> None:
         params = {
