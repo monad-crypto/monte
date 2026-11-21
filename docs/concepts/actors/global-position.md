@@ -72,7 +72,7 @@ Example: a Strategy trades MON and a hypothetical `BIGMON` worth 100 MON.
 from algo_trading.strategy import LinearProjector
 
 global_position_projector = LinearProjector(
-    instruments=["KURU.MONUSDC", "EXCH.BIGMONUSD"],
+    instruments=["KURU2.MONUSDC", "EXCH.BIGMONUSD"],
     weights=[1, 100],
 )
 ```
@@ -91,9 +91,9 @@ Signal keys are, so equivalent configs share a key.
 - **Pass its id string** instead, and set the index explicitly:
 
 ```python
-kuru_quoter = Quoter(
+kuru2_quoter = Quoter(
     valuation=fair_value,
-    instrument="KURU.MONUSDC",
+    instrument="KURU2.MONUSDC",
     quantity=1_000,
     iterations_widen=50,
     iterations_max=100,

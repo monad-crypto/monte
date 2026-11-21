@@ -39,7 +39,7 @@ from algo_trading.strategy import Aggressor
 
 aggressor = Aggressor(
     valuation=fair_value,
-    instrument="KURU.MONUSDC",
+    instrument="KURU2.MONUSDC",
     quantity=1_000,
     iterations_max=100,
     baseline_edge_bps=1,

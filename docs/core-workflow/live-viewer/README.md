@@ -32,7 +32,7 @@ live stream itself (transport, subjects, envelope):
 - The backend subscribes to Core NATS market-data subjects and serves a
   browser UI that starts with zero ladders; users add ladders from the browser.
 - It canonicalizes each envelope's `exchange + instrument` into an instrument
-  ID such as `KURU.MONUSDC`, then uses `MarketDataEngine::ensure_feed` and
+  ID such as `KURU2.MONUSDC`, then uses `MarketDataEngine::ensure_feed` and
   `MarketDataEngine::on_packet` to keep the same Feed state a strategy would.
 - It subscribes only to instruments with open ladders, combining requests
   from all connected browser tabs. With no open ladders it requests no book
@@ -89,7 +89,7 @@ Then open `http://127.0.0.1:8787/`.
   across all ladders; also settable by URL, for example `?levels=20`. The
   frontend cannot show more levels than the backend sends (`--book-depth`).
 - Open ladders are kept in the `markets` URL parameter, so
-  `?levels=20&markets=KURU.MONUSDC,BINANCE.BTCUSDT` restores those books
+  `?levels=20&markets=KURU2.MONUSDC,BINANCE.BTCUSDT` restores those books
   after a refresh.
 - The market picker has searchable multi-select **Exchange** and **Product
   family** menus:

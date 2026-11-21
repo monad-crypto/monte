@@ -200,7 +200,7 @@ strategy log as a `WARN` line, which the viewer's log pane shows (and "Errors
 only" keeps):
 
 ```text
-feed KURU.MONUSDC removed 1 stale bid (20 at 0.0215) crossed by a trade at 0.0213
+feed KURU2.MONUSDC removed 1 stale bid (20 at 0.0215) crossed by a trade at 0.0213
 ```
 
 ### From level deltas, on level venues

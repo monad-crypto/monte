@@ -50,7 +50,7 @@ Signals: [Signal Library](signal-library.md). Using the valuation:
 
 Define the prediction problem:
 
-- traded instrument, for example `KURU.MONUSDC`.
+- traded instrument, for example `KURU2.MONUSDC`.
 - one or more reference instruments, for example `COINBASE.MONUSD` or
   `BINANCE.MONUSDTP`.
 - sampling event: book update, trade, clock, or end-of-packet signal move.
@@ -110,7 +110,7 @@ from algo_trading.signal_sampling import (
 )
 from algo_trading.fit_signals import SpreadFilteredMidpointFitSignal
 
-fit_instrument = "KURU.MONUSDC"
+fit_instrument = "KURU2.MONUSDC"
 baseline = SpreadFilteredMidpointFitSignal(fit_instrument).get_signal()
 features = [
     # FitSignal.get_signal() outputs or ordinary Signal objects.
@@ -125,9 +125,9 @@ spec = SignalSamplingSpec(
         TimeLookahead(baseline, 5.0),
         TimeLookahead(baseline, 30.0),
     ],
-    init_ts="2026-06-20T00:00:00Z",
-    start_ts="2026-06-20T00:05:00Z",
-    end_ts="2026-06-21T00:00:00Z",
+    init_ts="2026-11-10T00:00:00Z",
+    start_ts="2026-11-10T00:05:00Z",
+    end_ts="2026-11-11T00:00:00Z",
     output_path="target/samples/fit_samples.csv",
     output_format="csv",
 )

@@ -74,7 +74,7 @@ flowchart LR
 - Subjects are lowercase `md.<venue>.<symbol>.<channel>`:
 
   ```text
-  md.kuru.monusdc.default
+  md.kuru2.monusdc.default
   md.coinbase.monusd.default
   md.hyperliquid.monusdcp.default
   ```
@@ -102,8 +102,8 @@ Each live stream message is a JSON envelope. Serialization is in
 ```json
 {
   "schema_version": 1,
-  "feed_id": "KURU.MONUSDC.default",
-  "exchange": "KURU",
+  "feed_id": "KURU2.MONUSDC.default",
+  "exchange": "KURU2",
   "instrument": "MONUSDC",
   "channel": "default",
   "publisher_sequence": 42,

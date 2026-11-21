@@ -160,15 +160,15 @@ Single-case simulation:
 {
   "strategy_path": "strategy.json",
   "market_data_root": "tests/fixtures/market_data",
-  "instruments": ["KURU.MONUSDC", "COINBASE.MONUSD"],
+  "instruments": ["KURU2.MONUSDC", "COINBASE.MONUSD"],
   "start_ns": 1782694800000000000,
   "end_ns": 1782694860000000000,
   "default_tick_size": 0.000001,
   "tick_sizes": {
-    "KURU.MONUSDC": 0.000001
+    "KURU2.MONUSDC": 0.000001
   },
   "simulator": {
-    "instrument": "KURU.MONUSDC",
+    "instrument": "KURU2.MONUSDC",
     "submit_latency_to_md_ms": 400,
     "cancel_latency_to_md_ms": 400,
     "fill_delta_vs_md_ms": 0
@@ -187,7 +187,7 @@ Top-level simulation fields:
 | --- | --- | --- |
 | `strategy_path` | yes for single-case specs | Path to a separate Strategy JSON file. Relative paths resolve from the simulation config directory. |
 | `strategy_cases` | yes for batch specs | Cases, each with `strategy_path`, `output`, an optional `name` (default `strategy_<n>`), and optional `starting_positions` that replace the spec's for that case. |
-| `starting_positions` | no | Instrument-to-position map, in base units, where every case starts, e.g. `{"KURU.MONUSDC": -50000}`. Unlisted instruments start flat. |
+| `starting_positions` | no | Instrument-to-position map, in base units, where every case starts, e.g. `{"KURU2.MONUSDC": -50000}`. Unlisted instruments start flat. |
 | `market_data_root` | yes | Root containing normalized historical market-data files. |
 | `instruments` | yes | Feed instruments to replay. |
 | `start_ns` | yes | Trading start timestamp in nanoseconds. |

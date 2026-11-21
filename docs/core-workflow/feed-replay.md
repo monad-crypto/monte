@@ -43,10 +43,10 @@ From the repo root:
 
 ```sh
 cargo run -q -p algo-mm-market-data --bin feed_replay -- \
-  --instrument KURU.MONUSDC \
-  --date 2026-05-26 \
-  --start-time 00:00:00 \
-  --stop-time 00:01:00 \
+  --instrument KURU2.MONUSDC \
+  --date 2026-10-19 \
+  --start-time 14:45:00 \
+  --stop-time 14:46:00 \
   --type bbo \
   --market-data-root tests/fixtures/market_data
 ```
@@ -81,10 +81,10 @@ update is still replayed so the book stays correct.
 
 ```sh
 cargo run -q -p algo-mm-market-data --bin feed_replay -- \
-  --instrument KURU.MONUSDC \
-  --date 2026-05-26 \
-  --start-time 00:00:00 \
-  --stop-time 00:05:00 \
+  --instrument KURU2.MONUSDC \
+  --date 2026-10-19 \
+  --start-time 14:45:00 \
+  --stop-time 14:50:00 \
   --type trade,bbo_price \
   --market-data-root tests/fixtures/market_data
 ```
@@ -100,7 +100,7 @@ The first line shows the instrument and replay window. Packets then look like:
 
 update 0
   update_type:             LevelUpdate
-  instrument:              KURU.MONUSDC
+  instrument:              KURU2.MONUSDC
   timestamp:               1782068416994000000 [2026-06-21T19:00:16.994000000Z]
   source_event_type:       ...
   side:                    Buy
@@ -108,7 +108,7 @@ update 0
   qty_before:              1.000000
   qty_after:               2.000000
   level:                   -
-book instrument=KURU.MONUSDC top_10:
+book instrument=KURU2.MONUSDC top_10:
   asks:
      1 price=0.124000 total=       10.000000
      0 price=0.123900 total=        4.000000
@@ -158,7 +158,7 @@ book instrument=KURU.MONUSDC top_10:
 
 ## Troubleshooting
 
-- **No market data**: check the instrument spelling (`KURU.MONUSDC`,
+- **No market data**: check the instrument spelling (`KURU2.MONUSDC`,
   `OKX.XAUUSDTP`), date, and data root.
 - **Too noisy**: start with `--type bbo_price`, then widen to `--type bbo` or
   `--type all` around the suspicious timestamp.

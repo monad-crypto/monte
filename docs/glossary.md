@@ -108,7 +108,7 @@ commit messages. Use these terms; do not introduce synonyms.
   funds, and a separate **trading key** (`STRATEGY_PRIVATE_KEY`), which the
   owner grants `TRADE` and which only signs intents.
 - **Instrument**: one tradable book on one venue. Its **instrument ID** is
-  `VENUE.SYMBOL`, for example `KURU.MONUSDC`.
+  `VENUE.SYMBOL`, for example `KURU2.MONUSDC`.
   - Replaces: market (as a synonym), pair, product.
 - **Symbol**: the canonical part of an instrument ID after the first dot, for
   example `MONUSDC`. Never the full instrument ID, and never the venue's own

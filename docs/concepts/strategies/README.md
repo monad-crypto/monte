@@ -41,7 +41,7 @@ Every config key: [Strategy Config](config.md). Pricing and sizing orders:
     venue the base balance less the venue's `target_base_quantity`. See
     [Position At Startup](../../operations/live-strategies.md#position-at-startup).
   - A simulation starts flat unless its spec's `starting_positions` says
-    otherwise, e.g. `{"KURU.MONUSDC": -50_000}` starts short 50,000 MON.
+    otherwise, e.g. `{"KURU2.MONUSDC": -50_000}` starts short 50,000 MON.
 - **A spot account must still hold enough base tokens** to support selling.
 
 ### Short limit

@@ -68,7 +68,7 @@ Example spread-filtered midpoint:
 ```python
 from algo_trading.signals import BookField, Cond, Expression, Invalid, Midpoint
 
-instrument = "KURU.MONUSDC"
+instrument = "KURU2.MONUSDC"
 bid = BookField(instrument, side="bid", field="price")
 ask = BookField(instrument, side="ask", field="price")
 spread_ok = Expression("(s1 - s0) * 2 / (s1 + s0) <= 0.01", [bid, ask])
@@ -133,7 +133,7 @@ Use as a PnL mark signal or as the current price column in a fit:
 from algo_trading.fit_signals import SpreadFilteredMidpointFitSignal
 
 baseline = SpreadFilteredMidpointFitSignal(
-    "KURU.MONUSDC",
+    "KURU2.MONUSDC",
     max_relative_spread=0.01,
 ).get_signal()
 ```
@@ -174,7 +174,7 @@ fair_value = LinearCombination(
     as without a limit; the limit changes nothing unless it excludes a level.
 
 ```python
-PriceForNotional("KURU.XAUT0USDC", 1_000, metric="mean", max_depth_bps=25)
+PriceForNotional("KURU2.XAUT0USDC", 1_000, metric="mean", max_depth_bps=25)
 ```
 
 - `PriceForNotionalFitSignal`, `PriceForSizeFitSignal`, the relative-price
@@ -209,7 +209,7 @@ the traded instrument:
 from algo_trading.fit_signals import StaticRatioRelativePriceFitSignal
 
 relative = StaticRatioRelativePriceFitSignal(
-    instrument="KURU.MONUSDC",
+    instrument="KURU2.MONUSDC",
     ref_instrument="COINBASE.MONUSD",
     traded_size=10_000,
     ref_size=10_000,

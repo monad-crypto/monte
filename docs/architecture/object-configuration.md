@@ -98,7 +98,7 @@ How a Rust process turns the JSON into running components:
 8. **Process packets and clock events.**
 
 - **Feed subscriptions and signal dependencies are separate.** A signal that
-  depends on `Midpoint(KURU.MONUSDC)` gets no KURU book callbacks, only a
+  depends on `Midpoint(KURU2.MONUSDC)` gets no KURU2 book callbacks, only a
   recompute when `Midpoint` changes. See
   [Dependencies Vs Feed Subscriptions](../concepts/signals.md#dependencies-vs-feed-subscriptions).
 - **Rust trusts the IDs.** It uses the deterministic IDs Python generated as
@@ -157,7 +157,7 @@ print(process.returncode)
 from algo_trading.strategy import Quoter, Aggressor, Strategy
 from algo_trading.signals import PriceForSize, Midpoint, LinearCombination
 
-instr = 'KURU.MONUSDC'
+instr = 'KURU2.MONUSDC'
 
 weights = [0.8, 0.2]
 signals = [PriceForSize(instrument='COINBASE.MONUSD', target_qty=10000), Midpoint(instrument='OKX.MONUSDT')]

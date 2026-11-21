@@ -35,7 +35,7 @@ From the repo root:
 PYTHONPATH=src python3 examples/signal_viewer.py
 ```
 
-- Builds a `PriceForSize` Signal for `KURU.MONUSDC`, replays one minute of
+- Builds a `PriceForSize` Signal for `KURU2.MONUSDC`, replays one minute of
   historical data, prints a local URL, and opens the browser.
 - The server blocks the Python process; press Ctrl-C to stop it.
 - Under the hood it writes a temporary spec and runs the Rust
@@ -59,14 +59,14 @@ cargo run -q -p algo-mm-signal-sampling --bin signal_sampling -- \
 from algo_trading.signal_sampling import build_signal_viewer
 from algo_trading.signals import PriceForSize
 
-instrument = "KURU.MONUSDC"
+instrument = "KURU2.MONUSDC"
 signal = PriceForSize(instrument, target_qty=10_000, metric="mean")
 
 build_signal_viewer(
     instrument,
     [signal],
-    "2026-06-29 01:00:00Z",
-    "2026-06-29 01:01:00Z",
+    "2026-11-10 01:00:00Z",
+    "2026-11-10 01:01:00Z",
     book_depth=50,
 )
 ```
@@ -126,10 +126,10 @@ the viewer on the strategy's top-level valuation Signal(s):
 result = simulation.run(repo)
 
 build_signal_viewer(
-    ["KURU.MONUSDC", "COINBASE.MONUSD"],
+    ["KURU2.MONUSDC", "COINBASE.MONUSD"],
     [valuation],
-    "2026-06-29 01:00:00Z",
-    "2026-06-29 01:14:57Z",
+    "2026-11-10 01:00:00Z",
+    "2026-11-10 01:14:57Z",
     actions_csv=result.actions_csv,
 )
 ```

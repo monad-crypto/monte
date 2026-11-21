@@ -136,14 +136,14 @@ One Quoter per instrument, sharing a reference price and a
 from algo_trading.signals import Midpoint
 from algo_trading.strategy import LinearProjector, Quoter, Strategy
 
-KURU_INSTRUMENT = "KURU.MONUSDC"
+KURU2_INSTRUMENT = "KURU2.MONUSDC"
 PERPL_INSTRUMENT = "PERPL.MONAUSDP"
 FIT_INSTRUMENT = "COINBASE.MONUSD"
 
 fair_value = Midpoint(FIT_INSTRUMENT)
 
 global_position_projector = LinearProjector(
-    instruments=[KURU_INSTRUMENT, PERPL_INSTRUMENT],
+    instruments=[KURU2_INSTRUMENT, PERPL_INSTRUMENT],
     weights=[1, 1],
 )
 
@@ -163,8 +163,8 @@ common_quoter_params = {
     "price_change_mode": "cancel_and_submit",
 }
 
-kuru_quoter = Quoter(
-    instrument=KURU_INSTRUMENT,
+kuru2_quoter = Quoter(
+    instrument=KURU2_INSTRUMENT,
     baseline_edge_bps=3,
     global_position_projector_output_index=0,
     **common_quoter_params,
@@ -178,9 +178,9 @@ perpl_quoter = Quoter(
 )
 
 strategy = Strategy(
-    actors=[kuru_quoter, perpl_quoter],
+    actors=[kuru2_quoter, perpl_quoter],
     pnl_mark_signal={
-        KURU_INSTRUMENT: fair_value,
+        KURU2_INSTRUMENT: fair_value,
         PERPL_INSTRUMENT: fair_value,
     },
     pnl_monitor_params={

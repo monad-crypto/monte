@@ -95,7 +95,7 @@ Build a trace JSON for Signal Viewer:
 MARKET_DATA_ROOT=tests/fixtures/market_data \
 cargo run -q -p algo-mm-signal-sampling --bin signal_sampling -- \
   --trace-json \
-  --viewer-instrument KURU.MONUSDC \
+  --viewer-instrument KURU2.MONUSDC \
   --book-depth 50 \
   --spec /path/to/spec.json \
   --output-path target/signal-viewer-traces/trace.json
@@ -202,10 +202,10 @@ Print feed-owned books after matching updates:
 
 ```sh
 cargo run -q -p algo-mm-market-data --bin feed_replay -- \
-  --instrument KURU.MONUSDC \
-  --date 2026-05-26 \
-  --start-time 00:00:00 \
-  --stop-time 00:01:00 \
+  --instrument KURU2.MONUSDC \
+  --date 2026-10-19 \
+  --start-time 14:45:00 \
+  --stop-time 14:46:00 \
   --type bbo \
   --market-data-root tests/fixtures/market_data
 ```
@@ -361,10 +361,10 @@ Compute hourly market stats:
 
 ```sh
 PYTHONPATH=src python3 scripts/market_data/hourly_market_stats.py \
-  --instrument KURU.MONUSDC \
-  --date 2026-06-20 \
+  --instrument KURU2.MONUSDC \
+  --date 2026-11-10 \
   --market-data-root /data/market_data \
-  --output target/market-stats/kuru_monusdc_2026-06-20.csv \
+  --output target/market-stats/kuru2_monusdc_2026-11-10.csv \
   --format csv
 ```
 
@@ -380,7 +380,7 @@ Upsert one hourly stats CSV into Postgres:
 ```sh
 MARKET_STATS_DATABASE_URL="$DATABASE_URL" \
 PYTHONPATH=src python3 scripts/market_data/hourly_market_stats_db.py upsert \
-  --csv target/market-stats/kuru_monusdc_2026-06-20.csv
+  --csv target/market-stats/kuru2_monusdc_2026-11-10.csv
 ```
 
 See [Market Stats](../operations/market-stats.md).

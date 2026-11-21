@@ -58,11 +58,11 @@ fair_value = LinearCombination(
     signals=[depth_price, okx_midpoint],
 )
 
-kuru_spread_bps = Expression(
+kuru2_spread_bps = Expression(
     expression="10000 * (s0 - s1) / s1",
     signals=[
-        BookField("KURU.MONUSDC", side="ask", field="price"),
-        BookField("KURU.MONUSDC", side="bid", field="price"),
+        BookField("KURU2.MONUSDC", side="ask", field="price"),
+        BookField("KURU2.MONUSDC", side="bid", field="price"),
     ],
 )
 ```
@@ -123,7 +123,7 @@ Dependencies are used to:
 
 How the two interact:
 
-- **They are independent.** Depending on `Midpoint(KURU.MONUSDC)` does not
+- **They are independent.** Depending on `Midpoint(KURU2.MONUSDC)` does not
   deliver KURU book callbacks; the dependent is called after `Midpoint`
   returns a dirty `SignalUpdate`.
 - **Shared subscriptions run in Signal order.** If `A` and `B` both subscribe

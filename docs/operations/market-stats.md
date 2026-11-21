@@ -109,12 +109,12 @@ Compute one UTC date for one or more instruments:
 
 ```sh
 PYTHONPATH=src python3 scripts/market_data/hourly_market_stats.py \
-  --date 2026-06-22 \
-  --instrument KURU.MONUSDC \
+  --date 2026-11-10 \
+  --instrument KURU2.MONUSDC \
   --instrument BINANCE.MONUSDTP \
   --market-data-root /data/market_data \
   --format csv \
-  --output /tmp/hourly-market-stats-2026-06-22.csv
+  --output /tmp/hourly-market-stats-2026-11-10.csv
 ```
 
 Without `--instrument`, the job selects every instrument with a catalog
@@ -126,14 +126,14 @@ To prefetch the needed files from object storage first:
 
 ```sh
 PYTHONPATH=src python3 scripts/market_data/hourly_market_stats.py \
-  --date 2026-06-22 \
+  --date 2026-11-10 \
   --remote hetzner:team-market-data \
   --market-data-root /data/market_data \
   --catalog-root /data/algo-mm-catalog \
   --fetch \
   --refresh-manifest \
   --format csv \
-  --output /tmp/hourly-market-stats-2026-06-22.csv
+  --output /tmp/hourly-market-stats-2026-11-10.csv
 ```
 
 ## Remote Usage
@@ -142,15 +142,15 @@ To run the job over SSH on a host that has the market data on disk:
 
 ```sh
 PYTHONPATH=src python3 scripts/market_data/hourly_market_stats.py \
-  --date 2026-06-22 \
-  --instrument KURU.MONUSDC \
+  --date 2026-11-10 \
+  --instrument KURU2.MONUSDC \
   --remote-host hetzner \
   --remote-repo-path /srv/algo-mm \
   --remote-market-data-root /data/market_data \
   --remote-catalog-root /data/algo-mm-catalog \
   --remote-signal-sampling-binary target/release/signal_sampling \
   --format csv \
-  --output /tmp/hourly-market-stats-2026-06-22.csv
+  --output /tmp/hourly-market-stats-2026-11-10.csv
 ```
 
 ## Database Load
@@ -160,7 +160,7 @@ Load a generated CSV into Postgres or Neon:
 ```sh
 MARKET_STATS_DATABASE_URL=postgresql://... \
 PYTHONPATH=src python3 scripts/market_data/hourly_market_stats_db.py upsert \
-  --csv /tmp/hourly-market-stats-2026-06-22.csv \
+  --csv /tmp/hourly-market-stats-2026-11-10.csv \
   --table-name hourly_market_stats
 ```
 

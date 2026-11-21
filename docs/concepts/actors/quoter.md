@@ -48,7 +48,7 @@ from algo_trading.strategy import Quoter
 
 quoter = Quoter(
     valuation=fair_value,
-    instrument="KURU.MONUSDC",
+    instrument="KURU2.MONUSDC",
     quantity=1_000,
     iterations_widen=50,
     iterations_max=100,
@@ -189,7 +189,7 @@ grid level, so it sends far fewer cancels and submits.
 ```python
 depth_quoter = Quoter(
     valuation=fair_value,
-    instrument="KURU.MONUSDC",
+    instrument="KURU2.MONUSDC",
     quantity=1_000,
     iterations_widen=50,
     iterations_max=100,

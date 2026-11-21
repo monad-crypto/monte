@@ -79,12 +79,12 @@ target/release/algo_mm_bot \
 ```
 
 Subjects are derived from `strategy.feeds`; pass `--subject` one or more times
-to override. For example, feeds on `BINANCE.XAUTUSDTP`, `KURU.XAUT0USDC`, and
+to override. For example, feeds on `BINANCE.XAUTUSDTP`, `KURU2.XAUT0USDC`, and
 `OKX.XAUUSDTP` derive:
 
 ```text
 md.binance.xautusdtp.default
-md.kuru.xaut0usdc.default
+md.kuru2.xaut0usdc.default
 md.okx.xauusdtp.default
 ```
 
@@ -122,7 +122,7 @@ records, reject policies, graceful shutdown); see
 Keep each strategy's files in a dedicated host-local directory:
 
 ```text
-/data/runtime/kuru_xaut0usdc/qty_0p002_edge_2bps/
+/data/runtime/kuru2_xaut0usdc/qty_0p002_edge_2bps/
   strategy.json
   runtime.json
   secrets.env
@@ -199,9 +199,9 @@ the same on every venue:
 
    ```sh
    target/release/algo_mm_bot \
-     --config /data/runtime/kuru_xaut0usdc/qty_0p002_edge_2bps/runtime.json \
-     --strategy /data/runtime/kuru_xaut0usdc/qty_0p002_edge_2bps/strategy.json \
-     --secrets-env /data/runtime/kuru_xaut0usdc/qty_0p002_edge_2bps/secrets.env \
+     --config /data/runtime/kuru2_xaut0usdc/qty_0p002_edge_2bps/runtime.json \
+     --strategy /data/runtime/kuru2_xaut0usdc/qty_0p002_edge_2bps/strategy.json \
+     --secrets-env /data/runtime/kuru2_xaut0usdc/qty_0p002_edge_2bps/secrets.env \
      --prod-strategy-id 0 \
      --live \
      --nats-url nats://127.0.0.1:4222
@@ -308,7 +308,7 @@ holds only what it saw live, so this file is the durable copy.
 - Each line is one entry, tagged with the sequence of its batch:
 
   ```json
-  {"sequence":2,"timestamp_ns":1792269268122029568,"kind":"cancel_ack","internal_order_id":"Strategy:test|Quoter:q|buy|1","instrument":"KURU.XAUT0USDC","side":"buy","price":3300.84,"quantity":0.05,"message":null,"transaction_hash":"0x5d0c...e41a"}
+  {"sequence":2,"timestamp_ns":1792269268122029568,"kind":"cancel_ack","internal_order_id":"Strategy:test|Quoter:q|buy|1","instrument":"KURU2.XAUT0USDC","side":"buy","price":3300.84,"quantity":0.05,"message":null,"transaction_hash":"0x5d0c...e41a"}
   ```
 
 - `kind` is `ack`, `cancel_ack`, `modify_ack`, `fill`, `reject`,

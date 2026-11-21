@@ -199,9 +199,9 @@ from pathlib import Path
 from algo_trading.signal_sampling import SignalSampling, ClockSampler, SignalSamplingSpec
 from algo_trading.signals import PriceForNotional
 
-instrument = "KURU.MONUSDC"
+instrument = "KURU2.MONUSDC"
 market_data_root = Path("/data/market_data")
-output_path = Path("/tmp/kuru-depth.csv")
+output_path = Path("/tmp/kuru2-depth.csv")
 
 bid = PriceForNotional(instrument, 10_000, metric="bid")
 ask = PriceForNotional(instrument, 10_000, metric="ask")
@@ -210,9 +210,9 @@ spec = SignalSamplingSpec(
     signals=[bid, ask],
     output_signals=[bid, ask],
     samplers=[ClockSampler(1000)],
-    init_ts="2026-06-22T01:00:00Z",
-    start_ts="2026-06-22T01:00:00Z",
-    end_ts="2026-06-22T01:01:00Z",
+    init_ts="2026-11-10T01:00:00Z",
+    start_ts="2026-11-10T01:00:00Z",
+    end_ts="2026-11-10T01:01:00Z",
     output_path=output_path,
     output_format="csv",
 )
@@ -232,7 +232,7 @@ To run a spec JSON directly:
 ```sh
 cargo run -p algo-mm-signal-sampling --bin signal_sampling -- \
   --spec /path/to/spec.json \
-  --output-path /tmp/kuru-depth.csv
+  --output-path /tmp/kuru2-depth.csv
 ```
 
 Next steps:
