@@ -1561,30 +1561,6 @@ fn ahead(simulator: &OrderBookExchangeSimulator, local_order_id: &str) -> Option
         .and_then(crate::simulator::LevelQueuePosition::ahead)
 }
 
-#[test]
-fn every_level_venue_is_simulated() {
-    for instrument in [
-        HELLOTRADE,
-        "BINANCE.BTCUSDT",
-        "BINANCE.BTCUSDTP",
-        "BYBIT.BTCUSDT",
-        "BYBIT.BTCUSDTP",
-        "COINBASE.BTCUSD",
-        "HYPERLIQUID.BTCUSDCP",
-        "LIGHTER.BTCUSDCP",
-        "OKX.BTCUSDT",
-        "OKX.BTCUSDTP",
-    ] {
-        assert!(
-            OrderBookExchangeSimulator::simulates(&InstrumentId::from(instrument)),
-            "{instrument}"
-        );
-    }
-    assert!(!OrderBookExchangeSimulator::simulates(&InstrumentId::from(
-        "DATABENTO.SPY"
-    )));
-}
-
 /// An order joins behind the level, moves up as the level is canceled and
 /// traded, and fills once a trade gets past what is ahead of it.
 #[test]

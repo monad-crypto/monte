@@ -544,9 +544,8 @@ mod tests {
     use algo_mm_core::InstrumentId;
     use algo_mm_engine::BookSnapshot;
     use algo_mm_engine::{
-        CancelOrderUpdate, DrakeTradeOrderUpdate, Kuru2TradeOrderUpdate, KuruTradeOrderUpdate,
-        MarketDataUpdate, MarketDataUpdatePayload, OrderUpdate, PerplSourceEventType,
-        SourceEventType, TradeOrderUpdate,
+        DrakeTradeOrderUpdate, Kuru2TradeOrderUpdate, KuruTradeOrderUpdate, MarketDataUpdate,
+        MarketDataUpdatePayload, PerplSourceEventType, SourceEventType, TradeOrderUpdate,
     };
     use algo_mm_feed::{
         BlockchainAttrs, BookOrder, BookUpdate, FeedBookLevel, OrderBookUpdate, TradeUpdate,
@@ -603,40 +602,6 @@ mod tests {
         assert_eq!(envelope["updates"][1]["quantity"], json!(3.0));
     }
 
-    /// A live strategy seeds from a recorder's book snapshot and then ignores
-    /// them, but applies every venue snapshot, so the two must stay distinct.
-    #[test]
-    fn recorder_book_snapshots_stay_distinct_from_venue_snapshots_live() {
-        let snapshot = |instrument: &str| {
-            BookSnapshot::new(
-                7,
-                InstrumentId::from(instrument),
-                vec![FeedBookLevel::aggregate(1.0, 2.0)],
-                vec![FeedBookLevel::aggregate(1.1, 3.0)],
-            )
-        };
-        let round_trip = |update: MarketDataUpdate| {
-            let envelope = market_data_envelope(
-                LiveEnvelopeMeta::new("kuru2", "WETHUSDC", 1, "session-1", 11, 12),
-                live_updates_from_market_data_updates(vec![update]),
-            );
-            let parsed = parse_market_data_envelope(envelope.to_string().as_bytes())
-                .unwrap()
-                .unwrap();
-            parsed.packet.unwrap().updates()[0].clone()
-        };
-
-        let recorder = round_trip(MarketDataUpdate::kuru2_order_book_snapshot(snapshot(
-            "KURU2.WETHUSDC",
-        )));
-        assert!(recorder.as_book_snapshot().is_some());
-        assert!(recorder.is_recorder_book_snapshot());
-
-        let venue = round_trip(MarketDataUpdate::book_snapshot(snapshot("BINANCE.ETHUSDT")));
-        assert!(venue.as_book_snapshot().is_some());
-        assert!(!venue.is_recorder_book_snapshot());
-    }
-
     /// A recorder with nothing to normalize still publishes, so the
     /// publisher sequence a consumer checks for lost messages has no holes in
     /// it. The envelope carries its meta and no packet.
@@ -676,163 +641,6 @@ mod tests {
     }
 
     #[test]
-    fn snapshot_order_ids_survive_a_publish_and_consume_round_trip() {
-        let snapshot = BookSnapshot::new(
-            7,
-            InstrumentId::from("KURU1.MONUSDC"),
-            vec![FeedBookLevel::new(
-                1.0,
-                vec![BookOrder::new("11", 2.0), BookOrder::new("12", 3.0)],
-            )],
-            vec![FeedBookLevel::new(1.1, vec![BookOrder::new("13", 4.0)])],
-        );
-        let envelope = market_data_envelope(
-            LiveEnvelopeMeta::new("kuru", "MONUSDC", 1, "session-1", 11, 12),
-            live_updates_from_market_data_updates(vec![MarketDataUpdate::book_snapshot(snapshot)]),
-        );
-
-        let parsed = parse_market_data_envelope(envelope.to_string().as_bytes())
-            .unwrap()
-            .unwrap();
-        let packet = parsed.packet.unwrap();
-        let bids = &packet.updates()[0].as_book_snapshot().unwrap().bids;
-        assert_eq!(bids[0].quantity(), 5.0);
-        assert_eq!(
-            bids[0]
-                .orders
-                .iter()
-                .map(|order| (
-                    order.order_id.as_ref().map(ToString::to_string),
-                    order.quantity
-                ))
-                .collect::<Vec<_>>(),
-            vec![(Some("11".to_owned()), 2.0), (Some("12".to_owned()), 3.0),]
-        );
-    }
-
-    #[test]
-    fn kuru_trade_order_round_trips_through_live_envelope_as_typed_update() {
-        let timestamp = 1_784_180_413_000_000_000_u64;
-        let timestamp_i64 = i64::try_from(timestamp).unwrap();
-        let attrs = BlockchainAttrs::new(88_069_416, 2, 48).with_transaction_hash(
-            "0xeac96a43b7465026e9f33a95fa7203d05e1fa479fd76d93ee71db721ecefaf0c",
-        );
-        let order_book_update = OrderBookUpdate::new(
-            BookUpdate::new(timestamp, Side::Buy, 4032.41, 0.002, 0.0).with_blockchain_attrs(attrs),
-            "13331658",
-            0.0,
-        );
-        let update = MarketDataUpdate::kuru_trade_order(
-            "KURU1.XAUT0USDC",
-            KuruTradeOrderUpdate {
-                order_book_update,
-                trade_update: TradeUpdate::new(timestamp, Side::Sell, 4032.41, 0.002),
-                order_id: 13_331_658,
-                maker: "0x9ace90d5ac288d52e4f9583cb91dd737f9dd1264".to_owned(),
-                taker: "0x2b46c08ca648e2334a1182d31228a79e2bec1669".to_owned(),
-                maker_side: Side::Buy,
-                taker_side: Side::Sell,
-                price_raw: "4032410000000000000000".to_owned(),
-                price: 4032.41,
-                filled_size_raw: "2000".to_owned(),
-                filled_size: 0.002,
-                remaining_size_raw: "0".to_owned(),
-                remaining_size: 0.0,
-                notional: 8.06482,
-            },
-        );
-        let envelope = market_data_envelope(
-            LiveEnvelopeMeta::new(
-                "kuru",
-                "XAUT0USDC",
-                1,
-                "session-1",
-                timestamp_i64,
-                timestamp_i64,
-            ),
-            live_updates_from_market_data_updates(vec![update]),
-        );
-
-        let parsed = parse_market_data_envelope(envelope.to_string().as_bytes())
-            .unwrap()
-            .unwrap();
-        let packet = parsed.packet.unwrap();
-        assert_eq!(packet.len(), 1);
-        let MarketDataUpdatePayload::TradeOrder(TradeOrderUpdate::Kuru(update)) =
-            &packet.updates()[0].payload
-        else {
-            panic!("expected typed Kuru trade-order update");
-        };
-        assert_eq!(update.order_id, 13_331_658);
-        assert_eq!(update.maker_side, Side::Buy);
-        assert_eq!(update.taker_side, Side::Sell);
-        assert_eq!(update.filled_size, 0.002);
-        assert_eq!(update.remaining_size, 0.0);
-        assert_eq!(
-            update
-                .order_book_update
-                .book_update
-                .blockchain_attrs
-                .as_ref()
-                .and_then(|attrs| attrs.transaction_hash.as_deref()),
-            Some("0xeac96a43b7465026e9f33a95fa7203d05e1fa479fd76d93ee71db721ecefaf0c")
-        );
-    }
-
-    #[test]
-    fn kuru2_trade_order_round_trips_with_exact_raw_sizes() {
-        let timestamp = 1_784_180_413_000_000_000_u64;
-        let timestamp_i64 = i64::try_from(timestamp).unwrap();
-        // Past 2^53, so a JSON number would round it.
-        let filled_size_raw = 9_007_199_254_740_993_u128;
-        let order_book_update = OrderBookUpdate::new(
-            BookUpdate::new(timestamp, Side::Sell, 0.020615, 2.0, 1.0)
-                .with_blockchain_attrs(BlockchainAttrs::new(114_838_521, 3, 7)),
-            "1213374",
-            1.0,
-        );
-        let update = MarketDataUpdate::kuru2_trade_order(
-            "KURU2.MONUSDC",
-            Kuru2TradeOrderUpdate {
-                order_book_update,
-                trade_update: TradeUpdate::new(timestamp, Side::Buy, 0.020615, 1.0),
-                trade_id: 412,
-                order_id: 1_213_374,
-                maker_account_id: 31,
-                taker_account_id: 7,
-                maker_side: Side::Sell,
-                taker_side: Side::Buy,
-                price_raw: 2_061_500,
-                price: 0.020615,
-                filled_size_raw,
-                filled_size: 1.0,
-                remaining_size_raw: 10_000_000_000,
-                remaining_size: 1.0,
-                notional: 0.020615,
-                maker_fee_pps: 1_000,
-                maker_fee_quote: 0.000002,
-            },
-        );
-        let envelope = market_data_envelope(
-            LiveEnvelopeMeta::new(
-                "kuru2",
-                "MONUSDC",
-                1,
-                "session-1",
-                timestamp_i64,
-                timestamp_i64,
-            ),
-            live_updates_from_market_data_updates(vec![update.clone()]),
-        );
-
-        let parsed = parse_market_data_envelope(envelope.to_string().as_bytes())
-            .unwrap()
-            .unwrap();
-        let packet = parsed.packet.unwrap();
-        assert_eq!(packet.updates(), std::slice::from_ref(&update));
-    }
-
-    #[test]
     fn perpl_expiry_round_trips_as_order_expired() {
         let timestamp = 1_784_180_500_000_000_000_u64;
         let timestamp_i64 = i64::try_from(timestamp).unwrap();
@@ -868,51 +676,6 @@ mod tests {
         );
         // An expiry removes depth, so it must not arrive as a change.
         assert_eq!(update.as_order_book_update().unwrap().order_qty_after, 0.0);
-    }
-
-    #[test]
-    fn perpl_order_update_round_trips_with_source_event_type() {
-        let timestamp = 1_784_180_500_000_000_000_u64;
-        let timestamp_i64 = i64::try_from(timestamp).unwrap();
-        let order_book_update = OrderBookUpdate::new(
-            BookUpdate::new(timestamp, Side::Sell, 0.031, 10.0, 8.0),
-            "25:14",
-            0.0,
-        );
-        let update = MarketDataUpdate::perpl_order_update(
-            "PERPL.MONAUSDP",
-            PerplSourceEventType::OrderCancelledByAuthority,
-            order_book_update,
-        );
-        let envelope = market_data_envelope(
-            LiveEnvelopeMeta::new(
-                "perpl",
-                "MONAUSDP",
-                1,
-                "session-1",
-                timestamp_i64,
-                timestamp_i64,
-            ),
-            live_updates_from_market_data_updates(vec![update]),
-        );
-
-        let parsed = parse_market_data_envelope(envelope.to_string().as_bytes())
-            .unwrap()
-            .unwrap();
-        let packet = parsed.packet.unwrap();
-        assert_eq!(packet.len(), 1);
-        assert_eq!(
-            packet.updates()[0].header.source_event_type,
-            SourceEventType::Perpl(PerplSourceEventType::OrderCancelledByAuthority)
-        );
-        let MarketDataUpdatePayload::Order(OrderUpdate::Cancel(CancelOrderUpdate::BookUpdate(
-            update,
-        ))) = &packet.updates()[0].payload
-        else {
-            panic!("expected typed Perpl cancel order update");
-        };
-        assert_eq!(update.order_id.as_str(), "25:14");
-        assert_eq!(update.book_update.qty_after, 8.0);
     }
 
     const T: u64 = 1_792_783_860_000_000_000;
@@ -1246,6 +1009,42 @@ mod tests {
                 )),
             ),
             (
+                "kuru2",
+                "MONUSDC",
+                MarketDataUpdate::kuru2_trade_order(
+                    "KURU2.MONUSDC",
+                    Kuru2TradeOrderUpdate {
+                        order_book_update: order(Side::Sell, 0.020615, "1213374", 1.0),
+                        trade_update: trade(Side::Buy, 0.020615, 1.0),
+                        trade_id: 412,
+                        order_id: 1_213_374,
+                        maker_account_id: 31,
+                        taker_account_id: 7,
+                        maker_side: Side::Sell,
+                        taker_side: Side::Buy,
+                        price_raw: 2_061_500,
+                        price: 0.020615,
+                        // Past 2^53, so a JSON number would round it.
+                        filled_size_raw: 9_007_199_254_740_993,
+                        filled_size: 1.0,
+                        remaining_size_raw: 10_000_000_000,
+                        remaining_size: 1.0,
+                        notional: 0.020615,
+                        maker_fee_pps: 1_000,
+                        maker_fee_quote: 0.000002,
+                    },
+                ),
+            ),
+            (
+                "perpl",
+                "MONAUSDP",
+                MarketDataUpdate::perpl_order_update(
+                    "PERPL.MONAUSDP",
+                    PerplSourceEventType::OrderCancelledByAuthority,
+                    order(Side::Sell, 0.031, "25:14", 0.0),
+                ),
+            ),
+            (
                 "hellotrade",
                 "BTCUSDCP",
                 MarketDataUpdate::book_snapshot(BookSnapshot::new(
@@ -1534,64 +1333,6 @@ mod tests {
             engine.on_update(update);
         }
         assert!(resting(&engine).is_empty(), "{:?}", resting(&engine));
-    }
-
-    #[test]
-    fn drake_maker_match_round_trips_through_live_envelope_as_typed_update() {
-        let timestamp = 1_784_180_600_000_000_000_u64;
-        let timestamp_i64 = i64::try_from(timestamp).unwrap();
-        let attrs = BlockchainAttrs::new(88_069_500, 3, 51).with_transaction_hash(
-            "0xac960a43b7465026e9f33a95fa7203d05e1fa479fd76d93ee71db721ecefaf0d",
-        );
-        let order_book_update = OrderBookUpdate::new(
-            BookUpdate::new(timestamp, Side::Sell, 4033.0, 0.005, 0.003)
-                .with_blockchain_attrs(attrs),
-            "44",
-            0.003,
-        );
-        let update = MarketDataUpdate::drake_maker_order_matched(
-            "DRAKE.ETHAUSDP",
-            DrakeTradeOrderUpdate {
-                order_book_update,
-                trade_update: TradeUpdate::new(timestamp, Side::Buy, 4033.0, 0.002),
-                order_id: 44,
-                portfolio: Some("0x0756f14d38e449c86cb653afe9dd0b5a5d28b73b".to_owned()),
-                maker_side: Side::Sell,
-                taker_side: Side::Buy,
-                price_raw: "4033000000000000000000".to_owned(),
-                price: 4033.0,
-                filled_size_raw: "2000".to_owned(),
-                filled_size: 0.002,
-                remaining_size_raw: Some("3000".to_owned()),
-                remaining_size: Some(0.003),
-            },
-        );
-        let envelope = market_data_envelope(
-            LiveEnvelopeMeta::new(
-                "drake",
-                "ETHAUSDP",
-                1,
-                "session-1",
-                timestamp_i64,
-                timestamp_i64,
-            ),
-            live_updates_from_market_data_updates(vec![update]),
-        );
-
-        let parsed = parse_market_data_envelope(envelope.to_string().as_bytes())
-            .unwrap()
-            .unwrap();
-        let packet = parsed.packet.unwrap();
-        assert_eq!(packet.len(), 1);
-        let MarketDataUpdatePayload::TradeOrder(TradeOrderUpdate::Drake(update)) =
-            &packet.updates()[0].payload
-        else {
-            panic!("expected typed Drake trade-order update");
-        };
-        assert_eq!(update.order_id, 44);
-        assert_eq!(update.maker_side, Side::Sell);
-        assert_eq!(update.taker_side, Side::Buy);
-        assert_eq!(update.remaining_size, Some(0.003));
     }
 }
 

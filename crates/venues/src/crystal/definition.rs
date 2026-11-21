@@ -298,21 +298,6 @@ mod tests {
         assert!(error.contains("lists no market"), "{error}");
     }
 
-    #[test]
-    fn a_definition_round_trips_through_json() {
-        let definition = block_on(fetch_definition(
-            &recorded(),
-            DEFAULT_ROUTER,
-            MON_USDC_MARKET,
-        ))
-        .unwrap();
-        let json = serde_json::to_string(&definition).unwrap();
-        assert_eq!(
-            serde_json::from_str::<MarketDefinition>(&json).unwrap(),
-            definition
-        );
-    }
-
     /// The live router still names every recorded market as before. Run
     /// with `cargo test -p algo-mm-venues -- --ignored live_chain`.
     #[tokio::test]

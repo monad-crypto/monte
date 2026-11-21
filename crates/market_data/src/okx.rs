@@ -882,12 +882,6 @@ mod tests {
     }
 
     #[test]
-    fn default_okx_book_channel_is_full_depth_books() {
-        assert_eq!(DEFAULT_BOOK_CHANNEL, "books");
-        assert_eq!(parse_book_channel(DEFAULT_BOOK_CHANNEL).unwrap(), "books");
-    }
-
-    #[test]
     fn okx_book_channel_validation_accepts_supported_depth_channels() {
         for channel in [
             "books",

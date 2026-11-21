@@ -190,28 +190,34 @@ mod tests {
 
     #[test]
     fn decodes_limit_order_created_indexed_fields() {
-        let topics = vec![
-            LIMIT_ORDER_CREATED_TOPIC0.to_string(),
-            address_topic("1111111111111111111111111111111111111111"),
-            topic(42),
-            topic(7),
-        ];
-        let payload = decode_payload(
-            ContractKind::Trading,
-            LIMIT_ORDER_CREATED_TOPIC0,
-            &topics,
-            &data(&[1, 100, 80, 12345, 1]),
-        )
-        .unwrap()
-        .unwrap();
-        let EventPayload::LimitOrderCreated(event) = payload else {
-            panic!("unexpected payload");
-        };
-        assert_eq!(event.order_id, 42);
-        assert_eq!(event.inst_id, 7);
-        assert_eq!(event.side, Side::Buy);
-        assert!(event.reduce_only);
-        assert_eq!(event.posted_size_raw, BigUint::from(80u64));
+        // (side, reduce_only, side and reduce_only words)
+        for (side, reduce_only, side_word, reduce_only_word) in
+            [(Side::Buy, true, 1, 1), (Side::Sell, false, 2, 0)]
+        {
+            let topics = vec![
+                LIMIT_ORDER_CREATED_TOPIC0.to_string(),
+                address_topic("1111111111111111111111111111111111111111"),
+                topic(42),
+                topic(7),
+            ];
+            let payload = decode_payload(
+                ContractKind::Trading,
+                LIMIT_ORDER_CREATED_TOPIC0,
+                &topics,
+                &data(&[side_word, 100, 80, 70_000_000_000, reduce_only_word]),
+            )
+            .unwrap()
+            .unwrap();
+            let EventPayload::LimitOrderCreated(event) = payload else {
+                panic!("unexpected payload");
+            };
+            assert_eq!(event.order_id, 42);
+            assert_eq!(event.inst_id, 7);
+            assert_eq!(event.side, side);
+            assert_eq!(event.reduce_only, reduce_only);
+            assert_eq!(event.posted_size_raw, BigUint::from(80u64));
+            assert_eq!(event.limit_price_raw, BigUint::from(70_000_000_000u64));
+        }
     }
 
     #[test]
@@ -296,32 +302,5 @@ mod tests {
         assert_eq!(event.execution_price_raw, BigUint::from(5_831_680u64));
         assert_eq!(event.orderbook_volume_raw, BigUint::from(0u64));
         assert_eq!(event.vault_volume_raw, BigUint::from(900_000u64));
-    }
-
-    #[test]
-    fn decodes_btc_sell_limit_example() {
-        let topics = vec![
-            LIMIT_ORDER_CREATED_TOPIC0.to_string(),
-            address_topic("075610eb370c1da4f483aa80102e4fdcf1d0b73b"),
-            topic(40),
-            topic(1),
-        ];
-        let payload = decode_payload(
-            ContractKind::Trading,
-            LIMIT_ORDER_CREATED_TOPIC0,
-            &topics,
-            &data(&[2, 10, 10, 70_000_000_000, 0]),
-        )
-        .unwrap()
-        .unwrap();
-        let EventPayload::LimitOrderCreated(event) = payload else {
-            panic!("unexpected payload");
-        };
-        assert_eq!(event.order_id, 40);
-        assert_eq!(event.inst_id, 1);
-        assert_eq!(event.side, Side::Sell);
-        assert_eq!(event.posted_size_raw, BigUint::from(10u64));
-        assert_eq!(event.limit_price_raw, BigUint::from(70_000_000_000u64));
-        assert!(!event.reduce_only);
     }
 }

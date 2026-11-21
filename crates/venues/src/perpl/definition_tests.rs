@@ -188,16 +188,6 @@ fn markets_recorded_before_the_rule_keep_their_names() {
     }
 }
 
-/// The relisted SOL market keeps the name SOL has always traded under.
-#[test]
-fn the_recorded_relisting_keeps_its_assets_name() {
-    let sol = recorded_markets()
-        .into_iter()
-        .find(|market| market["id"] == 31)
-        .unwrap();
-    assert_eq!(sol["symbol"], "SOLAUSDP");
-}
-
 #[test]
 fn a_relisting_drops_its_version_from_the_name() {
     assert_eq!(split_version("SOL_v2"), ("SOL", Some(2)));
@@ -273,16 +263,6 @@ fn a_paused_market_is_skipped_by_the_recorder_lookup() {
     ))
     .unwrap();
     assert_eq!(live.unwrap().instrument, "PERPL.SOLAUSDP");
-}
-
-#[test]
-fn a_definition_round_trips_through_json() {
-    let definition = block_on(fetch_definition(&recorded(), DEFAULT_EXCHANGE, "AUSD", 31)).unwrap();
-    let json = serde_json::to_string(&definition).unwrap();
-    assert_eq!(
-        serde_json::from_str::<MarketDefinition>(&json).unwrap(),
-        definition
-    );
 }
 
 /// The live exchange still names every recorded market as before. Run

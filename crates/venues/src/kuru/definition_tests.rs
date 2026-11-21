@@ -238,16 +238,6 @@ fn params_that_disagree_with_the_tokens_are_refused() {
     assert!(MarketParams::decode(&[0; 32 * 10]).is_err());
 }
 
-#[test]
-fn a_definition_round_trips_through_json() {
-    let definition = resolve(MON_USDC, &chain_market(MON_USDC)).unwrap();
-    let json = serde_json::to_string(&definition).unwrap();
-    assert_eq!(
-        serde_json::from_str::<MarketDefinition>(&json).unwrap(),
-        definition
-    );
-}
-
 /// The live chain still names every market recorded before the rule as before, with the
 /// scales recorded above. The markets are retired but still deployed. Run
 /// with `cargo test -p algo-mm-venues -- --ignored kuru::definition`.

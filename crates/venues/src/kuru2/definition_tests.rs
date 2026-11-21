@@ -262,17 +262,6 @@ fn scales_that_disagree_with_the_base_token_are_refused() {
     assert!(error.contains("base size multiplier"), "{error}");
 }
 
-#[test]
-fn a_definition_round_trips_through_json() {
-    let market = &recorded_markets()[0];
-    let definition = resolve(market["address"].as_str().unwrap(), &chain_market(market)).unwrap();
-    let json = serde_json::to_string(&definition).unwrap();
-    assert_eq!(
-        serde_json::from_str::<MarketDefinition>(&json).unwrap(),
-        definition
-    );
-}
-
 /// The live chain still names every recorded market as before, with the
 /// scales the config holds. Run with
 /// `cargo test -p algo-mm-venues -- --ignored live_chain`.

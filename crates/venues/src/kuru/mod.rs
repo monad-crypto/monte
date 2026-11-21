@@ -2467,51 +2467,29 @@ mod tests {
     }
 
     #[test]
-    fn limit_submit_maps_to_normal_kuru_request_by_default() {
-        let market = market();
-        let mut venue = KuruExecutionVenue::new(FakeKuruClient::default(), market);
+    fn limit_submit_maps_to_kuru_request_carrying_post_only() {
+        for post_only in [false, true] {
+            let mut venue = KuruExecutionVenue::new(FakeKuruClient::default(), market());
+            let mut request = limit_submit(Side::Buy);
+            request.post_only = post_only;
 
-        venue.submit(limit_submit(Side::Buy)).unwrap();
+            venue.submit(request).unwrap();
 
-        assert_eq!(
-            venue.client().calls,
-            vec![KuruCall::SubmitLimit(KuruLimitOrderRequest {
-                timestamp: 100,
-                internal_order_id: InternalOrderId::from("Strategy:s|Quoter:q|buy|1"),
-                instrument: InstrumentId::from("KURU1.MONUSDC"),
-                market_address: "0xmarket".to_owned(),
-                side: Side::Buy,
-                is_buy: true,
-                price: 99.5,
-                size: 10.0,
-                post_only: false,
-            })]
-        );
-    }
-
-    #[test]
-    fn limit_submit_maps_explicit_post_only_to_kuru_request() {
-        let market = market();
-        let mut venue = KuruExecutionVenue::new(FakeKuruClient::default(), market);
-        let mut request = limit_submit(Side::Buy);
-        request.post_only = true;
-
-        venue.submit(request).unwrap();
-
-        assert_eq!(
-            venue.client().calls,
-            vec![KuruCall::SubmitLimit(KuruLimitOrderRequest {
-                timestamp: 100,
-                internal_order_id: InternalOrderId::from("Strategy:s|Quoter:q|buy|1"),
-                instrument: InstrumentId::from("KURU1.MONUSDC"),
-                market_address: "0xmarket".to_owned(),
-                side: Side::Buy,
-                is_buy: true,
-                price: 99.5,
-                size: 10.0,
-                post_only: true,
-            })]
-        );
+            assert_eq!(
+                venue.client().calls,
+                vec![KuruCall::SubmitLimit(KuruLimitOrderRequest {
+                    timestamp: 100,
+                    internal_order_id: InternalOrderId::from("Strategy:s|Quoter:q|buy|1"),
+                    instrument: InstrumentId::from("KURU1.MONUSDC"),
+                    market_address: "0xmarket".to_owned(),
+                    side: Side::Buy,
+                    is_buy: true,
+                    price: 99.5,
+                    size: 10.0,
+                    post_only,
+                })]
+            );
+        }
     }
 
     #[test]

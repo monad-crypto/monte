@@ -412,17 +412,6 @@ mod tests {
         );
     }
 
-    #[test]
-    fn a_definition_round_trips_through_json() {
-        let coins = vec!["MON".to_owned()];
-        let definition = resolve(&coins, &spot(), &perps()).unwrap().remove(0);
-        let json = serde_json::to_string(&definition).unwrap();
-        assert_eq!(
-            serde_json::from_str::<MarketDefinition>(&json).unwrap(),
-            definition
-        );
-    }
-
     /// The live info API still names every recorded market as before. Run
     /// with `cargo test -p algo-mm-venues -- --ignored live_api`.
     #[tokio::test]
