@@ -16,9 +16,9 @@ by two git-ignored configs under `deploy/`:
   reach the host (SSH target, repo URL, Rust toolchain).
 
 `scripts/deployment/hosts.py` prints the plan for a host; `--execute` runs it.
-It installs build packages and Rust, checks out and builds the repo, generates
-the services bundle, installs the env file only if it does not exist yet, and
-enables the timers and recorder units:
+It installs build packages, Rust, and NATS, checks out and builds the repo,
+generates the services bundle, installs the env file only if it does not exist
+yet, and enables the timers and recorder units:
 
 ```sh
 PYTHONPATH=src python3 scripts/deployment/hosts.py \
@@ -31,7 +31,7 @@ PYTHONPATH=src python3 scripts/deployment/hosts.py \
 | `/etc/algo-mm/algo-mm.env` | Everything | A template, if missing; fill in its values |
 | Recorders (`algo-mm-recorder-<name>.service`) | Recording | Yes, one per entry under `recorders` |
 | `algo-mm-spool-ingest.timer` | Coverage in the segment index and on the Data Dashboard | Yes; set `MARKET_DATA_SEGMENTS_DATABASE_URL`, or each run skips |
-| NATS server on `127.0.0.1:4222` | The live stream: strategy processes and LiveViewer | No; install it yourself |
+| NATS server on `127.0.0.1:4222` | The live stream: strategy processes and LiveViewer | Yes, Ubuntu's `nats-server` package |
 | Strategy process (`algo_mm_bot`) | Trading | No; see [Running Live Strategies](live-strategies.md) |
 | `algo-mm-catalog-upload.timer`, `algo-mm-manifest-export.timer` | Object-storage copies and historical fetch | Always enabled; they fail without a real `rclone_remote` |
 | `algo-mm-hourly-market-stats.timer` | Hourly statistics on the Data Dashboard | When `market_stats_job.enabled` |
@@ -43,6 +43,10 @@ PYTHONPATH=src python3 scripts/deployment/hosts.py \
 - Recording does not need NATS: recorders publish the live stream best-effort,
   logging failed connects, and keep writing segments without it. Trading and
   LiveViewer do.
+- The helper writes `/etc/nats-server.conf` (`127.0.0.1:4222` and an 8 MB
+  `max_payload`, as production runs, instead of the 1 MB default) only while
+  the file is still the package's stock config. A re-run never restarts a
+  running NATS server, and a config you have edited is left alone.
 - Without object storage, research replays on this host. Disable the upload
   and manifest-export timers rather than leave them failing:
   `systemctl disable --now algo-mm-catalog-upload.timer algo-mm-manifest-export.timer`.

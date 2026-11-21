@@ -82,6 +82,16 @@ class DeploymentHostsTests(unittest.TestCase):
         self.assertIn("/data/catalog", bootstrap)
         self.assertIn("/data/algo-mm-segment-spool", bootstrap)
         self.assertIn("$HOME/.cargo/bin/rustup toolchain install 1.95.0", bootstrap)
+        # NATS carries the live stream. Its config is written only while it is
+        # the package's stock file, so a re-run never restarts a running server.
+        self.assertIn("nats-server", bootstrap.split("apt-get install -y", 1)[1].split(")", 1)[0])
+        self.assertIn(
+            "dpkg -s nats-server >/dev/null && "
+            "if ! dpkg -V nats-server | grep -q ' /etc/nats-server.conf$'; then "
+            "printf %s 'host: 127.0.0.1\nport: 4222\nmax_payload: 8MB\n' | tee /etc/nats-server.conf >/dev/null && "
+            "systemctl restart nats-server; fi && systemctl enable --now nats-server",
+            bootstrap,
+        )
 
         checkout = plan.actions[1].argv[-1]
         self.assertIn("GIT_SSH_COMMAND='ssh -i ~/.ssh/algo-trading-deploy -o IdentitiesOnly=yes' git clone --branch main", checkout)

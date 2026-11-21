@@ -227,8 +227,6 @@ prediction target and the execution instrument can differ.
 
 - The Rust strategy process loads the JSON, subscribes to live market data,
   evaluates the valuation, and submits orders to the configured venue.
-- The live stream runs over NATS, which the host helper does not install;
-  see [Minimal Deployment](operations/deployment.md#minimal-deployment).
 - Two KURU2 requirements catch people out: `feeds` must include
   `KURU2.MONUSDC` itself, because maker fills come from its live stream, and
   the funds must sit in AccountCore rather than the wallet, deposited before

@@ -23,11 +23,17 @@ DEFAULT_PACKAGES = (
     "curl",
     "git",
     "libssl-dev",
+    "nats-server",
     "pkg-config",
     "postgresql-client",
     "python3",
     "rclone",
 )
+
+NATS_SERVER_CONF_PATH = "/etc/nats-server.conf"
+# Recorders, strategy processes, and LiveViewer reach NATS on this address.
+# max_payload matches production; the package default is 1 MB.
+NATS_SERVER_CONF = "host: 127.0.0.1\nport: 4222\nmax_payload: 8MB\n"
 
 
 @dataclass(frozen=True)
@@ -307,8 +313,24 @@ def _bootstrap_command(
         ),
         _repo_owner_command(host_config, services_config, repo_path),
         _rustup_command(host_config.rust_toolchain),
+        _nats_server_command(become),
     ]
     return _join_remote_commands(commands)
+
+
+def _nats_server_command(become: str) -> str:
+    # Write the config only while it is still the package's stock file, so a
+    # re-run never restarts a NATS server that is carrying the live stream,
+    # and an operator's own edits are kept. `dpkg -s` fails first when the
+    # package is missing, since `dpkg -V` would then report no changed files.
+    conf = shlex.quote(NATS_SERVER_CONF_PATH)
+    return (
+        "dpkg -s nats-server >/dev/null && "
+        f"if ! dpkg -V nats-server | grep -q ' {NATS_SERVER_CONF_PATH}$'; then "
+        f"printf %s {shlex.quote(NATS_SERVER_CONF)} | {become}tee {conf} >/dev/null && "
+        f"{become}systemctl restart nats-server; fi && "
+        f"{become}systemctl enable --now nats-server"
+    )
 
 
 def _repo_checkout_command(host_config: HostDeployConfig, repo_path: str) -> str:
