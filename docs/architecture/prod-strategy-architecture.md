@@ -450,6 +450,23 @@ process without graceful shutdown.
   `post_trade_enqueued`, `post_trade_dropped_full`,
   `post_trade_dropped_disconnected`, and `post_trade_write_errors`.
 
+## Envelope Timing
+
+- The live and shadow-live loops time every envelope, from reading it off
+  NATS until the loop is ready to read the next: the parse, the strategy
+  cycles it sets off, and the venue work after them. Action records'
+  `decision_ts` covers only envelopes that produced an action.
+- Each status line reports the envelopes since the previous one, then starts
+  a new window: `envelopes_timed`, `envelope_p50_us`, `envelope_p90_us`,
+  `envelope_p99_us`, `envelope_max_us` with `envelope_max_instrument`, and
+  `envelopes_over_1ms` and `envelopes_over_10ms`.
+- Quantiles come from a log-scale histogram: each is at most 12.5% above the
+  true value and never above the window's maximum. Heartbeats and envelopes
+  that fail to parse are not timed.
+- An envelope that takes longer than the gap to the next one makes the next
+  wait in the socket, so a high `envelope_max_us` or `envelopes_over_10ms`
+  shows where a backlog comes from.
+
 ## Operational Assumptions
 
 - Security on strategy control subjects is not solved in this layer yet.

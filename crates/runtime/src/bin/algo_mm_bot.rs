@@ -46,6 +46,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
+#[path = "algo_mm_bot/envelope_timing.rs"]
+mod envelope_timing;
 #[path = "algo_mm_bot/kuru_live.rs"]
 mod kuru_live;
 #[path = "algo_mm_bot/live.rs"]
@@ -588,12 +590,14 @@ fn run_shadow_live_loop(
             continue;
         };
         let packet_receive_ts = now_timestamp_ns();
+        let received_at = Instant::now();
         stats.messages += 1;
 
         match parse_market_data_envelope(&message.payload) {
             Ok(Some(envelope)) => {
                 stats.record_meta(&envelope.meta);
                 stats.packets += u64::from(envelope.packet.is_some());
+                let instrument = envelope.meta.instrument.clone();
                 // Every envelope goes to the runtime, with or without a
                 // packet: one that normalizes to nothing still accounts for
                 // its publisher sequence, and the cancels a gap forces have
@@ -603,6 +607,9 @@ fn run_shadow_live_loop(
                 drain_shadow_venue(runtime, stats)?;
                 runtime.log_mode_changes(now_timestamp_ns());
                 runtime.publish_status_if_due(comms, now_timestamp_ns());
+                stats
+                    .envelope_timings
+                    .record(received_at.elapsed(), instrument.as_str());
             }
             Ok(None) => stats.heartbeats += 1,
             Err(error) => {
@@ -1766,6 +1773,9 @@ struct ShadowLiveStats {
     action_records: u64,
     fill_records: u64,
     last_event_ts_by_instrument: BTreeMap<String, u64>,
+    /// Time from reading each envelope to being ready for the next, since
+    /// the last status line.
+    envelope_timings: envelope_timing::EnvelopeTimings,
 }
 
 impl ShadowLiveStats {
@@ -1803,7 +1813,9 @@ impl ShadowLiveStats {
         }
     }
 
-    fn status_line(&self, post_trade: algo_mm_post_trade::AsyncPostTradeMetrics) -> String {
+    /// The status line, which reports envelope timings since the previous
+    /// one and starts a new timing window.
+    fn status_line(&mut self, post_trade: algo_mm_post_trade::AsyncPostTradeMetrics) -> String {
         let feeds = self
             .last_event_ts_by_instrument
             .iter()
@@ -1811,7 +1823,7 @@ impl ShadowLiveStats {
             .collect::<Vec<_>>()
             .join(",");
         format!(
-            "shadow-live messages={} packets={} heartbeats={} bad_envelopes={} market_cycles={} order_event_cycles={} order_requests={} action_records={} fills={} post_trade_enqueued={} post_trade_dropped_full={} post_trade_dropped_disconnected={} post_trade_write_errors={} last_event_ts=[{}]",
+            "shadow-live messages={} packets={} heartbeats={} bad_envelopes={} market_cycles={} order_event_cycles={} order_requests={} action_records={} fills={} post_trade_enqueued={} post_trade_dropped_full={} post_trade_dropped_disconnected={} post_trade_write_errors={} {} last_event_ts=[{}]",
             self.messages,
             self.packets,
             self.heartbeats,
@@ -1825,6 +1837,7 @@ impl ShadowLiveStats {
             post_trade.dropped_full,
             post_trade.dropped_disconnected,
             post_trade.write_errors,
+            self.envelope_timings.take_status_fields(),
             feeds
         )
     }
@@ -3242,6 +3255,7 @@ mod tests {
         assert!(line.contains("post_trade_dropped_disconnected=2"));
         assert!(line.contains("post_trade_write_errors=3"));
         assert!(line.contains("last_event_ts=[KURU2.XAUT0USDC:123]"));
+        assert!(line.contains(" envelopes_timed=0 "), "{line}");
     }
 
     #[test]
