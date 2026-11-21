@@ -49,7 +49,7 @@ fn snapshot(product_id: &str) -> JsonValue {
 
 /// Run `body` over a scratch root with the fake products API and
 /// `product_ids` as the recorded instruments.
-fn with_recorder_env(
+pub(super) fn with_recorder_env(
     runtime: &tokio::runtime::Runtime,
     name: &str,
     product_ids: &[&str],

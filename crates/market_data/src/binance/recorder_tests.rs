@@ -51,17 +51,36 @@ fn with_binance(
     runtime: &tokio::runtime::Runtime,
     name: &str,
     markets: &[(&str, &str)],
-    (spot_ws, usdm_ws): (&str, &str),
+    sockets: (&str, &str),
     category: Option<&str>,
     body: impl FnOnce(&std::path::Path),
 ) {
-    let rest_url = runtime.block_on(serve_json(|target, _| exchange_info(target)));
+    with_binance_vars(runtime, name, markets, sockets, category, None, &[], body);
+}
+
+/// [`with_binance`], with REST also serving `depth` as every depth snapshot,
+/// and then `vars` set over its own.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn with_binance_vars(
+    runtime: &tokio::runtime::Runtime,
+    name: &str,
+    markets: &[(&str, &str)],
+    (spot_ws, usdm_ws): (&str, &str),
+    category: Option<&str>,
+    depth: Option<JsonValue>,
+    vars: &[(&str, Option<&str>)],
+    body: impl FnOnce(&std::path::Path),
+) {
+    let rest_url = runtime.block_on(serve_json(move |target, _| match &depth {
+        Some(depth) if target.contains("/depth?") => (200, depth.clone()),
+        _ => exchange_info(target),
+    }));
     with_recorder_env(
         name,
         &entries(markets),
         &[
-            ("BINANCE_SPOT_REST_URL", Some(&rest_url)),
-            ("BINANCE_USDM_REST_URL", Some(&rest_url)),
+            ("BINANCE_SPOT_REST_URL", Some(rest_url.as_str())),
+            ("BINANCE_USDM_REST_URL", Some(rest_url.as_str())),
             ("BINANCE_SPOT_WS_URL", Some(spot_ws)),
             ("BINANCE_USDM_WS_URL", Some(usdm_ws)),
             ("BINANCE_PERP_WS_URL", None),
@@ -70,7 +89,10 @@ fn with_binance(
             ("BINANCE_DEPTH_LEVELS", None),
             ("BINANCE_DEPTH_INTERVAL", None),
             ("BINANCE_CATEGORY", category),
-        ],
+        ]
+        .into_iter()
+        .chain(vars.iter().copied())
+        .collect::<Vec<_>>(),
         body,
     );
 }

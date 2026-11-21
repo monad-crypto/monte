@@ -728,3 +728,7 @@ fn normalize_product_id(value: &str) -> String {
 #[cfg(test)]
 #[path = "coinbase_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "coinbase_latency_bench.rs"]
+mod latency_bench;

@@ -1080,3 +1080,7 @@ mod tests {
 #[cfg(test)]
 #[path = "okx_recorder_tests.rs"]
 mod recorder_tests;
+
+#[cfg(test)]
+#[path = "okx_latency_bench.rs"]
+mod latency_bench;
