@@ -3,6 +3,7 @@ use algo_mm_core::{
 };
 use serde::{Deserialize, Serialize};
 use std::cmp::Ordering;
+use std::collections::VecDeque;
 use std::fmt;
 use std::ops::{Bound, RangeBounds};
 use std::sync::Arc;
@@ -114,19 +115,18 @@ pub struct BuyBook {
 
 impl BuyBook {
     pub fn new(levels: impl Into<Vec<FeedBookLevel>>) -> Self {
-        let mut book = Self {
-            levels: SideLevels::new(levels.into()),
-        };
-        book.sort();
-        book
+        Self {
+            levels: SideLevels::new(sorted_levels(levels.into(), Side::Buy)),
+        }
     }
 
-    pub fn levels(&self) -> &[FeedBookLevel] {
+    /// The side's levels, best first.
+    pub fn levels(&self) -> &VecDeque<FeedBookLevel> {
         self.levels.levels()
     }
 
     pub fn best(&self) -> Option<&FeedBookLevel> {
-        self.levels.levels().first()
+        self.levels.levels().front()
     }
 
     pub fn quantity_at(&self, price: f64) -> f64 {
@@ -134,8 +134,7 @@ impl BuyBook {
     }
 
     pub fn set_level_quantity(&mut self, price: f64, quantity: f64) -> (f64, f64) {
-        let before = self.quantity_at(price);
-        set_level_quantity(self.levels.levels_mut(), Side::Buy, price, quantity);
+        let before = set_level_quantity(self.levels.levels_mut(), Side::Buy, price, quantity);
         (before, quantity.max(0.0))
     }
 
@@ -169,12 +168,6 @@ impl BuyBook {
             self.levels.levels_mut().truncate(keep);
         }
     }
-
-    fn sort(&mut self) {
-        let levels = self.levels.levels_mut();
-        levels.sort_by(|left, right| level_order(Side::Buy, left.price, right.price));
-        merge_duplicate_prices(levels);
-    }
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -184,19 +177,18 @@ pub struct SellBook {
 
 impl SellBook {
     pub fn new(levels: impl Into<Vec<FeedBookLevel>>) -> Self {
-        let mut book = Self {
-            levels: SideLevels::new(levels.into()),
-        };
-        book.sort();
-        book
+        Self {
+            levels: SideLevels::new(sorted_levels(levels.into(), Side::Sell)),
+        }
     }
 
-    pub fn levels(&self) -> &[FeedBookLevel] {
+    /// The side's levels, best first.
+    pub fn levels(&self) -> &VecDeque<FeedBookLevel> {
         self.levels.levels()
     }
 
     pub fn best(&self) -> Option<&FeedBookLevel> {
-        self.levels.levels().first()
+        self.levels.levels().front()
     }
 
     pub fn quantity_at(&self, price: f64) -> f64 {
@@ -204,8 +196,7 @@ impl SellBook {
     }
 
     pub fn set_level_quantity(&mut self, price: f64, quantity: f64) -> (f64, f64) {
-        let before = self.quantity_at(price);
-        set_level_quantity(self.levels.levels_mut(), Side::Sell, price, quantity);
+        let before = set_level_quantity(self.levels.levels_mut(), Side::Sell, price, quantity);
         (before, quantity.max(0.0))
     }
 
@@ -238,12 +229,6 @@ impl SellBook {
         if keep < self.levels.levels().len() {
             self.levels.levels_mut().truncate(keep);
         }
-    }
-
-    fn sort(&mut self) {
-        let levels = self.levels.levels_mut();
-        levels.sort_by(|left, right| level_order(Side::Sell, left.price, right.price));
-        merge_duplicate_prices(levels);
     }
 }
 
@@ -1197,7 +1182,7 @@ impl FeedTradeUpdate {
 ///
 /// A side runs from the touch outwards, so distance from the midpoint only
 /// grows along it and the levels to drop are its tail.
-fn retained_level_count(levels: &[FeedBookLevel], midpoint: f64, max_bps: f64) -> usize {
+fn retained_level_count(levels: &VecDeque<FeedBookLevel>, midpoint: f64, max_bps: f64) -> usize {
     if levels.len() <= MIN_RETAINED_LEVELS {
         return levels.len();
     }
@@ -1219,8 +1204,15 @@ fn level_order(side: Side, left: f64, right: f64) -> Ordering {
 /// Where `price` sits on a side: `Ok` is the level resting there, `Err` the
 /// index it would be inserted at. Each side holds one level per price in book
 /// order, so this is a binary search rather than a scan of the whole book.
-fn level_search(levels: &[FeedBookLevel], side: Side, price: f64) -> Result<usize, usize> {
+fn level_search(levels: &VecDeque<FeedBookLevel>, side: Side, price: f64) -> Result<usize, usize> {
     levels.binary_search_by(|level| level_order(side, level.price, price))
+}
+
+/// `levels` in book order for `side`, one level per price.
+fn sorted_levels(mut levels: Vec<FeedBookLevel>, side: Side) -> Vec<FeedBookLevel> {
+    levels.sort_by(|left, right| level_order(side, left.price, right.price));
+    merge_duplicate_prices(&mut levels);
+    levels
 }
 
 /// Levels reach a book one per price. Merging any repeat keeps that true,
@@ -1239,28 +1231,61 @@ fn merge_duplicate_prices(levels: &mut Vec<FeedBookLevel>) {
     });
 }
 
-fn quantity_at(levels: &[FeedBookLevel], side: Side, price: f64) -> f64 {
+fn quantity_at(levels: &VecDeque<FeedBookLevel>, side: Side, price: f64) -> f64 {
     match level_search(levels, side, price) {
         Ok(index) => levels[index].quantity(),
         Err(_) => 0.0,
     }
 }
 
-fn set_level_quantity(levels: &mut Vec<FeedBookLevel>, side: Side, price: f64, quantity: f64) {
+/// Set the aggregate quantity at `price`, returning what rested there before.
+///
+/// A side is a `VecDeque` so that adding or removing a level moves only the
+/// levels between it and the nearer end of the side. Level venues change most
+/// levels near the touch, which a `Vec` held best first would answer by moving
+/// nearly the whole side, and a deep book such as Binance's holds thousands.
+fn set_level_quantity(
+    levels: &mut VecDeque<FeedBookLevel>,
+    side: Side,
+    price: f64,
+    quantity: f64,
+) -> f64 {
     match level_search(levels, side, price) {
         // A price keeps its slot when only its quantity changes, so no change
         // has to re-sort the side.
-        Ok(index) if quantity <= 0.0 => {
-            levels.remove(index);
+        Ok(index) if quantity <= 0.0 => levels.remove(index).map_or(0.0, |level| level.quantity()),
+        Ok(index) => {
+            let before = levels[index].quantity();
+            set_aggregate_quantity(&mut levels[index], quantity);
+            before
         }
-        Ok(index) => levels[index] = FeedBookLevel::aggregate(price, quantity),
-        Err(_) if quantity <= 0.0 => {}
-        Err(index) => levels.insert(index, FeedBookLevel::aggregate(price, quantity)),
+        Err(_) if quantity <= 0.0 => 0.0,
+        Err(index) => {
+            levels.insert(index, FeedBookLevel::aggregate(price, quantity));
+            0.0
+        }
+    }
+}
+
+/// Make `level` the aggregate level `FeedBookLevel::aggregate` would build at
+/// its price. A level that already is one has its quantity set where it is,
+/// which skips allocating a new order list for the most common level update.
+fn set_aggregate_quantity(level: &mut FeedBookLevel, quantity: f64) {
+    level.order_count = None;
+    // Checked before writing: writing through `BookOrders` copies a list a
+    // feed clone still shares, which the other arm would then discard.
+    let aggregate = matches!(
+        &*level.orders,
+        [order] if order.order_id.is_none() && order.queue_sequence.is_none()
+    );
+    match aggregate {
+        true => level.orders[0].quantity = quantity,
+        false => *level = FeedBookLevel::aggregate(level.price, quantity),
     }
 }
 
 fn set_order_quantity(
-    levels: &mut Vec<FeedBookLevel>,
+    levels: &mut VecDeque<FeedBookLevel>,
     side: Side,
     price: f64,
     order_id: &OrderId,
@@ -1612,6 +1637,27 @@ mod tests {
         assert_eq!(feed.sell_book().levels()[0].order_count, None);
         assert_eq!(feed.sell_book().levels()[1].order_count, Some(2));
         assert_eq!(feed.buy_book().levels()[0].order_count, Some(3));
+    }
+
+    /// A level update sets the level's whole quantity, so a level that held
+    /// named orders becomes one aggregate order, as a new level would be.
+    #[test]
+    fn a_level_update_replaces_a_levels_named_orders() {
+        let mut feed = Feed::from_levels(
+            "BINANCE.MONUSDTP",
+            vec![FeedBookLevel::new(
+                100.0,
+                vec![BookOrder::new("a", 1.0), BookOrder::new("b", 2.0)],
+            )],
+            Vec::new(),
+        );
+
+        feed.apply_book_update(&BookUpdate::new(2, Side::Buy, 100.0, 3.0, 4.0));
+
+        assert_eq!(
+            feed.buy_book().levels()[0],
+            FeedBookLevel::aggregate(100.0, 4.0)
+        );
     }
 
     #[test]

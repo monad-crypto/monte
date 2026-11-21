@@ -1,5 +1,6 @@
 use algo_mm_core::{InstrumentId, Side};
 use algo_mm_feed::{Feed, FeedBookLevel};
+use std::collections::VecDeque;
 
 #[derive(Clone, Debug, Default)]
 pub(crate) struct BookPricingCache {
@@ -57,7 +58,7 @@ impl BookPricingCache {
         &mut self,
         feed: &'a Feed,
         side: Side,
-    ) -> (&mut BookSidePricing, &'a [FeedBookLevel]) {
+    ) -> (&mut BookSidePricing, &'a VecDeque<FeedBookLevel>) {
         match side {
             Side::Buy => (
                 self.bid.get_or_insert_with(BookSidePricing::default),
@@ -140,7 +141,7 @@ struct BookSidePricing {
 impl BookSidePricing {
     fn price_for_size(
         &mut self,
-        feed_levels: &[FeedBookLevel],
+        feed_levels: &VecDeque<FeedBookLevel>,
         side: Side,
         target_qty: f64,
         invalid_if_out_of_size: bool,
@@ -177,7 +178,7 @@ impl BookSidePricing {
 
     fn price_for_notional(
         &mut self,
-        feed_levels: &[FeedBookLevel],
+        feed_levels: &VecDeque<FeedBookLevel>,
         side: Side,
         target_notional: f64,
         invalid_if_out_of_size: bool,
@@ -234,7 +235,7 @@ impl BookSidePricing {
 
     fn extend_until(
         &mut self,
-        feed_levels: &[FeedBookLevel],
+        feed_levels: &VecDeque<FeedBookLevel>,
         mut done: impl FnMut(&BookPricingLevel) -> bool,
     ) {
         while self.levels.last().map_or(true, |level| !done(level))
@@ -260,7 +261,7 @@ struct BookPricingLevel {
     cumulative_notional: f64,
 }
 
-fn resting_quantity(feed_levels: &[FeedBookLevel], levels: usize) -> Option<f64> {
+fn resting_quantity(feed_levels: &VecDeque<FeedBookLevel>, levels: usize) -> Option<f64> {
     if levels == 0 || feed_levels.len() < levels {
         return None;
     }
@@ -273,7 +274,7 @@ fn resting_quantity(feed_levels: &[FeedBookLevel], levels: usize) -> Option<f64>
 }
 
 fn resting_quantity_and_average_price(
-    feed_levels: &[FeedBookLevel],
+    feed_levels: &VecDeque<FeedBookLevel>,
     levels: usize,
     max_size: Option<f64>,
 ) -> Option<(f64, f64)> {
@@ -299,7 +300,7 @@ fn resting_quantity_and_average_price(
 }
 
 fn capped_price_for_size(
-    feed_levels: &[FeedBookLevel],
+    feed_levels: &VecDeque<FeedBookLevel>,
     side: Side,
     target_qty: f64,
     fallback_price: f64,
@@ -333,12 +334,12 @@ fn capped_price_for_size(
 
 /// Worst price a walk may use: `max_depth_bps` away from the best level.
 fn depth_limit_price(
-    feed_levels: &[FeedBookLevel],
+    feed_levels: &VecDeque<FeedBookLevel>,
     side: Side,
     max_depth_bps: Option<f64>,
 ) -> Option<f64> {
     let depth_multiplier = max_depth_bps? / 10_000.0;
-    let best_price = feed_levels.first()?.price;
+    let best_price = feed_levels.front()?.price;
     Some(match side {
         Side::Buy => best_price * (1.0 - depth_multiplier),
         Side::Sell => best_price * (1.0 + depth_multiplier),

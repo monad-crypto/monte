@@ -12,11 +12,12 @@
 use crate::FeedBookLevel;
 use algo_mm_core::BookLevel as AggregateBookLevel;
 use std::cell::RefCell;
+use std::collections::VecDeque;
 use std::sync::Arc;
 
 #[derive(Clone, Debug, Default)]
 pub(crate) struct SideLevels {
-    levels: Arc<Vec<FeedBookLevel>>,
+    levels: Arc<VecDeque<FeedBookLevel>>,
     aggregate: RefCell<Option<Arc<Vec<AggregateBookLevel>>>>,
 }
 
@@ -30,18 +31,18 @@ impl PartialEq for SideLevels {
 impl SideLevels {
     pub(crate) fn new(levels: Vec<FeedBookLevel>) -> Self {
         Self {
-            levels: Arc::new(levels),
+            levels: Arc::new(VecDeque::from(levels)),
             aggregate: RefCell::new(None),
         }
     }
 
-    pub(crate) fn levels(&self) -> &[FeedBookLevel] {
-        self.levels.as_slice()
+    pub(crate) fn levels(&self) -> &VecDeque<FeedBookLevel> {
+        &self.levels
     }
 
     /// The levels, mutably. Drops the aggregate the caller is about to make
     /// stale.
-    pub(crate) fn levels_mut(&mut self) -> &mut Vec<FeedBookLevel> {
+    pub(crate) fn levels_mut(&mut self) -> &mut VecDeque<FeedBookLevel> {
         *self.aggregate.get_mut() = None;
         Arc::make_mut(&mut self.levels)
     }

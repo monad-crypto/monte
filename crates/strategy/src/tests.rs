@@ -1333,7 +1333,9 @@ fn level_batch_outcome(
         ),
     ));
     let feed = &engine.feeds[&instrument];
-    let prices = |levels: &[FeedBookLevel]| levels.iter().map(|l| l.price).collect::<Vec<_>>();
+    let prices = |levels: &std::collections::VecDeque<FeedBookLevel>| {
+        levels.iter().map(|l| l.price).collect::<Vec<_>>()
+    };
     (
         prices(feed.buy_book().levels()),
         prices(feed.sell_book().levels()),
