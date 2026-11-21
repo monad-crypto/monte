@@ -14,7 +14,7 @@ pub use event::{
     REPLACED_ORDER_GONE_REASON,
 };
 pub use limits::{ExecutionLimits, GuardedExecutionVenue};
-pub use manager::{CANCELED_ORDER_RETENTION_NS, OrderManager, actor_order_status};
+pub use manager::{OrderManager, PRUNED_ORDER_RETENTION_NS, actor_order_status};
 pub use order::{CancelOrderIdentifier, LiveOrder, OrderStatus};
 pub use replace::Replacement;
 pub use request::{

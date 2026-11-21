@@ -12,11 +12,12 @@ use algo_mm_core::{
 };
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
-/// How long a canceled order stays in the order manager. A fill can still
-/// arrive for it after the cancel (see `apply_fill_after_cancel`), so it is
-/// kept well past that; then it is pruned, or a long run would keep every
-/// order it ever placed.
-pub const CANCELED_ORDER_RETENTION_NS: Timestamp = 120 * 1_000_000_000;
+/// How long an order that ended without filling completely (`Canceled`,
+/// `Rejected`, or `Expired`) stays in the order manager. A fill can still
+/// arrive for a canceled order after the cancel (see
+/// `apply_fill_after_cancel`), so it is kept well past that; then it is
+/// pruned, or a long run would keep every order it ever placed.
+pub const PRUNED_ORDER_RETENTION_NS: Timestamp = 120 * 1_000_000_000;
 
 pub struct OrderManager {
     strategy_id: StrategyId,
@@ -27,8 +28,9 @@ pub struct OrderManager {
     resting_order_ids_by_actor_instrument:
         BTreeMap<RestingOrderIndexKey, BTreeSet<InternalOrderId>>,
     open_ioc_ids_by_actor_instrument: BTreeMap<RestingOrderIndexKey, BTreeSet<InternalOrderId>>,
-    /// Orders in the order they were canceled, with when, for pruning.
-    canceled: VecDeque<(Timestamp, InternalOrderId)>,
+    /// Orders in the order they ended without filling completely, with
+    /// when, for pruning.
+    ended_unfilled: VecDeque<(Timestamp, InternalOrderId)>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -58,7 +60,7 @@ impl OrderManager {
             orders: BTreeMap::new(),
             resting_order_ids_by_actor_instrument: BTreeMap::new(),
             open_ioc_ids_by_actor_instrument: BTreeMap::new(),
-            canceled: VecDeque::new(),
+            ended_unfilled: VecDeque::new(),
         }
     }
 
@@ -139,7 +141,7 @@ impl OrderManager {
         intents: impl IntoIterator<Item = OrderIntent>,
         timestamp: Timestamp,
     ) -> Result<Vec<OrderRequest>, OrderManagerError> {
-        self.prune_canceled(timestamp);
+        self.prune_ended_unfilled(timestamp);
         let mut requests = Vec::new();
         for intent in intents {
             match intent {
@@ -249,7 +251,7 @@ impl OrderManager {
                 .orders
                 .get_mut(&internal_order_id)
                 .ok_or_else(|| OrderManagerError::UnknownOrder(internal_order_id.clone()))?;
-            let was_canceled = order.status == OrderStatus::Canceled;
+            let was_ended_unfilled = is_pruned_status(order.status);
             let key = RestingOrderIndexKey::from_order(order);
             let was_resting = order.is_resting();
             let was_open_ioc = order.is_open_ioc();
@@ -290,8 +292,8 @@ impl OrderManager {
                 }
                 OrderEvent::Expired { timestamp, .. } => apply_expired(order, *timestamp)?,
             };
-            if !was_canceled && order.status == OrderStatus::Canceled {
-                self.canceled
+            if !was_ended_unfilled && is_pruned_status(order.status) {
+                self.ended_unfilled
                     .push_back((event.timestamp(), internal_order_id.clone()));
             }
 
@@ -311,18 +313,19 @@ impl OrderManager {
         Ok(changed.then_some(event))
     }
 
-    /// Drop orders canceled at least [`CANCELED_ORDER_RETENTION_NS`] before
-    /// `now`. A canceled order rests nowhere, so no index refers to it.
-    fn prune_canceled(&mut self, now: Timestamp) {
-        while let Some((canceled_at, _)) = self.canceled.front() {
-            if canceled_at.saturating_add(CANCELED_ORDER_RETENTION_NS) > now {
+    /// Drop orders that ended without filling completely at least
+    /// [`PRUNED_ORDER_RETENTION_NS`] before `now`. Such an order rests
+    /// nowhere, so no index refers to it.
+    fn prune_ended_unfilled(&mut self, now: Timestamp) {
+        while let Some((ended_at, _)) = self.ended_unfilled.front() {
+            if ended_at.saturating_add(PRUNED_ORDER_RETENTION_NS) > now {
                 break;
             }
-            let (_, internal_order_id) = self.canceled.pop_front().expect("front exists");
+            let (_, internal_order_id) = self.ended_unfilled.pop_front().expect("front exists");
             if self
                 .orders
                 .get(&internal_order_id)
-                .is_some_and(|order| order.status == OrderStatus::Canceled)
+                .is_some_and(|order| is_pruned_status(order.status))
             {
                 self.orders.remove(&internal_order_id);
             }
@@ -707,6 +710,15 @@ fn cancel_request(order: &LiveOrder, timestamp: Timestamp) -> CancelOrderRequest
         instrument: order.instrument.clone(),
         side: order.side,
     }
+}
+
+/// The terminal statuses an order is pruned from: it ended without filling
+/// completely. A `Filled` order is kept.
+fn is_pruned_status(status: OrderStatus) -> bool {
+    matches!(
+        status,
+        OrderStatus::Canceled | OrderStatus::Rejected | OrderStatus::Expired
+    )
 }
 
 fn resting_order_from_live_order(order: &LiveOrder) -> RestingOrder {

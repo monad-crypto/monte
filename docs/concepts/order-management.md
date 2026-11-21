@@ -91,13 +91,14 @@ ID.
 | Any open status but `PendingFill` | Expired | `Expired` |
 | `Canceled` | Fill | Stays `Canceled`; the fill still counts, up to the quantity the order never filled. |
 
-- A `Canceled` order is pruned from the order manager two minutes
-  (`CANCELED_ORDER_RETENTION_NS`) after its cancel, in market time, so a long
-  run does not keep every order it placed. A fill that arrives later than
-  that no longer matches it.
+- A `Canceled`, `Rejected`, or `Expired` order is pruned from the order
+  manager two minutes (`PRUNED_ORDER_RETENTION_NS`) after it reached that
+  state, in market time, so a long run does not keep every order it placed.
+  A fill that arrives for a canceled order later than that no longer
+  matches it.
 - A later event for a pruned order is ignored. An event for an order the
   manager never created is still an error.
-- Orders in the other terminal states are kept.
+- `Filled` orders are kept.
 
 ```mermaid
 stateDiagram-v2
