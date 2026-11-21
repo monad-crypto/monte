@@ -71,6 +71,7 @@ impl Default for ValidationRegistry {
                 "EMA",
                 "WeightedEMA",
                 "VolumeClockedEMA",
+                "BollingerBand",
                 "Expression",
                 "Accumulator",
                 "Hold",

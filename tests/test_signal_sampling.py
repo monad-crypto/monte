@@ -30,6 +30,7 @@ from algo_trading.fit_signals import CumulativeTradeVolumeFitSignal
 from algo_trading.signals import (
     Accumulator,
     BlockchainAttr,
+    BollingerBand,
     BookField,
     Cond,
     Constant,
@@ -725,6 +726,29 @@ class SignalSamplingSpecTests(unittest.TestCase):
         self.assertEqual(payload["length"], length.id)
         self.assertEqual(ema.dependencies(), [input_signal, weight, clock, length])
         self.assertEqual(ema.required_instruments, {"COINBASE.MONUSD"})
+
+    def test_bollinger_band_signal_serializes_dependencies(self) -> None:
+        input_signal = Midpoint("COINBASE.MONUSD")
+        clock = TimeClock(1)
+        length = Constant(20.0)
+        num_std = Constant(2.0)
+        band = BollingerBand(input_signal, clock, length, num_std, "percent_b")
+
+        payload = band.to_json()
+
+        self.assertEqual(payload["type"], "BollingerBand")
+        self.assertEqual(payload["input"], input_signal.id)
+        self.assertEqual(payload["clock"], clock.id)
+        self.assertEqual(payload["length"], length.id)
+        self.assertEqual(payload["num_std"], num_std.id)
+        self.assertEqual(payload["output"], "percent_b")
+        self.assertEqual(band.dependencies(), [input_signal, clock, length, num_std])
+        self.assertEqual(band.required_instruments, {"COINBASE.MONUSD"})
+        self.assertNotEqual(
+            band.id, BollingerBand(input_signal, clock, length, num_std, "upper").id
+        )
+        with self.assertRaisesRegex(ValueError, "output must be"):
+            BollingerBand(input_signal, clock, length, num_std, "width")
 
     def test_volume_clocked_ema_signal_serializes_dependencies(self) -> None:
         input_signal = TradeAttrImpulse("COINBASE.MONUSD", "price")

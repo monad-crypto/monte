@@ -1,5 +1,6 @@
 mod accumulator;
 mod blockchain_attr;
+mod bollinger_band;
 mod book_field;
 mod cond;
 mod constant;
@@ -23,6 +24,7 @@ mod weighted_ema;
 
 pub(crate) use accumulator::build_accumulator_signal;
 pub(crate) use blockchain_attr::build_blockchain_attr_signal;
+pub(crate) use bollinger_band::build_bollinger_band_signal;
 pub(crate) use book_field::build_book_field_signal;
 pub(crate) use cond::build_cond_signal;
 pub(crate) use constant::build_constant_signal;

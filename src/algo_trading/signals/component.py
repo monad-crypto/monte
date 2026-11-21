@@ -458,6 +458,83 @@ class WeightedEMA(Signal):
         )
 
 
+_BOLLINGER_BAND_OUTPUTS = ("middle", "upper", "lower", "percent_b")
+
+
+@dataclass(frozen=True)
+class BollingerBand(Signal):
+    """One output of exponentially weighted Bollinger bands on an explicit clock.
+
+    Samples ``input`` exactly when ``EMA(input, clock, length)`` would, so
+    ``output="middle"`` equals that EMA. ``upper`` and ``lower`` are the middle
+    plus and minus ``num_std`` exponentially weighted standard deviations, and
+    ``percent_b`` places the last sampled input within the band (0 at
+    ``lower``, 1 at ``upper``).
+    """
+
+    def __init__(
+        self,
+        input: Signal | Mapping[str, Any],
+        clock: Signal | Mapping[str, Any],
+        length: Signal | Mapping[str, Any],
+        num_std: Signal | Mapping[str, Any],
+        output: str,
+    ) -> None:
+        if output not in _BOLLINGER_BAND_OUTPUTS:
+            raise ValueError(
+                "output must be 'middle', 'upper', 'lower', or 'percent_b'"
+            )
+        super().__init__(
+            name="BollingerBand",
+            params={
+                "input": input,
+                "clock": clock,
+                "length": length,
+                "num_std": num_std,
+                "output": output,
+            },
+        )
+
+    @property
+    def input(self) -> Signal:
+        return self.params["input"]
+
+    @property
+    def clock(self) -> Signal:
+        return self.params["clock"]
+
+    @property
+    def length(self) -> Signal:
+        return self.params["length"]
+
+    @property
+    def num_std(self) -> Signal:
+        return self.params["num_std"]
+
+    @property
+    def output(self) -> str:
+        return str(self.params["output"])
+
+    def _readable_str(self) -> str:
+        return (
+            f"BollingerBand.{self.output}("
+            f"input={_readable_ref(self.input)}, "
+            f"length={_readable_ref(self.length)}, "
+            f"num_std={_readable_ref(self.num_std)}, "
+            f"clock={_readable_ref(self.clock)}"
+            ")"
+        )
+
+    @property
+    def required_instruments(self) -> set[str]:
+        return set.union(
+            *[
+                signal.required_instruments
+                for signal in [self.input, self.clock, self.length, self.num_std]
+            ]
+        )
+
+
 @dataclass(frozen=True)
 class VolumeClockedEMA(Signal):
     """Exponential moving average whose decay advances by observed volume."""
@@ -570,6 +647,7 @@ class LinearCombination(Signal):
 
 __all__ = [
     "Accumulator",
+    "BollingerBand",
     "Cond",
     "Constant",
     "EMA",

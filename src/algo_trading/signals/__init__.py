@@ -9,6 +9,7 @@ from .book import (
 )
 from .component import (
     Accumulator,
+    BollingerBand,
     Cond,
     Constant,
     EMA,
@@ -30,6 +31,7 @@ from .trade import TradeAttrImpulse, TradePacketAccumulatorImpulse
 __all__ = [
     "Accumulator",
     "BlockchainAttr",
+    "BollingerBand",
     "BookField",
     "Cond",
     "Constant",

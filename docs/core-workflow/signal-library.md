@@ -46,6 +46,7 @@ Start with the simplest object that can express the idea:
 | Snapshot latest value when a trigger fires | `Hold` |
 | Packet-local accumulation | `Accumulator` |
 | Periodic sampling or decay | `TimeClock` plus `EMA` |
+| Recent range or dispersion of a value, or where it sits in that range | `BollingerBand` (`upper`, `lower`, `percent_b`) on the same clock as an `EMA` |
 
 ## Validity As A First-Class Output
 

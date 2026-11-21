@@ -57,6 +57,7 @@ Composition Signals:
 - `Now`: timestamp of the packet or clock event being applied.
 - `WeightedEMA`: weighted average on a signal clock.
 - `VolumeClockedEMA`: average with volume-based decay.
+- `BollingerBand`: exponentially weighted Bollinger bands on a signal clock.
 - `Accumulator`: rolling sum that snapshots an input at the pre-reset
   end-of-packet boundary when a snap signal is nonzero.
 - `Hold`: stores the latest input value observed when an update signal is
@@ -125,6 +126,7 @@ The signal resets during after-packet cleanup.
 | `EMA` | `input`<br>`clock`<br>`length` | parameters are signal ids | Updates only when `clock` is valid and nonzero.<br>Uses `length = max(length, 2.0)` and `alpha = 2.0 / (length + 1.0)`.<br>The first valid clocked input initializes the EMA.<br>Later updates emit `alpha * input + (1.0 - alpha) * previous`. |
 | `WeightedEMA` | `input`<br>`weight`<br>`clock`<br>`length` | parameters are signal ids<br>`weight` must be non-negative when sampled | Updates only when `clock` is valid and nonzero.<br>Maintains decayed `input * weight` and decayed `weight` using the same EMA alpha as `EMA`, then emits their ratio.<br>Useful for size-weighted recent trade price, e.g. `input=trade_price`, `weight=trade_quantity`. |
 | `VolumeClockedEMA` | `input`<br>`weight`<br>`half_life` | parameters are signal ids<br>`weight` must be non-negative when sampled<br>`half_life` must be positive when sampled | Updates only when `weight` is valid, finite, and positive.<br>Uses `alpha = 1.0 - 2.0^(-weight / half_life)`, then emits `alpha * input + (1.0 - alpha) * previous`.<br>`half_life` is measured in the same units as `weight`, so a single large update has the same effect as many same-price smaller updates with the same total volume. |
+| `BollingerBand` | `input`<br>`clock`<br>`length`<br>`num_std`<br>`output` | `input`, `clock`, `length`, `num_std` are signal ids<br>`output`: `middle`, `upper`, `lower`, `percent_b`<br>`num_std` must be non-negative when read | Samples `input` exactly when `EMA` with the same `input`, `clock`, and `length` would, with the same alpha, so `middle` equals that `EMA`.<br>Also tracks the exponentially weighted variance: on each sample, `diff = input - previous_mean`, `variance = (1 - alpha) * (variance + alpha * diff^2)`. The first sample sets the variance to `0`, so the band starts narrow and widens over roughly `length` samples.<br>`upper`/`lower` emit `middle ± num_std * sqrt(variance)`; `percent_b` emits `(input - lower) / (upper - lower)` for the last sampled input (`0` at `lower`, `1` at `upper`) and is invalid while the band has zero width.<br>A clocked update with `input` or `length` invalid invalidates the output and restarts from the next valid sample. `middle` ignores `num_std`; an invalid or negative `num_std` invalidates the other outputs.<br>Each `output` is its own Signal with its own state. |
 | `LinearCombination` | `weights`<br>`signals` | `weights` and `signals` must have the same length | Emits `sum(weights[i] * signals[i])`.<br>Invalid if any dependency is invalid. |
 
 ## Expression Syntax
@@ -183,6 +185,7 @@ Signals that depend on other signals declare signal dependencies:
 - `EMA`
 - `WeightedEMA`
 - `VolumeClockedEMA`
+- `BollingerBand`
 - `LinearCombination`
 
 How subscriptions and dependencies differ is in
