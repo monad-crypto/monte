@@ -20,7 +20,6 @@ would, so replay, signal sampling, and simulation read it like live recording.
 - [Crystal](#crystal)
   - [Configuration](#configuration)
   - [Recording](#recording)
-  - [Archive layout and resuming](#archive-layout-and-resuming)
   - [Replay and limits](#replay-and-limits)
   - [Implementation and validation](#implementation-and-validation)
 - [References](#references)
@@ -359,17 +358,20 @@ hash (EIP-1898) and `eth_getLogs`.
 
 ### Recording
 
-- The router receives all calls and log filters. Book snapshots walk the
-  on-chain order queues, so backfills need state for historical blocks.
-- Crystal runs on the shared
-  [on-chain recorder engine](../../crates/market_data/SPEC.md#on-chain-recording-engine):
-  one incremental and one snapshot file per market per UTC-aligned
-  `SEGMENT_SECONDS` window (default 900) in both modes, with a book snapshot
-  every minute.
-- `BATCH_BLOCKS` (default 100; the RPC rejects much larger `eth_getLogs`
-  spans) only sets the request size.
+Crystal runs on the shared on-chain engine, so windows, book snapshots,
+resume, the spool, the live stream, and the general backfill advice
+(parallel runs, RPC retries, `.partial` files) are as in
+[Recording](../architecture/recording.md#on-chain-backfill-notes) and the
+[on-chain engine spec](../../crates/market_data/SPEC.md#on-chain-recording-engine).
+What is specific to Crystal:
 
-Bounded backfill:
+- The router receives all calls and log filters. Book snapshots walk the
+  on-chain order queues, so backfills need state for historical blocks, and
+  every restart re-seeds by walking the chain at the newest snapshot's block.
+- The RPC rejects `eth_getLogs` spans much larger than the default
+  `BATCH_BLOCKS` of 100.
+
+Bounded backfill (`END_BLOCK` is inclusive and must already be finalized):
 
 ```sh
 echo '{"instruments": [{"market_address": "0x39fAE95717cfD4bdA22317F1c124660A166b6BEc"}]}' \
@@ -381,47 +383,17 @@ START_BLOCK=100000 END_BLOCK=199999 \
 cargo run --release -p algo-mm-market-data-recorder --bin crystal_recorder
 ```
 
-- `END_BLOCK` is inclusive and must already be finalized.
-- A bounded run never publishes to the live stream.
-- `MARKET_DATA_SEGMENT_SPOOL` is required. Set it to `none` (and register the
-  files afterwards) if the per-file uploader would be too slow; leaving it
-  unset is an error.
-- To split a long backfill into parallel runs whose files join without gaps,
-  start each run at the first block of a window and end it at the last block
-  of a window.
-- The RPC client retries what a provider recovers from on its own: HTTP 429,
-  any 5xx, and transport faults, backing off from 250ms to 32s over nine
-  attempts with jitter, logged as `rpc <method>: ...; retrying in ...`. A 4xx
-  or a JSON-RPC error (`block range too large`, bad params) is not retried,
-  because it would fail the same way forever.
-- A bounded run that still dies restarts from `START_BLOCK` rather than
-  resuming, so prefer follow mode when catching up a long range.
+`MARKET_DATA_SEGMENT_SPOOL` is required. Set it to `none` (and register the
+files afterwards) if the per-file uploader would be too slow.
 
-Live recording (follow mode):
+Follow mode: omit `END_BLOCK` and set `RPC_WEBSOCKET_URL` (or
+`CRYSTAL_RPC_WS_URL`), so each block is recorded as soon as it is finalized
+(about 0.65 s after proposal). The live stream is
+`md.crystal.<symbol>.default`, for example `md.crystal.monusdc.default`.
 
-- Omit `END_BLOCK`, and set `RPC_WEBSOCKET_URL` (or `CRYSTAL_RPC_WS_URL`) so
-  each block is recorded as soon as it is finalized (about 0.65s after
-  proposal).
-- There is no checkpoint file. Recording resumes by walking the chain at the
-  block of the archive's newest book snapshot, keeps the current window in
-  memory, and publishes it when the window closes.
-- The live stream (`md.crystal.<symbol>.default`, for example
-  `md.crystal.monusdc.default`) starts once it has caught up.
-- `START_BLOCK` (default: the finalized head) applies only when nothing is
-  archived yet; otherwise recording resumes from the archive, even when that
-  is behind `START_BLOCK`.
-
-### Archive layout and resuming
-
-- Files are stored under `crystal/incremental/<market_address>/YYYY/MM/DD/`
-  and `crystal/snapshot/<market_address>/YYYY/MM/DD/`; see the
-  [Crystal recorder spec](../../crates/market_data/SPEC.md#crystal-recorder-behavior).
-- Publication does not overwrite existing files. A failed write can leave a
-  hidden `.partial` file; inspect it before removing it and retrying.
-- With `MARKET_DATA_SEGMENT_SPOOL` set, each published file is announced to
-  the segment spool. Spool ingestion names the market from each segment's
-  `market_definition` header and registers
-  `incremental` and `snapshot` segments for upload.
+Segments are stored under `crystal/incremental/<market_address>/YYYY/MM/DD/`
+and `crystal/snapshot/<market_address>/YYYY/MM/DD/`; see the
+[Crystal recorder spec](../../crates/market_data/SPEC.md#crystal-recorder-behavior).
 
 ### Replay and limits
 

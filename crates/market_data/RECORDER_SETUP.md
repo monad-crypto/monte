@@ -11,6 +11,7 @@ Live-only venues:
 - Coinbase
 - HelloTrade
 - Hyperliquid
+- Kraken
 - Lighter
 - OKX
 
@@ -47,6 +48,10 @@ An independent recording can supply the missing data.
 The rotating WebSocket recorders and Databento use this contract.
 The on-chain venues use the shared
 [on-chain recording engine](SPEC.md#on-chain-recording-engine) instead.
+HelloTrade writes through its own archive writer, which does not yet
+finalize a crashed run's open file on start (run the finalizer below) and
+starts its first file at its first event. Why the contract is shaped this
+way is in [Recording](../../docs/architecture/recording.md).
 
 Each rotating writer:
 
@@ -136,9 +141,10 @@ Notes:
   `MARKET_DATA_CONFIG_REFRESH_SECONDS` or `CONFIG_REFRESH_SECONDS` to tune that
   check interval, or set it to `0` to disable refresh. Refresh adds newly
   configured markets that the recorded instruments name to the running
-  websocket subscription and opens matching recorders. Changing
-  `MARKET_DATA_RECORDED_INSTRUMENTS` takes a restart. Removing markets or changing websocket/depth settings still requires
-  a restart.
+  websocket subscription and opens matching recorders, so adding an entry to
+  the recorded instruments file needs no restart. Pointing
+  `MARKET_DATA_RECORDED_INSTRUMENTS` at a different file, removing markets,
+  or changing websocket or depth settings still takes a restart.
 - `AVRO_CODEC` defaults to `zstandard`. Every recorder accepts `zstandard`,
   `zstd`, `deflate`, and `null`.
 - `AVRO_ZSTD_LEVEL` sets the zstandard level, 1 to 22; unset uses zstd's
@@ -878,5 +884,5 @@ Before relying on a live-only recording for research or replay:
   being recorded.
 - Optionally run the finalizer with `--dry-run --unfinalized-only` and confirm it
   reports no unexpected recoveries. This is an audit, not a required step for normal recordings.
-- Confirm the strategy/replay config uses the same canonical symbols as the
-  venue market-data config.
+- Confirm the strategy and replay configs use the instrument IDs the
+  recorder names in its segments' `market_definition` headers.

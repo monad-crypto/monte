@@ -67,6 +67,8 @@
 
 ## New Market Data Sources
 
+- Read `docs/architecture/recording.md` first: it explains the model behind
+  the rules below.
 - Every recorder, and every backfill path for it, must write one segment per
   instrument and stream per UTC-aligned 15-minute window (`SEGMENT_SECONDS=900`,
   the production setting for every service). Request batching, polling

@@ -39,6 +39,8 @@ How the system works, layer by layer from market data up to orders.
 - **Market data**
   - [Market Data](concepts/market-data.md): what each venue sends and the
     corrections applied to a book.
+  - [Recording](architecture/recording.md): how recorders write segments and
+    the live stream, and the contract every recorder keeps.
   - [Market Data Feeds](architecture/market-data-feeds.md): how a feed is
     seeded, maintained, and recovered.
   - [Feed Validity](architecture/feed-validity.md): every way a feed becomes
@@ -103,6 +105,8 @@ How the system works, layer by layer from market data up to orders.
     and startup checks.
   - [Tracking Production Strategies](operations/strategy-repo.md)
 - Market data operations:
+  - [Live Recording Setup](../crates/market_data/RECORDER_SETUP.md): recorder
+    environment, per-venue settings, supervision, and repair.
   - [Data Dashboard](operations/dashboard.md)
   - [Market Stats](operations/market-stats.md)
   - [Data Backfill](operations/data-backfill.md)
@@ -114,5 +118,7 @@ How the system works, layer by layer from market data up to orders.
 - [Config Schema](reference/config-schema.md)
 - [Instruments](reference/instruments.md)
 - [Instrument Metadata](reference/instrument-metadata.md)
+- [Market Data Storage And Replay Spec](../crates/market_data/SPEC.md): wire
+  formats, segment schemas, and the on-chain recording engine.
 - [Binance Streams](reference/binance-streams.md): every field on the Binance
   streams and which the recorder keeps.

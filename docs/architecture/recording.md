@@ -1,0 +1,198 @@
+# Recording
+
+How recorders turn venue data into segments and the live stream, and the
+contract every recorder keeps so replay, the segment index, and live
+consumers can trust what it wrote. This is the model; the detail lives in:
+
+- [Live recording setup](../../crates/market_data/RECORDER_SETUP.md): the
+  websocket recorders' contract, environment, per-venue settings, smoke
+  tests, supervision, and repair.
+- [Market data storage and replay spec](../../crates/market_data/SPEC.md):
+  the shared on-chain recording engine and each on-chain venue's storage.
+- [Data Backfill](../operations/data-backfill.md): bounded runs over a past
+  range.
+
+## Contents
+
+- [Kinds Of Recorder](#kinds-of-recorder)
+- [What Every Recorder Writes](#what-every-recorder-writes)
+- [Windows And Segments](#windows-and-segments)
+- [Book Images](#book-images)
+- [Restarts And Crashes](#restarts-and-crashes)
+- [Connections](#connections)
+- [The Live Stream](#the-live-stream)
+- [On-chain Backfill Notes](#on-chain-backfill-notes)
+- [Known Gaps](#known-gaps)
+
+## Kinds Of Recorder
+
+Each venue has one recorder binary in `crates/market_data_recorder`, run as
+one service unit (one per category for Binance, Bybit, and OKX).
+
+| Kind | Venues | Writer | Can re-fetch the past |
+| --- | --- | --- | --- |
+| Websocket, level-based | Binance, Bybit, Coinbase, Hyperliquid, Kraken, Lighter, OKX | `RotatingAvroWriter` | No: a stopped recorder leaves a gap |
+| Websocket, level-based | HelloTrade | Its own archive writer | No |
+| Market-data API | Databento | `RotatingAvroWriter`; `databento_backfill` for history | Yes, through the historical API |
+| On-chain, order-by-order | Crystal, KURU2, Perpl, Drake | The shared on-chain engine (`OnchainVenue`) | Yes, from chain logs |
+
+Whether a venue can re-fetch the past is the main difference between the
+kinds: it decides how restarts work, whether a gap is permanent, and whether
+the venue can be backfilled. Kuru is retired and no longer recorded; its
+recorder remains because the checked-in Kuru fixtures are reproduced with it.
+
+A new on-chain (EVM log) venue implements `OnchainVenue` in
+`crates/market_data/src/onchain/` rather than a new recording loop. The engine
+provides finality, windows, snapshots, resume, the spool, and the live stream.
+
+## What Every Recorder Writes
+
+- **Segments** under `MARKET_DATA_ROOT`, one per instrument, stream, and
+  window, as Avro:
+  `<venue>/[<category>/]<stream>/<market directory>/YYYY/MM/DD/<start>_<end>.avro`.
+  Stream directory names differ by venue (`events`; `incremental` and
+  `snapshot`; `order_events` and `orderbook_snapshots`) and are not renamed.
+- **A market definition** in every segment's header (`market_definition`):
+  what reading the recording needs. The recorder resolves it from the venue
+  at startup, for only the instruments its recorded instruments file
+  (`MARKET_DATA_RECORDED_INSTRUMENTS`) lists. See
+  [Market Definitions](market-definitions.md).
+- **A spool event** for every finalized segment, in
+  `MARKET_DATA_SEGMENT_SPOOL`: a small JSON file naming the segment and its
+  window. Spool ingest registers it in the segment index and upload copies it
+  to object storage; see [Segment Index](segment-index.md). The variable is
+  required so a misconfigured recorder fails at startup rather than recording
+  into a tree nothing registers; `none` opts out, for tests and smoke runs.
+- **The live stream**, when a NATS URL is set: normalized envelopes on Core
+  NATS. See [The Live Stream](#the-live-stream).
+
+Each recorder takes an exclusive lock (`.writer.lock`) on its venue's
+directory, so a second recorder or backfill on the same tree fails at start.
+A one-category recorder locks the venue shared and its category exclusively.
+
+## Windows And Segments
+
+A window is a UTC-aligned `SEGMENT_SECONDS` range (900, every service in
+production): `:00`, `:15`, `:30`, `:45`. Every segment covers at most one
+window.
+
+- Batching, polling, catch-up, and restarts never move a segment boundary.
+  A recorder buffers or appends until the window closes.
+- Only the first window of a run is partial. A websocket recorder's first
+  segment starts when it started recording; an on-chain recorder's starts at
+  its first block.
+- A segment's end in its name is the window end, or for the last segment of
+  a run, when the recorder stopped. A segment never claims coverage it does
+  not have, so a gap in the data shows as a gap in the names.
+
+Websocket recorders write the open window to `<start>.avro` on a background
+thread and rename it `<start>_<end>.avro` when the window closes or the
+recorder stops. On-chain recorders buffer the window in memory and publish
+its files complete, through a hidden `.partial` file, when the first block at
+or past the window end is processed. They never overwrite an existing
+segment.
+
+## Book Images
+
+Replay seeds a book from the newest image at or before its start, then
+applies the events after it. How often a recorder writes an image therefore
+decides how close to an arbitrary start replay can begin with a complete
+book.
+
+- **Order-by-order venues** (on-chain) must write a full book snapshot every
+  minute, in their own snapshot stream (so also one segment per window), plus
+  one when a run starts or a market joins. Without one, an order-keyed book
+  cannot be rebuilt from events alone.
+- **Binance (diff stream), Bybit, and Kraken** recorders keep the book and
+  write an image of it every minute into the event stream.
+- **Hyperliquid, Databento, and HelloTrade** receive a full top-N book on
+  every book message, so every message is an image.
+- **Coinbase, OKX, and Lighter** send one snapshot, on subscribe. Replay
+  builds their books from level updates and holds them invalid until enough
+  have arrived.
+
+The per-venue seeding rules and how long each takes are in
+[Market Data Feeds](market-data-feeds.md).
+
+## Restarts And Crashes
+
+Recorders finalize their open segments on SIGINT and SIGTERM. Generated units
+stop recorders with SIGINT and allow 60 seconds before killing them.
+
+- **A venue that cannot re-fetch** (websocket): a restart mid-window does not
+  resume the earlier file. The earlier segment ends where that run stopped,
+  and the new one starts where the restart began, so the missing span shows
+  in the names. On start, the recorder finalizes any `<start>.avro` a crashed
+  run left open, named for its last readable row; a torn last block is
+  dropped and a file with no rows is removed.
+- **A venue that can re-fetch** (on-chain): nothing is open on disk, so there
+  is nothing to finalize. A restart reads where each market's archive ends
+  from the segment names, re-seeds each book from its newest book snapshot
+  (from the archive, or by walking the chain at that snapshot's block), and
+  re-records the open window into its single segment. There is no checkpoint
+  file, except Perpl's expired-order metadata. Details are under "Resume" in
+  the [on-chain engine spec](../../crates/market_data/SPEC.md#on-chain-recording-engine).
+
+## Connections
+
+A websocket recorder exits with an error whenever its connection ends,
+including on a Close frame, and the service manager restarts it. Silently
+reconnecting would hide a gap that the segment names should show.
+
+Each connection gets its own process. Binance, Bybit, and OKX once ran spot
+and perp in one process: a category whose connection ended went unrecorded
+while the other kept the process alive. They now run one unit per category
+(`<VENUE>_CATEGORY`).
+
+On-chain recorders follow finalized blocks over a websocket and reconnect
+with backoff when it drops, then catch up the finalized head over RPC. Chain
+data can be re-fetched, so a reconnect loses nothing.
+
+## The Live Stream
+
+A recorder with `MARKET_DATA_NATS_URL` (or `NATS_URL`) set publishes each
+normalized message as an envelope on Core NATS, subject
+`md.<venue>.<instrument>.default` (lowercased). The envelope's format and
+consumers are in [Live Deployment Design](live-deployment-design.md).
+
+- Every update must come off the live stream exactly as replay builds it
+  from the segment, so research and production see the same data.
+- Each envelope carries a `publisher_sequence` per instrument. A consumer
+  reads a hole in the sequence as lost messages and holds its feed invalid;
+  see [Feed Validity](feed-validity.md). A recorder therefore publishes every
+  envelope it numbers, even one whose message normalizes to no updates.
+- On-chain recorders publish only in follow mode, once caught up, starting
+  with a book snapshot of every market. Bounded runs never publish.
+
+The invariants a recorder's output must satisfy are in
+[Market Data Correctness](market-data-correctness.md).
+
+## On-chain Backfill Notes
+
+These apply to every on-chain recorder run with `END_BLOCK`:
+
+- To split a long backfill into parallel runs whose segments join without
+  gaps, start each run at the first block of a window and end it at the last
+  block of a window. A run whose `END_BLOCK` falls partway through a window
+  leaves that window unwritten.
+- A bounded run that dies restarts from `START_BLOCK` rather than resuming,
+  so prefer follow mode to catch up a long range.
+- The RPC client retries what a provider recovers from on its own (HTTP 429,
+  any 5xx, transport faults), backing off from 250 ms to 32 s over nine
+  attempts. A 4xx or JSON-RPC error, such as `block range too large`, is not
+  retried. `BATCH_BLOCKS` (default 100) sets the `eth_getLogs` span.
+- A failed publish can leave a hidden `.partial` file. Inspect it before
+  removing it and retrying.
+
+## Known Gaps
+
+Where recorders do not yet meet the contract above:
+
+- HelloTrade's own archive writer does not finalize a crashed run's open
+  segment on start (the finalizer binary in
+  [Live recording setup](../../crates/market_data/RECORDER_SETUP.md#finalizer-and-repair)
+  does), and starts its first segment at its first event rather than when
+  recording started.
+- Live publishing is best-effort: when its queue (8,192 envelopes,
+  `MARKET_DATA_NATS_QUEUE_CAPACITY`) is full or NATS is disconnected, it drops
+  an envelope after numbering it, which consumers see as a sequence hole.
