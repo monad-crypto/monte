@@ -1,4 +1,10 @@
-#![doc = include_str!("../README.md")]
+//! The exchange simulator used by strategy simulation. It consumes the same
+//! normalized market-data packets as live code and emits the same normalized
+//! order events as a live venue adapter: accepts, rejects, cancels, and fills.
+//! It is deterministic for a fixed market-data input, simulator config,
+//! strategy config, and software version.
+//!
+//! The queue and fill rules are in `docs/concepts/simulator-fill-model.md`.
 
 mod config;
 mod csv;
