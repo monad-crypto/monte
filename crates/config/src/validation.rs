@@ -46,6 +46,10 @@ impl ValidationRegistry {
         self.signal_types.contains(signal_type)
     }
 
+    pub fn signal_types(&self) -> impl Iterator<Item = &str> {
+        self.signal_types.iter().map(String::as_str)
+    }
+
     pub fn contains_actor_type(&self, actor_type: &str) -> bool {
         self.actor_types.contains(actor_type)
     }

@@ -15,7 +15,7 @@
   `on_after_packet`.
 - **Compute from elapsed time, never per callback,** or signal sampling and
   the strategy diverge.
-- **Done means:** registered in `SignalRegistry`, a Python wrapper with
+- **Done means:** registered in `SignalRegistry` and `ValidationRegistry`, a Python wrapper with
   deterministic IDs, documented in [Signal Types](../reference/signal-types.md),
   Rust unit tests, and a signal sampling test of at least 200 rows with market
   context columns.
@@ -243,7 +243,11 @@ fn on_before_end_of_packet(&mut self, ctx: &SignalContext) -> SignalUpdate {
 ## Checklist
 
 1. Add the implementation under `crates/signals/src/signals/`.
-2. Register the constructor in `SignalRegistry`.
+2. Register the type name in both `SignalRegistry::with_builtins()`
+   (`crates/signals/src/lib.rs`), which builds the Signal, and
+   `ValidationRegistry::default()` (`crates/config/src/validation.rs`),
+   which validates every signal sampling and strategy config.
+   `every_built_in_signal_type_passes_config_validation` fails if they differ.
 3. Parse every Signal-ID parameter into `dependencies()`, store each one the
    Signal reads as a `Dependency`, and resolve them in
    `resolve_dependencies()`.
