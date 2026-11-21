@@ -96,6 +96,8 @@ In `secrets.env`:
 | `KURU2_ADDITIONAL_TRADING_KEYS` | none | `relay` only. Extra trading keys for the same account, comma-separated, each onboarded like the first. Each adds one call in flight; useful up to about the number of order groups the strategy updates independently. |
 | `KURU_RELAY_URL` | By chain | Relay's base URL: mainnet for chain 143, testnet for 10143. |
 | `KURU_RELAY_DEADLINE_SECS` | 10 | How long a signed intent stays valid. |
+| `KURU_CHAIN_ID` | From the RPC (`eth_chainId`) | Chain to sign for; also picks the Relay URL and Kuru deployment. |
+| `KURU_RECEIPT_POLL_LIMIT` | 256 | Most pending receipts polled per round. |
 | `KURU2_PACKED_BASE_GAS` | 420,000 | `direct` only. Gas limit of a packed call, plus the next per order. |
 | `KURU2_PACKED_OP_GAS` | 100,000 | `direct` only. Added gas per order in a packed call. |
 | `KURU2_IOC_GAS` | 600,000 | `direct` only. Gas limit of an IOC. |
