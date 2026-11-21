@@ -15,10 +15,10 @@
   `on_after_packet`.
 - **Compute from elapsed time, never per callback,** or signal sampling and
   the strategy diverge.
-- **Done means:** registered in `SignalRegistry` and `ValidationRegistry`, a Python wrapper with
-  deterministic IDs, documented in [Signal Types](../reference/signal-types.md),
-  Rust unit tests, and a signal sampling test of at least 200 rows with market
-  context columns.
+- **Done means:** registered in `SignalRegistry` and `ValidationRegistry`, a
+  Python wrapper with deterministic IDs, documented in
+  [Signal Types](../reference/signal-types.md), Rust unit tests, and a signal
+  sampling test of at least 200 rows with market context columns.
 
 Read [Signals](../concepts/signals.md) first. Callback rules:
 [Signal Callbacks](../concepts/signal-callbacks.md). Samplers and specs:
@@ -26,13 +26,32 @@ Read [Signals](../concepts/signals.md) first. Callback rules:
 
 ## Contents
 
+- [Setup](#setup)
 - [When To Write One](#when-to-write-one)
 - [Rust Shape](#rust-shape)
 - [Dependencies](#dependencies)
+- [Python Wrapper](#python-wrapper)
 - [Practical Patterns](#practical-patterns)
 - [Common Mistakes](#common-mistakes)
 - [Checklist](#checklist)
 - [Testing](#testing)
+
+## Setup
+
+Signal work runs entirely on your machine; no server, database, or recorded
+archive is needed. Tests replay checked-in data under
+`tests/fixtures/market_data/`.
+
+- Rust 1.95 or newer (`rust-version` in `Cargo.toml`).
+- Python 3.10 or newer (CI uses 3.12). The test suite needs only the standard
+  library.
+
+```sh
+cargo test -p algo-mm-signals          # Rust unit tests while iterating
+PYTHONPATH=src python3 -m unittest discover -s tests -p 'test_*signal_sampling*.py'
+```
+
+Before a PR, run both full suites; see [Testing](testing.md#suites).
 
 ## When To Write One
 
@@ -67,8 +86,12 @@ Every other method has a default: no subscriptions, and callbacks that return
 [Choosing The Right Callback](../concepts/signal-callbacks.md#choosing-the-right-callback)).
 
 Most Signals also store parsed config fields, subscription lists, and the
-current value and validity. The constructor reads a `SignalConfig`, validates
-required fields, and returns `Box<dyn Signal>`.
+current value and validity. The constructor has the signature
+`fn build_<name>_signal(config: &SignalConfig) -> Result<Box<dyn Signal>, BuildError>`;
+it reads the ID with `required_id(config)?` and validates every required
+field. To use the `set_number_and_validity` helper shown below, implement
+`MutableSignalState` (`value_mut()` and `valid_mut()`) for your struct, as
+`ema.rs` does.
 
 For a compact stateful example, see
 [`crates/signals/src/signals/ema.rs`](../../crates/signals/src/signals/ema.rs).
@@ -108,6 +131,37 @@ Then read inputs in callbacks with:
 - `ctx.dependency_snapshot(&self.input)`: the full `SignalValue`, for
   non-numeric values.
 - `ctx.dependency_is_valid(&self.input)`: validity alone.
+
+For a parameter holding a list of Signal IDs, as in `LinearCombination`, use
+`required_signal_id_array_param`.
+
+## Python Wrapper
+
+Add a `Signal` subclass in the domain module under `src/algo_trading/signals/`
+(`book.py`, `trade.py`, `market_update.py`, or `component.py` for building
+blocks), and export it from `src/algo_trading/signals/__init__.py`:
+
+```python
+@dataclass(frozen=True)
+class MySignal(Signal):
+    def __init__(self, instrument: str, input: Signal, window_s: float) -> None:
+        super().__init__(
+            name="MySignal",  # exactly the string registered in Rust
+            params={"instrument": instrument, "input": input, "window_s": window_s},
+        )
+```
+
+- `name` becomes the config `type` and the ID prefix; config validation
+  rejects an ID whose prefix differs from its type.
+- Each `params` key must match a constructor keyword argument:
+  `deserialize_signal` rebuilds the wrapper with `MySignal(**params)`.
+- Pass Signal inputs as `Signal` objects. They serialize as ID references, and
+  the spec includes their definitions automatically.
+- Name the instrument parameter `instrument`. Signal sampling infers its
+  `feeds` from that key; under any other name, override
+  `required_instruments`, or the feed is silently left out of replay.
+- The ID is `{name}:{first 16 hex of sha256(sorted params JSON)}`; see
+  [Signal Types](../reference/signal-types.md).
 
 ## Practical Patterns
 
@@ -242,7 +296,9 @@ fn on_before_end_of_packet(&mut self, ctx: &SignalContext) -> SignalUpdate {
 
 ## Checklist
 
-1. Add the implementation under `crates/signals/src/signals/`.
+1. Add the implementation under `crates/signals/src/signals/<name>.rs`, and
+   declare it in `crates/signals/src/signals/mod.rs`:
+   `mod <name>;` and `pub(crate) use <name>::build_<name>_signal;`.
 2. Register the type name in both `SignalRegistry::with_builtins()`
    (`crates/signals/src/lib.rs`), which builds the Signal, and
    `ValidationRegistry::default()` (`crates/config/src/validation.rs`),
@@ -253,7 +309,8 @@ fn on_before_end_of_packet(&mut self, ctx: &SignalContext) -> SignalUpdate {
    `resolve_dependencies()`.
 4. Add feed or packet subscriptions only for callbacks the Signal needs.
 5. Return precise `SignalUpdate` flags whenever value or validity changes.
-6. Add a Python wrapper that emits deterministic config and IDs.
+6. Add a [Python wrapper](#python-wrapper) that emits deterministic config
+   and IDs.
 7. Document its parameters and behavior in
    [Signal Types](../reference/signal-types.md).
 8. Add tests (below).
@@ -262,16 +319,27 @@ fn on_before_end_of_packet(&mut self, ctx: &SignalContext) -> SignalUpdate {
 
 - Rust unit tests for value updates, validity-only changes, and callback
   timing: market-update callbacks, end-of-packet behavior, and after-packet
-  cleanup, for whichever phases the Signal uses.
-- A signal sampling test (`tests/test_*signal_sampling*.py`), per
-  [AGENTS.md](../../AGENTS.md) "New Signals":
-  - at least 200 rows, sampled at interesting points in time.
-  - `TradeSampler(intra_packet=True)` to inspect individual trades, or
-    `EOPSignalSampler` to inspect packet-final behavior. An `Expression` such
-    as `signal > X` can sample only meaningful changes.
-  - market context columns: `BookField(instrument, side, field, 0)` for best
-    bid price and quantity and best ask quantity and price, plus
-    `TradeAttrImpulse(signed_quantity)` and `TradeAttrImpulse(price)`.
+  cleanup, for whichever phases the Signal uses. Put them in a
+  `#[cfg(test)] mod tests` at the bottom of your file, built with
+  `crate::test_support::{signal_config, apply_book}` as in `ema.rs`.
+- A signal sampling test, `tests/test_<name>_signal_sampling.py`, per
+  [AGENTS.md](../../AGENTS.md) "New Signals". Start from
+  `tests/test_now_signal_sampling.py`:
+  - run with `env={"MARKET_DATA_ROOT": FIXTURES / "market_data"}` over a
+    window already checked in there.
+  - regenerate with `REGENERATE_SIGNAL_SAMPLING_FIXTURES=1`, and add the file
+    to that row in [Testing](testing.md#regenerating).
+  - at least 200 rows, sampled at interesting points in time; assert
+    `len(rows) >= 200`.
+  - `TradeSampler(instrument, intra_packet=True)` to inspect individual
+    trades, or `EOPSignalSampler` for packet-final behavior. An `Expression`
+    such as `signal > X` can sample only meaningful changes.
+  - market context columns: `BookField(instrument, "bid", "price", 0)`,
+    `BookField(instrument, "bid", "quantity", 0)`,
+    `BookField(instrument, "ask", "quantity", 0)`,
+    `BookField(instrument, "ask", "price", 0)`,
+    `TradeAttrImpulse(instrument, "signed_quantity")`, and
+    `TradeAttrImpulse(instrument, "price")`.
 - Review every fixture difference.
 - Before changing an existing Signal or venue parser, check its signal
   sampling coverage. If it is missing, add it and commit it before the

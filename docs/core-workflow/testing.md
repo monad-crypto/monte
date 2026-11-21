@@ -99,6 +99,8 @@ has the equivalent for a new feed.
 ### Regenerating
 
 There is no single switch: each file reads its own environment variable.
+A new signal sampling test should read
+`REGENERATE_SIGNAL_SAMPLING_FIXTURES=1` and join its row below.
 
 | Variable | Test files |
 | --- | --- |
