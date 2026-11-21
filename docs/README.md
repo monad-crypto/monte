@@ -57,14 +57,12 @@ How the system works, layer by layer from market data up to orders.
     - [Signal Callbacks](concepts/signal-callbacks.md): which callback a
       Signal implements, and when each runs.
 - **Strategies and orders**
-  - [Strategies](concepts/strategies/README.md): position, PnL monitor, and
-    the strategy state machine.
+  - [Strategies](concepts/strategies/README.md): position, PnL monitor, the
+    strategy state machine, and how orders flow.
     - [Strategy Config](concepts/strategies/config.md): every key, feed
       settings, and a two-instrument example.
   - [Actors](concepts/actors/README.md): how `Quoter` and `Aggressor` price and size
     orders.
-  - [Order Management](concepts/order-management.md): order IDs, states,
-    modifies, and rejects.
   - [Execution And Simulator Semantics](concepts/execution-and-simulator-semantics.md):
     how the simulator answers orders and models latency.
     - [Simulator Fill Model](concepts/simulator-fill-model/README.md): queue
@@ -160,6 +158,15 @@ and signal work does not need these.
   formats, segment schemas, and the on-chain recording engine.
   - [Binance Streams](reference/binance-streams.md): every field on the
     Binance streams and which the recorder keeps.
+
+## Strategy Internals
+
+For debugging order behavior or changing the order manager. The
+[Strategies](concepts/strategies/README.md#orders) page has the summary a
+strategy author needs.
+
+- [Order Management](concepts/order-management.md): every order state and
+  transition, one cancel in flight, modifies, and the reject policy.
 
 ## Analysis
 

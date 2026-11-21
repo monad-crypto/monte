@@ -16,6 +16,7 @@ What a Strategy is, how it tracks position and PnL, and its state machine
 - [Position Model](#position-model)
 - [PnL Monitor](#pnl-monitor)
 - [Strategy State Machine](#strategy-state-machine)
+- [Orders](#orders)
 
 ## Overview
 
@@ -163,3 +164,27 @@ stateDiagram-v2
     ReducePositionPaused --> ReducePosition: PnL mark valid for resume delay
     Stopped --> Normal: manual reset
 ```
+
+## Orders
+
+The order manager owns every order a Strategy sends, the same way in live
+trading, shadow trading, and simulation:
+
+```text
+Actor --OrderIntent--> risk gates --> OrderManager --OrderRequest--> venue
+Actor <--ActorOrderEvent-- OrderManager <--OrderEvent-- venue
+```
+
+- **Two IDs per order.** Our internal order ID, such as
+  `Strategy:s|Quoter:q|buy|2`, which venues never see, and the venue order ID
+  from the venue's acknowledgement.
+- **An order is pending until the venue answers:** `PendingSubmit`, then
+  `Resting`, then `PendingCancel`, ending `Filled`, `Canceled`, `Rejected`, or
+  `Expired`.
+- **A modify is a cancel plus a new order** with its own internal order ID.
+- **Repeated submit rejects throttle, then stop, a strategy.** Three on one
+  side in 10 s block that side for 30 s; six for one Actor and instrument in
+  10 s stop the strategy.
+
+Every state and transition, one cancel in flight, modifies, and the full
+reject policy: [Order Management](../order-management.md).
