@@ -10,6 +10,7 @@ channels, message rates, and book depth are in
 - [Overview](#overview)
 - [Venue Feed Models](#venue-feed-models)
 - [How Much Book The Engine Keeps](#how-much-book-the-engine-keeps)
+- [When A Feed Is Invalid](#when-a-feed-is-invalid)
 - [Adjusting Books for Trades](#adjusting-books-for-trades)
 - [Removing Stale Orders in Order-by-Order Sources](#removing-stale-orders-in-order-by-order-sources)
 
@@ -30,9 +31,8 @@ channels, message rates, and book depth are in
 
 Related:
 
-- Seeding a book and when to trust it:
-  [Market Data Feeds](../architecture/market-data-feeds.md) and
-  [Feed Validity](../architecture/feed-validity.md).
+- Seeding and recovering a book:
+  [Market Data Feeds](../architecture/market-data-feeds.md).
 - Replay vs live: [System Overview](../architecture/overview.md#replay-vs-live).
 - Inspecting a book: [Feed Replay](../core-workflow/feed-replay.md).
 
@@ -67,6 +67,22 @@ corrections below.
   trade to its book.
 - **HelloTrade** is not capped, but waits for a book image and applies leading
   trades.
+
+## When A Feed Is Invalid
+
+While any feed in a strategy's config is invalid, the strategy evaluates no
+Actor and sends no new order. It keeps its mode, and requotes as soon as every
+feed is valid again.
+
+| Case | Becomes invalid when | Becomes valid when | Open orders |
+| --- | --- | --- | --- |
+| Not yet seeded | At startup | A snapshot arrives, or 30 level updates do | None yet |
+| Stale (live only) | Data arrives more than 30 s old | Data arrives less than 2 s old | Canceled |
+| Crossed | Best bid is above best ask | An update uncrosses it | Canceled |
+| Gapped (live only) | The publisher sequence skips | 10 s later | Canceled |
+
+Each case's recovery, where validity shows in status and logs, and the gaps
+it does not catch: [Feed Validity](../architecture/feed-validity.md).
 
 ## Adjusting Books for Trades
 
