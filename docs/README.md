@@ -55,11 +55,15 @@ How the system works, layer by layer from market data up to orders.
   - [Object Configuration](architecture/object-configuration.md): how Python
     configs become Rust objects.
 - **Signals**
-  - [Signals](concepts/signals.md): values, validity, impulses, dependencies,
-    and callbacks.
+  - [Signals](concepts/signals.md): values, validity, impulses, and
+    dependencies.
+    - [Signal Callbacks](concepts/signal-callbacks.md): which callback a
+      Signal implements, and when each runs.
 - **Strategies and orders**
-  - [Strategies](concepts/strategies/README.md): config, position, PnL
-    monitor, and the strategy state machine.
+  - [Strategies](concepts/strategies/README.md): position, PnL monitor, and
+    the strategy state machine.
+    - [Strategy Config](concepts/strategies/config.md): every key, feed
+      settings, and a two-instrument example.
   - [Actors](concepts/actors/README.md): how `Quoter` and `Aggressor` price and size
     orders.
   - [Order Management](concepts/order-management.md): order IDs, states,

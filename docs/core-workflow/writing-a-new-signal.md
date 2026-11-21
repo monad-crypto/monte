@@ -44,7 +44,7 @@ A Signal implements the `Signal` trait in
 Every other method has a default: no subscriptions, and callbacks that return
 `SignalUpdate::none()` (except `on_multi_level_book_update`, which forwards to
 `on_book_update`). Override only what the behavior needs (see
-[Choosing The Right Callback](../concepts/signals.md#choosing-the-right-callback)).
+[Choosing The Right Callback](../concepts/signal-callbacks.md#choosing-the-right-callback)).
 
 Most Signals also store parsed config fields, subscription lists, and the
 current value and validity. The constructor reads a `SignalConfig`, validates
@@ -200,7 +200,7 @@ fn on_before_end_of_packet(&mut self, ctx: &SignalContext) -> SignalUpdate {
 ## Common Mistakes
 
 - **Wrong dirty flags.** The most common bug; see
-  [Dirty Flags](../concepts/signals.md#dirty-flags).
+  [Dirty Flags](../concepts/signal-callbacks.md#dirty-flags).
 - **Depending on a Signal is not a feed subscription.** If you need the raw
   trade or book payload, subscribe to that feed.
 - **Subscribing to a feed is not a dependency.** Never read a Signal from
@@ -218,7 +218,7 @@ fn on_before_end_of_packet(&mut self, ctx: &SignalContext) -> SignalUpdate {
   impulses belongs in `on_after_packet`.
 - **Elapsed time, not callback counts.** A value that changes per
   `on_now_changed` call diverges between signal sampling and the strategy; see
-  [Event Time](../concepts/signals.md#event-time).
+  [Event Time](../concepts/signal-callbacks.md#event-time).
 
 ## Checklist
 

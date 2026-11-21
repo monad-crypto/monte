@@ -9,19 +9,18 @@ Read this first; other docs go deeper on each piece.
 - [Flow](#flow)
 - [Components](#components)
 - [Packet Lifecycle In Brief](#packet-lifecycle-in-brief)
-- [Crates](#crates)
 - [Runtime Modes](#runtime-modes)
 - [Replay Vs Live](#replay-vs-live)
-- [Startup](#startup)
 - [Outputs](#outputs)
 - [Storage And Research](#storage-and-research)
+- [Code Layout](#code-layout)
 
 ## Processes
 
 Rust runs market-data processing, signals, strategies, and simulation. Python
 builds JSON configs, launches the Rust binaries, reads their outputs, and fits
-models; the JSON is the contract between them (see
-[Object Configuration](object-configuration.md)).
+models. The JSON is the contract between them; see
+[Object Configuration](object-configuration.md).
 
 | Process | Input | Output |
 | --- | --- | --- |
@@ -35,10 +34,10 @@ models; the JSON is the contract between them (see
 | Upload job | Local segments and catalog state | Object-store segments |
 | Data Dashboard | Segment index and hourly market stats tables | Coverage and statistics pages |
 
-- Recording and the live stream currently run in the same recorder process. A
-  separate durable-stream archiver is proposed work; see
+- **Recording and the live stream run in one recorder process.** A separate
+  durable-stream archiver is proposed work; see
   [Live deployment design](live-deployment-design.md).
-- Service setup: [Deployment](../operations/deployment.md).
+- **Service setup:** [Deployment](../operations/deployment.md).
 
 ## Flow
 
@@ -76,153 +75,99 @@ flowchart TD
 
 In flow order:
 
-- **Recorder**: subscribes to a venue, normalizes its messages, writes
-  segments (Avro) for replay, and, when its live stream is enabled, publishes
-  normalized envelopes to Core NATS.
-- **Backfill**: writes the same segments a recorder would, from historical
-  APIs and chain logs. Replay does not select strategy behavior by whether a
-  segment was recorded live or backfilled, but book initialization still
-  depends on the book snapshots and history available.
-- **Packets and updates**: market data enters as `MarketDataPacket`s, each one
-  or more normalized `MarketDataUpdate`s grouped by a source timestamp or
-  transport boundary. Updates are level-based or order-based, with
-  venue-specific detail where the venue exposes it. Each venue has its own
-  venue parser in [`crates/market_data`](../../crates/market_data). Types:
+| Component | Job | More |
+| --- | --- | --- |
+| Recorder | Subscribes to a venue, normalizes its messages, writes segments, and publishes the live stream | [Recording](recording.md) |
+| Backfill | Writes the same segments from historical APIs and chain logs | [Data Backfill](../operations/data-backfill/README.md) |
+| Packet source | Replay: `HistoricalMarketDataReader` and `HistoricalReplayRun`. Live: a NATS consumer | [Replay Vs Live](#replay-vs-live) |
+| `VenueEventLoop` | Orders packets against clock events and calls the mode's handler | [Packet Lifecycle](packet-lifecycle.md#event-loop-boundary) |
+| `MarketDataEngine` | Owns one `Feed` per instrument and the `SignalGraph`; applies packets and runs signal callbacks | [Market Data](../concepts/market-data.md) |
+| `StrategyEngine` | Owns actors, positions, PnL and risk, and the `OrderManager` | [Strategies](../concepts/strategies/README.md) |
+| `SignalSamplingProcess` | Owns samplers, lookaheads, and output rows; sends no orders | [Signal Sampling](../core-workflow/signal-sampling.md) |
+
+- **Packets and updates.** Market data enters as `MarketDataPacket`s: one or
+  more normalized `MarketDataUpdate`s sharing a source timestamp or transport
+  boundary. Each venue has its own parser in
+  [`crates/market_data`](../../crates/market_data); types are in
   [Market Update Types](market-update-types.md).
-- **Packet source**: both sources decode into the same packet types and
-  convert venue quantities to underlying units (see
-  [Instrument metadata](../reference/instrument-metadata.md)).
-  - Replay: `HistoricalMarketDataReader` loads one instrument stream.
-    `HistoricalReplayRun` merges streams by next packet timestamp, breaks ties
-    by configured feed order, and preserves packet order within each stream.
-  - Live: a consumer decodes envelopes from the live stream on Core NATS.
-- **`VenueEventLoop`** (`algo_mm_engine`): orders packets against scheduled
-  clock events and calls a mode-specific handler. It is venue-neutral and owns
-  scheduling only, not domain logic (it knows nothing of Kuru, signal
-  sampling, actors, or the simulator). It owns:
-  - replay packet iteration, or live single-packet processing;
-  - absolute `TimeClock` schedules parsed from signal configs;
-  - optional caller timer clocks, identified by opaque tokens (signal sampling
-    uses them for `ClockSampler`s);
-  - handler deadlines (`EventLoopHandler::next_deadline_ns`), such as a paused
-    strategy's PnL-mark resume.
-- **`MarketDataEngine`** (the Engine): owns one `Feed` per declared instrument
-  (aggregate or order-level book state) and the `SignalGraph`. It applies
-  packets and clock events to Feeds and runs signal callbacks in topological
-  order.
-- **Terminal consumers**: sit at the end of the signal graph; nothing in the
+- **Both packet sources decode the same packet types** and convert venue
+  quantities to underlying units; see
+  [Instrument metadata](../reference/instrument-metadata.md).
+- **Replay merges streams** by next packet timestamp, breaks ties by
+  configured feed order, and keeps packet order within each stream.
+- **Backfilled and recorded segments replay the same way.** Book
+  initialization still depends on the book snapshots and history available.
+- **`VenueEventLoop` owns scheduling only**, no domain logic: replay packet
+  iteration or live single-packet processing, absolute `TimeClock` schedules,
+  caller timer clocks (signal sampling's `ClockSampler`s), and handler
+  deadlines (`EventLoopHandler::next_deadline_ns`, such as a paused
+  strategy's PnL-mark resume).
+- **Terminal consumers** sit at the end of the signal graph; nothing in the
   graph depends on their output.
-  - **`StrategyEngine`**: owns actors, strategy state, positions, PnL/risk, and
-    the `OrderManager`. Actors return `OrderIntent`s; risk gates and the
-    strategy mode filter them; `OrderManager` turns accepted intents into
-    `OrderRequest`s; `StrategyRunner` sends them through an `ExecutionVenue`
-    (a live venue adapter or the exchange simulator).
-  - **`SignalSamplingProcess`**: owns samplers, output columns, lookaheads,
-    and output rows. Writes a sample whenever a sampler fires. Runs no actors
-    and sends no orders.
 
-Strategy and execution notes:
+### Strategy and execution
 
-- `OrderManager` applies venue events to local order state. An applied fill
-  updates positions before actors reevaluate, so all actors can react to the
-  resulting local and projected position changes. A stale response can stay
-  in the response log without changing order state. See
+- **The order path:** actors return `OrderIntent`s; risk gates and the
+  strategy mode filter them; `OrderManager` turns accepted intents into
+  `OrderRequest`s; `StrategyRunner` sends them through an `ExecutionVenue`
+  (a live venue adapter or the exchange simulator).
+- **Fills update positions before actors reevaluate,** so every actor sees
+  the new local and projected position. A stale response can stay in the
+  response log without changing order state. See
   [Order Management](../concepts/order-management.md).
-- Positions are tracked per instrument; global position projectors convert
-  them into actor-specific units. PnL uses one PnL mark signal or an
+- **Positions are per instrument;** global position projectors convert them
+  into actor-specific units. PnL uses one PnL mark signal or an
   instrument-to-mark-signal map. See
   [Strategies](../concepts/strategies/README.md).
-- Strategy modes (`Normal`, `ReducePosition`, the `*Paused` variants,
-  `Stopped`) are defined in
+- **Strategy modes** are in
   [Strategy State Machine](../concepts/strategies/README.md#strategy-state-machine);
-  drawdown and pause/resume rules in
+  drawdown and pause rules in
   [PnL Monitor](../concepts/strategies/README.md#pnl-monitor).
-- Actor valuation validity and PnL mark validity are separate checks. Do not
-  assume that every feed silence automatically invalidates a signal.
-
-Numeric types:
-
-- Core book prices and quantities are `f64`; timestamps are integer
-  nanoseconds. The shared runtime is not fixed-point.
-- Venue adapters handle wire integers and order precision.
+- **Valuation validity and PnL mark validity are separate checks.** Feed
+  silence does not automatically invalidate a signal.
+- **Numbers:** book prices and quantities are `f64` and timestamps integer
+  nanoseconds; the shared runtime is not fixed-point. Venue adapters handle
+  wire integers and order precision.
 
 ## Packet Lifecycle In Brief
 
-For each packet, the Engine runs three phases; the exact callback order is in
+For each packet the Engine runs three phases; the exact callback order is in
 [Packet Lifecycle](packet-lifecycle.md):
 
-1. **Market updates**: each update is applied to its `Feed`, subscribed
-   signals get the feed callback, then signal value and validity changes
-   propagate once in dependency order. A multi-level book message is one
-   callback after all its levels change. Strategy actors and market-update
-   samplers observe the result.
-2. **End of packet (EOP)**: pre-reset signals such as `Accumulator` observe
-   packet-final values; then the terminal consumer acts on that state
-   (actors may send orders; EOP samplers may write rows).
-3. **After packet**: impulse signals such as `TradeAttrImpulse` reset and
-   dependents recompute. Actors do not run and signal sampling writes no rows.
+1. **Market updates.** Each update is applied to its `Feed`, subscribed
+   signals get the feed callback, then value and validity changes propagate
+   once in dependency order. A multi-level book message is one callback.
+   Actors and market-update samplers observe the result.
+2. **End of packet (EOP).** Pre-reset signals such as `Accumulator` observe
+   packet-final values; then actors may send orders and EOP samplers may
+   write rows.
+3. **After packet.** Impulse signals such as `TradeAttrImpulse` reset and
+   dependents recompute. Actors do not run and no rows are written.
 
 Around each timestamp `t`, `VenueEventLoop` delivers clock events strictly
-before `t`, then all packets at `t`, then clock events at exactly `t`, so a
-packet is complete before any clock event observes its state. A `TimeClock`
-event runs the EOP and after-packet phases too.
-
-## Crates
-
-Full list: [Crate layout](../../crates/README.md).
-
-| Crate | Responsibility |
-| --- | --- |
-| `core` | Identifiers, timestamps, sides, and shared primitive types |
-| `config` | JSON structures and configuration validation |
-| `feed` | Aggregate and order-level book state |
-| `signals` | Signal construction, dependencies, and callbacks |
-| `engine` | Normalized updates, feed mutation, and packet/clock ordering |
-| `actors` | Quoter and Aggressor decisions |
-| `execution` | Requests, order events, and order management |
-| `strategy` | Actor dispatch, positions, PnL, risk gates, and the runner |
-| `simulator` | Historical order execution and queue models |
-| `post_trade` | Action and fill records and output sinks |
-| `venues` | Kuru (retired), KURU2, Crystal, Perpl, and HelloTrade execution adapters |
-| `market_data` | Venue schemas, parsers, replay readers, and live envelopes |
-| `market_data_recorder` | Live recording entry points |
-| `market_data_backfill` | Backfill and file-finalization entry points |
-| `signal_sampling` | Sampling, lookaheads, CSV output, and trace output |
-| `live_viewer` | Live browser viewer and strategy controls |
-| `runtime` | Bot and simulation process assembly |
+before `t`, then all packets at `t`, then clock events at exactly `t`. A
+`TimeClock` event runs the EOP and after-packet phases too.
 
 ## Runtime Modes
 
-| Mode | Packet source | Terminal consumer | Execution |
-| --- | --- | --- | --- |
-| Signal sampling | Segments | `SignalSamplingProcess` | None |
-| Strategy simulation | Segments | `StrategyEngine` | Exchange simulator |
-| Shadow live | Core NATS | `StrategyEngine` | Local acknowledgements without fills |
-| Live | Core NATS | `StrategyEngine` | Signed orders to the configured venue (KURU2, Crystal, Perpl, or HelloTrade; Kuru is retired) |
+| Mode | Packet source | Terminal consumer | Execution | Handler also |
+| --- | --- | --- | --- | --- |
+| Signal sampling | Segments | `SignalSamplingProcess` | None | Advances lookaheads, writes rows, adds `ClockSampler` timer clocks |
+| Strategy simulation | Segments | `StrategyEngine` | Exchange simulator | Polls simulated order events, records actions and responses |
+| Shadow live | Core NATS | `StrategyEngine` | Local acknowledgements without fills | |
+| Live | Core NATS | `StrategyEngine` | Signed orders to the configured venue (KURU2, Crystal, Perpl, or HelloTrade; Kuru is retired) | Routes order requests through the live venue adapter |
 
-- Strategy simulation supports multiple instruments and multiple independent
-  strategy cases. Batch cases share data decoding and signal evaluation; each
-  case owns its order state and simulated liquidity.
-- Live modes start in `Stopped` unless `--initial-strategy-mode` says
-  otherwise. `--live` trades whichever venue the runtime config names. See
-  [Running live strategies](../operations/live-strategies.md) and
-  [Production strategy architecture](prod-strategy-architecture.md).
-
-Each mode supplies its own `VenueEventLoop` handler:
-
-- **Signal sampling**: applies packets to the Engine, advances lookaheads, and
-  writes sample rows. Adds timer clocks for `ClockSampler`s.
-- **Strategy simulation**: applies packets to the simulator and
-  `StrategyRunner`, polls simulated order events, and records actions and
-  responses.
-- **Live**: sends packet and clock cycles into `StrategyRunner` and routes
-  order requests through the live venue adapter.
+- **Simulation runs many cases at once.** Batch cases share data decoding and
+  signal evaluation; each owns its order state and simulated liquidity.
+- **Live modes start in `Stopped`** unless `--initial-strategy-mode` says
+  otherwise. See [Running live strategies](../operations/live-strategies.md)
+  and [Production strategy architecture](prod-strategy-architecture.md).
 
 ## Replay Vs Live
 
-Live uses the same Engine, signal graph, actors, and post-trade recording path
-as replay. Only the packet source, the clock, and the execution venue differ.
-Which clock each packet timestamp comes from, per venue type, is in
+Live uses the same Engine, signal graph, actors, and post-trade path as
+replay. Only the packet source, the clock, and the execution venue differ.
+Which clock each venue's timestamps come from:
 [Timestamps](../concepts/timestamps.md).
 
 | | Replay (signal sampling, simulation) | Live (`algo_mm_bot`) |
@@ -234,82 +179,40 @@ Which clock each packet timestamp comes from, per venue type, is in
 | Deadlines | Run in time order with packets and clock events | Scheduled by the live runtime alongside clock events and the cycle a released feed hold is owed |
 | Execution | Exchange simulator, or none | Live venue adapter, or shadow |
 
-- Replay can start before the strategy's trading window: `init_ns` defaults to
-  10 s before `start_ns`. Packets and clock events before `start_ns` warm up
-  Feed and signal state without producing orders.
-- Signal sampling and strategy simulation load input in one-minute windows.
-  Window boundaries can affect replay order when a segment has timestamp
-  regressions. Simulations that model fill lookahead (negative
-  `fill_delta_vs_md_ms`) still load their whole range at once. See
+- **Warm-up.** `init_ns` defaults to 10 s before `start_ns`; packets and
+  clock events before `start_ns` warm Feed and signal state without orders.
+- **Replay loads input in one-minute windows.** Window boundaries can affect
+  order when a segment has timestamp regressions. Simulations with negative
+  `fill_delta_vs_md_ms` load their whole range at once. See
   [Signal sampling input memory](../core-workflow/profiling.md#signal-sampling-input-memory).
-- Strategy simulation models venue latency inside the exchange simulator, not
-  with event-loop timer clocks:
-  - Each submit, cancel, or modify gets a `visible_timestamp` of request time
-    plus configured latency; acknowledgements and cancel results become
-    visible then.
-  - Fills are stamped from the market data that causes them, shifted by
-    `fill_delta_vs_md_ms`.
-  - The handler advances and polls the simulator at every packet and clock
-    boundary (through a lookahead cursor when `fill_delta_vs_md_ms` is
-    negative), so simulated events surface in timestamp order with market
-    data. See
-    [Execution and Simulator Semantics](../concepts/execution-and-simulator-semantics.md).
-- The live stream:
-  - Subjects are `md.<exchange>.<instrument>.<channel>`; the channel is
-    `default`. `algo_mm_bot` derives subscriptions from the strategy's
-    instruments unless subjects are supplied.
-  - Publication uses a bounded, best-effort queue. A missing or slow NATS
-    server does not stop recording, and publication does not prove a record
-    reached durable storage. Never treat Core NATS as an archive or replay
-    service.
+- **Simulated latency lives in the exchange simulator,** not in event-loop
+  clocks: requests become visible after the configured latency, and fills are
+  stamped from the market data that causes them. See
+  [Execution and Simulator Semantics](../concepts/execution-and-simulator-semantics.md).
+- **Live subjects** are `md.<exchange>.<instrument>.<channel>`, with channel
+  `default`. `algo_mm_bot` derives them from the strategy's instruments
+  unless subjects are given.
+- **The live stream is best-effort.** A missing or slow NATS server does not
+  stop recording, and a published record may never reach storage. Never
+  treat Core NATS as an archive or replay service.
+- **Avoid research-only shortcuts.** A feature useful in research should be a
+  real signal, sampler, actor, or handler behavior, so live sees the same
+  value and ordering.
 
-Avoid research-only shortcuts. If a feature is useful in research, make it a
-real signal, sampler, actor, or event-loop handler behavior so the live path
-observes the same value and ordering.
-
-## Startup
-
-1. Read the JSON files. The bot takes runtime and strategy files separately
-   and inserts the strategy into `RuntimeConfig` before validation (see
-   [Config schema](../reference/config-schema.md)).
-2. Validate object types, parameters, and references.
-3. Construct Feeds and signals:
-   `MarketDataEngine::from_signal_configs_and_feeds` creates one empty `Feed`
-   per declared instrument and calls `SignalGraph::from_configs`, which builds
-   each signal through `SignalRegistry`.
-4. Sort signal dependencies topologically (`topological_order`): if `B`
-   depends on `A`, `A` is visited first. Missing references and cycles are
-   startup errors.
-5. Record subscriptions, walking signals in topological order:
-   - `book_update_subscriptions()` / `trade_update_subscriptions()`: feed
-     callbacks for an instrument, pushed onto each `Feed`;
-   - `before_end_of_packet_subscribed()` / `after_packet_subscribed()`: the
-     packet-tail phases;
-   - `time_clock_interval_ns()`: clock events of the clock with that interval;
-   - `now_subscribed()`: advances of the event time `now_ns`.
-
-   Feed subscriptions and signal dependencies are separate: a signal that
-   depends on `Midpoint(KURU.MONUSDC)` gets no KURU book callbacks, only a
-   recompute when `Midpoint` changes. See
-   [Dependencies Vs Feed Subscriptions](../concepts/signals.md#dependencies-vs-feed-subscriptions).
-6. Construct the terminal consumer.
-7. Open the packet source and output sinks.
-8. Process packets and clock events.
-
-Rust uses the deterministic object IDs Python generated as references; it does
-not recompute the Python hash to verify them.
+How a process builds Feeds, signals, and subscriptions from its config at
+startup is in [Object Configuration](object-configuration.md#startup).
 
 ## Outputs
 
-- Signal sampling writes a sample table (CSV) or a JSON Signal Viewer trace.
-  A CSV cell is blank when its output signal is invalid; there is no separate
-  validity column. HDF5 output is not implemented.
-- Strategy simulation writes actions, responses, and states as CSV and prints
-  summary JSON. Python helpers return it in `SimulationResult.summary`; save it
-  explicitly if you need a file.
-- Live output can use JSONL, actions CSV, and responses CSV. The asynchronous
-  writer exposes dropped-record and write-error counters.
-- Checks: [CLI commands](../reference/cli-commands.md). Fixture review:
+- **Signal sampling:** a sample table (CSV) or a JSON Signal Viewer trace. A
+  CSV cell is blank when its signal is invalid; there is no validity column.
+  HDF5 output is not implemented.
+- **Strategy simulation:** actions, responses, and states as CSV, plus
+  summary JSON on stdout. Python returns it in `SimulationResult.summary`;
+  save it yourself if you need a file.
+- **Live:** JSONL, actions CSV, and responses CSV. The asynchronous writer
+  counts dropped records and write errors.
+- **Checks:** [CLI commands](../reference/cli-commands.md). Fixture review:
   [Testing](../core-workflow/testing.md). Optimization rules:
   [AGENTS.md](../../AGENTS.md).
 
@@ -320,5 +223,11 @@ not recompute the Python hash to verify them.
   upload job records upload progress separately.
 - The Data Dashboard reads the segment index directly.
 - Manifest exports support object-store fetch and historical research.
-- See [Data backfill](../operations/data-backfill/README.md) for historical repair
-  and [Build a strategy](../core-workflow/build-a-strategy.md) for simulation.
+- See [Data backfill](../operations/data-backfill/README.md) for historical
+  repair and [Build a strategy](../core-workflow/build-a-strategy.md) for
+  simulation.
+
+## Code Layout
+
+Each Rust crate's responsibility and the dependency rules between them are in
+[Crate layout](../../crates/README.md).

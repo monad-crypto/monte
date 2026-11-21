@@ -155,7 +155,7 @@ What the Engine keeps:
 
 - Replay and the strategy keep a level venue's book only within
   `max_book_depth_bps` of the midpoint, 200 bps by default; see
-  [Feed settings](../concepts/strategies/README.md#feed-settings). Binance and Kraken
+  [Feed settings](../concepts/strategies/config.md#feed-settings). Binance and Kraken
   books, and Coinbase, Lighter, and OKX MON books, are therefore much
   shallower than the venue sends.
 - Databento resolves to `SourceExchange::Other`: not capped, does not wait

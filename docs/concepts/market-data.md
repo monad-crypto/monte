@@ -60,7 +60,7 @@ corrections below.
 ## How Much Book The Engine Keeps
 
 - **Level venues are capped at `max_book_depth_bps`** from the midpoint, 200
-  bps by default; see [Feed settings](strategies/README.md#feed-settings).
+  bps by default; see [Feed settings](strategies/config.md#feed-settings).
   Venues often send far deeper books; see
   [How far a book reaches](../architecture/venue-book-messages.md#how-far-a-book-reaches).
 - **Databento** is not capped, does not wait for a book image, and applies no

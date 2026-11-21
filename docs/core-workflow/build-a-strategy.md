@@ -74,7 +74,7 @@ strategy = Strategy(
 `Strategy` includes the Signals referenced by Actor valuations and the PnL mark,
 and infers the required feeds from Actors and Signals. Parameter meanings are
 in [Actors](../concepts/actors/README.md#shared-parameters) and
-[Strategy Config](../concepts/strategies/README.md#strategy-config).
+[Strategy Config](../concepts/strategies/config.md#top-level-keys).
 
 ## Run A Strategy Simulation
 

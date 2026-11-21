@@ -59,6 +59,39 @@ dependency signal IDs:
   strategy's generated `signals` list.
 - Rust should reject missing references, duplicate IDs, and dependency cycles.
 
+## Startup
+
+How a Rust process turns the JSON into running components:
+
+1. **Read the JSON files.** The bot takes runtime and strategy files
+   separately and inserts the strategy into `RuntimeConfig` before validation
+   (see [Config schema](../reference/config-schema.md)).
+2. **Validate** object types, parameters, and references.
+3. **Construct Feeds and signals.**
+   `MarketDataEngine::from_signal_configs_and_feeds` creates one empty `Feed`
+   per declared instrument and calls `SignalGraph::from_configs`, which builds
+   each signal through `SignalRegistry`.
+4. **Sort signal dependencies topologically** (`topological_order`): if `B`
+   depends on `A`, `A` is visited first. Missing references and cycles are
+   startup errors.
+5. **Record subscriptions**, walking signals in topological order:
+   - `book_update_subscriptions()` / `trade_update_subscriptions()`: feed
+     callbacks for an instrument, pushed onto each `Feed`;
+   - `before_end_of_packet_subscribed()` / `after_packet_subscribed()`: the
+     packet-tail phases;
+   - `time_clock_interval_ns()`: clock events of the clock with that interval;
+   - `now_subscribed()`: advances of the event time `now_ns`.
+6. **Construct the terminal consumer.**
+7. **Open the packet source and output sinks.**
+8. **Process packets and clock events.**
+
+- **Feed subscriptions and signal dependencies are separate.** A signal that
+  depends on `Midpoint(KURU.MONUSDC)` gets no KURU book callbacks, only a
+  recompute when `Midpoint` changes. See
+  [Dependencies Vs Feed Subscriptions](../concepts/signals.md#dependencies-vs-feed-subscriptions).
+- **Rust trusts the IDs.** It uses the deterministic IDs Python generated as
+  references; it does not recompute the Python hash to verify them.
+
 ## Python Construction
 
 - Python objects should be immutable.

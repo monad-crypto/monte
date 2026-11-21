@@ -114,7 +114,7 @@ pre-reset end-of-packet phase, such as `Accumulator`.
 ## Packet Timing
 
 Packet phases and impulses are explained in
-[Signals](../concepts/signals.md#packet-tail-callbacks); the full order is in
+[Signals](../concepts/signal-callbacks.md#packet-tail-callbacks); the full order is in
 [Packet Lifecycle](../architecture/packet-lifecycle.md#signal-sampling-consumer).
 Where each sampler writes:
 

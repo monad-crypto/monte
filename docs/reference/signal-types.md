@@ -171,7 +171,7 @@ Signals that read directly from market data explicitly subscribe to a feed:
 
 Book-update subscribers receive both single-level and multi-level book
 callbacks; see
-[Market-Data Callbacks](../concepts/signals.md#market-data-callbacks).
+[Market-Data Callbacks](../concepts/signal-callbacks.md#market-data-callbacks).
 
 Signals that depend on other signals declare signal dependencies:
 

@@ -105,5 +105,5 @@ kuru_quoter = Quoter(
 )
 ```
 
-The [two-instrument example](../strategies/README.md#example-two-instruments)
+The [two-instrument example](../strategies/config.md#example-two-instruments)
 shows a full Strategy.

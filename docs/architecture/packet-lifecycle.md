@@ -4,7 +4,7 @@ The canonical reference for callback order inside `VenueEventLoop`,
 `MarketDataEngine`, `SignalGraph`, `StrategyEngine`, and signal sampling,
 starting from already-normalized `MarketDataPacket`s. For the components
 themselves see [System Overview](overview.md#components); for the signal
-author's view see [Signals](../concepts/signals.md#the-callback-model).
+author's view see [Signals](../concepts/signal-callbacks.md#the-callback-model).
 
 ## Contents
 
