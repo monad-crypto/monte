@@ -5,6 +5,7 @@ Read this first; other docs go deeper on each piece.
 
 ## Contents
 
+- [Design Principles](#design-principles)
 - [Processes](#processes)
 - [Flow](#flow)
 - [Components](#components)
@@ -14,6 +15,19 @@ Read this first; other docs go deeper on each piece.
 - [Outputs](#outputs)
 - [Storage And Research](#storage-and-research)
 - [Code Layout](#code-layout)
+
+## Design Principles
+
+- Modularity: keep components small, explicit, and easy to compose.
+- Minimize differences between research and production.
+- Minimize codepath differences between venues. Venue differences live mainly
+  in the venue parsers and the exchange simulator; Signals can still be
+  venue-specific when needed.
+- Rust defines runtime components; Python configures them.
+- Python config objects are immutable, with deterministic hashes derived from
+  their parameters.
+- Prefer many simple Signals that compose. Write a new Signal when complex
+  stateful behavior is needed.
 
 ## Processes
 

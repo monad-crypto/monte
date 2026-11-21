@@ -6,6 +6,12 @@ Signals and production infrastructure are written in Rust. Research workflows
 are driven from Python, which builds configs, launches Rust binaries, and reads
 the resulting datasets.
 
+Research and production share one code path: a signal or strategy behaves the
+same in signal sampling, simulation, and live trading. Venue differences live
+mainly in the venue parsers and the exchange simulator. The full design
+principles are in the
+[System Overview](architecture/overview.md#design-principles).
+
 ## Start Here
 
 A reading path for someone new. Each step names the pages that matter; the
@@ -77,19 +83,6 @@ How the system works, layer by layer from market data up to orders.
 - Tools:
   [Run Feed Replay](core-workflow/feed-replay.md),
   [Profile](core-workflow/profiling.md)
-
-## Core Principles
-
-- Modularity: keep components small, explicit, and easy to compose.
-- Minimize differences between research and production.
-- Minimize codepath differences between venues. Venue differences live mainly
-  in the venue parsers and the exchange simulator; Signals can still be
-  venue-specific when needed.
-- Rust defines runtime components; Python configures them.
-- Python config objects are immutable, with deterministic hashes derived from
-  their parameters.
-- Prefer many simple Signals that compose. Write a new Signal when complex
-  stateful behavior is needed.
 
 ## Production
 
