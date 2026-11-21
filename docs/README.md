@@ -81,11 +81,12 @@ Adding a venue or changing a recorder or parser? Read
 
 ## Production
 
+In the order you set it up: a host, then recording, then live trading. How
+each piece works underneath is in the internals sections below.
+
 - **Set up a host**
   - [Deployment](operations/deployment.md): the services config, what a
     minimal host needs, and the host helper.
-  - [Live Deployment Design](architecture/live-deployment-design.md): how the
-    services, live stream, and envelope fit together.
 - **Record market data**
   - [Live Recording Setup](operations/recorder-setup/README.md): recorder
     environment, per-venue settings, supervision, and repair.
@@ -94,21 +95,15 @@ Adding a venue or changing a recorder or parser? Read
   - [Data Dashboard](operations/dashboard.md): coverage and hourly stats.
     - [Market Stats](operations/market-stats.md): the hourly stats job behind
       it.
-  - [Segment Index](architecture/segment-index.md): how finalized segments are
-    registered, uploaded, and exported.
 - **Trade live**
   - [Running Live Strategies](operations/live-strategies.md): shadow mode,
     live mode, and pre-trade checks.
   - [Live Venues](operations/live-venues/README.md): per-venue setup, funding,
     and startup checks.
-    - [Kuru Relay Order Entry](architecture/kuru-relay.md): how KURU2 orders
-      are signed and sent through Kuru Relay.
   - [Use LiveViewer](core-workflow/live-viewer.md): live ladders, strategy
     status, and operator controls.
   - [Tracking Production Strategies](operations/strategy-repo.md): keeping a
     versioned record of what runs in prod.
-  - [Prod Strategy Architecture](architecture/prod-strategy-architecture.md):
-    how the live strategy process sends orders, handles risk, and shuts down.
 
 ## Reference
 
@@ -128,6 +123,11 @@ Reference materials for adding a venue or changing a recorder, venue parser, or 
 
 - [Recording](architecture/recording.md): how recorders write segments and
   the live stream, and the contract every recorder keeps.
+- [Live Deployment Design](architecture/live-deployment-design.md): the
+  production services, live stream transport and envelope, segment lifecycle,
+  and host layout.
+- [Segment Index](architecture/segment-index.md): how finalized segments are
+  registered, uploaded, and exported.
 - [Market Data Feeds](architecture/market-data-feeds.md): how a feed is
   seeded, maintained, and recovered.
 - [Feed Validity](architecture/feed-validity.md): every way a feed becomes
@@ -159,9 +159,9 @@ newcomer needs.
 
 ## Strategy Internals
 
-For debugging order or simulation behavior, or changing the order manager or
-simulator. A strategy author needs only the summaries in
-[Strategies](concepts/strategies/README.md#orders) and
+For debugging order, simulation, or live strategy behavior, or changing the
+order manager, simulator, or live process. A strategy author needs only the
+summaries in [Strategies](concepts/strategies/README.md#orders) and
 [Build a Strategy](core-workflow/build-a-strategy.md#what-the-simulator-models).
 
 - [Order Management](concepts/order-management.md): every order state and
@@ -171,6 +171,11 @@ simulator. A strategy author needs only the summaries in
   request is answered.
   - [Simulator Fill Model](concepts/simulator-fill-model/README.md): queue
     position, passive fills, and the level-venue queue estimate.
+- [Prod Strategy Architecture](architecture/prod-strategy-architecture.md):
+  the live strategy process: startup, threads, order submission, risk, and
+  shutdown.
+  - [Kuru Relay Order Entry](architecture/kuru-relay.md): how KURU2 orders
+    are signed and sent through Kuru Relay.
 
 ## Analysis
 
