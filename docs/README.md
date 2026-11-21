@@ -41,10 +41,9 @@ Adding a venue or changing a recorder or parser? Read
 How the system works, layer by layer from market data up to orders.
 
 - **Market data**
-  - [Market Data](concepts/market-data.md): what each venue sends, the
-    corrections applied to a book, and when a feed is invalid.
-  - [Timestamps](concepts/timestamps.md): which clock a packet runs on, in
-    replay and live.
+  - [Market Data](concepts/market-data.md): what each venue sends, which
+    clock a packet runs on, the corrections applied to a book, and when a
+    feed is invalid.
   - How recorders, parsers, and feeds work underneath:
     [Market Data Internals](#market-data-internals).
 - **Engine**
@@ -149,6 +148,8 @@ and signal work does not need these.
   seeded, maintained, and recovered.
 - [Feed Validity](architecture/feed-validity.md): every way a feed becomes
   invalid, how it recovers, where it shows, and the gaps it misses.
+- [Timestamps](concepts/timestamps.md): why replay runs on receive time,
+  on-chain restamping, rows without a receive time, and feed age.
 - [Market Update Types](architecture/market-update-types.md): packets,
   updates, and the per-venue mapping.
 - [Market Data Correctness](architecture/market-data-correctness.md): the

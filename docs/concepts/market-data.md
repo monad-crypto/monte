@@ -9,6 +9,7 @@ channels, message rates, and book depth are in
 
 - [Overview](#overview)
 - [Venue Feed Models](#venue-feed-models)
+- [Which Clock A Packet Runs On](#which-clock-a-packet-runs-on)
 - [How Much Book The Engine Keeps](#how-much-book-the-engine-keeps)
 - [When A Feed Is Invalid](#when-a-feed-is-invalid)
 - [Adjusting Books for Trades](#adjusting-books-for-trades)
@@ -56,6 +57,22 @@ corrections below.
 - **Some venue trades never printed on the book,** such as zero-price
   records. The normalizer drops them, so replay and live agree; see
   [Trades](../architecture/venue-book-messages.md#trades).
+
+## Which Clock A Packet Runs On
+
+- **Live:** the time the strategy process received the packet. It never steps
+  back, and the same time drives signals, cycles, action records, and feed age
+  checks.
+- **Replay:** the time the recorder received the data, assuming the strategy
+  would have received it then.
+- **Backfilled on-chain data** has no receive time, so it replays on block
+  time.
+- **Replay cannot reproduce the trip from recorder to strategy,** so packets
+  replay slightly earlier than live saw them, and feeds recorded on different
+  hosts can interleave differently.
+
+Why receive time rather than venue time, on-chain restamping, and feed age
+are in [Timestamps](timestamps.md).
 
 ## How Much Book The Engine Keeps
 
