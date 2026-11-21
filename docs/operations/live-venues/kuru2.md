@@ -45,7 +45,7 @@ works inside: [KURU2 Order Entry Through Kuru Relay](../../architecture/kuru-rel
     "tick_size": 0.000001,
     "market_address": "0xc9dE998e272d59a19CEA3783C8dd44f87A86405D",
     "order_entry": "relay",
-    "account_id": 54,
+    "account_id": <ACCOUNT_ID>,
     "target_base_quantity": 10000,
     "max_order_quantity": 2000,
     "max_order_quote_notional": 50
@@ -59,7 +59,8 @@ works inside: [KURU2 Order Entry Through Kuru Relay](../../architecture/kuru-rel
   index and Data Dashboard list recorded markets. `symbol` is not needed.
 - **`order_entry`**: `relay` (the default) or `direct`; see
   [Order Entry](#order-entry).
-- **`account_id`**: the AccountCore account to trade.
+- **`account_id`**: the AccountCore account to trade: your owner key's root
+  account ID, a number.
   - Required for `relay`, whose trading key owns no account; validation
     refuses a Relay config without it.
   - With `direct` it defaults to the signer's own root account.
