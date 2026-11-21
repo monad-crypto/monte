@@ -303,6 +303,9 @@ where
     V: ExecutionVenue,
     S: PostTradeSink,
 {
+    if !has_kuru_trade_order(packet) {
+        return Ok(Vec::new());
+    }
     let events = kuru_market_data_order_fill_events(
         packet,
         runner.engine.order_manager.orders().values().collect(),
@@ -312,6 +315,33 @@ where
         cycles.push(runner.on_order_event(event)?);
     }
     Ok(cycles)
+}
+
+/// Whether `packet` carries a Kuru trade against a resting order, the only
+/// update fill matching reads. The order manager keeps every order it has
+/// seen, so collecting them costs more the longer a strategy runs; most
+/// packets are other venues' and skip it.
+fn has_kuru_trade_order(packet: &MarketDataPacket) -> bool {
+    packet.updates().iter().any(|update| {
+        matches!(
+            update.payload,
+            MarketDataUpdatePayload::TradeOrder(
+                TradeOrderUpdate::Kuru(_) | TradeOrderUpdate::Kuru2(_)
+            )
+        )
+    })
+}
+
+/// Whether `packet` carries a KURU2 maker fill of `account_id`, the only
+/// update [`kuru2_unmatched_own_fills`] can return.
+pub fn has_kuru2_fill_of(packet: &MarketDataPacket, account_id: u64) -> bool {
+    packet.updates().iter().any(|update| {
+        matches!(
+            &update.payload,
+            MarketDataUpdatePayload::TradeOrder(TradeOrderUpdate::Kuru2(trade))
+                if trade.maker_account_id == account_id
+        )
+    })
 }
 
 fn kuru_market_data_order_fill_events(
@@ -1424,6 +1454,19 @@ mod tests {
                 ..
             }]
         ));
+
+        // Only a packet with a trade against a resting order is matched to
+        // orders; a held fill needs one of this account's.
+        let trade = MarketDataPacket::single(fill(396_558, 10));
+        assert!(has_kuru_trade_order(&trade));
+        assert!(has_kuru2_fill_of(&trade, 4));
+        assert!(!has_kuru2_fill_of(&trade, 9));
+        let book = MarketDataPacket::single(MarketDataUpdate::book_update(
+            "KURU.MONUSDC",
+            BookUpdate::new(timestamp, Side::Buy, 99.0, 1000.0, 999.998),
+        ));
+        assert!(!has_kuru_trade_order(&book));
+        assert!(!has_kuru2_fill_of(&book, 4));
     }
 
     /// A trade a block before our cancel can reach us after the cancel's

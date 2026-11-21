@@ -5,7 +5,8 @@ use super::*;
 use algo_mm_execution::LiveOrder;
 use algo_mm_runtime::venue_position::venue_starting_positions;
 use algo_mm_runtime::{
-    Kuru2PassiveFill, build_guarded_kuru_runner_starting_at, kuru2_unmatched_own_fills,
+    Kuru2PassiveFill, build_guarded_kuru_runner_starting_at, has_kuru2_fill_of,
+    kuru2_unmatched_own_fills,
 };
 
 type KuruLiveClient = GuardedKuruExecutionClient<KuruAsyncExecutionClient>;
@@ -159,7 +160,9 @@ impl LiveVenue for KuruLiveVenue {
         packet: &MarketDataPacket,
     ) -> Result<Vec<StrategyEngineOrderEventCycle>, CliError> {
         runner.venue.apply_market_data_packet(packet);
-        if let Some(account_id) = runner.venue.inner.client().kuru2_account_id() {
+        if let Some(account_id) = runner.venue.inner.client().kuru2_account_id()
+            && has_kuru2_fill_of(packet, account_id)
+        {
             let orders: Vec<&LiveOrder> = runner.engine.order_manager.orders().values().collect();
             let unmatched = kuru2_unmatched_own_fills(packet, &orders, account_id);
             runner.venue.hold_fills(unmatched, packet.timestamp());
