@@ -174,9 +174,9 @@ execution and controls, and
   daily export covers yesterday in UTC; a repaired older date needs an
   explicit export.
 
-See the [metadata catalog decision](decisions/0001-market-data-metadata-catalog.md)
-for why, and [CLI commands](../reference/cli-commands.md#market-data-maintenance)
-for upload and fetch examples.
+See [Segment Index](segment-index.md) for why, and
+[CLI commands](../reference/cli-commands.md#market-data-maintenance) for upload
+and fetch examples.
 
 ## Historical jobs
 

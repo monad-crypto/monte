@@ -910,7 +910,7 @@ def _arg_parser() -> argparse.ArgumentParser:
 
     upload_db = subparsers.add_parser(
         "upload-db",
-        help="upload segment files selected from the Postgres metadata catalog",
+        help="upload segment files selected from the segment index",
     )
     _add_common_storage_args(upload_db)
     upload_db.add_argument("--database-url-env", default=DEFAULT_DATABASE_URL_ENV)

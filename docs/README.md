@@ -90,7 +90,8 @@ How the system works, layer by layer from market data up to orders.
     and [risk and shutdown](architecture/prod-strategy-architecture.md#risk-and-shutdown-behavior).
   - [Live Deployment Design](architecture/live-deployment-design.md): services,
     the live stream, and its envelope.
-  - [ADR 0001: Market Data Metadata Catalog](architecture/decisions/0001-market-data-metadata-catalog.md)
+  - [Segment Index](architecture/segment-index.md): how finalized segments
+    are registered, uploaded, and exported.
 - Running it:
   - [Deployment](operations/deployment.md)
   - [Running Live Strategies](operations/live-strategies.md)
