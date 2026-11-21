@@ -1,9 +1,23 @@
 # Perpl Live
 
-Perpl is an on-chain perpetuals venue. It uses the same on-chain transport and
-worker as [Crystal](crystal.md). See [Live Venues](README.md) for the
-comparison with other venues, and
-[Running Live Strategies](../live-strategies.md) for the venue-neutral steps.
+- **Perpl is an on-chain perpetuals venue,** on the same on-chain transport
+  and worker as [Crystal](crystal.md). Every order opens or adds to a position
+  on its side; there are no reduce-only orders.
+- **`leverage` is required, with no default,** because the exchange reads zero
+  as its own maximum. Every order is placed at it.
+- **A new market needs a commit:** order entry looks the instrument up in
+  `crates/market_data/config/perpl-market-ids.json`, and startup refuses one
+  that is not there.
+- **The wallet needs a Perpl account with collateral deposited,** used only
+  by this strategy; the venue neither creates one nor deposits. Every
+  `Quoter` must set `post_only: true`.
+- **Startup cancels the account's orders on the perpetual,** and refuses a
+  paused market, a missing or frozen account, pending transactions, or an
+  order on another perpetual. A manual transaction from the wallet stops the
+  run.
+
+Venue-neutral steps: [Running Live Strategies](../live-strategies.md).
+Comparison with other venues: [Live Venues](README.md).
 
 ## Contents
 

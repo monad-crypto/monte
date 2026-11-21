@@ -1,9 +1,40 @@
 # Market update types
 
-The normalized payload model in
-[market_data.rs](../../crates/engine/src/market_data.rs), how each venue maps
-onto it, and how a feed removes stale orders and levels. For contributors
-touching venue parsers or feeds.
+- **Every venue's data becomes `MarketDataPacket`s:** ordered
+  `MarketDataUpdate`s for one instrument and timestamp, each a common header
+  plus a typed payload (snapshot, level, order, combined trade and order, or
+  public trade). The Rust type in
+  [market_data.rs](../../crates/engine/src/market_data.rs) and the venue Avro
+  schema are the reference.
+- **A trade's side is the aggressor's:** a buy consumes asks, a sell consumes
+  bids. Coinbase archives keep the maker side, and replay and the live
+  publisher convert it.
+- **On-chain fills carry their book change** as one combined trade and order
+  update, so a consumer never sees the fill twice.
+- **A multi-level batch is applied whole before its one callback,** not one
+  callback per level.
+- **Every feed removes stale orders and levels from the evidence venues
+  send,** since no venue publishes a crossed book. On order-by-order venues a
+  trade or resting order at P removes orders crossing P; on level venues a
+  delta that leaves a level resting removes levels crossing it. Comparisons
+  are strict, so a locked book is left alone, and each removal is logged as a
+  `WARN`.
+- **Order-by-order recorders apply the same rule to their book snapshots,**
+  so a snapshot never restores an order consumers removed.
+
+For contributors touching venue parsers or feeds. Callback order:
+[Packet lifecycle](packet-lifecycle.md). Archive formats:
+[Storage and replay specification](../reference/market-data-spec/README.md).
+
+## Contents
+
+- [Packet and update](#packet-and-update)
+- [Shared book types](#shared-book-types)
+- [Trades](#trades)
+- [Source fields](#source-fields)
+- [Venue mapping](#venue-mapping)
+- [Removal of stale orders and levels](#removal-of-stale-orders-and-levels)
+- [Consumer callbacks](#consumer-callbacks)
 
 ## Packet and update
 

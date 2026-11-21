@@ -1,12 +1,26 @@
 # Signal Library
 
-How to pick and compose library Signals and fit signals for research, and
-when to add a new one. The full catalog is
-[Signal Types](../reference/signal-types.md); validity and
-impulse semantics are in [Signals](../concepts/signals.md).
+- **Compose library Signals before writing a new one.** Most strategy
+  features should be compositions of simple Signals rather than one large
+  custom Signal.
+- **Validity is an output, not a cleaning step.** Actors, PnL mark signals,
+  signal sampling, and strategy simulation all see it.
+  `Cond(condition, signal, Invalid())` makes a Signal disappear outside a
+  regime.
+- **The unselected branch does not count.** An invalid unselected branch of
+  `Cond` or of `Expression`'s `if(...)` does not make the result invalid.
+- **Fit signals** (`algo_trading.fit_signals`) add fitting metadata and a
+  stable feature name; `get_signal()` returns the concrete graph.
+- **Limit book walks on thin books with `max_depth_bps`.** Without it a stray
+  far-away order can dominate `PriceForNotional` or `PriceForSize`. The fit
+  signals and signal families default to 25 bps, so their feature names carry
+  `_d25`; deep walks may need a wider limit.
+- **Add a Python `FitSignal` for a recurring recipe; a Rust Signal only when
+  composition would hide state or needs custom callback timing.**
 
-Use the library first: most strategy features should be compositions of
-simple Signals rather than one large custom Signal.
+Catalog: [Signal Types](../reference/signal-types.md). Validity and impulses:
+[Signals](../concepts/signals.md). Implementing one:
+[Writing A New Signal](writing-a-new-signal.md).
 
 ## Contents
 

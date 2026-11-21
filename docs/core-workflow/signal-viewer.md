@@ -1,8 +1,23 @@
 # Signal Viewer
 
-Signal Viewer shows a signal sampling trace in a local browser, so you can step
-through market updates, book state, end-of-packet frames, and Signal
-notifications to explain an unexpected value or simulated decision.
+- **It explains an unexpected Signal value or simulated decision** by stepping
+  through a signal sampling trace in a local browser: market updates, book
+  state, end-of-packet frames, and which Signals changed.
+- **It runs the real `signal_sampling` binary** with `--trace-json`, so it
+  sees exactly what signal sampling and simulation see.
+- **Overlay a simulation** with `actions_csv` (fills load from a sibling
+  `responses.csv`) to see each submit, cancel, and fill beside the packet that
+  produced it.
+- **Focus a trace around an action, fill, or timestamp** with
+  `scripts/signal_sampling/signal_viewer_sim.py`. The simulation start stays
+  the `init` time, so stateful Signals warm up first.
+- **Keep windows short.** Every market update and end-of-packet frame goes
+  into one JSON trace.
+- **The server blocks the Python process** unless `block=False`; press Ctrl-C
+  to stop it.
+
+The sampling model behind it: [Signal Sampling](signal-sampling.md). The raw
+book alone: [Feed Replay](feed-replay.md).
 
 ## Contents
 

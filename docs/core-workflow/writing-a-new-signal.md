@@ -1,8 +1,28 @@
 # Writing A New Signal
 
-How to implement, register, and test a new Rust Signal. Read
-[Signals](../concepts/signals.md) first for validity, impulses, dependencies,
-and which callback to use.
+- **Compose first.** Prefer composing library Signals, then a small stateless
+  Signal, and write a stateful one only when the behavior needs custom state
+  or callback timing.
+- **Implement `id()`, `dependencies()`, `resolve_dependencies()`, `value()`,
+  and `is_valid()`.** Every other method defaults to no subscriptions and a
+  no-op callback; override only what the behavior needs.
+- **Read only Signals listed in `dependencies()`, and resolve every
+  `Dependency`.** An unresolved one panics the first time a callback reads it.
+  A dependency is not a feed subscription, and a feed subscription is not a
+  dependency.
+- **Return precise dirty flags;** wrong ones are the most common bug. An
+  impulse may be dirty when its number repeats, and resets in
+  `on_after_packet`.
+- **Compute from elapsed time, never per callback,** or signal sampling and
+  the strategy diverge.
+- **Done means:** registered in `SignalRegistry`, a Python wrapper with
+  deterministic IDs, documented in [Signal Types](../reference/signal-types.md),
+  Rust unit tests, and a signal sampling test of at least 200 rows with market
+  context columns.
+
+Read [Signals](../concepts/signals.md) first. Callback rules:
+[Signal Callbacks](../concepts/signal-callbacks.md). Samplers and specs:
+[Signal Sampling](signal-sampling.md).
 
 ## Contents
 

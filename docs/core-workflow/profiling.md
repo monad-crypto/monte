@@ -1,12 +1,23 @@
 # Profiling
 
-How to find where a signal sampling or strategy simulation run spends time
-inside replay, market-data application, signal evaluation, sampling,
-simulation, or strategy processing. Also documents signal sampling input and
-output memory behavior.
+- **Build with `--features profiling`.** The profiler is compile-time gated:
+  without it there are no counters, and `strategy_simulation --profile`
+  exits with an error.
+- **Turn it on per run:** `ALGO_MM_PROFILE=1` for `signal_sampling`,
+  `--profile` for `strategy_simulation`. The summary goes to stderr; outputs
+  are unchanged.
+- **Counters nest, so they do not sum to wall time.** Use the profile to find
+  where time concentrates, and wall-clock timing for end-to-end impact. The
+  `signals` block attributes time per Signal.
+- **Compare like with like:** the same command, window, data, and build mode,
+  on release binaries rather than `cargo run`.
+- **A faster run that changes output is not an optimization.** Run both
+  fixture suites and explain every difference before committing.
+- **Signal sampling streams its input in one-minute windows and writes rows
+  as they complete,** but an unresolved lookahead can hold rows in memory, so
+  memory is not hard-bounded.
 
-The built-in profiler is compile-time gated: binaries built without the
-`profiling` feature have no timing counters.
+Repository rules for optimizations: [AGENTS.md](../../AGENTS.md).
 
 ## Contents
 
@@ -136,7 +147,7 @@ Good first reads:
 
 Use the built-in profiler and wall-clock timing together.
 
-1. Fix one command, time window, data root, market-data config, and build mode.
+1. Fix one command, time window, data root, and build mode.
    Do not compare a 15-minute debug run to a 2-hour release run.
 2. Build the profiling binary before measuring.
 3. Run once to warm filesystem and OS caches if you care about steady-state CPU

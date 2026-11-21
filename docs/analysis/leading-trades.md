@@ -1,16 +1,5 @@
 # Handling Leading Trades
 
-Some venues publish public trades and book updates on separate streams. The
-trade stream can arrive before the next visible book update that removes or
-reduces the traded level. If downstream Signals read only the last published
-book, they may briefly see stale displayed liquidity immediately after a trade.
-
-The motivation for this analysis was to decide whether `MarketDataEngine`
-should apply public trade impact to the local `Feed` book before dispatching the
-trade callback. That local correction is useful when trades reliably lead the
-corresponding book update, because it lets research, replay, signal sampling, and
-strategy logic observe a feed view closer to the tradable state.
-
 The conclusion from the sampled MON data is:
 
 - Enable local leading-trade handling for `BINANCE`, `BYBIT`, `LIGHTER`, and
@@ -23,6 +12,17 @@ The conclusion from the sampled MON data is:
 - It is not needed for order-by-order venues such as `KURU` and `PERPL`, where
   normalized order events already carry the book-state changes from the source
   event.
+
+Some venues publish public trades and book updates on separate streams. The
+trade stream can arrive before the next visible book update that removes or
+reduces the traded level. If downstream Signals read only the last published
+book, they may briefly see stale displayed liquidity immediately after a trade.
+
+The motivation for this analysis was to decide whether `MarketDataEngine`
+should apply public trade impact to the local `Feed` book before dispatching the
+trade callback. That local correction is useful when trades reliably lead the
+corresponding book update, because it lets research, replay, signal sampling, and
+strategy logic observe a feed view closer to the tradable state.
 
 The enabled venues are listed in `SourceExchange::trades_lead_the_book`
 (`crates/engine/src/market_data.rs`). When local trade handling changes

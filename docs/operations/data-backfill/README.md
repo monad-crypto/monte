@@ -1,17 +1,25 @@
 # Data Backfill
 
-How to backfill historical market data, generate checked-in fixtures, and
-repair recorded history. A backfill writes the same segments a recorder
-would, so replay, signal sampling, and simulation read it like live
-recording. Read [Recording](../../architecture/recording.md) first for the
-recorder model.
+- **A backfill writes the same segments a recorder would,** so replay,
+  signal sampling, and simulation read it like live recording.
+- **Live-only venues cannot be backfilled** (Binance, Bybit, Coinbase,
+  HelloTrade, Hyperliquid, Kraken, Lighter, OKX). A stopped recorder there
+  leaves a gap only an independent recording can fill.
+- **On-chain backfills run by block; Databento by timestamp.**
+  `backfill.py` covers Databento, Kuru, Perpl, and Drake; KURU2 and Crystal
+  run their recorder with `END_BLOCK`.
+- **Every run needs `MARKET_DATA_RECORDED_INSTRUMENTS`,** listing markets by
+  native ID. There is no "all", and no recorder reads a market config.
+- **Stage, verify, then promote.** Write to an isolated staging root, finalize
+  and inspect, then promote into `MARKET_DATA_ROOT`; run `backfill.py plan`
+  before `run`.
+- **A bounded on-chain run needs a starting book.** Drake seeds from the
+  newest archived snapshot and falls back to a depth-limited chain walk;
+  Perpl and Crystal walk the chain at `START_BLOCK - 1`.
 
-- This page: entry points, the shared flow, and the Databento and Drake
-  backfills.
-- [Fixture Data](fixtures.md): checked-in market-data fixtures for tests.
-- [Perpl](perpl.md): parallel backfill from an on-chain book walk, and
-  repairing recorded history.
-- [Crystal](crystal.md): recording, backfill, and replay of Crystal markets.
+Read [Recording](../../architecture/recording.md) first. Fixtures:
+[Fixture Data](fixtures.md). Perpl repairs: [Perpl](perpl.md). Crystal:
+[Crystal](crystal.md).
 
 ## Contents
 

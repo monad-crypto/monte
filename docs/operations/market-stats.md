@@ -1,21 +1,27 @@
 # Market Stats
 
-The market stats job computes one row per instrument per UTC hour from
-replayed market data, for daily operational reporting and the dashboard
-`/stats` page.
+- **The job writes one row per instrument per UTC hour,** by replaying a
+  day's segments through signal sampling. The Data Dashboard's `/stats` page
+  reads those rows.
+- **The timer computes yesterday's UTC date.** Rerunning a date is safe:
+  rows upsert by `(instrument, date, hour)`. Discovery does not backfill
+  older dates; run them explicitly.
+- **Omit `market_stats_job.instruments` to cover every instrument cataloged
+  for the date;** a list restricts the job.
+- **One failing instrument does not stop the rest.** It is skipped and logged
+  to the journal, and the service exits nonzero so the day shows incomplete.
+- **A depth spread needs enough displayed notional on both sides;** an hour
+  with no valid sample is NULL. Hours computed before 2026-10-26 still count
+  trades that never printed.
+- **Keep `signal_sampling_binary` at the binary the deploy builds.** One
+  pinned to an older commit loses later replay fixes.
 
-Entry points:
-
-- `scripts/market_data/hourly_market_stats.py`: compute hourly stats from
-  segments.
-- `scripts/market_data/hourly_market_stats_db.py`: load the generated CSV into
-  Postgres or Neon.
-- `market_stats_job` in `deploy/production-services.json.example`: configure
-  the generated systemd job and timer.
-- `data-dashboard/stats.html`: dashboard view backed by the stats table.
+Deploying the job: [Deployment](deployment.md). The page it feeds:
+[Dashboard](dashboard.md).
 
 ## Contents
 
+- [Entry Points](#entry-points)
 - [What It Measures](#what-it-measures)
 - [How It Works](#how-it-works)
 - [Local Usage](#local-usage)
@@ -25,6 +31,16 @@ Entry points:
 - [Dashboard](#dashboard)
 - [Troubleshooting](#troubleshooting)
 - [Known Data Gaps](#known-data-gaps)
+
+## Entry Points
+
+- `scripts/market_data/hourly_market_stats.py`: compute hourly stats from
+  segments.
+- `scripts/market_data/hourly_market_stats_db.py`: load the generated CSV into
+  Postgres or Neon.
+- `market_stats_job` in `deploy/production-services.json.example`: configure
+  the generated systemd job and timer.
+- `data-dashboard/stats.html`: dashboard view backed by the stats table.
 
 ## What It Measures
 

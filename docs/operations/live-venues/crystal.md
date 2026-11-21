@@ -1,10 +1,22 @@
 # Crystal Live
 
-Crystal is an on-chain spot venue. See [Live Venues](README.md) for
-the comparison with other venues, and
-[Running Live Strategies](../live-strategies.md) for the venue-neutral steps.
+- **Crystal is an on-chain spot venue,** and no funded order has been placed
+  through the adapter yet.
+- **`deposited_balances` is required** and decides how the account is funded:
+  `true` settles from Crystal deposited balances, `false` from the wallet
+  through a router approval.
+- **Every `Quoter` must set `post_only: true`,** and prices have at most five
+  significant figures; validation refuses a Crystal strategy without
+  post-only.
+- **Startup refuses an account with pending transactions or a cloid order in
+  another market,** and cancels the account's cloid orders in this one.
+- **The wallet must be used only by the strategy.** A manual transaction
+  moves the account nonce and stops the run, and once unhealthy the venue
+  refuses even shutdown cancels, so orders can be left resting until the next
+  start.
 
-**Status**: no funded order has been placed through the adapter yet.
+Venue-neutral steps: [Running Live Strategies](../live-strategies.md).
+Comparison with other venues: [Live Venues](README.md).
 
 ## Contents
 

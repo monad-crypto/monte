@@ -1,13 +1,24 @@
 # Level Venues
 
-How the simulator estimates a simulated order's queue position on a venue
-that sends aggregate quantities per price level instead of orders. Read
-[Simulator Fill Model](README.md) first for the order-by-order queue and
-trade-through rules.
+- **Queue position is an estimate.** A level venue never says which order
+  left a level, so a simulated order keeps the real quantity ahead of it
+  instead of a place behind a named order. It joins behind the level's whole
+  quantity.
+- **A trade at its price takes the quantity ahead first;** only the part past
+  it fills the order.
+- **A drop no trade explains is a cancel,** and the share taken from ahead of
+  ours is `(ahead / level) ^ level_cancel_ahead_exponent` (default 2), so
+  cancels come mostly from the back of the level.
+- **A book message showing the other side through a resting order of ours
+  fills it,** at its own price, from only what those levels hold. A crossed
+  book message fills nothing.
+- **On Coinbase and Hyperliquid the book can lead its trades.** A drop still
+  counts as a cancel, but a trade within the venue's book lead that the drop
+  explains is the same trade: the cancel share goes back and the trade takes
+  the queue ahead instead, so the drop is not counted twice.
 
-A level venue never says which order left a level, so a simulated order keeps
-an estimate of the real quantity ahead of it instead of a place behind a
-named order. Each venue's measurements are in
+Read [Simulator Fill Model](README.md) first for the order-by-order queue and
+trade-through rules. Each venue's measurements:
 [Level Venue Measurements](level-venue-measurements.md).
 
 ## Contents

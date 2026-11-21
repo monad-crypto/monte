@@ -1,11 +1,35 @@
 # Run Feed Replay
 
-`feed_replay` prints the book for one instrument, update by update, from
-segments. It replays the same packet stream as signal sampling and strategy
-simulation, applies every update to `MarketDataEngine`, and prints the
-feed-owned book after selected updates.
+- **`feed_replay` prints one instrument's book, update by update, from
+  segments.** It replays the same packet stream as signal sampling and
+  strategy simulation through `MarketDataEngine`, so it shows the book a
+  Signal saw.
+- **Use it to tell a feed problem from a Signal problem.** If the feed looks
+  right but a sampled value does not, the cause is more likely callback
+  timing, validity, sampling, or a lookahead; inspect it in
+  [Signal Viewer](signal-viewer.md).
+- **`--type` filters what is printed, never what is applied,** so the book
+  stays correct.
+- **Times are UTC:** `--start-time` inclusive, `--stop-time` exclusive, both
+  on `--date`.
+- **The book prints after each update is applied;** level `0` is the
+  innermost level on both sides.
+- **A window with no updates for the instrument exits with an error;** one
+  with data but no filter match exits successfully.
 
-Use it to answer:
+Other tools: [Choosing A Tool](#choosing-a-tool).
+
+## Contents
+
+- [What It Answers](#what-it-answers)
+- [Quick Start](#quick-start)
+- [Event Filters](#event-filters)
+- [Reading Output](#reading-output)
+- [Data And Config](#data-and-config)
+- [Choosing A Tool](#choosing-a-tool)
+- [Troubleshooting](#troubleshooting)
+
+## What It Answers
 
 - Did the segment contain this packet, update, trade, or order id?
 - Did a book update move the best bid or ask the way the signal saw it?
@@ -135,7 +159,7 @@ book instrument=KURU.MONUSDC top_10:
 ## Troubleshooting
 
 - **No market data**: check the instrument spelling (`KURU.MONUSDC`,
-  `OKX.XAUUSDTP`), date, data root, and market-data config.
+  `OKX.XAUUSDTP`), date, and data root.
 - **Too noisy**: start with `--type bbo_price`, then widen to `--type bbo` or
   `--type all` around the suspicious timestamp.
 - **A signal sampling row looks wrong but feed replay looks right**: inspect

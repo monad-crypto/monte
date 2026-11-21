@@ -1,11 +1,24 @@
 # HelloTrade Live
 
-HelloTrade is a cross-margin perpetuals venue. Orders are signed with the
-strategy key (EIP-712) and sent over HelloTrade's trading websocket; no gas is
-spent. See [Live Venues](README.md) for the comparison with other venues, and
-[Running Live Strategies](../live-strategies.md) for the venue-neutral steps.
+- **HelloTrade is a cross-margin perpetuals venue.** Orders are signed with
+  the strategy key (EIP-712) and sent over its trading websocket, with no gas.
+  No funded order has been placed through the adapter yet.
+- **Fund the wallet in HelloTrade and apply an invite code first,** or
+  authentication fails with 4015; the venue never deposits. Some regions are
+  refused (`region_restricted`).
+- **`leverage` is required and sets the margin each order reserves.** Startup
+  sets it on the instrument and stops above its `maxLeverage`; past free
+  collateral divided by it, orders reject with `4100 Insufficient margin`.
+- **No modify and no local pacing.** Startup rejects a `modify` Quoter, and
+  requests over HelloTrade's rate limits come back as rejections that count
+  toward the reject policies.
+- **Anything that may leave the position wrong is fatal:** a fill the
+  strategy did not place, a liquidation, or a lost connection cancels every
+  order on the instrument and stops the venue, with no reconnect. An order on
+  another instrument stops startup.
 
-**Status**: no funded order has been placed through the adapter yet.
+Venue-neutral steps: [Running Live Strategies](../live-strategies.md).
+Comparison with other venues: [Live Venues](README.md).
 
 ## Contents
 
@@ -35,7 +48,8 @@ spent. See [Live Venues](README.md) for the comparison with other venues, and
 ```
 
 - **`native_id`** is HelloTrade's symbol for the instrument (`BTC` for
-  `HELLOTRADE.BTCUSDCP`), as the recorder's market config maps it.
+  `HELLOTRADE.BTCUSDCP`), the same native ID the recorder's recorded
+  instruments entry lists.
 - **`leverage`** is required: a whole number (5 for 5x).
   - Startup sets it as the instrument's cross-margin leverage with a signed
     REST `update_leverage`, before opening the session.

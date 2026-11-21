@@ -1,16 +1,28 @@
 # Object Configuration
 
-How signals, actors, strategies, and signal sampling specs are described as
-JSON object graphs. For anyone writing configs from Python or reading them in
-Rust.
+- **The JSON is the contract between Python and Rust.** Python builds
+  immutable config objects and serializes them; Rust validates the JSON
+  independently and constructs the Signals, Actors, and strategies.
+- **Every referenceable object has a deterministic ID** derived from its
+  parameters (`Midpoint:28a5...`): the same object with the same parameters
+  gets the same ID. Rust uses the IDs as given and does not recompute them.
+- **Objects refer to each other by ID, never inline,** so shared dependencies
+  are defined once and Rust gets an explicit dependency graph. A referenced
+  object must be in the matching top-level list, such as `signals`.
+- **Startup rejects a broken Signal graph:** a missing reference, a duplicate
+  Signal ID, or a dependency cycle stops the process before any packet.
+- **A dependency is not a feed subscription.** Depending on a Signal gets a
+  recompute when it changes, never its instrument's raw book callbacks.
 
-- Python builds immutable config objects, derives each object's ID from its
-  parameters, and serializes the object and its dependencies to JSON.
-- Rust validates the JSON independently of Python and constructs the runtime
-  components. Strategies and production infrastructure are Rust; research
-  workflows are driven from Python, which builds configs, launches the Rust
-  binaries, and reads their outputs. The JSON is the contract between them.
-- Field-level schema: [Config schema](../reference/config-schema.md).
+Field-level schema: [Config schema](../reference/config-schema.md). Signal
+order: [Packet lifecycle](packet-lifecycle.md#signal-order).
+
+## Contents
+
+- [Object Shape](#object-shape)
+- [Object References](#object-references)
+- [Startup](#startup)
+- [Python Construction](#python-construction)
 
 ## Object Shape
 

@@ -1,11 +1,27 @@
 # Kuru2 Live
 
-KURU2 is Kuru's second-generation spot protocol on Monad. It is the Kuru
-runtime with a different order encoding, sent through
-[Kuru Relay](https://docs.kuru.io/api/relay/rest) by default: same secrets,
-guardrails, and shutdown. See [Live Venues](README.md) for the comparison with
-other venues; how Relay order entry works inside is in
-[KURU2 Order Entry Through Kuru Relay](../../architecture/kuru-relay.md).
+- **KURU2 is Kuru's second-generation spot protocol on Monad,** the Kuru
+  runtime with a different order encoding. Orders go through Kuru Relay by
+  default (`order_entry: relay`), which pays the gas; `direct` sends the
+  strategy key's own transactions.
+- **Each strategy needs its own root account, an owner key, and a separate
+  trading key.** The owner key funds the account and grants, off the trading
+  host; the trading key holds no funds and only signs intents. The keys must
+  differ, and every trading key must be onboarded before the first run.
+- **Funds live in AccountCore, deposited before the first run;** the bot
+  never deposits. Through Relay, `venue.account_id` must name the owner's
+  root, or startup refuses.
+- **`feeds` must include the strategy's own `KURU2` instrument,** since maker
+  fills come from its live stream; validation refuses a config without it.
+- **Startup cancels every order resting in the market,** and refuses to start
+  if the signer may not trade the account, the market is not active,
+  `tick_size` is off the chain tick, or (through Relay) the trading key is not
+  delegated. A grant or revocation on the root stops a running strategy until
+  it restarts.
+
+Venue-neutral steps: [Running Live Strategies](../live-strategies.md).
+Comparison with other venues: [Live Venues](README.md). How Relay order entry
+works inside: [KURU2 Order Entry Through Kuru Relay](../../architecture/kuru-relay.md).
 
 ## Contents
 

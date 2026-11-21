@@ -1,13 +1,32 @@
 # Post-Trade Analysis
 
-What the post-trade records contain: enough action, response, and fill context
-to reconstruct why a Strategy acted and how its fills performed against what it
-knew at the time. For anyone analyzing simulation or live trading results.
+- **Three kinds of record:** actions (what the Strategy saw when it acted),
+  responses (what the venue or simulator returned), and fills (what the
+  owning Actor saw when its order filled). They are separate from operational
+  logs.
+- **Actions and fills record the context at the time:** the Actor's fair
+  value and its `is_valid`, the best bid and ask with their quantities, and
+  the instrument position. Edge is measured against what the Strategy knew,
+  not hindsight.
+- **Responses are an audit trail, stale ones included.** A `cancel_rejected`
+  that lands after the order filled still gets a row, but only applied
+  responses change order state or wake Actors.
+- **A modify is the new order's action,** answered by the old order's cancel
+  response and the new order's accept or reject.
+- **Fill edge is positive when the fill beat fair value,** with the same sign
+  convention as order-generation edge.
+- **Simulation writes `actions.csv` and `responses.csv`,** with fills as
+  `fill` rows; live also writes a JSONL log.
 
-- Post-trade data is separate from operational logs. Logs explain what the
-  system is doing now; post-trade data supports later analysis of edge quality,
-  adverse selection, fill quality, Actor behavior, and PnL attribution.
-- There are three kinds: action, response, and fill data.
+Simulation outputs: [Build A Strategy](build-a-strategy.md#outputs). Order
+states: [Order Management](../concepts/order-management.md).
+
+## Contents
+
+- [Where Records Go](#where-records-go)
+- [Action Data](#action-data)
+- [Response Data](#response-data)
+- [Fill Data](#fill-data)
 
 ## Where Records Go
 
