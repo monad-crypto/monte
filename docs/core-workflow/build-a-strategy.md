@@ -167,6 +167,25 @@ print(actions[:3])
 print(responses[:3])
 ```
 
+### What the simulator models
+
+- **The same code path as live.** Signals, Actors, and the order manager run
+  unchanged; the simulator answers in the same order-event shape a live
+  venue does.
+- **Latency is set per instrument** in `SimulatorConfig`:
+  `submit_latency_to_md_ms`, `cancel_latency_to_md_ms`,
+  `modify_latency_to_md_ms`, and `fill_delta_vs_md_ms`, all `0` by default.
+- **Passive orders queue behind real orders** at their price, and fill from
+  recorded trades: a trade through our price fills us, up to the trade's size.
+  On a level venue the queue ahead is an estimate.
+- **Crossing orders fill against visible recorded liquidity** at its prices,
+  and liquidity a simulated order takes stays taken.
+- **Simplifications:** zero fees, simulated orders never match each other,
+  and only GTC limit and IOC orders.
+
+The full rules: [Execution And Simulator Semantics](../concepts/execution-and-simulator-semantics.md)
+and the [Simulator Fill Model](../concepts/simulator-fill-model/README.md).
+
 ## Compare Parameterizations
 
 Use `StrategySimulationBatch` to replay several Strategies over the same

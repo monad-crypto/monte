@@ -46,27 +46,22 @@ How the system works, layer by layer from market data up to orders.
     feed is invalid.
   - How recorders, parsers, and feeds work underneath:
     [Market Data Internals](#market-data-internals).
-- **Engine**
-  - [Packet Lifecycle](architecture/packet-lifecycle.md): exact callback order
-    within a packet and clock event.
-  - [Object Configuration](architecture/object-configuration.md): how Python
-    configs become Rust objects.
 - **Signals**
   - [Signals](concepts/signals.md): values, validity, impulses, and
     dependencies.
     - [Signal Callbacks](concepts/signal-callbacks.md): which callback a
       Signal implements, and when each runs.
+  - How the Engine orders callbacks and builds configs:
+    [Engine Internals](#engine-internals).
 - **Strategies and orders**
   - [Strategies](concepts/strategies/README.md): position, PnL monitor, the
     strategy state machine, and how orders flow.
     - [Strategy Config](concepts/strategies/config.md): every key, feed
       settings, and a two-instrument example.
-  - [Actors](concepts/actors/README.md): how `Quoter` and `Aggressor` price and size
-    orders.
-  - [Execution And Simulator Semantics](concepts/execution-and-simulator-semantics.md):
-    how the simulator answers orders and models latency.
-    - [Simulator Fill Model](concepts/simulator-fill-model/README.md): queue
-      position, passive fills, and the level-venue queue estimate.
+  - [Actors](concepts/actors/README.md): how `Quoter` and `Aggressor` price
+    and size orders.
+  - How the order manager and simulator work underneath:
+    [Strategy Internals](#strategy-internals).
 
 ## How-To
 
@@ -159,14 +154,32 @@ and signal work does not need these.
   - [Binance Streams](reference/binance-streams.md): every field on the
     Binance streams and which the recorder keeps.
 
+## Engine Internals
+
+For implementing a Signal or changing the Engine. The
+[System Overview](architecture/overview.md#packet-lifecycle-in-brief) and
+[Signals](concepts/signals.md#python-construction) have the summaries a
+newcomer needs.
+
+- [Packet Lifecycle](architecture/packet-lifecycle.md): exact callback order
+  within a packet and clock event.
+- [Object Configuration](architecture/object-configuration.md): how Python
+  configs become Rust objects, and what happens at startup.
+
 ## Strategy Internals
 
-For debugging order behavior or changing the order manager. The
-[Strategies](concepts/strategies/README.md#orders) page has the summary a
-strategy author needs.
+For debugging order or simulation behavior, or changing the order manager or
+simulator. A strategy author needs only the summaries in
+[Strategies](concepts/strategies/README.md#orders) and
+[Build a Strategy](core-workflow/build-a-strategy.md#what-the-simulator-models).
 
 - [Order Management](concepts/order-management.md): every order state and
   transition, one cancel in flight, modifies, and the reject policy.
+- [Execution And Simulator Semantics](concepts/execution-and-simulator-semantics.md):
+  the simulation loop, simulator time, latency parameters, and how each
+  request is answered.
+  - [Simulator Fill Model](concepts/simulator-fill-model/README.md): queue
+    position, passive fills, and the level-venue queue estimate.
 
 ## Analysis
 
