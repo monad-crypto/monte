@@ -45,6 +45,8 @@ Adding a venue or changing a recorder or parser? Read
   - [Market Data](concepts/market-data.md): what each venue sends, which
     clock a packet runs on, the corrections applied to a book, and when a
     feed is invalid.
+    - [Instruments](reference/instruments.md): canonical instrument IDs and
+      where to find which instruments exist.
   - How recorders, parsers, and feeds work underneath:
     [Market Data Internals](#market-data-internals).
 - **Signals**
@@ -69,6 +71,7 @@ Adding a venue or changing a recorder or parser? Read
 - Signals:
   [Write a New Signal](core-workflow/writing-a-new-signal.md),
   [Use the Signal Library](core-workflow/signal-library.md),
+  [Signal Types](reference/signal-types.md) (every type's parameters),
   [Sample Signals](core-workflow/signal-sampling.md),
   [Use Signal Viewer](core-workflow/signal-viewer.md)
 - Models and strategies:
@@ -105,15 +108,16 @@ each piece works underneath is in the internals sections below.
   - [Tracking Production Strategies](operations/strategy-repo.md): keeping a
     versioned record of what runs in prod.
 
-## Reference
+## Working In The Repo
 
-- [Glossary](glossary.md)
-- [CLI Commands](reference/cli-commands.md)
-- [Config Schema](reference/config-schema.md)
-- [Signal Types](reference/signal-types.md): every Signal type's parameters
-  and behavior.
-- [Instruments](reference/instruments.md)
-- [Instrument Metadata](reference/instrument-metadata.md)
+For anyone writing code or configs, whatever the topic.
+
+- [AGENTS.md](../AGENTS.md): the rules for every change: commit format,
+  terminology, tests, and per-area checklists.
+- [Glossary](glossary.md): the canonical terms and the names they replace.
+- [CLI Commands](reference/cli-commands.md): common repo commands, by task.
+- [Config Schema](reference/config-schema.md): every field of the JSON
+  configs Python writes and Rust reads.
 - [Testing](core-workflow/testing.md): the suites, which fixtures pin which
   behavior, and how to regenerate and review them.
 
@@ -138,6 +142,8 @@ Reference materials for adding a venue or changing a recorder, venue parser, or 
   updates, and the per-venue mapping.
 - [Market Data Correctness](architecture/market-data-correctness.md): the
   invariants every venue parser and recorder must hold.
+- [Instrument Metadata](reference/instrument-metadata.md): per-instrument
+  quantity multipliers, and how to check and change them.
 - [Venue Book Messages](architecture/venue-book-messages.md): each venue's
   channels, book messages, message rates, and how deep its book reaches.
 - [Market Data Storage And Replay Spec](reference/market-data-spec/README.md): wire
