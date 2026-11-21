@@ -73,7 +73,7 @@ How a Rust process turns the JSON into running components:
    each signal through `SignalRegistry`.
 4. **Sort signal dependencies topologically** (`topological_order`): if `B`
    depends on `A`, `A` is visited first. Missing references and cycles are
-   startup errors.
+   startup errors. See [Signal Order](packet-lifecycle.md#signal-order).
 5. **Record subscriptions**, walking signals in topological order:
    - `book_update_subscriptions()` / `trade_update_subscriptions()`: feed
      callbacks for an instrument, pushed onto each `Feed`;

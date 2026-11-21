@@ -62,7 +62,8 @@ Read [Signals](signals.md) first for validity, impulses, and dependencies.
 For each normalized book or trade update:
 
 1. `MarketDataEngine` updates the `Feed` first.
-2. Subscribed Signals get the matching callback, in topological order:
+2. Subscribed Signals get the matching callback, in
+   [topological order](../architecture/packet-lifecycle.md#signal-order):
    - `on_book_update`: single-level or order-level book changes.
    - `on_multi_level_book_update`: venue snapshots and multi-level book
      batches. Defaults to calling `on_book_update` with an aggregate event.

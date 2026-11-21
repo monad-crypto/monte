@@ -9,6 +9,7 @@ author's view see [Signals](../concepts/signal-callbacks.md#the-callback-model).
 ## Contents
 
 - [Who Observes What](#who-observes-what)
+- [Signal Order](#signal-order)
 - [Event Loop Boundary](#event-loop-boundary)
 - [Clock Ticks](#clock-ticks)
 - [Packet Boundary](#packet-boundary)
@@ -31,6 +32,35 @@ The lifecycle is split by who may observe which state:
   state.
 - After-packet callbacks reset impulses and prepare signals for the next
   packet. Actors do not run and samplers write no rows here.
+
+## Signal Order
+
+Every phase below that says "in topological order" uses one order, fixed at
+startup by `topological_order` in `crates/signals/src/lib.rs`.
+
+- **Only Signals are ordered.** The graph holds the Signals built from the
+  config's `signals` list, and its edges are their `dependencies()`. Actors,
+  samplers, and global position projectors are outside it; they read the
+  graph after it settles and never feed back into it.
+- **Dependencies come first.** A depth-first walk puts every Signal after
+  everything it depends on, visiting a Signal's own dependencies in the order
+  it declares them. A cycle or a missing dependency is a startup error.
+- **Independent Signals run in Signal ID order.** The walk starts from each
+  Signal in ID order. IDs have the form `Type:hash` (`Expression:2e96...`,
+  `Midpoint:28a5...`), so unrelated Signals run alphabetically by type, then
+  by hash.
+- **Every callback list uses it.** Book, trade, before-end-of-packet,
+  after-packet, and clock subscribers, and the dependency walk, are all built
+  by walking this order. Replay and live share it.
+
+What this means in practice:
+
+- Two Signals subscribed to the same feed get its callback in ID order: an
+  `Expression` before a `Midpoint`.
+- Within one type, the order is stable but arbitrary. A parameter change
+  changes the hash, which can move a Signal relative to its siblings.
+- A Signal that must see another's new value in the same callback has to
+  depend on it. Relying on sibling order is fragile.
 
 ## Event Loop Boundary
 

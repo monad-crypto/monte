@@ -114,7 +114,8 @@ Dependencies are used to:
 
 - validate that every referenced Signal exists.
 - topologically sort the graph: if `B` depends on `A`, `A` is always visited
-  before `B` within a propagation pass.
+  before `B` within a propagation pass. Unrelated Signals run in Signal ID
+  order; see [Signal Order](../architecture/packet-lifecycle.md#signal-order).
 - schedule the dependent when an input returns dirty flags.
 
 How the two interact:
