@@ -426,8 +426,11 @@ pub(crate) fn ladder_instruments(raw: &str) -> BTreeSet<String> {
                 valid(venue) && symbol.len() <= 64 && symbol.split('.').all(valid)
             })
         })
-        // Envelopes name instruments in upper case; match them.
-        .map(str::to_ascii_uppercase)
+        // Envelopes name instruments in upper case, and a renamed venue by its
+        // current name; match them.
+        .map(|instrument| {
+            algo_mm_core::canonical_id(&instrument.to_ascii_uppercase()).into_owned()
+        })
         .take(256)
         .collect()
 }

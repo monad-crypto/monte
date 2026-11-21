@@ -41,11 +41,11 @@ class SignalViewerTests(unittest.TestCase):
             fake_signal_sampling.write_text(_FAKE_SIGNAL_SAMPLING, encoding="utf-8")
             fake_signal_sampling.chmod(0o755)
 
-            signal = PriceForSize("KURU.MONUSDC", target_qty=10000, metric="mean")
+            signal = PriceForSize("KURU1.MONUSDC", target_qty=10000, metric="mean")
             stdout = io.StringIO()
             with contextlib.redirect_stdout(stdout):
                 server = build_signal_viewer(
-                    "KURU.MONUSDC",
+                    "KURU1.MONUSDC",
                     [signal],
                     "2026-06-29 01:00:00Z",
                     "2026-06-29 01:01:00Z",
@@ -58,8 +58,8 @@ class SignalViewerTests(unittest.TestCase):
                 self.assertIsNotNone(server._trace_store)
                 self.assertIsNotNone(server._trace_store._index)
                 expected_title = (
-                    "Signal viewer: KURU.MONUSDC "
-                    "PriceForSize(KURU.MONUSDC, qty=10000, metric=mean)"
+                    "Signal viewer: KURU1.MONUSDC "
+                    "PriceForSize(KURU1.MONUSDC, qty=10000, metric=mean)"
                 )
                 self.assertEqual(server.title, expected_title)
                 spec = json.loads(server.trace_path.with_name("spec.json").read_text())
@@ -72,8 +72,8 @@ class SignalViewerTests(unittest.TestCase):
                 self.assertEqual(spec["end_ts"], "2026-06-29T01:01:00Z")
 
                 trace = json.loads(server.trace_path.read_text())
-                self.assertEqual(trace["viewer_instrument"], "KURU.MONUSDC")
-                self.assertEqual(trace["viewer_instruments"], ["KURU.MONUSDC"])
+                self.assertEqual(trace["viewer_instrument"], "KURU1.MONUSDC")
+                self.assertEqual(trace["viewer_instruments"], ["KURU1.MONUSDC"])
                 self.assertEqual(trace["book_depth"], 2)
                 self.assertEqual([frame["kind"] for frame in trace["frames"]], [
                     "market_update",
@@ -81,7 +81,7 @@ class SignalViewerTests(unittest.TestCase):
                 ])
                 self.assertEqual(
                     trace["frames"][0]["books"][0]["instrument"],
-                    "KURU.MONUSDC",
+                    "KURU1.MONUSDC",
                 )
                 self.assertEqual(
                     trace["frames"][1]["update"]["packet_exchanges"],
@@ -89,15 +89,15 @@ class SignalViewerTests(unittest.TestCase):
                 )
                 self.assertEqual(
                     trace["frames"][1]["update"]["packet_instruments"],
-                    ["KURU.MONUSDC"],
+                    ["KURU1.MONUSDC"],
                 )
 
                 with urlopen(server.url, timeout=2) as response:
                     html = response.read().decode("utf-8")
                 _assert_viewer_shell(self, html, expected_title)
                 _assert_order_book_ladder_shell(self, html)
-                self.assertIn("KURU.MONUSDC", html)
-                self.assertIn("PriceForSize(KURU.MONUSDC, qty=10000, metric=mean)", html)
+                self.assertIn("KURU1.MONUSDC", html)
+                self.assertIn("PriceForSize(KURU1.MONUSDC, qty=10000, metric=mean)", html)
                 self.assertIn("Previous MarketUpdate in packet", html)
                 self.assertIn("Next MarketUpdate in packet", html)
                 self.assertLess(
@@ -115,7 +115,7 @@ class SignalViewerTests(unittest.TestCase):
                 )
                 self.assertEqual(
                     signal.readable_str(),
-                    "PriceForSize(KURU.MONUSDC, qty=10000, metric=mean)",
+                    "PriceForSize(KURU1.MONUSDC, qty=10000, metric=mean)",
                 )
                 self.assertEqual(
                     served_trace["signal_tree"],
@@ -146,7 +146,7 @@ class SignalViewerTests(unittest.TestCase):
                 )
                 self.assertEqual(
                     packet["frames"][0]["books"][0]["instrument"],
-                    "KURU.MONUSDC",
+                    "KURU1.MONUSDC",
                 )
                 self.assertEqual(
                     packet["frames"][0]["signals"][signal.id]["formatted"],
@@ -163,14 +163,14 @@ class SignalViewerTests(unittest.TestCase):
                 json.dumps(
                     {
                         "schema_version": 1,
-                        "viewer_instrument": "KURU.MONUSDC",
-                        "viewer_instruments": ["KURU.MONUSDC"],
+                        "viewer_instrument": "KURU1.MONUSDC",
+                        "viewer_instruments": ["KURU1.MONUSDC"],
                         "start_ns": 1782694800000000000,
                         "end_ns": 1782694860000000000,
                         "start": "2026-06-29T01:00:00Z",
                         "end": "2026-06-29T01:01:00Z",
                         "book_depth": 2,
-                        "book_depths": {"KURU.MONUSDC": 2},
+                        "book_depths": {"KURU1.MONUSDC": 2},
                         "signals": [],
                         "frames": [
                             {
@@ -241,14 +241,14 @@ class SignalViewerTests(unittest.TestCase):
                 json.dumps(
                     {
                         "schema_version": 1,
-                        "viewer_instrument": "KURU.MONUSDC",
-                        "viewer_instruments": ["KURU.MONUSDC"],
+                        "viewer_instrument": "KURU1.MONUSDC",
+                        "viewer_instruments": ["KURU1.MONUSDC"],
                         "start_ns": 1782694800000000000,
                         "end_ns": 1782694860000000000,
                         "start": "2026-06-29T01:00:00Z",
                         "end": "2026-06-29T01:01:00Z",
                         "book_depth": 2,
-                        "book_depths": {"KURU.MONUSDC": 2},
+                        "book_depths": {"KURU1.MONUSDC": 2},
                         "signals": [],
                         "frames": [
                             {
@@ -313,14 +313,14 @@ class SignalViewerTests(unittest.TestCase):
                 json.dumps(
                     {
                         "schema_version": 1,
-                        "viewer_instrument": "KURU.MONUSDC",
-                        "viewer_instruments": ["KURU.MONUSDC"],
+                        "viewer_instrument": "KURU1.MONUSDC",
+                        "viewer_instruments": ["KURU1.MONUSDC"],
                         "start_ns": 1782694800000000000,
                         "end_ns": 1782694860000000000,
                         "start": "2026-06-29T01:00:00Z",
                         "end": "2026-06-29T01:01:00Z",
                         "book_depth": 2,
-                        "book_depths": {"KURU.MONUSDC": 2},
+                        "book_depths": {"KURU1.MONUSDC": 2},
                         "signals": [
                             {"id": item.id, "label": item.readable_str()}
                             for item in signal.closure()
@@ -401,14 +401,14 @@ class SignalViewerTests(unittest.TestCase):
                 json.dumps(
                     {
                         "schema_version": 1,
-                        "viewer_instrument": "KURU.MONUSDC",
-                        "viewer_instruments": ["KURU.MONUSDC"],
+                        "viewer_instrument": "KURU1.MONUSDC",
+                        "viewer_instruments": ["KURU1.MONUSDC"],
                         "start_ns": 1782694800000000000,
                         "end_ns": 1782694860000000000,
                         "start": "2026-06-29T01:00:00Z",
                         "end": "2026-06-29T01:01:00Z",
                         "book_depth": 2,
-                        "book_depths": {"KURU.MONUSDC": 2},
+                        "book_depths": {"KURU1.MONUSDC": 2},
                         "signals": [
                             {
                                 "id": "LinearCombination:aaaaaaaaaaaaaaaa",
@@ -527,7 +527,7 @@ class SignalViewerTests(unittest.TestCase):
             """
             function frameBooks(frame) { return frame.books || []; }
             const book = {
-              instrument: "KURU.MONUSDC",
+              instrument: "KURU1.MONUSDC",
               bids: [
                 { price: 0.018766, quantity: 26630.0 },
               ],
@@ -566,7 +566,7 @@ class SignalViewerTests(unittest.TestCase):
                 + '</td>';
             };
             const book = {
-              instrument: "KURU.MONUSDC",
+              instrument: "KURU1.MONUSDC",
               bids: [
                 { price: 0.018766, quantity: 26630.0 },
                 { price: 0.018763, quantity: 26642.0 },
@@ -607,7 +607,7 @@ class SignalViewerTests(unittest.TestCase):
               return '<td class="orders-cell">' + entries.map(entry => entry.side).join(",") + '</td>';
             };
             const book = {
-              instrument: "KURU.MONUSDC",
+              instrument: "KURU1.MONUSDC",
               bids: [
                 { price: 0.018765, quantity: 26640.0 },
               ],
@@ -685,7 +685,7 @@ class SignalViewerTests(unittest.TestCase):
                   action_type: "submit",
                   actor_id: "Quoter:abc",
                   internal_order_id: "42",
-                  instrument: "KURU.MONUSDC",
+                  instrument: "KURU1.MONUSDC",
                   price: 1.23,
                   fair_value: 1.25,
                 },
@@ -697,7 +697,7 @@ class SignalViewerTests(unittest.TestCase):
               fill: fillMetaText({
                 timestamp_ns: 11,
                 internal_order_id: "42",
-                instrument: "KURU.MONUSDC",
+                instrument: "KURU1.MONUSDC",
                 price: 1.24,
                 fill_edge_bps: 3.4,
               }),
@@ -719,7 +719,7 @@ class SignalViewerTests(unittest.TestCase):
                   packet_index: 0,
                   action_type: "submit",
                   internal_order_id: "1",
-                  instrument: "KURU.MONUSDC",
+                  instrument: "KURU1.MONUSDC",
                   side: "buy",
                   price: 1.23,
                   quantity: 10,
@@ -730,7 +730,7 @@ class SignalViewerTests(unittest.TestCase):
                   packet_index: 2,
                   action_type: "cancel",
                   internal_order_id: "1",
-                  instrument: "KURU.MONUSDC",
+                  instrument: "KURU1.MONUSDC",
                   side: "buy",
                   price: 1.23,
                   quantity: 10,
@@ -740,7 +740,7 @@ class SignalViewerTests(unittest.TestCase):
                   packet_index: 0,
                   action_type: "submit",
                   internal_order_id: "3",
-                  instrument: "KURU.MONUSDC",
+                  instrument: "KURU1.MONUSDC",
                   side: "sell",
                   price: 1.24,
                   quantity: 5,
@@ -751,7 +751,7 @@ class SignalViewerTests(unittest.TestCase):
                   packet_index: 2,
                   action_type: "submit",
                   internal_order_id: "2",
-                  instrument: "KURU.MONUSDC",
+                  instrument: "KURU1.MONUSDC",
                   side: "sell",
                   price: 1.25,
                   quantity: 7,
@@ -762,7 +762,7 @@ class SignalViewerTests(unittest.TestCase):
                   packet_index: 2,
                   action_type: "cancel",
                   internal_order_id: "2",
-                  instrument: "KURU.MONUSDC",
+                  instrument: "KURU1.MONUSDC",
                   side: "sell",
                   price: 1.25,
                   quantity: 7,
@@ -774,7 +774,7 @@ class SignalViewerTests(unittest.TestCase):
                   packet_index: 1,
                   response_type: "accepted",
                   internal_order_id: "1",
-                  instrument: "KURU.MONUSDC",
+                  instrument: "KURU1.MONUSDC",
                   side: "buy",
                   price: 1.23,
                   quantity: 10,
@@ -785,7 +785,7 @@ class SignalViewerTests(unittest.TestCase):
                   packet_index: 1,
                   response_type: "accepted",
                   internal_order_id: "3",
-                  instrument: "KURU.MONUSDC",
+                  instrument: "KURU1.MONUSDC",
                   side: "sell",
                   price: 1.24,
                   quantity: 5,
@@ -796,7 +796,7 @@ class SignalViewerTests(unittest.TestCase):
                   packet_index: 3,
                   response_type: "cancel_accepted",
                   internal_order_id: "1",
-                  instrument: "KURU.MONUSDC",
+                  instrument: "KURU1.MONUSDC",
                   side: "buy",
                   price: 1.23,
                   quantity: 10,
@@ -808,7 +808,7 @@ class SignalViewerTests(unittest.TestCase):
                   timestamp_ns: 117,
                   packet_index: 1,
                   internal_order_id: "3",
-                  instrument: "KURU.MONUSDC",
+                  instrument: "KURU1.MONUSDC",
                   side: "sell",
                   price: 1.24,
                   quantity: 5,
@@ -842,7 +842,7 @@ class SignalViewerTests(unittest.TestCase):
               pendingCancelFrame
             );
             const fillEntries = Array.from(
-              bookOrderCellsByPrice({ timestamp_ns: 118, packet_index: 1 }, "KURU.MONUSDC").values()
+              bookOrderCellsByPrice({ timestamp_ns: 118, packet_index: 1 }, "KURU1.MONUSDC").values()
             ).flat();
             const fillHtml = fillEntries.map(renderBookOrderEntry).join("");
             const afterCancelAckIds = simulationOrderState({ timestamp_ns: 145, packet_index: 3 })
@@ -954,7 +954,7 @@ class SignalViewerTests(unittest.TestCase):
                   packet_index: 10,
                   action_type: "submit",
                   internal_order_id: "future-low-packet",
-                  instrument: "KURU.MONUSDC",
+                  instrument: "KURU1.MONUSDC",
                   side: "buy",
                   price: 1.23,
                   quantity: 10,
@@ -986,7 +986,7 @@ class SignalViewerTests(unittest.TestCase):
                   frame_index: 10,
                   record_index: 0,
                   action_type: "cancel",
-                  instrument: "KURU.MONUSDC",
+                  instrument: "KURU1.MONUSDC",
                   position_instr: -1000,
                 },
               ],
@@ -996,7 +996,7 @@ class SignalViewerTests(unittest.TestCase):
                   timestamp_ns: 200,
                   frame_index: 20,
                   record_index: 0,
-                  instrument: "KURU.MONUSDC",
+                  instrument: "KURU1.MONUSDC",
                   position_instr_after_fill: -2000,
                 },
                 {
@@ -1011,8 +1011,8 @@ class SignalViewerTests(unittest.TestCase):
             const beforeFill = simulationPositionsThroughFrame({ index: 15, timestamp_ns: 150 });
             const afterFill = simulationPositionsThroughFrame({ index: 25, timestamp_ns: 250 });
             this.__result = {
-              beforeKuru: beforeFill.get("KURU.MONUSDC"),
-              afterKuru: afterFill.get("KURU.MONUSDC"),
+              beforeKuru: beforeFill.get("KURU1.MONUSDC"),
+              afterKuru: afterFill.get("KURU1.MONUSDC"),
               afterPerpl: afterFill.get("PERPL.MONAUSDP"),
             };
             """
@@ -1102,7 +1102,7 @@ class SignalViewerTests(unittest.TestCase):
             trace = {
               start: "start",
               end: "end",
-              viewer_instruments: ["KURU.MONUSDC"],
+              viewer_instruments: ["KURU1.MONUSDC"],
               frames: [
                 {
                   index: 0,
@@ -1145,22 +1145,22 @@ class SignalViewerTests(unittest.TestCase):
             trace = {
               book_depth: 8,
               book_depths: {
-                "KURU.MONUSDC": 20,
+                "KURU1.MONUSDC": 20,
                 "BINANCE.MONUSDTP": 8,
                 "BYBIT.MONUSDT": 8,
                 "COINBASE.MONUSD": 8,
               },
-              traded_instruments: ["KURU.MONUSDC"],
+              traded_instruments: ["KURU1.MONUSDC"],
               simulation_actions: [],
               simulation_responses: [],
               simulation_fills: [],
-              viewer_instruments: ["KURU.MONUSDC", "BINANCE.MONUSDTP", "BYBIT.MONUSDT", "COINBASE.MONUSD"],
+              viewer_instruments: ["KURU1.MONUSDC", "BINANCE.MONUSDTP", "BYBIT.MONUSDT", "COINBASE.MONUSD"],
             };
             const books = [
               { instrument: "BINANCE.MONUSDTP", bids: [], asks: [] },
               { instrument: "BYBIT.MONUSDT", bids: [], asks: [] },
               { instrument: "COINBASE.MONUSD", bids: [], asks: [] },
-              { instrument: "KURU.MONUSDC", bids: [], asks: [] },
+              { instrument: "KURU1.MONUSDC", bids: [], asks: [] },
             ];
             const groups = groupedBooks(books);
             this.__result = {
@@ -1184,7 +1184,7 @@ class SignalViewerTests(unittest.TestCase):
             """
         )
 
-        self.assertEqual(result["traded"], ["KURU.MONUSDC"])
+        self.assertEqual(result["traded"], ["KURU1.MONUSDC"])
         self.assertEqual(
             result["reference"],
             ["BINANCE.MONUSDTP", "BYBIT.MONUSDT", "COINBASE.MONUSD"],
@@ -1213,9 +1213,9 @@ class SignalViewerTests(unittest.TestCase):
                 self.FIXTURES
                 / "simulations/kuru_coinbase_2026-06-29_010000_011457/actions.csv"
             )
-            signal = PriceForSize("KURU.MONUSDC", target_qty=10000, metric="mean")
+            signal = PriceForSize("KURU1.MONUSDC", target_qty=10000, metric="mean")
             server = build_signal_viewer(
-                "KURU.MONUSDC",
+                "KURU1.MONUSDC",
                 [signal],
                 "2026-06-29 01:00:00Z",
                 "2026-06-29 01:01:00Z",
@@ -1249,7 +1249,7 @@ class SignalViewerTests(unittest.TestCase):
                 self.assertEqual(first["strategy_id"], "Strategy:default")
                 self.assertEqual(first["actor_type"], "Quoter")
                 self.assertEqual(first["action_type"], "submit")
-                self.assertEqual(first["instrument"], "KURU.MONUSDC")
+                self.assertEqual(first["instrument"], "KURU1.MONUSDC")
                 self.assertEqual(first["side"], "buy")
                 self.assertAlmostEqual(first["price"], 0.018764)
                 self.assertEqual(first["quantity"], 1000.0)
@@ -1303,8 +1303,8 @@ class SignalViewerTests(unittest.TestCase):
                 _assert_viewer_shell(
                     self,
                     html,
-                    "Signal viewer: KURU.MONUSDC "
-                    "PriceForSize(KURU.MONUSDC, qty=10000, metric=mean)",
+                    "Signal viewer: KURU1.MONUSDC "
+                    "PriceForSize(KURU1.MONUSDC, qty=10000, metric=mean)",
                 )
                 _assert_order_book_ladder_shell(self, html)
                 self.assertIn("Simulation Events", html)
@@ -1348,7 +1348,7 @@ class SignalViewerTests(unittest.TestCase):
             right = Constant(2)
             signal = Expression("s0 + s1", [left, right])
             server = build_signal_viewer(
-                "KURU.MONUSDC",
+                "KURU1.MONUSDC",
                 [signal],
                 "2026-06-29 01:00:00Z",
                 "2026-06-29 01:01:00Z",
@@ -1406,9 +1406,9 @@ class SignalViewerTests(unittest.TestCase):
             fake_signal_sampling.write_text(_FAKE_SIGNAL_SAMPLING, encoding="utf-8")
             fake_signal_sampling.chmod(0o755)
 
-            signal = PriceForSize("KURU.MONUSDC", target_qty=10000, metric="mean")
+            signal = PriceForSize("KURU1.MONUSDC", target_qty=10000, metric="mean")
             server = build_signal_viewer(
-                ["KURU.MONUSDC", "BINANCE.MONUSDTP"],
+                ["KURU1.MONUSDC", "BINANCE.MONUSDTP"],
                 [signal],
                 "2026-06-29 01:00:00Z",
                 "2026-06-29 01:01:00Z",
@@ -1419,18 +1419,18 @@ class SignalViewerTests(unittest.TestCase):
             )
             try:
                 trace = json.loads(server.trace_path.read_text())
-                self.assertEqual(trace["viewer_instrument"], "KURU.MONUSDC")
+                self.assertEqual(trace["viewer_instrument"], "KURU1.MONUSDC")
                 self.assertEqual(
                     trace["viewer_instruments"],
-                    ["KURU.MONUSDC", "BINANCE.MONUSDTP"],
+                    ["KURU1.MONUSDC", "BINANCE.MONUSDTP"],
                 )
                 self.assertEqual(
                     [book["instrument"] for book in trace["frames"][0]["books"]],
-                    ["KURU.MONUSDC", "BINANCE.MONUSDTP"],
+                    ["KURU1.MONUSDC", "BINANCE.MONUSDTP"],
                 )
                 self.assertEqual(
                     trace["frames"][1]["update"]["packet_instruments"],
-                    ["KURU.MONUSDC", "BINANCE.MONUSDTP"],
+                    ["KURU1.MONUSDC", "BINANCE.MONUSDTP"],
                 )
             finally:
                 server.shutdown()
@@ -1446,16 +1446,16 @@ class SignalViewerTests(unittest.TestCase):
                 "\n".join(
                     [
                         "timestamp,action_type,instrument",
-                        "1782694800000000000,submit,KURU.MONUSDC",
+                        "1782694800000000000,submit,KURU1.MONUSDC",
                     ]
                 )
                 + "\n",
                 encoding="utf-8",
             )
 
-            signal = PriceForSize("KURU.MONUSDC", target_qty=10000, metric="mean")
+            signal = PriceForSize("KURU1.MONUSDC", target_qty=10000, metric="mean")
             server = build_signal_viewer(
-                ["KURU.MONUSDC", "BINANCE.MONUSDTP"],
+                ["KURU1.MONUSDC", "BINANCE.MONUSDTP"],
                 [signal],
                 "2026-06-29 01:00:00Z",
                 "2026-06-29 01:01:00Z",
@@ -1469,14 +1469,14 @@ class SignalViewerTests(unittest.TestCase):
                 self.assertEqual(trace["book_depth"], 8)
                 self.assertEqual(
                     trace["book_depths"],
-                    {"KURU.MONUSDC": 20, "BINANCE.MONUSDTP": 8},
+                    {"KURU1.MONUSDC": 20, "BINANCE.MONUSDTP": 8},
                 )
-                self.assertEqual(trace["traded_instruments"], ["KURU.MONUSDC"])
+                self.assertEqual(trace["traded_instruments"], ["KURU1.MONUSDC"])
                 first_books = {
                     book["instrument"]: book for book in trace["frames"][0]["books"]
                 }
-                self.assertEqual(len(first_books["KURU.MONUSDC"]["bids"]), 20)
-                self.assertEqual(len(first_books["KURU.MONUSDC"]["asks"]), 20)
+                self.assertEqual(len(first_books["KURU1.MONUSDC"]["bids"]), 20)
+                self.assertEqual(len(first_books["KURU1.MONUSDC"]["asks"]), 20)
                 self.assertEqual(len(first_books["BINANCE.MONUSDTP"]["bids"]), 8)
                 self.assertEqual(len(first_books["BINANCE.MONUSDTP"]["asks"]), 8)
             finally:
@@ -1496,17 +1496,17 @@ class SignalViewerTests(unittest.TestCase):
 
         self.assertEqual(
             request.viewer_instruments,
-            ("KURU.MONUSDC", "PERPL.MONAUSDP", "COINBASE.MONUSD"),
+            ("KURU1.MONUSDC", "PERPL.MONAUSDP", "COINBASE.MONUSD"),
         )
         self.assertEqual(
             request.traded_instruments,
-            ("KURU.MONUSDC", "PERPL.MONAUSDP"),
+            ("KURU1.MONUSDC", "PERPL.MONAUSDP"),
         )
-        self.assertEqual(request.traded_instrument, "KURU.MONUSDC")
+        self.assertEqual(request.traded_instrument, "KURU1.MONUSDC")
         summary = request_summary(request)
         self.assertEqual(
             summary["traded_instruments"],
-            ["KURU.MONUSDC", "PERPL.MONAUSDP"],
+            ["KURU1.MONUSDC", "PERPL.MONAUSDP"],
         )
 
     def test_simulation_viewer_marks_multi_instrument_books_as_traded(self) -> None:
@@ -1538,16 +1538,16 @@ class SignalViewerTests(unittest.TestCase):
                 trace = json.loads(server.trace_path.read_text())
                 self.assertEqual(
                     trace["viewer_instruments"],
-                    ["KURU.MONUSDC", "PERPL.MONAUSDP", "COINBASE.MONUSD"],
+                    ["KURU1.MONUSDC", "PERPL.MONAUSDP", "COINBASE.MONUSD"],
                 )
                 self.assertEqual(
                     trace["traded_instruments"],
-                    ["KURU.MONUSDC", "PERPL.MONAUSDP"],
+                    ["KURU1.MONUSDC", "PERPL.MONAUSDP"],
                 )
                 self.assertEqual(
                     trace["book_depths"],
                     {
-                        "KURU.MONUSDC": 20,
+                        "KURU1.MONUSDC": 20,
                         "PERPL.MONAUSDP": 20,
                         "COINBASE.MONUSD": 8,
                     },
@@ -1555,11 +1555,11 @@ class SignalViewerTests(unittest.TestCase):
                 first_books = {
                     book["instrument"]: book for book in trace["frames"][0]["books"]
                 }
-                self.assertEqual(len(first_books["KURU.MONUSDC"]["bids"]), 20)
+                self.assertEqual(len(first_books["KURU1.MONUSDC"]["bids"]), 20)
                 self.assertEqual(len(first_books["PERPL.MONAUSDP"]["bids"]), 20)
                 self.assertEqual(len(first_books["COINBASE.MONUSD"]["bids"]), 8)
                 self.assertTrue(
-                    {"KURU.MONUSDC", "PERPL.MONAUSDP"}.issubset(
+                    {"KURU1.MONUSDC", "PERPL.MONAUSDP"}.issubset(
                         {
                             action["instrument"]
                             for action in trace["simulation_actions"]
@@ -1567,7 +1567,7 @@ class SignalViewerTests(unittest.TestCase):
                     )
                 )
                 self.assertTrue(
-                    {"KURU.MONUSDC", "PERPL.MONAUSDP"}.issubset(
+                    {"KURU1.MONUSDC", "PERPL.MONAUSDP"}.issubset(
                         {fill["instrument"] for fill in trace["simulation_fills"]}
                     )
                 )

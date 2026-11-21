@@ -53,6 +53,12 @@ impl SharedState {
     }
 
     pub(crate) fn open_ladders(&self, instruments: BTreeSet<String>) -> LadderInterest {
+        // Envelopes name a renamed venue by its current name; a saved link
+        // may still use the old one (`KURU.MONUSDC`).
+        let instruments: BTreeSet<String> = instruments
+            .into_iter()
+            .map(|instrument| algo_mm_core::canonical_id(&instrument).into_owned())
+            .collect();
         let mut interests = self.interests.lock().expect("viewer interests poisoned");
         for instrument in &instruments {
             *interests.open.entry(instrument.clone()).or_default() += 1;

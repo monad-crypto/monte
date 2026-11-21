@@ -9,6 +9,7 @@ import subprocess
 import tempfile
 import webbrowser
 
+from algo_trading.market_data.venue_names import canonical_instrument_id
 from algo_trading.signal_sampling.cloud_prefetch import Runner
 from algo_trading.signal_sampling.sampling import (
     SignalSamplingSpec,
@@ -203,7 +204,8 @@ def _viewer_instruments(instrument: str | Sequence[str]) -> list[str]:
         raise ValueError("instrument must include at least one instrument")
     if any(not item for item in instruments):
         raise ValueError("instrument entries must be non-empty")
-    return instruments
+    # Simulation output names a renamed venue by its current name; match it.
+    return [canonical_instrument_id(item) for item in instruments]
 
 
 def _viewer_output_signals(signals: Sequence[Signal]) -> list[Signal]:
@@ -223,7 +225,11 @@ def _viewer_traded_instruments(
 ) -> list[str]:
     viewer_set = set(viewer_instruments)
     if traded_instruments is not None:
-        traded = [str(item) for item in traded_instruments if str(item) in viewer_set]
+        traded = [
+            canonical_instrument_id(str(item))
+            for item in traded_instruments
+            if canonical_instrument_id(str(item)) in viewer_set
+        ]
         return list(dict.fromkeys(traded))
 
     inferred = _simulation_instruments(actions_csv, fills_csv)
@@ -284,7 +290,7 @@ def _csv_instruments(path: Path) -> set[str]:
         if "instrument" not in (reader.fieldnames or []):
             return set()
         return {
-            instrument
+            canonical_instrument_id(instrument)
             for row in reader
             if (instrument := (row.get("instrument") or "").strip())
         }

@@ -41,11 +41,11 @@ class SignalViewerSimTests(unittest.TestCase):
         self.assertEqual(request.start, 1_782_658_800_000_000_000)
         self.assertEqual(request.end, 1_782_660_599_000_000_000)
         self.assertEqual(request.signal.id, "LinearCombination:1d31ebfac90b6b4e")
-        self.assertEqual(request.traded_instrument, "KURU.MONUSDC")
+        self.assertEqual(request.traded_instrument, "KURU1.MONUSDC")
         self.assertEqual(
             request.viewer_instruments,
             (
-                "KURU.MONUSDC",
+                "KURU1.MONUSDC",
                 "BINANCE.MONUSDTP",
                 "BYBIT.MONUSDT",
                 "BYBIT.MONUSDTP",
@@ -66,20 +66,20 @@ class SignalViewerSimTests(unittest.TestCase):
         request = build_simulation_viewer_request(
             self.SIM_RUN,
             repo_root=self.REPO_ROOT,
-            viewer_instruments=["KURU.MONUSDC", "COINBASE.MONUSD"],
+            viewer_instruments=["KURU1.MONUSDC", "COINBASE.MONUSD"],
             start="2026-06-28T15:00:30Z",
             end="2026-06-28T15:01:00Z",
             prefer_prebuilt_binary=False,
         )
 
-        self.assertEqual(request.viewer_instruments, ("KURU.MONUSDC", "COINBASE.MONUSD"))
+        self.assertEqual(request.viewer_instruments, ("KURU1.MONUSDC", "COINBASE.MONUSD"))
         self.assertEqual(request.start, "2026-06-28T15:00:30Z")
         self.assertEqual(request.end, "2026-06-28T15:01:00Z")
         summary = request_summary(request)
         self.assertEqual(summary["signal_id"], "LinearCombination:1d31ebfac90b6b4e")
         self.assertEqual(
             summary["viewer_instruments"],
-            ["KURU.MONUSDC", "COINBASE.MONUSD"],
+            ["KURU1.MONUSDC", "COINBASE.MONUSD"],
         )
 
     def test_cache_path_changes_with_viewer_inputs(self) -> None:
@@ -91,7 +91,7 @@ class SignalViewerSimTests(unittest.TestCase):
         smaller = build_simulation_viewer_request(
             self.SIM_RUN,
             repo_root=self.REPO_ROOT,
-            viewer_instruments=["KURU.MONUSDC"],
+            viewer_instruments=["KURU1.MONUSDC"],
             prefer_prebuilt_binary=False,
         )
 

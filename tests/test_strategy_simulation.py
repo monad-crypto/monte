@@ -261,7 +261,7 @@ class StrategySimulationTests(unittest.TestCase):
                 "buy", {side for side, position in long_submits if position >= 3000}
             )
             self.assertLess(min(position for _, position in long_submits), 3000)
-            stats = result.summary["strategies"]["long"]["instr_stats"]["KURU.MONUSDC"]
+            stats = result.summary["strategies"]["long"]["instr_stats"]["KURU1.MONUSDC"]
             self.assertLess(stats["min_position"], 3000)
 
     def test_kuru_perpl_global_position_simulation_serializes(self) -> None:
@@ -455,14 +455,14 @@ class StrategySimulationTests(unittest.TestCase):
                     instrument: stats["ending_position"]
                     for instrument, stats in expected_result["instr_stats"].items()
                 },
-                {"KURU.MONUSDC": -24000.0, "PERPL.MONAUSDP": 14000.0},
+                {"KURU1.MONUSDC": -24000.0, "PERPL.MONAUSDP": 14000.0},
             )
             self.assertEqual(
                 {
                     instrument: stats["ending_mark_price"]
                     for instrument, stats in expected_result["instr_stats"].items()
                 },
-                {"KURU.MONUSDC": 0.018755, "PERPL.MONAUSDP": 0.018755},
+                {"KURU1.MONUSDC": 0.018755, "PERPL.MONAUSDP": 0.018755},
             )
             self.assertAlmostEqual(expected_result["pnl"], 1.5959999999999184)
             self.assert_matches_fixture(tmp_path, expected_dir, "actions.csv")
@@ -473,7 +473,7 @@ class StrategySimulationTests(unittest.TestCase):
                 action_rows = list(csv.DictReader(handle))
             self.assertEqual(
                 {row["instrument"] for row in action_rows},
-                {"KURU.MONUSDC", "PERPL.MONAUSDP"},
+                {"KURU1.MONUSDC", "PERPL.MONAUSDP"},
             )
             self.assertEqual(
                 {row["actor_type"] for row in action_rows},
@@ -486,7 +486,7 @@ class StrategySimulationTests(unittest.TestCase):
                 for row in response_rows
                 if row["response_type"] == "fill"
             }
-            self.assertEqual(fill_instruments, {"KURU.MONUSDC", "PERPL.MONAUSDP"})
+            self.assertEqual(fill_instruments, {"KURU1.MONUSDC", "PERPL.MONAUSDP"})
 
     def test_kuru_perpl_post_only_simulation_has_no_aggressive_volume(self) -> None:
         cargo = shutil.which("cargo")
@@ -560,21 +560,21 @@ class StrategySimulationTests(unittest.TestCase):
                     instrument: stats["aggr_volume"]
                     for instrument, stats in expected_result["instr_stats"].items()
                 },
-                {"KURU.MONUSDC": 0.0, "PERPL.MONAUSDP": 0.0},
+                {"KURU1.MONUSDC": 0.0, "PERPL.MONAUSDP": 0.0},
             )
             self.assertEqual(
                 {
                     instrument: stats["num_submit_rejects"]
                     for instrument, stats in expected_result["instr_stats"].items()
                 },
-                {"KURU.MONUSDC": 3, "PERPL.MONAUSDP": 1},
+                {"KURU1.MONUSDC": 3, "PERPL.MONAUSDP": 1},
             )
             self.assertEqual(
                 {
                     instrument: stats["num_cancel_rejects"]
                     for instrument, stats in expected_result["instr_stats"].items()
                 },
-                {"KURU.MONUSDC": 0, "PERPL.MONAUSDP": 0},
+                {"KURU1.MONUSDC": 0, "PERPL.MONAUSDP": 0},
             )
             self.assert_matches_fixture(tmp_path, expected_dir, "actions.csv")
             self.assert_matches_fixture(tmp_path, expected_dir, "responses.csv")
@@ -623,7 +623,7 @@ class StrategySimulationTests(unittest.TestCase):
                 expected_dir, json.dumps(result.summary)
             )
             self.assert_summary_pnl_identity(result.summary)
-            stats = result.summary["instr_stats"]["KURU.MONUSDC"]
+            stats = result.summary["instr_stats"]["KURU1.MONUSDC"]
             self.assertEqual(stats["num_submit_attempts"], 206)
             self.assertEqual(stats["num_cancel_successes"], 181)
             self.assertEqual(stats["num_fills"], 27)
@@ -667,7 +667,7 @@ class StrategySimulationTests(unittest.TestCase):
             )
             self.assertEqual(accepted["internal_order_id"], "1")
             self.assertEqual(accepted["actor_type"], "Quoter")
-            self.assertEqual(accepted["instrument"], "KURU.MONUSDC")
+            self.assertEqual(accepted["instrument"], "KURU1.MONUSDC")
             self.assertEqual(accepted["side"], "buy")
             self.assertTrue(accepted["price"])
             self.assertTrue(accepted["quantity"])
@@ -709,7 +709,7 @@ class StrategySimulationTests(unittest.TestCase):
                 expected_dir, json.dumps(result.summary)
             )
             self.assert_summary_pnl_identity(result.summary)
-            stats = result.summary["instr_stats"]["KURU.MONUSDC"]
+            stats = result.summary["instr_stats"]["KURU1.MONUSDC"]
             # A modify is a submit attempt and a cancel attempt: 17 plain
             # submits and 7 plain cancels alongside 174 modifies.
             self.assertEqual(stats["num_submit_attempts"], 191)
@@ -1070,7 +1070,7 @@ class StrategySimulationTests(unittest.TestCase):
             result = self._aggressor_simulation(
                 output, iterations_max_with_inflights=1e9
             ).run(self.REPO_ROOT, cargo=cargo)
-            stats = result.summary["instr_stats"]["KURU.MONUSDC"]
+            stats = result.summary["instr_stats"]["KURU1.MONUSDC"]
             self.assertEqual(stats["num_submit_attempts"], 40)
             self.assertEqual(stats["num_fills"], 34)
             self.assertEqual(stats["ending_position"], -10_000.0)
@@ -1099,7 +1099,7 @@ class StrategySimulationTests(unittest.TestCase):
                 expected_dir, json.dumps(result.summary)
             )
             self.assert_summary_pnl_identity(result.summary)
-            stats = result.summary["instr_stats"]["KURU.MONUSDC"]
+            stats = result.summary["instr_stats"]["KURU1.MONUSDC"]
             self.assertEqual(stats["num_submit_attempts"], 43)
             self.assertEqual(stats["num_cancel_successes"], 0)
             self.assertEqual(stats["num_fills"], 36)
@@ -1302,7 +1302,7 @@ class StrategySimulationTests(unittest.TestCase):
 
             expected_result = self.load_result_fixture(expected_dir, completed.stdout)
             self.assert_summary_pnl_identity(expected_result)
-            stats = expected_result["instr_stats"]["KURU.MONUSDC"]
+            stats = expected_result["instr_stats"]["KURU1.MONUSDC"]
             self.assertEqual(stats["num_submit_attempts"], 641)
             self.assertEqual(stats["num_cancel_successes"], 623)
             self.assertEqual(stats["num_fills"], 28)
@@ -1414,25 +1414,25 @@ class StrategySimulationTests(unittest.TestCase):
             for strategy_summary in expected_summary["strategies"].values():
                 self.assert_summary_pnl_identity(strategy_summary)
             self.assertEqual(
-                expected_summary["strategies"]["edge_3"]["instr_stats"]["KURU.MONUSDC"][
+                expected_summary["strategies"]["edge_3"]["instr_stats"]["KURU1.MONUSDC"][
                     "num_submit_attempts"
                 ],
                 113,
             )
             self.assertEqual(
                 expected_summary["strategies"]["edge_3_prop_improve_0_2"]["instr_stats"][
-                    "KURU.MONUSDC"
+                    "KURU1.MONUSDC"
                 ]["num_submit_attempts"],
                 96,
             )
             self.assertEqual(
                 expected_summary["strategies"]["edge_3_submit_then_cancel"]["instr_stats"][
-                    "KURU.MONUSDC"
+                    "KURU1.MONUSDC"
                 ]["num_submit_attempts"],
                 113,
             )
             self.assertEqual(
-                expected_summary["strategies"]["edge_5"]["instr_stats"]["KURU.MONUSDC"][
+                expected_summary["strategies"]["edge_5"]["instr_stats"]["KURU1.MONUSDC"][
                     "num_submit_attempts"
                 ],
                 160,

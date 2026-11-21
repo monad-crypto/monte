@@ -31,7 +31,7 @@ struct MetadataFile {
 /// (Kraken's resolver refuses a pair whose `lot` is not `unit`), Lighter's
 /// resolver refuses a market whose size `multiplier` is not 1, HelloTrade's
 /// refuses an instrument carrying a contract size, and Databento's records
-/// only US equity datasets, which size in shares. KURU, KURU2, and Crystal
+/// only US equity datasets, which size in shares. KURU1, KURU2, and Crystal
 /// decode a size by the base token's own precision (`size_precision`, a
 /// divisor of `10^base_decimals`), and Perpl by the perpetual's lot decimals,
 /// which count the asset.
@@ -44,7 +44,7 @@ const BASE_UNIT_VENUES: &[&str] = &[
     algo_mm_venues::lighter::VENUE,
     algo_mm_venues::hellotrade::market::VENUE,
     algo_mm_venues::databento::VENUE,
-    algo_mm_venues::kuru::definition::VENUE,
+    algo_mm_venues::kuru::definition::CURRENT_VENUE,
     algo_mm_venues::kuru2::definition::VENUE,
     algo_mm_venues::crystal::definition::VENUE,
     algo_mm_venues::perpl::definition::VENUE,
@@ -79,6 +79,8 @@ pub enum QuantityUnits {
 /// How `instrument`'s venue states its quantities, or an error for a venue in
 /// neither [`BASE_UNIT_VENUES`] nor [`CONTRACT_SIZED_VENUES`].
 pub fn quantity_units(instrument: &str) -> Result<QuantityUnits> {
+    let instrument = algo_mm_core::canonical_id(instrument);
+    let instrument = instrument.as_ref();
     let (venue, symbol) = instrument
         .split_once('.')
         .with_context(|| format!("invalid instrument ID {instrument}"))?;
@@ -169,6 +171,8 @@ impl InstrumentMetadataCatalog {
     /// contracts without an entry is an error, as is one whose venue says
     /// neither (see [`quantity_units`]).
     pub fn quantity_multiplier(&self, instrument: &str) -> Result<f64> {
+        let instrument = algo_mm_core::canonical_id(instrument);
+        let instrument = instrument.as_ref();
         if let Some(metadata) = self.instruments.get(instrument) {
             return Ok(metadata.quantity_multiplier);
         }

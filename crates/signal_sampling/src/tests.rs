@@ -75,19 +75,19 @@ fn trade_sampler_snapshots_signals_at_packet_end_by_default() {
             {
               "id": "TradeSampler:any",
               "type": "TradeSampler",
-              "instrument": "KURU.MONUSDC"
+              "instrument": "KURU1.MONUSDC"
             }
           ],
           "signals": [
             {
               "id": "TradeAttrImpulse:signed",
               "type": "TradeAttrImpulse",
-              "instrument": "KURU.MONUSDC",
+              "instrument": "KURU1.MONUSDC",
               "attr": "signed_quantity"
             }
           ],
           "output_signals": ["TradeAttrImpulse:signed"],
-          "feeds": [{ "instrument": "KURU.MONUSDC" }],
+          "feeds": [{ "instrument": "KURU1.MONUSDC" }],
           "start_ts": 0,
           "end_ts": 1000,
           "output_format": "csv"
@@ -95,7 +95,7 @@ fn trade_sampler_snapshots_signals_at_packet_end_by_default() {
     let config = SignalSamplingConfig::from_json(json).unwrap();
     let mut market_data = MarketDataEngine::from_signal_configs(
         &config.signals,
-        BTreeSet::from([InstrumentId::from("KURU.MONUSDC")]),
+        BTreeSet::from([InstrumentId::from("KURU1.MONUSDC")]),
         &SignalRegistry::with_builtins(),
     )
     .unwrap();
@@ -104,11 +104,11 @@ fn trade_sampler_snapshots_signals_at_packet_end_by_default() {
     apply_packet_to_sampling(
         MarketDataPacket::new(vec![
             MarketDataUpdate::trade_update(
-                "KURU.MONUSDC",
+                "KURU1.MONUSDC",
                 TradeUpdate::new(100, Side::Buy, 1.0, 7.0),
             ),
             MarketDataUpdate::trade_update(
-                "KURU.MONUSDC",
+                "KURU1.MONUSDC",
                 TradeUpdate::new(100, Side::Sell, 1.0, 3.0),
             ),
         ]),
@@ -130,7 +130,7 @@ fn trade_sampler_intra_packet_snapshots_signals_at_callback_time() {
             {
               "id": "TradeSampler:any",
               "type": "TradeSampler",
-              "instrument": "KURU.MONUSDC",
+              "instrument": "KURU1.MONUSDC",
               "intra_packet": true
             }
           ],
@@ -138,12 +138,12 @@ fn trade_sampler_intra_packet_snapshots_signals_at_callback_time() {
             {
               "id": "TradeAttrImpulse:signed",
               "type": "TradeAttrImpulse",
-              "instrument": "KURU.MONUSDC",
+              "instrument": "KURU1.MONUSDC",
               "attr": "signed_quantity"
             }
           ],
           "output_signals": ["TradeAttrImpulse:signed"],
-          "feeds": [{ "instrument": "KURU.MONUSDC" }],
+          "feeds": [{ "instrument": "KURU1.MONUSDC" }],
           "start_ts": 0,
           "end_ts": 1000,
           "output_format": "csv"
@@ -151,7 +151,7 @@ fn trade_sampler_intra_packet_snapshots_signals_at_callback_time() {
     let config = SignalSamplingConfig::from_json(json).unwrap();
     let mut market_data = MarketDataEngine::from_signal_configs(
         &config.signals,
-        BTreeSet::from([InstrumentId::from("KURU.MONUSDC")]),
+        BTreeSet::from([InstrumentId::from("KURU1.MONUSDC")]),
         &SignalRegistry::with_builtins(),
     )
     .unwrap();
@@ -160,11 +160,11 @@ fn trade_sampler_intra_packet_snapshots_signals_at_callback_time() {
     apply_packet_to_sampling(
         MarketDataPacket::new(vec![
             MarketDataUpdate::trade_update(
-                "KURU.MONUSDC",
+                "KURU1.MONUSDC",
                 TradeUpdate::new(100, Side::Buy, 1.0, 7.0),
             ),
             MarketDataUpdate::trade_update(
-                "KURU.MONUSDC",
+                "KURU1.MONUSDC",
                 TradeUpdate::new(100, Side::Sell, 1.0, 3.0),
             ),
         ]),
@@ -185,7 +185,7 @@ fn impulse_sampler_coalesces_with_trade_sampler_rows() {
             {
               "id": "TradeSampler:any",
               "type": "TradeSampler",
-              "instrument": "KURU.MONUSDC",
+              "instrument": "KURU1.MONUSDC",
               "intra_packet": true
             },
             {
@@ -198,12 +198,12 @@ fn impulse_sampler_coalesces_with_trade_sampler_rows() {
             {
               "id": "TradeAttrImpulse:signed",
               "type": "TradeAttrImpulse",
-              "instrument": "KURU.MONUSDC",
+              "instrument": "KURU1.MONUSDC",
               "attr": "signed_quantity"
             }
           ],
           "output_signals": ["TradeAttrImpulse:signed"],
-          "feeds": [{ "instrument": "KURU.MONUSDC" }],
+          "feeds": [{ "instrument": "KURU1.MONUSDC" }],
           "start_ts": 0,
           "end_ts": 1000,
           "output_format": "csv"
@@ -211,19 +211,19 @@ fn impulse_sampler_coalesces_with_trade_sampler_rows() {
     let config = SignalSamplingConfig::from_json(json).unwrap();
     let mut market_data = MarketDataEngine::from_signal_configs(
         &config.signals,
-        BTreeSet::from([InstrumentId::from("KURU.MONUSDC")]),
+        BTreeSet::from([InstrumentId::from("KURU1.MONUSDC")]),
         &SignalRegistry::with_builtins(),
     )
     .unwrap();
     let mut signal_sampling = SignalSamplingProcess::new(&config, 0, 1000).unwrap();
 
     apply_packet_to_sampling(
-        MarketDataPacket::trade_update("KURU.MONUSDC", TradeUpdate::new(100, Side::Buy, 1.0, 7.0)),
+        MarketDataPacket::trade_update("KURU1.MONUSDC", TradeUpdate::new(100, Side::Buy, 1.0, 7.0)),
         &mut market_data,
         &mut signal_sampling,
     );
     apply_packet_to_sampling(
-        MarketDataPacket::trade_update("KURU.MONUSDC", TradeUpdate::new(101, Side::Buy, 1.5, 7.0)),
+        MarketDataPacket::trade_update("KURU1.MONUSDC", TradeUpdate::new(101, Side::Buy, 1.5, 7.0)),
         &mut market_data,
         &mut signal_sampling,
     );
@@ -241,7 +241,7 @@ fn trade_sampler_can_sample_once_at_end_of_packet_by_default() {
             {
               "id": "TradeSampler:eop",
               "type": "TradeSampler",
-              "instrument": "KURU.MONUSDC",
+              "instrument": "KURU1.MONUSDC",
               "min_quantity": 10
             }
           ],
@@ -249,12 +249,12 @@ fn trade_sampler_can_sample_once_at_end_of_packet_by_default() {
             {
               "id": "TradePacketAccumulatorImpulse:signed",
               "type": "TradePacketAccumulatorImpulse",
-              "instrument": "KURU.MONUSDC",
+              "instrument": "KURU1.MONUSDC",
               "attr": "signed_quantity"
             }
           ],
           "output_signals": ["TradePacketAccumulatorImpulse:signed"],
-          "feeds": [{ "instrument": "KURU.MONUSDC" }],
+          "feeds": [{ "instrument": "KURU1.MONUSDC" }],
           "start_ts": 0,
           "end_ts": 1000,
           "output_format": "csv"
@@ -262,7 +262,7 @@ fn trade_sampler_can_sample_once_at_end_of_packet_by_default() {
     let config = SignalSamplingConfig::from_json(json).unwrap();
     let mut market_data = MarketDataEngine::from_signal_configs(
         &config.signals,
-        BTreeSet::from([InstrumentId::from("KURU.MONUSDC")]),
+        BTreeSet::from([InstrumentId::from("KURU1.MONUSDC")]),
         &SignalRegistry::with_builtins(),
     )
     .unwrap();
@@ -271,11 +271,11 @@ fn trade_sampler_can_sample_once_at_end_of_packet_by_default() {
     apply_packet_to_sampling(
         MarketDataPacket::new(vec![
             MarketDataUpdate::trade_update(
-                "KURU.MONUSDC",
+                "KURU1.MONUSDC",
                 TradeUpdate::new(100, Side::Buy, 1.0, 7.0),
             ),
             MarketDataUpdate::trade_update(
-                "KURU.MONUSDC",
+                "KURU1.MONUSDC",
                 TradeUpdate::new(100, Side::Sell, 1.0, 3.0),
             ),
         ]),
@@ -288,11 +288,11 @@ fn trade_sampler_can_sample_once_at_end_of_packet_by_default() {
     apply_packet_to_sampling(
         MarketDataPacket::new(vec![
             MarketDataUpdate::trade_update(
-                "KURU.MONUSDC",
+                "KURU1.MONUSDC",
                 TradeUpdate::new(101, Side::Buy, 1.0, 4.0),
             ),
             MarketDataUpdate::trade_update(
-                "KURU.MONUSDC",
+                "KURU1.MONUSDC",
                 TradeUpdate::new(101, Side::Sell, 1.0, 5.0),
             ),
         ]),
@@ -311,13 +311,13 @@ fn trade_sampler_can_sample_once_at_end_of_packet_by_default() {
 #[test]
 fn end_of_packet_trace_update_lists_packet_exchanges() {
     let packet = MarketDataPacket::new(vec![
-        MarketDataUpdate::trade_update("KURU.MONUSDC", TradeUpdate::new(100, Side::Buy, 1.0, 7.0)),
+        MarketDataUpdate::trade_update("KURU1.MONUSDC", TradeUpdate::new(100, Side::Buy, 1.0, 7.0)),
         MarketDataUpdate::trade_update(
             "COINBASE.MONUSD",
             TradeUpdate::new(100, Side::Sell, 1.0, 3.0),
         ),
         MarketDataUpdate::book_update(
-            "KURU.MONUSDC",
+            "KURU1.MONUSDC",
             BookUpdate::new(100, Side::Buy, 1.0, 0.0, 2.0),
         ),
     ]);
@@ -329,13 +329,13 @@ fn end_of_packet_trace_update_lists_packet_exchanges() {
     assert_eq!(update.source_event_type, None);
     assert_eq!(
         update.packet_exchanges,
-        Some(vec!["COINBASE".to_owned(), "KURU".to_owned()])
+        Some(vec!["COINBASE".to_owned(), "KURU1".to_owned()])
     );
     assert_eq!(
         update.packet_instruments,
         Some(vec![
             "COINBASE.MONUSD".to_owned(),
-            "KURU.MONUSDC".to_owned()
+            "KURU1.MONUSDC".to_owned()
         ])
     );
 }
@@ -357,7 +357,7 @@ fn time_clock_trace_drives_ema_before_cleanup() {
             }
           ],
           "output_signals": ["TimeClock:1s", "EMA:clocked"],
-          "feeds": [{ "instrument": "KURU.MONUSDC" }],
+          "feeds": [{ "instrument": "KURU1.MONUSDC" }],
           "start_ts": 0,
           "end_ts": 3000000000,
           "output_format": "csv"
@@ -365,7 +365,7 @@ fn time_clock_trace_drives_ema_before_cleanup() {
     let config = SignalSamplingConfig::from_json(json).unwrap();
     let mut market_data = MarketDataEngine::from_signal_configs(
         &config.signals,
-        BTreeSet::from([InstrumentId::from("KURU.MONUSDC")]),
+        BTreeSet::from([InstrumentId::from("KURU1.MONUSDC")]),
         &SignalRegistry::with_builtins(),
     )
     .unwrap();
@@ -406,18 +406,18 @@ fn book_sampler_snapshots_signals_at_packet_end_by_default() {
             {
               "id": "BookSampler:any",
               "type": "BookSampler",
-              "instrument": "KURU.MONUSDC"
+              "instrument": "KURU1.MONUSDC"
             }
           ],
           "signals": [
             {
               "id": "Midpoint:mid",
               "type": "Midpoint",
-              "instrument": "KURU.MONUSDC"
+              "instrument": "KURU1.MONUSDC"
             }
           ],
           "output_signals": ["Midpoint:mid"],
-          "feeds": [{ "instrument": "KURU.MONUSDC" }],
+          "feeds": [{ "instrument": "KURU1.MONUSDC" }],
           "start_ts": 0,
           "end_ts": 1000,
           "output_format": "csv"
@@ -425,7 +425,7 @@ fn book_sampler_snapshots_signals_at_packet_end_by_default() {
     let config = SignalSamplingConfig::from_json(json).unwrap();
     let mut market_data = MarketDataEngine::from_signal_configs(
         &config.signals,
-        BTreeSet::from([InstrumentId::from("KURU.MONUSDC")]),
+        BTreeSet::from([InstrumentId::from("KURU1.MONUSDC")]),
         &SignalRegistry::with_builtins(),
     )
     .unwrap();
@@ -435,13 +435,13 @@ fn book_sampler_snapshots_signals_at_packet_end_by_default() {
         MarketDataPacket::new(vec![
             MarketDataUpdate::book_snapshot(BookSnapshot::new(
                 100,
-                "KURU.MONUSDC",
+                "KURU1.MONUSDC",
                 vec![FeedBookLevel::aggregate(10.0, 1.0)],
                 vec![FeedBookLevel::aggregate(12.0, 1.0)],
             )),
             MarketDataUpdate::book_snapshot(BookSnapshot::new(
                 100,
-                "KURU.MONUSDC",
+                "KURU1.MONUSDC",
                 vec![FeedBookLevel::aggregate(20.0, 1.0)],
                 vec![FeedBookLevel::aggregate(22.0, 1.0)],
             )),
@@ -464,7 +464,7 @@ fn book_sampler_intra_packet_snapshots_signals_at_callback_time() {
             {
               "id": "BookSampler:any",
               "type": "BookSampler",
-              "instrument": "KURU.MONUSDC",
+              "instrument": "KURU1.MONUSDC",
               "intra_packet": true
             }
           ],
@@ -472,11 +472,11 @@ fn book_sampler_intra_packet_snapshots_signals_at_callback_time() {
             {
               "id": "Midpoint:mid",
               "type": "Midpoint",
-              "instrument": "KURU.MONUSDC"
+              "instrument": "KURU1.MONUSDC"
             }
           ],
           "output_signals": ["Midpoint:mid"],
-          "feeds": [{ "instrument": "KURU.MONUSDC" }],
+          "feeds": [{ "instrument": "KURU1.MONUSDC" }],
           "start_ts": 0,
           "end_ts": 1000,
           "output_format": "csv"
@@ -484,7 +484,7 @@ fn book_sampler_intra_packet_snapshots_signals_at_callback_time() {
     let config = SignalSamplingConfig::from_json(json).unwrap();
     let mut market_data = MarketDataEngine::from_signal_configs(
         &config.signals,
-        BTreeSet::from([InstrumentId::from("KURU.MONUSDC")]),
+        BTreeSet::from([InstrumentId::from("KURU1.MONUSDC")]),
         &SignalRegistry::with_builtins(),
     )
     .unwrap();
@@ -494,13 +494,13 @@ fn book_sampler_intra_packet_snapshots_signals_at_callback_time() {
         MarketDataPacket::new(vec![
             MarketDataUpdate::book_snapshot(BookSnapshot::new(
                 100,
-                "KURU.MONUSDC",
+                "KURU1.MONUSDC",
                 vec![FeedBookLevel::aggregate(10.0, 1.0)],
                 vec![FeedBookLevel::aggregate(12.0, 1.0)],
             )),
             MarketDataUpdate::book_snapshot(BookSnapshot::new(
                 100,
-                "KURU.MONUSDC",
+                "KURU1.MONUSDC",
                 vec![FeedBookLevel::aggregate(20.0, 1.0)],
                 vec![FeedBookLevel::aggregate(22.0, 1.0)],
             )),
@@ -523,14 +523,14 @@ fn book_sampler_samples_price_for_resting_quantity_signals() {
             {
               "id": "BookSampler:any",
               "type": "BookSampler",
-              "instrument": "KURU.MONUSDC"
+              "instrument": "KURU1.MONUSDC"
             }
           ],
           "signals": [
             {
               "id": "PriceForRestingQuantity:bid_l2",
               "type": "PriceForRestingQuantity",
-              "instrument": "KURU.MONUSDC",
+              "instrument": "KURU1.MONUSDC",
               "metric": "bid",
               "levels": 2,
               "max_depth_bps": 10000
@@ -538,7 +538,7 @@ fn book_sampler_samples_price_for_resting_quantity_signals() {
             {
               "id": "PriceForRestingQuantity:ask_l2",
               "type": "PriceForRestingQuantity",
-              "instrument": "KURU.MONUSDC",
+              "instrument": "KURU1.MONUSDC",
               "metric": "ask",
               "levels": 2,
               "max_depth_bps": 10000
@@ -546,14 +546,14 @@ fn book_sampler_samples_price_for_resting_quantity_signals() {
             {
               "id": "PriceForRestingQuantity:mean_l2",
               "type": "PriceForRestingQuantity",
-              "instrument": "KURU.MONUSDC",
+              "instrument": "KURU1.MONUSDC",
               "levels": 2,
               "max_depth_bps": 10000
             },
             {
               "id": "PriceForRestingQuantity:ask_l1",
               "type": "PriceForRestingQuantity",
-              "instrument": "KURU.MONUSDC",
+              "instrument": "KURU1.MONUSDC",
               "metric": "ask",
               "max_depth_bps": 10000
             }
@@ -564,7 +564,7 @@ fn book_sampler_samples_price_for_resting_quantity_signals() {
             "PriceForRestingQuantity:mean_l2",
             "PriceForRestingQuantity:ask_l1"
           ],
-          "feeds": [{ "instrument": "KURU.MONUSDC" }],
+          "feeds": [{ "instrument": "KURU1.MONUSDC" }],
           "start_ts": 0,
           "end_ts": 1000,
           "output_format": "csv"
@@ -572,7 +572,7 @@ fn book_sampler_samples_price_for_resting_quantity_signals() {
     let config = SignalSamplingConfig::from_json(json).unwrap();
     let mut market_data = MarketDataEngine::from_signal_configs(
         &config.signals,
-        BTreeSet::from([InstrumentId::from("KURU.MONUSDC")]),
+        BTreeSet::from([InstrumentId::from("KURU1.MONUSDC")]),
         &SignalRegistry::with_builtins(),
     )
     .unwrap();
@@ -581,7 +581,7 @@ fn book_sampler_samples_price_for_resting_quantity_signals() {
     apply_packet_to_sampling(
         MarketDataPacket::book_snapshot(BookSnapshot::new(
             100,
-            "KURU.MONUSDC",
+            "KURU1.MONUSDC",
             vec![
                 FeedBookLevel::aggregate(9.0, 5.0),
                 FeedBookLevel::aggregate(8.0, 3.0),
@@ -609,13 +609,13 @@ fn trade_order_update_samples_once_after_all_emitted_cycles() {
             {
               "id": "BookSampler:any",
               "type": "BookSampler",
-              "instrument": "KURU.MONUSDC",
+              "instrument": "KURU1.MONUSDC",
               "intra_packet": true
             },
             {
               "id": "TradeSampler:any",
               "type": "TradeSampler",
-              "instrument": "KURU.MONUSDC",
+              "instrument": "KURU1.MONUSDC",
               "intra_packet": true
             }
           ],
@@ -623,7 +623,7 @@ fn trade_order_update_samples_once_after_all_emitted_cycles() {
             {
               "id": "BookField:bid_quantity",
               "type": "BookField",
-              "instrument": "KURU.MONUSDC",
+              "instrument": "KURU1.MONUSDC",
               "side": "bid",
               "field": "quantity",
               "level": 0
@@ -631,12 +631,12 @@ fn trade_order_update_samples_once_after_all_emitted_cycles() {
             {
               "id": "TradeAttrImpulse:signed",
               "type": "TradeAttrImpulse",
-              "instrument": "KURU.MONUSDC",
+              "instrument": "KURU1.MONUSDC",
               "attr": "signed_quantity"
             }
           ],
           "output_signals": ["BookField:bid_quantity", "TradeAttrImpulse:signed"],
-          "feeds": [{ "instrument": "KURU.MONUSDC" }],
+          "feeds": [{ "instrument": "KURU1.MONUSDC" }],
           "start_ts": 0,
           "end_ts": 1000,
           "output_format": "csv"
@@ -644,7 +644,7 @@ fn trade_order_update_samples_once_after_all_emitted_cycles() {
     let config = SignalSamplingConfig::from_json(json).unwrap();
     let mut market_data = MarketDataEngine::from_signal_configs(
         &config.signals,
-        BTreeSet::from([InstrumentId::from("KURU.MONUSDC")]),
+        BTreeSet::from([InstrumentId::from("KURU1.MONUSDC")]),
         &SignalRegistry::with_builtins(),
     )
     .unwrap();
@@ -652,7 +652,7 @@ fn trade_order_update_samples_once_after_all_emitted_cycles() {
 
     apply_packet_to_sampling(
         MarketDataPacket::new(vec![MarketDataUpdate::kuru_trade_order(
-            "KURU.MONUSDC",
+            "KURU1.MONUSDC",
             KuruTradeOrderUpdate {
                 order_book_update: OrderBookUpdate::new(
                     BookUpdate::new(100, Side::Buy, 10.0, 0.0, 2.0),
@@ -694,12 +694,12 @@ fn book_samplers_on_a_trade_that_removes_stale_orders() {
             {
               "id": "BookSampler:any",
               "type": "BookSampler",
-              "instrument": "KURU.MONUSDC"
+              "instrument": "KURU1.MONUSDC"
             },
             {
               "id": "BookSampler:bbo",
               "type": "BookSampler",
-              "instrument": "KURU.MONUSDC",
+              "instrument": "KURU1.MONUSDC",
               "bbo_quantity_only": true
             }
           ],
@@ -707,14 +707,14 @@ fn book_samplers_on_a_trade_that_removes_stale_orders() {
             {
               "id": "BookField:bid_price",
               "type": "BookField",
-              "instrument": "KURU.MONUSDC",
+              "instrument": "KURU1.MONUSDC",
               "side": "bid",
               "field": "price",
               "level": 0
             }
           ],
           "output_signals": ["BookField:bid_price"],
-          "feeds": [{ "instrument": "KURU.MONUSDC" }],
+          "feeds": [{ "instrument": "KURU1.MONUSDC" }],
           "start_ts": 0,
           "end_ts": 1000,
           "output_format": "csv"
@@ -722,7 +722,7 @@ fn book_samplers_on_a_trade_that_removes_stale_orders() {
     let config = SignalSamplingConfig::from_json(json).unwrap();
     let mut market_data = MarketDataEngine::from_signal_configs(
         &config.signals,
-        BTreeSet::from([InstrumentId::from("KURU.MONUSDC")]),
+        BTreeSet::from([InstrumentId::from("KURU1.MONUSDC")]),
         &SignalRegistry::with_builtins(),
     )
     .unwrap();
@@ -731,7 +731,7 @@ fn book_samplers_on_a_trade_that_removes_stale_orders() {
     apply_packet_to_sampling(
         MarketDataPacket::new(vec![MarketDataUpdate::book_snapshot(BookSnapshot::new(
             100,
-            "KURU.MONUSDC",
+            "KURU1.MONUSDC",
             vec![FeedBookLevel::new(10.0, vec![BookOrder::new("bid-1", 2.0)])],
             vec![FeedBookLevel::new(12.0, vec![BookOrder::new("ask-1", 1.0)])],
         ))]),
@@ -742,7 +742,7 @@ fn book_samplers_on_a_trade_that_removes_stale_orders() {
 
     // A sell at 9 would have filled the bid at 10, so that bid is stale.
     apply_packet_to_sampling(
-        MarketDataPacket::trade_update("KURU.MONUSDC", TradeUpdate::new(200, Side::Sell, 9.0, 1.0)),
+        MarketDataPacket::trade_update("KURU1.MONUSDC", TradeUpdate::new(200, Side::Sell, 9.0, 1.0)),
         &mut market_data,
         &mut signal_sampling,
     );
@@ -804,7 +804,7 @@ fn clock_sampler_injects_rows_at_absolute_intervals() {
           ],
           "signals": [],
           "output_signals": [],
-          "feeds": [{ "instrument": "KURU.MONUSDC" }],
+          "feeds": [{ "instrument": "KURU1.MONUSDC" }],
           "start_ts": 0,
           "end_ts": 3000000000,
           "output_format": "csv"
@@ -812,7 +812,7 @@ fn clock_sampler_injects_rows_at_absolute_intervals() {
     let config = SignalSamplingConfig::from_json(json).unwrap();
     let mut market_data = MarketDataEngine::from_signal_configs(
         &config.signals,
-        BTreeSet::from([InstrumentId::from("KURU.MONUSDC")]),
+        BTreeSet::from([InstrumentId::from("KURU1.MONUSDC")]),
         &SignalRegistry::with_builtins(),
     )
     .unwrap();
@@ -851,7 +851,7 @@ fn clock_sampler_injects_rows_when_no_packets_arrive() {
           ],
           "signals": [],
           "output_signals": [],
-          "feeds": [{ "instrument": "KURU.MONUSDC" }],
+          "feeds": [{ "instrument": "KURU1.MONUSDC" }],
           "start_ts": 500000000,
           "end_ts": 3000000000,
           "output_format": "csv"
@@ -859,7 +859,7 @@ fn clock_sampler_injects_rows_when_no_packets_arrive() {
     let config = SignalSamplingConfig::from_json(json).unwrap();
     let mut market_data = MarketDataEngine::from_signal_configs(
         &config.signals,
-        BTreeSet::from([InstrumentId::from("KURU.MONUSDC")]),
+        BTreeSet::from([InstrumentId::from("KURU1.MONUSDC")]),
         &SignalRegistry::with_builtins(),
     )
     .unwrap();
@@ -904,7 +904,7 @@ fn time_clock_drives_signals_on_clock_rows() {
             }
           ],
           "output_signals": ["TimeClock:1s", "EMA:clocked"],
-          "feeds": [{ "instrument": "KURU.MONUSDC" }],
+          "feeds": [{ "instrument": "KURU1.MONUSDC" }],
           "start_ts": 0,
           "end_ts": 3000000000,
           "output_format": "csv"
@@ -912,7 +912,7 @@ fn time_clock_drives_signals_on_clock_rows() {
     let config = SignalSamplingConfig::from_json(json).unwrap();
     let mut market_data = MarketDataEngine::from_signal_configs(
         &config.signals,
-        BTreeSet::from([InstrumentId::from("KURU.MONUSDC")]),
+        BTreeSet::from([InstrumentId::from("KURU1.MONUSDC")]),
         &SignalRegistry::with_builtins(),
     )
     .unwrap();
@@ -953,7 +953,7 @@ fn time_clock_ticks_run_packet_end_signals_before_sampling() {
             }
           ],
           "output_signals": ["TimeClock:1s", "Accumulator:clock_count"],
-          "feeds": [{ "instrument": "KURU.MONUSDC" }],
+          "feeds": [{ "instrument": "KURU1.MONUSDC" }],
           "start_ts": 0,
           "end_ts": 3000000000,
           "output_format": "csv"
@@ -961,7 +961,7 @@ fn time_clock_ticks_run_packet_end_signals_before_sampling() {
     let config = SignalSamplingConfig::from_json(json).unwrap();
     let mut market_data = MarketDataEngine::from_signal_configs(
         &config.signals,
-        BTreeSet::from([InstrumentId::from("KURU.MONUSDC")]),
+        BTreeSet::from([InstrumentId::from("KURU1.MONUSDC")]),
         &SignalRegistry::with_builtins(),
     )
     .unwrap();
@@ -998,7 +998,7 @@ fn eop_sampling(mode: &str, sampler_id: &str) -> (MarketDataEngine, SignalSampli
                 {{
                   "id": "TradeAttrImpulse:signed",
                   "type": "TradeAttrImpulse",
-                  "instrument": "KURU.MONUSDC",
+                  "instrument": "KURU1.MONUSDC",
                   "attr": "signed_quantity"
                 }},
                 {{
@@ -1008,7 +1008,7 @@ fn eop_sampling(mode: &str, sampler_id: &str) -> (MarketDataEngine, SignalSampli
                 }}
               ],
               "output_signals": ["TradeAttrImpulse:signed"],
-              "feeds": [{{ "instrument": "KURU.MONUSDC" }}],
+              "feeds": [{{ "instrument": "KURU1.MONUSDC" }}],
               "start_ts": 0,
               "end_ts": 1000,
               "output_format": "csv"
@@ -1017,7 +1017,7 @@ fn eop_sampling(mode: &str, sampler_id: &str) -> (MarketDataEngine, SignalSampli
     let config = SignalSamplingConfig::from_json(&json).unwrap();
     let market_data = MarketDataEngine::from_signal_configs(
         &config.signals,
-        BTreeSet::from([InstrumentId::from("KURU.MONUSDC")]),
+        BTreeSet::from([InstrumentId::from("KURU1.MONUSDC")]),
         &SignalRegistry::with_builtins(),
     )
     .unwrap();
@@ -1033,7 +1033,7 @@ fn apply_trade_packet(
     size: f64,
 ) {
     let packet = MarketDataPacket::trade_update(
-        "KURU.MONUSDC",
+        "KURU1.MONUSDC",
         TradeUpdate::new(timestamp_ns, side, 1.0, size),
     );
     apply_packet_to_sampling(packet, market_data, signal_sampling);
@@ -1068,7 +1068,7 @@ fn run_sampling_packets_with_event_loop(
 
 fn trade_packet(timestamp_ns: Timestamp, side: Side, size: f64) -> MarketDataPacket {
     MarketDataPacket::trade_update(
-        "KURU.MONUSDC",
+        "KURU1.MONUSDC",
         TradeUpdate::new(timestamp_ns, side, 1.0, size),
     )
 }

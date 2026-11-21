@@ -229,7 +229,7 @@ fn runtime_collects_actor_intents_from_context() {
     runtime.add_actor(ActorSlot::new(
         Box::new(sample_quoter()),
         "Midpoint:fair",
-        "KURU.MONUSDC",
+        "KURU1.MONUSDC",
         0.01,
     ));
 
@@ -257,7 +257,7 @@ fn runtime_global_gating_blocks_risk_increasing_intents_in_reduce_only() {
     let mut state = flat_state(DrawdownParams::new(500.0, 1500.0));
     state.mode = StrategyMode::ReducePosition;
     let mut runtime = StrategyRuntime::new(state);
-    runtime.set_position_for_instrument("KURU.MONUSDC", 500.0);
+    runtime.set_position_for_instrument("KURU1.MONUSDC", 500.0);
 
     assert_eq!(runtime.gate_intent(submit_ioc(Side::Buy)), None,);
     assert_eq!(
@@ -295,19 +295,19 @@ fn runtime_collects_reduce_only_aggressor_sell_after_drawdown() {
     state.mode = StrategyMode::ReducePosition;
 
     let mut runtime = StrategyRuntime::new(state);
-    runtime.set_position_for_instrument("KURU.MONUSDC", 500.0);
+    runtime.set_position_for_instrument("KURU1.MONUSDC", 500.0);
     runtime.add_actor(ActorSlot::new(
         Box::new(sample_aggressor()),
         "Midpoint:fair",
-        "KURU.MONUSDC",
+        "KURU1.MONUSDC",
         0.01,
     ));
 
     let mut books = books();
     books.insert(
-        InstrumentId::from("KURU.MONUSDC"),
+        InstrumentId::from("KURU1.MONUSDC"),
         BookEvent::new(
-            "KURU.MONUSDC",
+            "KURU1.MONUSDC",
             vec![BookLevel::new(100.02, 700.0)],
             vec![BookLevel::new(99.98, 600.0)],
         ),
@@ -317,7 +317,7 @@ fn runtime_collects_reduce_only_aggressor_sell_after_drawdown() {
         runtime.collect_actor_intents(fair_value(100.0, true), &books),
         vec![OrderIntent::SubmitIoc {
             actor_id: ActorId::from("Aggressor:a1"),
-            instrument: InstrumentId::from("KURU.MONUSDC"),
+            instrument: InstrumentId::from("KURU1.MONUSDC"),
             side: Side::Sell,
             limit_price: 100.00998750000001,
             quantity: 500.0,
@@ -330,18 +330,18 @@ fn runtime_blocks_sell_intents_that_would_exceed_max_short_position() {
     let state = flat_state(DrawdownParams::new(500.0, 1500.0)).with_max_short_position(1000.0);
 
     let mut runtime = StrategyRuntime::new(state);
-    runtime.set_position_for_instrument("KURU.MONUSDC", -600.0);
+    runtime.set_position_for_instrument("KURU1.MONUSDC", -600.0);
     runtime.add_actor(ActorSlot::new(
         Box::new(sample_aggressor()),
         "Midpoint:fair",
-        "KURU.MONUSDC",
+        "KURU1.MONUSDC",
         0.01,
     ));
 
     let books = BTreeMap::from([(
-        InstrumentId::from("KURU.MONUSDC"),
+        InstrumentId::from("KURU1.MONUSDC"),
         BookEvent::new(
-            "KURU.MONUSDC",
+            "KURU1.MONUSDC",
             vec![BookLevel::new(100.02, 700.0)],
             vec![BookLevel::new(101.0, 600.0)],
         ),
@@ -359,7 +359,7 @@ fn runtime_treats_cancel_and_replacement_sell_as_repricing_for_short_limits() {
     let state = flat_state(DrawdownParams::new(500.0, 1500.0)).with_max_short_position(1000.0);
 
     let mut runtime = StrategyRuntime::new(state);
-    runtime.set_position_for_instrument("KURU.MONUSDC", -900.0);
+    runtime.set_position_for_instrument("KURU1.MONUSDC", -900.0);
     runtime.add_actor(
         ActorSlot::new(
             Box::new(StaticIntentActor::new(
@@ -367,12 +367,12 @@ fn runtime_treats_cancel_and_replacement_sell_as_repricing_for_short_limits() {
                 vec![
                     OrderIntent::Cancel {
                         actor_id: ActorId::from("Actor:test"),
-                        instrument: InstrumentId::from("KURU.MONUSDC"),
+                        instrument: InstrumentId::from("KURU1.MONUSDC"),
                         side: Side::Sell,
                     },
                     OrderIntent::SubmitLimit {
                         actor_id: ActorId::from("Actor:test"),
-                        instrument: InstrumentId::from("KURU.MONUSDC"),
+                        instrument: InstrumentId::from("KURU1.MONUSDC"),
                         side: Side::Sell,
                         price: 101.0,
                         quantity: 100.0,
@@ -381,7 +381,7 @@ fn runtime_treats_cancel_and_replacement_sell_as_repricing_for_short_limits() {
                 ],
             )),
             "Midpoint:fair",
-            "KURU.MONUSDC",
+            "KURU1.MONUSDC",
             0.01,
         )
         .with_resting_orders(vec![RestingOrder {
@@ -399,12 +399,12 @@ fn runtime_treats_cancel_and_replacement_sell_as_repricing_for_short_limits() {
         vec![
             OrderIntent::Cancel {
                 actor_id: ActorId::from("Actor:test"),
-                instrument: InstrumentId::from("KURU.MONUSDC"),
+                instrument: InstrumentId::from("KURU1.MONUSDC"),
                 side: Side::Sell,
             },
             OrderIntent::SubmitLimit {
                 actor_id: ActorId::from("Actor:test"),
-                instrument: InstrumentId::from("KURU.MONUSDC"),
+                instrument: InstrumentId::from("KURU1.MONUSDC"),
                 side: Side::Sell,
                 price: 101.0,
                 quantity: 100.0,
@@ -421,7 +421,7 @@ fn runtime_short_limit_counts_a_modify_in_flight_once() {
     let state = flat_state(DrawdownParams::new(500.0, 1500.0)).with_max_short_position(1000.0);
     let submit = OrderIntent::SubmitLimit {
         actor_id: ActorId::from("Actor:test"),
-        instrument: InstrumentId::from("KURU.MONUSDC"),
+        instrument: InstrumentId::from("KURU1.MONUSDC"),
         side: Side::Sell,
         price: 102.0,
         quantity: 80.0,
@@ -429,12 +429,12 @@ fn runtime_short_limit_counts_a_modify_in_flight_once() {
     };
 
     let mut runtime = StrategyRuntime::new(state);
-    runtime.set_position_for_instrument("KURU.MONUSDC", -800.0);
+    runtime.set_position_for_instrument("KURU1.MONUSDC", -800.0);
     runtime.add_actor(
         ActorSlot::new(
             Box::new(StaticIntentActor::new("Actor:test", vec![submit.clone()])),
             "Midpoint:fair",
-            "KURU.MONUSDC",
+            "KURU1.MONUSDC",
             0.01,
         )
         .with_resting_orders(vec![
@@ -470,21 +470,21 @@ fn runtime_short_limit_for_modify_counts_only_added_sell_quantity() {
     let state = flat_state(DrawdownParams::new(500.0, 1500.0)).with_max_short_position(1000.0);
 
     let mut runtime = StrategyRuntime::new(state);
-    runtime.set_position_for_instrument("KURU.MONUSDC", -880.0);
+    runtime.set_position_for_instrument("KURU1.MONUSDC", -880.0);
     runtime.add_actor(
         ActorSlot::new(
             Box::new(StaticIntentActor::new(
                 "Actor:test",
                 vec![OrderIntent::ModifyLimit {
                     actor_id: ActorId::from("Actor:test"),
-                    instrument: InstrumentId::from("KURU.MONUSDC"),
+                    instrument: InstrumentId::from("KURU1.MONUSDC"),
                     side: Side::Sell,
                     price: 101.0,
                     quantity: 120.0,
                 }],
             )),
             "Midpoint:fair",
-            "KURU.MONUSDC",
+            "KURU1.MONUSDC",
             0.01,
         )
         .with_resting_orders(vec![RestingOrder {
@@ -501,7 +501,7 @@ fn runtime_short_limit_for_modify_counts_only_added_sell_quantity() {
         runtime.collect_actor_intents(fair_value(100.0, true), &books()),
         vec![OrderIntent::ModifyLimit {
             actor_id: ActorId::from("Actor:test"),
-            instrument: InstrumentId::from("KURU.MONUSDC"),
+            instrument: InstrumentId::from("KURU1.MONUSDC"),
             side: Side::Sell,
             price: 101.0,
             quantity: 120.0,
@@ -515,7 +515,7 @@ fn actor_value_callbacks_run_before_actor_validity_callbacks() {
     runtime.add_actor(ActorSlot::new(
         Box::new(ProbeActor::new("Actor:probe")),
         "Midpoint:fair",
-        "KURU.MONUSDC",
+        "KURU1.MONUSDC",
         0.01,
     ));
     let fair_values = BTreeMap::from([(SignalId::from("Midpoint:fair"), fair_value(100.0, true))]);
@@ -532,12 +532,12 @@ fn actor_value_callbacks_run_before_actor_validity_callbacks() {
         vec![
             OrderIntent::Cancel {
                 actor_id: ActorId::from("Actor:probe"),
-                instrument: InstrumentId::from("KURU.MONUSDC"),
+                instrument: InstrumentId::from("KURU1.MONUSDC"),
                 side: Side::Buy,
             },
             OrderIntent::Cancel {
                 actor_id: ActorId::from("Actor:probe"),
-                instrument: InstrumentId::from("KURU.MONUSDC"),
+                instrument: InstrumentId::from("KURU1.MONUSDC"),
                 side: Side::Sell,
             },
         ]
@@ -550,7 +550,7 @@ fn actor_valuation_change_filter_ignores_unrelated_clock_notifications() {
     runtime.add_actor(ActorSlot::new(
         Box::new(ProbeActor::new("Actor:probe")),
         "Midpoint:fair",
-        "KURU.MONUSDC",
+        "KURU1.MONUSDC",
         0.01,
     ));
 
@@ -585,7 +585,7 @@ fn actor_end_of_packet_signal_changes_use_dedicated_callback() {
     runtime.add_actor(ActorSlot::new(
         Box::new(ProbeActor::new("Actor:probe")),
         "Midpoint:fair",
-        "KURU.MONUSDC",
+        "KURU1.MONUSDC",
         0.01,
     ));
     let fair_values = BTreeMap::from([(SignalId::from("Midpoint:fair"), fair_value(100.0, true))]);
@@ -605,7 +605,7 @@ fn actor_end_of_packet_signal_changes_use_dedicated_callback() {
         ),
         vec![OrderIntent::CancelAllForActor {
             actor_id: ActorId::from("Actor:probe"),
-            instrument: InstrumentId::from("KURU.MONUSDC"),
+            instrument: InstrumentId::from("KURU1.MONUSDC"),
         }]
     );
 }
@@ -616,7 +616,7 @@ fn runtime_routes_order_events_to_owner_actor() {
     runtime.add_actor(ActorSlot::new(
         Box::new(OrderEventProbeActor::new("Actor:probe")),
         "Midpoint:fair",
-        "KURU.MONUSDC",
+        "KURU1.MONUSDC",
         0.01,
     ));
     let fair_values = BTreeMap::from([(SignalId::from("Midpoint:fair"), fair_value(100.0, true))]);
@@ -624,7 +624,7 @@ fn runtime_routes_order_events_to_owner_actor() {
         timestamp: 42,
         internal_order_id: InternalOrderId::from("Strategy:test|Actor:probe|buy|1"),
         actor_id: ActorId::from("Actor:probe"),
-        instrument: InstrumentId::from("KURU.MONUSDC"),
+        instrument: InstrumentId::from("KURU1.MONUSDC"),
         side: Side::Buy,
         status: ActorOrderStatus::Resting,
         remaining_quantity: 10.0,
@@ -636,7 +636,7 @@ fn runtime_routes_order_events_to_owner_actor() {
         runtime.collect_actor_intents_from_order_event(&fair_values, &books(), &event),
         vec![OrderIntent::SubmitIoc {
             actor_id: ActorId::from("Actor:probe"),
-            instrument: InstrumentId::from("KURU.MONUSDC"),
+            instrument: InstrumentId::from("KURU1.MONUSDC"),
             side: Side::Sell,
             limit_price: 100.0,
             quantity: 1.0,
@@ -660,12 +660,12 @@ fn runtime_wakes_all_actors_after_fill_order_event() {
             "Actor:kuru",
             vec![OrderIntent::Cancel {
                 actor_id: ActorId::from("Actor:kuru"),
-                instrument: InstrumentId::from("KURU.MONUSDC"),
+                instrument: InstrumentId::from("KURU1.MONUSDC"),
                 side: Side::Buy,
             }],
         )),
         "Midpoint:fair",
-        "KURU.MONUSDC",
+        "KURU1.MONUSDC",
         0.01,
     ));
     runtime.add_actor(ActorSlot::new(
@@ -684,9 +684,9 @@ fn runtime_wakes_all_actors_after_fill_order_event() {
     let fair_values = BTreeMap::from([(SignalId::from("Midpoint:fair"), fair_value(100.0, true))]);
     let books = BTreeMap::from([
         (
-            InstrumentId::from("KURU.MONUSDC"),
+            InstrumentId::from("KURU1.MONUSDC"),
             BookEvent::new(
-                "KURU.MONUSDC",
+                "KURU1.MONUSDC",
                 vec![BookLevel::new(99.0, 1000.0)],
                 vec![BookLevel::new(101.0, 1000.0)],
             ),
@@ -704,7 +704,7 @@ fn runtime_wakes_all_actors_after_fill_order_event() {
         timestamp: 42,
         internal_order_id: InternalOrderId::from("Strategy:test|Actor:kuru|buy|1"),
         actor_id: ActorId::from("Actor:kuru"),
-        instrument: InstrumentId::from("KURU.MONUSDC"),
+        instrument: InstrumentId::from("KURU1.MONUSDC"),
         side: Side::Buy,
         status: ActorOrderStatus::Filled,
         remaining_quantity: 0.0,
@@ -722,7 +722,7 @@ fn runtime_wakes_all_actors_after_fill_order_event() {
         vec![
             OrderIntent::Cancel {
                 actor_id: ActorId::from("Actor:kuru"),
-                instrument: InstrumentId::from("KURU.MONUSDC"),
+                instrument: InstrumentId::from("KURU1.MONUSDC"),
                 side: Side::Buy,
             },
             OrderIntent::Cancel {
@@ -738,14 +738,14 @@ fn runtime_wakes_all_actors_after_fill_order_event() {
 fn quoter_replenishes_fully_filled_side_on_fill_wakeup() {
     let mut runtime = StrategyRuntime::new(flat_state(DrawdownParams::new(500.0, 1500.0)));
     runtime.apply_fill(
-        &InstrumentId::from("KURU.MONUSDC"),
+        &InstrumentId::from("KURU1.MONUSDC"),
         Fill::new(Side::Buy, 99.98, 1000.0, 0.0),
     );
     runtime.add_actor(
         ActorSlot::new(
             Box::new(sample_quoter()),
             "Midpoint:fair",
-            "KURU.MONUSDC",
+            "KURU1.MONUSDC",
             0.01,
         )
         .with_resting_orders(vec![RestingOrder {
@@ -762,7 +762,7 @@ fn quoter_replenishes_fully_filled_side_on_fill_wakeup() {
         timestamp: 42,
         internal_order_id: InternalOrderId::from("Strategy:test|Quoter:q1|buy|1"),
         actor_id: ActorId::from("Quoter:q1"),
-        instrument: InstrumentId::from("KURU.MONUSDC"),
+        instrument: InstrumentId::from("KURU1.MONUSDC"),
         side: Side::Buy,
         status: ActorOrderStatus::Filled,
         remaining_quantity: 0.0,
@@ -779,7 +779,7 @@ fn quoter_replenishes_fully_filled_side_on_fill_wakeup() {
         runtime.collect_actor_intents_from_order_event(&fair_values, &books(), &event),
         vec![OrderIntent::SubmitLimit {
             actor_id: ActorId::from("Quoter:q1"),
-            instrument: InstrumentId::from("KURU.MONUSDC"),
+            instrument: InstrumentId::from("KURU1.MONUSDC"),
             side: Side::Buy,
             price: 99.97,
             quantity: 1000.0,
@@ -795,19 +795,19 @@ fn market_data_engine_processes_snapshot_packets() {
         signal_type: Some("Midpoint".to_owned()),
         params: Map::from_iter([(
             "instrument".to_owned(),
-            Value::String("KURU.MONUSDC".to_owned()),
+            Value::String("KURU1.MONUSDC".to_owned()),
         )]),
     }];
     let mut engine = MarketDataEngine::from_signal_configs(
         &configs,
-        vec![InstrumentId::from("KURU.MONUSDC")],
+        vec![InstrumentId::from("KURU1.MONUSDC")],
         &SignalRegistry::with_builtins(),
     )
     .unwrap();
 
     let cycles = engine.on_packet(MarketDataPacket::book_snapshot(BookSnapshot::new(
         123,
-        "KURU.MONUSDC",
+        "KURU1.MONUSDC",
         vec![FeedBookLevel::new(
             99.0,
             vec![BookOrder::new("bid-1", 4.0), BookOrder::new("bid-2", 6.0)],
@@ -827,7 +827,7 @@ fn market_data_engine_processes_snapshot_packets() {
     assert_eq!(
         engine
             .aggregate_books()
-            .get(&InstrumentId::from("KURU.MONUSDC"))
+            .get(&InstrumentId::from("KURU1.MONUSDC"))
             .unwrap()
             .best_bid(),
         Some(BookLevel::new(99.0, 10.0))
@@ -835,7 +835,7 @@ fn market_data_engine_processes_snapshot_packets() {
     assert_eq!(
         engine
             .feeds
-            .get(&InstrumentId::from("KURU.MONUSDC"))
+            .get(&InstrumentId::from("KURU1.MONUSDC"))
             .unwrap()
             .buy_book()
             .levels()[0]
@@ -851,26 +851,26 @@ fn market_data_engine_processes_each_update_in_a_packet() {
         signal_type: Some("Midpoint".to_owned()),
         params: Map::from_iter([(
             "instrument".to_owned(),
-            Value::String("KURU.MONUSDC".to_owned()),
+            Value::String("KURU1.MONUSDC".to_owned()),
         )]),
     }];
     let mut engine = MarketDataEngine::from_signal_configs(
         &configs,
-        vec![InstrumentId::from("KURU.MONUSDC")],
+        vec![InstrumentId::from("KURU1.MONUSDC")],
         &SignalRegistry::with_builtins(),
     )
     .unwrap();
 
     let packet = MarketDataPacket::new(vec![
         MarketDataUpdate::book_update(
-            "KURU.MONUSDC",
+            "KURU1.MONUSDC",
             BookUpdate::new(7, Side::Buy, 99.0, 0.0, 10.0),
         ),
         MarketDataUpdate::book_update(
-            "KURU.MONUSDC",
+            "KURU1.MONUSDC",
             BookUpdate::new(7, Side::Sell, 101.0, 0.0, 10.0),
         ),
-        MarketDataUpdate::trade_update("KURU.MONUSDC", TradeUpdate::new(7, Side::Buy, 100.0, 1.0)),
+        MarketDataUpdate::trade_update("KURU1.MONUSDC", TradeUpdate::new(7, Side::Buy, 100.0, 1.0)),
     ]);
 
     let cycles = engine.on_packet(packet);
@@ -1514,11 +1514,11 @@ fn market_data_engine_judges_a_fill_by_its_makers_resting_price() {
 fn market_data_packet_rejects_mixed_timestamps() {
     MarketDataPacket::new(vec![
         MarketDataUpdate::book_update(
-            "KURU.MONUSDC",
+            "KURU1.MONUSDC",
             BookUpdate::new(1, Side::Buy, 99.0, 0.0, 1.0),
         ),
         MarketDataUpdate::book_update(
-            "KURU.MONUSDC",
+            "KURU1.MONUSDC",
             BookUpdate::new(2, Side::Buy, 99.0, 1.0, 2.0),
         ),
     ]);
@@ -1546,8 +1546,8 @@ fn starting_position_config(actors: &[String]) -> StrategyConfig {
     StrategyConfig::from_json(&format!(
         r#"{{
           "actors": [{}],
-          "signals": [{{"id": "Midpoint:fair", "type": "Midpoint", "instrument": "KURU.MONUSDC"}}],
-          "feeds": [{{"instrument": "KURU.MONUSDC"}}, {{"instrument": "PERPL.MONAUSDP"}}],
+          "signals": [{{"id": "Midpoint:fair", "type": "Midpoint", "instrument": "KURU1.MONUSDC"}}],
+          "feeds": [{{"instrument": "KURU1.MONUSDC"}}, {{"instrument": "PERPL.MONAUSDP"}}],
           "pnl_monitor_params": {{"drawdown_reduce": 500, "drawdown_shutdown": 1500}}
         }}"#,
         actors.join(",")
@@ -1558,16 +1558,16 @@ fn starting_position_config(actors: &[String]) -> StrategyConfig {
 #[test]
 fn the_runtime_starts_at_the_positions_its_build_options_give() {
     let config = starting_position_config(&[
-        quoter_config_json("Quoter:kuru", "KURU.MONUSDC"),
+        quoter_config_json("Quoter:kuru", "KURU1.MONUSDC"),
         quoter_config_json("Quoter:perpl", "PERPL.MONAUSDP"),
     ]);
-    let options = RuntimeBuildOptions::new(0.01).with_starting_position("KURU.MONUSDC", -500.0);
+    let options = RuntimeBuildOptions::new(0.01).with_starting_position("KURU1.MONUSDC", -500.0);
 
     let runtime = StrategyRuntime::from_config(&config, &options).unwrap();
 
     assert_eq!(
         runtime.positions_by_instrument(),
-        &BTreeMap::from([(InstrumentId::from("KURU.MONUSDC"), -500.0)])
+        &BTreeMap::from([(InstrumentId::from("KURU1.MONUSDC"), -500.0)])
     );
     assert_eq!(
         runtime.starting_positions_by_instrument(),
@@ -1581,8 +1581,8 @@ fn the_runtime_starts_at_the_positions_its_build_options_give() {
 
 #[test]
 fn a_non_finite_starting_position_is_rejected() {
-    let config = starting_position_config(&[quoter_config_json("Quoter:kuru", "KURU.MONUSDC")]);
-    let options = RuntimeBuildOptions::new(0.01).with_starting_position("KURU.MONUSDC", f64::NAN);
+    let config = starting_position_config(&[quoter_config_json("Quoter:kuru", "KURU1.MONUSDC")]);
+    let options = RuntimeBuildOptions::new(0.01).with_starting_position("KURU1.MONUSDC", f64::NAN);
 
     let error = StrategyRuntime::from_config(&config, &options)
         .err()
@@ -1598,7 +1598,7 @@ fn a_non_finite_starting_position_is_rejected() {
 }
 
 fn quoter_levels_config(levels: &str) -> StrategyConfig {
-    let quoter = quoter_config_json("Quoter:levels", "KURU.MONUSDC").replace(
+    let quoter = quoter_config_json("Quoter:levels", "KURU1.MONUSDC").replace(
         "\"prop_maintain\": 0.3",
         &format!("\"prop_maintain\": 0.3, {levels}"),
     );
@@ -1653,7 +1653,7 @@ fn from_config_builds_runtime_with_actor_valuations() {
               "id": "Quoter:json",
               "type": "Quoter",
               "valuation": "Midpoint:fair",
-              "instrument": "KURU.MONUSDC",
+              "instrument": "KURU1.MONUSDC",
               "quantity": 1000,
               "iterations_widen": 50,
               "iterations_max": 100,
@@ -1666,7 +1666,7 @@ fn from_config_builds_runtime_with_actor_valuations() {
               "id": "Aggressor:json",
               "type": "Aggressor",
               "valuation": "Midpoint:fair",
-              "instrument": "KURU.MONUSDC",
+              "instrument": "KURU1.MONUSDC",
               "quantity": 1000,
               "iterations_max": 100,
               "baseline_edge_bps": 1,
@@ -1683,7 +1683,7 @@ fn from_config_builds_runtime_with_actor_valuations() {
           ],
           "feeds": [
             {
-              "instrument": "KURU.MONUSDC"
+              "instrument": "KURU1.MONUSDC"
             },
             {
               "instrument": "OKX.MONUSDT"
@@ -1719,7 +1719,7 @@ fn from_config_builds_runtime_with_actor_valuations() {
         vec![
             OrderIntent::SubmitLimit {
                 actor_id: ActorId::from("Quoter:json"),
-                instrument: InstrumentId::from("KURU.MONUSDC"),
+                instrument: InstrumentId::from("KURU1.MONUSDC"),
                 side: Side::Buy,
                 price: 99.98,
                 quantity: 1000.0,
@@ -1727,7 +1727,7 @@ fn from_config_builds_runtime_with_actor_valuations() {
             },
             OrderIntent::SubmitLimit {
                 actor_id: ActorId::from("Quoter:json"),
-                instrument: InstrumentId::from("KURU.MONUSDC"),
+                instrument: InstrumentId::from("KURU1.MONUSDC"),
                 side: Side::Sell,
                 price: 100.02,
                 quantity: 1000.0,
@@ -1749,7 +1749,7 @@ fn builder_refuses_invalid_iteration_limits_without_validation() {
                 "id": "Quoter:q1",
                 "type": "Quoter",
                 "valuation": "Midpoint:fair",
-                "instrument": "KURU.MONUSDC",
+                "instrument": "KURU1.MONUSDC",
                 "quantity": {quantity},
                 "iterations_widen": {iterations_widen},
                 "iterations_max": {iterations_max},
@@ -1759,7 +1759,7 @@ fn builder_refuses_invalid_iteration_limits_without_validation() {
                 "prop_maintain": 0.3
               }}],
               "signals": [{{"id": "Midpoint:fair", "type": "Midpoint", "instrument": "REF.MONUSDC"}}],
-              "feeds": [{{"instrument": "KURU.MONUSDC"}}, {{"instrument": "REF.MONUSDC"}}],
+              "feeds": [{{"instrument": "KURU1.MONUSDC"}}, {{"instrument": "REF.MONUSDC"}}],
               "pnl_monitor_params": {{"drawdown_reduce": 500, "drawdown_shutdown": 1500}}
             }}"#
         );
@@ -1793,7 +1793,7 @@ fn runtime_refuses_aggressor_iterations_max_with_inflights_below_iterations_max(
                 "id": "Aggressor:a1",
                 "type": "Aggressor",
                 "valuation": "Midpoint:fair",
-                "instrument": "KURU.MONUSDC",
+                "instrument": "KURU1.MONUSDC",
                 "quantity": 1000,
                 "iterations_max": 100,
                 {with_inflights}
@@ -1802,7 +1802,7 @@ fn runtime_refuses_aggressor_iterations_max_with_inflights_below_iterations_max(
                 "prop_skew_exit": 0
               }}],
               "signals": [{{"id": "Midpoint:fair", "type": "Midpoint", "instrument": "REF.MONUSDC"}}],
-              "feeds": [{{"instrument": "KURU.MONUSDC"}}, {{"instrument": "REF.MONUSDC"}}],
+              "feeds": [{{"instrument": "KURU1.MONUSDC"}}, {{"instrument": "REF.MONUSDC"}}],
               "pnl_monitor_params": {{"drawdown_reduce": 500, "drawdown_shutdown": 1500}}
             }}"#
         );
@@ -1828,7 +1828,7 @@ fn linear_projector_uses_initial_positions_and_fill_updates() {
               "id": "Quoter:global",
               "type": "Quoter",
               "valuation": "Midpoint:fair",
-              "instrument": "KURU.MONUSDC",
+              "instrument": "KURU1.MONUSDC",
               "quantity": 1000,
               "iterations_widen": 50,
               "iterations_max": 100,
@@ -1848,7 +1848,7 @@ fn linear_projector_uses_initial_positions_and_fill_updates() {
             {
               "id": "LinearProjector:mon_bigmon",
               "type": "LinearProjector",
-              "instruments": ["KURU.MONUSDC", "EXCH.BIGMONUSD"],
+              "instruments": ["KURU1.MONUSDC", "EXCH.BIGMONUSD"],
               "weights": [1, 100]
             }
           ],
@@ -1861,7 +1861,7 @@ fn linear_projector_uses_initial_positions_and_fill_updates() {
           ],
           "feeds": [
             {
-              "instrument": "KURU.MONUSDC"
+              "instrument": "KURU1.MONUSDC"
             },
             {
               "instrument": "REF.MONUSDC"
@@ -1877,12 +1877,12 @@ fn linear_projector_uses_initial_positions_and_fill_updates() {
     .unwrap();
 
     let options = RuntimeBuildOptions::new(0.01)
-        .with_starting_position("KURU.MONUSDC", 1000.0)
+        .with_starting_position("KURU1.MONUSDC", 1000.0)
         .with_starting_position("EXCH.BIGMONUSD", -9.0);
     let mut runtime = StrategyRuntime::from_config(&config, &options).unwrap();
     let fair_values = BTreeMap::from([(SignalId::from("Midpoint:fair"), fair_value(100.0, true))]);
     assert_eq!(
-        runtime.position_for_instrument(&InstrumentId::from("KURU.MONUSDC")),
+        runtime.position_for_instrument(&InstrumentId::from("KURU1.MONUSDC")),
         1000.0
     );
     assert_eq!(
@@ -1895,7 +1895,7 @@ fn linear_projector_uses_initial_positions_and_fill_updates() {
         vec![
             OrderIntent::SubmitLimit {
                 actor_id: ActorId::from("Quoter:global"),
-                instrument: InstrumentId::from("KURU.MONUSDC"),
+                instrument: InstrumentId::from("KURU1.MONUSDC"),
                 side: Side::Buy,
                 price: 99.89,
                 quantity: 1000.0,
@@ -1903,7 +1903,7 @@ fn linear_projector_uses_initial_positions_and_fill_updates() {
             },
             OrderIntent::SubmitLimit {
                 actor_id: ActorId::from("Quoter:global"),
-                instrument: InstrumentId::from("KURU.MONUSDC"),
+                instrument: InstrumentId::from("KURU1.MONUSDC"),
                 side: Side::Sell,
                 price: 100.09,
                 quantity: 1000.0,
@@ -1926,7 +1926,7 @@ fn linear_projector_uses_initial_positions_and_fill_updates() {
         vec![
             OrderIntent::SubmitLimit {
                 actor_id: ActorId::from("Quoter:global"),
-                instrument: InstrumentId::from("KURU.MONUSDC"),
+                instrument: InstrumentId::from("KURU1.MONUSDC"),
                 side: Side::Buy,
                 price: 99.88,
                 quantity: 1000.0,
@@ -1934,7 +1934,7 @@ fn linear_projector_uses_initial_positions_and_fill_updates() {
             },
             OrderIntent::SubmitLimit {
                 actor_id: ActorId::from("Quoter:global"),
-                instrument: InstrumentId::from("KURU.MONUSDC"),
+                instrument: InstrumentId::from("KURU1.MONUSDC"),
                 side: Side::Sell,
                 price: 100.08,
                 quantity: 1000.0,
@@ -1954,7 +1954,7 @@ fn multi_instrument_quoters_use_linear_projector_for_global_skew() {
               "id": "Quoter:kuru",
               "type": "Quoter",
               "valuation": "Midpoint:coinbase_mon",
-              "instrument": "KURU.MONUSDC",
+              "instrument": "KURU1.MONUSDC",
               "quantity": 1000,
               "iterations_widen": 50,
               "iterations_max": 100,
@@ -1993,7 +1993,7 @@ fn multi_instrument_quoters_use_linear_projector_for_global_skew() {
             {
               "id": "LinearProjector:mon_venues",
               "type": "LinearProjector",
-              "instruments": ["KURU.MONUSDC", "PERPL.MONAUSDP"],
+              "instruments": ["KURU1.MONUSDC", "PERPL.MONAUSDP"],
               "weights": [1, 1]
             }
           ],
@@ -2006,7 +2006,7 @@ fn multi_instrument_quoters_use_linear_projector_for_global_skew() {
           ],
           "feeds": [
             {
-              "instrument": "KURU.MONUSDC"
+              "instrument": "KURU1.MONUSDC"
             },
             {
               "instrument": "PERPL.MONAUSDP"
@@ -2032,9 +2032,9 @@ fn multi_instrument_quoters_use_linear_projector_for_global_skew() {
     )]);
     let books = BTreeMap::from([
         (
-            InstrumentId::from("KURU.MONUSDC"),
+            InstrumentId::from("KURU1.MONUSDC"),
             BookEvent::new(
-                "KURU.MONUSDC",
+                "KURU1.MONUSDC",
                 vec![BookLevel::new(99.0, 1000.0)],
                 vec![BookLevel::new(101.0, 1000.0)],
             ),
@@ -2053,7 +2053,7 @@ fn multi_instrument_quoters_use_linear_projector_for_global_skew() {
     assert_submit_intent(
         &initial_intents[0],
         "Quoter:kuru",
-        "KURU.MONUSDC",
+        "KURU1.MONUSDC",
         Side::Buy,
         99.97,
         1000.0,
@@ -2061,7 +2061,7 @@ fn multi_instrument_quoters_use_linear_projector_for_global_skew() {
     assert_submit_intent(
         &initial_intents[1],
         "Quoter:kuru",
-        "KURU.MONUSDC",
+        "KURU1.MONUSDC",
         Side::Sell,
         100.03,
         1000.0,
@@ -2084,13 +2084,13 @@ fn multi_instrument_quoters_use_linear_projector_for_global_skew() {
     );
 
     runtime.apply_fill(
-        &InstrumentId::from("KURU.MONUSDC"),
+        &InstrumentId::from("KURU1.MONUSDC"),
         Fill::new(Side::Buy, 99.97, 1000.0, 0.0),
     );
 
     let skewed_intents = runtime.collect_actor_intents_from_snapshots(&fair_values, &books);
     assert_eq!(
-        runtime.position_for_instrument(&InstrumentId::from("KURU.MONUSDC")),
+        runtime.position_for_instrument(&InstrumentId::from("KURU1.MONUSDC")),
         1000.0
     );
     assert_eq!(
@@ -2100,7 +2100,7 @@ fn multi_instrument_quoters_use_linear_projector_for_global_skew() {
     assert_submit_intent(
         &skewed_intents[0],
         "Quoter:kuru",
-        "KURU.MONUSDC",
+        "KURU1.MONUSDC",
         Side::Buy,
         99.96,
         1000.0,
@@ -2108,7 +2108,7 @@ fn multi_instrument_quoters_use_linear_projector_for_global_skew() {
     assert_submit_intent(
         &skewed_intents[1],
         "Quoter:kuru",
-        "KURU.MONUSDC",
+        "KURU1.MONUSDC",
         Side::Sell,
         100.03,
         1000.0,
@@ -2141,7 +2141,7 @@ fn engine_uses_strategy_pnl_mark_signal() {
               "id": "Quoter:json",
               "type": "Quoter",
               "valuation": "Midpoint:actor",
-              "instrument": "KURU.MONUSDC",
+              "instrument": "KURU1.MONUSDC",
               "quantity": 1000,
               "iterations_widen": 50,
               "iterations_max": 100,
@@ -2168,7 +2168,7 @@ fn engine_uses_strategy_pnl_mark_signal() {
               "instrument": "COINBASE.MONUSD"
             },
             {
-              "instrument": "KURU.MONUSDC"
+              "instrument": "KURU1.MONUSDC"
             },
             {
               "instrument": "OKX.MONUSDT"
@@ -2208,7 +2208,7 @@ fn engine_accepts_instrument_pnl_mark_signal_map() {
               "id": "Quoter:kuru",
               "type": "Quoter",
               "valuation": "Midpoint:kuru",
-              "instrument": "KURU.MONUSDC",
+              "instrument": "KURU1.MONUSDC",
               "quantity": 1000,
               "iterations_widen": 50,
               "iterations_max": 100,
@@ -2235,7 +2235,7 @@ fn engine_accepts_instrument_pnl_mark_signal_map() {
             {
               "id": "Midpoint:kuru",
               "type": "Midpoint",
-              "instrument": "KURU.MONUSDC"
+              "instrument": "KURU1.MONUSDC"
             },
             {
               "id": "Midpoint:perpl",
@@ -2245,14 +2245,14 @@ fn engine_accepts_instrument_pnl_mark_signal_map() {
           ],
           "feeds": [
             {
-              "instrument": "KURU.MONUSDC"
+              "instrument": "KURU1.MONUSDC"
             },
             {
               "instrument": "PERPL.MONAUSDP"
             }
           ],
           "pnl_mark_signal": {
-            "KURU.MONUSDC": "Midpoint:kuru",
+            "KURU1.MONUSDC": "Midpoint:kuru",
             "PERPL.MONAUSDP": "Midpoint:perpl"
           },
           "pnl_monitor_params": {
@@ -2276,7 +2276,7 @@ fn engine_accepts_instrument_pnl_mark_signal_map() {
         engine.pnl_mark_signals,
         BTreeMap::from([
             (
-                InstrumentId::from("KURU.MONUSDC"),
+                InstrumentId::from("KURU1.MONUSDC"),
                 SignalId::from("Midpoint:kuru"),
             ),
             (
@@ -2297,7 +2297,7 @@ fn engine_processes_book_events_through_valuation_and_strategy() {
               "id": "Quoter:engine",
               "type": "Quoter",
               "valuation": "Midpoint:fair",
-              "instrument": "KURU.MONUSDC",
+              "instrument": "KURU1.MONUSDC",
               "quantity": 1000,
               "iterations_widen": 50,
               "iterations_max": 100,
@@ -2316,7 +2316,7 @@ fn engine_processes_book_events_through_valuation_and_strategy() {
           ],
           "feeds": [
             {
-              "instrument": "KURU.MONUSDC"
+              "instrument": "KURU1.MONUSDC"
             },
             {
               "instrument": "REF.MONUSDC"
@@ -2365,7 +2365,7 @@ fn engine_processes_book_events_through_valuation_and_strategy() {
 
     let kuru_cycle = engine
         .on_book_update(
-            "KURU.MONUSDC",
+            "KURU1.MONUSDC",
             BookUpdate::new(3, Side::Buy, 99.0, 0.0, 10_000.0),
         )
         .unwrap();
@@ -2376,7 +2376,7 @@ fn engine_processes_book_events_through_valuation_and_strategy() {
 
     let complete_kuru_cycle = engine
         .on_book_update(
-            "KURU.MONUSDC",
+            "KURU1.MONUSDC",
             BookUpdate::new(4, Side::Sell, 101.0, 0.0, 10_000.0),
         )
         .unwrap();
@@ -2397,7 +2397,7 @@ fn engine_processes_book_events_through_valuation_and_strategy() {
         vec![
             OrderIntent::SubmitLimit {
                 actor_id: ActorId::from("Quoter:engine"),
-                instrument: InstrumentId::from("KURU.MONUSDC"),
+                instrument: InstrumentId::from("KURU1.MONUSDC"),
                 side: Side::Buy,
                 price: 99.98,
                 quantity: 1000.0,
@@ -2405,7 +2405,7 @@ fn engine_processes_book_events_through_valuation_and_strategy() {
             },
             OrderIntent::SubmitLimit {
                 actor_id: ActorId::from("Quoter:engine"),
-                instrument: InstrumentId::from("KURU.MONUSDC"),
+                instrument: InstrumentId::from("KURU1.MONUSDC"),
                 side: Side::Sell,
                 price: 100.02,
                 quantity: 1000.0,
@@ -2433,7 +2433,7 @@ fn engine_processes_book_events_through_valuation_and_strategy() {
         .strategy
         .actor_slot(
             &ActorId::from("Quoter:engine"),
-            &InstrumentId::from("KURU.MONUSDC"),
+            &InstrumentId::from("KURU1.MONUSDC"),
         )
         .unwrap();
     assert_eq!(slot.resting_orders.len(), 2);
@@ -2456,7 +2456,7 @@ fn engine_processes_book_events_through_valuation_and_strategy() {
     assert!(maintain_cycle.action_records.is_empty());
 
     let idle_cycle = engine
-        .on_trade_update("KURU.MONUSDC", TradeUpdate::new(7, Side::Buy, 100.0, 1.0))
+        .on_trade_update("KURU1.MONUSDC", TradeUpdate::new(7, Side::Buy, 100.0, 1.0))
         .unwrap();
 
     assert!(idle_cycle.signal_notifications.is_empty());
@@ -2516,7 +2516,7 @@ fn requote_after_buy_reject(reason: &str) -> (StrategyEngine, StrategyEngineCycl
               "id": "Quoter:engine",
               "type": "Quoter",
               "valuation": "Midpoint:fair",
-              "instrument": "KURU.MONUSDC",
+              "instrument": "KURU1.MONUSDC",
               "quantity": 1000,
               "iterations_widen": 50,
               "iterations_max": 100,
@@ -2535,7 +2535,7 @@ fn requote_after_buy_reject(reason: &str) -> (StrategyEngine, StrategyEngineCycl
           ],
           "feeds": [
             {
-              "instrument": "KURU.MONUSDC"
+              "instrument": "KURU1.MONUSDC"
             },
             {
               "instrument": "REF.MONUSDC"
@@ -2572,13 +2572,13 @@ fn requote_after_buy_reject(reason: &str) -> (StrategyEngine, StrategyEngineCycl
         .unwrap();
     engine
         .on_book_update(
-            "KURU.MONUSDC",
+            "KURU1.MONUSDC",
             BookUpdate::new(3, Side::Buy, 99.0, 0.0, 10_000.0),
         )
         .unwrap();
     engine
         .on_book_update(
-            "KURU.MONUSDC",
+            "KURU1.MONUSDC",
             BookUpdate::new(4, Side::Sell, 101.0, 0.0, 10_000.0),
         )
         .unwrap();
@@ -2629,7 +2629,7 @@ fn engine_action_records_carry_only_the_actors_instrument_position() {
               "id": "Quoter:engine",
               "type": "Quoter",
               "valuation": "Midpoint:fair",
-              "instrument": "KURU.MONUSDC",
+              "instrument": "KURU1.MONUSDC",
               "quantity": 1000,
               "iterations_widen": 50,
               "iterations_max": 100,
@@ -2648,7 +2648,7 @@ fn engine_action_records_carry_only_the_actors_instrument_position() {
           ],
           "feeds": [
             {
-              "instrument": "KURU.MONUSDC"
+              "instrument": "KURU1.MONUSDC"
             },
             {
               "instrument": "REF.MONUSDC"
@@ -2685,19 +2685,19 @@ fn engine_action_records_carry_only_the_actors_instrument_position() {
         .unwrap();
     engine
         .on_book_update(
-            "KURU.MONUSDC",
+            "KURU1.MONUSDC",
             BookUpdate::new(3, Side::Buy, 99.0, 0.0, 10_000.0),
         )
         .unwrap();
     engine
         .on_book_update(
-            "KURU.MONUSDC",
+            "KURU1.MONUSDC",
             BookUpdate::new(4, Side::Sell, 101.0, 0.0, 10_000.0),
         )
         .unwrap();
 
     engine.strategy.apply_fill(
-        &InstrumentId::from("KURU.MONUSDC"),
+        &InstrumentId::from("KURU1.MONUSDC"),
         Fill::new(Side::Sell, 100.0, 1000.0, 0.0),
     );
     engine.strategy.apply_fill(
@@ -2715,7 +2715,7 @@ fn engine_action_records_carry_only_the_actors_instrument_position() {
     assert_eq!(
         engine
             .strategy
-            .position_for_instrument(&InstrumentId::from("KURU.MONUSDC")),
+            .position_for_instrument(&InstrumentId::from("KURU1.MONUSDC")),
         -1000.0
     );
     assert_eq!(
@@ -2726,7 +2726,7 @@ fn engine_action_records_carry_only_the_actors_instrument_position() {
     );
     assert!(!quote_cycle.action_records.is_empty());
     for record in &quote_cycle.action_records {
-        assert_eq!(record.instrument, InstrumentId::from("KURU.MONUSDC"));
+        assert_eq!(record.instrument, InstrumentId::from("KURU1.MONUSDC"));
         assert_eq!(record.position_instr, -1000.0);
     }
 }
@@ -2743,7 +2743,7 @@ fn engine_routes_end_of_packet_actor_decisions_before_impulse_reset() {
             params: Map::from_iter([
                 (
                     "instrument".to_owned(),
-                    Value::String("KURU.MONUSDC".to_owned()),
+                    Value::String("KURU1.MONUSDC".to_owned()),
                 ),
                 (
                     "attr".to_owned(),
@@ -2782,7 +2782,7 @@ fn engine_routes_end_of_packet_actor_decisions_before_impulse_reset() {
     ];
     let market_data = MarketDataEngine::from_signal_configs(
         &configs,
-        vec![InstrumentId::from("KURU.MONUSDC")],
+        vec![InstrumentId::from("KURU1.MONUSDC")],
         &SignalRegistry::with_builtins(),
     )
     .unwrap();
@@ -2790,7 +2790,7 @@ fn engine_routes_end_of_packet_actor_decisions_before_impulse_reset() {
     strategy.add_actor(ActorSlot::new(
         Box::new(EopFairValueProbeActor::new("Actor:eop")),
         fair_signal.clone(),
-        "KURU.MONUSDC",
+        "KURU1.MONUSDC",
         0.01,
     ));
     let mut engine = StrategyEngine {
@@ -2800,7 +2800,7 @@ fn engine_routes_end_of_packet_actor_decisions_before_impulse_reset() {
         prod_strategy_id: 0,
         pnl_mark_signal: fair_signal.clone(),
         pnl_mark_signals: BTreeMap::from([(
-            InstrumentId::from("KURU.MONUSDC"),
+            InstrumentId::from("KURU1.MONUSDC"),
             fair_signal.clone(),
         )]),
         resting_orders_dirty: true,
@@ -2818,7 +2818,7 @@ fn engine_routes_end_of_packet_actor_decisions_before_impulse_reset() {
     engine
         .on_market_data_packet(MarketDataPacket::book_snapshot(BookSnapshot::new(
             1,
-            "KURU.MONUSDC",
+            "KURU1.MONUSDC",
             vec![FeedBookLevel::aggregate(99.0, 10.0)],
             vec![FeedBookLevel::aggregate(101.0, 10.0)],
         )))
@@ -2826,7 +2826,7 @@ fn engine_routes_end_of_packet_actor_decisions_before_impulse_reset() {
 
     let cycle = engine
         .on_market_data_packet(MarketDataPacket::trade_update(
-            "KURU.MONUSDC",
+            "KURU1.MONUSDC",
             TradeUpdate::new(2, Side::Buy, 100.0, 3.0),
         ))
         .unwrap();
@@ -2835,7 +2835,7 @@ fn engine_routes_end_of_packet_actor_decisions_before_impulse_reset() {
         cycle.order_intents,
         vec![OrderIntent::Cancel {
             actor_id: ActorId::from("Actor:eop"),
-            instrument: InstrumentId::from("KURU.MONUSDC"),
+            instrument: InstrumentId::from("KURU1.MONUSDC"),
             side: Side::Buy,
         }]
     );
@@ -2858,7 +2858,7 @@ fn engine_warmup_updates_market_data_without_trading() {
               "id": "Quoter:engine",
               "type": "Quoter",
               "valuation": "Midpoint:fair",
-              "instrument": "KURU.MONUSDC",
+              "instrument": "KURU1.MONUSDC",
               "quantity": 1000,
               "iterations_widen": 50,
               "iterations_max": 100,
@@ -2877,7 +2877,7 @@ fn engine_warmup_updates_market_data_without_trading() {
           ],
           "feeds": [
             {
-              "instrument": "KURU.MONUSDC"
+              "instrument": "KURU1.MONUSDC"
             },
             {
               "instrument": "REF.MONUSDC"
@@ -2910,11 +2910,11 @@ fn engine_warmup_updates_market_data_without_trading() {
             BookUpdate::new(2, Side::Sell, 101.0, 0.0, 10_000.0),
         ),
         MarketDataPacket::book_update(
-            "KURU.MONUSDC",
+            "KURU1.MONUSDC",
             BookUpdate::new(3, Side::Buy, 99.0, 0.0, 10_000.0),
         ),
         MarketDataPacket::book_update(
-            "KURU.MONUSDC",
+            "KURU1.MONUSDC",
             BookUpdate::new(4, Side::Sell, 101.0, 0.0, 10_000.0),
         ),
     ] {
@@ -2941,7 +2941,7 @@ fn engine_warmup_updates_market_data_without_trading() {
     let quote_cycle = engine
         .on_market_data_packet_with_start_time(
             MarketDataPacket::book_update(
-                "KURU.MONUSDC",
+                "KURU1.MONUSDC",
                 BookUpdate::new(5, Side::Buy, 99.0, 10_000.0, 10_000.0),
             ),
             5,
@@ -2970,7 +2970,7 @@ fn engine_time_clock_updates_clocked_valuation_and_trades_after_start() {
               "id": "Quoter:clocked",
               "type": "Quoter",
               "valuation": "EMA:clocked",
-              "instrument": "KURU.MONUSDC",
+              "instrument": "KURU1.MONUSDC",
               "quantity": 1000,
               "iterations_widen": 50,
               "iterations_max": 100,
@@ -3006,7 +3006,7 @@ fn engine_time_clock_updates_clocked_valuation_and_trades_after_start() {
           ],
           "feeds": [
             {
-              "instrument": "KURU.MONUSDC"
+              "instrument": "KURU1.MONUSDC"
             },
             {
               "instrument": "REF.MONUSDC"
@@ -3040,11 +3040,11 @@ fn engine_time_clock_updates_clocked_valuation_and_trades_after_start() {
             BookUpdate::new(2, Side::Sell, 101.0, 0.0, 10_000.0),
         ),
         MarketDataPacket::book_update(
-            "KURU.MONUSDC",
+            "KURU1.MONUSDC",
             BookUpdate::new(3, Side::Buy, 99.0, 0.0, 10_000.0),
         ),
         MarketDataPacket::book_update(
-            "KURU.MONUSDC",
+            "KURU1.MONUSDC",
             BookUpdate::new(4, Side::Sell, 101.0, 0.0, 10_000.0),
         ),
     ] {
@@ -3098,7 +3098,7 @@ fn engine_applies_order_events_to_execution_and_strategy_state() {
               "id": "Quoter:engine",
               "type": "Quoter",
               "valuation": "Midpoint:fair",
-              "instrument": "KURU.MONUSDC",
+              "instrument": "KURU1.MONUSDC",
               "quantity": 1000,
               "iterations_widen": 50,
               "iterations_max": 100,
@@ -3117,7 +3117,7 @@ fn engine_applies_order_events_to_execution_and_strategy_state() {
           ],
           "feeds": [
             {
-              "instrument": "KURU.MONUSDC"
+              "instrument": "KURU1.MONUSDC"
             },
             {
               "instrument": "REF.MONUSDC"
@@ -3154,13 +3154,13 @@ fn engine_applies_order_events_to_execution_and_strategy_state() {
         .unwrap();
     engine
         .on_book_update(
-            "KURU.MONUSDC",
+            "KURU1.MONUSDC",
             BookUpdate::new(3, Side::Buy, 99.0, 0.0, 10_000.0),
         )
         .unwrap();
     engine
         .on_book_update(
-            "KURU.MONUSDC",
+            "KURU1.MONUSDC",
             BookUpdate::new(4, Side::Sell, 101.0, 0.0, 10_000.0),
         )
         .unwrap();
@@ -3226,7 +3226,7 @@ fn engine_applies_order_events_to_execution_and_strategy_state() {
     assert_eq!(
         engine
             .strategy
-            .position_for_instrument(&InstrumentId::from("KURU.MONUSDC")),
+            .position_for_instrument(&InstrumentId::from("KURU1.MONUSDC")),
         100.0
     );
     assert_close(engine.strategy.state.quote_pnl, -(buy_price * 100.0 + 0.10));
@@ -3257,7 +3257,7 @@ fn engine_applies_order_events_to_execution_and_strategy_state() {
     assert_eq!(
         engine
             .strategy
-            .position_for_instrument(&InstrumentId::from("KURU.MONUSDC")),
+            .position_for_instrument(&InstrumentId::from("KURU1.MONUSDC")),
         100.0
     );
     assert_close(engine.strategy.state.quote_pnl, -(buy_price * 100.0 + 0.10));
@@ -3290,7 +3290,7 @@ fn runner_dispatches_requests_and_writes_post_trade_records() {
               "id": "Quoter:runner",
               "type": "Quoter",
               "valuation": "Midpoint:fair",
-              "instrument": "KURU.MONUSDC",
+              "instrument": "KURU1.MONUSDC",
               "quantity": 1000,
               "iterations_widen": 50,
               "iterations_max": 100,
@@ -3309,7 +3309,7 @@ fn runner_dispatches_requests_and_writes_post_trade_records() {
           ],
           "feeds": [
             {
-              "instrument": "KURU.MONUSDC"
+              "instrument": "KURU1.MONUSDC"
             },
             {
               "instrument": "REF.MONUSDC"
@@ -3351,13 +3351,13 @@ fn runner_dispatches_requests_and_writes_post_trade_records() {
         .unwrap();
     runner
         .on_book_update(
-            "KURU.MONUSDC",
+            "KURU1.MONUSDC",
             BookUpdate::new(3, Side::Buy, 99.0, 0.0, 10_000.0),
         )
         .unwrap();
     runner
         .on_book_update(
-            "KURU.MONUSDC",
+            "KURU1.MONUSDC",
             BookUpdate::new(4, Side::Sell, 101.0, 0.0, 10_000.0),
         )
         .unwrap();
@@ -3414,7 +3414,7 @@ fn runner_dispatches_requests_and_writes_post_trade_records() {
         runner
             .engine
             .strategy
-            .position_for_instrument(&InstrumentId::from("KURU.MONUSDC")),
+            .position_for_instrument(&InstrumentId::from("KURU1.MONUSDC")),
         100.0
     );
 }
@@ -3469,7 +3469,7 @@ fn stopped_runner_cancels_late_accepted_venue_order_id_submit() {
         RuntimeBuildOptions::new(0.01)
             .with_strategy_id("Strategy:runner")
             .with_cancel_identifier_for_instrument(
-                "KURU.MONUSDC",
+                "KURU1.MONUSDC",
                 CancelOrderIdentifier::VenueOrderId,
             ),
     );
@@ -3525,7 +3525,7 @@ fn a_shared_cycle_holds_for_a_crossed_feed_the_shared_books_omit() {
     let mut shared =
         MarketDataEngine::from_signal_configs_and_feeds(&config.signals, &config.feeds, &registry)
             .unwrap();
-    for instrument in ["KURU.MONUSDC", "REF.MONUSDC"] {
+    for instrument in ["KURU1.MONUSDC", "REF.MONUSDC"] {
         shared.on_book_snapshot(BookSnapshot::new(
             1,
             instrument,
@@ -3538,7 +3538,7 @@ fn a_shared_cycle_holds_for_a_crossed_feed_the_shared_books_omit() {
         let books = shared.aggregate_books_for(engine.actor_instruments());
         assert_eq!(
             books.keys().collect::<Vec<_>>(),
-            vec![&InstrumentId::from("KURU.MONUSDC")],
+            vec![&InstrumentId::from("KURU1.MONUSDC")],
             "the shared map holds a book only for the instrument the Quoter quotes"
         );
         engine
@@ -3589,7 +3589,7 @@ fn a_crossed_book_cancels_each_quote_as_it_is_acknowledged() {
         RuntimeBuildOptions::new(0.01)
             .with_strategy_id("Strategy:runner")
             .with_cancel_identifier_for_instrument(
-                "KURU.MONUSDC",
+                "KURU1.MONUSDC",
                 CancelOrderIdentifier::VenueOrderId,
             ),
     );
@@ -3603,7 +3603,7 @@ fn a_crossed_book_cancels_each_quote_as_it_is_acknowledged() {
     // A bid above the 101 ask crosses the traded book.
     let crossed = runner
         .on_book_update(
-            "KURU.MONUSDC",
+            "KURU1.MONUSDC",
             BookUpdate::new(6, Side::Buy, 101.5, 0.0, 10_000.0),
         )
         .unwrap();
@@ -3619,7 +3619,7 @@ fn a_crossed_book_cancels_each_quote_as_it_is_acknowledged() {
             .iter()
             .map(ToString::to_string)
             .collect::<Vec<_>>(),
-        ["KURU.MONUSDC"]
+        ["KURU1.MONUSDC"]
     );
 
     for (index, id) in submits.iter().enumerate() {
@@ -3645,7 +3645,7 @@ fn a_crossed_book_cancels_each_quote_as_it_is_acknowledged() {
     // Uncrossing releases the hold and the strategy quotes again.
     runner
         .on_book_update(
-            "KURU.MONUSDC",
+            "KURU1.MONUSDC",
             BookUpdate::new(8, Side::Buy, 101.5, 10_000.0, 0.0),
         )
         .unwrap();
@@ -3682,7 +3682,7 @@ fn shutdown_during_modifies_cancels_the_new_orders_once_acknowledged() {
         RuntimeBuildOptions::new(0.01)
             .with_strategy_id("Strategy:runner")
             .with_cancel_identifier_for_instrument(
-                "KURU.MONUSDC",
+                "KURU1.MONUSDC",
                 CancelOrderIdentifier::VenueOrderId,
             ),
         r#""price_change_mode": "modify", "post_only": true,"#,
@@ -3754,7 +3754,7 @@ fn runner_with_two_pending_quotes(
     runner_with_quotes(options, "")
 }
 
-/// A Quoter on KURU.MONUSDC valued off a reference feed the Quoter does not
+/// A Quoter on KURU1.MONUSDC valued off a reference feed the Quoter does not
 /// quote. `quoter_fields` adds JSON fields to the Quoter's config.
 fn quoter_with_reference_feed_config(quoter_fields: &str) -> StrategyConfig {
     StrategyConfig::from_json(&format!(
@@ -3765,7 +3765,7 @@ fn quoter_with_reference_feed_config(quoter_fields: &str) -> StrategyConfig {
               "id": "Quoter:runner",
               "type": "Quoter",
               "valuation": "Midpoint:fair",
-              "instrument": "KURU.MONUSDC",
+              "instrument": "KURU1.MONUSDC",
               "quantity": 1000,
               "iterations_widen": 50,
               "iterations_max": 100,
@@ -3785,7 +3785,7 @@ fn quoter_with_reference_feed_config(quoter_fields: &str) -> StrategyConfig {
           ],
           "feeds": [
             {{
-              "instrument": "KURU.MONUSDC"
+              "instrument": "KURU1.MONUSDC"
             }},
             {{
               "instrument": "REF.MONUSDC"
@@ -3831,13 +3831,13 @@ fn runner_with_quotes(
         .unwrap();
     runner
         .on_book_update(
-            "KURU.MONUSDC",
+            "KURU1.MONUSDC",
             BookUpdate::new(3, Side::Buy, 99.0, 0.0, 10_000.0),
         )
         .unwrap();
     runner
         .on_book_update(
-            "KURU.MONUSDC",
+            "KURU1.MONUSDC",
             BookUpdate::new(4, Side::Sell, 101.0, 0.0, 10_000.0),
         )
         .unwrap();
@@ -3890,9 +3890,9 @@ fn fair_value(value: f64, is_valid: bool) -> SignalSnapshot {
 
 fn books() -> BTreeMap<InstrumentId, BookEvent> {
     BTreeMap::from([(
-        InstrumentId::from("KURU.MONUSDC"),
+        InstrumentId::from("KURU1.MONUSDC"),
         BookEvent::new(
-            "KURU.MONUSDC",
+            "KURU1.MONUSDC",
             vec![BookLevel::new(99.0, 1000.0)],
             vec![BookLevel::new(101.0, 1000.0)],
         ),
@@ -3903,7 +3903,7 @@ fn sample_quoter() -> Quoter {
     Quoter::new(
         ActorParams::new(
             "Quoter:q1",
-            "KURU.MONUSDC",
+            "KURU1.MONUSDC",
             1000.0,
             algo_mm_actors::IterationLimits::quoter(50.0, 100.0, 0.0),
             2.0,
@@ -3917,7 +3917,7 @@ fn sample_quoter() -> Quoter {
 fn sample_aggressor() -> Aggressor {
     Aggressor::new(ActorParams::new(
         "Aggressor:a1",
-        "KURU.MONUSDC",
+        "KURU1.MONUSDC",
         1000.0,
         algo_mm_actors::IterationLimits::aggressor(100.0),
         1.0,
@@ -3944,7 +3944,7 @@ impl Actor for ProbeActor {
     fn on_signal_update(&self, _ctx: &ActorContext) -> Vec<OrderIntent> {
         vec![OrderIntent::Cancel {
             actor_id: self.id.clone(),
-            instrument: InstrumentId::from("KURU.MONUSDC"),
+            instrument: InstrumentId::from("KURU1.MONUSDC"),
             side: Side::Buy,
         }]
     }
@@ -3952,7 +3952,7 @@ impl Actor for ProbeActor {
     fn on_signal_valid_update(&self, _ctx: &ActorContext) -> Vec<OrderIntent> {
         vec![OrderIntent::Cancel {
             actor_id: self.id.clone(),
-            instrument: InstrumentId::from("KURU.MONUSDC"),
+            instrument: InstrumentId::from("KURU1.MONUSDC"),
             side: Side::Sell,
         }]
     }
@@ -3960,7 +3960,7 @@ impl Actor for ProbeActor {
     fn on_end_of_packet_signal_changed(&self, _ctx: &ActorContext) -> Vec<OrderIntent> {
         vec![OrderIntent::CancelAllForActor {
             actor_id: self.id.clone(),
-            instrument: InstrumentId::from("KURU.MONUSDC"),
+            instrument: InstrumentId::from("KURU1.MONUSDC"),
         }]
     }
 
@@ -3968,7 +3968,7 @@ impl Actor for ProbeActor {
         if matches!(event.event, ActorOrderEventKind::Filled { .. }) {
             vec![OrderIntent::SubmitIoc {
                 actor_id: self.id.clone(),
-                instrument: InstrumentId::from("KURU.MONUSDC"),
+                instrument: InstrumentId::from("KURU1.MONUSDC"),
                 side: Side::Sell,
                 limit_price: 100.0,
                 quantity: 1.0,
@@ -4005,7 +4005,7 @@ impl Actor for OrderEventProbeActor {
     fn on_order_event(&self, _ctx: &ActorContext, _event: &ActorOrderEvent) -> Vec<OrderIntent> {
         vec![OrderIntent::SubmitIoc {
             actor_id: self.id.clone(),
-            instrument: InstrumentId::from("KURU.MONUSDC"),
+            instrument: InstrumentId::from("KURU1.MONUSDC"),
             side: Side::Sell,
             limit_price: 100.0,
             quantity: 1.0,
@@ -4072,7 +4072,7 @@ impl Actor for EopFairValueProbeActor {
         };
         vec![OrderIntent::Cancel {
             actor_id: self.id.clone(),
-            instrument: InstrumentId::from("KURU.MONUSDC"),
+            instrument: InstrumentId::from("KURU1.MONUSDC"),
             side,
         }]
     }
@@ -4081,7 +4081,7 @@ impl Actor for EopFairValueProbeActor {
 fn submit_ioc(side: Side) -> OrderIntent {
     OrderIntent::SubmitIoc {
         actor_id: ActorId::from("Actor:test"),
-        instrument: InstrumentId::from("KURU.MONUSDC"),
+        instrument: InstrumentId::from("KURU1.MONUSDC"),
         side,
         limit_price: 100.0,
         quantity: 1.0,
@@ -4091,7 +4091,7 @@ fn submit_ioc(side: Side) -> OrderIntent {
 fn cancel(side: Side) -> OrderIntent {
     OrderIntent::Cancel {
         actor_id: ActorId::from("Actor:test"),
-        instrument: InstrumentId::from("KURU.MONUSDC"),
+        instrument: InstrumentId::from("KURU1.MONUSDC"),
         side,
     }
 }
@@ -4140,7 +4140,7 @@ fn strategy_quotes_only_once_every_feed_has_applied_a_snapshot() {
               "id": "Quoter:engine",
               "type": "Quoter",
               "valuation": "Midpoint:fair",
-              "instrument": "KURU.MONUSDC",
+              "instrument": "KURU1.MONUSDC",
               "quantity": 1000,
               "iterations_widen": 50,
               "iterations_max": 100,
@@ -4159,7 +4159,7 @@ fn strategy_quotes_only_once_every_feed_has_applied_a_snapshot() {
           ],
           "feeds": [
             {
-              "instrument": "KURU.MONUSDC"
+              "instrument": "KURU1.MONUSDC"
             },
             {
               "instrument": "REF.MONUSDC"
@@ -4193,11 +4193,11 @@ fn strategy_quotes_only_once_every_feed_has_applied_a_snapshot() {
             BookUpdate::new(2, Side::Sell, 100.0, 0.0, 10_000.0),
         ),
         (
-            "KURU.MONUSDC",
+            "KURU1.MONUSDC",
             BookUpdate::new(3, Side::Buy, 99.0, 0.0, 10_000.0),
         ),
         (
-            "KURU.MONUSDC",
+            "KURU1.MONUSDC",
             BookUpdate::new(4, Side::Sell, 101.0, 0.0, 10_000.0),
         ),
     ] {
@@ -4214,7 +4214,7 @@ fn strategy_quotes_only_once_every_feed_has_applied_a_snapshot() {
     assert_eq!(
         engine.unseeded_feeds(),
         vec![
-            &InstrumentId::from("KURU.MONUSDC"),
+            &InstrumentId::from("KURU1.MONUSDC"),
             &InstrumentId::from("REF.MONUSDC"),
         ]
     );
@@ -4226,7 +4226,7 @@ fn strategy_quotes_only_once_every_feed_has_applied_a_snapshot() {
 
     engine.market_data.on_book_snapshot(BookSnapshot::new(
         6,
-        InstrumentId::from("KURU.MONUSDC"),
+        InstrumentId::from("KURU1.MONUSDC"),
         vec![FeedBookLevel::aggregate(99.0, 10_000.0)],
         vec![FeedBookLevel::aggregate(101.0, 10_000.0)],
     ));
@@ -4255,7 +4255,7 @@ fn strategy_quotes_only_once_every_feed_has_applied_a_snapshot() {
     // reference feed to move.
     let seeded = engine
         .on_book_update(
-            "KURU.MONUSDC",
+            "KURU1.MONUSDC",
             BookUpdate::new(9, Side::Buy, 99.5, 0.0, 1_000.0),
         )
         .unwrap();
@@ -4263,7 +4263,7 @@ fn strategy_quotes_only_once_every_feed_has_applied_a_snapshot() {
     assert_submit_intent(
         &seeded.order_intents[0],
         "Quoter:engine",
-        "KURU.MONUSDC",
+        "KURU1.MONUSDC",
         Side::Buy,
         99.98,
         1000.0,
@@ -4271,7 +4271,7 @@ fn strategy_quotes_only_once_every_feed_has_applied_a_snapshot() {
     assert_submit_intent(
         &seeded.order_intents[1],
         "Quoter:engine",
-        "KURU.MONUSDC",
+        "KURU1.MONUSDC",
         Side::Sell,
         100.02,
         1000.0,

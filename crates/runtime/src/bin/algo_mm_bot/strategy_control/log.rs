@@ -289,7 +289,7 @@ mod tests {
             .apply_intents(
                 [OrderIntent::SubmitLimit {
                     actor_id: ActorId::from("Quoter:q1"),
-                    instrument: InstrumentId::from("KURU.MONUSDC"),
+                    instrument: InstrumentId::from("KURU1.MONUSDC"),
                     side: Side::Buy,
                     price: 0.0341,
                     quantity: 120.0,
@@ -318,7 +318,7 @@ mod tests {
                 timestamp_ns: 200,
                 kind: StrategyLogKind::Reject,
                 internal_order_id: Some(BID.to_owned()),
-                instrument: Some("KURU.MONUSDC".to_owned()),
+                instrument: Some("KURU1.MONUSDC".to_owned()),
                 side: Some("buy"),
                 price: Some(0.0341),
                 quantity: Some(120.0),
@@ -341,7 +341,7 @@ mod tests {
                 timestamp_ns: 200,
                 kind: StrategyLogKind::CancelReject,
                 internal_order_id: Some(BID.to_owned()),
-                instrument: Some("KURU.MONUSDC".to_owned()),
+                instrument: Some("KURU1.MONUSDC".to_owned()),
                 side: Some("sell"),
                 price: Some(0.0345),
                 quantity: Some(12.5),
@@ -361,7 +361,7 @@ mod tests {
                     "timestamp_ns": 200,
                     "kind": "cancel_reject",
                     "internal_order_id": BID,
-                    "instrument": "KURU.MONUSDC",
+                    "instrument": "KURU1.MONUSDC",
                     "side": "sell",
                     "price": 0.0345,
                     "quantity": 12.5,
@@ -385,7 +385,7 @@ mod tests {
             .apply_intents(
                 [OrderIntent::ModifyLimit {
                     actor_id: ActorId::from("Quoter:q1"),
-                    instrument: InstrumentId::from("KURU.MONUSDC"),
+                    instrument: InstrumentId::from("KURU1.MONUSDC"),
                     side: Side::Buy,
                     price: 0.0342,
                     quantity: 100.0,
@@ -400,7 +400,7 @@ mod tests {
             .apply_intents(
                 [OrderIntent::Cancel {
                     actor_id: ActorId::from("Quoter:q1"),
-                    instrument: InstrumentId::from("KURU.MONUSDC"),
+                    instrument: InstrumentId::from("KURU1.MONUSDC"),
                     side: Side::Buy,
                 }],
                 300,
@@ -457,7 +457,7 @@ mod tests {
                 timestamp_ns: 200,
                 kind: StrategyLogKind::Ack,
                 internal_order_id: Some(BID.to_owned()),
-                instrument: Some("KURU.MONUSDC".to_owned()),
+                instrument: Some("KURU1.MONUSDC".to_owned()),
                 side: Some("buy"),
                 price: Some(0.0341),
                 quantity: Some(120.0),
@@ -528,7 +528,7 @@ mod tests {
                 timestamp_ns: 400,
                 kind: StrategyLogKind::ModifyAck,
                 internal_order_id: Some(NEW_BID.to_owned()),
-                instrument: Some("KURU.MONUSDC".to_owned()),
+                instrument: Some("KURU1.MONUSDC".to_owned()),
                 side: Some("buy"),
                 price: Some(0.0342),
                 quantity: Some(100.0),

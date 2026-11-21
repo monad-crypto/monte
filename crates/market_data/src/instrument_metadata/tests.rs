@@ -45,7 +45,7 @@ fn venues_resolving_base_unit_markets_need_no_entry() {
         "LIGHTER.WEETHUSDC",
         "HELLOTRADE.AAPLUSDCP",
         "DATABENTO.AAPL",
-        "KURU.FOOUSDC",
+        "KURU1.FOOUSDC",
         "KURU2.FOOUSDC",
         "CRYSTAL.FOOUSDC",
         "PERPL.FOOAUSDP",
@@ -161,7 +161,7 @@ fn the_checked_in_catalog_lists_only_what_needs_an_entry() {
         ("OKX.MONUSDT", 1.0),
         ("BINANCE.XAUTUSDTP", 1.0),
         ("PERPL.BTCAUSDP", 1.0),
-        ("KURU.MONUSDC", 1.0),
+        ("KURU1.MONUSDC", 1.0),
     ] {
         assert_eq!(
             catalog.quantity_multiplier(instrument).unwrap(),

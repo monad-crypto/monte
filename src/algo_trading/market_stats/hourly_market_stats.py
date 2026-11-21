@@ -751,7 +751,7 @@ def arg_parser() -> argparse.ArgumentParser:
         "--instrument",
         action="append",
         help=(
-            "instrument to compute, e.g. KURU.MONUSDC. Repeat for multiple; "
+            "instrument to compute, e.g. KURU2.MONUSDC. Repeat for multiple; "
             "if omitted, instruments are discovered from catalog manifests."
         ),
     )

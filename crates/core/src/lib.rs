@@ -5,8 +5,43 @@ use std::fmt;
 use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
 
+/// Venue IDs renamed after data was recorded under the old name, as
+/// `(old, new)`. Archived segments, sidecars, configs, and database rows keep
+/// the old name, so every instrument and feed ID is read through
+/// [`canonical_id`], which rewrites an old venue prefix to the new one.
+pub const RENAMED_VENUES: &[(&str, &str)] = &[("KURU", "KURU1")];
+
+/// `value` with a renamed venue prefix (`KURU.MONUSDC`) rewritten to its
+/// current name (`KURU1.MONUSDC`); any other value unchanged.
+pub fn canonical_id(value: &str) -> std::borrow::Cow<'_, str> {
+    for (old, new) in RENAMED_VENUES {
+        if let Some(rest) = value.strip_prefix(old) {
+            if rest.starts_with('.') {
+                return std::borrow::Cow::Owned(format!("{new}{rest}"));
+            }
+        }
+    }
+    std::borrow::Cow::Borrowed(value)
+}
+
+/// The name persisted data uses for `venue`: `KURU` for `KURU1`. Archive
+/// paths, catalogs, and live subjects keep the old name.
+pub fn persisted_venue(venue: &str) -> &str {
+    RENAMED_VENUES
+        .iter()
+        .find(|(_, new)| *new == venue)
+        .map_or(venue, |(old, _)| old)
+}
+
+fn keep_id(value: &str) -> std::borrow::Cow<'_, str> {
+    std::borrow::Cow::Borrowed(value)
+}
+
 macro_rules! id_type {
     ($name:ident) => {
+        id_type!($name, keep_id);
+    };
+    ($name:ident, $normalize:path) => {
         /// Shared, so cloning one copies a pointer: books and signal
         /// snapshots clone ids on every update.
         #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -14,7 +49,7 @@ macro_rules! id_type {
 
         impl $name {
             pub fn new(value: impl Into<String>) -> Self {
-                Self(Arc::from(value.into()))
+                Self::from(value.into())
             }
 
             pub fn as_str(&self) -> &str {
@@ -24,13 +59,16 @@ macro_rules! id_type {
 
         impl From<String> for $name {
             fn from(value: String) -> Self {
-                Self(Arc::from(value))
+                match $normalize(&value) {
+                    std::borrow::Cow::Borrowed(_) => Self(Arc::from(value)),
+                    std::borrow::Cow::Owned(renamed) => Self(Arc::from(renamed)),
+                }
             }
         }
 
         impl From<&str> for $name {
             fn from(value: &str) -> Self {
-                Self(Arc::from(value))
+                Self(Arc::from($normalize(value).as_ref()))
             }
         }
 
@@ -55,8 +93,8 @@ macro_rules! id_type {
 }
 
 id_type!(ExchangeId);
-id_type!(InstrumentId);
-id_type!(FeedId);
+id_type!(InstrumentId, canonical_id);
+id_type!(FeedId, canonical_id);
 id_type!(SignalId);
 id_type!(ActorId);
 id_type!(StrategyId);
@@ -195,5 +233,27 @@ impl TradeEvent {
             price,
             quantity,
         }
+    }
+}
+
+#[cfg(test)]
+mod canonical_id_tests {
+    use super::*;
+
+    #[test]
+    fn a_renamed_venue_prefix_reads_as_its_new_name() {
+        assert_eq!(InstrumentId::from("KURU.MONUSDC").as_str(), "KURU1.MONUSDC");
+        assert_eq!(InstrumentId::new("KURU.MONUSDC".to_string()).as_str(), "KURU1.MONUSDC");
+        assert_eq!(FeedId::from("KURU.MONUSDC.default").as_str(), "KURU1.MONUSDC.default");
+        let parsed: InstrumentId = serde_json::from_str("\"KURU.MONUSDC\"").unwrap();
+        assert_eq!(parsed, InstrumentId::from("KURU1.MONUSDC"));
+    }
+
+    #[test]
+    fn other_ids_are_unchanged() {
+        for id in ["KURU1.MONUSDC", "KURU2.MONUSDC", "KURUX.MONUSDC", "COINBASE.MONUSD", "KURU"] {
+            assert_eq!(InstrumentId::from(id).as_str(), id);
+        }
+        assert_eq!(SignalId::from("KURU.MONUSDC").as_str(), "KURU.MONUSDC");
     }
 }

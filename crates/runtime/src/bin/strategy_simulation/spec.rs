@@ -82,7 +82,9 @@ impl SimulationSpec {
         let spec = Self {
             strategy_cases,
             market_data_root: raw.market_data_root,
-            instruments: raw.instruments,
+            // Two names for one market (`KURU.MONUSDC`, `KURU1.MONUSDC`) read
+            // as one instrument; replay it once.
+            instruments: dedup_in_order(raw.instruments),
             start_ns: raw.start_ns,
             end_ns: raw.end_ns,
             init_ns: raw.init_ns,
@@ -571,4 +573,12 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         dir
     }
+}
+
+fn dedup_in_order(instruments: Vec<InstrumentId>) -> Vec<InstrumentId> {
+    let mut seen = std::collections::BTreeSet::new();
+    instruments
+        .into_iter()
+        .filter(|instrument| seen.insert(instrument.clone()))
+        .collect()
 }

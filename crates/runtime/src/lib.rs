@@ -978,7 +978,7 @@ mod tests {
         assert_eq!(options.strategy_id.as_str(), "Strategy:test");
         assert_eq!(options.prod_strategy_id, 0);
         assert_eq!(options.default_tick_size, 0.01);
-        let instrument = InstrumentId::from("KURU.MONUSDC");
+        let instrument = InstrumentId::from("KURU1.MONUSDC");
         assert_eq!(
             options.cancel_identifier_for(&instrument),
             CancelOrderIdentifier::VenueOrderId
@@ -1002,7 +1002,7 @@ mod tests {
 
         let market = build_kuru_market(&config.venue).unwrap();
 
-        assert_eq!(market.instrument.as_str(), "KURU.MONUSDC");
+        assert_eq!(market.instrument.as_str(), "KURU1.MONUSDC");
         assert_eq!(market.market_address, "0xmarket");
         assert_eq!(market.symbol, "MON_USDC");
     }
@@ -1285,7 +1285,7 @@ mod tests {
             999.998,
         );
         let packet = MarketDataPacket::single(MarketDataUpdate::kuru_trade_order(
-            "KURU.MONUSDC",
+            "KURU1.MONUSDC",
             KuruTradeOrderUpdate {
                 order_book_update,
                 trade_update: TradeUpdate::new(timestamp, Side::Sell, 99.0, 0.002),
@@ -1317,7 +1317,7 @@ mod tests {
             bot.runner
                 .engine
                 .strategy
-                .position_for_instrument(&InstrumentId::from("KURU.MONUSDC")),
+                .position_for_instrument(&InstrumentId::from("KURU1.MONUSDC")),
             0.002
         );
     }
@@ -1354,7 +1354,7 @@ mod tests {
         // A fill of another order at the same price is not ours.
         let fill_leaving = |order_id: u64, trade_id: u64, remaining_size_raw: u128| {
             MarketDataUpdate::kuru2_trade_order(
-                "KURU.MONUSDC",
+                "KURU1.MONUSDC",
                 algo_mm_engine::Kuru2TradeOrderUpdate {
                     order_book_update: OrderBookUpdate::new(
                         BookUpdate::new(timestamp, Side::Buy, 99.0, 1000.0, 999.998)
@@ -1470,7 +1470,7 @@ mod tests {
         bot.poll_venue().unwrap();
         let order = bot.runner.engine.order_manager.live_order(&buy).unwrap();
         assert_eq!(order.status, OrderStatus::Canceled);
-        let instrument = InstrumentId::from("KURU.MONUSDC");
+        let instrument = InstrumentId::from("KURU1.MONUSDC");
         assert_eq!(
             bot.runner
                 .engine
@@ -1481,7 +1481,7 @@ mod tests {
 
         // The trade was in the block before the cancel: 0.002 filled, 999.998 left.
         let trade = MarketDataUpdate::kuru2_trade_order(
-            "KURU.MONUSDC",
+            "KURU1.MONUSDC",
             algo_mm_engine::Kuru2TradeOrderUpdate {
                 order_book_update: OrderBookUpdate::new(
                     BookUpdate::new(4, Side::Buy, 99.0, 1000.0, 999.998).with_blockchain_attrs(
@@ -1558,7 +1558,7 @@ mod tests {
 
         let fill = |order_id: u64, trade_id: u64, maker_account_id: u64, remaining: u128| {
             MarketDataUpdate::kuru2_trade_order(
-                "KURU.MONUSDC",
+                "KURU1.MONUSDC",
                 algo_mm_engine::Kuru2TradeOrderUpdate {
                     order_book_update: OrderBookUpdate::new(
                         BookUpdate::new(5, Side::Buy, 99.0, 1.0, 0.0).with_blockchain_attrs(
@@ -1631,7 +1631,7 @@ mod tests {
               "strategy_id": "Strategy:test",
               "venue": {
                 "type": "Kuru",
-                "instrument": "KURU.MONUSDC",
+                "instrument": "KURU1.MONUSDC",
                 "tick_size": 0.01,
                 "market_address": "0xmarket",
                 "symbol": "MON_USDC"
@@ -1642,7 +1642,7 @@ mod tests {
                     "id": "Quoter:q1",
                     "type": "Quoter",
                     "valuation": "LinearCombination:fair",
-                    "instrument": "KURU.MONUSDC",
+                    "instrument": "KURU1.MONUSDC",
                     "quantity": 1000,
                     "iterations_widen": 50,
                     "iterations_max": 100,
@@ -1656,7 +1656,7 @@ mod tests {
                   {
                     "id": "Midpoint:spot",
                     "type": "Midpoint",
-                    "instrument": "KURU.MONUSDC"
+                    "instrument": "KURU1.MONUSDC"
                   },
                   {
                     "id": "LinearCombination:fair",
@@ -1667,7 +1667,7 @@ mod tests {
                 ],
                 "feeds": [
                   {
-                    "instrument": "KURU.MONUSDC"
+                    "instrument": "KURU1.MONUSDC"
                   }
                 ],
                 "pnl_mark_signal": "LinearCombination:fair",

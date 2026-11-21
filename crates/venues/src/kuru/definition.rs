@@ -23,8 +23,11 @@ use crate::evm::market_definition::{
 };
 use serde::{Deserialize, Serialize};
 
-/// The instrument ID prefix.
+/// The instrument ID prefix the naming rule writes, as the archive holds it.
 pub const VENUE: &str = "KURU";
+/// The venue ID in code and output. Archived `KURU` names read as `KURU1`;
+/// see `algo_mm_core::RENAMED_VENUES`.
+pub const CURRENT_VENUE: &str = "KURU1";
 /// Bumped when [`MarketDefinition`] changes shape.
 pub const DEFINITION_SCHEMA_VERSION: u32 = 1;
 pub const GET_MARKET_PARAMS: &str = "getMarketParams()";

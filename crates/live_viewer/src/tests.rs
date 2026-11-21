@@ -22,7 +22,7 @@ use std::time::Duration;
 fn parses_book_snapshot_envelope() {
     let payload = json!({
         "schema_version": 1,
-        "feed_id": "KURU.MONUSDC.default",
+        "feed_id": "KURU1.MONUSDC.default",
         "exchange": "KURU",
         "instrument": "MONUSDC",
         "channel": "default",
@@ -41,11 +41,11 @@ fn parses_book_snapshot_envelope() {
     let parsed = parse_market_data_envelope(payload.to_string().as_bytes())
         .unwrap()
         .unwrap();
-    assert_eq!(parsed.meta.instrument.as_str(), "KURU.MONUSDC");
+    assert_eq!(parsed.meta.instrument.as_str(), "KURU1.MONUSDC");
     assert_eq!(parsed.meta.publisher_sequence, Some(7));
     let packet = parsed.packet.unwrap();
     assert_eq!(packet.len(), 1);
-    assert_eq!(packet.instrument().as_str(), "KURU.MONUSDC");
+    assert_eq!(packet.instrument().as_str(), "KURU1.MONUSDC");
     let snapshot = packet.updates()[0].as_book_snapshot().unwrap();
     assert_eq!(snapshot.bids[0].price, 1.01);
     assert_eq!(snapshot.asks[0].quantity(), 11.0);
@@ -350,7 +350,7 @@ fn strategy_log_batch(sequence: u64) -> StrategyLogBatch {
             "timestamp_ns": 1780000000000000000_u64,
             "kind": "ack",
             "internal_order_id": "c1",
-            "instrument": "KURU.MONUSDC",
+            "instrument": "KURU1.MONUSDC",
             "side": "buy",
             "price": 0.0341,
             "quantity": 120.0,
@@ -418,13 +418,13 @@ fn strategy_status(session_id: &str, sequence: u64, mode: &str) -> ViewerStrateg
 #[test]
 fn a_ladder_stays_requested_for_the_grace_after_its_last_stream_closes() {
     let shared = SharedState::new(test_config()).with_release_grace(Duration::from_millis(300));
-    let first = shared.open_ladders(["KURU.MONUSDC".to_owned()].into());
+    let first = shared.open_ladders(["KURU1.MONUSDC".to_owned()].into());
     // The page reopens its stream to add a ladder; over a tunnel the new
     // request lands after the old stream is gone.
     drop(first);
-    assert!(shared.requested_instruments().contains("KURU.MONUSDC"));
+    assert!(shared.requested_instruments().contains("KURU1.MONUSDC"));
     let reopened =
-        shared.open_ladders(["KURU.MONUSDC".to_owned(), "BINANCE.BTCUSDTP".to_owned()].into());
+        shared.open_ladders(["KURU1.MONUSDC".to_owned(), "BINANCE.BTCUSDTP".to_owned()].into());
     std::thread::sleep(Duration::from_millis(400));
     assert_eq!(shared.requested_instruments().len(), 2);
     drop(reopened);
@@ -436,9 +436,9 @@ fn a_ladder_stays_requested_for_the_grace_after_its_last_stream_closes() {
 #[test]
 fn ladder_interests_are_shared_across_tabs_and_released_on_drop() {
     let shared = SharedState::new(test_config()).with_release_grace(Duration::ZERO);
-    let first = shared.open_ladders(["KURU.MONUSDC".to_owned()].into());
+    let first = shared.open_ladders(["KURU1.MONUSDC".to_owned()].into());
     let second =
-        shared.open_ladders(["KURU.MONUSDC".to_owned(), "COINBASE.BTCUSD".to_owned()].into());
+        shared.open_ladders(["KURU1.MONUSDC".to_owned(), "COINBASE.BTCUSD".to_owned()].into());
     assert_eq!(shared.requested_instruments().len(), 2);
     drop(first);
     assert_eq!(shared.requested_instruments().len(), 2);
@@ -538,7 +538,7 @@ fn discovery_lists_the_instruments_envelopes_name() {
     }
     assert_eq!(
         worker.join().unwrap().unwrap(),
-        ["KURU.MONUSDC".to_owned(), "PERPL.SOLAUSDP".to_owned()].into()
+        ["KURU1.MONUSDC".to_owned(), "PERPL.SOLAUSDP".to_owned()].into()
     );
 }
 
@@ -548,7 +548,7 @@ fn subscription_status_names_ladders_the_subjects_exclude() {
     let ladders = [
         ("COINBASE.BTCUSD".to_owned(), vec![]),
         (
-            "KURU.MONUSDC".to_owned(),
+            "KURU1.MONUSDC".to_owned(),
             vec!["md.kuru.monusdc.*".to_owned()],
         ),
     ]
@@ -567,19 +567,19 @@ fn subscription_status_names_ladders_the_subjects_exclude() {
 fn ladder_subjects_intersect_config_without_broad_subscriptions() {
     use crate::nats::ladder_subjects;
     assert_eq!(
-        ladder_subjects("KURU.MONUSDC", &["md.*.*.*".into()]),
+        ladder_subjects("KURU1.MONUSDC", &["md.*.*.*".into()]),
         vec!["md.kuru.monusdc.*"]
     );
     assert!(ladder_subjects("COINBASE.BTCUSD", &["md.kuru.*.*".into()]).is_empty());
     assert_eq!(
-        ladder_subjects("KURU.MONUSDC", &["md.kuru.monusdc.default".into()]),
+        ladder_subjects("KURU1.MONUSDC", &["md.kuru.monusdc.default".into()]),
         vec!["md.kuru.monusdc.default"]
     );
     assert_eq!(
-        ladder_subjects("KURU.MONUSDC", &["md.>".into(), "md.kuru.*.default".into()]),
+        ladder_subjects("KURU1.MONUSDC", &["md.>".into(), "md.kuru.*.default".into()]),
         vec!["md.kuru.monusdc.*"]
     );
-    assert!(ladder_subjects("KURU.MONUSDC", &["strategy.>".into()]).is_empty());
+    assert!(ladder_subjects("KURU1.MONUSDC", &["strategy.>".into()]).is_empty());
 }
 
 #[test]
@@ -606,9 +606,9 @@ fn idle_nats_connection_tracks_ladders_and_reseeds_reopened_books() {
     assert!(read_line(&mut reader).starts_with("CONNECT "));
     // No SUB before a browser asks for a ladder.
     assert_eq!(read_line(&mut reader), "PING");
-    let first = shared.open_ladders(["KURU.MONUSDC".to_owned()].into());
+    let first = shared.open_ladders(["KURU1.MONUSDC".to_owned()].into());
     assert_eq!(read_line(&mut reader), "SUB md.kuru.monusdc.* 1");
-    let second = shared.open_ladders(["KURU.MONUSDC".to_owned()].into());
+    let second = shared.open_ladders(["KURU1.MONUSDC".to_owned()].into());
     drop(first);
     // PING/PONG makes any unintended UNSUB visible before PONG.
     socket.write_all(b"PING\r\n").unwrap();
@@ -620,7 +620,7 @@ fn idle_nats_connection_tracks_ladders_and_reseeds_reopened_books() {
         } else {
             json!([{"type":"BookDelta", "side":"bid", "price":1.1,"qty_after":3.0}])
         };
-        let payload = json!({"schema_version":1, "feed_id":"KURU.MONUSDC.default", "exchange":"KURU", "instrument":"MONUSDC", "channel":"default", "updates":updates}).to_string();
+        let payload = json!({"schema_version":1, "feed_id":"KURU1.MONUSDC.default", "exchange":"KURU", "instrument":"MONUSDC", "channel":"default", "updates":updates}).to_string();
         write!(
             socket,
             "MSG md.kuru.monusdc.default {sid} {}\r\n{payload}\r\n",
@@ -650,7 +650,7 @@ fn idle_nats_connection_tracks_ladders_and_reseeds_reopened_books() {
         assert!(Instant::now() < deadline);
         std::thread::sleep(Duration::from_millis(10));
     }
-    let reopened = shared.open_ladders(["KURU.MONUSDC".to_owned()].into());
+    let reopened = shared.open_ladders(["KURU1.MONUSDC".to_owned()].into());
     assert_eq!(read_line(&mut reader), "SUB md.kuru.monusdc.* 2");
     publish(&mut socket, true, 1); // queued data from the closed subscription
     publish(&mut socket, false, 2);
@@ -668,13 +668,13 @@ fn events_drop_malformed_instruments_and_keep_the_rest() {
     // a Hyperliquid builder-dex perp's does.
     assert_eq!(
         ladder_instruments(
-            "KURU.*,BTC,,KURU..USDC,KURU.MON.,kuru.monusdc,COINBASE.BTC-USD,\
+            "KURU.*,BTC,,KURU..USDC,KURU1.MON.,kuru.monusdc,COINBASE.BTC-USD,\
              hyperliquid.xyz.antusdcp"
         ),
         [
             "COINBASE.BTC-USD".to_owned(),
             "HYPERLIQUID.XYZ.ANTUSDCP".to_owned(),
-            "KURU.MONUSDC".to_owned()
+            "KURU1.MONUSDC".to_owned()
         ]
         .into()
     );
@@ -698,11 +698,11 @@ fn closing_event_connection_releases_its_ladders() {
         .set_read_timeout(Some(Duration::from_secs(3)))
         .unwrap();
     socket
-        .write_all(b"GET /events?instruments=KURU.MONUSDC HTTP/1.1\r\nHost: localhost\r\n\r\n")
+        .write_all(b"GET /events?instruments=KURU1.MONUSDC HTTP/1.1\r\nHost: localhost\r\n\r\n")
         .unwrap();
     let mut received = [0; 4096];
     assert!(socket.read(&mut received).unwrap() > 0);
-    assert!(shared.requested_instruments().contains("KURU.MONUSDC"));
+    assert!(shared.requested_instruments().contains("KURU1.MONUSDC"));
     socket.shutdown(std::net::Shutdown::Both).unwrap();
     drop(socket);
     // Released by noticing the close, well before the next keepalive write.
@@ -744,7 +744,7 @@ fn open_event_stream(
         .unwrap_or_default();
     write!(
         socket,
-        "GET /events?instruments=KURU.MONUSDC HTTP/1.1\r\nHost: localhost\r\n{encoding}\r\n"
+        "GET /events?instruments=KURU1.MONUSDC HTTP/1.1\r\nHost: localhost\r\n{encoding}\r\n"
     )
     .unwrap();
     let mut reader = std::io::BufReader::new(socket);

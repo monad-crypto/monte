@@ -1145,7 +1145,7 @@ mod tests {
             internal_order_id: Some(InternalOrderId::from("Strategy:s|Quoter:q|buy|1")),
             venue_order_id: None,
             parent_internal_order_id: None,
-            instrument: InstrumentId::from("KURU.MONUSDC"),
+            instrument: InstrumentId::from("KURU1.MONUSDC"),
             side: Side::Buy,
             price: Some(99.98),
             quantity: Some(1000.0),
@@ -1246,7 +1246,7 @@ mod tests {
                 .contains("101,,,,,,accepted,,Strategy:s,42,Quoter:q,Quoter,1,venue-1,,0xsubmit")
         );
         assert!(responses.contains(
-            "101,,,,,,accepted,,Strategy:s,42,Quoter:q,Quoter,1,venue-1,,0xsubmit,KURU.MONUSDC,buy,99.98,1000,1000,0,0,Midpoint:fair,100,true,,,,"
+            "101,,,,,,accepted,,Strategy:s,42,Quoter:q,Quoter,1,venue-1,,0xsubmit,KURU1.MONUSDC,buy,99.98,1000,1000,0,0,Midpoint:fair,100,true,,,,"
         ));
         assert!(responses.contains(
             "103,,,,,,rejected,post_only_would_cross_resting_liquidity,Strategy:s,42,Quoter:q,Quoter,2,,,0xrejected"
@@ -1275,7 +1275,7 @@ mod tests {
             internal_order_id: Some(InternalOrderId::from("Strategy:s|Quoter:q|buy|1")),
             venue_order_id: None,
             parent_internal_order_id: None,
-            instrument: InstrumentId::from("KURU.MONUSDC"),
+            instrument: InstrumentId::from("KURU1.MONUSDC"),
             side: Side::Buy,
             price: Some(99.98),
             quantity: Some(1000.0),
@@ -1316,7 +1316,7 @@ mod tests {
 
         let (_actions, responses) = writer.into_strings();
         assert!(responses.contains(
-            "101,,,,,,accepted,,Strategy:s,42,Quoter:q,Quoter,1,venue-1,,0xsubmit,KURU.MONUSDC,buy,99.98,1000,1000,0,0,Midpoint:fair,100,true,,98.5,9,100.5,19"
+            "101,,,,,,accepted,,Strategy:s,42,Quoter:q,Quoter,1,venue-1,,0xsubmit,KURU1.MONUSDC,buy,99.98,1000,1000,0,0,Midpoint:fair,100,true,,98.5,9,100.5,19"
         ));
         assert!(!responses.contains("99,10,101,20"));
     }
@@ -1347,7 +1347,7 @@ mod tests {
             internal_order_id: Some(InternalOrderId::from("Strategy:s|Quoter:q|buy|1")),
             venue_order_id: None,
             parent_internal_order_id: None,
-            instrument: InstrumentId::from("KURU.MONUSDC"),
+            instrument: InstrumentId::from("KURU1.MONUSDC"),
             side: Side::Buy,
             price: Some(99.98),
             quantity: Some(1000.0),
@@ -1429,7 +1429,7 @@ mod tests {
             timestamp: 100,
             internal_order_id: InternalOrderId::from("Strategy:s|Quoter:q|buy|1"),
             actor_id: ActorId::from("Quoter:q"),
-            instrument: InstrumentId::from("KURU.MONUSDC"),
+            instrument: InstrumentId::from("KURU1.MONUSDC"),
             side: Side::Buy,
             order_type: OrderType::Limit,
             time_in_force: TimeInForce::Gtc,

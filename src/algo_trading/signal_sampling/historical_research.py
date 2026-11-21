@@ -1281,7 +1281,7 @@ def _add_range_args(parser: argparse.ArgumentParser) -> None:
         "--instrument",
         action="append",
         required=True,
-        help="instrument to fetch, e.g. KURU.MONUSDC; repeat for multiple feeds",
+        help="instrument to fetch, e.g. KURU2.MONUSDC; repeat for multiple feeds",
     )
     parser.add_argument("--start", required=True)
     parser.add_argument("--end", required=True)

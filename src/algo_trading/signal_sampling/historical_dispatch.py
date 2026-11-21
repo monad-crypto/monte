@@ -11,6 +11,8 @@ import subprocess
 import sys
 from typing import Any
 
+from algo_trading.market_data.venue_names import persisted_venue
+
 JsonObject = dict[str, Any]
 NS_PER_SECOND = 1_000_000_000
 NS_PER_DAY = 86_400 * NS_PER_SECOND
@@ -247,7 +249,8 @@ def split_instrument(instrument: str) -> tuple[str, str]:
     exchange, market_instrument = instrument.split(".", 1)
     if not exchange or not market_instrument:
         raise ValueError(f"invalid instrument: {instrument}")
-    return exchange.upper(), market_instrument
+    # Paths, catalogs, and the segment index keep a renamed venue's old name.
+    return persisted_venue(exchange.upper()), market_instrument
 
 
 def parse_timestamp_ns(value: str | int | float | None) -> int:

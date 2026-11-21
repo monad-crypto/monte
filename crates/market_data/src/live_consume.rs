@@ -333,7 +333,10 @@ fn is_timeout_error(error: &std::io::Error) -> bool {
 pub fn market_data_subject_for_instrument(instrument: &InstrumentId, channel: &str) -> String {
     let raw = instrument.as_str();
     match raw.split_once('.') {
-        Some((exchange, symbol)) => market_data_subject(exchange, symbol, channel),
+        // A renamed venue's recorder still publishes under its old name.
+        Some((exchange, symbol)) => {
+            market_data_subject(algo_mm_core::persisted_venue(exchange), symbol, channel)
+        }
         None => market_data_subject("unknown", raw, channel),
     }
 }
@@ -868,7 +871,8 @@ fn book_levels(value: &JsonValue, keys: &[&str]) -> Result<Vec<FeedBookLevel>> {
 }
 
 fn canonical_instrument(exchange: &str, instrument: &str) -> String {
-    crate::live_publish::envelope_instrument_id(exchange, instrument)
+    let id = crate::live_publish::envelope_instrument_id(exchange, instrument);
+    algo_mm_core::canonical_id(&id).into_owned()
 }
 
 fn required_string(value: &JsonValue, keys: &[&str]) -> Result<String> {
@@ -1117,7 +1121,7 @@ mod tests {
             ),
             ("hyperliquid", "MONUSDCP", "HYPERLIQUID.MONUSDCP"),
             ("OKX", "OKX.BTCUSDT", "OKX.BTCUSDT"),
-            ("KURU", "MONUSDC", "KURU.MONUSDC"),
+            ("KURU", "MONUSDC", "KURU1.MONUSDC"),
         ] {
             assert_eq!(
                 canonical_instrument(exchange, instrument),
@@ -1140,7 +1144,7 @@ mod tests {
     fn parses_book_snapshot_envelope() {
         let payload = json!({
             "schema_version": 1,
-            "feed_id": "KURU.MONUSDC.default",
+            "feed_id": "KURU1.MONUSDC.default",
             "exchange": "KURU",
             "instrument": "MONUSDC",
             "channel": "default",
@@ -1159,11 +1163,11 @@ mod tests {
         let parsed = parse_market_data_envelope(payload.to_string().as_bytes())
             .unwrap()
             .unwrap();
-        assert_eq!(parsed.meta.instrument.as_str(), "KURU.MONUSDC");
+        assert_eq!(parsed.meta.instrument.as_str(), "KURU1.MONUSDC");
         assert_eq!(parsed.meta.publisher_sequence, Some(7));
         let packet = parsed.packet.unwrap();
         assert_eq!(packet.len(), 1);
-        assert_eq!(packet.instrument().as_str(), "KURU.MONUSDC");
+        assert_eq!(packet.instrument().as_str(), "KURU1.MONUSDC");
         let snapshot = packet.updates()[0].as_book_snapshot().unwrap();
         assert_eq!(snapshot.bids[0].price, 1.01);
         assert_eq!(snapshot.asks[0].quantity(), 11.0);

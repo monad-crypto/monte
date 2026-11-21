@@ -598,7 +598,7 @@ impl HistoricalMarketDataReader {
             .ok_or_else(|| anyhow!("instrument must have exchange prefix: {instrument}"))?;
         let mut continuation = continuation;
         let packets = match exchange {
-            "KURU" => KuruHistoricalSource.load_packets(
+            "KURU1" => KuruHistoricalSource.load_packets(
                 &self.market_data_root,
                 instrument,
                 start_ns,

@@ -20,7 +20,7 @@ fn simple_strategy_replays_coinbase_valuation_and_kuru_orders() -> Result<()> {
                     "id": "Quoter:simple",
                     "type": "Quoter",
                     "valuation": "LinearCombination:val",
-                    "instrument": "KURU.MONUSDC",
+                    "instrument": "KURU1.MONUSDC",
                     "quantity": 1000,
                     "iterations_widen": 2.5,
                     "iterations_max": 5,
@@ -51,7 +51,7 @@ fn simple_strategy_replays_coinbase_valuation_and_kuru_orders() -> Result<()> {
             ],
             "feeds": [
                 { "instrument": "COINBASE.MONUSD" },
-                { "instrument": "KURU.MONUSDC" }
+                { "instrument": "KURU1.MONUSDC" }
             ],
             "pnl_monitor_params": {
                 "drawdown_reduce": 500,
@@ -62,7 +62,7 @@ fn simple_strategy_replays_coinbase_valuation_and_kuru_orders() -> Result<()> {
         }"#,
     )?;
     let coinbase_instrument = InstrumentId::from("COINBASE.MONUSD");
-    let kuru_instrument = InstrumentId::from("KURU.MONUSDC");
+    let kuru_instrument = InstrumentId::from("KURU1.MONUSDC");
     let options = RuntimeBuildOptions::new(0.000001).with_cancel_identifier_for_instrument(
         kuru_instrument.clone(),
         cancel_identifier_for_instrument(&kuru_instrument),
@@ -82,7 +82,7 @@ fn simple_strategy_replays_coinbase_valuation_and_kuru_orders() -> Result<()> {
         for request in cycle.order_requests {
             if let OrderRequest::Submit(request) = request {
                 submitted_prices.push((request.side, request.price));
-                assert_eq!(request.instrument.as_str(), "KURU.MONUSDC");
+                assert_eq!(request.instrument.as_str(), "KURU1.MONUSDC");
                 assert_eq!(request.order_type, OrderType::Limit);
                 assert_eq!(request.time_in_force, TimeInForce::Gtc);
                 assert_eq!(request.quantity, 1000.0);

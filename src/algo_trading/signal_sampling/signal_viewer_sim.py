@@ -15,6 +15,7 @@ import sys
 import time
 from typing import Any, Sequence, TextIO
 
+from algo_trading.market_data.venue_names import canonical_instrument_id
 from algo_trading.signal_sampling import build_signal_viewer
 from algo_trading.signal_sampling.signal_viewer import (
     SignalViewerServer,
@@ -238,9 +239,15 @@ def build_simulation_viewer_request(
         simulation_path=simulation_path,
         strategy_path=strategy_path,
         signal=signal,
-        viewer_instruments=tuple(inferred_viewer_instruments),
-        traded_instrument=inferred_traded[0] if inferred_traded else None,
-        additional_traded_instruments=tuple(inferred_traded[1:]),
+        # One name per market: simulation output uses a renamed venue's
+        # current name, older specs may use its old one.
+        viewer_instruments=tuple(
+            dict.fromkeys(canonical_instrument_id(item) for item in inferred_viewer_instruments)
+        ),
+        traded_instrument=canonical_instrument_id(inferred_traded[0]) if inferred_traded else None,
+        additional_traded_instruments=tuple(
+            canonical_instrument_id(item) for item in inferred_traded[1:]
+        ),
         start=request_start,
         end=request_end,
         init=request_init,
