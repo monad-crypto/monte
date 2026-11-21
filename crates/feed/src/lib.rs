@@ -9,6 +9,7 @@ use std::ops::{Bound, RangeBounds};
 use std::sync::Arc;
 
 mod book_orders;
+mod level_batch;
 mod side_levels;
 mod stale_orders;
 pub use book_orders::BookOrders;
@@ -562,18 +563,27 @@ impl Feed {
     /// explain — a level whose removal never arrived. That also makes the
     /// result independent of the order the venue happened to list the changes.
     ///
-    /// Evidence is read back from the book rather than from the deltas, since
-    /// a later delta in the same batch may have emptied a level an earlier one
-    /// filled.
+    /// Evidence is what the book holds once the batch is applied, not what
+    /// each delta says, since a later delta in the same batch may have emptied
+    /// a level an earlier one filled. A side whose deltas name distinct prices
+    /// has no such later delta, so each delta's own quantity is that answer
+    /// and the book need not be searched for it.
     pub fn apply_multi_level_book_update_uncrossed(
         &mut self,
         update: &MultiLevelBookUpdate,
     ) -> Vec<StaleOrderRemoval> {
         self.apply_multi_level_book_update(update);
+        let distinct = [Side::Buy, Side::Sell]
+            .map(|side| level_batch::listed_order(&update.updates, side).distinct());
         let evidence = update
             .updates
             .iter()
-            .filter_map(|level_update| self.resting_level_evidence(level_update))
+            .filter_map(
+                |level_update| match distinct[level_batch::side_index(level_update.side)] {
+                    true => self.distinct_level_evidence(level_update),
+                    false => self.resting_level_evidence(level_update),
+                },
+            )
             .collect::<Vec<_>>();
         // A batch that crosses itself says both sides at once and so says
         // nothing about which one is stale. Removing on it would take the
@@ -599,6 +609,22 @@ impl Feed {
             Side::Sell => self.sell_book.quantity_at(update.price),
         };
         (resting > 0.0).then_some(CrossingEvidence::RestingOrder {
+            side: update.side,
+            price: update.price,
+        })
+    }
+
+    /// `resting_level_evidence` for a delta no other delta in its batch shares
+    /// a price and side with. The delta left its price resting if it set a
+    /// quantity, and the depth cap kept that price if it is no worse than the
+    /// worst level the side still holds: the cap keeps a prefix of the side.
+    fn distinct_level_evidence(&self, update: &BookUpdate) -> Option<CrossingEvidence> {
+        let worst_kept = match update.side {
+            Side::Buy => self.buy_book.levels().back(),
+            Side::Sell => self.sell_book.levels().back(),
+        }?;
+        let kept = level_order(update.side, update.price, worst_kept.price) != Ordering::Greater;
+        (update.qty_after > 0.0 && kept).then_some(CrossingEvidence::RestingOrder {
             side: update.side,
             price: update.price,
         })
