@@ -1,38 +1,41 @@
 # Signals
 
-What a Signal is: its value and validity, impulses, and how Signals depend on
-each other. For anyone reading or composing Signals.
+- **A Signal is a value computed from market data or from other Signals,**
+  updated as packets arrive. Signal sampling, simulation, and live trading run
+  the same Signals, so what you fit on is what you trade on.
+- **You compose Signals in Python** from library types such as `Midpoint`,
+  `PriceForSize`, `LinearCombination`, and `Expression`; Rust runs them.
+  Write a new Rust Signal only for complex stateful behavior.
+- **Every Signal has a value and a validity flag.** Invalid means "do not
+  use": an Actor whose valuation is invalid places no orders, and signal
+  sampling writes a blank cell. Check `is_valid`, never the number.
+- **Impulse Signals hold a value only for the packet that produced it,** then
+  reset, such as the size of the trade that just printed.
+- **A Signal gets input one of two ways:** it subscribes to raw book or trade
+  updates (a source Signal), or depends on other Signals' outputs (a derived
+  Signal). A derived Signal runs only when an input changed.
+- **Order is guaranteed only through dependencies.** If one Signal must see
+  another's new value, it has to depend on it.
 
-- How the graph calls a Signal, packet by packet:
-  [Signal Callbacks](signal-callbacks.md).
-- Implementing one in Rust:
-  [Writing A New Signal](../core-workflow/writing-a-new-signal.md).
+Catalog: [Signal Types](../reference/signal-types.md). Choosing Signals:
+[Signal Library](../core-workflow/signal-library.md). How the graph calls
+them: [Signal Callbacks](signal-callbacks.md). Implementing one:
+[Writing A New Signal](../core-workflow/writing-a-new-signal.md).
 
 ## Contents
 
-- [Overview](#overview)
 - [Python Construction](#python-construction)
 - [Validity](#validity)
 - [Impulses](#impulses)
 - [Dependencies Vs Feed Subscriptions](#dependencies-vs-feed-subscriptions)
 
-## Overview
-
-- **A Signal is a deterministic value** computed from market data or from
-  other Signals.
-- **Signals are the shared feature layer.** Signal sampling, replay, and live
-  Actors all read the same Signals.
-- **Rust implementations** live in the `signals` crate; the catalog of
-  built-in Signals is [Signal Types](../reference/signal-types.md).
-- **Python wrappers** live under `src/algo_trading/signals/`.
-- **To pick from the library,** see
-  [Signal Library](../core-workflow/signal-library.md).
-
 ## Python Construction
 
 Signals are ordinary Python objects until they are serialized into a Strategy
 or signal sampling spec. Nested Signals serialize as deterministic ID
-references; the top-level spec includes the full Signal definitions.
+references; the top-level spec includes the full Signal definitions. The
+Python wrappers live under `src/algo_trading/signals/`, and the Rust
+implementations in the `signals` crate.
 
 ```python
 from algo_trading.signals import (
@@ -123,8 +126,10 @@ How the two interact:
 - **They are independent.** Depending on `Midpoint(KURU.MONUSDC)` does not
   deliver KURU book callbacks; the dependent is called after `Midpoint`
   returns a dirty `SignalUpdate`.
-- **Shared subscriptions run in order.** If `A` and `B` both subscribe to the
-  same feed callback, `A` is visited first.
+- **Shared subscriptions run in Signal order.** If `A` and `B` both subscribe
+  to the same feed callback and `B` depends on `A`, `A` is called first.
+  Otherwise they run in Signal ID order; see
+  [Signal Order](../architecture/packet-lifecycle.md#signal-order).
 - **A dependent runs only if its input changed.** If only `A` subscribes, `B`
   is not called in the feed-callback phase; it runs afterwards through
   `on_signal_update` or `on_signal_valid_update`, and only if `A` changed.
