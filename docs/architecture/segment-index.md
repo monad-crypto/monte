@@ -1,8 +1,19 @@
 # Segment Index
 
-How finalized segments are registered, uploaded, and exported, and why the
-path is shaped this way. Operation and repair are in
-[Deployment](../operations/deployment.md).
+- **The segment index (`market_data_segments` in Postgres) tracks every
+  segment** from finalization through upload and manifest export.
+- **Recording never touches the database.** A recorder only writes a spool
+  event, so a database outage cannot stop recording.
+- **Ingestion and upload run on separate timers,** so an upload backlog does
+  not keep new local coverage out of the index.
+- **A local row does not prove an object-store copy exists.** Remote consumers
+  must use `uploaded` or `verified` rows.
+- **The daily manifest export covers yesterday in UTC;** a repaired older date
+  needs an explicit export.
+- **Reconciliation is manual.** A replaced segment file must be fixed across
+  the index and object storage by hand, and nothing alerts on drift yet.
+
+Operation and repair: [Deployment](../operations/deployment.md).
 
 ## Contents
 

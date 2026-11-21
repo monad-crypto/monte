@@ -1,14 +1,33 @@
 # Market data feeds
 
-How a consumer (replay or live) gets a book, keeps it, and how it goes wrong.
-This is the layer below signals, actors, and strategies. What each venue sends
-is in [Market Data](../concepts/market-data.md); when a feed may be traded on
-is in [Feed Validity](feed-validity.md).
+- **The recorder holds the authoritative book; each consumer rebuilds its
+  own** from the same messages with the same `MarketDataEngine`. Nothing
+  downstream of the Engine maintains a book.
+- **An order-keyed (on-chain) book is correct only after a snapshot.** An
+  order resting before the consumer connected is never described, so its
+  later cancel is a no-op. A level book overwrites the quantity at each price
+  and has no order identity.
+- **Replay seeds from the newest archived snapshot before its start** (within
+  15 minutes for Binance, Bybit, and Kraken), so the book is complete from the
+  first packet. A missing on-chain snapshot stream fails open: the book starts
+  empty with no signal that it did.
+- **Live, how soon a book is complete depends on the venue's stream:** within
+  milliseconds on a snapshot stream, within 60 seconds on order-keyed,
+  Binance, Bybit, and Kraken feeds. Coinbase, OKX, and Lighter send a snapshot
+  only on subscribe, so their feeds count as seeded after
+  `LEVEL_UPDATES_TO_SEED` level updates, never proven complete.
+- **Core NATS is at-most-once.** A dropped message, an unparseable envelope,
+  or a consumer bug desynchronizes a book, and on an order-keyed book can
+  leave a phantom order. The viewer's next book snapshot repairs it within 60
+  seconds; the live strategy ignores snapshots once seeded, so nothing repairs
+  its book.
+- **Not built yet:** level venues never re-seed, and a sequence gap is held
+  for 10 seconds but never resynced.
 
-Related: [Market update types](market-update-types.md) (update taxonomy),
-[Packet lifecycle](packet-lifecycle.md) (one packet through the Engine),
-[Live deployment design](live-deployment-design.md) (subjects, environment
-variables, publisher queue).
+What each venue sends: [Market Data](../concepts/market-data.md). When a feed
+may be traded on: [Feed Validity](feed-validity.md). Update taxonomy:
+[Market Update Types](market-update-types.md). Subjects and the publisher
+queue: [Live Deployment Design](live-deployment-design.md).
 
 ## Contents
 

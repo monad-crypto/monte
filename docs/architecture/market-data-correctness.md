@@ -1,14 +1,26 @@
 # Market Data Correctness
 
-What a normalized market-data feed must satisfy to be trusted by signal
-sampling, strategy simulation, and live trading, as a checklist for reviewing
-or validating a new venue feed.
+- **Correct means internally consistent, not perfect.** Venues throttle,
+  batch, hide liquidity, and report trades before the book update; a correct
+  parser still keeps source order and produces book, trade, and packet
+  semantics that agree with each other.
+- **A trade's side is the aggressor's.** A buy trades against asks, a sell
+  against bids; a source that reports the maker side is flipped in
+  normalization. A flipped side is a common bug.
+- **Events atomic in the source stay in one packet,** and replaying the same
+  segments is deterministic.
+- **A locked or crossed book is usually a parser bug.** Once both sides are
+  initialized, `best_bid < best_ask` must hold; a venue that can publish one
+  needs a documented exception.
+- **A source gap must cause an explicit reset, reload, or failure,** never
+  silent recovery.
+- **The live stream must carry exactly what replay builds,** through
+  `live_updates_from_market_data_updates`, never per-venue JSON, with a
+  round-trip test case for every update shape.
 
-Correct does not mean the venue feed is perfect. Venues publish trades and
-book on separate streams, throttle depth, batch events, hide liquidity, or
-report trades before the book update that removes the traded level. A correct
-parser still preserves source ordering and produces a stream whose book,
-trade, and packet semantics are internally consistent.
+How each venue maps onto updates: [Market Update Types](market-update-types.md).
+Inspecting a book: [Feed Replay](../core-workflow/feed-replay.md). Before
+accepting a new feed: the [Review Checklist](#review-checklist).
 
 ## Contents
 

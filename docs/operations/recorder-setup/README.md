@@ -1,17 +1,26 @@
 # Live Recording Setup
 
-How to configure, run, and check the live recorders. For operators and anyone
-adding a recorder. Read [Recording](../../architecture/recording.md) first:
-it explains why the contract below is shaped this way.
+- **A live-only venue cannot be backfilled.** A stopped recorder on Binance,
+  Bybit, Coinbase, HelloTrade, Hyperliquid, Kraken, Lighter, or OKX leaves a
+  gap only an independent recording can fill, so treat every restart as a
+  data-gap event. On-chain venues and Databento can be backfilled.
+- **Every recorder needs `MARKET_DATA_SEGMENT_SPOOL` and its own
+  `MARKET_DATA_RECORDED_INSTRUMENTS`.** The instruments file is set per unit,
+  never in a shared environment file, and there is no "all".
+- **One recorder per venue tree, or per category of it.** The writer lock
+  makes a second one fail at start.
+- **Files rotate on `SEGMENT_SECONDS` windows** (900 in production). A
+  recorder finalizes its files on SIGINT or SIGTERM and finalizes crash
+  leftovers at start (except HelloTrade, which needs the finalizer), so in a
+  healthy recording the only unfinalized files are the ones open now.
+- **A recorder exits when its venue closes the websocket,** so the service
+  manager restarts it.
+- **Adding an instrument needs no restart** on recorders with config refresh;
+  removing one, or changing websocket or depth settings, does.
 
-- This page: the shared contract and environment, the venue list, smoke
-  tests, supervision, and replay readiness.
-- One page per venue, linked from [Venues](#venues): recorded instruments,
-  env vars, defaults, and output paths.
-- [Finalizer And Repair](repair.md): fixing files a crash left open.
-
-The venue pages list repository defaults and overrides. They do not guarantee
-that a public endpoint stays available.
+Read [Recording](../../architecture/recording.md) first for why the contract
+is shaped this way. Per venue: [Venues](#venues). Fixing files a crash left
+open: [Finalizer And Repair](repair.md).
 
 ## Contents
 
@@ -140,6 +149,9 @@ default, 3; setting it with any other codec is a startup error.
   thread, and zstd reads back at the same speed whatever the level.
 
 ## Venues
+
+The venue pages list repository defaults and overrides. They do not guarantee
+that a public endpoint stays available.
 
 No market config is checked in. Each recorder lists its markets in its
 recorded instruments file and writes each market's definition into every

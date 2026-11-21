@@ -1,16 +1,30 @@
 # Recording
 
-How recorders turn venue data into segments and the live stream, and the
-contract every recorder keeps so replay, the segment index, and live
-consumers can trust what it wrote. This is the model; the detail lives in:
+- **Every recorder writes one segment per instrument, stream, and UTC-aligned
+  window** (`SEGMENT_SECONDS`, 900 in production). Batching, catch-up, and
+  restarts never move a boundary; only a run's first window is partial, and a
+  gap in the data shows as a gap in the segment names.
+- **Whether a venue can re-fetch the past decides how restarts work.** A
+  websocket venue cannot: a restart ends the earlier segment and starts a new
+  one. An on-chain venue can: a restart re-seeds from its newest book snapshot
+  and re-records the open window into its single segment.
+- **Every segment carries its market definition** in its header, and every
+  finalized segment is announced to the segment spool
+  (`MARKET_DATA_SEGMENT_SPOOL`, required; `none` opts out). The spool is how a
+  segment gets registered in the segment index and uploaded.
+- **Order-by-order venues write a full book snapshot every minute,** so
+  replay can seed a book close to any start time.
+- **A websocket recorder exits whenever its connection ends,** so the service
+  manager restarts it and the gap shows in the names. Each connection gets its
+  own process.
+- **The live stream must match replay exactly,** and a recorder publishes
+  every envelope it numbers, even one that normalizes to no updates: a hole in
+  `publisher_sequence` holds the consumer's feed invalid.
 
-- [Live recording setup](../operations/recorder-setup/README.md): the
-  websocket recorders' contract, environment, per-venue settings, smoke
-  tests, supervision, and repair.
-- [Market data storage and replay spec](../reference/market-data-spec/README.md):
-  the shared on-chain recording engine and each on-chain venue's storage.
-- [Data Backfill](../operations/data-backfill/README.md): bounded runs over a past
-  range.
+Settings and supervision: [Live Recording Setup](../operations/recorder-setup/README.md).
+On-chain engine and storage: [Market Data Storage And Replay Spec](../reference/market-data-spec/README.md).
+Past ranges: [Data Backfill](../operations/data-backfill/README.md). Output
+invariants: [Market Data Correctness](market-data-correctness.md).
 
 ## Contents
 

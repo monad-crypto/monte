@@ -1,8 +1,25 @@
 # Market Definitions
 
-How a recorder learns what it records, names it, and leaves enough in each
-segment that any installation can read it. No market is configured in the
-repository: there is no per-venue market config.
+- **No market is configured in the repository.** A host lists native IDs in
+  each recorder's recorded instruments file; the recorder looks each one up on
+  the venue at startup and refuses one the venue does not list.
+- **Code names every market,** by a naming rule checked in with the venue's
+  resolver, so every installation sharing a bucket agrees on names. A rule
+  must reproduce every name already recorded, pinned by a test.
+- **Every segment carries its market definition** in its Avro header
+  (`market_definition`), so replay and the catalog read a market from its
+  segments alone, without a commit.
+- **Older segments are named by a `legacy-market.json` sidecar** beside them,
+  the only place those facts live. Readers check the header, then the sidecar,
+  never a config. Do not add a sidecar by hand.
+- **Quantities scale by `instrument-metadata.json` alone,** never by the
+  definition. OKX swaps and Drake markets need an entry there; without one,
+  replay and live consumption fail and their recorders refuse to start.
+
+The reference implementation is Hyperliquid. Adding a venue:
+[adding a market data source](../../skills/adding-a-market-data-source/SKILL.md).
+Recorder contract: [Recording](recording.md). Multipliers:
+[Instrument Metadata](../reference/instrument-metadata.md).
 
 ## Contents
 

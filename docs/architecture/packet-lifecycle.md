@@ -1,10 +1,26 @@
 # Packet Lifecycle
 
+- **A packet runs in three regions:** market updates (Feeds, then Signals),
+  end of packet (pre-reset Signals such as `Accumulator` see the packet-final
+  state), then after-packet cleanup (impulses reset). A packet completes
+  before any clock event observes its state.
+- **Actors and samplers act only once Signals settle.** They observe state
+  after market-update propagation and again on the pre-reset end-of-packet
+  state; nothing acts in after-packet cleanup.
+- **Signals run in one fixed order:** dependencies first, unrelated Signals in
+  Signal ID order. Only a dependency guarantees that one Signal sees
+  another's new value.
+- **Replay interleaves clocks by time:** clock events before `t`, then every
+  packet at `t`, then clock events at `t`. Live, a clock event fires only once
+  no packet is waiting, so it fires late while a backlog drains.
+- **Every clock event runs the strategy's time-clock cycle** (PnL mark, feed
+  checks); Actors reprice only if their valuation changed.
+
 The canonical reference for callback order inside `VenueEventLoop`,
 `MarketDataEngine`, `SignalGraph`, `StrategyEngine`, and signal sampling,
-starting from already-normalized `MarketDataPacket`s. For the components
-themselves see [System Overview](overview.md#components); for the signal
-author's view see [Signals](../concepts/signal-callbacks.md#the-callback-model).
+starting from normalized `MarketDataPacket`s. Components:
+[System Overview](overview.md#components). The signal author's view:
+[Signal Callbacks](../concepts/signal-callbacks.md#the-callback-model).
 
 ## Contents
 

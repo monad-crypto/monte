@@ -1,9 +1,39 @@
 # Order Management
 
-The order lifecycle: order IDs, states, cancels, modifies, and rejects, as
-owned by the order manager. For anyone reading Actor behavior or post-trade
-records. Simulator-specific timing and fills are in
+- **One order manager owns every order a Strategy sends,** the same way in
+  live trading, shadow trading, and simulation. Actors send intents; venues
+  and the simulator answer with order events in the same shape.
+- **Every order has our internal order ID, which venues never see,** and a
+  venue order ID from the venue's ack. A modify's new order gets its own
+  internal order ID.
+- **An order has at most one cancel in flight.** Nothing is queued: until the
+  venue answers, no other cancel or modify is sent for that order.
+- **A pending submit can be canceled only where the venue cancels by our
+  ID** (Crystal, HelloTrade). On Kuru, KURU2, and Perpl an order waits for
+  its ack before it can be canceled.
+- **A modify is a cancel plus a new order,** sent as one request, and only on
+  a venue with a native modify (Crystal, Perpl, the simulator). Startup
+  rejects a `modify` Quoter anywhere else.
+- **Rejects escalate.** Repeated submit rejects hold back, then block a side,
+  then stop the strategy; live, three cancel rejects for one order start a
+  graceful shutdown and six stop the process.
+
+Simulator timing and fills:
 [Execution And Simulator Semantics](execution-and-simulator-semantics.md).
+Live policies: [Prod Strategy Architecture](../architecture/prod-strategy-architecture.md#risk-and-shutdown-behavior).
+
+## Contents
+
+- [Flow](#flow)
+- [Order IDs](#order-ids)
+- [Order States](#order-states)
+- [One Cancel In Flight](#one-cancel-in-flight)
+- [Modifies](#modifies)
+- [What Actors See](#what-actors-see)
+- [Rejects](#rejects)
+- [Code](#code)
+
+## Flow
 
 The order manager (`OrderManager`, in `crates/execution`) owns every order a
 Strategy sends, in live trading, shadow trading, and simulation alike:

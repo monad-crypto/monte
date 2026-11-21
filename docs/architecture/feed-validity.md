@@ -1,9 +1,23 @@
 # Feed Validity
 
-Every way a strategy's feed can be invalid, what happens while it is, and what
-makes it valid again. While any feed in a strategy's config is invalid, the
-strategy evaluates no Actor and submits no order. How each venue's book is
-built in the first place: [Market Data Feeds](market-data-feeds.md).
+- **While any feed in a strategy's config is invalid, the strategy evaluates
+  no Actor and submits no order.** PnL is still marked, the strategy keeps its
+  mode, and it requotes on the first cycle once every feed is valid again.
+- **There are four cases:** not yet seeded (live and replay), stale (live:
+  data more than 30 s old, valid again under 2 s), crossed (live and replay:
+  best bid above best ask), and gapped (live: the publisher sequence skips,
+  then a 10 s hold).
+- **Stale, crossed, and gapped feeds cancel every open order;** an unseeded
+  feed leaves resting orders alone.
+- **A feed seeds from a snapshot, or from 30 level updates** on venues that
+  send a snapshot only on subscribe (Coinbase, OKX, Lighter) and Bybit. After
+  seeding, the live runtime ignores recorder book snapshots, so nothing
+  resyncs a seeded book.
+- **Only arriving data is checked.** A recorder that stops publishing looks
+  like a quiet market, and a wrong book that does not cross stays valid.
+
+How each venue's book is built: [Market Data Feeds](market-data-feeds.md).
+Which clock age reads: [Timestamps](../concepts/timestamps.md).
 
 ## Contents
 

@@ -1,17 +1,23 @@
 # Simulator Fill Model
 
-How the exchange simulator (`algo-mm-simulator`) decides when a simulated
-order fills. For anyone checking why a simulated order did or did not fill.
-Read [Execution And Simulator Semantics](../execution-and-simulator-semantics.md)
-first for the simulation loop, latency parameters, and how each request is
-answered.
+- **Queue position decides fills.** On an order-by-order venue a simulated
+  order queues behind the named real orders at its price; on a level venue
+  its place is an estimate.
+- **A trade through our price fills us at our limit price,** best price
+  first, and never for more than the trade's quantity.
+- **A trade at our price fills us only once the queue ahead is used up.** A
+  trade that names no resting order fills only simulated orders at the front
+  of the level.
+- **Crossing and IOC orders fill at once against visible real liquidity,** at
+  the resting real order's price. Liquidity they take stays taken, and an
+  IOC's unfilled remainder expires.
+- **The model is deterministic and simplified:** zero fees, simulated orders
+  never match each other, and only GTC limit and IOC orders.
 
-- This page: the queue model on order-by-order venues, passive fills,
-  crossing and IOC orders, logs, and assumptions.
-- [Level Venues](level-venues.md): how queue position is estimated when a
-  venue sends levels instead of orders.
-- [Level Venue Measurements](level-venue-measurements.md): each enabled level
-  venue's trade and book ordering, and the data behind it.
+Read [Execution And Simulator Semantics](../execution-and-simulator-semantics.md)
+first for the simulation loop and latency. Level venues:
+[Level Venues](level-venues.md) and
+[Level Venue Measurements](level-venue-measurements.md).
 
 ## Contents
 

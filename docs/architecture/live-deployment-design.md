@@ -1,8 +1,22 @@
 # Live deployment design
 
-How the production system is built: its services, the live stream transport
-and envelope, the segment lifecycle, and host layout. For commands, see
-[Deployment](../operations/deployment.md); for recorder settings, see
+- **The recorder both records and publishes.** It writes segments to disk and,
+  when `MARKET_DATA_NATS_URL` is set, publishes the live stream on NATS. There
+  is no separate archiver.
+- **The live stream is best-effort, never an archive.** A slow or unavailable
+  NATS server can lose the live copy while recording continues, and a
+  successful publish does not confirm a durable disk write.
+- **Delivery is not lossless and there is no gap repair.** A live strategy
+  detects a skipped `publisher_sequence` and holds that feed invalid; a new
+  consumer waits for the next book snapshot.
+- **Every strategy must receive every message for its subjects.** Do not use
+  queue groups, and keep the plain-TCP bus on a protected network.
+- **Segments reach Postgres and object storage on independent timers,** so an
+  upload backlog does not hold new local coverage out of the segment index.
+- **The checked-in deployment files are templates;** they do not prove which
+  services run on a host.
+
+Commands: [Deployment](../operations/deployment.md). Recorder settings:
 [Live recording setup](../operations/recorder-setup/README.md).
 
 ## Contents

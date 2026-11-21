@@ -1,12 +1,35 @@
 # Execution And Simulator Semantics
 
-How strategy simulation runs a Strategy against the exchange simulator: the
-replay loop, simulator time, latency parameters, and how submits, cancels,
-modifies, and fills are simulated. For anyone reading or tuning simulation
-results. The detailed queue and fill rules are in the
-[Simulator Fill Model](simulator-fill-model/README.md); the order lifecycle shared
-with live trading (IDs, states, modifies, rejects) is in
-[Order Management](order-management.md).
+- **Simulation runs the Strategy unchanged.** Signals, Actors, and the order
+  manager take the same path as live; the exchange simulator answers in the
+  same order-event shape a live venue does.
+- **The simulator runs on replay time, not the wall clock.** A request becomes
+  visible after its latency (`submit_latency_to_md_ms`,
+  `cancel_latency_to_md_ms`, `modify_latency_to_md_ms`, all `0` by default),
+  and a fill is stamped from the market data that caused it.
+- **Fills come only from recorded market data:** a trade through a simulated
+  price, or a trade at its price once the queue ahead is gone. On a level
+  venue the queue ahead is an estimate.
+- **Rejects count as they do live.** A post-only order that would cross is
+  rejected and feeds the submit-reject policy, so it can block a side or stop
+  the Strategy mid-replay.
+- **Each simulated instrument cancels like its live venue:** a Kuru, KURU2,
+  or Perpl order waits for its ack before it can be canceled.
+- **The simulator records zero fees,** and batch cases share replay and
+  Signals but each has its own simulator, so cases never take each other's
+  liquidity.
+
+Queue and fill rules: [Simulator Fill Model](simulator-fill-model/README.md).
+Order IDs, states, and modifies: [Order Management](order-management.md).
+
+## Contents
+
+- [Simulation Loop](#simulation-loop)
+- [Simulator Time](#simulator-time)
+- [Latency Parameters](#latency-parameters)
+- [Submit, Cancel, Modify, And Fill Behavior](#submit-cancel-modify-and-fill-behavior)
+- [Batch And Multi-Instrument Simulation](#batch-and-multi-instrument-simulation)
+- [Outputs](#outputs)
 
 ## Simulation Loop
 

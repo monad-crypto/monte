@@ -1,8 +1,26 @@
 # Prod Strategy Architecture
 
-How the live strategy process (`algo_mm_bot --live`) works: startup, data path,
-threads, telemetry and control, order submission, risk, and shutdown. For how
-to run it, see [Running Live Strategies](../operations/live-strategies.md).
+- **A live strategy is one long-running process** (`algo_mm_bot --live`): it
+  reads the live stream from NATS, runs the same Engine, Signals, and Actors
+  as simulation, and sends orders through a venue adapter.
+- **One main thread owns all strategy state.** Signing, sends, receipts, disk,
+  and telemetry run on worker threads behind bounded queues, and controls,
+  acks, and fills reach the main thread in order with market data.
+- **It loads in `Stopped` by default.** After that, only an operator command
+  or a risk rule changes the mode: drawdown limits move it to
+  `ReducePosition` or `Stopped`, and an invalid PnL mark pauses it.
+- **Submit rejects never end the process.** They block the identical order,
+  then a side, then stop the strategy, which keeps running until an operator
+  sets a mode.
+- **Three cancel rejects on one order, or a fatal error, shut down
+  gracefully:** the strategy stops, cancels every open order it can, and polls
+  for up to the venue's grace; orders still open stay on the book. Six cancel
+  rejects stop it at once.
+- **The next run cleans up.** On KURU2, Crystal, Perpl, and HelloTrade,
+  startup cancels the orders an earlier run left resting.
+
+How to run it: [Running Live Strategies](../operations/live-strategies.md).
+Order states and modifies: [Order Management](../concepts/order-management.md).
 
 ## Contents
 
@@ -34,8 +52,9 @@ Three design decisions hold across venues:
   ordering boundary as replay, so live stays close to simulation.
 - **No blocking I/O on the strategy loop**: signing, sends, receipts, disk, and
   telemetry run on other threads behind bounded queues.
-- **Explicit operator intervention**: the process starts `Stopped`, and only
-  an operator command (or a risk rule) changes its mode.
+- **Explicit operator intervention**: the process starts `Stopped` by default
+  (unless `--initial-strategy-mode` says otherwise), and after that only an
+  operator command (or a risk rule) changes its mode.
 
 ## Artifacts
 

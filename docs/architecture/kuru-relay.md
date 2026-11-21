@@ -1,9 +1,26 @@
 # KURU2 Order Entry Through Kuru Relay
 
-How the KURU2 venue sends orders through [Kuru Relay](https://docs.kuru.io/api/relay/rest):
-keys and accounts, intent ordering, trading keys in parallel, order slots, and
-how receipts are read. For running a strategy (onboarding, config, env vars),
-see [Kuru2 Live](../operations/live-venues/kuru2.md).
+- **Each KURU2 call is a signed intent.** A trading key, which holds no funds
+  or gas, signs it; [Kuru Relay](https://docs.kuru.io/api/relay/rest) pays
+  the gas and broadcasts it. Relay's `BROADCAST` reply only means scheduled:
+  the receipt is the answer.
+- **One intent in flight per trading key.** Relay does not keep a wallet's
+  order, and a later intent landing first fails the earlier ones with
+  `NonceTooLow()`. More keys allow more calls in flight, about one per order
+  group the strategy updates independently.
+- **Each strategy needs its own root account, with every key onboarded before
+  it starts.** A grant advances the account's authorization epoch, and an
+  intent signed under a stale epoch stops the strategy.
+- **An account rests at most 62 orders per market,** in slots the venue
+  picks. A slot is never reused while an unsettled call names it.
+- **A lost Relay reply is settled from the chain, never resent:** Relay does
+  not deduplicate intents. Through Relay, graceful shutdown ends by canceling
+  every occupied slot.
+- **`"order_entry": "direct"`** sends the same calls as the signer's own
+  transactions; the nonce, key, and Relay rules do not apply.
+
+Running a strategy (onboarding, config, env vars):
+[Kuru2 Live](../operations/live-venues/kuru2.md).
 
 ## Contents
 

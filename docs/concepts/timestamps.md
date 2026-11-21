@@ -1,14 +1,34 @@
 # Timestamps
 
-Which clock a packet runs on, live and in replay, and why. For anyone
-comparing replay results with live, or reading on-chain timing.
+- **Live runs on the time the strategy process received each packet,** read
+  once per packet and never stepping back. Clock events fire on the wall
+  clock.
+- **Replay runs on the time the recorder received the data,** assuming the
+  strategy would have received it then. On-chain rows with no receive time
+  (a backfill, a run's catch-up, a re-fetched window) replay on block time.
+- **Receive time, not venue time,** because it orders feeds roughly as a live
+  strategy saw them: venue clocks lag and jump, and an on-chain block time is
+  a whole second, about 2 s before the recorder can see the block.
+- **Replay cannot reproduce the trip from recorder to strategy,** so packets
+  replay earlier than live received them, and feeds recorded on different
+  hosts can interleave differently.
+- **On chain, some things stay on block time:** segment names, the replay
+  range filter, and feed age, which is how a recorder behind the chain shows
+  up as stale.
 
-- **Live**: a strategy runs on the time this strategy process received each
-  packet.
-- **Replay**: recorders store the time they received each piece of data, and
-  replay assumes the strategy would have received the packet at that time.
-  On-chain data that was backfilled rather than received live has only block
-  time stored, so those packets replay on block time.
+Comparing with ordering against clock events:
+[Replay vs Live](../architecture/overview.md#replay-vs-live). Feed age limits:
+[Feed Validity](../architecture/feed-validity.md#stale).
+
+## Contents
+
+- [Live](#live)
+- [Replay](#replay)
+- [Recording On-Chain Receive Time](#recording-on-chain-receive-time)
+- [On-Chain Replay](#on-chain-replay)
+- [Rows Without A Receive Time](#rows-without-a-receive-time)
+- [Where Block Time Still Applies](#where-block-time-still-applies)
+- [Where This Lives In Code](#where-this-lives-in-code)
 
 ## Live
 

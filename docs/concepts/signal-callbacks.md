@@ -1,13 +1,24 @@
 # Signal Callbacks
 
-How the signal graph calls a Signal: which callback runs when, what it must
-return, and how event time works. For anyone implementing a Signal in Rust.
-Read [Signals](signals.md) first for validity, impulses, and dependencies.
+- **A callback returns dirty flags, not a value.** It reads other Signals
+  from a snapshot, updates its own state, and returns a `SignalUpdate`; the
+  runtime then reads `value()` and `is_valid()`.
+- **The flags decide whether downstream Signals run.** Returning the wrong
+  `SignalUpdate` is the most common bug in a new Signal. An impulse may be
+  dirty even when its number repeats.
+- **Pick the callback by what the Signal needs:** a book or trade
+  subscription for the raw event, a dependency for another Signal's output,
+  `on_before_end_of_packet` for a packet-final value, `on_after_packet` to
+  reset an impulse.
+- **Never use `on_after_packet` for a value consumers must see in the same
+  packet;** it runs after they have observed it.
+- **`now_ns` is event time, not the wall clock,** and how often it changes
+  depends on who is watching. Compute from elapsed time, never per callback.
 
-- Exact ordering of every phase, per packet and per clock tick:
-  [Packet Lifecycle](../architecture/packet-lifecycle.md).
-- Step-by-step implementation:
-  [Writing A New Signal](../core-workflow/writing-a-new-signal.md).
+For anyone implementing a Signal in Rust. Read [Signals](signals.md) first.
+Exact phase order: [Packet Lifecycle](../architecture/packet-lifecycle.md).
+Step by step:
+[Writing A New Signal](../core-workflow/writing-a-new-signal.md).
 
 ## Contents
 

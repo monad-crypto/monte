@@ -1,8 +1,39 @@
 # Deployment
 
-How to generate, install, and operate the production services (recorders,
-spool ingestion, upload, stats, LiveViewer). For how the pieces fit together,
-see [Live Deployment Design](../architecture/live-deployment-design.md).
+- **Two git-ignored configs drive a host:** `deploy/production-services.json`
+  and `deploy/production-host.json`. `scripts/deployment/hosts.py` prints the
+  plan, and `--execute` runs it.
+- **The minimum to record is the env file, the recorders, and spool
+  ingestion.** NATS is needed only for trading and LiveViewer.
+- **Every recorder lists exactly what it records,** as the venue's native IDs;
+  there is no "all". Changing a list takes a regenerate, plus a restart of
+  that unit except on recorders that pick up the file's changes.
+- **The upload and manifest-export timers are always enabled** and fail
+  without a real `rclone_remote`. Disable them on a host without object
+  storage.
+- **Re-running the helper is safe:** it installs the env file only if
+  missing, and never restarts a running NATS server or overwrites an edited
+  NATS config.
+- **Only a restart changes the commit a service runs.** Each logs
+  `git_commit=` at startup.
+
+How the pieces fit together:
+[Live Deployment Design](../architecture/live-deployment-design.md).
+
+## Contents
+
+- [Minimal Deployment](#minimal-deployment)
+- [Generate Services](#generate-services)
+  - [Recorded instruments](#recorded-instruments)
+- [Shadow Live](#shadow-live)
+- [Generated Bundle](#generated-bundle)
+  - [LiveViewer](#liveviewer)
+  - [Segment ingestion and uploads](#segment-ingestion-and-uploads)
+  - [Recorder diagnostics](#recorder-diagnostics)
+  - [Missing segment files](#missing-segment-files)
+  - [Unresolved markets](#unresolved-markets)
+- [Host Deployment](#host-deployment)
+  - [Running commit](#running-commit)
 
 ## Minimal Deployment
 
