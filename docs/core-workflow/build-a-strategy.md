@@ -3,7 +3,7 @@
 How to configure a Strategy in Python, simulate it over recorded market data,
 and check the results before live trading. Concepts live elsewhere:
 [Strategies](../concepts/strategies/README.md),
-[Actors](../concepts/actors.md), and
+[Actors](../concepts/actors/README.md), and
 [Execution And Simulator Semantics](../concepts/execution-and-simulator-semantics.md).
 
 ## Contents
@@ -73,7 +73,7 @@ strategy = Strategy(
 
 `Strategy` includes the Signals referenced by Actor valuations and the PnL mark,
 and infers the required feeds from Actors and Signals. Parameter meanings are
-in [Actors](../concepts/actors.md#shared-parameters) and
+in [Actors](../concepts/actors/README.md#shared-parameters) and
 [Strategy Config](../concepts/strategies/README.md#strategy-config).
 
 ## Run A Strategy Simulation

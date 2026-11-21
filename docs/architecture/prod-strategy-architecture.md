@@ -285,7 +285,7 @@ Many actions can be in flight at once, across orders and sides. For one order
 - Kuru and KURU2 have no native modify, so startup rejects a Quoter in
   `modify` mode on them.
 - The Quoter's `price_change_mode` sets the per-side sequence (see
-  [Actors](../concepts/actors.md)). In `submit_then_cancel`, a side waits for
+  [Actors](../concepts/actors/README.md)). In `submit_then_cancel`, a side waits for
   its replacement's receipt before cancelling the stale quote, so both rest
   until that cancel lands.
 

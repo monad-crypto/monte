@@ -78,7 +78,7 @@ and post-trade edge. Each fill record includes:
 - Best bid, best bid quantity, best ask, and best ask quantity at fill time.
 
 Fill edge uses the same sign convention as
-[order-generation edge](../concepts/actors.md#edge-and-position-skew):
+[order-generation edge](../concepts/actors/README.md#edge-and-position-skew):
 
 ```text
 buy_fill_edge_bps  = (fair_value_at_fill / fill_price - 1) * 10,000

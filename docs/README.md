@@ -19,7 +19,7 @@ sections below index everything else.
    the research loop.
 3. **Learn the concepts, bottom up.** [Market Data](concepts/market-data.md),
    [Signals](concepts/signals.md), [Strategies](concepts/strategies/README.md),
-   and [Actors](concepts/actors.md). The rest of [Concepts](#concepts) goes
+   and [Actors](concepts/actors/README.md). The rest of [Concepts](#concepts) goes
    deeper on each layer.
 4. **Run the research loop.** [Sample Signals](core-workflow/signal-sampling.md),
    [Fit a Model](core-workflow/fitting-a-model.md), and
@@ -60,7 +60,7 @@ How the system works, layer by layer from market data up to orders.
 - **Strategies and orders**
   - [Strategies](concepts/strategies/README.md): config, position, PnL
     monitor, and the strategy state machine.
-  - [Actors](concepts/actors.md): how `Quoter` and `Aggressor` price and size
+  - [Actors](concepts/actors/README.md): how `Quoter` and `Aggressor` price and size
     orders.
   - [Order Management](concepts/order-management.md): order IDs, states,
     modifies, and rejects.

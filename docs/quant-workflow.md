@@ -60,7 +60,7 @@ sampling is the same signal a live actor reads.
 
 - `Quoter` places passive orders around the actor's fair value; `Aggressor`
   sends IOC orders when the market is sufficiently mispriced.
-- See [Actors](concepts/actors.md) and
+- See [Actors](concepts/actors/README.md) and
   [Build A Strategy](core-workflow/build-a-strategy.md).
 
 ## 8. Simulate, Then Run Live

@@ -2,7 +2,7 @@
 
 What a Strategy is, its config, how it tracks position and PnL, and its state
 machine (`StrategyMode`). For strategy authors and operators. Actor pricing is
-in [Actors](../actors.md); the Python workflow in
+in [Actors](../actors/README.md); the Python workflow in
 [Build A Strategy](../../core-workflow/build-a-strategy.md).
 
 ## Contents
@@ -26,7 +26,7 @@ config.
   Rust executes it in live trading or strategy simulation.
 - A Strategy can trade several instruments and tracks a position per
   instrument. Each Actor uses its own instrument's position, plus an optional
-  [projected global position](../actors.md#global-position).
+  [projected global position](../actors/global-position.md).
 - Subcomponents:
   - `actors`: `Quoter` and `Aggressor` components that decide orders from a
     valuation Signal and their parameters.
@@ -123,15 +123,15 @@ Actor config:
 - `valuation`: ID of the fair-value Signal.
 - `instrument`, `quantity`, `iterations_max`, `baseline_edge_bps`,
   `prop_skew_entry`, `prop_skew_exit`: see
-  [Actors](../actors.md#shared-parameters).
+  [Actors](../actors/README.md#shared-parameters).
 - Quoter only: `iterations_widen` and `prop_maintain` (required), and optional
   `prop_skew_entry_widen`, `prop_improve`,
   `price_change_mode`, `post_only`, `num_levels`, `level_spacing`; see
-  [Actors](../actors.md#quoter).
+  [Actors](../actors/quoter.md).
 - Aggressor only: optional `iterations_max_with_inflights`; see
-  [Actors](../actors.md#aggressor).
+  [Actors](../actors/aggressor.md).
 - Either type: optional global-position parameters; see
-  [Actors](../actors.md#global-position).
+  [Actors](../actors/global-position.md).
 
 Signal config:
 
@@ -268,7 +268,7 @@ stateDiagram-v2
 ## Example: Two Instruments
 
 One Quoter per instrument, sharing a reference price and a
-[global position projector](../actors.md#global-position).
+[global position projector](../actors/global-position.md).
 
 - Simulate it with one `SimulatorConfig` per instrument.
 - It can only be simulated: the live strategy process trades one venue (Kuru,

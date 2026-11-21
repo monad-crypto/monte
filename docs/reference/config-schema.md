@@ -70,7 +70,7 @@ warning to delete them; any other value is rejected.
 | `pnl_mark_resume_delay_seconds` | Seconds that PnL mark must remain valid before a paused Strategy resumes. Defaults to `10`. Formerly `pnl_valuation_resume_delay_seconds`, still accepted. |
 
 Actor and Signal type-specific fields are validated by their registries. See
-[Actors](../concepts/actors.md) and
+[Actors](../concepts/actors/README.md) and
 [Signal Types](signal-types.md).
 
 ## Runtime Config
