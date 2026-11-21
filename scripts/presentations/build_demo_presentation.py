@@ -10,7 +10,7 @@ from pathlib import Path
 
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
-DEFAULT_OUTPUT = PROJECT_ROOT / "docs/demo_presentation.html"
+DEFAULT_OUTPUT = PROJECT_ROOT / "demo/presentation.html"
 
 
 @dataclass(frozen=True)
@@ -253,7 +253,7 @@ SLIDES = [
         "06",
         "Grab Signal Data",
         f"""
-        <p class="lede">Use signal sampling to record many Signals over many reasonable moments in time: BBO changes, trades, and clock ticks.</p>
+        <p class="lede">Use signal sampling to record many Signals over many reasonable moments in time: BBO changes, trades, and clock events.</p>
         <pre><code>{html.escape(FEATURE_SAMPLING_SNIPPET)}</code></pre>
         """,
     ),
@@ -265,7 +265,7 @@ SLIDES = [
         <div class="arch">
           <div>
             <h3>Sample Point</h3>
-            <p>Signal values at a trade, BBO change, or clock tick.</p>
+            <p>Signal values at a trade, BBO change, or clock event.</p>
           </div>
           <div>
             <h3>Future Label</h3>

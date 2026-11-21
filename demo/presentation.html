@@ -417,7 +417,7 @@
         <div class="count">05 / 11</div>
       </header>
       <div class="content">
-        <pre><code>from signals import Constant, EMA, Expression, TradeAttrImpulse
+        <pre><code>from algo_trading.signals import Constant, EMA, Expression, TradeAttrImpulse
 
 kuru = &quot;KURU.MONUSDC&quot;
 
@@ -452,8 +452,8 @@ trade_price_ema = EMA(
       </header>
       <div class="content">
         <p class="lede">Use signal sampling to record many Signals over many reasonable moments in time: BBO changes, trades, and clock events.</p>
-        <pre><code>from signal_sampling import SignalSamplingSpec, BookSampler, TradeSampler
-from signals import Constant, EMA, Expression, PriceForSize, TradeAttrImpulse
+        <pre><code>from algo_trading.signal_sampling import SignalSamplingSpec, BookSampler, TradeSampler
+from algo_trading.signals import Constant, EMA, Expression, PriceForSize, TradeAttrImpulse
 
 kuru = &quot;KURU.MONUSDC&quot;
 sizes = [1_000, 5_000, 10_000, 25_000]
@@ -574,9 +574,9 @@ intercept = model.intercept_</code></pre>
       </header>
       <div class="content">
         <p class="lede">The fitted model becomes fair value. Actors decide how to express that fair value as passive quotes or IOC aggression.</p>
-        <pre><code>from actors import Quoter
-from signals import LinearCombination, PriceForSize
-from strategy import Strategy
+        <pre><code>from algo_trading.strategy import Quoter
+from algo_trading.signals import LinearCombination, PriceForSize
+from algo_trading.strategy import Strategy
 
 kuru = &quot;KURU.MONUSDC&quot;
 sizes = [1_000, 5_000, 10_000]
@@ -623,7 +623,7 @@ strategy = Strategy(
         <p class="lede">The same Strategy JSON, Signal graph, and Actor path used in replay is the production path. Simulation helps choose Actor parameters before capital is live.</p>
         <div class="roadmap">
           <div><span>1</span><b>Simulate</b><p>Use replay and exchange-simulator assumptions to tune size, edge, skew, and risk limits.</p></div>
-          <div><span>2</span><b>Validate</b><p>Assemble the bot config, verify Signal dependencies, feeds, Actors, venue, and post-trade sink.</p></div>
+          <div><span>2</span><b>Validate</b><p>Assemble the runtime config, verify Signal dependencies, feeds, Actors, venue, and post-trade sink.</p></div>
           <div><span>3</span><b>Run Live</b><p>Market data enters the same engine, Signals update the same way, Actors emit the same intents.</p></div>
         </div>
         <pre><code>{html.escape(LIVE_SNIPPET)}</code></pre>
