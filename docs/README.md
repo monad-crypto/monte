@@ -123,33 +123,41 @@ For anyone writing code or configs, whatever the topic.
 
 ## Market Data Internals
 
-Reference materials for adding a venue or changing a recorder, venue parser, or feed:
+Reference materials for adding a venue or changing a recorder, venue parser,
+or feed, in the order data flows. Adding a venue: start with Recording and the
+Market Data Correctness checklist.
 
-- [Recording](architecture/recording.md): how recorders write segments and
-  the live stream, and the contract every recorder keeps.
-- [Live Deployment Design](architecture/live-deployment-design.md): the
-  production services, live stream transport and envelope, segment lifecycle,
-  and host layout.
-- [Segment Index](architecture/segment-index.md): how finalized segments are
-  registered, uploaded, and exported.
-- [Market Data Feeds](architecture/market-data-feeds.md): how a feed is
-  seeded, maintained, and recovered.
-- [Feed Validity](architecture/feed-validity.md): every way a feed becomes
-  invalid, how it recovers, where it shows, and the gaps it misses.
-- [Timestamps](concepts/timestamps.md): why replay runs on receive time,
-  on-chain restamping, rows without a receive time, and feed age.
-- [Market Update Types](architecture/market-update-types.md): packets,
-  updates, and the per-venue mapping.
-- [Market Data Correctness](architecture/market-data-correctness.md): the
-  invariants every venue parser and recorder must hold.
-- [Instrument Metadata](reference/instrument-metadata.md): per-instrument
-  quantity multipliers, and how to check and change them.
-- [Venue Book Messages](architecture/venue-book-messages.md): each venue's
-  channels, book messages, message rates, and how deep its book reaches.
-- [Market Data Storage And Replay Spec](reference/market-data-spec/README.md): wire
-  formats, segment schemas, and the on-chain recording engine.
-  - [Binance Streams](reference/binance-streams.md): every field on the
-    Binance streams and which the recorder keeps.
+- **From venue to segment**
+  - [Recording](architecture/recording.md): how recorders write segments and
+    the live stream, and the contract every recorder keeps.
+  - [Venue Book Messages](architecture/venue-book-messages.md): each venue's
+    channels, book messages, message rates, and how deep its book reaches.
+    - [Binance Streams](reference/binance-streams.md): every field on the
+      Binance streams and which the recorder keeps.
+  - [Market Definitions](architecture/market-definitions.md): how a recorder
+    names a market, and the definition each segment carries.
+  - [Instrument Metadata](reference/instrument-metadata.md): per-instrument
+    quantity multipliers, and how to check and change them.
+  - [Market Data Storage And Replay Spec](reference/market-data-spec/README.md):
+    wire formats, segment schemas, and the on-chain recording engine.
+- **Storing and distributing segments**
+  - [Segment Index](architecture/segment-index.md): how finalized segments are
+    registered, uploaded, and exported.
+  - [Live Deployment Design](architecture/live-deployment-design.md): the
+    production services, live stream transport and envelope, segment
+    lifecycle, and host layout.
+- **From segment to packet**
+  - [Market Update Types](architecture/market-update-types.md): packets,
+    updates, and the per-venue mapping.
+  - [Timestamps](concepts/timestamps.md): why replay runs on receive time,
+    on-chain restamping, rows without a receive time, and feed age.
+  - [Market Data Correctness](architecture/market-data-correctness.md): the
+    invariants every venue parser and recorder must hold.
+- **From packet to feed**
+  - [Market Data Feeds](architecture/market-data-feeds.md): how a feed is
+    seeded, maintained, and recovered.
+  - [Feed Validity](architecture/feed-validity.md): every way a feed becomes
+    invalid, how it recovers, where it shows, and the gaps it misses.
 
 ## Engine Internals
 
