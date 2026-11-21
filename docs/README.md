@@ -70,6 +70,8 @@ How the system works, layer by layer from market data up to orders.
     modifies, and rejects.
   - [Execution And Simulator Semantics](concepts/execution-and-simulator-semantics.md):
     how the simulator answers orders and models latency.
+  - [Simulator Fill Model](concepts/simulator-fill-model.md): queue position,
+    passive fills, and the level-venue queue estimate.
 
 ## How-To
 

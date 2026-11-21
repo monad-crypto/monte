@@ -1,12 +1,16 @@
-# `simulator`
+# Simulator Fill Model
 
-`algo-mm-simulator` is the exchange simulator used by strategy simulation.
-It consumes the same normalized market-data packets as live code and emits the
-same normalized order events as a live venue adapter: accepts, rejects,
-cancels, and fills.
+How the exchange simulator (`algo-mm-simulator`) decides when a simulated
+order fills: where it queues, what fills it passively, how it is placed on a
+level venue, and how crossing and IOC orders match. For the simulation loop,
+latency parameters, and how each request is answered, read
+[Execution And Simulator Semantics](execution-and-simulator-semantics.md)
+first.
 
-The simulator is deterministic for a fixed market-data input, simulator config,
-strategy config, and software version.
+The simulator consumes the same normalized market-data packets as live code
+and emits the same normalized order events as a live venue adapter: accepts,
+rejects, cancels, and fills. It is deterministic for a fixed market-data
+input, simulator config, strategy config, and software version.
 
 It simulates order-by-order venues (Kuru, KURU2, Perpl, Drake and Crystal) and
 level venues (Binance, Bybit, Coinbase, HelloTrade, Hyperliquid, Kraken,
@@ -15,31 +19,6 @@ order-by-order venue names the resting orders to queue behind; on a level venue
 the simulator estimates the quantity ahead from the levels instead (see
 [Level Venues](#level-venues)). Strategy simulation rejects a simulator on any
 other instrument, including Databento, which sends only the top of the book.
-
-## Timing
-
-Order requests are applied in market-data time:
-
-- Submit requests become visible after `submit_latency_to_md_ms`.
-- Cancel requests become visible after `cancel_latency_to_md_ms`.
-- Modify requests, which replace an order with a new one, use
-  `modify_latency_to_md_ms`.
-  The default is `cancel_latency_to_md_ms`.
-- Fill notifications are timestamped at the source market-data timestamp plus
-  `fill_delta_vs_md_ms`, which may be positive or negative.
-- When `fill_delta_vs_md_ms` is negative, submit, cancel, and modify latencies
-  must each be at least `-fill_delta_vs_md_ms`. Strategy simulation uses that
-  bound to run the simulator ahead of the public market-data cursor without
-  letting newly emitted requests affect the already-processed lookahead window.
-- Pending submissions can be canceled before they become visible.
-- Accepted orders are live only after the simulator emits the accept event.
-- Fill notification timestamps are not allowed to move before the simulated
-  order's accept timestamp.
-- Filled orders leave the simulated exchange state at the source market-data
-  timestamp, regardless of the fill notification timestamp.
-
-The simulator does not create synthetic market-data updates. It records simulated
-order and fill events separately from source market data.
 
 ## Queue Model
 
@@ -58,7 +37,7 @@ order, they become front-of-level orders.
 
 On order-by-order venues, each update also removes the real orders it proves
 stale, by the rule the strategy's feed applies (see
-[Removing stale orders](../../docs/concepts/market-data.md#removing-stale-orders-in-order-by-order-sources)):
+[Removing stale orders](market-data.md#removing-stale-orders-in-order-by-order-sources)):
 a trade at P removes real bids above P and real asks below P, and an order left
 resting at P removes real orders on the other side that cross it. Without this,
 a stale order that a book snapshot carried would stay in the simulator's book
@@ -316,7 +295,7 @@ recording the simulation fixtures cut from.
   ETH/USD, 0.2 ms or less at the median. Kraken has no MON market, so those
   are from USDC/USD on 2026-11-11 from 05:29 UTC and BTC/USD and ETH/USD the
   same day from 13:06
-  ([Kraken](../../docs/concepts/leading-trades.md#kraken)). BTC/USD and
+  ([Kraken](leading-trades.md#kraken)). BTC/USD and
   ETH/USD rest at the subscribed 1,000 levels a side, so the recorder drops
   the level that fell out of depth on about a third of its book messages and
   archives a removal for it; a replayed book matches the one it verified.
@@ -381,12 +360,9 @@ Simulator-generated rejection reason ids currently are:
   already left the book)
 
 The Python `StrategySimulation` helper configures those output paths and returns
-the parsed simulator summary JSON.
-
-`StrategySimulationBatch` runs multiple named strategy cases over one shared
-replay. Market data and signal evaluation are shared, but each case
-gets its own `OrderBookExchangeSimulator` instance. Liquidity consumed by one
-case therefore does not reduce liquidity available to another case.
+the parsed simulator summary JSON. Batch simulation gives each case its own
+simulator; see
+[Batch And Multi-Instrument Simulation](execution-and-simulator-semantics.md#batch-and-multi-instrument-simulation).
 
 ## Current Assumptions
 

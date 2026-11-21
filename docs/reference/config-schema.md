@@ -213,7 +213,7 @@ Simulator timing fields:
 `instrument` must be on an order-by-order venue (Kuru, KURU2, Perpl, Drake,
 Crystal) or a level venue (Binance, Bybit, Coinbase, HelloTrade, Hyperliquid,
 Kraken, Lighter, OKX; see
-[Level Venues](../../crates/simulator/README.md#level-venues)); strategy
+[Level Venues](../concepts/simulator-fill-model.md#level-venues)); strategy
 simulation rejects any other.
 
 See [Execution And Simulator Semantics](../concepts/execution-and-simulator-semantics.md)
@@ -257,4 +257,4 @@ across instruments, which can trade in different units.
 - [SignalSampling](../core-workflow/signal-sampling.md)
 - [Build A Strategy](../core-workflow/build-a-strategy.md)
 - [Strategies](../concepts/strategies/README.md)
-- [Simulator README](../../crates/simulator/README.md)
+- [Simulator Fill Model](../concepts/simulator-fill-model.md)

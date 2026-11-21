@@ -3,8 +3,10 @@
 How strategy simulation runs a Strategy against the exchange simulator: the
 replay loop, simulator time, latency parameters, and how submits, cancels,
 modifies, and fills are simulated. For anyone reading or tuning simulation
-results. The order lifecycle shared with live trading (IDs, states, modifies,
-rejects) is in [Order Management](order-management.md).
+results. The detailed queue and fill rules are in the
+[Simulator Fill Model](simulator-fill-model.md); the order lifecycle shared
+with live trading (IDs, states, modifies, rejects) is in
+[Order Management](order-management.md).
 
 ## Simulation Loop
 
@@ -44,6 +46,10 @@ timestamps of historical market-data packets and scheduled `TimeClock` ticks.
   polled before the Strategy processes that packet's Signal updates.
 - At the end of a run, the runner advances to `end_ns` and polls once more, so
   responses due inside the window are flushed.
+- A filled order leaves the simulated book at the source market-data
+  timestamp that filled it, whatever its fill notification timestamp. The
+  simulator never creates synthetic market-data updates; its order and fill
+  events are recorded apart from source market data.
 
 ## Latency Parameters
 
@@ -153,7 +159,7 @@ Fills are driven by market data:
     last showed, and an order on it keeps its queue place. A trade priced
     through it fills it only up to the trade's quantity.
   - Full rules and each venue's measurements:
-    [simulator README](../../crates/simulator/README.md#level-venues).
+    [Simulator Fill Model](simulator-fill-model.md#level-venues).
 - Strategy simulation rejects a simulator on any other venue, including
   Databento.
 - A fully filled order is removed from the simulator, along with its pending
@@ -179,5 +185,6 @@ JSON; see [Build A Strategy](../core-workflow/build-a-strategy.md#outputs).
 What each action and response row contains, including stale responses, is in
 [Post-Trade Analysis](../core-workflow/post-trade-analysis.md).
 
-See also [Config Schema](../reference/config-schema.md) and
-[`crates/simulator/README.md`](../../crates/simulator/README.md).
+See also [Config Schema](../reference/config-schema.md) and the
+[Simulator Fill Model](simulator-fill-model.md), the full queue and fill
+rules.

@@ -142,8 +142,9 @@ implements the gateway-facing exchange model, consumes normalized market-data
 packets/updates, models fixed submit/cancel latency in market-data time, tracks
 queue position behind real book orders, and emits normalized order events for
 accepted, canceled, rejected, and filled simulated orders. It should not create
-synthetic market-data updates. See [`simulator/README.md`](simulator/README.md)
-for the queue-position and fill-matching rules.
+synthetic market-data updates. See
+[Simulator Fill Model](../docs/concepts/simulator-fill-model.md) for the
+queue-position and fill-matching rules.
 
 Strategy simulation can also run multiple strategy cases over one shared
 replay reader and one shared Engine (and its signal graph). Each case keeps
