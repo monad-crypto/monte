@@ -95,11 +95,15 @@ commit messages. Use these terms; do not introduce synonyms.
   Coinbase, and so on.
   - Replaces: exchange (in new code and prose), source (for a venue). Persisted
     names keep `exchange` (Postgres, NATS, catalog paths).
-- **Kuru**: the first Kuru spot protocol on Monad, venue `KURU`. **Retired**:
-  nothing trades it and its recorder no longer runs. **KURU2** is the
-  second-generation protocol that replaced it on the same markets. Kuru's
-  archived segments still replay, so its parsers, venue adapter, and fixtures
-  stay; write new code against KURU2.
+- **Kuru**: the first Kuru spot protocol on Monad, venue `KURU1`, as in
+  `KURU1.MONUSDC`. **Retired**: nothing trades it and its recorder no longer
+  runs. **KURU2** is the second-generation protocol that replaced it on the
+  same markets. Kuru's archived segments still replay, so its parsers, venue
+  adapter, and fixtures stay; write new code against KURU2.
+  - Replaces: `KURU` as the venue ID. Everything persisted before the rename
+    keeps `KURU` (segment headers, sidecars, OCF metadata, archive and catalog
+    paths, segment index and stats rows, old configs). Readers accept it and
+    read it as `KURU1`; see `RENAMED_VENUES` in `crates/core/src/lib.rs`.
 - **Kuru Relay**: Kuru's hosted service that sends KURU2 orders for a delegated
   trading EOA and pays their gas. The EOA signs each action as a
   **trading-wallet intent** (EIP-712, `KuruTradingWallet` domain); Relay checks

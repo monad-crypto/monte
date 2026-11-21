@@ -1,7 +1,7 @@
 # Kuru
 
-The segment format of Kuru (venue `KURU`), Kuru's first spot protocol on
-Monad, for anyone reading or replaying its archive. Read
+The segment format of Kuru (venue `KURU1`, archived as `KURU`), Kuru's first
+spot protocol on Monad, for anyone reading or replaying its archive. Read
 [On-chain Recording Engine](onchain-engine.md) first for windows, snapshots,
 and OCF metadata.
 
@@ -170,7 +170,8 @@ Orders are keyed by `(market_address, order_id)`.
 
 - **The rule** is KURU2's, in `crates/venues/src/kuru/definition.rs`: base
   token symbol, quote token symbol, with the zero base token named `MON`
-  (`KURU.MONUSDC`, `KURU.XAUT0USDC`).
+  (`KURU.MONUSDC`, `KURU.XAUT0USDC`). Those archived names read as
+  `KURU1.MONUSDC` and `KURU1.XAUT0USDC`.
 - **Replay reads the name** from each segment's `market_definition` header,
   or, for the five markets recorded before the header existed, from the
   market directory's sidecar; see
