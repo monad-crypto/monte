@@ -227,7 +227,6 @@ version = "0.1.0"
 dependencies = [
  "algo-mm-core",
  "algo-mm-execution",
- "algo-mm-feed",
  "chrono",
  "futures-util",
  "hex",

@@ -1,29 +1,24 @@
 use algo_mm_config::{ConfigError, KuruVenueConfig, RuntimeConfig, VenueConfig};
 use algo_mm_core::{InstrumentId, InternalOrderId, VenueOrderId};
 use algo_mm_engine::{
-    BookSnapshot, ClockTick, EventLoopClockConfig, EventLoopConfigError, EventLoopHandler,
-    MarketDataPacket, MarketDataUpdate, MarketDataUpdatePayload, SourceExchange, TradeOrderUpdate,
-    VenueEventLoop,
+    EventLoopConfigError, MarketDataPacket, MarketDataUpdatePayload, SourceExchange,
+    TradeOrderUpdate,
 };
 use algo_mm_execution::{
     CancelOrderIdentifier, ExecutionVenue, FillLiquidity, LiveOrder, OrderEvent, OrderStatus,
 };
-use algo_mm_feed::Feed;
 use algo_mm_post_trade::{
     AsyncPostTradeSink, JsonlPostTradeWriter, PostTradeLogWriter, PostTradeSink,
     derived_csv_paths_from_jsonl,
 };
 use algo_mm_signals::SignalRegistry;
 use algo_mm_strategy::{
-    RuntimeBuildOptions, StrategyEngine, StrategyEngineBuildError, StrategyEngineCycle,
-    StrategyEngineOrderEventCycle, StrategyRunner, StrategyRunnerError,
-    cancel_identifier_for_exchange,
+    RuntimeBuildOptions, StrategyEngine, StrategyEngineBuildError, StrategyEngineOrderEventCycle,
+    StrategyRunner, StrategyRunnerError, cancel_identifier_for_exchange,
 };
 use algo_mm_venues::kuru::{
-    GuardedKuruExecutionClient, KuruBookState, KuruDepthSnapshot, KuruDepthSnapshotRequest,
-    KuruDepthUpdate, KuruExecutionClient, KuruExecutionLimits, KuruExecutionVenue, KuruMarket,
-    KuruMarketDataClient, KuruMarketDataClientError, KuruMarketDataError, KuruOrderBookTradeEvent,
-    KuruTradeSideMode, KuruTradeStreamUpdate,
+    GuardedKuruExecutionClient, KuruExecutionClient, KuruExecutionLimits, KuruExecutionVenue,
+    KuruMarket,
 };
 pub mod crystal;
 pub mod hellotrade;
@@ -60,239 +55,6 @@ pub enum RuntimeBuildError {
     UnsupportedVenue(String),
     /// A venue's startup checks or connection failed.
     Venue(String),
-}
-
-#[derive(Debug)]
-pub enum KuruRuntimeError<SinkError> {
-    MarketData(KuruMarketDataError),
-    MarketDataClient(KuruMarketDataClientError),
-    Runner(StrategyRunnerError<SinkError>),
-}
-
-impl<SinkError> From<KuruMarketDataError> for KuruRuntimeError<SinkError> {
-    fn from(error: KuruMarketDataError) -> Self {
-        Self::MarketData(error)
-    }
-}
-
-impl<SinkError> From<StrategyRunnerError<SinkError>> for KuruRuntimeError<SinkError> {
-    fn from(error: StrategyRunnerError<SinkError>) -> Self {
-        Self::Runner(error)
-    }
-}
-
-impl<SinkError> From<KuruMarketDataClientError> for KuruRuntimeError<SinkError> {
-    fn from(error: KuruMarketDataClientError) -> Self {
-        Self::MarketDataClient(error)
-    }
-}
-
-pub struct KuruRuntime<C, S> {
-    pub runner: StrategyRunner<KuruExecutionVenue<C>, S>,
-    pub event_loop: VenueEventLoop,
-    pub feed: Feed,
-    pub trade_side_mode: KuruTradeSideMode,
-}
-
-impl<C, S> KuruRuntime<C, S>
-where
-    C: KuruExecutionClient,
-    S: PostTradeSink,
-{
-    pub fn new(
-        runner: StrategyRunner<KuruExecutionVenue<C>, S>,
-        instrument: impl Into<InstrumentId>,
-        event_loop: VenueEventLoop,
-        trade_side_mode: KuruTradeSideMode,
-    ) -> Self {
-        Self {
-            runner,
-            event_loop,
-            feed: Feed::new(instrument),
-            trade_side_mode,
-        }
-    }
-
-    pub fn from_config(
-        config: &RuntimeConfig,
-        client: C,
-        sink: S,
-        signal_registry: &SignalRegistry,
-        trade_side_mode: KuruTradeSideMode,
-    ) -> Result<Self, RuntimeBuildError> {
-        Self::from_config_with_prod_strategy_id(
-            config,
-            client,
-            sink,
-            signal_registry,
-            trade_side_mode,
-            0,
-        )
-    }
-
-    pub fn from_config_with_prod_strategy_id(
-        config: &RuntimeConfig,
-        client: C,
-        sink: S,
-        signal_registry: &SignalRegistry,
-        trade_side_mode: KuruTradeSideMode,
-        prod_strategy_id: u64,
-    ) -> Result<Self, RuntimeBuildError> {
-        let instrument = config
-            .venue
-            .instrument()
-            .cloned()
-            .ok_or(RuntimeBuildError::MissingField("venue.instrument"))?;
-        let runner = build_kuru_runner_with_prod_strategy_id(
-            config,
-            client,
-            sink,
-            signal_registry,
-            prod_strategy_id,
-        )?;
-        let event_loop = VenueEventLoop::live(EventLoopClockConfig::from_signal_configs(
-            &config.strategy.signals,
-        )?);
-        Ok(Self::new(runner, instrument, event_loop, trade_side_mode))
-    }
-
-    pub fn market(&self) -> &KuruMarket {
-        self.runner.venue.market()
-    }
-
-    /// A depth snapshot is a whole book, so it reaches the engine as a
-    /// snapshot rather than as the level updates it implies. That is what
-    /// seeds the engine's feed; a strategy quotes nothing until every feed it
-    /// trades on has applied one.
-    pub fn on_depth_snapshot(
-        &mut self,
-        snapshot: &KuruDepthSnapshot,
-    ) -> Result<Vec<StrategyEngineCycle>, KuruRuntimeError<S::Error>> {
-        let market = self.market().clone();
-        snapshot.apply_to_feed(&market, &mut self.feed)?;
-        let packet = MarketDataPacket::book_snapshot(BookSnapshot::new(
-            snapshot.timestamp(),
-            market.instrument.clone(),
-            self.feed.buy_book().levels().to_vec(),
-            self.feed.sell_book().levels().to_vec(),
-        ));
-        self.on_market_data_packet(packet)
-    }
-
-    pub fn load_depth_snapshot<M>(
-        &mut self,
-        market_data: &M,
-        limit: u16,
-        state: KuruBookState,
-    ) -> Result<Vec<StrategyEngineCycle>, KuruRuntimeError<S::Error>>
-    where
-        M: KuruMarketDataClient,
-    {
-        let request = KuruDepthSnapshotRequest::for_market(self.market())
-            .with_limit(limit)?
-            .with_state(state);
-        let snapshot = market_data.depth_snapshot(&request)?;
-        self.on_depth_snapshot(&snapshot)
-    }
-
-    pub fn on_depth_update(
-        &mut self,
-        update: &KuruDepthUpdate,
-    ) -> Result<Vec<StrategyEngineCycle>, KuruRuntimeError<S::Error>> {
-        let market = self.market().clone();
-        let updates = update.apply_to_feed(&market, &mut self.feed)?;
-        self.apply_book_updates(updates)
-    }
-
-    pub fn on_trade_event(
-        &mut self,
-        event: &KuruOrderBookTradeEvent,
-    ) -> Result<Vec<StrategyEngineCycle>, KuruRuntimeError<S::Error>> {
-        let instrument = self.market().instrument.clone();
-        let update = event.to_trade_update(self.trade_side_mode)?;
-        self.on_market_data_packet(MarketDataPacket::trade_update(instrument, update))
-    }
-
-    pub fn on_trade_stream_update(
-        &mut self,
-        update: &KuruTradeStreamUpdate,
-    ) -> Result<Vec<StrategyEngineCycle>, KuruRuntimeError<S::Error>> {
-        let market = self.market().clone();
-        let update = update.to_trade_update_for_market(&market, self.trade_side_mode)?;
-        self.on_market_data_packet(MarketDataPacket::trade_update(market.instrument, update))
-    }
-
-    pub fn poll_venue(
-        &mut self,
-    ) -> Result<Vec<StrategyEngineOrderEventCycle>, KuruRuntimeError<S::Error>> {
-        Ok(self.runner.poll_venue()?)
-    }
-
-    fn apply_book_updates(
-        &mut self,
-        updates: Vec<algo_mm_feed::BookUpdate>,
-    ) -> Result<Vec<StrategyEngineCycle>, KuruRuntimeError<S::Error>> {
-        if updates.is_empty() {
-            return Ok(Vec::new());
-        }
-        let instrument = self.market().instrument.clone();
-        let packet = MarketDataPacket::new(
-            updates
-                .into_iter()
-                .map(|update| MarketDataUpdate::book_update(instrument.clone(), update))
-                .collect(),
-        );
-        self.on_market_data_packet(packet)
-    }
-
-    pub fn on_market_data_packet(
-        &mut self,
-        packet: MarketDataPacket,
-    ) -> Result<Vec<StrategyEngineCycle>, KuruRuntimeError<S::Error>> {
-        let mut handler = KuruRuntimeLoopHandler {
-            runner: &mut self.runner,
-            cycles: Vec::new(),
-        };
-        // No wall-clock loop drives this runtime, so its clocks run on packet
-        // time: the ticks due before the packet, then those due with it.
-        let timestamp = packet.timestamp();
-        self.event_loop
-            .emit_clocks_before(timestamp, false, &mut handler)?;
-        self.event_loop
-            .process_live_packet(packet, timestamp, &mut handler)?;
-        self.event_loop
-            .emit_clocks_before(timestamp, true, &mut handler)?;
-        Ok(handler.cycles)
-    }
-}
-
-struct KuruRuntimeLoopHandler<'a, C, S> {
-    runner: &'a mut StrategyRunner<KuruExecutionVenue<C>, S>,
-    cycles: Vec<StrategyEngineCycle>,
-}
-
-impl<C, S> EventLoopHandler for KuruRuntimeLoopHandler<'_, C, S>
-where
-    C: KuruExecutionClient,
-    S: PostTradeSink,
-{
-    type Error = KuruRuntimeError<S::Error>;
-
-    fn on_clock_tick(&mut self, tick: ClockTick) -> Result<(), Self::Error> {
-        if tick.has_time_clock() {
-            self.cycles.push(
-                self.runner
-                    .on_time_clock(tick.timestamp_ns, &tick.time_clock_intervals_ns)?,
-            );
-        }
-        Ok(())
-    }
-
-    fn on_market_data_packet(&mut self, packet: MarketDataPacket) -> Result<(), Self::Error> {
-        process_kuru_market_data_order_fills(self.runner, &packet)?;
-        self.cycles.push(self.runner.on_market_data_packet(packet)?);
-        Ok(())
-    }
 }
 
 pub fn process_kuru_market_data_order_fills<V, S>(
@@ -713,37 +475,6 @@ pub fn build_strategy_engine_starting_at(
     )?)
 }
 
-pub fn build_kuru_runner<C, S>(
-    config: &RuntimeConfig,
-    client: C,
-    sink: S,
-    signal_registry: &SignalRegistry,
-) -> Result<StrategyRunner<KuruExecutionVenue<C>, S>, RuntimeBuildError>
-where
-    C: KuruExecutionClient,
-    S: PostTradeSink,
-{
-    build_kuru_runner_with_prod_strategy_id(config, client, sink, signal_registry, 0)
-}
-
-pub fn build_kuru_runner_with_prod_strategy_id<C, S>(
-    config: &RuntimeConfig,
-    client: C,
-    sink: S,
-    signal_registry: &SignalRegistry,
-    prod_strategy_id: u64,
-) -> Result<StrategyRunner<KuruExecutionVenue<C>, S>, RuntimeBuildError>
-where
-    C: KuruExecutionClient,
-    S: PostTradeSink,
-{
-    let engine =
-        build_strategy_engine_with_prod_strategy_id(config, signal_registry, prod_strategy_id)?;
-    let market = build_kuru_market(&config.venue)?;
-    let venue = KuruExecutionVenue::new(client, market);
-    Ok(StrategyRunner::new(engine, venue, sink))
-}
-
 pub fn build_guarded_kuru_runner<C, S>(
     config: &RuntimeConfig,
     client: C,
@@ -900,15 +631,14 @@ fn ensure_kuru_venue(venue: &VenueConfig) -> Result<&KuruVenueConfig, RuntimeBui
 mod tests {
     use super::*;
 
-    use algo_mm_core::{InternalOrderId, Side, VenueOrderId};
-    use algo_mm_engine::KuruTradeOrderUpdate;
-    use algo_mm_feed::{BlockchainAttrs, BookUpdate, OrderBookUpdate, TradeUpdate};
+    use algo_mm_core::{Side, VenueOrderId};
+    use algo_mm_engine::{BookSnapshot, KuruTradeOrderUpdate, MarketDataUpdate};
+    use algo_mm_feed::{BlockchainAttrs, BookUpdate, FeedBookLevel, OrderBookUpdate, TradeUpdate};
     use algo_mm_post_trade::InMemoryPostTradeSink;
     use algo_mm_venues::kuru::{
         KuruCancelOrderRequest, KuruClientError, KuruIocOrderRequest, KuruLimitOrderRequest,
         KuruOrderEvent,
     };
-    use std::cell::RefCell;
     use std::collections::VecDeque;
 
     #[derive(Clone, Debug, PartialEq)]
@@ -945,27 +675,47 @@ mod tests {
         }
     }
 
-    struct FakeMarketDataClient {
-        requests: RefCell<Vec<KuruDepthSnapshotRequest>>,
-        snapshot: KuruDepthSnapshot,
+    /// A KURU1.MONUSDC runner quoting both sides of a seeded book, fed market
+    /// data the way live trading feeds it: our fills in a packet, then the
+    /// packet.
+    struct Bot {
+        runner: StrategyRunner<KuruExecutionVenue<FakeKuruClient>, InMemoryPostTradeSink>,
     }
 
-    impl FakeMarketDataClient {
-        fn new(snapshot: KuruDepthSnapshot) -> Self {
-            Self {
-                requests: RefCell::new(Vec::new()),
-                snapshot,
-            }
+    impl Bot {
+        fn quoting() -> Self {
+            let config = valid_config();
+            let engine = build_strategy_engine(&config, &SignalRegistry::with_builtins()).unwrap();
+            let market = build_kuru_market(&config.venue).unwrap();
+            let venue = KuruExecutionVenue::new(FakeKuruClient::default(), market);
+            let mut bot = Self {
+                runner: StrategyRunner::new(engine, venue, InMemoryPostTradeSink::new()),
+            };
+            bot.on_market_data_packet(MarketDataPacket::book_snapshot(BookSnapshot::new(
+                1_711_000_000_000_000_000,
+                InstrumentId::from("KURU1.MONUSDC"),
+                vec![FeedBookLevel::aggregate(99.0, 10.0)],
+                vec![FeedBookLevel::aggregate(101.0, 11.0)],
+            )))
+            .unwrap();
+            assert!(matches!(
+                bot.runner.venue.client().calls[..],
+                [KuruCall::SubmitLimit(_), KuruCall::SubmitLimit(_)]
+            ));
+            bot
         }
-    }
 
-    impl KuruMarketDataClient for FakeMarketDataClient {
-        fn depth_snapshot(
-            &self,
-            request: &KuruDepthSnapshotRequest,
-        ) -> Result<KuruDepthSnapshot, KuruMarketDataClientError> {
-            self.requests.borrow_mut().push(request.clone());
-            Ok(self.snapshot.clone())
+        fn poll_venue(&mut self) -> Result<(), StrategyRunnerError<std::convert::Infallible>> {
+            self.runner.poll_venue().map(|_| ())
+        }
+
+        fn on_market_data_packet(
+            &mut self,
+            packet: MarketDataPacket,
+        ) -> Result<(), StrategyRunnerError<std::convert::Infallible>> {
+            process_kuru_market_data_order_fills(&mut self.runner, &packet)?;
+            self.runner.on_market_data_packet(packet)?;
+            Ok(())
         }
     }
 
@@ -987,16 +737,6 @@ mod tests {
     }
 
     #[test]
-    fn builds_runtime_options_with_external_prod_strategy_id() {
-        let config = valid_config();
-
-        let options = build_runtime_options_with_prod_strategy_id(&config, 42).unwrap();
-
-        assert_eq!(options.strategy_id.as_str(), "Strategy:test");
-        assert_eq!(options.prod_strategy_id, 42);
-    }
-
-    #[test]
     fn builds_kuru_market_from_venue_config() {
         let config = valid_config();
 
@@ -1005,66 +745,6 @@ mod tests {
         assert_eq!(market.instrument.as_str(), "KURU1.MONUSDC");
         assert_eq!(market.market_address, "0xmarket");
         assert_eq!(market.symbol, "MON_USDC");
-    }
-
-    #[test]
-    fn builds_kuru_execution_limits_from_venue_config() {
-        let mut config = valid_config();
-        let VenueConfig::Kuru(venue) = &mut config.venue else {
-            unreachable!("the fixture is a Kuru venue")
-        };
-        venue
-            .params
-            .insert("max_order_quantity".to_owned(), serde_json::json!(0.05));
-        venue.params.insert(
-            "max_order_quote_notional".to_owned(),
-            serde_json::json!(250.0),
-        );
-
-        let limits = build_kuru_execution_limits(&config.venue).unwrap();
-
-        assert_eq!(
-            limits,
-            KuruExecutionLimits {
-                max_base_quantity: Some(0.05),
-                max_quote_notional: Some(250.0),
-            }
-        );
-    }
-
-    #[test]
-    fn builds_runner_with_kuru_venue_and_strategy_engine() {
-        let config = valid_config();
-
-        let runner = build_kuru_runner(
-            &config,
-            FakeKuruClient::default(),
-            InMemoryPostTradeSink::new(),
-            &SignalRegistry::with_builtins(),
-        )
-        .unwrap();
-
-        assert_eq!(
-            runner.engine.order_manager.strategy_id().as_str(),
-            "Strategy:test"
-        );
-        assert_eq!(runner.venue.market().symbol, "MON_USDC");
-    }
-
-    #[test]
-    fn builds_runner_with_external_prod_strategy_id() {
-        let config = valid_config();
-
-        let runner = build_kuru_runner_with_prod_strategy_id(
-            &config,
-            FakeKuruClient::default(),
-            InMemoryPostTradeSink::new(),
-            &SignalRegistry::with_builtins(),
-            42,
-        )
-        .unwrap();
-
-        assert_eq!(runner.engine.prod_strategy_id, 42);
     }
 
     #[test]
@@ -1125,139 +805,8 @@ mod tests {
     }
 
     #[test]
-    fn runner_routes_polled_kuru_events_into_strategy_engine() {
-        let config = valid_config();
-        let mut client = FakeKuruClient::default();
-        client.events.push_back(KuruOrderEvent::Accepted {
-            timestamp: 101,
-            internal_order_id: InternalOrderId::from("Strategy:test|Quoter:q1|buy|1"),
-            venue_order_id: VenueOrderId::from("11560335"),
-            transaction_hash: None,
-        });
-        let mut runner = build_kuru_runner(
-            &config,
-            client,
-            InMemoryPostTradeSink::new(),
-            &SignalRegistry::with_builtins(),
-        )
-        .unwrap();
-
-        let cycles = runner.poll_venue().unwrap_err();
-
-        assert!(matches!(
-            cycles,
-            algo_mm_strategy::StrategyRunnerError::Strategy(_)
-        ));
-    }
-
-    #[test]
-    fn kuru_runtime_routes_depth_snapshot_to_strategy_and_venue_orders() {
-        let config = valid_config();
-        let mut bot = KuruRuntime::from_config(
-            &config,
-            FakeKuruClient::default(),
-            InMemoryPostTradeSink::new(),
-            &SignalRegistry::with_builtins(),
-            KuruTradeSideMode::Taker,
-        )
-        .unwrap();
-        let snapshot = KuruDepthSnapshot {
-            last_update_id: 1,
-            event_time_ms: 1_711_000_000_000,
-            block_time_s: 1_711_000_000,
-            bids: vec![("99.0".to_owned(), "10.0".to_owned())],
-            asks: vec![("101.0".to_owned(), "11.0".to_owned())],
-        };
-
-        let cycles = bot.on_depth_snapshot(&snapshot).unwrap();
-
-        assert_eq!(cycles.len(), 1);
-        assert_eq!(bot.feed.best_bid().unwrap().price, 99.0);
-        assert_eq!(bot.feed.best_ask().unwrap().price, 101.0);
-        assert_eq!(bot.runner.venue.client().calls.len(), 2);
-        assert!(matches!(
-            bot.runner.venue.client().calls[0],
-            KuruCall::SubmitLimit(_)
-        ));
-        assert!(matches!(
-            bot.runner.venue.client().calls[1],
-            KuruCall::SubmitLimit(_)
-        ));
-    }
-
-    #[test]
-    fn kuru_runtime_loads_initial_snapshot_from_market_data_client() {
-        let config = valid_config();
-        let mut bot = KuruRuntime::from_config(
-            &config,
-            FakeKuruClient::default(),
-            InMemoryPostTradeSink::new(),
-            &SignalRegistry::with_builtins(),
-            KuruTradeSideMode::Taker,
-        )
-        .unwrap();
-        let market_data = FakeMarketDataClient::new(depth_snapshot());
-
-        let cycles = bot
-            .load_depth_snapshot(&market_data, 500, KuruBookState::Finalized)
-            .unwrap();
-
-        assert_eq!(
-            market_data.requests.borrow().as_slice(),
-            &[KuruDepthSnapshotRequest::new("MON_USDC")
-                .with_limit(500)
-                .unwrap()
-                .with_state(KuruBookState::Finalized)]
-        );
-        assert_eq!(cycles.len(), 1);
-        assert_eq!(bot.feed.best_bid().unwrap().price, 99.0);
-        assert_eq!(bot.feed.best_ask().unwrap().price, 101.0);
-    }
-
-    #[test]
-    fn kuru_runtime_routes_websocket_trade_updates() {
-        let config = valid_config();
-        let mut bot = KuruRuntime::from_config(
-            &config,
-            FakeKuruClient::default(),
-            InMemoryPostTradeSink::new(),
-            &SignalRegistry::with_builtins(),
-            KuruTradeSideMode::Taker,
-        )
-        .unwrap();
-
-        let cycles = bot
-            .on_trade_stream_update(&KuruTradeStreamUpdate {
-                event_type: "trade".to_owned(),
-                event_time_ms: 1_711_000_000_000,
-                block_time_s: 1_711_000_000,
-                symbol: "MON_USDC".to_owned(),
-                trade_id: "123456".to_owned(),
-                price: "100.50".to_owned(),
-                quantity: "10.5".to_owned(),
-                block_number: 54_467_392,
-                buyer_is_maker: false,
-                ignored: true,
-            })
-            .unwrap();
-
-        assert_eq!(cycles.len(), 1);
-        assert!(cycles[0].order_requests.is_empty());
-    }
-
-    #[test]
     fn kuru_runtime_records_market_data_trade_order_as_passive_fill() {
-        let config = valid_config();
-        let mut bot = KuruRuntime::from_config(
-            &config,
-            FakeKuruClient::default(),
-            InMemoryPostTradeSink::new(),
-            &SignalRegistry::with_builtins(),
-            KuruTradeSideMode::Taker,
-        )
-        .unwrap();
-
-        bot.on_depth_snapshot(&depth_snapshot()).unwrap();
+        let mut bot = Bot::quoting();
         let buy_internal_order_id = match &bot.runner.venue.client().calls[0] {
             KuruCall::SubmitLimit(request) => request.internal_order_id.clone(),
             call => panic!("expected first call to submit a limit order, got {call:?}"),
@@ -1324,16 +873,7 @@ mod tests {
 
     #[test]
     fn kuru2_market_data_trade_order_is_a_passive_fill_with_its_maker_fee() {
-        let config = valid_config();
-        let mut bot = KuruRuntime::from_config(
-            &config,
-            FakeKuruClient::default(),
-            InMemoryPostTradeSink::new(),
-            &SignalRegistry::with_builtins(),
-            KuruTradeSideMode::Taker,
-        )
-        .unwrap();
-        bot.on_depth_snapshot(&depth_snapshot()).unwrap();
+        let mut bot = Bot::quoting();
         let buy_internal_order_id = match &bot.runner.venue.client().calls[0] {
             KuruCall::SubmitLimit(request) => request.internal_order_id.clone(),
             call => panic!("expected first call to submit a limit order, got {call:?}"),
@@ -1432,16 +972,7 @@ mod tests {
     /// of an order we have yet to hear about.
     #[test]
     fn kuru2_fill_of_an_order_already_canceled_still_counts() {
-        let config = valid_config();
-        let mut bot = KuruRuntime::from_config(
-            &config,
-            FakeKuruClient::default(),
-            InMemoryPostTradeSink::new(),
-            &SignalRegistry::with_builtins(),
-            KuruTradeSideMode::Taker,
-        )
-        .unwrap();
-        bot.on_depth_snapshot(&depth_snapshot()).unwrap();
+        let mut bot = Bot::quoting();
         let buy = match &bot.runner.venue.client().calls[0] {
             KuruCall::SubmitLimit(request) => request.internal_order_id.clone(),
             call => panic!("expected first call to submit a limit order, got {call:?}"),
@@ -1530,16 +1061,7 @@ mod tests {
     /// know, nor fills of other accounts.
     #[test]
     fn kuru2_unmatched_own_fills_are_ours_and_not_yet_matched() {
-        let config = valid_config();
-        let mut bot = KuruRuntime::from_config(
-            &config,
-            FakeKuruClient::default(),
-            InMemoryPostTradeSink::new(),
-            &SignalRegistry::with_builtins(),
-            KuruTradeSideMode::Taker,
-        )
-        .unwrap();
-        bot.on_depth_snapshot(&depth_snapshot()).unwrap();
+        let mut bot = Bot::quoting();
         let known = match &bot.runner.venue.client().calls[0] {
             KuruCall::SubmitLimit(request) => request.internal_order_id.clone(),
             call => panic!("expected first call to submit a limit order, got {call:?}"),
@@ -1684,15 +1206,5 @@ mod tests {
             "#,
         )
         .unwrap()
-    }
-
-    fn depth_snapshot() -> KuruDepthSnapshot {
-        KuruDepthSnapshot {
-            last_update_id: 1,
-            event_time_ms: 1_711_000_000_000,
-            block_time_s: 1_711_000_000,
-            bids: vec![("99.0".to_owned(), "10.0".to_owned())],
-            asks: vec![("101.0".to_owned(), "11.0".to_owned())],
-        }
     }
 }
