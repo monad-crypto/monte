@@ -47,6 +47,8 @@ How the system works, layer by layer from market data up to orders.
     updates, and the per-venue mapping.
   - [Timestamps](concepts/timestamps.md): which clock a packet runs on, in
     replay and live.
+  - [Market Data Correctness](architecture/market-data-correctness.md): the
+    invariants every venue parser and recorder must hold.
 - **Engine**
   - [Packet Lifecycle](architecture/packet-lifecycle.md): exact callback order
     within a packet and clock event.
@@ -98,8 +100,7 @@ How the system works, layer by layer from market data up to orders.
   - [Tracking Production Strategies](operations/strategy-repo.md)
 - Market data operations:
   - [Data Dashboard](operations/dashboard.md)
-  - [Market Data Correctness](core-workflow/market-data-correctness.md)
-  - [Market Stats](core-workflow/market-stats.md)
+  - [Market Stats](operations/market-stats.md)
   - [Data Backfill](operations/data-backfill.md)
   - [Market Sidecar Migration](operations/market-sidecar-migration.md): the
     one-time move off checked-in market configs.

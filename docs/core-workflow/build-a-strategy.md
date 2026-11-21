@@ -261,4 +261,4 @@ Before live trading:
   periods where the Strategy was active with stale or invalid fair value.
 - Use interesting fills as starting points in [Signal Viewer](signal-viewer.md).
 - Compare performance across liquidity regimes with
-  [Market Stats](market-stats.md).
+  [Market Stats](../operations/market-stats.md).

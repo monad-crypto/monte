@@ -72,7 +72,7 @@ sampling is the same signal a live actor reads.
 
 - [Post-Trade Analysis](core-workflow/post-trade-analysis.md): action and fill
   context from simulation and live runs.
-- [Market Stats](core-workflow/market-stats.md): hourly volume, spreads, and
+- [Market Stats](operations/market-stats.md): hourly volume, spreads, and
   update counts.
 - [Profiling](core-workflow/profiling.md): where Engine and signal time goes.
 - [CLI Commands](reference/cli-commands.md): commands for each step.

@@ -132,7 +132,7 @@
   `every_update_round_trips_through_the_live_envelope`. A consumer drops an
   envelope it cannot parse, which holds its feed invalid, so a change to these
   types ships to consumers before the recorders that publish it. See the live
-  stream section of `docs/core-workflow/market-data-correctness.md`.
+  stream section of `docs/architecture/market-data-correctness.md`.
 - Add the recorder's on-disk layout of market directories to
   `classify_partition` in `src/algo_trading/market_data/catalog.py`. It, like
   replay, names a market from its segments' headers, then from its market

@@ -15,7 +15,7 @@ For contract changes, identify the chain, addresses, ABI versions, activation bl
 
 Before modifying an existing parser, inspect its signal sampling test coverage. If it does not sufficiently show current behavior, add the missing signal sampling tests and commit them before changing the parser, as required by `AGENTS.md`. Include pre-upgrade data and fixtures that exercise the changed format or transition where available.
 
-Inspect nearby implementations in `crates/market_data/src`, venue resolvers in `crates/venues/src`, replay adapters in `crates/market_data/src/replay`, and the archive schemas. Read [market-data correctness](../../docs/core-workflow/market-data-correctness.md) for the repository's normalization contract and [live recording setup](../../crates/market_data/RECORDER_SETUP.md) when wiring a recorder.
+Inspect nearby implementations in `crates/market_data/src`, venue resolvers in `crates/venues/src`, replay adapters in `crates/market_data/src/replay`, and the archive schemas. Read [market-data correctness](../../docs/architecture/market-data-correctness.md) for the repository's normalization contract and [live recording setup](../../crates/market_data/RECORDER_SETUP.md) when wiring a recorder.
 
 ## Prefer the most granular representation the source offers
 
@@ -93,7 +93,7 @@ Use numeric tolerances appropriate to tick/lot precision. Compare suspicious row
 
 ## Final validation: run hourly-stats-style signal sampling
 
-Run the actual hourly stats job on the recorded data when practical, or signal sampling with the same signals, samplers, and aggregation rules. Reuse `market_stats_signals` and `market_stats_signal_sampling_spec` in `src/algo_trading/market_stats/hourly_market_stats.py`. The CLI is `scripts/market_data/hourly_market_stats.py`; [market stats](../../docs/core-workflow/market-stats.md) documents its options.
+Run the actual hourly stats job on the recorded data when practical, or signal sampling with the same signals, samplers, and aggregation rules. Reuse `market_stats_signals` and `market_stats_signal_sampling_spec` in `src/algo_trading/market_stats/hourly_market_stats.py`. The CLI is `scripts/market_data/hourly_market_stats.py`; [market stats](../../docs/operations/market-stats.md) documents its options.
 
 Cover multiple hour boundaries when available, including active and quiet periods. The standard market stats spec combines book, trade, and clock sampling, trade side/quantity/price, midpoint and BBO spread, packet/update counters, and depth spreads at quote notionals of 100, 1,000, 10,000, 25,000, 50,000, and 100,000. Default spread sampling is every 60 seconds (`--sample-interval-ms 60000`).
 

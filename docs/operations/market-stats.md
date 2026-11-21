@@ -159,7 +159,7 @@ PYTHONPATH=src python3 scripts/market_data/hourly_market_stats_db.py upsert \
 ## Deployment
 
 Configure `market_stats_job` in `deploy/production-services.json`, then
-[generate the services](../operations/deployment.md#generate-services):
+[generate the services](deployment.md#generate-services):
 
 ```json
 {
@@ -221,7 +221,7 @@ Runs and failures:
 ## Dashboard
 
 The Data Dashboard reads the stats table through `/api/hourly-stats` and
-serves it at `/stats`. See [Dashboard](../operations/dashboard.md) for its
+serves it at `/stats`. See [Dashboard](dashboard.md) for its
 environment (`DATABASE_URL`, `MARKET_STATS_TABLE`). Instruments appear there
 once stored rows exist.
 

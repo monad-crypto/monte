@@ -221,5 +221,5 @@ Before accepting a new feed:
       reviewable.
 
 Background: [Market Data](../concepts/market-data.md),
-[Market Update Types](../architecture/market-update-types.md),
-[Feed Replay](feed-replay.md).
+[Market Update Types](market-update-types.md),
+[Feed Replay](../core-workflow/feed-replay.md).

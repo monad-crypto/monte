@@ -9,7 +9,7 @@ hourly market stats. For local development, see
 | Page | Shows | Reads | Filled by |
 | --- | --- | --- | --- |
 | `/` and `/coverage` | Market-data availability | `market_data_segments` (segment index) | Spool ingestion |
-| `/stats` | Hourly market stats | `hourly_market_stats` | The [market stats](../core-workflow/market-stats.md) job |
+| `/stats` | Hourly market stats | `hourly_market_stats` | The [market stats](market-stats.md) job |
 
 - Both APIs read Postgres/Neon through `DATABASE_URL`.
 - The availability API has no object-storage fallback.

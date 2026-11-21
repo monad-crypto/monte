@@ -119,7 +119,7 @@ Each recorder entry lists the instruments that unit records under
   `DATABENTO_DATASET`), and `{"native_id": "BTC"}` (HelloTrade, the name its
   strategy venue block uses). See each
   venue's section in
-  [RECORDER_SETUP.md](../../crates/market_data/RECORDER_SETUP.md#venue-configs).
+  [RECORDER_SETUP.md](../../crates/market_data/RECORDER_SETUP.md#venues).
 - A one-category unit (`BINANCE_CATEGORY`, `BYBIT_CATEGORY`, `OKX_CATEGORY`)
   lists only instruments of its category; `validate` rejects an entry of the
   other one, and so does the recorder.
@@ -140,7 +140,7 @@ The generated bundle can include:
 - the catalog/upload timer.
 - the daily manifest export timer.
 - the hourly market stats timer; see
-  [Market Stats](../core-workflow/market-stats.md#deployment).
+  [Market Stats](market-stats.md#deployment).
 - the LiveViewer service.
 - an environment-file template.
 - install instructions.

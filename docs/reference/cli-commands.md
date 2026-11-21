@@ -383,7 +383,7 @@ PYTHONPATH=src python3 scripts/market_data/hourly_market_stats_db.py upsert \
   --csv target/market-stats/kuru_monusdc_2026-06-20.csv
 ```
 
-See [Market Stats](../core-workflow/market-stats.md).
+See [Market Stats](../operations/market-stats.md).
 
 ## Deployment
 
@@ -422,5 +422,5 @@ cargo run -q -p algo-mm-runtime --bin kuru2_onboard -- \
 - [SignalSampling](../core-workflow/signal-sampling.md)
 - [Signal Viewer](../core-workflow/signal-viewer.md)
 - [Build A Strategy](../core-workflow/build-a-strategy.md)
-- [Market Stats](../core-workflow/market-stats.md)
+- [Market Stats](../operations/market-stats.md)
 - [Data Backfill](../operations/data-backfill.md)
