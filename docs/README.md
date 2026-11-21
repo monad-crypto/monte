@@ -149,6 +149,8 @@ and signal work does not need these.
   updates, and the per-venue mapping.
 - [Market Data Correctness](architecture/market-data-correctness.md): the
   invariants every venue parser and recorder must hold.
+- [Venue Book Messages](architecture/venue-book-messages.md): each venue's
+  channels, book messages, message rates, and how deep its book reaches.
 - [Market Data Storage And Replay Spec](reference/market-data-spec/README.md): wire
   formats, segment schemas, and the on-chain recording engine.
   - [Binance Streams](reference/binance-streams.md): every field on the
