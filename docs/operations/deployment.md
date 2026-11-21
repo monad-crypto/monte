@@ -213,7 +213,7 @@ Set `viewer_service.enabled` to generate `algo-mm-live-viewer.service`.
   refuses to start while any old `MARKET_DATA_VIEWER_*` variable is set;
   rename those in hand-written env files to `LIVE_VIEWER_*`.
 
-For flags and usage, see [LiveViewer](../core-workflow/live-viewer.md).
+For flags and usage, see [LiveViewer](../core-workflow/live-viewer/README.md).
 
 ### Segment ingestion and uploads
 

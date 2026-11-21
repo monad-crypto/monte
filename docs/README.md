@@ -31,7 +31,7 @@ principles are in the
    [examples/build_strategy.ipynb](../examples/build_strategy.ipynb).
 5. **Go live.** [Running Live Strategies](operations/live-strategies.md) in
    shadow mode first, then [Live Venues](operations/live-venues/README.md) for your
-   venue, watched in [LiveViewer](core-workflow/live-viewer.md).
+   venue, watched in [LiveViewer](core-workflow/live-viewer/README.md).
 6. **Before your first PR.** Read [AGENTS.md](../AGENTS.md) and
    [Testing](core-workflow/testing.md): fixtures are the behavior spec, and
    reviewers read their diffs.
@@ -103,8 +103,11 @@ each piece works underneath is in the internals sections below.
     live mode, and pre-trade checks.
   - [Live Venues](operations/live-venues/README.md): per-venue setup, funding,
     and startup checks.
-  - [Use LiveViewer](core-workflow/live-viewer.md): live ladders, strategy
-    status, and operator controls.
+  - [Use LiveViewer](core-workflow/live-viewer/README.md): live ladders,
+    strategy status, and operator controls.
+    - [LiveViewer Development](core-workflow/live-viewer/development.md): the
+      `/events` stream, UI development against live data, and the design
+      system.
   - [Tracking Production Strategies](operations/strategy-repo.md): keeping a
     versioned record of what runs in prod.
 

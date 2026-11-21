@@ -254,4 +254,4 @@ run before enabling live execution.
 
 - Open [http://127.0.0.1:8787](http://127.0.0.1:8787), add ladders for
   `KURU2.MONUSDC` and `COINBASE.MONUSD`, and find your strategy in the strategy
-  table. See [LiveViewer](core-workflow/live-viewer.md).
+  table. See [LiveViewer](core-workflow/live-viewer/README.md).

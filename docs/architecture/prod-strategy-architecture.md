@@ -188,7 +188,7 @@ Controls are deliberately narrower than telemetry:
 ## LiveViewer
 
 LiveViewer is the operator UI for inspecting and controlling live strategies;
-see [LiveViewer](../core-workflow/live-viewer.md) for running it.
+see [LiveViewer](../core-workflow/live-viewer/README.md) for running it.
 
 - It is a separate process. It subscribes to the live stream for book state
   (kept in its own `MarketDataEngine`) and to `strategy.*.status` and
