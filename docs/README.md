@@ -14,9 +14,6 @@ principles are in the
 
 ## Start Here
 
-A reading path for someone new. Each step names the pages that matter; the
-sections below index everything else.
-
 1. **Get it running.** [Quickstart](quickstart.md) sets up a server, records
    data, fits a model, and runs a strategy. Skim the [Glossary](glossary.md)
    once: terms like segment, feed, and valuation have exact meanings here.
@@ -43,8 +40,6 @@ Adding a venue or changing a recorder or parser? Read
 [Market Data Internals](#market-data-internals) after step 3.
 
 ## Concepts
-
-How the system works, layer by layer from market data up to orders.
 
 - **Market data**
   - [Market Data](concepts/market-data.md): what each venue sends, which
@@ -85,8 +80,6 @@ How the system works, layer by layer from market data up to orders.
   [Profile](core-workflow/profiling.md)
 
 ## Production
-
-In the order you set it up: a host, then recording, then live trading.
 
 - **Set up a host**
   - [Deployment](operations/deployment.md): the services config, what a
@@ -131,8 +124,7 @@ In the order you set it up: a host, then recording, then live trading.
 
 ## Market Data Internals
 
-For adding a venue or changing a recorder, venue parser, or feed. Strategy
-and signal work does not need these.
+Reference materials for adding a venue or changing a recorder, venue parser, or feed:
 
 - [Recording](architecture/recording.md): how recorders write segments and
   the live stream, and the contract every recorder keeps.
@@ -182,8 +174,7 @@ simulator. A strategy author needs only the summaries in
 
 ## Analysis
 
-Measurements behind a past design choice. Read one when revisiting that choice;
-the docs above state the resulting rules.
+Measurements behind past design choices:
 
 - [Handling Leading Trades](analysis/leading-trades.md): timing evidence for
   which venues apply trades to the book before the venue's book update.
