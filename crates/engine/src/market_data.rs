@@ -189,7 +189,7 @@ impl SourceExchange {
     /// Whether this venue's public trades lead the book update that takes the
     /// liquidity they traded, so a feed applies the trade to its own book
     /// rather than waiting. Measured per venue over recorded data, not a
-    /// venue guarantee: see `docs/concepts/leading-trades.md`.
+    /// venue guarantee: see `docs/analysis/leading-trades.md`.
     /// An order-by-order venue needs none of it, since its order events
     /// already carry the book change.
     pub fn trades_lead_the_book(&self) -> bool {

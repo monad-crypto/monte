@@ -51,8 +51,6 @@ How the system works, layer by layer from market data up to orders.
     replay and live.
   - [Market Data Correctness](architecture/market-data-correctness.md): the
     invariants every venue parser and recorder must hold.
-  - [Handling Leading Trades](concepts/leading-trades.md): trades that arrive
-    before the book update that removes their liquidity.
 - **Engine**
   - [Packet Lifecycle](architecture/packet-lifecycle.md): exact callback order
     within a packet and clock event.
@@ -130,3 +128,11 @@ How the system works, layer by layer from market data up to orders.
   formats, segment schemas, and the on-chain recording engine.
 - [Binance Streams](reference/binance-streams.md): every field on the Binance
   streams and which the recorder keeps.
+
+## Analysis
+
+Measurements behind a past design choice. Read one when revisiting that choice;
+the docs above state the resulting rules.
+
+- [Handling Leading Trades](analysis/leading-trades.md): timing evidence for
+  which venues apply trades to the book before the venue's book update.
