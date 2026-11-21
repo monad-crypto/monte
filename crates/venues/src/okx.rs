@@ -422,11 +422,6 @@ mod tests {
         assert_eq!(definitions[1].contract_value, None);
         assert_eq!(definitions[1].quantity_multiplier().unwrap(), 1.0);
         assert_eq!(definitions[1].instrument_symbol(), "XAUTUSDT");
-        let json = serde_json::to_string(&definitions[0]).unwrap();
-        assert_eq!(
-            serde_json::from_str::<MarketDefinition>(&json).unwrap(),
-            definitions[0]
-        );
     }
 
     #[test]

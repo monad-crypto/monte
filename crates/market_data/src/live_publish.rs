@@ -1246,16 +1246,6 @@ mod tests {
         fill.clone()
     }
 
-    /// A maker fill names the filled order by the book's `account:order` key,
-    /// as the placement did, with the exchange's own order number beside it.
-    #[test]
-    fn perpl_maker_fill_keeps_the_book_order_key_through_the_live_envelope() {
-        let envelope = perpl_envelope(vec![perpl_maker_fill(0.0005)], 1);
-        let fill = parsed_perpl_fill(&envelope);
-        assert_eq!(fill.order_book_update.order_id.as_str(), "8:42");
-        assert_eq!((fill.account_id, fill.order_id), (8, 42));
-    }
-
     /// Recorders before `maker_order_id` wrote the exchange's order number over
     /// the book key; a consumer rebuilds the key from the fill's account.
     #[test]

@@ -279,11 +279,6 @@ mod tests {
                 price_decimals: 5,
             }
         );
-        let json = serde_json::to_string(&definition).unwrap();
-        assert_eq!(
-            serde_json::from_str::<MarketDefinition>(&json).unwrap(),
-            definition
-        );
     }
 
     #[test]

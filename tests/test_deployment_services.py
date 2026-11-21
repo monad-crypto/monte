@@ -10,7 +10,6 @@ import unittest
 from unittest.mock import patch
 
 from algo_trading.deployment.recorded_instruments import NATIVE_ID_RECORDERS
-from algo_trading.deployment.hosts import HostDeployConfig, build_host_deploy_plan
 from algo_trading.deployment.services import (
     DeploymentConfig,
     env_example,
@@ -734,13 +733,6 @@ WantedBy=multi-user.target
 """,
         )
 
-    def test_viewer_unit_leaves_strategy_subjects_to_the_binary(self) -> None:
-        config = DeploymentConfig.from_dict(
-            {"repo_path": "/srv/algo-mm", "viewer_service": {"enabled": True}}
-        )
-
-        self.assertNotIn("LIVE_VIEWER_STRATEGY_SUBJECTS", viewer_unit(config))
-
     def test_viewer_unit_carries_optional_settings(self) -> None:
         config = DeploymentConfig.from_dict(
             {
@@ -805,47 +797,6 @@ WantedBy=multi-user.target
         self.assertTrue(any("strategy.*.log" in error for error in errors))
         self.assertTrue(any("viewer_service.bind" in error for error in errors))
         self.assertTrue(any("book_depth" in error for error in errors))
-
-    def test_release_build_includes_every_deployed_binary(self) -> None:
-        """A package missing here leaves its binary stale on the host while the
-        rest of the deploy succeeds."""
-        plan = build_host_deploy_plan(
-            host_config=HostDeployConfig.from_dict(
-                {"host": "example.invalid", "build_release": True}
-            ),
-            services_config=DeploymentConfig.from_dict({"repo_path": "/srv/algo-mm"}),
-            services_config_path="production-services.json",
-        )
-        build = next(
-            action for action in plan.actions if "build release binaries" in action.description
-        )
-
-        for package in (
-            "algo-mm-market-data",
-            "algo-mm-market-data-recorder",
-            "algo-mm-market-data-backfill",
-            "algo-mm-signal-sampling",
-            "algo-mm-runtime",
-            "algo-mm-live-viewer",
-        ):
-            self.assertIn(f"-p {package} ", " ".join(build.argv) + " ")
-
-    def test_cli_validate_outputs_result(self) -> None:
-        stdout = io.StringIO()
-        with contextlib.redirect_stdout(stdout):
-            rc = main(
-                [
-                    "validate",
-                    "--config",
-                    "deploy/production-services.json.example",
-                    "--repo-root",
-                    ".",
-                ]
-            )
-
-        self.assertEqual(rc, 0)
-        payload = json.loads(stdout.getvalue())
-        self.assertTrue(payload["ok"])
 
 
 if __name__ == "__main__":

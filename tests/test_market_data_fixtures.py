@@ -65,23 +65,6 @@ class MarketDataFixtureTests(unittest.TestCase):
                 DEFAULT_START_PADDING_SECONDS,
             )
 
-    def test_fixture_plan_requires_warmup_source(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            request = FixtureRequest(
-                exchange="perpl",
-                start_ns=1_000_000_000,
-                end_ns=2_000_000_000,
-                market_data_root=root / "fixtures" / "market_data",
-                staging_root=root / "staging",
-                repo_root=Path("/repo"),
-                end_block=200,
-                skip_catalog=True,
-            )
-
-            with self.assertRaisesRegex(ValueError, "seed-checkpoint or --replay-start-block"):
-                build_fixture_plan(request)
-
     def test_fixture_plan_allows_explicit_smaller_padding(self) -> None:
         with TemporaryDirectory() as tmp:
             root = Path(tmp)

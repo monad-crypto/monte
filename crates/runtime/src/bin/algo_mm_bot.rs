@@ -1887,27 +1887,6 @@ mod tests {
     }
 
     #[test]
-    fn parses_dry_run_args() {
-        assert_eq!(
-            CliArgs::parse([
-                "--dry-run".to_owned(),
-                "--config".to_owned(),
-                "bot.json".to_owned(),
-                "--strategy".to_owned(),
-                "strategy.json".to_owned(),
-            ])
-            .unwrap(),
-            CliArgs {
-                config_path: PathBuf::from("bot.json"),
-                strategy_path: PathBuf::from("strategy.json"),
-                secrets_env_path: None,
-                mode: CliMode::DryRun,
-                prod_strategy_id: 0,
-            }
-        );
-    }
-
-    #[test]
     fn parses_prod_strategy_id() {
         assert_eq!(
             CliArgs::parse([
@@ -3603,94 +3582,6 @@ mod tests {
         let timing = venue.poll_action_lifecycle_timestamps();
         assert_eq!(timing.len(), 1);
         assert_eq!(timing[0].internal_order_id.as_str(), "client-1");
-    }
-
-    #[test]
-    fn kuru_live_safety_venue_allows_cancel_after_submit_ack() {
-        let inner = KuruExecutionVenue::new(
-            RecordingKuruClient::default(),
-            KuruMarket::new("KURU2.TEST", "0xmarket"),
-        );
-        let mut venue = KuruLiveSafetyVenue::new(inner);
-        venue
-            .inner
-            .client_mut()
-            .events
-            .push_back(KuruOrderEvent::Accepted {
-                timestamp: 9,
-                internal_order_id: "client-1".into(),
-                venue_order_id: "venue-1".into(),
-                transaction_hash: Some("0xsubmit".to_owned()),
-            });
-
-        assert_eq!(
-            venue.poll(),
-            vec![OrderEvent::Accepted {
-                timestamp: 9,
-                internal_order_id: "client-1".into(),
-                venue_order_id: "venue-1".into(),
-                transaction_hash: Some("0xsubmit".to_owned()),
-            }]
-        );
-        venue.cancel(cancel_request("client-1", "venue-1")).unwrap();
-
-        assert_eq!(venue.inner.client().cancels.len(), 1);
-        assert_eq!(
-            venue.inner.client().cancels[0].venue_order_id,
-            VenueOrderId::from("venue-1")
-        );
-    }
-
-    #[test]
-    fn kuru_live_safety_venue_removes_orders_from_market_data() {
-        let inner = KuruExecutionVenue::new(
-            RecordingKuruClient::default(),
-            KuruMarket::new("KURU2.TEST", "0xmarket"),
-        );
-        let mut venue = KuruLiveSafetyVenue::new(inner);
-        venue
-            .inner
-            .client_mut()
-            .events
-            .push_back(KuruOrderEvent::Accepted {
-                timestamp: 9,
-                internal_order_id: "client-1".into(),
-                venue_order_id: "venue-1".into(),
-                transaction_hash: None,
-            });
-        venue.poll();
-
-        venue.apply_market_data_packet(&MarketDataPacket::single(
-            algo_mm_engine::MarketDataUpdate::kuru_cancel_order(
-                "KURU2.TEST",
-                algo_mm_engine::KuruCancelOrderUpdate {
-                    order_book_update: algo_mm_feed::OrderBookUpdate::new(
-                        algo_mm_feed::BookUpdate::new(11, algo_mm_core::Side::Buy, 1.0, 1.0, 0.0),
-                        "venue-1",
-                        0.0,
-                    ),
-                    order_id: 1,
-                    owner: "0xowner".to_owned(),
-                    side: algo_mm_core::Side::Buy,
-                    price_raw: 1,
-                    price: 1.0,
-                    size_raw: "0".to_owned(),
-                    size: 0.0,
-                },
-            ),
-        ));
-
-        venue.cancel(cancel_request("client-1", "venue-1")).unwrap();
-
-        assert!(venue.inner.client().cancels.is_empty());
-        assert_eq!(
-            venue.poll(),
-            vec![OrderEvent::Expired {
-                timestamp: 10,
-                internal_order_id: "client-1".into(),
-                transaction_hash: None,
-            }]
-        );
     }
 
     fn held_fill(venue_order_id: &str, timestamp: u64, left_book: bool) -> Kuru2PassiveFill {

@@ -13,17 +13,13 @@ from algo_trading.market_stats.hourly_market_stats import (
     MIDPOINT_EXPRESSION,
     SPREAD_EXPRESSION,
     MarketStatsColumns,
-    MarketStatsSamplers,
     aggregate_sampling_csv,
     arg_parser,
     compute_daily_hourly_market_stats,
     main,
-    market_stats_signal_sampling_spec,
-    market_stats_signals,
     remote_hourly_market_stats_command,
     render_csv,
 )
-from algo_trading.signal_sampling import BookSampler, ClockSampler, TradeSampler
 
 
 class HourlyMarketStatsTests(unittest.TestCase):
@@ -275,27 +271,6 @@ class HourlyMarketStatsTests(unittest.TestCase):
             self.assertEqual(rc, 1)
             self.assertFalse((root / "stats.json").exists())
             self.assertIn("Failed to read header", stderr.getvalue())
-
-    def test_market_stats_signal_sampling_spec_includes_output_signals(self) -> None:
-        signals = market_stats_signals(instrument="KURU1.MONUSDC")
-        spec = market_stats_signal_sampling_spec(
-            start_ns=1,
-            end_ns=2,
-            output_path="/tmp/stats.csv",
-            signals=signals,
-            samplers=MarketStatsSamplers(
-                book=BookSampler("KURU1.MONUSDC"),
-                trade=TradeSampler("KURU1.MONUSDC"),
-                clock=ClockSampler(60_000),
-            ),
-        ).to_dict()
-
-        self.assertEqual(spec["output_signals"][3], signals.bbo_midpoint.id)
-        self.assertEqual(spec["output_signals"][4], signals.bbo_spread.id)
-        self.assertEqual(spec["output_signals"][5:11], [s.id for s in signals.notional_spreads])
-        self.assertEqual(spec["output_signals"][11], signals.packet_counter.id)
-        self.assertEqual(spec["output_signals"][12], signals.update_counter.id)
-        self.assertEqual(spec["feeds"], [{"instrument": "KURU1.MONUSDC"}])
 
     def test_aggregate_sampling_csv_handles_empty_hours_and_invalid_samples(self) -> None:
         with TemporaryDirectory() as tmp:

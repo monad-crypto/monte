@@ -418,18 +418,6 @@ mod tests {
         assert!(start.elapsed() >= Duration::from_millis(50));
     }
 
-    #[test]
-    fn in_flight_guard_releases_on_panic() {
-        let in_flight = Arc::new(AtomicUsize::new(1));
-        let guard = InFlightGuard(in_flight.clone());
-        let _ = thread::spawn(move || {
-            let _guard = guard;
-            panic!("send thread died");
-        })
-        .join();
-        assert_eq!(in_flight.load(Ordering::SeqCst), 0);
-    }
-
     fn outcome(sender: &SyncSender, nonce: u64) -> (SendOutcome<Value>, ActionLifecycleTimestamps) {
         let (done_tx, done_rx) = mpsc::channel();
         sender

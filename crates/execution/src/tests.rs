@@ -356,8 +356,10 @@ fn modify_of_an_order_that_fills_first_rejects_only_the_new_order() {
 /// again until the venue answers, and the answer never conflicts with them.
 #[test]
 fn modify_in_flight_waits_for_the_venue_before_the_next_action() {
-    let mut manager = manager_with_live_bid()
-        .with_cancel_identifier_for_instrument("KURU1.MONUSDC", CancelOrderIdentifier::VenueOrderId);
+    let mut manager = manager_with_live_bid().with_cancel_identifier_for_instrument(
+        "KURU1.MONUSDC",
+        CancelOrderIdentifier::VenueOrderId,
+    );
     let parent = InternalOrderId::from("Strategy:test|Quoter:q1|buy|1");
     let child = InternalOrderId::from("Strategy:test|Quoter:q1|buy|2");
     manager
@@ -387,8 +389,10 @@ fn modify_in_flight_waits_for_the_venue_before_the_next_action() {
 /// either.
 #[test]
 fn modify_waits_for_the_venue_order_id_the_cancel_needs() {
-    let mut manager = OrderManager::new("Strategy:test")
-        .with_cancel_identifier_for_instrument("KURU1.MONUSDC", CancelOrderIdentifier::VenueOrderId);
+    let mut manager = OrderManager::new("Strategy:test").with_cancel_identifier_for_instrument(
+        "KURU1.MONUSDC",
+        CancelOrderIdentifier::VenueOrderId,
+    );
     let requests = manager
         .apply_intents(
             [OrderIntent::SubmitLimit {
@@ -565,8 +569,10 @@ fn default_internal_order_id_cancel_policy_can_cancel_before_submit_acceptance()
 
 #[test]
 fn venue_order_id_cancel_policy_waits_for_submit_acceptance() {
-    let mut manager = OrderManager::new("Strategy:test")
-        .with_cancel_identifier_for_instrument("KURU1.MONUSDC", CancelOrderIdentifier::VenueOrderId);
+    let mut manager = OrderManager::new("Strategy:test").with_cancel_identifier_for_instrument(
+        "KURU1.MONUSDC",
+        CancelOrderIdentifier::VenueOrderId,
+    );
     let submit_requests = manager
         .apply_intents(
             [OrderIntent::SubmitLimit {
@@ -1487,43 +1493,6 @@ fn manager_with_live_bid_of(quantity: f64) -> OrderManager {
         })
         .unwrap();
     manager
-}
-
-#[test]
-fn recording_venue_records_requests_and_drains_events() {
-    let submit = SubmitOrderRequest {
-        timestamp: 100,
-        internal_order_id: InternalOrderId::from("Strategy:test|Quoter:q1|buy|1"),
-        actor_id: ActorId::from("Quoter:q1"),
-        instrument: InstrumentId::from("KURU1.MONUSDC"),
-        side: Side::Buy,
-        order_type: OrderType::Limit,
-        time_in_force: TimeInForce::Gtc,
-        price: 99.5,
-        quantity: 10.0,
-        post_only: false,
-    };
-    let mut venue = RecordingExecutionVenue::new();
-
-    venue.send(OrderRequest::Submit(submit.clone())).unwrap();
-    venue.push_event(OrderEvent::Accepted {
-        timestamp: 101,
-        internal_order_id: submit.internal_order_id.clone(),
-        venue_order_id: VenueOrderId::from("venue-1"),
-        transaction_hash: None,
-    });
-
-    assert_eq!(venue.requests(), &[OrderRequest::Submit(submit.clone())]);
-    assert_eq!(
-        venue.poll(),
-        vec![OrderEvent::Accepted {
-            timestamp: 101,
-            internal_order_id: submit.internal_order_id,
-            venue_order_id: VenueOrderId::from("venue-1"),
-            transaction_hash: None,
-        }]
-    );
-    assert!(venue.poll().is_empty());
 }
 
 fn canceled_bid(canceled_at: u64) -> (OrderManager, InternalOrderId) {

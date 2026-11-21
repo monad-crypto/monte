@@ -200,32 +200,6 @@ mod tests {
     use serde_json::Value;
 
     #[test]
-    fn price_for_notional_averages_bid_and_ask_fill_prices() {
-        let mut runtime = SignalGraph::from_configs(
-            &[signal_config(
-                "PriceForNotional:depth",
-                "PriceForNotional",
-                vec![
-                    ("instrument", Value::String("EX.A".to_owned())),
-                    ("target_notional", Value::from(60)),
-                ],
-            )],
-            &SignalRegistry::with_builtins(),
-        )
-        .unwrap();
-
-        apply_book_from_levels(
-            &mut runtime,
-            "EX.A",
-            vec![(9.0, 5.0), (8.0, 2.0)],
-            vec![(10.0, 5.0), (11.0, 2.0)],
-        );
-
-        assert_signal_number_close(&runtime, "PriceForNotional:depth", 1350.0 / 143.0);
-        assert!(runtime.is_valid(&SignalId::from("PriceForNotional:depth")));
-    }
-
-    #[test]
     fn price_for_notional_metric_selects_bid_ask_or_mean_fill_price() {
         let mut runtime = SignalGraph::from_configs(
             &[

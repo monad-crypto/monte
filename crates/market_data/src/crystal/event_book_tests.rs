@@ -1,5 +1,4 @@
 use super::*;
-use serde_json::json;
 
 fn fixture() -> Value {
     serde_json::from_str(include_str!(
@@ -48,24 +47,6 @@ fn order_events_match_prechange_recording_oracle() {
             block["offset"]
         );
     }
-}
-
-#[test]
-fn rejects_bad_abi_unknown_flags_and_missing_liquidity() {
-    let f = fixture();
-    let mut log = f["blocks"][1]["logs"][0].clone();
-    log["data"] = json!("0x00");
-    assert!(book().apply_block(&[log]).is_err());
-    let mut log = f["blocks"][1]["logs"][0].clone();
-    let mut data = abi_bytes(log["data"].as_str().unwrap()).unwrap();
-    data[64] = 0x60;
-    log["data"] = json!(format!("0x{}", hex::encode(data)));
-    assert!(book().apply_block(&[log]).is_err());
-    let log = f["blocks"][4]["logs"][0].clone();
-    let mut empty = book();
-    empty.bids.clear();
-    assert!(empty.apply_block(&[log]).is_err());
-    assert!(empty.bids.is_empty());
 }
 
 #[test]

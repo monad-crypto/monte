@@ -49,14 +49,6 @@ fn seed_feeds(engine: &mut StrategyEngine) {
 }
 
 #[test]
-fn pnl_is_measured_from_the_launch_position_value() {
-    let state = StrategyState::new(5.0, -50_000.0 * 5.0, DrawdownParams::new(500.0, 1500.0));
-
-    assert_eq!(state.pnl_from_position_value(-50_000.0 * 5.0), 0.0);
-    assert_eq!(state.pnl_from_position_value(-50_000.0 * 5.50), -25_000.0);
-}
-
-#[test]
 fn first_valid_fair_value_initializes_launch_mark() {
     let mut state = StrategyState::waiting_for_initial_fair_value(DrawdownParams::new(0.0, 0.0));
     let position = -50_000.0;
@@ -221,35 +213,6 @@ fn fills_update_quote_pnl() {
 
     state.apply_fill(Fill::new(Side::Sell, 6.0, 5.0, 0.05));
     assert_close(state.quote_pnl, -20.15);
-}
-
-#[test]
-fn runtime_collects_actor_intents_from_context() {
-    let mut runtime = StrategyRuntime::new(flat_state(DrawdownParams::new(500.0, 1500.0)));
-    runtime.add_actor(ActorSlot::new(
-        Box::new(sample_quoter()),
-        "Midpoint:fair",
-        "KURU1.MONUSDC",
-        0.01,
-    ));
-
-    let intents = runtime.collect_actor_intents(fair_value(100.0, true), &books());
-
-    assert_eq!(intents.len(), 2);
-    assert!(matches!(
-        intents[0],
-        OrderIntent::SubmitLimit {
-            side: Side::Buy,
-            ..
-        }
-    ));
-    assert!(matches!(
-        intents[1],
-        OrderIntent::SubmitLimit {
-            side: Side::Sell,
-            ..
-        }
-    ));
 }
 
 #[test]

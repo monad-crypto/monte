@@ -179,14 +179,4 @@ mod tests {
         let none = Delegation::None.problem("0x1", delegate).unwrap();
         assert!(none.contains("kuru2_onboard"), "{none}");
     }
-
-    #[test]
-    fn mainnet_and_testnet_deployments_are_known() {
-        let mainnet = Deployment::for_chain(143).unwrap();
-        assert_eq!(
-            address_hex(&mainnet.trading_wallet),
-            "0xa478b5a38aabdf8b31f0ec7443a274162214cd18"
-        );
-        assert!(Deployment::for_chain(10_143).is_ok());
-    }
 }

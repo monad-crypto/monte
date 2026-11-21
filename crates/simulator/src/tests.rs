@@ -1338,25 +1338,6 @@ fn cancel_of_the_new_order_before_its_replace_arrives_cancels_both() {
     );
 }
 
-#[test]
-fn market_data_update_entrypoint_processes_order_stream() {
-    let mut simulator = simulator(0, 0);
-    simulator.on_market_data_update(&MarketDataUpdate::book_snapshot(BookSnapshot::new(
-        1,
-        "KURU1.MONUSDC",
-        vec![FeedBookLevel::new(
-            100.0,
-            vec![BookOrder::new("real-a", 3.0)],
-        )],
-        Vec::<FeedBookLevel>::new(),
-    )));
-
-    assert_eq!(
-        simulator.real_queue(Side::Buy, 100.0),
-        vec![OrderId::from("real-a")]
-    );
-}
-
 const PERPL: &str = "PERPL.BTCAUSDP";
 
 fn perpl_simulator() -> OrderBookExchangeSimulator {

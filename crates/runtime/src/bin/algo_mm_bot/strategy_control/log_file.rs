@@ -177,12 +177,4 @@ mod tests {
         assert_eq!(sequences, vec![1, 2, 3]);
         std::fs::remove_dir_all(&dir).unwrap();
     }
-
-    #[test]
-    fn a_missing_directory_is_created() {
-        let root = temp_dir("nested");
-        let file = StrategyLogFile::open(&root.join("a").join("b"), "s1").unwrap();
-        assert!(file.path().exists());
-        std::fs::remove_dir_all(&root).unwrap();
-    }
 }

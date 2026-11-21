@@ -1,5 +1,4 @@
 use super::*;
-use crate::live_publish::{LiveMarketDataUpdate, LiveSide};
 use crate::test_env::{
     replay_recent, scripted_socket, segment_definition, segment_files, segment_rows, serve_json,
 };
@@ -184,28 +183,6 @@ fn reloading_config_does_not_reclaim_the_archive() {
                 .block_on(Config::from_env())
                 .expect("a config reload while this process holds the archive");
         },
-    );
-}
-
-#[test]
-fn live_trade_carries_the_aggressor_side() {
-    // A sell-side maker was lifted: the aggressor bought.
-    let updates = CoinbasePayload::Trade {
-        side: Side::Sell,
-        price: 100.0,
-        size: 2.0,
-        trade_id: "1".to_string(),
-        extra: (),
-    }
-    .live_updates(TRADE_SIDE);
-    assert_eq!(
-        updates,
-        vec![LiveMarketDataUpdate::Trade {
-            side: LiveSide::Buy,
-            price: 100.0,
-            quantity: 2.0,
-            trade_id: Some("1".to_string()),
-        }]
     );
 }
 

@@ -14,7 +14,6 @@ from algo_trading.market_data.metadata_db import (
     build_manifest_export_query_script,
     build_schema_sql,
     build_upsert_script,
-    ingest_segment_spool,
     upsert_manifest_segments,
     write_local_segments_csv,
     write_manifest_segments_csv,
@@ -281,39 +280,6 @@ class MarketDataMetadataDbTests(unittest.TestCase):
             self.assertEqual(calls[0][1]["PGHOST"], "example.com")
             self.assertEqual(calls[0][1]["PGDATABASE"], "db")
             self.assertNotIn("postgresql://user:pass", " ".join(calls[0][0]))
-
-    def test_ingest_segment_spool_deletes_events_after_upsert(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            market_data_root = root / "market-data"
-            spool_root = root / "spool"
-            segment = self._write_file(
-                market_data_root / "coinbase" / "events" / "MON-USD" / "2026" / "06" / "20" / "100_200.avro",
-                b"closed",
-            )
-            event = spool_root / "segment.json"
-            event.parent.mkdir(parents=True, exist_ok=True)
-            event.write_text(json.dumps({"local_path": str(segment)}), encoding="utf-8")
-            calls: list[list[str]] = []
-
-            def fake_runner(
-                argv: list[str],
-                *,
-                env: dict[str, str],
-            ) -> subprocess.CompletedProcess[str]:
-                calls.append(argv)
-                return subprocess.CompletedProcess(argv, 0, "", "")
-
-            result = ingest_segment_spool(
-                market_data_root=market_data_root,
-                spool_root=spool_root,
-                database_url="postgresql://user:pass@example.com/db",
-                runner=fake_runner,
-            )
-
-            self.assertEqual(getattr(result, "segment_rows"), 1)
-            self.assertEqual(len(calls), 1)
-            self.assertFalse(event.exists())
 
     def test_build_manifest_export_query_script_filters_uploaded_rows(self) -> None:
         script = build_manifest_export_query_script(

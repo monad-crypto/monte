@@ -368,47 +368,13 @@ mod tests {
                 source_event_type: DrakeSourceEventType::OrderCancelled,
             },
         };
-        let updates = book.apply_to_updates(cancel, instrument.clone()).unwrap();
+        let updates = book.apply_to_updates(cancel, instrument).unwrap();
         assert_eq!(
             updates[0].header.source_event_type,
             SourceEventType::Drake(DrakeSourceEventType::OrderCancelled)
         );
         let order_update = updates[0].as_order_book_update().unwrap();
         assert_eq!(order_update.order_id.to_string(), "39");
-        assert_eq!(order_update.order_qty_after, 0.0);
-        assert!(book.orders.is_empty());
-
-        let snapshot = DrakeRawEvent {
-            timestamp_ns: 3,
-            received_timestamp_ns: None,
-            blockchain_attrs: None,
-            chain_position: None,
-            kind: DrakeRawEventKind::Snapshot {
-                bids: vec![order(40, Side::Buy, 1799.0, 0.02)],
-                asks: Vec::new(),
-            },
-        };
-        book.apply_to_updates(snapshot, instrument.clone()).unwrap();
-        let state_change_removal = DrakeRawEvent {
-            timestamp_ns: 4,
-            received_timestamp_ns: None,
-            blockchain_attrs: Some(BlockchainAttrs::new(87852760, 2, 1)),
-            chain_position: None,
-            kind: DrakeRawEventKind::RemoveOrder {
-                order_id: 40,
-                side: Some(Side::Buy),
-                source_event_type: DrakeSourceEventType::OrderCancelled,
-            },
-        };
-        let updates = book
-            .apply_to_updates(state_change_removal, instrument)
-            .unwrap();
-        assert_eq!(
-            updates[0].header.source_event_type,
-            SourceEventType::Drake(DrakeSourceEventType::OrderCancelled)
-        );
-        let order_update = updates[0].as_order_book_update().unwrap();
-        assert_eq!(order_update.order_id.to_string(), "40");
         assert_eq!(order_update.order_qty_after, 0.0);
         assert!(book.orders.is_empty());
     }

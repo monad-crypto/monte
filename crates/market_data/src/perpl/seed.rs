@@ -399,6 +399,9 @@ pub(super) async fn walk_state(
 /// Stands for "after every log in the seed block". The snapshot schema writes
 /// a log index as an Avro `long`, so this is the largest one that reads back.
 pub(super) const SEED_LOG_INDEX: u64 = i64::MAX as u64;
+// A position that does not read back as a `long` makes recovery claim
+// block zero.
+const _: () = assert!(SEED_LOG_INDEX <= i64::MAX as u64);
 
 const WALK_ENV: &str = "PERPL_SEED_FROM_CHAIN";
 

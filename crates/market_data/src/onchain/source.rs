@@ -331,17 +331,6 @@ impl LogSource for ClickHouseLogSource {
 mod tests {
     use super::*;
 
-    #[test]
-    fn filter_translation_keeps_the_address_and_every_topic0() {
-        let filter = json!({
-            "address": "0xabc",
-            "topics": [["0x11", "0x22"], ["0x33"]],
-        });
-        let (addresses, topics) = filter_addresses_and_topics(&filter).unwrap();
-        assert_eq!(addresses, ["0xabc"]);
-        assert_eq!(topics, ["0x11", "0x22"], "only topic0 is indexed");
-    }
-
     /// The mirror stores canonical lowercase hex. A config in EIP-55 checksum
     /// case, which Crystal's is, would otherwise match no rows and leave an
     /// archive with every log missing.

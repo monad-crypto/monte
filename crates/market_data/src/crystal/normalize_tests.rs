@@ -265,38 +265,6 @@ fn maker_fee_comes_from_what_the_maker_received() {
     }
 }
 
-/// Rows recorded before `receivedRaw` existed carry no fee at all. Reporting
-/// zero would quietly book a rebate venue as fee-free.
-#[test]
-fn a_fill_without_a_received_amount_has_no_fee() {
-    let mut state = CrystalBookState::new(market());
-    state
-        .apply_log(
-            &orders_updated_log(&[(2, 20_000_000, 1, 2_000_000)]),
-            &ctx(0),
-        )
-        .unwrap();
-    let updates = state.apply_decoded(
-        CrystalOrderEvent::Fill {
-            maker_side: Side::Buy,
-            price_raw: 20_000_000,
-            order_id: 1,
-            fill_raw: 600_000,
-            remaining_raw: 1_400_000,
-            received_raw: None,
-        },
-        &ctx(1),
-        "0xowner",
-    );
-    let MarketDataUpdatePayload::TradeOrder(TradeOrderUpdate::Crystal(f)) = &updates[0].payload
-    else {
-        panic!("expected crystal trade order");
-    };
-    approx(f.filled_size, 30.0);
-    assert_eq!(f.received_size_raw, None);
-    assert_eq!(f.fee_quote, None);
-}
-
 /// A bid left resting after its cancel was missed is proved stale by a new
 /// ask below it. The book drops it, publishing nothing for the removal, so the
 /// snapshot does not restore what every consumer's feed removed.

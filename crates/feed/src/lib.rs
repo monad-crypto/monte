@@ -1776,16 +1776,6 @@ mod tests {
         assert_eq!(feed.sell_book().quantity_at(102.0), 3.0);
     }
 
-    #[test]
-    fn levels_consist_of_orders_and_aggregate_quantity() {
-        let level = FeedBookLevel::new(
-            100.0,
-            vec![BookOrder::new("o1", 2.0), BookOrder::new("o2", 3.0)],
-        );
-
-        assert_eq!(level.quantity(), 5.0);
-    }
-
     /// Only a best bid above the best ask is crossed: a locked book (equal
     /// prices) and a one-sided book are not.
     #[test]

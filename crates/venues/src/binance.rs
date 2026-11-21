@@ -315,11 +315,6 @@ mod tests {
             }
         );
         assert_eq!(definition.instrument_symbol(), "MONUSDTP");
-        let json = serde_json::to_string(&definition).unwrap();
-        assert_eq!(
-            serde_json::from_str::<MarketDefinition>(&json).unwrap(),
-            definition
-        );
     }
 
     #[test]

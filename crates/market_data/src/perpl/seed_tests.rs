@@ -122,13 +122,6 @@ fn a_call_encodes_its_selector_and_arguments() {
     assert!(data[10..].starts_with(&format!("{:064x}", 10)));
 }
 
-#[test]
-fn the_seed_position_survives_the_archives_long() {
-    // The snapshot writes a log index as an Avro `long`; a position that does
-    // not read back makes recovery claim block zero.
-    assert!(i64::try_from(SEED_LOG_INDEX).is_ok());
-}
-
 /// Live check against Monad mainnet. The walk asserts internally that it
 /// reproduces `getOrderIdIndex`'s order count, so a successful walk is the
 /// validation. The RPC only keeps state for the last few days, so this runs

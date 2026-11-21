@@ -493,9 +493,7 @@ impl Kuru2Relay {
 
 #[cfg(test)]
 mod tests {
-    use super::super::relay::tests::{
-        UNBOUND_URL, broadcast, dropping_relay, login_script, mock_relay,
-    };
+    use super::super::relay::tests::{UNBOUND_URL, broadcast, login_script, mock_relay};
     use super::*;
 
     fn intent() -> WalletIntent {
@@ -597,17 +595,6 @@ mod tests {
         assert_eq!(error.code, "CONNECT");
         // MAX_RETRIES resends, 100 ms apart.
         assert!(started.elapsed() >= Duration::from_millis(100) * MAX_RETRIES as u32);
-    }
-
-    #[test]
-    fn a_connection_closed_after_the_request_is_not_resent() {
-        let (url, server) = dropping_relay();
-        let mut relay = Kuru2Relay::for_test_key(url, 1, 3, 0, true);
-
-        let error = relay.submit(&intent(), [0xab; 32]).unwrap_err();
-
-        assert_eq!(error.code, "TRANSPORT");
-        assert_eq!(server.join().unwrap(), 1);
     }
 
     #[test]

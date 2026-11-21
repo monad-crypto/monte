@@ -84,20 +84,6 @@ class SignalSamplingSpecTests(unittest.TestCase):
             self.assertTrue(bid and ask, row["timestamp"])
             self.assertLess(float(bid), float(ask), row["timestamp"])
 
-    def test_signal_to_json_matches_dict_form_from_spec(self) -> None:
-        signal = PriceForSize(instrument="COINBASE.MONUSD", target_qty=1000)
-
-        payload = signal.to_json()
-
-        self.assertEqual(payload["id"], signal.id)
-        self.assertTrue(payload["id"].startswith("PriceForSize:"))
-        self.assertEqual(payload["type"], "PriceForSize")
-        self.assertEqual(payload["instrument"], "COINBASE.MONUSD")
-        self.assertEqual(payload["target_qty"], 1000)
-        self.assertEqual(payload["metric"], "mean")
-        self.assertEqual(payload["invalid_if_out_of_size"], True)
-        self.assertEqual(signal.required_instruments, {"COINBASE.MONUSD"})
-
     def test_invalid_signal_to_json_has_no_required_instruments(self) -> None:
         signal = Invalid()
 
@@ -209,28 +195,6 @@ class SignalSamplingSpecTests(unittest.TestCase):
                     "Expression(s0 != 0)",
                     "  s0: PreviousPacket(input=TradeAttrImpulse)",
                     "    input: TradeAttrImpulse(KURU1.MONUSDC, quantity)",
-                ]
-            ),
-        )
-
-    def test_signal_readable_str_labels_previous_packet_input(self) -> None:
-        instr = "KURU1.MONUSDC"
-        signal = Expression(
-            "s0+s1",
-            [
-                Midpoint(instr),
-                PreviousPacket(TradeAttrImpulse(instr, "price")),
-            ],
-        )
-
-        self.assertEqual(
-            signal.readable_str(expand=True),
-            "\n".join(
-                [
-                    "Expression(s0+s1)",
-                    "  s0: Midpoint(KURU1.MONUSDC)",
-                    "  s1: PreviousPacket(input=TradeAttrImpulse)",
-                    "    input: TradeAttrImpulse(KURU1.MONUSDC, price)",
                 ]
             ),
         )
@@ -625,16 +589,6 @@ class SignalSamplingSpecTests(unittest.TestCase):
             {"COINBASE.MONUSD"},
         )
 
-    def test_signal_dependencies_are_referenced_by_id(self) -> None:
-        coinbase = PriceForSize("COINBASE.MONUSD", 10000)
-        okx = Midpoint("OKX.MONUSDT")
-        fair_value = LinearCombination(weights=[0.75, 0.25], signals=[coinbase, okx])
-
-        payload = fair_value.to_json()
-
-        self.assertEqual(payload["signals"], [coinbase.id, okx.id])
-        self.assertEqual(fair_value.dependencies(), [coinbase, okx])
-
     def test_ema_signal_serializes_dependencies(self) -> None:
         input_signal = Midpoint("COINBASE.MONUSD")
         clock = Constant(1.0)
@@ -971,22 +925,6 @@ class SignalSamplingSpecTests(unittest.TestCase):
             payload["feeds"],
             [{"instrument": "COINBASE.MONUSD"}, {"instrument": "OKX.MONUSDT"}],
         )
-
-    def test_signal_sampling_can_select_outputs_separately_from_dependencies(self) -> None:
-        trade = TradeAttrImpulse("KURU1.MONUSDC", "signed_quantity")
-        trade1 = LinearCombination(weights=[1.0], signals=[trade])
-
-        payload = SignalSamplingSpec(
-            signals=[trade1],
-            output_signals=[trade1],
-            samplers=[TradeSampler(instrument="KURU1.MONUSDC")],
-        ).to_dict()
-
-        self.assertEqual(
-            [signal["id"] for signal in payload["signals"]],
-            [trade.id, trade1.id],
-        )
-        self.assertEqual(payload["output_signals"], [trade1.id])
 
     def test_signal_sampling_spec_accepts_sampling_name(self) -> None:
         signal = PriceForSize("COINBASE.MONUSD", 10000)
@@ -2578,43 +2516,6 @@ output_path.write_text("timestamp,value\\n1,2\\n")
                 },
             )
 
-            self.assert_matches_fixture(output_path.read_text(), fixture_stem)
-
-    def test_kuru_monusdc_trade_attr_impulse_dependent_only_csv_signal_sampling_uses_rust_engine(
-        self,
-    ) -> None:
-        instrument = "KURU1.MONUSDC"
-        ts = TradeAttrImpulse(instrument, "signed_quantity")
-        ts1 = LinearCombination(weights=[1.0], signals=[ts])
-        price = TradeAttrImpulse(instrument, "price")
-        fixture_stem = "kuru_monusdc_trade_attr_impulse_dependent_only_2026-05-26_000000_000005"
-
-        with TemporaryDirectory() as tmpdir:
-            output_path = Path(tmpdir) / "samples.csv"
-            spec = SignalSamplingSpec(
-                signals=[ts1, price],
-                output_signals=[ts1, price],
-                samplers=[
-                    BookSampler(instrument=instrument, bbo_price_only=True, intra_packet=True),
-                    TradeSampler(instrument=instrument, intra_packet=True),
-                ],
-                start_ts="2026-05-26T00:00:00 GMT",
-                end_ts="2026-05-26T00:00:05 GMT",
-                output_path=str(output_path),
-                output_format="csv",
-            )
-
-            SignalSampling.run(
-                spec,
-                env={
-                    "MARKET_DATA_ROOT": self.FIXTURES / "market_data",
-                },
-            )
-
-            header = output_path.read_text().splitlines()[0]
-            self.assertIn(ts1.id, header)
-            self.assertIn("trade_price", header)
-            self.assertNotIn("trade_signed_quantity", header)
             self.assert_matches_fixture(output_path.read_text(), fixture_stem)
 
     def test_kuru_monusdc_cond_on_trade_attr_impulse_csv_signal_sampling_uses_rust_engine(

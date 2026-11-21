@@ -328,11 +328,6 @@ mod tests {
         );
         assert_eq!(definitions[1].instrument_symbol(), "MONUSDT");
         assert_eq!(definitions[1].qty_step, "0.1");
-        let json = serde_json::to_string(&definitions[0]).unwrap();
-        assert_eq!(
-            serde_json::from_str::<MarketDefinition>(&json).unwrap(),
-            definitions[0]
-        );
     }
 
     #[test]

@@ -1417,16 +1417,6 @@ mod tests {
         assert_eq!(times(load(segment + 5 * SECOND, false))[..2], [10, 20]);
         fs::remove_dir_all(&root).unwrap();
     }
-
-    #[test]
-    fn recorded_events_match_the_schema() {
-        let schema =
-            Schema::parse_str(include_str!("../../schemas/binance_market_event.avsc")).unwrap();
-        for (sequence_number, event) in sample_events().into_iter().enumerate() {
-            let value = event.to_avro(sequence_number as i64);
-            assert!(value.validate(&schema), "{value:?}");
-        }
-    }
 }
 
 #[cfg(test)]

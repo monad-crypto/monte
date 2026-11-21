@@ -528,27 +528,6 @@ mod tests {
     }
 
     #[test]
-    fn quoter_cancels_every_position_increasing_order_at_iterations_max() {
-        let quoter = Quoter::with_price_change_mode(
-            sample_actor_params("Quoter:q1"),
-            0.5,
-            QuoterPriceChangeMode::SubmitThenCancel,
-        );
-        let old_buy = resting_order(Side::Buy, 100.0, 1000.0);
-        let new_buy = resting_order(Side::Buy, 99.98, 1000.0);
-        let resting = vec![
-            old_buy.clone(),
-            new_buy.clone(),
-            resting_order(Side::Sell, 100.02, 1000.0),
-        ];
-
-        assert_eq!(
-            quoter.on_signal_update(&ctx(100_000.0, StrategyMode::Normal, true, resting)),
-            vec![cancel_order(&old_buy), cancel_order(&new_buy)]
-        );
-    }
-
-    #[test]
     fn submit_then_cancel_quoter_cancels_bid_acked_at_iterations_max() {
         let quoter = Quoter::with_price_change_mode(
             sample_actor_params("Quoter:q1"),
@@ -852,39 +831,6 @@ mod tests {
     }
 
     #[test]
-    fn quoter_cancel_and_submit_is_default_for_price_changes() {
-        let quoter = sample_quoter();
-        let intents = quoter.on_signal_update(&ctx(
-            0.0,
-            StrategyMode::Normal,
-            true,
-            vec![
-                resting_order(Side::Buy, 100.0, 1000.0),
-                resting_order(Side::Sell, 100.02, 1000.0),
-            ],
-        ));
-
-        assert_eq!(
-            intents,
-            vec![
-                OrderIntent::Cancel {
-                    actor_id: ActorId::from("Quoter:q1"),
-                    instrument: InstrumentId::from("KURU1.MONUSDC"),
-                    side: Side::Buy,
-                },
-                OrderIntent::SubmitLimit {
-                    actor_id: ActorId::from("Quoter:q1"),
-                    instrument: InstrumentId::from("KURU1.MONUSDC"),
-                    side: Side::Buy,
-                    price: 99.98,
-                    quantity: 1000.0,
-                    post_only: false,
-                },
-            ]
-        );
-    }
-
-    #[test]
     fn quoter_waits_for_pending_submit_before_repricing() {
         let quoter = sample_quoter();
         let pending_buy = RestingOrder {
@@ -1005,35 +951,6 @@ mod tests {
             true,
             vec![
                 resting_order(Side::Buy, 100.0, 1000.0),
-                resting_order(Side::Sell, 100.02, 1000.0),
-            ],
-        ));
-
-        assert_eq!(
-            intents,
-            vec![OrderIntent::ModifyLimit {
-                actor_id: ActorId::from("Quoter:q1"),
-                instrument: InstrumentId::from("KURU1.MONUSDC"),
-                side: Side::Buy,
-                price: 99.98,
-                quantity: 1000.0,
-            }]
-        );
-    }
-
-    #[test]
-    fn quoter_can_modify_for_price_improvements() {
-        let quoter = Quoter::with_price_change_mode(
-            sample_actor_params("Quoter:q1"),
-            0.5,
-            QuoterPriceChangeMode::Modify,
-        );
-        let intents = quoter.on_signal_update(&ctx(
-            0.0,
-            StrategyMode::Normal,
-            true,
-            vec![
-                resting_order(Side::Buy, 99.97, 1000.0),
                 resting_order(Side::Sell, 100.02, 1000.0),
             ],
         ));

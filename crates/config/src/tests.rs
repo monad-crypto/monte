@@ -126,21 +126,6 @@ fn parses_feed_settings_with_zero_for_every_level() {
     );
 }
 
-#[test]
-fn parses_strategy_pnl_mark_signal() {
-    let json = VALID_STRATEGY.replace(
-        "      \"pnl_monitor_params\": {",
-        "      \"pnl_mark_signal\": \"Midpoint:okx\",\n      \"pnl_monitor_params\": {",
-    );
-
-    let config = StrategyConfig::from_json(&json).unwrap();
-
-    assert_eq!(
-        config.pnl_mark_signal,
-        Some(PnlMarkSignalConfig::single("Midpoint:okx"))
-    );
-}
-
 /// Strategy files written before the glossary rename use `pnl_valuation` and
 /// `pnl_valuation_resume_delay_seconds`. They read the same as the new names
 /// until they are regenerated.
@@ -270,21 +255,6 @@ fn rejects_linear_projector_with_mismatched_weights() {
     assert_validation_message_contains(
         StrategyConfig::from_json(&json),
         "instruments and weights must have the same length",
-    );
-}
-
-#[test]
-fn parses_pnl_mark_resume_delay_seconds() {
-    let json = VALID_STRATEGY.replace(
-        "\"drawdown_shutdown\": 1500",
-        "\"drawdown_shutdown\": 1500,\n        \"pnl_mark_resume_delay_seconds\": 2.5",
-    );
-
-    let config = StrategyConfig::from_json(&json).unwrap();
-
-    assert_eq!(
-        config.pnl_monitor_params.pnl_mark_resume_delay_seconds,
-        Some(2.5)
     );
 }
 

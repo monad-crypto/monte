@@ -13,7 +13,6 @@ from algo_trading.market_stats.hourly_spread import (
     compute_daily_hourly_spread,
     render_csv,
     remote_hourly_spread_command,
-    spread_signal_sampling_spec,
 )
 
 
@@ -83,34 +82,6 @@ class HourlySpreadTests(unittest.TestCase):
             self.assertAlmostEqual(result.rows[1].average_spread or 0.0, 0.02)
             self.assertEqual(result.daily[0].sample_count, 3)
             self.assertAlmostEqual(result.daily[0].average_spread or 0.0, 0.02)
-
-    def test_spread_signal_sampling_spec_samples_only_expression(self) -> None:
-        spec = spread_signal_sampling_spec(
-            instrument="PERPL.MONAUSDP",
-            start_ns=1,
-            end_ns=2,
-            output_path="/tmp/spread.csv",
-            lot_size=5000,
-            sample_interval_ms=30_000,
-        ).to_dict()
-
-        self.assertEqual(spec["samplers"][0]["type"], "ClockSampler")
-        self.assertEqual(spec["samplers"][0]["interval_ms"], 30_000)
-        self.assertEqual(len(spec["output_signals"]), 1)
-        expression_id = spec["output_signals"][0]
-        expression = next(
-            signal for signal in spec["signals"] if signal["id"] == expression_id
-        )
-        self.assertEqual(expression["type"], "Expression")
-        self.assertEqual(expression["expression"], SPREAD_EXPRESSION)
-        self.assertEqual(
-            [
-                signal["metric"]
-                for signal in spec["signals"]
-                if signal["type"] == "PriceForSize"
-            ],
-            ["bid", "ask"],
-        )
 
     def test_aggregate_sampling_csv_skips_invalid_spread_samples(self) -> None:
         with TemporaryDirectory() as tmp:

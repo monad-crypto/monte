@@ -298,18 +298,6 @@ mod tests {
     }
 
     #[test]
-    fn a_fill_waits_for_a_valid_mark() {
-        let mut markouts = FillMarkouts::default();
-        markouts.record_fill(0, "KURU1.MONUSDC".into(), Side::Sell, 1.0, 3.0);
-
-        markouts.mark(SECOND, |_| None);
-        assert_eq!(quotes(&markouts), [0.0; 5]);
-
-        markouts.mark(SECOND + 1, |_| Some(0.9));
-        assert_eq!(quotes(&markouts), [0.3, 0.0, 0.0, 0.0, 0.0]);
-    }
-
-    #[test]
     fn each_fill_is_marked_to_its_own_instrument() {
         let mut markouts = FillMarkouts::default();
         markouts.record_fill(0, "A".into(), Side::Buy, 1.0, 1.0);

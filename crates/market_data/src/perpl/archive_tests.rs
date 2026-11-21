@@ -292,7 +292,18 @@ async fn a_resume_without_an_rpc_reads_the_archived_book() {
 async fn perpl_seed_from_chain_false_holds_a_resume_to_the_archive() {
     let root = std::env::temp_dir().join(format!("perpl-resume-off-{}", std::process::id()));
     let _ = fs::remove_dir_all(&root);
-    let venue = recorded_archive(&root).await;
+    // An RPC that would be walked if the switch were ignored: the walk falls
+    // back to the archive when it fails, so the proof is that it never
+    // connects.
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("listener");
+    listener.set_nonblocking(true).expect("nonblocking");
+    let rpc = crate::evm_rpc::EvmRpcClient::new(
+        format!("http://{}", listener.local_addr().expect("address")),
+        None,
+        1,
+    )
+    .expect("rpc");
+    let venue = recorded_archive(&root).await.with_rpc(rpc);
 
     // SAFETY: the suite is single-threaded over this variable.
     unsafe { std::env::set_var("PERPL_SEED_FROM_CHAIN", "false") };
@@ -300,6 +311,7 @@ async fn perpl_seed_from_chain_false_holds_a_resume_to_the_archive() {
     unsafe { std::env::remove_var("PERPL_SEED_FROM_CHAIN") };
 
     assert!(matches!(seed.at, SeedBlock::At(_)), "{:?}", seed.at);
+    assert!(listener.accept().is_err(), "the walk reached the RPC");
     let _ = fs::remove_dir_all(&root);
 }
 

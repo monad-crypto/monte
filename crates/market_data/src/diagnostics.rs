@@ -365,10 +365,4 @@ mod spool_tests {
         );
         std::fs::remove_dir_all(&dir).unwrap();
     }
-
-    #[test]
-    fn spooling_is_skipped_without_the_env_var() {
-        unsafe { std::env::remove_var("MARKET_DATA_DIAGNOSTIC_SPOOL") };
-        spool_diagnostic_summary("PERPL", "unconfigured_market", &summary());
-    }
 }

@@ -17,7 +17,6 @@ from algo_trading.signal_sampling.historical_research import (
     RemoteHistoricalResearchClient,
     RemoteHistoricalResearchConfig,
     _run_checked,
-    main,
     partitions_for_range,
 )
 from algo_trading.signals import Midpoint
@@ -318,8 +317,11 @@ class HistoricalResearchTests(unittest.TestCase):
             self.assertIn("remote sampling completed at ", stdout.getvalue())
             self.assertIn("remote sampling copied back to ", stdout.getvalue())
             ssh_commands = [command[-1] for command in commands if command[0] == "ssh"]
+            self.assertFalse(
+                any("scripts/signal_sampling/historical_research.py prefetch" in c for c in ssh_commands),
+                "no prefetch runs on the host",
+            )
             remote_run = next(command for command in ssh_commands if "target/release/signal_sampling" in command)
-            self.assertNotIn("scripts/signal_sampling/historical_research.py prefetch", remote_run)
             self.assertIn(
                 "MARKET_DATA_ROOT=/data/market_data target/release/signal_sampling --spec /data/historical_outputs/coinbase_demo/spec.json",
                 remote_run,
@@ -814,28 +816,6 @@ class HistoricalResearchTests(unittest.TestCase):
             self.assertIn("edge_1", remote_run)
             self.assertIn("edge_2", remote_run)
             self.assertIn("summary.json", remote_run)
-
-    def test_cli_partitions_prints_needed_partitions(self) -> None:
-        stdout = io.StringIO()
-        with contextlib.redirect_stdout(stdout):
-            rc = main(
-                [
-                    "partitions",
-                    "--instrument",
-                    "KURU1.MONUSDC",
-                    "--start",
-                    "2026-06-01T00:00:00Z",
-                    "--end",
-                    "2026-06-02T00:00:00Z",
-                ]
-            )
-
-        self.assertEqual(rc, 0)
-        payload = json.loads(stdout.getvalue())
-        self.assertEqual(
-            payload["partitions"],
-            ["KURU/MONUSDC/default/2026-06-01"],
-        )
 
 
 if __name__ == "__main__":

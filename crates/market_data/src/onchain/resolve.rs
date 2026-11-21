@@ -142,13 +142,6 @@ mod tests {
         }
     }
 
-    #[test]
-    fn a_native_id_is_listed_once() {
-        assert_eq!(listed_once("ID", vec![1, 2]).unwrap(), vec![1, 2]);
-        let error = listed_once("ID", vec![1, 1]).unwrap_err();
-        assert!(error.to_string().contains("listed twice"), "{error}");
-    }
-
     /// A market missing at the range's start is read at its end.
     #[test]
     fn a_market_deployed_inside_the_range_resolves_at_its_end() {

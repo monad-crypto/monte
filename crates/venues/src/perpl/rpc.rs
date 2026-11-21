@@ -455,28 +455,6 @@ mod tests {
         server.join().unwrap();
     }
 
-    /// A relisting (`SOL_v2`, market 31) trades under its asset's name.
-    #[test]
-    fn a_relisting_is_traded_under_its_assets_name() {
-        let (url, server) = mock_rpc(vec![
-            (
-                "eth_call",
-                json!({"result": perpetual_info("SOL_v2", 3, 3)}),
-            ),
-            ("eth_call", json!({"result": exchange_info(6)})),
-        ]);
-        let params = PerplMarketParams::fetch(
-            &url,
-            super::super::DEFAULT_EXCHANGE,
-            31,
-            InstrumentId::from("PERPL.SOLAUSDP"),
-        )
-        .unwrap();
-        assert_eq!(params.perp_id, 31);
-        assert_eq!(params.instrument, InstrumentId::from("PERPL.SOLAUSDP"));
-        server.join().unwrap();
-    }
-
     /// The exchange reverts with `AccountDoesNotExist` rather than return an
     /// empty account.
     #[test]

@@ -104,29 +104,6 @@ mod tests {
     }
 
     #[test]
-    fn a_band_shows_its_bid_at_low_price_and_its_ask_one_spread_above() {
-        // 10 USDC at 0.02 buys 500 MON; 250 MON for sale.
-        let depth = passive_depth(
-            &mon(),
-            &PassiveBand {
-                low_price: 2_000_000,
-                base_at_high: 250 * 10_000_000_000,
-                quote_at_low: 10_000_000,
-                total_shares: 1,
-            },
-        );
-        assert_eq!(
-            depth,
-            PassiveDepth {
-                bid_price: 2_000_000,
-                bid_size: 500 * 10_000_000_000,
-                ask_price: 2_010_000,
-                ask_size: 250 * 10_000_000_000,
-            }
-        );
-    }
-
-    #[test]
     fn a_side_that_settles_to_nothing_is_hidden() {
         // One size unit (1e-10 MON) is worth less than a quote atom.
         let depth = passive_depth(

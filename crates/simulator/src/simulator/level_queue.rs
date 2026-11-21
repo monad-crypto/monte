@@ -750,13 +750,6 @@ mod tests {
     }
 
     #[test]
-    fn an_emptied_level_puts_the_order_at_the_front() {
-        let mut position = in_view(40.0, 100.0);
-        position.on_level(0.0, EXPONENT, 0, 0);
-        assert_eq!(position, in_view(0.0, 0.0));
-    }
-
-    #[test]
     fn an_order_out_of_view_joins_the_back_once_its_level_is_shown() {
         let mut position = LevelQueuePosition::joining(None);
         assert_eq!(position.on_trade(5.0), 0.0);

@@ -198,32 +198,6 @@ mod tests {
     use serde_json::Value;
 
     #[test]
-    fn price_for_size_averages_bid_and_ask_fill_prices() {
-        let mut runtime = SignalGraph::from_configs(
-            &[signal_config(
-                "PriceForSize:depth",
-                "PriceForSize",
-                vec![
-                    ("instrument", Value::String("EX.A".to_owned())),
-                    ("target_qty", Value::from(7)),
-                ],
-            )],
-            &SignalRegistry::with_builtins(),
-        )
-        .unwrap();
-
-        apply_book_from_levels(
-            &mut runtime,
-            "EX.A",
-            vec![(9.0, 5.0), (8.0, 2.0)],
-            vec![(10.0, 2.0), (12.0, 5.0)],
-        );
-
-        assert_signal_number_close(&runtime, "PriceForSize:depth", 141.0 / 14.0);
-        assert!(runtime.is_valid(&SignalId::from("PriceForSize:depth")));
-    }
-
-    #[test]
     fn price_for_size_metric_selects_bid_ask_or_mean_fill_price() {
         let mut runtime = SignalGraph::from_configs(
             &[

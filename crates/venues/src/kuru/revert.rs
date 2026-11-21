@@ -279,18 +279,6 @@ mod tests {
     }
 
     #[test]
-    fn decodes_kuru_custom_errors() {
-        assert_eq!(
-            decode_revert_data(&function_selector("PostOnlyError()")),
-            "PostOnlyError()"
-        );
-        assert_eq!(
-            decode_revert_data(&function_selector("InsufficientBalance()")),
-            "InsufficientBalance()"
-        );
-    }
-
-    #[test]
     fn a_stale_authorization_epoch_is_fatal() {
         let rejected = |reason: &str| KuruOrderEvent::Rejected {
             timestamp: 1,

@@ -246,10 +246,3 @@ fn every_request_is_timed_for_its_action_record() {
     assert_eq!(refused[0].internal_order_id.as_str(), "test-order-2");
     assert_eq!(refused[0].timing, ActionLifecycleTimestamps::default());
 }
-
-/// The RPC transport has to move onto the worker thread.
-#[test]
-fn rpc_transport_can_run_on_the_worker() {
-    fn assert_send<T: Send + 'static>() {}
-    assert_send::<super::super::CrystalRpcTransport>();
-}

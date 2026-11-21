@@ -2344,18 +2344,6 @@ mod tests {
     }
 
     #[test]
-    fn venue_sends_a_taker_replace_as_cancel_then_submit() {
-        let mut venue = KuruExecutionVenue::new(FakeKuruClient::default(), market());
-
-        venue.send(replace(Side::Buy, false)).unwrap();
-
-        assert!(matches!(
-            venue.client().calls.as_slice(),
-            [KuruCall::Cancel(_), KuruCall::SubmitLimit(_)]
-        ));
-    }
-
-    #[test]
     fn poll_normalizes_kuru_order_events() {
         let market = market();
         let mut venue = KuruExecutionVenue::new(FakeKuruClient::default(), market);

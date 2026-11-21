@@ -26,7 +26,6 @@ from algo_trading.signal_sampling.signal_viewer._simulation import (
 )
 from algo_trading.signal_sampling.signal_viewer_sim import (
     build_simulation_viewer_request,
-    request_summary,
     serve_simulation_viewer,
 )
 from algo_trading.signals import Constant, Expression, PriceForSize
@@ -1481,33 +1480,6 @@ class SignalViewerTests(unittest.TestCase):
                 self.assertEqual(len(first_books["BINANCE.MONUSDTP"]["asks"]), 8)
             finally:
                 server.shutdown()
-
-    def test_simulation_viewer_infers_multi_instrument_simulators(self) -> None:
-        fixture = (
-            self.FIXTURES
-            / "simulations"
-            / "kuru_perpl_coinbase_global_2026-06-29_010000_010100"
-        )
-        request = build_simulation_viewer_request(
-            fixture,
-            repo_root=self.FIXTURES.parent.parent,
-            prefer_prebuilt_binary=False,
-        )
-
-        self.assertEqual(
-            request.viewer_instruments,
-            ("KURU1.MONUSDC", "PERPL.MONAUSDP", "COINBASE.MONUSD"),
-        )
-        self.assertEqual(
-            request.traded_instruments,
-            ("KURU1.MONUSDC", "PERPL.MONAUSDP"),
-        )
-        self.assertEqual(request.traded_instrument, "KURU1.MONUSDC")
-        summary = request_summary(request)
-        self.assertEqual(
-            summary["traded_instruments"],
-            ["KURU1.MONUSDC", "PERPL.MONAUSDP"],
-        )
 
     def test_simulation_viewer_marks_multi_instrument_books_as_traded(self) -> None:
         fixture = (

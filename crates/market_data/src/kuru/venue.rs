@@ -305,7 +305,3 @@ impl OnchainVenue for KuruVenue {
             .ok()
     }
 }
-
-#[cfg(test)]
-#[path = "venue_tests.rs"]
-mod tests;

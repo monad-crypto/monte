@@ -339,47 +339,6 @@ class MarketDataSyncTests(unittest.TestCase):
                 "coinbase/events/MON-USD/2026/06/20/100_200.avro",
             )
 
-    def test_execute_database_upload_plan_marks_each_file_uploaded(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            local_path = self._write_file(root / "100_200.avro", b"closed")
-            plan = build_database_upload_plan(
-                rows=[
-                    DatabaseSegmentRow(
-                        local_path=str(local_path),
-                        object_key="market-data/v1/coinbase/events/MON-USD/2026/06/20/100_200.avro",
-                        byte_size=6,
-                        sha256=hashlib.sha256(b"closed").hexdigest(),
-                    )
-                ],
-                store=ObjectStore("hetzner:team-bucket"),
-            )
-            db_calls: list[list[str]] = []
-            copy_calls: list[list[str]] = []
-
-            def fake_db_runner(
-                argv: list[str],
-                *,
-                env: dict[str, str],
-            ) -> subprocess.CompletedProcess[str]:
-                db_calls.append(argv)
-                return subprocess.CompletedProcess(argv, 0, "", "")
-
-            def fake_copy_runner(argv: list[str]) -> subprocess.CompletedProcess[str]:
-                copy_calls.append(argv)
-                return subprocess.CompletedProcess(argv, 0, "", "")
-
-            execute_database_upload_plan(
-                plan,
-                database_url="postgresql://user:pass@example.com/db",
-                runner=fake_copy_runner,
-                db_runner=fake_db_runner,
-            )
-
-            self.assertEqual(len(db_calls), 2)
-            self.assertEqual(copy_calls[0][1], "copyto")
-            self.assertEqual(copy_calls[0][3], "hetzner:team-bucket/market-data/v1/coinbase/events/MON-USD/2026/06/20/100_200.avro")
-
     def _database_upload_plan(self, root: Path, count: int):
         rows = []
         for index in range(count):

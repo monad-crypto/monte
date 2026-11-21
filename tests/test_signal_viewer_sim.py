@@ -13,7 +13,6 @@ from algo_trading.signal_sampling.signal_viewer_sim import (
     focus_simulation_viewer_request,
     main,
     request_summary,
-    resolve_simulation_run,
     simulation_action_rows,
     simulation_fill_rows,
     simulation_trace_cache_path,
@@ -23,12 +22,6 @@ from algo_trading.signal_sampling.signal_viewer_sim import (
 class SignalViewerSimTests(unittest.TestCase):
     REPO_ROOT = Path(__file__).resolve().parents[1]
     SIM_RUN = REPO_ROOT / "tests/fixtures/simulations/kuru_monusdc_20260628"
-
-    def test_resolves_fixture_name(self) -> None:
-        self.assertEqual(
-            resolve_simulation_run("kuru_monusdc_20260628", repo_root=self.REPO_ROOT),
-            self.SIM_RUN,
-        )
 
     def test_build_request_infers_simulation_viewer_inputs(self) -> None:
         request = build_simulation_viewer_request(

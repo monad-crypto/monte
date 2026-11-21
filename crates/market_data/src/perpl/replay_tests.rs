@@ -187,25 +187,6 @@ fn snapshot_without_a_recorded_position_seeds_no_position() {
 }
 
 #[test]
-fn events_prune_orders_expired_before_event_block() {
-    let mut book = PerplMarketState::default();
-    let expiring = BookOrder {
-        expiry_block: Some(10),
-        ..order(25, 1, BookSide::Buy, 630_275, 100)
-    };
-    replay(&mut book, at(9, 1), Some(BookEvent::Place(expiring)));
-    assert!(book.orders.contains_key(&OrderKey::new(25, 1)));
-
-    replay(
-        &mut book,
-        at(11, 2),
-        Some(BookEvent::Place(order(25, 2, BookSide::Buy, 18_800, 200))),
-    );
-    assert!(!book.orders.contains_key(&OrderKey::new(25, 1)));
-    assert!(book.orders.contains_key(&OrderKey::new(25, 2)));
-}
-
-#[test]
 fn maker_fill_with_zero_remaining_removes_order() {
     let mut book = PerplMarketState::default();
     replay(

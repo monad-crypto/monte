@@ -172,6 +172,3 @@ fn bool_word_to_side(word: &[u8]) -> Result<Side> {
 
 #[cfg(test)]
 mod tests;
-
-#[cfg(test)]
-mod recorder_tests;

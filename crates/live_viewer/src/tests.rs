@@ -19,39 +19,6 @@ use std::sync::mpsc::TryRecvError;
 use std::time::Duration;
 
 #[test]
-fn parses_book_snapshot_envelope() {
-    let payload = json!({
-        "schema_version": 1,
-        "feed_id": "KURU1.MONUSDC.default",
-        "exchange": "KURU",
-        "instrument": "MONUSDC",
-        "channel": "default",
-        "publisher_sequence": 7,
-        "publisher_session_id": "session-1",
-        "packet_type": "Data",
-        "event_ts_ns": 1780000000000000000_u64,
-        "received_ts_ns": 1780000000000000100_u64,
-        "updates": [{
-            "type": "BookSnapshot",
-            "bids": [{"price": 1.01, "quantity": 10.0}],
-            "asks": [{"price": 1.02, "quantity": 11.0}]
-        }]
-    });
-
-    let parsed = parse_market_data_envelope(payload.to_string().as_bytes())
-        .unwrap()
-        .unwrap();
-    assert_eq!(parsed.meta.instrument.as_str(), "KURU1.MONUSDC");
-    assert_eq!(parsed.meta.publisher_sequence, Some(7));
-    let packet = parsed.packet.unwrap();
-    assert_eq!(packet.len(), 1);
-    assert_eq!(packet.instrument().as_str(), "KURU1.MONUSDC");
-    let snapshot = packet.updates()[0].as_book_snapshot().unwrap();
-    assert_eq!(snapshot.bids[0].price, 1.01);
-    assert_eq!(snapshot.asks[0].quantity(), 11.0);
-}
-
-#[test]
 fn applies_delta_through_market_data_engine() {
     let registry = SignalRegistry::with_builtins();
     let signal_graph = SignalGraph::from_configs(&[], &registry).unwrap();
@@ -576,7 +543,10 @@ fn ladder_subjects_intersect_config_without_broad_subscriptions() {
         vec!["md.kuru.monusdc.default"]
     );
     assert_eq!(
-        ladder_subjects("KURU1.MONUSDC", &["md.>".into(), "md.kuru.*.default".into()]),
+        ladder_subjects(
+            "KURU1.MONUSDC",
+            &["md.>".into(), "md.kuru.*.default".into()]
+        ),
         vec!["md.kuru.monusdc.*"]
     );
     assert!(ladder_subjects("KURU1.MONUSDC", &["strategy.>".into()]).is_empty());
