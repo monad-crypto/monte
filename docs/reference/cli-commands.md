@@ -409,7 +409,7 @@ EIP-7702 delegation, in one Relay request). The env file holds `RPC_URL`,
 `KURU2_OWNER_PRIVATE_KEY`, and `STRATEGY_PRIVATE_KEY`; run it where the owner
 key lives, not on the trading host. Without `--submit` it only checks and
 prints the plan. See
-[Kuru2 Live](../operations/live-strategies.md#kuru2-live):
+[Kuru2 Live](../operations/live-venues.md#kuru2-live):
 
 ```sh
 cargo run -q -p algo-mm-runtime --bin kuru2_onboard -- \

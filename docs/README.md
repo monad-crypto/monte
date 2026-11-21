@@ -97,6 +97,8 @@ How the system works, layer by layer from market data up to orders.
 - Running it:
   - [Deployment](operations/deployment.md)
   - [Running Live Strategies](operations/live-strategies.md)
+  - [Live Venues](operations/live-venues.md): per-venue setup, funding,
+    and startup checks.
   - [Tracking Production Strategies](operations/strategy-repo.md)
 - Market data operations:
   - [Data Dashboard](operations/dashboard.md)

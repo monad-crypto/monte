@@ -97,7 +97,7 @@ must not contain `strategy` or `strategy_path`.
 - `Perpl`: `instrument` (its market ID comes from
   `crates/market_data/config/perpl-market-ids.json`), `tick_size`,
   `leverage`, and limits; see
-  [Perpl Live](../operations/live-strategies.md#perpl-live).
+  [Perpl Live](../operations/live-venues.md#perpl-live).
 - `Crystal`, `HelloTrade`: their own fields.
 - `Kuru2` and `Crystal` also take `target_base_quantity`, the base balance
   the account holds when flat. Required to trade live: the run starts at the
