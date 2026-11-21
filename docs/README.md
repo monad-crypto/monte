@@ -86,31 +86,36 @@ How the system works, layer by layer from market data up to orders.
 
 ## Production
 
-- Architecture:
-  - [Prod Strategy Architecture](architecture/prod-strategy-architecture.md):
-    the live strategy process, including
-    [order submission](architecture/prod-strategy-architecture.md#order-submission-and-order-events)
-    and [risk and shutdown](architecture/prod-strategy-architecture.md#risk-and-shutdown-behavior).
-  - [Live Deployment Design](architecture/live-deployment-design.md): services,
-    the live stream, and its envelope.
-  - [Segment Index](architecture/segment-index.md): how finalized segments
-    are registered, uploaded, and exported.
-- Running it:
-  - [Deployment](operations/deployment.md)
-  - [Running Live Strategies](operations/live-strategies.md)
+In the order you set it up: a host, then recording, then live trading.
+
+- **Set up a host**
+  - [Deployment](operations/deployment.md): the services config, what a
+    minimal host needs, and the host helper.
+  - [Live Deployment Design](architecture/live-deployment-design.md): how the
+    services, live stream, and envelope fit together.
+- **Record market data**
+  - [Live Recording Setup](operations/recorder-setup/README.md): recorder
+    environment, per-venue settings, supervision, and repair.
+  - [Data Backfill](operations/data-backfill/README.md): record a past range,
+    build fixtures, and repair history.
+  - [Data Dashboard](operations/dashboard.md): coverage and hourly stats.
+    - [Market Stats](operations/market-stats.md): the hourly stats job behind
+      it.
+  - [Segment Index](architecture/segment-index.md): how finalized segments are
+    registered, uploaded, and exported.
+- **Trade live**
+  - [Running Live Strategies](operations/live-strategies.md): shadow mode,
+    live mode, and pre-trade checks.
   - [Live Venues](operations/live-venues/README.md): per-venue setup, funding,
     and startup checks.
     - [Kuru Relay Order Entry](architecture/kuru-relay.md): how KURU2 orders
       are signed and sent through Kuru Relay.
   - [Use LiveViewer](core-workflow/live-viewer.md): live ladders, strategy
     status, and operator controls.
-  - [Tracking Production Strategies](operations/strategy-repo.md)
-- Market data operations:
-  - [Live Recording Setup](operations/recorder-setup/README.md): recorder
-    environment, per-venue settings, supervision, and repair.
-  - [Data Dashboard](operations/dashboard.md)
-  - [Market Stats](operations/market-stats.md)
-  - [Data Backfill](operations/data-backfill/README.md)
+  - [Tracking Production Strategies](operations/strategy-repo.md): keeping a
+    versioned record of what runs in prod.
+  - [Prod Strategy Architecture](architecture/prod-strategy-architecture.md):
+    how the live strategy process sends orders, handles risk, and shuts down.
 
 ## Reference
 
