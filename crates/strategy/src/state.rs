@@ -49,6 +49,7 @@ pub struct StrategyState {
 }
 
 impl StrategyState {
+    #[cfg(test)]
     pub fn new(
         initial_fair_value: f64,
         starting_position_value: f64,

@@ -281,12 +281,6 @@ impl From<io::Error> for RuntimeBuildError {
     }
 }
 
-pub fn build_runtime_options(
-    config: &RuntimeConfig,
-) -> Result<RuntimeBuildOptions, RuntimeBuildError> {
-    build_runtime_options_with_prod_strategy_id(config, 0)
-}
-
 pub fn build_runtime_options_with_prod_strategy_id(
     config: &RuntimeConfig,
     prod_strategy_id: u64,
@@ -445,19 +439,6 @@ pub fn build_strategy_engine_starting_at(
         &options,
         signal_registry,
     )?)
-}
-
-pub fn build_guarded_kuru_runner<C, S>(
-    config: &RuntimeConfig,
-    client: C,
-    sink: S,
-    signal_registry: &SignalRegistry,
-) -> Result<StrategyRunner<KuruExecutionVenue<GuardedKuruExecutionClient<C>>, S>, RuntimeBuildError>
-where
-    C: KuruExecutionClient,
-    S: PostTradeSink,
-{
-    build_guarded_kuru_runner_with_prod_strategy_id(config, client, sink, signal_registry, 0)
 }
 
 pub fn build_guarded_kuru_runner_with_prod_strategy_id<C, S>(
@@ -695,7 +676,7 @@ mod tests {
     fn builds_runtime_options_from_runtime_config() {
         let config = valid_config();
 
-        let options = build_runtime_options(&config).unwrap();
+        let options = build_runtime_options_with_prod_strategy_id(&config, 0).unwrap();
 
         assert_eq!(options.strategy_id.as_str(), "Strategy:test");
         assert_eq!(options.prod_strategy_id, 0);

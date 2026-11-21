@@ -27,7 +27,6 @@ pub struct StrategyEngine {
     pub strategy: StrategyRuntime,
     pub order_manager: OrderManager,
     pub prod_strategy_id: u64,
-    pub pnl_mark_signal: SignalId,
     pub pnl_mark_signals: BTreeMap<InstrumentId, SignalId>,
     pub(crate) resting_orders_dirty: bool,
     /// Set while an unseeded feed holds the strategy back, so the cycle that
@@ -171,11 +170,9 @@ impl StrategyEngine {
         market_data.set_max_book_depth_bps(max_book_depth_bps_from_settings(&config.feed_settings));
         let strategy = StrategyRuntime::from_config(config, options)?;
         let pnl_mark_signals = pnl_mark_signals_for_config(config, options)?;
-        let pnl_mark_signal = pnl_mark_signals
-            .values()
-            .next()
-            .cloned()
-            .ok_or(StrategyEngineBuildError::MissingPnlMarkSignal)?;
+        if pnl_mark_signals.is_empty() {
+            return Err(StrategyEngineBuildError::MissingPnlMarkSignal);
+        }
         for signal_id in pnl_mark_signals.values() {
             if market_data.signal_snapshot(signal_id).is_none() {
                 return Err(StrategyEngineBuildError::UnknownPnlMarkSignal(
@@ -189,7 +186,6 @@ impl StrategyEngine {
             strategy,
             order_manager: order_manager_from_options(options),
             prod_strategy_id: options.prod_strategy_id,
-            pnl_mark_signal,
             pnl_mark_signals,
             resting_orders_dirty: true,
             held_for_unseeded_feeds: false,

@@ -17,7 +17,7 @@ mod store;
 mod venue;
 
 pub use archive::run_from_env;
-pub use decode::{decode_snapshot, decode_trade, snapshot_call};
+pub use decode::{decode_snapshot, snapshot_call};
 
 use crate::recorder_common::{ConfiguredMarket, validate_market_address, validate_markets};
 use algo_mm_venues::crystal::definition::MarketDefinition;

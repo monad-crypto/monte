@@ -1101,7 +1101,6 @@ mod tests {
         ActionLifecycleTimestamps, ActorId, InstrumentId, InternalOrderId,
         ResponseLifecycleTimestamps, SignalId, StrategyId, VenueOrderId,
     };
-    use algo_mm_execution::SubmitOrderRequest;
 
     /// A response the writer has no action for still has to fill the header's
     /// columns: a row that is one field long shifts every column after it.
@@ -1423,19 +1422,4 @@ mod tests {
         }
     }
 
-    #[allow(dead_code)]
-    fn submit_request() -> SubmitOrderRequest {
-        SubmitOrderRequest {
-            timestamp: 100,
-            internal_order_id: InternalOrderId::from("Strategy:s|Quoter:q|buy|1"),
-            actor_id: ActorId::from("Quoter:q"),
-            instrument: InstrumentId::from("KURU1.MONUSDC"),
-            side: Side::Buy,
-            order_type: OrderType::Limit,
-            time_in_force: TimeInForce::Gtc,
-            price: 99.98,
-            quantity: 1000.0,
-            post_only: false,
-        }
-    }
 }

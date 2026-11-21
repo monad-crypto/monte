@@ -2192,9 +2192,13 @@ fn engine_uses_strategy_pnl_mark_signal() {
         &SignalRegistry::with_builtins(),
     )
     .unwrap();
-    assert_eq!(
-        strategy_pnl_engine.pnl_mark_signal,
-        SignalId::from("Midpoint:pnl")
+    // The configured mark, not the Actor's valuation, marks every instrument.
+    assert!(!strategy_pnl_engine.pnl_mark_signals.is_empty());
+    assert!(
+        strategy_pnl_engine
+            .pnl_mark_signals
+            .values()
+            .all(|signal| signal == &SignalId::from("Midpoint:pnl"))
     );
 }
 
@@ -2798,7 +2802,6 @@ fn engine_routes_end_of_packet_actor_decisions_before_impulse_reset() {
         strategy,
         order_manager: OrderManager::new("Strategy:test"),
         prod_strategy_id: 0,
-        pnl_mark_signal: fair_signal.clone(),
         pnl_mark_signals: BTreeMap::from([(
             InstrumentId::from("KURU1.MONUSDC"),
             fair_signal.clone(),

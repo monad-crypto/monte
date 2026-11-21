@@ -212,14 +212,6 @@ impl ActionRecord {
         Self::from_order_request_with_live_order(request, context, None)
     }
 
-    pub fn from_order_request_with_trigger(
-        request: &OrderRequest,
-        context: DecisionContextRecord,
-        trigger_type: ActionTriggerType,
-    ) -> Self {
-        Self::from_order_request_with_live_order_and_trigger(request, context, None, trigger_type)
-    }
-
     pub fn from_order_request_with_live_order(
         request: &OrderRequest,
         context: DecisionContextRecord,
@@ -677,27 +669,6 @@ mod tests {
         assert_eq!(record.quantity, Some(500.0));
         assert_eq!(record.order_type, Some(OrderType::Limit));
         assert_eq!(record.time_in_force, Some(TimeInForce::Gtc));
-    }
-
-    #[test]
-    fn action_record_can_capture_fill_trigger() {
-        let request = OrderRequest::Cancel(algo_mm_execution::CancelOrderRequest {
-            timestamp: 300,
-            internal_order_id: InternalOrderId::from("Strategy:s|Quoter:q|buy|1"),
-            venue_order_id: Some(algo_mm_core::VenueOrderId::from("11560335")),
-            actor_id: ActorId::from("Quoter:q"),
-            instrument: InstrumentId::from("KURU1.MONUSDC"),
-            side: Side::Buy,
-        });
-
-        let record = ActionRecord::from_order_request_with_trigger(
-            &request,
-            context(),
-            ActionTriggerType::Fill,
-        );
-
-        assert_eq!(record.action_type, ActionType::Cancel);
-        assert_eq!(record.trigger_type, ActionTriggerType::Fill);
     }
 
     #[test]

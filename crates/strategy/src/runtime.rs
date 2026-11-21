@@ -373,6 +373,7 @@ impl StrategyRuntime {
         }
     }
 
+    #[cfg(test)]
     pub fn collect_actor_intents(
         &self,
         fair_value: SignalSnapshot,

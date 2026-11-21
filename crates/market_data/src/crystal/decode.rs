@@ -1,7 +1,6 @@
 use super::CrystalMarket;
-use algo_mm_core::Side;
 use algo_mm_engine::BookSnapshot;
-use algo_mm_feed::{FeedBookLevel, TradeUpdate};
+use algo_mm_feed::FeedBookLevel;
 pub(crate) use algo_mm_venues::evm::abi::event_topic_hex as topic;
 use algo_mm_venues::evm::abi::function_selector_hex;
 use anyhow::{Context, Result, ensure};
@@ -127,32 +126,4 @@ pub fn decode_snapshot(market: &CrystalMarket, timestamp: u64, raw: &str) -> Res
         bids,
         asks,
     ))
-}
-
-/// Aggregate taker transfer price, including fees and any AMM execution.
-/// Never also emit Fill events as trades, which would count CLOB volume twice.
-pub fn decode_trade(market: &CrystalMarket, timestamp: u64, raw: &str) -> Result<TradeUpdate> {
-    market.validate()?;
-    let data = bytes(raw)?;
-    ensure!(data.len() == 160, "Crystal Trade needs five ABI words");
-    let is_buy = integer(word(&data, 0)?)?;
-    ensure!(is_buy <= 1, "invalid Crystal Trade boolean");
-    let amount_in = integer(word(&data, 32)?)?;
-    let amount_out = integer(word(&data, 64)?)?;
-    ensure!(
-        amount_in > 0 && amount_out > 0,
-        "zero Crystal trade transfer"
-    );
-    let (base, quote, side) = if is_buy == 1 {
-        (amount_out, amount_in, Side::Buy)
-    } else {
-        (amount_in, amount_out, Side::Sell)
-    };
-    let quantity = base as f64 / 10_f64.powi(market.base_decimals as i32);
-    let price = quote as f64 / 10_f64.powi(market.quote_decimals as i32) / quantity;
-    ensure!(
-        price.is_finite() && quantity.is_finite(),
-        "invalid normalized Crystal trade"
-    );
-    Ok(TradeUpdate::new(timestamp, side, price, quantity))
 }

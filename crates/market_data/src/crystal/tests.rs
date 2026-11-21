@@ -58,17 +58,6 @@ fn snapshot() -> String {
     )
 }
 
-fn trade(is_buy: u128, amount_in: u128, amount_out: u128) -> String {
-    format!(
-        "0x{}{}{}{}{}",
-        word(is_buy),
-        word(amount_in),
-        word(amount_out),
-        word(20_000_000),
-        word(21_000_000)
-    )
-}
-
 #[test]
 fn snapshot_normalizes_bid_quote_and_ask_base() {
     let book = decode_snapshot(&market(), 123, &snapshot()).unwrap();
@@ -100,27 +89,10 @@ fn empty_snapshot_and_different_token_decimals() {
 }
 
 #[test]
-fn aggregate_trade_side_quantity_and_effective_price() {
-    let buy = decode_trade(&market(), 7, &trade(1, 2_001_000, 100 * 10_u128.pow(18))).unwrap();
-    assert_eq!(
-        buy,
-        algo_mm_feed::TradeUpdate::new(7, Side::Buy, 2.001 / 100.0, 100.0)
-    );
-    let sell = decode_trade(&market(), 8, &trade(0, 100 * 10_u128.pow(18), 1_999_000)).unwrap();
-    assert_eq!(
-        sell,
-        algo_mm_feed::TradeUpdate::new(8, Side::Sell, 1.999 / 100.0, 100.0)
-    );
-}
-
-#[test]
 fn malformed_abi_and_bad_configuration_fail() {
     assert!(decode_snapshot(&market(), 0, "0x00").is_err());
     let bad_offset = snapshot().replacen(&word(128), &word(129), 1);
     assert!(decode_snapshot(&market(), 0, &bad_offset).is_err());
-    assert!(decode_trade(&market(), 0, &trade(2, 1, 1)).is_err());
-    assert!(decode_trade(&market(), 0, &trade(1, 0, 1)).is_err());
-    assert!(decode_trade(&market(), 0, &format!("{}00", trade(1, 1, 1))).is_err());
     let mut invalid = market();
     invalid.scale_factor = "0".into();
     assert!(snapshot_call(&invalid).is_err());

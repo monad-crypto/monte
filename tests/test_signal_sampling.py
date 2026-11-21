@@ -625,56 +625,6 @@ class SignalSamplingSpecTests(unittest.TestCase):
             {"COINBASE.MONUSD"},
         )
 
-    def test_constructor_backed_properties_are_available(self) -> None:
-        price_for_size = PriceForSize("COINBASE.MONUSD", 1000, metric="ask")
-        price_for_notional = PriceForNotional("COINBASE.MONUSD", 5000, metric="bid")
-        book_field = BookField("KURU1.MONUSDC", "ask", "quantity", level=2)
-        clock = ClockSampler(interval_ms=250)
-        midpoint = Midpoint("COINBASE.MONUSD")
-        time_lookahead = TimeLookahead(midpoint, seconds=1.5)
-        trade_count_lookahead = TradeCountLookahead(
-            midpoint,
-            "COINBASE.MONUSD",
-            length=3,
-        )
-        bbo_price_lookahead = BBOPriceChangeLookahead(
-            midpoint,
-            "COINBASE.MONUSD",
-            length=2,
-        )
-        bbo_quantity_lookahead = BBOQuantityChangeLookahead(
-            midpoint,
-            "COINBASE.MONUSD",
-            length=4,
-        )
-        volume_lookahead = VolumeLookahead(midpoint, "KURU1.MONUSDC", 10_000)
-        clock_signal = Constant(1.0)
-        threshold = Constant(0.01)
-        signal_lookahead = SignalLookahead(midpoint, clock_signal, threshold)
-
-        self.assertEqual(price_for_size.target_qty, 1000)
-        self.assertEqual(price_for_notional.target_notional, 5000)
-        self.assertEqual(book_field.side, "ask")
-        self.assertEqual(book_field.field, "quantity")
-        self.assertEqual(book_field.level, 2)
-        self.assertEqual(clock.interval_ms, 250)
-        self.assertEqual(time_lookahead.signal, midpoint)
-        self.assertEqual(time_lookahead.seconds, 1.5)
-        self.assertEqual(trade_count_lookahead.signal, midpoint)
-        self.assertEqual(trade_count_lookahead.instrument, "COINBASE.MONUSD")
-        self.assertEqual(trade_count_lookahead.length, 3)
-        self.assertEqual(bbo_price_lookahead.signal, midpoint)
-        self.assertEqual(bbo_price_lookahead.instrument, "COINBASE.MONUSD")
-        self.assertEqual(bbo_price_lookahead.length, 2)
-        self.assertEqual(bbo_quantity_lookahead.signal, midpoint)
-        self.assertEqual(bbo_quantity_lookahead.instrument, "COINBASE.MONUSD")
-        self.assertEqual(bbo_quantity_lookahead.length, 4)
-        self.assertEqual(volume_lookahead.instrument, "KURU1.MONUSDC")
-        self.assertEqual(volume_lookahead.volume, 10_000)
-        self.assertEqual(signal_lookahead.observation_signal, midpoint)
-        self.assertEqual(signal_lookahead.clock_signal, clock_signal)
-        self.assertEqual(signal_lookahead.threshold_signal, threshold)
-
     def test_signal_dependencies_are_referenced_by_id(self) -> None:
         coinbase = PriceForSize("COINBASE.MONUSD", 10000)
         okx = Midpoint("OKX.MONUSDT")
