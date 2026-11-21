@@ -394,6 +394,15 @@ enum WireUpdate {
     Json(JsonValue),
 }
 
+/// An envelope's bytes exactly as `publish_envelope` sends them.
+#[cfg(test)]
+pub(crate) fn encode_envelope(
+    meta: LiveEnvelopeMeta,
+    updates: Vec<LiveMarketDataUpdate>,
+) -> Vec<u8> {
+    serde_json::to_vec(&wire_envelope(meta, updates)).unwrap()
+}
+
 fn wire_envelope(meta: LiveEnvelopeMeta, updates: Vec<LiveMarketDataUpdate>) -> WireEnvelope {
     let mut source = serde_json::Map::new();
     if let Some(source_sequence) = meta.source_sequence {

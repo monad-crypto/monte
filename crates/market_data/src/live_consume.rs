@@ -13,10 +13,16 @@ use algo_mm_feed::{
 };
 use anyhow::{Context, Result, anyhow, bail};
 use serde::Deserialize;
+use serde::de::IgnoredAny;
 use serde_json::Value as JsonValue;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::TcpStream;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
+#[cfg(test)]
+mod parse_bench;
+mod wire;
+use wire::{WireEnvelope, WireUpdate};
 
 /// How long the rest of a message may take once its `MSG` line has been read.
 /// The idle timeout only bounds waiting for a message to start, so a payload
@@ -357,43 +363,40 @@ pub fn parse_market_data_envelope(payload: &[u8]) -> Result<Option<ParsedEnvelop
 /// for a heartbeat. It builds no packet, so it names the instrument of an
 /// envelope whose updates would not parse or scale.
 pub fn envelope_instrument(payload: &[u8]) -> Result<Option<InstrumentId>> {
-    let value: JsonValue =
-        serde_json::from_slice(payload).context("market data envelope is not valid JSON")?;
-    if is_heartbeat(&value) {
+    let envelope: WireEnvelope<IgnoredAny> =
+        serde_json::from_slice(payload).context("invalid market data envelope")?;
+    if envelope.is_heartbeat() {
         return Ok(None);
     }
-    let exchange = required_string(&value, &["exchange"])?;
-    let raw_instrument = required_string(&value, &["instrument"])?;
+    let exchange = required_header(envelope.exchange, "exchange")?;
+    let raw_instrument = required_header(envelope.instrument, "instrument")?;
     Ok(Some(InstrumentId::from(
         canonical_instrument(&exchange, &raw_instrument).as_str(),
     )))
 }
 
-fn is_heartbeat(value: &JsonValue) -> bool {
-    value
-        .get("packet_type")
-        .or_else(|| value.get("packetType"))
-        .and_then(JsonValue::as_str)
-        .is_some_and(|packet_type| normalized_token(packet_type) == "heartbeat")
+fn required_header(value: Option<String>, name: &str) -> Result<String> {
+    value.ok_or_else(|| anyhow!("missing string field {name}"))
 }
 
 fn parse_venue_envelope(payload: &[u8]) -> Result<Option<ParsedEnvelope>> {
-    let value: JsonValue =
-        serde_json::from_slice(payload).context("market data envelope is not valid JSON")?;
-    if is_heartbeat(&value) {
+    let envelope: WireEnvelope<Vec<WireUpdate>> =
+        serde_json::from_slice(payload).context("invalid market data envelope")?;
+    if envelope.is_heartbeat() {
         return Ok(None);
     }
 
-    let exchange = required_string(&value, &["exchange"])?;
-    let raw_instrument = required_string(&value, &["instrument"])?;
+    let exchange = required_header(envelope.exchange, "exchange")?;
+    let raw_instrument = required_header(envelope.instrument, "instrument")?;
     let instrument = canonical_instrument(&exchange, &raw_instrument);
-    let channel = string_field(&value, &["channel"]).unwrap_or_else(|| "default".to_owned());
-    let feed_id = string_field(&value, &["feed_id", "feedId"])
+    let channel = envelope.channel.unwrap_or_else(|| "default".to_owned());
+    let feed_id = envelope
+        .feed_id
         .unwrap_or_else(|| format!("{instrument}.{channel}"));
-    let event_ts_ns = optional_u64(&value, &["event_ts_ns", "eventTsNs"])?;
-    let received_ts_ns = optional_u64(&value, &["received_ts_ns", "receivedTsNs"])?;
-    let normalized_ts_ns = optional_u64(&value, &["normalized_ts_ns", "normalizedTsNs"])?;
-    let published_ts_ns = optional_u64(&value, &["published_ts_ns", "publishedTsNs"])?;
+    let event_ts_ns = envelope.event_ts_ns;
+    let received_ts_ns = envelope.received_ts_ns;
+    let normalized_ts_ns = envelope.normalized_ts_ns;
+    let published_ts_ns = envelope.published_ts_ns;
     // Live and replay have to run on the same clock, or a strategy sees one
     // ordering in production and another in research: the recorder's receive
     // time, for an on-chain venue too, whose recorder also archives it on each
@@ -405,9 +408,8 @@ fn parse_venue_envelope(payload: &[u8]) -> Result<Option<ParsedEnvelope>> {
         .or(event_ts_ns)
         .or(published_ts_ns)
         .unwrap_or_else(|| unix_time_ms().saturating_mul(1_000_000));
-    let updates = value
-        .get("updates")
-        .and_then(JsonValue::as_array)
+    let updates = envelope
+        .updates
         .ok_or_else(|| anyhow!("market data envelope must contain an updates array"))?;
 
     let meta = EnvelopeMeta {
@@ -415,8 +417,8 @@ fn parse_venue_envelope(payload: &[u8]) -> Result<Option<ParsedEnvelope>> {
         exchange,
         instrument: InstrumentId::from(instrument.as_str()),
         channel,
-        publisher_sequence: optional_u64(&value, &["publisher_sequence", "publisherSequence"])?,
-        publisher_session_id: string_field(&value, &["publisher_session_id", "publisherSessionId"]),
+        publisher_sequence: envelope.publisher_sequence,
+        publisher_session_id: envelope.publisher_session_id,
         event_ts_ns,
         received_ts_ns,
         normalized_ts_ns,
@@ -430,18 +432,22 @@ fn parse_venue_envelope(payload: &[u8]) -> Result<Option<ParsedEnvelope>> {
     let mut parsed_updates = Vec::with_capacity(updates.len());
     let mut pending_book_updates = Vec::new();
     for update in updates {
-        if update_type(update)? == "bookdelta" {
-            pending_book_updates.push(book_update_from_value(update, timestamp_ns)?);
-            continue;
-        }
+        let mut normalized = match update {
+            WireUpdate::Update(update) => vec![*update],
+            WireUpdate::Legacy(value) => {
+                if update_type(&value)? == "bookdelta" {
+                    pending_book_updates.push(book_update_from_value(&value, timestamp_ns)?);
+                    continue;
+                }
+                parse_normalized_update(&value, meta.instrument.clone(), timestamp_ns)?
+            }
+        };
         flush_pending_book_updates(
             &mut parsed_updates,
             &mut pending_book_updates,
             meta.instrument.clone(),
             timestamp_ns,
         );
-        let mut normalized =
-            parse_normalized_update(update, meta.instrument.clone(), timestamp_ns)?;
         if onchain {
             // An on-chain recorder publishes whole updates stamped with block
             // time; move them onto the envelope's.
@@ -1171,6 +1177,90 @@ mod tests {
         let snapshot = packet.updates()[0].as_book_snapshot().unwrap();
         assert_eq!(snapshot.bids[0].price, 1.01);
         assert_eq!(snapshot.asks[0].quantity(), 11.0);
+    }
+
+    fn trade_update_value() -> JsonValue {
+        serde_json::to_value(MarketDataUpdate::trade_update(
+            "OKX.BTCUSDT",
+            TradeUpdate::new(5, Side::Buy, 100.0, 2.0),
+        ))
+        .unwrap()
+    }
+
+    /// The typed header takes what older publishers sent too: camelCase
+    /// names and integers as decimal strings.
+    #[test]
+    fn parses_a_camel_case_header_with_string_integers() {
+        let payload = json!({
+            "exchange": "OKX", "instrument": "BTCUSDT", "feedId": "feed",
+            "publisherSequence": "9", "publisherSessionId": "s",
+            "receivedTsNs": "1780000000000000100", "eventTsNs": 1780000000000000000_u64,
+            "updates": [{"type": "MarketDataUpdate", "update": trade_update_value()}]
+        });
+        let parsed = parse_venue_envelope(payload.to_string().as_bytes())
+            .unwrap()
+            .unwrap();
+        assert_eq!(parsed.meta.feed_id, "feed");
+        assert_eq!(parsed.meta.channel, "default");
+        assert_eq!(parsed.meta.publisher_sequence, Some(9));
+        assert_eq!(parsed.meta.publisher_session_id.as_deref(), Some("s"));
+        assert_eq!(parsed.meta.received_ts_ns, Some(1780000000000000100));
+        assert_eq!(parsed.meta.event_ts_ns, Some(1780000000000000000));
+        assert_eq!(parsed.packet.unwrap().len(), 1);
+    }
+
+    /// A `MarketDataUpdate` whose `type` is not its first key misses the fast
+    /// path but must parse the same through the legacy one, and either way
+    /// keeps its place among the envelope's other updates.
+    #[test]
+    fn a_market_data_update_parses_whatever_its_key_order() {
+        let fast = json!({"type": "MarketDataUpdate", "update": trade_update_value()});
+        let reordered = format!(
+            r#"{{"update":{},"type":"MarketDataUpdate"}}"#,
+            trade_update_value()
+        );
+        let payload = format!(
+            r#"{{"exchange":"OKX","instrument":"BTCUSDT","received_ts_ns":5,"updates":[{fast},{{"type":"BookDelta","side":"buy","price":1.0,"qty_after":2.0}},{reordered}]}}"#
+        );
+        let packet = parse_venue_envelope(payload.as_bytes())
+            .unwrap()
+            .unwrap()
+            .packet
+            .unwrap();
+        let updates = packet.updates();
+        assert_eq!(updates.len(), 3);
+        assert_eq!(updates[0], updates[2]);
+        assert!(updates[1].as_trade_update().is_none());
+    }
+
+    #[test]
+    fn a_heartbeat_needs_no_header() {
+        for payload in [
+            r#"{"packet_type":"Heartbeat"}"#,
+            r#"{"packetType":"heartbeat"}"#,
+        ] {
+            assert!(parse_venue_envelope(payload.as_bytes()).unwrap().is_none());
+            assert!(envelope_instrument(payload.as_bytes()).unwrap().is_none());
+        }
+    }
+
+    #[test]
+    fn rejects_malformed_envelopes() {
+        for payload in [
+            r#"{"exchange":"OKX","instrument":"BTCUSDT"}"#,
+            r#"{"instrument":"BTCUSDT","updates":[]}"#,
+            r#"{"exchange":"OKX","instrument":"BTCUSDT","received_ts_ns":null,"updates":[]}"#,
+            r#"{"exchange":"OKX","instrument":"BTCUSDT","received_ts_ns":-1,"updates":[]}"#,
+            r#"{"exchange":"OKX","instrument":"BTCUSDT","updates":[{"type":"MarketDataUpdate"}]}"#,
+            r#"{"exchange":"OKX","instrument":"BTCUSDT","updates":[{"type":"Nope"}]}"#,
+            r#"{"exchange":"OKX","instrument":"BTCUSDT","updates":[1]}"#,
+            "not json",
+        ] {
+            assert!(
+                parse_venue_envelope(payload.as_bytes()).is_err(),
+                "{payload}"
+            );
+        }
     }
 
     #[test]
