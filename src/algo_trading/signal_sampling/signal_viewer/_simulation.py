@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from bisect import bisect_left
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Collection, Mapping, Sequence
 import csv
 import json
 from pathlib import Path
@@ -323,100 +323,65 @@ def _simulation_fills_path(
 
 
 def _simulation_actions_from_csv(path: Path) -> list[JsonObject]:
-    with path.open(newline="", encoding="utf-8") as handle:
-        reader = csv.DictReader(handle)
-        fieldnames = set(reader.fieldnames or [])
-        missing = sorted(_SIMULATION_ACTION_REQUIRED_COLUMNS - fieldnames)
-        if missing:
-            missing_text = ", ".join(missing)
-            raise ValueError(f"simulation actions CSV missing columns: {missing_text}")
-
-        actions: list[JsonObject] = []
-        for row_number, row in enumerate(reader, start=2):
-            if not any(
-                (value or "").strip()
-                for value in row.values()
-                if value is not None
-            ):
-                continue
-            timestamp_ns = _parse_simulation_action_timestamp(
-                row.get("timestamp"),
-                path=path,
-                row_number=row_number,
-            )
-            action: JsonObject = {
-                "record_index": len(actions),
-                "timestamp_ns": timestamp_ns,
-                "timestamp": format_timestamp_ns(timestamp_ns),
-            }
-            for column, raw_value in row.items():
-                if column is None or column == "timestamp":
-                    continue
-                action[column] = _parse_simulation_action_value(
-                    column,
-                    raw_value,
-                    path=path,
-                    row_number=row_number,
-                )
-            actions.append(action)
-    return actions
+    return _read_simulation_csv(
+        path,
+        label="actions",
+        required=_SIMULATION_ACTION_REQUIRED_COLUMNS,
+        numeric=_SIMULATION_ACTION_NUMERIC_COLUMNS,
+        bools=_SIMULATION_ACTION_BOOL_COLUMNS,
+    )
 
 
 def _simulation_fills_from_csv(path: Path) -> list[JsonObject]:
-    with path.open(newline="", encoding="utf-8") as handle:
-        reader = csv.DictReader(handle)
-        fieldnames = set(reader.fieldnames or [])
-        missing = sorted(_SIMULATION_FILL_REQUIRED_COLUMNS - fieldnames)
-        if missing:
-            missing_text = ", ".join(missing)
-            raise ValueError(f"simulation fills CSV missing columns: {missing_text}")
-
-        fills: list[JsonObject] = []
-        for row_number, row in enumerate(reader, start=2):
-            if not any(
-                (value or "").strip()
-                for value in row.values()
-                if value is not None
-            ):
-                continue
-            response_type = (row.get("response_type") or "").strip()
-            if response_type and response_type != "fill":
-                continue
-            timestamp_ns = _parse_simulation_action_timestamp(
-                row.get("timestamp"),
-                path=path,
-                row_number=row_number,
-            )
-            fill: JsonObject = {
-                "record_index": len(fills),
-                "timestamp_ns": timestamp_ns,
-                "timestamp": format_timestamp_ns(timestamp_ns),
-            }
-            for column, raw_value in row.items():
-                if column is None or column == "timestamp":
-                    continue
-                fill[column] = _parse_simulation_fill_value(
-                    column,
-                    raw_value,
-                    path=path,
-                    row_number=row_number,
-                )
-            fills.append(fill)
-    return fills
+    return _read_simulation_csv(
+        path,
+        label="fills",
+        required=_SIMULATION_FILL_REQUIRED_COLUMNS,
+        numeric=_SIMULATION_FILL_NUMERIC_COLUMNS,
+        bools=_SIMULATION_FILL_BOOL_COLUMNS,
+        keep_response_type=lambda response_type: response_type in {"", "fill"},
+    )
 
 
 def _simulation_responses_from_csv(path: Path) -> list[JsonObject]:
+    return _read_simulation_csv(
+        path,
+        label="responses",
+        required=_SIMULATION_FILL_REQUIRED_COLUMNS,
+        numeric=_SIMULATION_FILL_NUMERIC_COLUMNS,
+        bools=_SIMULATION_FILL_BOOL_COLUMNS,
+        keep_response_type=lambda response_type: response_type
+        in _SIMULATION_RESPONSE_TYPES,
+        requires_response_type_column=True,
+    )
+
+
+def _read_simulation_csv(
+    path: Path,
+    *,
+    label: str,
+    required: Collection[str],
+    numeric: Collection[str],
+    bools: Collection[str],
+    keep_response_type: Callable[[str], bool] | None = None,
+    requires_response_type_column: bool = False,
+) -> list[JsonObject]:
+    """Read one simulation CSV into records, skipping blank rows and, when
+    `keep_response_type` is given, rows whose `response_type` it rejects.
+
+    With `requires_response_type_column`, a CSV without that column has no
+    records rather than being an error."""
     with path.open(newline="", encoding="utf-8") as handle:
         reader = csv.DictReader(handle)
         fieldnames = set(reader.fieldnames or [])
-        if "response_type" not in fieldnames:
+        if requires_response_type_column and "response_type" not in fieldnames:
             return []
-        missing = sorted(_SIMULATION_FILL_REQUIRED_COLUMNS - fieldnames)
+        missing = sorted(set(required) - fieldnames)
         if missing:
             missing_text = ", ".join(missing)
-            raise ValueError(f"simulation responses CSV missing columns: {missing_text}")
+            raise ValueError(f"simulation {label} CSV missing columns: {missing_text}")
 
-        responses: list[JsonObject] = []
+        records: list[JsonObject] = []
         for row_number, row in enumerate(reader, start=2):
             if not any(
                 (value or "").strip()
@@ -424,30 +389,33 @@ def _simulation_responses_from_csv(path: Path) -> list[JsonObject]:
                 if value is not None
             ):
                 continue
-            response_type = (row.get("response_type") or "").strip()
-            if response_type not in _SIMULATION_RESPONSE_TYPES:
+            if keep_response_type is not None and not keep_response_type(
+                (row.get("response_type") or "").strip()
+            ):
                 continue
             timestamp_ns = _parse_simulation_action_timestamp(
                 row.get("timestamp"),
                 path=path,
                 row_number=row_number,
             )
-            response: JsonObject = {
-                "record_index": len(responses),
+            record: JsonObject = {
+                "record_index": len(records),
                 "timestamp_ns": timestamp_ns,
                 "timestamp": format_timestamp_ns(timestamp_ns),
             }
             for column, raw_value in row.items():
                 if column is None or column == "timestamp":
                     continue
-                response[column] = _parse_simulation_fill_value(
+                record[column] = _parse_simulation_value(
                     column,
                     raw_value,
+                    numeric=numeric,
+                    bools=bools,
                     path=path,
                     row_number=row_number,
                 )
-            responses.append(response)
-    return responses
+            records.append(record)
+    return records
 
 
 def _parse_simulation_action_timestamp(
@@ -467,51 +435,26 @@ def _parse_simulation_action_timestamp(
         ) from exc
 
 
-def _parse_simulation_action_value(
+def _parse_simulation_value(
     column: str,
     raw_value: str | None,
     *,
+    numeric: Collection[str],
+    bools: Collection[str],
     path: Path,
     row_number: int,
 ) -> str | int | float | bool | None:
     raw = (raw_value or "").strip()
     if raw == "":
         return None
-    if column in _SIMULATION_ACTION_NUMERIC_COLUMNS:
+    if column in numeric:
         try:
             return float(raw)
         except ValueError as exc:
             raise ValueError(
                 f"{path}:{row_number}: invalid {column} value {raw!r}"
             ) from exc
-    if column in _SIMULATION_ACTION_BOOL_COLUMNS:
-        lowered = raw.lower()
-        if lowered == "true":
-            return True
-        if lowered == "false":
-            return False
-        raise ValueError(f"{path}:{row_number}: invalid {column} value {raw!r}")
-    return raw
-
-
-def _parse_simulation_fill_value(
-    column: str,
-    raw_value: str | None,
-    *,
-    path: Path,
-    row_number: int,
-) -> str | int | float | bool | None:
-    raw = (raw_value or "").strip()
-    if raw == "":
-        return None
-    if column in _SIMULATION_FILL_NUMERIC_COLUMNS:
-        try:
-            return float(raw)
-        except ValueError as exc:
-            raise ValueError(
-                f"{path}:{row_number}: invalid {column} value {raw!r}"
-            ) from exc
-    if column in _SIMULATION_FILL_BOOL_COLUMNS:
+    if column in bools:
         lowered = raw.lower()
         if lowered == "true":
             return True
