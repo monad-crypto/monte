@@ -580,22 +580,9 @@ impl<V: OnchainVenue> Engine<V> {
             // Only a block that goes out live is received: a catch-up or a
             // window re-fetched after a restart keeps its rows' null.
             let received_ns = self.live.then(|| self.receive_now());
-            let Self { venue, window, .. } = self;
-            for (index, mut row) in output.rows {
-                set_received_timestamp(&mut row, received_ns)?;
-                let key = &venue.markets()[index];
-                // Look up before inserting: `entry` would clone the key on
-                // every row, and this runs once per archived event. Measured
-                // at ~13ns against ~27ns for the entry form.
-                match window.markets.get_mut(&key.dir) {
-                    Some(buffered) => buffered.rows.push(row),
-                    None => {
-                        let mut buffered = MarketWindow::new(key.clone(), block.timestamp_ns);
-                        buffered.rows.push(row);
-                        window.markets.insert(key.dir.clone(), buffered);
-                    }
-                }
-            }
+            // Publish before buffering the block's rows: stamping and
+            // buffering every row is archive work the live feed should not
+            // wait on.
             if self.live && !output.live.is_empty() {
                 let mut by_market: BTreeMap<usize, Vec<_>> = BTreeMap::new();
                 for (index, update) in output.live {
@@ -613,6 +600,22 @@ impl<V: OnchainVenue> Engine<V> {
                         received_ns,
                         updates,
                     );
+                }
+            }
+            let Self { venue, window, .. } = self;
+            for (index, mut row) in output.rows {
+                set_received_timestamp(&mut row, received_ns)?;
+                let key = &venue.markets()[index];
+                // Look up before inserting: `entry` would clone the key on
+                // every row, and this runs once per archived event. Measured
+                // at ~13ns against ~27ns for the entry form.
+                match window.markets.get_mut(&key.dir) {
+                    Some(buffered) => buffered.rows.push(row),
+                    None => {
+                        let mut buffered = MarketWindow::new(key.clone(), block.timestamp_ns);
+                        buffered.rows.push(row);
+                        window.markets.insert(key.dir.clone(), buffered);
+                    }
                 }
             }
             self.last_block = block;
