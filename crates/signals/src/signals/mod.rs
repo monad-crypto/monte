@@ -2,6 +2,7 @@ mod accumulator;
 mod blockchain_attr;
 mod bollinger_band;
 mod book_field;
+mod book_price;
 mod cond;
 mod constant;
 mod ema;

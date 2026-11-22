@@ -28,107 +28,30 @@
 //!   priced at the limit price, matching `PriceForRestingQuantity`.
 
 use algo_mm_config::SignalConfig;
-use algo_mm_core::{InstrumentId, Side, SignalId};
-use algo_mm_feed::{Feed, FeedBookUpdate, FeedMultiLevelBookUpdate};
+use algo_mm_core::Side;
+use algo_mm_feed::Feed;
 
+use super::book_price::{BookPriceSignal, BookSidePricer, book_price_metric};
 use crate::{
-    BuildError, MutableSignalState, Signal, SignalContext, SignalUpdate, SignalValue,
-    optional_bool_param, optional_f64_param, required_f64_param, required_id,
-    required_string_param,
+    BuildError, Signal, SignalContext, optional_bool_param, optional_f64_param, required_f64_param,
 };
 
 #[derive(Clone, Debug)]
-struct PriceForNotionalSignal {
-    id: SignalId,
-    book_update_subscriptions: Vec<InstrumentId>,
+struct NotionalPricer {
     target_notional: f64,
-    metric: PriceForNotionalMetric,
     invalid_if_out_of_size: bool,
     max_depth_bps: Option<f64>,
-    value: SignalValue,
-    is_valid: bool,
-    dependencies: Vec<SignalId>,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum PriceForNotionalMetric {
-    Bid,
-    Ask,
-    Mean,
-}
-
-impl Signal for PriceForNotionalSignal {
-    fn id(&self) -> &SignalId {
-        &self.id
-    }
-
-    fn dependencies(&self) -> &[SignalId] {
-        &self.dependencies
-    }
-
-    fn book_update_subscriptions(&self) -> &[InstrumentId] {
-        &self.book_update_subscriptions
-    }
-
-    fn on_book_update(&mut self, ctx: &SignalContext, event: &FeedBookUpdate) -> SignalUpdate {
-        self.update_from_book(ctx, &event.feed)
-    }
-
-    fn on_multi_level_book_update(
-        &mut self,
-        ctx: &SignalContext,
-        event: &FeedMultiLevelBookUpdate,
-    ) -> SignalUpdate {
-        self.update_from_book(ctx, &event.feed)
-    }
-
-    fn value(&self) -> SignalValue {
-        self.value.clone()
-    }
-
-    fn is_valid(&self) -> bool {
-        self.is_valid
-    }
-}
-
-impl PriceForNotionalSignal {
-    fn update_from_book(&mut self, ctx: &SignalContext, feed: &Feed) -> SignalUpdate {
-        let bid_price = || {
-            ctx.price_for_notional(
-                feed,
-                Side::Buy,
-                self.target_notional,
-                self.invalid_if_out_of_size,
-                self.max_depth_bps,
-            )
-        };
-        let ask_price = || {
-            ctx.price_for_notional(
-                feed,
-                Side::Sell,
-                self.target_notional,
-                self.invalid_if_out_of_size,
-                self.max_depth_bps,
-            )
-        };
-        self.set_number_and_validity(match self.metric {
-            PriceForNotionalMetric::Bid => bid_price(),
-            PriceForNotionalMetric::Ask => ask_price(),
-            PriceForNotionalMetric::Mean => match (bid_price(), ask_price()) {
-                (Some(bid), Some(ask)) => Some((bid + ask) / 2.0),
-                _ => None,
-            },
-        })
-    }
-}
-
-impl MutableSignalState for PriceForNotionalSignal {
-    fn value_mut(&mut self) -> &mut SignalValue {
-        &mut self.value
-    }
-
-    fn valid_mut(&mut self) -> &mut bool {
-        &mut self.is_valid
+impl BookSidePricer for NotionalPricer {
+    fn price(&self, ctx: &SignalContext, feed: &Feed, side: Side) -> Option<f64> {
+        ctx.price_for_notional(
+            feed,
+            side,
+            self.target_notional,
+            self.invalid_if_out_of_size,
+            self.max_depth_bps,
+        )
     }
 }
 
@@ -143,7 +66,7 @@ pub(crate) fn build_price_for_notional_signal(
             message: "must be positive".to_owned(),
         });
     }
-    let metric = price_for_notional_metric(config)?;
+    let metric = book_price_metric(config)?;
     let invalid_if_out_of_size = optional_bool_param(config, "invalid_if_out_of_size", true)?;
     let max_depth_bps = optional_f64_param(config, "max_depth_bps")?;
     if max_depth_bps.is_some_and(|value| value < 0.0) {
@@ -154,45 +77,21 @@ pub(crate) fn build_price_for_notional_signal(
         });
     }
 
-    Ok(Box::new(PriceForNotionalSignal {
-        id: required_id(config)?,
-        book_update_subscriptions: vec![required_string_param(config, "instrument")?.into()],
-        target_notional,
+    Ok(Box::new(BookPriceSignal::build(
+        config,
         metric,
-        invalid_if_out_of_size,
-        max_depth_bps,
-        value: SignalValue::default(),
-        is_valid: false,
-        dependencies: Vec::new(),
-    }))
-}
-
-fn price_for_notional_metric(config: &SignalConfig) -> Result<PriceForNotionalMetric, BuildError> {
-    let Some(value) = config.params.get("metric") else {
-        return Ok(PriceForNotionalMetric::Mean);
-    };
-    let Some(metric) = value.as_str() else {
-        return Err(BuildError::InvalidField {
-            signal: config.id.clone(),
-            field: "metric".to_owned(),
-            message: "must be a string".to_owned(),
-        });
-    };
-    match metric {
-        "bid" => Ok(PriceForNotionalMetric::Bid),
-        "ask" => Ok(PriceForNotionalMetric::Ask),
-        "mean" => Ok(PriceForNotionalMetric::Mean),
-        _ => Err(BuildError::InvalidField {
-            signal: config.id.clone(),
-            field: "metric".to_owned(),
-            message: "must be 'bid', 'ask', or 'mean'".to_owned(),
-        }),
-    }
+        NotionalPricer {
+            target_notional,
+            invalid_if_out_of_size,
+            max_depth_bps,
+        },
+    )?))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use algo_mm_core::SignalId;
     use crate::{
         SignalGraph, SignalRegistry,
         test_support::{apply_book_from_levels, assert_signal_number_close, signal_config},

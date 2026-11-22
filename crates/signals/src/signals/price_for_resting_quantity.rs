@@ -21,114 +21,43 @@
 //!   displayed levels, remaining quantity is filled at the capped price.
 
 use algo_mm_config::SignalConfig;
-use algo_mm_core::{InstrumentId, Side, SignalId};
-use algo_mm_feed::{Feed, FeedBookUpdate, FeedMultiLevelBookUpdate};
+use algo_mm_core::Side;
+use algo_mm_feed::Feed;
 
+use super::book_price::{BookPriceSignal, BookSidePricer, book_price_metric};
 use crate::{
-    BuildError, MutableSignalState, Signal, SignalContext, SignalUpdate, SignalValue,
-    optional_f64_param, optional_usize_param, required_f64_param, required_id,
-    required_string_param,
+    BuildError, Signal, SignalContext, optional_f64_param, optional_usize_param, required_f64_param,
 };
 
 #[derive(Clone, Debug)]
-struct PriceForRestingQuantitySignal {
-    id: SignalId,
-    book_update_subscriptions: Vec<InstrumentId>,
-    metric: PriceForRestingQuantityMetric,
+struct RestingQuantityPricer {
     levels: usize,
     max_size: Option<f64>,
     max_depth_bps: f64,
-    value: SignalValue,
-    is_valid: bool,
-    dependencies: Vec<SignalId>,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum PriceForRestingQuantityMetric {
-    Bid,
-    Ask,
-    Mean,
-}
-
-impl Signal for PriceForRestingQuantitySignal {
-    fn id(&self) -> &SignalId {
-        &self.id
-    }
-
-    fn dependencies(&self) -> &[SignalId] {
-        &self.dependencies
-    }
-
-    fn book_update_subscriptions(&self) -> &[InstrumentId] {
-        &self.book_update_subscriptions
-    }
-
-    fn on_book_update(&mut self, ctx: &SignalContext, event: &FeedBookUpdate) -> SignalUpdate {
-        self.update_from_book(ctx, &event.feed)
-    }
-
-    fn on_multi_level_book_update(
-        &mut self,
-        ctx: &SignalContext,
-        event: &FeedMultiLevelBookUpdate,
-    ) -> SignalUpdate {
-        self.update_from_book(ctx, &event.feed)
-    }
-
-    fn value(&self) -> SignalValue {
-        self.value.clone()
-    }
-
-    fn is_valid(&self) -> bool {
-        self.is_valid
-    }
-}
-
-impl PriceForRestingQuantitySignal {
-    fn update_from_book(&mut self, ctx: &SignalContext, feed: &Feed) -> SignalUpdate {
-        let bid_price = || {
-            ctx.price_for_resting_quantity(
-                feed,
-                Side::Sell,
-                self.levels,
-                self.max_size,
-                self.max_depth_bps,
-            )
+impl BookSidePricer for RestingQuantityPricer {
+    /// The bid prices a sale of the quantity resting on the asks, and the ask
+    /// a purchase of the quantity resting on the bids.
+    fn price(&self, ctx: &SignalContext, feed: &Feed, side: Side) -> Option<f64> {
+        let resting_side = match side {
+            Side::Buy => Side::Sell,
+            Side::Sell => Side::Buy,
         };
-        let ask_price = || {
-            ctx.price_for_resting_quantity(
-                feed,
-                Side::Buy,
-                self.levels,
-                self.max_size,
-                self.max_depth_bps,
-            )
-        };
-        self.set_number_and_validity(match self.metric {
-            PriceForRestingQuantityMetric::Bid => bid_price(),
-            PriceForRestingQuantityMetric::Ask => ask_price(),
-            PriceForRestingQuantityMetric::Mean => match (bid_price(), ask_price()) {
-                (Some(bid), Some(ask)) => Some((bid + ask) / 2.0),
-                _ => None,
-            },
-        })
-    }
-}
-
-impl MutableSignalState for PriceForRestingQuantitySignal {
-    fn value_mut(&mut self) -> &mut SignalValue {
-        &mut self.value
-    }
-
-    fn valid_mut(&mut self) -> &mut bool {
-        &mut self.is_valid
+        ctx.price_for_resting_quantity(
+            feed,
+            resting_side,
+            self.levels,
+            self.max_size,
+            self.max_depth_bps,
+        )
     }
 }
 
 pub(crate) fn build_price_for_resting_quantity_signal(
     config: &SignalConfig,
 ) -> Result<Box<dyn Signal>, BuildError> {
-    let metric = price_for_resting_quantity_metric(config)?;
+    let metric = book_price_metric(config)?;
     let levels = optional_usize_param(config, "levels", 1)?;
     if levels == 0 {
         return Err(BuildError::InvalidField {
@@ -154,47 +83,21 @@ pub(crate) fn build_price_for_resting_quantity_signal(
         });
     }
 
-    Ok(Box::new(PriceForRestingQuantitySignal {
-        id: required_id(config)?,
-        book_update_subscriptions: vec![required_string_param(config, "instrument")?.into()],
+    Ok(Box::new(BookPriceSignal::build(
+        config,
         metric,
-        levels,
-        max_size,
-        max_depth_bps,
-        value: SignalValue::default(),
-        is_valid: false,
-        dependencies: Vec::new(),
-    }))
-}
-
-fn price_for_resting_quantity_metric(
-    config: &SignalConfig,
-) -> Result<PriceForRestingQuantityMetric, BuildError> {
-    let Some(value) = config.params.get("metric") else {
-        return Ok(PriceForRestingQuantityMetric::Mean);
-    };
-    let Some(metric) = value.as_str() else {
-        return Err(BuildError::InvalidField {
-            signal: config.id.clone(),
-            field: "metric".to_owned(),
-            message: "must be a string".to_owned(),
-        });
-    };
-    match metric {
-        "bid" => Ok(PriceForRestingQuantityMetric::Bid),
-        "ask" => Ok(PriceForRestingQuantityMetric::Ask),
-        "mean" => Ok(PriceForRestingQuantityMetric::Mean),
-        _ => Err(BuildError::InvalidField {
-            signal: config.id.clone(),
-            field: "metric".to_owned(),
-            message: "must be 'bid', 'ask', or 'mean'".to_owned(),
-        }),
-    }
+        RestingQuantityPricer {
+            levels,
+            max_size,
+            max_depth_bps,
+        },
+    )?))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use algo_mm_core::SignalId;
     use crate::{
         SignalGraph, SignalRegistry,
         test_support::{apply_book_from_levels, assert_signal_number_close, signal_config},
