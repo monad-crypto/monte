@@ -75,12 +75,12 @@ PYTHONPATH=src python3 scripts/deployment/hosts.py \
 - Recording does not need NATS: recorders publish the live stream best-effort,
   logging failed connects, and keep writing segments without it. Trading and
   LiveViewer do.
-- The helper writes `/etc/nats-server.conf` (`127.0.0.1:4222` and an 8 MB
-  `max_payload`, as production runs, instead of the 1 MB default) only while
-  the file is still the package's stock config. A re-run never restarts a
-  running NATS server, and a config you have edited is left alone. Production
-  also sets a monitoring endpoint and `GOMAXPROCS`, which the helper does not
-  write: see [NATS Server](nats-server.md).
+- The helper writes `/etc/nats-server.conf` (`127.0.0.1:4222`, an 8 MB
+  `max_payload` instead of the 1 MB default, and a monitoring endpoint on
+  `127.0.0.1:8222`) only while the file is still the package's stock config,
+  and a `GOMAXPROCS=2` drop-in only where there is none. A re-run never
+  restarts a running NATS server, and a config you have edited is left
+  alone. Why each setting is there: [NATS Server](nats-server.md).
 - Without object storage, research replays on this host. Disable the upload
   and manifest-export timers rather than leave them failing:
   `systemctl disable --now algo-mm-catalog-upload.timer algo-mm-manifest-export.timer`.

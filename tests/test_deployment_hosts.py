@@ -111,13 +111,20 @@ class DeploymentHostsTests(unittest.TestCase):
         )
         self.assertIn("/data/catalog", bootstrap)
         self.assertIn("/data/algo-mm-segment-spool", bootstrap)
-        # NATS carries the live stream. Its config is written only while it is
-        # the package's stock file, so a re-run never restarts a running server.
+        # NATS carries the live stream. Its GOMAXPROCS drop-in is written only
+        # where there is none, and its config only while it is the package's
+        # stock file, so a re-run never restarts a running server.
         self.assertIn("nats-server", bootstrap.split("apt-get install -y", 1)[1].split(")", 1)[0])
         self.assertIn(
             "dpkg -s nats-server >/dev/null && "
+            "if [ ! -e /etc/systemd/system/nats-server.service.d/gomaxprocs.conf ]; then "
+            "install -d -m 0755 /etc/systemd/system/nats-server.service.d && "
+            "printf %s '[Service]\nEnvironment=GOMAXPROCS=2\n' | "
+            "tee /etc/systemd/system/nats-server.service.d/gomaxprocs.conf >/dev/null && "
+            "systemctl daemon-reload; fi && "
             "if ! dpkg -V nats-server | grep -q ' /etc/nats-server.conf$'; then "
-            "printf %s 'host: 127.0.0.1\nport: 4222\nmax_payload: 8MB\n' | tee /etc/nats-server.conf >/dev/null && "
+            "printf %s 'host: 127.0.0.1\nport: 4222\nmax_payload: 8MB\nhttp: 127.0.0.1:8222\n' | "
+            "tee /etc/nats-server.conf >/dev/null && "
             "systemctl restart nats-server; fi && systemctl enable --now nats-server",
             bootstrap,
         )

@@ -3,9 +3,10 @@
 - **One NATS server carries the live stream** on `127.0.0.1:4222`:
   recorders publish to it, and strategy processes and LiveViewer subscribe.
   Its config is `/etc/nats-server.conf`.
-- **Production adds two settings the deployment helper does not write:**
-  a monitoring endpoint on `127.0.0.1:8222`, and `GOMAXPROCS=2` in a systemd
-  drop-in. Apply both by hand on a new host.
+- **Two settings beyond the package's defaults:** a monitoring endpoint on
+  `127.0.0.1:8222`, and `GOMAXPROCS=2` in a systemd drop-in. The deployment
+  helper writes both on a new host. On a host whose config was edited, add
+  the endpoint by hand.
 - **`GOMAXPROCS=2` cuts delivery tails when recorders publish bursts.** The
   server holds a subscriber's outbound data while any publisher is still
   parsing what it read. With a thread per core, it can hold a burst for
@@ -48,9 +49,9 @@ max_payload: 8MB
 http: 127.0.0.1:8222
 ```
 
-- The [deployment helper](deployment.md#minimal-deployment) writes the
-  first three lines, and only while the file is still the package's stock
-  config. Add the `http` line by hand.
+- The [deployment helper](deployment.md#minimal-deployment) writes this
+  file only while it is still the package's stock config. On a host whose
+  config was edited, add the `http` line by hand and restart.
 - Keep `host` and the monitoring address on `127.0.0.1`. Nothing off the host
   needs either.
 
@@ -67,7 +68,9 @@ Anyone with a shell on the host can read it.
 
 ### GOMAXPROCS
 
-A systemd drop-in sets it:
+A systemd drop-in sets it. The deployment helper writes it where there is
+none, then reloads systemd without restarting a running server, so a server
+already running picks it up at its next restart. By hand:
 
 ```sh
 sudo mkdir -p /etc/systemd/system/nats-server.service.d
@@ -85,9 +88,9 @@ Why it helps: [Delivery Latency](#delivery-latency).
 
 ## Restarting
 
-Changing either setting takes a restart, as does any change to the config
-file: `systemctl reload` logs `config reload not supported for HTTPPort`
-and keeps the old settings.
+Changing either setting takes a restart. `systemctl reload` does not apply
+them: Go reads `GOMAXPROCS` only at process start, and nats-server logs
+`config reload not supported for HTTPPort` and keeps its old settings.
 
 A restart closes every connection:
 
