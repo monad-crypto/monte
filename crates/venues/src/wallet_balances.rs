@@ -3,7 +3,8 @@
 use crate::evm::{
     EvmError,
     abi::{Word, address_word, encode_call, uint_word},
-    hex::{hex_data, parse_address},
+    hex::{address_hex, parse_address},
+    market_definition::{self, NATIVE_DECIMALS, NATIVE_SYMBOL, decode_string},
     rpc::JsonRpc,
 };
 use num_bigint::{BigInt, BigUint, Sign};
@@ -208,7 +209,7 @@ impl BalanceReader {
             return Ok(None);
         };
         let wei = rpc.hex_u128("eth_getBalance", serde_json::json!([self.owner, "latest"]))?;
-        decimal_amount(BigUint::from(wei), 18).map(Some)
+        decimal_amount(BigUint::from(wei), NATIVE_DECIMALS).map(Some)
     }
 
     fn call(&self, contract: &str, signature: &str, args: &[Word]) -> Result<Vec<u8>> {
@@ -222,30 +223,17 @@ impl BalanceReader {
     }
     fn symbol(&self, token: &str) -> Result<String> {
         if parse_address(token)? == [0; 20] {
-            return Ok("MON".into());
+            return Ok(NATIVE_SYMBOL.into());
         }
-        let bytes = self.call(token, "symbol()", &[])?;
-        let text = if bytes.len() == 32 {
-            bytes.as_slice()
-        } else {
-            let offset = small_uint(word(&bytes, 0)?)? as usize;
-            let length_word = bytes
-                .get(offset..offset + 32)
-                .ok_or_else(|| EvmError::new("Invalid token symbol"))?;
-            let length = small_uint(length_word)? as usize;
-            bytes
-                .get(offset + 32..offset + 32 + length)
-                .ok_or_else(|| EvmError::new("Invalid token symbol"))?
-        };
-        String::from_utf8(text.iter().copied().take_while(|b| *b != 0).collect())
-            .map_err(|_| EvmError::new("Invalid token symbol"))
+        decode_string(&self.call(token, "symbol()", &[])?)
+            .map_err(|error| EvmError::new(format!("Invalid token symbol: {error}")))
     }
     fn token_balance(&self, token: &str, raw: &[u8], kind: &str) -> Result<WalletBalance> {
         self.token_amount(token, BigUint::from_bytes_be(word(raw, 0)?), kind)
     }
     fn token_amount(&self, token: &str, raw: BigUint, kind: &str) -> Result<WalletBalance> {
         let decimals = if parse_address(token)? == [0; 20] {
-            18
+            NATIVE_DECIMALS
         } else {
             small_uint(word(&self.call(token, "decimals()", &[])?, 0)?)?
         };
@@ -263,7 +251,9 @@ fn word(bytes: &[u8], index: usize) -> Result<&[u8]> {
         .ok_or_else(|| EvmError::new("Balance response ABI mismatch"))
 }
 fn word_address(bytes: &[u8], index: usize) -> Result<String> {
-    Ok(hex_data(&word(bytes, index)?[12..]))
+    market_definition::word_address(bytes, index, "address")
+        .map(|address| address_hex(&address))
+        .map_err(|error| EvmError::new(format!("Balance response {error}")))
 }
 fn small_uint(word: &[u8]) -> Result<u32> {
     if word.len() != 32 || word[..28].iter().any(|b| *b != 0) {
@@ -366,6 +356,7 @@ fn hello_balances(response: &Value, native_id: &str) -> Result<Vec<WalletBalance
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::evm::hex::hex_data;
     use serde_json::json;
 
     #[test]
