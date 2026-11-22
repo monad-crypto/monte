@@ -2,9 +2,10 @@
 //! views, and the instrument ID every installation gives it.
 //!
 //! A host names a market by its OrderBook address. Everything else is read
-//! from the chain: the scales from `getMarketParams`, `baseSizeMultiplier`,
-//! and `passiveSpreadTicks`, and the tokens from `baseToken` and
-//! `quoteToken`, with their own `symbol()` and `decimals()`.
+//! from the chain: the scales and minimum order value from
+//! `getMarketParams`, `baseSizeMultiplier`, and `passiveSpreadTicks`, and the
+//! tokens from `baseToken` and `quoteToken`, with their own `symbol()` and
+//! `decimals()`.
 //!
 //! The naming rule is base token symbol, quote token symbol, each uppercased
 //! with only ASCII letters and digits kept: `XAUt0`/`USDC` is `XAUT0USDC`.
@@ -53,6 +54,10 @@ pub struct MarketDefinition {
     pub tick_size: u64,
     /// Ticks between a passive band's bid and ask.
     pub passive_spread_ticks: u64,
+    /// Quote atoms an order must be worth at least. Decimal string: it is a
+    /// `uint256`. Absent from segments recorded before it was written.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub min_quote_notional: Option<String>,
 }
 
 impl MarketDefinition {
@@ -132,6 +137,7 @@ pub fn resolve(market_address: &str, chain: &ChainMarket) -> Result<MarketDefini
         size_precision: params.size_precision.to_string(),
         tick_size,
         passive_spread_ticks,
+        min_quote_notional: Some(params.min_quote_notional.to_string()),
     })
 }
 

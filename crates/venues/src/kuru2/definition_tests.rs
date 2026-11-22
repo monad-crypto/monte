@@ -235,12 +235,26 @@ fn a_definition_is_read_from_the_market_views() {
             size_precision: "10000000000".to_owned(),
             tick_size: 100,
             passive_spread_ticks: 100,
+            min_quote_notional: Some("10000000".to_owned()),
         }
     );
     let cbbtc = block_on(fetch_definition(&views, CBBTC_USDC)).unwrap();
     assert_eq!(cbbtc.instrument, "KURU2.CBBTCUSDC");
     assert_eq!(cbbtc.base, "cbBTC");
     assert_eq!(cbbtc.base_decimals, 8);
+}
+
+/// Segments recorded before the minimum order value was written carry no
+/// `min_quote_notional`: their definitions still parse, and write back the
+/// same JSON.
+#[test]
+fn a_definition_recorded_without_its_minimum_still_reads() {
+    let mut definition = block_on(fetch_definition(&recorded(), MON_USDC)).unwrap();
+    definition.min_quote_notional = None;
+    let json = serde_json::to_string(&definition).unwrap();
+    assert!(!json.contains("min_quote_notional"), "{json}");
+    let read: MarketDefinition = serde_json::from_str(&json).unwrap();
+    assert_eq!(read, definition);
 }
 
 #[test]
