@@ -1,15 +1,19 @@
 //! HelloTrade recorder latency, receive to publish, the way the live stream
 //! reports it: `published_ts_ns - received_ts_ns` of every envelope. The
 //! recorded session fixture's market data, repeated, goes through the real
-//! recording one message per millisecond, stamped as received when handed
-//! over. Run with
+//! recording one message per millisecond, with zstd-19 archives and the live
+//! loop's flush every five seconds. Each message counts as received when it
+//! was due, so one held up behind archive work on the recorder thread counts
+//! the wait, as a frame left in the socket would. Run with
 //! `cargo test -p algo-mm-market-data --release hellotrade_recorder_latency -- --ignored --nocapture`.
 use super::tests::fixture_markets;
 use super::*;
 use crate::latency_bench::{bench_vars, fake_nats, report};
 use crate::test_env::with_env;
 
-const PASSES: usize = 20;
+/// Twelve seconds of messages: two of the live loop's flushes.
+const MESSAGES: usize = 12_000;
+const FLUSH_EVERY: usize = 5_000;
 
 #[test]
 #[ignore = "benchmark"]
@@ -21,18 +25,22 @@ fn hellotrade_recorder_latency() {
         .collect();
     let (nats_url, latencies) = fake_nats();
     let root = env::temp_dir().join(format!("hellotrade-latency-bench-{}", std::process::id()));
-    let mut sent = 0;
     with_env(&bench_vars(&nats_url), || {
         let mut recording = Recording::new(&fixture_markets(), root.clone(), 900, false).unwrap();
-        for _ in 0..PASSES {
-            for message in &messages {
-                std::thread::sleep(std::time::Duration::from_millis(1));
-                recording.on_message(message.clone(), now_ns()).unwrap();
-                sent += 1;
+        let (start, start_ns) = (std::time::Instant::now(), now_ns());
+        for (index, message) in messages.iter().cycle().take(MESSAGES).enumerate() {
+            let due = std::time::Duration::from_millis(index as u64 + 1);
+            if let Some(wait) = due.checked_sub(start.elapsed()) {
+                std::thread::sleep(wait);
+            }
+            let due_ns = start_ns + due.as_nanos() as i64;
+            recording.on_message(message.clone(), due_ns).unwrap();
+            if (index + 1) % FLUSH_EVERY == 0 {
+                recording.flush(now_ns()).unwrap();
             }
         }
         recording.close().unwrap();
     });
     let _ = std::fs::remove_dir_all(&root);
-    report(sent, &latencies);
+    report(MESSAGES, &latencies);
 }
