@@ -1281,3 +1281,6 @@ mod tests {
 mod priority_tests;
 
 mod nats;
+
+#[cfg(test)]
+mod encode_bench;
