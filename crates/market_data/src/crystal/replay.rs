@@ -11,7 +11,6 @@ use super::store::{
     StoredEvent, StoredSnapshot, from_stored_event, incremental_partition_root, read_snapshot_file,
     snapshot_partition_root,
 };
-use crate::avro_files::discover_avro_files_at_or_before;
 use crate::replay::continuation::ReplayContinuation;
 use crate::replay::onchain::{OnchainReplay, Seeded, load_packets};
 use crate::replay::recorded_markets::{RecordedMarket, recorded_market};
@@ -148,23 +147,12 @@ impl CrystalHistoricalSource {
 }
 
 fn latest_snapshot(root: &Path, address: &str, target_ns: i64) -> Result<Option<StoredSnapshot>> {
-    let partition_root = snapshot_partition_root(root, address);
-    for path in discover_avro_files_at_or_before(&partition_root, target_ns)? {
-        let mut best: Option<StoredSnapshot> = None;
-        for snapshot in read_snapshot_file(&path)? {
-            if snapshot.snapshot_timestamp_ns <= target_ns
-                && best
-                    .as_ref()
-                    .is_none_or(|b| snapshot.snapshot_timestamp_ns >= b.snapshot_timestamp_ns)
-            {
-                best = Some(snapshot);
-            }
-        }
-        if best.is_some() {
-            return Ok(best);
-        }
-    }
-    Ok(None)
+    crate::onchain::files::newest_snapshot_at_or_before(
+        &snapshot_partition_root(root, address),
+        target_ns,
+        read_snapshot_file,
+        |snapshot| snapshot.snapshot_timestamp_ns,
+    )
 }
 
 /// A stored snapshot's orders with raw sizes, in stored (queue) order.

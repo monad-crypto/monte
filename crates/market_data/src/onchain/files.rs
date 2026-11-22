@@ -17,6 +17,28 @@ pub(crate) fn codec_from_env() -> Result<Codec> {
     Ok(crate::recorder_common::AvroCodecChoice::from_env()?.codec())
 }
 
+/// The newest snapshot at or before `target_ns` in the snapshot stream at
+/// `partition`, which is where both recording and replay resume a book
+/// from. Files come back newest first, so the first one holding a snapshot
+/// in range has the answer; of equal timestamps, the last stored wins.
+pub(crate) fn newest_snapshot_at_or_before<S>(
+    partition: &Path,
+    target_ns: i64,
+    read_file: impl Fn(&Path) -> Result<Vec<S>>,
+    snapshot_timestamp_ns: impl Fn(&S) -> i64,
+) -> Result<Option<S>> {
+    for path in crate::avro_files::discover_avro_files_at_or_before(partition, target_ns)? {
+        let newest = read_file(&path)?
+            .into_iter()
+            .filter(|snapshot| snapshot_timestamp_ns(snapshot) <= target_ns)
+            .max_by_key(|snapshot| snapshot_timestamp_ns(snapshot));
+        if newest.is_some() {
+            return Ok(newest);
+        }
+    }
+    Ok(None)
+}
+
 /// One file to publish: `<market_dir>/YYYY/MM/DD/<start_ns>_<end_ns>.avro`.
 pub(crate) struct WindowFile<'a> {
     pub market_dir: PathBuf,

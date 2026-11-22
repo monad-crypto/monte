@@ -337,25 +337,18 @@ fn read_rows<T: for<'de> Deserialize<'de>>(path: &Path, label: &str) -> Result<V
     crate::avro_decode::read_all(path).with_context(|| format!("invalid {label}"))
 }
 
-/// `market_address`'s newest archived snapshot at or before `target_ns`, which
-/// is where both recording and replay resume the book from. Files come back
-/// newest first, so the first one holding a snapshot in range has the answer.
+/// `market_address`'s newest archived snapshot at or before `target_ns`.
 pub(crate) fn newest_snapshot_at_or_before(
     root: &Path,
     market_address: &str,
     target_ns: i64,
 ) -> Result<Option<StoredSnapshot>> {
-    let partition = snapshot_partition_root(root, market_address);
-    for path in crate::avro_files::discover_avro_files_at_or_before(&partition, target_ns)? {
-        let newest = read_snapshot_file(&path)?
-            .into_iter()
-            .filter(|snapshot| snapshot.snapshot_timestamp_ns <= target_ns)
-            .max_by_key(|snapshot| snapshot.snapshot_timestamp_ns);
-        if newest.is_some() {
-            return Ok(newest);
-        }
-    }
-    Ok(None)
+    crate::onchain::files::newest_snapshot_at_or_before(
+        &snapshot_partition_root(root, market_address),
+        target_ns,
+        read_snapshot_file,
+        |snapshot| snapshot.snapshot_timestamp_ns,
+    )
 }
 
 #[cfg(test)]
