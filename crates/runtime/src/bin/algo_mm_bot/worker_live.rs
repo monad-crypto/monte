@@ -15,13 +15,14 @@ pub(super) fn worker_live_runtime(
     sink: RuntimePostTradeSink,
     prod_strategy_id: u64,
 ) -> Result<LiveRuntime<WorkerLiveExecutionVenue>, CliError> {
-    let (venue, grace) = build_worker_live_venue(config)?;
+    let (venue, grace, order_rules) = build_worker_live_venue(config)?;
     let starting_positions = venue_starting_positions(config).map_err(CliError::Live)?;
     let engine = build_strategy_engine_starting_at(
         config,
         &SignalRegistry::with_builtins(),
         prod_strategy_id,
         starting_positions,
+        order_rules,
     )?;
     LiveRuntime::new(StrategyRunner::new(engine, venue, sink), config, grace)
 }

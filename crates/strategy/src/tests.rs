@@ -1593,6 +1593,40 @@ fn a_non_finite_starting_position_is_rejected() {
     ));
 }
 
+/// A configured order size is sent as it is, never rounded, so one off the
+/// venue's size grid fails the build instead of every order.
+#[test]
+fn a_configured_quantity_off_the_venue_grid_is_refused() {
+    let config = starting_position_config(&[quoter_config_json("Quoter:kuru", "KURU1.MONUSDC")]);
+    let rules = |size_units| algo_mm_actors::OrderSizeRules {
+        size_units: Some(size_units),
+        min_notional: 0.0,
+    };
+
+    let on_grid = RuntimeBuildOptions::new(0.01).with_order_rules("KURU1.MONUSDC", rules(1.0));
+    let runtime = StrategyRuntime::from_config(&config, &on_grid).unwrap();
+    assert_eq!(runtime.actors()[0].order_rules, rules(1.0));
+
+    // 1000 is not a whole number of 3-unit lots, nor at least one 1e4 lot.
+    for size_units in [1.0 / 3.0, 1e-4] {
+        let off_grid =
+            RuntimeBuildOptions::new(0.01).with_order_rules("KURU1.MONUSDC", rules(size_units));
+        let error = StrategyRuntime::from_config(&config, &off_grid)
+            .err()
+            .unwrap();
+        assert!(
+            matches!(
+                error,
+                StrategyBuildError::InvalidField {
+                    field: "quantity",
+                    ..
+                }
+            ),
+            "{error}"
+        );
+    }
+}
+
 fn quoter_levels_config(levels: &str) -> StrategyConfig {
     let quoter = quoter_config_json("Quoter:levels", "KURU1.MONUSDC").replace(
         "\"prop_maintain\": 0.3",

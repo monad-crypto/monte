@@ -3,6 +3,7 @@
 use super::live::{LiveRunner, LiveRuntime, LiveVenue};
 use super::*;
 use algo_mm_execution::LiveOrder;
+use algo_mm_runtime::order_rules::kuru2_order_rules;
 use algo_mm_runtime::venue_position::venue_starting_positions;
 use algo_mm_runtime::{
     Kuru2PassiveFill, build_guarded_kuru_runner_starting_at, has_kuru2_fill_of,
@@ -108,6 +109,7 @@ fn build_kuru_live_runtime(
     // Read once the startup cancels have left nothing resting, so no fill
     // moves the account before the first quote.
     let starting_positions = venue_starting_positions(config).map_err(CliError::Live)?;
+    let order_rules = kuru2_order_rules(&params);
     let onchain_client = KuruAsyncExecutionClient::new(tx_client, params);
     let runner = build_guarded_kuru_runner_starting_at(
         config,
@@ -116,6 +118,7 @@ fn build_kuru_live_runtime(
         &signal_registry,
         prod_strategy_id,
         starting_positions,
+        order_rules,
     )?;
     let runner = StrategyRunner::new(
         runner.engine,

@@ -1,4 +1,4 @@
-pub use algo_mm_actors::StrategyMode;
+pub use algo_mm_actors::{OrderSizeRules, StrategyMode};
 mod cancel_identifier;
 mod cancel_recovery;
 pub mod engine;

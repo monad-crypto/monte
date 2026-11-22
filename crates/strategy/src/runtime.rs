@@ -4,7 +4,8 @@ use crate::{
 };
 use algo_mm_actors::{
     Actor, ActorContext, ActorOrderEvent, ActorOrderEventKind, ActorOrderStatus, InFlightIoc,
-    OrderIntent, QuoterPriceChangeMode, RestingOrder, StrategyMode, preferred_resting_order,
+    OrderIntent, OrderSizeRules, QuoterPriceChangeMode, RestingOrder, StrategyMode,
+    preferred_resting_order,
 };
 use algo_mm_config::{
     ActorConfig, GlobalPositionProjectorConfig, PnlMonitorParams, StrategyConfig,
@@ -21,6 +22,7 @@ pub struct ActorSlot {
     pub valuation: SignalId,
     pub instrument: InstrumentId,
     pub tick_size: f64,
+    pub order_rules: OrderSizeRules,
     pub resting_orders: Vec<RestingOrder>,
     pub in_flight_ioc: InFlightIoc,
     pub can_cancel_pending_submit: bool,
@@ -41,6 +43,7 @@ impl ActorSlot {
             valuation: valuation.into(),
             instrument: instrument.into(),
             tick_size,
+            order_rules: OrderSizeRules::default(),
             resting_orders: Vec::new(),
             in_flight_ioc: InFlightIoc::default(),
             can_cancel_pending_submit: true,
@@ -51,6 +54,11 @@ impl ActorSlot {
 
     pub fn with_actor_type(mut self, actor_type: impl Into<String>) -> Self {
         self.actor_type = actor_type.into();
+        self
+    }
+
+    pub fn with_order_rules(mut self, order_rules: OrderSizeRules) -> Self {
+        self.order_rules = order_rules;
         self
     }
 
@@ -148,6 +156,9 @@ pub struct RuntimeBuildOptions {
     pub prod_strategy_id: u64,
     pub default_tick_size: f64,
     pub tick_sizes: BTreeMap<InstrumentId, f64>,
+    /// Each instrument's venue size rules, which live trading reads from the
+    /// venue at startup. An unlisted instrument has none.
+    pub order_rules: BTreeMap<InstrumentId, OrderSizeRules>,
     pub default_cancel_identifier: CancelOrderIdentifier,
     pub cancel_identifiers: BTreeMap<InstrumentId, CancelOrderIdentifier>,
     pub submit_reject_policy: Option<SubmitRejectPolicyConfig>,
@@ -164,6 +175,7 @@ impl RuntimeBuildOptions {
             prod_strategy_id: 0,
             default_tick_size,
             tick_sizes: BTreeMap::new(),
+            order_rules: BTreeMap::new(),
             default_cancel_identifier: CancelOrderIdentifier::default(),
             cancel_identifiers: BTreeMap::new(),
             submit_reject_policy: Some(SubmitRejectPolicyConfig::minimal_live()),
@@ -184,6 +196,22 @@ impl RuntimeBuildOptions {
     pub fn with_tick_size(mut self, instrument: impl Into<InstrumentId>, tick_size: f64) -> Self {
         self.tick_sizes.insert(instrument.into(), tick_size);
         self
+    }
+
+    pub fn with_order_rules(
+        mut self,
+        instrument: impl Into<InstrumentId>,
+        order_rules: OrderSizeRules,
+    ) -> Self {
+        self.order_rules.insert(instrument.into(), order_rules);
+        self
+    }
+
+    fn order_rules_for(&self, instrument: &InstrumentId) -> OrderSizeRules {
+        self.order_rules
+            .get(instrument)
+            .copied()
+            .unwrap_or_default()
     }
 
     pub fn with_cancel_identifier(mut self, cancel_identifier: CancelOrderIdentifier) -> Self {
@@ -547,6 +575,7 @@ impl StrategyRuntime {
                 fair_value,
                 book: book.clone(),
                 tick_size: slot.tick_size,
+                order_rules: slot.order_rules,
                 can_cancel_pending_submit: slot.can_cancel_pending_submit,
                 resting_orders: slot.resting_orders.clone(),
                 in_flight_ioc: slot.in_flight_ioc,
@@ -835,6 +864,19 @@ fn build_actor_slot(
         optional_actor_global_projector_ref(config, index, global_projectors)?;
     let params = actor_params(config, &actor_type, actor_id, instrument.clone(), index)?;
     let tick_size = options.tick_size_for(&instrument)?;
+    let order_rules = options.order_rules_for(&instrument);
+    // A configured size is sent as it is, so it must be one the venue takes.
+    if !order_rules.is_on_grid(params.quantity) {
+        return Err(StrategyBuildError::InvalidField {
+            owner,
+            field: "quantity",
+            message: format!(
+                "{} is not a whole number of {instrument}'s size units of {}",
+                params.quantity,
+                order_rules.size_units.map_or(0.0, |units| 1.0 / units)
+            ),
+        });
+    }
 
     let actor: Box<dyn Actor> = match actor_type.as_str() {
         "Quoter" => {
@@ -859,8 +901,9 @@ fn build_actor_slot(
         }
     };
 
-    let mut slot =
-        ActorSlot::new(actor, valuation, instrument, tick_size).with_actor_type(actor_type);
+    let mut slot = ActorSlot::new(actor, valuation, instrument, tick_size)
+        .with_actor_type(actor_type)
+        .with_order_rules(order_rules);
     slot.can_cancel_pending_submit = options
         .cancel_identifier_for(&slot.instrument)
         .can_cancel_pending_submit();

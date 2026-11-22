@@ -166,7 +166,9 @@ resubmitting the outermost order:
 
 ### Ladder rules
 
-- **`ReducePosition`:** every level rests `min(quantity, abs(position))`. The
+- **`ReducePosition`:** every level rests `min(quantity, abs(position))`, on
+  the venue's size grid (see [Actors](README.md)), and a level worth less
+  than the venue's minimum order is left out. The
   whole ladder can exceed the position, but levels at separate prices rarely
   all fill, so it is left intact rather than split.
 - **`cancel_then_submit`** submits only once no cancel on that side is in

@@ -19,7 +19,7 @@
 use algo_mm_core::Side;
 
 use super::{QuoterPriceChangeMode, active_replacement_status, improves_quote, nearly_equal};
-use crate::helpers::{clipped_quantity, edge_bps};
+use crate::helpers::{edge_bps, order_quantity};
 use crate::{
     Actor, ActorContext, ActorOrderEvent, ActorOrderEventKind, ActorOrderStatus, OrderIntent,
     Quoter, RestingOrder,
@@ -158,7 +158,9 @@ impl Quoter {
 
     /// The ladder, innermost level first. Every level rests the same
     /// quantity, which in `ReducePosition` is clipped to the position being
-    /// reduced, as a single-level Quoter clips its one order.
+    /// reduced and put on the venue's size grid, as a single-level Quoter
+    /// sizes its one order. A level worth less than the venue's minimum is
+    /// left out.
     fn desired_levels(
         &self,
         ctx: &ActorContext,
@@ -166,11 +168,12 @@ impl Quoter {
         raw_price: f64,
         submit_edge_bps: f64,
     ) -> Vec<Level> {
-        let quantity = clipped_quantity(
+        let quantity = order_quantity(
             side,
             self.params.quantity,
             ctx.mode,
             ctx.instrument_position,
+            &ctx.order_rules,
         );
         if quantity <= 0.0 {
             return Vec::new();
@@ -190,6 +193,8 @@ impl Quoter {
                 let price = (inner_index + outward * level as f64) * spacing;
                 (price > 0.0).then_some(Level { price, quantity })
             })
+            // A level worth less than the venue's minimum is not sent.
+            .filter(|level| ctx.order_rules.meets_minimum(level.quantity, level.price))
             .collect()
     }
 

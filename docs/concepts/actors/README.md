@@ -179,6 +179,19 @@ types:
 | `ReducePosition` | Trade only the side that reduces absolute `instrument_position`, sized `min(quantity, abs(position))` so it does not overshoot flat. Flat means no new orders. |
 | `NormalPaused`, `ReducePositionPaused`, `Stopped` | Send no new orders; resting orders are canceled. |
 
+A reducing order is sized by the venue's size rules for the instrument
+(`OrderSizeRules`), which live trading reads from the venue at startup
+(KURU2 and Perpl; Crystal and HelloTrade set none yet). `min(quantity,
+abs(position))` goes onto the venue's size grid: a position is a running sum
+of fills in floating point, so the size that takes it to flat carries residue
+such as `0.00009000000000000021`, which a venue refuses. Residue snaps to the
+grid size it is off by; a size between two grid sizes rounds down. A position
+under one size unit, or an order worth less than the venue's minimum, is
+nothing to send, so the actor sends nothing rather than an order the venue
+refuses every time. In every mode, an order worth less than the venue's
+minimum is not sent. A configured `quantity` off the grid fails the
+strategy's build: it is never rounded.
+
 ## When Actors Reevaluate
 
 - When their fair value changes or becomes invalid.

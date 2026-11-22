@@ -10,9 +10,10 @@ use crate::RuntimeBuildError;
 use crate::onchain::{self, OnchainSecrets};
 use crate::worker_venue::{WorkerLiveExecutionVenue, guard};
 use algo_mm_config::{PerplVenueConfig, RuntimeConfig, VenueConfig};
+use algo_mm_strategy::OrderSizeRules;
 use algo_mm_venues::perpl::{
-    DEFAULT_EXCHANGE, PerplExecutionVenue, PerplLiveSettings, PerplMarketParams, PerplRpcConfig,
-    spawn_perpl_live_venue,
+    DEFAULT_EXCHANGE, PerplExecutionVenue, PerplLiveSettings, PerplMarketParams,
+    PerplMinimumAmounts, PerplRpcConfig, spawn_perpl_live_venue,
 };
 use std::time::Duration;
 
@@ -31,10 +32,11 @@ pub fn perpl_shutdown_grace(venue: &PerplVenueConfig) -> Duration {
 
 /// Connect to Perpl and start the venue. Refuses an account that is missing,
 /// frozen, or has pending transactions, and cancels the orders it already
-/// rests on the perpetual before the strategy sends any.
+/// rests on the perpetual before the strategy sends any. Returns the venue
+/// and the perpetual's size rules.
 pub fn build_perpl_live_venue(
     config: &RuntimeConfig,
-) -> Result<WorkerLiveExecutionVenue, RuntimeBuildError> {
+) -> Result<(WorkerLiveExecutionVenue, OrderSizeRules), RuntimeBuildError> {
     let venue = perpl_venue_config(config)?;
     let instrument = venue
         .instrument
@@ -63,6 +65,11 @@ pub fn build_perpl_live_venue(
     let params = PerplMarketParams::fetch(&secrets.rpc_url, &exchange_address, perp_id, instrument)
         .map_err(venue_error)?;
     check_tick_size(&params, tick_size)?;
+    let order_rules = crate::order_rules::perpl_order_rules(&params);
+    warn_of_minimum_amounts(
+        PerplMinimumAmounts::fetch(&secrets.rpc_url, &params, &exchange_address)
+            .map_err(venue_error)?,
+    );
     let rpc_config = PerplRpcConfig {
         rpc_url: secrets.rpc_url,
         private_key_hex: secrets.private_key_hex,
@@ -74,11 +81,28 @@ pub fn build_perpl_live_venue(
         PerplExecutionVenue::from_rpc(rpc_config, params, leverage_hdths).map_err(venue_error)?;
     let live =
         spawn_perpl_live_venue(execution, PerplLiveSettings::default()).map_err(venue_error)?;
-    Ok(guard(
-        live,
-        venue.max_order_quantity,
-        venue.max_order_quote_notional,
+    Ok((
+        guard(
+            live,
+            venue.max_order_quantity,
+            venue.max_order_quote_notional,
+        ),
+        order_rules,
     ))
+}
+
+/// The strategy sizes no order by Perpl's minimum amounts, which differ for
+/// orders that open and close a position and were zero when this was
+/// written. Say so if the exchange sets one, as its orders may then be
+/// refused.
+fn warn_of_minimum_amounts(minimums: PerplMinimumAmounts) {
+    if minimums.post > 0.0 || minimums.settle > 0.0 {
+        eprintln!(
+            "Perpl sets a minimum order amount (post {}, settle {} collateral) the strategy does \
+             not size orders by; orders under it will be refused",
+            minimums.post, minimums.settle
+        );
+    }
 }
 
 /// The exchange takes leverage in hundredths.

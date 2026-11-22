@@ -1,8 +1,10 @@
 mod aggressor;
 mod helpers;
+mod order_rules;
 mod quoter;
 
 pub use aggressor::Aggressor;
+pub use order_rules::OrderSizeRules;
 pub use quoter::{Quoter, QuoterPriceChangeMode};
 
 use algo_mm_core::{ActorId, BookEvent, InstrumentId, InternalOrderId, Side, Timestamp};
@@ -91,6 +93,8 @@ pub struct ActorContext {
     pub fair_value: SignalSnapshot,
     pub book: BookEvent,
     pub tick_size: f64,
+    /// The venue's size rules, which a reducing order is sized by.
+    pub order_rules: OrderSizeRules,
     pub can_cancel_pending_submit: bool,
     pub resting_orders: Vec<RestingOrder>,
     /// IOC orders are never resting, so `resting_orders` leaves them out.
@@ -712,6 +716,109 @@ mod tests {
                     post_only: false,
                 },
             ]
+        );
+    }
+
+    /// The quantity that takes a position to flat carries float residue
+    /// from summing fills. Reducing, a Quoter puts it on the venue's size
+    /// grid: a venue with five size decimals refuses 0.00009000000000000021.
+    #[test]
+    fn quoter_reducing_puts_the_position_on_the_size_grid() {
+        let mut context = ctx(
+            -0.00009000000000000021,
+            StrategyMode::ReducePosition,
+            true,
+            vec![],
+        );
+        context.order_rules = OrderSizeRules {
+            size_units: Some(100_000.0),
+            min_notional: 0.0,
+        };
+
+        assert_eq!(
+            sample_quoter().on_signal_update(&context),
+            vec![OrderIntent::SubmitLimit {
+                actor_id: ActorId::from("Quoter:q1"),
+                instrument: InstrumentId::from("KURU1.MONUSDC"),
+                side: Side::Buy,
+                price: 99.98,
+                quantity: 0.00009,
+                post_only: false,
+            }]
+        );
+    }
+
+    /// A position under one size unit, or worth less than the venue's
+    /// minimum order, cannot be traded away: reducing, the Quoter sends
+    /// nothing rather than an order the venue refuses every time.
+    #[test]
+    fn quoter_reducing_sends_nothing_for_a_position_the_venue_cannot_take() {
+        for (position, order_rules) in [
+            (
+                -0.0000000000829,
+                OrderSizeRules {
+                    size_units: Some(1e10),
+                    min_notional: 0.0,
+                },
+            ),
+            (
+                -0.00000117,
+                OrderSizeRules {
+                    size_units: Some(1e8),
+                    min_notional: 10.0,
+                },
+            ),
+        ] {
+            let mut context = ctx(position, StrategyMode::ReducePosition, true, vec![]);
+            context.order_rules = order_rules;
+            assert_eq!(
+                sample_quoter().on_signal_update(&context),
+                Vec::new(),
+                "{position}"
+            );
+        }
+    }
+
+    /// Outside `ReducePosition`, the configured size is sent as it is: it
+    /// is checked against the grid when the strategy is built, never
+    /// rounded.
+    #[test]
+    fn quoter_quoting_normally_sends_its_configured_size() {
+        let mut context = ctx(0.0, StrategyMode::Normal, true, vec![]);
+        context.order_rules = OrderSizeRules {
+            size_units: Some(1.0),
+            min_notional: 10.0,
+        };
+        let quantities: Vec<f64> = sample_quoter()
+            .on_signal_update(&context)
+            .into_iter()
+            .map(|intent| match intent {
+                OrderIntent::SubmitLimit { quantity, .. } => quantity,
+                other => panic!("unexpected intent {other:?}"),
+            })
+            .collect();
+        assert_eq!(quantities, vec![1000.0, 1000.0]);
+    }
+
+    #[test]
+    fn aggressor_reducing_sends_no_ioc_worth_less_than_the_minimum() {
+        let mut context = ctx(-0.05, StrategyMode::ReducePosition, true, vec![]);
+        context.book = BookEvent::new(
+            "KURU1.MONUSDC",
+            vec![BookLevel::new(100.02, 700.0)],
+            vec![BookLevel::new(99.98, 600.0)],
+        );
+        context.order_rules = OrderSizeRules {
+            size_units: Some(100.0),
+            min_notional: 10.0,
+        };
+        assert_eq!(sample_aggressor().on_signal_update(&context), Vec::new());
+
+        // Worth the minimum, the same reduction goes out on the grid.
+        context.instrument_position = -0.15000000000000002;
+        assert_eq!(
+            ioc_sides(sample_aggressor().on_signal_update(&context)),
+            vec![Side::Buy]
         );
     }
 
@@ -1854,6 +1961,7 @@ mod tests {
                 vec![BookLevel::new(101.0, 1000.0)],
             ),
             tick_size: 0.01,
+            order_rules: OrderSizeRules::default(),
             can_cancel_pending_submit: true,
             resting_orders,
             in_flight_ioc: InFlightIoc::default(),

@@ -13,7 +13,7 @@ mod venue;
 
 pub use abi::{PerplCall, PerplMarketParams};
 pub use live::{PerplLiveSettings, PerplLiveVenue, spawn_perpl_live_venue};
-pub use rpc::{PerplRpcConfig, PerplRpcTransport};
+pub use rpc::{PerplMinimumAmounts, PerplRpcConfig, PerplRpcTransport};
 pub use venue::PerplExecutionVenue;
 
 use crate::evm::transport::{ChainReceipt, ChainTransport};

@@ -1,6 +1,6 @@
 use algo_mm_core::{BookLevel, Side};
 
-use crate::{ActorParams, IterationLimits, StrategyMode};
+use crate::{ActorParams, IterationLimits, OrderSizeRules, StrategyMode};
 
 /// Iterations within this of a threshold count as reaching it, so a position
 /// of exactly `n × quantity` is `n` iterations despite float rounding (for
@@ -177,12 +177,38 @@ fn entry_stopped(
         || at(position + in_flight, limits.iterations_max_with_inflights)
 }
 
-pub(crate) fn clipped_quantity(
+/// The quantity to order on `side`: `quantity`, clipped in
+/// [`StrategyMode::ReducePosition`] to the `position` it reduces and put on
+/// the venue's size grid, so float residue in the position never makes a
+/// size the venue refuses. 0 when there is nothing tradable to send; the
+/// caller still checks the order is worth the venue's minimum at its price
+/// ([`OrderSizeRules::meets_minimum`]).
+pub(crate) fn order_quantity(
     side: Side,
     quantity: f64,
     mode: StrategyMode,
     position: f64,
+    rules: &OrderSizeRules,
 ) -> f64 {
+    let quantity = clipped_quantity(side, quantity, mode, position);
+    if mode == StrategyMode::ReducePosition {
+        rules.on_grid(quantity)
+    } else {
+        quantity
+    }
+}
+
+/// `quantity`, or 0 when an order of it at `price` is worth less than the
+/// venue's minimum.
+pub(crate) fn tradable(quantity: f64, price: f64, rules: &OrderSizeRules) -> f64 {
+    if rules.meets_minimum(quantity, price) {
+        quantity
+    } else {
+        0.0
+    }
+}
+
+fn clipped_quantity(side: Side, quantity: f64, mode: StrategyMode, position: f64) -> f64 {
     if mode != StrategyMode::ReducePosition {
         return quantity;
     }

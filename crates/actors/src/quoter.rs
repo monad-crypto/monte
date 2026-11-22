@@ -4,7 +4,8 @@ use algo_mm_core::{ActorId, Side};
 
 use self::levels::side_orders;
 use crate::helpers::{
-    clipped_quantity, edge_bps, round_down_to_tick, round_up_to_tick, side_allowed, skewed_edges,
+    edge_bps, order_quantity, round_down_to_tick, round_up_to_tick, side_allowed, skewed_edges,
+    tradable,
 };
 use crate::{
     Actor, ActorContext, ActorOrderEvent, ActorOrderEventKind, ActorOrderStatus, ActorParams,
@@ -131,11 +132,16 @@ impl Actor for Quoter {
                 self.sync_levels(ctx, Side::Buy, raw_price, edges.buy_edge_bps, &mut intents);
             } else {
                 let price = round_down_to_tick(raw_price, self.price_grid(ctx));
-                let quantity = clipped_quantity(
-                    Side::Buy,
-                    self.params.quantity,
-                    ctx.mode,
-                    ctx.instrument_position,
+                let quantity = tradable(
+                    order_quantity(
+                        Side::Buy,
+                        self.params.quantity,
+                        ctx.mode,
+                        ctx.instrument_position,
+                        &ctx.order_rules,
+                    ),
+                    price,
+                    &ctx.order_rules,
                 );
                 self.sync_limit_side(
                     ctx,
@@ -162,11 +168,16 @@ impl Actor for Quoter {
                 );
             } else {
                 let price = round_up_to_tick(raw_price, self.price_grid(ctx));
-                let quantity = clipped_quantity(
-                    Side::Sell,
-                    self.params.quantity,
-                    ctx.mode,
-                    ctx.instrument_position,
+                let quantity = tradable(
+                    order_quantity(
+                        Side::Sell,
+                        self.params.quantity,
+                        ctx.mode,
+                        ctx.instrument_position,
+                        &ctx.order_rules,
+                    ),
+                    price,
+                    &ctx.order_rules,
                 );
                 self.sync_limit_side(
                     ctx,

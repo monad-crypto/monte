@@ -5,6 +5,7 @@
 use crate::{RuntimeBuildError, crystal, hellotrade, perpl};
 use algo_mm_config::{RuntimeConfig, VenueConfig};
 use algo_mm_execution::{ExecutionLimits, GuardedExecutionVenue};
+use algo_mm_strategy::OrderSizeRules;
 use algo_mm_venues::WorkerVenue;
 use std::time::Duration;
 
@@ -12,22 +13,25 @@ use std::time::Duration;
 pub type WorkerLiveExecutionVenue = GuardedExecutionVenue<WorkerVenue>;
 
 /// Connect the config's venue and start it, with how long graceful shutdown
-/// should wait for its cancels.
+/// should wait for its cancels and the size rules the strategy sizes
+/// reducing orders by (none yet for Crystal and HelloTrade).
 pub fn build_worker_live_venue(
     config: &RuntimeConfig,
-) -> Result<(WorkerLiveExecutionVenue, Duration), RuntimeBuildError> {
+) -> Result<(WorkerLiveExecutionVenue, Duration, OrderSizeRules), RuntimeBuildError> {
     match &config.venue {
         VenueConfig::Crystal(venue) => Ok((
             crystal::build_crystal_live_venue(config)?,
             crystal::crystal_shutdown_grace(venue),
+            OrderSizeRules::default(),
         )),
-        VenueConfig::Perpl(venue) => Ok((
-            perpl::build_perpl_live_venue(config)?,
-            perpl::perpl_shutdown_grace(venue),
-        )),
+        VenueConfig::Perpl(venue) => {
+            let (live, order_rules) = perpl::build_perpl_live_venue(config)?;
+            Ok((live, perpl::perpl_shutdown_grace(venue), order_rules))
+        }
         VenueConfig::HelloTrade(venue) => Ok((
             hellotrade::build_hellotrade_live_venue(config)?,
             hellotrade::hellotrade_shutdown_grace(venue),
+            OrderSizeRules::default(),
         )),
         other => Err(RuntimeBuildError::UnsupportedVenue(
             other.venue_type().to_owned(),

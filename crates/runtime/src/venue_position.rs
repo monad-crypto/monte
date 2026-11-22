@@ -191,6 +191,7 @@ mod tests {
             &algo_mm_signals::SignalRegistry::with_builtins(),
             3,
             BTreeMap::from([(weth.clone(), 0.006)]),
+            algo_mm_actors::OrderSizeRules::default(),
         )
         .unwrap();
         assert_eq!(engine.strategy.position_for_instrument(&weth), 0.006);

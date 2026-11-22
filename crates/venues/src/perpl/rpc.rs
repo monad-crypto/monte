@@ -49,6 +49,38 @@ fn collateral_decimals(rpc: &JsonRpc, exchange: &str) -> Result<u32> {
     u32::try_from(read_u64(word)?).map_err(|_| error("Perpl collateral decimals out of range"))
 }
 
+/// The exchange's minimum amounts, in collateral, for an order to post to the
+/// book and to settle: `getMinimumPostCNS` and `getMinimumSettleCNS`. How
+/// each applies depends on whether the order opens or closes a position.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct PerplMinimumAmounts {
+    pub post: f64,
+    pub settle: f64,
+}
+
+impl PerplMinimumAmounts {
+    /// Read them from the exchange at `exchange_address`. Read-only.
+    pub fn fetch(
+        rpc_url: &str,
+        params: &PerplMarketParams,
+        exchange_address: &str,
+    ) -> Result<Self> {
+        parse_contract_address(exchange_address)?;
+        let rpc = JsonRpc::new(rpc_url, Some(RPC_TIMEOUT))?;
+        let read = |signature: &str| -> Result<f64> {
+            let data = rpc.eth_call(exchange_address, &encode_call(signature, &[]))?;
+            let word = data
+                .get(..32)
+                .ok_or_else(|| error(format!("Perpl {signature} ABI mismatch")))?;
+            Ok(params.collateral(read_u128(word)?))
+        };
+        Ok(Self {
+            post: read("getMinimumPostCNS()")?,
+            settle: read("getMinimumSettleCNS()")?,
+        })
+    }
+}
+
 impl PerplMarketParams {
     /// Read a perpetual's units from the exchange, so configuration cannot
     /// disagree with the chain. Read-only; needs no signing key. Refuses a

@@ -1,7 +1,7 @@
 use algo_mm_core::{ActorId, Side};
 
 use crate::helpers::{
-    clipped_quantity, executable_buy, executable_sell, side_allowed, skewed_edges,
+    executable_buy, executable_sell, order_quantity, side_allowed, skewed_edges, tradable,
 };
 use crate::{Actor, ActorContext, ActorParams, OrderIntent};
 
@@ -57,11 +57,16 @@ impl Actor for Aggressor {
                 instrument: self.params.instrument.clone(),
                 side: Side::Buy,
                 limit_price: price,
-                quantity: clipped_quantity(
-                    Side::Buy,
-                    quantity,
-                    ctx.mode,
-                    ctx.instrument_position + buy_in_flight,
+                quantity: tradable(
+                    order_quantity(
+                        Side::Buy,
+                        quantity,
+                        ctx.mode,
+                        ctx.instrument_position + buy_in_flight,
+                        &ctx.order_rules,
+                    ),
+                    price,
+                    &ctx.order_rules,
                 ),
             });
         }
@@ -81,11 +86,16 @@ impl Actor for Aggressor {
                 instrument: self.params.instrument.clone(),
                 side: Side::Sell,
                 limit_price: price,
-                quantity: clipped_quantity(
-                    Side::Sell,
-                    quantity,
-                    ctx.mode,
-                    ctx.instrument_position + sell_in_flight,
+                quantity: tradable(
+                    order_quantity(
+                        Side::Sell,
+                        quantity,
+                        ctx.mode,
+                        ctx.instrument_position + sell_in_flight,
+                        &ctx.order_rules,
+                    ),
+                    price,
+                    &ctx.order_rules,
                 ),
             });
         }

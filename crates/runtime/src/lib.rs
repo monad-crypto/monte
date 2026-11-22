@@ -13,8 +13,9 @@ use algo_mm_post_trade::{
 };
 use algo_mm_signals::SignalRegistry;
 use algo_mm_strategy::{
-    RuntimeBuildOptions, StrategyEngine, StrategyEngineBuildError, StrategyEngineOrderEventCycle,
-    StrategyRunner, StrategyRunnerError, cancel_identifier_for_exchange,
+    OrderSizeRules, RuntimeBuildOptions, StrategyEngine, StrategyEngineBuildError,
+    StrategyEngineOrderEventCycle, StrategyRunner, StrategyRunnerError,
+    cancel_identifier_for_exchange,
 };
 use algo_mm_venues::kuru::{
     GuardedKuruExecutionClient, KuruExecutionClient, KuruExecutionLimits, KuruExecutionVenue,
@@ -23,6 +24,7 @@ use algo_mm_venues::kuru::{
 pub mod crystal;
 pub mod hellotrade;
 mod onchain;
+pub mod order_rules;
 pub mod perpl;
 pub mod venue_position;
 pub mod wallet_lock;
@@ -419,21 +421,32 @@ pub fn build_strategy_engine_with_prod_strategy_id(
     signal_registry: &SignalRegistry,
     prod_strategy_id: u64,
 ) -> Result<StrategyEngine, RuntimeBuildError> {
-    build_strategy_engine_starting_at(config, signal_registry, prod_strategy_id, BTreeMap::new())
+    build_strategy_engine_starting_at(
+        config,
+        signal_registry,
+        prod_strategy_id,
+        BTreeMap::new(),
+        OrderSizeRules::default(),
+    )
 }
 
 /// The strategy engine, starting at `starting_positions` (unlisted
-/// instruments start flat). Live, these come from the account; see
-/// [`venue_position`].
+/// instruments start flat), with the venue's `order_rules` for the
+/// configured instrument. Live, both come from the venue at startup; see
+/// [`venue_position`] and [`order_rules`].
 pub fn build_strategy_engine_starting_at(
     config: &RuntimeConfig,
     signal_registry: &SignalRegistry,
     prod_strategy_id: u64,
     starting_positions: BTreeMap<InstrumentId, f64>,
+    order_rules: OrderSizeRules,
 ) -> Result<StrategyEngine, RuntimeBuildError> {
     config.validate()?;
     let mut options = build_runtime_options_with_prod_strategy_id(config, prod_strategy_id)?;
     options.starting_positions = starting_positions;
+    if let Some(instrument) = config.venue.instrument() {
+        options = options.with_order_rules(instrument.clone(), order_rules);
+    }
     Ok(StrategyEngine::from_config(
         &config.strategy,
         &options,
@@ -459,11 +472,13 @@ where
         signal_registry,
         prod_strategy_id,
         BTreeMap::new(),
+        OrderSizeRules::default(),
     )
 }
 
 /// [`build_guarded_kuru_runner_with_prod_strategy_id`], with the strategy
-/// starting at `starting_positions` instead of flat.
+/// starting at `starting_positions` instead of flat and sizing by the
+/// market's `order_rules`.
 pub fn build_guarded_kuru_runner_starting_at<C, S>(
     config: &RuntimeConfig,
     client: C,
@@ -471,6 +486,7 @@ pub fn build_guarded_kuru_runner_starting_at<C, S>(
     signal_registry: &SignalRegistry,
     prod_strategy_id: u64,
     starting_positions: BTreeMap<InstrumentId, f64>,
+    order_rules: OrderSizeRules,
 ) -> Result<StrategyRunner<KuruExecutionVenue<GuardedKuruExecutionClient<C>>, S>, RuntimeBuildError>
 where
     C: KuruExecutionClient,
@@ -481,6 +497,7 @@ where
         signal_registry,
         prod_strategy_id,
         starting_positions,
+        order_rules,
     )?;
     let market = build_kuru_market(&config.venue)?;
     let limits = build_kuru_execution_limits(&config.venue)?;
