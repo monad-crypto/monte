@@ -1,3 +1,6 @@
+use algo_mm_core::strategy_subjects::{
+    default_control_subject, default_log_subject, default_status_subject, subject_token,
+};
 use algo_mm_market_data::live_consume::NatsClient;
 use algo_mm_strategy::{StrategyEngine, StrategyMetrics, StrategyMode};
 use serde::{Deserialize, Serialize};
@@ -239,18 +242,6 @@ pub(crate) fn rejected_response(message: impl Into<String>) -> StrategyControlRe
     }
 }
 
-pub(crate) fn default_status_subject(strategy_id: &str) -> String {
-    format!("strategy.{}.status", subject_token(strategy_id))
-}
-
-pub(crate) fn default_control_subject(strategy_id: &str) -> String {
-    format!("strategy.{}.control", subject_token(strategy_id))
-}
-
-/// Not configurable: the viewer subscribes to `strategy.*.log`.
-pub(crate) fn default_log_subject(strategy_id: &str) -> String {
-    format!("strategy.{}.log", subject_token(strategy_id))
-}
 
 /// Owns both telemetry sinks: the NATS publish the viewer reads live, and the
 /// session's log file. Neither can stall the trading loop, which only ever
@@ -460,26 +451,6 @@ fn normalized_token(value: &str) -> String {
         .filter(|ch| *ch != '-' && !ch.is_whitespace())
         .flat_map(char::to_lowercase)
         .collect()
-}
-
-fn subject_token(value: &str) -> String {
-    let mut token = String::new();
-    let mut last_was_separator = false;
-    for ch in value.chars().flat_map(char::to_lowercase) {
-        if ch.is_ascii_alphanumeric() {
-            token.push(ch);
-            last_was_separator = false;
-        } else if !last_was_separator {
-            token.push('_');
-            last_was_separator = true;
-        }
-    }
-    let token = token.trim_matches('_');
-    if token.is_empty() {
-        "default".to_owned()
-    } else {
-        token.to_owned()
-    }
 }
 
 fn new_strategy_session_id(strategy_id: &str) -> String {

@@ -1,4 +1,5 @@
 pub mod build_info;
+pub mod strategy_subjects;
 
 use serde::{Deserialize, Serialize};
 use std::fmt;

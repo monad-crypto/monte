@@ -1,5 +1,6 @@
 use crate::config::ViewerConfig;
 use crate::state::{SharedState, ViewerStrategy};
+use algo_mm_core::strategy_subjects::default_control_subject;
 use algo_mm_market_data::live_consume::NatsClient;
 use anyhow::{Context, Result, anyhow, bail};
 use serde_json::Value as JsonValue;
@@ -65,30 +66,6 @@ fn request_control(nats_addr: &str, control_subject: &str, payload: &[u8]) -> Re
         bail!("strategy control request timed out");
     };
     Ok(response.payload)
-}
-
-fn default_control_subject(strategy_id: &str) -> String {
-    format!("strategy.{}.control", subject_token(strategy_id))
-}
-
-fn subject_token(value: &str) -> String {
-    let mut token = String::new();
-    let mut last_was_separator = false;
-    for ch in value.chars().flat_map(char::to_lowercase) {
-        if ch.is_ascii_alphanumeric() {
-            token.push(ch);
-            last_was_separator = false;
-        } else if !last_was_separator {
-            token.push('_');
-            last_was_separator = true;
-        }
-    }
-    let token = token.trim_matches('_');
-    if token.is_empty() {
-        "default".to_owned()
-    } else {
-        token.to_owned()
-    }
 }
 
 fn now_unix_nanos() -> u128 {
