@@ -3,12 +3,12 @@ use super::level_archive::{LevelArchive, load_level_packets};
 use crate::level_events::ArchivedTradeSide;
 use algo_mm_core::{InstrumentId, Timestamp};
 use algo_mm_engine::MarketDataPacket;
-use anyhow::{Result, anyhow};
+use anyhow::Result;
 use std::path::{Path, PathBuf};
 
 #[cfg(feature = "profiling")]
 use super::HistoricalReplayProfile;
-use super::recorded_markets::market_dir_name;
+use super::recorded_markets::find_market_dir;
 
 const ARCHIVE: LevelArchive = LevelArchive {
     trade_side: ArchivedTradeSide::Aggressor,
@@ -55,10 +55,9 @@ impl BybitHistoricalSource {
         continuation: Option<&mut ReplayContinuation>,
         #[cfg(feature = "profiling")] profile: Option<&mut HistoricalReplayProfile>,
     ) -> Result<Vec<MarketDataPacket>> {
-        let market = self.market_for_instrument(market_data_root, instrument)?;
         load_level_packets(
             &ARCHIVE,
-            &market_dir(market_data_root, market.category, &market.symbol),
+            &market_dir(market_data_root, instrument)?,
             instrument,
             start_ns,
             end_ns,
@@ -68,58 +67,19 @@ impl BybitHistoricalSource {
             profile,
         )
     }
-
-    /// The market `instrument` is recorded under, named by its market
-    /// directory's newest segment header or, for segments recorded before
-    /// the header existed, its sidecar.
-    fn market_for_instrument(
-        &self,
-        market_data_root: &Path,
-        instrument: &InstrumentId,
-    ) -> Result<BybitMarketConfig> {
-        for category in [BybitCategory::Spot, BybitCategory::Linear] {
-            let events = market_data_root
-                .join("bybit")
-                .join(category.as_str())
-                .join("events");
-            if let Some(symbol) = market_dir_name(&events, instrument.as_str())? {
-                return Ok(BybitMarketConfig { category, symbol });
-            }
-        }
-        Err(anyhow!(
-            "no Bybit market recorded under {} for instrument {instrument}",
-            market_data_root.join("bybit").display()
-        ))
-    }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum BybitCategory {
-    Spot,
-    Linear,
-}
-
-impl BybitCategory {
-    fn as_str(self) -> &'static str {
-        match self {
-            Self::Spot => "spot",
-            Self::Linear => "linear",
-        }
-    }
-}
-
-#[derive(Clone, Debug)]
-struct BybitMarketConfig {
-    category: BybitCategory,
-    symbol: String,
-}
-
-fn market_dir(market_data_root: &Path, category: BybitCategory, symbol: &str) -> PathBuf {
-    market_data_root
-        .join("bybit")
-        .join(category.as_str())
-        .join("events")
-        .join(symbol)
+/// The market directory `instrument` is recorded in, named by its newest
+/// segment header or, for segments recorded before the header existed, its
+/// sidecar.
+fn market_dir(market_data_root: &Path, instrument: &InstrumentId) -> Result<PathBuf> {
+    find_market_dir(
+        market_data_root,
+        "bybit",
+        &["spot", "linear"],
+        "Bybit",
+        instrument.as_str(),
+    )
 }
 
 #[cfg(test)]
@@ -139,16 +99,13 @@ mod tests {
             json!({"category": "perp", "symbol": "MONUSDT"}),
             json!({}),
         );
-        let market = BybitHistoricalSource
-            .market_for_instrument(&root, &InstrumentId::from("BYBIT.MONUSDTP"))
-            .unwrap();
-        assert_eq!(market.category, BybitCategory::Linear);
-        assert_eq!(market.symbol, "MONUSDT");
+        assert_eq!(
+            market_dir(&root, &InstrumentId::from("BYBIT.MONUSDTP")).unwrap(),
+            root.join("bybit/linear/events/MONUSDT")
+        );
         for other in ["BYBIT.MONUSDT", "BYBIT_PERP.MONUSDT"] {
             assert!(
-                BybitHistoricalSource
-                    .market_for_instrument(&root, &InstrumentId::from(other))
-                    .is_err(),
+                market_dir(&root, &InstrumentId::from(other)).is_err(),
                 "{other} should not resolve"
             );
         }

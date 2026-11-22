@@ -3,12 +3,12 @@ use super::level_archive::{LevelArchive, load_level_packets};
 use crate::level_events::ArchivedTradeSide;
 use algo_mm_core::{InstrumentId, Timestamp};
 use algo_mm_engine::MarketDataPacket;
-use anyhow::{Result, anyhow};
+use anyhow::Result;
 use std::path::{Path, PathBuf};
 
 #[cfg(feature = "profiling")]
 use super::HistoricalReplayProfile;
-use super::recorded_markets::market_dir_name;
+use super::recorded_markets::find_market_dir;
 
 const ARCHIVE: LevelArchive = LevelArchive {
     trade_side: ArchivedTradeSide::Aggressor,
@@ -49,16 +49,13 @@ impl OkxHistoricalSource {
 /// segment header or, for segments recorded before the header existed, its
 /// sidecar.
 fn market_dir(market_data_root: &Path, instrument: &InstrumentId) -> Result<PathBuf> {
-    for category in ["spot", "swap"] {
-        let events = market_data_root.join("okx").join(category).join("events");
-        if let Some(inst_id) = market_dir_name(&events, instrument.as_str())? {
-            return Ok(events.join(inst_id));
-        }
-    }
-    Err(anyhow!(
-        "no OKX market recorded under {} for instrument {instrument}",
-        market_data_root.join("okx").display()
-    ))
+    find_market_dir(
+        market_data_root,
+        "okx",
+        &["spot", "swap"],
+        "OKX",
+        instrument.as_str(),
+    )
 }
 
 #[cfg(test)]

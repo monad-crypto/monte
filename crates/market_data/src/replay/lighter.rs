@@ -1,10 +1,10 @@
 use super::continuation::ReplayContinuation;
 use super::level_archive::{LevelArchive, load_level_packets};
-use super::recorded_markets::market_dir_name;
+use super::recorded_markets::find_market_dir;
 use crate::level_events::ArchivedTradeSide;
 use algo_mm_core::{InstrumentId, Timestamp};
 use algo_mm_engine::MarketDataPacket;
-use anyhow::{Result, anyhow};
+use anyhow::Result;
 use std::path::{Path, PathBuf};
 
 #[cfg(feature = "profiling")]
@@ -49,17 +49,13 @@ impl LighterHistoricalSource {
     /// segment header or, for segments recorded before the header existed,
     /// its sidecar.
     fn market_dir(&self, market_data_root: &Path, instrument: &InstrumentId) -> Result<PathBuf> {
-        let lighter = market_data_root.join("lighter");
-        for market_type in ["perp", "spot"] {
-            let events = lighter.join(market_type).join("events");
-            if let Some(dir) = market_dir_name(&events, instrument.as_str())? {
-                return Ok(events.join(dir));
-            }
-        }
-        Err(anyhow!(
-            "no Lighter market recorded under {} for instrument {instrument}",
-            lighter.display()
-        ))
+        find_market_dir(
+            market_data_root,
+            "lighter",
+            &["perp", "spot"],
+            "Lighter",
+            instrument.as_str(),
+        )
     }
 }
 

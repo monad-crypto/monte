@@ -5,12 +5,12 @@ use algo_mm_core::{InstrumentId, Timestamp};
 use algo_mm_engine::MarketDataPacket;
 #[cfg(test)]
 use algo_mm_engine::MarketDataUpdate;
-use anyhow::{Result, anyhow};
+use anyhow::Result;
 use std::path::{Path, PathBuf};
 
 #[cfg(feature = "profiling")]
 use super::HistoricalReplayProfile;
-use super::recorded_markets::market_dir_name;
+use super::recorded_markets::find_market_dir;
 
 const ARCHIVE: LevelArchive = LevelArchive {
     trade_side: ArchivedTradeSide::Aggressor,
@@ -69,10 +69,9 @@ impl BinanceHistoricalSource {
         continuation: Option<&mut ReplayContinuation>,
         #[cfg(feature = "profiling")] profile: Option<&mut HistoricalReplayProfile>,
     ) -> Result<Vec<MarketDataPacket>> {
-        let market = self.market_for_instrument(market_data_root, instrument)?;
         load_level_packets(
             &ARCHIVE,
-            &market_dir(market_data_root, market.category, &market.symbol),
+            &market_dir(market_data_root, instrument)?,
             instrument,
             start_ns,
             end_ns,
@@ -82,58 +81,19 @@ impl BinanceHistoricalSource {
             profile,
         )
     }
-
-    /// The market `instrument` is recorded under, named by its market
-    /// directory's newest segment header or, for segments recorded before
-    /// the header existed, its sidecar.
-    fn market_for_instrument(
-        &self,
-        market_data_root: &Path,
-        instrument: &InstrumentId,
-    ) -> Result<BinanceMarketConfig> {
-        for category in [BinanceCategory::Spot, BinanceCategory::Usdm] {
-            let events = market_data_root
-                .join("binance")
-                .join(category.as_str())
-                .join("events");
-            if let Some(symbol) = market_dir_name(&events, instrument.as_str())? {
-                return Ok(BinanceMarketConfig { category, symbol });
-            }
-        }
-        Err(anyhow!(
-            "no Binance market recorded under {} for instrument {instrument}",
-            market_data_root.join("binance").display()
-        ))
-    }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum BinanceCategory {
-    Spot,
-    Usdm,
-}
-
-impl BinanceCategory {
-    fn as_str(self) -> &'static str {
-        match self {
-            Self::Spot => "spot",
-            Self::Usdm => "usdm",
-        }
-    }
-}
-
-#[derive(Clone, Debug)]
-struct BinanceMarketConfig {
-    category: BinanceCategory,
-    symbol: String,
-}
-
-fn market_dir(market_data_root: &Path, category: BinanceCategory, symbol: &str) -> PathBuf {
-    market_data_root
-        .join("binance")
-        .join(category.as_str())
-        .join("events")
-        .join(symbol)
+/// The market directory `instrument` is recorded in, named by its newest
+/// segment header or, for segments recorded before the header existed, its
+/// sidecar.
+fn market_dir(market_data_root: &Path, instrument: &InstrumentId) -> Result<PathBuf> {
+    find_market_dir(
+        market_data_root,
+        "binance",
+        &["spot", "usdm"],
+        "Binance",
+        instrument.as_str(),
+    )
 }
 
 #[cfg(test)]
@@ -153,16 +113,13 @@ mod tests {
             json!({"category": "perp", "symbol": "MONUSDT"}),
             json!({}),
         );
-        let market = BinanceHistoricalSource
-            .market_for_instrument(&root, &InstrumentId::from("BINANCE.MONUSDTP"))
-            .unwrap();
-        assert_eq!(market.category, BinanceCategory::Usdm);
-        assert_eq!(market.symbol, "MONUSDT");
+        assert_eq!(
+            market_dir(&root, &InstrumentId::from("BINANCE.MONUSDTP")).unwrap(),
+            root.join("binance/usdm/events/MONUSDT")
+        );
         for other in ["BINANCE.MONUSDT", "BINANCE_PERP.MONUSDT"] {
             assert!(
-                BinanceHistoricalSource
-                    .market_for_instrument(&root, &InstrumentId::from(other))
-                    .is_err(),
+                market_dir(&root, &InstrumentId::from(other)).is_err(),
                 "{other} should not resolve"
             );
         }

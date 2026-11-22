@@ -118,6 +118,29 @@ pub(crate) fn market_dir_name(stream_root: &Path, instrument: &str) -> Result<Op
     )
 }
 
+/// The market directory `instrument` is recorded in, under the first of
+/// `categories` whose `{market_data_root}/{venue_dir}/{category}/events`
+/// stream names it. `label` names the venue in the error when none does.
+pub(crate) fn find_market_dir(
+    market_data_root: &Path,
+    venue_dir: &str,
+    categories: &[&str],
+    label: &str,
+    instrument: &str,
+) -> Result<PathBuf> {
+    let venue_root = market_data_root.join(venue_dir);
+    for category in categories {
+        let events = venue_root.join(category).join("events");
+        if let Some(dir) = market_dir_name(&events, instrument)? {
+            return Ok(events.join(dir));
+        }
+    }
+    Err(anyhow::anyhow!(
+        "no {label} market recorded under {} for instrument {instrument}",
+        venue_root.display()
+    ))
+}
+
 /// Where a market was found, and the raw JSON that named it.
 #[derive(Clone)]
 enum Found {
