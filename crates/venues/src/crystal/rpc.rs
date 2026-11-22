@@ -1,6 +1,7 @@
 //! Crystal's startup checks and log filter on the shared on-chain transport.
 
 use super::abi::{address, call, read_uint, signature, uint};
+use super::definition::get_market;
 use super::events::{FILL, ORDERS, TRADE};
 use super::{CrystalCall, CrystalMarketParams, MONAD_CHAIN_ID, Result, error};
 use crate::evm::fees::FeeCaps;
@@ -38,8 +39,8 @@ struct ChainMarket {
 
 impl ChainMarket {
     fn read(rpc: &JsonRpc, router: &str, market: &str) -> Result<Self> {
-        let data = rpc.eth_call(router, &call("getMarket(address)", &[address(market)?]))?;
-        if data.len() != 14 * 32 {
+        let data = rpc.eth_call(router, &call(get_market::SIGNATURE, &[address(market)?]))?;
+        if data.len() != get_market::WORDS * 32 {
             return Err(error("Crystal getMarket ABI mismatch"));
         }
         let words: Vec<_> = data.chunks_exact(32).collect();
@@ -49,14 +50,14 @@ impl ChainMarket {
             u8::try_from(read_uint(&raw)?).map_err(|_| error("Crystal token decimals out of range"))
         };
         Ok(Self {
-            market_type: u64::try_from(read_uint(words[2])?)
+            market_type: u64::try_from(read_uint(words[get_market::MARKET_TYPE])?)
                 .map_err(|_| error("Crystal market type out of range"))?,
-            quote_decimals: decimals(words[0])?,
-            base_decimals: decimals(words[1])?,
-            scale_factor: read_uint(words[5])?,
-            tick_size: read_uint(words[6])?,
-            max_price: read_uint(words[7])?,
-            min_size: read_uint(words[8])?,
+            quote_decimals: decimals(words[get_market::QUOTE_TOKEN])?,
+            base_decimals: decimals(words[get_market::BASE_TOKEN])?,
+            scale_factor: read_uint(words[get_market::SCALE_FACTOR])?,
+            tick_size: read_uint(words[get_market::TICK_SIZE])?,
+            max_price: read_uint(words[get_market::MAX_PRICE])?,
+            min_size: read_uint(words[get_market::MIN_SIZE])?,
         })
     }
 

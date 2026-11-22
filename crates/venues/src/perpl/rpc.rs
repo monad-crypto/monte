@@ -1,7 +1,10 @@
 //! Perpl's startup checks and log filter on the shared on-chain transport.
 
 use super::abi::{read_u64, read_u128};
-use super::definition::PAUSED;
+use super::definition::{
+    ChainPerpetual, EXCHANGE_INFO_COLLATERAL_DECIMALS, GET_EXCHANGE_INFO, GET_PERPETUAL_INFO,
+    PAUSED, decode_perpetual_info,
+};
 use super::events::others_topics;
 use super::{PerplCall, PerplMarketParams, Result, error};
 use crate::evm::abi::{address_word, encode_call, function_selector, uint_word};
@@ -26,60 +29,22 @@ pub struct PerplRpcConfig {
     pub pending_timeout: Duration,
 }
 
-/// What the exchange reports for one perpetual.
-#[derive(Debug, PartialEq, Eq)]
-struct ChainPerpetual {
-    symbol: String,
-    price_decimals: u32,
-    lot_decimals: u32,
-    status: u64,
-}
-
-impl ChainPerpetual {
-    /// `getPerpetualInfo` returns one tuple holding two strings, so it comes
-    /// back as an offset to the tuple, whose head holds the name's and the
-    /// symbol's offsets and then the fields in order.
-    fn read(rpc: &JsonRpc, exchange: &str, perp_id: u64) -> Result<Self> {
-        let data = rpc.eth_call(
-            exchange,
-            &encode_call(
-                "getPerpetualInfo(uint256)",
-                &[uint_word(u128::from(perp_id))],
-            ),
-        )?;
-        let word = |offset: usize| -> Result<&[u8]> {
-            data.get(offset..offset + 32)
-                .ok_or_else(|| error("Perpl getPerpetualInfo ABI mismatch"))
-        };
-        let usize_at = |offset: usize| -> Result<usize> {
-            usize::try_from(read_u64(word(offset)?)?)
-                .map_err(|_| error("Perpl getPerpetualInfo ABI mismatch"))
-        };
-        let tuple = usize_at(0)?;
-        let field = |index: usize| tuple + 32 * index;
-        let decimals = |index: usize| -> Result<u32> {
-            u32::try_from(read_u64(word(field(index))?)?)
-                .map_err(|_| error("Perpl decimals out of range"))
-        };
-        let symbol_at = tuple + usize_at(field(1))?;
-        let length = usize_at(symbol_at)?;
-        let symbol = data
-            .get(symbol_at + 32..symbol_at + 32 + length)
-            .ok_or_else(|| error("Perpl getPerpetualInfo ABI mismatch"))?;
-        Ok(Self {
-            symbol: String::from_utf8_lossy(symbol).into_owned(),
-            price_decimals: decimals(2)?,
-            lot_decimals: decimals(3)?,
-            status: read_u64(word(field(22))?)?,
-        })
-    }
+/// What the exchange reports for perpetual `perp_id`, decoded as market
+/// definitions decode it.
+fn read_perpetual(rpc: &JsonRpc, exchange: &str, perp_id: u64) -> Result<ChainPerpetual> {
+    let data = rpc.eth_call(
+        exchange,
+        &encode_call(GET_PERPETUAL_INFO, &[uint_word(u128::from(perp_id))]),
+    )?;
+    decode_perpetual_info(&data).map_err(|message| error(format!("Perpl {message}")))
 }
 
 /// The collateral token's decimals, from `getExchangeInfo`.
 fn collateral_decimals(rpc: &JsonRpc, exchange: &str) -> Result<u32> {
-    let data = rpc.eth_call(exchange, &encode_call("getExchangeInfo()", &[]))?;
+    let data = rpc.eth_call(exchange, &encode_call(GET_EXCHANGE_INFO, &[]))?;
+    let at = EXCHANGE_INFO_COLLATERAL_DECIMALS * 32;
     let word = data
-        .get(3 * 32..4 * 32)
+        .get(at..at + 32)
         .ok_or_else(|| error("Perpl getExchangeInfo ABI mismatch"))?;
     u32::try_from(read_u64(word)?).map_err(|_| error("Perpl collateral decimals out of range"))
 }
@@ -98,7 +63,7 @@ impl PerplMarketParams {
     ) -> Result<Self> {
         parse_contract_address(exchange_address)?;
         let rpc = JsonRpc::new(rpc_url, Some(RPC_TIMEOUT))?;
-        let perpetual = ChainPerpetual::read(&rpc, exchange_address, perp_id)?;
+        let perpetual = read_perpetual(&rpc, exchange_address, perp_id)?;
         let symbol = instrument
             .as_str()
             .split_once('.')
@@ -206,7 +171,7 @@ pub(super) fn connect(
         exchange_address.clone(),
         |_| Ok(log_topics()),
     )?;
-    let perpetual = ChainPerpetual::read(transport.json_rpc(), &exchange_address, params.perp_id)?;
+    let perpetual = read_perpetual(transport.json_rpc(), &exchange_address, params.perp_id)?;
     if perpetual.price_decimals != params.price_decimals
         || perpetual.lot_decimals != params.lot_decimals
         || collateral_decimals(transport.json_rpc(), &exchange_address)?

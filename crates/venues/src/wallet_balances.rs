@@ -1,11 +1,16 @@
 //! Read-only funding information for strategy telemetry. No signing or sends.
 //! Contract layouts follow the venue SDKs; amounts stay decimal strings.
+use crate::crystal::definition::get_market;
 use crate::evm::{
     EvmError,
     abi::{Word, address_word, encode_call, uint_word},
     hex::{address_hex, parse_address},
     market_definition::{self, NATIVE_DECIMALS, NATIVE_SYMBOL, decode_string},
     rpc::JsonRpc,
+};
+use crate::perpl::definition::{
+    EXCHANGE_INFO_COLLATERAL_DECIMALS, EXCHANGE_INFO_COLLATERAL_TOKEN, GET_EXCHANGE_INFO,
+    GET_PERPETUAL_INFO, decode_perpetual_info,
 };
 use num_bigint::{BigInt, BigUint, Sign};
 use serde::{Deserialize, Serialize};
@@ -111,11 +116,11 @@ impl BalanceReader {
             } => {
                 let params = self.call(
                     router,
-                    "getMarket(address)",
+                    get_market::SIGNATURE,
                     &[address_word(&parse_address(market)?)],
                 )?;
                 let mut balances = Vec::new();
-                for index in [1, 0] {
+                for index in [get_market::BASE_TOKEN, get_market::QUOTE_TOKEN] {
                     let token = word_address(&params, index)?;
                     let raw = if *deposited {
                         self.call(
@@ -141,9 +146,9 @@ impl BalanceReader {
             } => {
                 let account = self.call(exchange, "getAccountByAddr(address)", &[owner])?;
                 let account_id: Word = word(&account, 0)?.try_into().unwrap();
-                let info = self.call(exchange, "getExchangeInfo()", &[])?;
-                let token = word_address(&info, 4)?;
-                let decimals = small_uint(word(&info, 3)?)?;
+                let info = self.call(exchange, GET_EXCHANGE_INFO, &[])?;
+                let token = word_address(&info, EXCHANGE_INFO_COLLATERAL_TOKEN)?;
+                let decimals = small_uint(word(&info, EXCHANGE_INFO_COLLATERAL_DECIMALS)?)?;
                 let mut collateral = BigUint::from_bytes_be(word(&account, 1)?);
                 let mut position = None;
                 // AccountInfo carries the position bitmap in four static ABI words.
@@ -160,14 +165,14 @@ impl BalanceReader {
                 }
                 let params = self.call(
                     exchange,
-                    "getPerpetualInfo(uint256)",
+                    GET_PERPETUAL_INFO,
                     &[uint_word((*market_id).into())],
                 )?;
-                let tuple = small_uint(word(&params, 0)?)? as usize;
-                let fields = params
-                    .get(tuple..)
-                    .ok_or_else(|| EvmError::new("Invalid perpetual parameters"))?;
-                let lot_decimals = small_uint(word(fields, 3)?)?;
+                let lot_decimals = decode_perpetual_info(&params)
+                    .map_err(|error| {
+                        EvmError::new(format!("Invalid perpetual parameters: {error}"))
+                    })?
+                    .lot_decimals;
                 let (size, negative) = match position {
                     Some(data) => (
                         BigUint::from_bytes_be(word(&data, 6)?),

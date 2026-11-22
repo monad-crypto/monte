@@ -31,6 +31,13 @@ pub const DEFINITION_SCHEMA_VERSION: u32 = 1;
 pub const PAUSED: u64 = 0;
 /// The `getPerpetualInfo` tuple field holding the `PerpStatusEnum`.
 const STATUS_FIELD: usize = 22;
+/// `getPerpetualInfo(perpId)`; [`decode_perpetual_info`] reads its return.
+pub const GET_PERPETUAL_INFO: &str = "getPerpetualInfo(uint256)";
+/// `getExchangeInfo()`, whose return data holds the collateral token's
+/// decimals and address at these words.
+pub const GET_EXCHANGE_INFO: &str = "getExchangeInfo()";
+pub const EXCHANGE_INFO_COLLATERAL_DECIMALS: usize = 3;
+pub const EXCHANGE_INFO_COLLATERAL_TOKEN: usize = 4;
 
 /// Everything needed to read one Perpl market's recording, as the exchange
 /// described it when the market was resolved. Recorders write it into each
@@ -161,9 +168,13 @@ pub fn decode_perpetual_info(data: &[u8]) -> Result<ChainPerpetual, String> {
 
 /// The collateral token's symbol, from `getExchangeInfo`'s token (word 4).
 pub async fn fetch_collateral(call: &impl ViewCall, exchange: &str) -> Result<String, String> {
-    let info = view(call, exchange, "getExchangeInfo()", &[]).await?;
-    let token = word_address(&info, 4, "getExchangeInfo collateral token")
-        .map_err(|error| format!("no Perpl exchange at {exchange}: {error}"))?;
+    let info = view(call, exchange, GET_EXCHANGE_INFO, &[]).await?;
+    let token = word_address(
+        &info,
+        EXCHANGE_INFO_COLLATERAL_TOKEN,
+        "getExchangeInfo collateral token",
+    )
+    .map_err(|error| format!("no Perpl exchange at {exchange}: {error}"))?;
     Ok(fetch_token(call, token).await?.symbol)
 }
 
@@ -177,7 +188,7 @@ pub async fn fetch_perpetual(
     let data = view(
         call,
         exchange,
-        "getPerpetualInfo(uint256)",
+        GET_PERPETUAL_INFO,
         &[uint_word(u128::from(market_id))],
     )
     .await

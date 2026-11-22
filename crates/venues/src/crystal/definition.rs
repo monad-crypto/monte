@@ -24,6 +24,23 @@ pub const VENUE: &str = "CRYSTAL";
 /// Bumped when [`MarketDefinition`] changes shape.
 pub const DEFINITION_SCHEMA_VERSION: u32 = 1;
 
+/// The router's `getMarket(market)` view, and the words of its return data
+/// that definitions, order entry, and balances read. One layout for all of
+/// them: a field read from the wrong word gives a plausible-looking scale or
+/// token that silently misprices every order.
+pub mod get_market {
+    pub const SIGNATURE: &str = "getMarket(address)";
+    /// The words a market's return data holds.
+    pub const WORDS: usize = 14;
+    pub const QUOTE_TOKEN: usize = 0;
+    pub const BASE_TOKEN: usize = 1;
+    pub const MARKET_TYPE: usize = 2;
+    pub const SCALE_FACTOR: usize = 5;
+    pub const TICK_SIZE: usize = 6;
+    pub const MAX_PRICE: usize = 7;
+    pub const MIN_SIZE: usize = 8;
+}
+
 /// Everything needed to read one Crystal market's recording, as the router
 /// described it when the market was resolved. Recorders write it into each
 /// segment's header.
@@ -115,10 +132,16 @@ pub async fn fetch_chain_market(
 ) -> Result<ChainMarket, String> {
     let market = parse_contract_address(market_address)
         .map_err(|error| format!("Crystal market address {market_address:?}: {error}"))?;
-    let data = view(call, router, "getMarket(address)", &[address_word(&market)]).await?;
-    let quote = word_address(&data, 0, "getMarket quote token")
+    let data = view(
+        call,
+        router,
+        get_market::SIGNATURE,
+        &[address_word(&market)],
+    )
+    .await?;
+    let quote = word_address(&data, get_market::QUOTE_TOKEN, "getMarket quote token")
         .map_err(|_| format!("Crystal router {router} lists no market {market_address}"))?;
-    let base = word_address(&data, 1, "getMarket base token")?;
+    let base = word_address(&data, get_market::BASE_TOKEN, "getMarket base token")?;
     if quote == [0; 20] || base == [0; 20] {
         return Err(format!(
             "Crystal router {router} lists no market {market_address}"
@@ -128,8 +151,8 @@ pub async fn fetch_chain_market(
     Ok(ChainMarket {
         base: fetch_token(call, base).await?,
         quote: fetch_token(call, quote).await?,
-        scale_factor: word_u128(&data, 5, "getMarket scale factor")?,
-        tick_size: word_u128(&data, 6, "getMarket tick size")?,
+        scale_factor: word_u128(&data, get_market::SCALE_FACTOR, "getMarket scale factor")?,
+        tick_size: word_u128(&data, get_market::TICK_SIZE, "getMarket tick size")?,
         wrapped_native: address_hex(&wrapped_native),
     })
 }
