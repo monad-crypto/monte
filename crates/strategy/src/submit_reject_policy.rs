@@ -1,6 +1,6 @@
 use algo_mm_actors::OrderIntent;
 use algo_mm_core::{ActorId, InstrumentId, OrderType, Side, TimeInForce, Timestamp};
-use algo_mm_execution::LiveOrder;
+use algo_mm_execution::{LiveOrder, RejectKind, RejectReason};
 use std::collections::{BTreeMap, VecDeque};
 
 const NANOS_PER_SECOND: Timestamp = 1_000_000_000;
@@ -15,6 +15,50 @@ pub struct SubmitRejectPolicyConfig {
     pub actor_reject_threshold: usize,
     pub actor_reject_window_ns: Timestamp,
     pub stop_strategy_on_actor_threshold: bool,
+    /// Rejects of one kind in a row on one actor's side, with no submit on
+    /// that side accepted since, that stop the strategy. The cooldowns above
+    /// slow a stuck side to a few attempts a minute, which never reaches a
+    /// burst threshold; a count that only an accepted order resets reaches
+    /// this however slowly the side retries.
+    pub consecutive_reject_limits: ConsecutiveRejectLimits,
+}
+
+/// How many rejects of each kind in a row stop the strategy.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ConsecutiveRejectLimits {
+    /// The same order fails a local check the same way every time.
+    pub local_check: usize,
+    /// Routine for a market maker, so only a long run is a problem: the
+    /// venue, or our view of it, is wrong.
+    pub expected: usize,
+    pub unexpected: usize,
+    pub unknown_outcome: usize,
+}
+
+impl ConsecutiveRejectLimits {
+    /// Set from every strategy's rejects through November 2026, by how often
+    /// each limit would have stopped it: a local check never repeated three
+    /// times except in a stuck loop; post-only crosses peaked at 40 in a row;
+    /// a Crystal strategy's undecoded reverts reached 15 in normal trading,
+    /// while insufficient-balance reverts ran to the thousands; HelloTrade
+    /// reconnects reached 7.
+    pub fn live() -> Self {
+        Self {
+            local_check: 3,
+            expected: 50,
+            unexpected: 25,
+            unknown_outcome: 10,
+        }
+    }
+
+    pub fn limit(&self, kind: RejectKind) -> usize {
+        match kind {
+            RejectKind::LocalCheck => self.local_check,
+            RejectKind::Expected => self.expected,
+            RejectKind::Unexpected => self.unexpected,
+            RejectKind::UnknownOutcome => self.unknown_outcome,
+        }
+    }
 }
 
 impl SubmitRejectPolicyConfig {
@@ -27,16 +71,15 @@ impl SubmitRejectPolicyConfig {
             actor_reject_threshold: 6,
             actor_reject_window_ns: 10 * NANOS_PER_SECOND,
             stop_strategy_on_actor_threshold: true,
+            consecutive_reject_limits: ConsecutiveRejectLimits::live(),
         }
     }
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct SubmitRejectPolicyAction {
-    pub stop_strategy: bool,
-    /// The actor's rejects on the instrument within the window, this one
-    /// included.
-    pub actor_rejects: usize,
+    /// Why the strategy stops, if it does.
+    pub stop_reason: Option<String>,
 }
 
 #[derive(Clone, Debug)]
@@ -48,6 +91,9 @@ pub(crate) struct SubmitRejectPolicy {
     side_rejects: BTreeMap<SubmitSideKey, VecDeque<Timestamp>>,
     side_blocked_until: BTreeMap<SubmitSideKey, Timestamp>,
     actor_rejects: BTreeMap<SubmitActorInstrumentKey, VecDeque<Timestamp>>,
+    /// Rejects of each kind in a row on each side, since its last accepted
+    /// submit.
+    consecutive_rejects: BTreeMap<(SubmitSideKey, RejectKind), usize>,
 }
 
 impl SubmitRejectPolicy {
@@ -64,6 +110,7 @@ impl SubmitRejectPolicy {
             side_rejects: BTreeMap::new(),
             side_blocked_until: BTreeMap::new(),
             actor_rejects: BTreeMap::new(),
+            consecutive_rejects: BTreeMap::new(),
         }
     }
 
@@ -111,23 +158,50 @@ impl SubmitRejectPolicy {
         !blocked_until(&mut self.side_blocked_until, &side_key, timestamp)
     }
 
-    pub fn config(&self) -> &SubmitRejectPolicyConfig {
-        &self.config
+    /// A submit on `order`'s side was accepted: the side is working again.
+    pub fn record_accepted_order(&mut self, order: &LiveOrder) {
+        let side_key = SubmitSideKey::from(&self.fingerprint_for_order(order));
+        self.consecutive_rejects
+            .retain(|(side, _), _| *side != side_key);
     }
 
+    /// Count `order`'s reject, and hold back what it calls for: the
+    /// identical submit, the side after a burst, and the strategy after a
+    /// burst on the actor or a run of one kind with nothing accepted. A
+    /// replace whose parent had already left the book holds nothing back,
+    /// but counts toward the run of expected rejects.
     pub fn record_rejected_order(
         &mut self,
         order: &LiveOrder,
+        reason: &RejectReason,
         timestamp: Timestamp,
     ) -> SubmitRejectPolicyAction {
         let fingerprint = self.fingerprint_for_order(order);
         let side_key = SubmitSideKey::from(&fingerprint);
+        let kind = reason.kind();
+        let consecutive = self
+            .consecutive_rejects
+            .entry((side_key.clone(), kind))
+            .or_default();
+        *consecutive += 1;
+        let limit = self.config.consecutive_reject_limits.limit(kind);
+        let mut stop_reason =
+            (self.config.stop_strategy_on_actor_threshold && *consecutive >= limit).then(|| {
+                format!(
+                    "submit reject policy: {consecutive} {kind:?} rejects in a row for {} {:?} on \
+                     {} with no submit accepted (limit {limit}); last: {reason}",
+                    order.actor_id, order.side, order.instrument
+                )
+            });
+        if *reason == RejectReason::ReplacedOrderGone {
+            return SubmitRejectPolicyAction { stop_reason };
+        }
+
         let actor_key = SubmitActorInstrumentKey::from(&fingerprint);
         self.same_intent_blocked_until.insert(
             fingerprint,
             timestamp.saturating_add(self.config.same_intent_cooldown_ns),
         );
-
         let side_rejects = self.side_rejects.entry(side_key.clone()).or_default();
         push_recent(side_rejects, timestamp, self.config.side_reject_window_ns);
         if side_rejects.len() >= self.config.side_reject_threshold {
@@ -136,14 +210,23 @@ impl SubmitRejectPolicy {
                 timestamp.saturating_add(self.config.side_cooldown_ns),
             );
         }
-
         let actor_rejects = self.actor_rejects.entry(actor_key).or_default();
         push_recent(actor_rejects, timestamp, self.config.actor_reject_window_ns);
-        SubmitRejectPolicyAction {
-            stop_strategy: self.config.stop_strategy_on_actor_threshold
-                && actor_rejects.len() >= self.config.actor_reject_threshold,
-            actor_rejects: actor_rejects.len(),
+        if stop_reason.is_none()
+            && self.config.stop_strategy_on_actor_threshold
+            && actor_rejects.len() >= self.config.actor_reject_threshold
+        {
+            stop_reason = Some(format!(
+                "submit reject policy: {} rejects for {} on {} within {}s (threshold {}); \
+                 last: {reason}",
+                actor_rejects.len(),
+                order.actor_id,
+                order.instrument,
+                self.config.actor_reject_window_ns / NANOS_PER_SECOND,
+                self.config.actor_reject_threshold,
+            ));
         }
+        SubmitRejectPolicyAction { stop_reason }
     }
 
     fn fingerprint_for_intent(&self, intent: &OrderIntent) -> Option<SubmitFingerprint> {
@@ -350,7 +433,7 @@ mod tests {
     fn same_intent_reject_suppresses_matching_submit_only() {
         let mut policy = policy();
         let order = live_order(Side::Buy, 100.0, 1.0);
-        policy.record_rejected_order(&order, 10);
+        policy.record_rejected_order(&order, &venue_error(), 10);
 
         assert!(!policy.allows_intent(&submit(Side::Buy, 100.0, 1.0), 11));
         assert!(policy.allows_intent(&submit(Side::Buy, 100.01, 1.0), 11));
@@ -362,13 +445,17 @@ mod tests {
     #[test]
     fn a_reject_blocks_the_matching_modify_too() {
         let mut policy = policy();
-        policy.record_rejected_order(&live_order(Side::Buy, 100.0, 1.0), 10);
+        policy.record_rejected_order(&live_order(Side::Buy, 100.0, 1.0), &venue_error(), 10);
 
         assert!(!policy.allows_intent(&modify(Side::Buy, 100.0, 1.0), 11));
         assert!(policy.allows_intent(&modify(Side::Buy, 100.01, 1.0), 11));
 
         for (idx, price) in [100.01, 100.02].into_iter().enumerate() {
-            policy.record_rejected_order(&live_order(Side::Buy, price, 1.0), 12 + idx as Timestamp);
+            policy.record_rejected_order(
+                &live_order(Side::Buy, price, 1.0),
+                &venue_error(),
+                12 + idx as Timestamp,
+            );
         }
         assert!(!policy.allows_intent(&modify(Side::Buy, 100.03, 1.0), 14));
         assert!(policy.allows_intent(&modify(Side::Sell, 100.03, 1.0), 14));
@@ -378,7 +465,11 @@ mod tests {
     fn repeated_same_side_rejects_trip_side_cooldown() {
         let mut policy = policy();
         for (idx, price) in [100.0, 100.01, 100.02].into_iter().enumerate() {
-            policy.record_rejected_order(&live_order(Side::Buy, price, 1.0), idx as Timestamp);
+            policy.record_rejected_order(
+                &live_order(Side::Buy, price, 1.0),
+                &venue_error(),
+                idx as Timestamp,
+            );
         }
 
         assert!(!policy.allows_intent(&submit(Side::Buy, 100.03, 1.0), 3));
@@ -392,7 +483,11 @@ mod tests {
         let mut policy = policy();
         for (idx, price) in [100.0, 100.01, 100.02].into_iter().enumerate() {
             let timestamp = idx as Timestamp * 6 * NANOS_PER_SECOND + 1;
-            policy.record_rejected_order(&live_order(Side::Buy, price, 1.0), timestamp);
+            policy.record_rejected_order(
+                &live_order(Side::Buy, price, 1.0),
+                &venue_error(),
+                timestamp,
+            );
         }
 
         assert!(policy.allows_intent(&submit(Side::Buy, 100.03, 1.0), 12 * NANOS_PER_SECOND + 2));
@@ -403,11 +498,14 @@ mod tests {
         let mut policy = policy();
         let mut action = SubmitRejectPolicyAction::default();
         for idx in 0..6 {
-            action =
-                policy.record_rejected_order(&live_order(Side::Buy, 100.0 + idx as f64, 1.0), idx);
+            action = policy.record_rejected_order(
+                &live_order(Side::Buy, 100.0 + idx as f64, 1.0),
+                &venue_error(),
+                idx,
+            );
         }
 
-        assert!(action.stop_strategy);
+        assert!(action.stop_reason.is_some());
     }
 
     #[test]
@@ -418,11 +516,124 @@ mod tests {
             let side = if idx % 2 == 0 { Side::Buy } else { Side::Sell };
             action = policy.record_rejected_order(
                 &live_order(side, 100.0 + idx as f64, 1.0),
+                &venue_error(),
                 idx * 3 * NANOS_PER_SECOND + 1,
             );
         }
 
-        assert!(!action.stop_strategy);
+        assert!(action.stop_reason.is_none());
+    }
+
+    /// A run of one kind of reject stops the strategy at its limit, however
+    /// slowly the side retries: a minute apart, past every cooldown and
+    /// burst window, as a stuck reducing order retried.
+    #[test]
+    fn a_run_of_one_kind_stops_the_strategy_at_its_limit() {
+        let minute = 60 * NANOS_PER_SECOND;
+        for (reason, limit) in [
+            (
+                RejectReason::InvalidSize("size 1e-11 is below one size unit".to_owned()),
+                3,
+            ),
+            (
+                RejectReason::PostOnlyWouldCross("post-only order would cross".to_owned()),
+                50,
+            ),
+            (
+                RejectReason::Reverted("transaction reverted: InsufficientBalance()".to_owned()),
+                25,
+            ),
+            (
+                RejectReason::NotSent("HelloTrade is reconnecting".to_owned()),
+                10,
+            ),
+        ] {
+            let mut policy = policy();
+            for attempt in 1..=limit {
+                let action = policy.record_rejected_order(
+                    &live_order(Side::Buy, 100.0, 1.0),
+                    &reason,
+                    attempt as Timestamp * minute,
+                );
+                assert_eq!(
+                    action.stop_reason.is_some(),
+                    attempt == limit,
+                    "{reason:?} attempt {attempt}"
+                );
+            }
+        }
+    }
+
+    /// An accepted submit on the side starts its count again; the other side
+    /// counts on its own.
+    #[test]
+    fn an_accepted_submit_resets_its_side() {
+        let minute = 60 * NANOS_PER_SECOND;
+        let local = RejectReason::BelowMinimumValue("order is worth 70000 quote atoms".to_owned());
+        let mut policy = policy();
+        let bid = live_order(Side::Buy, 100.0, 1.0);
+        let ask = live_order(Side::Sell, 101.0, 1.0);
+        for attempt in 1..=2 {
+            assert!(
+                policy
+                    .record_rejected_order(&bid, &local, attempt * minute)
+                    .stop_reason
+                    .is_none()
+            );
+        }
+        policy.record_accepted_order(&bid);
+        for attempt in 3..=4 {
+            assert!(
+                policy
+                    .record_rejected_order(&bid, &local, attempt * minute)
+                    .stop_reason
+                    .is_none()
+            );
+        }
+        for attempt in 5..=6 {
+            assert!(
+                policy
+                    .record_rejected_order(&ask, &local, attempt * minute)
+                    .stop_reason
+                    .is_none()
+            );
+        }
+        let stop = policy
+            .record_rejected_order(&bid, &local, 7 * minute)
+            .stop_reason;
+        assert!(
+            stop.as_deref()
+                .is_some_and(|stop| stop.contains("3 LocalCheck rejects in a row")),
+            "{stop:?}"
+        );
+    }
+
+    /// A replace whose parent had already left the book holds nothing back,
+    /// but a run of them is still a run of expected rejects.
+    #[test]
+    fn a_replace_of_a_gone_parent_holds_nothing_back_but_counts() {
+        let mut policy = policy();
+        let order = live_order(Side::Buy, 100.0, 1.0);
+        let intent = OrderIntent::SubmitLimit {
+            actor_id: order.actor_id.clone(),
+            instrument: order.instrument.clone(),
+            side: Side::Buy,
+            price: 100.0,
+            quantity: 1.0,
+            post_only: order.post_only,
+        };
+        for attempt in 1..50 {
+            let action =
+                policy.record_rejected_order(&order, &RejectReason::ReplacedOrderGone, attempt);
+            assert!(action.stop_reason.is_none());
+            assert!(policy.allows_intent(&intent, attempt));
+        }
+        let action = policy.record_rejected_order(&order, &RejectReason::ReplacedOrderGone, 50);
+        assert!(action.stop_reason.is_some());
+    }
+
+    fn venue_error() -> RejectReason {
+        RejectReason::VenueError("rate limited".to_owned())
     }
 
     fn policy() -> SubmitRejectPolicy {

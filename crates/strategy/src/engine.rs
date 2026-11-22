@@ -9,8 +9,7 @@ use algo_mm_config::{PnlMarkSignalConfig, StrategyConfig};
 use algo_mm_core::{ActorId, BookEvent, InstrumentId, SignalId, Timestamp};
 use algo_mm_engine::{flatten_signal_notifications, max_book_depth_bps_from_settings};
 use algo_mm_execution::{
-    LiveOrder, OrderEvent, OrderManager, OrderManagerError, OrderRequest, RejectReason,
-    actor_order_status,
+    LiveOrder, OrderEvent, OrderManager, OrderManagerError, OrderRequest, actor_order_status,
 };
 use algo_mm_feed::{BookUpdate, TradeUpdate};
 use algo_mm_post_trade::{
@@ -669,27 +668,18 @@ impl StrategyEngine {
                 return Err(OrderManagerError::UnknownOrder(internal_order_id.clone()));
             };
             let order = order.clone();
-            // A replace whose parent had already left the book is not a
-            // problem with the new order, so it does not count as a reject.
-            if let OrderEvent::Rejected { reason, .. } = applied_order_event
-                && *reason != RejectReason::ReplacedOrderGone
-                && let Some(policy) = &mut self.submit_reject_policy
-            {
-                let action = policy.record_rejected_order(&order, timestamp);
-                if action.stop_strategy {
-                    let config = policy.config();
-                    let reason_text = format!(
-                        "submit reject policy: {} rejects for {} on {} within {}s \
-                         (threshold {}); last: {reason}",
-                        action.actor_rejects,
-                        order.actor_id,
-                        order.instrument,
-                        config.actor_reject_window_ns / 1_000_000_000,
-                        config.actor_reject_threshold,
-                    );
-                    self.strategy
-                        .state
-                        .set_mode(StrategyMode::Stopped, reason_text);
+            if let Some(policy) = &mut self.submit_reject_policy {
+                match applied_order_event {
+                    OrderEvent::Accepted { .. } => policy.record_accepted_order(&order),
+                    OrderEvent::Rejected { reason, .. } => {
+                        let action = policy.record_rejected_order(&order, reason, timestamp);
+                        if let Some(stop_reason) = action.stop_reason {
+                            self.strategy
+                                .state
+                                .set_mode(StrategyMode::Stopped, stop_reason);
+                        }
+                    }
+                    _ => {}
                 }
             }
             if let OrderEvent::Filled {

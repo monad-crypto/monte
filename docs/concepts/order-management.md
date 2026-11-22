@@ -232,10 +232,29 @@ when a cancel is accepted.
 
 | Reject | Effect |
 | --- | --- |
-| Submit, including the new order of a failed modify | Counts toward the submit-reject policy: the identical submit or modify is held back for 5 s, three on one side in 10 s block that side for 30 s, and six for one Actor and instrument in 10 s stop the strategy. |
-| New order of a modify whose parent had already left the book | Not counted. Nothing was wrong with the order. |
+| Submit, including the new order of a failed modify | Counts toward the submit-reject policy: the identical submit or modify is held back for 5 s, three on one side in 10 s block that side for 30 s, and six for one Actor and instrument in 10 s stop the strategy. A run of one kind of reject on one side, with no submit on that side accepted since, also stops it (below). |
+| New order of a modify whose parent had already left the book | Holds nothing back, but counts toward a run of expected rejects. |
 | Cancel | Live only: three for one order start a graceful shutdown, six stop the process. |
 | Cancel rolled back with a batch, including a failed modify's parent | Not counted as a cancel reject. |
+
+Every reject carries a `RejectReason`, and each reason one of four kinds.
+A run of one kind on one Actor's side, with no submit on that side accepted
+since, stops the strategy at that kind's limit. Only an accepted submit
+resets the count, so the cooldowns above, which slow a stuck side to a few
+attempts a minute, cannot keep it under the limit.
+
+| Kind | Reasons | Stops after |
+| --- | --- | --- |
+| Local check: refused before anything was sent | `InvalidPrice`, `InvalidSize`, `BelowMinimumValue`, `InvalidOrder` | 3 in a row |
+| Expected: what a moving market does to orders | `PostOnlyWouldCross`, `OrderAlreadyFilled`, `OrderNotLive`, `ReplacedOrderGone`, `BatchRolledBack`, `NoFreeSlot` | 50 in a row |
+| Unexpected: the venue refused for another reason | `Reverted`, `VenueError` | 25 in a row |
+| Unknown outcome: not known to have reached the venue | `NotSent` | 10 in a row |
+
+The limits come from every production strategy's rejects through November
+2026 (`ConsecutiveRejectLimits::live`): a local check repeated three times
+only in a stuck loop; post-only crosses peaked at 40 in a row; undecoded
+Crystal reverts reached 15 in normal trading, while insufficient-balance
+reverts ran into the thousands; HelloTrade reconnects reached 7.
 
 After a reverted Kuru cancel-and-submit batch, the order whose cancel rolled
 back is cancelled on its own, and new limit orders on that side wait until it

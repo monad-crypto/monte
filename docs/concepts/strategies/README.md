@@ -175,7 +175,9 @@ Actor <--ActorOrderEvent-- OrderManager <--OrderEvent-- venue
 - **A modify is a cancel plus a new order** with its own internal order ID.
 - **Repeated submit rejects throttle, then stop, a strategy.** Three on one
   side in 10 s block that side for 30 s; six for one Actor and instrument in
-  10 s stop the strategy.
+  10 s stop the strategy. So does a run of one kind of reject on a side with
+  nothing accepted: 3 local checks, 50 expected, 25 unexpected, or 10 of
+  unknown outcome.
 
 Every state and transition, one cancel in flight, modifies, and the full
 reject policy: [Order Management](../order-management.md).

@@ -349,9 +349,13 @@ A cancel is `CancelRejected` when:
 - its packed call reverts (`atomic cancel/replace batch reverted`).
 
 Revert tracing is bounded at 2 s and delays the reject by up to that long; if
-it fails, the reason stays `transaction reverted`. Problems caught before the
-chain (local order checks, RPC send errors) are not reject events: they stop
-the strategy; see [Fatal Errors](#fatal-errors).
+it fails, the reason stays `transaction reverted`. An order refused before
+the chain, for breaking a market rule (price, size, minimum value) or for
+want of a free slot, is rejected as a local check or as `NoFreeSlot`; a send
+that never reached the chain is `NotSent`. Each counts toward the submit
+reject policy's runs ([Order Management](../concepts/order-management.md#rejects)).
+Execution limits, and sends that cannot be made at all, are fatal; see
+[Fatal Errors](#fatal-errors).
 
 ## Risk And Shutdown Behavior
 

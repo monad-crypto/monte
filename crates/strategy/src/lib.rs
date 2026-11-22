@@ -19,7 +19,7 @@ pub use runner::*;
 pub use runtime::*;
 pub use state::*;
 use std::fmt;
-pub use submit_reject_policy::SubmitRejectPolicyConfig;
+pub use submit_reject_policy::{ConsecutiveRejectLimits, SubmitRejectPolicyConfig};
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum StrategyBuildError {
