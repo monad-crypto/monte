@@ -129,6 +129,10 @@ Fields:
 - `publisher_sequence` and `publisher_session_id`.
 - `packet_type`: the publisher writes `Data`.
 - `event_ts_ns`, `received_ts_ns`, `normalized_ts_ns`, and `published_ts_ns`.
+  `published_ts_ns` is taken as the envelope is written to the NATS socket,
+  after it is serialized, so `published_ts_ns - received_ts_ns` covers all
+  the recorder's work on the message. It is the envelope's last field,
+  appended to the serialized rest at write time.
 - `source`: optional source sequence metadata.
 - `updates`: ordered update objects, each with a `type`.
 

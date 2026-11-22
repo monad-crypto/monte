@@ -33,7 +33,8 @@ struct PublisherInner {
 
 struct PublishMessage {
     subject: String,
-    payload: Vec<u8>,
+    /// The envelope without its `published_ts_ns`; see [`EnvelopeBody`].
+    body: EnvelopeBody,
 }
 
 impl BestEffortNatsPublisher {
@@ -81,14 +82,14 @@ impl BestEffortNatsPublisher {
             return;
         };
         let subject = market_data_subject(&meta.exchange, &meta.instrument, &meta.channel);
-        let payload = match serde_json::to_vec(&wire_envelope(meta, updates)) {
-            Ok(payload) => payload,
+        let body = match EnvelopeBody::encode(meta, updates) {
+            Ok(body) => body,
             Err(error) => {
                 eprintln!("failed to serialize live market-data envelope: {error}");
                 return;
             }
         };
-        match inner.sender.try_send(PublishMessage { subject, payload }) {
+        match inner.sender.try_send(PublishMessage { subject, body }) {
             Ok(()) => {}
             Err(TrySendError::Full(_)) | Err(TrySendError::Disconnected(_)) => {
                 let dropped = inner.dropped_messages.fetch_add(1, Ordering::Relaxed) + 1;
@@ -289,7 +290,7 @@ fn publisher_loop(addr: String, client_name: String, receiver: Receiver<PublishM
                 loop {
                     match receiver.recv_timeout(ANSWER_SERVER_INTERVAL) {
                         Ok(message) => {
-                            if let Err(error) = client.publish(&message.subject, &message.payload) {
+                            if let Err(error) = client.publish(&message.subject, &message.body) {
                                 eprintln!("live market-data NATS publish failed: {error}");
                                 break;
                             }
@@ -349,11 +350,10 @@ impl NatsPublishClient {
         crate::live_consume::answer_server(&mut self.reader, &mut self.writer)
     }
 
-    fn publish(&mut self, subject: &str, payload: &[u8]) -> std::io::Result<()> {
-        write!(self.writer, "PUB {subject} {}\r\n", payload.len())?;
-        self.writer.write_all(payload)?;
-        self.writer.write_all(b"\r\n")?;
-        Ok(())
+    fn publish(&mut self, subject: &str, body: &EnvelopeBody) -> std::io::Result<()> {
+        let mut frame = Vec::new();
+        body.write_frame(subject, now_unix_nanos(), &mut frame);
+        self.writer.write_all(&frame)
     }
 
     fn write_line(&mut self, line: &str) -> std::io::Result<()> {
@@ -362,8 +362,10 @@ impl NatsPublishClient {
     }
 }
 
-/// An envelope as it goes on the wire. It serializes straight to bytes:
-/// through `serde_json::Value`, a `MarketDataUpdate` costs ten times as much.
+/// An envelope as it goes on the wire, less its `published_ts_ns`, which
+/// [`EnvelopeBody`] appends as the envelope is written to the socket. It
+/// serializes straight to bytes: through `serde_json::Value`, a
+/// `MarketDataUpdate` costs ten times as much.
 #[derive(Serialize)]
 struct WireEnvelope {
     schema_version: u32,
@@ -378,7 +380,6 @@ struct WireEnvelope {
     event_ts_ns: u64,
     received_ts_ns: u64,
     normalized_ts_ns: u64,
-    published_ts_ns: u64,
     source: JsonValue,
     updates: Vec<WireUpdate>,
 }
@@ -394,13 +395,64 @@ enum WireUpdate {
     Json(JsonValue),
 }
 
+/// A serialized envelope still open for its last field, `published_ts_ns`.
+///
+/// `published_ts_ns` is when the envelope went to the socket, so the
+/// received-to-published span a consumer reads covers everything the
+/// recorder did with the message, serialization included. The envelope is
+/// serialized without it and the closing brace is held back; writing the
+/// frame appends `,"published_ts_ns":<now>}`. Consumers parse fields by name,
+/// so where it falls in the object does not matter.
+struct EnvelopeBody(Vec<u8>);
+
+impl EnvelopeBody {
+    fn encode(
+        meta: LiveEnvelopeMeta,
+        updates: Vec<LiveMarketDataUpdate>,
+    ) -> serde_json::Result<Self> {
+        let mut bytes = serde_json::to_vec(&wire_envelope(meta, updates))?;
+        let closing = bytes.pop();
+        debug_assert_eq!(closing, Some(b'}'));
+        Ok(Self(bytes))
+    }
+
+    /// Append the whole `PUB` frame for this envelope to `out`, stamped
+    /// `published_ts_ns`.
+    fn write_frame(&self, subject: &str, published_ts_ns: u64, out: &mut Vec<u8>) {
+        let digits = if published_ts_ns == 0 {
+            1
+        } else {
+            published_ts_ns.ilog10() as usize + 1
+        };
+        let length = self.0.len() + PUBLISHED_KEY.len() + digits + 1;
+        // Writing to a `Vec` cannot fail.
+        let _ = write!(out, "PUB {subject} {length}\r\n");
+        out.extend_from_slice(&self.0);
+        out.extend_from_slice(PUBLISHED_KEY);
+        let _ = write!(out, "{published_ts_ns}}}\r\n");
+    }
+
+    /// The envelope's payload, stamped `published_ts_ns`.
+    #[cfg(test)]
+    fn stamped(&self, published_ts_ns: u64) -> Vec<u8> {
+        let mut frame = Vec::new();
+        self.write_frame("s", published_ts_ns, &mut frame);
+        let start = frame.windows(2).position(|w| w == b"\r\n").unwrap() + 2;
+        frame[start..frame.len() - 2].to_vec()
+    }
+}
+
+const PUBLISHED_KEY: &[u8] = b",\"published_ts_ns\":";
+
 /// An envelope's bytes exactly as `publish_envelope` sends them.
 #[cfg(test)]
 pub(crate) fn encode_envelope(
     meta: LiveEnvelopeMeta,
     updates: Vec<LiveMarketDataUpdate>,
 ) -> Vec<u8> {
-    serde_json::to_vec(&wire_envelope(meta, updates)).unwrap()
+    EnvelopeBody::encode(meta, updates)
+        .unwrap()
+        .stamped(now_unix_nanos())
 }
 
 fn wire_envelope(meta: LiveEnvelopeMeta, updates: Vec<LiveMarketDataUpdate>) -> WireEnvelope {
@@ -422,7 +474,6 @@ fn wire_envelope(meta: LiveEnvelopeMeta, updates: Vec<LiveMarketDataUpdate>) -> 
         event_ts_ns: meta.event_ts_ns,
         received_ts_ns: meta.received_ts_ns,
         normalized_ts_ns: meta.normalized_ts_ns,
-        published_ts_ns: now_unix_nanos(),
         source: JsonValue::Object(source),
         updates: updates.into_iter().map(wire_update).collect(),
     }
@@ -430,7 +481,7 @@ fn wire_envelope(meta: LiveEnvelopeMeta, updates: Vec<LiveMarketDataUpdate>) -> 
 
 #[cfg(test)]
 fn market_data_envelope(meta: LiveEnvelopeMeta, updates: Vec<LiveMarketDataUpdate>) -> JsonValue {
-    serde_json::to_value(wire_envelope(meta, updates)).unwrap()
+    serde_json::from_slice(&encode_envelope(meta, updates)).unwrap()
 }
 
 fn wire_update(update: LiveMarketDataUpdate) -> WireUpdate {
@@ -609,6 +660,36 @@ mod tests {
         assert_eq!(envelope["updates"][0]["type"], json!("BookDelta"));
         assert_eq!(envelope["updates"][0]["qty_after"], json!(4.56));
         assert_eq!(envelope["updates"][1]["quantity"], json!(3.0));
+    }
+
+    /// `published_ts_ns` is stamped as the frame is written, after the rest
+    /// of the envelope is serialized, and the `PUB` length counts it.
+    #[test]
+    fn the_frame_carries_the_publish_stamp_it_was_written_with() {
+        let body = EnvelopeBody::encode(
+            LiveEnvelopeMeta::new("okx", "BTCUSDT", 3, "session-1", 11, 12),
+            vec![LiveMarketDataUpdate::Status {
+                message: "hi".to_string(),
+            }],
+        )
+        .unwrap();
+        for stamp in [0, 7, 1_795_000_000_123_456_789] {
+            let mut frame = Vec::new();
+            body.write_frame("md.okx.btcusdt.default", stamp, &mut frame);
+            let text = String::from_utf8(frame).unwrap();
+            let (header, rest) = text.split_once("\r\n").unwrap();
+            let length: usize = header.rsplit(' ').next().unwrap().parse().unwrap();
+            assert_eq!(header, format!("PUB md.okx.btcusdt.default {length}"));
+            assert_eq!(&rest[length..], "\r\n");
+            let envelope: JsonValue = serde_json::from_str(&rest[..length]).unwrap();
+            assert_eq!(envelope["published_ts_ns"], json!(stamp));
+            assert_eq!(envelope["received_ts_ns"], json!(12));
+            assert_eq!(envelope["updates"][0]["message"], json!("hi"));
+            let parsed = parse_market_data_envelope(&rest.as_bytes()[..length])
+                .unwrap()
+                .unwrap();
+            assert_eq!(parsed.meta.published_ts_ns, Some(stamp));
+        }
     }
 
     /// A recorder with nothing to normalize still publishes, so the
@@ -1364,7 +1445,7 @@ mod server_ping_tests {
             sender
                 .send(PublishMessage {
                     subject: "md.test".to_string(),
-                    payload: format!("{n}").into_bytes(),
+                    body: EnvelopeBody(format!("{{\"n\":{n}").into_bytes()),
                 })
                 .unwrap()
         };
