@@ -485,3 +485,51 @@ fn the_recorded_instruments_file_lists_symbols_once() {
     assert!(format!("{error:#}").contains("listed twice"), "{error:#}");
     let _ = std::fs::remove_dir_all(root);
 }
+
+/// A replay that starts well into a segment, before that segment's first
+/// book, reads only that segment: the one before ends more than the file
+/// search's slack earlier. Its book comes from the checkpoint the segment
+/// opens with. HelloTrade sends a book only when it changes, so a quiet
+/// market would otherwise replay without one until its next change.
+#[test]
+fn a_replay_inside_a_segment_seeds_from_its_opening_checkpoint() {
+    use crate::replay::hellotrade::HelloTradeHistoricalSource;
+    use algo_mm_core::InstrumentId;
+    let root = env::temp_dir().join(format!(
+        "hellotrade-checkpoint-{}-{}",
+        std::process::id(),
+        now_ns()
+    ));
+    let mut recording = Recording::new(&fixture_markets(), root.clone(), 2, true).unwrap();
+    recording
+        .on_message(
+            book(
+                json!([{"price":"99","quantity":"2"}]),
+                json!([{"price":"101","quantity":"3"}]),
+            ),
+            1_100_000_000,
+        )
+        .unwrap();
+    // The next segment starts at 2s, with no book of its own.
+    recording.on_message(trade("0"), 2_100_000_000).unwrap();
+    recording.on_message(trade("1"), 3_500_000_000).unwrap();
+    recording.close().unwrap();
+    let packets = HelloTradeHistoricalSource
+        .load_packets(
+            &root,
+            &InstrumentId::from("HELLOTRADE.BTCUSDCP"),
+            3_200_000_000,
+            3_600_000_000,
+            false,
+            None,
+            #[cfg(feature = "profiling")]
+            None,
+        )
+        .unwrap();
+    assert_eq!(
+        packets.iter().map(|p| p.timestamp()).collect::<Vec<_>>(),
+        vec![3_200_000_000, 3_500_000_000],
+        "the checkpoint's book seeds the replay, then the trade"
+    );
+    std::fs::remove_dir_all(root).unwrap();
+}
