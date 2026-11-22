@@ -16,6 +16,10 @@
   range filter, and feed age, which is how a recorder behind the chain shows
   up as stale.
 
+Every time recorded on the way from a venue's update to an order and back,
+for measuring latency:
+[Latency Timestamps](../core-workflow/post-trade-analysis.md#latency-timestamps).
+
 Comparing with ordering against clock events:
 [Replay vs Live](../architecture/overview.md#replay-vs-live). Feed age limits:
 [Feed Validity](../architecture/feed-validity.md#stale).

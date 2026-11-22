@@ -27,6 +27,7 @@ states: [Order Management](../concepts/order-management.md).
 - [Action Data](#action-data)
 - [Response Data](#response-data)
 - [Fill Data](#fill-data)
+- [Latency Timestamps](#latency-timestamps)
 
 ## Where Records Go
 
@@ -57,6 +58,8 @@ Each action record includes:
 - Instrument position at action time (`position_instr`).
 - Value and `is_valid` of the Actor's fair-value Signal.
 - Best bid, best bid quantity, best ask, and best ask quantity.
+- Live only: when the data behind it was received and when the order went
+  out; see [Latency Timestamps](#latency-timestamps).
 
 ## Response Data
 
@@ -82,6 +85,8 @@ Each response row includes:
 - Instrument, side, price, quantity, and remaining quantity, when known from
   the originating action or fill.
 - Fair value and best bid/offer at response time, when available.
+- Live only: when the venue's answer was observed and applied; see
+  [Latency Timestamps](#latency-timestamps).
 
 ## Fill Data
 
@@ -103,3 +108,61 @@ Fill edge uses the same sign convention as
 buy_fill_edge_bps  = (fair_value_at_fill / fill_price - 1) * 10,000
 sell_fill_edge_bps = (fill_price / fair_value_at_fill - 1) * 10,000
 ```
+
+## Latency Timestamps
+
+Every point in time the system records on the way from a venue's update to
+the strategy's order and back. The CSV columns are nanoseconds since the Unix
+epoch, and live and shadow-live runs fill them; simulation leaves them empty.
+
+| # | Point in time | Recorded as | Set by |
+| --- | --- | --- | --- |
+| 1 | The venue's time for the update, or block time on chain (whole seconds) | `event_ts_ns` on the envelope and in the archive; `source_event_ts` in `actions.csv` | Venue or chain |
+| 2 | Recorder receives the data | `received_ts_ns` on the envelope, `receivedTimestampNs` in the archive; `feed_receive_ts` in `actions.csv` | Recorder |
+| 3 | Recorder writes the envelope to NATS | `published_ts_ns` on the envelope; `packet_publish_ts` in `actions.csv` | Recorder |
+| 4 | Strategy reads the envelope; also the strategy's time for everything the packet sets off | `packet_receive_ts` | Strategy |
+| 5 | Strategy decides; shared by every action of one cycle | `decision_ts` | Strategy |
+| 6 | Just before the strategy hands the orders to the venue client | `action_enqueue_ts` | Strategy |
+| 7 | The send to the venue starts | `rpc_submit_start_ts` | Venue sender |
+| 8 | The send returns | `rpc_submit_done_ts` | Venue sender |
+| 9 | Receipt polling starts | `receipt_poll_start_ts` | Venue receipt poller |
+| 10 | The venue's answer is observed | `receipt_observed_ts` in `responses.csv` | Venue client |
+| 11 | Block holding the answer (whole seconds) | `chain_block_ts` in `responses.csv` | Chain |
+| 12 | Strategy applies the answer | `response_apply_ts` in `responses.csv` | Strategy |
+
+Columns 4 to 9 are in `actions.csv`. Where #1 to #3 come from is in
+[Timestamps](../concepts/timestamps.md) and
+[Live Deployment Design](../architecture/live-deployment-design.md).
+
+**Which rows carry them:**
+
+- #1 to #4 are set only on actions a market data packet set off. An action
+  set off by an order event, such as a fill, or by a clock event has only
+  `decision_ts` and `action_enqueue_ts`, so nothing records when its trigger
+  arrived.
+- Each response row also carries `latest_market_data_source_ts_seen` and
+  `latest_market_data_receive_ts_seen`: #1 and #2 of the newest packet the
+  strategy had seen, not times of their own.
+- The envelope's `normalized_ts_ns` is always a copy of `event_ts_ns`.
+
+**What each venue sets** (#7 to #11; the rest are the same everywhere):
+
+| Venue | Send (#7, #8) | Receipt (#9, #10, #11) |
+| --- | --- | --- |
+| KURU2 through Relay | Relay call start and its answer, which carries the transaction hash | Every order is polled: all three |
+| KURU2 direct | `eth_sendRawTransactionSync` start and its receipt | #10 equals #8; a send that returns no receipt falls back to polling, which sets all three |
+| Crystal, Perpl | `eth_sendRawTransactionSync` start and its receipt | None; responses have only #12 |
+| HelloTrade | None | None |
+
+Where a venue sets none of #7 to #11, the trip to the venue and back shows
+only as #6 to #12.
+
+**Differences across hosts:** each time is the wall clock of the host that
+took it. A difference between a recorder's time (#2, #3) and the strategy's
+(#4 onward) holds only when both run on one host or their clocks are closely
+synchronized.
+
+**Aggregates:** the live status line also reports, per window, the time each
+envelope takes, the stretches between NATS reads, and delivery from publish
+to read; see
+[Envelope Timing](../architecture/prod-strategy-architecture.md#envelope-timing).

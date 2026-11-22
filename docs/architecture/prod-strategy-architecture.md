@@ -233,8 +233,9 @@ through the shared `evm::sync_send`, but sign on their order-entry thread
   send refused at the 256 ceiling, which means sends have stopped completing.
   Since sends are concurrent, transactions signed after the failed one can still
   land during shutdown.
-- `rpc_submit_done_ts` is the receipt time. `chain_block_ts` and
-  `receipt_poll_start_ts` are set only for polled fallbacks.
+- `rpc_submit_done_ts` is the receipt time. What each venue records for its
+  sends and receipts:
+  [Latency Timestamps](../core-workflow/post-trade-analysis.md#latency-timestamps).
 
 ### Nonces
 
@@ -481,6 +482,9 @@ process without graceful shutdown.
   `delivery_max_us`. It covers the NATS hop, the loop waking, and any wait
   behind the envelope before. It compares wall clocks, so it holds only when
   the recorder runs on the strategy's host.
+- The per-order times behind these, from the venue's update to the applied
+  response:
+  [Latency Timestamps](../core-workflow/post-trade-analysis.md#latency-timestamps).
 
 ## Operational Assumptions
 
