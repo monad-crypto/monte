@@ -157,6 +157,8 @@ fn chain_market(market_address: &str) -> ChainMarket {
             quote_token,
             quote_decimals: 6,
             tick_size: 100,
+            min_size: 12_500,
+            max_size: 10_000_000_000,
         },
         base: Token {
             address: base_address.to_owned(),
@@ -201,6 +203,9 @@ fn a_definition_is_read_from_the_market_params() {
             price_precision: 100_000_000,
             size_precision: "10000000000".to_owned(),
             tick_size: 100,
+            // Words 7 and 8 of the views above.
+            min_size: Some("12500".to_owned()),
+            max_size: Some("10000000000".to_owned()),
         }
     );
     let cbbtc = block_on(fetch_definition(&views, CBBTC_USDC)).unwrap();
@@ -208,6 +213,19 @@ fn a_definition_is_read_from_the_market_params() {
     assert_eq!(cbbtc.base, "cbBTC");
     assert_eq!(cbbtc.base_decimals, 8);
     assert_eq!(cbbtc.size_precision, "100000000");
+}
+
+/// Segments recorded before the size limits were written carry none: their
+/// definitions still parse, and write back the same JSON.
+#[test]
+fn a_definition_recorded_without_its_size_limits_still_reads() {
+    let mut definition = block_on(fetch_definition(&recorded(), MON_USDC)).unwrap();
+    definition.min_size = None;
+    definition.max_size = None;
+    let json = serde_json::to_string(&definition).unwrap();
+    assert!(!json.contains("min_size") && !json.contains("max_size"), "{json}");
+    let read: MarketDefinition = serde_json::from_str(&json).unwrap();
+    assert_eq!(read, definition);
 }
 
 #[test]

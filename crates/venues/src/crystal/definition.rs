@@ -65,6 +65,15 @@ pub struct MarketDefinition {
     pub scale_factor: String,
     /// Raw price units per tick. Decimal string.
     pub tick_size: String,
+    /// The highest raw price an order may have. Decimal string. Absent from
+    /// segments recorded before it was written.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max_price: Option<String>,
+    /// The least quote collateral an order must lock, in quote atoms: its
+    /// minimum value. Decimal string. Absent from segments recorded before it
+    /// was written.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub min_size: Option<String>,
 }
 
 impl MarketDefinition {
@@ -81,6 +90,8 @@ pub struct ChainMarket {
     pub quote: Token,
     pub scale_factor: u128,
     pub tick_size: u128,
+    pub max_price: u128,
+    pub min_size: u128,
     /// The router's wrapped native token, from `weth()`.
     pub wrapped_native: String,
 }
@@ -120,6 +131,8 @@ pub fn resolve(market_address: &str, chain: &ChainMarket) -> Result<MarketDefini
         quote_decimals: chain.quote.decimals,
         scale_factor: chain.scale_factor.to_string(),
         tick_size: chain.tick_size.to_string(),
+        max_price: Some(chain.max_price.to_string()),
+        min_size: Some(chain.min_size.to_string()),
     })
 }
 
@@ -153,6 +166,8 @@ pub async fn fetch_chain_market(
         quote: fetch_token(call, quote).await?,
         scale_factor: word_u128(&data, get_market::SCALE_FACTOR, "getMarket scale factor")?,
         tick_size: word_u128(&data, get_market::TICK_SIZE, "getMarket tick size")?,
+        max_price: word_u128(&data, get_market::MAX_PRICE, "getMarket max price")?,
+        min_size: word_u128(&data, get_market::MIN_SIZE, "getMarket min size")?,
         wrapped_native: address_hex(&wrapped_native),
     })
 }
@@ -285,6 +300,24 @@ mod tests {
         assert_eq!(definition.quote, "USDC");
         assert_eq!(definition.tick_size, "1");
         assert_eq!(definition.kind, MarketKind::Spot);
+        // Words 7 and 8: a max price of 1e15 raw units, and a minimum of 5
+        // USDC.
+        assert_eq!(definition.max_price.as_deref(), Some("1000000000000000"));
+        assert_eq!(definition.min_size.as_deref(), Some("5000000"));
+    }
+
+    /// Segments recorded before the limits were written carry neither: their
+    /// definitions still parse, and write back the same JSON.
+    #[test]
+    fn a_definition_recorded_without_its_limits_still_reads() {
+        let mut definition =
+            block_on(fetch_definition(&recorded(), DEFAULT_ROUTER, MON_USDC_MARKET)).unwrap();
+        definition.max_price = None;
+        definition.min_size = None;
+        let json = serde_json::to_string(&definition).unwrap();
+        assert!(!json.contains("max_price") && !json.contains("min_size"), "{json}");
+        let read: MarketDefinition = serde_json::from_str(&json).unwrap();
+        assert_eq!(read, definition);
     }
 
     #[test]
@@ -302,6 +335,8 @@ mod tests {
             },
             scale_factor: 1,
             tick_size: 1,
+            max_price: 1,
+            min_size: 1,
             wrapped_native: WMON.to_owned(),
         };
         let definition = resolve(MON_USDC_MARKET, &chain).unwrap();

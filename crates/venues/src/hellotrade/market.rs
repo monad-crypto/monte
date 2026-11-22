@@ -46,6 +46,19 @@ pub struct MarketDefinition {
     pub price_precision: i32,
     /// Decimals of a quantity, in units of the underlying.
     pub quantity_precision: i32,
+    /// The order limits the listing gives, as decimal text as the venue sent
+    /// them: the least and most an order may be, the step its quantity is a
+    /// whole number of, and the most an order may be worth in quote. Each is
+    /// absent where the venue gives none, and from segments recorded before
+    /// they were written.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub min_quantity: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max_quantity: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub quantity_increment: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max_order_value: Option<String>,
 }
 
 impl MarketDefinition {
@@ -131,9 +144,23 @@ pub fn resolve(
                 quote: instrument.quote_currency,
                 price_precision: instrument.price_precision,
                 quantity_precision: instrument.quantity_precision,
+                min_quantity: limit_text(row, "minQuantity"),
+                max_quantity: limit_text(row, "maxQuantity"),
+                quantity_increment: limit_text(row, "quantityIncrement"),
+                max_order_value: limit_text(row, "maxOrderValue"),
             })
         })
         .collect()
+}
+
+/// A limit as the listing wrote it: its text, or a JSON number's. The value
+/// itself was checked when the row was parsed ([`Instrument::parse`]).
+fn limit_text(row: &Value, key: &str) -> Option<String> {
+    match &row[key] {
+        Value::String(text) => Some(text.clone()),
+        Value::Number(number) => Some(number.to_string()),
+        _ => None,
+    }
 }
 
 fn symbol_part(value: &str) -> Result<String, String> {
@@ -241,9 +268,28 @@ mod tests {
                 quote: "USDC".to_owned(),
                 price_precision: 8,
                 quantity_precision: 8,
+                min_quantity: Some("0.00000001".to_owned()),
+                max_quantity: Some("1000000".to_owned()),
+                quantity_increment: Some("0.00000001".to_owned()),
+                // The listing gives no maximum value for BTC.
+                max_order_value: None,
             }
         );
         assert_eq!(definition.symbol(), "BTCUSDCP");
+    }
+
+    /// Segments recorded before the limits were written carry none: their
+    /// definitions still parse, and write back the same JSON.
+    #[test]
+    fn a_definition_recorded_without_its_limits_still_reads() {
+        let mut definition = resolve(&["BTC".to_owned()], &listing()).unwrap().remove(0);
+        definition.min_quantity = None;
+        definition.max_quantity = None;
+        definition.quantity_increment = None;
+        let json = serde_json::to_string(&definition).unwrap();
+        assert!(!json.contains("quantity\":"), "{json}");
+        let read: MarketDefinition = serde_json::from_str(&json).unwrap();
+        assert_eq!(read, definition);
     }
 
     #[test]

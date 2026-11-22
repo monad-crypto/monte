@@ -58,6 +58,12 @@ pub struct MarketDefinition {
     pub size_precision: String,
     /// Raw price units per tick.
     pub tick_size: u64,
+    /// The least and most raw size units an order may be. Decimal strings.
+    /// Absent from segments recorded before they were written.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub min_size: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max_size: Option<String>,
 }
 
 impl MarketDefinition {
@@ -68,7 +74,7 @@ impl MarketDefinition {
 }
 
 /// A market's `getMarketParams()`: the words recording and naming read, of
-/// the eleven it returns.
+/// the eleven it returns; not the two fee rates.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct MarketParams {
     pub price_precision: u128,
@@ -78,6 +84,8 @@ pub struct MarketParams {
     pub quote_token: [u8; 20],
     pub quote_decimals: u128,
     pub tick_size: u128,
+    pub min_size: u128,
+    pub max_size: u128,
 }
 
 impl MarketParams {
@@ -101,6 +109,8 @@ impl MarketParams {
             quote_token: word_address(data, 4, "quoteAssetAddress")?,
             quote_decimals: word(5, "quoteAssetDecimals")?,
             tick_size: word(6, "tickSize")?,
+            min_size: word(7, "minSize")?,
+            max_size: word(8, "maxSize")?,
         })
     }
 }
@@ -175,6 +185,8 @@ pub fn resolve(market_address: &str, chain: &ChainMarket) -> Result<MarketDefini
         price_precision,
         size_precision: params.size_precision.to_string(),
         tick_size,
+        min_size: Some(params.min_size.to_string()),
+        max_size: Some(params.max_size.to_string()),
     })
 }
 
