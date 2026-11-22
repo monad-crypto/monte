@@ -8,7 +8,7 @@ use algo_mm_core::Side;
 use anyhow::{Context, Result, anyhow, bail, ensure};
 use apache_avro::{Codec, ZstandardSettings, types::Value};
 use chrono::Utc;
-use serde::de::{self, Deserialize, Deserializer, Visitor};
+use serde::de::{self, Deserialize, Deserializer, SeqAccess, Visitor};
 use serde_json::{Value as JsonValue, value::RawValue};
 use std::{borrow::Cow, collections::HashSet, env, fmt, time::Duration};
 use tokio::signal::unix::{Signal, SignalKind, signal};
@@ -281,6 +281,44 @@ impl<'de: 'a, 'a> Deserialize<'de> for WsStr<'a> {
     }
 }
 
+/// A book level sent as an array of strings, `[price, size, ...]`, read
+/// without allocating: the first two entries are kept, borrowed, and the
+/// rest are checked to be strings and skipped, so it accepts exactly what
+/// `Vec<String>` does.
+pub(crate) struct WsLevel<'a> {
+    pub price: Option<WsStr<'a>>,
+    pub size: Option<WsStr<'a>>,
+}
+
+impl<'de: 'a, 'a> Deserialize<'de> for WsLevel<'a> {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        struct WsLevelVisitor;
+
+        impl<'de> Visitor<'de> for WsLevelVisitor {
+            type Value = WsLevel<'de>;
+
+            fn expecting(&self, formatter: &mut fmt::Formatter) -> fmt::Result {
+                formatter.write_str("an array of strings")
+            }
+
+            fn visit_seq<A: SeqAccess<'de>>(self, mut seq: A) -> Result<Self::Value, A::Error> {
+                let price = seq.next_element()?;
+                let size = if price.is_some() {
+                    seq.next_element()?
+                } else {
+                    None
+                };
+                if size.is_some() {
+                    while seq.next_element::<WsStr<'de>>()?.is_some() {}
+                }
+                Ok(WsLevel { price, size })
+            }
+        }
+
+        deserializer.deserialize_seq(WsLevelVisitor)
+    }
+}
+
 /// A field's raw JSON, `Some` whenever the key is present, `null` included,
 /// as `serde_json::Value::get` reports it. Use with `#[serde(default, borrow,
 /// deserialize_with = "raw_field")]` to route a message on a few fields
@@ -308,6 +346,59 @@ pub(crate) fn raw_bool(value: &RawValue) -> Option<bool> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// `WsLevel` accepts exactly the levels `Vec<String>` does, keeping the
+    /// first two entries.
+    #[test]
+    fn a_ws_level_reads_what_a_vec_of_strings_reads() {
+        for json in [
+            r#"["1.5","2","0","3"]"#,
+            r#"["1.5","2"]"#,
+            r#"["1.5"]"#,
+            r#"[]"#,
+            r#"["1.5","2",3]"#,
+            r#"["1.5",2]"#,
+            r#"[1.5,"2"]"#,
+            r#"["1\u002e5","2"]"#,
+            r#""1.5""#,
+            r#"{"price":"1.5"}"#,
+        ] {
+            let expected = serde_json::from_str::<Vec<String>>(json).ok();
+            let actual = serde_json::from_str::<WsLevel>(json).ok().map(|level| {
+                [level.price, level.size]
+                    .into_iter()
+                    .flatten()
+                    .map(|entry| entry.0.into_owned())
+                    .collect::<Vec<_>>()
+            });
+            let expected = expected.map(|entries| entries.into_iter().take(2).collect());
+            assert_eq!(actual, expected, "{json}");
+        }
+    }
+
+    /// A raw field is present when its key is, `null` included, as
+    /// `Value::get` reports it.
+    #[test]
+    fn a_raw_field_is_present_whenever_its_key_is() {
+        #[derive(serde::Deserialize)]
+        struct Route<'a> {
+            #[serde(default, borrow, deserialize_with = "raw_field")]
+            op: Option<&'a RawValue>,
+        }
+        for json in [r#"{"op":null}"#, r#"{"op":"x"}"#, r#"{"op":1}"#, r#"{}"#] {
+            let route: Route = serde_json::from_str(json).unwrap();
+            let value: JsonValue = serde_json::from_str(json).unwrap();
+            assert_eq!(route.op.is_some(), value.get("op").is_some(), "{json}");
+            assert_eq!(
+                route.op.and_then(raw_str).map(|s| s.into_owned()),
+                value
+                    .get("op")
+                    .and_then(JsonValue::as_str)
+                    .map(str::to_string),
+                "{json}"
+            );
+        }
+    }
 
     /// Every image lands on a minute boundary, whatever time it is taken at,
     /// so the recorders that write them agree on when one is due.

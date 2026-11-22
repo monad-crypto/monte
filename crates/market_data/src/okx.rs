@@ -4,8 +4,8 @@ use crate::level_events::{ArchivedTradeSide, Level, LevelChange, LevelPayload, T
 use crate::live_publish::{BestEffortNatsPublisher, LiveEnvelopeMeta, new_publisher_session_id};
 use crate::recorded_instruments::{RECORDED_INSTRUMENTS_ENV, load_recorded};
 use crate::recorder_common::{
-    AvroCodecChoice, ShutdownSignal, env_var_any, now_timestamp_ns, optional_long_value,
-    parse_decimal_f64, parse_segment_duration_env,
+    AvroCodecChoice, ShutdownSignal, WsLevel, env_var_any, now_timestamp_ns, optional_long_value,
+    parse_decimal_f64, parse_segment_duration_env, raw_field, raw_str,
 };
 use crate::rotating_writer::{RotatingAvroWriter, RotatingWriterSpec};
 use algo_mm_core::Side;
@@ -15,7 +15,7 @@ use apache_avro::{Codec, Schema, types::Value};
 use dotenvy::dotenv;
 use futures_util::{Sink, SinkExt, StreamExt, future::try_join_all};
 use serde::Deserialize;
-use serde_json::{Value as JsonValue, json};
+use serde_json::{Value as JsonValue, json, value::RawValue};
 use std::{collections::HashMap, env, path::PathBuf};
 use tokio::time::{Duration, Instant, interval, sleep_until};
 use tokio_tungstenite::{
@@ -302,34 +302,37 @@ impl CategoryApp {
         if text == "pong" {
             return Ok(());
         }
-        let message: JsonValue =
+        // Route on a few fields read without building the message, then
+        // decode the message straight from its text.
+        let route: WsRoute =
             serde_json::from_str(text).with_context(|| format!("bad OKX message {text}"))?;
-        if let Some(event) = message.get("event").and_then(JsonValue::as_str) {
+        if let Some(event) = route.event.and_then(raw_str) {
             if event == "error" {
                 bail!("OKX websocket command failed: {text}");
             }
             return Ok(());
         }
-        let Some(channel) = message
-            .get("arg")
-            .and_then(|arg| arg.get("channel"))
-            .and_then(JsonValue::as_str)
+        let Some(channel) = route
+            .arg
+            .and_then(|arg| serde_json::from_str::<WsRouteArg>(arg.get()).ok())
+            .and_then(|arg| arg.channel)
+            .and_then(raw_str)
         else {
             return Ok(());
         };
-        if is_book_channel(channel) {
-            self.handle_books(message, received_timestamp_ns)
+        if is_book_channel(&channel) {
+            self.handle_books(text, received_timestamp_ns)
         } else {
-            match channel {
-                "trades" => self.handle_trades(message, received_timestamp_ns),
+            match &*channel {
+                "trades" => self.handle_trades(text, received_timestamp_ns),
                 _ => Ok(()),
             }
         }
     }
 
-    fn handle_books(&mut self, message: JsonValue, received_timestamp_ns: i64) -> Result<()> {
+    fn handle_books(&mut self, text: &str, received_timestamp_ns: i64) -> Result<()> {
         let message: WsBooksMessage =
-            serde_json::from_value(message).context("failed to decode OKX books message")?;
+            serde_json::from_str(text).context("failed to decode OKX books message")?;
         for book in message.data {
             let inst_id = normalize_inst_id(&message.arg.inst_id);
             let Some(market) = self.markets.get_mut(&inst_id) else {
@@ -352,9 +355,9 @@ impl CategoryApp {
         Ok(())
     }
 
-    fn handle_trades(&mut self, message: JsonValue, received_timestamp_ns: i64) -> Result<()> {
+    fn handle_trades(&mut self, text: &str, received_timestamp_ns: i64) -> Result<()> {
         let message: WsTradesMessage =
-            serde_json::from_value(message).context("failed to decode OKX trades message")?;
+            serde_json::from_str(text).context("failed to decode OKX trades message")?;
         for trade in message.data {
             let inst_id = normalize_inst_id(&trade.inst_id);
             let Some(market) = self.markets.get_mut(&inst_id) else {
@@ -692,25 +695,40 @@ struct WsArg {
     inst_id: String,
 }
 
+/// The fields a message is routed on, each `Some` when present.
 #[derive(Deserialize)]
-struct WsBooksMessage {
-    arg: WsArg,
-    #[serde(default)]
-    action: Option<String>,
-    #[serde(default)]
-    data: Vec<WsBook>,
+struct WsRoute<'a> {
+    #[serde(default, borrow, deserialize_with = "raw_field")]
+    event: Option<&'a RawValue>,
+    #[serde(default, borrow, deserialize_with = "raw_field")]
+    arg: Option<&'a RawValue>,
 }
 
 #[derive(Deserialize)]
-struct WsBook {
+struct WsRouteArg<'a> {
+    #[serde(default, borrow, deserialize_with = "raw_field")]
+    channel: Option<&'a RawValue>,
+}
+
+#[derive(Deserialize)]
+struct WsBooksMessage<'a> {
+    arg: WsArg,
+    #[serde(default)]
+    action: Option<String>,
+    #[serde(default, borrow)]
+    data: Vec<WsBook<'a>>,
+}
+
+#[derive(Deserialize)]
+struct WsBook<'a> {
     #[serde(rename = "ts")]
     timestamp_ms: String,
     #[serde(rename = "seqId", default)]
     sequence_id: Option<JsonValue>,
-    #[serde(default)]
-    bids: Vec<Vec<String>>,
-    #[serde(default)]
-    asks: Vec<Vec<String>>,
+    #[serde(default, borrow)]
+    bids: Vec<WsLevel<'a>>,
+    #[serde(default, borrow)]
+    asks: Vec<WsLevel<'a>>,
 }
 
 #[derive(Deserialize)]
@@ -777,25 +795,25 @@ fn new_background(
     )
 }
 
-fn levels_from_ws(values: Vec<Vec<String>>, field: &str) -> Result<Vec<Level>> {
+fn levels_from_ws(values: Vec<WsLevel<'_>>, field: &str) -> Result<Vec<Level>> {
     values
         .into_iter()
         .map(|level| {
             let price = level
-                .first()
+                .price
                 .ok_or_else(|| anyhow!("OKX {field} missing price"))?;
             let size = level
-                .get(1)
+                .size
                 .ok_or_else(|| anyhow!("OKX {field} missing size"))?;
             Ok(Level {
-                price: parse_decimal_f64(VENUE, price, field)?,
-                size: parse_decimal_f64(VENUE, size, field)?,
+                price: parse_decimal_f64(VENUE, &price, field)?,
+                size: parse_decimal_f64(VENUE, &size, field)?,
             })
         })
         .collect()
 }
 
-fn payload_from_ws_book(book: WsBook, action: Option<&str>) -> Result<OkxPayload> {
+fn payload_from_ws_book(book: WsBook<'_>, action: Option<&str>) -> Result<OkxPayload> {
     match action.unwrap_or("snapshot") {
         "snapshot" => Ok(OkxPayload::Snapshot {
             bids: levels_from_ws(book.bids, "book bid")?,
@@ -809,8 +827,8 @@ fn payload_from_ws_book(book: WsBook, action: Option<&str>) -> Result<OkxPayload
 }
 
 fn level_changes_from_ws(
-    bids: Vec<Vec<String>>,
-    asks: Vec<Vec<String>>,
+    bids: Vec<WsLevel<'_>>,
+    asks: Vec<WsLevel<'_>>,
 ) -> Result<Vec<LevelChange>> {
     let mut changes = Vec::with_capacity(bids.len() + asks.len());
     for level in levels_from_ws(bids, "book bid")? {
@@ -865,19 +883,21 @@ fn normalize_inst_id(value: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::recorder_common::WsStr;
 
-    fn ws_book(bids: Vec<Vec<&str>>, asks: Vec<Vec<&str>>) -> WsBook {
+    fn ws_book<'a>(bids: Vec<Vec<&'a str>>, asks: Vec<Vec<&'a str>>) -> WsBook<'a> {
+        let level = |level: Vec<&'a str>| {
+            let mut entries = level.into_iter().map(|entry| WsStr(entry.into()));
+            WsLevel {
+                price: entries.next(),
+                size: entries.next(),
+            }
+        };
         WsBook {
             timestamp_ms: "1782694863000".to_string(),
             sequence_id: Some(json!(12345)),
-            bids: bids
-                .into_iter()
-                .map(|level| level.into_iter().map(str::to_string).collect())
-                .collect(),
-            asks: asks
-                .into_iter()
-                .map(|level| level.into_iter().map(str::to_string).collect())
-                .collect(),
+            bids: bids.into_iter().map(level).collect(),
+            asks: asks.into_iter().map(level).collect(),
         }
     }
 
