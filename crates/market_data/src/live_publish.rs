@@ -1,6 +1,6 @@
 use algo_mm_core::Side;
 use algo_mm_engine::MarketDataUpdate;
-use serde::Serialize;
+#[cfg(test)]
 use serde_json::{Value as JsonValue, json};
 use std::{
     env,
@@ -250,39 +250,6 @@ pub fn nats_addr_from_url(value: &str) -> Result<String, String> {
     Ok(without_path.to_string())
 }
 
-/// An envelope as it goes on the wire, less its `published_ts_ns`, which
-/// [`EnvelopeBody`] appends as the envelope is written to the socket. It
-/// serializes straight to bytes: through `serde_json::Value`, a
-/// `MarketDataUpdate` costs ten times as much.
-#[derive(Serialize)]
-struct WireEnvelope {
-    schema_version: u32,
-    feed_id: String,
-    exchange: String,
-    instrument: String,
-    market_type: Option<String>,
-    channel: String,
-    publisher_sequence: u64,
-    publisher_session_id: String,
-    packet_type: &'static str,
-    event_ts_ns: u64,
-    received_ts_ns: u64,
-    normalized_ts_ns: u64,
-    source: JsonValue,
-    updates: Vec<WireUpdate>,
-}
-
-#[derive(Serialize)]
-#[serde(untagged)]
-enum WireUpdate {
-    Update {
-        #[serde(rename = "type")]
-        update_type: &'static str,
-        update: Box<MarketDataUpdate>,
-    },
-    Json(JsonValue),
-}
-
 /// A serialized envelope still open for its last field, `published_ts_ns`.
 ///
 /// `published_ts_ns` is when the envelope went to the socket, so the
@@ -298,7 +265,8 @@ impl EnvelopeBody {
         meta: LiveEnvelopeMeta,
         updates: Vec<LiveMarketDataUpdate>,
     ) -> serde_json::Result<Self> {
-        let mut bytes = serde_json::to_vec(&wire_envelope(meta, updates))?;
+        let mut bytes = Vec::with_capacity(ENVELOPE_CAPACITY);
+        wire::write_envelope(&meta, &updates, &mut bytes)?;
         let closing = bytes.pop();
         debug_assert_eq!(closing, Some(b'}'));
         Ok(Self(bytes))
@@ -330,6 +298,9 @@ impl EnvelopeBody {
     }
 }
 
+/// Room for a typical envelope, so encoding one rarely grows its buffer.
+const ENVELOPE_CAPACITY: usize = 1024;
+
 const PUBLISHED_KEY: &[u8] = b",\"published_ts_ns\":";
 
 /// An envelope's bytes exactly as `publish_envelope` sends them.
@@ -343,98 +314,9 @@ pub(crate) fn encode_envelope(
         .stamped(now_unix_nanos())
 }
 
-fn wire_envelope(meta: LiveEnvelopeMeta, updates: Vec<LiveMarketDataUpdate>) -> WireEnvelope {
-    let mut source = serde_json::Map::new();
-    if let Some(source_sequence) = meta.source_sequence {
-        source.insert("source_sequence".to_string(), json!(source_sequence));
-    }
-    let feed_instrument = envelope_instrument_id(&meta.exchange, &meta.instrument);
-    WireEnvelope {
-        schema_version: 1,
-        feed_id: format!("{}.{}", feed_instrument, meta.channel),
-        exchange: meta.exchange.to_ascii_uppercase(),
-        instrument: meta.instrument,
-        market_type: meta.market_type,
-        channel: meta.channel,
-        publisher_sequence: meta.publisher_sequence,
-        publisher_session_id: meta.publisher_session_id,
-        packet_type: "Data",
-        event_ts_ns: meta.event_ts_ns,
-        received_ts_ns: meta.received_ts_ns,
-        normalized_ts_ns: meta.normalized_ts_ns,
-        source: JsonValue::Object(source),
-        updates: updates.into_iter().map(wire_update).collect(),
-    }
-}
-
 #[cfg(test)]
 fn market_data_envelope(meta: LiveEnvelopeMeta, updates: Vec<LiveMarketDataUpdate>) -> JsonValue {
     serde_json::from_slice(&encode_envelope(meta, updates)).unwrap()
-}
-
-fn wire_update(update: LiveMarketDataUpdate) -> WireUpdate {
-    let value = match update {
-        LiveMarketDataUpdate::Update(update) => {
-            return WireUpdate::Update {
-                update_type: "MarketDataUpdate",
-                update,
-            };
-        }
-        LiveMarketDataUpdate::BookSnapshot { bids, asks } => json!({
-            "type": "BookSnapshot",
-            "bids": bids.into_iter().map(level_json).collect::<Vec<_>>(),
-            "asks": asks.into_iter().map(level_json).collect::<Vec<_>>(),
-        }),
-        LiveMarketDataUpdate::BookDelta {
-            side,
-            price,
-            qty_before,
-            qty_after,
-            level,
-        } => {
-            let mut value = serde_json::Map::new();
-            value.insert("type".to_string(), json!("BookDelta"));
-            value.insert("side".to_string(), json!(side.as_str()));
-            value.insert("price".to_string(), json!(price));
-            if let Some(qty_before) = qty_before {
-                value.insert("qty_before".to_string(), json!(qty_before));
-            }
-            value.insert("qty_after".to_string(), json!(qty_after));
-            if let Some(level) = level {
-                value.insert("level".to_string(), json!(level));
-            }
-            JsonValue::Object(value)
-        }
-        LiveMarketDataUpdate::Trade {
-            side,
-            price,
-            quantity,
-            trade_id,
-        } => {
-            let mut value = serde_json::Map::new();
-            value.insert("type".to_string(), json!("Trade"));
-            value.insert("side".to_string(), json!(side.as_str()));
-            value.insert("price".to_string(), json!(price));
-            value.insert("quantity".to_string(), json!(quantity));
-            if let Some(trade_id) = trade_id {
-                value.insert("trade_id".to_string(), json!(trade_id));
-            }
-            JsonValue::Object(value)
-        }
-        LiveMarketDataUpdate::Status { message } => json!({
-            "type": "Status",
-            "message": message,
-        }),
-    };
-    WireUpdate::Json(value)
-}
-
-fn level_json(level: LiveBookLevel) -> JsonValue {
-    let mut value = json!({ "price": level.price, "quantity": level.quantity });
-    if let Some(order_count) = level.order_count {
-        value["order_count"] = json!(order_count);
-    }
-    value
 }
 
 fn subject_token(value: &str) -> String {
@@ -1281,6 +1163,7 @@ mod tests {
 mod priority_tests;
 
 mod nats;
+mod wire;
 
 #[cfg(test)]
 mod encode_bench;
