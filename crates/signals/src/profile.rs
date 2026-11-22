@@ -3,7 +3,9 @@ use algo_mm_core::SignalId;
 #[cfg(feature = "profiling")]
 use std::collections::BTreeMap;
 #[cfg(feature = "profiling")]
-use std::time::Duration;
+use std::fmt::Write as _;
+#[cfg(feature = "profiling")]
+use std::time::{Duration, Instant};
 
 #[cfg(feature = "profiling")]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -25,6 +27,64 @@ impl TimedCounter {
         } else {
             Some(self.total.as_nanos() / u128::from(self.count))
         }
+    }
+}
+
+/// Starts timing a profiled section when profiling is enabled.
+#[cfg(feature = "profiling")]
+pub fn profile_start(enabled: bool) -> Option<Instant> {
+    enabled.then(Instant::now)
+}
+
+/// Records the time since `start` into `counter`, if timing was started.
+#[cfg(feature = "profiling")]
+pub fn record_profile_counter(counter: &mut TimedCounter, start: Option<Instant>) {
+    if let Some(start) = start {
+        counter.record(start.elapsed());
+    }
+}
+
+/// Writes `  label: count=.. total=.. avg=..` for a profile report.
+#[cfg(feature = "profiling")]
+pub fn write_profile_counter_line(output: &mut String, label: &str, counter: &TimedCounter) {
+    write_indented_profile_counter_line(output, 2, label, counter);
+}
+
+/// [`write_profile_counter_line`] indented by `indent` spaces.
+#[cfg(feature = "profiling")]
+pub fn write_indented_profile_counter_line(
+    output: &mut String,
+    indent: usize,
+    label: &str,
+    counter: &TimedCounter,
+) {
+    writeln!(
+        output,
+        "{:indent$}{label}: count={} total={} avg={}",
+        "",
+        counter.count,
+        format_profile_duration(counter.total),
+        counter
+            .average_ns()
+            .map(format_profile_ns)
+            .unwrap_or_else(|| "n/a".to_owned())
+    )
+    .expect("write to string");
+}
+
+#[cfg(feature = "profiling")]
+pub fn format_profile_duration(duration: Duration) -> String {
+    format!("{:.3}ms", duration.as_secs_f64() * 1_000.0)
+}
+
+#[cfg(feature = "profiling")]
+pub fn format_profile_ns(ns: u128) -> String {
+    if ns >= 1_000_000 {
+        format!("{:.3}ms", ns as f64 / 1_000_000.0)
+    } else if ns >= 1_000 {
+        format!("{:.3}us", ns as f64 / 1_000.0)
+    } else {
+        format!("{ns}ns")
     }
 }
 

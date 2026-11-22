@@ -1,11 +1,11 @@
 #[cfg(feature = "profiling")]
 use algo_mm_signals::TimedCounter;
 #[cfg(feature = "profiling")]
+use algo_mm_signals::write_profile_counter_line;
+#[cfg(feature = "profiling")]
 use std::env;
 #[cfg(feature = "profiling")]
 use std::fmt::Write as _;
-#[cfg(feature = "profiling")]
-use std::time::Duration;
 
 #[cfg(feature = "profiling")]
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -120,35 +120,4 @@ pub(crate) fn profiling_enabled_from_env() -> bool {
         value.trim().to_ascii_lowercase().as_str(),
         "" | "0" | "false" | "off" | "no"
     )
-}
-
-#[cfg(feature = "profiling")]
-fn write_profile_counter_line(output: &mut String, label: &str, counter: &TimedCounter) {
-    writeln!(
-        output,
-        "  {label}: count={} total={} avg={}",
-        counter.count,
-        format_profile_duration(counter.total),
-        counter
-            .average_ns()
-            .map(format_profile_ns)
-            .unwrap_or_else(|| "n/a".to_owned())
-    )
-    .expect("write to string");
-}
-
-#[cfg(feature = "profiling")]
-fn format_profile_duration(duration: Duration) -> String {
-    format!("{:.3}ms", duration.as_secs_f64() * 1_000.0)
-}
-
-#[cfg(feature = "profiling")]
-fn format_profile_ns(ns: u128) -> String {
-    if ns >= 1_000_000 {
-        format!("{:.3}ms", ns as f64 / 1_000_000.0)
-    } else if ns >= 1_000 {
-        format!("{:.3}us", ns as f64 / 1_000.0)
-    } else {
-        format!("{ns}ns")
-    }
 }

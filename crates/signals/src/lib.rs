@@ -32,6 +32,11 @@ pub use context::{Dependency, SignalContext, SignalSnapshot, SignalUpdate, Signa
 use profile::SignalEventKind;
 #[cfg(feature = "profiling")]
 pub use profile::{SignalEventPhaseProfile, SignalGraphProfile, SignalProfile, TimedCounter};
+#[cfg(feature = "profiling")]
+pub use profile::{
+    format_profile_duration, format_profile_ns, profile_start, record_profile_counter,
+    write_indented_profile_counter_line, write_profile_counter_line,
+};
 pub use signals::time_clock_interval_ns;
 use signals::{
     build_accumulator_signal, build_blockchain_attr_signal, build_bollinger_band_signal,

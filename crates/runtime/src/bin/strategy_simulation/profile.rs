@@ -1,9 +1,11 @@
 #[cfg(feature = "profiling")]
 use algo_mm_signals::TimedCounter;
 #[cfg(feature = "profiling")]
-use std::fmt::Write as _;
+use algo_mm_signals::write_profile_counter_line;
 #[cfg(feature = "profiling")]
-use std::time::{Duration, Instant};
+pub(crate) use algo_mm_signals::{profile_start, record_profile_counter};
+#[cfg(feature = "profiling")]
+use std::fmt::Write as _;
 
 #[cfg(feature = "profiling")]
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -152,48 +154,5 @@ impl SimulationHandlerProfile {
         write_profile_counter_line(&mut output, "shared_books", &self.shared_books);
         write_profile_counter_line(&mut output, "order_event_books", &self.order_event_books);
         output
-    }
-}
-
-#[cfg(feature = "profiling")]
-pub(crate) fn profile_start(enabled: bool) -> Option<Instant> {
-    enabled.then(Instant::now)
-}
-
-#[cfg(feature = "profiling")]
-pub(crate) fn record_profile_counter(counter: &mut TimedCounter, start: Option<Instant>) {
-    if let Some(start) = start {
-        counter.record(start.elapsed());
-    }
-}
-
-#[cfg(feature = "profiling")]
-fn write_profile_counter_line(output: &mut String, label: &str, counter: &TimedCounter) {
-    writeln!(
-        output,
-        "  {label}: count={} total={} avg={}",
-        counter.count,
-        format_profile_duration(counter.total),
-        counter
-            .average_ns()
-            .map(format_profile_ns)
-            .unwrap_or_else(|| "n/a".to_owned())
-    )
-    .expect("write to string");
-}
-
-#[cfg(feature = "profiling")]
-fn format_profile_duration(duration: Duration) -> String {
-    format!("{:.3}ms", duration.as_secs_f64() * 1_000.0)
-}
-
-#[cfg(feature = "profiling")]
-fn format_profile_ns(ns: u128) -> String {
-    if ns >= 1_000_000 {
-        format!("{:.3}ms", ns as f64 / 1_000_000.0)
-    } else if ns >= 1_000 {
-        format!("{:.3}us", ns as f64 / 1_000.0)
-    } else {
-        format!("{ns}ns")
     }
 }
