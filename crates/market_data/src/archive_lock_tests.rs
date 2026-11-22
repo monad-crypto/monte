@@ -9,6 +9,7 @@ fn temp_dir(name: &str) -> std::path::PathBuf {
 
 #[test]
 fn claiming_an_archive_records_who_holds_it() {
+    let _guard = crate::test_env::checking_locks();
     let dir = temp_dir("records");
     let _held = acquire(&dir).unwrap();
     let holder = fs::read_to_string(dir.join(LOCK_FILE)).unwrap();
@@ -21,6 +22,7 @@ fn claiming_an_archive_records_who_holds_it() {
 
 #[test]
 fn a_second_writer_in_another_process_is_refused_by_name() {
+    let _guard = crate::test_env::spawning();
     let dir = temp_dir("refused");
     let _held = acquire(&dir).unwrap();
 
@@ -58,6 +60,7 @@ sys.exit(0)
 /// re-runs its startup config on refresh must not claim again.
 #[test]
 fn a_second_claim_from_this_process_is_refused_too() {
+    let _guard = crate::test_env::checking_locks();
     let dir = temp_dir("same_process");
     let _held = acquire(&dir).unwrap();
 
@@ -73,6 +76,7 @@ fn a_second_claim_from_this_process_is_refused_too() {
 
 #[test]
 fn a_released_lock_can_be_claimed_again() {
+    let _guard = crate::test_env::spawning();
     let dir = temp_dir("released");
     // Dropping the file releases the kernel lock, as process exit does.
     drop(acquire(&dir).unwrap());
@@ -100,6 +104,7 @@ sys.exit(0)
 
 #[test]
 fn categories_of_one_venue_are_claimed_side_by_side() {
+    let _guard = crate::test_env::checking_locks();
     let venue = temp_dir("categories");
     let spot = acquire_shared(&venue).unwrap();
     let _spot_category = acquire(&venue.join("spot")).unwrap();
@@ -126,6 +131,7 @@ fn categories_of_one_venue_are_claimed_side_by_side() {
 /// actually being written, and only those.
 #[test]
 fn a_refused_whole_venue_writer_names_the_categories_being_written() {
+    let _guard = crate::test_env::checking_locks();
     let venue = temp_dir("names_categories");
     drop(acquire(&venue).unwrap());
     drop(acquire(&venue.join("usdm")).unwrap());
@@ -146,6 +152,7 @@ fn a_refused_whole_venue_writer_names_the_categories_being_written() {
 
 #[test]
 fn a_category_is_refused_while_the_whole_venue_is_written() {
+    let _guard = crate::test_env::checking_locks();
     let venue = temp_dir("whole_venue");
     let _whole = acquire(&venue).unwrap();
 

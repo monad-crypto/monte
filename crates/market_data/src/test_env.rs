@@ -11,12 +11,29 @@ use serde_json::Value as JsonValue;
 use std::env;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::sync::Mutex;
 use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Mutex, PoisonError, RwLock, RwLockReadGuard, RwLockWriteGuard};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio_tungstenite::tungstenite::Message;
 
 static LOCK: Mutex<()> = Mutex::new(());
+
+/// Spawning a process copies every descriptor this one has open into the
+/// child until it execs, close-on-exec or not, and an `flock` lives as long
+/// as any descriptor of its open file. So while one test spawns, a lock
+/// another test has just dropped can still be held, by the child, under this
+/// process's pid. A test that spawns a process holds [`spawning`]; one that
+/// checks a dropped lock is released holds [`checking_locks`], so the two
+/// never overlap.
+static FORK_GUARD: RwLock<()> = RwLock::new(());
+
+pub(crate) fn spawning() -> RwLockWriteGuard<'static, ()> {
+    FORK_GUARD.write().unwrap_or_else(PoisonError::into_inner)
+}
+
+pub(crate) fn checking_locks() -> RwLockReadGuard<'static, ()> {
+    FORK_GUARD.read().unwrap_or_else(PoisonError::into_inner)
+}
 
 /// Run `body` with `vars` set (`None` unsets), then restore what they were.
 /// Not reentrant: `body` must not call it again.

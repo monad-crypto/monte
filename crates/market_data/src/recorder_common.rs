@@ -422,10 +422,13 @@ mod tests {
     async fn a_stop_signal_reaches_the_recorder_loop_instead_of_killing_it() {
         let mut shutdown = ShutdownSignal::new().expect("signal handlers");
         for signal in ["-INT", "-TERM"] {
-            let status = std::process::Command::new("kill")
-                .args([signal, &std::process::id().to_string()])
-                .status()
-                .expect("kill");
+            let status = {
+                let _guard = crate::test_env::spawning();
+                std::process::Command::new("kill")
+                    .args([signal, &std::process::id().to_string()])
+                    .status()
+                    .expect("kill")
+            };
             assert!(status.success());
             tokio::time::timeout(Duration::from_secs(5), shutdown.recv())
                 .await
