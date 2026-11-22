@@ -2,9 +2,9 @@
 //! reports it: `published_ts_ns - received_ts_ns` of every envelope. The
 //! recorded session fixture's market data, repeated, goes through the real
 //! recording one message per millisecond, with zstd-19 archives and the live
-//! loop's flush every five seconds. Each message counts as received when it
-//! was due, so one held up behind archive work on the recorder thread counts
-//! the wait, as a frame left in the socket would. Run with
+//! loop's five-second tick. A message held up behind archive work on the
+//! recorder thread counts as received when it was due, so it counts the
+//! wait, as a frame left in the socket would. Run with
 //! `cargo test -p algo-mm-market-data --release hellotrade_recorder_latency -- --ignored --nocapture`.
 use super::tests::fixture_markets;
 use super::*;
@@ -26,15 +26,22 @@ fn hellotrade_recorder_latency() {
     let (nats_url, latencies) = fake_nats();
     let root = env::temp_dir().join(format!("hellotrade-latency-bench-{}", std::process::id()));
     with_env(&bench_vars(&nats_url), || {
-        let mut recording = Recording::new(&fixture_markets(), root.clone(), 900, false).unwrap();
+        let mut recording =
+            Recording::new(&fixture_markets(), root.clone(), 900, false).unwrap();
         let (start, start_ns) = (std::time::Instant::now(), now_ns());
         for (index, message) in messages.iter().cycle().take(MESSAGES).enumerate() {
             let due = std::time::Duration::from_millis(index as u64 + 1);
-            if let Some(wait) = due.checked_sub(start.elapsed()) {
-                std::thread::sleep(wait);
-            }
-            let due_ns = start_ns + due.as_nanos() as i64;
-            recording.on_message(message.clone(), due_ns).unwrap();
+            // On time, the message arrives when the loop wakes for it;
+            // overdue, it has waited since it was due. Stamping on-time
+            // messages at their due time would count the sleep's overshoot.
+            let received_ns = match due.checked_sub(start.elapsed()) {
+                Some(wait) => {
+                    std::thread::sleep(wait);
+                    now_ns()
+                }
+                None => start_ns + due.as_nanos() as i64,
+            };
+            recording.on_message(message.clone(), received_ns).unwrap();
             if (index + 1) % FLUSH_EVERY == 0 {
                 recording.flush(now_ns()).unwrap();
             }
