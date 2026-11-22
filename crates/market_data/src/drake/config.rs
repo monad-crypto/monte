@@ -1,6 +1,7 @@
 use super::*;
 use crate::onchain::resolve::{ResolveAt, listed_once};
 use crate::recorded_instruments::load_recorded;
+use crate::recorder_common::parse_env;
 use algo_mm_venues::drake::{self as venue_drake, MarketDefinition};
 use algo_mm_venues::evm::market_definition::ensure_distinct_names;
 
@@ -42,33 +43,11 @@ impl Config {
             env_var_any(&["DRAKE_PLATFORM_MANAGER_ADDRESS", "PLATFORM_MANAGER_ADDRESS"])
                 .unwrap_or_else(|| DEFAULT_PLATFORM_MANAGER_ADDRESS.to_string());
 
-        let end_block = env::var("END_BLOCK")
-            .ok()
-            .map(|v| v.parse())
-            .transpose()
-            .context("invalid END_BLOCK")?;
-        let write_start_ns = env::var("WRITE_START_NS")
-            .ok()
-            .map(|v| v.parse())
-            .transpose()
-            .context("invalid WRITE_START_NS")?;
-        let write_end_ns = env::var("WRITE_END_NS")
-            .ok()
-            .map(|v| v.parse())
-            .transpose()
-            .context("invalid WRITE_END_NS")?;
-        let rpc_timeout_secs = env::var("RPC_TIMEOUT_SECS")
-            .ok()
-            .map(|v| v.parse())
-            .transpose()
-            .context("invalid RPC_TIMEOUT_SECS")?
-            .unwrap_or(30);
-        let snapshot_depth = env::var("DRAKE_SNAPSHOT_DEPTH")
-            .ok()
-            .map(|v| v.parse())
-            .transpose()
-            .context("invalid DRAKE_SNAPSHOT_DEPTH")?
-            .unwrap_or(200);
+        let end_block = parse_env("END_BLOCK")?;
+        let write_start_ns = parse_env("WRITE_START_NS")?;
+        let write_end_ns = parse_env("WRITE_END_NS")?;
+        let rpc_timeout_secs = parse_env("RPC_TIMEOUT_SECS")?.unwrap_or(30);
+        let snapshot_depth = parse_env("DRAKE_SNAPSHOT_DEPTH")?.unwrap_or(200);
         let rpc = EvmRpcClient::new(http_rpc_url.clone(), None, rpc_timeout_secs)?;
         let markets = resolve_markets(
             &rpc,

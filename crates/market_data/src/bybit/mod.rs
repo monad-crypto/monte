@@ -11,14 +11,17 @@ mod merged_book;
 
 use crate::background_avro_writer::BackgroundAvroWriter;
 use crate::config_refresh::{recv_refresh, spawn_config_watcher};
-use crate::level_events::{ArchivedTradeSide, Level, LevelPayload, TradeExtra};
+use crate::level_events::{
+    ArchivedTradeSide, Level, LevelPayload, TradeExtra, levels_from_string_pairs,
+};
 use crate::live_publish::{
     BestEffortNatsPublisher, LiveEnvelopeFields, LiveEnvelopeHeader, new_publisher_session_id,
 };
 use crate::recorded_instruments::RECORDED_INSTRUMENTS_ENV;
 use crate::recorder_common::{
-    IMAGE_TICK, ShutdownSignal, WsStr, json_scalar_to_string, next_image_ns, now_timestamp_ns,
-    optional_long_value, parse_decimal_f64, raw_bool, raw_field, raw_str, timestamp_ms_to_ns,
+    IMAGE_TICK, ShutdownSignal, WsStr, json_scalar_to_string, next_image_ns, normalize_symbol,
+    now_timestamp_ns, optional_long_value, optional_value, parse_decimal_f64, raw_bool, raw_field,
+    raw_str, timestamp_ms_to_ns,
 };
 use crate::rotating_writer::{RotatingAvroWriter, RotatingWriterSpec};
 use algo_mm_core::Side;
@@ -729,36 +732,19 @@ fn new_background(
 }
 
 fn levels_from_ws(values: Vec<[WsStr<'_>; 2]>, field: &str) -> Result<Vec<Level>> {
-    values
-        .into_iter()
-        .map(|[price, size]| {
-            Ok(Level {
-                price: parse_decimal_f64(VENUE, &price, field)?,
-                size: parse_decimal_f64(VENUE, &size, field)?,
-            })
-        })
-        .collect()
+    levels_from_string_pairs(VENUE, values, field)
 }
 
 fn optional_string_value(value: Option<String>) -> Value {
-    match value {
-        Some(value) => Value::Union(1, Box::new(Value::String(value))),
-        None => Value::Union(0, Box::new(Value::Null)),
-    }
+    optional_value(value.map(Value::String))
 }
 
 fn optional_int_value(value: Option<i32>) -> Value {
-    match value {
-        Some(value) => Value::Union(1, Box::new(Value::Int(value))),
-        None => Value::Union(0, Box::new(Value::Null)),
-    }
+    optional_value(value.map(Value::Int))
 }
 
 fn optional_bool_value(value: Option<bool>) -> Value {
-    match value {
-        Some(value) => Value::Union(1, Box::new(Value::Boolean(value))),
-        None => Value::Union(0, Box::new(Value::Null)),
-    }
+    optional_value(value.map(Value::Boolean))
 }
 
 fn side_from_bybit_code(value: &str) -> Result<Side> {
@@ -767,10 +753,6 @@ fn side_from_bybit_code(value: &str) -> Result<Side> {
         "sell" => Ok(Side::Sell),
         other => bail!("unsupported Bybit side {other}"),
     }
-}
-
-fn normalize_symbol(value: &str) -> String {
-    value.replace(['/', '-', '_'], "").to_ascii_uppercase()
 }
 
 /// The depth an `orderbook.<depth>.<symbol>` topic names.

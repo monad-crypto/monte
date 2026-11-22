@@ -1,6 +1,7 @@
 use super::*;
 use crate::onchain::resolve::{ResolveAt, listed_once};
 use crate::recorded_instruments::load_recorded;
+use crate::recorder_common::{normalize_symbol, parse_env};
 use algo_mm_venues::evm::market_definition::ensure_distinct_names;
 use algo_mm_venues::perpl::definition::{self, MarketDefinition};
 
@@ -30,27 +31,10 @@ impl Config {
         let clickhouse_url = env::var("CLICKHOUSE_URL").ok();
         let instance_address = env_var_any(&["PERPL_INSTANCE_ADDRESS", "INSTANCE_ADDRESS"])
             .unwrap_or_else(|| DEFAULT_INSTANCE_ADDRESS.to_string());
-        let end_block = env::var("END_BLOCK")
-            .ok()
-            .map(|v| v.parse())
-            .transpose()
-            .context("invalid END_BLOCK")?;
-        let write_start_ns = env::var("WRITE_START_NS")
-            .ok()
-            .map(|v| v.parse())
-            .transpose()
-            .context("invalid WRITE_START_NS")?;
-        let write_end_ns = env::var("WRITE_END_NS")
-            .ok()
-            .map(|v| v.parse())
-            .transpose()
-            .context("invalid WRITE_END_NS")?;
-        let rpc_timeout_secs = env::var("RPC_TIMEOUT_SECS")
-            .ok()
-            .map(|v| v.parse())
-            .transpose()
-            .context("invalid RPC_TIMEOUT_SECS")?
-            .unwrap_or(30);
+        let end_block = parse_env("END_BLOCK")?;
+        let write_start_ns = parse_env("WRITE_START_NS")?;
+        let write_end_ns = parse_env("WRITE_END_NS")?;
+        let rpc_timeout_secs = parse_env("RPC_TIMEOUT_SECS")?.unwrap_or(30);
         let rpc = EvmRpcClient::new(http_rpc_url.clone(), None, rpc_timeout_secs)?;
         let markets = resolve_markets(&rpc, &instance_address, ResolveAt::from_env()?).await?;
         let config = Self {

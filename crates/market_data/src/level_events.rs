@@ -335,3 +335,21 @@ mod tests {
         );
     }
 }
+
+/// `[price, size]` decimal-string pairs, as Binance and Bybit send book
+/// levels.
+pub(crate) fn levels_from_string_pairs<S: std::ops::Deref<Target = str>>(
+    venue: &str,
+    values: Vec<[S; 2]>,
+    field: &str,
+) -> anyhow::Result<Vec<Level>> {
+    values
+        .into_iter()
+        .map(|[price, size]| {
+            Ok(Level {
+                price: crate::recorder_common::parse_decimal_f64(venue, &price, field)?,
+                size: crate::recorder_common::parse_decimal_f64(venue, &size, field)?,
+            })
+        })
+        .collect()
+}

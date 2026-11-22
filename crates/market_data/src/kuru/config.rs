@@ -2,6 +2,7 @@ use super::*;
 use crate::evm_rpc::EvmRpcClient;
 use crate::onchain::resolve::{ResolveAt, listed_once};
 use crate::recorded_instruments::load_recorded;
+use crate::recorder_common::parse_env;
 use algo_mm_venues::evm::market_definition::ensure_distinct_names;
 use algo_mm_venues::kuru::definition::{self, MarketDefinition};
 
@@ -23,22 +24,9 @@ impl Config {
         if env::var_os("CONFIRMATIONS").is_some() {
             eprintln!("CONFIRMATIONS is ignored; Kuru records only finalized blocks");
         }
-        let write_start_ns = env::var("WRITE_START_NS")
-            .ok()
-            .map(|v| v.parse())
-            .transpose()
-            .context("invalid WRITE_START_NS")?;
-        let write_end_ns = env::var("WRITE_END_NS")
-            .ok()
-            .map(|v| v.parse())
-            .transpose()
-            .context("invalid WRITE_END_NS")?;
-        let rpc_timeout_secs = env::var("RPC_TIMEOUT_SECS")
-            .ok()
-            .map(|v| v.parse())
-            .transpose()
-            .context("invalid RPC_TIMEOUT_SECS")?
-            .unwrap_or(30);
+        let write_start_ns = parse_env("WRITE_START_NS")?;
+        let write_end_ns = parse_env("WRITE_END_NS")?;
+        let rpc_timeout_secs = parse_env("RPC_TIMEOUT_SECS")?.unwrap_or(30);
 
         let config = Self {
             http_rpc_url,

@@ -1,14 +1,17 @@
 use crate::background_avro_writer::BackgroundAvroWriter;
 use crate::config_refresh::{recv_refresh, spawn_config_watcher};
-use crate::level_events::{ArchivedTradeSide, Level, LevelPayload, TradeExtra, is_book_trade_type};
+use crate::level_events::{
+    ArchivedTradeSide, Level, LevelPayload, TradeExtra, is_book_trade_type,
+    levels_from_string_pairs,
+};
 use crate::live_publish::{
     BestEffortNatsPublisher, LiveEnvelopeFields, LiveEnvelopeHeader, new_publisher_session_id,
 };
 use crate::recorded_instruments::{RECORDED_INSTRUMENTS_ENV, load_recorded};
 use crate::recorder_common::{
     AvroCodecChoice, ShutdownSignal, WsStr, env_var_any, initial_lookback_env,
-    market_data_root_env, now_timestamp_ns, optional_long_value, optional_value, parse_decimal_f64,
-    parse_segment_duration_env, run_seconds_env, timestamp_ms_to_ns,
+    market_data_root_env, normalize_symbol, now_timestamp_ns, optional_long_value, optional_value,
+    parse_decimal_f64, parse_segment_duration_env, run_seconds_env, timestamp_ms_to_ns,
 };
 use crate::rotating_writer::{RotatingAvroWriter, RotatingWriterSpec};
 use algo_mm_core::Side;
@@ -978,15 +981,7 @@ fn new_background(
 
 /// Levels sent as `[price, size]` strings, owned or borrowed.
 fn levels_from_ws<S: Deref<Target = str>>(values: Vec<[S; 2]>, field: &str) -> Result<Vec<Level>> {
-    values
-        .into_iter()
-        .map(|[price, size]| {
-            Ok(Level {
-                price: parse_decimal_f64(VENUE, &price, field)?,
-                size: parse_decimal_f64(VENUE, &size, field)?,
-            })
-        })
-        .collect()
+    levels_from_string_pairs(VENUE, values, field)
 }
 
 fn side_from_buyer_is_maker(buyer_is_maker: bool) -> Side {
@@ -1061,10 +1056,6 @@ fn stream_symbol(stream: &str) -> Result<String> {
         .map(|(symbol, _)| symbol)
         .ok_or_else(|| anyhow!("Binance stream missing symbol: {stream}"))?;
     Ok(normalize_symbol(symbol))
-}
-
-fn normalize_symbol(value: &str) -> String {
-    value.replace(['/', '-', '_'], "").to_ascii_uppercase()
 }
 
 #[cfg(test)]

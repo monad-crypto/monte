@@ -122,6 +122,24 @@ pub(crate) fn rest_client(what: &str) -> Result<reqwest::Client> {
         .with_context(|| format!("failed to build {what}"))
 }
 
+/// Environment variable `name` parsed as a `T`; unset means `None`.
+pub(crate) fn parse_env<T>(name: &str) -> Result<Option<T>>
+where
+    T: std::str::FromStr,
+    T::Err: std::error::Error + Send + Sync + 'static,
+{
+    env::var(name)
+        .ok()
+        .map(|value| value.parse())
+        .transpose()
+        .with_context(|| format!("invalid {name}"))
+}
+
+/// A venue symbol without separators, upper-cased: `mon-usdt` is `MONUSDT`.
+pub(crate) fn normalize_symbol(value: &str) -> String {
+    value.replace(['/', '-', '_'], "").to_ascii_uppercase()
+}
+
 /// `AVRO_CODEC`, resolved once at startup and turned into a [`Codec`] per file.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum AvroCodecChoice {

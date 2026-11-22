@@ -340,10 +340,6 @@ fn word_to_bool(word: &[u8]) -> Result<bool> {
     }
 }
 
-fn normalize_symbol(symbol: &str) -> String {
-    symbol.replace(['-', '/', '_'], "").to_ascii_uppercase()
-}
-
 /// Perpl's market ID (`perpId`) for each instrument order entry may trade,
 /// from `config/perpl-market-ids.json`. Order entry needs it to place orders,
 /// and the chain cannot supply it: Perpl's contracts list no markets, and a

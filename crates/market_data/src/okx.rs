@@ -9,6 +9,7 @@ use crate::recorder_common::{
     AvroCodecChoice, ShutdownSignal, WsLevel, env_var_any, initial_lookback_env,
     market_data_root_env, now_timestamp_ns, optional_long_value, parse_decimal_f64,
     parse_segment_duration_env, raw_field, raw_str, rest_client, run_seconds_env,
+    timestamp_ms_to_ns,
 };
 use crate::rotating_writer::{RotatingAvroWriter, RotatingWriterSpec};
 use algo_mm_core::Side;
@@ -861,9 +862,7 @@ fn json_i64(value: Option<&JsonValue>) -> Option<i64> {
 }
 
 fn timestamp_ms_str_to_ns(value: &str) -> Result<i64> {
-    parse_i64_str(value)?
-        .checked_mul(1_000_000)
-        .ok_or_else(|| anyhow!("OKX timestamp overflows nanoseconds: {value}"))
+    timestamp_ms_to_ns(VENUE, parse_i64_str(value)?)
 }
 
 fn normalize_inst_id(value: &str) -> String {
