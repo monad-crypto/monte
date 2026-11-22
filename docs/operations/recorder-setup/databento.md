@@ -26,6 +26,11 @@ The file lists raw symbols, trimmed and uppercase, and nothing else:
   gateway reports it could not resolve a raw symbol, or has not sent a symbol
   mapping for every raw symbol 60 seconds after the session starts. A
   backfill's historical requests refuse such a symbol themselves.
+- **No EQUS.MINI session starts from Sunday 09:30 to Monday 06:00 UTC.**
+  Databento's gateway maps no EQUS.MINI symbol for a session started then,
+  around its Sunday 10:30 UTC restart, so the recorder waits for Monday 06:00
+  before connecting. US equities do not trade in that window. A session
+  already open when it begins records on until the restart ends it.
 - **Market definition:** each segment's header carries instrument, raw
   symbol, dataset, kind, base, and quote under `market_definition`, so a
   symbol any installation recorded replays and registers.

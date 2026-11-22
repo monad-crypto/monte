@@ -8,6 +8,7 @@ use crate::rotating_writer::{RotatingAvroWriter, RotatingWriterSpec};
 use algo_mm_core::Side;
 use anyhow::{Context, Result, anyhow, bail};
 use apache_avro::{Codec, Schema as AvroSchema, types::Value};
+use chrono::{DateTime, Datelike, Utc, Weekday};
 use config::{BackfillConfig, Config, MarketConfig, SymbolCheck, normalize_raw_symbol};
 use databento::{
     LiveClient,
@@ -26,6 +27,30 @@ mod config;
 
 /// How long after the live session starts every raw symbol must be mapped.
 const SYMBOL_MAPPING_TIMEOUT: Duration = Duration::from_secs(60);
+
+/// The dataset whose live sessions map no symbols when started in
+/// [`closed_until`]'s window.
+const EQUS_MINI: &str = "EQUS.MINI";
+
+/// When a live EQUS.MINI session started at `now` would first map its
+/// symbols, if not now: Monday 06:00 UTC, for a start between Sunday 09:30
+/// and then. Databento's gateway maps no EQUS.MINI symbol for a session
+/// started in that window, which brackets its Sunday 10:30 restart; after it,
+/// each session the recorder started failed the mapping check and restarted
+/// it every minute. US equities do not trade in it, so nothing is lost by
+/// not recording. A session already open when it begins records on until
+/// the restart ends it.
+fn closed_until(now: DateTime<Utc>) -> Option<DateTime<Utc>> {
+    let opens = |date: chrono::NaiveDate| date.and_hms_opt(6, 0, 0).map(|at| at.and_utc());
+    let today = now.date_naive();
+    match now.weekday() {
+        Weekday::Sun if now.time() >= chrono::NaiveTime::from_hms_opt(9, 30, 0)? => {
+            opens(today.succ_opt()?)
+        }
+        Weekday::Mon if now.time() < chrono::NaiveTime::from_hms_opt(6, 0, 0)? => opens(today),
+        _ => None,
+    }
+}
 
 pub async fn run_from_env() -> Result<()> {
     dotenv().ok();
@@ -99,6 +124,19 @@ impl App {
 
     async fn run_loop(&mut self) -> Result<()> {
         let mut shutdown = ShutdownSignal::new()?;
+        if self.config.dataset == EQUS_MINI
+            && let Some(opens) = closed_until(Utc::now())
+        {
+            eprintln!(
+                "Databento {EQUS_MINI} maps no symbols for a session started now; \
+                 connecting at {opens}"
+            );
+            let wait = (opens - Utc::now()).to_std().unwrap_or_default();
+            tokio::select! {
+                _ = tokio::time::sleep(wait) => {}
+                _ = shutdown.recv() => return Ok(()),
+            }
+        }
         let mut client = LiveClient::builder()
             .key_from_env()
             .context("DATABENTO_API_KEY is required")?

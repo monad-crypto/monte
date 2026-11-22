@@ -245,3 +245,24 @@ fn a_backfill_carries_the_definition_and_replays_by_it() {
         },
     );
 }
+
+/// EQUS.MINI sessions started from Sunday 09:30 UTC until Monday 06:00 UTC
+/// wait for Monday 06:00; any other start connects at once.
+#[test]
+fn equs_mini_sessions_wait_out_the_sunday_window() {
+    let at = |text: &str| text.parse::<chrono::DateTime<chrono::Utc>>().unwrap();
+    let monday_open = Some(at("2026-11-23T06:00:00Z"));
+    for (now, expected) in [
+        ("2026-11-22T09:29:59Z", None),
+        ("2026-11-22T09:30:00Z", monday_open),
+        ("2026-11-22T14:16:09Z", monday_open),
+        ("2026-11-22T23:59:59Z", monday_open),
+        ("2026-11-23T00:00:00Z", monday_open),
+        ("2026-11-23T05:59:59Z", monday_open),
+        ("2026-11-23T06:00:00Z", None),
+        ("2026-11-21T12:00:00Z", None),
+        ("2026-11-24T08:00:00Z", None),
+    ] {
+        assert_eq!(closed_until(at(now)), expected, "{now}");
+    }
+}
