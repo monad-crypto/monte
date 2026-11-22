@@ -85,10 +85,10 @@ impl EmaSignal {
             return SignalUpdate::none();
         }
 
-        let Some(input) = valid_finite_number(ctx, &self.input) else {
+        let Some(input) = ctx.valid_finite_number(&self.input) else {
             return self.set_number_and_validity(None);
         };
-        let Some(length) = valid_finite_number(ctx, &self.length) else {
+        let Some(length) = ctx.valid_finite_number(&self.length) else {
             return self.set_number_and_validity(None);
         };
 
@@ -106,12 +106,13 @@ impl EmaSignal {
     }
 
     fn clock_active(&self, ctx: &SignalContext) -> bool {
-        valid_finite_number(ctx, &self.clock).is_some_and(|value| value != 0.0)
+        ctx.valid_finite_number(&self.clock)
+            .is_some_and(|value| value != 0.0)
     }
 
     fn dependencies_usable(&self, ctx: &SignalContext) -> bool {
-        valid_finite_number(ctx, &self.input).is_some()
-            && valid_finite_number(ctx, &self.length).is_some()
+        ctx.valid_finite_number(&self.input).is_some()
+            && ctx.valid_finite_number(&self.length).is_some()
     }
 }
 
@@ -140,11 +141,6 @@ pub(crate) fn build_ema_signal(config: &SignalConfig) -> Result<Box<dyn Signal>,
         value: SignalValue::default(),
         is_valid: false,
     }))
-}
-
-fn valid_finite_number(ctx: &SignalContext, dependency: &Dependency) -> Option<f64> {
-    ctx.valid_number(dependency)
-        .filter(|value| value.is_finite())
 }
 
 #[cfg(test)]

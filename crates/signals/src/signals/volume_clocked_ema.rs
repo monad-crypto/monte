@@ -73,7 +73,7 @@ impl Signal for VolumeClockedEmaSignal {
 
 impl VolumeClockedEmaSignal {
     fn update_if_volume_clocked(&mut self, ctx: &SignalContext) -> SignalUpdate {
-        let Some(weight) = valid_finite_number(ctx, &self.weight) else {
+        let Some(weight) = ctx.valid_finite_number(&self.weight) else {
             return SignalUpdate::none();
         };
         if weight < 0.0 {
@@ -83,11 +83,12 @@ impl VolumeClockedEmaSignal {
             return SignalUpdate::none();
         }
 
-        let Some(input) = valid_finite_number(ctx, &self.input) else {
+        let Some(input) = ctx.valid_finite_number(&self.input) else {
             return self.set_number_and_validity(None);
         };
-        let Some(half_life) =
-            valid_finite_number(ctx, &self.half_life).filter(|value| *value > 0.0)
+        let Some(half_life) = ctx
+            .valid_finite_number(&self.half_life)
+            .filter(|value| *value > 0.0)
         else {
             return self.set_number_and_validity(None);
         };
@@ -136,11 +137,6 @@ pub(crate) fn build_volume_clocked_ema_signal(
         value: SignalValue::default(),
         is_valid: false,
     }))
-}
-
-fn valid_finite_number(ctx: &SignalContext, dependency: &Dependency) -> Option<f64> {
-    ctx.valid_number(dependency)
-        .filter(|value| value.is_finite())
 }
 
 fn volume_alpha(weight: f64, half_life: f64) -> f64 {

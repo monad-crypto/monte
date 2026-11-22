@@ -21,6 +21,29 @@ pub enum ActorOrderStatus {
     Expired,
 }
 
+/// The order an actor treats as its resting order on `side`: a live or
+/// pending-submit order first, then one pending cancel, then any other.
+pub fn preferred_resting_order(
+    resting_orders: &[RestingOrder],
+    side: Side,
+) -> Option<&RestingOrder> {
+    resting_orders
+        .iter()
+        .filter(|order| order.side == side)
+        .min_by_key(|order| resting_order_priority(order.status))
+}
+
+fn resting_order_priority(status: ActorOrderStatus) -> u8 {
+    match status {
+        ActorOrderStatus::PendingSubmit | ActorOrderStatus::Resting => 0,
+        ActorOrderStatus::PendingCancel => 1,
+        ActorOrderStatus::Filled
+        | ActorOrderStatus::Canceled
+        | ActorOrderStatus::Rejected
+        | ActorOrderStatus::Expired => 2,
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum StrategyMode {
     Normal,

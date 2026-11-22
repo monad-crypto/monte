@@ -8,7 +8,7 @@ use crate::helpers::{
 };
 use crate::{
     Actor, ActorContext, ActorOrderEvent, ActorOrderEventKind, ActorOrderStatus, ActorParams,
-    OrderIntent, RestingOrder,
+    OrderIntent, RestingOrder, preferred_resting_order,
 };
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -436,13 +436,6 @@ fn post_only_price_crosses_book(ctx: &ActorContext, side: Side, price: f64) -> b
     }
 }
 
-fn preferred_resting_order(resting_orders: &[RestingOrder], side: Side) -> Option<&RestingOrder> {
-    resting_orders
-        .iter()
-        .filter(|order| order.side == side)
-        .min_by_key(|order| resting_order_priority(order.status))
-}
-
 fn desired_resting_order(
     ctx: &ActorContext,
     side: Side,
@@ -479,17 +472,6 @@ fn active_replacement_status(status: ActorOrderStatus) -> bool {
 
 fn replacement_is_live(status: ActorOrderStatus) -> bool {
     status == ActorOrderStatus::Resting
-}
-
-fn resting_order_priority(status: ActorOrderStatus) -> u8 {
-    match status {
-        ActorOrderStatus::PendingSubmit | ActorOrderStatus::Resting => 0,
-        ActorOrderStatus::PendingCancel => 1,
-        ActorOrderStatus::Filled
-        | ActorOrderStatus::Canceled
-        | ActorOrderStatus::Rejected
-        | ActorOrderStatus::Expired => 2,
-    }
 }
 
 fn cancelable_resting_status(status: ActorOrderStatus, can_cancel_pending_submit: bool) -> bool {

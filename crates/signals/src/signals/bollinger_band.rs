@@ -118,8 +118,8 @@ impl Signal for BollingerBandSignal {
 impl BollingerBandSignal {
     fn sample(&mut self, ctx: &SignalContext) -> SignalUpdate {
         let (Some(input), Some(length)) = (
-            valid_finite_number(ctx, &self.input),
-            valid_finite_number(ctx, &self.length),
+            ctx.valid_finite_number(&self.input),
+            ctx.valid_finite_number(&self.length),
         ) else {
             self.state = None;
             return self.set_number_and_validity(None);
@@ -151,7 +151,9 @@ impl BollingerBandSignal {
 
     fn output_value(&self, ctx: &SignalContext, state: BandState) -> Option<f64> {
         let half_width = || {
-            let num_std = valid_finite_number(ctx, &self.num_std).filter(|value| *value >= 0.0)?;
+            let num_std = ctx
+                .valid_finite_number(&self.num_std)
+                .filter(|value| *value >= 0.0)?;
             Some(num_std * state.variance.max(0.0).sqrt())
         };
         let value = match self.output {
@@ -170,12 +172,13 @@ impl BollingerBandSignal {
     }
 
     fn clock_active(&self, ctx: &SignalContext) -> bool {
-        valid_finite_number(ctx, &self.clock).is_some_and(|value| value != 0.0)
+        ctx.valid_finite_number(&self.clock)
+            .is_some_and(|value| value != 0.0)
     }
 
     fn sample_inputs_usable(&self, ctx: &SignalContext) -> bool {
-        valid_finite_number(ctx, &self.input).is_some()
-            && valid_finite_number(ctx, &self.length).is_some()
+        ctx.valid_finite_number(&self.input).is_some()
+            && ctx.valid_finite_number(&self.length).is_some()
     }
 }
 
@@ -228,11 +231,6 @@ pub(crate) fn build_bollinger_band_signal(
         value: SignalValue::default(),
         is_valid: false,
     }))
-}
-
-fn valid_finite_number(ctx: &SignalContext, dependency: &Dependency) -> Option<f64> {
-    ctx.valid_number(dependency)
-        .filter(|value| value.is_finite())
 }
 
 #[cfg(test)]

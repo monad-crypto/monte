@@ -163,6 +163,12 @@ impl SignalContext {
         snapshot.is_valid.then(|| snapshot.value.as_f64()).flatten()
     }
 
+    /// The dependency's numeric value if it is valid and finite, else `None`.
+    pub fn valid_finite_number(&self, dependency: &Dependency) -> Option<f64> {
+        self.valid_number(dependency)
+            .filter(|value| value.is_finite())
+    }
+
     pub fn number(&self, id: &SignalId) -> Option<f64> {
         self.snapshot(id)
             .and_then(|snapshot| snapshot.value.as_f64())

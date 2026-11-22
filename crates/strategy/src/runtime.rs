@@ -4,7 +4,7 @@ use crate::{
 };
 use algo_mm_actors::{
     Actor, ActorContext, ActorOrderEvent, ActorOrderEventKind, ActorOrderStatus, InFlightIoc,
-    OrderIntent, QuoterPriceChangeMode, RestingOrder, StrategyMode,
+    OrderIntent, QuoterPriceChangeMode, RestingOrder, StrategyMode, preferred_resting_order,
 };
 use algo_mm_config::{
     ActorConfig, GlobalPositionProjectorConfig, PnlMonitorParams, StrategyConfig,
@@ -731,22 +731,7 @@ fn short_exposure(position: f64, working_sell_quantity: f64) -> f64 {
 }
 
 fn preferred_resting_quantity(slot: &ActorSlot, side: Side) -> Option<f64> {
-    slot.resting_orders
-        .iter()
-        .filter(|order| order.side == side)
-        .min_by_key(|order| resting_order_priority(order.status))
-        .map(|order| order.quantity)
-}
-
-fn resting_order_priority(status: ActorOrderStatus) -> u8 {
-    match status {
-        ActorOrderStatus::PendingSubmit | ActorOrderStatus::Resting => 0,
-        ActorOrderStatus::PendingCancel => 1,
-        ActorOrderStatus::Filled
-        | ActorOrderStatus::Canceled
-        | ActorOrderStatus::Rejected
-        | ActorOrderStatus::Expired => 2,
-    }
+    preferred_resting_order(&slot.resting_orders, side).map(|order| order.quantity)
 }
 
 fn drawdown_params_from_config(config: &PnlMonitorParams) -> DrawdownParams {
