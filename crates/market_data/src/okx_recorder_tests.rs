@@ -71,17 +71,33 @@ fn with_okx(
     category: Option<&str>,
     body: impl FnOnce(&std::path::Path),
 ) {
+    with_okx_vars(runtime, name, inst_ids, ws_url, category, &[], body);
+}
+
+/// [`with_okx`], then `vars` set over its own.
+pub(super) fn with_okx_vars(
+    runtime: &tokio::runtime::Runtime,
+    name: &str,
+    inst_ids: &[&str],
+    ws_url: &str,
+    category: Option<&str>,
+    vars: &[(&str, Option<&str>)],
+    body: impl FnOnce(&std::path::Path),
+) {
     let rest_url = runtime.block_on(serve_json(|target, _| instruments_response(target)));
     with_recorder_env(
         name,
         &entries(inst_ids),
         &[
-            ("OKX_REST_URL", Some(&rest_url)),
+            ("OKX_REST_URL", Some(rest_url.as_str())),
             ("OKX_WS_URL", Some(ws_url)),
             ("OKX_BOOK_CHANNEL", None),
             ("BOOK_CHANNEL", None),
             ("OKX_CATEGORY", category),
-        ],
+        ]
+        .into_iter()
+        .chain(vars.iter().copied())
+        .collect::<Vec<_>>(),
         body,
     );
 }

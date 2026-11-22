@@ -6,6 +6,9 @@ mod metadata;
 #[cfg(test)]
 mod tests;
 
+#[cfg(test)]
+mod latency_bench;
+
 use crate::live_publish::{
     BestEffortNatsPublisher, LiveEnvelopeMeta, LiveMarketDataUpdate,
     live_updates_from_market_data_updates, new_publisher_session_id,
@@ -222,8 +225,6 @@ impl Recording {
         let event = market
             .state
             .parse(&message, receive_ns, market.sequence, &self.session)?;
-        // Archive first, including snapshot boundaries and cancellation messages.
-        market.archive.append(&event)?;
         let updates = match event.updates(&market.instrument) {
             Ok(updates) => live_updates_from_market_data_updates(updates),
             Err(error) => {
@@ -250,8 +251,15 @@ impl Recording {
         // archive row carries, so a consumer watching publisher_sequence for
         // lost messages has to see every number. An empty envelope parses to
         // no packet.
+        //
+        // Published before it is archived: the archive writes, and now and
+        // then compresses and flushes, on this thread, and the live stream
+        // should not wait on it.
         self.publisher
             .publish_envelope(market.live_meta(&self.session, event.timestamp_ns), updates);
+        // Every message is archived, including snapshot boundaries and
+        // cancellation messages.
+        market.archive.append(&event)?;
         market.sequence += 1;
         self.messages += 1;
         Ok(())

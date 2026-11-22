@@ -1,8 +1,12 @@
-//! Throughput of the per-row buffer path. Run with
-//! `cargo test -p algo-mm-market-data --release engine_row_throughput -- --ignored --nocapture`.
+//! Throughput of the per-row buffer path, and live receive-to-publish
+//! latency. Run with
+//! `cargo test -p algo-mm-market-data --release engine_row_throughput -- --ignored --nocapture`
+//! or `engine_live_latency`.
 use super::*;
 use crate::onchain::{BlockOutput, DatasetSpec, Datasets, MarketKey, Seed};
+use algo_mm_core::Side;
 use algo_mm_engine::MarketDataUpdate;
+use algo_mm_feed::TradeUpdate;
 use apache_avro::Schema;
 use serde_json::{Value as JsonValue, json};
 use std::{
@@ -70,6 +74,8 @@ struct BenchVenue {
     /// Blocks between order expiries, like Perpl's resting-order book. `None`
     /// is every other on-chain venue: no block matters unless it has logs.
     expiry_every: Option<u64>,
+    /// Whether each row also goes out live as a trade.
+    live: bool,
 }
 
 impl OnchainVenue for BenchVenue {
@@ -127,6 +133,14 @@ impl OnchainVenue for BenchVenue {
             let row =
                 AvroValue::Record(vec![("block".into(), AvroValue::Long(block.number as i64))]);
             output.rows.push((index % MARKETS, row));
+            if self.live {
+                let trade = TradeUpdate::new(block.timestamp_ns as u64, Side::Buy, 1.0, 1.0);
+                let instrument = self.markets[index % MARKETS].instrument.clone();
+                output.live.push((
+                    index % MARKETS,
+                    MarketDataUpdate::trade_update(instrument, trade),
+                ));
+            }
         }
         Ok(output)
     }
@@ -192,6 +206,7 @@ async fn engine_row_throughput() {
         BenchVenue {
             markets,
             expiry_every: None,
+            live: false,
         },
         &source,
         &settings,
@@ -215,6 +230,68 @@ async fn engine_row_throughput() {
         elapsed.as_nanos() as f64 / rows as f64
     );
     let _ = fs::remove_dir_all(&root);
+}
+
+/// Blocks a live latency run applies.
+const LIVE_BLOCKS: u64 = 2_000;
+
+/// `published_ts_ns - received_ts_ns` of every envelope, through the real
+/// NATS sink, with every log in a block going out live. Blocks come as fast
+/// as the engine takes them, and each carries `LOGS_PER_BLOCK` events over
+/// `MARKETS` markets, more than a typical KURU2 block, so the per-row work
+/// and the markets published earlier in the block both weigh more than in
+/// prod.
+#[test]
+#[ignore]
+fn engine_live_latency() {
+    use crate::latency_bench::{bench_vars, fake_nats, report};
+    use crate::onchain::live::NatsLiveSink;
+    let (nats_url, latencies) = fake_nats();
+    let root = std::env::temp_dir().join(format!("onchain_live_bench_{}", std::process::id()));
+    let _ = fs::remove_dir_all(&root);
+    // Kept until the report: dropping it closes the connection, and with it
+    // whatever the server has not read yet.
+    let mut sink = None;
+    crate::test_env::with_env(&bench_vars(&nats_url), || {
+        let runtime = tokio::runtime::Runtime::new().unwrap();
+        runtime.block_on(async {
+            let markets = (0..MARKETS)
+                .map(|n| MarketKey {
+                    instrument: format!("BENCH.M{n}"),
+                    symbol: format!("M{n}"),
+                    dir: format!("0x{:040x}", 0x1111_1111u64 + n as u64),
+                    definition: None,
+                })
+                .collect();
+            let settings = EngineSettings {
+                root: &root,
+                segment_ns: 900 * SECOND,
+                snapshot_ns: 60 * SECOND,
+                batch: 1,
+                codec: Codec::Null,
+                spool: None,
+                follow: true,
+            };
+            let source = BenchSource;
+            let venue = BenchVenue {
+                markets,
+                expiry_every: None,
+                live: true,
+            };
+            let mut engine = Engine::open(venue, &source, &settings, 1_000)
+                .await
+                .unwrap();
+            let sink = sink.insert(NatsLiveSink::from_env("bench-market-data-writer", "bench"));
+            engine.start_live(sink);
+            engine
+                .record_to(&source, &settings, sink, 1_000 + LIVE_BLOCKS - 1)
+                .await
+                .unwrap();
+        });
+    });
+    let _ = fs::remove_dir_all(&root);
+    report(LIVE_BLOCKS as usize * MARKETS, &latencies);
+    drop(sink);
 }
 
 /// Blocks between order expiries. Production Perpl shows roughly one scheduled
@@ -315,6 +392,7 @@ async fn round_trips(expiry_every: Option<u64>) -> (usize, usize) {
     let venue = BenchVenue {
         markets,
         expiry_every,
+        live: false,
     };
     let mut engine = Engine::open(venue, &source, &settings, 1_000)
         .await

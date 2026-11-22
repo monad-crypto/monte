@@ -42,4 +42,6 @@ pub mod replay;
 mod rotating_writer;
 mod stale_orders;
 #[cfg(test)]
+mod latency_bench;
+#[cfg(test)]
 mod test_env;

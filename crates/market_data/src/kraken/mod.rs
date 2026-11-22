@@ -469,11 +469,11 @@ impl MarketRuntime {
         .with_market_type("spot")
         .with_source_sequence(event.source_sequence);
         let updates = event.payload.clone().live_updates(TRADE_SIDE);
+        // Publish first: the live stream should not wait on the archive row.
+        self.publisher.publish_envelope(meta, updates);
         // Files segment on receive time, the clock a live strategy ran on.
         self.writer
-            .append(received_timestamp_ns, event.to_avro(sequence_number))?;
-        self.publisher.publish_envelope(meta, updates);
-        Ok(())
+            .append(received_timestamp_ns, event.to_avro(sequence_number))
     }
 }
 

@@ -399,13 +399,14 @@ impl MarketRuntime {
     fn append_event(&mut self, event: OkxEvent) -> Result<()> {
         let sequence_number = self.sequence_number;
         self.sequence_number += 1;
+        // Publish first: building and queueing the archive row takes about as
+        // long as everything before it, and the live stream should not wait
+        // on it.
+        self.publish_live_event(event.clone(), sequence_number);
         // Files segment on receive time, the clock a live strategy ran on.
         let timestamp_ns = event.received_timestamp_ns;
-        let live_event = event.clone();
         let value = event.to_avro(sequence_number);
-        self.writer.append(timestamp_ns, value)?;
-        self.publish_live_event(live_event, sequence_number);
-        Ok(())
+        self.writer.append(timestamp_ns, value)
     }
 
     fn publish_live_event(&self, event: OkxEvent, sequence_number: i64) {
@@ -1080,3 +1081,7 @@ mod tests {
 #[cfg(test)]
 #[path = "okx_recorder_tests.rs"]
 mod recorder_tests;
+
+#[cfg(test)]
+#[path = "okx_latency_bench.rs"]
+mod latency_bench;
