@@ -453,9 +453,9 @@ process without graceful shutdown.
 ## Envelope Timing
 
 - The live and shadow-live loops time every envelope, from reading it off
-  NATS until the loop is ready to read the next: the parse, the strategy
-  cycles it sets off, and the venue work after them. Action records'
-  `decision_ts` covers only envelopes that produced an action.
+  NATS through the parse, the strategy cycles it sets off, and the venue
+  work after them. Action records' `decision_ts` covers only envelopes that
+  produced an action.
 - Each status line reports the envelopes since the previous one, then starts
   a new window: `envelopes_timed`, `envelope_p50_us`, `envelope_p90_us`,
   `envelope_p99_us`, `envelope_max_us` with `envelope_max_instrument`, and
@@ -466,6 +466,15 @@ process without graceful shutdown.
 - An envelope that takes longer than the gap to the next one makes the next
   wait in the socket, so a high `envelope_max_us` or `envelopes_over_10ms`
   shows where a backlog comes from.
+- Busy time covers every stretch the loop spends between NATS reads: from
+  a read returning, with a message or on a timeout, until the next read
+  starts. Beyond the envelope's own time it holds the status line, control
+  commands, venue events and the strategy cycles their fills set off, and
+  clock events, all of which keep the next message waiting. Reported as
+  `busy_timed`, `busy_p50_us`, `busy_p90_us`, `busy_p99_us`, `busy_max_us`,
+  `busy_max_cause`, `busy_over_1ms`, and `busy_over_10ms`. The cause is the
+  envelope's instrument, `heartbeat`, `bad_envelope`, or `timeout`, with
+  `+clock` when a clock event ran in the stretch.
 - Delivery, from the recorder's publish (the envelope's `published_ts_ns`)
   to the loop's read, is reported the same way: `delivery_timed`,
   `delivery_p50_us`, `delivery_p90_us`, `delivery_p99_us`, and

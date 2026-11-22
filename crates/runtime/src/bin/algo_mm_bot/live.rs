@@ -101,6 +101,7 @@ pub(super) fn run_live<V: LiveVenue>(
                     ));
                 }
             };
+            stats.busy.ran_clock_event();
             if let Some(summary) = after_strategy_cycles(&mut runtime, &comms, &mut stats, &cycles)?
             {
                 return Ok(summary);
@@ -109,9 +110,17 @@ pub(super) fn run_live<V: LiveVenue>(
         }
 
         let timeout = live_poll_timeout(runtime.next_wakeup_ns(), now);
+        stats.busy.finish(&mut stats.busy_timings);
         let message = match next_live_message(&mut client, timeout, settings.busy_poll) {
             Ok(Some(message)) => message,
-            Ok(None) => continue,
+            Ok(None) => {
+                stats.busy.begin(
+                    Instant::now(),
+                    envelope_timing::BusyCause::Timeout,
+                    &mut stats.busy_timings,
+                );
+                continue;
+            }
             Err(_) if shutdown_requested() => {
                 return graceful_shutdown(&mut runtime, &mut stats, "signal");
             }
@@ -119,6 +128,11 @@ pub(super) fn run_live<V: LiveVenue>(
         };
         let packet_receive_ts = now_timestamp_ns();
         let received_at = Instant::now();
+        stats.busy.begin(
+            received_at,
+            envelope_timing::BusyCause::BadEnvelope,
+            &mut stats.busy_timings,
+        );
         stats.messages += 1;
 
         match parse_market_data_envelope(&message.payload) {
@@ -152,8 +166,14 @@ pub(super) fn run_live<V: LiveVenue>(
                 stats
                     .envelope_timings
                     .record(received_at.elapsed(), instrument.as_str());
+                stats
+                    .busy
+                    .set_cause(envelope_timing::BusyCause::Envelope(instrument));
             }
-            Ok(None) => stats.heartbeats += 1,
+            Ok(None) => {
+                stats.heartbeats += 1;
+                stats.busy.set_cause(envelope_timing::BusyCause::Heartbeat);
+            }
             Err(error) => {
                 stats.bad_envelopes += 1;
                 eprintln!(

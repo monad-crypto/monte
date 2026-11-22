@@ -594,6 +594,7 @@ fn run_shadow_live_loop(
                 .map_err(|error| CliError::Shadow(format!("{error:#}")))?
         {
             let cycles = runtime.on_timed_event(now)?;
+            stats.busy.ran_clock_event();
             stats.record_market_cycles(&cycles);
             drain_shadow_venue(runtime, stats)?;
             runtime.log_mode_changes(now_timestamp_ns());
@@ -601,13 +602,24 @@ fn run_shadow_live_loop(
             continue;
         }
         let timeout = live_poll_timeout(runtime.next_wakeup_ns(), now);
+        stats.busy.finish(&mut stats.busy_timings);
         let Some(message) = next_live_message(client, timeout, settings.busy_poll)
             .map_err(|error| CliError::Shadow(format!("{error:#}")))?
         else {
+            stats.busy.begin(
+                Instant::now(),
+                envelope_timing::BusyCause::Timeout,
+                &mut stats.busy_timings,
+            );
             continue;
         };
         let packet_receive_ts = now_timestamp_ns();
         let received_at = Instant::now();
+        stats.busy.begin(
+            received_at,
+            envelope_timing::BusyCause::BadEnvelope,
+            &mut stats.busy_timings,
+        );
         stats.messages += 1;
 
         match parse_market_data_envelope(&message.payload) {
@@ -630,8 +642,14 @@ fn run_shadow_live_loop(
                 stats
                     .envelope_timings
                     .record(received_at.elapsed(), instrument.as_str());
+                stats
+                    .busy
+                    .set_cause(envelope_timing::BusyCause::Envelope(instrument));
             }
-            Ok(None) => stats.heartbeats += 1,
+            Ok(None) => {
+                stats.heartbeats += 1;
+                stats.busy.set_cause(envelope_timing::BusyCause::Heartbeat);
+            }
             Err(error) => {
                 stats.bad_envelopes += 1;
                 eprintln!(
@@ -1847,12 +1865,16 @@ struct ShadowLiveStats {
     action_records: u64,
     fill_records: u64,
     last_event_ts_by_instrument: BTreeMap<String, u64>,
-    /// Time from reading each envelope to being ready for the next, since
-    /// the last status line.
+    /// Time from reading each envelope to finishing the venue work it set
+    /// off, since the last status line.
     envelope_timings: envelope_timing::EnvelopeTimings,
     /// Time from each envelope's publish to reading it, since the last
     /// status line.
     delivery_timings: envelope_timing::EnvelopeTimings,
+    /// Each stretch between NATS reads, since the last status line.
+    busy_timings: envelope_timing::EnvelopeTimings,
+    /// The stretch between reads the loop is in now.
+    busy: envelope_timing::BusyStretch,
 }
 
 impl ShadowLiveStats {
@@ -1900,7 +1922,7 @@ impl ShadowLiveStats {
             .collect::<Vec<_>>()
             .join(",");
         format!(
-            "shadow-live messages={} packets={} heartbeats={} bad_envelopes={} market_cycles={} order_event_cycles={} order_requests={} action_records={} fills={} post_trade_enqueued={} post_trade_dropped_full={} post_trade_dropped_disconnected={} post_trade_write_errors={} {} {} last_event_ts=[{}]",
+            "shadow-live messages={} packets={} heartbeats={} bad_envelopes={} market_cycles={} order_event_cycles={} order_requests={} action_records={} fills={} post_trade_enqueued={} post_trade_dropped_full={} post_trade_dropped_disconnected={} post_trade_write_errors={} {} {} {} last_event_ts=[{}]",
             self.messages,
             self.packets,
             self.heartbeats,
@@ -1916,6 +1938,7 @@ impl ShadowLiveStats {
             post_trade.write_errors,
             self.envelope_timings.take_status_fields(),
             self.delivery_timings.take_delivery_fields(),
+            self.busy_timings.take_busy_fields(),
             feeds
         )
     }

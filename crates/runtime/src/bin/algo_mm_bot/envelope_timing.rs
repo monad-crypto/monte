@@ -1,6 +1,6 @@
 //! How long the live loop spends on each envelope, from the moment it is read
-//! off NATS until the loop is ready to read the next one: the parse, the
-//! strategy cycles it sets off, and the venue work that follows them. Every
+//! off NATS through the parse, the strategy cycles it sets off, and the venue
+//! work that follows them. Every
 //! envelope is timed, not only those that produce actions, so the status line
 //! shows the time a backlog builds from, not only `decision_ts` on action
 //! records.
@@ -9,9 +9,16 @@
 //! reported quantile is the upper edge of its bucket, at most 12.5% above the
 //! true value, and never above the window's exact maximum. Each status line
 //! reports the window since the previous one and starts a new window.
+//!
+//! An envelope's own time stops when its venue work is done. What the loop
+//! does next before it reads again -- printing status, control commands,
+//! venue events and the strategy cycles their fills set off, clock events --
+//! also keeps the next message waiting, so [`BusyStretch`] times every
+//! stretch between reads, whatever began it.
 
+use algo_mm_core::InstrumentId;
 use std::fmt::Write as _;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 /// Buckets per doubling of the duration, as a power of two.
 const SUB_BUCKET_BITS: u32 = 3;
@@ -112,6 +119,26 @@ impl EnvelopeTimings {
         fields
     }
 
+    /// The window's busy fields for the status line, then start a new window.
+    pub(super) fn take_busy_fields(&mut self) -> String {
+        let mut fields = format!("busy_timed={}", self.count);
+        if self.count > 0 {
+            let _ = write!(
+                fields,
+                " busy_p50_us={} busy_p90_us={} busy_p99_us={} busy_max_us={} busy_max_cause={} busy_over_1ms={} busy_over_10ms={}",
+                micros(self.quantile_ns(0.50)),
+                micros(self.quantile_ns(0.90)),
+                micros(self.quantile_ns(0.99)),
+                micros(self.max_ns),
+                self.max_instrument.as_deref().unwrap_or(""),
+                self.over_1ms,
+                self.over_10ms,
+            );
+        }
+        *self = Self::default();
+        fields
+    }
+
     /// The upper edge of the bucket holding quantile `q`, capped at the
     /// window's maximum.
     fn quantile_ns(&self, q: f64) -> u64 {
@@ -150,6 +177,69 @@ fn bucket_upper_ns(index: usize) -> u64 {
     let sub = (index % SUB_BUCKETS) as u64;
     let lower = (SUB_BUCKETS as u64 + sub) << shift;
     lower.saturating_add((1u64 << shift) - 1)
+}
+
+/// What began a stretch of the loop between reads.
+pub(super) enum BusyCause {
+    /// An envelope for this instrument.
+    Envelope(InstrumentId),
+    Heartbeat,
+    BadEnvelope,
+    /// The read timed out with no message, to run whatever had come due.
+    Timeout,
+}
+
+/// One stretch of the live loop between NATS reads: from a read returning,
+/// with a message or on a timeout, until the loop starts the next read.
+/// Nothing is read meanwhile, so a message that arrives waits all of it.
+#[derive(Default)]
+pub(super) struct BusyStretch {
+    open: Option<(Instant, BusyCause, bool)>,
+}
+
+impl BusyStretch {
+    /// A read returned at `at`. Any stretch still open ends there.
+    pub(super) fn begin(&mut self, at: Instant, cause: BusyCause, timings: &mut EnvelopeTimings) {
+        self.finish_at(at, timings);
+        self.open = Some((at, cause, false));
+    }
+
+    /// Name what began the open stretch, once the message is parsed.
+    pub(super) fn set_cause(&mut self, cause: BusyCause) {
+        if let Some((_, open_cause, _)) = &mut self.open {
+            *open_cause = cause;
+        }
+    }
+
+    /// A clock event ran in the open stretch.
+    pub(super) fn ran_clock_event(&mut self) {
+        if let Some((_, _, clock)) = &mut self.open {
+            *clock = true;
+        }
+    }
+
+    /// The loop is about to read: close the open stretch, if any.
+    pub(super) fn finish(&mut self, timings: &mut EnvelopeTimings) {
+        self.finish_at(Instant::now(), timings);
+    }
+
+    fn finish_at(&mut self, at: Instant, timings: &mut EnvelopeTimings) {
+        let Some((started, cause, clock)) = self.open.take() else {
+            return;
+        };
+        let elapsed = at.saturating_duration_since(started);
+        let cause = match &cause {
+            BusyCause::Envelope(instrument) => instrument.as_str(),
+            BusyCause::Heartbeat => "heartbeat",
+            BusyCause::BadEnvelope => "bad_envelope",
+            BusyCause::Timeout => "timeout",
+        };
+        if clock {
+            timings.record(elapsed, &format!("{cause}+clock"));
+        } else {
+            timings.record(elapsed, cause);
+        }
+    }
 }
 
 fn micros(ns: u64) -> u64 {
@@ -211,6 +301,44 @@ mod tests {
         assert!(fields.ends_with("envelopes_over_10ms=1"), "{fields}");
 
         assert_eq!(timings.take_status_fields(), "envelopes_timed=0");
+    }
+
+    #[test]
+    fn a_busy_stretch_runs_from_one_read_to_the_next_and_names_its_cause() {
+        let mut timings = EnvelopeTimings::default();
+        let mut stretch = BusyStretch::default();
+        // Nothing is open before the first read.
+        stretch.finish(&mut timings);
+        assert_eq!(timings.count, 0);
+
+        let read = Instant::now();
+        stretch.begin(read, BusyCause::Timeout, &mut timings);
+        stretch.set_cause(BusyCause::Envelope(InstrumentId::from("OKX.BTCUSDT")));
+        stretch.ran_clock_event();
+        // A read that returns with a stretch still open ends it there.
+        stretch.begin(
+            read + Duration::from_millis(3),
+            BusyCause::Timeout,
+            &mut timings,
+        );
+        stretch.begin(
+            read + Duration::from_millis(4),
+            BusyCause::Heartbeat,
+            &mut timings,
+        );
+
+        let fields = timings.take_busy_fields();
+        assert!(fields.starts_with("busy_timed=2 "), "{fields}");
+        assert!(fields.contains(" busy_max_us=3000 "), "{fields}");
+        assert!(
+            fields.contains(" busy_max_cause=OKX.BTCUSDT+clock "),
+            "{fields}"
+        );
+        assert!(
+            fields.ends_with(" busy_over_1ms=2 busy_over_10ms=0"),
+            "{fields}"
+        );
+        assert_eq!(timings.take_busy_fields(), "busy_timed=0");
     }
 
     #[test]
