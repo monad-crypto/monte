@@ -3,7 +3,6 @@ from __future__ import annotations
 from bisect import bisect_left
 from collections.abc import Mapping, Sequence
 import csv
-from datetime import datetime, timezone
 import json
 from pathlib import Path
 from typing import Any
@@ -12,6 +11,7 @@ from algo_trading.signals import Signal
 
 from ._signals import _signal_tree, _signal_trees_from_specs
 from ._types import JsonObject
+from algo_trading.signal_sampling.historical_dispatch import format_timestamp_ns
 
 _SIMULATION_ACTION_REQUIRED_COLUMNS = {"timestamp", "action_type", "instrument"}
 _SIMULATION_ACTION_NUMERIC_COLUMNS = {
@@ -347,7 +347,7 @@ def _simulation_actions_from_csv(path: Path) -> list[JsonObject]:
             action: JsonObject = {
                 "record_index": len(actions),
                 "timestamp_ns": timestamp_ns,
-                "timestamp": _format_timestamp_ns(timestamp_ns),
+                "timestamp": format_timestamp_ns(timestamp_ns),
             }
             for column, raw_value in row.items():
                 if column is None or column == "timestamp":
@@ -390,7 +390,7 @@ def _simulation_fills_from_csv(path: Path) -> list[JsonObject]:
             fill: JsonObject = {
                 "record_index": len(fills),
                 "timestamp_ns": timestamp_ns,
-                "timestamp": _format_timestamp_ns(timestamp_ns),
+                "timestamp": format_timestamp_ns(timestamp_ns),
             }
             for column, raw_value in row.items():
                 if column is None or column == "timestamp":
@@ -435,7 +435,7 @@ def _simulation_responses_from_csv(path: Path) -> list[JsonObject]:
             response: JsonObject = {
                 "record_index": len(responses),
                 "timestamp_ns": timestamp_ns,
-                "timestamp": _format_timestamp_ns(timestamp_ns),
+                "timestamp": format_timestamp_ns(timestamp_ns),
             }
             for column, raw_value in row.items():
                 if column is None or column == "timestamp":
@@ -519,12 +519,6 @@ def _parse_simulation_fill_value(
             return False
         raise ValueError(f"{path}:{row_number}: invalid {column} value {raw!r}")
     return raw
-
-
-def _format_timestamp_ns(timestamp_ns: int) -> str:
-    seconds, nanoseconds = divmod(timestamp_ns, 1_000_000_000)
-    timestamp = datetime.fromtimestamp(seconds, tz=timezone.utc)
-    return f"{timestamp:%Y-%m-%dT%H:%M:%S}.{nanoseconds:09d}Z"
 
 
 def _attach_simulation_records_to_trace(

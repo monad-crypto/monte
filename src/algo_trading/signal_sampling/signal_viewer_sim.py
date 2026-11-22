@@ -24,6 +24,7 @@ from algo_trading.signal_sampling.signal_viewer import (
 from algo_trading.fitting import load_signal
 from algo_trading.signals import Signal
 from algo_trading._hashing import canonical_json_digest, file_sha256
+from algo_trading.signal_sampling.historical_dispatch import format_timestamp_ns
 
 JsonObject = dict[str, Any]
 DEFAULT_HOST = "127.0.0.1"
@@ -824,7 +825,7 @@ def _simulation_event_row(
 ) -> JsonObject:
     event: JsonObject = {
         "timestamp_ns": timestamp_ns,
-        "timestamp_iso": _timestamp_ns_to_iso(timestamp_ns),
+        "timestamp_iso": format_timestamp_ns(timestamp_ns),
     }
     for field in fields:
         event[field] = row.get(field, "")
@@ -946,12 +947,6 @@ def _timestamp_to_ns(value: int | str) -> int:
     seconds = delta.days * 86_400 + delta.seconds
     fraction_ns = int((fraction or "").ljust(9, "0"))
     return seconds * NS_PER_SECOND + fraction_ns
-
-
-def _timestamp_ns_to_iso(timestamp_ns: int) -> str:
-    seconds, nanos = divmod(timestamp_ns, NS_PER_SECOND)
-    parsed = datetime.fromtimestamp(seconds, timezone.utc)
-    return f"{parsed:%Y-%m-%dT%H:%M:%S}.{nanos:09d}Z"
 
 
 def _viewer_instruments(

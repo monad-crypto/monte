@@ -299,6 +299,13 @@ def parse_timestamp_ns(value: str | int | float | None) -> int:
     return timestamp_ns
 
 
+def format_timestamp_ns(timestamp_ns: int) -> str:
+    """RFC 3339 UTC text with nanoseconds, e.g. `2026-06-01T00:00:00.000000001Z`."""
+    seconds, nanoseconds = divmod(timestamp_ns, NS_PER_SECOND)
+    timestamp = datetime.fromtimestamp(seconds, tz=UTC)
+    return f"{timestamp:%Y-%m-%dT%H:%M:%S}.{nanoseconds:09d}Z"
+
+
 def split_by_utc_day(start_ns: int, end_ns: int) -> list[tuple[int, int]]:
     if start_ns >= end_ns:
         raise ValueError("start_ns must be before end_ns")
