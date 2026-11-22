@@ -14,6 +14,7 @@ from algo_trading.deployment.hosts import (
     HostDeployConfig,
     build_host_deploy_plan,
     execute_host_deploy_plan,
+    host_config_placeholders,
     main,
 )
 from algo_trading.deployment.services import DeploymentConfig
@@ -415,6 +416,36 @@ class DeploymentHostsTests(unittest.TestCase):
         self.assertEqual(len(results), len(plan.actions))
         self.assertEqual(calls, [list(action.argv) for action in plan.actions])
 
+    def test_cli_refuses_host_configs_with_example_values(self) -> None:
+        for example in ("production-host.json.example", "research-host.json.example"):
+            with self.subTest(example=example):
+                stderr = io.StringIO()
+                with contextlib.redirect_stderr(stderr), self.assertRaises(SystemExit):
+                    main(
+                        [
+                            "--host-config",
+                            str(REPO_ROOT / "deploy" / example),
+                            "--services-config",
+                            str(REPO_ROOT / "deploy/production-services.json.example"),
+                        ]
+                    )
+                message = stderr.getvalue()
+                self.assertIn("still has example values", message)
+                self.assertIn("host (203.0.113.", message)
+                self.assertIn("repo_url (git@github.com:your-org/", message)
+                self.assertIn("local_rclone_config_path (", message)
+
+    def test_host_config_placeholders_accepts_real_values(self) -> None:
+        host = HostDeployConfig.from_dict(
+            {
+                "host": "46.224.0.10",
+                "repo_url": "git@github.com:team/algo-trading.git",
+                "local_rclone_config_path": "/tmp/rclone.conf",
+            }
+        )
+
+        self.assertEqual(host_config_placeholders(host), [])
+
     def test_cli_plan_outputs_actions(self) -> None:
         with TemporaryDirectory() as tmp:
             root = Path(tmp)
@@ -423,7 +454,7 @@ class DeploymentHostsTests(unittest.TestCase):
             host_path.write_text(
                 json.dumps(
                     {
-                        "host": "203.0.113.10",
+                        "host": "host.example.com",
                         "bootstrap": False,
                         "build_release": False,
                     }

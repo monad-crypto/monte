@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import argparse
 from dataclasses import dataclass
+import ipaddress
 import json
 from pathlib import Path
 import shlex
@@ -268,6 +269,34 @@ def build_host_deploy_plan(
     return HostDeployPlan(actions=tuple(actions))
 
 
+# The documentation ranges (RFC 5737) the example configs use for `host`.
+_DOCUMENTATION_NETWORKS = tuple(
+    ipaddress.ip_network(network)
+    for network in ("192.0.2.0/24", "198.51.100.0/24", "203.0.113.0/24")
+)
+
+
+def host_config_placeholders(host_config: HostDeployConfig) -> list[str]:
+    """Return each value still copied from a `deploy/*-host.json.example`.
+
+    A run with them fails partway through (the checkout) or, worse, succeeds
+    with placeholder rclone credentials that only break later jobs.
+    """
+    found = []
+    try:
+        address = ipaddress.ip_address(host_config.host)
+    except ValueError:
+        address = None
+    if address is not None and any(address in net for net in _DOCUMENTATION_NETWORKS):
+        found.append(f"host ({host_config.host} is a documentation address)")
+    if host_config.repo_url and "your-org" in host_config.repo_url:
+        found.append(f"repo_url ({host_config.repo_url})")
+    rclone = host_config.local_rclone_config_path
+    if rclone and rclone.endswith(".example"):
+        found.append(f"local_rclone_config_path ({rclone})")
+    return found
+
+
 def execute_host_deploy_plan(
     plan: HostDeployPlan,
     *,
@@ -284,6 +313,12 @@ def main(argv: list[str] | None = None) -> int:
     parser = _arg_parser()
     args = parser.parse_args(argv)
     host_config = HostDeployConfig.from_file(args.host_config)
+    placeholders = host_config_placeholders(host_config)
+    if placeholders:
+        parser.error(
+            f"{args.host_config} still has example values; set "
+            + "; ".join(placeholders)
+        )
     services_config = DeploymentConfig.from_file(args.services_config)
     plan = build_host_deploy_plan(
         host_config=host_config,

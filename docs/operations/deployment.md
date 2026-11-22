@@ -97,7 +97,11 @@ a prod host, so jobs need no per-host paths: the checkout at `/srv/algo-mm`,
 owned by `algo`, with binaries in `target/release`, market data under
 `/data/market_data`, and the rclone config at `/etc/algo-mm/rclone.conf`.
 
-Copy `deploy/research-host.json.example` to a git-ignored host config. It sets
+Copy `deploy/research-host.json.example` to the git-ignored
+`deploy/research-host.json` and set `host`, `repo_url`, and
+`local_rclone_config_path` (your real `rclone.conf`, relative to `deploy/`).
+The helper refuses a host config that still has an example's documentation
+address, `your-org` repo URL, or `.example` rclone config. The example sets
 `install_services: false`, so the plan bootstraps packages, directories, the
 `algo` user and Rust, checks out the repo, installs the rclone config, and
 builds, and stops there. It installs no NATS server, services config, env
