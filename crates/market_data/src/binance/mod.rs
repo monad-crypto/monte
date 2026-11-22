@@ -4,7 +4,7 @@ use crate::level_events::{ArchivedTradeSide, Level, LevelPayload, TradeExtra, is
 use crate::live_publish::{BestEffortNatsPublisher, LiveEnvelopeMeta, new_publisher_session_id};
 use crate::recorded_instruments::{RECORDED_INSTRUMENTS_ENV, load_recorded};
 use crate::recorder_common::{
-    AvroCodecChoice, ShutdownSignal, env_var_any, now_timestamp_ns, optional_long_value,
+    AvroCodecChoice, ShutdownSignal, WsStr, env_var_any, now_timestamp_ns, optional_long_value,
     optional_value, parse_decimal_f64, parse_segment_duration_env, timestamp_ms_to_ns,
 };
 use crate::rotating_writer::{RotatingAvroWriter, RotatingWriterSpec};
@@ -14,11 +14,14 @@ use anyhow::{Context, Result, anyhow, bail, ensure};
 use apache_avro::{Codec, Schema, types::Value};
 use dotenvy::dotenv;
 use futures_util::{Sink, SinkExt, StreamExt, future::try_join_all};
-use serde::Deserialize;
-use serde_json::{Value as JsonValue, json};
+use serde::{Deserialize, de};
+#[cfg(test)]
+use serde_json::Value as JsonValue;
+use serde_json::{json, value::RawValue};
 use std::{
     collections::{HashMap, HashSet},
     env,
+    ops::Deref,
     path::PathBuf,
 };
 use tokio::sync::mpsc::{UnboundedReceiver, unbounded_channel};
@@ -392,11 +395,11 @@ impl CategoryApp {
             .with_context(|| format!("bad Binance websocket message {text}"))?;
         let stream = envelope.stream.to_ascii_lowercase();
         if stream.contains("@depth") {
-            self.warn_unknown_fields("depth", &envelope.data, DEPTH_FIELDS);
-            self.handle_depth(stream, envelope.data, received_timestamp_ns)
+            self.warn_unknown_fields("depth", envelope.data, DEPTH_FIELDS);
+            self.handle_depth(stream, envelope.data.get(), received_timestamp_ns)
         } else if stream.contains("@trade") {
-            self.warn_unknown_fields("trade", &envelope.data, TRADE_FIELDS);
-            self.handle_trade(envelope.data, received_timestamp_ns)
+            self.warn_unknown_fields("trade", envelope.data, TRADE_FIELDS);
+            self.handle_trade(envelope.data.get(), received_timestamp_ns)
         } else {
             Ok(())
         }
@@ -406,7 +409,7 @@ impl CategoryApp {
     /// know, once per stream and name. Every field it does know is archived
     /// (`schemas/binance_market_event.avsc`) or listed as dropped in
     /// `docs/reference/binance-streams.md`, so a new one is worth a look.
-    fn warn_unknown_fields(&mut self, stream: &str, data: &JsonValue, known: &[&str]) {
+    fn warn_unknown_fields(&mut self, stream: &str, data: &RawValue, known: &[&str]) {
         for name in unknown_fields(data, known) {
             if self
                 .reported_unknown_fields
@@ -423,12 +426,12 @@ impl CategoryApp {
     fn handle_depth(
         &mut self,
         stream: String,
-        data: JsonValue,
+        data: &str,
         received_timestamp_ns: i64,
     ) -> Result<()> {
         let symbol = stream_symbol(&stream)?;
         let data: WsDepth =
-            serde_json::from_value(data).context("failed to decode Binance depth message")?;
+            serde_json::from_str(data).context("failed to decode Binance depth message")?;
         if self.book_stream == BookStream::Diff {
             return self.handle_depth_diff(symbol, data, received_timestamp_ns);
         }
@@ -467,9 +470,9 @@ impl CategoryApp {
         })
     }
 
-    fn handle_trade(&mut self, data: JsonValue, received_timestamp_ns: i64) -> Result<()> {
+    fn handle_trade(&mut self, data: &str, received_timestamp_ns: i64) -> Result<()> {
         let trade: WsTrade =
-            serde_json::from_value(data).context("failed to decode Binance trade message")?;
+            serde_json::from_str(data).context("failed to decode Binance trade message")?;
         let symbol = normalize_symbol(&trade.symbol);
         let Some(market) = self.markets.get_mut(&symbol) else {
             return Ok(());
@@ -890,13 +893,15 @@ impl TradeExtra for BinanceTradeExtra {
 }
 
 #[derive(Deserialize)]
-struct WsCombinedEnvelope {
+struct WsCombinedEnvelope<'a> {
     stream: String,
-    data: JsonValue,
+    /// Decoded once the stream says what it holds.
+    #[serde(borrow)]
+    data: &'a RawValue,
 }
 
 #[derive(Deserialize)]
-struct WsDepth {
+struct WsDepth<'a> {
     #[serde(rename = "E", default)]
     event_time_ms: Option<i64>,
     #[serde(rename = "T", default)]
@@ -907,10 +912,10 @@ struct WsDepth {
     final_update_id: Option<i64>,
     #[serde(rename = "U", default)]
     update_id: Option<i64>,
-    #[serde(rename = "bids", alias = "b", default)]
-    bids: Vec<[String; 2]>,
-    #[serde(rename = "asks", alias = "a", default)]
-    asks: Vec<[String; 2]>,
+    #[serde(rename = "bids", alias = "b", default, borrow)]
+    bids: Vec<[WsStr<'a>; 2]>,
+    #[serde(rename = "asks", alias = "a", default, borrow)]
+    asks: Vec<[WsStr<'a>; 2]>,
     #[serde(rename = "pu", default)]
     previous_final_update_id: Option<i64>,
     #[serde(rename = "st", default)]
@@ -983,7 +988,8 @@ fn new_background(
     )
 }
 
-fn levels_from_ws(values: Vec<[String; 2]>, field: &str) -> Result<Vec<Level>> {
+/// Levels sent as `[price, size]` strings, owned or borrowed.
+fn levels_from_ws<S: Deref<Target = str>>(values: Vec<[S; 2]>, field: &str) -> Result<Vec<Level>> {
     values
         .into_iter()
         .map(|[price, size]| {
@@ -1003,14 +1009,62 @@ fn side_from_buyer_is_maker(buyer_is_maker: bool) -> Side {
     }
 }
 
-/// The names in `data` that are not in `known`.
-fn unknown_fields<'a>(data: &'a JsonValue, known: &[&str]) -> Vec<&'a str> {
-    data.as_object()
-        .into_iter()
-        .flat_map(|fields| fields.keys())
-        .map(String::as_str)
-        .filter(|name| !known.contains(name))
-        .collect()
+/// The names in `data` that are not in `known`, read from its keys without
+/// building it; none if it is not an object.
+fn unknown_fields(data: &RawValue, known: &[&str]) -> Vec<String> {
+    struct UnknownKeys<'k>(&'k [&'k str]);
+
+    impl<'de> de::Visitor<'de> for UnknownKeys<'_> {
+        type Value = Vec<String>;
+
+        fn expecting(&self, formatter: &mut std::fmt::Formatter) -> std::fmt::Result {
+            formatter.write_str("a JSON value")
+        }
+
+        fn visit_map<A: de::MapAccess<'de>>(self, mut map: A) -> Result<Self::Value, A::Error> {
+            let mut unknown = Vec::new();
+            while let Some(name) = map.next_key::<WsStr<'de>>()? {
+                map.next_value::<de::IgnoredAny>()?;
+                if !self.0.contains(&&*name) && !unknown.iter().any(|seen| *seen == *name) {
+                    unknown.push(name.0.into_owned());
+                }
+            }
+            unknown.sort();
+            Ok(unknown)
+        }
+
+        fn visit_seq<A: de::SeqAccess<'de>>(self, mut seq: A) -> Result<Self::Value, A::Error> {
+            while seq.next_element::<de::IgnoredAny>()?.is_some() {}
+            Ok(Vec::new())
+        }
+
+        fn visit_unit<E: de::Error>(self) -> Result<Self::Value, E> {
+            Ok(Vec::new())
+        }
+
+        fn visit_bool<E: de::Error>(self, _: bool) -> Result<Self::Value, E> {
+            Ok(Vec::new())
+        }
+
+        fn visit_i64<E: de::Error>(self, _: i64) -> Result<Self::Value, E> {
+            Ok(Vec::new())
+        }
+
+        fn visit_u64<E: de::Error>(self, _: u64) -> Result<Self::Value, E> {
+            Ok(Vec::new())
+        }
+
+        fn visit_f64<E: de::Error>(self, _: f64) -> Result<Self::Value, E> {
+            Ok(Vec::new())
+        }
+
+        fn visit_str<E: de::Error>(self, _: &str) -> Result<Self::Value, E> {
+            Ok(Vec::new())
+        }
+    }
+
+    let mut deserializer = serde_json::Deserializer::from_str(data.get());
+    de::Deserializer::deserialize_any(&mut deserializer, UnknownKeys(known)).unwrap_or_default()
 }
 
 fn stream_symbol(stream: &str) -> Result<String> {
@@ -1192,15 +1246,43 @@ mod tests {
         assert_eq!(spot.ignore, Some(true));
     }
 
+    /// Read from the raw keys, unknown names come out as the `Value` map
+    /// listed them: sorted, once each, and none for a non-object.
+    #[test]
+    fn unknown_fields_match_the_value_map() {
+        for json in [
+            r#"{"zz":1,"e":"trade","aa":{"x":[1]},"p":"1"}"#,
+            r#"{"zz":1,"zz":2}"#,
+            r#"{"\u007a":1}"#,
+            r#"[1,2]"#,
+            r#""text""#,
+            r#"null"#,
+            r#"{}"#,
+        ] {
+            let value: JsonValue = serde_json::from_str(json).unwrap();
+            let expected: Vec<String> = value
+                .as_object()
+                .into_iter()
+                .flat_map(|fields| fields.keys())
+                .filter(|name| !TRADE_FIELDS.contains(&name.as_str()))
+                .cloned()
+                .collect();
+            let raw: &RawValue = serde_json::from_str(json).unwrap();
+            assert_eq!(unknown_fields(raw, TRADE_FIELDS), expected, "{json}");
+        }
+    }
+
     #[test]
     fn the_known_field_lists_cover_every_field_the_streams_send() {
-        let message = |json: &str| serde_json::from_str::<JsonValue>(json).unwrap();
+        fn message(json: &str) -> &RawValue {
+            serde_json::from_str(json).unwrap()
+        }
         for json in [
             r#"{"e":"trade","E":1,"T":1,"s":"ETHUSDT","t":7,"p":"1","q":"1","X":"MARKET","m":false,"st":1}"#,
             r#"{"e":"trade","E":1,"s":"BTCUSDT","t":7,"p":"1","q":"1","T":1,"m":false,"M":true}"#,
         ] {
             assert!(
-                unknown_fields(&message(json), TRADE_FIELDS).is_empty(),
+                unknown_fields(message(json), TRADE_FIELDS).is_empty(),
                 "{json}"
             );
         }
@@ -1209,12 +1291,12 @@ mod tests {
             r#"{"lastUpdateId":10,"bids":[],"asks":[]}"#,
         ] {
             assert!(
-                unknown_fields(&message(json), DEPTH_FIELDS).is_empty(),
+                unknown_fields(message(json), DEPTH_FIELDS).is_empty(),
                 "{json}"
             );
         }
         assert_eq!(
-            unknown_fields(&message(r#"{"e":"trade","zz":1}"#), TRADE_FIELDS),
+            unknown_fields(message(r#"{"e":"trade","zz":1}"#), TRADE_FIELDS),
             vec!["zz"]
         );
     }

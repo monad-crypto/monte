@@ -121,7 +121,7 @@ impl CategoryApp {
     pub(super) fn handle_depth_diff(
         &mut self,
         symbol: String,
-        data: WsDepth,
+        data: WsDepth<'_>,
         received_timestamp_ns: i64,
     ) -> Result<()> {
         let category = self.category;
