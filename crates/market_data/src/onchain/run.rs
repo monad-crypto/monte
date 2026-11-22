@@ -1,11 +1,11 @@
 //! Bounded and follow-mode runs of the engine, configured from the environment.
-use super::OnchainVenue;
 use super::engine::{Engine, EngineSettings};
 use super::files::codec_from_env;
 use super::live::{LiveSink, NatsLiveSink};
 use super::source::{LogSource, RpcLogSource};
+use super::{BlockRef, OnchainVenue};
 use crate::evm_rpc::EvmRpcClient;
-use crate::monad_blocks::MonadBlockTracker;
+use crate::monad_blocks::{MonadBlockTracker, MonadHead};
 use anyhow::{Context, Result, bail, ensure};
 use apache_avro::Codec;
 use std::{env, path::PathBuf};
@@ -218,12 +218,31 @@ async fn follow<V: OnchainVenue>(
         let finalized = tracker
             .finalized_after(engine.next_block().saturating_sub(1))
             .await?;
+        if let Some(head) = tracker.finalized().and_then(announced_block) {
+            source.remember_block(head);
+        }
         engine.record_to(source, settings, sink, finalized).await?;
         if !live {
             engine.start_live(sink);
             live = true;
         }
     }
+}
+
+/// The header a `monadNewHeads` announcement carries, so recording the block
+/// does not fetch it again. `None` for a head learned over RPC (after a
+/// reconnect, or when polling), which carries the hash but no timestamp.
+fn announced_block(head: &MonadHead) -> Option<BlockRef> {
+    if head.block_id.is_empty() || head.timestamp_s == 0 {
+        return None;
+    }
+    Some(BlockRef {
+        number: head.number,
+        hash: head.hash.clone(),
+        timestamp_ns: i64::try_from(head.timestamp_s)
+            .ok()?
+            .checked_mul(SECOND_NS)?,
+    })
 }
 
 struct NoLive;
@@ -260,6 +279,36 @@ mod tests {
                 "unexpected error: {error:#}"
             );
         });
+    }
+
+    fn head(block_id: &str, timestamp_s: u64) -> MonadHead {
+        MonadHead {
+            number: 42,
+            block_id: block_id.to_owned(),
+            hash: "0x2a".to_owned(),
+            parent_hash: String::new(),
+            timestamp_s,
+            state: crate::monad_blocks::CommitState::Finalized,
+        }
+    }
+
+    #[test]
+    fn an_announced_head_carries_its_header() {
+        assert_eq!(
+            announced_block(&head("0xid", 1_700_000_000)),
+            Some(BlockRef {
+                number: 42,
+                hash: "0x2a".to_owned(),
+                timestamp_ns: 1_700_000_000 * SECOND_NS,
+            })
+        );
+    }
+
+    /// A head read over RPC has no timestamp; caching it would stamp the
+    /// block at the epoch.
+    #[test]
+    fn a_head_learned_over_rpc_is_not_a_header() {
+        assert_eq!(announced_block(&head("", 0)), None);
     }
 
     const BASE: [(&str, Option<&str>); 5] = [

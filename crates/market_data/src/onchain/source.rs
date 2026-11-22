@@ -2,6 +2,7 @@
 use super::BlockRef;
 use crate::evm_rpc::{EvmRpcClient, RpcLog, parse_hex_u64, to_hex_quantity};
 use anyhow::{Context, Result, bail};
+use futures_util::{StreamExt, TryStreamExt};
 use serde_json::{Value as JsonValue, json};
 use std::{
     cell::{Cell, RefCell},
@@ -26,6 +27,11 @@ pub(crate) trait LogSource {
     async fn prefetch_blocks(&self, _from: u64, _to: u64) -> Result<()> {
         Ok(())
     }
+
+    /// Cache a header the caller already holds, for example the finalized
+    /// head from `monadNewHeads`, so following the chain does not fetch it
+    /// again before the logs.
+    fn remember_block(&self, _block: BlockRef) {}
 }
 
 /// Whether an RPC error means the node has not caught up to the requested block
@@ -70,6 +76,10 @@ pub(crate) fn log_position(log: &RpcLog) -> (u64, u64, u64) {
 }
 
 const BLOCK_CACHE_LIMIT: usize = 4_096;
+/// `eth_getLogs` requests one call to [`RpcLogSource::logs`] keeps in flight.
+/// Every production venue has at most a handful of filters; the cap only keeps
+/// a venue with many markets from bursting past an RPC rate limit.
+const MAX_CONCURRENT_LOG_REQUESTS: usize = 8;
 /// Headers per batched request. Providers cap how many calls one JSON-RPC
 /// batch may carry, and `BATCH_BLOCKS` is 100 in production, so a batch is
 /// normally a single request.
@@ -108,14 +118,25 @@ impl RpcLogSource {
 
 impl LogSource for RpcLogSource {
     async fn logs(&self, filters: &[JsonValue], from: u64, to: u64) -> Result<Vec<RpcLog>> {
-        let mut logs = Vec::new();
-        for filter in filters {
+        // One request per filter, all in flight at once: a venue with a filter
+        // per market would otherwise wait one round trip per market on every
+        // block. The sort below restores chain order whatever order they land.
+        let requests = filters.iter().map(|filter| {
             let mut filter = filter.clone();
             filter["fromBlock"] = json!(to_hex_quantity(from));
             filter["toBlock"] = json!(to_hex_quantity(to));
-            let request = || self.rpc.rpc::<Vec<RpcLog>>("eth_getLogs", json!([filter]));
-            logs.extend(retry_state_lag(request, &STATE_LAG_DELAYS).await?);
-        }
+            async move {
+                let request = || self.rpc.rpc::<Vec<RpcLog>>("eth_getLogs", json!([&filter]));
+                retry_state_lag(request, &STATE_LAG_DELAYS).await
+            }
+        });
+        let mut logs: Vec<RpcLog> = futures_util::stream::iter(requests)
+            .buffer_unordered(MAX_CONCURRENT_LOG_REQUESTS)
+            .try_collect::<Vec<_>>()
+            .await?
+            .into_iter()
+            .flatten()
+            .collect();
         logs.retain(|log| log.removed != Some(true));
         logs.sort_by_key(log_position);
         Ok(logs)
@@ -190,6 +211,14 @@ impl LogSource for RpcLogSource {
             }
         }
         Ok(())
+    }
+
+    fn remember_block(&self, block: BlockRef) {
+        let mut blocks = self.blocks.borrow_mut();
+        blocks.insert(block.number, block);
+        while blocks.len() > BLOCK_CACHE_LIMIT {
+            blocks.pop_first();
+        }
     }
 }
 
@@ -460,5 +489,127 @@ mod tests {
         assert_eq!(block.hash, "0x2a");
         assert_eq!(block.timestamp_ns, 7_000_000_000);
         assert_eq!(served.load(Ordering::SeqCst), 1);
+    }
+
+    /// A stand-in JSON-RPC endpoint answering `eth_getLogs` with one log per
+    /// request, at the transaction index the filter's address names (`0x1`,
+    /// `0x2`, ...). Each answer waits `delay`, and the endpoint records the
+    /// most requests it ever held at once.
+    async fn log_endpoint(
+        delay: std::time::Duration,
+    ) -> (String, std::sync::Arc<std::sync::atomic::AtomicUsize>) {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}/", listener.local_addr().unwrap());
+        let in_flight = std::sync::Arc::new(AtomicUsize::new(0));
+        let most = std::sync::Arc::new(AtomicUsize::new(0));
+        let reported = most.clone();
+        tokio::spawn(async move {
+            while let Ok((mut socket, _)) = listener.accept().await {
+                let (in_flight, most) = (in_flight.clone(), most.clone());
+                tokio::spawn(async move {
+                    let mut request = Vec::new();
+                    let mut buffer = [0_u8; 4096];
+                    let body = loop {
+                        let read = socket.read(&mut buffer).await.unwrap();
+                        assert!(read > 0, "request ended early");
+                        request.extend_from_slice(&buffer[..read]);
+                        let text = String::from_utf8_lossy(&request).into_owned();
+                        let Some((head, body)) = text.split_once("\r\n\r\n") else {
+                            continue;
+                        };
+                        let length: usize = head
+                            .lines()
+                            .find_map(|line| {
+                                let (name, value) = line.split_once(':')?;
+                                name.eq_ignore_ascii_case("content-length")
+                                    .then(|| value.trim().parse().ok())?
+                            })
+                            .unwrap_or(0);
+                        if body.len() >= length {
+                            break body.to_owned();
+                        }
+                    };
+                    let now = in_flight.fetch_add(1, Ordering::SeqCst) + 1;
+                    most.fetch_max(now, Ordering::SeqCst);
+                    tokio::time::sleep(delay).await;
+                    let request: JsonValue = serde_json::from_str(&body).unwrap();
+                    let address = request["params"][0]["address"].as_str().unwrap().to_owned();
+                    let reply = json!({"jsonrpc": "2.0", "id": request["id"], "result": [{
+                        "address": address,
+                        "topics": [],
+                        "data": "0x",
+                        "blockNumber": "0x5",
+                        "transactionIndex": address,
+                        "logIndex": "0x0",
+                        "transactionHash": format!("0xtx{address}"),
+                    }]})
+                    .to_string();
+                    in_flight.fetch_sub(1, Ordering::SeqCst);
+                    let response = format!(
+                        "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\n\
+                         Content-Length: {}\r\nConnection: close\r\n\r\n{reply}",
+                        reply.len()
+                    );
+                    let _ = socket.write_all(response.as_bytes()).await;
+                    let _ = socket.shutdown().await;
+                });
+            }
+        });
+        (url, reported)
+    }
+
+    /// A venue with a filter per market would wait one round trip per market
+    /// on every block if the filters went one after another.
+    #[tokio::test]
+    async fn every_filter_is_requested_at_once_and_merged_in_chain_order() {
+        use std::sync::atomic::Ordering;
+
+        let (url, most) = log_endpoint(std::time::Duration::from_millis(200)).await;
+        let source = RpcLogSource::new(EvmRpcClient::new(url, None, 5).unwrap());
+        let filters: Vec<JsonValue> = ["0x3", "0x1", "0x2"]
+            .iter()
+            .map(|address| json!({"address": address, "topics": [["0x11"]]}))
+            .collect();
+
+        let logs = source.logs(&filters, 5, 5).await.unwrap();
+
+        let order: Vec<&str> = logs
+            .iter()
+            .map(|log| log.transaction_index.as_str())
+            .collect();
+        assert_eq!(
+            order,
+            ["0x1", "0x2", "0x3"],
+            "logs come back in chain order"
+        );
+        assert_eq!(
+            most.load(Ordering::SeqCst),
+            3,
+            "all three requests in flight together"
+        );
+    }
+
+    /// The finalized head's header arrives with its announcement; recording
+    /// the block must not spend a round trip fetching it again.
+    #[tokio::test]
+    async fn a_remembered_header_is_served_without_rpc() {
+        let source = RpcLogSource::new(unreachable_rpc());
+        let block = BlockRef {
+            number: 7,
+            hash: "0x07".to_owned(),
+            timestamp_ns: 3_000_000_000,
+        };
+
+        source.remember_block(block.clone());
+        source.prefetch_blocks(7, 7).await.unwrap();
+
+        assert!(
+            !source.prefetch_off.get(),
+            "a fully cached range sends no prefetch, so none can fail"
+        );
+        assert_eq!(source.block(7).await.unwrap(), block);
     }
 }
