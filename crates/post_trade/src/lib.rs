@@ -1,6 +1,8 @@
 mod async_sink;
 mod csv;
+mod csv_writer;
 
+pub use csv_writer::{CsvFile, CsvRow};
 pub use async_sink::{AsyncPostTradeMetrics, AsyncPostTradeSink};
 pub use csv::{
     CsvPostTradeWriter, PostTradeLogWriter, PostTradeResponseRecord, derived_csv_paths_from_jsonl,
@@ -25,6 +27,18 @@ pub enum RecordStrategyMode {
     NormalPaused,
     ReducePositionPaused,
     Stopped,
+}
+
+impl RecordStrategyMode {
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Normal => "normal",
+            Self::ReducePosition => "reduce_position",
+            Self::NormalPaused => "normal_paused",
+            Self::ReducePositionPaused => "reduce_position_paused",
+            Self::Stopped => "stopped",
+        }
+    }
 }
 
 impl From<StrategyMode> for RecordStrategyMode {

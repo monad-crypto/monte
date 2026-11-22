@@ -1,18 +1,16 @@
+use crate::csv_writer::{CsvFile, CsvRow, open_append_file};
 use crate::{
     ActionRecord, ActionTriggerType, ActionType, BboRecord, FillRecord, PostTradeRecord,
-    PostTradeSink, RecordStrategyMode,
+    PostTradeSink,
 };
 use algo_mm_core::{OrderType, ResponseLifecycleTimestamps, TimeInForce, Timestamp};
 use algo_mm_execution::OrderEvent;
 use std::{
     collections::BTreeMap,
-    fmt::{Display, Write as FmtWrite},
-    fs::{self, File, OpenOptions},
+    fs::File,
     io::{self, BufWriter, Write},
     path::{Path, PathBuf},
 };
-
-const CSV_BUFFER_CAPACITY: usize = 1024 * 1024;
 
 const ACTIONS_CSV_HEADER: &[&str] = &[
     "timestamp",
@@ -602,7 +600,7 @@ fn write_action_csv_row(
     row.field_display(record.prod_strategy_id)?;
     row.field_display_escaped(&record.actor_id)?;
     row.field_str(&record.actor_type)?;
-    row.field_str(strategy_mode_text(record.strategy_mode))?;
+    row.field_str(record.strategy_mode.as_str())?;
     row.field_str(action_type_text(record.action_type))?;
     row.field_str(trigger_type_text(record.trigger_type))?;
     if let Some(internal_order_id) = record.internal_order_id.as_ref() {
@@ -881,167 +879,6 @@ fn write_response_event_remaining_quantity(
     }
 }
 
-struct CsvFile<W> {
-    file: W,
-    scratch: String,
-}
-
-impl CsvFile<BufWriter<File>> {
-    fn create(path: &Path, header: &[&str]) -> io::Result<Self> {
-        if let Some(parent) = path.parent()
-            && !parent.as_os_str().is_empty()
-        {
-            fs::create_dir_all(parent)?;
-        }
-        let mut file = BufWriter::with_capacity(CSV_BUFFER_CAPACITY, File::create(path)?);
-        write_csv_line(&mut file, header.iter().copied())?;
-        Ok(Self {
-            file,
-            scratch: String::with_capacity(64),
-        })
-    }
-
-    fn append(path: &Path, header: &[&str]) -> io::Result<Self> {
-        let file_is_empty = match fs::metadata(path) {
-            Ok(metadata) => metadata.len() == 0,
-            Err(error) if error.kind() == io::ErrorKind::NotFound => true,
-            Err(error) => return Err(error),
-        };
-        let mut file = open_append_file(path)?;
-        if file_is_empty {
-            write_csv_line(&mut file, header.iter().copied())?;
-        }
-        Ok(Self {
-            file,
-            scratch: String::with_capacity(64),
-        })
-    }
-}
-
-impl<W: Write> CsvFile<W> {
-    fn write_row(
-        &mut self,
-        write_fields: impl FnOnce(&mut CsvRow<'_, W>) -> io::Result<()>,
-    ) -> io::Result<()> {
-        let mut row = CsvRow {
-            file: &mut self.file,
-            first: true,
-            scratch: &mut self.scratch,
-        };
-        write_fields(&mut row)?;
-        row.finish()
-    }
-
-    fn flush(&mut self) -> io::Result<()> {
-        self.file.flush()
-    }
-}
-
-struct CsvRow<'a, W> {
-    file: &'a mut W,
-    first: bool,
-    scratch: &'a mut String,
-}
-
-impl<W: Write> CsvRow<'_, W> {
-    fn empty_field(&mut self) -> io::Result<()> {
-        self.field_str("")
-    }
-
-    fn field_str(&mut self, field: &str) -> io::Result<()> {
-        self.write_separator()?;
-        write_csv_field(self.file, field)
-    }
-
-    fn field_option_str(&mut self, field: Option<&str>) -> io::Result<()> {
-        self.field_str(field.unwrap_or_default())
-    }
-
-    fn field_display(&mut self, value: impl Display) -> io::Result<()> {
-        self.write_separator()?;
-        write!(self.file, "{value}")
-    }
-
-    fn field_option_display<T: Display>(&mut self, value: Option<T>) -> io::Result<()> {
-        if let Some(value) = value {
-            self.field_display(value)
-        } else {
-            self.empty_field()
-        }
-    }
-
-    fn field_display_escaped(&mut self, value: impl Display) -> io::Result<()> {
-        self.write_separator()?;
-        self.scratch.clear();
-        write!(self.scratch, "{value}").expect("write to string");
-        write_csv_field(self.file, self.scratch)
-    }
-
-    fn finish(&mut self) -> io::Result<()> {
-        self.file.write_all(b"\n")
-    }
-
-    fn write_separator(&mut self) -> io::Result<()> {
-        if self.first {
-            self.first = false;
-            Ok(())
-        } else {
-            self.file.write_all(b",")
-        }
-    }
-}
-
-fn open_append_file(path: &Path) -> io::Result<BufWriter<File>> {
-    if let Some(parent) = path.parent()
-        && !parent.as_os_str().is_empty()
-    {
-        fs::create_dir_all(parent)?;
-    }
-    let file = OpenOptions::new().create(true).append(true).open(path)?;
-    Ok(BufWriter::with_capacity(CSV_BUFFER_CAPACITY, file))
-}
-
-fn write_csv_line(
-    file: &mut impl Write,
-    fields: impl IntoIterator<Item = impl AsRef<str>>,
-) -> io::Result<()> {
-    for (index, field) in fields.into_iter().enumerate() {
-        if index > 0 {
-            file.write_all(b",")?;
-        }
-        write_csv_field(file, field.as_ref())?;
-    }
-    file.write_all(b"\n")
-}
-
-fn write_csv_field(file: &mut impl Write, field: &str) -> io::Result<()> {
-    if !field
-        .bytes()
-        .any(|byte| matches!(byte, b',' | b'"' | b'\n' | b'\r'))
-    {
-        return file.write_all(field.as_bytes());
-    }
-
-    file.write_all(b"\"")?;
-    for (index, chunk) in field.split('"').enumerate() {
-        if index > 0 {
-            file.write_all(b"\"\"")?;
-        }
-        file.write_all(chunk.as_bytes())?;
-    }
-    file.write_all(b"\"")
-}
-
-fn strategy_mode_text(mode: RecordStrategyMode) -> &'static str {
-    match mode {
-        RecordStrategyMode::Normal => "normal",
-        RecordStrategyMode::ReducePosition => "reduce_position",
-        RecordStrategyMode::NormalPaused => "normal_paused",
-        RecordStrategyMode::ReducePositionPaused => "reduce_position_paused",
-        RecordStrategyMode::Stopped => "stopped",
-    }
-}
-
 fn action_type_text(action_type: ActionType) -> &'static str {
     match action_type {
         ActionType::Submit => "submit",
@@ -1075,7 +912,7 @@ fn trigger_type_text(trigger_type: ActionTriggerType) -> &'static str {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{BboRecord, PostTradeRecord};
+    use crate::{BboRecord, PostTradeRecord, RecordStrategyMode};
     use algo_mm_core::{
         ActionLifecycleTimestamps, ActorId, InstrumentId, InternalOrderId,
         ResponseLifecycleTimestamps, Side, SignalId, StrategyId, VenueOrderId,
@@ -1372,19 +1209,8 @@ mod tests {
 
     impl CsvPostTradeWriter<Vec<u8>, Vec<u8>> {
         fn create_in_memory() -> io::Result<Self> {
-            let mut actions_csv = CsvFile {
-                file: Vec::new(),
-                scratch: String::with_capacity(64),
-            };
-            let mut responses_csv = CsvFile {
-                file: Vec::new(),
-                scratch: String::with_capacity(64),
-            };
-            write_csv_line(&mut actions_csv.file, ACTIONS_CSV_HEADER.iter().copied())?;
-            write_csv_line(
-                &mut responses_csv.file,
-                RESPONSES_CSV_HEADER.iter().copied(),
-            )?;
+            let actions_csv = CsvFile::with_header(Vec::new(), ACTIONS_CSV_HEADER)?;
+            let responses_csv = CsvFile::with_header(Vec::new(), RESPONSES_CSV_HEADER)?;
             Ok(Self {
                 actions_csv,
                 responses_csv,
@@ -1395,8 +1221,8 @@ mod tests {
 
         fn into_strings(self) -> (String, String) {
             (
-                String::from_utf8(self.actions_csv.file).unwrap(),
-                String::from_utf8(self.responses_csv.file).unwrap(),
+                String::from_utf8(self.actions_csv.into_inner()).unwrap(),
+                String::from_utf8(self.responses_csv.into_inner()).unwrap(),
             )
         }
     }
