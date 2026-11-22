@@ -19,46 +19,28 @@
 //! arrived; if the history never shows it, it is rejected, and the position
 //! check covers the case where it filled after all.
 //!
+//! The order history has lagged the venue by up to about 6 s, which the
+//! settle window ([`RecoveryLimits::settle`]) allows for.
+//!
 //! While recovering, the session still answers the venue's pings so the new
 //! connection is not dropped as idle. The strategy's submits are refused
 //! rather than queued, so no quote goes out at a stale price, and its cancels
 //! are recorded as requested: the cancel-all already covers them.
 
-use super::{HANDSHAKE_TIMEOUT, Session, SessionEnd, Socket, cancel_all, open_session};
+use super::{HANDSHAKE_TIMEOUT, Session, VENUE, cancel_all, open_session};
 use crate::hellotrade::orders::{CancelAction, HelloTradeOrders};
+#[cfg(doc)]
+use crate::live_session::RecoveryLimits;
+use crate::live_session::{
+    Interrupt, SessionEnd, Socket, fatal, position_confirmed, post_json, read_frame, retry_until,
+};
 use crate::worker::{WorkerCommand, now_timestamp_ns};
 use algo_mm_execution::{ExecutionError, RejectReason};
-use futures_util::{SinkExt, StreamExt};
+use futures_util::StreamExt;
 use serde_json::Value;
 use std::collections::HashSet;
 use std::time::Duration;
 use tokio::time::{Instant, sleep};
-use tokio_tungstenite::tungstenite::Message;
-
-/// How long each phase of recovery may take before the venue gives up.
-#[derive(Clone, Copy, Debug)]
-pub(crate) struct RecoveryLimits {
-    /// Reconnecting, retried with backoff until this runs out.
-    pub reconnect: Duration,
-    /// Settling the orders and confirming the position, per reconnect. The
-    /// order history has lagged the venue by up to about 6 s.
-    pub settle: Duration,
-    /// Between reads of the order history and the account.
-    pub poll: Duration,
-}
-
-impl Default for RecoveryLimits {
-    fn default() -> Self {
-        Self {
-            reconnect: Duration::from_secs(60),
-            settle: Duration::from_secs(30),
-            poll: Duration::from_secs(1),
-        }
-    }
-}
-
-const FIRST_RETRY: Duration = Duration::from_millis(250);
-const LAST_RETRY: Duration = Duration::from_secs(5);
 
 /// HelloTrade's REST API for one wallet: public reads, and the signed leverage
 /// update.
@@ -99,22 +81,13 @@ impl Rest {
     /// POST `body`; a refusal carries HelloTrade's reason in its body.
     async fn post(&self, path: &str, body: &Value) -> Result<Value, String> {
         let url = format!("{}/{path}", self.api_url);
-        let response = self
-            .client
-            .post(&url)
-            .json(body)
-            .send()
-            .await
-            .map_err(|error| format!("HelloTrade {path}: {error}"))?;
-        let status = response.status();
-        let text = response
-            .text()
-            .await
-            .map_err(|error| format!("HelloTrade {path}: {error}"))?;
-        if !status.is_success() {
-            return Err(format!("HelloTrade {path} refused ({status}): {text}"));
-        }
-        serde_json::from_str(&text).map_err(|error| format!("HelloTrade {path}: {error}: {text}"))
+        post_json(
+            &self.client,
+            &url,
+            &format!("{VENUE} {path}"),
+            body.to_string(),
+        )
+        .await
     }
 
     /// Set the instrument's cross-margin leverage, and wait until the account
@@ -186,16 +159,6 @@ impl Rest {
     }
 }
 
-/// Why settling stopped short.
-enum Interrupt {
-    /// The new connection was lost too.
-    Lost(String),
-    /// The strategy dropped the venue.
-    Shutdown,
-    /// The venue's account disagrees with the order state: fatal.
-    Failed(ExecutionError),
-}
-
 impl Session {
     /// Reconnect and settle every open order. An error ends the session.
     pub(super) async fn recover(&mut self, reason: String) -> Result<(), SessionEnd> {
@@ -250,25 +213,16 @@ impl Session {
     /// Open a subscribed session and cancel every order on the instrument,
     /// retrying with backoff until `deadline`.
     async fn reconnect(&mut self, deadline: Instant) -> Result<(), SessionEnd> {
-        let mut retry = FIRST_RETRY;
-        loop {
-            match self.open_and_cancel_all().await {
-                Ok(socket) => {
-                    self.socket = socket;
-                    return Ok(());
-                }
-                Err(error) if Instant::now() + retry < deadline => {
-                    eprintln!("HelloTrade reconnect failed ({error}); retrying in {retry:?}");
-                    sleep(retry).await;
-                    retry = (retry * 2).min(LAST_RETRY);
-                }
-                Err(error) => {
-                    return Err(fatal(ExecutionError::new(format!(
-                        "HelloTrade could not reconnect: {error}"
-                    ))));
-                }
-            }
-        }
+        self.socket = retry_until(deadline, "HelloTrade reconnect", async || {
+            self.open_and_cancel_all().await
+        })
+        .await
+        .map_err(|error| {
+            fatal(ExecutionError::new(format!(
+                "HelloTrade could not reconnect: {error}"
+            )))
+        })?;
+        Ok(())
     }
 
     async fn open_and_cancel_all(&mut self) -> Result<Socket, String> {
@@ -325,22 +279,12 @@ impl Session {
         let expected = self.orders.position();
         loop {
             let read = self.rest.position(&self.orders).await;
-            match read {
-                Ok(position) if position == expected => return Ok(()),
-                Ok(position) if Instant::now() >= deadline => {
-                    return Err(Interrupt::Failed(ExecutionError::new(format!(
-                        "HelloTrade position is {}, but the fills reported add up to {}",
-                        self.orders.position_text(position),
-                        self.orders.position_text(expected)
-                    ))));
-                }
-                Err(error) if Instant::now() >= deadline => {
-                    return Err(Interrupt::Failed(ExecutionError::new(format!(
-                        "cannot confirm the HelloTrade position: {error}"
-                    ))));
-                }
-                Ok(_) => {}
-                Err(error) => eprintln!("HelloTrade account read failed: {error}"),
+            let past_deadline = Instant::now() >= deadline;
+            let text = |position| self.orders.position_text(position);
+            if position_confirmed(VENUE, read, expected, past_deadline, text)
+                .map_err(Interrupt::Failed)?
+            {
+                return Ok(());
             }
             self.idle(self.limits.poll).await?;
         }
@@ -353,21 +297,13 @@ impl Session {
         loop {
             tokio::select! {
                 _ = &mut until => return Ok(()),
-                frame = self.socket.next() => match frame {
-                    Some(Ok(Message::Ping(payload))) => {
-                        if let Err(error) = self.socket.send(Message::Pong(payload)).await {
-                            return Err(Interrupt::Lost(format!("pong failed: {error}")));
-                        }
-                    }
-                    // Reports for orders being settled; the order history
-                    // and the position check account for them.
-                    Some(Ok(Message::Close(frame))) => {
-                        return Err(Interrupt::Lost(format!("closed: {frame:?}")));
-                    }
-                    Some(Ok(_)) => {}
-                    Some(Err(error)) => return Err(Interrupt::Lost(error.to_string())),
-                    None => return Err(Interrupt::Lost("connection ended".to_owned())),
-                },
+                // Reports for orders being settled are dropped: the order
+                // history and the position check account for them.
+                frame = self.socket.next() => {
+                    read_frame(&mut self.socket, frame, VENUE)
+                        .await
+                        .map_err(Interrupt::Lost)?;
+                }
                 command = self.commands.recv() => match command {
                     Some(command) => self.on_recovery_command(command),
                     None => return Err(Interrupt::Shutdown),
@@ -392,12 +328,5 @@ impl Session {
                 ));
             }
         }
-    }
-}
-
-fn fatal(error: ExecutionError) -> SessionEnd {
-    SessionEnd::Fatal {
-        error,
-        connected: false,
     }
 }

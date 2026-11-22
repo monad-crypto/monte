@@ -11,7 +11,7 @@
 //! `{"lastMessage": "Y"}`; [`InstrumentListing`] collects them up to there.
 
 use super::Instrument;
-use super::live::{connect, next_json, send_json};
+use crate::live_session::{connect, next_json, send_json};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
@@ -178,11 +178,10 @@ pub async fn fetch_definitions(
         &mut socket,
         &json!({"type": "subscribe", "channel": "instruments"}),
     )
-    .await
-    .map_err(|error| error.to_string())?;
+    .await?;
     let mut listing = InstrumentListing::default();
     let read = tokio::time::timeout(Duration::from_secs(15), async {
-        while !listing.push(&next_json(&mut socket).await?)? {}
+        while !listing.push(&next_json(&mut socket, "HelloTrade").await?)? {}
         Ok::<_, String>(())
     })
     .await

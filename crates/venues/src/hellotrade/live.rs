@@ -25,26 +25,27 @@ use super::instrument::{Instrument, OrderUnits};
 use super::orders::{CancelAction, HelloTradeFeeRates, HelloTradeOrders};
 use super::signing::HelloTradeSigner;
 use crate::evm::eip712::Eip712Domain;
+pub(crate) use crate::live_session::RecoveryLimits;
+use crate::live_session::{
+    SessionEnd, Socket, connect, disconnected, next_json, read_frame, send_json, spawn_session,
+    within,
+};
 use crate::resting_at_startup::{RestingAtStartup, cancel_resting_at_startup};
 use crate::worker::{COMMAND_CAPACITY, WorkerCommand, WorkerOutput, WorkerVenue, now_timestamp_ns};
 use algo_mm_core::InstrumentId;
 use algo_mm_execution::ExecutionError;
 use futures_util::{SinkExt, StreamExt};
-pub(crate) use recovery::RecoveryLimits;
 use recovery::Rest;
 use serde_json::{Value, json};
 use std::collections::VecDeque;
-use std::future::Future;
-use std::sync::mpsc as std_mpsc;
 use std::time::Duration;
-use tokio::net::TcpStream;
 use tokio::sync::mpsc;
-use tokio::time::{Instant, timeout};
-use tokio_tungstenite::{MaybeTlsStream, WebSocketStream, connect_async, tungstenite::Message};
+use tokio::time::Instant;
+use tokio_tungstenite::tungstenite::Message;
 
-pub(super) type Socket = WebSocketStream<MaybeTlsStream<TcpStream>>;
+const VENUE: &str = "HelloTrade";
 
-/// Bounds connecting and each step of the session handshake.
+/// Bounds each step of the session handshake.
 const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(15);
 /// How long startup may take in all before the venue gives up.
 const STARTUP_TIMEOUT: Duration = Duration::from_secs(60);
@@ -103,38 +104,28 @@ pub(crate) fn spawn_live_venue_with(
     limits: RecoveryLimits,
 ) -> Result<WorkerVenue, ExecutionError> {
     let (commands, command_rx) = mpsc::channel(COMMAND_CAPACITY);
-    let (ready_tx, ready_rx) = std_mpsc::sync_channel(1);
-    let venue = WorkerVenue::spawn("HelloTrade", "hellotrade-oe", commands, move |output| {
-        let runtime = match tokio::runtime::Builder::new_current_thread()
-            .enable_all()
-            .build()
-        {
-            Ok(runtime) => runtime,
-            Err(error) => {
-                let _ = ready_tx.send(Err(format!("cannot start the async runtime: {error}")));
-                return;
-            }
-        };
-        runtime.block_on(run_worker(
-            config, signer, limits, command_rx, output, ready_tx,
-        ));
-    })?;
-    match ready_rx.recv_timeout(STARTUP_TIMEOUT) {
-        Ok(Ok(())) => Ok(venue),
-        Ok(Err(error)) => Err(ExecutionError::new(format!("startup failed: {error}"))),
-        Err(_) => Err(ExecutionError::new("startup timed out")),
-    }
+    spawn_session(
+        VENUE,
+        "hellotrade-oe",
+        commands,
+        STARTUP_TIMEOUT,
+        move |runtime, output| {
+            runtime
+                .block_on(start(config, signer, limits, command_rx, output))
+                .map(Session::run)
+        },
+    )
 }
 
-async fn run_worker(
+/// Everything before the session trades. See the module docs.
+async fn start(
     config: HelloTradeLiveConfig,
     signer: HelloTradeSigner,
     limits: RecoveryLimits,
     commands: mpsc::Receiver<WorkerCommand>,
     output: WorkerOutput,
-    ready: std_mpsc::SyncSender<Result<(), String>>,
-) {
-    let startup = async {
+) -> Result<Session, String> {
+    let (rest, orders, socket) = async {
         let rest = Rest::new(&config.api_url, signer.account_hex().to_ascii_lowercase())?;
         let instrument = fetch_instrument(&config.market_data_url, &config.native_id).await?;
         let units = OrderUnits::new(&config.native_id, &instrument)?;
@@ -162,18 +153,8 @@ async fn run_worker(
         let socket = open_session(&config.trading_url, &mut orders, true).await?;
         Ok::<_, String>((rest, orders, socket))
     }
-    .await;
-    let (rest, orders, socket) = match startup {
-        Ok(session) => {
-            let _ = ready.send(Ok(()));
-            session
-        }
-        Err(error) => {
-            let _ = ready.send(Err(error));
-            return;
-        }
-    };
-    Session {
+    .await?;
+    Ok(Session {
         trading_url: config.trading_url,
         rest,
         limits,
@@ -183,21 +164,7 @@ async fn run_worker(
         output,
         outbox: VecDeque::new(),
         last_frame: Instant::now(),
-    }
-    .run()
-    .await;
-}
-
-enum SessionEnd {
-    /// The strategy dropped the venue.
-    Shutdown,
-    /// The connection was lost or went silent; recovery may resume trading.
-    Disconnected(String),
-    Fatal {
-        error: ExecutionError,
-        /// The socket can still carry a cancel-all.
-        connected: bool,
-    },
+    })
 }
 
 struct Session {
@@ -310,27 +277,11 @@ impl Session {
         frame: Option<Result<Message, tokio_tungstenite::tungstenite::Error>>,
     ) -> Result<(), SessionEnd> {
         self.last_frame = Instant::now();
-        let text = match frame {
-            Some(Ok(Message::Text(text))) => text,
-            Some(Ok(Message::Ping(payload))) => {
-                return self
-                    .socket
-                    .send(Message::Pong(payload))
-                    .await
-                    .map_err(|error| disconnected(format!("HelloTrade pong failed: {error}")));
-            }
-            Some(Ok(Message::Close(frame))) => {
-                return Err(disconnected(format!(
-                    "HelloTrade closed the connection: {frame:?}"
-                )));
-            }
-            Some(Ok(_)) => return Ok(()),
-            Some(Err(error)) => {
-                return Err(disconnected(format!(
-                    "HelloTrade connection failed: {error}"
-                )));
-            }
-            None => return Err(disconnected("HelloTrade connection ended".to_owned())),
+        let Some(text) = read_frame(&mut self.socket, frame, VENUE)
+            .await
+            .map_err(disconnected)?
+        else {
+            return Ok(());
         };
         let message: Value = serde_json::from_str(&text).map_err(|error| SessionEnd::Fatal {
             error: ExecutionError::new(format!("HelloTrade sent invalid JSON ({error}): {text}")),
@@ -379,14 +330,8 @@ async fn cancel_all_on_new_session(
     result
 }
 
-fn disconnected(message: String) -> SessionEnd {
-    SessionEnd::Disconnected(message)
-}
-
 async fn cancel_all(socket: &mut Socket, message: &Value) -> Result<(), String> {
-    send_json(socket, message)
-        .await
-        .map_err(|error| error.to_string())?;
+    send_json(socket, message).await?;
     let reply = expect_reply(socket, "massCanceled", CANCEL_ALL_TIMEOUT).await?;
     eprintln!(
         "HelloTrade cancelled {} resting orders",
@@ -403,14 +348,10 @@ async fn open_session(
 ) -> Result<Socket, String> {
     let mut socket = connect(url).await?;
     let authenticate = orders.authenticate(now_timestamp_ns())?;
-    send_json(&mut socket, &authenticate)
-        .await
-        .map_err(|error| error.to_string())?;
+    send_json(&mut socket, &authenticate).await?;
     expect_reply(&mut socket, "authenticateSuccess", HANDSHAKE_TIMEOUT).await?;
     if subscribe {
-        send_json(&mut socket, &json!({"type": "subscribeTrading"}))
-            .await
-            .map_err(|error| error.to_string())?;
+        send_json(&mut socket, &json!({"type": "subscribeTrading"})).await?;
         expect_reply(&mut socket, "subscribeTradingSuccess", HANDSHAKE_TIMEOUT).await?;
     }
     Ok(socket)
@@ -423,11 +364,10 @@ pub(super) async fn fetch_instrument(url: &str, native_id: &str) -> Result<Instr
         &mut socket,
         &json!({"type": "subscribe", "channel": "instruments"}),
     )
-    .await
-    .map_err(|error| error.to_string())?;
+    .await?;
     let found = within(HANDSHAKE_TIMEOUT, "the instrument list", async {
         loop {
-            let message = next_json(&mut socket).await?;
+            let message = next_json(&mut socket, VENUE).await?;
             if message["type"] == "error" {
                 return Err(format!(
                     "HelloTrade instruments subscription failed: {message}"
@@ -523,28 +463,6 @@ impl RestingAtStartup for RestingHelloTradeOrders<'_> {
     }
 }
 
-pub(super) async fn connect(url: &str) -> Result<Socket, String> {
-    let (socket, _) = within(HANDSHAKE_TIMEOUT, url, async {
-        connect_async(url).await.map_err(|error| {
-            // A refused upgrade says why in its body, e.g. that trading is
-            // not available from this host's region.
-            let body = match &error {
-                tokio_tungstenite::tungstenite::Error::Http(response) => response
-                    .body()
-                    .as_deref()
-                    .map(|body| format!(": {}", String::from_utf8_lossy(body))),
-                _ => None,
-            };
-            format!(
-                "cannot connect to {url}: {error}{}",
-                body.unwrap_or_default()
-            )
-        })
-    })
-    .await?;
-    Ok(socket)
-}
-
 /// Read until a reply of type `expected`. An `error` reply fails the step;
 /// anything else, such as the resting-order snapshot, is skipped.
 pub(super) async fn expect_reply(
@@ -554,7 +472,7 @@ pub(super) async fn expect_reply(
 ) -> Result<Value, String> {
     within(limit, expected, async {
         loop {
-            let message = next_json(socket).await?;
+            let message = next_json(socket, VENUE).await?;
             match message["type"].as_str() {
                 Some(kind) if kind == expected => return Ok(message),
                 Some("error") => return Err(describe_error(&message)),
@@ -572,41 +490,4 @@ fn describe_error(message: &Value) -> String {
         4015 => format!("error 4015: this wallet has no app access; apply an invite code ({text})"),
         _ => format!("error {code}: {text}"),
     }
-}
-
-pub(super) async fn next_json(socket: &mut Socket) -> Result<Value, String> {
-    loop {
-        match socket.next().await {
-            Some(Ok(Message::Text(text))) => {
-                return serde_json::from_str(&text)
-                    .map_err(|error| format!("HelloTrade sent invalid JSON ({error}): {text}"));
-            }
-            Some(Ok(Message::Ping(payload))) => {
-                let _ = socket.send(Message::Pong(payload)).await;
-            }
-            Some(Ok(Message::Close(frame))) => {
-                return Err(format!("HelloTrade closed the connection: {frame:?}"));
-            }
-            Some(Ok(_)) => {}
-            Some(Err(error)) => return Err(format!("HelloTrade connection failed: {error}")),
-            None => return Err("HelloTrade connection ended".to_owned()),
-        }
-    }
-}
-
-pub(super) async fn send_json(
-    socket: &mut Socket,
-    message: &Value,
-) -> Result<(), tokio_tungstenite::tungstenite::Error> {
-    socket.send(Message::Text(message.to_string().into())).await
-}
-
-async fn within<T>(
-    limit: Duration,
-    what: &str,
-    future: impl Future<Output = Result<T, String>>,
-) -> Result<T, String> {
-    timeout(limit, future)
-        .await
-        .map_err(|_| format!("timed out waiting for {what}"))?
 }

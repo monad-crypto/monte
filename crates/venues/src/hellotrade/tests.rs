@@ -1188,7 +1188,8 @@ fn rand_key() -> [u8; 32] {
 #[test]
 #[ignore = "trades on a live HelloTrade deployment"]
 fn live_deployment_takes_our_signed_orders_and_cancels() {
-    use super::live::{connect, expect_reply, fetch_instrument, send_json};
+    use super::live::{expect_reply, fetch_instrument};
+    use crate::live_session::{connect, send_json};
     use crate::worker::now_timestamp_ns;
     use std::time::Duration as StdDuration;
 
@@ -1285,12 +1286,15 @@ fn live_deployment_takes_our_signed_orders_and_cancels() {
 }
 
 /// The first reply naming `trader_order_id`, printing everything read.
-async fn reply_for(socket: &mut super::live::Socket, trader_order_id: u64) -> Value {
+async fn reply_for(socket: &mut crate::live_session::Socket, trader_order_id: u64) -> Value {
     loop {
-        let message = tokio::time::timeout(Duration::from_secs(15), super::live::next_json(socket))
-            .await
-            .expect("no reply within 15 s")
-            .unwrap();
+        let message = tokio::time::timeout(
+            Duration::from_secs(15),
+            crate::live_session::next_json(socket, "HelloTrade"),
+        )
+        .await
+        .expect("no reply within 15 s")
+        .unwrap();
         println!("received {message}");
         if message["traderOrderId"].as_u64() == Some(trader_order_id)
             && message["type"] != "executionReport"
@@ -1484,7 +1488,7 @@ fn live_deployment_rejects_a_crossing_post_only_order() {
 
 /// BTC's best bid and ask from the public order book channel.
 async fn best_btc_quotes(url: &str) -> (f64, f64) {
-    use super::live::{connect, next_json, send_json};
+    use crate::live_session::{connect, next_json, send_json};
     let mut socket = connect(url).await.unwrap();
     send_json(
         &mut socket,
@@ -1493,10 +1497,13 @@ async fn best_btc_quotes(url: &str) -> (f64, f64) {
     .await
     .unwrap();
     loop {
-        let message = tokio::time::timeout(Duration::from_secs(15), next_json(&mut socket))
-            .await
-            .expect("no order book within 15 s")
-            .unwrap();
+        let message = tokio::time::timeout(
+            Duration::from_secs(15),
+            next_json(&mut socket, "HelloTrade"),
+        )
+        .await
+        .expect("no order book within 15 s")
+        .unwrap();
         let data = &message["data"];
         if message["channel"] != "orderbook" || data["asks"].as_array().is_none_or(Vec::is_empty) {
             continue;
