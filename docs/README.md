@@ -90,6 +90,8 @@ each piece works underneath is in the internals sections below.
 - **Set up a host**
   - [Deployment](operations/deployment.md): the services config, what a
     minimal host needs, and the host helper.
+    - [NATS Server](operations/nats-server.md): production's settings,
+      restarting safely, and delivery latency.
 - **Record market data**
   - [Live Recording Setup](operations/recorder-setup/README.md): recorder
     environment, per-venue settings, supervision, and repair.
