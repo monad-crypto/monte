@@ -185,12 +185,13 @@ impl CategoryApp {
                     let Some(message) = message else {
                         bail!("OKX websocket closed for {}", self.category.as_str());
                     };
+                    let received_timestamp_ns = now_timestamp_ns()?;
                     match message.context("OKX websocket error")? {
-                        Message::Text(text) => self.handle_text(&text)?,
+                        Message::Text(text) => self.handle_text(&text, received_timestamp_ns)?,
                         Message::Binary(bytes) => {
                             let text = std::str::from_utf8(&bytes)
                                 .context("OKX websocket binary message is not UTF-8")?;
-                            self.handle_text(text)?;
+                            self.handle_text(text, received_timestamp_ns)?;
                         }
                         Message::Ping(payload) => {
                             ws.send(Message::Pong(payload)).await.context("failed to send OKX pong")?;
@@ -297,7 +298,7 @@ impl CategoryApp {
         Ok(())
     }
 
-    fn handle_text(&mut self, text: &str) -> Result<()> {
+    fn handle_text(&mut self, text: &str, received_timestamp_ns: i64) -> Result<()> {
         if text == "pong" {
             return Ok(());
         }
@@ -317,19 +318,18 @@ impl CategoryApp {
             return Ok(());
         };
         if is_book_channel(channel) {
-            self.handle_books(message)
+            self.handle_books(message, received_timestamp_ns)
         } else {
             match channel {
-                "trades" => self.handle_trades(message),
+                "trades" => self.handle_trades(message, received_timestamp_ns),
                 _ => Ok(()),
             }
         }
     }
 
-    fn handle_books(&mut self, message: JsonValue) -> Result<()> {
+    fn handle_books(&mut self, message: JsonValue, received_timestamp_ns: i64) -> Result<()> {
         let message: WsBooksMessage =
             serde_json::from_value(message).context("failed to decode OKX books message")?;
-        let received_timestamp_ns = now_timestamp_ns()?;
         for book in message.data {
             let inst_id = normalize_inst_id(&message.arg.inst_id);
             let Some(market) = self.markets.get_mut(&inst_id) else {
@@ -352,10 +352,9 @@ impl CategoryApp {
         Ok(())
     }
 
-    fn handle_trades(&mut self, message: JsonValue) -> Result<()> {
+    fn handle_trades(&mut self, message: JsonValue, received_timestamp_ns: i64) -> Result<()> {
         let message: WsTradesMessage =
             serde_json::from_value(message).context("failed to decode OKX trades message")?;
-        let received_timestamp_ns = now_timestamp_ns()?;
         for trade in message.data {
             let inst_id = normalize_inst_id(&trade.inst_id);
             let Some(market) = self.markets.get_mut(&inst_id) else {

@@ -161,12 +161,13 @@ impl App {
                         bail!("Kraken websocket closed");
                     };
                     last_message = Instant::now();
+                    let received_timestamp_ns = now_timestamp_ns()?;
                     match message.context("Kraken websocket error")? {
-                        Message::Text(text) => self.handle_text(&text)?,
+                        Message::Text(text) => self.handle_text(&text, received_timestamp_ns)?,
                         Message::Binary(bytes) => {
                             let text = std::str::from_utf8(&bytes)
                                 .context("Kraken websocket binary message is not UTF-8")?;
-                            self.handle_text(text)?;
+                            self.handle_text(text, received_timestamp_ns)?;
                         }
                         Message::Ping(payload) => {
                             ws.send(Message::Pong(payload)).await.context("failed to send Kraken pong")?;
@@ -300,7 +301,7 @@ impl App {
         Ok(())
     }
 
-    fn handle_text(&mut self, text: &str) -> Result<()> {
+    fn handle_text(&mut self, text: &str, received_timestamp_ns: i64) -> Result<()> {
         let envelope: Envelope =
             serde_json::from_str(text).with_context(|| format!("bad Kraken message {text}"))?;
         if envelope.method.is_some() {
@@ -312,16 +313,15 @@ impl App {
         match envelope.channel.as_deref() {
             Some("book") => {
                 let message = BookMessage::from_envelope(envelope)?;
-                self.handle_book(message)
+                self.handle_book(message, received_timestamp_ns)
             }
-            Some("trade") => self.handle_trades(envelope),
+            Some("trade") => self.handle_trades(envelope, received_timestamp_ns),
             // heartbeat, status
             _ => Ok(()),
         }
     }
 
-    fn handle_book(&mut self, message: BookMessage) -> Result<()> {
-        let received_timestamp_ns = now_timestamp_ns()?;
+    fn handle_book(&mut self, message: BookMessage, received_timestamp_ns: i64) -> Result<()> {
         for data in message.data {
             let Some(market) = self.markets.get_mut(&data.symbol) else {
                 continue;
@@ -386,7 +386,7 @@ impl App {
         Ok(())
     }
 
-    fn handle_trades(&mut self, envelope: Envelope) -> Result<()> {
+    fn handle_trades(&mut self, envelope: Envelope, received_timestamp_ns: i64) -> Result<()> {
         if envelope.kind.as_deref() == Some("snapshot") {
             // Subscribed without one; recent trades are archived already.
             return Ok(());
@@ -396,7 +396,6 @@ impl App {
         };
         let trades: Vec<WsTrade> =
             serde_json::from_str(data.get()).context("failed to decode Kraken trades")?;
-        let received_timestamp_ns = now_timestamp_ns()?;
         for trade in trades {
             let Some(market) = self.markets.get_mut(&trade.symbol) else {
                 continue;

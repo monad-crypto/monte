@@ -480,9 +480,11 @@ async fn run_live(
             },
             frame=ws.next()=>{
                 let frame=frame.context("HelloTrade websocket closed")??;
+                // Stamped before the parse, so receive-to-publish counts it.
+                let received_ns=now_ns();
                 last_message=Instant::now();
                 match frame {
-                    Message::Text(text)=>recording.on_message(serde_json::from_str(&text)?,now_ns())?,
+                    Message::Text(text)=>recording.on_message(serde_json::from_str(&text)?,received_ns)?,
                     Message::Ping(payload)=>ws.send(Message::Pong(payload)).await?,
                     Message::Close(_)=>bail!("HelloTrade websocket closed; reconnect required"),
                     _=>{},

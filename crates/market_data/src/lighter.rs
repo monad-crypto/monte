@@ -169,12 +169,13 @@ impl App {
                     let Some(message) = message else {
                         bail!("Lighter websocket closed");
                     };
+                    let received_timestamp_ns = now_timestamp_ns()?;
                     match message.context("Lighter websocket error")? {
-                        Message::Text(text) => self.handle_text(&text)?,
+                        Message::Text(text) => self.handle_text(&text, received_timestamp_ns)?,
                         Message::Binary(bytes) => {
                             let text = std::str::from_utf8(&bytes)
                                 .context("Lighter websocket binary message is not UTF-8")?;
-                            self.handle_text(text)?;
+                            self.handle_text(text, received_timestamp_ns)?;
                         }
                         Message::Ping(payload) => {
                             ws.send(Message::Pong(payload)).await.context("failed to send Lighter pong")?;
@@ -284,26 +285,25 @@ impl App {
         Ok(())
     }
 
-    fn handle_text(&mut self, text: &str) -> Result<()> {
+    fn handle_text(&mut self, text: &str, received_timestamp_ns: i64) -> Result<()> {
         let message: JsonValue =
             serde_json::from_str(text).with_context(|| format!("bad Lighter message {text}"))?;
         let Some(channel) = message.get("channel").and_then(JsonValue::as_str) else {
             return Ok(());
         };
         if channel.starts_with("order_book:") {
-            self.handle_order_book(message)
+            self.handle_order_book(message, received_timestamp_ns)
         } else if channel.starts_with("trade:") {
-            self.handle_trades(message)
+            self.handle_trades(message, received_timestamp_ns)
         } else {
             Ok(())
         }
     }
 
-    fn handle_order_book(&mut self, message: JsonValue) -> Result<()> {
+    fn handle_order_book(&mut self, message: JsonValue, received_timestamp_ns: i64) -> Result<()> {
         let message: WsOrderBookMessage = serde_json::from_value(message)
             .context("failed to decode Lighter order_book message")?;
         let market_index = parse_channel_market_index(&message.channel, "order_book")?;
-        let received_timestamp_ns = now_timestamp_ns()?;
         let Some(market) = self.markets_by_index.get_mut(&market_index) else {
             return Ok(());
         };
@@ -353,11 +353,10 @@ impl App {
         })
     }
 
-    fn handle_trades(&mut self, message: JsonValue) -> Result<()> {
+    fn handle_trades(&mut self, message: JsonValue, received_timestamp_ns: i64) -> Result<()> {
         let message: WsTradeMessage =
             serde_json::from_value(message).context("failed to decode Lighter trade message")?;
         let market_index = parse_channel_market_index(&message.channel, "trade")?;
-        let received_timestamp_ns = now_timestamp_ns()?;
         let Some(market) = self.markets_by_index.get_mut(&market_index) else {
             return Ok(());
         };

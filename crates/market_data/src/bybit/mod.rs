@@ -190,12 +190,13 @@ impl CategoryApp {
                     let Some(message) = message else {
                         bail!("Bybit websocket closed for {}", self.category.as_str());
                     };
+                    let received_timestamp_ns = now_timestamp_ns()?;
                     match message.context("Bybit websocket error")? {
-                        Message::Text(text) => self.handle_text(&text)?,
+                        Message::Text(text) => self.handle_text(&text, received_timestamp_ns)?,
                         Message::Binary(bytes) => {
                             let text = std::str::from_utf8(&bytes)
                                 .context("Bybit websocket binary message is not UTF-8")?;
-                            self.handle_text(text)?;
+                            self.handle_text(text, received_timestamp_ns)?;
                         }
                         Message::Ping(payload) => {
                             ws.send(Message::Pong(payload)).await.context("failed to send Bybit pong")?;
@@ -363,7 +364,7 @@ impl CategoryApp {
         Ok(())
     }
 
-    fn handle_text(&mut self, text: &str) -> Result<()> {
+    fn handle_text(&mut self, text: &str, received_timestamp_ns: i64) -> Result<()> {
         let message: JsonValue =
             serde_json::from_str(text).with_context(|| format!("bad Bybit message {text}"))?;
         if let Some(success) = message.get("success").and_then(JsonValue::as_bool)
@@ -378,19 +379,18 @@ impl CategoryApp {
             return Ok(());
         };
         if topic.starts_with("orderbook.") {
-            self.handle_orderbook(message)
+            self.handle_orderbook(message, received_timestamp_ns)
         } else if topic.starts_with("publicTrade.") {
-            self.handle_trades(message)
+            self.handle_trades(message, received_timestamp_ns)
         } else {
             Ok(())
         }
     }
 
-    fn handle_orderbook(&mut self, message: JsonValue) -> Result<()> {
+    fn handle_orderbook(&mut self, message: JsonValue, received_timestamp_ns: i64) -> Result<()> {
         let message: WsOrderbookMessage =
             serde_json::from_value(message).context("failed to decode Bybit orderbook message")?;
         let symbol = normalize_symbol(&message.data.symbol);
-        let received_timestamp_ns = now_timestamp_ns()?;
         let Some(market) = self.markets.get_mut(&symbol) else {
             return Ok(());
         };
@@ -447,10 +447,9 @@ impl CategoryApp {
         })
     }
 
-    fn handle_trades(&mut self, message: JsonValue) -> Result<()> {
+    fn handle_trades(&mut self, message: JsonValue, received_timestamp_ns: i64) -> Result<()> {
         let message: WsTradeMessage =
             serde_json::from_value(message).context("failed to decode Bybit trade message")?;
-        let received_timestamp_ns = now_timestamp_ns()?;
         for trade in message.data {
             let symbol = normalize_symbol(&trade.symbol);
             let Some(market) = self.markets.get_mut(&symbol) else {

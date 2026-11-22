@@ -170,12 +170,13 @@ impl App {
                     let Some(message) = message else {
                         bail!("Coinbase websocket closed");
                     };
+                    let received_timestamp_ns = now_timestamp_ns()?;
                     match message.context("Coinbase websocket error")? {
-                        Message::Text(text) => self.handle_text(&text)?,
+                        Message::Text(text) => self.handle_text(&text, received_timestamp_ns)?,
                         Message::Binary(bytes) => {
                             let text = std::str::from_utf8(&bytes)
                                 .context("Coinbase websocket binary message is not UTF-8")?;
-                            self.handle_text(text)?;
+                            self.handle_text(text, received_timestamp_ns)?;
                         }
                         Message::Ping(payload) => {
                             ws.send(Message::Pong(payload)).await.context("failed to send pong")?;
@@ -280,7 +281,7 @@ impl App {
         Ok(())
     }
 
-    fn handle_text(&mut self, text: &str) -> Result<()> {
+    fn handle_text(&mut self, text: &str, received_timestamp_ns: i64) -> Result<()> {
         let message: JsonValue =
             serde_json::from_str(text).with_context(|| format!("bad Coinbase message {text}"))?;
         if message.get("type").and_then(JsonValue::as_str) == Some("error") {
@@ -290,14 +291,13 @@ impl App {
             .with_context(|| format!("failed to decode Coinbase envelope {text}"))?;
         match envelope.channel.as_str() {
             "subscriptions" | "heartbeats" => Ok(()),
-            "l2_data" | "level2" => self.handle_l2_events(envelope),
-            "market_trades" => self.handle_market_trade_events(envelope),
+            "l2_data" | "level2" => self.handle_l2_events(envelope, received_timestamp_ns),
+            "market_trades" => self.handle_market_trade_events(envelope, received_timestamp_ns),
             _ => Ok(()),
         }
     }
 
-    fn handle_l2_events(&mut self, envelope: WsEnvelope) -> Result<()> {
-        let received_timestamp_ns = now_timestamp_ns()?;
+    fn handle_l2_events(&mut self, envelope: WsEnvelope, received_timestamp_ns: i64) -> Result<()> {
         let envelope_timestamp_ns = envelope
             .timestamp
             .as_deref()
@@ -353,8 +353,11 @@ impl App {
         Ok(())
     }
 
-    fn handle_market_trade_events(&mut self, envelope: WsEnvelope) -> Result<()> {
-        let received_timestamp_ns = now_timestamp_ns()?;
+    fn handle_market_trade_events(
+        &mut self,
+        envelope: WsEnvelope,
+        received_timestamp_ns: i64,
+    ) -> Result<()> {
         for raw_event in envelope.events {
             let trade_event: WsMarketTradesEvent = serde_json::from_value(raw_event)
                 .context("failed to decode Coinbase market_trades event")?;

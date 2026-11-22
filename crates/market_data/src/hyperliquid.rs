@@ -156,12 +156,13 @@ impl App {
                     let Some(message) = message else {
                         bail!("Hyperliquid websocket closed");
                     };
+                    let received_timestamp_ns = now_timestamp_ns()?;
                     match message.context("Hyperliquid websocket error")? {
-                        Message::Text(text) => self.handle_text(&text)?,
+                        Message::Text(text) => self.handle_text(&text, received_timestamp_ns)?,
                         Message::Binary(bytes) => {
                             let text = std::str::from_utf8(&bytes)
                                 .context("Hyperliquid websocket binary message is not UTF-8")?;
-                            self.handle_text(text)?;
+                            self.handle_text(text, received_timestamp_ns)?;
                         }
                         Message::Ping(payload) => {
                             ws.send(Message::Pong(payload)).await.context("failed to send pong")?;
@@ -262,22 +263,21 @@ impl App {
         Ok(())
     }
 
-    fn handle_text(&mut self, text: &str) -> Result<()> {
+    fn handle_text(&mut self, text: &str, received_timestamp_ns: i64) -> Result<()> {
         let envelope: WsEnvelope = serde_json::from_str(text)
             .with_context(|| format!("bad Hyperliquid message {text}"))?;
         match envelope.channel.as_str() {
             "subscriptionResponse" => Ok(()),
-            "l2Book" => self.handle_l2_book(envelope.data),
-            "bbo" => self.handle_bbo(envelope.data),
-            "trades" => self.handle_trades(envelope.data),
+            "l2Book" => self.handle_l2_book(envelope.data, received_timestamp_ns),
+            "bbo" => self.handle_bbo(envelope.data, received_timestamp_ns),
+            "trades" => self.handle_trades(envelope.data, received_timestamp_ns),
             _ => Ok(()),
         }
     }
 
-    fn handle_l2_book(&mut self, data: JsonValue) -> Result<()> {
+    fn handle_l2_book(&mut self, data: JsonValue, received_timestamp_ns: i64) -> Result<()> {
         let data: WsL2Book =
             serde_json::from_value(data).context("failed to decode Hyperliquid l2Book")?;
-        let received_timestamp_ns = now_timestamp_ns()?;
         let Some(market) = self.markets.get_mut(data.coin.as_str()) else {
             return Ok(());
         };
@@ -308,10 +308,9 @@ impl App {
         market.append_event(event)
     }
 
-    fn handle_bbo(&mut self, data: JsonValue) -> Result<()> {
+    fn handle_bbo(&mut self, data: JsonValue, received_timestamp_ns: i64) -> Result<()> {
         let data: WsBbo =
             serde_json::from_value(data).context("failed to decode Hyperliquid bbo")?;
-        let received_timestamp_ns = now_timestamp_ns()?;
         let Some(market) = self.markets.get_mut(data.coin.as_str()) else {
             return Ok(());
         };
@@ -342,10 +341,9 @@ impl App {
         market.append_event(event)
     }
 
-    fn handle_trades(&mut self, data: JsonValue) -> Result<()> {
+    fn handle_trades(&mut self, data: JsonValue, received_timestamp_ns: i64) -> Result<()> {
         let trades: Vec<WsTrade> =
             serde_json::from_value(data).context("failed to decode Hyperliquid trades")?;
-        let received_timestamp_ns = now_timestamp_ns()?;
         for trade in trades {
             let Some(market) = self.markets.get_mut(trade.coin.as_str()) else {
                 continue;

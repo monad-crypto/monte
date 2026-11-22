@@ -81,7 +81,7 @@ fn the_archive_replays_to_the_book_the_recorder_verified() {
     quiet_env(|| {
         let mut app = test_app(&root);
         for line in MESSAGES.lines() {
-            app.handle_text(line).unwrap();
+            app.handle_text(line, now_timestamp_ns().unwrap()).unwrap();
         }
         assert!(app.resubscribe.is_empty(), "every checksum matched");
         let market = &app.markets[PAIR];
@@ -121,7 +121,7 @@ fn the_archive_replays_to_the_deep_books_the_recorder_verified() {
             ],
         );
         for line in DEEP_MESSAGES.lines() {
-            app.handle_text(line).unwrap();
+            app.handle_text(line, now_timestamp_ns().unwrap()).unwrap();
         }
         assert!(app.resubscribe.is_empty(), "every checksum matched");
         let recorded = ["BTC/USD", "ETH/USD"].map(|pair| (pair, app.markets[pair].book.image()));
@@ -233,15 +233,18 @@ fn a_checksum_mismatch_drops_the_book_until_a_new_snapshot() {
         assert!(snapshot.contains("\"type\":\"snapshot\""));
         let corrupted = corrupt(lines.next().unwrap());
 
-        app.handle_text(snapshot).unwrap();
+        app.handle_text(snapshot, now_timestamp_ns().unwrap())
+            .unwrap();
         assert_eq!(app.markets[PAIR].sequence_number, 1);
 
-        app.handle_text(&corrupted).unwrap();
+        app.handle_text(&corrupted, now_timestamp_ns().unwrap())
+            .unwrap();
         assert_eq!(app.markets[PAIR].sequence_number, 1, "not archived");
         assert!(!app.markets[PAIR].synced);
         assert_eq!(app.resubscribe, vec![PAIR.to_string()]);
 
-        app.handle_text(lines.next().unwrap()).unwrap();
+        app.handle_text(lines.next().unwrap(), now_timestamp_ns().unwrap())
+            .unwrap();
         assert_eq!(
             app.markets[PAIR].sequence_number, 1,
             "waiting for a snapshot"
@@ -252,15 +255,20 @@ fn a_checksum_mismatch_drops_the_book_until_a_new_snapshot() {
             "no image of a lost book"
         );
 
-        app.handle_text(snapshot).unwrap();
+        app.handle_text(snapshot, now_timestamp_ns().unwrap())
+            .unwrap();
         assert!(app.markets[PAIR].synced);
         assert_eq!(app.markets[PAIR].sequence_number, 2);
 
         // A second mismatch straight after the snapshot is still recovered
         // from; a third, with no verified update between, ends the recorder.
-        app.handle_text(&corrupted).unwrap();
-        app.handle_text(snapshot).unwrap();
-        let error = app.handle_text(&corrupted).unwrap_err();
+        app.handle_text(&corrupted, now_timestamp_ns().unwrap())
+            .unwrap();
+        app.handle_text(snapshot, now_timestamp_ns().unwrap())
+            .unwrap();
+        let error = app
+            .handle_text(&corrupted, now_timestamp_ns().unwrap())
+            .unwrap_err();
         assert!(error.to_string().contains("3 times"), "{error:#}");
         app.close_writers().unwrap();
     });
@@ -279,11 +287,15 @@ fn a_verified_update_clears_the_mismatch_count() {
             .filter(|line| line.contains("\"channel\":\"book\""))
             .collect::<Vec<_>>();
         let corrupted = corrupt(book[1]);
-        app.handle_text(book[0]).unwrap();
+        app.handle_text(book[0], now_timestamp_ns().unwrap())
+            .unwrap();
         for _ in 0..5 {
-            app.handle_text(&corrupted).unwrap();
-            app.handle_text(book[0]).unwrap();
-            app.handle_text(book[1]).unwrap();
+            app.handle_text(&corrupted, now_timestamp_ns().unwrap())
+                .unwrap();
+            app.handle_text(book[0], now_timestamp_ns().unwrap())
+                .unwrap();
+            app.handle_text(book[1], now_timestamp_ns().unwrap())
+                .unwrap();
             assert_eq!(app.markets[PAIR].consecutive_mismatches, 0);
         }
         app.close_writers().unwrap();
@@ -317,10 +329,13 @@ fn a_trade_snapshot_is_not_archived() {
             .lines()
             .find(|line| line.contains("\"channel\":\"trade\""))
             .unwrap();
-        app.handle_text(&trade.replace("\"type\":\"update\"", "\"type\":\"snapshot\""))
-            .unwrap();
+        app.handle_text(
+            &trade.replace("\"type\":\"update\"", "\"type\":\"snapshot\""),
+            now_timestamp_ns().unwrap(),
+        )
+        .unwrap();
         assert_eq!(app.markets[PAIR].sequence_number, 0);
-        app.handle_text(trade).unwrap();
+        app.handle_text(trade, now_timestamp_ns().unwrap()).unwrap();
         assert_eq!(app.markets[PAIR].sequence_number, 1);
         app.close_writers().unwrap();
     });
@@ -335,6 +350,7 @@ fn a_failed_request_ends_the_recorder() {
         let error = app
             .handle_text(
                 r#"{"method":"subscribe","success":false,"error":"Currency pair not supported"}"#,
+                now_timestamp_ns().unwrap(),
             )
             .unwrap_err();
         assert!(error.to_string().contains("request failed"), "{error:#}");

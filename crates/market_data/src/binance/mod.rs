@@ -261,12 +261,13 @@ impl CategoryApp {
                     let Some(message) = message else {
                         bail!("Binance websocket closed for {}", self.category.as_str());
                     };
+                    let received_timestamp_ns = now_timestamp_ns()?;
                     match message.context("Binance websocket error")? {
-                        Message::Text(text) => self.handle_text(&text)?,
+                        Message::Text(text) => self.handle_text(&text, received_timestamp_ns)?,
                         Message::Binary(bytes) => {
                             let text = std::str::from_utf8(&bytes)
                                 .context("Binance websocket binary message is not UTF-8")?;
-                            self.handle_text(text)?;
+                            self.handle_text(text, received_timestamp_ns)?;
                         }
                         Message::Ping(payload) => {
                             ws.send(Message::Pong(payload)).await.context("failed to send Binance pong")?;
@@ -386,16 +387,16 @@ impl CategoryApp {
         Ok(())
     }
 
-    fn handle_text(&mut self, text: &str) -> Result<()> {
+    fn handle_text(&mut self, text: &str, received_timestamp_ns: i64) -> Result<()> {
         let envelope: WsCombinedEnvelope = serde_json::from_str(text)
             .with_context(|| format!("bad Binance websocket message {text}"))?;
         let stream = envelope.stream.to_ascii_lowercase();
         if stream.contains("@depth") {
             self.warn_unknown_fields("depth", &envelope.data, DEPTH_FIELDS);
-            self.handle_depth(stream, envelope.data)
+            self.handle_depth(stream, envelope.data, received_timestamp_ns)
         } else if stream.contains("@trade") {
             self.warn_unknown_fields("trade", &envelope.data, TRADE_FIELDS);
-            self.handle_trade(envelope.data)
+            self.handle_trade(envelope.data, received_timestamp_ns)
         } else {
             Ok(())
         }
@@ -419,9 +420,13 @@ impl CategoryApp {
         }
     }
 
-    fn handle_depth(&mut self, stream: String, data: JsonValue) -> Result<()> {
+    fn handle_depth(
+        &mut self,
+        stream: String,
+        data: JsonValue,
+        received_timestamp_ns: i64,
+    ) -> Result<()> {
         let symbol = stream_symbol(&stream)?;
-        let received_timestamp_ns = now_timestamp_ns()?;
         let data: WsDepth =
             serde_json::from_value(data).context("failed to decode Binance depth message")?;
         if self.book_stream == BookStream::Diff {
@@ -462,14 +467,13 @@ impl CategoryApp {
         })
     }
 
-    fn handle_trade(&mut self, data: JsonValue) -> Result<()> {
+    fn handle_trade(&mut self, data: JsonValue, received_timestamp_ns: i64) -> Result<()> {
         let trade: WsTrade =
             serde_json::from_value(data).context("failed to decode Binance trade message")?;
         let symbol = normalize_symbol(&trade.symbol);
         let Some(market) = self.markets.get_mut(&symbol) else {
             return Ok(());
         };
-        let received_timestamp_ns = now_timestamp_ns()?;
         let timestamp_ns = timestamp_ms_to_ns(VENUE, trade.trade_time_ms)?;
         if timestamp_ns < self.min_event_timestamp_ns {
             return Ok(());

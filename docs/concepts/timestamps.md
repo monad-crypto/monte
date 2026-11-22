@@ -56,6 +56,9 @@ Comparing with ordering against clock events:
 | **Off-chain**<br>(Binance, Bybit, Coinbase, Hyperliquid, Kraken, Lighter, OKX, Databento, HelloTrade) | The recorder's receive time, read straight off each row. Rows group into packets by it, segments are named by it, and the replay-range row filter runs on it. |
 | **On-chain**<br>(Crystal, Kuru, KURU2, Perpl, Drake) | The recorder's receive time, `receivedTimestampNs`, or the **block time** for a row recorded without one (backfilled). Rows are read on block time and restamped afterwards; see [On-Chain Replay](#on-chain-replay). |
 
+A websocket recorder reads the clock as soon as the websocket hands it a
+message, before parsing it, so receive time does not include the parse.
+
 The archived field holding receive time per venue is in the clock-field table
 in the [market data spec](../reference/market-data-spec/README.md)
 ("Timestamp Basis"). Two are not named what you would guess: Databento's
