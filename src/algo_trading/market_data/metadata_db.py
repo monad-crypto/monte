@@ -6,18 +6,22 @@ from dataclasses import dataclass
 from datetime import datetime, timezone
 import json
 import logging
-import os
 from pathlib import Path
 import re
 import subprocess
 import tempfile
-from typing import Callable, Iterable
+from typing import Iterable
 
-from algo_trading.market_stats.hourly_market_stats_db import (
-    libpq_env_from_database_url,
+from algo_trading.market_data.psql import (
+    PsqlRunner,
     psql_copy_path,
+    psql_env,
     quote_ident,
     quote_table_name,
+    require_database_url,
+    run_psql_checked,
+    run_psql_file,
+    sql_literal as _sql_literal,
 )
 from algo_trading.market_data.catalog import (
     DEFAULT_CHANNEL,
@@ -54,7 +58,7 @@ SEGMENT_COLUMNS = [
     "uploaded_at",
     "verified_at",
 ]
-Runner = Callable[..., subprocess.CompletedProcess[str]]
+Runner = PsqlRunner
 TABLE_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*(\.[A-Za-z_][A-Za-z0-9_]*)?$")
 REMOTE_READY_STATUSES = ("uploaded", "verified")
 LOCAL_UPDATE_STATUSES = ("closed_local", "upload_pending")
@@ -251,9 +255,8 @@ def ingest_diagnostic_spool(
     psql_bin: str = "psql",
     runner: Runner | None = None,
 ) -> subprocess.CompletedProcess[str]:
-    runner = runner or _run_checked
-    env = os.environ.copy()
-    env.update(libpq_env_from_database_url(database_url))
+    runner = runner or run_psql_checked
+    env = psql_env(database_url)
     with tempfile.TemporaryDirectory(prefix="algo-mm-diagnostic-spool-") as tmp:
         csv_path = Path(tmp) / "diagnostics.csv"
         batch = write_spool_diagnostics_csv(spool_root=spool_root, output_path=csv_path)
@@ -267,9 +270,7 @@ def ingest_diagnostic_spool(
             build_diagnostics_upsert_script(csv_path=csv_path, table_name=table_name),
             encoding="utf-8",
         )
-        result = runner(
-            [psql_bin, "-v", "ON_ERROR_STOP=1", "-f", str(script_path)], env=env
-        )
+        result = run_psql_file(runner, psql_bin=psql_bin, script_path=script_path, env=env)
         for event_path in batch.event_paths:
             acknowledge_event(Path(spool_root), event_path)
         result.diagnostic_rows = batch.row_count  # type: ignore[attr-defined]
@@ -594,9 +595,8 @@ def upsert_manifest_segments(
     replace_table: bool = False,
     runner: Runner | None = None,
 ) -> subprocess.CompletedProcess[str]:
-    runner = runner or _run_checked
-    env = os.environ.copy()
-    env.update(libpq_env_from_database_url(database_url))
+    runner = runner or run_psql_checked
+    env = psql_env(database_url)
     with tempfile.TemporaryDirectory(prefix="algo-mm-segment-metadata-") as tmp:
         tmp_path = Path(tmp)
         csv_path = tmp_path / "segments.csv"
@@ -617,7 +617,7 @@ def upsert_manifest_segments(
             ),
             encoding="utf-8",
         )
-        result = runner([psql_bin, "-v", "ON_ERROR_STOP=1", "-f", str(script_path)], env=env)
+        result = run_psql_file(runner, psql_bin=psql_bin, script_path=script_path, env=env)
         result.segment_rows = row_count  # type: ignore[attr-defined]
         return result
 
@@ -635,9 +635,8 @@ def upsert_local_segments(
     replace_table: bool = False,
     runner: Runner | None = None,
 ) -> subprocess.CompletedProcess[str]:
-    runner = runner or _run_checked
-    env = os.environ.copy()
-    env.update(libpq_env_from_database_url(database_url))
+    runner = runner or run_psql_checked
+    env = psql_env(database_url)
     with tempfile.TemporaryDirectory(prefix="algo-mm-segment-metadata-") as tmp:
         tmp_path = Path(tmp)
         csv_path = tmp_path / "segments.csv"
@@ -673,9 +672,8 @@ def ingest_segment_spool(
     psql_bin: str = "psql",
     runner: Runner | None = None,
 ) -> subprocess.CompletedProcess[str]:
-    runner = runner or _run_checked
-    env = os.environ.copy()
-    env.update(libpq_env_from_database_url(database_url))
+    runner = runner or run_psql_checked
+    env = psql_env(database_url)
     with tempfile.TemporaryDirectory(prefix="algo-mm-segment-spool-") as tmp:
         tmp_path = Path(tmp)
         csv_path = tmp_path / "segments.csv"
@@ -727,7 +725,9 @@ def _run_upsert_csv(
         ),
         encoding="utf-8",
     )
-    return runner([psql_bin, "-v", "ON_ERROR_STOP=1", "-f", str(script_path)], env=database_url_env)
+    return run_psql_file(
+        runner, psql_bin=psql_bin, script_path=script_path, env=database_url_env
+    )
 
 
 def build_manifest_export_query_script(
@@ -762,9 +762,8 @@ def export_manifests_from_database(
     psql_bin: str = "psql",
     runner: Runner | None = None,
 ) -> ManifestExportSummary:
-    runner = runner or _run_checked
-    env = os.environ.copy()
-    env.update(libpq_env_from_database_url(database_url))
+    runner = runner or run_psql_checked
+    env = psql_env(database_url)
     with tempfile.TemporaryDirectory(prefix="algo-mm-manifest-export-") as tmp:
         tmp_path = Path(tmp)
         csv_path = tmp_path / "segments.csv"
@@ -778,7 +777,7 @@ def export_manifests_from_database(
             ),
             encoding="utf-8",
         )
-        runner([psql_bin, "-v", "ON_ERROR_STOP=1", "-f", str(script_path)], env=env)
+        run_psql_file(runner, psql_bin=psql_bin, script_path=script_path, env=env)
         return write_manifests_from_segments_csv(
             csv_path=csv_path,
             catalog_root=catalog_root,
@@ -888,10 +887,6 @@ def _file_mtime_iso(path: Path) -> str:
     )
 
 
-def _sql_literal(value: str) -> str:
-    return "'" + value.replace("'", "''") + "'"
-
-
 def main(argv: list[str] | None = None) -> int:
     parser = arg_parser()
     args = parser.parse_args(argv)
@@ -899,9 +894,7 @@ def main(argv: list[str] | None = None) -> int:
         print(build_schema_sql(table_name=args.table_name))
         return 0
     if args.command == "upsert-manifests":
-        database_url = os.environ.get(args.database_url_env)
-        if not database_url:
-            parser.error(f"{args.database_url_env} is not set")
+        database_url = require_database_url(parser, args.database_url_env)
         result = upsert_manifest_segments(
             catalog_root=args.catalog_root,
             market_data_root=args.market_data_root,
@@ -926,9 +919,7 @@ def main(argv: list[str] | None = None) -> int:
         )
         return 0
     if args.command == "upsert-local":
-        database_url = os.environ.get(args.database_url_env)
-        if not database_url:
-            parser.error(f"{args.database_url_env} is not set")
+        database_url = require_database_url(parser, args.database_url_env)
         result = upsert_local_segments(
             market_data_root=args.market_data_root,
             database_url=database_url,
@@ -953,9 +944,7 @@ def main(argv: list[str] | None = None) -> int:
         )
         return 0
     if args.command == "ingest-diagnostics":
-        database_url = os.environ.get(args.database_url_env)
-        if not database_url:
-            parser.error(f"{args.database_url_env} is not set")
+        database_url = require_database_url(parser, args.database_url_env)
         result = ingest_diagnostic_spool(
             spool_root=args.spool_root,
             database_url=database_url,
@@ -973,9 +962,7 @@ def main(argv: list[str] | None = None) -> int:
         return 0
 
     if args.command == "ingest-spool":
-        database_url = os.environ.get(args.database_url_env)
-        if not database_url:
-            parser.error(f"{args.database_url_env} is not set")
+        database_url = require_database_url(parser, args.database_url_env)
         result = ingest_segment_spool(
             market_data_root=args.market_data_root,
             spool_root=args.spool_root,
@@ -1002,9 +989,7 @@ def main(argv: list[str] | None = None) -> int:
         )
         return 0
     if args.command == "export-manifests":
-        database_url = os.environ.get(args.database_url_env)
-        if not database_url:
-            parser.error(f"{args.database_url_env} is not set")
+        database_url = require_database_url(parser, args.database_url_env)
         summary = export_manifests_from_database(
             catalog_root=args.catalog_root,
             market_data_root=args.market_data_root,
@@ -1090,14 +1075,6 @@ def arg_parser() -> argparse.ArgumentParser:
     )
     export.add_argument("--psql-bin", default="psql")
     return parser
-
-
-def _run_checked(
-    argv: list[str],
-    *,
-    env: dict[str, str],
-) -> subprocess.CompletedProcess[str]:
-    return subprocess.run(argv, text=True, capture_output=True, check=True, env=env)
 
 
 if __name__ == "__main__":

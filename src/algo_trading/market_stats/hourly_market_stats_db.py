@@ -3,15 +3,20 @@ from __future__ import annotations
 import argparse
 import csv
 import json
-import os
 from pathlib import Path
-import re
 import subprocess
 import tempfile
-from typing import Callable
-from urllib.parse import parse_qsl
-from urllib.parse import unquote
-from urllib.parse import urlsplit
+
+from algo_trading.market_data.psql import (
+    PsqlRunner,
+    libpq_env_from_database_url,  # noqa: F401  (re-exported)
+    psql_copy_path,
+    psql_env,
+    quote_table_name,
+    require_database_url,
+    run_psql_checked,
+    run_psql_file,
+)
 
 EXPECTED_COLUMNS = [
     "instrument",
@@ -37,23 +42,7 @@ EXPECTED_COLUMNS = [
 ]
 DEFAULT_DATABASE_URL_ENV = "MARKET_STATS_DATABASE_URL"
 DEFAULT_TABLE_NAME = "hourly_market_stats"
-IDENT_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
-Runner = Callable[..., subprocess.CompletedProcess[str]]
-LIBPQ_QUERY_ENV = {
-    "application_name": "PGAPPNAME",
-    "channel_binding": "PGCHANNELBINDING",
-    "connect_timeout": "PGCONNECT_TIMEOUT",
-    "gssencmode": "PGGSSENCMODE",
-    "krbsrvname": "PGKRBSRVNAME",
-    "requirepeer": "PGREQUIREPEER",
-    "sslcert": "PGSSLCERT",
-    "sslcompression": "PGSSLCOMPRESSION",
-    "sslcrl": "PGSSLCRL",
-    "sslkey": "PGSSLKEY",
-    "sslmode": "PGSSLMODE",
-    "sslrootcert": "PGSSLROOTCERT",
-    "target_session_attrs": "PGTARGETSESSIONATTRS",
-}
+Runner = PsqlRunner
 
 
 def upsert_hourly_market_stats_csv(
@@ -72,9 +61,8 @@ def upsert_hourly_market_stats_csv(
         table_name=table_name,
         replace_table=replace_table,
     )
-    runner = runner or _run_checked
-    env = os.environ.copy()
-    env.update(libpq_env_from_database_url(database_url))
+    runner = runner or run_psql_checked
+    env = psql_env(database_url)
     with tempfile.NamedTemporaryFile(
         "w",
         encoding="utf-8",
@@ -85,39 +73,9 @@ def upsert_hourly_market_stats_csv(
         handle.write(script)
         script_path = Path(handle.name)
     try:
-        return runner(
-            [psql_bin, "-v", "ON_ERROR_STOP=1", "-f", str(script_path)],
-            env=env,
-        )
+        return run_psql_file(runner, psql_bin=psql_bin, script_path=script_path, env=env)
     finally:
         script_path.unlink(missing_ok=True)
-
-
-def libpq_env_from_database_url(database_url: str) -> dict[str, str]:
-    """Translate a Postgres URL into libpq env vars without exposing it in argv."""
-    parsed = urlsplit(database_url)
-    if parsed.scheme not in {"postgres", "postgresql"}:
-        return {"PGDATABASE": database_url}
-
-    env: dict[str, str] = {}
-    if parsed.hostname:
-        env["PGHOST"] = parsed.hostname
-    if parsed.port is not None:
-        env["PGPORT"] = str(parsed.port)
-    if parsed.username is not None:
-        env["PGUSER"] = unquote(parsed.username)
-    if parsed.password is not None:
-        env["PGPASSWORD"] = unquote(parsed.password)
-
-    database = parsed.path[1:] if parsed.path.startswith("/") else parsed.path
-    if database:
-        env["PGDATABASE"] = unquote(database)
-
-    for key, value in parse_qsl(parsed.query, keep_blank_values=True):
-        env_name = LIBPQ_QUERY_ENV.get(key)
-        if env_name:
-            env[env_name] = value
-    return env
 
 
 def build_upsert_script(
@@ -237,30 +195,11 @@ def validate_csv_header(path: str | Path) -> None:
         )
 
 
-def quote_table_name(table_name: str) -> str:
-    parts = table_name.split(".")
-    if len(parts) not in {1, 2}:
-        raise ValueError("table name must be TABLE or SCHEMA.TABLE")
-    return ".".join(quote_ident(part) for part in parts)
-
-
-def quote_ident(value: str) -> str:
-    if not IDENT_RE.fullmatch(value):
-        raise ValueError(f"invalid SQL identifier: {value!r}")
-    return f'"{value}"'
-
-
-def psql_copy_path(path: str | Path) -> str:
-    return str(path).replace("'", "''")
-
-
 def main(argv: list[str] | None = None) -> int:
     parser = arg_parser()
     args = parser.parse_args(argv)
     if args.command == "upsert":
-        database_url = os.environ.get(args.database_url_env)
-        if not database_url:
-            parser.error(f"{args.database_url_env} is not set")
+        database_url = require_database_url(parser, args.database_url_env)
         upsert_hourly_market_stats_csv(
             csv_path=args.csv,
             database_url=database_url,
@@ -305,14 +244,6 @@ def arg_parser() -> argparse.ArgumentParser:
         help="drop and recreate the target table before loading this CSV",
     )
     return parser
-
-
-def _run_checked(
-    argv: list[str],
-    *,
-    env: dict[str, str],
-) -> subprocess.CompletedProcess[str]:
-    return subprocess.run(argv, text=True, capture_output=True, check=True, env=env)
 
 
 if __name__ == "__main__":

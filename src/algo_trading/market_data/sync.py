@@ -6,7 +6,6 @@ import csv
 from dataclasses import dataclass
 import hashlib
 import json
-import os
 from pathlib import Path
 import subprocess
 import sys
@@ -14,10 +13,14 @@ import tempfile
 import time
 from typing import Any, Callable
 
-from algo_trading.market_stats.hourly_market_stats_db import (
-    libpq_env_from_database_url,
+from algo_trading.market_data.psql import (
     psql_copy_path,
+    psql_env,
     quote_table_name,
+    require_database_url,
+    run_psql_checked as _run_db_checked,
+    run_psql_file,
+    sql_literal as _sql_literal,
 )
 from algo_trading.market_data.legacy_market import LEGACY_MARKET_FILE
 from algo_trading.market_data.metadata_db import (
@@ -453,8 +456,7 @@ def execute_database_upload_plan(
         raise ValueError("batch_size and concurrency must be positive")
     runner = runner or _run_checked
     db_runner = db_runner or _run_db_checked
-    env = os.environ.copy()
-    env.update(libpq_env_from_database_url(database_url))
+    env = psql_env(database_url)
 
     def set_status(object_keys: list[str], status: str) -> None:
         update_segment_status(
@@ -542,8 +544,7 @@ def query_database_upload_rows(
     runner: DbRunner | None = None,
 ) -> list[DatabaseSegmentRow]:
     runner = runner or _run_db_checked
-    env = os.environ.copy()
-    env.update(libpq_env_from_database_url(database_url))
+    env = psql_env(database_url)
     with tempfile.TemporaryDirectory(prefix="algo-mm-db-upload-") as tmp:
         tmp_path = Path(tmp)
         csv_path = tmp_path / "segments.csv"
@@ -557,7 +558,7 @@ def query_database_upload_rows(
             ),
             encoding="utf-8",
         )
-        runner([psql_bin, "-v", "ON_ERROR_STOP=1", "-f", str(script_path)], env=env)
+        run_psql_file(runner, psql_bin=psql_bin, script_path=script_path, env=env)
         return read_database_segment_rows(csv_path)
 
 
@@ -615,7 +616,9 @@ def update_segment_status(
             ),
             encoding="utf-8",
         )
-        return runner([psql_bin, "-v", "ON_ERROR_STOP=1", "-f", str(script_path)], env=database_env)
+        return run_psql_file(
+            runner, psql_bin=psql_bin, script_path=script_path, env=database_env
+        )
 
 
 def build_status_update_script(
@@ -802,9 +805,7 @@ def main(argv: list[str] | None = None) -> int:
         return 0
 
     if args.command == "upload-db":
-        database_url = os.environ.get(args.database_url_env)
-        if not database_url:
-            parser.error(f"{args.database_url_env} is not set")
+        database_url = require_database_url(parser, args.database_url_env)
         rows = query_database_upload_rows(
             database_url=database_url,
             table_name=args.table_name,
@@ -1002,20 +1003,8 @@ def _object_key_source_path(object_key: str, data_prefix: str) -> str:
     return key
 
 
-def _sql_literal(value: str) -> str:
-    return "'" + value.replace("'", "''") + "'"
-
-
 def _run_checked(argv: list[str]) -> subprocess.CompletedProcess[str]:
     return subprocess.run(argv, text=True, capture_output=True, check=True)
-
-
-def _run_db_checked(
-    argv: list[str],
-    *,
-    env: dict[str, str],
-) -> subprocess.CompletedProcess[str]:
-    return subprocess.run(argv, text=True, capture_output=True, check=True, env=env)
 
 
 if __name__ == "__main__":
