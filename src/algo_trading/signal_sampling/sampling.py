@@ -3,7 +3,6 @@ from __future__ import annotations
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
-import hashlib
 import json
 import os
 import subprocess
@@ -22,6 +21,7 @@ from algo_trading.signal_sampling._spec import (
 from algo_trading.signal_sampling.lookaheads import Lookahead
 from algo_trading.signal_sampling.samplers import Sampler
 from algo_trading.signals import Signal
+from algo_trading._hashing import canonical_json_digest, file_sha256
 
 SIGNAL_SAMPLING_ROOT_ENV = "SIGNAL_SAMPLING_ROOT"
 SAMPLE_TABLE_FILENAME = "samples.csv"
@@ -392,9 +392,9 @@ def _sampling_command_and_binary(
             "kind": "compiled_binary",
             "path": str(binary["path"]),
             "build_command": binary["build_command"],
-            "sha256": _file_sha256(binary["path"]),
+            "sha256": file_sha256(binary["path"]),
         }
-        return command, {**fingerprint, "hash": _json_hash(fingerprint)}
+        return command, {**fingerprint, "hash": canonical_json_digest(fingerprint)}
 
     command = _sampling_command(binary_path)
     return command, _binary_fingerprint(command)
@@ -577,8 +577,8 @@ def _sampling_metadata(
         "created_at": datetime.now(timezone.utc).isoformat(),
         "output_path": str(output_path),
         "hashes": {
-            "spec": _json_hash(json.loads(spec_json)),
-            "sampling_params": _json_hash(sampling_params),
+            "spec": canonical_json_digest(json.loads(spec_json)),
+            "sampling_params": canonical_json_digest(sampling_params),
             "binary": binary["hash"],
         },
         "sampling_params": sampling_params,
@@ -598,7 +598,7 @@ def _sampling_run_id(
         "sampling_params": _sampling_identity_parameters(command, env),
         "binary": binary["hash"],
     }
-    return _json_hash(run_identity)[:SAMPLING_ID_LENGTH]
+    return canonical_json_digest(run_identity)[:SAMPLING_ID_LENGTH]
 
 
 def _sampling_identity_parameters(
@@ -839,7 +839,7 @@ def _binary_fingerprint(command: Sequence[str]) -> JsonObject:
     for part in command_list:
         path = _command_file_path(part)
         if path is not None:
-            files.append({"path": str(path), "sha256": _file_sha256(path)})
+            files.append({"path": str(path), "sha256": file_sha256(path)})
 
     command_fingerprint = {
         "kind": "command",
@@ -848,7 +848,7 @@ def _binary_fingerprint(command: Sequence[str]) -> JsonObject:
     }
     return {
         **command_fingerprint,
-        "hash": _json_hash(command_fingerprint),
+        "hash": canonical_json_digest(command_fingerprint),
     }
 
 
@@ -859,16 +859,6 @@ def _command_file_path(value: str) -> Path | None:
         if candidate.is_file():
             return candidate.resolve()
     return None
-
-
-def _file_sha256(path: Path) -> str:
-    return hashlib.sha256(path.read_bytes()).hexdigest()
-
-
-def _json_hash(value: Any) -> str:
-    return hashlib.sha256(
-        json.dumps(value, sort_keys=True, separators=(",", ":")).encode("utf-8")
-    ).hexdigest()
 
 
 def _repo_relative_path(path: str | Path) -> Path:

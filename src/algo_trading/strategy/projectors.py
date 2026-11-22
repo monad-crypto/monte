@@ -1,12 +1,11 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-import hashlib
-import json
 from math import isfinite
 from typing import Any, Mapping, Sequence
 
 from algo_trading.market_data.venue_names import canonical_instrument_id
+from algo_trading._hashing import canonical_json_digest
 
 JsonObject = dict[str, Any]
 
@@ -30,13 +29,7 @@ class GlobalPositionProjector:
 
     @property
     def id(self) -> str:
-        digest = hashlib.sha256(
-            json.dumps(
-                _json_value(self.params),
-                sort_keys=True,
-                separators=(",", ":"),
-            ).encode("utf-8")
-        ).hexdigest()[:16]
+        digest = canonical_json_digest(_json_value(self.params), 16)
         return f"{self.name}:{digest}"
 
     def to_json(self) -> JsonObject:

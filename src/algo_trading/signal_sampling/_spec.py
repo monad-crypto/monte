@@ -1,11 +1,10 @@
 from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
-import hashlib
-import json
 from typing import Any
 
 from algo_trading.signals import Signal
+from algo_trading._hashing import canonical_json_digest
 
 JsonObject = dict[str, Any]
 
@@ -44,16 +43,12 @@ def find_instruments(value: Any) -> set[str]:
 
 def sampler_id(sampler_type: str, params: Mapping[str, Any]) -> str:
     identity = {"type": sampler_type, **json_value(params, signal_refs=True)}
-    digest = hashlib.sha256(
-        json.dumps(identity, sort_keys=True, separators=(",", ":")).encode("utf-8")
-    ).hexdigest()[:16]
+    digest = canonical_json_digest(identity, 16)
     return f"{sampler_type}:{digest}"
 
 
 def lookahead_id(lookahead_type: str, params: Mapping[str, Any]) -> str:
     identity = {"type": lookahead_type, **json_value(params, signal_refs=True)}
-    digest = hashlib.sha256(
-        json.dumps(identity, sort_keys=True, separators=(",", ":")).encode("utf-8")
-    ).hexdigest()[:16]
+    digest = canonical_json_digest(identity, 16)
     return f"{lookahead_type}:{digest}"
 

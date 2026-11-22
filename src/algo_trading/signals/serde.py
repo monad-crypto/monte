@@ -1,14 +1,13 @@
 from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
-import hashlib
 import importlib
-import json
 import pkgutil
 import re
 from typing import Any, Callable
 
 from .signal import JsonObject, Signal
+from algo_trading._hashing import canonical_json_digest
 
 SIGNAL_ID_RE = re.compile(r"^[A-Za-z][A-Za-z0-9_]*:[0-9a-f]{16}$")
 _SIGNAL_TYPES: dict[str, type[Signal]] | None = None
@@ -67,9 +66,7 @@ def _stored_id_matches(spec: Mapping[str, Any], signal_id: str) -> bool:
     as written instead.
     """
     params = {key: value for key, value in spec.items() if key not in {"id", "type"}}
-    digest = hashlib.sha256(
-        json.dumps(params, sort_keys=True, separators=(",", ":")).encode("utf-8")
-    ).hexdigest()[:16]
+    digest = canonical_json_digest(params, 16)
     return signal_id == f"{spec['type']}:{digest}"
 
 

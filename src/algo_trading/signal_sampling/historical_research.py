@@ -4,7 +4,6 @@ import argparse
 import csv
 from dataclasses import dataclass
 from datetime import datetime, timezone
-import hashlib
 import json
 import os
 import posixpath
@@ -36,6 +35,7 @@ from algo_trading.strategy import (
     StrategySimulation,
     StrategySimulationBatch,
 )
+from algo_trading._hashing import canonical_json_digest
 
 JsonObject = dict[str, Any]
 
@@ -1106,9 +1106,7 @@ def _remote_sampling_job_id(spec: JsonObject) -> str:
     name = spec.get("name")
     if isinstance(name, str) and name:
         return _safe_remote_name(name)
-    digest = hashlib.sha256(
-        json.dumps(spec, sort_keys=True, separators=(",", ":")).encode("utf-8")
-    ).hexdigest()[:15]
+    digest = canonical_json_digest(spec, 15)
     return digest
 
 
@@ -1123,9 +1121,7 @@ def _remote_simulation_job_id(spec: JsonObject) -> str:
             f"simulation_{safe_instrument}_"
             f"{spec.get('start_ns')}_{spec.get('end_ns')}"
         )
-    digest = hashlib.sha256(
-        json.dumps(spec, sort_keys=True, separators=(",", ":")).encode("utf-8")
-    ).hexdigest()[:15]
+    digest = canonical_json_digest(spec, 15)
     return f"simulation_{digest}"
 
 

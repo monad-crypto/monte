@@ -1,14 +1,13 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-import hashlib
-import json
 from typing import Any, Mapping, NamedTuple, Sequence
 
 from algo_trading.market_data.venue_names import canonical_instrument_id
 from algo_trading.signals import Signal
 
 from .projectors import GlobalPositionProjector
+from algo_trading._hashing import canonical_json_digest
 
 JsonObject = dict[str, Any]
 
@@ -103,13 +102,7 @@ class Actor:
 
     @property
     def id(self) -> str:
-        digest = hashlib.sha256(
-            json.dumps(
-                self._params_for_hash(),
-                sort_keys=True,
-                separators=(",", ":"),
-            ).encode("utf-8")
-        ).hexdigest()[:16]
+        digest = canonical_json_digest(self._params_for_hash(), 16)
         return f"{self.type}:{digest}"
 
     def to_json(self) -> JsonObject:

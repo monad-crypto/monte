@@ -6,7 +6,6 @@ from dataclasses import dataclass, replace
 from datetime import datetime, timezone
 from decimal import Decimal
 import os
-import hashlib
 import json
 from pathlib import Path
 import re
@@ -24,6 +23,7 @@ from algo_trading.signal_sampling.signal_viewer import (
 )
 from algo_trading.fitting import load_signal
 from algo_trading.signals import Signal
+from algo_trading._hashing import canonical_json_digest, file_sha256
 
 JsonObject = dict[str, Any]
 DEFAULT_HOST = "127.0.0.1"
@@ -440,9 +440,7 @@ def simulation_trace_cache_path(
         "reference_book_depth": request.reference_book_depth,
         "traded_book_depth": request.traded_book_depth,
     }
-    digest = hashlib.sha256(
-        json.dumps(payload, sort_keys=True, separators=(",", ":")).encode("utf-8")
-    ).hexdigest()[:16]
+    digest = canonical_json_digest(payload, 16)
     return root / f"{request.run_dir.name}-{digest}.trace.json"
 
 
@@ -1121,11 +1119,7 @@ def _csv_values(values: Sequence[str] | None) -> list[str] | None:
 def _file_hash(path: Path | None) -> str | None:
     if path is None or not path.is_file():
         return None
-    digest = hashlib.sha256()
-    with path.open("rb") as handle:
-        for chunk in iter(lambda: handle.read(1024 * 1024), b""):
-            digest.update(chunk)
-    return digest.hexdigest()
+    return file_sha256(path)
 
 
 def _binary_path_summary(value: Path | str | Sequence[Path | str] | None) -> str | list[str] | None:
