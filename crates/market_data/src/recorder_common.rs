@@ -243,6 +243,7 @@ pub(crate) fn side_avro_enum(side: Side) -> Value {
 /// venue's prices, sizes, and topics never do. Deserializing a message
 /// straight from its text into these, rather than through a
 /// `serde_json::Value` into `String`s, spares two allocations per book level.
+#[derive(Clone)]
 pub(crate) struct WsStr<'a>(pub Cow<'a, str>);
 
 impl std::ops::Deref for WsStr<'_> {

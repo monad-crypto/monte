@@ -4,8 +4,8 @@ use crate::level_events::{ArchivedTradeSide, Level, LevelChange, LevelPayload};
 use crate::live_publish::{BestEffortNatsPublisher, LiveEnvelopeMeta, new_publisher_session_id};
 use crate::recorded_instruments::{RECORDED_INSTRUMENTS_ENV, load_recorded};
 use crate::recorder_common::{
-    AvroCodecChoice, ShutdownSignal, env_var_any, now_timestamp_ns, optional_long_value,
-    parse_decimal_f64, parse_segment_duration_env,
+    AvroCodecChoice, ShutdownSignal, WsStr, env_var_any, now_timestamp_ns, optional_long_value,
+    parse_decimal_f64, parse_segment_duration_env, raw_field, raw_str,
 };
 use crate::rotating_writer::{RotatingAvroWriter, RotatingWriterSpec};
 use algo_mm_core::Side;
@@ -16,7 +16,9 @@ use chrono::DateTime;
 use dotenvy::dotenv;
 use futures_util::{Sink, SinkExt, StreamExt};
 use serde::Deserialize;
-use serde_json::{Value as JsonValue, json};
+#[cfg(test)]
+use serde_json::Value as JsonValue;
+use serde_json::{json, value::RawValue};
 use std::{collections::HashMap, env, path::PathBuf};
 use tokio::time::{Duration, Instant, sleep_until};
 use tokio_tungstenite::{
@@ -282,12 +284,14 @@ impl App {
     }
 
     fn handle_text(&mut self, text: &str, received_timestamp_ns: i64) -> Result<()> {
-        let message: JsonValue =
+        // Check for an error on a field read without building the message,
+        // then decode the message straight from its text.
+        let route: WsRoute =
             serde_json::from_str(text).with_context(|| format!("bad Coinbase message {text}"))?;
-        if message.get("type").and_then(JsonValue::as_str) == Some("error") {
+        if route.message_type.and_then(raw_str).as_deref() == Some("error") {
             bail!("Coinbase websocket error: {text}");
         }
-        let envelope: WsEnvelope = serde_json::from_value(message)
+        let envelope: WsEnvelope = serde_json::from_str(text)
             .with_context(|| format!("failed to decode Coinbase envelope {text}"))?;
         match envelope.channel.as_str() {
             "subscriptions" | "heartbeats" => Ok(()),
@@ -297,14 +301,18 @@ impl App {
         }
     }
 
-    fn handle_l2_events(&mut self, envelope: WsEnvelope, received_timestamp_ns: i64) -> Result<()> {
+    fn handle_l2_events(
+        &mut self,
+        envelope: WsEnvelope<'_>,
+        received_timestamp_ns: i64,
+    ) -> Result<()> {
         let envelope_timestamp_ns = envelope
             .timestamp
             .as_deref()
             .map(parse_coinbase_time_ns)
             .transpose()?;
         for raw_event in envelope.events {
-            let l2_event: WsL2Event = serde_json::from_value(raw_event)
+            let l2_event: WsL2Event = serde_json::from_str(raw_event.get())
                 .context("failed to decode Coinbase level2 event")?;
             let product_id = normalize_product_id(&l2_event.product_id);
             let Some(market) = self.markets.get_mut(&product_id) else {
@@ -355,11 +363,11 @@ impl App {
 
     fn handle_market_trade_events(
         &mut self,
-        envelope: WsEnvelope,
+        envelope: WsEnvelope<'_>,
         received_timestamp_ns: i64,
     ) -> Result<()> {
         for raw_event in envelope.events {
-            let trade_event: WsMarketTradesEvent = serde_json::from_value(raw_event)
+            let trade_event: WsMarketTradesEvent = serde_json::from_str(raw_event.get())
                 .context("failed to decode Coinbase market_trades event")?;
             if trade_event.event_type != "update" {
                 continue;
@@ -578,14 +586,14 @@ impl CoinbaseEvent {
 
 type CoinbasePayload = LevelPayload<()>;
 
-fn level_from_l2_update(value: WsL2LevelUpdate) -> Result<Level> {
+fn level_from_l2_update(value: WsL2LevelUpdate<'_>) -> Result<Level> {
     Ok(Level {
         price: parse_decimal_f64(VENUE, &value.price_level, "level2 price_level")?,
         size: parse_decimal_f64(VENUE, &value.new_quantity, "level2 new_quantity")?,
     })
 }
 
-fn level_change_from_l2_update(value: WsL2LevelUpdate) -> Result<LevelChange> {
+fn level_change_from_l2_update(value: WsL2LevelUpdate<'_>) -> Result<LevelChange> {
     Ok(LevelChange {
         side: side_from_coinbase_l2_code(&value.side)?,
         price: parse_decimal_f64(VENUE, &value.price_level, "level2 price_level")?,
@@ -593,33 +601,43 @@ fn level_change_from_l2_update(value: WsL2LevelUpdate) -> Result<LevelChange> {
     })
 }
 
+/// The field an error is recognized by, `Some` when present.
 #[derive(Deserialize)]
-struct WsEnvelope {
+struct WsRoute<'a> {
+    #[serde(rename = "type", default, borrow, deserialize_with = "raw_field")]
+    message_type: Option<&'a RawValue>,
+}
+
+#[derive(Deserialize)]
+struct WsEnvelope<'a> {
     channel: String,
     #[serde(default)]
     timestamp: Option<String>,
     #[serde(default)]
     sequence_num: Option<i64>,
-    #[serde(default)]
-    events: Vec<JsonValue>,
+    #[serde(default, borrow)]
+    events: Vec<&'a RawValue>,
 }
 
 #[derive(Deserialize)]
-struct WsL2Event {
+struct WsL2Event<'a> {
     #[serde(rename = "type")]
     event_type: String,
     product_id: String,
-    #[serde(default)]
-    updates: Vec<WsL2LevelUpdate>,
+    #[serde(default, borrow)]
+    updates: Vec<WsL2LevelUpdate<'a>>,
 }
 
 #[derive(Clone, Deserialize)]
-struct WsL2LevelUpdate {
-    side: String,
-    #[serde(default)]
-    event_time: Option<String>,
-    price_level: String,
-    new_quantity: String,
+struct WsL2LevelUpdate<'a> {
+    #[serde(borrow)]
+    side: WsStr<'a>,
+    #[serde(default, borrow)]
+    event_time: Option<WsStr<'a>>,
+    #[serde(borrow)]
+    price_level: WsStr<'a>,
+    #[serde(borrow)]
+    new_quantity: WsStr<'a>,
 }
 
 #[derive(Deserialize)]
@@ -690,7 +708,7 @@ fn side_from_coinbase_l2_code(value: &str) -> Result<Side> {
     }
 }
 
-fn coinbase_snapshot_levels(updates: Vec<WsL2LevelUpdate>) -> Result<(Vec<Level>, Vec<Level>)> {
+fn coinbase_snapshot_levels(updates: Vec<WsL2LevelUpdate<'_>>) -> Result<(Vec<Level>, Vec<Level>)> {
     let mut bids = Vec::new();
     let mut asks = Vec::new();
     for update in updates {
@@ -704,7 +722,10 @@ fn coinbase_snapshot_levels(updates: Vec<WsL2LevelUpdate>) -> Result<(Vec<Level>
     Ok((bids, asks))
 }
 
-fn coinbase_l2_update_timestamp_ns(updates: &[WsL2LevelUpdate], fallback_ns: i64) -> Result<i64> {
+fn coinbase_l2_update_timestamp_ns(
+    updates: &[WsL2LevelUpdate<'_>],
+    fallback_ns: i64,
+) -> Result<i64> {
     let mut timestamp_ns = fallback_ns;
     for update in updates {
         let Some(event_time) = update.event_time.as_deref() else {
