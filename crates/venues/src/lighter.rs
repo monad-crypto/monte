@@ -12,7 +12,6 @@
 //! Every market already recorded is named by it, which a test pins.
 
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeMap;
 
 /// The instrument ID prefix.
 pub const VENUE: &str = "LIGHTER";
@@ -107,7 +106,7 @@ pub fn resolve(
     market_indexes: &[i64],
     books: &OrderBooks,
 ) -> Result<Vec<MarketDefinition>, String> {
-    let mut names = BTreeMap::new();
+    let mut names = crate::market_rest::DistinctNames::new("Lighter markets");
     market_indexes
         .iter()
         .map(|&market_index| {
@@ -144,11 +143,7 @@ pub fn resolve(
                 MarketKind::Spot => format!("{}{}", symbol_part(base)?, symbol_part(quote)?),
             };
             let instrument = format!("{VENUE}.{symbol}");
-            if let Some(other) = names.insert(instrument.clone(), market_index) {
-                return Err(format!(
-                    "Lighter markets {other} and {market_index} would both be {instrument}"
-                ));
-            }
+            names.insert(&instrument, market_index)?;
             Ok(MarketDefinition {
                 schema_version: DEFINITION_SCHEMA_VERSION,
                 instrument,

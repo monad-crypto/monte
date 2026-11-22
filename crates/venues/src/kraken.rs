@@ -78,7 +78,7 @@ pub fn resolve(
     pairs: &[String],
     listed: &BTreeMap<String, AssetPair>,
 ) -> Result<Vec<MarketDefinition>, String> {
-    let mut names = BTreeMap::new();
+    let mut names = crate::market_rest::DistinctNames::new("Kraken pairs");
     pairs
         .iter()
         .map(|pair| {
@@ -99,11 +99,7 @@ pub fn resolve(
             }
             let symbol = format!("{}{}", symbol_part(base)?, symbol_part(quote)?);
             let instrument = format!("{VENUE}.{symbol}");
-            if let Some(other) = names.insert(instrument.clone(), pair.clone()) {
-                return Err(format!(
-                    "Kraken pairs {other} and {pair} would both be {instrument}"
-                ));
-            }
+            names.insert(&instrument, pair)?;
             Ok(MarketDefinition {
                 schema_version: DEFINITION_SCHEMA_VERSION,
                 instrument,

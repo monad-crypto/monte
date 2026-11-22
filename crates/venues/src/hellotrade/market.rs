@@ -95,7 +95,7 @@ pub fn resolve(
     raw_symbols: &[String],
     listing: &InstrumentListing,
 ) -> Result<Vec<MarketDefinition>, String> {
-    let mut names = BTreeMap::new();
+    let mut names = crate::market_rest::DistinctNames::new("HelloTrade symbols");
     raw_symbols
         .iter()
         .map(|raw_symbol| {
@@ -120,11 +120,7 @@ pub fn resolve(
                 symbol_part(&instrument.quote_currency)?
             );
             let instrument_id = format!("{VENUE}.{symbol}");
-            if let Some(other) = names.insert(instrument_id.clone(), raw_symbol.clone()) {
-                return Err(format!(
-                    "HelloTrade symbols {other} and {raw_symbol} would both be {instrument_id}"
-                ));
-            }
+            names.insert(&instrument_id, raw_symbol)?;
             Ok(MarketDefinition {
                 schema_version: DEFINITION_SCHEMA_VERSION,
                 instrument: instrument_id,

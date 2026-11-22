@@ -19,7 +19,6 @@
 //! would need a multiplier for, so a dataset outside the list is refused.
 
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeMap;
 
 /// The instrument ID prefix.
 pub const VENUE: &str = "DATABENTO";
@@ -69,17 +68,13 @@ pub fn define(raw_symbols: &[String], dataset: &str) -> Result<Vec<MarketDefinit
             EQUITY_DATASETS.join(", ")
         ));
     }
-    let mut names = BTreeMap::new();
+    let mut names = crate::market_rest::DistinctNames::new("Databento symbols");
     raw_symbols
         .iter()
         .map(|raw_symbol| {
             let symbol = crate::market_rest::symbol_part("Databento", raw_symbol)?;
             let instrument = format!("{VENUE}.{symbol}");
-            if let Some(other) = names.insert(instrument.clone(), raw_symbol.clone()) {
-                return Err(format!(
-                    "Databento symbols {other} and {raw_symbol} would both be {instrument}"
-                ));
-            }
+            names.insert(&instrument, raw_symbol)?;
             Ok(MarketDefinition {
                 schema_version: DEFINITION_SCHEMA_VERSION,
                 instrument,

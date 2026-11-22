@@ -135,7 +135,7 @@ pub fn resolve(
     spot: &SpotMeta,
     perps: &BTreeMap<String, PerpMeta>,
 ) -> Result<Vec<MarketDefinition>, String> {
-    let mut names = BTreeMap::new();
+    let mut names = crate::market_rest::DistinctNames::new("Hyperliquid coins");
     coins
         .iter()
         .map(|coin| {
@@ -144,12 +144,7 @@ pub fn resolve(
             } else {
                 resolve_perp(coin, spot, perps)?
             };
-            if let Some(other) = names.insert(definition.instrument.clone(), coin.clone()) {
-                return Err(format!(
-                    "Hyperliquid coins {other} and {coin} would both be {}",
-                    definition.instrument
-                ));
-            }
+            names.insert(&definition.instrument, coin)?;
             Ok(definition)
         })
         .collect()

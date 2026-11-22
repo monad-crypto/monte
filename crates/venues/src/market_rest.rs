@@ -46,3 +46,6 @@ pub(crate) fn instrument_symbol(instrument: &str) -> &str {
 
 /// One part of an instrument symbol, from a venue's spelling.
 pub(crate) use crate::evm::market_definition::symbol_part;
+
+/// Refuses two markets resolving to one instrument ID.
+pub(crate) use crate::evm::market_definition::DistinctNames;

@@ -153,15 +153,41 @@ pub fn ensure_distinct_names<'a>(
     venue: &str,
     markets: impl IntoIterator<Item = (&'a str, String)>,
 ) -> Result<(), String> {
-    let mut names = BTreeMap::new();
+    let mut names = DistinctNames::new(format!("{venue} markets"));
     for (instrument, native) in markets {
-        if let Some(other) = names.insert(instrument, native.clone()) {
-            return Err(format!(
-                "{venue} markets {other} and {native} would both be {instrument}"
-            ));
-        }
+        names.insert(instrument, native)?;
     }
     Ok(())
+}
+
+/// The instrument IDs resolved so far, each with the native ID it came from,
+/// to refuse two markets given one instrument ID as they resolve.
+pub struct DistinctNames {
+    /// What the native IDs are, venue included: `Coinbase products`.
+    label: String,
+    names: BTreeMap<String, String>,
+}
+
+impl DistinctNames {
+    pub fn new(label: impl Into<String>) -> Self {
+        Self {
+            label: label.into(),
+            names: BTreeMap::new(),
+        }
+    }
+
+    /// Record that `native` resolved to `instrument`, refusing it if another
+    /// native ID already did.
+    pub fn insert(&mut self, instrument: &str, native: impl ToString) -> Result<(), String> {
+        let native = native.to_string();
+        if let Some(other) = self.names.insert(instrument.to_owned(), native.clone()) {
+            return Err(format!(
+                "{} {other} and {native} would both be {instrument}",
+                self.label
+            ));
+        }
+        Ok(())
+    }
 }
 
 #[cfg(test)]
