@@ -12,7 +12,7 @@ const FIXTURE: &str = concat!(
 );
 /// Every market recorded before the recorder resolved its own, resolved from
 /// the instrument listing the recorded session opened with.
-fn fixture_markets() -> Vec<RecordedMarket> {
+pub(super) fn fixture_markets() -> Vec<RecordedMarket> {
     let raw_symbols: Vec<String> = [
         "BTC", "ETH", "SOL", "QQQ", "SPY", "NVDA", "TSLA", "EWY", "AMZN", "XAU", "XAG",
     ]

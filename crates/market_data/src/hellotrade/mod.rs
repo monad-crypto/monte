@@ -6,6 +6,9 @@ mod metadata;
 #[cfg(test)]
 mod tests;
 
+#[cfg(test)]
+mod latency_bench;
+
 use crate::live_publish::{
     BestEffortNatsPublisher, LiveEnvelopeMeta, LiveMarketDataUpdate,
     live_updates_from_market_data_updates, new_publisher_session_id,
