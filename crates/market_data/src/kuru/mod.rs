@@ -1,14 +1,15 @@
 use crate::config_refresh::spawn_config_watcher;
 use crate::evm_abi::{
-    abi_words, address_hex, ensure_words, hash_hex, parse_address, parse_hash32, pow10_biguint,
-    should_write_timestamp, word_to_biguint,
+    abi_words, address_hex, decimal_value_from_biguint, ensure_words, hash_hex, parse_address,
+    parse_hash32, pow10_biguint, round_to_scale_6, scaled_biguint_to_f64, should_write_timestamp,
+    word_to_biguint,
 };
 use crate::evm_rpc::{EvmRpcClient, RpcLog, hex_seconds_to_ns, parse_hex_u64};
 use crate::recorder_common::env_var_any;
 use anyhow::{Context, Result, anyhow, bail};
-use apache_avro::{Decimal, Schema, types::Value};
+use apache_avro::{Schema, types::Value};
 use dotenvy::dotenv;
-use num_bigint::{BigInt, BigUint, Sign};
+use num_bigint::BigUint;
 use num_traits::{ToPrimitive, Zero};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
@@ -99,48 +100,6 @@ fn price_raw_to_f64(raw: u64, scale: u64) -> Result<f64> {
         bail!("price scale must be positive");
     }
     Ok(raw as f64 / scale as f64)
-}
-
-fn scaled_biguint_to_f64(raw: &BigUint, scale: &BigUint) -> Result<f64> {
-    if scale.is_zero() {
-        bail!("decimal scale must be positive");
-    }
-    let numerator = raw
-        .to_f64()
-        .ok_or_else(|| anyhow!("decimal numerator does not fit in f64"))?;
-    let denominator = scale
-        .to_f64()
-        .ok_or_else(|| anyhow!("decimal scale does not fit in f64"))?;
-    Ok(numerator / denominator)
-}
-
-fn decimal_value_from_biguint(value: &BigUint) -> Value {
-    Value::Decimal(Decimal::from(encode_decimal_bytes(value)))
-}
-
-fn round_to_scale_6(raw: &BigUint, scale: &BigUint) -> BigUint {
-    let precision = BigUint::from(1_000_000u64);
-    if scale.is_zero() {
-        return raw * precision;
-    }
-    let half = scale >> 1usize;
-    ((raw * &precision) + half) / scale
-}
-
-fn encode_decimal_bytes(value: &BigUint) -> Vec<u8> {
-    if value.is_zero() {
-        return vec![0];
-    }
-    let bigint = BigInt::from_biguint(Sign::Plus, value.clone());
-    let mut bytes = bigint.to_signed_bytes_be();
-    if bytes.first().map(|byte| byte & 0x80 != 0).unwrap_or(false) {
-        let mut prefixed = Vec::with_capacity(bytes.len() + 1);
-        prefixed.push(0);
-        prefixed.extend(bytes);
-        return prefixed;
-    }
-    bytes.shrink_to_fit();
-    bytes
 }
 
 fn word_to_u64(word: &[u8]) -> Result<u64> {

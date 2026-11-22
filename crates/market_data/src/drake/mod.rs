@@ -1,16 +1,16 @@
 use crate::clickhouse::ClickHouseClient;
 use crate::config_refresh::spawn_config_watcher;
 use crate::evm_abi::{
-    abi_words, address_hex, ensure_words, hash_hex, parse_address, parse_hash32,
-    should_write_timestamp,
+    abi_words, address_hex, decimal_value_from_biguint, ensure_words, hash_hex,
+    optional_biguint_decimal, parse_address, parse_hash32, should_write_timestamp,
 };
 use crate::evm_rpc::{EvmRpcClient, RpcLog, hex_seconds_to_ns, parse_hex_u64, to_hex_quantity};
 use crate::recorded_instruments::RECORDED_INSTRUMENTS_ENV;
 use crate::recorder_common::env_var_any;
 use anyhow::{Context, Result, anyhow, bail};
-use apache_avro::{Decimal, Schema, types::Value};
+use apache_avro::{Schema, types::Value};
 use dotenvy::dotenv;
-use num_bigint::{BigInt, BigUint, Sign};
+use num_bigint::BigUint;
 use num_traits::{ToPrimitive, Zero};
 use serde::Deserialize;
 use serde_json::json;
@@ -209,21 +209,6 @@ fn decode_dynamic_bytes(words: &[Vec<u8>], field_index: usize, label: &str) -> R
 
 fn encode_uint_call(selector: &str, value: u64) -> String {
     format!("{selector}{value:064x}")
-}
-
-fn decimal_value_from_biguint(value: &BigUint) -> Value {
-    decimal_value_from_bigint(&BigInt::from_biguint(Sign::Plus, value.clone()))
-}
-
-fn decimal_value_from_bigint(value: &BigInt) -> Value {
-    Value::Decimal(Decimal::from(value.to_signed_bytes_be()))
-}
-
-fn optional_biguint_decimal(value: &Option<BigUint>) -> Value {
-    value
-        .as_ref()
-        .map(|value| Value::Union(1, Box::new(decimal_value_from_biguint(value))))
-        .unwrap_or_else(|| Value::Union(0, Box::new(Value::Null)))
 }
 
 fn optional_address_value(value: Option<Address20>) -> Value {

@@ -9,8 +9,10 @@ pub(crate) use algo_mm_venues::evm::abi::abi_words;
 pub(crate) use algo_mm_venues::evm::hex::{
     address_hex, hash_hex, parse_address, parse_hash32, parse_hex_bytes,
 };
-use anyhow::{Context, Result, bail};
-use num_bigint::BigUint;
+use anyhow::{Context, Result, anyhow, bail};
+use apache_avro::{Decimal, types::Value};
+use num_bigint::{BigInt, BigUint, Sign};
+use num_traits::{ToPrimitive, Zero};
 
 /// ABI return word `index` as a `u128`, refusing one that does not fit rather
 /// than truncating it.
@@ -41,6 +43,49 @@ pub(crate) fn word_to_biguint(word: &[u8]) -> Result<BigUint> {
 
 pub(crate) fn pow10_biguint(exponent: u32) -> BigUint {
     BigUint::from(10u32).pow(exponent)
+}
+
+/// An Avro `decimal` holding `value`, as the on-chain schemas record raw
+/// amounts: minimal big-endian two's complement.
+pub(crate) fn decimal_value_from_biguint(value: &BigUint) -> Value {
+    decimal_value_from_bigint(&BigInt::from_biguint(Sign::Plus, value.clone()))
+}
+
+pub(crate) fn decimal_value_from_bigint(value: &BigInt) -> Value {
+    Value::Decimal(Decimal::from(value.to_signed_bytes_be()))
+}
+
+/// A nullable Avro `decimal`: `["null", decimal]`.
+pub(crate) fn optional_biguint_decimal(value: &Option<BigUint>) -> Value {
+    value
+        .as_ref()
+        .map(|value| Value::Union(1, Box::new(decimal_value_from_biguint(value))))
+        .unwrap_or_else(|| Value::Union(0, Box::new(Value::Null)))
+}
+
+/// `raw / scale`, in millionths, rounded half up; `raw` millionths when
+/// `scale` is zero.
+pub(crate) fn round_to_scale_6(raw: &BigUint, scale: &BigUint) -> BigUint {
+    let precision = BigUint::from(1_000_000u64);
+    if scale.is_zero() {
+        return raw * precision;
+    }
+    let half = scale >> 1usize;
+    ((raw * &precision) + half) / scale
+}
+
+/// `raw / scale` as an `f64`, refusing a zero scale.
+pub(crate) fn scaled_biguint_to_f64(raw: &BigUint, scale: &BigUint) -> Result<f64> {
+    if scale.is_zero() {
+        bail!("decimal scale must be positive");
+    }
+    let numerator = raw
+        .to_f64()
+        .ok_or_else(|| anyhow!("decimal numerator does not fit in f64"))?;
+    let denominator = scale
+        .to_f64()
+        .ok_or_else(|| anyhow!("decimal scale does not fit in f64"))?;
+    Ok(numerator / denominator)
 }
 
 /// Whether a row at `timestamp_ns` falls inside `[WRITE_START_NS, WRITE_END_NS)`.
@@ -87,5 +132,25 @@ mod tests {
         assert!(should_write_timestamp(10, Some(10), Some(20)));
         assert!(!should_write_timestamp(20, Some(10), Some(20)));
         assert!(!should_write_timestamp(9, Some(10), None));
+    }
+
+    /// Kuru's recorder once padded the encoding itself: zero as `[0]`, and a
+    /// leading zero byte when the top bit is set. `to_signed_bytes_be` does
+    /// both, so every venue's archived decimals keep the same bytes.
+    #[test]
+    fn decimal_value_is_minimal_positive_twos_complement() {
+        let bytes = |value: BigUint| match decimal_value_from_biguint(&value) {
+            Value::Decimal(decimal) => <Vec<u8>>::try_from(&decimal).unwrap(),
+            other => panic!("expected decimal, got {other:?}"),
+        };
+        assert_eq!(bytes(BigUint::from(0u32)), vec![0]);
+        assert_eq!(bytes(BigUint::from(0x7fu32)), vec![0x7f]);
+        assert_eq!(bytes(BigUint::from(0x80u32)), vec![0, 0x80]);
+        assert_eq!(bytes(BigUint::from(0xffu32)), vec![0, 0xff]);
+        assert_eq!(bytes(BigUint::from(0x0100u32)), vec![1, 0]);
+        assert_eq!(bytes(BigUint::from(0x8000u32)), vec![0, 0x80, 0]);
+        let mut top_bit = vec![0u8; 33];
+        top_bit[1] = 0x80;
+        assert_eq!(bytes(BigUint::from(1u32) << 255usize), top_bit);
     }
 }

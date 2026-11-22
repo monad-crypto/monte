@@ -643,36 +643,11 @@ pub(super) fn scaled_decimal_value(raw: &BigUint, decimals: u32) -> Value {
 }
 
 pub(super) fn scaled_biguint_to_f64(raw: &BigUint, decimals: u32) -> Result<f64> {
-    let scale = pow10_biguint(decimals);
-    if scale.is_zero() {
-        bail!("decimal scale must be positive");
-    }
-    let numerator = raw
-        .to_f64()
-        .ok_or_else(|| anyhow!("decimal numerator does not fit in f64"))?;
-    let denominator = scale
-        .to_f64()
-        .ok_or_else(|| anyhow!("decimal scale does not fit in f64"))?;
-    Ok(numerator / denominator)
+    crate::evm_abi::scaled_biguint_to_f64(raw, &pow10_biguint(decimals))
 }
 
 pub(super) fn perpl_order_id(account_id: u64, order_id: u64) -> String {
     format!("{account_id}:{order_id}")
-}
-
-pub(super) fn decimal_value_from_biguint(value: &BigUint) -> Value {
-    decimal_value_from_bigint(&BigInt::from_biguint(Sign::Plus, value.clone()))
-}
-
-pub(super) fn decimal_value_from_bigint(value: &BigInt) -> Value {
-    Value::Decimal(Decimal::from(value.to_signed_bytes_be()))
-}
-
-pub(super) fn optional_biguint_decimal(value: &Option<BigUint>) -> Value {
-    value
-        .as_ref()
-        .map(|value| Value::Union(1, Box::new(decimal_value_from_biguint(value))))
-        .unwrap_or_else(|| Value::Union(0, Box::new(Value::Null)))
 }
 
 pub(super) fn optional_bigint_decimal(value: &Option<BigInt>) -> Value {
@@ -689,13 +664,4 @@ pub(super) fn optional_u64_field(name: &str, value: Option<u64>) -> (String, Val
             .map(|value| Value::Union(1, Box::new(Value::Long(value as i64))))
             .unwrap_or_else(|| Value::Union(0, Box::new(Value::Null))),
     )
-}
-
-pub(super) fn round_to_scale_6(raw: &BigUint, scale: &BigUint) -> BigUint {
-    let precision = BigUint::from(1_000_000u64);
-    if scale.is_zero() {
-        return raw * precision;
-    }
-    let half = scale >> 1usize;
-    ((raw * &precision) + half) / scale
 }

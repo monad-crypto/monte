@@ -1,13 +1,14 @@
 use crate::clickhouse::ClickHouseClient;
 use crate::diagnostics::{DiagnosticSummary, SummarizedDiagnostics, spool_diagnostic_summary};
 use crate::evm_abi::{
-    abi_words, address_hex, ensure_words, hash_hex, parse_address, parse_hash32, pow10_biguint,
-    should_write_timestamp, word_to_biguint,
+    abi_words, address_hex, decimal_value_from_bigint, decimal_value_from_biguint, ensure_words,
+    hash_hex, optional_biguint_decimal, parse_address, parse_hash32, pow10_biguint,
+    round_to_scale_6, should_write_timestamp, word_to_biguint,
 };
 use crate::evm_rpc::{EvmRpcClient, RpcLog, hex_seconds_to_ns, parse_hex_u64};
 use crate::recorder_common::env_var_any;
 use anyhow::{Context, Result, anyhow, bail, ensure};
-use apache_avro::{Decimal, Schema, types::Value};
+use apache_avro::{Schema, types::Value};
 use dotenvy::dotenv;
 use num_bigint::{BigInt, BigUint, Sign};
 use num_traits::{One, ToPrimitive, Zero};
