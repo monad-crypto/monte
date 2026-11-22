@@ -85,11 +85,12 @@ pub(super) fn run_live<V: LiveVenue>(
         // A timed event that has come due runs only once no packet is
         // waiting: packets always go first.
         let now = now_timestamp_ns();
-        if live_event_due(runtime.next_timed_event_ns(), now)
-            && !client
-                .has_pending_data()
-                .map_err(|error| CliError::Live(format!("{error:#}")))?
-        {
+        let event_runs = live_event_due(runtime.next_timed_event_ns(), now)
+            && match client.has_pending_data() {
+                Ok(waiting) => !waiting,
+                Err(error) => return Err(stop_after_feed_error(&mut runtime, &mut stats, error)),
+            };
+        if event_runs {
             let cycles = match runtime.on_timed_event(now) {
                 Ok(cycles) => cycles,
                 Err(error) => {
@@ -124,7 +125,7 @@ pub(super) fn run_live<V: LiveVenue>(
             Err(_) if shutdown_requested() => {
                 return graceful_shutdown(&mut runtime, &mut stats, "signal");
             }
-            Err(error) => return Err(CliError::Live(format!("{error:#}"))),
+            Err(error) => return Err(stop_after_feed_error(&mut runtime, &mut stats, error)),
         };
         let packet_receive_ts = now_timestamp_ns();
         let received_at = Instant::now();
@@ -256,6 +257,19 @@ fn between_messages<V: LiveVenue>(
     }
     runtime.log_mode_changes(now_timestamp_ns());
     Ok(None)
+}
+
+/// The NATS connection failed, for example because the server restarted.
+/// Stop the way any other failure does, cancelling every resting order and
+/// sweeping the venue: an exit straight from here would leave the quotes
+/// resting at their last prices with nothing managing them.
+fn stop_after_feed_error<V: LiveVenue>(
+    runtime: &mut LiveRuntime<V>,
+    stats: &mut ShadowLiveStats,
+    error: anyhow::Error,
+) -> CliError {
+    let error = CliError::Live(format!("{error:#}"));
+    stop_after_error(runtime, stats, "nats_error", error)
 }
 
 fn stop_after_error<V: LiveVenue>(

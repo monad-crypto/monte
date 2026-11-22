@@ -11,6 +11,7 @@ struct ThreadedVenue(Arc<Mutex<ThreadedVenueState>>);
 #[derive(Default)]
 struct ThreadedVenueState {
     submitted: Vec<InternalOrderId>,
+    canceled: Vec<InternalOrderId>,
     events: Vec<OrderEvent>,
     failure: Option<ExecutionError>,
 }
@@ -27,7 +28,15 @@ impl ExecutionVenue for ThreadedVenue {
         Ok(())
     }
 
-    fn cancel(&mut self, _request: CancelOrderRequest) -> Result<(), ExecutionError> {
+    /// Every cancel succeeds at once, as a venue's acknowledgement.
+    fn cancel(&mut self, request: CancelOrderRequest) -> Result<(), ExecutionError> {
+        let mut state = self.state();
+        state.events.push(OrderEvent::CancelAccepted {
+            timestamp: now_timestamp_ns(),
+            internal_order_id: request.internal_order_id.clone(),
+            transaction_hash: None,
+        });
+        state.canceled.push(request.internal_order_id);
         Ok(())
     }
 
@@ -158,6 +167,50 @@ fn a_venue_failure_stops_the_run_while_the_feed_is_quiet() {
     assert!(
         error.to_string().contains("nonce moved under the venue"),
         "{error}"
+    );
+}
+
+/// The NATS connection closing, as it does when the server restarts, stops
+/// the run through the graceful shutdown: every resting quote is canceled,
+/// rather than left at its last price with nothing managing it.
+#[test]
+fn a_lost_nats_connection_cancels_resting_orders_before_the_run_stops() {
+    let venue = ThreadedVenue::default();
+    let mut runtime = quoting_runtime(&venue);
+    let comms = strategy_control::StrategyComms::offline("Strategy:test");
+    let mut stats = ShadowLiveStats::default();
+    let submitted = venue.state().submitted.clone();
+    venue.state().events = submitted
+        .iter()
+        .enumerate()
+        .map(|(index, id)| OrderEvent::Accepted {
+            timestamp: now_timestamp_ns(),
+            internal_order_id: id.clone(),
+            venue_order_id: VenueOrderId::from(format!("venue-{index}")),
+            transaction_hash: None,
+        })
+        .collect();
+    between_messages(&mut runtime, &comms, &mut stats).unwrap();
+    assert_eq!(runtime.open_order_count(), submitted.len(), "quotes rest");
+
+    let error = stop_after_feed_error(
+        &mut runtime,
+        &mut stats,
+        anyhow::anyhow!("NATS connection closed"),
+    );
+
+    let mut canceled = venue.state().canceled.clone();
+    canceled.sort();
+    let mut expected = submitted.clone();
+    expected.sort();
+    assert_eq!(canceled, expected, "every resting quote is canceled");
+    assert_eq!(runtime.open_order_count(), 0);
+    let message = error.to_string();
+    assert!(message.contains("NATS connection closed"), "{message}");
+    assert!(
+        message.contains("graceful shutdown completed")
+            && message.contains("reason=nats_error open_orders=0"),
+        "{message}"
     );
 }
 
