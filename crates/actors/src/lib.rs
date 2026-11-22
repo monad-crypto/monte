@@ -733,6 +733,7 @@ mod tests {
         context.order_rules = OrderSizeRules {
             size_units: Some(100_000.0),
             min_notional: 0.0,
+            min_quantity: 0.0,
         };
 
         assert_eq!(
@@ -759,6 +760,7 @@ mod tests {
                 OrderSizeRules {
                     size_units: Some(1e10),
                     min_notional: 0.0,
+                    min_quantity: 0.0,
                 },
             ),
             (
@@ -766,6 +768,7 @@ mod tests {
                 OrderSizeRules {
                     size_units: Some(1e8),
                     min_notional: 10.0,
+                    min_quantity: 0.0,
                 },
             ),
         ] {
@@ -788,6 +791,7 @@ mod tests {
         context.order_rules = OrderSizeRules {
             size_units: Some(1.0),
             min_notional: 10.0,
+            min_quantity: 0.0,
         };
         let quantities: Vec<f64> = sample_quoter()
             .on_signal_update(&context)
@@ -811,6 +815,7 @@ mod tests {
         context.order_rules = OrderSizeRules {
             size_units: Some(100.0),
             min_notional: 10.0,
+            min_quantity: 0.0,
         };
         assert_eq!(sample_aggressor().on_signal_update(&context), Vec::new());
 

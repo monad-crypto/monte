@@ -149,6 +149,7 @@ impl SimulationSpec {
                     .copied()
                     .or(recorded.min_notional)
                     .unwrap_or(0.0),
+                min_quantity: recorded.min_quantity.unwrap_or(0.0),
             };
             if instrument_rules != OrderSizeRules::default() {
                 rules.insert(instrument.clone(), instrument_rules);
@@ -407,6 +408,7 @@ mod tests {
             OrderSizeRules {
                 size_units: Some(1.0),
                 min_notional: 0.0,
+                min_quantity: 0.0,
             }
         );
         // Recorded before KURU2 definitions carried the minimum.
@@ -415,6 +417,7 @@ mod tests {
             OrderSizeRules {
                 size_units: Some(1e10),
                 min_notional: 0.0,
+                min_quantity: 0.0,
             }
         );
 
@@ -426,6 +429,7 @@ mod tests {
             OrderSizeRules {
                 size_units: Some(1e10),
                 min_notional: 10.0,
+                min_quantity: 0.0,
             }
         );
         assert_eq!(

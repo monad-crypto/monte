@@ -16,6 +16,9 @@ pub struct OrderSizeRules {
     pub size_units: Option<f64>,
     /// The least an order may be worth, in quote; 0 for no minimum.
     pub min_notional: f64,
+    /// The least quantity an order may be; 0 for no minimum beyond one size
+    /// unit.
+    pub min_quantity: f64,
 }
 
 /// How far from a whole number of size units, in units, a size may be and
@@ -51,9 +54,10 @@ impl OrderSizeRules {
         if whole < 1.0 { 0.0 } else { whole / size_units }
     }
 
-    /// Whether `quantity` at `price` is worth at least the venue's minimum.
+    /// Whether `quantity` at `price` is at least the venue's minimum
+    /// quantity and worth at least its minimum value.
     pub fn meets_minimum(&self, quantity: f64, price: f64) -> bool {
-        quantity * price >= self.min_notional
+        quantity >= self.min_quantity && quantity * price >= self.min_notional
     }
 
     /// Whether `quantity`, as configured, is a whole number of size units,
@@ -74,12 +78,14 @@ mod tests {
     const PERPL_BTC: OrderSizeRules = OrderSizeRules {
         size_units: Some(100_000.0),
         min_notional: 0.0,
+        min_quantity: 0.0,
     };
 
     /// KURU2 cbBTC: 1e-8 size units and a 10 USDC minimum.
     const KURU2_CBBTC: OrderSizeRules = OrderSizeRules {
         size_units: Some(1e8),
         min_notional: 10.0,
+        min_quantity: 0.0,
     };
 
     #[test]
@@ -99,6 +105,7 @@ mod tests {
         let kuru2_weth = OrderSizeRules {
             size_units: Some(1e10),
             min_notional: 10.0,
+            min_quantity: 0.0,
         };
         assert_eq!(kuru2_weth.on_grid(0.00000000008290218858619802), 0.0);
         assert_eq!(PERPL_BTC.on_grid(0.000004), 0.0);
@@ -117,6 +124,7 @@ mod tests {
         let kuru2_mon = OrderSizeRules {
             size_units: Some(1e10),
             min_notional: 10.0,
+            min_quantity: 0.0,
         };
         assert_eq!(kuru2_mon.on_grid(800.0), 800.0);
         assert!(kuru2_mon.is_on_grid(800.0));
@@ -130,6 +138,17 @@ mod tests {
         assert!(!KURU2_CBBTC.meets_minimum(0.00000117, 61_256.0));
         assert!(KURU2_CBBTC.meets_minimum(0.0002, 61_256.0));
         assert!(PERPL_BTC.meets_minimum(0.00001, 60_000.0));
+    }
+
+    #[test]
+    fn an_order_under_the_minimum_quantity_fails_it() {
+        let rules = OrderSizeRules {
+            size_units: Some(1e8),
+            min_notional: 0.0,
+            min_quantity: 0.0001,
+        };
+        assert!(!rules.meets_minimum(0.00009, 60_000.0));
+        assert!(rules.meets_minimum(0.0001, 60_000.0));
     }
 
     #[test]

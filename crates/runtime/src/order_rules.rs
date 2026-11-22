@@ -16,6 +16,7 @@ pub fn kuru2_order_rules(params: &KuruOrderBookParams) -> OrderSizeRules {
         size_units: Some(params.size_precision as f64),
         min_notional: params.kuru2.min_quote_notional as f64
             / 10f64.powi(params.quote_asset_decimals as i32),
+        min_quantity: 0.0,
     }
 }
 
@@ -27,6 +28,7 @@ pub fn perpl_order_rules(params: &PerplMarketParams) -> OrderSizeRules {
     OrderSizeRules {
         size_units: Some(10f64.powi(params.lot_decimals as i32)),
         min_notional: 0.0,
+        min_quantity: 0.0,
     }
 }
 

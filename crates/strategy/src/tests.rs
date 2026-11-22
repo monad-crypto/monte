@@ -1601,11 +1601,27 @@ fn a_configured_quantity_off_the_venue_grid_is_refused() {
     let rules = |size_units| algo_mm_actors::OrderSizeRules {
         size_units: Some(size_units),
         min_notional: 0.0,
+        min_quantity: 0.0,
     };
 
     let on_grid = RuntimeBuildOptions::new(0.01).with_order_rules("KURU1.MONUSDC", rules(1.0));
     let runtime = StrategyRuntime::from_config(&config, &on_grid).unwrap();
     assert_eq!(runtime.actors()[0].order_rules, rules(1.0));
+
+    let under_minimum = RuntimeBuildOptions::new(0.01).with_order_rules(
+        "KURU1.MONUSDC",
+        algo_mm_actors::OrderSizeRules {
+            min_quantity: 2000.0,
+            ..rules(1.0)
+        },
+    );
+    assert!(matches!(
+        StrategyRuntime::from_config(&config, &under_minimum).err().unwrap(),
+        StrategyBuildError::InvalidField {
+            field: "quantity",
+            ..
+        }
+    ));
 
     // 1000 is not a whole number of 3-unit lots, nor at least one 1e4 lot.
     for size_units in [1.0 / 3.0, 1e-4] {
