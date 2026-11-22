@@ -5,7 +5,6 @@ import csv
 import os
 import json
 import shutil
-import subprocess
 from pathlib import Path
 from dataclasses import replace
 from tempfile import TemporaryDirectory
@@ -25,6 +24,7 @@ from algo_trading.strategy import (
     StrategySimulation,
     StrategySimulationBatch,
 )
+from algo_trading.strategy.simulation import run_strategy_simulation_binary
 
 
 class StrategySimulationTests(unittest.TestCase):
@@ -403,23 +403,8 @@ class StrategySimulationTests(unittest.TestCase):
                 encoding="utf-8",
             )
 
-            completed = subprocess.run(
-                [
-                    cargo,
-                    "run",
-                    "-q",
-                    "-p",
-                    "algo-mm-runtime",
-                    "--bin",
-                    "strategy_simulation",
-                    "--",
-                    "--config",
-                    str(config_path),
-                ],
-                cwd=self.REPO_ROOT,
-                text=True,
-                capture_output=True,
-                check=False,
+            completed = run_strategy_simulation_binary(
+                config_path, self.REPO_ROOT, cargo=cargo
             )
 
             self.assertEqual(
@@ -526,23 +511,8 @@ class StrategySimulationTests(unittest.TestCase):
                 encoding="utf-8",
             )
 
-            completed = subprocess.run(
-                [
-                    cargo,
-                    "run",
-                    "-q",
-                    "-p",
-                    "algo-mm-runtime",
-                    "--bin",
-                    "strategy_simulation",
-                    "--",
-                    "--config",
-                    str(config_path),
-                ],
-                cwd=self.REPO_ROOT,
-                text=True,
-                capture_output=True,
-                check=False,
+            completed = run_strategy_simulation_binary(
+                config_path, self.REPO_ROOT, cargo=cargo
             )
 
             self.assertEqual(
@@ -1180,23 +1150,8 @@ class StrategySimulationTests(unittest.TestCase):
             )
             shutil.copyfile(expected_strategy_path, tmp_path / "strategy.json")
 
-            completed = subprocess.run(
-                [
-                    cargo,
-                    "run",
-                    "-q",
-                    "-p",
-                    "algo-mm-runtime",
-                    "--bin",
-                    "strategy_simulation",
-                    "--",
-                    "--config",
-                    str(config_path),
-                ],
-                cwd=self.REPO_ROOT,
-                text=True,
-                capture_output=True,
-                check=False,
+            completed = run_strategy_simulation_binary(
+                config_path, self.REPO_ROOT, cargo=cargo
             )
             self.assertEqual(
                 completed.returncode,
@@ -1271,23 +1226,8 @@ class StrategySimulationTests(unittest.TestCase):
                 encoding="utf-8",
             )
 
-            completed = subprocess.run(
-                [
-                    cargo,
-                    "run",
-                    "-q",
-                    "-p",
-                    "algo-mm-runtime",
-                    "--bin",
-                    "strategy_simulation",
-                    "--",
-                    "--config",
-                    str(config_path),
-                ],
-                cwd=self.REPO_ROOT,
-                text=True,
-                capture_output=True,
-                check=False,
+            completed = run_strategy_simulation_binary(
+                config_path, self.REPO_ROOT, cargo=cargo
             )
             self.assertEqual(
                 completed.returncode,
@@ -1422,23 +1362,8 @@ class StrategySimulationTests(unittest.TestCase):
             )
             shutil.copyfile(expected_strategy_path, tmp_path / "strategy.json")
 
-            completed = subprocess.run(
-                [
-                    cargo,
-                    "run",
-                    "-q",
-                    "-p",
-                    "algo-mm-runtime",
-                    "--bin",
-                    "strategy_simulation",
-                    "--",
-                    "--config",
-                    str(config_path),
-                ],
-                cwd=self.REPO_ROOT,
-                text=True,
-                capture_output=True,
-                check=False,
+            completed = run_strategy_simulation_binary(
+                config_path, self.REPO_ROOT, cargo=cargo
             )
             self.assertEqual(
                 completed.returncode,
@@ -1531,23 +1456,8 @@ class StrategySimulationTests(unittest.TestCase):
             )
             shutil.copyfile(expected_strategy_path, tmp_path / "strategy.json")
 
-            completed = subprocess.run(
-                [
-                    cargo,
-                    "run",
-                    "-q",
-                    "-p",
-                    "algo-mm-runtime",
-                    "--bin",
-                    "strategy_simulation",
-                    "--",
-                    "--config",
-                    str(config_path),
-                ],
-                cwd=self.REPO_ROOT,
-                text=True,
-                capture_output=True,
-                check=False,
+            completed = run_strategy_simulation_binary(
+                config_path, self.REPO_ROOT, cargo=cargo
             )
             self.assertEqual(
                 completed.returncode,
@@ -1642,23 +1552,8 @@ class StrategySimulationTests(unittest.TestCase):
             )
             shutil.copyfile(expected_strategy_path, tmp_path / "strategy.json")
 
-            completed = subprocess.run(
-                [
-                    cargo,
-                    "run",
-                    "-q",
-                    "-p",
-                    "algo-mm-runtime",
-                    "--bin",
-                    "strategy_simulation",
-                    "--",
-                    "--config",
-                    str(config_path),
-                ],
-                cwd=self.REPO_ROOT,
-                text=True,
-                capture_output=True,
-                check=False,
+            completed = run_strategy_simulation_binary(
+                config_path, self.REPO_ROOT, cargo=cargo
             )
             self.assertEqual(
                 completed.returncode,
@@ -1753,23 +1648,8 @@ class StrategySimulationTests(unittest.TestCase):
             )
             shutil.copyfile(expected_strategy_path, tmp_path / "strategy.json")
 
-            completed = subprocess.run(
-                [
-                    cargo,
-                    "run",
-                    "-q",
-                    "-p",
-                    "algo-mm-runtime",
-                    "--bin",
-                    "strategy_simulation",
-                    "--",
-                    "--config",
-                    str(config_path),
-                ],
-                cwd=self.REPO_ROOT,
-                text=True,
-                capture_output=True,
-                check=False,
+            completed = run_strategy_simulation_binary(
+                config_path, self.REPO_ROOT, cargo=cargo
             )
             self.assertEqual(
                 completed.returncode,
@@ -1955,23 +1835,8 @@ class StrategySimulationTests(unittest.TestCase):
             )
             shutil.copyfile(expected_strategy_path, tmp_path / "strategy.json")
 
-            completed = subprocess.run(
-                [
-                    cargo,
-                    "run",
-                    "-q",
-                    "-p",
-                    "algo-mm-runtime",
-                    "--bin",
-                    "strategy_simulation",
-                    "--",
-                    "--config",
-                    str(config_path),
-                ],
-                cwd=self.REPO_ROOT,
-                text=True,
-                capture_output=True,
-                check=False,
+            completed = run_strategy_simulation_binary(
+                config_path, self.REPO_ROOT, cargo=cargo
             )
 
             self.assertNotEqual(completed.returncode, 0)

@@ -171,27 +171,8 @@ class StrategySimulationBatch:
         config_path.parent.mkdir(parents=True, exist_ok=True)
         config_path.write_text(self.to_json(), encoding="utf-8")
 
-        run_env = os.environ.copy()
-        if env is not None:
-            run_env.update(env)
-        completed = subprocess.run(
-            [
-                cargo,
-                "run",
-                "-q",
-                "-p",
-                "algo-mm-runtime",
-                "--bin",
-                "strategy_simulation",
-                "--",
-                "--config",
-                str(config_path),
-            ],
-            cwd=repo_root,
-            env=run_env,
-            text=True,
-            capture_output=True,
-            check=False,
+        completed = run_strategy_simulation_binary(
+            config_path, repo_root, cargo=cargo, env=env
         )
         if completed.returncode != 0:
             raise RuntimeError(
@@ -289,27 +270,8 @@ class StrategySimulation:
         )
         config_path.write_text(self.to_json(), encoding="utf-8")
 
-        run_env = os.environ.copy()
-        if env is not None:
-            run_env.update(env)
-        completed = subprocess.run(
-            [
-                cargo,
-                "run",
-                "-q",
-                "-p",
-                "algo-mm-runtime",
-                "--bin",
-                "strategy_simulation",
-                "--",
-                "--config",
-                str(config_path),
-            ],
-            cwd=repo_root,
-            env=run_env,
-            text=True,
-            capture_output=True,
-            check=False,
+        completed = run_strategy_simulation_binary(
+            config_path, repo_root, cargo=cargo, env=env
         )
         if completed.returncode != 0:
             raise RuntimeError(
@@ -342,3 +304,36 @@ def _add_simulator_payload(
     if not simulators:
         raise ValueError("simulation requires at least one simulator")
     payload["simulators"] = [item.to_dict() for item in simulators]
+
+
+def run_strategy_simulation_binary(
+    config_path: Path,
+    repo_root: Path,
+    *,
+    cargo: str = "cargo",
+    env: Mapping[str, str] | None = None,
+) -> subprocess.CompletedProcess[str]:
+    """Run the `strategy_simulation` binary on a config file without raising on
+    failure; the caller checks `returncode`."""
+    run_env = os.environ.copy()
+    if env is not None:
+        run_env.update(env)
+    return subprocess.run(
+        [
+            cargo,
+            "run",
+            "-q",
+            "-p",
+            "algo-mm-runtime",
+            "--bin",
+            "strategy_simulation",
+            "--",
+            "--config",
+            str(config_path),
+        ],
+        cwd=repo_root,
+        env=run_env,
+        text=True,
+        capture_output=True,
+        check=False,
+    )
