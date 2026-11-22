@@ -196,7 +196,9 @@ pub(crate) fn fake_nats() -> (String, Latencies) {
             };
             let length: usize = rest.split_whitespace().last().unwrap().parse().unwrap();
             let mut payload = vec![0; length + 2];
-            reader.read_exact(&mut payload).unwrap();
+            if reader.read_exact(&mut payload).is_err() {
+                return;
+            }
             let read_ns = chrono::Utc::now().timestamp_nanos_opt().unwrap();
             let envelope: JsonValue = serde_json::from_slice(&payload[..length]).unwrap();
             let field = |name: &str| envelope[name].as_i64().unwrap();
