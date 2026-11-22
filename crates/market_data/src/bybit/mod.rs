@@ -15,8 +15,8 @@ use crate::level_events::{ArchivedTradeSide, Level, LevelPayload, TradeExtra};
 use crate::live_publish::{BestEffortNatsPublisher, LiveEnvelopeMeta, new_publisher_session_id};
 use crate::recorded_instruments::RECORDED_INSTRUMENTS_ENV;
 use crate::recorder_common::{
-    IMAGE_TICK, ShutdownSignal, json_scalar_to_string, next_image_ns, now_timestamp_ns,
-    optional_long_value, parse_decimal_f64, timestamp_ms_to_ns,
+    IMAGE_TICK, ShutdownSignal, WsStr, json_scalar_to_string, next_image_ns, now_timestamp_ns,
+    optional_long_value, parse_decimal_f64, raw_bool, raw_field, raw_str, timestamp_ms_to_ns,
 };
 use crate::rotating_writer::{RotatingAvroWriter, RotatingWriterSpec};
 use algo_mm_core::Side;
@@ -28,7 +28,7 @@ use dotenvy::dotenv;
 use futures_util::{Sink, SinkExt, StreamExt, future::try_join_all};
 use merged_book::{DepthMessage, MergedBook, MergedUpdate};
 use serde::Deserialize;
-use serde_json::{Value as JsonValue, json};
+use serde_json::{Value as JsonValue, json, value::RawValue};
 use std::{collections::HashMap, path::PathBuf};
 use tokio::time::{Duration, Instant, interval, sleep_until};
 use tokio_tungstenite::{
@@ -364,32 +364,32 @@ impl CategoryApp {
         Ok(())
     }
 
+    /// Route on a few fields read without building the message, then
+    /// decode the message straight from its text.
     fn handle_text(&mut self, text: &str, received_timestamp_ns: i64) -> Result<()> {
-        let message: JsonValue =
+        let route: WsRoute =
             serde_json::from_str(text).with_context(|| format!("bad Bybit message {text}"))?;
-        if let Some(success) = message.get("success").and_then(JsonValue::as_bool)
-            && !success
-        {
+        if route.success.and_then(raw_bool) == Some(false) {
             bail!("Bybit websocket command failed: {text}");
         }
-        if message.get("op").is_some() {
+        if route.op.is_some() {
             return Ok(());
         }
-        let Some(topic) = message.get("topic").and_then(JsonValue::as_str) else {
+        let Some(topic) = route.topic.and_then(raw_str) else {
             return Ok(());
         };
         if topic.starts_with("orderbook.") {
-            self.handle_orderbook(message, received_timestamp_ns)
+            self.handle_orderbook(text, received_timestamp_ns)
         } else if topic.starts_with("publicTrade.") {
-            self.handle_trades(message, received_timestamp_ns)
+            self.handle_trades(text, received_timestamp_ns)
         } else {
             Ok(())
         }
     }
 
-    fn handle_orderbook(&mut self, message: JsonValue, received_timestamp_ns: i64) -> Result<()> {
+    fn handle_orderbook(&mut self, text: &str, received_timestamp_ns: i64) -> Result<()> {
         let message: WsOrderbookMessage =
-            serde_json::from_value(message).context("failed to decode Bybit orderbook message")?;
+            serde_json::from_str(text).context("failed to decode Bybit orderbook message")?;
         let symbol = normalize_symbol(&message.data.symbol);
         let Some(market) = self.markets.get_mut(&symbol) else {
             return Ok(());
@@ -447,9 +447,9 @@ impl CategoryApp {
         })
     }
 
-    fn handle_trades(&mut self, message: JsonValue, received_timestamp_ns: i64) -> Result<()> {
+    fn handle_trades(&mut self, text: &str, received_timestamp_ns: i64) -> Result<()> {
         let message: WsTradeMessage =
-            serde_json::from_value(message).context("failed to decode Bybit trade message")?;
+            serde_json::from_str(text).context("failed to decode Bybit trade message")?;
         for trade in message.data {
             let symbol = normalize_symbol(&trade.symbol);
             let Some(market) = self.markets.get_mut(&symbol) else {
@@ -620,25 +620,37 @@ impl TradeExtra for BybitTradeExtra {
     }
 }
 
+/// The fields a message is routed on, each `Some` when present.
 #[derive(Deserialize)]
-struct WsOrderbookMessage {
+struct WsRoute<'a> {
+    #[serde(default, borrow, deserialize_with = "raw_field")]
+    success: Option<&'a RawValue>,
+    #[serde(default, borrow, deserialize_with = "raw_field")]
+    op: Option<&'a RawValue>,
+    #[serde(default, borrow, deserialize_with = "raw_field")]
+    topic: Option<&'a RawValue>,
+}
+
+#[derive(Deserialize)]
+struct WsOrderbookMessage<'a> {
     topic: String,
     #[serde(rename = "type")]
     message_type: String,
     ts: i64,
     #[serde(default)]
     cts: Option<i64>,
-    data: WsOrderbookData,
+    #[serde(borrow)]
+    data: WsOrderbookData<'a>,
 }
 
 #[derive(Deserialize)]
-struct WsOrderbookData {
+struct WsOrderbookData<'a> {
     #[serde(rename = "s")]
     symbol: String,
-    #[serde(rename = "b", default)]
-    bids: Vec<[String; 2]>,
-    #[serde(rename = "a", default)]
-    asks: Vec<[String; 2]>,
+    #[serde(rename = "b", default, borrow)]
+    bids: Vec<[WsStr<'a>; 2]>,
+    #[serde(rename = "a", default, borrow)]
+    asks: Vec<[WsStr<'a>; 2]>,
     #[serde(rename = "u", default)]
     update_id: Option<i64>,
     #[serde(default)]
@@ -713,7 +725,7 @@ fn new_background(
     )
 }
 
-fn levels_from_ws(values: Vec<[String; 2]>, field: &str) -> Result<Vec<Level>> {
+fn levels_from_ws(values: Vec<[WsStr<'_>; 2]>, field: &str) -> Result<Vec<Level>> {
     values
         .into_iter()
         .map(|[price, size]| {

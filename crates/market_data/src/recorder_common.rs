@@ -8,8 +8,9 @@ use algo_mm_core::Side;
 use anyhow::{Context, Result, anyhow, bail, ensure};
 use apache_avro::{Codec, ZstandardSettings, types::Value};
 use chrono::Utc;
-use serde_json::Value as JsonValue;
-use std::{collections::HashSet, env, time::Duration};
+use serde::de::{self, Deserialize, Deserializer, Visitor};
+use serde_json::{Value as JsonValue, value::RawValue};
+use std::{borrow::Cow, collections::HashSet, env, fmt, time::Duration};
 use tokio::signal::unix::{Signal, SignalKind, signal};
 
 /// SIGINT or SIGTERM, the ways a recorder is asked to stop: systemd stops
@@ -236,6 +237,72 @@ pub(crate) fn side_avro_enum(side: Side) -> Value {
         Side::Buy => Value::Enum(1, "Buy".to_string()),
         Side::Sell => Value::Enum(2, "Sell".to_string()),
     }
+}
+
+/// A JSON string borrowed from the message when it has no escapes, as a
+/// venue's prices, sizes, and topics never do. Deserializing a message
+/// straight from its text into these, rather than through a
+/// `serde_json::Value` into `String`s, spares two allocations per book level.
+pub(crate) struct WsStr<'a>(pub Cow<'a, str>);
+
+impl std::ops::Deref for WsStr<'_> {
+    type Target = str;
+
+    fn deref(&self) -> &str {
+        &self.0
+    }
+}
+
+impl<'de: 'a, 'a> Deserialize<'de> for WsStr<'a> {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        struct WsStrVisitor;
+
+        impl<'de> Visitor<'de> for WsStrVisitor {
+            type Value = WsStr<'de>;
+
+            fn expecting(&self, formatter: &mut fmt::Formatter) -> fmt::Result {
+                formatter.write_str("a string")
+            }
+
+            fn visit_borrowed_str<E: de::Error>(self, value: &'de str) -> Result<Self::Value, E> {
+                Ok(WsStr(Cow::Borrowed(value)))
+            }
+
+            fn visit_str<E: de::Error>(self, value: &str) -> Result<Self::Value, E> {
+                Ok(WsStr(Cow::Owned(value.to_owned())))
+            }
+
+            fn visit_string<E: de::Error>(self, value: String) -> Result<Self::Value, E> {
+                Ok(WsStr(Cow::Owned(value)))
+            }
+        }
+
+        deserializer.deserialize_str(WsStrVisitor)
+    }
+}
+
+/// A field's raw JSON, `Some` whenever the key is present, `null` included,
+/// as `serde_json::Value::get` reports it. Use with `#[serde(default, borrow,
+/// deserialize_with = "raw_field")]` to route a message on a few fields
+/// without building it.
+pub(crate) fn raw_field<'de, D: Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Option<&'de RawValue>, D::Error> {
+    <&RawValue>::deserialize(deserializer).map(Some)
+}
+
+/// A raw field as `Value::as_str` reads it: the string, or `None` for any
+/// other JSON value.
+pub(crate) fn raw_str(value: &RawValue) -> Option<Cow<'_, str>> {
+    serde_json::from_str::<&str>(value.get())
+        .map(Cow::Borrowed)
+        .or_else(|_| serde_json::from_str::<String>(value.get()).map(Cow::Owned))
+        .ok()
+}
+
+/// A raw field as `Value::as_bool` reads it.
+pub(crate) fn raw_bool(value: &RawValue) -> Option<bool> {
+    serde_json::from_str(value.get()).ok()
 }
 
 #[cfg(test)]
