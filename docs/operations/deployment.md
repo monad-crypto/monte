@@ -33,6 +33,7 @@ How the pieces fit together:
   - [Missing segment files](#missing-segment-files)
   - [Unresolved markets](#unresolved-markets)
 - [Host Deployment](#host-deployment)
+  - [Pull and rebuild](#pull-and-rebuild)
   - [Running commit](#running-commit)
 
 ## Minimal Deployment
@@ -310,6 +311,34 @@ recorder's `instruments` and backfill the range it covers.
 
 For host bootstrapping and installation, see the deployment host helpers in
 `src/algo_trading/deployment/hosts.py`.
+
+### Pull and rebuild
+
+The service user (`user` in the services config, `algo` in production) owns
+the checkout and its `target/`, and does every pull and build. Whoever SSHes
+in, root included, runs them through `sudo -u algo -H`:
+
+```sh
+sudo -u algo -H /srv/algo-mm/scripts/deployment/build-release.sh --pull
+```
+
+- `--pull` fast-forwards the checkout first; without it the script only
+  builds. Services run straight from `target/release`, and the build replaces
+  each binary under a new inode, so a running service keeps its old binary
+  until it is restarted.
+- The script refuses to run as root. A pull or build as root leaves files the
+  service user cannot replace, such as fingerprint directories under
+  `target/release/.fingerprint`, and every later build as that user fails on
+  them.
+- The service user needs only its own home: the Rust toolchain in
+  `~/.cargo` and `~/.rustup`, and the deploy key in
+  `~/.ssh/algo-trading-deploy` (the `git_ssh_command` in the host config
+  resolves `~` there), with `github.com` in `~/.ssh/known_hosts`. So an
+  operator account needs no root to rebuild, only `sudo -u algo`.
+- The helper's bootstrap creates that home if it is missing, installs the
+  toolchain there, and hands the checkout back to the service user with
+  `chown -R`. That also repairs a checkout an earlier root build left mixed.
+  The deploy key and `known_hosts` entry are installed by hand.
 
 ### Running commit
 

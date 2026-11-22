@@ -3,7 +3,9 @@ from __future__ import annotations
 import contextlib
 import io
 import json
+import os
 from pathlib import Path
+import shlex
 import subprocess
 from tempfile import TemporaryDirectory
 import unittest
@@ -15,6 +17,16 @@ from algo_trading.deployment.hosts import (
     main,
 )
 from algo_trading.deployment.services import DeploymentConfig
+
+REPO_ROOT = Path(__file__).resolve().parents[1]
+
+
+def _as_service_user(command: str, user: str = "algo") -> str:
+    """Return the command a `sudo -u <user> -H sh -c` wrapper runs."""
+    argv = shlex.split(command)
+    if argv[:6] != ["sudo", "-u", user, "-H", "sh", "-c"] or len(argv) != 7:
+        raise AssertionError(f"not run as {user}: {command}")
+    return argv[6]
 
 
 class DeploymentHostsTests(unittest.TestCase):
@@ -79,9 +91,26 @@ class DeploymentHostsTests(unittest.TestCase):
         self.assertIn("postgresql-client", bootstrap)
         self.assertIn("/data/hourly-market-stats", bootstrap)
         self.assertIn("chown -R algo:algo", bootstrap)
+        # The service user owns the checkout, even when root deploys, and the
+        # toolchain lives in that user's home, which older users may lack.
+        self.assertIn("chown -R algo:algo /srv/algo-mm", bootstrap)
+        self.assertIn(
+            'install -d -m 0750 -o algo -g algo "$(getent passwd algo | cut -d: -f6)"',
+            bootstrap,
+        )
+        self.assertIn(
+            "sudo -u algo -H sh -c "
+            + shlex.quote(
+                '(if [ ! -x "$HOME/.cargo/bin/rustup" ]; then '
+                "curl https://sh.rustup.rs -sSf | sh -s -- -y --no-modify-path "
+                "--default-toolchain 1.95.0; fi) && "
+                "($HOME/.cargo/bin/rustup toolchain install 1.95.0) && "
+                "($HOME/.cargo/bin/rustup default 1.95.0)"
+            ),
+            bootstrap,
+        )
         self.assertIn("/data/catalog", bootstrap)
         self.assertIn("/data/algo-mm-segment-spool", bootstrap)
-        self.assertIn("$HOME/.cargo/bin/rustup toolchain install 1.95.0", bootstrap)
         # NATS carries the live stream. Its config is written only while it is
         # the package's stock file, so a re-run never restarts a running server.
         self.assertIn("nats-server", bootstrap.split("apt-get install -y", 1)[1].split(")", 1)[0])
@@ -93,7 +122,7 @@ class DeploymentHostsTests(unittest.TestCase):
             bootstrap,
         )
 
-        checkout = plan.actions[1].argv[-1]
+        checkout = _as_service_user(plan.actions[1].argv[-1])
         self.assertIn("GIT_SSH_COMMAND='ssh -i ~/.ssh/algo-trading-deploy -o IdentitiesOnly=yes' git clone --branch main", checkout)
         self.assertIn("/srv/algo-mm", checkout)
         self.assertIn("git config core.sshCommand 'ssh -i ~/.ssh/algo-trading-deploy -o IdentitiesOnly=yes'", checkout)
@@ -103,14 +132,11 @@ class DeploymentHostsTests(unittest.TestCase):
         self.assertIn("deploy/production-services.json", upload)
         self.assertEqual(upload[-1], "root@203.0.113.10:/tmp/algo-mm-production-services.json")
 
-        build = plan.actions[6].argv[-1]
-        self.assertIn("cd /srv/algo-mm &&", build)
-        self.assertIn(
-            "$HOME/.cargo/bin/cargo build --release -p algo-mm-market-data "
-            "-p algo-mm-market-data-recorder -p algo-mm-market-data-backfill "
-            "-p algo-mm-signal-sampling -p algo-mm-runtime "
-            "-p algo-mm-live-viewer --bins",
+        build = _as_service_user(plan.actions[6].argv[-1])
+        self.assertEqual(
             build,
+            "cd /srv/algo-mm && ($HOME/.cargo/bin/rustup default 1.95.0) && "
+            "(scripts/deployment/build-release.sh)",
         )
 
         install = plan.actions[7].argv[-1]
@@ -272,7 +298,30 @@ class DeploymentHostsTests(unittest.TestCase):
             services_config=services,
             services_config_path="services.json",
         )
-        self.assertIn("sudo chown -R deployer:algo /srv/algo-mm", bootstrap_plan.actions[0].argv[-1])
+        self.assertIn("sudo chown -R algo:algo /srv/algo-mm", bootstrap_plan.actions[0].argv[-1])
+        _as_service_user(bootstrap_plan.actions[1].argv[-1])
+
+    def test_build_release_script_builds_every_service_binary_package(self) -> None:
+        script = REPO_ROOT / "scripts" / "deployment" / "build-release.sh"
+        text = script.read_text(encoding="utf-8")
+        for package in (
+            "algo-mm-market-data",
+            "algo-mm-market-data-recorder",
+            "algo-mm-market-data-backfill",
+            "algo-mm-signal-sampling",
+            "algo-mm-runtime",
+            "algo-mm-live-viewer",
+        ):
+            self.assertIn(f"-p {package} ", text)
+        self.assertIn("refusing to build as root", text)
+
+        if os.geteuid() == 0:
+            return  # the script refuses root before it reads its arguments
+        result = subprocess.run(
+            [str(script), "--bogus"], capture_output=True, text=True, check=False
+        )
+        self.assertEqual(result.returncode, 2, result.stderr)
+        self.assertIn("usage: build-release.sh [--pull]", result.stderr)
 
     def test_execute_host_deploy_plan_runs_each_action(self) -> None:
         services = DeploymentConfig.from_dict({"repo_path": "/srv/algo-mm"})

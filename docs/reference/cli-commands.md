@@ -394,6 +394,13 @@ PYTHONPATH=src python3 scripts/deployment/hosts.py --help
 PYTHONPATH=src python3 scripts/deployment/services.py --help
 ```
 
+Pull and rebuild the release binaries on a host, as the service user (see
+[Pull and rebuild](../operations/deployment.md#pull-and-rebuild)):
+
+```sh
+sudo -u algo -H /srv/algo-mm/scripts/deployment/build-release.sh --pull
+```
+
 Check that a runtime config and strategy assemble into a strategy process
 without connecting to a venue (`--validate-only` only parses the config):
 

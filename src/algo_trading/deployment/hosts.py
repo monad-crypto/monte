@@ -16,6 +16,8 @@ DEFAULT_REMOTE_SERVICES_CONFIG = "/etc/algo-mm/production-services.json"
 DEFAULT_REMOTE_RCLONE_CONFIG = "/etc/algo-mm/rclone.conf"
 DEFAULT_BUNDLE_DIR = "/tmp/algo-mm-production-services"
 DEFAULT_RUST_TOOLCHAIN = "1.95.0"
+# Builds the release binaries services run; see the script for why it refuses root.
+BUILD_RELEASE_SCRIPT = "scripts/deployment/build-release.sh"
 DEFAULT_PACKAGES = (
     "build-essential",
     "ca-certificates",
@@ -28,6 +30,7 @@ DEFAULT_PACKAGES = (
     "postgresql-client",
     "python3",
     "rclone",
+    "sudo",
 )
 
 NATS_SERVER_CONF_PATH = "/etc/nats-server.conf"
@@ -176,7 +179,7 @@ def build_host_deploy_plan(
             _ssh_action(
                 host_config,
                 "checkout algo-mm repository",
-                _repo_checkout_command(host_config, repo_path),
+                _repo_checkout_command(host_config, services_config, repo_path),
             )
         )
 
@@ -232,7 +235,9 @@ def build_host_deploy_plan(
             _ssh_action(
                 host_config,
                 "build release binaries",
-                _build_release_command(repo_path, host_config.rust_toolchain),
+                _build_release_command(
+                    services_config, repo_path, host_config.rust_toolchain
+                ),
             )
         )
 
@@ -311,8 +316,9 @@ def _bootstrap_command(
             f"{shlex.quote(services_config.user)}:{shlex.quote(services_config.group)} "
             f"{writable_dirs}"
         ),
+        _service_user_home_command(become, services_config),
         _repo_owner_command(host_config, services_config, repo_path),
-        _rustup_command(host_config.rust_toolchain),
+        _as_service_user(services_config, _rustup_command(host_config.rust_toolchain)),
         _nats_server_command(become),
     ]
     return _join_remote_commands(commands)
@@ -333,30 +339,60 @@ def _nats_server_command(become: str) -> str:
     )
 
 
-def _repo_checkout_command(host_config: HostDeployConfig, repo_path: str) -> str:
+def _as_service_user(services_config: DeploymentConfig, command: str) -> str:
+    """Run `command` as the service user, with that user's HOME.
+
+    The service user owns the checkout, its `target/`, the Rust toolchain,
+    and the deploy key, so a pull or build by whoever SSHed in, root
+    included, never leaves files only root can replace.
+    """
+    return (
+        f"sudo -u {shlex.quote(services_config.user)} -H "
+        f"sh -c {shlex.quote(command)}"
+    )
+
+
+def _service_user_home_command(become: str, services_config: DeploymentConfig) -> str:
+    # `useradd --create-home` makes it for a new user; an older one may lack it.
+    user = shlex.quote(services_config.user)
+    group = shlex.quote(services_config.group)
+    return (
+        f'{become}install -d -m 0750 -o {user} -g {group} '
+        f'"$(getent passwd {user} | cut -d: -f6)"'
+    )
+
+
+def _repo_checkout_command(
+    host_config: HostDeployConfig,
+    services_config: DeploymentConfig,
+    repo_path: str,
+) -> str:
     if host_config.repo_url is None:
         raise ValueError("repo_url is required for checkout")
     repo_url = shlex.quote(host_config.repo_url)
     repo_path_q = shlex.quote(repo_path)
     branch = shlex.quote(host_config.branch)
     git = _git_command(host_config)
-    return _join_remote_commands(
-        [
-            (
-                f"if [ ! -d {repo_path_q}/.git ]; then "
-                f"{git} clone --branch {branch} {repo_url} {repo_path_q}; "
-                f"else cd {repo_path_q} && {git} fetch origin {branch} "
-                f"&& git checkout {branch} && {git} pull --ff-only origin {branch}; "
-                "fi"
-            ),
-            f"cd {repo_path_q} && git remote set-url origin {repo_url}",
-            (
-                f"cd {repo_path_q} && git config core.sshCommand "
-                f"{shlex.quote(host_config.git_ssh_command)}"
-                if host_config.git_ssh_command
-                else "true"
-            ),
-        ]
+    return _as_service_user(
+        services_config,
+        _join_remote_commands(
+            [
+                (
+                    f"if [ ! -d {repo_path_q}/.git ]; then "
+                    f"{git} clone --branch {branch} {repo_url} {repo_path_q}; "
+                    f"else cd {repo_path_q} && {git} fetch origin {branch} "
+                    f"&& git checkout {branch} && {git} pull --ff-only origin {branch}; "
+                    "fi"
+                ),
+                f"cd {repo_path_q} && git remote set-url origin {repo_url}",
+                (
+                    f"cd {repo_path_q} && git config core.sshCommand "
+                    f"{shlex.quote(host_config.git_ssh_command)}"
+                    if host_config.git_ssh_command
+                    else "true"
+                ),
+            ]
+        ),
     )
 
 
@@ -365,29 +401,30 @@ def _repo_owner_command(
     services_config: DeploymentConfig,
     repo_path: str,
 ) -> str:
-    if host_config.ssh_user == "root":
-        return "true"
+    # Also hands back anything an earlier pull or build as root left behind.
     return (
         f"{host_config.become_prefix()}chown -R "
-        f"{shlex.quote(host_config.ssh_user)}:{shlex.quote(services_config.group)} "
+        f"{shlex.quote(services_config.user)}:{shlex.quote(services_config.group)} "
         f"{shlex.quote(repo_path)}"
     )
 
 
-def _build_release_command(repo_path: str, rust_toolchain: str) -> str:
+def _build_release_command(
+    services_config: DeploymentConfig,
+    repo_path: str,
+    rust_toolchain: str,
+) -> str:
     repo_path_q = shlex.quote(repo_path)
     toolchain = shlex.quote(rust_toolchain)
-    return _join_remote_commands_in_dir(
-        repo_path_q,
-        [
-            f"$HOME/.cargo/bin/rustup default {toolchain}",
-            (
-                "$HOME/.cargo/bin/cargo build --release "
-                "-p algo-mm-market-data -p algo-mm-market-data-recorder "
-                "-p algo-mm-market-data-backfill -p algo-mm-signal-sampling "
-                "-p algo-mm-runtime -p algo-mm-live-viewer --bins"
-            ),
-        ],
+    return _as_service_user(
+        services_config,
+        _join_remote_commands_in_dir(
+            repo_path_q,
+            [
+                f"$HOME/.cargo/bin/rustup default {toolchain}",
+                BUILD_RELEASE_SCRIPT,
+            ],
+        ),
     )
 
 
@@ -552,8 +589,8 @@ def _rustup_command(rust_toolchain: str) -> str:
     return _join_remote_commands(
         [
             (
-                "if ! command -v rustup >/dev/null 2>&1; then "
-                "curl https://sh.rustup.rs -sSf | sh -s -- -y "
+                'if [ ! -x "$HOME/.cargo/bin/rustup" ]; then '
+                "curl https://sh.rustup.rs -sSf | sh -s -- -y --no-modify-path "
                 f"--default-toolchain {toolchain}; "
                 "fi"
             ),
