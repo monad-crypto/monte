@@ -584,7 +584,7 @@ pub fn discover_avro_files_at_or_before(
     Ok(files.into_iter().map(|window| window.path).collect())
 }
 
-fn last_avro_timestamp_ns(path: &Path, timestamp_fields: &[&str]) -> Result<Option<i64>> {
+pub fn last_avro_timestamp_ns(path: &Path, timestamp_fields: &[&str]) -> Result<Option<i64>> {
     let file = File::open(path).with_context(|| format!("failed to open {}", path.display()))?;
     let reader = Reader::new(file).with_context(|| format!("failed to read {}", path.display()))?;
     let mut last_timestamp_ns = None;
@@ -594,6 +594,21 @@ fn last_avro_timestamp_ns(path: &Path, timestamp_fields: &[&str]) -> Result<Opti
         last_timestamp_ns = Some(timestamp_field(fields, timestamp_fields)?);
     }
     Ok(last_timestamp_ns)
+}
+
+/// Returns the timestamp of the first row of an Avro file, or `None` if it has no rows.
+pub fn first_avro_timestamp_ns(path: &Path, timestamp_fields: &[&str]) -> Result<Option<i64>> {
+    let file = File::open(path).with_context(|| format!("failed to open {}", path.display()))?;
+    let mut reader =
+        Reader::new(file).with_context(|| format!("failed to read {}", path.display()))?;
+    let Some(value) = reader.next() else {
+        return Ok(None);
+    };
+    let value = value.with_context(|| format!("failed to decode {}", path.display()))?;
+    Ok(Some(timestamp_field(
+        record_fields(&value)?,
+        timestamp_fields,
+    )?))
 }
 
 fn timestamp_field(fields: &[(String, AvroValue)], timestamp_fields: &[&str]) -> Result<i64> {
@@ -623,7 +638,7 @@ fn finalized_avro_file_path(path: &Path, start_ns: i64, stop_ns: i64) -> Result<
     Ok(parent.join(format!("{start_ns}_{stop_ns}.avro")))
 }
 
-fn parse_avro_file_name(path: &Path) -> Option<AvroFileWindow> {
+pub fn parse_avro_file_name(path: &Path) -> Option<AvroFileWindow> {
     if path.extension().and_then(|extension| extension.to_str()) != Some("avro") {
         return None;
     }

@@ -1,14 +1,13 @@
 use algo_mm_market_data::avro_files::{
-    ROW_TIMESTAMP_FIELDS, finalize_avro_file, recover_unfinalized_avro_file,
+    AvroFileWindow, ROW_TIMESTAMP_FIELDS, finalize_avro_file, first_avro_timestamp_ns,
+    last_avro_timestamp_ns, parse_avro_file_name, recover_unfinalized_avro_file,
 };
 use algo_mm_market_data::recorder_common::{AvroCodecChoice, env_var_any};
 use anyhow::{Context, Result, bail};
-use apache_avro::{Reader, types::Value as AvroValue};
 use dotenvy::dotenv;
 use std::{
     collections::HashSet,
-    env,
-    fs::{self, File},
+    env, fs,
     path::{Path, PathBuf},
 };
 
@@ -23,7 +22,7 @@ fn main() -> Result<()> {
             stats.skipped_open += 1;
             continue;
         }
-        let Some(name) = AvroName::parse(&path) else {
+        let Some(name) = parse_avro_file_name(&path) else {
             stats.skipped_name += 1;
             continue;
         };
@@ -92,7 +91,7 @@ fn main() -> Result<()> {
 /// keeping its readable rows when the last block is torn. Files already named
 /// for a stop are left alone, so registered and uploaded segments are never
 /// renamed. A file that cannot be recovered is reported and skipped.
-fn recover(path: &Path, name: &AvroName, args: &Args, stats: &mut Stats) {
+fn recover(path: &Path, name: &AvroFileWindow, args: &Args, stats: &mut Stats) {
     if name.stop_ns.is_some() {
         stats.already_final += 1;
         return;
@@ -203,37 +202,16 @@ struct Stats {
     failed: usize,
 }
 
-struct AvroName {
-    start_ns: i64,
-    stop_ns: Option<i64>,
-}
-
-impl AvroName {
-    fn parse(path: &Path) -> Option<Self> {
-        if path.extension().and_then(|extension| extension.to_str()) != Some("avro") {
-            return None;
-        }
-        let stem = path.file_stem()?.to_str()?;
-        let (start, stop) = match stem.split_once('_') {
-            Some((start, stop)) => (start, Some(stop)),
-            None => (stem, None),
-        };
-        Some(Self {
-            start_ns: start.parse().ok()?,
-            stop_ns: stop.map(str::parse).transpose().ok()?,
-        })
-    }
-}
-
 fn target_path(
     path: &Path,
-    name: &AvroName,
+    name: &AvroFileWindow,
     mode: Mode,
     stats: &mut Stats,
 ) -> Result<Option<PathBuf>> {
     match mode {
         Mode::StopFromLastRecord => {
-            let Some(last_timestamp_ns) = last_avro_timestamp_ns(path)? else {
+            let Some(last_timestamp_ns) = last_avro_timestamp_ns(path, ROW_TIMESTAMP_FIELDS)?
+            else {
                 stats.skipped_empty += 1;
                 return Ok(None);
             };
@@ -247,7 +225,8 @@ fn target_path(
                 stats.skipped_missing_stop += 1;
                 return Ok(None);
             };
-            let Some(first_timestamp_ns) = first_avro_timestamp_ns(path)? else {
+            let Some(first_timestamp_ns) = first_avro_timestamp_ns(path, ROW_TIMESTAMP_FIELDS)?
+            else {
                 stats.skipped_empty += 1;
                 return Ok(None);
             };
@@ -288,50 +267,6 @@ fn avro_files(root: &Path) -> Result<Vec<PathBuf>> {
     }
     files.sort();
     Ok(files)
-}
-
-fn last_avro_timestamp_ns(path: &Path) -> Result<Option<i64>> {
-    let file = File::open(path).with_context(|| format!("failed to open {}", path.display()))?;
-    let reader = Reader::new(file).with_context(|| format!("failed to read {}", path.display()))?;
-    let mut last_timestamp_ns = None;
-    for value in reader {
-        let value = value.with_context(|| format!("failed to decode {}", path.display()))?;
-        let fields = record_fields(&value)?;
-        last_timestamp_ns = Some(timestamp_field(fields)?);
-    }
-    Ok(last_timestamp_ns)
-}
-
-fn first_avro_timestamp_ns(path: &Path) -> Result<Option<i64>> {
-    let file = File::open(path).with_context(|| format!("failed to open {}", path.display()))?;
-    let mut reader =
-        Reader::new(file).with_context(|| format!("failed to read {}", path.display()))?;
-    let Some(value) = reader.next() else {
-        return Ok(None);
-    };
-    let value = value.with_context(|| format!("failed to decode {}", path.display()))?;
-    let fields = record_fields(&value)?;
-    Ok(Some(timestamp_field(fields)?))
-}
-
-fn timestamp_field(fields: &[(String, AvroValue)]) -> Result<i64> {
-    for name in ROW_TIMESTAMP_FIELDS {
-        let Some((_, value)) = fields.iter().find(|(field_name, _)| field_name == name) else {
-            continue;
-        };
-        return match value {
-            AvroValue::Long(value) => Ok(*value),
-            other => bail!("field {name} expected long timestamp, got {other:?}"),
-        };
-    }
-    bail!("record has none of timestamp fields {ROW_TIMESTAMP_FIELDS:?}")
-}
-
-fn record_fields(value: &AvroValue) -> Result<&[(String, AvroValue)]> {
-    match value {
-        AvroValue::Record(fields) => Ok(fields),
-        other => bail!("expected record, got {other:?}"),
-    }
 }
 
 fn read_skip_open_list(path: PathBuf) -> Result<HashSet<PathBuf>> {
