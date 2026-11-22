@@ -3,7 +3,10 @@
 
 use super::book::Precision;
 use crate::recorded_instruments::load_recorded;
-use crate::recorder_common::{AvroCodecChoice, env_var_any, parse_segment_duration_env};
+use crate::recorder_common::{
+    AvroCodecChoice, env_var_any, market_data_root_env, parse_segment_duration_env, rest_client,
+    run_seconds_env,
+};
 use algo_mm_venues::kraken::{self, MarketDefinition};
 use anyhow::{Context, Result, anyhow, bail, ensure};
 use serde::Deserialize;
@@ -40,17 +43,8 @@ impl Config {
             env_var_any(&["KRAKEN_WS_URL", "WS_URL"]).unwrap_or_else(|| DEFAULT_WS_URL.to_string());
         let rest_url = env_var_any(&["KRAKEN_REST_URL"])
             .unwrap_or_else(|| kraken::DEFAULT_REST_URL.to_string());
-        let market_data_root = env_var_any(&["MARKET_DATA_ROOT", "DATA_DIR"])
-            .map(PathBuf::from)
-            .unwrap_or_else(|| PathBuf::from("data"));
-        let run_seconds = env::var("RUN_SECONDS")
-            .or_else(|_| env::var("CAPTURE_SECONDS"))
-            .ok()
-            .map(|value| {
-                let secs: u64 = value.parse().context("invalid RUN_SECONDS")?;
-                Ok::<Duration, anyhow::Error>(Duration::from_secs(secs))
-            })
-            .transpose()?;
+        let market_data_root = market_data_root_env();
+        let run_seconds = run_seconds_env()?;
         let book_depth = env::var("KRAKEN_BOOK_DEPTH")
             .ok()
             .map(|value| value.parse::<usize>().context("invalid KRAKEN_BOOK_DEPTH"))
@@ -59,10 +53,7 @@ impl Config {
         if !BOOK_DEPTHS.contains(&book_depth) {
             bail!("Kraken book depth {book_depth} is not one of {BOOK_DEPTHS:?}");
         }
-        let http = reqwest::Client::builder()
-            .timeout(std::time::Duration::from_secs(30))
-            .build()
-            .context("failed to build the Kraken REST client")?;
+        let http = rest_client("the Kraken REST client")?;
         let markets = kraken::fetch_definitions(&http, &rest_url, &pairs)
             .await
             .map_err(|error| anyhow!(error))

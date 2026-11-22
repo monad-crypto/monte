@@ -6,8 +6,9 @@ use crate::live_publish::{
 };
 use crate::recorded_instruments::{RECORDED_INSTRUMENTS_ENV, load_recorded};
 use crate::recorder_common::{
-    AvroCodecChoice, ShutdownSignal, WsLevel, env_var_any, now_timestamp_ns, optional_long_value,
-    parse_decimal_f64, parse_segment_duration_env, raw_field, raw_str,
+    AvroCodecChoice, ShutdownSignal, WsLevel, env_var_any, initial_lookback_env,
+    market_data_root_env, now_timestamp_ns, optional_long_value, parse_decimal_f64,
+    parse_segment_duration_env, raw_field, raw_str, rest_client, run_seconds_env,
 };
 use crate::rotating_writer::{RotatingAvroWriter, RotatingWriterSpec};
 use algo_mm_core::Side;
@@ -18,7 +19,7 @@ use dotenvy::dotenv;
 use futures_util::{Sink, SinkExt, StreamExt, future::try_join_all};
 use serde::Deserialize;
 use serde_json::{Value as JsonValue, json, value::RawValue};
-use std::{collections::HashMap, env, path::PathBuf};
+use std::{collections::HashMap, path::PathBuf};
 use tokio::time::{Duration, Instant, interval, sleep_until};
 use tokio_tungstenite::{
     connect_async,
@@ -466,36 +467,17 @@ impl Config {
             env_var_any(&["OKX_WS_URL", "WS_URL"]).unwrap_or_else(|| DEFAULT_WS_URL.to_string());
         let rest_url =
             env_var_any(&["OKX_REST_URL"]).unwrap_or_else(|| okx::DEFAULT_REST_URL.to_string());
-        let market_data_root = env_var_any(&["MARKET_DATA_ROOT", "DATA_DIR"])
-            .map(PathBuf::from)
-            .unwrap_or_else(|| PathBuf::from("data"));
+        let market_data_root = market_data_root_env();
         let data_dir = market_data_root.join(OKX_DATA_DIR_NAME);
-        let run_seconds = env::var("RUN_SECONDS")
-            .or_else(|_| env::var("CAPTURE_SECONDS"))
-            .ok()
-            .map(|value| {
-                let secs: u64 = value.parse().context("invalid RUN_SECONDS")?;
-                Ok::<Duration, anyhow::Error>(Duration::from_secs(secs))
-            })
-            .transpose()?;
+        let run_seconds = run_seconds_env()?;
         let segment_duration = parse_segment_duration_env()?;
         let avro_codec = AvroCodecChoice::from_env()?;
-        let initial_lookback = env::var("INITIAL_LOOKBACK_SECONDS")
-            .ok()
-            .map(|value| {
-                let secs: u64 = value.parse().context("invalid INITIAL_LOOKBACK_SECONDS")?;
-                Ok::<Duration, anyhow::Error>(Duration::from_secs(secs))
-            })
-            .transpose()?
-            .unwrap_or_else(|| Duration::from_secs(5));
+        let initial_lookback = initial_lookback_env()?;
         let book_channel = env_var_any(&["OKX_BOOK_CHANNEL", "BOOK_CHANNEL"])
             .map(|value| parse_book_channel(&value))
             .transpose()?
             .unwrap_or_else(|| DEFAULT_BOOK_CHANNEL.to_string());
-        let http = reqwest::Client::builder()
-            .timeout(std::time::Duration::from_secs(30))
-            .build()
-            .context("failed to build the OKX REST client")?;
+        let http = rest_client("the OKX REST client")?;
         let definitions = okx::fetch_definitions(&http, &rest_url, &recorded)
             .await
             .map_err(|error| anyhow!(error))

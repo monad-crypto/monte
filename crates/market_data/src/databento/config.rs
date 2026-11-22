@@ -8,7 +8,9 @@
 //! against the historical API, which refuses a symbol it cannot resolve.
 
 use crate::recorded_instruments::load_recorded;
-use crate::recorder_common::{AvroCodecChoice, env_var_any, parse_segment_duration_env};
+use crate::recorder_common::{
+    AvroCodecChoice, env_var_any, market_data_root_env, parse_segment_duration_env, run_seconds_env,
+};
 use ::databento::dbn::{ErrorCode, ErrorMsg, RecordRef, SymbolMappingMsg};
 use algo_mm_venues::databento::{self as definitions, MarketDefinition};
 use anyhow::{Context, Result, anyhow, bail, ensure};
@@ -36,17 +38,8 @@ impl Config {
         let raw_symbols = recorded_raw_symbols()?;
         let dataset = env_var_any(&["DATABENTO_DATASET", "MARKET_DATA_DATASET"])
             .unwrap_or_else(|| definitions::DEFAULT_DATASET.to_string());
-        let market_data_root = env_var_any(&["MARKET_DATA_ROOT", "DATA_DIR"])
-            .map(PathBuf::from)
-            .unwrap_or_else(|| PathBuf::from("data"));
-        let run_seconds = env::var("RUN_SECONDS")
-            .or_else(|_| env::var("CAPTURE_SECONDS"))
-            .ok()
-            .map(|value| {
-                let secs: u64 = value.parse().context("invalid RUN_SECONDS")?;
-                Ok::<Duration, anyhow::Error>(Duration::from_secs(secs))
-            })
-            .transpose()?;
+        let market_data_root = market_data_root_env();
+        let run_seconds = run_seconds_env()?;
         let markets = definitions::define(&raw_symbols, &dataset)
             .map_err(|error| anyhow!(error))?
             .into_iter()

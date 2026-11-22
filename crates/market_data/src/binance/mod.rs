@@ -6,8 +6,9 @@ use crate::live_publish::{
 };
 use crate::recorded_instruments::{RECORDED_INSTRUMENTS_ENV, load_recorded};
 use crate::recorder_common::{
-    AvroCodecChoice, ShutdownSignal, WsStr, env_var_any, now_timestamp_ns, optional_long_value,
-    optional_value, parse_decimal_f64, parse_segment_duration_env, timestamp_ms_to_ns,
+    AvroCodecChoice, ShutdownSignal, WsStr, env_var_any, initial_lookback_env,
+    market_data_root_env, now_timestamp_ns, optional_long_value, optional_value, parse_decimal_f64,
+    parse_segment_duration_env, run_seconds_env, timestamp_ms_to_ns,
 };
 use crate::rotating_writer::{RotatingAvroWriter, RotatingWriterSpec};
 use algo_mm_core::Side;
@@ -596,28 +597,12 @@ impl Config {
         let usdm_ws_url = env_var_any(&["BINANCE_USDM_WS_URL", "BINANCE_PERP_WS_URL"])
             .or(ws_url)
             .unwrap_or_else(|| DEFAULT_USDM_WS_URL.to_string());
-        let market_data_root = env_var_any(&["MARKET_DATA_ROOT", "DATA_DIR"])
-            .map(PathBuf::from)
-            .unwrap_or_else(|| PathBuf::from("data"));
+        let market_data_root = market_data_root_env();
         let data_dir = market_data_root.join(BINANCE_DATA_DIR_NAME);
-        let run_seconds = env::var("RUN_SECONDS")
-            .or_else(|_| env::var("CAPTURE_SECONDS"))
-            .ok()
-            .map(|value| {
-                let secs: u64 = value.parse().context("invalid RUN_SECONDS")?;
-                Ok::<Duration, anyhow::Error>(Duration::from_secs(secs))
-            })
-            .transpose()?;
+        let run_seconds = run_seconds_env()?;
         let segment_duration = parse_segment_duration_env()?;
         let avro_codec = AvroCodecChoice::from_env()?;
-        let initial_lookback = env::var("INITIAL_LOOKBACK_SECONDS")
-            .ok()
-            .map(|value| {
-                let secs: u64 = value.parse().context("invalid INITIAL_LOOKBACK_SECONDS")?;
-                Ok::<Duration, anyhow::Error>(Duration::from_secs(secs))
-            })
-            .transpose()?
-            .unwrap_or_else(|| Duration::from_secs(5));
+        let initial_lookback = initial_lookback_env()?;
         let depth_levels = env::var("BINANCE_DEPTH_LEVELS")
             .ok()
             .map(|value| value.parse::<u16>().context("invalid BINANCE_DEPTH_LEVELS"))

@@ -4,7 +4,10 @@
 
 use super::merged_book::BYBIT_DEPTHS;
 use crate::recorded_instruments::load_recorded;
-use crate::recorder_common::{AvroCodecChoice, env_var_any, parse_segment_duration_env};
+use crate::recorder_common::{
+    AvroCodecChoice, env_var_any, initial_lookback_env, market_data_root_env,
+    parse_segment_duration_env, rest_client, run_seconds_env,
+};
 use algo_mm_venues::bybit;
 use anyhow::{Context, Result, anyhow, bail, ensure};
 use std::{env, path::PathBuf};
@@ -52,34 +55,15 @@ impl Config {
             .unwrap_or_else(|| DEFAULT_LINEAR_WS_URL.to_string());
         let rest_url =
             env_var_any(&["BYBIT_REST_URL"]).unwrap_or_else(|| bybit::DEFAULT_REST_URL.to_string());
-        let market_data_root = env_var_any(&["MARKET_DATA_ROOT", "DATA_DIR"])
-            .map(PathBuf::from)
-            .unwrap_or_else(|| PathBuf::from("data"));
+        let market_data_root = market_data_root_env();
         let data_dir = market_data_root.join(BYBIT_DATA_DIR_NAME);
-        let run_seconds = env::var("RUN_SECONDS")
-            .or_else(|_| env::var("CAPTURE_SECONDS"))
-            .ok()
-            .map(|value| {
-                let secs: u64 = value.parse().context("invalid RUN_SECONDS")?;
-                Ok::<Duration, anyhow::Error>(Duration::from_secs(secs))
-            })
-            .transpose()?;
+        let run_seconds = run_seconds_env()?;
         let segment_duration = parse_segment_duration_env()?;
         let avro_codec = AvroCodecChoice::from_env()?;
-        let initial_lookback = env::var("INITIAL_LOOKBACK_SECONDS")
-            .ok()
-            .map(|value| {
-                let secs: u64 = value.parse().context("invalid INITIAL_LOOKBACK_SECONDS")?;
-                Ok::<Duration, anyhow::Error>(Duration::from_secs(secs))
-            })
-            .transpose()?
-            .unwrap_or_else(|| Duration::from_secs(5));
+        let initial_lookback = initial_lookback_env()?;
         let orderbook_depths =
             orderbook_depths(env::var("BYBIT_ORDERBOOK_DEPTHS").ok().as_deref())?;
-        let http = reqwest::Client::builder()
-            .timeout(std::time::Duration::from_secs(30))
-            .build()
-            .context("failed to build the Bybit REST client")?;
+        let http = rest_client("the Bybit REST client")?;
         let markets = bybit::fetch_definitions(&http, &rest_url, &recorded)
             .await
             .map_err(|error| anyhow!(error))

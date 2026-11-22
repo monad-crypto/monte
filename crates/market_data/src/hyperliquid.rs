@@ -6,8 +6,9 @@ use crate::live_publish::{
 };
 use crate::recorded_instruments::{RECORDED_INSTRUMENTS_ENV, load_recorded};
 use crate::recorder_common::{
-    AvroCodecChoice, ShutdownSignal, WsStr, env_var_any, json_scalar_to_string, now_timestamp_ns,
-    parse_decimal_f64, parse_segment_duration_env, timestamp_ms_to_ns,
+    AvroCodecChoice, ShutdownSignal, WsStr, env_var_any, initial_lookback_env,
+    json_scalar_to_string, market_data_root_env, now_timestamp_ns, parse_decimal_f64,
+    parse_segment_duration_env, rest_client, run_seconds_env, timestamp_ms_to_ns,
 };
 use crate::rotating_writer::{RotatingAvroWriter, RotatingWriterSpec};
 use algo_mm_venues::hyperliquid::{self, MarketDefinition};
@@ -17,7 +18,7 @@ use dotenvy::dotenv;
 use futures_util::{Sink, SinkExt, StreamExt};
 use serde::Deserialize;
 use serde_json::{Value as JsonValue, json, value::RawValue};
-use std::{collections::HashMap, env, path::PathBuf};
+use std::{collections::HashMap, path::PathBuf};
 use tokio::time::{Duration, Instant, sleep_until};
 use tokio_tungstenite::{
     connect_async,
@@ -454,32 +455,13 @@ impl Config {
             .unwrap_or_else(|| DEFAULT_WS_URL.to_string());
         let info_url = env_var_any(&["HYPERLIQUID_INFO_URL"])
             .unwrap_or_else(|| hyperliquid::DEFAULT_INFO_URL.to_string());
-        let market_data_root = env_var_any(&["MARKET_DATA_ROOT", "DATA_DIR"])
-            .map(PathBuf::from)
-            .unwrap_or_else(|| PathBuf::from("data"));
+        let market_data_root = market_data_root_env();
         let data_dir = market_data_root.join(HYPERLIQUID_DATA_DIR_NAME);
-        let run_seconds = env::var("RUN_SECONDS")
-            .or_else(|_| env::var("CAPTURE_SECONDS"))
-            .ok()
-            .map(|value| {
-                let secs: u64 = value.parse().context("invalid RUN_SECONDS")?;
-                Ok::<Duration, anyhow::Error>(Duration::from_secs(secs))
-            })
-            .transpose()?;
+        let run_seconds = run_seconds_env()?;
         let segment_duration = parse_segment_duration_env()?;
         let avro_codec = AvroCodecChoice::from_env()?;
-        let initial_lookback = env::var("INITIAL_LOOKBACK_SECONDS")
-            .ok()
-            .map(|value| {
-                let secs: u64 = value.parse().context("invalid INITIAL_LOOKBACK_SECONDS")?;
-                Ok::<Duration, anyhow::Error>(Duration::from_secs(secs))
-            })
-            .transpose()?
-            .unwrap_or_else(|| Duration::from_secs(5));
-        let http = reqwest::Client::builder()
-            .timeout(std::time::Duration::from_secs(30))
-            .build()
-            .context("failed to build the Hyperliquid info client")?;
+        let initial_lookback = initial_lookback_env()?;
+        let http = rest_client("the Hyperliquid info client")?;
         let markets = hyperliquid::fetch_definitions(&http, &info_url, &coins)
             .await
             .map_err(|error| anyhow!(error))
