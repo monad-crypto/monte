@@ -69,6 +69,23 @@ impl MarketDataEngineCycle {
         }
     }
 
+    pub fn into_signal_notifications(self) -> Vec<SignalNotification> {
+        match self {
+            Self::Book {
+                signal_notifications,
+                ..
+            }
+            | Self::MultiLevelBook {
+                signal_notifications,
+                ..
+            }
+            | Self::Trade {
+                signal_notifications,
+                ..
+            } => signal_notifications,
+        }
+    }
+
     pub fn signal_notifications(&self) -> &[SignalNotification] {
         match self {
             Self::Book {
@@ -85,6 +102,19 @@ impl MarketDataEngineCycle {
             } => signal_notifications,
         }
     }
+}
+
+/// Concatenates the signal notifications of a packet's cycles, in cycle order.
+pub fn flatten_signal_notifications(cycles: Vec<MarketDataEngineCycle>) -> Vec<SignalNotification> {
+    let mut cycles = cycles.into_iter();
+    let Some(first_cycle) = cycles.next() else {
+        return Vec::new();
+    };
+    let mut notifications = first_cycle.into_signal_notifications();
+    for cycle in cycles {
+        notifications.extend(cycle.into_signal_notifications());
+    }
+    notifications
 }
 
 #[cfg(feature = "profiling")]

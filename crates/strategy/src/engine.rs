@@ -1,13 +1,13 @@
 #[cfg(feature = "profiling")]
 use crate::profile::{StrategyEngineProfile, profile_start, record_profile_counter};
 use crate::{
-    Fill, MarketDataEngine, MarketDataEngineCycle, MarketDataPacket, RuntimeBuildOptions,
-    StrategyBuildError, StrategyMetrics, StrategyRuntime, submit_reject_policy::SubmitRejectPolicy,
+    Fill, MarketDataEngine, MarketDataPacket, RuntimeBuildOptions, StrategyBuildError,
+    StrategyMetrics, StrategyRuntime, submit_reject_policy::SubmitRejectPolicy,
 };
 use algo_mm_actors::{ActorOrderEvent, ActorOrderEventKind, OrderIntent, StrategyMode};
 use algo_mm_config::{PnlMarkSignalConfig, StrategyConfig};
 use algo_mm_core::{ActorId, BookEvent, InstrumentId, SignalId, Timestamp};
-use algo_mm_engine::max_book_depth_bps_from_settings;
+use algo_mm_engine::{flatten_signal_notifications, max_book_depth_bps_from_settings};
 use algo_mm_execution::{
     LiveOrder, OrderEvent, OrderManager, OrderManagerError, OrderRequest,
     REPLACED_ORDER_GONE_REASON, actor_order_status,
@@ -1412,35 +1412,6 @@ fn actor_order_event_kind(event: &OrderEvent) -> ActorOrderEventKind {
             fee_quote: *fee_quote,
         },
         OrderEvent::Expired { .. } => ActorOrderEventKind::Expired,
-    }
-}
-
-fn flatten_signal_notifications(cycles: Vec<MarketDataEngineCycle>) -> Vec<SignalNotification> {
-    let mut cycles = cycles.into_iter();
-    let Some(first_cycle) = cycles.next() else {
-        return Vec::new();
-    };
-    let mut notifications = cycle_signal_notifications(first_cycle);
-    for cycle in cycles {
-        notifications.extend(cycle_signal_notifications(cycle));
-    }
-    notifications
-}
-
-fn cycle_signal_notifications(cycle: MarketDataEngineCycle) -> Vec<SignalNotification> {
-    match cycle {
-        MarketDataEngineCycle::Book {
-            signal_notifications,
-            ..
-        }
-        | MarketDataEngineCycle::MultiLevelBook {
-            signal_notifications,
-            ..
-        }
-        | MarketDataEngineCycle::Trade {
-            signal_notifications,
-            ..
-        } => signal_notifications,
     }
 }
 

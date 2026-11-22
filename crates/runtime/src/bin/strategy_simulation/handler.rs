@@ -5,11 +5,11 @@ use crate::profile::{SimulationHandlerProfile, profile_start, record_profile_cou
 use crate::records::{SimulationStateRecord, record_latest_metrics_and_state};
 use algo_mm_core::{BookEvent, InstrumentId, SignalId, Timestamp};
 use algo_mm_engine::{
-    ClockTick, EventLoopHandler, MarketDataEngine, MarketDataEngineCycle, MarketDataPacket,
+    ClockTick, EventLoopHandler, MarketDataEngine, MarketDataPacket, flatten_signal_notifications,
 };
 use algo_mm_execution::{ExecutionVenue, OrderEvent, OrderRequest};
 use algo_mm_post_trade::ActionTriggerType;
-use algo_mm_signals::{SignalNotification, SignalSnapshot};
+use algo_mm_signals::SignalSnapshot;
 use algo_mm_simulator::MultiInstrumentOrderBookExchangeSimulator;
 use algo_mm_strategy::{
     StrategyEngineCycle, StrategyEngineOrderEventCycle, StrategyMetrics, StrategyRunner,
@@ -1148,35 +1148,6 @@ impl EventLoopHandler for MultiSimulationReplayHandler {
 /// Whether a strategy's deadline has come due by `timestamp`.
 fn deadline_due(deadline_ns: Option<Timestamp>, timestamp: Timestamp) -> bool {
     deadline_ns.is_some_and(|deadline_ns| deadline_ns <= timestamp)
-}
-
-fn flatten_signal_notifications(cycles: Vec<MarketDataEngineCycle>) -> Vec<SignalNotification> {
-    let mut cycles = cycles.into_iter();
-    let Some(first_cycle) = cycles.next() else {
-        return Vec::new();
-    };
-    let mut notifications = cycle_signal_notifications(first_cycle);
-    for cycle in cycles {
-        notifications.extend(cycle_signal_notifications(cycle));
-    }
-    notifications
-}
-
-fn cycle_signal_notifications(cycle: MarketDataEngineCycle) -> Vec<SignalNotification> {
-    match cycle {
-        MarketDataEngineCycle::Book {
-            signal_notifications,
-            ..
-        }
-        | MarketDataEngineCycle::MultiLevelBook {
-            signal_notifications,
-            ..
-        }
-        | MarketDataEngineCycle::Trade {
-            signal_notifications,
-            ..
-        } => signal_notifications,
-    }
 }
 
 fn count_order_requests(
