@@ -1,7 +1,9 @@
 use crate::background_avro_writer::BackgroundAvroWriter;
 use crate::config_refresh::{recv_refresh, spawn_config_watcher};
 use crate::level_events::{ArchivedTradeSide, Level, LevelChange, LevelPayload};
-use crate::live_publish::{BestEffortNatsPublisher, LiveEnvelopeMeta, new_publisher_session_id};
+use crate::live_publish::{
+    BestEffortNatsPublisher, LiveEnvelopeFields, LiveEnvelopeHeader, new_publisher_session_id,
+};
 use crate::recorded_instruments::{RECORDED_INSTRUMENTS_ENV, load_recorded};
 use crate::recorder_common::{
     AvroCodecChoice, ShutdownSignal, WsStr, env_var_any, now_timestamp_ns, optional_long_value,
@@ -71,9 +73,13 @@ impl App {
                 Ok((
                     market.product_id.clone(),
                     MarketRuntime {
-                        config: market.clone(),
                         publisher: publisher.clone(),
-                        publisher_session_id: publisher_session_id.clone(),
+                        live_header: LiveEnvelopeHeader::for_market(
+                            "COINBASE",
+                            &market.symbol,
+                            Some("spot"),
+                            &publisher_session_id,
+                        ),
                         writer: new_background(
                             schema,
                             config.avro_codec.codec(),
@@ -252,9 +258,13 @@ impl App {
         self.markets.insert(
             market.product_id.clone(),
             MarketRuntime {
-                config: market.clone(),
                 publisher: self.publisher.clone(),
-                publisher_session_id: self.publisher_session_id.clone(),
+                live_header: LiveEnvelopeHeader::for_market(
+                    "COINBASE",
+                    &market.symbol,
+                    Some("spot"),
+                    &self.publisher_session_id,
+                ),
                 writer: new_background(
                     self.schema,
                     config.avro_codec.codec(),
@@ -404,9 +414,8 @@ impl App {
 }
 
 struct MarketRuntime {
-    config: MarketConfig,
     publisher: BestEffortNatsPublisher,
-    publisher_session_id: String,
+    live_header: LiveEnvelopeHeader,
     writer: BackgroundAvroWriter,
     sequence_number: i64,
 }
@@ -426,18 +435,14 @@ impl MarketRuntime {
     }
 
     fn publish_live_event(&self, event: CoinbaseEvent, sequence_number: i64) {
-        let meta = LiveEnvelopeMeta::new(
-            "COINBASE",
-            self.config.symbol.clone(),
+        let fields = LiveEnvelopeFields::new(
             sequence_number,
-            &self.publisher_session_id,
             event.timestamp_ns,
             event.received_timestamp_ns,
         )
-        .with_market_type("spot")
         .with_source_sequence(event.source_sequence);
-        self.publisher
-            .publish_envelope(meta, event.payload.live_updates(TRADE_SIDE));
+        let updates = event.payload.live_updates(TRADE_SIDE);
+        self.publisher.publish(&self.live_header, fields, &updates);
     }
 }
 

@@ -87,27 +87,39 @@ fn nanos_per(mut run: impl FnMut()) -> f64 {
     start.elapsed().as_nanos() as f64 / f64::from(ITERATIONS)
 }
 
-/// Reports the encode net of cloning its input, which it consumes.
+/// Reports a recorder's per-envelope work two ways: building the envelope's
+/// meta and serializing its whole header, as `publish_envelope` does, and
+/// with the market's header built once, as `publish` does.
 #[test]
 #[ignore = "benchmark"]
 fn envelope_encode_cost() {
-    for (name, input) in [
+    for (name, (template, updates)) in [
         ("6 book deltas", book_deltas(6)),
         ("1 trade", trade()),
         ("50-level book snapshot", snapshot(50)),
         ("10-level MarketDataUpdate", market_data_update(10)),
     ] {
-        let bytes = EnvelopeBody::encode(input.0.clone(), input.1.clone())
+        let header = LiveEnvelopeHeader::new(&template);
+        let fields = LiveEnvelopeFields::from(&template);
+        let bytes = EnvelopeBody::encode(&header, &fields, &updates)
             .unwrap()
             .0
             .len();
-        let clone = nanos_per(|| {
-            black_box(black_box(&input).clone());
+        let with_meta = nanos_per(|| {
+            let meta = black_box(meta());
+            let header = LiveEnvelopeHeader::new(&meta);
+            let fields = LiveEnvelopeFields::from(&meta);
+            black_box(EnvelopeBody::encode(&header, &fields, black_box(&updates)).unwrap());
         });
-        let both = nanos_per(|| {
-            let (meta, updates) = black_box(&input).clone();
-            black_box(EnvelopeBody::encode(meta, updates).unwrap());
+        let with_header = nanos_per(|| {
+            let fields = black_box(fields);
+            black_box(
+                EnvelopeBody::encode(black_box(&header), &fields, black_box(&updates)).unwrap(),
+            );
         });
-        eprintln!("{name} ({bytes} bytes): encode {:.0} ns", both - clone);
+        eprintln!(
+            "{name} ({bytes} bytes): meta and whole header {with_meta:.0} ns, \
+             market header {with_header:.0} ns"
+        );
     }
 }

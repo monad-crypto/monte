@@ -12,7 +12,9 @@ mod merged_book;
 use crate::background_avro_writer::BackgroundAvroWriter;
 use crate::config_refresh::{recv_refresh, spawn_config_watcher};
 use crate::level_events::{ArchivedTradeSide, Level, LevelPayload, TradeExtra};
-use crate::live_publish::{BestEffortNatsPublisher, LiveEnvelopeMeta, new_publisher_session_id};
+use crate::live_publish::{
+    BestEffortNatsPublisher, LiveEnvelopeFields, LiveEnvelopeHeader, new_publisher_session_id,
+};
 use crate::recorded_instruments::RECORDED_INSTRUMENTS_ENV;
 use crate::recorder_common::{
     IMAGE_TICK, ShutdownSignal, WsStr, json_scalar_to_string, next_image_ns, now_timestamp_ns,
@@ -487,7 +489,7 @@ impl CategoryApp {
 struct MarketRuntime {
     config: MarketConfig,
     publisher: BestEffortNatsPublisher,
-    publisher_session_id: String,
+    live_header: LiveEnvelopeHeader,
     writer: BackgroundAvroWriter,
     sequence_number: i64,
     book: MergedBook,
@@ -513,9 +515,14 @@ impl MarketRuntime {
                 recording_start_ns,
                 config.segment_duration,
             )?,
+            live_header: LiveEnvelopeHeader::for_market(
+                bybit::VENUE,
+                &market.instrument_symbol,
+                Some(market.category.as_str()),
+                &publisher_session_id,
+            ),
             config: market,
             publisher,
-            publisher_session_id,
             sequence_number: 0,
             book: MergedBook::new(&config.orderbook_depths),
             next_image_ns: None,
@@ -535,18 +542,14 @@ impl MarketRuntime {
     }
 
     fn publish_live_event(&self, event: BybitEvent, sequence_number: i64) {
-        let meta = LiveEnvelopeMeta::new(
-            bybit::VENUE,
-            self.config.instrument_symbol.clone(),
+        let fields = LiveEnvelopeFields::new(
             sequence_number,
-            &self.publisher_session_id,
             event.timestamp_ns,
             event.received_timestamp_ns,
         )
-        .with_market_type(event.category.as_str())
         .with_source_sequence(event.source_sequence);
         let updates = event.payload.live_updates(ArchivedTradeSide::Aggressor);
-        self.publisher.publish_envelope(meta, updates);
+        self.publisher.publish(&self.live_header, fields, &updates);
     }
 }
 

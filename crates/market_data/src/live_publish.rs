@@ -55,19 +55,99 @@ impl BestEffortNatsPublisher {
         Self { inner: None }
     }
 
+    /// Publish one envelope, serializing its whole header. A recorder
+    /// publishing a market's envelopes in a stream should build the market's
+    /// [`LiveEnvelopeHeader`] once and use [`Self::publish`].
     pub fn publish_envelope(&self, meta: LiveEnvelopeMeta, updates: Vec<LiveMarketDataUpdate>) {
+        if self.inner.is_some() {
+            self.publish(
+                &LiveEnvelopeHeader::new(&meta),
+                LiveEnvelopeFields::from(&meta),
+                &updates,
+            );
+        }
+    }
+
+    /// Publish one of a market's envelopes: its header, serialized when the
+    /// market's publishing began, then what changes from one to the next.
+    pub fn publish(
+        &self,
+        header: &LiveEnvelopeHeader,
+        fields: LiveEnvelopeFields,
+        updates: &[LiveMarketDataUpdate],
+    ) {
         let Some(inner) = &self.inner else {
             return;
         };
-        let subject = market_data_subject(&meta.exchange, &meta.instrument, &meta.channel);
-        let body = match EnvelopeBody::encode(meta, updates) {
+        let body = match EnvelopeBody::encode(header, &fields, updates) {
             Ok(body) => body,
             Err(error) => {
                 eprintln!("failed to serialize live market-data envelope: {error}");
                 return;
             }
         };
-        inner.publish(&subject, &body);
+        inner.publish(&header.subject, &body);
+    }
+}
+
+/// The parts of a market's envelopes that never change, with the subject
+/// they go to, serialized once: the exchange, instrument, market type,
+/// channel, and publisher session of a [`LiveEnvelopeMeta`].
+#[derive(Clone, Debug)]
+pub struct LiveEnvelopeHeader {
+    subject: String,
+    wire: wire::Header,
+}
+
+impl LiveEnvelopeHeader {
+    /// The header of a market's envelopes on the default channel.
+    pub fn for_market(
+        exchange: &str,
+        instrument: &str,
+        market_type: Option<&str>,
+        publisher_session_id: &str,
+    ) -> Self {
+        let mut meta = LiveEnvelopeMeta::new(exchange, instrument, 0, publisher_session_id, 0, 0);
+        meta.market_type = market_type.map(str::to_string);
+        Self::new(&meta)
+    }
+
+    /// The header of `meta`'s envelopes; its sequence, timestamps, and source
+    /// sequence are ignored.
+    pub fn new(meta: &LiveEnvelopeMeta) -> Self {
+        Self {
+            subject: market_data_subject(&meta.exchange, &meta.instrument, &meta.channel),
+            wire: wire::Header::new(meta),
+        }
+    }
+}
+
+/// What changes from one of a market's envelopes to the next.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct LiveEnvelopeFields(wire::Fields);
+
+impl LiveEnvelopeFields {
+    /// As [`LiveEnvelopeMeta::new`] takes them.
+    pub fn new(publisher_sequence: i64, event_ts_ns: i64, received_ts_ns: i64) -> Self {
+        let event_ts_ns = ns_i64_to_u64(event_ts_ns);
+        Self(wire::Fields {
+            publisher_sequence: publisher_sequence.max(0) as u64,
+            event_ts_ns,
+            received_ts_ns: ns_i64_to_u64(received_ts_ns),
+            normalized_ts_ns: event_ts_ns,
+            source_sequence: None,
+        })
+    }
+
+    pub fn with_source_sequence(mut self, source_sequence: Option<i64>) -> Self {
+        self.0.source_sequence = source_sequence;
+        self
+    }
+}
+
+impl From<&LiveEnvelopeMeta> for LiveEnvelopeFields {
+    fn from(meta: &LiveEnvelopeMeta) -> Self {
+        Self(wire::Fields::from(meta))
     }
 }
 
@@ -262,11 +342,12 @@ struct EnvelopeBody(Vec<u8>);
 
 impl EnvelopeBody {
     fn encode(
-        meta: LiveEnvelopeMeta,
-        updates: Vec<LiveMarketDataUpdate>,
+        header: &LiveEnvelopeHeader,
+        fields: &LiveEnvelopeFields,
+        updates: &[LiveMarketDataUpdate],
     ) -> serde_json::Result<Self> {
         let mut bytes = Vec::with_capacity(ENVELOPE_CAPACITY);
-        wire::write_envelope(&meta, &updates, &mut bytes)?;
+        wire::write_envelope(&header.wire, &fields.0, updates, &mut bytes)?;
         let closing = bytes.pop();
         debug_assert_eq!(closing, Some(b'}'));
         Ok(Self(bytes))
@@ -309,9 +390,13 @@ pub(crate) fn encode_envelope(
     meta: LiveEnvelopeMeta,
     updates: Vec<LiveMarketDataUpdate>,
 ) -> Vec<u8> {
-    EnvelopeBody::encode(meta, updates)
-        .unwrap()
-        .stamped(now_unix_nanos())
+    EnvelopeBody::encode(
+        &LiveEnvelopeHeader::new(&meta),
+        &LiveEnvelopeFields::from(&meta),
+        &updates,
+    )
+    .unwrap()
+    .stamped(now_unix_nanos())
 }
 
 #[cfg(test)]
@@ -436,9 +521,11 @@ mod tests {
     /// of the envelope is serialized, and the `PUB` length counts it.
     #[test]
     fn the_frame_carries_the_publish_stamp_it_was_written_with() {
+        let meta = LiveEnvelopeMeta::new("okx", "BTCUSDT", 3, "session-1", 11, 12);
         let body = EnvelopeBody::encode(
-            LiveEnvelopeMeta::new("okx", "BTCUSDT", 3, "session-1", 11, 12),
-            vec![LiveMarketDataUpdate::Status {
+            &LiveEnvelopeHeader::new(&meta),
+            &LiveEnvelopeFields::from(&meta),
+            &[LiveMarketDataUpdate::Status {
                 message: "hi".to_string(),
             }],
         )

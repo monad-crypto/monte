@@ -1,8 +1,8 @@
 use crate::background_avro_writer::BackgroundAvroWriter;
 use crate::config_refresh::{recv_refresh, spawn_config_watcher};
 use crate::live_publish::{
-    BestEffortNatsPublisher, LiveBookLevel, LiveEnvelopeMeta, LiveMarketDataUpdate, LiveSide,
-    new_publisher_session_id,
+    BestEffortNatsPublisher, LiveBookLevel, LiveEnvelopeFields, LiveEnvelopeHeader,
+    LiveMarketDataUpdate, LiveSide, new_publisher_session_id,
 };
 use crate::recorded_instruments::{RECORDED_INSTRUMENTS_ENV, load_recorded};
 use crate::recorder_common::{
@@ -69,7 +69,12 @@ impl App {
                     MarketRuntime {
                         config: market.clone(),
                         publisher: publisher.clone(),
-                        publisher_session_id: publisher_session_id.clone(),
+                        live_header: LiveEnvelopeHeader::for_market(
+                            "HYPERLIQUID",
+                            &market.symbol,
+                            Some("perp"),
+                            &publisher_session_id,
+                        ),
                         writer: new_background(
                             schema,
                             config.avro_codec.codec(),
@@ -234,7 +239,12 @@ impl App {
             MarketRuntime {
                 config: market.clone(),
                 publisher: self.publisher.clone(),
-                publisher_session_id: self.publisher_session_id.clone(),
+                live_header: LiveEnvelopeHeader::for_market(
+                    "HYPERLIQUID",
+                    &market.symbol,
+                    Some("perp"),
+                    &self.publisher_session_id,
+                ),
                 writer: new_background(
                     self.schema,
                     config.avro_codec.codec(),
@@ -372,7 +382,7 @@ impl App {
 struct MarketRuntime {
     config: MarketConfig,
     publisher: BestEffortNatsPublisher,
-    publisher_session_id: String,
+    live_header: LiveEnvelopeHeader,
     writer: BackgroundAvroWriter,
     sequence_number: i64,
 }
@@ -392,15 +402,11 @@ impl MarketRuntime {
     }
 
     fn publish_live_event(&self, event: HyperliquidEvent, sequence_number: i64) {
-        let meta = LiveEnvelopeMeta::new(
-            "HYPERLIQUID",
-            self.config.symbol.clone(),
+        let fields = LiveEnvelopeFields::new(
             sequence_number,
-            &self.publisher_session_id,
             event.timestamp_ns,
             event.received_timestamp_ns,
-        )
-        .with_market_type("perp");
+        );
         let updates = match event.payload {
             HyperliquidPayload::L2Book { bids, asks } => vec![LiveMarketDataUpdate::BookSnapshot {
                 bids: bids.into_iter().map(HyperliquidLevel::live).collect(),
@@ -422,7 +428,7 @@ impl MarketRuntime {
                 trade_id: Some(trade_id),
             }],
         };
-        self.publisher.publish_envelope(meta, updates);
+        self.publisher.publish(&self.live_header, fields, &updates);
     }
 }
 

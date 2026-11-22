@@ -7,43 +7,94 @@
 //! level, made allocation most of the cost of an envelope. The bytes are the
 //! ones those maps wrote, keys in the same sorted order.
 use super::{LiveBookLevel, LiveEnvelopeMeta, LiveMarketDataUpdate};
-use serde::ser::{Serialize, SerializeMap, SerializeSeq, SerializeStruct, Serializer};
+use serde::ser::{Serialize, SerializeMap, SerializeSeq, Serializer};
 use std::fmt::{self, Display, Write as _};
+
+/// The serialized parts of a market's envelopes that never change: every
+/// field before `publisher_sequence`, and those between it and
+/// `event_ts_ns`. Built once per market, so each envelope writes only its
+/// sequence, timestamps, source, and updates.
+#[derive(Clone, Debug)]
+pub(super) struct Header {
+    /// `{"schema_version":1,...,"publisher_sequence":`
+    before_sequence: Vec<u8>,
+    /// `,"publisher_session_id":...,"event_ts_ns":`
+    before_event_ts: Vec<u8>,
+}
+
+impl Header {
+    pub(super) fn new(meta: &LiveEnvelopeMeta) -> Self {
+        let mut before_sequence = br#"{"schema_version":1,"feed_id":"#.to_vec();
+        json(&mut before_sequence, &Collect(FeedId(meta)));
+        before_sequence.extend_from_slice(br#","exchange":"#);
+        json(&mut before_sequence, &Collect(Upper(&meta.exchange)));
+        before_sequence.extend_from_slice(br#","instrument":"#);
+        json(&mut before_sequence, &meta.instrument);
+        before_sequence.extend_from_slice(br#","market_type":"#);
+        json(&mut before_sequence, &meta.market_type);
+        before_sequence.extend_from_slice(br#","channel":"#);
+        json(&mut before_sequence, &meta.channel);
+        before_sequence.extend_from_slice(br#","publisher_sequence":"#);
+        let mut before_event_ts = br#","publisher_session_id":"#.to_vec();
+        json(&mut before_event_ts, &meta.publisher_session_id);
+        before_event_ts.extend_from_slice(br#","packet_type":"Data","event_ts_ns":"#);
+        Self {
+            before_sequence,
+            before_event_ts,
+        }
+    }
+}
+
+/// What changes from one envelope to the next.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) struct Fields {
+    pub publisher_sequence: u64,
+    pub event_ts_ns: u64,
+    pub received_ts_ns: u64,
+    pub normalized_ts_ns: u64,
+    pub source_sequence: Option<i64>,
+}
+
+impl From<&LiveEnvelopeMeta> for Fields {
+    fn from(meta: &LiveEnvelopeMeta) -> Self {
+        Self {
+            publisher_sequence: meta.publisher_sequence,
+            event_ts_ns: meta.event_ts_ns,
+            received_ts_ns: meta.received_ts_ns,
+            normalized_ts_ns: meta.normalized_ts_ns,
+            source_sequence: meta.source_sequence,
+        }
+    }
+}
 
 /// Serialize the envelope, less `published_ts_ns`, onto `out`.
 pub(super) fn write_envelope(
-    meta: &LiveEnvelopeMeta,
+    header: &Header,
+    fields: &Fields,
     updates: &[LiveMarketDataUpdate],
     out: &mut Vec<u8>,
 ) -> serde_json::Result<()> {
-    serde_json::to_writer(out, &Envelope { meta, updates })
+    use std::io::Write as _;
+    out.extend_from_slice(&header.before_sequence);
+    // Writing to a `Vec` cannot fail.
+    let _ = write!(out, "{}", fields.publisher_sequence);
+    out.extend_from_slice(&header.before_event_ts);
+    let _ = write!(
+        out,
+        r#"{},"received_ts_ns":{},"normalized_ts_ns":{},"source":"#,
+        fields.event_ts_ns, fields.received_ts_ns, fields.normalized_ts_ns
+    );
+    serde_json::to_writer(&mut *out, &Source(fields.source_sequence))?;
+    out.extend_from_slice(br#","updates":"#);
+    serde_json::to_writer(&mut *out, &Updates(updates))?;
+    out.push(b'}');
+    Ok(())
 }
 
-struct Envelope<'a> {
-    meta: &'a LiveEnvelopeMeta,
-    updates: &'a [LiveMarketDataUpdate],
-}
-
-impl Serialize for Envelope<'_> {
-    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        let meta = self.meta;
-        let mut envelope = serializer.serialize_struct("Envelope", 14)?;
-        envelope.serialize_field("schema_version", &1_u32)?;
-        envelope.serialize_field("feed_id", &Collect(FeedId(meta)))?;
-        envelope.serialize_field("exchange", &Collect(Upper(&meta.exchange)))?;
-        envelope.serialize_field("instrument", &meta.instrument)?;
-        envelope.serialize_field("market_type", &meta.market_type)?;
-        envelope.serialize_field("channel", &meta.channel)?;
-        envelope.serialize_field("publisher_sequence", &meta.publisher_sequence)?;
-        envelope.serialize_field("publisher_session_id", &meta.publisher_session_id)?;
-        envelope.serialize_field("packet_type", "Data")?;
-        envelope.serialize_field("event_ts_ns", &meta.event_ts_ns)?;
-        envelope.serialize_field("received_ts_ns", &meta.received_ts_ns)?;
-        envelope.serialize_field("normalized_ts_ns", &meta.normalized_ts_ns)?;
-        envelope.serialize_field("source", &Source(meta.source_sequence))?;
-        envelope.serialize_field("updates", &Updates(self.updates))?;
-        envelope.end()
-    }
+/// Serialize a header field onto `out`. Writing to a `Vec` cannot fail, nor
+/// can serializing a string or an optional one.
+fn json<T: Serialize + ?Sized>(out: &mut Vec<u8>, value: &T) {
+    serde_json::to_writer(out, value).expect("a header field serializes");
 }
 
 /// A `Display` value serialized as a JSON string, without building it first.
@@ -347,7 +398,7 @@ mod tests {
 
     fn encode(meta: &LiveEnvelopeMeta, updates: &[LiveMarketDataUpdate]) -> Vec<u8> {
         let mut out = Vec::new();
-        write_envelope(meta, updates, &mut out).unwrap();
+        write_envelope(&Header::new(meta), &Fields::from(meta), updates, &mut out).unwrap();
         out
     }
 

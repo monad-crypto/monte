@@ -1,7 +1,9 @@
 use crate::background_avro_writer::BackgroundAvroWriter;
 use crate::config_refresh::{recv_refresh, spawn_config_watcher};
 use crate::level_events::{ArchivedTradeSide, Level, LevelChange, LevelPayload, TradeExtra};
-use crate::live_publish::{BestEffortNatsPublisher, LiveEnvelopeMeta, new_publisher_session_id};
+use crate::live_publish::{
+    BestEffortNatsPublisher, LiveEnvelopeFields, LiveEnvelopeHeader, new_publisher_session_id,
+};
 use crate::recorded_instruments::{RECORDED_INSTRUMENTS_ENV, load_recorded};
 use crate::recorder_common::{
     AvroCodecChoice, ShutdownSignal, WsStr, env_var_any, now_timestamp_ns, optional_long_value,
@@ -71,7 +73,12 @@ impl App {
                     MarketRuntime {
                         config: market.clone(),
                         publisher: publisher.clone(),
-                        publisher_session_id: publisher_session_id.clone(),
+                        live_header: LiveEnvelopeHeader::for_market(
+                            "LIGHTER",
+                            &market.market_type.instrument_symbol(&market.symbol),
+                            Some(market.market_type.as_str()),
+                            &publisher_session_id,
+                        ),
                         writer: new_background(
                             schema,
                             config.avro_codec.codec(),
@@ -257,7 +264,12 @@ impl App {
             MarketRuntime {
                 config: market.clone(),
                 publisher: self.publisher.clone(),
-                publisher_session_id: self.publisher_session_id.clone(),
+                live_header: LiveEnvelopeHeader::for_market(
+                    "LIGHTER",
+                    &market.market_type.instrument_symbol(&market.symbol),
+                    Some(market.market_type.as_str()),
+                    &self.publisher_session_id,
+                ),
                 writer: new_background(
                     self.schema,
                     config.avro_codec.codec(),
@@ -404,7 +416,7 @@ impl App {
 struct MarketRuntime {
     config: MarketConfig,
     publisher: BestEffortNatsPublisher,
-    publisher_session_id: String,
+    live_header: LiveEnvelopeHeader,
     writer: BackgroundAvroWriter,
     sequence_number: i64,
     book_initialized: bool,
@@ -425,18 +437,14 @@ impl MarketRuntime {
     }
 
     fn publish_live_event(&self, event: LighterEvent, sequence_number: i64) {
-        let meta = LiveEnvelopeMeta::new(
-            "LIGHTER",
-            event.market_type.instrument_symbol(&event.symbol),
+        let fields = LiveEnvelopeFields::new(
             sequence_number,
-            &self.publisher_session_id,
             event.timestamp_ns,
             event.received_timestamp_ns,
         )
-        .with_market_type(event.market_type.as_str())
         .with_source_sequence(event.source_sequence);
         let updates = event.payload.live_updates(ArchivedTradeSide::Aggressor);
-        self.publisher.publish_envelope(meta, updates);
+        self.publisher.publish(&self.live_header, fields, &updates);
     }
 }
 

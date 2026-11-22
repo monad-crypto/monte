@@ -17,7 +17,9 @@ mod config;
 use crate::background_avro_writer::BackgroundAvroWriter;
 use crate::config_refresh::{recv_refresh, spawn_config_watcher};
 use crate::level_events::{ArchivedTradeSide, LevelPayload, TradeExtra};
-use crate::live_publish::{BestEffortNatsPublisher, LiveEnvelopeMeta, new_publisher_session_id};
+use crate::live_publish::{
+    BestEffortNatsPublisher, LiveEnvelopeFields, LiveEnvelopeHeader, new_publisher_session_id,
+};
 use crate::recorder_common::{
     AvroCodecChoice, IMAGE_TICK, ShutdownSignal, next_image_ns, now_timestamp_ns,
     optional_long_value,
@@ -260,13 +262,18 @@ impl App {
         self.markets.insert(
             market.pair.clone(),
             MarketRuntime {
+                live_header: LiveEnvelopeHeader::for_market(
+                    "KRAKEN",
+                    &market.symbol,
+                    Some("spot"),
+                    &self.publisher_session_id,
+                ),
                 book: Book::new(market.precision, self.book_depth),
                 synced: false,
                 consecutive_mismatches: 0,
                 next_image_ns: None,
                 config: market,
                 publisher: self.publisher.clone(),
-                publisher_session_id: self.publisher_session_id.clone(),
                 writer,
                 sequence_number: 0,
             },
@@ -434,7 +441,7 @@ struct MarketRuntime {
     /// When the next minute image is due, once the book has a snapshot.
     next_image_ns: Option<i64>,
     publisher: BestEffortNatsPublisher,
-    publisher_session_id: String,
+    live_header: LiveEnvelopeHeader,
     writer: BackgroundAvroWriter,
     sequence_number: i64,
 }
@@ -457,19 +464,15 @@ impl MarketRuntime {
             symbol: self.config.symbol.clone(),
             payload,
         };
-        let meta = LiveEnvelopeMeta::new(
-            "KRAKEN",
-            &event.symbol,
+        let fields = LiveEnvelopeFields::new(
             sequence_number,
-            &self.publisher_session_id,
             event.timestamp_ns,
             event.received_timestamp_ns,
         )
-        .with_market_type("spot")
         .with_source_sequence(event.source_sequence);
         let updates = event.payload.clone().live_updates(TRADE_SIDE);
         // Publish first: the live stream should not wait on the archive row.
-        self.publisher.publish_envelope(meta, updates);
+        self.publisher.publish(&self.live_header, fields, &updates);
         // Files segment on receive time, the clock a live strategy ran on.
         self.writer
             .append(received_timestamp_ns, event.to_avro(sequence_number))
