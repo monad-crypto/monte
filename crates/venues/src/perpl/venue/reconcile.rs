@@ -1,7 +1,7 @@
 use super::*;
 use crate::perpl::abi::OrderDescType;
 use crate::perpl::events::{PerplEvent, decode};
-use algo_mm_execution::{FillLiquidity, Replacement};
+use algo_mm_execution::{FillLiquidity, RejectReason, Replacement};
 
 /// What reconciling a receipt needs from the venue besides its state.
 pub(in crate::perpl) struct Context<'a> {
@@ -41,13 +41,15 @@ pub(super) fn apply(
         _ => None,
     };
     if !receipt.success {
-        const REVERTED: &str = "Perpl transaction reverted";
+        let reverted = || RejectReason::Reverted("Perpl transaction reverted".to_owned());
         match (&pending, &replacement) {
             (_, Some(replacement)) if !state.orders[&replacement.parent].live => {
                 events.push(replacement.parent_gone(timestamp, tx));
             }
-            (_, Some(replacement)) => events.extend(replacement.rejected(timestamp, REVERTED, tx)),
-            (Some(pending), None) => events.push(rejected(pending, timestamp, tx, REVERTED)),
+            (_, Some(replacement)) => {
+                events.extend(replacement.rejected(timestamp, reverted(), tx))
+            }
+            (Some(pending), None) => events.push(rejected(pending, timestamp, tx, reverted())),
             (None, None) => {}
         }
         return Ok(events);
@@ -303,11 +305,7 @@ pub(super) fn apply(
             "successful Perpl transaction has no request from this account",
         ));
     }
-    let reason = if errors.is_empty() {
-        "Perpl request made no matching order change".to_owned()
-    } else {
-        format!("Perpl request failed: {}", errors.join(", "))
-    };
+    let reason = request_failure(&errors);
     match &pending.action {
         Action::Submit => {
             let order = state.orders.get_mut(&pending.id).unwrap();
@@ -321,12 +319,12 @@ pub(super) fn apply(
                     });
                 }
             } else if outcome != Outcome::Placed {
-                events.push(rejected(&pending, timestamp, tx, &reason));
+                events.push(rejected(&pending, timestamp, tx, reason.clone()));
             }
         }
         Action::Cancel if outcome != Outcome::Cancelled => {
             if state.orders[&pending.id].live {
-                events.push(rejected(&pending, timestamp, tx, &reason));
+                events.push(rejected(&pending, timestamp, tx, reason.clone()));
             } else {
                 // A fill or removal took the order off the book first.
                 events.push(OrderEvent::CancelAccepted {
@@ -488,13 +486,30 @@ fn fill(
     })
 }
 
+/// Why a request that ran changed none of our orders, from the request
+/// errors the exchange logged: a book that moved under it when every error
+/// says so, else an error the exchange reported.
+fn request_failure(errors: &[&str]) -> RejectReason {
+    if errors.is_empty() {
+        return RejectReason::VenueError("Perpl request made no matching order change".to_owned());
+    }
+    let message = format!("Perpl request failed: {}", errors.join(", "));
+    let all = |names: &[&str]| errors.iter().all(|error| names.contains(error));
+    if all(&["CrossesBook"]) {
+        RejectReason::PostOnlyWouldCross(message)
+    } else if all(&["OrderDoesNotExist", "UnableToCancelOrder"]) {
+        RejectReason::OrderNotLive(message)
+    } else {
+        RejectReason::VenueError(message)
+    }
+}
+
 fn rejected(
     pending: &Pending,
     timestamp: u64,
     transaction_hash: Option<String>,
-    reason: &str,
+    reason: RejectReason,
 ) -> OrderEvent {
-    let reason = reason.to_owned();
     let internal_order_id = pending.id.clone();
     match pending.action {
         Action::Submit | Action::Replace { .. } => OrderEvent::Rejected {

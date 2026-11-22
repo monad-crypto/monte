@@ -184,7 +184,7 @@ impl PostTradeResponseRecord {
                 timestamp: *timestamp,
                 prod_strategy_id,
                 internal_order_id: internal_order_id.to_string(),
-                reject_reason: reason.clone(),
+                reject_reason: reason.to_string(),
                 transaction_hash: transaction_hash.clone(),
                 bbo,
                 timing,
@@ -210,7 +210,7 @@ impl PostTradeResponseRecord {
                 timestamp: *timestamp,
                 prod_strategy_id,
                 internal_order_id: internal_order_id.to_string(),
-                reject_reason: reason.clone(),
+                reject_reason: reason.to_string(),
                 transaction_hash: transaction_hash.clone(),
                 bbo,
                 timing,
@@ -1007,7 +1007,9 @@ mod tests {
                 &OrderEvent::Rejected {
                     timestamp: 103,
                     internal_order_id: rejected_action.internal_order_id.clone().unwrap(),
-                    reason: "post_only_would_cross_resting_liquidity".to_owned(),
+                    reason: algo_mm_execution::RejectReason::PostOnlyWouldCross(
+                        "post_only_would_cross_resting_liquidity".to_owned(),
+                    ),
                     transaction_hash: Some("0xrejected".to_owned()),
                 },
                 None,
@@ -1027,7 +1029,9 @@ mod tests {
                 &OrderEvent::CancelRejected {
                     timestamp: 105,
                     internal_order_id: cancel_action.internal_order_id.clone().unwrap(),
-                    reason: "unknown_simulated_order".to_owned(),
+                    reason: algo_mm_execution::RejectReason::OrderNotLive(
+                        "unknown_simulated_order".to_owned(),
+                    ),
                     transaction_hash: Some("0xcancel-rejected".to_owned()),
                 },
                 None,

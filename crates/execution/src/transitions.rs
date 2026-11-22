@@ -1,4 +1,4 @@
-use crate::{LiveOrder, ORDER_ALREADY_FILLED_REASON, OrderManagerError, OrderStatus};
+use crate::{LiveOrder, OrderManagerError, OrderStatus, RejectReason};
 use algo_mm_core::{Side, Timestamp, VenueOrderId};
 
 /// The submit reached the book. A cancel sent before the ack is still in
@@ -36,7 +36,7 @@ pub(crate) fn apply_accepted(
 pub(crate) fn apply_rejected(
     order: &mut LiveOrder,
     timestamp: Timestamp,
-    _reason: &str,
+    _reason: &RejectReason,
 ) -> Result<bool, OrderManagerError> {
     match order.status {
         OrderStatus::PendingSubmit | OrderStatus::PendingSubmitAndCancel => {
@@ -75,11 +75,11 @@ pub(crate) fn apply_cancel_accepted(
 pub(crate) fn apply_cancel_rejected(
     order: &mut LiveOrder,
     timestamp: Timestamp,
-    reason: &str,
+    reason: &RejectReason,
 ) -> Result<bool, OrderManagerError> {
     match order.status {
         OrderStatus::PendingCancel => {
-            order.status = if reason == ORDER_ALREADY_FILLED_REASON {
+            order.status = if *reason == RejectReason::OrderAlreadyFilled {
                 OrderStatus::PendingFill
             } else {
                 OrderStatus::Resting

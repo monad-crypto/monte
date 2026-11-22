@@ -1,9 +1,12 @@
 mod reconcile;
-use super::{ChainReceipt, ChainTransport, PerplCall, PerplMarketParams, Result, error};
+use super::{
+    ChainReceipt, ChainTransport, PerplCall, PerplMarketParams, Result, error, invalid_order,
+    not_live,
+};
 use algo_mm_core::{InternalOrderId, OrderType, Side, TimeInForce, VenueOrderId};
 use algo_mm_execution::{
-    CancelOrderRequest, ExecutionError, ExecutionVenue, OrderEvent, ReplaceOrderRequest,
-    SubmitOrderRequest, TimedActionLifecycle,
+    CancelOrderRequest, ExecutionError, ExecutionVenue, OrderEvent, RejectReason,
+    ReplaceOrderRequest, SubmitOrderRequest, TimedActionLifecycle,
 };
 use reconcile::apply;
 use std::collections::{BTreeMap, HashMap};
@@ -146,25 +149,25 @@ impl<T: ChainTransport> PerplExecutionVenue<T> {
         side: Side,
     ) -> Result<u64> {
         if instrument != &self.params.instrument {
-            return Err(error("Perpl instrument mismatch"));
+            return Err(invalid_order("Perpl instrument mismatch"));
         }
         let order = self
             .state
             .orders
             .get(id)
-            .ok_or_else(|| error("unknown internal order ID"))?;
+            .ok_or_else(|| invalid_order("unknown internal order ID"))?;
         let order_id = order
             .order_id
             .filter(|_| order.live && !order.ioc && order.side == side)
-            .ok_or_else(|| error("Perpl order is not resting on this side"))?;
+            .ok_or_else(|| not_live("Perpl order is not resting on this side"))?;
         if venue_id
             .as_ref()
             .is_some_and(|v| v.as_str() != order_id.to_string())
         {
-            return Err(error("Perpl venue order ID mismatch"));
+            return Err(invalid_order("Perpl venue order ID mismatch"));
         }
         if self.has_pending(id) {
-            return Err(error("Perpl order already has a pending action"));
+            return Err(invalid_order("Perpl order already has a pending action"));
         }
         Ok(order_id)
     }
@@ -219,7 +222,13 @@ impl<T: ChainTransport> PerplExecutionVenue<T> {
     fn send(&mut self, id: InternalOrderId, action: Action, call: PerplCall) -> Result<()> {
         let desc_id = self.next_desc_id;
         let data = call.encode(self.params.perp_id, desc_id, self.leverage_hdths);
-        let hash = self.transport.send(data, call.gas_limit())?;
+        // A send that fails (fetching the nonce, signing) leaves nothing on
+        // chain; one that stops sending faults the transport, which
+        // check_health reports.
+        let hash = self
+            .transport
+            .send(data, call.gas_limit())
+            .map_err(|error| error.rejecting_as(RejectReason::NotSent))?;
         self.next_desc_id += 1;
         let pending = Pending {
             id,
@@ -239,22 +248,28 @@ impl<T: ChainTransport> ExecutionVenue for PerplExecutionVenue<T> {
     fn submit(&mut self, request: SubmitOrderRequest) -> Result<()> {
         self.check_health()?;
         if request.instrument != self.params.instrument {
-            return Err(error("Perpl instrument mismatch"));
+            return Err(invalid_order("Perpl instrument mismatch"));
         }
         if self.state.orders.contains_key(&request.internal_order_id) {
-            return Err(error("internal order ID cannot be reused"));
+            return Err(invalid_order("internal order ID cannot be reused"));
         }
         let ioc = request.order_type == OrderType::Ioc || request.time_in_force == TimeInForce::Ioc;
         if ioc && request.post_only {
-            return Err(error("IOC cannot be post-only"));
+            return Err(invalid_order("IOC cannot be post-only"));
         }
         if !ioc && !request.post_only {
-            return Err(error(
+            return Err(invalid_order(
                 "Perpl GTC requires post_only=true; use IOC for taking liquidity",
             ));
         }
-        let price = self.params.raw_price(request.price)?;
-        let lot = self.params.raw_lot(request.quantity)?;
+        let price = self
+            .params
+            .raw_price(request.price)
+            .map_err(|error| error.rejecting_as(RejectReason::InvalidPrice))?;
+        let lot = self
+            .params
+            .raw_lot(request.quantity)
+            .map_err(|error| error.rejecting_as(RejectReason::InvalidSize))?;
         let side = request.side;
         let call = if ioc {
             PerplCall::Ioc { side, price, lot }
@@ -298,17 +313,17 @@ impl<T: ChainTransport> ExecutionVenue for PerplExecutionVenue<T> {
         self.check_health()?;
         let ReplaceOrderRequest { cancel, submit } = request;
         if submit.instrument != self.params.instrument {
-            return Err(error("Perpl instrument mismatch"));
+            return Err(invalid_order("Perpl instrument mismatch"));
         }
         if self.state.orders.contains_key(&submit.internal_order_id) {
-            return Err(error("internal order ID cannot be reused"));
+            return Err(invalid_order("internal order ID cannot be reused"));
         }
         if submit.side != cancel.side
             || submit.order_type != OrderType::Limit
             || submit.time_in_force != TimeInForce::Gtc
             || !submit.post_only
         {
-            return Err(error(
+            return Err(invalid_order(
                 "Perpl replaces a resting order with a post-only GTC limit on the same side",
             ));
         }
@@ -318,8 +333,14 @@ impl<T: ChainTransport> ExecutionVenue for PerplExecutionVenue<T> {
             &cancel.instrument,
             cancel.side,
         )?;
-        let price = self.params.raw_price(submit.price)?;
-        let lot = self.params.raw_lot(submit.quantity)?;
+        let price = self
+            .params
+            .raw_price(submit.price)
+            .map_err(|error| error.rejecting_as(RejectReason::InvalidPrice))?;
+        let lot = self
+            .params
+            .raw_lot(submit.quantity)
+            .map_err(|error| error.rejecting_as(RejectReason::InvalidSize))?;
         self.send(
             submit.internal_order_id.clone(),
             Action::Replace {

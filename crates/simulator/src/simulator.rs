@@ -426,7 +426,7 @@ impl OrderBookExchangeSimulator {
             self.events.push_back(OrderEvent::CancelRejected {
                 timestamp,
                 internal_order_id: cancel.local_order_id,
-                reason: reject_reason.id().to_owned(),
+                reason: reject_reason.execution_reason(),
                 transaction_hash: None,
             });
         }
@@ -1242,7 +1242,7 @@ impl OrderBookExchangeSimulator {
             self.events.push_back(OrderEvent::Rejected {
                 timestamp: pending.visible_timestamp,
                 internal_order_id: pending.order.local_order_id,
-                reason: reject_reason.id().to_owned(),
+                reason: reject_reason.execution_reason(),
                 transaction_hash: None,
             });
             return;
@@ -1263,7 +1263,7 @@ impl OrderBookExchangeSimulator {
             self.events.push_back(OrderEvent::Rejected {
                 timestamp: pending.visible_timestamp,
                 internal_order_id: local_order_id.clone(),
-                reason: reject_reason.id().to_owned(),
+                reason: reject_reason.execution_reason(),
                 transaction_hash: None,
             });
             self.remove_pending_cancels_for(&local_order_id);
@@ -1567,7 +1567,7 @@ impl OrderBookExchangeSimulator {
             self.events.push_back(OrderEvent::CancelRejected {
                 timestamp: pending.visible_timestamp,
                 internal_order_id: pending.cancel.local_order_id,
-                reason: reject_reason.id().to_owned(),
+                reason: reject_reason.execution_reason(),
                 transaction_hash: None,
             });
         }
@@ -1595,8 +1595,11 @@ impl OrderBookExchangeSimulator {
                         reject_reason,
                     ));
             }
-            self.events
-                .extend(replacement.rejected(timestamp, reject_reason.id(), None));
+            self.events.extend(replacement.rejected(
+                timestamp,
+                reject_reason.execution_reason(),
+                None,
+            ));
             return;
         }
 

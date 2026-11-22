@@ -222,7 +222,7 @@ fn the_mainnet_exchange_takes_our_orders_as_the_venue_expects() {
     let events = poll(&mut venue, receipt);
     println!("crossing place: {events:?}");
     assert!(
-        matches!(&events[..], [OrderEvent::Rejected { reason, .. }] if reason.contains("failed")),
+        matches!(&events[..], [OrderEvent::Rejected { reason, .. }] if reason.message().contains("failed")),
         "{events:?}"
     );
 

@@ -9,7 +9,7 @@ use algo_mm_core::{
 };
 use algo_mm_execution::{
     CancelOrderIdentifier, FillLiquidity, OrderEvent, OrderManager, OrderRequest,
-    RecordingExecutionVenue,
+    RecordingExecutionVenue, RejectReason,
 };
 use algo_mm_feed::{BookOrder, BookUpdate, FeedBookLevel, TradeUpdate};
 use algo_mm_post_trade::{ActionTriggerType, ActionType, InMemoryPostTradeSink, PostTradeRecord};
@@ -1616,7 +1616,9 @@ fn a_configured_quantity_off_the_venue_grid_is_refused() {
         },
     );
     assert!(matches!(
-        StrategyRuntime::from_config(&config, &under_minimum).err().unwrap(),
+        StrategyRuntime::from_config(&config, &under_minimum)
+            .err()
+            .unwrap(),
         StrategyBuildError::InvalidField {
             field: "quantity",
             ..
@@ -2518,7 +2520,7 @@ fn engine_processes_book_events_through_valuation_and_strategy() {
 #[test]
 fn engine_submit_reject_policy_suppresses_immediate_matching_resubmit() {
     let (mut engine, same_price_cycle, buy_price) =
-        requote_after_buy_reject("transaction reverted");
+        requote_after_buy_reject(RejectReason::Reverted("transaction reverted".to_owned()));
 
     assert!(same_price_cycle.order_intents.iter().any(|intent| matches!(
         intent,
@@ -2548,7 +2550,7 @@ fn engine_submit_reject_policy_suppresses_immediate_matching_resubmit() {
 #[test]
 fn engine_submit_reject_policy_ignores_a_modify_of_an_order_already_gone() {
     let (_, same_price_cycle, buy_price) =
-        requote_after_buy_reject(algo_mm_execution::REPLACED_ORDER_GONE_REASON);
+        requote_after_buy_reject(RejectReason::ReplacedOrderGone);
 
     assert!(same_price_cycle.order_requests.iter().any(|request| matches!(
         request,
@@ -2566,7 +2568,10 @@ fn submit_reject_policy_stop_records_why() {
             actor_reject_threshold: 1,
             ..SubmitRejectPolicyConfig::minimal_live()
         });
-    let (mut engine, _, _) = requote_after_buy_reject_with("post-only order would cross", options);
+    let (mut engine, _, _) = requote_after_buy_reject_with(
+        RejectReason::PostOnlyWouldCross("post-only order would cross".to_owned()),
+        options,
+    );
 
     assert_eq!(engine.strategy.state.mode, StrategyMode::Stopped);
     let changes = engine.take_mode_changes();
@@ -2586,7 +2591,7 @@ fn submit_reject_policy_stop_records_why() {
 }
 
 /// Quote, reject the bid with `reason`, then requote the same bid price.
-fn requote_after_buy_reject(reason: &str) -> (StrategyEngine, StrategyEngineCycle, f64) {
+fn requote_after_buy_reject(reason: RejectReason) -> (StrategyEngine, StrategyEngineCycle, f64) {
     requote_after_buy_reject_with(
         reason,
         RuntimeBuildOptions::new(0.01).with_strategy_id("Strategy:engine"),
@@ -2594,7 +2599,7 @@ fn requote_after_buy_reject(reason: &str) -> (StrategyEngine, StrategyEngineCycl
 }
 
 fn requote_after_buy_reject_with(
-    reason: &str,
+    reason: RejectReason,
     options: RuntimeBuildOptions,
 ) -> (StrategyEngine, StrategyEngineCycle, f64) {
     let config = StrategyConfig::from_json(
@@ -2688,7 +2693,7 @@ fn requote_after_buy_reject_with(
         .on_order_event(OrderEvent::Rejected {
             timestamp: 6,
             internal_order_id: buy_order_id,
-            reason: reason.to_owned(),
+            reason,
             transaction_hash: None,
         })
         .unwrap();
@@ -3350,7 +3355,7 @@ fn engine_applies_order_events_to_execution_and_strategy_state() {
         .on_order_event(OrderEvent::CancelRejected {
             timestamp: 9,
             internal_order_id: buy_order_id,
-            reason: "already filled".to_owned(),
+            reason: RejectReason::OrderAlreadyFilled,
             transaction_hash: Some("0xcancel".to_owned()),
         })
         .unwrap();

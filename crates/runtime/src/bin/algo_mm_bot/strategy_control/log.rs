@@ -176,7 +176,7 @@ pub(crate) fn order_event_entry(
             } else {
                 StrategyLogKind::Reject
             },
-            Some(reason.clone()),
+            Some(reason.to_string()),
             transaction_hash,
         ),
         OrderEvent::CancelRejected {
@@ -185,7 +185,7 @@ pub(crate) fn order_event_entry(
             ..
         } => (
             StrategyLogKind::CancelReject,
-            Some(reason.clone()),
+            Some(reason.to_string()),
             transaction_hash,
         ),
         OrderEvent::Filled {
@@ -237,7 +237,7 @@ mod tests {
     use super::*;
     use algo_mm_actors::OrderIntent;
     use algo_mm_core::{ActorId, InstrumentId, InternalOrderId, Side};
-    use algo_mm_execution::{CANCEL_BATCH_ROLLBACK_REASON, FillLiquidity};
+    use algo_mm_execution::{FillLiquidity, RejectReason};
 
     /// The viewer keys a line's level and text on `kind`, so the wire names
     /// are a contract: a stale feed is an error, its recovery is info, and a
@@ -286,7 +286,7 @@ mod tests {
         let rejected = OrderEvent::Rejected {
             timestamp: 200,
             internal_order_id: InternalOrderId::from(BID),
-            reason: "transaction reverted: PostOnlyError()".to_owned(),
+            reason: RejectReason::Reverted("transaction reverted: PostOnlyError()".to_owned()),
             transaction_hash: Some("0xabc".to_owned()),
         };
         manager.apply_order_event(rejected.clone()).unwrap();
@@ -480,7 +480,7 @@ mod tests {
         OrderEvent::Rejected {
             timestamp: 400,
             internal_order_id: InternalOrderId::from(id),
-            reason: reason.to_owned(),
+            reason: RejectReason::Reverted(reason.to_owned()),
             transaction_hash: Some(tx.to_owned()),
         }
     }
@@ -545,7 +545,7 @@ mod tests {
         let rollback = OrderEvent::CancelRejected {
             timestamp: 400,
             internal_order_id: InternalOrderId::from(BID),
-            reason: CANCEL_BATCH_ROLLBACK_REASON.to_owned(),
+            reason: RejectReason::BatchRolledBack,
             transaction_hash: Some("0xmodify".to_owned()),
         };
 

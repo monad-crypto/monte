@@ -3,19 +3,21 @@ mod event;
 mod limits;
 mod manager;
 mod order;
+mod reject;
 mod replace;
 mod request;
 mod transitions;
 mod venue;
 
 pub use error::{BatchSendError, ExecutionError, OrderManagerError};
-pub use event::{
-    CANCEL_BATCH_ROLLBACK_REASON, FillLiquidity, ORDER_ALREADY_FILLED_REASON, OrderEvent,
-    REPLACED_ORDER_GONE_REASON,
-};
+pub use event::{FillLiquidity, OrderEvent};
 pub use limits::{ExecutionLimits, GuardedExecutionVenue};
 pub use manager::{OrderManager, PRUNED_ORDER_RETENTION_NS, actor_order_status};
 pub use order::{CancelOrderIdentifier, LiveOrder, OrderStatus};
+pub use reject::{
+    CANCEL_BATCH_ROLLBACK_REASON, ORDER_ALREADY_FILLED_REASON, REPLACED_ORDER_GONE_REASON,
+    RejectKind, RejectReason,
+};
 pub use replace::Replacement;
 pub use request::{
     CancelOrderRequest, GenericCancel, GenericOrder, GenericReplace, OrderRequest,

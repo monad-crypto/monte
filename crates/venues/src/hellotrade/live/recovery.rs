@@ -27,7 +27,7 @@
 use super::{HANDSHAKE_TIMEOUT, Session, SessionEnd, Socket, cancel_all, open_session};
 use crate::hellotrade::orders::{CancelAction, HelloTradeOrders};
 use crate::worker::{WorkerCommand, now_timestamp_ns};
-use algo_mm_execution::ExecutionError;
+use algo_mm_execution::{ExecutionError, RejectReason};
 use futures_util::{SinkExt, StreamExt};
 use serde_json::Value;
 use std::collections::HashSet;
@@ -386,8 +386,10 @@ impl Session {
                 }
             },
             WorkerCommand::Submit(_) | WorkerCommand::Replace(_) => {
-                self.output
-                    .emit_all(command.rejected(now, "HelloTrade is reconnecting".to_owned()));
+                self.output.emit_all(command.rejected(
+                    now,
+                    RejectReason::NotSent("HelloTrade is reconnecting".to_owned()),
+                ));
             }
         }
     }

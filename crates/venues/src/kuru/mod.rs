@@ -13,7 +13,8 @@ use algo_mm_core::{
 };
 use algo_mm_execution::{
     BatchSendError, CancelOrderRequest, ExecutionError, ExecutionVenue, FillLiquidity, OrderEvent,
-    OrderRequest, SubmitOrderRequest, TimedActionLifecycle, TimedOrderEvent, split_replaces,
+    OrderRequest, RejectReason, SubmitOrderRequest, TimedActionLifecycle, TimedOrderEvent,
+    split_replaces,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::json;
@@ -115,7 +116,7 @@ pub enum KuruOrderEvent {
     Rejected {
         timestamp: Timestamp,
         internal_order_id: InternalOrderId,
-        reason: String,
+        reason: RejectReason,
         transaction_hash: Option<String>,
     },
     CancelAccepted {
@@ -126,7 +127,7 @@ pub enum KuruOrderEvent {
     CancelRejected {
         timestamp: Timestamp,
         internal_order_id: InternalOrderId,
-        reason: String,
+        reason: RejectReason,
         transaction_hash: Option<String>,
     },
     Filled {
@@ -329,6 +330,9 @@ impl std::error::Error for KuruRequestError {}
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct KuruClientError {
     message: String,
+    /// What an order refused locally with this error is rejected as, where
+    /// the error says.
+    reject: Option<RejectReason>,
 }
 
 impl From<EvmError> for KuruClientError {
@@ -347,11 +351,33 @@ impl KuruClientError {
     pub fn new(message: impl Into<String>) -> Self {
         Self {
             message: message.into(),
+            reject: None,
         }
+    }
+
+    /// An error that refuses an order for `reason`.
+    pub fn rejecting(reason: RejectReason) -> Self {
+        Self {
+            message: reason.to_string(),
+            reject: Some(reason),
+        }
+    }
+
+    /// This error, refusing its order as `reason` makes of its message.
+    pub fn rejecting_as(self, reason: impl FnOnce(String) -> RejectReason) -> Self {
+        Self::rejecting(reason(self.message))
     }
 
     pub fn message(&self) -> &str {
         &self.message
+    }
+
+    /// What an order refused with this error is rejected as: the reason it
+    /// was given, else an error the venue reported.
+    pub fn reject_reason(&self) -> RejectReason {
+        self.reject
+            .clone()
+            .unwrap_or_else(|| RejectReason::VenueError(self.message.clone()))
     }
 }
 
@@ -894,7 +920,7 @@ impl KuruExecutionClient for KuruAsyncExecutionClient {
                 self.answer_locally(KuruOrderEvent::Rejected {
                     timestamp,
                     internal_order_id,
-                    reason: error.to_string(),
+                    reason: error.reject_reason(),
                     transaction_hash: None,
                 });
                 Ok(())
@@ -1513,7 +1539,7 @@ impl PendingKuruTransaction {
     fn rejected(
         &self,
         timestamp: Timestamp,
-        reason: impl Into<String>,
+        reason: RejectReason,
         transaction_hash: String,
     ) -> KuruOrderEvent {
         self.rejected_in(timestamp, reason, Some(transaction_hash))
@@ -1523,14 +1549,14 @@ impl PendingKuruTransaction {
     fn rejected_in(
         &self,
         timestamp: Timestamp,
-        reason: impl Into<String>,
+        reason: RejectReason,
         transaction_hash: Option<String>,
     ) -> KuruOrderEvent {
         match self.action {
             KuruOnchainAction::Cancel => KuruOrderEvent::CancelRejected {
                 timestamp,
                 internal_order_id: self.internal_order_id.clone(),
-                reason: reason.into(),
+                reason,
                 transaction_hash,
             },
             KuruOnchainAction::SubmitLimit
@@ -1538,7 +1564,7 @@ impl PendingKuruTransaction {
             | KuruOnchainAction::BatchUpdate { .. } => KuruOrderEvent::Rejected {
                 timestamp,
                 internal_order_id: self.internal_order_id.clone(),
-                reason: reason.into(),
+                reason,
                 transaction_hash,
             },
         }

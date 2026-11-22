@@ -353,7 +353,7 @@ fn a_crossing_post_only_order_is_rejected_with_the_logged_reason() {
     ));
     let events = venue.poll();
     assert!(
-        matches!(&events[..], [OrderEvent::Rejected { reason, .. }] if reason.contains("OrderPostFailed")),
+        matches!(&events[..], [OrderEvent::Rejected { reason, .. }] if reason.message().contains("OrderPostFailed")),
         "{events:?}"
     );
     assert!(venue.check_health().is_ok());
@@ -369,7 +369,7 @@ fn a_reverted_transaction_is_rejected() {
     });
     let events = venue.poll();
     assert!(
-        matches!(&events[..], [OrderEvent::Rejected { reason, .. }] if reason.contains("reverted")),
+        matches!(&events[..], [OrderEvent::Rejected { reason, .. }] if reason.message().contains("reverted")),
         "{events:?}"
     );
 }
@@ -499,7 +499,7 @@ fn a_failed_cancel_of_a_resting_order_is_rejected() {
     ));
     let events = venue.poll();
     assert!(
-        matches!(&events[..], [OrderEvent::CancelRejected { reason, .. }] if reason.contains("UnableToCancelOrder")),
+        matches!(&events[..], [OrderEvent::CancelRejected { reason, .. }] if reason.message().contains("UnableToCancelOrder")),
         "{events:?}"
     );
 }
@@ -578,7 +578,7 @@ fn a_failed_change_leaves_the_parent_resting() {
             OrderEvent::Rejected { reason, .. },
         ] => {
             assert_eq!(rollback, CANCEL_BATCH_ROLLBACK_REASON);
-            assert!(reason.contains("CrossesBook"), "{reason}");
+            assert!(reason.message().contains("CrossesBook"), "{reason}");
         }
         other => panic!("unexpected {other:?}"),
     }

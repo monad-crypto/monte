@@ -343,7 +343,7 @@ impl<C> KuruLiveSafetyVenue<C> {
             OrderEvent::CancelRejected {
                 timestamp: request.timestamp,
                 internal_order_id: internal_order_id.clone(),
-                reason: ORDER_ALREADY_FILLED_REASON.to_owned(),
+                reason: RejectReason::OrderAlreadyFilled,
                 transaction_hash: None,
             }
         } else {

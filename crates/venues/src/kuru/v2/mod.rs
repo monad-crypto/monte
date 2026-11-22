@@ -45,7 +45,6 @@ use crate::kuru2::packed::{
     TRADES_PACKED_TOPIC0, TradeRecord, decode_book_updates, decode_trades,
 };
 use crate::kuru2::quote::QuoteScales;
-use algo_mm_execution::{CANCEL_BATCH_ROLLBACK_REASON, ORDER_ALREADY_FILLED_REASON};
 use slots::SlotBook;
 use std::sync::Mutex;
 
@@ -67,7 +66,6 @@ const DEFAULT_PACKED_OP_GAS: u64 = 100_000;
 const DEFAULT_IOC_GAS: u64 = 600_000;
 
 pub(super) const POST_ONLY_CROSS_REASON: &str = "post-only order would cross";
-pub(super) const NOT_LIVE_REASON: &str = ORDER_ALREADY_FILLED_REASON;
 
 /// What each leg of a KURU2 transaction asked for.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -276,34 +274,39 @@ fn raw_price(
     price: f64,
 ) -> Result<u32, KuruClientError> {
     if !price.is_finite() || price <= 0.0 {
-        return Err(KuruClientError::new(format!(
-            "price must be positive and finite; got {price}"
+        return Err(KuruClientError::rejecting(RejectReason::InvalidPrice(
+            format!("price must be positive and finite; got {price}"),
         )));
     }
     let scaled = price * params.price_precision as f64;
     let raw = scaled.round();
     if (scaled - raw).abs() > 1e-6 * raw.max(1.0) || raw > f64::from(u32::MAX) {
-        return Err(KuruClientError::new(format!(
-            "price {price} is not representable in {} price units",
-            params.price_precision
+        return Err(KuruClientError::rejecting(RejectReason::InvalidPrice(
+            format!(
+                "price {price} is not representable in {} price units",
+                params.price_precision
+            ),
         )));
     }
     let raw = raw as u32;
     if u64::from(raw) % ctx.tick_size != 0 {
-        return Err(KuruClientError::new(format!(
-            "price {price} is not on the KURU2 tick of {} price units",
-            ctx.tick_size
+        return Err(KuruClientError::rejecting(RejectReason::InvalidPrice(
+            format!(
+                "price {price} is not on the KURU2 tick of {} price units",
+                ctx.tick_size
+            ),
         )));
     }
     Ok(raw)
 }
 
 fn raw_size(params: &KuruOrderBookParams, size: f64) -> Result<u128, KuruClientError> {
-    let raw = scale_to_raw_u128("size", size, params.size_precision)?;
-    ensure_u96("size", raw)?;
+    let invalid = |error: KuruClientError| error.rejecting_as(RejectReason::InvalidSize);
+    let raw = scale_to_raw_u128("size", size, params.size_precision).map_err(invalid)?;
+    ensure_u96("size", raw).map_err(invalid)?;
     if raw == 0 {
-        return Err(KuruClientError::new(format!(
-            "size {size} is below one size unit"
+        return Err(KuruClientError::rejecting(RejectReason::InvalidSize(
+            format!("size {size} is below one size unit"),
         )));
     }
     Ok(raw)
@@ -327,9 +330,11 @@ fn ensure_min_notional(
 ) -> Result<(), KuruClientError> {
     let quote = quote_scales(params).floor(u64::from(price), size);
     if quote < ctx.min_quote_notional {
-        return Err(KuruClientError::new(format!(
-            "order is worth {quote} quote atoms, below the KURU2 minimum of {}",
-            ctx.min_quote_notional
+        return Err(KuruClientError::rejecting(RejectReason::BelowMinimumValue(
+            format!(
+                "order is worth {quote} quote atoms, below the KURU2 minimum of {}",
+                ctx.min_quote_notional
+            ),
         )));
     }
     Ok(())
@@ -390,7 +395,7 @@ pub(super) fn packed_transaction(
     // An order the contract would refuse, or that has no slot, is rejected
     // here like any venue reject rather than failing the whole send; the
     // strategy simply quotes again.
-    let reject = |submit: &KuruLimitOrderRequest, reason: String| KuruOrderEvent::Rejected {
+    let reject = |submit: &KuruLimitOrderRequest, reason: RejectReason| KuruOrderEvent::Rejected {
         timestamp: submit.timestamp,
         internal_order_id: submit.internal_order_id.clone(),
         reason,
@@ -410,7 +415,7 @@ pub(super) fn packed_transaction(
     for submit in submits {
         match place_op(params, ctx, submit) {
             Ok(op) => placements.push((submit, op)),
-            Err(error) => local_events.push(reject(submit, error.to_string())),
+            Err(error) => local_events.push(reject(submit, error.reject_reason())),
         }
     }
 
@@ -423,7 +428,7 @@ pub(super) fn packed_transaction(
             None => local_events.push(KuruOrderEvent::CancelRejected {
                 timestamp: cancel.timestamp,
                 internal_order_id: cancel.internal_order_id.clone(),
-                reason: NOT_LIVE_REASON.to_owned(),
+                reason: RejectReason::OrderAlreadyFilled,
                 transaction_hash: None,
             }),
         }
@@ -433,11 +438,11 @@ pub(super) fn packed_transaction(
         for (submit, _) in placements.drain(available..) {
             local_events.push(reject(
                 submit,
-                format!(
+                RejectReason::NoFreeSlot(format!(
                     "KURU2 account {} has no free order slot ({} in use)",
                     ctx.account_id,
                     slots::MAX_SLOTS
-                ),
+                )),
             ));
         }
     }

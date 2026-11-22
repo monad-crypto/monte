@@ -159,7 +159,7 @@ pub(super) fn stale_authorization(
         .any(|event| match event {
             KuruOrderEvent::Rejected { reason, .. }
             | KuruOrderEvent::CancelRejected { reason, .. } => {
-                reason.ends_with("StaleAuthorizationEpoch()")
+                reason.message().ends_with("StaleAuthorizationEpoch()")
             }
             _ => false,
         })
@@ -179,9 +179,9 @@ fn with_revert_reason(events: Vec<KuruOrderEvent>, decoded: &str) -> Vec<KuruOrd
         .map(|mut event| {
             if let KuruOrderEvent::Rejected { reason, .. }
             | KuruOrderEvent::CancelRejected { reason, .. } = &mut event
-                && reason == REVERTED_REASON
+                && reason.message() == REVERTED_REASON
             {
-                reason.clone_from(&annotated);
+                *reason = RejectReason::Reverted(annotated.clone());
             }
             event
         })
@@ -283,7 +283,7 @@ mod tests {
         let rejected = |reason: &str| KuruOrderEvent::Rejected {
             timestamp: 1,
             internal_order_id: InternalOrderId::from("a"),
-            reason: reason.to_owned(),
+            reason: RejectReason::Reverted(reason.to_owned()),
             transaction_hash: None,
         };
         let stale = rejected(&format!("{REVERTED_REASON}: StaleAuthorizationEpoch()"));
@@ -348,13 +348,13 @@ mod tests {
             KuruOrderEvent::Rejected {
                 timestamp: 1,
                 internal_order_id: InternalOrderId::from("submit"),
-                reason: REVERTED_REASON.to_owned(),
+                reason: RejectReason::Reverted(REVERTED_REASON.to_owned()),
                 transaction_hash: None,
             },
             KuruOrderEvent::CancelRejected {
                 timestamp: 1,
                 internal_order_id: InternalOrderId::from("cancel"),
-                reason: CANCEL_BATCH_ROLLBACK_REASON.to_owned(),
+                reason: RejectReason::BatchRolledBack,
                 transaction_hash: None,
             },
         ];
@@ -362,7 +362,7 @@ mod tests {
             .into_iter()
             .map(|event| match event {
                 KuruOrderEvent::Rejected { reason, .. }
-                | KuruOrderEvent::CancelRejected { reason, .. } => reason,
+                | KuruOrderEvent::CancelRejected { reason, .. } => reason.to_string(),
                 other => format!("{other:?}"),
             })
             .collect();

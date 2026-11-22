@@ -1,6 +1,6 @@
 use super::*;
 use algo_mm_core::{InternalOrderId, Side};
-use algo_mm_execution::{CANCEL_BATCH_ROLLBACK_REASON, FillLiquidity};
+use algo_mm_execution::{FillLiquidity, RejectReason};
 use algo_mm_signals::SignalRegistry;
 
 fn engine() -> StrategyEngine {
@@ -102,7 +102,7 @@ fn start_recovery(engine: &mut StrategyEngine) -> InternalOrderId {
         .on_order_event(OrderEvent::CancelRejected {
             timestamp: 4,
             internal_order_id: id.clone(),
-            reason: CANCEL_BATCH_ROLLBACK_REASON.into(),
+            reason: RejectReason::BatchRolledBack,
             transaction_hash: Some("0xbatch".into()),
         })
         .unwrap();
@@ -113,7 +113,7 @@ fn start_recovery(engine: &mut StrategyEngine) -> InternalOrderId {
         .on_order_event(OrderEvent::Rejected {
             timestamp: 4,
             internal_order_id: replacement,
-            reason: "transaction reverted".into(),
+            reason: RejectReason::Reverted("transaction reverted".to_owned()),
             transaction_hash: Some("0xbatch".into()),
         })
         .unwrap();
@@ -130,7 +130,7 @@ fn rollback_retries_cancels_without_replacements_until_acknowledged() {
             .on_order_event(OrderEvent::CancelRejected {
                 timestamp,
                 internal_order_id: id.clone(),
-                reason: "transaction reverted".into(),
+                reason: RejectReason::Reverted("transaction reverted".to_owned()),
                 transaction_hash: None,
             })
             .unwrap();
@@ -250,10 +250,11 @@ fn failed_modify_leaves_the_old_order_to_its_actor() {
         panic!("expected a replace, got {requests:?}");
     };
 
-    for event in replace
-        .replacement()
-        .rejected(4, "transaction reverted", Some("0xreplace".into()))
-    {
+    for event in replace.replacement().rejected(
+        4,
+        RejectReason::Reverted("transaction reverted".to_owned()),
+        Some("0xreplace".into()),
+    ) {
         let cycle = engine.on_order_event(event).unwrap();
         assert!(cycle.order_requests.is_empty());
     }
@@ -294,10 +295,11 @@ fn a_rollback_after_a_failed_modify_still_recovers_the_old_order() {
     let [OrderRequest::Replace(replace)] = requests.as_slice() else {
         panic!("expected a replace, got {requests:?}");
     };
-    for event in replace
-        .replacement()
-        .rejected(4, "transaction reverted", Some("0xreplace".into()))
-    {
+    for event in replace.replacement().rejected(
+        4,
+        RejectReason::Reverted("transaction reverted".to_owned()),
+        Some("0xreplace".into()),
+    ) {
         engine.on_order_event(event).unwrap();
     }
 
@@ -316,7 +318,7 @@ fn a_rollback_after_a_failed_modify_still_recovers_the_old_order() {
         .on_order_event(OrderEvent::CancelRejected {
             timestamp: 6,
             internal_order_id: parent.clone(),
-            reason: CANCEL_BATCH_ROLLBACK_REASON.into(),
+            reason: RejectReason::BatchRolledBack,
             transaction_hash: Some("0xbatch".into()),
         })
         .unwrap();

@@ -477,13 +477,16 @@ impl CancelRejectPolicy {
 
     pub(super) fn record_applied_order_event(&mut self, event: &OrderEvent) {
         match event {
-            OrderEvent::CancelRejected { reason, .. } if reason == CANCEL_BATCH_ROLLBACK_REASON => {
+            OrderEvent::CancelRejected {
+                reason: RejectReason::BatchRolledBack,
+                ..
+            } => {
             }
             OrderEvent::CancelRejected {
                 internal_order_id,
-                reason,
+                reason: RejectReason::OrderAlreadyFilled,
                 ..
-            } if reason == ORDER_ALREADY_FILLED_REASON => {
+            } => {
                 self.filled_unconfirmed_since
                     .entry(internal_order_id.clone())
                     .or_insert_with(Instant::now);

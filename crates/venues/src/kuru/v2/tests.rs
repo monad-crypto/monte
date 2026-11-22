@@ -1,4 +1,5 @@
 use super::*;
+use algo_mm_execution::{CANCEL_BATCH_ROLLBACK_REASON, ORDER_ALREADY_FILLED_REASON};
 
 const MARKET: &str = "0xc9de998e272d59a19cea3783c8dd44f87a86405d";
 const ACCOUNT: u64 = 7;
@@ -236,7 +237,7 @@ fn orders_off_tick_below_the_minimum_or_without_a_slot_are_rejected_without_a_se
                 internal_order_id,
                 reason,
                 ..
-            } => (internal_order_id.as_str(), reason.as_str()),
+            } => (internal_order_id.as_str(), reason.message()),
             other => panic!("unexpected {other:?}"),
         })
         .collect();
@@ -306,7 +307,7 @@ fn a_cancel_of_an_order_no_slot_holds_is_answered_without_a_send() {
     assert!(request.is_none());
     assert!(matches!(
         &local[..],
-        [KuruOrderEvent::CancelRejected { reason, .. }] if reason == NOT_LIVE_REASON
+        [KuruOrderEvent::CancelRejected { reason, .. }] if reason == ORDER_ALREADY_FILLED_REASON
     ));
 }
 
@@ -572,7 +573,7 @@ fn an_in_place_replace_of_a_filled_order_rests_the_new_one() {
         [
             KuruOrderEvent::CancelRejected { reason, .. },
             KuruOrderEvent::Accepted { venue_order_id, .. },
-        ] if reason == NOT_LIVE_REASON && venue_order_id.as_str() == "300"
+        ] if reason == ORDER_ALREADY_FILLED_REASON && venue_order_id.as_str() == "300"
     ));
     assert_eq!(context.slots().order_in(0), Some(300));
 }
@@ -604,7 +605,7 @@ fn a_cancel_of_an_already_empty_slot_is_rejected_as_filled() {
     let events = events_from_receipt(&request.pending, &receipt(true, logs), &params, &context);
     assert!(matches!(
         &events[..],
-        [KuruOrderEvent::CancelRejected { reason, .. }] if reason == NOT_LIVE_REASON
+        [KuruOrderEvent::CancelRejected { reason, .. }] if reason == ORDER_ALREADY_FILLED_REASON
     ));
     // The fill that emptied it arrives from market data, which frees it.
     assert_eq!(context.free_slots(), 61);
@@ -931,8 +932,8 @@ fn a_relayed_intent_that_failed_rejects_every_leg_with_its_error() {
     let reasons: Vec<(&str, &str)> = events
         .iter()
         .map(|event| match event {
-            KuruOrderEvent::CancelRejected { reason, .. } => ("cancel", reason.as_str()),
-            KuruOrderEvent::Rejected { reason, .. } => ("submit", reason.as_str()),
+            KuruOrderEvent::CancelRejected { reason, .. } => ("cancel", reason.message()),
+            KuruOrderEvent::Rejected { reason, .. } => ("submit", reason.message()),
             other => panic!("unexpected {other:?}"),
         })
         .collect();
@@ -996,7 +997,7 @@ fn a_relayed_failure_is_ours_even_beside_market_records() {
     assert!(matches!(
         &events[..],
         [KuruOrderEvent::Rejected { reason, .. }]
-            if reason.as_str() == "intent failed: InsufficientBalance()"
+            if reason.message() == "intent failed: InsufficientBalance()"
     ));
 }
 
@@ -1072,7 +1073,7 @@ fn a_relayed_failure_with_an_absurd_length_is_undecodable() {
     assert!(matches!(
         &events[..],
         [KuruOrderEvent::Rejected { reason, .. }]
-            if reason.as_str() == "intent failed: undecodable failure"
+            if reason.message() == "intent failed: undecodable failure"
     ));
 }
 

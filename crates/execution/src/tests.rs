@@ -305,7 +305,11 @@ fn rejected_modify_leaves_the_parent_resting() {
         parent: parent.clone(),
         child: child.clone(),
     };
-    for event in replacement.rejected(130, "post-only order would cross", None) {
+    for event in replacement.rejected(
+        130,
+        RejectReason::PostOnlyWouldCross("post-only order would cross".to_owned()),
+        None,
+    ) {
         assert!(manager.apply_order_event(event).unwrap().is_some());
     }
 
@@ -489,7 +493,7 @@ fn a_new_order_canceled_before_its_ack_returns_to_pending_submit_if_the_cancel_f
         .apply_order_event(OrderEvent::CancelRejected {
             timestamp: 122,
             internal_order_id: child.clone(),
-            reason: "unknown order".into(),
+            reason: RejectReason::OrderNotLive("unknown order".to_owned()),
             transaction_hash: None,
         })
         .unwrap();
@@ -856,7 +860,9 @@ fn submit_rejection_after_pending_submit_cancel_marks_order_rejected() {
         .apply_order_event(OrderEvent::Rejected {
             timestamp: 102,
             internal_order_id: internal_order_id.clone(),
-            reason: "post-only simulated order would cross resting liquidity".to_owned(),
+            reason: RejectReason::PostOnlyWouldCross(
+                "post-only simulated order would cross resting liquidity".to_owned(),
+            ),
             transaction_hash: None,
         })
         .unwrap();
@@ -932,7 +938,7 @@ fn late_cancel_responses_after_full_fill_are_idempotent() {
             manager.apply_order_event(OrderEvent::CancelRejected {
                 timestamp: 104,
                 internal_order_id: internal_order_id.clone(),
-                reason: "already filled".to_owned(),
+                reason: RejectReason::OrderAlreadyFilled,
                 transaction_hash: None,
             })
         }
@@ -949,12 +955,12 @@ fn late_cancel_responses_after_full_fill_are_idempotent() {
 fn cancel_rejected(
     timestamp: u64,
     internal_order_id: &InternalOrderId,
-    reason: &str,
+    reason: RejectReason,
 ) -> OrderEvent {
     OrderEvent::CancelRejected {
         timestamp,
         internal_order_id: internal_order_id.clone(),
-        reason: reason.to_owned(),
+        reason,
         transaction_hash: None,
     }
 }
@@ -991,7 +997,7 @@ fn cancel_rejected_as_already_filled_waits_for_the_fill() {
     let mut manager = manager_with_live_bid();
     manager.apply_intents([cancel_bid()], 120).unwrap();
     let applied = manager
-        .apply_order_event(cancel_rejected(130, &bid, ORDER_ALREADY_FILLED_REASON))
+        .apply_order_event(cancel_rejected(130, &bid, RejectReason::OrderAlreadyFilled))
         .unwrap();
     assert!(applied.is_some());
     assert_eq!(status(&manager, &bid), OrderStatus::PendingFill);
@@ -1029,7 +1035,7 @@ fn cancel_rejected_as_already_filled_waits_for_the_fill() {
     assert!(requests.is_empty());
     assert!(
         manager
-            .apply_order_event(cancel_rejected(141, &bid, ORDER_ALREADY_FILLED_REASON))
+            .apply_order_event(cancel_rejected(141, &bid, RejectReason::OrderAlreadyFilled))
             .unwrap()
             .is_none()
     );
@@ -1050,7 +1056,11 @@ fn cancel_rejected_as_already_filled_waits_for_the_fill() {
     let mut manager = manager_with_live_bid();
     manager.apply_intents([cancel_bid()], 120).unwrap();
     manager
-        .apply_order_event(cancel_rejected(130, &bid, "rate limited"))
+        .apply_order_event(cancel_rejected(
+            130,
+            &bid,
+            RejectReason::VenueError("rate limited".to_owned()),
+        ))
         .unwrap();
     assert_eq!(status(&manager, &bid), OrderStatus::Resting);
 }
@@ -1087,7 +1097,7 @@ fn fill_that_left_the_book_fills_the_order_despite_a_remainder() {
     let mut manager = live();
     manager.apply_order_event(last_fill(false)).unwrap();
     manager
-        .apply_order_event(cancel_rejected(160, &bid, ORDER_ALREADY_FILLED_REASON))
+        .apply_order_event(cancel_rejected(160, &bid, RejectReason::OrderAlreadyFilled))
         .unwrap();
     assert_eq!(status(&manager, &bid), OrderStatus::PendingFill);
     assert!(manager.live_order(&bid).unwrap().remaining_quantity > 0.0);
@@ -1103,7 +1113,7 @@ fn fill_that_left_the_book_fills_the_order_despite_a_remainder() {
     assert_eq!(status(&manager, &bid), OrderStatus::Filled);
     assert!(
         manager
-            .apply_order_event(cancel_rejected(160, &bid, ORDER_ALREADY_FILLED_REASON))
+            .apply_order_event(cancel_rejected(160, &bid, RejectReason::OrderAlreadyFilled))
             .unwrap()
             .is_none()
     );
@@ -1112,7 +1122,7 @@ fn fill_that_left_the_book_fills_the_order_despite_a_remainder() {
     // The reject lands first and the order waits; the fill ends the wait.
     let mut manager = live();
     manager
-        .apply_order_event(cancel_rejected(148, &bid, ORDER_ALREADY_FILLED_REASON))
+        .apply_order_event(cancel_rejected(148, &bid, RejectReason::OrderAlreadyFilled))
         .unwrap();
     assert_eq!(status(&manager, &bid), OrderStatus::PendingFill);
     manager.apply_order_event(last_fill(true)).unwrap();
@@ -1135,7 +1145,11 @@ fn modify_of_an_already_filled_order_moves_on_to_the_new_order() {
         .apply_intents([modify_bid(99.25, 10.0)], 120)
         .unwrap();
     manager
-        .apply_order_event(cancel_rejected(130, &parent, ORDER_ALREADY_FILLED_REASON))
+        .apply_order_event(cancel_rejected(
+            130,
+            &parent,
+            RejectReason::OrderAlreadyFilled,
+        ))
         .unwrap();
     manager
         .apply_order_event(OrderEvent::Accepted {
@@ -1583,7 +1597,7 @@ fn rejected_and_expired_orders_are_pruned_after_their_retention() {
         .apply_order_event(OrderEvent::Rejected {
             timestamp: ended_at,
             internal_order_id: bid.clone(),
-            reason: "post-only order would cross".to_owned(),
+            reason: RejectReason::PostOnlyWouldCross("post-only order would cross".to_owned()),
             transaction_hash: None,
         })
         .unwrap();
@@ -1639,7 +1653,11 @@ fn late_event_for_a_pruned_order_is_ignored() {
             internal_order_id: bid.clone(),
             transaction_hash: None,
         },
-        cancel_rejected(after + 2, &bid, "rate limited"),
+        cancel_rejected(
+            after + 2,
+            &bid,
+            RejectReason::VenueError("rate limited".to_owned()),
+        ),
         bid_fill(after + 3, &bid, "very-late-fill", 1.0),
     ] {
         assert_eq!(manager.apply_order_event(event).unwrap(), None);

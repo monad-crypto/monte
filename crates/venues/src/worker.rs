@@ -10,8 +10,8 @@
 use crate::evm::gas_spent::GasSpent;
 use algo_mm_core::{ActionLifecycleTimestamps, InternalOrderId, Timestamp};
 use algo_mm_execution::{
-    CancelOrderRequest, ExecutionError, ExecutionVenue, OrderEvent, ReplaceOrderRequest,
-    SubmitOrderRequest, TimedActionLifecycle,
+    CancelOrderRequest, ExecutionError, ExecutionVenue, OrderEvent, RejectReason,
+    ReplaceOrderRequest, SubmitOrderRequest, TimedActionLifecycle,
 };
 use std::sync::mpsc::{self, Receiver, Sender, SyncSender, TrySendError};
 use std::thread::{self, JoinHandle};
@@ -42,7 +42,7 @@ impl WorkerCommand {
     /// The events the order manager expects when the venue refuses this
     /// request before sending it. A refused replace leaves the parent resting
     /// and rejects the new order.
-    pub(crate) fn rejected(&self, timestamp: Timestamp, reason: String) -> Vec<OrderEvent> {
+    pub(crate) fn rejected(&self, timestamp: Timestamp, reason: RejectReason) -> Vec<OrderEvent> {
         match self {
             Self::Submit(request) => vec![OrderEvent::Rejected {
                 timestamp,

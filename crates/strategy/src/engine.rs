@@ -9,8 +9,8 @@ use algo_mm_config::{PnlMarkSignalConfig, StrategyConfig};
 use algo_mm_core::{ActorId, BookEvent, InstrumentId, SignalId, Timestamp};
 use algo_mm_engine::{flatten_signal_notifications, max_book_depth_bps_from_settings};
 use algo_mm_execution::{
-    LiveOrder, OrderEvent, OrderManager, OrderManagerError, OrderRequest,
-    REPLACED_ORDER_GONE_REASON, actor_order_status,
+    LiveOrder, OrderEvent, OrderManager, OrderManagerError, OrderRequest, RejectReason,
+    actor_order_status,
 };
 use algo_mm_feed::{BookUpdate, TradeUpdate};
 use algo_mm_post_trade::{
@@ -672,7 +672,7 @@ impl StrategyEngine {
             // A replace whose parent had already left the book is not a
             // problem with the new order, so it does not count as a reject.
             if let OrderEvent::Rejected { reason, .. } = applied_order_event
-                && reason != REPLACED_ORDER_GONE_REASON
+                && *reason != RejectReason::ReplacedOrderGone
                 && let Some(policy) = &mut self.submit_reject_policy
             {
                 let action = policy.record_rejected_order(&order, timestamp);
@@ -1393,11 +1393,11 @@ fn actor_order_event_kind(event: &OrderEvent) -> ActorOrderEventKind {
     match event {
         OrderEvent::Accepted { .. } => ActorOrderEventKind::Accepted,
         OrderEvent::Rejected { reason, .. } => ActorOrderEventKind::Rejected {
-            reason: reason.clone(),
+            reason: reason.to_string(),
         },
         OrderEvent::CancelAccepted { .. } => ActorOrderEventKind::CancelAccepted,
         OrderEvent::CancelRejected { reason, .. } => ActorOrderEventKind::CancelRejected {
-            reason: reason.clone(),
+            reason: reason.to_string(),
         },
         OrderEvent::Filled {
             fill_id,

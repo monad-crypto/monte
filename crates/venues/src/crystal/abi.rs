@@ -5,6 +5,7 @@ pub(crate) use crate::evm::abi::{
 };
 use crate::evm::hex::parse_contract_address;
 use algo_mm_core::{InstrumentId, Side};
+use algo_mm_execution::{ExecutionError, RejectReason};
 use num_bigint::BigUint;
 use num_traits::{ToPrimitive, Zero};
 
@@ -86,7 +87,9 @@ impl CrystalMarketParams {
             .to_u128()
             .ok_or_else(|| error("quote size overflow"))?;
         if quote < self.min_size {
-            return Err(error("Crystal order is below minimum quote size"));
+            return Err(ExecutionError::rejecting(RejectReason::BelowMinimumValue(
+                "Crystal order is below minimum quote size".to_owned(),
+            )));
         }
         if side == Side::Buy && !(&numerator % scale).is_zero() {
             return Err(error(

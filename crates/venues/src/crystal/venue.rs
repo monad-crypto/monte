@@ -1,10 +1,11 @@
 mod reconcile;
 use super::{
     ChainReceipt, ChainTransport, CrystalCall, CrystalEvent, CrystalMarketParams, Result, error,
+    invalid_order, not_live,
 };
 use algo_mm_core::{InternalOrderId, OrderType, Side, TimeInForce, VenueOrderId};
 use algo_mm_execution::{
-    CancelOrderRequest, ExecutionError, ExecutionVenue, FillLiquidity, OrderEvent,
+    CancelOrderRequest, ExecutionError, ExecutionVenue, FillLiquidity, OrderEvent, RejectReason,
     ReplaceOrderRequest, Replacement, SubmitOrderRequest, TimedActionLifecycle,
 };
 use reconcile::apply;
@@ -121,13 +122,13 @@ impl<T: ChainTransport> CrystalExecutionVenue<T> {
         allow_pending_submit: bool,
     ) -> Result<&Order> {
         if instrument != &self.params.instrument {
-            return Err(error("Crystal instrument mismatch"));
+            return Err(invalid_order("Crystal instrument mismatch"));
         }
         let order = self
             .state
             .orders
             .get(id)
-            .ok_or_else(|| error("unknown internal order ID"))?;
+            .ok_or_else(|| invalid_order("unknown internal order ID"))?;
         // The pending actions for this order: its own, keyed by its ID, or
         // a replace of it, keyed by the new order.
         let actions: Vec<(bool, &Action)> = self
@@ -146,16 +147,16 @@ impl<T: ChainTransport> CrystalExecutionVenue<T> {
                 [(true, Action::Submit | Action::Replace { .. })]
             );
         if !(order.live || pending_submit) || order.ioc || order.side != side {
-            return Err(error("Crystal order is not live on this side"));
+            return Err(not_live("Crystal order is not live on this side"));
         }
         if venue_id
             .as_ref()
             .is_some_and(|v| v.as_str() != order.cloid.to_string())
         {
-            return Err(error("Crystal venue order ID mismatch"));
+            return Err(invalid_order("Crystal venue order ID mismatch"));
         }
         if !pending_submit && !actions.is_empty() {
-            return Err(error("Crystal order already has a pending action"));
+            return Err(invalid_order("Crystal order already has a pending action"));
         }
         Ok(order)
     }
@@ -214,7 +215,13 @@ impl<T: ChainTransport> CrystalExecutionVenue<T> {
 
     fn send(&mut self, id: InternalOrderId, action: Action, call: CrystalCall) -> Result<()> {
         let data = call.encode(&self.params.market_address, self.deposited_balances)?;
-        let hash = self.transport.send(data, call.gas_limit())?;
+        // A send that fails (fetching the nonce, signing) leaves nothing on
+        // chain; one that stops sending faults the transport, which
+        // check_health reports.
+        let hash = self
+            .transport
+            .send(data, call.gas_limit())
+            .map_err(|error| error.rejecting_as(RejectReason::NotSent))?;
         if self.state.pending.insert(hash, (id, action)).is_some() {
             self.health = Some(error("duplicate Crystal transaction hash"));
             // The transaction has already been submitted. Do not report a safe
@@ -228,22 +235,28 @@ impl<T: ChainTransport> ExecutionVenue for CrystalExecutionVenue<T> {
     fn submit(&mut self, request: SubmitOrderRequest) -> Result<()> {
         self.check_health()?;
         if request.instrument != self.params.instrument {
-            return Err(error("Crystal instrument mismatch"));
+            return Err(invalid_order("Crystal instrument mismatch"));
         }
         if self.state.orders.contains_key(&request.internal_order_id) {
-            return Err(error("internal order ID cannot be reused"));
+            return Err(invalid_order("internal order ID cannot be reused"));
         }
         let ioc = request.order_type == OrderType::Ioc || request.time_in_force == TimeInForce::Ioc;
         if ioc && request.post_only {
-            return Err(error("IOC cannot be post-only"));
+            return Err(invalid_order("IOC cannot be post-only"));
         }
         if !ioc && !request.post_only {
-            return Err(error(
+            return Err(invalid_order(
                 "Crystal GTC requires post_only=true; use IOC for taking liquidity",
             ));
         }
-        let price = self.params.raw_price(request.price)?;
-        let base = self.params.raw_base(request.quantity)?;
+        let price = self
+            .params
+            .raw_price(request.price)
+            .map_err(|error| error.rejecting_as(RejectReason::InvalidPrice))?;
+        let base = self
+            .params
+            .raw_base(request.quantity)
+            .map_err(|error| error.rejecting_as(RejectReason::InvalidSize))?;
         let cloid = if ioc {
             0
         } else {
@@ -260,12 +273,18 @@ impl<T: ChainTransport> ExecutionVenue for CrystalExecutionVenue<T> {
                                     .any(|(pending, _)| pending == id))
                     })
                 })
-                .ok_or_else(|| error("all 1023 Crystal cloids are in use"))?
+                .ok_or_else(|| {
+                    ExecutionError::rejecting(RejectReason::NoFreeSlot(
+                        "all 1023 Crystal cloids are in use".to_owned(),
+                    ))
+                })?
         };
         let size = if ioc {
             base
         } else {
-            self.params.resting_size(request.side, price, base)?
+            self.params
+                .resting_size(request.side, price, base)
+                .map_err(|error| error.or_rejecting_as(RejectReason::InvalidSize))?
         };
         let call = if ioc {
             CrystalCall::Ioc {
@@ -323,17 +342,17 @@ impl<T: ChainTransport> ExecutionVenue for CrystalExecutionVenue<T> {
         self.check_health()?;
         let ReplaceOrderRequest { cancel, submit } = request;
         if submit.instrument != self.params.instrument {
-            return Err(error("Crystal instrument mismatch"));
+            return Err(invalid_order("Crystal instrument mismatch"));
         }
         if self.state.orders.contains_key(&submit.internal_order_id) {
-            return Err(error("internal order ID cannot be reused"));
+            return Err(invalid_order("internal order ID cannot be reused"));
         }
         if submit.side != cancel.side
             || submit.order_type != OrderType::Limit
             || submit.time_in_force != TimeInForce::Gtc
             || !submit.post_only
         {
-            return Err(error(
+            return Err(invalid_order(
                 "Crystal replaces a resting order with a post-only GTC limit on the same side",
             ));
         }
@@ -346,9 +365,18 @@ impl<T: ChainTransport> ExecutionVenue for CrystalExecutionVenue<T> {
                 false,
             )?
             .cloid;
-        let price = self.params.raw_price(submit.price)?;
-        let base = self.params.raw_base(submit.quantity)?;
-        let size = self.params.resting_size(submit.side, price, base)?;
+        let price = self
+            .params
+            .raw_price(submit.price)
+            .map_err(|error| error.rejecting_as(RejectReason::InvalidPrice))?;
+        let base = self
+            .params
+            .raw_base(submit.quantity)
+            .map_err(|error| error.rejecting_as(RejectReason::InvalidSize))?;
+        let size = self
+            .params
+            .resting_size(submit.side, price, base)
+            .map_err(|error| error.or_rejecting_as(RejectReason::InvalidSize))?;
         self.send(
             submit.internal_order_id.clone(),
             Action::Replace {

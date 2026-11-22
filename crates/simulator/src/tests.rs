@@ -6,7 +6,7 @@ use algo_mm_core::{
 };
 use algo_mm_engine::{BookSnapshot, KuruTradeOrderUpdate, MarketDataUpdate, PerplSourceEventType};
 use algo_mm_execution::{
-    CANCEL_BATCH_ROLLBACK_REASON, CancelOrderRequest, ExecutionVenue, FillLiquidity, Gateway,
+    CancelOrderRequest, ExecutionVenue, FillLiquidity, Gateway,
     GenericCancel, GenericOrder, GenericReplace, ORDER_ALREADY_FILLED_REASON, OrderEvent,
     REPLACED_ORDER_GONE_REASON, ReplaceOrderRequest, SubmitOrderRequest,
 };
@@ -671,9 +671,7 @@ fn post_only_submit_rejects_instead_of_crossing_resting_liquidity() {
         vec![OrderEvent::Rejected {
             timestamp: 1,
             internal_order_id: local_order_id.clone(),
-            reason: RejectReason::PostOnlyWouldCrossRestingLiquidity
-                .id()
-                .to_owned(),
+            reason: RejectReason::PostOnlyWouldCrossRestingLiquidity.execution_reason(),
             transaction_hash: None,
         }]
     );
@@ -710,9 +708,7 @@ fn trade_removes_stale_real_orders_so_post_only_bids_rest() {
         vec![OrderEvent::Rejected {
             timestamp: 1,
             internal_order_id: InternalOrderId::from("before-trade"),
-            reason: RejectReason::PostOnlyWouldCrossRestingLiquidity
-                .id()
-                .to_owned(),
+            reason: RejectReason::PostOnlyWouldCrossRestingLiquidity.execution_reason(),
             transaction_hash: None,
         }]
     );
@@ -906,9 +902,7 @@ fn post_only_submit_reports_crossing_simulated_only_liquidity() {
         vec![OrderEvent::Rejected {
             timestamp: 4,
             internal_order_id: post_only_order_id,
-            reason: RejectReason::PostOnlyWouldCrossSimulatedLiquidity
-                .id()
-                .to_owned(),
+            reason: RejectReason::PostOnlyWouldCrossSimulatedLiquidity.execution_reason(),
             transaction_hash: None,
         }]
     );
@@ -1265,15 +1259,13 @@ fn post_only_replace_that_would_cross_leaves_the_parent_resting() {
             OrderEvent::CancelRejected {
                 timestamp: 3,
                 internal_order_id: InternalOrderId::from("local-1"),
-                reason: CANCEL_BATCH_ROLLBACK_REASON.to_owned(),
+                reason: algo_mm_execution::RejectReason::BatchRolledBack,
                 transaction_hash: None,
             },
             OrderEvent::Rejected {
                 timestamp: 3,
                 internal_order_id: InternalOrderId::from("local-2"),
-                reason: RejectReason::PostOnlyWouldCrossRestingLiquidity
-                    .id()
-                    .to_owned(),
+                reason: RejectReason::PostOnlyWouldCrossRestingLiquidity.execution_reason(),
                 transaction_hash: None,
             },
         ]

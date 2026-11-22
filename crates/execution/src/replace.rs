@@ -4,7 +4,7 @@
 //! order manager tracks the two orders separately, so a venue that sends the
 //! replace as one native request reports its outcome as one event for each.
 
-use crate::{CANCEL_BATCH_ROLLBACK_REASON, OrderEvent, REPLACED_ORDER_GONE_REASON};
+use crate::{OrderEvent, RejectReason};
 use algo_mm_core::{InternalOrderId, Timestamp, VenueOrderId};
 
 /// The two orders of one replace: the parent it cancels and the child it rests.
@@ -43,20 +43,20 @@ impl Replacement {
     pub fn rejected(
         &self,
         timestamp: Timestamp,
-        reason: impl Into<String>,
+        reason: RejectReason,
         transaction_hash: Option<String>,
     ) -> [OrderEvent; 2] {
         [
             OrderEvent::CancelRejected {
                 timestamp,
                 internal_order_id: self.parent.clone(),
-                reason: CANCEL_BATCH_ROLLBACK_REASON.to_owned(),
+                reason: RejectReason::BatchRolledBack,
                 transaction_hash: transaction_hash.clone(),
             },
             OrderEvent::Rejected {
                 timestamp,
                 internal_order_id: self.child.clone(),
-                reason: reason.into(),
+                reason,
                 transaction_hash,
             },
         ]
@@ -67,7 +67,7 @@ impl Replacement {
     pub fn canceled_without_child(
         &self,
         timestamp: Timestamp,
-        reason: impl Into<String>,
+        reason: RejectReason,
         transaction_hash: Option<String>,
     ) -> [OrderEvent; 2] {
         [
@@ -79,7 +79,7 @@ impl Replacement {
             OrderEvent::Rejected {
                 timestamp,
                 internal_order_id: self.child.clone(),
-                reason: reason.into(),
+                reason,
                 transaction_hash,
             },
         ]
@@ -95,7 +95,7 @@ impl Replacement {
         OrderEvent::Rejected {
             timestamp,
             internal_order_id: self.child.clone(),
-            reason: REPLACED_ORDER_GONE_REASON.to_owned(),
+            reason: RejectReason::ReplacedOrderGone,
             transaction_hash,
         }
     }

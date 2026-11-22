@@ -264,7 +264,7 @@ fn submits_a_signed_post_only_limit_order() {
 
     let mut ioc = submit("o3", Side::Buy, 65000.0, 0.015);
     ioc.time_in_force = TimeInForce::Ioc;
-    assert!(orders.submit(&ioc, NOW).unwrap_err().contains("post-only"));
+    assert!(orders.submit(&ioc, NOW).unwrap_err().message().contains("post-only"));
     ioc.post_only = false;
     let ioc = orders.submit(&ioc, NOW).unwrap();
     assert_eq!(ioc["timeInForce"], "IOC");
@@ -417,7 +417,7 @@ fn a_cancel_before_the_placement_reply_waits_for_it() {
     assert!(matches!(
         reaction.events.as_slice(),
         [OrderEvent::Rejected { internal_order_id, reason, .. }]
-            if internal_order_id.as_str() == "o2" && reason.contains("4100")
+            if internal_order_id.as_str() == "o2" && reason.message().contains("4100")
     ));
 }
 
@@ -462,7 +462,7 @@ fn a_failed_cancel_is_rejected_unless_the_order_already_left() {
     let rate_limited = json!({"type": "error", "code": 4029, "message": "Rate limit exceeded", "traderOrderId": id});
     assert!(matches!(
         events(&mut orders, rate_limited).as_slice(),
-        [OrderEvent::CancelRejected { reason, .. }] if reason.contains("4029")
+        [OrderEvent::CancelRejected { reason, .. }] if reason.message().contains("4029")
     ));
 
     orders.cancel(&cancel("o1", Side::Buy), NOW);
@@ -586,7 +586,7 @@ fn settling_ends_an_order_as_the_strategy_asked_or_by_its_last_fill() {
     record["cancelReason"] = json!("PostOnly");
     assert!(matches!(
         orders.settle(crossed, &record, NOW).unwrap().unwrap().as_slice(),
-        [OrderEvent::Rejected { reason, .. }] if reason.contains("post-only")
+        [OrderEvent::Rejected { reason, .. }] if reason.message().contains("post-only")
     ));
 }
 
@@ -935,7 +935,7 @@ fn a_lost_connection_reconnects_and_settles_the_missed_fills() {
     assert!(matches!(
         refused.as_slice(),
         [OrderEvent::Rejected { internal_order_id, reason, .. }]
-            if internal_order_id.as_str() == "o2" && reason.contains("reconnecting")
+            if internal_order_id.as_str() == "o2" && reason.message().contains("reconnecting")
     ));
 
     // 0.005 more filled before the cancel-all landed.
@@ -1074,7 +1074,7 @@ fn the_live_venue_sends_a_burst_at_once_and_cancels_on_drop() {
     assert!(matches!(
         events.as_slice(),
         [OrderEvent::Rejected { internal_order_id, reason, .. }]
-            if internal_order_id.as_str() == "o24" && reason.contains("4029")
+            if internal_order_id.as_str() == "o24" && reason.message().contains("4029")
     ));
 
     // Dropping the venue with orders open cancels them.

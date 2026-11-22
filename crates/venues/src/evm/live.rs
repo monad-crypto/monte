@@ -201,7 +201,7 @@ impl<V: PolledVenue> Worker<V> {
             self.output.stop(fatal);
         } else {
             self.output
-                .emit_all(command.rejected(now_timestamp_ns(), reason.message().to_owned()));
+                .emit_all(command.rejected(now_timestamp_ns(), reason.reject_reason()));
         }
         // Nothing was sent either way.
         self.answered_locally(&command);

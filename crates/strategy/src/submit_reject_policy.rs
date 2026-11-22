@@ -344,7 +344,7 @@ fn time_in_force_key(time_in_force: TimeInForce) -> u8 {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use algo_mm_execution::{OrderEvent, OrderManager};
+    use algo_mm_execution::{OrderEvent, OrderManager, RejectReason};
 
     #[test]
     fn same_intent_reject_suppresses_matching_submit_only() {
@@ -475,7 +475,7 @@ mod tests {
             .apply_order_event(OrderEvent::Rejected {
                 timestamp: 1,
                 internal_order_id: internal_order_id.clone(),
-                reason: "transaction reverted".to_owned(),
+                reason: RejectReason::Reverted("transaction reverted".to_owned()),
                 transaction_hash: None,
             })
             .unwrap();

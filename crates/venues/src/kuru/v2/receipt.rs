@@ -160,14 +160,16 @@ fn leg_events(
                 internal_order_id: leg.internal_order_id.clone(),
                 transaction_hash: Some(tx_hash),
             },
-            false => leg.rejected(timestamp, NOT_LIVE_REASON, tx_hash),
+            false => leg.rejected(timestamp, RejectReason::OrderAlreadyFilled, tx_hash),
         }];
     }
     let result = results.operations.get(&kind.operation_index());
     let Some(result) = result else {
         return vec![leg.rejected(
             timestamp,
-            "transaction succeeded without a result for this order",
+            RejectReason::VenueError(
+                "transaction succeeded without a result for this order".to_owned(),
+            ),
             tx_hash,
         )];
     };
@@ -190,13 +192,21 @@ fn leg_events(
         Kuru2Leg::Cancel { .. } => unreachable!("cancel legs are answered above"),
         Kuru2Leg::Place { .. } => match result.outcome {
             Some(Outcome::PostOnlyNotPlaced) => {
-                vec![leg.rejected(timestamp, POST_ONLY_CROSS_REASON, tx_hash)]
+                vec![leg.rejected(
+                    timestamp,
+                    RejectReason::PostOnlyWouldCross(POST_ONLY_CROSS_REASON.to_owned()),
+                    tx_hash,
+                )]
             }
             Some(Outcome::Rested) => match result.rested {
                 Some(rested) => std::iter::once(accepted(rested.order_id.to_string()))
                     .chain(fills)
                     .collect(),
-                None => vec![leg.rejected(timestamp, "rested without a live record", tx_hash)],
+                None => vec![leg.rejected(
+                    timestamp,
+                    RejectReason::VenueError("rested without a live record".to_owned()),
+                    tx_hash,
+                )],
             },
             Some(Outcome::Filled) => std::iter::once(accepted(tx_hash.clone()))
                 .chain(fills)
@@ -206,7 +216,11 @@ fn leg_events(
                 .chain(fills)
                 .chain(std::iter::once(expired))
                 .collect(),
-            None => vec![leg.rejected(timestamp, "no outcome for this order", tx_hash)],
+            None => vec![leg.rejected(
+                timestamp,
+                RejectReason::VenueError("no outcome for this order".to_owned()),
+                tx_hash,
+            )],
         },
         Kuru2Leg::Ioc => std::iter::once(accepted(tx_hash.clone()))
             .chain(fills)
@@ -237,7 +251,7 @@ pub(in crate::kuru) fn events_for_never_ran(
     }
     drop(slots);
     legs.iter()
-        .map(|leg| leg.rejected_in(timestamp, reason, None))
+        .map(|leg| leg.rejected_in(timestamp, RejectReason::NotSent(reason.to_owned()), None))
         .collect()
 }
 
@@ -270,7 +284,13 @@ pub(in crate::kuru) fn events_from_receipt(
     {
         return legs
             .iter()
-            .map(|leg| leg.rejected(receipt.timestamp, reason.clone(), receipt.tx_hash.clone()))
+            .map(|leg| {
+                leg.rejected(
+                    receipt.timestamp,
+                    RejectReason::Reverted(reason.clone()),
+                    receipt.tx_hash.clone(),
+                )
+            })
             .collect();
     }
     let Some(results) = results else {
@@ -279,8 +299,8 @@ pub(in crate::kuru) fn events_from_receipt(
             .iter()
             .map(|leg| {
                 let reason = match (batch, leg.action) {
-                    (true, KuruOnchainAction::Cancel) => CANCEL_BATCH_ROLLBACK_REASON,
-                    _ => revert::REVERTED_REASON,
+                    (true, KuruOnchainAction::Cancel) => RejectReason::BatchRolledBack,
+                    _ => RejectReason::Reverted(revert::REVERTED_REASON.to_owned()),
                 };
                 leg.rejected(receipt.timestamp, reason, receipt.tx_hash.clone())
             })

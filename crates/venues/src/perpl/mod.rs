@@ -18,13 +18,23 @@ pub use venue::PerplExecutionVenue;
 
 use crate::evm::transport::{ChainReceipt, ChainTransport};
 use crate::resting_at_startup::cancel_resting_at_startup;
-use algo_mm_execution::ExecutionError;
+use algo_mm_execution::{ExecutionError, RejectReason};
 
 /// The mainnet exchange, an upgradeable proxy.
 pub const DEFAULT_EXCHANGE: &str = "0x34B6552d57a35a1D042CcAe1951BD1C370112a6F";
 type Result<T> = std::result::Result<T, ExecutionError>;
 fn error(message: impl Into<String>) -> ExecutionError {
     ExecutionError::new(message)
+}
+
+/// A request refused before it was sent, for breaking a rule of the venue's.
+fn invalid_order(message: impl Into<String>) -> ExecutionError {
+    ExecutionError::rejecting(RejectReason::InvalidOrder(message.into()))
+}
+
+/// A cancel or replace of an order that is no longer resting.
+fn not_live(message: impl Into<String>) -> ExecutionError {
+    ExecutionError::rejecting(RejectReason::OrderNotLive(message.into()))
 }
 
 impl PerplExecutionVenue<PerplRpcTransport> {

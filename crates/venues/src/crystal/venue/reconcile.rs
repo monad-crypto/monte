@@ -1,5 +1,6 @@
 use super::*;
 use crate::crystal::events::decode;
+use algo_mm_execution::RejectReason;
 
 pub(super) fn apply(
     state: &mut State,
@@ -26,15 +27,11 @@ pub(super) fn apply(
                 events.push(replacement.parent_gone(timestamp, tx));
             }
             (_, Some(replacement)) => {
-                events.extend(replacement.rejected(timestamp, "Crystal transaction reverted", tx))
+                events.extend(replacement.rejected(timestamp, reverted(), tx))
             }
-            (Some((id, action)), None) => events.push(rejected(
-                id.clone(),
-                action,
-                timestamp,
-                tx,
-                "Crystal transaction reverted",
-            )),
+            (Some((id, action)), None) => {
+                events.push(rejected(id.clone(), action, timestamp, tx, reverted()))
+            }
             (None, None) => {}
         }
         return Ok(events);
@@ -292,13 +289,7 @@ pub(super) fn apply(
                     });
                 }
             } else {
-                events.push(rejected(
-                    id,
-                    &action,
-                    timestamp,
-                    tx,
-                    "Crystal call made no matching order change",
-                ));
+                events.push(rejected(id, &action, timestamp, tx, no_matching_change()));
             }
         }
     }
@@ -391,7 +382,11 @@ fn unmatched_replace(
         parent.remaining = 0.0;
         parent.raw_size = 0;
         return replacement
-            .canceled_without_child(timestamp, "Crystal replacement did not rest", tx)
+            .canceled_without_child(
+                timestamp,
+                RejectReason::PostOnlyWouldCross("Crystal replacement did not rest".to_owned()),
+                tx,
+            )
             .into();
     }
     if !parent.live {
@@ -399,7 +394,7 @@ fn unmatched_replace(
         return vec![replacement.parent_gone(timestamp, tx)];
     }
     replacement
-        .rejected(timestamp, "Crystal call made no matching order change", tx)
+        .rejected(timestamp, no_matching_change(), tx)
         .into()
 }
 
@@ -408,9 +403,8 @@ fn rejected(
     action: &Action,
     timestamp: u64,
     transaction_hash: Option<String>,
-    reason: &str,
+    reason: RejectReason,
 ) -> OrderEvent {
-    let reason = reason.to_owned();
     match action {
         Action::Submit | Action::Replace { .. } => OrderEvent::Rejected {
             timestamp,
@@ -425,4 +419,13 @@ fn rejected(
             transaction_hash,
         },
     }
+}
+
+fn reverted() -> RejectReason {
+    RejectReason::Reverted("Crystal transaction reverted".to_owned())
+}
+
+/// The call succeeded but changed none of our orders as it was meant to.
+fn no_matching_change() -> RejectReason {
+    RejectReason::VenueError("Crystal call made no matching order change".to_owned())
 }

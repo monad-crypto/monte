@@ -136,7 +136,7 @@ fn a_resting_order_rests_changes_and_cancels_on_mainnet() {
         matches!(
             &crossing[..],
             [OrderEvent::CancelRejected { .. }, OrderEvent::Rejected { reason, .. }]
-                if reason.contains("Perpl request failed")
+                if reason.message().contains("Perpl request failed")
         ),
         "{crossing:?}"
     );

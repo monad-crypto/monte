@@ -5,9 +5,9 @@ use algo_mm_engine::{
     SourceExchange, VenueEventLoop,
 };
 use algo_mm_execution::{
-    BatchSendError, CANCEL_BATCH_ROLLBACK_REASON, CancelOrderRequest, ExecutionError,
-    ExecutionVenue, ORDER_ALREADY_FILLED_REASON, OrderEvent, OrderManager, OrderRequest,
-    SubmitOrderRequest, TimedActionLifecycle, TimedOrderEvent, split_replaces,
+    BatchSendError, CancelOrderRequest, ExecutionError, ExecutionVenue, OrderEvent, OrderManager,
+    OrderRequest, RejectReason, SubmitOrderRequest, TimedActionLifecycle, TimedOrderEvent,
+    split_replaces,
 };
 use algo_mm_market_data::live_consume::{
     EnvelopeMeta, NatsClient, NatsMessage, ParsedEnvelope, market_data_subject_for_instrument,
@@ -956,7 +956,7 @@ fn record_order_event_diagnostics(
             diagnostics.rejects = diagnostics.rejects.saturating_add(1);
         }
         Some(OrderEvent::CancelRejected { reason, .. })
-            if reason != CANCEL_BATCH_ROLLBACK_REASON =>
+            if *reason != RejectReason::BatchRolledBack =>
         {
             diagnostics.cancel_rejects = diagnostics.cancel_rejects.saturating_add(1);
         }
@@ -3726,7 +3726,7 @@ mod tests {
                 OrderEvent::CancelRejected {
                     timestamp: 10,
                     internal_order_id: "client-41".into(),
-                    reason: "order already filled".into(),
+                    reason: RejectReason::OrderAlreadyFilled,
                     transaction_hash: None,
                 },
                 OrderEvent::Expired {
@@ -3941,7 +3941,7 @@ mod tests {
             vec![OrderEvent::CancelRejected {
                 timestamp: 21,
                 internal_order_id: "client-1".into(),
-                reason: ORDER_ALREADY_FILLED_REASON.to_owned(),
+                reason: RejectReason::OrderAlreadyFilled,
                 transaction_hash: None,
             }]
         );
@@ -3956,7 +3956,7 @@ mod tests {
         for _ in 0..6 {
             let mut event = cancel_rejected("old");
             if let OrderEvent::CancelRejected { reason, .. } = &mut event {
-                *reason = CANCEL_BATCH_ROLLBACK_REASON.into();
+                *reason = RejectReason::BatchRolledBack;
             }
             policy.record_applied_order_event(&event);
         }
@@ -3977,7 +3977,7 @@ mod tests {
         let already_filled = |internal_order_id: &str| OrderEvent::CancelRejected {
             timestamp: 0,
             internal_order_id: internal_order_id.into(),
-            reason: ORDER_ALREADY_FILLED_REASON.to_owned(),
+            reason: RejectReason::OrderAlreadyFilled,
             transaction_hash: Some("0xcancel".to_owned()),
         };
         let mut policy = CancelRejectPolicy::default();
@@ -4053,14 +4053,14 @@ mod tests {
             order_event_cycle(Some(OrderEvent::CancelRejected {
                 timestamp: 10,
                 internal_order_id: "client-1".into(),
-                reason: CANCEL_BATCH_ROLLBACK_REASON.to_owned(),
+                reason: RejectReason::BatchRolledBack,
                 transaction_hash: None,
             })),
             order_event_cycle(Some(filled(4.0, 0.5))),
             order_event_cycle(Some(OrderEvent::Rejected {
                 timestamp: 10,
                 internal_order_id: "client-2".into(),
-                reason: "post-only order would cross".to_owned(),
+                reason: RejectReason::PostOnlyWouldCross("post-only order would cross".to_owned()),
                 transaction_hash: None,
             })),
         ] {
@@ -4293,7 +4293,7 @@ mod tests {
         OrderEvent::CancelRejected {
             timestamp: 10,
             internal_order_id: internal_order_id.into(),
-            reason: "execution reverted".to_owned(),
+            reason: RejectReason::Reverted("execution reverted".to_owned()),
             transaction_hash: Some("0xcancel".to_owned()),
         }
     }

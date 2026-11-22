@@ -3,7 +3,7 @@
 
 use super::{CancelState, HelloTradeOrders, decimal, fatal, signed};
 use algo_mm_core::Timestamp;
-use algo_mm_execution::{ExecutionError, FillLiquidity, OrderEvent};
+use algo_mm_execution::{ExecutionError, FillLiquidity, OrderEvent, RejectReason};
 use serde_json::Value;
 
 impl HelloTradeOrders {
@@ -49,7 +49,9 @@ impl HelloTradeOrders {
                 return Ok(Some(vec![OrderEvent::Rejected {
                     timestamp: now,
                     internal_order_id: order.internal_order_id,
-                    reason: "post-only order would have crossed".to_owned(),
+                    reason: RejectReason::PostOnlyWouldCross(
+                        "post-only order would have crossed".to_owned(),
+                    ),
                     transaction_hash: None,
                 }]));
             }
@@ -149,7 +151,9 @@ impl HelloTradeOrders {
         Ok(OrderEvent::Rejected {
             timestamp: now,
             internal_order_id: order.internal_order_id,
-            reason: "HelloTrade connection lost before the order reached the venue".to_owned(),
+            reason: RejectReason::NotSent(
+                "HelloTrade connection lost before the order reached the venue".to_owned(),
+            ),
             transaction_hash: None,
         })
     }

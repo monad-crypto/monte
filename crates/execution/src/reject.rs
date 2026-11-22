@@ -1,0 +1,194 @@
+//! Why a venue refused an order or a cancel, and what kind of refusal that
+//! is, which decides how much of it the strategy tolerates.
+
+use serde::{Deserialize, Serialize};
+use std::fmt;
+
+/// Why a submit or cancel was refused. Each variant is a reason the strategy
+/// or the order manager treats differently, or a family of local checks; the
+/// text a variant carries is the venue's own description, which is what logs
+/// and post-trade records show.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum RejectReason {
+    // Refused before anything was sent: the order breaks a rule the venue
+    // publishes, so sending it again fails the same way.
+    /// A price off the venue's tick, out of its range, or not writable in
+    /// its units.
+    InvalidPrice(String),
+    /// A size off the venue's grid, under its minimum quantity, over its
+    /// maximum, or not writable in its units.
+    InvalidSize(String),
+    /// An order worth less than the venue's minimum value.
+    BelowMinimumValue(String),
+    /// Any other order the venue refuses locally: a reused or unknown
+    /// order ID, an order type it does not take, a mismatched instrument.
+    InvalidOrder(String),
+
+    // What a market that moved does to an order: routine for a market maker.
+    /// A post-only order that would have crossed the book.
+    PostOnlyWouldCross(String),
+    /// A cancel of an order that had already filled; its fill is on the
+    /// way. The order waits for it in `OrderStatus::PendingFill`.
+    OrderAlreadyFilled,
+    /// A cancel or replace of an order no longer resting.
+    OrderNotLive(String),
+    /// The new order of a replace whose parent had already left the book.
+    ReplacedOrderGone,
+    /// A cancel rolled back with the batch it was in, as when a replace's
+    /// new order is refused: the order rests untouched and needs a cancel of
+    /// its own.
+    BatchRolledBack,
+    /// No free order slot or client order ID right now, while earlier
+    /// orders are still leaving the book.
+    NoFreeSlot(String),
+
+    // The venue refused for another reason.
+    /// The transaction reverted, with its decoded reason where there is one.
+    Reverted(String),
+    /// An error the venue reported: insufficient balance or margin, a rate
+    /// limit, an outcome it did not account for.
+    VenueError(String),
+
+    // Not known to have reached the venue.
+    /// The request was not sent, or not known to have run: a lost
+    /// connection, a reconnect, an intent that expired unsent.
+    NotSent(String),
+}
+
+/// How much of a reject the strategy tolerates.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum RejectKind {
+    /// Refused before anything was sent. The same order fails the same way
+    /// every time, so a repeat is a bug in what the strategy sends.
+    LocalCheck,
+    /// What a moving market does to orders. Routine, though a long run of
+    /// them means the venue or our view of it is wrong.
+    Expected,
+    /// The venue refused for another reason; repeats are a problem.
+    Unexpected,
+    /// Not known to have reached the venue: the venue's health, not the
+    /// order's.
+    UnknownOutcome,
+}
+
+impl RejectReason {
+    pub fn kind(&self) -> RejectKind {
+        match self {
+            Self::InvalidPrice(_)
+            | Self::InvalidSize(_)
+            | Self::BelowMinimumValue(_)
+            | Self::InvalidOrder(_) => RejectKind::LocalCheck,
+            Self::PostOnlyWouldCross(_)
+            | Self::OrderAlreadyFilled
+            | Self::OrderNotLive(_)
+            | Self::ReplacedOrderGone
+            | Self::BatchRolledBack
+            | Self::NoFreeSlot(_) => RejectKind::Expected,
+            Self::Reverted(_) | Self::VenueError(_) => RejectKind::Unexpected,
+            Self::NotSent(_) => RejectKind::UnknownOutcome,
+        }
+    }
+
+    /// The venue's description, or the fixed one of a reason that has none.
+    pub fn message(&self) -> &str {
+        match self {
+            Self::OrderAlreadyFilled => ORDER_ALREADY_FILLED_REASON,
+            Self::ReplacedOrderGone => REPLACED_ORDER_GONE_REASON,
+            Self::BatchRolledBack => CANCEL_BATCH_ROLLBACK_REASON,
+            Self::InvalidPrice(message)
+            | Self::InvalidSize(message)
+            | Self::BelowMinimumValue(message)
+            | Self::InvalidOrder(message)
+            | Self::PostOnlyWouldCross(message)
+            | Self::OrderNotLive(message)
+            | Self::NoFreeSlot(message)
+            | Self::Reverted(message)
+            | Self::VenueError(message)
+            | Self::NotSent(message) => message,
+        }
+    }
+}
+
+impl fmt::Display for RejectReason {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.message())
+    }
+}
+
+/// A reason equals the text it shows, as tests compare it with.
+impl PartialEq<str> for RejectReason {
+    fn eq(&self, other: &str) -> bool {
+        self.message() == other
+    }
+}
+
+impl PartialEq<&str> for RejectReason {
+    fn eq(&self, other: &&str) -> bool {
+        self.message() == *other
+    }
+}
+
+/// The text of [`RejectReason::BatchRolledBack`].
+pub const CANCEL_BATCH_ROLLBACK_REASON: &str = "atomic cancel/replace batch reverted";
+
+/// The text of [`RejectReason::OrderAlreadyFilled`]. Venues use it only when
+/// the order is known to have left the book by a fill, usually one market
+/// data has not delivered yet; a cancel refused for any other reason, such as
+/// a rate limit, leaves the order resting.
+pub const ORDER_ALREADY_FILLED_REASON: &str = "order already filled";
+
+/// The text of [`RejectReason::ReplacedOrderGone`].
+pub const REPLACED_ORDER_GONE_REASON: &str = "replaced order already left the book";
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_reason_shows_the_text_it_always_has() {
+        assert_eq!(
+            RejectReason::OrderAlreadyFilled.to_string(),
+            "order already filled"
+        );
+        assert_eq!(
+            RejectReason::BatchRolledBack.to_string(),
+            "atomic cancel/replace batch reverted"
+        );
+        assert_eq!(
+            RejectReason::ReplacedOrderGone.to_string(),
+            "replaced order already left the book"
+        );
+        assert_eq!(
+            RejectReason::InvalidSize("size 1e-11 is below one size unit".to_owned()).to_string(),
+            "size 1e-11 is below one size unit"
+        );
+    }
+
+    #[test]
+    fn reasons_sort_into_their_kinds() {
+        let text = || "x".to_owned();
+        for (reason, kind) in [
+            (RejectReason::InvalidPrice(text()), RejectKind::LocalCheck),
+            (RejectReason::InvalidSize(text()), RejectKind::LocalCheck),
+            (
+                RejectReason::BelowMinimumValue(text()),
+                RejectKind::LocalCheck,
+            ),
+            (RejectReason::InvalidOrder(text()), RejectKind::LocalCheck),
+            (
+                RejectReason::PostOnlyWouldCross(text()),
+                RejectKind::Expected,
+            ),
+            (RejectReason::OrderAlreadyFilled, RejectKind::Expected),
+            (RejectReason::OrderNotLive(text()), RejectKind::Expected),
+            (RejectReason::ReplacedOrderGone, RejectKind::Expected),
+            (RejectReason::BatchRolledBack, RejectKind::Expected),
+            (RejectReason::NoFreeSlot(text()), RejectKind::Expected),
+            (RejectReason::Reverted(text()), RejectKind::Unexpected),
+            (RejectReason::VenueError(text()), RejectKind::Unexpected),
+            (RejectReason::NotSent(text()), RejectKind::UnknownOutcome),
+        ] {
+            assert_eq!(reason.kind(), kind, "{reason:?}");
+        }
+    }
+}

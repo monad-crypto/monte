@@ -1,6 +1,6 @@
 use algo_mm_actors::OrderIntent;
 use algo_mm_core::InternalOrderId;
-use algo_mm_execution::{CANCEL_BATCH_ROLLBACK_REASON, OrderEvent, OrderManager, OrderStatus};
+use algo_mm_execution::{OrderEvent, OrderManager, OrderStatus, RejectReason};
 use std::collections::BTreeSet;
 
 /// Cancel orders left live by atomic cancel/replace rollbacks before requoting.
@@ -19,7 +19,7 @@ impl CancelRecovery {
             reason,
             ..
         } = event
-            && reason == CANCEL_BATCH_ROLLBACK_REASON
+            && *reason == RejectReason::BatchRolledBack
             && !has_replace_in_flight(manager, internal_order_id)
         {
             self.orders.insert(internal_order_id.clone());

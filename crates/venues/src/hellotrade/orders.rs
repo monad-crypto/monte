@@ -26,7 +26,7 @@ use super::instrument::OrderUnits;
 use super::signing::{HelloTradeSigner, NonceClock, OrderFields};
 use algo_mm_core::{InstrumentId, InternalOrderId, OrderType, Side, TimeInForce, Timestamp};
 use algo_mm_execution::{
-    CancelOrderRequest, ExecutionError, FillLiquidity, OrderEvent, SubmitOrderRequest,
+    CancelOrderRequest, ExecutionError, FillLiquidity, OrderEvent, RejectReason, SubmitOrderRequest,
 };
 use serde_json::{Value, json};
 use std::collections::HashMap;
@@ -106,7 +106,7 @@ pub(crate) enum CancelAction {
     /// Waits for the placement's acknowledgment; nothing to send yet.
     Deferred,
     /// Nothing will be sent: the reason for a cancel rejection.
-    Refused(String),
+    Refused(RejectReason),
 }
 
 pub(crate) struct HelloTradeOrders {
@@ -227,43 +227,56 @@ impl HelloTradeOrders {
         &mut self,
         request: &SubmitOrderRequest,
         now: Timestamp,
-    ) -> Result<Value, String> {
+    ) -> Result<Value, RejectReason> {
         if request.instrument != self.instrument {
-            return Err(format!(
+            return Err(RejectReason::InvalidOrder(format!(
                 "HelloTrade venue trades {}, not {}",
                 self.instrument, request.instrument
-            ));
+            )));
         }
         if self
             .trader_order_ids
             .contains_key(&request.internal_order_id)
         {
-            return Err(format!(
+            return Err(RejectReason::InvalidOrder(format!(
                 "duplicate internal order ID {}",
                 request.internal_order_id
-            ));
+            )));
         }
         let (time_in_force, deadline_secs) = match (request.order_type, request.time_in_force) {
             (OrderType::Limit, TimeInForce::Gtc) => ("GTC", RESTING_DEADLINE_SECS),
             (_, TimeInForce::Ioc) | (OrderType::Ioc, _) => ("IOC", IMMEDIATE_DEADLINE_SECS),
         };
         if request.post_only && time_in_force != "GTC" {
-            return Err("HelloTrade post-only orders must rest (GTC)".to_owned());
+            return Err(RejectReason::InvalidOrder(
+                "HelloTrade post-only orders must rest (GTC)".to_owned(),
+            ));
         }
-        let price = self.units.price(request.price)?;
-        let quantity = self.units.quantity(request.quantity)?;
+        let price = self
+            .units
+            .price(request.price)
+            .map_err(RejectReason::InvalidPrice)?;
+        let quantity = self
+            .units
+            .quantity(request.quantity)
+            .map_err(RejectReason::InvalidSize)?;
         let size = match request.side {
             Side::Buy => i128::from(quantity),
             Side::Sell => -i128::from(quantity),
         };
-        let trader_order_id = self.allocate_trader_order_id(now)?;
-        let signature = self.signer.order(&OrderFields {
-            market: self.units.market,
-            size,
-            limit_price: self.units.signed_price(price),
-            nonce: self.nonces.next(now / 1_000_000),
-            deadline: now / 1_000_000_000 + deadline_secs,
-        })?;
+        let trader_order_id = self
+            .allocate_trader_order_id(now)
+            .map_err(RejectReason::InvalidOrder)?;
+        let signature = self
+            .signer
+            .order(&OrderFields {
+                market: self.units.market,
+                size,
+                limit_price: self.units.signed_price(price),
+                nonce: self.nonces.next(now / 1_000_000),
+                deadline: now / 1_000_000_000 + deadline_secs,
+            })
+            .map_err(RejectReason::InvalidOrder)?;
         let mut message = json!({
             "type": "placeOrder",
             "traderOrderId": trader_order_id,
@@ -300,10 +313,10 @@ impl HelloTradeOrders {
 
     pub(crate) fn cancel(&mut self, request: &CancelOrderRequest, now: Timestamp) -> CancelAction {
         let Some(&trader_order_id) = self.trader_order_ids.get(&request.internal_order_id) else {
-            return CancelAction::Refused(format!(
+            return CancelAction::Refused(RejectReason::OrderNotLive(format!(
                 "HelloTrade order {} is not open",
                 request.internal_order_id
-            ));
+            )));
         };
         let order = self
             .orders
@@ -322,7 +335,7 @@ impl HelloTradeOrders {
                         .cancel = CancelState::Sent;
                     CancelAction::Send(message)
                 }
-                Err(reason) => CancelAction::Refused(reason),
+                Err(reason) => CancelAction::Refused(RejectReason::InvalidOrder(reason)),
             },
             // The cancel already sent decides the outcome.
             CancelState::Deferred | CancelState::Sent => CancelAction::Deferred,
@@ -448,7 +461,7 @@ impl HelloTradeOrders {
                 reaction.events.push(OrderEvent::CancelRejected {
                     timestamp: now,
                     internal_order_id: order.internal_order_id.clone(),
-                    reason,
+                    reason: RejectReason::InvalidOrder(reason),
                     transaction_hash: None,
                 });
             }
@@ -471,6 +484,9 @@ impl HelloTradeOrders {
             // fails without naming its order.
             return Err(fatal(reason));
         };
+        // Insufficient margin, a rate limit, or any other refusal the venue
+        // reports by code.
+        let reason = RejectReason::VenueError(reason);
         let Some(order) = self.orders.get_mut(&trader_order_id) else {
             // A reply about an order that has ended, such as a cancel that
             // raced its fill.
@@ -554,7 +570,9 @@ impl HelloTradeOrders {
             reaction.events.push(OrderEvent::Rejected {
                 timestamp,
                 internal_order_id: order.internal_order_id,
-                reason: "post-only order would have crossed".to_owned(),
+                reason: RejectReason::PostOnlyWouldCross(
+                    "post-only order would have crossed".to_owned(),
+                ),
                 transaction_hash: None,
             });
             return Ok(());

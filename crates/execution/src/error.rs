@@ -1,4 +1,4 @@
-use crate::OrderStatus;
+use crate::{OrderStatus, RejectReason};
 use algo_mm_core::InternalOrderId;
 use std::fmt;
 
@@ -44,17 +44,51 @@ impl std::error::Error for OrderManagerError {}
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ExecutionError {
     message: String,
+    /// What a venue that refuses a request with this error reports it as,
+    /// where the error says.
+    reject: Option<RejectReason>,
 }
 
 impl ExecutionError {
     pub fn new(message: impl Into<String>) -> Self {
         Self {
             message: message.into(),
+            reject: None,
+        }
+    }
+
+    /// An error that refuses a request for `reason`.
+    pub fn rejecting(reason: RejectReason) -> Self {
+        Self {
+            message: reason.to_string(),
+            reject: Some(reason),
+        }
+    }
+
+    /// This error, refusing its request as `reason` makes of its message.
+    pub fn rejecting_as(self, reason: impl FnOnce(String) -> RejectReason) -> Self {
+        Self::rejecting(reason(self.message))
+    }
+
+    /// This error refusing its request as `reason` makes of its message,
+    /// unless it already says what it refuses it as.
+    pub fn or_rejecting_as(self, reason: impl FnOnce(String) -> RejectReason) -> Self {
+        match self.reject {
+            Some(_) => self,
+            None => self.rejecting_as(reason),
         }
     }
 
     pub fn message(&self) -> &str {
         &self.message
+    }
+
+    /// What a venue that refuses a request with this error reports: the
+    /// reason it was given, else an error the venue reported.
+    pub fn reject_reason(&self) -> RejectReason {
+        self.reject
+            .clone()
+            .unwrap_or_else(|| RejectReason::VenueError(self.message.clone()))
     }
 }
 
