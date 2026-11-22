@@ -6,7 +6,7 @@ use crate::live_publish::{
 };
 use crate::recorded_instruments::{RECORDED_INSTRUMENTS_ENV, load_recorded};
 use crate::recorder_common::{
-    AvroCodecChoice, ShutdownSignal, env_var_any, json_scalar_to_string, now_timestamp_ns,
+    AvroCodecChoice, ShutdownSignal, WsStr, env_var_any, json_scalar_to_string, now_timestamp_ns,
     parse_decimal_f64, parse_segment_duration_env, timestamp_ms_to_ns,
 };
 use crate::rotating_writer::{RotatingAvroWriter, RotatingWriterSpec};
@@ -16,7 +16,7 @@ use apache_avro::{Codec, Schema, types::Value};
 use dotenvy::dotenv;
 use futures_util::{Sink, SinkExt, StreamExt};
 use serde::Deserialize;
-use serde_json::{Value as JsonValue, json};
+use serde_json::{Value as JsonValue, json, value::RawValue};
 use std::{collections::HashMap, env, path::PathBuf};
 use tokio::time::{Duration, Instant, sleep_until};
 use tokio_tungstenite::{
@@ -268,16 +268,16 @@ impl App {
             .with_context(|| format!("bad Hyperliquid message {text}"))?;
         match envelope.channel.as_str() {
             "subscriptionResponse" => Ok(()),
-            "l2Book" => self.handle_l2_book(envelope.data, received_timestamp_ns),
-            "bbo" => self.handle_bbo(envelope.data, received_timestamp_ns),
-            "trades" => self.handle_trades(envelope.data, received_timestamp_ns),
+            "l2Book" => self.handle_l2_book(envelope.data(), received_timestamp_ns),
+            "bbo" => self.handle_bbo(envelope.data(), received_timestamp_ns),
+            "trades" => self.handle_trades(envelope.data(), received_timestamp_ns),
             _ => Ok(()),
         }
     }
 
-    fn handle_l2_book(&mut self, data: JsonValue, received_timestamp_ns: i64) -> Result<()> {
+    fn handle_l2_book(&mut self, data: &str, received_timestamp_ns: i64) -> Result<()> {
         let data: WsL2Book =
-            serde_json::from_value(data).context("failed to decode Hyperliquid l2Book")?;
+            serde_json::from_str(data).context("failed to decode Hyperliquid l2Book")?;
         let Some(market) = self.markets.get_mut(data.coin.as_str()) else {
             return Ok(());
         };
@@ -308,9 +308,8 @@ impl App {
         market.append_event(event)
     }
 
-    fn handle_bbo(&mut self, data: JsonValue, received_timestamp_ns: i64) -> Result<()> {
-        let data: WsBbo =
-            serde_json::from_value(data).context("failed to decode Hyperliquid bbo")?;
+    fn handle_bbo(&mut self, data: &str, received_timestamp_ns: i64) -> Result<()> {
+        let data: WsBbo = serde_json::from_str(data).context("failed to decode Hyperliquid bbo")?;
         let Some(market) = self.markets.get_mut(data.coin.as_str()) else {
             return Ok(());
         };
@@ -341,9 +340,9 @@ impl App {
         market.append_event(event)
     }
 
-    fn handle_trades(&mut self, data: JsonValue, received_timestamp_ns: i64) -> Result<()> {
+    fn handle_trades(&mut self, data: &str, received_timestamp_ns: i64) -> Result<()> {
         let trades: Vec<WsTrade> =
-            serde_json::from_value(data).context("failed to decode Hyperliquid trades")?;
+            serde_json::from_str(data).context("failed to decode Hyperliquid trades")?;
         for trade in trades {
             let Some(market) = self.markets.get_mut(trade.coin.as_str()) else {
                 continue;
@@ -631,7 +630,7 @@ struct HyperliquidLevel {
 }
 
 impl HyperliquidLevel {
-    fn from_ws(value: &WsLevel) -> Result<Self> {
+    fn from_ws(value: &WsLevel<'_>) -> Result<Self> {
         Ok(Self {
             price: parse_decimal_f64(VENUE, &value.price, "level px")?,
             size: parse_decimal_f64(VENUE, &value.size, "level sz")?,
@@ -676,32 +675,42 @@ impl Side {
 }
 
 #[derive(Deserialize)]
-struct WsEnvelope {
+struct WsEnvelope<'a> {
     channel: String,
-    #[serde(default)]
-    data: JsonValue,
+    /// Decoded once the channel says what it holds.
+    #[serde(default, borrow)]
+    data: Option<&'a RawValue>,
+}
+
+impl WsEnvelope<'_> {
+    /// The data's text, `null` when absent.
+    fn data(&self) -> &str {
+        self.data.map_or("null", RawValue::get)
+    }
 }
 
 #[derive(Deserialize)]
-struct WsL2Book {
+struct WsL2Book<'a> {
     coin: String,
     time: i64,
-    levels: Vec<Vec<WsLevel>>,
+    #[serde(borrow)]
+    levels: Vec<Vec<WsLevel<'a>>>,
 }
 
 #[derive(Clone, Deserialize)]
-struct WsBbo {
+struct WsBbo<'a> {
     coin: String,
     time: i64,
-    bbo: Vec<Option<WsLevel>>,
+    #[serde(borrow)]
+    bbo: Vec<Option<WsLevel<'a>>>,
 }
 
 #[derive(Clone, Deserialize)]
-struct WsLevel {
-    #[serde(rename = "px")]
-    price: String,
-    #[serde(rename = "sz")]
-    size: String,
+struct WsLevel<'a> {
+    #[serde(rename = "px", borrow)]
+    price: WsStr<'a>,
+    #[serde(rename = "sz", borrow)]
+    size: WsStr<'a>,
     #[serde(rename = "n")]
     num_orders: i64,
 }
