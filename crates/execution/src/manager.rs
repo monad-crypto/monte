@@ -594,7 +594,7 @@ impl OrderManager {
             "{}|{}|{}|{}",
             self.strategy_id,
             actor_id,
-            side_label(side),
+            side.as_str(),
             nonce
         ))
     }
@@ -692,13 +692,6 @@ struct RestingIndexUpdate {
     was_open_ioc: bool,
     is_open_ioc: bool,
     changed: bool,
-}
-
-fn side_label(side: Side) -> &'static str {
-    match side {
-        Side::Buy => "buy",
-        Side::Sell => "sell",
-    }
 }
 
 fn cancel_request(order: &LiveOrder, timestamp: Timestamp) -> CancelOrderRequest {

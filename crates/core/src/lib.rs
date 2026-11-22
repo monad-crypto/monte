@@ -143,6 +143,16 @@ pub enum Side {
     Sell,
 }
 
+impl Side {
+    /// The snake_case name, matching the serde encoding.
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Buy => "buy",
+            Self::Sell => "sell",
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum OrderType {
@@ -150,11 +160,31 @@ pub enum OrderType {
     Ioc,
 }
 
+impl OrderType {
+    /// The snake_case name, matching the serde encoding.
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Limit => "limit",
+            Self::Ioc => "ioc",
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum TimeInForce {
     Gtc,
     Ioc,
+}
+
+impl TimeInForce {
+    /// The snake_case name, matching the serde encoding.
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Gtc => "gtc",
+            Self::Ioc => "ioc",
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]

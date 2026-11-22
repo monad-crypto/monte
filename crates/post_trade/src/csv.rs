@@ -2,7 +2,7 @@ use crate::{
     ActionRecord, ActionTriggerType, ActionType, BboRecord, FillRecord, PostTradeRecord,
     PostTradeSink, RecordStrategyMode,
 };
-use algo_mm_core::{OrderType, ResponseLifecycleTimestamps, Side, TimeInForce, Timestamp};
+use algo_mm_core::{OrderType, ResponseLifecycleTimestamps, TimeInForce, Timestamp};
 use algo_mm_execution::OrderEvent;
 use std::{
     collections::BTreeMap,
@@ -611,11 +611,11 @@ fn write_action_csv_row(
         row.empty_field()?;
     }
     row.field_display_escaped(&record.instrument)?;
-    row.field_str(side_text(record.side))?;
+    row.field_str(record.side.as_str())?;
     row.field_option_display(record.price)?;
     row.field_option_display(record.quantity)?;
-    row.field_option_str(record.order_type.map(order_type_text))?;
-    row.field_option_str(record.time_in_force.map(time_in_force_text))?;
+    row.field_option_str(record.order_type.map(OrderType::as_str))?;
+    row.field_option_str(record.time_in_force.map(TimeInForce::as_str))?;
     row.field_display(record.position_instr)?;
     row.field_display_escaped(&record.fair_value_signal_id)?;
     row.field_display(record.fair_value)?;
@@ -785,7 +785,7 @@ fn write_response_csv_row(
             row.field_str(&record.fill_id)?;
             row.field_option_str(record.transaction_hash.as_deref())?;
             row.field_display_escaped(&record.instrument)?;
-            row.field_str(side_text(record.side))?;
+            row.field_str(record.side.as_str())?;
             row.field_display(record.price)?;
             row.field_display(record.quantity)?;
             row.field_display(record.remaining_quantity)?;
@@ -831,7 +831,7 @@ fn write_response_event_csv_row(
         row.empty_field()?;
         row.field_option_str(transaction_hash)?;
         row.field_display_escaped(&action.instrument)?;
-        row.field_str(side_text(action.side))?;
+        row.field_str(action.side.as_str())?;
         row.field_option_display(action.price)?;
         row.field_option_display(action.quantity)?;
         write_response_event_remaining_quantity(row, response_type, action)?;
@@ -1072,34 +1072,13 @@ fn trigger_type_text(trigger_type: ActionTriggerType) -> &'static str {
     }
 }
 
-fn side_text(side: Side) -> &'static str {
-    match side {
-        Side::Buy => "buy",
-        Side::Sell => "sell",
-    }
-}
-
-fn order_type_text(order_type: OrderType) -> &'static str {
-    match order_type {
-        OrderType::Limit => "limit",
-        OrderType::Ioc => "ioc",
-    }
-}
-
-fn time_in_force_text(time_in_force: TimeInForce) -> &'static str {
-    match time_in_force {
-        TimeInForce::Gtc => "gtc",
-        TimeInForce::Ioc => "ioc",
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::{BboRecord, PostTradeRecord};
     use algo_mm_core::{
         ActionLifecycleTimestamps, ActorId, InstrumentId, InternalOrderId,
-        ResponseLifecycleTimestamps, SignalId, StrategyId, VenueOrderId,
+        ResponseLifecycleTimestamps, Side, SignalId, StrategyId, VenueOrderId,
     };
 
     /// A response the writer has no action for still has to fill the header's

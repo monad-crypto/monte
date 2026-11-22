@@ -1,5 +1,5 @@
 use super::StrategyTelemetryHandle;
-use algo_mm_core::{Side, Timestamp};
+use algo_mm_core::Timestamp;
 use algo_mm_execution::{OrderEvent, OrderManager};
 use serde::Serialize;
 use std::time::Duration;
@@ -202,7 +202,7 @@ pub(crate) fn order_event_entry(
                 kind: StrategyLogKind::Fill,
                 internal_order_id: Some(internal_order_id.to_string()),
                 instrument: order.map(|order| order.instrument.to_string()),
-                side: Some(side_text(*side)),
+                side: Some(side.as_str()),
                 price: Some(*price),
                 quantity: Some(*quantity),
                 message: None,
@@ -224,7 +224,7 @@ pub(crate) fn order_event_entry(
         kind,
         internal_order_id: Some(event.internal_order_id().to_string()),
         instrument: order.map(|order| order.instrument.to_string()),
-        side: order.map(|order| side_text(order.side)),
+        side: order.map(|order| order.side.as_str()),
         price: order.map(|order| order.price),
         quantity,
         message,
@@ -232,18 +232,11 @@ pub(crate) fn order_event_entry(
     })
 }
 
-fn side_text(side: Side) -> &'static str {
-    match side {
-        Side::Buy => "buy",
-        Side::Sell => "sell",
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
     use algo_mm_actors::OrderIntent;
-    use algo_mm_core::{ActorId, InstrumentId, InternalOrderId};
+    use algo_mm_core::{ActorId, InstrumentId, InternalOrderId, Side};
     use algo_mm_execution::{CANCEL_BATCH_ROLLBACK_REASON, FillLiquidity};
 
     /// The viewer keys a line's level and text on `kind`, so the wire names

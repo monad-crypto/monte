@@ -1,5 +1,5 @@
 use algo_mm_config::{SignalConfig, SignalSamplingConfig};
-use algo_mm_core::{Side, SignalId, Timestamp};
+use algo_mm_core::{SignalId, Timestamp};
 use algo_mm_engine::MarketDataEngine;
 use algo_mm_signals::{SignalSnapshot, SignalValue};
 use chrono::{DateTime, SecondsFormat, Utc};
@@ -133,13 +133,6 @@ fn json_label_value(value: &JsonValue) -> String {
         JsonValue::Array(_) | JsonValue::Object(_) => value.to_string(),
     }
 }
-pub(crate) fn side_text(side: Side) -> &'static str {
-    match side {
-        Side::Buy => "buy",
-        Side::Sell => "sell",
-    }
-}
-
 pub(crate) fn timestamp_iso(timestamp_ns: Timestamp) -> String {
     let seconds = (timestamp_ns / 1_000_000_000) as i64;
     let nanos = (timestamp_ns % 1_000_000_000) as u32;

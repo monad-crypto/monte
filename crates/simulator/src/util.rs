@@ -65,13 +65,6 @@ pub(crate) fn limit_price_crosses_resting(
     }
 }
 
-pub(crate) fn side_text(side: Side) -> &'static str {
-    match side {
-        Side::Buy => "buy",
-        Side::Sell => "sell",
-    }
-}
-
 pub(crate) fn option_to_string<T: ToString>(value: Option<T>) -> String {
     value.map(|value| value.to_string()).unwrap_or_default()
 }

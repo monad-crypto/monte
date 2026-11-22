@@ -1,8 +1,4 @@
-use crate::{
-    orders::SimulatedOrder,
-    reject_reason::RejectReason,
-    util::{option_to_string, side_text},
-};
+use crate::{orders::SimulatedOrder, reject_reason::RejectReason, util::option_to_string};
 use algo_mm_core::{InternalOrderId, OrderId, Side, Timestamp, VenueOrderId};
 use algo_mm_execution::{GenericCancel, GenericOrder, GenericReplace};
 
@@ -262,7 +258,7 @@ impl SimulatedOrderLogRecord {
             self.event.clone(),
             self.local_order_id.to_string(),
             option_to_string(self.exchange_order_id.as_ref()),
-            self.side.map(side_text).unwrap_or_default().to_owned(),
+            self.side.map(Side::as_str).unwrap_or_default().to_owned(),
             option_to_string(self.price),
             option_to_string(self.size),
             option_to_string(self.remaining_size),
@@ -292,7 +288,7 @@ impl SimulatedFillLogRecord {
             self.timestamp.to_string(),
             self.fill_id.clone(),
             self.local_order_id.to_string(),
-            side_text(self.side).to_owned(),
+            self.side.as_str().to_owned(),
             self.price.to_string(),
             self.quantity.to_string(),
             self.fee_quote.to_string(),

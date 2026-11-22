@@ -1,5 +1,5 @@
 use crate::{
-    formatting::{format_signal_value, side_text, signal_labels_from_config, timestamp_iso},
+    formatting::{format_signal_value, signal_labels_from_config, timestamp_iso},
     util::{feed_instruments_from_config, init_ns_from_config, required_timestamp_ns},
 };
 use algo_mm_config::SignalSamplingConfig;
@@ -493,14 +493,14 @@ fn trace_update(update: &MarketDataUpdate) -> TraceUpdate {
         packet_exchanges: None,
         packet_instruments: None,
         update_count: multi_level_book_update.map(|update| update.updates.len()),
-        side: book_update.map(|update| side_text(update.side)),
+        side: book_update.map(|update| update.side.as_str()),
         price: book_update.map(|update| update.price),
         qty_before: book_update.map(|update| update.qty_before),
         qty_after: book_update.map(|update| update.qty_after),
         level: book_update.and_then(|update| update.level),
         order_id: order_update.map(|update| update.order_id.to_string()),
         order_qty_after: order_update.map(|update| update.order_qty_after),
-        trade_side: trade_update.map(|update| side_text(update.side)),
+        trade_side: trade_update.map(|update| update.side.as_str()),
         trade_price: trade_update.map(|update| update.price),
         trade_quantity: trade_update.map(|update| update.size),
     }
