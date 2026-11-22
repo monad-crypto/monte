@@ -112,6 +112,10 @@ class StrategySimulationBatch:
     init_ns: int | None = None
     default_tick_size: float = 0.000001
     tick_sizes: Mapping[str, int | float] = field(default_factory=dict)
+    #: Each instrument's size step and minimum order value (in quote), as its
+    #: live venue sets them; a reducing actor sizes orders by them.
+    size_steps: Mapping[str, int | float] = field(default_factory=dict)
+    min_order_notionals: Mapping[str, int | float] = field(default_factory=dict)
     #: Where the run starts, per instrument; unlisted instruments start flat.
     #: Simulation-only: a live run starts from the account.
     starting_positions: Mapping[str, int | float] = field(default_factory=dict)
@@ -134,6 +138,10 @@ class StrategySimulationBatch:
         _add_simulator_payload(payload, self.simulator)
         if self.init_ns is not None:
             payload["init_ns"] = self.init_ns
+        if self.size_steps:
+            payload["size_steps"] = dict(self.size_steps)
+        if self.min_order_notionals:
+            payload["min_order_notionals"] = dict(self.min_order_notionals)
         if self.starting_positions:
             payload["starting_positions"] = dict(self.starting_positions)
         return canonicalize_payload(payload)
@@ -209,6 +217,10 @@ class StrategySimulation:
     init_ns: int | None = None
     default_tick_size: float = 0.000001
     tick_sizes: Mapping[str, int | float] = field(default_factory=dict)
+    #: Each instrument's size step and minimum order value (in quote), as its
+    #: live venue sets them; a reducing actor sizes orders by them.
+    size_steps: Mapping[str, int | float] = field(default_factory=dict)
+    min_order_notionals: Mapping[str, int | float] = field(default_factory=dict)
     #: Where the run starts, per instrument; unlisted instruments start flat.
     #: Simulation-only: a live run starts from the account.
     starting_positions: Mapping[str, int | float] = field(default_factory=dict)
@@ -232,6 +244,10 @@ class StrategySimulation:
         _add_simulator_payload(payload, self.simulator)
         if self.init_ns is not None:
             payload["init_ns"] = self.init_ns
+        if self.size_steps:
+            payload["size_steps"] = dict(self.size_steps)
+        if self.min_order_notionals:
+            payload["min_order_notionals"] = dict(self.min_order_notionals)
         if self.starting_positions:
             payload["starting_positions"] = dict(self.starting_positions)
         return canonicalize_payload(payload)

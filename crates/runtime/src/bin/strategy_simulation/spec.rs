@@ -23,6 +23,14 @@ struct RawSimulationSpec {
     default_tick_size: f64,
     #[serde(default)]
     tick_sizes: BTreeMap<InstrumentId, f64>,
+    /// Each instrument's size step, as its live venue sets it: every order
+    /// size a reducing actor sends is a whole number of it.
+    #[serde(default)]
+    size_steps: BTreeMap<InstrumentId, f64>,
+    /// Each instrument's minimum order value, in quote, as its live venue
+    /// sets it.
+    #[serde(default)]
+    min_order_notionals: BTreeMap<InstrumentId, f64>,
     #[serde(default)]
     simulator: Option<SimulatorSpec>,
     #[serde(default)]
@@ -60,6 +68,8 @@ pub(crate) struct SimulationSpec {
     pub(crate) init_ns: Option<Timestamp>,
     pub(crate) default_tick_size: f64,
     pub(crate) tick_sizes: BTreeMap<InstrumentId, f64>,
+    pub(crate) size_steps: BTreeMap<InstrumentId, f64>,
+    pub(crate) min_order_notionals: BTreeMap<InstrumentId, f64>,
     pub(crate) simulators: Vec<SimulatorSpec>,
 }
 
@@ -90,6 +100,8 @@ impl SimulationSpec {
             init_ns: raw.init_ns,
             default_tick_size: raw.default_tick_size,
             tick_sizes: raw.tick_sizes,
+            size_steps: raw.size_steps,
+            min_order_notionals: raw.min_order_notionals,
             simulators,
         };
         spec.validate()?;
@@ -122,6 +134,20 @@ impl SimulationSpec {
         }
         if self.instruments.is_empty() {
             bail!("simulation requires at least one feed instrument");
+        }
+        for (instrument, step) in &self.size_steps {
+            if size_units(*step).is_none() {
+                bail!("size_steps.{instrument} must be one over a whole number, not {step}");
+            }
+        }
+        if let Some((instrument, minimum)) = self
+            .min_order_notionals
+            .iter()
+            .find(|(_, minimum)| !(minimum.is_finite() && **minimum >= 0.0))
+        {
+            bail!(
+                "min_order_notionals.{instrument} must be finite and not negative, not {minimum}"
+            );
         }
         if self.start_ns >= self.end_ns {
             bail!("start_ns must be less than end_ns");
@@ -270,10 +296,66 @@ impl OutputSpec {
     }
 }
 
+/// The size units per unit of an instrument whose size step is `step`:
+/// `1 / step`, which must be a whole number, as `100_000` for 0.00001.
+pub(crate) fn size_units(step: f64) -> Option<f64> {
+    let units = 1.0 / step;
+    let whole = units.round();
+    (step.is_finite() && step > 0.0 && whole >= 1.0 && (units - whole).abs() <= whole * 1e-9)
+        .then_some(whole)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use std::time::{SystemTime, UNIX_EPOCH};
+
+    #[test]
+    fn a_size_step_is_one_over_a_whole_number_of_units() {
+        assert_eq!(size_units(0.00001), Some(100_000.0));
+        assert_eq!(size_units(0.00000001), Some(100_000_000.0));
+        assert_eq!(size_units(1.0), Some(1.0));
+        for step in [0.3, 2.0, 0.0, -0.01, f64::NAN] {
+            assert_eq!(size_units(step), None, "{step}");
+        }
+    }
+
+    #[test]
+    fn a_size_step_or_minimum_the_venue_could_not_set_is_refused() {
+        let dir = test_dir("refuses-order-rules");
+        std::fs::write(dir.join("strategy.json"), minimal_strategy_json()).unwrap();
+        for (rules, expected) in [
+            (
+                r#""size_steps": {"KURU1.MONUSDC": 0.3}"#,
+                "size_steps.KURU1.MONUSDC",
+            ),
+            (
+                r#""min_order_notionals": {"KURU1.MONUSDC": -1}"#,
+                "min_order_notionals.KURU1.MONUSDC",
+            ),
+        ] {
+            let simulation_path = dir.join("simulation.json");
+            std::fs::write(
+                &simulation_path,
+                format!(
+                    r#"{{
+                      "strategy_path": "strategy.json",
+                      "market_data_root": "/data/market_data",
+                      "instruments": ["KURU1.MONUSDC"],
+                      "start_ns": 1,
+                      "end_ns": 2,
+                      "default_tick_size": 0.000001,
+                      {rules},
+                      "simulator": {{"instrument": "KURU1.MONUSDC"}},
+                      "output": {{"actions_csv": "actions.csv", "responses_csv": "responses.csv"}}
+                    }}"#
+                ),
+            )
+            .unwrap();
+            let error = SimulationSpec::from_path(&simulation_path).unwrap_err();
+            assert!(format!("{error:#}").contains(expected), "{error:#}");
+        }
+    }
 
     #[test]
     fn loads_strategy_path_relative_to_config() {

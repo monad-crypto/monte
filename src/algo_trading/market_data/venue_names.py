@@ -30,7 +30,14 @@ def persisted_venue(venue: str) -> str:
 
 #: Payload keys whose dict value is keyed by instrument ID.
 INSTRUMENT_KEYED_FIELDS = frozenset(
-    {"tick_sizes", "starting_positions", "feed_settings", "pnl_mark_signal"}
+    {
+        "tick_sizes",
+        "size_steps",
+        "min_order_notionals",
+        "starting_positions",
+        "feed_settings",
+        "pnl_mark_signal",
+    }
 )
 
 

@@ -189,6 +189,15 @@ class StrategySimulationTests(unittest.TestCase):
         )
         simulation = self._simulation(output)
         self.assertNotIn("starting_positions", simulation.to_dict())
+        self.assertNotIn("size_steps", simulation.to_dict())
+        self.assertNotIn("min_order_notionals", simulation.to_dict())
+        ruled = replace(
+            simulation,
+            size_steps={"KURU1.MONUSDC": 1},
+            min_order_notionals={"KURU1.MONUSDC": 10},
+        ).to_dict()
+        self.assertEqual(ruled["size_steps"], {"KURU1.MONUSDC": 1})
+        self.assertEqual(ruled["min_order_notionals"], {"KURU1.MONUSDC": 10})
 
         started = replace(simulation, starting_positions={"KURU1.MONUSDC": 3000})
         self.assertEqual(started.to_dict()["starting_positions"], {"KURU1.MONUSDC": 3000})
@@ -2038,6 +2047,8 @@ class StrategySimulationTests(unittest.TestCase):
             ),
             instruments=[instrument],
             tick_sizes={instrument: 0.000001},
+            # Perpl's MON perpetual trades whole MON (`size_decimals: 0`).
+            size_steps={instrument: 1},
         )
 
     def _aggressor_simulation(

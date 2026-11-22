@@ -31,5 +31,8 @@
   "tick_sizes": {
     "KURU1.MONUSDC": 1e-06,
     "PERPL.MONAUSDP": 1e-06
+  },
+  "size_steps": {
+    "PERPL.MONAUSDP": 1
   }
 }
