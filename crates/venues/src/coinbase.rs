@@ -42,9 +42,7 @@ pub struct MarketDefinition {
 impl MarketDefinition {
     /// The part of the instrument ID after the first dot: `MONUSD`.
     pub fn symbol(&self) -> &str {
-        self.instrument
-            .split_once('.')
-            .map_or(self.instrument.as_str(), |(_, symbol)| symbol)
+        crate::market_rest::instrument_symbol(&self.instrument)
     }
 }
 

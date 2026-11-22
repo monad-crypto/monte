@@ -36,5 +36,13 @@ pub(crate) fn is_symbol(symbol: &str) -> bool {
             .all(|byte| byte.is_ascii_uppercase() || byte.is_ascii_digit())
 }
 
+/// The part of an instrument ID after its first dot, or the whole ID if it
+/// has none: `BTCUSDT` for `BINANCE.BTCUSDT`.
+pub(crate) fn instrument_symbol(instrument: &str) -> &str {
+    instrument
+        .split_once('.')
+        .map_or(instrument, |(_, symbol)| symbol)
+}
+
 /// One part of an instrument symbol, from a venue's spelling.
 pub(crate) use crate::evm::market_definition::symbol_part;

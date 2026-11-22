@@ -175,9 +175,7 @@ impl BalanceReader {
                     None => (BigUint::from(0u8), false),
                 };
                 let amount = decimal_amount(size, lot_decimals)?;
-                let base = instrument
-                    .split_once('.')
-                    .map_or(instrument.as_str(), |(_, s)| s)
+                let base = crate::market_rest::instrument_symbol(instrument)
                     .split("AUSDP")
                     .next()
                     .unwrap_or(instrument.as_str())
