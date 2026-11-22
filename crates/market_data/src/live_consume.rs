@@ -340,7 +340,7 @@ fn has_pending(reader: &BufReader<TcpStream>) -> std::io::Result<bool> {
 /// never gets.
 pub(crate) fn answer_server(
     reader: &mut BufReader<TcpStream>,
-    writer: &mut TcpStream,
+    writer: &mut impl Write,
 ) -> std::io::Result<()> {
     use std::io::{Error, ErrorKind};
     while has_pending(reader)? {

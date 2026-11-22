@@ -4,37 +4,25 @@ use serde::Serialize;
 use serde_json::{Value as JsonValue, json};
 use std::{
     env,
-    io::{BufRead, BufReader, Write},
-    net::TcpStream,
-    sync::{
-        Arc,
-        atomic::{AtomicU64, Ordering},
-        mpsc::{self, Receiver, RecvTimeoutError, SyncSender, TrySendError},
-    },
-    thread,
-    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
+    io::Write,
+    sync::Arc,
+    time::{SystemTime, UNIX_EPOCH},
 };
 
-const DEFAULT_NATS_QUEUE_CAPACITY: usize = 8192;
+const DEFAULT_NATS_BACKLOG_BYTES: usize = 8 << 20;
 const DEFAULT_CHANNEL: &str = "default";
-/// How often the publisher answers the server's pings, busy or idle. The
-/// server pings at most every two minutes and gives up after two unanswered.
-const ANSWER_SERVER_INTERVAL: Duration = Duration::from_secs(1);
 
+/// Publishes live envelopes to NATS from the caller's own thread.
+///
+/// Each envelope is written straight to the socket without blocking, so the
+/// live stream never waits on a hand-off to another thread. What the socket
+/// will not take at once waits in a backlog bounded in bytes; an envelope
+/// that would overflow it, or that comes while NATS is disconnected, is
+/// dropped. A connection thread connects and reconnects, answers the
+/// server's pings, and retries the backlog while the publisher is idle.
 #[derive(Clone)]
 pub struct BestEffortNatsPublisher {
-    inner: Option<Arc<PublisherInner>>,
-}
-
-struct PublisherInner {
-    sender: SyncSender<PublishMessage>,
-    dropped_messages: AtomicU64,
-}
-
-struct PublishMessage {
-    subject: String,
-    /// The envelope without its `published_ts_ns`; see [`EnvelopeBody`].
-    body: EnvelopeBody,
+    inner: Option<Arc<nats::NatsPublisher>>,
 }
 
 impl BestEffortNatsPublisher {
@@ -49,27 +37,17 @@ impl BestEffortNatsPublisher {
                 return Self::disabled();
             }
         };
-        let queue_capacity = env::var("MARKET_DATA_NATS_QUEUE_CAPACITY")
+        let backlog_limit = env::var("MARKET_DATA_NATS_BACKLOG_BYTES")
             .ok()
             .and_then(|value| value.parse::<usize>().ok())
             .filter(|value| *value > 0)
-            .unwrap_or(DEFAULT_NATS_QUEUE_CAPACITY);
-        let (sender, receiver) = mpsc::sync_channel(queue_capacity);
-        let client_name = format!("algo-mm-{name}");
-        let thread_name = format!("live-nats-{name}");
-        match thread::Builder::new().name(thread_name).spawn(move || {
-            publisher_loop(addr, client_name, receiver);
-        }) {
-            Ok(_) => Self {
-                inner: Some(Arc::new(PublisherInner {
-                    sender,
-                    dropped_messages: AtomicU64::new(0),
-                })),
-            },
-            Err(error) => {
-                eprintln!("live market-data NATS disabled: failed to spawn publisher: {error}");
-                Self::disabled()
-            }
+            .unwrap_or(DEFAULT_NATS_BACKLOG_BYTES);
+        Self::connect(addr, name, backlog_limit)
+    }
+
+    fn connect(addr: String, name: &str, backlog_limit: usize) -> Self {
+        Self {
+            inner: nats::NatsPublisher::connect(addr, name, backlog_limit),
         }
     }
 
@@ -89,15 +67,7 @@ impl BestEffortNatsPublisher {
                 return;
             }
         };
-        match inner.sender.try_send(PublishMessage { subject, body }) {
-            Ok(()) => {}
-            Err(TrySendError::Full(_)) | Err(TrySendError::Disconnected(_)) => {
-                let dropped = inner.dropped_messages.fetch_add(1, Ordering::Relaxed) + 1;
-                if dropped == 1 || dropped.is_power_of_two() {
-                    eprintln!("dropped {dropped} live market-data NATS messages");
-                }
-            }
-        }
+        inner.publish(&subject, &body);
     }
 }
 
@@ -278,88 +248,6 @@ pub fn nats_addr_from_url(value: &str) -> Result<String, String> {
         return Err("address must include host:port".to_string());
     }
     Ok(without_path.to_string())
-}
-
-fn publisher_loop(addr: String, client_name: String, receiver: Receiver<PublishMessage>) {
-    let mut reconnect_delay = Duration::from_millis(250);
-    loop {
-        match NatsPublishClient::connect(&addr, &client_name) {
-            Ok(mut client) => {
-                reconnect_delay = Duration::from_millis(250);
-                let mut answered_at = Instant::now();
-                loop {
-                    match receiver.recv_timeout(ANSWER_SERVER_INTERVAL) {
-                        Ok(message) => {
-                            if let Err(error) = client.publish(&message.subject, &message.body) {
-                                eprintln!("live market-data NATS publish failed: {error}");
-                                break;
-                            }
-                        }
-                        Err(RecvTimeoutError::Timeout) => {}
-                        Err(RecvTimeoutError::Disconnected) => return,
-                    }
-                    if answered_at.elapsed() >= ANSWER_SERVER_INTERVAL {
-                        answered_at = Instant::now();
-                        if let Err(error) = client.answer_server() {
-                            eprintln!("live market-data NATS connection failed: {error}");
-                            break;
-                        }
-                    }
-                }
-            }
-            Err(error) => {
-                eprintln!("live market-data NATS connect failed: {error}");
-                thread::sleep(reconnect_delay);
-                reconnect_delay = (reconnect_delay * 2).min(Duration::from_secs(10));
-            }
-        }
-    }
-}
-
-struct NatsPublishClient {
-    reader: BufReader<TcpStream>,
-    writer: TcpStream,
-}
-
-impl NatsPublishClient {
-    fn connect(addr: &str, client_name: &str) -> std::io::Result<Self> {
-        let stream = TcpStream::connect(addr)?;
-        stream.set_nodelay(true)?;
-        let writer = stream.try_clone()?;
-        let mut client = Self {
-            reader: BufReader::new(stream),
-            writer,
-        };
-        client.read_info_line()?;
-        client.write_line(&format!(
-            r#"CONNECT {{"verbose":false,"pedantic":false,"name":"{client_name}"}}"#
-        ))?;
-        client.write_line("PING")?;
-        client.writer.flush()?;
-        Ok(client)
-    }
-
-    fn read_info_line(&mut self) -> std::io::Result<()> {
-        let mut line = String::new();
-        self.reader.read_line(&mut line)?;
-        Ok(())
-    }
-
-    /// Answer the server's pings; see [`crate::live_consume::answer_server`].
-    fn answer_server(&mut self) -> std::io::Result<()> {
-        crate::live_consume::answer_server(&mut self.reader, &mut self.writer)
-    }
-
-    fn publish(&mut self, subject: &str, body: &EnvelopeBody) -> std::io::Result<()> {
-        let mut frame = Vec::new();
-        body.write_frame(subject, now_unix_nanos(), &mut frame);
-        self.writer.write_all(&frame)
-    }
-
-    fn write_line(&mut self, line: &str) -> std::io::Result<()> {
-        self.writer.write_all(line.as_bytes())?;
-        self.writer.write_all(b"\r\n")
-    }
 }
 
 /// An envelope as it goes on the wire, less its `published_ts_ns`, which
@@ -1392,83 +1280,4 @@ mod tests {
 #[path = "live_priority_tests.rs"]
 mod priority_tests;
 
-#[cfg(test)]
-mod server_ping_tests {
-    use super::*;
-    use std::io::Read;
-    use std::net::TcpListener;
-
-    /// Read lines from the publisher until one satisfies `done`, failing the
-    /// test if none does within a few seconds.
-    fn read_until(reader: &mut BufReader<TcpStream>, done: impl Fn(&str) -> bool) -> String {
-        let mut line = String::new();
-        loop {
-            line.clear();
-            let read = reader
-                .read_line(&mut line)
-                .expect("publisher answers in time");
-            assert!(read > 0, "publisher closed the connection");
-            if done(line.trim_end()) {
-                return line.trim_end().to_string();
-            }
-        }
-    }
-
-    /// The NATS server pings every client and closes one that leaves two
-    /// pings unanswered. The publisher only ever writes, so it must answer
-    /// them itself, idle or busy: one that did not was closed about every two
-    /// hours in production, losing the envelopes written as it closed.
-    #[test]
-    fn the_publisher_answers_server_pings_idle_and_busy() {
-        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-        let addr = listener.local_addr().unwrap().to_string();
-        let (sender, receiver) = mpsc::sync_channel(16);
-        thread::spawn(move || publisher_loop(addr, "test".to_string(), receiver));
-
-        let (stream, _) = listener.accept().unwrap();
-        stream
-            .set_read_timeout(Some(Duration::from_secs(5)))
-            .unwrap();
-        let mut writer = stream.try_clone().unwrap();
-        let mut reader = BufReader::new(stream);
-        writer.write_all(b"INFO {}\r\n").unwrap();
-        read_until(&mut reader, |line| line.starts_with("CONNECT "));
-        read_until(&mut reader, |line| line == "PING");
-        writer.write_all(b"PONG\r\n").unwrap();
-
-        // Idle: nothing to publish.
-        writer.write_all(b"PING\r\n").unwrap();
-        read_until(&mut reader, |line| line == "PONG");
-
-        // Busy: a ping arriving while envelopes stream out is answered too.
-        let publish = |n: usize| {
-            sender
-                .send(PublishMessage {
-                    subject: "md.test".to_string(),
-                    body: EnvelopeBody(format!("{{\"n\":{n}").into_bytes()),
-                })
-                .unwrap()
-        };
-        publish(0);
-        writer.write_all(b"PING\r\n").unwrap();
-        let deadline = Instant::now() + Duration::from_secs(5);
-        let mut n = 1;
-        let mut answered = false;
-        while !answered && Instant::now() < deadline {
-            publish(n);
-            n += 1;
-            thread::sleep(Duration::from_millis(20));
-            let mut line = String::new();
-            reader.read_line(&mut line).unwrap();
-            if line.trim_end() == "PONG" {
-                answered = true;
-            } else if line.starts_with("PUB ") {
-                let length: usize = line.trim_end().rsplit(' ').next().unwrap().parse().unwrap();
-                let mut payload = vec![0; length + 2];
-                reader.read_exact(&mut payload).unwrap();
-            }
-        }
-        assert!(answered, "a ping while publishing went unanswered");
-        drop(sender);
-    }
-}
+mod nats;

@@ -83,9 +83,12 @@ flowchart LR
   types normally use `default`.
 - Each strategy must receive every message for its subjects. Do not use queue
   groups to distribute one feed across strategies.
-- The publisher uses a bounded, best-effort queue: 8192 messages by default,
-  overridden by `MARKET_DATA_NATS_QUEUE_CAPACITY`. A slow or unavailable NATS
-  server can lose the live copy; recording continues.
+- The publisher writes each envelope to the NATS socket from the recorder's
+  own thread, without blocking. What the socket does not take at once waits
+  in a best-effort backlog, 8 MiB by default, overridden by
+  `MARKET_DATA_NATS_BACKLOG_BYTES`; an envelope that would overflow it, or
+  that comes while NATS is disconnected, is dropped. A slow or unavailable
+  NATS server can lose the live copy; recording continues.
 - Recorders can queue Avro appends on background threads before publication,
   so a successful live publish does not confirm a durable disk write.
   Rotation and clean shutdown wait for pending archive work.

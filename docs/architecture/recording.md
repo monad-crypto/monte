@@ -207,6 +207,6 @@ Where recorders do not yet meet the contract above:
   [Live recording setup](../operations/recorder-setup/repair.md)
   does), and starts its first segment at its first event rather than when
   recording started.
-- Live publishing is best-effort: when its queue (8,192 envelopes,
-  `MARKET_DATA_NATS_QUEUE_CAPACITY`) is full or NATS is disconnected, it drops
+- Live publishing is best-effort: when its socket backlog (8 MiB,
+  `MARKET_DATA_NATS_BACKLOG_BYTES`) is full or NATS is disconnected, it drops
   an envelope after numbering it, which consumers see as a sequence hole.
