@@ -10,6 +10,7 @@ from typing import Any, Callable
 
 from algo_trading.deployment.services import DeploymentConfig
 from algo_trading._subprocess import run_checked as _run_checked
+from algo_trading._config import optional_str as _optional_str
 
 JsonObject = dict[str, Any]
 Runner = Callable[[list[str]], subprocess.CompletedProcess[str]]
@@ -681,12 +682,6 @@ def _arg_parser() -> argparse.ArgumentParser:
     parser.add_argument("--services-config", required=True, help="production services JSON")
     parser.add_argument("--execute", action="store_true", help="run the SSH/SCP plan")
     return parser
-
-
-def _optional_str(value: Any) -> str | None:
-    if value is None:
-        return None
-    return str(value)
 
 
 def _optional_path_str(value: Any, *, base_dir: Path) -> str | None:

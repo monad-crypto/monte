@@ -12,6 +12,7 @@ import sys
 from typing import Any
 
 from algo_trading.market_data.venue_names import canonical_instrument_id, persisted_venue
+from algo_trading._config import optional_str as _optional_str
 
 JsonObject = dict[str, Any]
 NS_PER_SECOND = 1_000_000_000
@@ -468,12 +469,6 @@ def _optional_path(value: Any, *, base_dir: Path) -> Path | None:
     if not path.is_absolute():
         path = base_dir / path
     return path
-
-
-def _optional_str(value: Any) -> str | None:
-    if value is None:
-        return None
-    return str(value)
 
 
 def _partition_from_value(value: Any) -> PartitionKey:

@@ -37,6 +37,7 @@ from algo_trading.strategy import (
 )
 from algo_trading._hashing import canonical_json_digest
 from algo_trading._subprocess import run_labelled
+from algo_trading._config import optional_str as _optional_str, read_json as _read_json
 
 JsonObject = dict[str, Any]
 
@@ -1224,11 +1225,6 @@ def _extract_remote_simulation_batch_results(
                     shutil.copyfileobj(source, target)
 
 
-def _read_json(path: Path) -> JsonObject:
-    with path.open(encoding="utf-8") as handle:
-        return json.load(handle)
-
-
 def _run_checked(argv: list[str]) -> subprocess.CompletedProcess[str]:
     return run_labelled(argv, label="historical research command")
 
@@ -1272,12 +1268,6 @@ def _add_range_args(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--start", required=True)
     parser.add_argument("--end", required=True)
     parser.add_argument("--channel", default=DEFAULT_CHANNEL)
-
-
-def _optional_str(value: Any) -> str | None:
-    if value is None:
-        return None
-    return str(value)
 
 
 def _required_path(data: JsonObject, key: str, *, base_dir: Path) -> Path:

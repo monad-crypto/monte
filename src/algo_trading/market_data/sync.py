@@ -29,6 +29,7 @@ from algo_trading.market_data.metadata_db import (
 )
 from algo_trading._hashing import file_sha256
 from algo_trading._subprocess import run_checked as _run_checked
+from algo_trading._config import read_json as _read_json
 
 JsonObject = dict[str, Any]
 DEFAULT_DATA_PREFIX = "market-data/v1"
@@ -966,11 +967,6 @@ def _add_common_storage_args(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--data-prefix", default=DEFAULT_DATA_PREFIX)
     parser.add_argument("--catalog-prefix", default=DEFAULT_CATALOG_PREFIX)
     parser.add_argument("--rclone-bin", default="rclone")
-
-
-def _read_json(path: Path) -> JsonObject:
-    with path.open(encoding="utf-8") as handle:
-        return json.load(handle)
 
 
 def _manifest_bytes(payload: JsonObject) -> bytes:

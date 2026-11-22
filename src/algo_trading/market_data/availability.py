@@ -12,6 +12,7 @@ from typing import Any, Sequence
 from algo_trading.signal_sampling.cloud_prefetch import partitions_for_range
 from algo_trading.market_data.sync import ObjectStore
 from algo_trading._subprocess import run_labelled
+from algo_trading._config import read_json as _read_json
 
 JsonObject = dict[str, Any]
 
@@ -390,11 +391,6 @@ def _intersect_intervals(
         else:
             right_index += 1
     return tuple(intersections)
-
-
-def _read_json(path: Path) -> JsonObject:
-    with path.open(encoding="utf-8") as handle:
-        return json.load(handle)
 
 
 __all__ = [

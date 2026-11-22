@@ -16,6 +16,7 @@ from .recorded_instruments import (
     parse_instruments,
 )
 from .spool_ingest import generate_spool_ingest
+from algo_trading._config import optional_str as _optional_str
 
 JsonObject = dict[str, Any]
 DEFAULT_USER = "algo"
@@ -969,12 +970,6 @@ def _valid_identifier(value: str) -> bool:
     if not (value[0].isalpha() or value[0] == "_"):
         return False
     return all(character.isalnum() or character == "_" for character in value)
-
-
-def _optional_str(value: Any) -> str | None:
-    if value is None:
-        return None
-    return str(value)
 
 
 def _arg_parser() -> argparse.ArgumentParser:
