@@ -67,6 +67,9 @@ class HostDeployConfig:
     bootstrap: bool = True
     build_release: bool = True
     enable_recorders: bool = True
+    # False sets up a research host: the checkout, toolchain, rclone config,
+    # and release build, but no NATS server, services config, or systemd units.
+    install_services: bool = True
     package_names: tuple[str, ...] = DEFAULT_PACKAGES
 
     @classmethod
@@ -119,6 +122,7 @@ class HostDeployConfig:
             bootstrap=bool(data.get("bootstrap", True)),
             build_release=bool(data.get("build_release", True)),
             enable_recorders=bool(data.get("enable_recorders", True)),
+            install_services=bool(data.get("install_services", True)),
             package_names=tuple(
                 str(package)
                 for package in data.get("package_names", list(DEFAULT_PACKAGES))
@@ -191,28 +195,29 @@ def build_host_deploy_plan(
             )
         )
 
-    actions.append(
-        _upload_action(
-            host_config,
-            "upload production services config",
-            local_services_config,
-            "/tmp/algo-mm-production-services.json",
-        )
-    )
-    actions.append(
-        _ssh_action(
-            host_config,
-            "install production services config",
-            _install_file_command(
+    if host_config.install_services:
+        actions.append(
+            _upload_action(
                 host_config,
+                "upload production services config",
+                local_services_config,
                 "/tmp/algo-mm-production-services.json",
-                host_config.remote_services_config_path,
-                mode="0640",
-                owner="root",
-                group=services_config.group,
-            ),
+            )
         )
-    )
+        actions.append(
+            _ssh_action(
+                host_config,
+                "install production services config",
+                _install_file_command(
+                    host_config,
+                    "/tmp/algo-mm-production-services.json",
+                    host_config.remote_services_config_path,
+                    mode="0640",
+                    owner="root",
+                    group=services_config.group,
+                ),
+            )
+        )
 
     if host_config.local_rclone_config_path:
         actions.append(
@@ -249,13 +254,14 @@ def build_host_deploy_plan(
             )
         )
 
-    actions.append(
-        _ssh_action(
-            host_config,
-            "generate and install systemd services",
-            _install_services_command(host_config, services_config, repo_path),
+    if host_config.install_services:
+        actions.append(
+            _ssh_action(
+                host_config,
+                "generate and install systemd services",
+                _install_services_command(host_config, services_config, repo_path),
+            )
         )
-    )
 
     return HostDeployPlan(actions=tuple(actions))
 
@@ -297,7 +303,13 @@ def _bootstrap_command(
 ) -> str:
     become = host_config.become_prefix()
     env_become = f"{become}env " if become else "env "
-    package_list = " ".join(shlex.quote(package) for package in host_config.package_names)
+    # A research host runs no live stream, so it gets no NATS server.
+    packages = [
+        package
+        for package in host_config.package_names
+        if host_config.install_services or package != "nats-server"
+    ]
+    package_list = " ".join(shlex.quote(package) for package in packages)
     dirs = " ".join(
         shlex.quote(path)
         for path in _bootstrap_dirs(
@@ -327,8 +339,9 @@ def _bootstrap_command(
         _service_user_home_command(become, services_config),
         _repo_owner_command(host_config, services_config, repo_path),
         _as_service_user(services_config, _rustup_command(host_config.rust_toolchain)),
-        _nats_server_command(become),
     ]
+    if host_config.install_services:
+        commands.append(_nats_server_command(become))
     return _join_remote_commands(commands)
 
 

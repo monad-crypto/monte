@@ -1,6 +1,7 @@
 # .env files with secrets
 .env
 deploy/production-host.json
+deploy/research-host.json
 deploy/production-services.json
 deploy/rclone.conf
 .venv/

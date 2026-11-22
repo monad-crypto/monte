@@ -268,6 +268,66 @@ class DeploymentHostsTests(unittest.TestCase):
                 {"host": "host.example.com", "enable_capture_services": False}
             )
 
+    def test_research_host_builds_without_installing_services(self) -> None:
+        services = DeploymentConfig.from_dict(
+            {
+                "repo_path": "/srv/algo-mm",
+                "recorders": [
+                    {
+                        "name": "coinbase",
+                        "binary": "coinbase_recorder",
+                        "instruments": [{"product_id": "MON-USD"}],
+                    }
+                ],
+            }
+        )
+        host = HostDeployConfig.from_dict(
+            {
+                "host": "research.example.com",
+                "repo_url": "git@example.com:team/algo-mm.git",
+                "local_rclone_config_path": "/tmp/rclone.conf",
+                "install_services": False,
+            }
+        )
+
+        plan = build_host_deploy_plan(
+            host_config=host,
+            services_config=services,
+            services_config_path="services.json",
+        )
+
+        self.assertEqual(
+            [action.description for action in plan.actions],
+            [
+                "bootstrap host packages and directories",
+                "checkout algo-mm repository",
+                "upload rclone config",
+                "install rclone config",
+                "build release binaries",
+            ],
+        )
+        commands = "\n".join(" ".join(action.argv) for action in plan.actions)
+        self.assertNotIn("nats", commands)
+        self.assertNotIn("systemctl", commands)
+        self.assertNotIn("production-services", commands)
+        self.assertIn("/srv/algo-mm", plan.actions[0].argv[-1])
+
+    def test_research_host_example_installs_no_services(self) -> None:
+        host = HostDeployConfig.from_file(REPO_ROOT / "deploy/research-host.json.example")
+        services = DeploymentConfig.from_file(
+            REPO_ROOT / "deploy/production-services.json.example"
+        )
+
+        plan = build_host_deploy_plan(
+            host_config=host,
+            services_config=services,
+            services_config_path="services.json",
+        )
+
+        self.assertFalse(host.install_services)
+        self.assertEqual(plan.actions[-1].description, "build release binaries")
+        self.assertNotIn("systemctl", "\n".join(" ".join(a.argv) for a in plan.actions))
+
     def test_non_root_user_uses_sudo_and_custom_port(self) -> None:
         services = DeploymentConfig.from_dict({"repo_path": "/srv/algo-mm"})
         host = HostDeployConfig.from_dict(

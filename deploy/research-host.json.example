@@ -1,0 +1,15 @@
+{
+  "host": "203.0.113.11",
+  "ssh_user": "root",
+  "ssh_port": 22,
+  "ssh_args": ["-o", "BatchMode=yes"],
+  "repo_url": "git@github.com:your-org/algo-mm.git",
+  "branch": "main",
+  "git_ssh_command": "ssh -i ~/.ssh/algo-trading-deploy -o IdentitiesOnly=yes",
+  "local_rclone_config_path": "rclone.conf.example",
+  "remote_rclone_config_path": "/etc/algo-mm/rclone.conf",
+  "rust_toolchain": "1.95.0",
+  "bootstrap": true,
+  "build_release": true,
+  "install_services": false
+}

@@ -14,6 +14,9 @@
 - **Re-running the helper is safe:** it installs the env file only if
   missing, and never restarts a running NATS server or overwrites an edited
   NATS config.
+- **A research host sets `install_services: false`:** the same checkout at
+  `/srv/algo-mm` and the same release build, with no NATS, services config,
+  timers, or units. See [Research Host](#research-host).
 - **Only a restart changes the commit a service runs.** Each logs
   `git_commit=` at startup.
 
@@ -23,6 +26,7 @@ How the pieces fit together:
 ## Contents
 
 - [Minimal Deployment](#minimal-deployment)
+  - [Research Host](#research-host)
 - [Generate Services](#generate-services)
   - [Recorded instruments](#recorded-instruments)
 - [Shadow Live](#shadow-live)
@@ -84,6 +88,30 @@ PYTHONPATH=src python3 scripts/deployment/hosts.py \
 - Without object storage, research replays on this host. Disable the upload
   and manifest-export timers rather than leave them failing:
   `systemctl disable --now algo-mm-catalog-upload.timer algo-mm-manifest-export.timer`.
+
+### Research Host
+
+A host that only runs historical research jobs (signal sampling and
+simulations sent by `RemoteHistoricalResearchClient`) uses the same layout as
+a prod host, so jobs need no per-host paths: the checkout at `/srv/algo-mm`,
+owned by `algo`, with binaries in `target/release`, market data under
+`/data/market_data`, and the rclone config at `/etc/algo-mm/rclone.conf`.
+
+Copy `deploy/research-host.json.example` to a git-ignored host config. It sets
+`install_services: false`, so the plan bootstraps packages, directories, the
+`algo` user and Rust, checks out the repo, installs the rclone config, and
+builds, and stops there. It installs no NATS server, services config, env
+file, timers, or recorder units, so the host never uploads to or exports from
+the shared bucket. The helper still reads `--services-config` for the user,
+group, and data paths.
+
+```sh
+PYTHONPATH=src python3 scripts/deployment/hosts.py \
+  --host-config deploy/research-host.json \
+  --services-config deploy/production-services.json
+```
+
+Rebuild it like a prod host, with `build-release.sh --pull` as `algo`.
 
 ## Generate Services
 
