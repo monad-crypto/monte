@@ -213,17 +213,7 @@ fn resolve_spot(coin: &str, spot: &SpotMeta) -> Result<MarketDefinition, String>
 }
 
 fn symbol_part(value: &str) -> Result<String, String> {
-    let part: String = value
-        .chars()
-        .filter(char::is_ascii_alphanumeric)
-        .map(|ch| ch.to_ascii_uppercase())
-        .collect();
-    if part.is_empty() {
-        return Err(format!(
-            "Hyperliquid name {value:?} has no letters or digits"
-        ));
-    }
-    Ok(part)
+    crate::market_rest::symbol_part("Hyperliquid", value)
 }
 
 /// Look `coins` up on the info API at `info_url` and resolve them.
