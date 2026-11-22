@@ -27,7 +27,7 @@ fn hellotrade_recorder_latency() {
     let root = env::temp_dir().join(format!("hellotrade-latency-bench-{}", std::process::id()));
     with_env(&bench_vars(&nats_url), || {
         let mut recording =
-            Recording::new(&fixture_markets(), root.clone(), 900, false).unwrap();
+            Recording::new(&fixture_markets(), root.clone(), 900, false, now_ns()).unwrap();
         let (start, start_ns) = (std::time::Instant::now(), now_ns());
         for (index, message) in messages.iter().cycle().take(MESSAGES).enumerate() {
             let due = std::time::Duration::from_millis(index as u64 + 1);
@@ -43,7 +43,7 @@ fn hellotrade_recorder_latency() {
             };
             recording.on_message(message.clone(), received_ns).unwrap();
             if (index + 1) % FLUSH_EVERY == 0 {
-                recording.flush(now_ns()).unwrap();
+                recording.close_expired(now_ns()).unwrap();
             }
         }
         recording.close().unwrap();

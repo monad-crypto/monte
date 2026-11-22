@@ -1,5 +1,4 @@
 //! HelloTrade public snapshots/trades. Receive time preserves cross-channel causality.
-mod archive;
 pub(crate) mod avro;
 pub(crate) mod event;
 mod metadata;
@@ -9,17 +8,19 @@ mod tests;
 #[cfg(test)]
 mod latency_bench;
 
+use crate::avro_files::live_segment_start_for;
+use crate::background_avro_writer::BackgroundAvroWriter;
 use crate::live_publish::{
     BestEffortNatsPublisher, LiveEnvelopeMeta, LiveMarketDataUpdate,
     live_updates_from_market_data_updates, new_publisher_session_id,
 };
 use crate::recorded_instruments::load_recorded;
+use crate::rotating_writer::{RotatingAvroWriter, RotatingWriterSpec};
 use algo_mm_venues::hellotrade::HelloTradeNetwork;
 use algo_mm_venues::hellotrade::market::{self, InstrumentListing, MarketDefinition};
 use anyhow::{Context, Result, anyhow, bail, ensure};
-use apache_avro::Schema;
-use archive::Archive;
-use event::{MarketState, Payload};
+use apache_avro::{Codec, Schema};
+use event::{Event, MarketState, Payload};
 use futures_util::{SinkExt, StreamExt};
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -37,10 +38,80 @@ struct MarketRuntime {
     instrument: String,
     symbol: String,
     state: MarketState,
-    archive: Archive,
+    /// The archive, written on its own thread so compression and flushes
+    /// never hold up the feed.
+    writer: BackgroundAvroWriter,
+    /// The segment the last archived event went to.
+    segment_start_ns: Option<i64>,
+    /// The latest book, which opens each new segment.
+    last_book: Option<Event>,
     sequence: i64,
 }
 impl MarketRuntime {
+    fn new(
+        market: &RecordedMarket,
+        root: &std::path::Path,
+        schema: &'static Schema,
+        codec: Codec,
+        recording_start_ns: i64,
+        segment_seconds: i64,
+    ) -> Result<Self> {
+        ensure!(segment_seconds > 0, "invalid segment duration");
+        let metadata = [
+            ("exchange", "hellotrade"),
+            ("dataset_kind", "events"),
+            ("raw_symbol", market.raw_symbol.as_str()),
+            ("market_definition", market.definition_json.as_str()),
+            ("timestamp_basis", "receive"),
+            ("schema_version", "1"),
+        ]
+        .map(|(key, value)| (key.to_string(), value.to_string()))
+        .to_vec();
+        Ok(Self {
+            instrument: format!("HELLOTRADE.{}", market.symbol),
+            symbol: market.symbol.clone(),
+            state: MarketState::default(),
+            writer: RotatingAvroWriter::spawn(
+                "hellotrade-avro-writer",
+                RotatingWriterSpec {
+                    schema,
+                    codec,
+                    dataset_dir: root.join("hellotrade/events"),
+                    market_dir: market.raw_symbol.clone(),
+                    metadata,
+                    recording_start_ns,
+                    segment_duration: Some(Duration::from_secs(segment_seconds as u64)),
+                    label: "HelloTrade",
+                },
+            )?,
+            segment_start_ns: None,
+            last_book: None,
+            sequence: 0,
+        })
+    }
+
+    /// Archive `event`. Each segment after the first opens with the latest
+    /// book, stamped at the segment's start, so replay can seed a book from
+    /// that segment alone.
+    fn archive(&mut self, event: Event, recording_start_ns: i64, segment_ns: i64) -> Result<()> {
+        let start =
+            live_segment_start_for(event.timestamp_ns, recording_start_ns, Some(segment_ns));
+        if self.segment_start_ns.replace(start) != Some(start)
+            && let Some(book) = &self.last_book
+        {
+            let mut seed = book.clone();
+            seed.timestamp_ns = start;
+            seed.checkpoint = true;
+            self.writer.append(start, seed.to_avro())?;
+        }
+        // Files segment on receive time, the clock a live strategy ran on.
+        self.writer.append(event.timestamp_ns, event.to_avro())?;
+        if matches!(event.payload, Payload::Book { .. }) {
+            self.last_book = Some(event);
+        }
+        Ok(())
+    }
+
     /// Envelope metadata for the live stream. The instrument is the bare
     /// symbol, as for every other venue, so the subject is
     /// `md.hellotrade.<symbol>.default`, the one strategies subscribe to.
@@ -58,6 +129,9 @@ impl MarketRuntime {
 }
 struct Recording {
     markets: HashMap<String, MarketRuntime>,
+    /// Where the first segment starts; later ones are UTC-aligned.
+    recording_start_ns: i64,
+    segment_ns: i64,
     publisher: BestEffortNatsPublisher,
     session: String,
     last_receive_ns: i64,
@@ -165,6 +239,7 @@ impl Recording {
         root: PathBuf,
         segment_seconds: i64,
         offline: bool,
+        recording_start_ns: i64,
     ) -> Result<Self> {
         let schema = Box::leak(Box::new(Schema::parse_str(include_str!(
             "../../schemas/hellotrade_market_event.avsc"
@@ -174,25 +249,22 @@ impl Recording {
         for market in markets_to_record {
             markets.insert(
                 market.raw_symbol.clone(),
-                MarketRuntime {
-                    instrument: format!("HELLOTRADE.{}", market.symbol),
-                    symbol: market.symbol.clone(),
-                    state: MarketState::default(),
-                    archive: Archive::new(
-                        root.join("hellotrade/events"),
-                        market.definition_json.clone(),
-                        schema,
-                        codec,
-                        segment_seconds
-                            .checked_mul(1_000_000_000)
-                            .context("segment duration overflow")?,
-                    )?,
-                    sequence: 0,
-                },
+                MarketRuntime::new(
+                    market,
+                    &root,
+                    schema,
+                    codec,
+                    recording_start_ns,
+                    segment_seconds,
+                )?,
             );
         }
         Ok(Self {
             markets,
+            recording_start_ns,
+            segment_ns: segment_seconds
+                .checked_mul(1_000_000_000)
+                .context("segment duration overflow")?,
             publisher: if offline {
                 BestEffortNatsPublisher::disabled()
             } else {
@@ -252,29 +324,27 @@ impl Recording {
         // lost messages has to see every number. An empty envelope parses to
         // no packet.
         //
-        // Published before it is archived: the archive writes, and now and
-        // then compresses and flushes, on this thread, and the live stream
-        // should not wait on it.
+        // Published before it is archived, so the live stream never waits
+        // on the archive.
         self.publisher
             .publish_envelope(market.live_meta(&self.session, event.timestamp_ns), updates);
         // Every message is archived, including snapshot boundaries and
         // cancellation messages.
-        market.archive.append(&event)?;
+        market.archive(event, self.recording_start_ns, self.segment_ns)?;
         market.sequence += 1;
         self.messages += 1;
         Ok(())
     }
-    fn flush(&mut self, now: i64) -> Result<()> {
+    fn close_expired(&mut self, now: i64) -> Result<()> {
         for market in self.markets.values_mut() {
-            market.archive.flush()?;
-            market.archive.close_expired(now)?;
+            market.writer.close_expired(now)?;
         }
         Ok(())
     }
     fn close(&mut self) -> Result<()> {
         let mut first_error = None;
         for market in self.markets.values_mut() {
-            if let Err(e) = market.archive.close() {
+            if let Err(e) = market.writer.close() {
                 first_error.get_or_insert(e);
             }
         }
@@ -288,6 +358,19 @@ fn now_ns() -> i64 {
     chrono::Utc::now()
         .timestamp_nanos_opt()
         .expect("current time fits i64")
+}
+
+/// When a recorded session's first message was received.
+fn first_received_ns(input: &std::ffi::OsStr) -> Result<i64> {
+    let line = BufReader::new(File::open(input)?)
+        .lines()
+        .next()
+        .context("the recorded session is empty")??;
+    let row: Value = serde_json::from_str(&line)?;
+    Ok(row["received_ns"]
+        .as_str()
+        .context("fixture received_ns missing")?
+        .parse()?)
 }
 
 pub async fn run_from_env() -> Result<()> {
@@ -314,7 +397,18 @@ pub async fn run_from_env() -> Result<()> {
     let segment_seconds = env::var("SEGMENT_SECONDS")
         .unwrap_or_else(|_| "900".into())
         .parse::<i64>()?;
-    let mut recording = Recording::new(&markets, root, segment_seconds, input.is_some())?;
+    // A recorded session starts where its first message was received.
+    let recording_start_ns = match &input {
+        Some(input) => first_received_ns(input)?,
+        None => now_ns(),
+    };
+    let mut recording = Recording::new(
+        &markets,
+        root,
+        segment_seconds,
+        input.is_some(),
+        recording_start_ns,
+    )?;
     let result = if let Some(input) = input {
         (|| -> Result<()> {
             for line in BufReader::new(File::open(input)?).lines() {
@@ -376,7 +470,7 @@ async fn run_live(
             _=tick.tick()=>{
                 ensure!(last_message.elapsed()<Duration::from_secs(45),"HelloTrade connection idle for 45 seconds; reconnect required");
                 ws.send(Message::Ping(Vec::new().into())).await?;
-                recording.flush(now_ns())?;
+                recording.close_expired(now_ns())?;
                 if last_report.elapsed()>=Duration::from_secs(60) {
                     // A socket can pong while the market-data subscription is stuck.
                     ensure!(recording.messages>last_count,"HelloTrade feed has produced no data in 60 seconds");

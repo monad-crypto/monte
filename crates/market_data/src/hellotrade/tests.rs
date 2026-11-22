@@ -186,7 +186,8 @@ fn archive_rotation_has_book_checkpoint_and_replay_matches() {
         std::process::id(),
         now_ns()
     ));
-    let mut recording = Recording::new(&fixture_markets(), root.clone(), 1, true).unwrap();
+    let mut recording =
+        Recording::new(&fixture_markets(), root.clone(), 1, true, 1_100_000_000).unwrap();
     recording
         .on_message(
             book(
@@ -291,7 +292,8 @@ fn replay_cancellations_respect_interval_and_preserve_book_seed() {
         std::process::id(),
         now_ns()
     ));
-    let mut recording = Recording::new(&fixture_markets(), root.clone(), 900, true).unwrap();
+    let mut recording =
+        Recording::new(&fixture_markets(), root.clone(), 900, true, 1_000_000_000).unwrap();
     recording.on_message(trade("-1"), 1_000_000_000).unwrap();
     recording
         .on_message(
@@ -351,7 +353,7 @@ fn live_stream_subject_matches_the_strategy_subscription() {
         std::process::id(),
         now_ns()
     ));
-    let recording = Recording::new(&fixture_markets(), root.clone(), 900, true).unwrap();
+    let recording = Recording::new(&fixture_markets(), root.clone(), 900, true, now_ns()).unwrap();
     let meta = recording.markets["BTC"].live_meta("session", 1);
     assert_eq!(meta.instrument, "BTCUSDCP");
     let published = market_data_subject(&meta.exchange, &meta.instrument, &meta.channel);
@@ -500,7 +502,8 @@ fn a_replay_inside_a_segment_seeds_from_its_opening_checkpoint() {
         std::process::id(),
         now_ns()
     ));
-    let mut recording = Recording::new(&fixture_markets(), root.clone(), 2, true).unwrap();
+    let mut recording =
+        Recording::new(&fixture_markets(), root.clone(), 2, true, 1_100_000_000).unwrap();
     recording
         .on_message(
             book(
