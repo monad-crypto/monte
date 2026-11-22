@@ -9,6 +9,7 @@ import subprocess
 from typing import Any, Callable
 
 from algo_trading.deployment.services import DeploymentConfig
+from algo_trading._subprocess import run_checked as _run_checked
 
 JsonObject = dict[str, Any]
 Runner = Callable[[list[str]], subprocess.CompletedProcess[str]]
@@ -669,10 +670,6 @@ def _join_remote_commands(commands: list[str]) -> str:
 
 def _join_remote_commands_in_dir(directory: str, commands: list[str]) -> str:
     return f"cd {directory} && " + _join_remote_commands(commands)
-
-
-def _run_checked(argv: list[str]) -> subprocess.CompletedProcess[str]:
-    return subprocess.run(argv, text=True, capture_output=True, check=True)
 
 
 def _arg_parser() -> argparse.ArgumentParser:

@@ -17,6 +17,7 @@ from typing import Any, Callable
 from algo_trading.signal_sampling.historical_dispatch import parse_timestamp_ns
 from algo_trading.market_data.catalog import CatalogBuildSummary, build_catalog
 from algo_trading.market_data.sync import ObjectStore, build_upload_plan, execute_upload_plan
+from algo_trading._subprocess import run_checked as _run_checked
 
 JsonObject = dict[str, Any]
 Runner = Callable[[list[str]], subprocess.CompletedProcess[str]]
@@ -601,10 +602,6 @@ def _is_closed_segment(path: Path) -> bool:
         return False
     start, end = stem.split("_", 1)
     return start.isdigit() and end.isdigit()
-
-
-def _run_checked(argv: list[str]) -> subprocess.CompletedProcess[str]:
-    return subprocess.run(argv, text=True, capture_output=True, check=True)
 
 
 def _arg_parser() -> argparse.ArgumentParser:

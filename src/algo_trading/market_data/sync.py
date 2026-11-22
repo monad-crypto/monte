@@ -28,6 +28,7 @@ from algo_trading.market_data.metadata_db import (
     SEGMENT_COLUMNS,
 )
 from algo_trading._hashing import file_sha256
+from algo_trading._subprocess import run_checked as _run_checked
 
 JsonObject = dict[str, Any]
 DEFAULT_DATA_PREFIX = "market-data/v1"
@@ -993,10 +994,6 @@ def _object_key_source_path(object_key: str, data_prefix: str) -> str:
     if key.startswith(f"{prefix}/"):
         return key[len(prefix) + 1 :]
     return key
-
-
-def _run_checked(argv: list[str]) -> subprocess.CompletedProcess[str]:
-    return subprocess.run(argv, text=True, capture_output=True, check=True)
 
 
 if __name__ == "__main__":

@@ -36,6 +36,7 @@ from algo_trading.strategy import (
     StrategySimulationBatch,
 )
 from algo_trading._hashing import canonical_json_digest
+from algo_trading._subprocess import run_labelled
 
 JsonObject = dict[str, Any]
 
@@ -1229,16 +1230,7 @@ def _read_json(path: Path) -> JsonObject:
 
 
 def _run_checked(argv: list[str]) -> subprocess.CompletedProcess[str]:
-    result = subprocess.run(argv, text=True, capture_output=True, check=False)
-    if result.returncode != 0:
-        raise RuntimeError(
-            "historical research command failed\n"
-            f"returncode: {result.returncode}\n"
-            f"command: {shlex.join(argv)}\n"
-            f"stdout:\n{result.stdout}\n"
-            f"stderr:\n{result.stderr}"
-        )
-    return result
+    return run_labelled(argv, label="historical research command")
 
 
 def _arg_parser() -> argparse.ArgumentParser:
