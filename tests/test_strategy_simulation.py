@@ -2047,8 +2047,6 @@ class StrategySimulationTests(unittest.TestCase):
             ),
             instruments=[instrument],
             tick_sizes={instrument: 0.000001},
-            # Perpl's MON perpetual trades whole MON (`size_decimals: 0`).
-            size_steps={instrument: 1},
         )
 
     def _aggressor_simulation(

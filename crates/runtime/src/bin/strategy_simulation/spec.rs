@@ -1,6 +1,8 @@
 use algo_mm_config::StrategyConfig;
 use algo_mm_core::{InstrumentId, Timestamp};
+use algo_mm_market_data::replay::recorded_size_rules;
 use algo_mm_simulator::OrderBookExchangeSimulator;
+use algo_mm_strategy::OrderSizeRules;
 use anyhow::{Context, Result, bail};
 use serde::Deserialize;
 use std::{
@@ -71,6 +73,11 @@ pub(crate) struct SimulationSpec {
     pub(crate) size_steps: BTreeMap<InstrumentId, f64>,
     pub(crate) min_order_notionals: BTreeMap<InstrumentId, f64>,
     pub(crate) simulators: Vec<SimulatorSpec>,
+    /// Each simulated instrument's size rules: `size_steps` and
+    /// `min_order_notionals` where the spec gives them, else what the
+    /// instrument's recording says, as live trading reads them from the venue
+    /// at startup.
+    pub(crate) order_rules: BTreeMap<InstrumentId, OrderSizeRules>,
 }
 
 #[derive(Clone, Debug)]
@@ -103,9 +110,51 @@ impl SimulationSpec {
             size_steps: raw.size_steps,
             min_order_notionals: raw.min_order_notionals,
             simulators,
+            order_rules: BTreeMap::new(),
         };
         spec.validate()?;
-        Ok(spec)
+        let order_rules = spec.resolve_order_rules()?;
+        Ok(Self {
+            order_rules,
+            ..spec
+        })
+    }
+
+    /// The rules of every simulated instrument and every one the spec gives
+    /// rules for, each field from the spec if it gives it, else from the
+    /// recording. An instrument with neither has none.
+    fn resolve_order_rules(&self) -> Result<BTreeMap<InstrumentId, OrderSizeRules>> {
+        let instruments: BTreeSet<&InstrumentId> = self
+            .simulators
+            .iter()
+            .map(|simulator| &simulator.instrument)
+            .chain(self.size_steps.keys())
+            .chain(self.min_order_notionals.keys())
+            .collect();
+        let mut rules = BTreeMap::new();
+        for instrument in instruments {
+            let recorded = recorded_size_rules(&self.market_data_root, instrument.as_str())
+                .with_context(|| format!("failed to read {instrument}'s recorded size rules"))?
+                .unwrap_or_default();
+            let instrument_rules = OrderSizeRules {
+                size_units: self
+                    .size_steps
+                    .get(instrument)
+                    .copied()
+                    .and_then(size_units)
+                    .or(recorded.size_units),
+                min_notional: self
+                    .min_order_notionals
+                    .get(instrument)
+                    .copied()
+                    .or(recorded.min_notional)
+                    .unwrap_or(0.0),
+            };
+            if instrument_rules != OrderSizeRules::default() {
+                rules.insert(instrument.clone(), instrument_rules);
+            }
+        }
+        Ok(rules)
     }
 
     fn validate(&self) -> Result<()> {
@@ -318,6 +367,71 @@ mod tests {
         for step in [0.3, 2.0, 0.0, -0.01, f64::NAN] {
             assert_eq!(size_units(step), None, "{step}");
         }
+    }
+
+    /// A simulated instrument sizes orders by its recording's rules unless
+    /// the spec gives its own, field by field.
+    #[test]
+    fn simulated_instruments_take_their_size_rules_from_the_recording() {
+        let dir = test_dir("recorded-order-rules");
+        std::fs::write(dir.join("strategy.json"), minimal_strategy_json()).unwrap();
+        let market_data =
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/fixtures/market_data");
+        let spec = |rules: &str| {
+            let simulation_path = dir.join("simulation.json");
+            std::fs::write(
+                &simulation_path,
+                format!(
+                    r#"{{
+                      "strategy_path": "strategy.json",
+                      "market_data_root": {market_data:?},
+                      "instruments": ["PERPL.MONAUSDP", "KURU2.MONUSDC"],
+                      "start_ns": 1,
+                      "end_ns": 2,
+                      "default_tick_size": 0.000001,
+                      {rules}
+                      "simulators": [{{"instrument": "PERPL.MONAUSDP"}}, {{"instrument": "KURU2.MONUSDC"}}],
+                      "output": {{"actions_csv": "actions.csv", "responses_csv": "responses.csv"}}
+                    }}"#
+                ),
+            )
+            .unwrap();
+            SimulationSpec::from_path(&simulation_path)
+                .unwrap()
+                .order_rules
+        };
+
+        let recorded = spec("");
+        assert_eq!(
+            recorded[&InstrumentId::from("PERPL.MONAUSDP")],
+            OrderSizeRules {
+                size_units: Some(1.0),
+                min_notional: 0.0,
+            }
+        );
+        // Recorded before KURU2 definitions carried the minimum.
+        assert_eq!(
+            recorded[&InstrumentId::from("KURU2.MONUSDC")],
+            OrderSizeRules {
+                size_units: Some(1e10),
+                min_notional: 0.0,
+            }
+        );
+
+        let given = spec(
+            r#""min_order_notionals": {"KURU2.MONUSDC": 10}, "size_steps": {"PERPL.MONAUSDP": 0.1},"#,
+        );
+        assert_eq!(
+            given[&InstrumentId::from("KURU2.MONUSDC")],
+            OrderSizeRules {
+                size_units: Some(1e10),
+                min_notional: 10.0,
+            }
+        );
+        assert_eq!(
+            given[&InstrumentId::from("PERPL.MONAUSDP")].size_units,
+            Some(10.0)
+        );
     }
 
     #[test]

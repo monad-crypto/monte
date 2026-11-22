@@ -57,7 +57,15 @@ Recorder contract: [Recording](recording.md). Multipliers:
 Every definition has `schema_version` and `instrument` (the full instrument
 ID). The rest is the venue's, with `deny_unknown_fields`, and at least what
 reading the recording needs: the native ID, kind (spot or perp), base and
-quote, and the venue's price and size units.
+quote, and the venue's price and size units. A definition may also carry
+what simulating orders needs, as KURU2's `min_quote_notional` does: a
+simulation sizes reducing orders by a recording's size grid and minimum
+(`replay::recorded_size_rules`), as live trading does by the venue's.
+
+A field added to a definition is optional when read, so older segments still
+parse, and is absent from JSON written without it. Because every reader
+refuses an unknown field, readers must be running the new code before a
+recorder writes it.
 
 ## Naming
 

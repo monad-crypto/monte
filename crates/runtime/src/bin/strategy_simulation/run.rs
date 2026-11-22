@@ -11,7 +11,7 @@ use crate::{
         LookaheadReplayHandler, SimulatorLookaheadCursor, run_replay_with_simulator_lookahead,
     },
     output::SimulationPostTradeSink,
-    spec::{SimulationSpec, SimulationStrategyCaseSpec, size_units},
+    spec::{SimulationSpec, SimulationStrategyCaseSpec},
     summary::{
         SimulationRunSummary, SimulationSummary, final_pnl_marks, final_pnl_marks_from_snapshots,
     },
@@ -30,8 +30,7 @@ use algo_mm_simulator::{
     OrderBookExchangeSimulatorConfig,
 };
 use algo_mm_strategy::{
-    OrderSizeRules, RuntimeBuildOptions, StrategyEngine, StrategyRunner,
-    cancel_identifier_for_instrument,
+    RuntimeBuildOptions, StrategyEngine, StrategyRunner, cancel_identifier_for_instrument,
 };
 use anyhow::{Context, Result, bail};
 use std::collections::{BTreeMap, BTreeSet, btree_map::Entry};
@@ -573,25 +572,8 @@ fn runtime_options(
     }
     // Size orders by each instrument's venue rules, as live trading does
     // from the venue's startup reads.
-    let ruled: BTreeSet<&InstrumentId> = spec
-        .size_steps
-        .keys()
-        .chain(spec.min_order_notionals.keys())
-        .collect();
-    for instrument in ruled {
-        let rules = OrderSizeRules {
-            size_units: spec
-                .size_steps
-                .get(instrument)
-                .copied()
-                .and_then(size_units),
-            min_notional: spec
-                .min_order_notionals
-                .get(instrument)
-                .copied()
-                .unwrap_or(0.0),
-        };
-        options = options.with_order_rules(instrument.clone(), rules);
+    for (instrument, rules) in &spec.order_rules {
+        options = options.with_order_rules(instrument.clone(), *rules);
     }
     // Cancel each simulated instrument the way its live venue does: Kuru,
     // KURU2 and Perpl only by the venue order ID an ack carries.
