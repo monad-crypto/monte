@@ -127,7 +127,21 @@ impl LiveWake {
     /// Clear a pending wake, returning whether there was one. Call it before
     /// draining the venue; see the module docs.
     pub fn take(&self) -> bool {
-        if !self.pending.swap(false, Ordering::AcqRel) {
+        self.take_with(|| {})
+    }
+
+    /// [`Self::take`], running `between` after the fd is read and before the
+    /// flag clears, so a test can wake there.
+    ///
+    /// The fd is read before the flag clears, never after. Only a wake that
+    /// sets the flag writes the fd, so none can write between the read and
+    /// the clear: a wake there finds the flag set and skips the write, and its
+    /// event is drained after this take. Clearing first would let a wake write
+    /// the fd just before the read consumed it, leaving the flag set with the
+    /// fd empty, and every later wake would skip its write while a sleeping
+    /// loop waits on that fd.
+    fn take_with(&self, between: impl FnOnce()) -> bool {
+        if !self.pending.load(Ordering::Acquire) {
             return false;
         }
         #[cfg(target_os = "linux")]
@@ -140,6 +154,10 @@ impl LiveWake {
                 libc::read(self.fd.as_raw_fd(), (&raw mut count).cast(), 8);
             }
         }
+        between();
+        // A swap, not a store: it synchronizes with the swap of any wake that
+        // found the flag set, so the drain after this take sees that event.
+        self.pending.swap(false, Ordering::AcqRel);
         true
     }
 
@@ -180,6 +198,20 @@ mod tests {
         assert!(!wake.take());
         wake.wake();
         assert!(readable(wake.fd()));
+    }
+
+    /// A wake that lands while a take is under way leaves the flag and the fd
+    /// agreeing, so the next wake still makes the fd readable for a loop that
+    /// sleeps on it.
+    #[test]
+    fn a_wake_during_a_take_does_not_silence_later_wakes() {
+        let wake = LiveWake::new().unwrap();
+        wake.wake();
+        assert!(wake.take_with(|| wake.wake()));
+        assert_eq!(wake.is_pending(), readable(wake.fd()));
+        wake.take();
+        wake.wake();
+        assert!(wake.is_pending() && readable(wake.fd()));
     }
 
     /// A wake from another thread reaches a loop sleeping on the fd.
