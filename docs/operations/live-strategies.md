@@ -91,10 +91,12 @@ md.kuru2.xaut0usdc.default
 md.okx.xauusdtp.default
 ```
 
-Overriding subjects must give each feed exactly one channel, or the bot
-refuses to start. An on-chain venue publishes both `default` and `proposed`,
-so `md.>` or `md.kuru2.*.*` would deliver a KURU2 feed twice; name the channel
-instead, as in `md.kuru2.*.default`.
+Overriding subjects must give each feed exactly one channel, matched by
+exactly one subject, or the bot refuses to start. An on-chain venue publishes
+both `default` and `proposed`, so `md.>` or `md.kuru2.*.*` would deliver a
+KURU2 feed twice; name the channel instead, as in `md.kuru2.*.default`. NATS
+also delivers a message once per subject it matches, so overlapping subjects
+such as `md.okx.>` with `md.*.*.default` deliver an OKX feed twice.
 
 ### Smoke Test
 

@@ -1910,10 +1910,12 @@ fn shadow_subjects(
     Ok(subjects)
 }
 
-/// Require `--subject` to give every strategy feed exactly one live stream
-/// channel. A feed reading two would apply each block twice and see the two
-/// channels' publisher sessions alternate, which re-seeds and holds it
-/// invalid; a feed reading none never becomes valid.
+/// Require `--subject` to give every strategy feed exactly one subscription,
+/// on one live stream channel. A feed reading two channels would apply each
+/// block twice and see the two channels' publisher sessions alternate, which
+/// re-seeds and holds it invalid; a feed reading none never becomes valid.
+/// NATS delivers a message once per subscription it matches, so two patterns
+/// matching one channel would also apply every message twice.
 fn check_configured_subjects(
     config: &RuntimeConfig,
     configured_subjects: &[String],
@@ -1923,20 +1925,33 @@ fn check_configured_subjects(
             continue;
         };
         let instrument = InstrumentId::from(instrument);
-        let subjects: Vec<_> = live_channels(&instrument)
-            .iter()
-            .map(|channel| market_data_subject_for_instrument(&instrument, channel))
-            .filter(|subject| {
-                configured_subjects
-                    .iter()
-                    .any(|pattern| subject_matches(pattern, subject))
-            })
-            .collect();
-        match subjects.len() {
-            1 => {}
-            0 => {
+        let mut subjects = Vec::new();
+        let mut patterns = Vec::new();
+        for channel in live_channels(&instrument) {
+            let subject = market_data_subject_for_instrument(&instrument, channel);
+            let matching = configured_subjects
+                .iter()
+                .filter(|pattern| subject_matches(pattern, &subject))
+                .map(String::as_str);
+            let before = patterns.len();
+            patterns.extend(matching);
+            if patterns.len() > before {
+                subjects.push(subject);
+            }
+        }
+        match (subjects.len(), patterns.len()) {
+            (1, 1) => {}
+            (0, _) => {
                 return Err(CliError::Shadow(format!(
                     "--subject matches no live stream subject of feed {instrument}"
+                )));
+            }
+            (1, _) => {
+                return Err(CliError::Shadow(format!(
+                    "--subject subscribes feed {instrument} to {} more than once ({}); \
+                     NATS delivers each message once per subscription, so drop the overlap",
+                    subjects[0],
+                    patterns.join(", ")
                 )));
             }
             _ => {
@@ -3515,6 +3530,36 @@ mod tests {
                      (md.kuru2.xaut0usdc.default, md.kuru2.xaut0usdc.proposed)"
                 ),
                 "{both:?}: {error}"
+            );
+        }
+
+        // Two patterns on one channel are two subscriptions, each delivered.
+        for (overlap, feed, subject) in [
+            (
+                &["md.kuru2.xaut0usdc.default", "md.*.*.default"][..],
+                "KURU2.XAUT0USDC",
+                "md.kuru2.xaut0usdc.default",
+            ),
+            (
+                &["md.*.*.default", "md.okx.>"],
+                "OKX.XAUUSDTP",
+                "md.okx.xauusdtp.default",
+            ),
+            (
+                &[
+                    "md.kuru2.*.proposed",
+                    "md.okx.*.*",
+                    "md.binance.*.*",
+                    "md.binance.*.*",
+                ],
+                "BINANCE.XAUTUSDTP",
+                "md.binance.xautusdtp.default",
+            ),
+        ] {
+            let error = subjects(overlap).unwrap_err();
+            assert!(
+                error.contains(&format!("feed {feed} to {subject} more than once")),
+                "{overlap:?}: {error}"
             );
         }
 
