@@ -293,6 +293,64 @@ class MarketDataMetadataDbTests(unittest.TestCase):
         self.assertIn("status IN ('uploaded', 'verified')", script)
         self.assertEqual(script.count("\n"), 1)
 
+    def test_replace_date_drops_the_dates_manifests_the_export_no_longer_names(self) -> None:
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            csv_path = root / "segments.csv"
+            catalog_root = root / "catalog"
+            market_data_root = root / "market-data"
+            with csv_path.open("w", newline="", encoding="utf-8") as handle:
+                writer = csv.DictWriter(handle, fieldnames=SEGMENT_COLUMNS)
+                writer.writeheader()
+                writer.writerow(
+                    {
+                        "exchange": "HYPERLIQUID",
+                        "instrument_id": "HYPERLIQUID.XYZ.GOLDUSDCP",
+                        "venue_symbol": "XYZ.GOLDUSDCP",
+                        "stream": "events",
+                        "local_path": str(market_data_root / "hyperliquid/events/xyz:GOLD/2026/11/12/100_200.avro"),
+                        "object_key": "market-data/v1/hyperliquid/events/xyz:GOLD/2026/11/12/100_200.avro",
+                        "segment_start_ns": "100",
+                        "segment_end_ns": "200",
+                        "date": "2026-11-12",
+                        "byte_size": "6",
+                        "sha256": hashlib.sha256(b"closed").hexdigest(),
+                        "codec": "zstandard",
+                        "status": "uploaded",
+                        "closed_at": "",
+                        "uploaded_at": "",
+                        "verified_at": "",
+                    }
+                )
+            # An export before the rename wrote the old name, for this date
+            # and the next.
+            stale = catalog_root / "HYPERLIQUID" / "GOLDUSDCP" / "default"
+            for date in ("2026-11-12", "2026-11-13"):
+                (stale / date).mkdir(parents=True)
+                (stale / date / "manifest.json").write_text("{}", encoding="utf-8")
+
+            def export(replace_date):
+                return write_manifests_from_segments_csv(
+                    csv_path=csv_path,
+                    catalog_root=catalog_root,
+                    market_data_root=market_data_root,
+                    replace_date=replace_date,
+                )
+
+            kept = export(None)
+            self.assertEqual(kept.manifests_removed, 0)
+            self.assertTrue((stale / "2026-11-12" / "manifest.json").exists())
+
+            replaced = export("2026-11-12")
+            self.assertEqual(replaced.manifests_removed, 2)  # the stale one and our own
+            self.assertEqual(replaced.manifests_written, 1)
+            self.assertFalse((stale / "2026-11-12").exists())
+            self.assertTrue(
+                (catalog_root / "HYPERLIQUID" / "XYZ.GOLDUSDCP" / "default" / "2026-11-12" / "manifest.json").exists()
+            )
+            # Other dates are not this export's to replace.
+            self.assertTrue((stale / "2026-11-13" / "manifest.json").exists())
+
     def test_write_manifests_from_segments_csv_exports_uploaded_rows(self) -> None:
         with TemporaryDirectory() as tmp:
             root = Path(tmp)

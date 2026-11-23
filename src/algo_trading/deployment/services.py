@@ -635,7 +635,10 @@ def hourly_market_stats_script(config: DeploymentConfig) -> str:
             f"    --data-prefix {shlex.quote(config.data_prefix)} \\",
             f"    --table-name {shlex.quote(DEFAULT_MARKET_DATA_SEGMENTS_TABLE)} \\",
             "    --status closed_local \\",
-            "    --status upload_pending",
+            "    --status upload_pending \\",
+            # The stats catalog is this job's alone: replacing the date's
+            # manifests drops names the segment index no longer uses.
+            "    --replace-date",
             '  DISCOVERY_ROOT="$STATS_CATALOG_ROOT"',
             "fi",
             "",

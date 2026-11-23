@@ -218,6 +218,11 @@ Instrument selection:
   otherwise drop instruments whose data is on disk. The export needs
   `MARKET_DATA_SEGMENTS_DATABASE_URL`; without it the job falls back to the
   shared catalog.
+- The export replaces the date's manifests in the stats catalog
+  (`--replace-date`), so it lists only names the segment index uses now.
+  Without that, an instrument renamed since an earlier export keeps its old
+  name's manifest, and the job fails every hour of a name replay no longer
+  resolves.
 - Discovery does not backfill historical rows. Run the stats command for the
   needed UTC dates and load its output.
 

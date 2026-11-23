@@ -334,6 +334,10 @@ PYTHONPATH=src python3 scripts/market_data/sync.py upload-manifests \
   --execute
 ```
 
+`--replace-date` first removes every manifest the catalog holds for the date,
+so it lists exactly the exported partitions. Use it only on a catalog this
+export alone writes, such as the hourly stats job's.
+
 Legacy manifest-driven upload:
 
 ```sh

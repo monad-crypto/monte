@@ -106,6 +106,8 @@ class DeploymentServicesTests(unittest.TestCase):
             self.assertIn("scripts/market_data/metadata_db.py export-manifests", manifest_script)
             self.assertIn("scripts/market_data/sync.py upload-manifests", manifest_script)
             self.assertIn("ALGO_MM_MANIFEST_DATE", manifest_script)
+            # The shared catalog has other writers; this export only adds.
+            self.assertNotIn("--replace-date", manifest_script)
             manifest_timer = (
                 root / "systemd" / "algo-mm-manifest-export.timer"
             ).read_text(encoding="utf-8")
@@ -557,6 +559,9 @@ class DeploymentServicesTests(unittest.TestCase):
         # would otherwise hide instruments whose files are on this host.
         self.assertIn("--status closed_local", script)
         self.assertIn("--status upload_pending", script)
+        # The stats catalog is the job's own, so a renamed instrument's old
+        # manifests go with each export.
+        self.assertIn("--replace-date", script)
         self.assertIn('--catalog-root "$DISCOVERY_ROOT"', script)
         self.assertIn('DISCOVERY_ROOT="$CATALOG_ROOT"', script)
         # A failed instrument skips; computed rows still upload, and the

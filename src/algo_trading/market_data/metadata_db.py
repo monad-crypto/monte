@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import argparse
+import contextlib
 import csv
 from dataclasses import dataclass
 from datetime import datetime, timezone
@@ -76,11 +77,13 @@ class ManifestExportSummary:
     segment_rows: int
     manifests_written: int
     catalog_root: Path
+    manifests_removed: int = 0
 
     def to_dict(self) -> dict[str, object]:
         return {
             "segment_rows": self.segment_rows,
             "manifests_written": self.manifests_written,
+            "manifests_removed": self.manifests_removed,
             "catalog_root": str(self.catalog_root),
         }
 
@@ -761,6 +764,7 @@ def export_manifests_from_database(
     statuses: tuple[str, ...] = REMOTE_READY_STATUSES,
     psql_bin: str = "psql",
     runner: Runner | None = None,
+    replace_date: bool = False,
 ) -> ManifestExportSummary:
     runner = runner or run_psql_checked
     env = psql_env(database_url)
@@ -783,6 +787,7 @@ def export_manifests_from_database(
             catalog_root=catalog_root,
             market_data_root=market_data_root,
             data_prefix=data_prefix,
+            replace_date=date if replace_date else None,
         )
 
 
@@ -792,7 +797,16 @@ def write_manifests_from_segments_csv(
     catalog_root: str | Path,
     market_data_root: str | Path,
     data_prefix: str = "market-data/v1",
+    replace_date: str | None = None,
 ) -> ManifestExportSummary:
+    """Write one manifest per partition in the exported segment rows.
+
+    With `replace_date`, first remove every manifest the catalog holds for
+    that date, so it lists exactly the exported partitions. Without it, a
+    partition whose instrument was renamed keeps its old name's manifest,
+    and discovery lists both. Only a catalog this export alone writes, such
+    as the stats job's, should be replaced.
+    """
     catalog_root = Path(catalog_root)
     market_data_root = Path(market_data_root)
     manifests: dict[PartitionKey, list[Segment]] = {}
@@ -818,6 +832,7 @@ def write_manifests_from_segments_csv(
                 )
             )
             row_count += 1
+    removed = remove_date_manifests(catalog_root, replace_date) if replace_date else 0
     for key, segments in manifests.items():
         write_manifest(
             catalog_root=catalog_root,
@@ -829,7 +844,19 @@ def write_manifests_from_segments_csv(
         segment_rows=row_count,
         manifests_written=len(manifests),
         catalog_root=catalog_root,
+        manifests_removed=removed,
     )
+
+
+def remove_date_manifests(catalog_root: Path, date: str) -> int:
+    """Remove every `<venue>/<instrument>/<channel>/<date>/manifest.json`."""
+    removed = 0
+    for manifest in catalog_root.glob(f"*/*/*/{date}/manifest.json"):
+        manifest.unlink()
+        removed += 1
+        with contextlib.suppress(OSError):
+            manifest.parent.rmdir()
+    return removed
 
 
 def index_name(table_name: str, suffix: str) -> str:
@@ -999,6 +1026,7 @@ def main(argv: list[str] | None = None) -> int:
             data_prefix=args.data_prefix,
             statuses=tuple(args.status),
             psql_bin=args.psql_bin,
+            replace_date=args.replace_date,
         )
         print(json.dumps(summary.to_dict(), indent=2))
         return 0
@@ -1074,6 +1102,14 @@ def arg_parser() -> argparse.ArgumentParser:
         help="status to include; may be repeated",
     )
     export.add_argument("--psql-bin", default="psql")
+    export.add_argument(
+        "--replace-date",
+        action="store_true",
+        help=(
+            "first remove every manifest the catalog holds for --date, so it lists "
+            "exactly the exported partitions; only for a catalog this export alone writes"
+        ),
+    )
     return parser
 
 
