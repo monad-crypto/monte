@@ -17,14 +17,16 @@ use algo_mm_core::{InstrumentId, SignalId};
 use algo_mm_feed::{
     Feed, FeedBookUpdate, FeedMultiLevelBookUpdate, FeedSubscriptions, FeedTradeUpdate,
 };
+use pending::PendingSignals;
 use serde_json::Value;
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 use std::fmt;
 #[cfg(feature = "profiling")]
 use std::time::Instant;
 
 mod book_pricing;
 mod context;
+mod pending;
 mod profile;
 mod signals;
 
@@ -228,6 +230,10 @@ pub struct SignalGraph {
     time_clock_subscribers: Vec<usize>,
     now_subscribers: Vec<usize>,
     feed_subscriptions: BTreeMap<InstrumentId, FeedSubscriptions>,
+    /// The sets every propagation schedules into, kept between events so it
+    /// does not allocate them again; see `take_pending`.
+    value_pending: PendingSignals,
+    validity_pending: PendingSignals,
     #[cfg(feature = "profiling")]
     profile: SignalGraphProfile,
 }
@@ -298,6 +304,8 @@ impl SignalGraph {
             time_clock_subscribers,
             now_subscribers,
             feed_subscriptions,
+            value_pending: PendingSignals::default(),
+            validity_pending: PendingSignals::default(),
             #[cfg(feature = "profiling")]
             profile: SignalGraphProfile::default(),
         };
@@ -413,8 +421,7 @@ impl SignalGraph {
     pub fn on_after_packet(&mut self) -> Vec<SignalNotification> {
         #[cfg(feature = "profiling")]
         let start = self.profile.enabled().then(Instant::now);
-        let mut value_pending = BTreeSet::new();
-        let mut validity_pending = BTreeSet::new();
+        let (mut value_pending, mut validity_pending) = self.take_pending();
         let mut notifications = Vec::new();
 
         for subscriber_index in 0..self.after_packet_subscribers.len() {
@@ -446,6 +453,7 @@ impl SignalGraph {
             &mut validity_pending,
             &mut notifications,
         );
+        self.restore_pending(value_pending, validity_pending);
         #[cfg(feature = "profiling")]
         if let Some(start) = start {
             self.profile.record_after_packet(start.elapsed());
@@ -454,8 +462,7 @@ impl SignalGraph {
     }
 
     pub fn on_before_end_of_packet(&mut self) -> Vec<SignalNotification> {
-        let mut value_pending = BTreeSet::new();
-        let mut validity_pending = BTreeSet::new();
+        let (mut value_pending, mut validity_pending) = self.take_pending();
         let mut notifications = Vec::new();
 
         for subscriber_index in 0..self.before_end_of_packet_subscribers.len() {
@@ -481,6 +488,7 @@ impl SignalGraph {
             &mut notifications,
             None,
         );
+        self.restore_pending(value_pending, validity_pending);
         notifications
     }
 
@@ -534,8 +542,7 @@ impl SignalGraph {
         subscribers: fn(&Self) -> &Vec<usize>,
         mut callback: impl FnMut(&mut dyn Signal, &SignalContext) -> SignalUpdate,
     ) -> Vec<SignalNotification> {
-        let mut value_pending = BTreeSet::new();
-        let mut validity_pending = BTreeSet::new();
+        let (mut value_pending, mut validity_pending) = self.take_pending();
         let mut notifications = Vec::new();
 
         for subscriber_index in 0..subscribers(self).len() {
@@ -561,6 +568,7 @@ impl SignalGraph {
             &mut notifications,
             None,
         );
+        self.restore_pending(value_pending, validity_pending);
         notifications
     }
 
@@ -573,8 +581,7 @@ impl SignalGraph {
         if subscribers.is_empty() {
             return Vec::new();
         }
-        let mut value_pending = BTreeSet::new();
-        let mut validity_pending = BTreeSet::new();
+        let (mut value_pending, mut validity_pending) = self.take_pending();
         let mut notifications = Vec::new();
 
         // Feed callback phase.
@@ -629,6 +636,7 @@ impl SignalGraph {
             &mut notifications,
             Some(event_kind),
         );
+        self.restore_pending(value_pending, validity_pending);
         #[cfg(feature = "profiling")]
         if let Some(phase_start) = phase_start {
             self.profile
@@ -641,8 +649,7 @@ impl SignalGraph {
     }
 
     fn initialize_dependency_signals(&mut self) {
-        let mut value_pending = BTreeSet::new();
-        let mut validity_pending = BTreeSet::new();
+        let (mut value_pending, mut validity_pending) = self.take_pending();
         for (index, signal) in self.signals.iter().enumerate() {
             if signal.is_valid() {
                 self.schedule_dependents_for_index(index, &mut value_pending);
@@ -657,12 +664,13 @@ impl SignalGraph {
             &mut notifications,
             None,
         );
+        self.restore_pending(value_pending, validity_pending);
     }
 
     fn process_signal_dependency_changes(
         &mut self,
-        value_pending: &mut BTreeSet<usize>,
-        validity_pending: &mut BTreeSet<usize>,
+        value_pending: &mut PendingSignals,
+        validity_pending: &mut PendingSignals,
         notifications: &mut Vec<SignalNotification>,
         _event_kind: Option<SignalEventKind>,
     ) {
@@ -763,14 +771,16 @@ impl SignalGraph {
 
     fn process_after_packet_signal_changes(
         &mut self,
-        value_pending: &mut BTreeSet<usize>,
-        validity_pending: &mut BTreeSet<usize>,
+        value_pending: &mut PendingSignals,
+        validity_pending: &mut PendingSignals,
         notifications: &mut Vec<SignalNotification>,
     ) {
-        let mut pending = std::mem::take(value_pending);
-        pending.append(validity_pending);
+        // One set for both kinds of change, run in place in the value set so
+        // it keeps its capacity for the next propagation.
+        value_pending.append(validity_pending);
+        let pending = value_pending;
 
-        while let Some(index) = Self::pop_next_pending(&mut pending) {
+        while let Some(index) = Self::pop_next_pending(pending) {
             let id = self.order[index].clone();
             let signal = self.signals[index].as_mut();
             #[cfg(feature = "profiling")]
@@ -784,7 +794,7 @@ impl SignalGraph {
             self.refresh_context_snapshot_for_update(index, update, None, None);
             Self::record_update(notifications, &id, update);
             if update.value_dirty || update.validity_changed {
-                self.schedule_dependents_for_index(index, &mut pending);
+                self.schedule_dependents_for_index(index, pending);
             }
         }
     }
@@ -882,12 +892,28 @@ impl SignalGraph {
             .collect()
     }
 
+    /// The graph's pending sets, empty, for one propagation to schedule into.
+    /// The propagation runs until both are empty again and then hands them
+    /// back with `restore_pending`.
+    fn take_pending(&mut self) -> (PendingSignals, PendingSignals) {
+        (
+            std::mem::take(&mut self.value_pending),
+            std::mem::take(&mut self.validity_pending),
+        )
+    }
+
+    fn restore_pending(&mut self, value_pending: PendingSignals, validity_pending: PendingSignals) {
+        debug_assert!(value_pending.is_empty() && validity_pending.is_empty());
+        self.value_pending = value_pending;
+        self.validity_pending = validity_pending;
+    }
+
     fn schedule_dependents_for_update(
         &self,
         index: usize,
         update: SignalUpdate,
-        value_pending: &mut BTreeSet<usize>,
-        validity_pending: &mut BTreeSet<usize>,
+        value_pending: &mut PendingSignals,
+        validity_pending: &mut PendingSignals,
     ) {
         if update.value_dirty {
             self.schedule_dependents_for_index(index, value_pending);
@@ -897,30 +923,30 @@ impl SignalGraph {
         }
     }
 
-    fn schedule_dependents_for_index(&self, index: usize, pending: &mut BTreeSet<usize>) {
+    fn schedule_dependents_for_index(&self, index: usize, pending: &mut PendingSignals) {
         for dependent in &self.dependents_by_index[index] {
             pending.insert(*dependent);
         }
     }
 
     fn pop_next_dependency(
-        value_pending: &mut BTreeSet<usize>,
-        validity_pending: &mut BTreeSet<usize>,
+        value_pending: &mut PendingSignals,
+        validity_pending: &mut PendingSignals,
     ) -> Option<(usize, bool, bool)> {
         let next = match (value_pending.first(), validity_pending.first()) {
-            (Some(value), Some(validity)) => Some((*value).min(*validity)),
-            (Some(value), None) => Some(*value),
-            (None, Some(validity)) => Some(*validity),
+            (Some(value), Some(validity)) => Some(value.min(validity)),
+            (Some(value), None) => Some(value),
+            (None, Some(validity)) => Some(validity),
             (None, None) => None,
         }?;
-        let value_dirty = value_pending.remove(&next);
-        let validity_changed = validity_pending.remove(&next);
+        let value_dirty = value_pending.remove(next);
+        let validity_changed = validity_pending.remove(next);
         Some((next, value_dirty, validity_changed))
     }
 
-    fn pop_next_pending(pending: &mut BTreeSet<usize>) -> Option<usize> {
-        let next = *pending.first()?;
-        pending.remove(&next);
+    fn pop_next_pending(pending: &mut PendingSignals) -> Option<usize> {
+        let next = pending.first()?;
+        pending.remove(next);
         Some(next)
     }
 

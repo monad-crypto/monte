@@ -398,6 +398,10 @@ pub struct MarketDataEngine {
     /// in place of the event's own timestamp. Only the live runtime sets it;
     /// replay leaves it unset and runs `now_ns` on the events' own clock.
     live_now_ns: Option<Timestamp>,
+    /// Holds one update's cycles in `on_packet_signal_notifications`, which
+    /// runs for every replayed packet. Always empty between calls; kept only
+    /// so its capacity is not allocated again for each packet.
+    cycles_scratch: Vec<MarketDataEngineCycle>,
     #[cfg(feature = "profiling")]
     profile: MarketDataEngineProfile,
 }
@@ -414,6 +418,7 @@ impl MarketDataEngine {
             stale_order_removals: None,
             max_book_depth_bps: BTreeMap::new(),
             live_now_ns: None,
+            cycles_scratch: Vec::new(),
             #[cfg(feature = "profiling")]
             profile: MarketDataEngineProfile::default(),
         };
@@ -563,13 +568,14 @@ impl MarketDataEngine {
         #[cfg(feature = "profiling")]
         let update_count = updates.len();
         let mut notifications = Vec::new();
-        let mut cycles = Vec::with_capacity(2);
+        let mut cycles = std::mem::take(&mut self.cycles_scratch);
         for update in updates {
             self.on_update_into(update, &mut cycles);
             for cycle in cycles.drain(..) {
                 notifications.extend(cycle.into_signal_notifications());
             }
         }
+        self.cycles_scratch = cycles;
         #[cfg(feature = "profiling")]
         if let Some(start) = start {
             self.profile.record_packet(update_count, start.elapsed());
@@ -1246,6 +1252,31 @@ impl MarketDataEngine {
                     .map(|snapshot| (id.clone(), snapshot))
             })
             .collect()
+    }
+
+    /// `signal_snapshots_for`, written into `snapshots` in place: each id's
+    /// entry is overwritten, inserted, or removed as `signal_snapshots_for`
+    /// would leave it. A caller that reads the same ids every cycle keeps one
+    /// map and, once every id is in it, allocates nothing. Entries for ids not
+    /// passed are left alone, so `snapshots` is only for looking ids up.
+    pub fn refresh_signal_snapshots<'a>(
+        &self,
+        ids: impl IntoIterator<Item = &'a SignalId>,
+        snapshots: &mut BTreeMap<SignalId, SignalSnapshot>,
+    ) {
+        for id in ids {
+            match self.signal_graph.signal_snapshot(id) {
+                Some(snapshot) => match snapshots.get_mut(id) {
+                    Some(entry) => *entry = snapshot,
+                    None => {
+                        snapshots.insert(id.clone(), snapshot);
+                    }
+                },
+                None => {
+                    snapshots.remove(id);
+                }
+            }
+        }
     }
 
     pub fn aggregate_books(&self) -> BTreeMap<InstrumentId, BookEvent> {

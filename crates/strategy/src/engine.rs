@@ -51,6 +51,11 @@ pub struct StrategyEngine {
     /// never reports again, so a cycle that did not clear it cannot be run
     /// for it over and over.
     pub(crate) last_deadline_ns: Option<Timestamp>,
+    /// The fair values a market data cycle reads, refreshed in place each
+    /// cycle by `with_fair_values` rather than collected into a new map. Its
+    /// ids never change, so after the first cycle refreshing allocates
+    /// nothing. Read only through `with_fair_values`.
+    pub(crate) fair_values_scratch: BTreeMap<SignalId, SignalSnapshot>,
     #[cfg(feature = "profiling")]
     pub(crate) profile: StrategyEngineProfile,
 }
@@ -203,6 +208,7 @@ impl StrategyEngine {
             feed_invalid_since_seen_valid: false,
             cancel_recovery: Default::default(),
             last_deadline_ns: None,
+            fair_values_scratch: BTreeMap::new(),
             submit_reject_policy: options.submit_reject_policy.clone().map(|config| {
                 SubmitRejectPolicy::new(
                     config,
@@ -549,8 +555,8 @@ impl StrategyEngine {
     ) -> Result<StrategyEngineCycle, OrderManagerError> {
         let fair_values = self.signal_snapshots();
         let books = self.aggregate_books();
-        let metrics = self.mark_to_fair_value_from(&fair_values, timestamp);
         let pnl_mark_values = self.pnl_mark_values_from(&fair_values);
+        let metrics = self.mark_to_pnl_mark_values(pnl_mark_values.as_ref(), timestamp);
         let CycleActions {
             order_intents,
             order_requests,
@@ -784,17 +790,18 @@ impl StrategyEngine {
         force_actor_evaluation: bool,
         trigger_type: ActionTriggerType,
     ) -> Result<StrategyEngineCycle, OrderManagerError> {
-        let fair_values = self.signal_snapshots();
         let feeds_valid = self.feeds_valid();
-        self.collect_cycle_from(
-            CycleNotifications::Store(signal_notifications),
-            timestamp,
-            force_actor_evaluation,
-            trigger_type,
-            &fair_values,
-            CycleBooks::Deferred,
-            feeds_valid,
-        )
+        self.with_fair_values(|engine, fair_values| {
+            engine.collect_cycle_from(
+                CycleNotifications::Store(signal_notifications),
+                timestamp,
+                force_actor_evaluation,
+                trigger_type,
+                fair_values,
+                CycleBooks::Deferred,
+                feeds_valid,
+            )
+        })
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -811,8 +818,8 @@ impl StrategyEngine {
         #[cfg(feature = "profiling")]
         let cycle_start = profile_start(self.profile.enabled());
         let prior_mode = self.strategy.state.mode;
-        let metrics = self.mark_to_fair_value_from(fair_values, timestamp);
         let pnl_mark_values = self.pnl_mark_values_from(fair_values);
+        let metrics = self.mark_to_pnl_mark_values(pnl_mark_values.as_ref(), timestamp);
         let notifications = signal_notifications.as_slice();
         let crossed_cancels =
             self.cancel_all_on_newly_crossed_feed(timestamp, fair_values, &books)?;
@@ -1058,12 +1065,23 @@ impl StrategyEngine {
         fair_values: &BTreeMap<SignalId, SignalSnapshot>,
         timestamp: Timestamp,
     ) -> Option<StrategyMetrics> {
+        let pnl_mark_values = self.pnl_mark_values_from(fair_values);
+        self.mark_to_pnl_mark_values(pnl_mark_values.as_ref(), timestamp)
+    }
+
+    /// `mark_to_fair_value_from` for a caller that already built the PnL mark
+    /// values, so a cycle that also reports them builds them once.
+    fn mark_to_pnl_mark_values(
+        &mut self,
+        pnl_mark_values: Option<&BTreeMap<InstrumentId, f64>>,
+        timestamp: Timestamp,
+    ) -> Option<StrategyMetrics> {
         #[cfg(feature = "profiling")]
         let mark_start = profile_start(self.profile.enabled());
-        let metrics = if let Some(valuations) = self.pnl_mark_values_from(fair_values) {
-            let position_value = self.strategy.position_value(&valuations)?;
-            let starting_position_value = self.strategy.starting_position_value(&valuations)?;
-            let representative_fair_value = self.representative_pnl_mark(&valuations)?;
+        let metrics = if let Some(valuations) = pnl_mark_values {
+            let position_value = self.strategy.position_value(valuations)?;
+            let starting_position_value = self.strategy.starting_position_value(valuations)?;
+            let representative_fair_value = self.representative_pnl_mark(valuations)?;
             self.strategy.state.mark_to_position_value_at(
                 representative_fair_value,
                 position_value,
@@ -1128,6 +1146,26 @@ impl StrategyEngine {
         #[cfg(feature = "profiling")]
         record_profile_counter(&mut self.profile.signal_snapshots, start);
         snapshots
+    }
+
+    /// Run `f` against this cycle's fair values, refreshed into the map the
+    /// engine keeps between cycles instead of a newly collected one: a cycle
+    /// runs for most replayed packets, and collecting the map was one of the
+    /// largest allocators on that path.
+    fn with_fair_values<R>(
+        &mut self,
+        f: impl FnOnce(&mut Self, &BTreeMap<SignalId, SignalSnapshot>) -> R,
+    ) -> R {
+        #[cfg(feature = "profiling")]
+        let start = profile_start(self.profile.enabled());
+        let mut fair_values = std::mem::take(&mut self.fair_values_scratch);
+        self.market_data
+            .refresh_signal_snapshots(self.fair_value_signal_ids(), &mut fair_values);
+        #[cfg(feature = "profiling")]
+        record_profile_counter(&mut self.profile.signal_snapshots, start);
+        let result = f(self, &fair_values);
+        self.fair_values_scratch = fair_values;
+        result
     }
 
     fn pnl_mark_signal_notifications_changed(

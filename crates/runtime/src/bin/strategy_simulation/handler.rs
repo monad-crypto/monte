@@ -169,9 +169,20 @@ impl SimulationReplayHandler {
         Ok(())
     }
 
+    /// Runs for every strategy cycle, so the marks are copied into the map
+    /// already held when it has the same instruments, which it always does
+    /// once one cycle has marked, rather than cloned into a new one.
     fn record_latest_pnl_mark_signals(&mut self, valuations: Option<&BTreeMap<InstrumentId, f64>>) {
-        if let Some(valuations) = valuations {
-            self.last_pnl_marks = Some(valuations.clone());
+        let Some(valuations) = valuations else {
+            return;
+        };
+        match &mut self.last_pnl_marks {
+            Some(last) if last.keys().eq(valuations.keys()) => {
+                for (last, value) in last.values_mut().zip(valuations.values()) {
+                    *last = *value;
+                }
+            }
+            last => *last = Some(valuations.clone()),
         }
     }
 

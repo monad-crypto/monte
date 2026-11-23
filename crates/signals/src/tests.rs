@@ -2,6 +2,7 @@ use super::test_support::{apply_book, apply_book_from_levels, assert_notificatio
 use super::*;
 use algo_mm_core::Side;
 use algo_mm_feed::{BookUpdate, Feed, FeedBookLevel, FeedBookUpdate};
+use std::collections::BTreeSet;
 
 #[test]
 fn builds_runtime_in_topological_order() {
