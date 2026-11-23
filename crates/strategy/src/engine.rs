@@ -1,3 +1,4 @@
+use crate::feed_indices::FeedIndices;
 #[cfg(feature = "profiling")]
 use crate::profile::{StrategyEngineProfile, profile_start, record_profile_counter};
 use crate::{
@@ -31,8 +32,13 @@ pub struct StrategyEngine {
     /// Set while an unseeded feed holds the strategy back, so the cycle that
     /// releases it evaluates every Actor.
     pub(crate) held_for_unseeded_feeds: bool,
-    /// This strategy's feeds whose book was crossed at the last cycle. A feed
-    /// newly crossed cancels every open order.
+    /// This strategy's feeds as indices into the engine a cycle runs against.
+    pub(crate) feed_indices: FeedIndices,
+    /// Whether each of this strategy's feeds, in `feed_indices` order, was
+    /// crossed at the last cycle. A feed newly crossed cancels every open
+    /// order.
+    pub(crate) feeds_crossed: Vec<bool>,
+    /// The same feeds by instrument, rebuilt only when one changes.
     pub(crate) crossed_feeds: BTreeSet<InstrumentId>,
     /// Whether every feed has been valid at some cycle, and whether one has
     /// gone invalid since. While it is, an order event cancels instead of
@@ -180,6 +186,8 @@ impl StrategyEngine {
             }
         }
 
+        let feed_indices = FeedIndices::new(&market_data);
+        let feeds_crossed = vec![false; market_data.feeds.len()];
         Ok(Self {
             market_data,
             strategy,
@@ -188,6 +196,8 @@ impl StrategyEngine {
             pnl_mark_signals,
             resting_orders_dirty: true,
             held_for_unseeded_feeds: false,
+            feed_indices,
+            feeds_crossed,
             crossed_feeds: BTreeSet::new(),
             feeds_seen_valid: false,
             feed_invalid_since_seen_valid: false,
@@ -217,15 +227,17 @@ impl StrategyEngine {
     /// which for a strategy in a batch run is the one it shares with the
     /// others. Only this strategy's own feeds are considered.
     fn feeds_valid_with(&self, market_data: &MarketDataEngine) -> bool {
-        // Checked every cycle: against its own engine, read each feed in
-        // place rather than looking it up by id.
-        if std::ptr::eq(market_data, &self.market_data) {
-            return market_data.all_feeds_valid();
-        }
-        self.market_data
-            .feeds
-            .keys()
-            .all(|instrument| market_data.feed_is_valid(instrument))
+        self.feed_indices
+            .in_engine(market_data)
+            .iter()
+            .all(|index| index.is_some_and(|index| market_data.feeds.is_valid_at(index)))
+    }
+
+    /// Map this strategy's feeds into the engine it shares with the others in
+    /// a batch run, before a cycle against it.
+    fn index_feeds_in(&mut self, shared_market_data: &MarketDataEngine) {
+        self.feed_indices
+            .index_in(&self.market_data, shared_market_data);
     }
 
     /// The feeds still waiting for their first snapshot, which is what an
@@ -412,6 +424,7 @@ impl StrategyEngine {
         }
 
         let force_actor_evaluation = !self.strategy.state.launch_fair_value_initialized;
+        self.index_feeds_in(shared_market_data);
         let feeds_valid = self.feeds_valid_with(shared_market_data);
         self.collect_cycle_from(
             CycleNotifications::Omit(signal_notifications),
@@ -449,6 +462,7 @@ impl StrategyEngine {
         }
 
         let force_actor_evaluation = !self.strategy.state.launch_fair_value_initialized;
+        self.index_feeds_in(shared_market_data);
         let feeds_valid = self.feeds_valid_with(shared_market_data);
         self.collect_cycle_from(
             CycleNotifications::Omit(signal_notifications),
@@ -479,6 +493,7 @@ impl StrategyEngine {
             cycle.end_of_packet_signal_notifications = Vec::new();
             return Ok(());
         }
+        self.index_feeds_in(shared_market_data);
         let feeds_valid = self.feeds_valid_with(shared_market_data);
         self.collect_signal_tail_from(
             timestamp,
@@ -611,21 +626,27 @@ impl StrategyEngine {
             CycleBooks::Shared { market_data, .. } => *market_data,
             CycleBooks::Deferred => &self.market_data,
         };
-        let crossed = match std::ptr::eq(market_data, &self.market_data) {
-            true => market_data
-                .crossed_feed_instruments()
-                .cloned()
-                .collect::<BTreeSet<_>>(),
-            false => self
+        let mut changed = false;
+        let mut newly_crossed = false;
+        let indices = self.feed_indices.in_engine(market_data);
+        for (was_crossed, index) in self.feeds_crossed.iter_mut().zip(indices) {
+            let crossed = index.is_some_and(|index| market_data.feeds.at(index).is_crossed());
+            if crossed != *was_crossed {
+                changed = true;
+                newly_crossed |= crossed;
+                *was_crossed = crossed;
+            }
+        }
+        if changed {
+            self.crossed_feeds = self
                 .market_data
                 .feeds
-                .keys()
-                .filter(|instrument| market_data.feed_is_crossed(instrument))
-                .cloned()
-                .collect(),
-        };
-        let newly_crossed = !crossed.is_subset(&self.crossed_feeds);
-        self.crossed_feeds = crossed;
+                .indices()
+                .zip(&self.feeds_crossed)
+                .filter(|(_, crossed)| **crossed)
+                .map(|(index, _)| self.market_data.feeds.at(index).instrument().clone())
+                .collect();
+        }
         if !newly_crossed {
             return Ok(CycleActions::default());
         }

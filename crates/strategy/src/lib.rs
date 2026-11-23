@@ -2,6 +2,7 @@ pub use algo_mm_actors::{OrderSizeRules, StrategyMode};
 mod cancel_identifier;
 mod cancel_recovery;
 pub mod engine;
+mod feed_indices;
 #[cfg(feature = "profiling")]
 mod profile;
 pub mod runner;

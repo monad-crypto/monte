@@ -60,6 +60,7 @@ impl StrategyEngine {
     ) -> Result<StrategyEngineCycle, OrderManagerError> {
         self.serve_deadline(timestamp);
         let force_actor_evaluation = !self.strategy.state.launch_fair_value_initialized;
+        self.index_feeds_in(shared_market_data);
         let feeds_valid = self.feeds_valid_with(shared_market_data);
         self.collect_cycle_from(
             CycleNotifications::Omit(signal_notifications),

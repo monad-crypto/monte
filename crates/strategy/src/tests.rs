@@ -1,4 +1,5 @@
 use super::*;
+use crate::feed_indices::FeedIndices;
 use algo_mm_actors::{
     Actor, ActorContext, ActorOrderEvent, ActorOrderEventKind, ActorOrderStatus, ActorParams,
     Aggressor, OrderIntent, Quoter, RestingOrder,
@@ -3057,6 +3058,8 @@ fn engine_routes_end_of_packet_actor_decisions_before_impulse_reset() {
         "KURU1.MONUSDC",
         0.01,
     ));
+    let feed_indices = FeedIndices::new(&market_data);
+    let feeds_crossed = vec![false; market_data.feeds.len()];
     let mut engine = StrategyEngine {
         market_data,
         strategy,
@@ -3068,6 +3071,8 @@ fn engine_routes_end_of_packet_actor_decisions_before_impulse_reset() {
         )]),
         resting_orders_dirty: true,
         held_for_unseeded_feeds: false,
+        feed_indices,
+        feeds_crossed,
         crossed_feeds: BTreeSet::new(),
         feeds_seen_valid: false,
         feed_invalid_since_seen_valid: false,
@@ -3792,10 +3797,23 @@ fn a_shared_cycle_holds_for_a_crossed_feed_the_shared_books_omit() {
     let registry = SignalRegistry::with_builtins();
     let mut engine = StrategyEngine::from_config(&config, &options, &registry).unwrap();
     // The engine a batch run shares with its other strategies, which is the one
-    // applying the updates; each strategy's own engine stays unseeded.
-    let mut shared =
-        MarketDataEngine::from_signal_configs_and_feeds(&config.signals, &config.feeds, &registry)
-            .unwrap();
+    // applying the updates; each strategy's own engine stays unseeded. Another
+    // strategy's feed, built first and never seeded, puts this strategy's
+    // feeds at other indices there than in its own engine, and does not hold
+    // this strategy back.
+    let mut shared = MarketDataEngine::from_signal_configs(
+        &config.signals,
+        ["OTHER.MONUSDC", "REF.MONUSDC", "KURU1.MONUSDC"].map(InstrumentId::from),
+        &registry,
+    )
+    .unwrap();
+    assert_ne!(
+        shared.feeds.index_of(&InstrumentId::from("KURU1.MONUSDC")),
+        engine
+            .market_data
+            .feeds
+            .index_of(&InstrumentId::from("KURU1.MONUSDC"))
+    );
     for instrument in ["KURU1.MONUSDC", "REF.MONUSDC"] {
         shared.on_book_snapshot(BookSnapshot::new(
             1,

@@ -1,3 +1,4 @@
+use crate::feeds::{FeedIndex, Feeds};
 use crate::market_data::*;
 use algo_mm_config::{FeedConfig, FeedSettings, SignalConfig};
 use algo_mm_core::{BookEvent, InstrumentId, SignalId, Timestamp};
@@ -18,9 +19,10 @@ use algo_mm_signals::{
     write_indented_profile_counter_line, write_profile_counter_line as write_counter_line,
 };
 use serde_json::Value;
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 #[cfg(feature = "profiling")]
 use std::fmt::Write as _;
+use std::sync::atomic::{AtomicU64, Ordering};
 #[cfg(feature = "profiling")]
 use std::time::{Duration, Instant};
 
@@ -380,14 +382,10 @@ fn format_average(total: Duration, count: u64) -> String {
 /// signal notifications to the mode-specific consumer such as a strategy runner or signal sampling.
 pub struct MarketDataEngine {
     pub signal_graph: SignalGraph,
-    pub feeds: BTreeMap<InstrumentId, Feed>,
-    /// Feeds whose data is arriving too old to price against. Only the live
-    /// runtime marks these; replay never does.
-    stale_feeds: BTreeSet<InstrumentId>,
-    /// Feeds that lost messages on the way here, so their books may be wrong
-    /// in ways nothing will correct. Only the live runtime marks these;
-    /// replay reads whole segments and never does.
-    gapped_feeds: BTreeSet<InstrumentId>,
+    pub feeds: Feeds,
+    /// Tells this engine apart from every other in the process, so a holder
+    /// of its `FeedIndex`es knows which engine they index.
+    id: u64,
     /// Stale orders removed from order-by-order feeds since the last
     /// `take_stale_order_removals`, kept only once a consumer asks to log
     /// them so a long replay does not accumulate them.
@@ -411,9 +409,8 @@ impl MarketDataEngine {
     ) -> Self {
         let mut engine = Self {
             signal_graph,
-            feeds: BTreeMap::new(),
-            stale_feeds: BTreeSet::new(),
-            gapped_feeds: BTreeSet::new(),
+            feeds: Feeds::default(),
+            id: NEXT_ENGINE_ID.fetch_add(1, Ordering::Relaxed),
             stale_order_removals: None,
             max_book_depth_bps: BTreeMap::new(),
             live_now_ns: None,
@@ -471,7 +468,12 @@ impl MarketDataEngine {
             .with_max_book_depth_bps(self.max_book_depth_bps_for(&instrument))
             .with_level_updates_seed(level_updates_seed(&instrument));
         self.signal_graph.apply_feed_subscriptions(&mut feed);
-        self.feeds.insert(instrument, feed);
+        self.feeds.push(feed);
+    }
+
+    /// Tells this engine apart from every other in the process.
+    pub fn id(&self) -> u64 {
+        self.id
     }
 
     /// What a capped venue's feed keeps: the strategy's depth for that
@@ -497,12 +499,10 @@ impl MarketDataEngine {
         max_book_depth_bps: BTreeMap<InstrumentId, Option<f64>>,
     ) {
         self.max_book_depth_bps = max_book_depth_bps;
-        let instruments: Vec<InstrumentId> = self.feeds.keys().cloned().collect();
-        for instrument in instruments {
-            let limit = self.max_book_depth_bps_for(&instrument);
-            if let Some(feed) = self.feeds.get_mut(&instrument) {
-                feed.set_max_book_depth_bps(limit);
-            }
+        let indices: Vec<FeedIndex> = self.feeds.indices().collect();
+        for index in indices {
+            let limit = self.max_book_depth_bps_for(self.feeds.at(index).instrument());
+            self.feeds.at_mut(index).set_max_book_depth_bps(limit);
         }
     }
 
@@ -594,22 +594,22 @@ impl MarketDataEngine {
         let now_ns = self.live_now_ns.unwrap_or_else(|| update.timestamp());
         let now_notifications = self.signal_graph.set_now_ns(now_ns);
         let first_cycle = cycles.len();
-        let instrument = update.header.instrument.clone();
+        let instrument = self.feed_index(&update.header.instrument);
         // Applied with the update's first book change, so the cycle for it
         // already shows the book the update leaves.
-        let evidence = match removes_stale_orders(&instrument) {
+        let evidence = match self.feeds.order_by_order_at(instrument) {
             true => update.crossing_evidence(),
             false => NO_EVIDENCE,
         };
         match update.payload {
             MarketDataUpdatePayload::Snapshot(SnapshotUpdate::BookSnapshot(snapshot)) => {
-                cycles.push(self.on_book_snapshot(snapshot));
+                cycles.push(self.apply_book_snapshot(instrument, snapshot));
             }
             MarketDataUpdatePayload::Level(LevelUpdate::BookUpdate(update)) => {
-                cycles.push(self.on_book_update(instrument, update));
+                cycles.push(self.apply_book_update(instrument, update));
             }
             MarketDataUpdatePayload::Level(LevelUpdate::MultiLevelBookUpdate(update)) => {
-                cycles.push(self.on_multi_level_book_update(instrument, update));
+                cycles.push(self.apply_multi_level_book_update(instrument, update));
             }
             MarketDataUpdatePayload::Order(OrderUpdate::Add(AddOrderUpdate::Kuru(update))) => {
                 cycles.push(self.apply_order_book_update(
@@ -669,7 +669,7 @@ impl MarketDataEngine {
             }
             MarketDataUpdatePayload::TradeOrder(TradeOrderUpdate::Kuru(update)) => {
                 cycles.push(self.apply_order_book_update(
-                    instrument.clone(),
+                    instrument,
                     update.order_book_update,
                     evidence,
                 ));
@@ -677,7 +677,7 @@ impl MarketDataEngine {
             }
             MarketDataUpdatePayload::TradeOrder(TradeOrderUpdate::Kuru2(update)) => {
                 cycles.push(self.apply_order_book_update(
-                    instrument.clone(),
+                    instrument,
                     update.order_book_update,
                     evidence,
                 ));
@@ -685,7 +685,7 @@ impl MarketDataEngine {
             }
             MarketDataUpdatePayload::TradeOrder(TradeOrderUpdate::Perpl(update)) => {
                 cycles.push(self.apply_order_book_update(
-                    instrument.clone(),
+                    instrument,
                     update.order_book_update,
                     evidence,
                 ));
@@ -693,7 +693,7 @@ impl MarketDataEngine {
             }
             MarketDataUpdatePayload::TradeOrder(TradeOrderUpdate::Drake(update)) => {
                 cycles.push(self.apply_order_book_update(
-                    instrument.clone(),
+                    instrument,
                     update.order_book_update,
                     evidence,
                 ));
@@ -701,7 +701,7 @@ impl MarketDataEngine {
             }
             MarketDataUpdatePayload::TradeOrder(TradeOrderUpdate::Crystal(update)) => {
                 cycles.push(self.apply_order_book_update(
-                    instrument.clone(),
+                    instrument,
                     update.order_book_update,
                     evidence,
                 ));
@@ -739,8 +739,8 @@ impl MarketDataEngine {
         update: TradeUpdate,
         cycles: &mut Vec<MarketDataEngineCycle>,
     ) {
-        let instrument = instrument.into();
-        let evidence = match removes_stale_orders(&instrument) {
+        let instrument = self.feed_index(&instrument.into());
+        let evidence = match self.feeds.order_by_order_at(instrument) {
             true => [
                 Some(CrossingEvidence::Trade {
                     price: update.price,
@@ -754,7 +754,7 @@ impl MarketDataEngine {
 
     fn apply_trade_update(
         &mut self,
-        instrument: InstrumentId,
+        instrument: FeedIndex,
         update: TradeUpdate,
         evidence: [Option<CrossingEvidence>; 2],
         cycles: &mut Vec<MarketDataEngineCycle>,
@@ -770,8 +770,8 @@ impl MarketDataEngine {
         #[cfg(feature = "profiling")]
         let mut feed_clone_elapsed: Option<Duration> = None;
         let (feed, book_cleaned, removals) = {
-            let clean_book = SourceExchange::from_instrument(&instrument).trades_lead_the_book();
-            let feed = self.feed_mut(instrument);
+            let clean_book = self.feeds.trades_lead_the_book_at(instrument);
+            let feed = self.feeds.at_mut(instrument);
             #[cfg(feature = "profiling")]
             let mutate_start = profiling_enabled.then(Instant::now);
             let mut book_cleaned = clean_book && feed.apply_trade_impact(&update);
@@ -842,16 +842,21 @@ impl MarketDataEngine {
     }
 
     pub fn on_book_snapshot(&mut self, snapshot: BookSnapshot) -> MarketDataEngineCycle {
+        let instrument = self.feed_index(&snapshot.instrument);
+        self.apply_book_snapshot(instrument, snapshot)
+    }
+
+    fn apply_book_snapshot(
+        &mut self,
+        index: FeedIndex,
+        snapshot: BookSnapshot,
+    ) -> MarketDataEngineCycle {
         #[cfg(feature = "profiling")]
         let update_start = self.profile.enabled().then(Instant::now);
         #[cfg(feature = "profiling")]
         let feed_start = self.profile.enabled().then(Instant::now);
         let timestamp = snapshot.timestamp;
         let instrument = snapshot.instrument.clone();
-        assert!(
-            self.feeds.contains_key(&instrument),
-            "market data feed {instrument} must be constructed at startup"
-        );
         #[cfg(feature = "profiling")]
         let mutate_start = self.profile.enabled().then(Instant::now);
         // A snapshot replaces the book, so the feed's own settings have to
@@ -872,7 +877,7 @@ impl MarketDataEngine {
         if let Some(clone_start) = clone_start {
             self.profile.feed_clone.record(clone_start.elapsed());
         }
-        self.feeds.insert(feed.instrument().clone(), feed);
+        *self.feeds.at_mut(index) = feed;
         #[cfg(feature = "profiling")]
         if let Some(feed_start) = feed_start {
             let elapsed = feed_start.elapsed();
@@ -902,7 +907,15 @@ impl MarketDataEngine {
         instrument: impl Into<InstrumentId>,
         update: MultiLevelBookUpdate,
     ) -> MarketDataEngineCycle {
-        let instrument = instrument.into();
+        let instrument = self.feed_index(&instrument.into());
+        self.apply_multi_level_book_update(instrument, update)
+    }
+
+    fn apply_multi_level_book_update(
+        &mut self,
+        instrument: FeedIndex,
+        update: MultiLevelBookUpdate,
+    ) -> MarketDataEngineCycle {
         #[cfg(feature = "profiling")]
         let profiling_enabled = self.profile.enabled();
         #[cfg(feature = "profiling")]
@@ -913,9 +926,9 @@ impl MarketDataEngine {
         let mut feed_mutate_elapsed: Option<Duration> = None;
         #[cfg(feature = "profiling")]
         let mut feed_clone_elapsed: Option<Duration> = None;
-        let uncrosses = removes_crossed_levels(&instrument);
+        let uncrosses = !self.feeds.order_by_order_at(instrument);
         let (feed, removals) = {
-            let feed = self.feed_mut(instrument);
+            let feed = self.feeds.at_mut(instrument);
             #[cfg(feature = "profiling")]
             let mutate_start = profiling_enabled.then(Instant::now);
             // Uncrossed before the clone, so the cycle shows the book the
@@ -979,7 +992,15 @@ impl MarketDataEngine {
         instrument: impl Into<InstrumentId>,
         update: BookUpdate,
     ) -> MarketDataEngineCycle {
-        let instrument = instrument.into();
+        let instrument = self.feed_index(&instrument.into());
+        self.apply_book_update(instrument, update)
+    }
+
+    fn apply_book_update(
+        &mut self,
+        instrument: FeedIndex,
+        update: BookUpdate,
+    ) -> MarketDataEngineCycle {
         #[cfg(feature = "profiling")]
         let profiling_enabled = self.profile.enabled();
         #[cfg(feature = "profiling")]
@@ -990,9 +1011,9 @@ impl MarketDataEngine {
         let mut feed_mutate_elapsed: Option<Duration> = None;
         #[cfg(feature = "profiling")]
         let mut feed_clone_elapsed: Option<Duration> = None;
-        let uncrosses = removes_crossed_levels(&instrument);
+        let uncrosses = !self.feeds.order_by_order_at(instrument);
         let (feed, removals) = {
-            let feed = self.feed_mut(instrument);
+            let feed = self.feeds.at_mut(instrument);
             #[cfg(feature = "profiling")]
             let mutate_start = profiling_enabled.then(Instant::now);
             // Uncrossed before the clone, so the cycle shows the book the
@@ -1056,8 +1077,8 @@ impl MarketDataEngine {
         instrument: impl Into<InstrumentId>,
         update: OrderBookUpdate,
     ) -> MarketDataEngineCycle {
-        let instrument = instrument.into();
-        let evidence = match removes_stale_orders(&instrument) {
+        let instrument = self.feed_index(&instrument.into());
+        let evidence = match self.feeds.order_by_order_at(instrument) {
             true => [None, CrossingEvidence::of_order_update(&update)],
             false => NO_EVIDENCE,
         };
@@ -1066,7 +1087,7 @@ impl MarketDataEngine {
 
     fn apply_order_book_update(
         &mut self,
-        instrument: InstrumentId,
+        instrument: FeedIndex,
         update: OrderBookUpdate,
         evidence: [Option<CrossingEvidence>; 2],
     ) -> MarketDataEngineCycle {
@@ -1082,7 +1103,7 @@ impl MarketDataEngine {
         #[cfg(feature = "profiling")]
         let mut feed_clone_elapsed: Option<Duration> = None;
         let (feed, removals) = {
-            let feed = self.feed_mut(instrument);
+            let feed = self.feeds.at_mut(instrument);
             #[cfg(feature = "profiling")]
             let mutate_start = profiling_enabled.then(Instant::now);
             feed.apply_order_book_update(&update);
@@ -1263,31 +1284,9 @@ impl MarketDataEngine {
     /// feed, so it is not valid. docs/architecture/feed-validity.md lists every
     /// way a feed is invalid.
     pub fn feed_is_valid(&self, instrument: &InstrumentId) -> bool {
-        !self.stale_feeds.contains(instrument)
-            && !self.gapped_feeds.contains(instrument)
-            && self
-                .feeds
-                .get(instrument)
-                .is_some_and(|feed| feed.is_valid() && !feed.is_crossed())
-    }
-
-    /// Whether every feed this engine holds is valid: `feed_is_valid` for
-    /// each, read from the feeds in place rather than looked up by id.
-    pub fn all_feeds_valid(&self) -> bool {
-        self.feeds.iter().all(|(instrument, feed)| {
-            !self.stale_feeds.contains(instrument)
-                && !self.gapped_feeds.contains(instrument)
-                && feed.is_valid()
-                && !feed.is_crossed()
-        })
-    }
-
-    /// The instruments whose books are crossed, in id order.
-    pub fn crossed_feed_instruments(&self) -> impl Iterator<Item = &InstrumentId> {
         self.feeds
-            .iter()
-            .filter(|(_, feed)| feed.is_crossed())
-            .map(|(instrument, _)| instrument)
+            .index_of(instrument)
+            .is_some_and(|index| self.feeds.is_valid_at(index))
     }
 
     /// Whether `instrument`'s book has its best bid above its best ask.
@@ -1298,38 +1297,34 @@ impl MarketDataEngine {
     }
 
     pub fn feed_is_stale(&self, instrument: &InstrumentId) -> bool {
-        self.stale_feeds.contains(instrument)
+        self.feeds
+            .index_of(instrument)
+            .is_some_and(|index| self.feeds.is_stale_at(index))
     }
 
     /// Mark `instrument`'s feed stale or fresh. Returns whether that changed
     /// anything; an instrument with no feed is never marked.
     pub fn set_feed_stale(&mut self, instrument: &InstrumentId, stale: bool) -> bool {
-        if !self.feeds.contains_key(instrument) {
-            return false;
-        }
-        match stale {
-            true => self.stale_feeds.insert(instrument.clone()),
-            false => self.stale_feeds.remove(instrument),
-        }
+        self.feeds
+            .index_of(instrument)
+            .is_some_and(|index| self.feeds.set_stale_at(index, stale))
     }
 
     /// Whether `instrument`'s feed is held invalid for messages lost on the
     /// way here.
     pub fn feed_is_gapped(&self, instrument: &InstrumentId) -> bool {
-        self.gapped_feeds.contains(instrument)
+        self.feeds
+            .index_of(instrument)
+            .is_some_and(|index| self.feeds.is_gapped_at(index))
     }
 
     /// Hold `instrument`'s feed invalid for lost messages, or release it.
     /// Returns whether that changed anything; an instrument with no feed is
     /// never marked.
     pub fn set_feed_gapped(&mut self, instrument: &InstrumentId, gapped: bool) -> bool {
-        if !self.feeds.contains_key(instrument) {
-            return false;
-        }
-        match gapped {
-            true => self.gapped_feeds.insert(instrument.clone()),
-            false => self.gapped_feeds.remove(instrument),
-        }
+        self.feeds
+            .index_of(instrument)
+            .is_some_and(|index| self.feeds.set_gapped_at(index, gapped))
     }
 
     /// Keep every stale order removal from now on, for
@@ -1354,8 +1349,8 @@ impl MarketDataEngine {
         }
     }
 
-    fn feed_mut(&mut self, instrument: InstrumentId) -> &mut Feed {
-        self.feeds.get_mut(&instrument).unwrap_or_else(|| {
+    fn feed_index(&self, instrument: &InstrumentId) -> FeedIndex {
+        self.feeds.index_of(instrument).unwrap_or_else(|| {
             panic!("market data feed {instrument} must be constructed at startup")
         })
     }
@@ -1388,19 +1383,7 @@ pub fn max_book_depth_bps_from_settings(
 
 const NO_EVIDENCE: [Option<CrossingEvidence>; 2] = [None, None];
 
-/// Whether the instrument's venue is order-by-order, so a trade or a resting
-/// order removes the orders it proves stale. See `Feed::remove_stale_orders`.
-fn removes_stale_orders(instrument: &InstrumentId) -> bool {
-    SourceExchange::from_instrument(instrument).is_order_by_order()
-}
-
-/// Whether the instrument's venue sends levels rather than orders, so a level
-/// left resting through a new one on the other side is a missed removal the
-/// feed drops. The order-by-order venues repair the same way from orders and
-/// trades instead; see `removes_stale_orders`.
-fn removes_crossed_levels(instrument: &InstrumentId) -> bool {
-    !SourceExchange::from_instrument(instrument).is_order_by_order()
-}
+static NEXT_ENGINE_ID: AtomicU64 = AtomicU64::new(0);
 
 /// Whether level updates may seed the instrument's feed. A feed with a whole
 /// book coming waits for it rather than pricing against the levels that
@@ -1707,14 +1690,14 @@ mod now_ns_tests {
 }
 
 #[cfg(test)]
-mod feed_checks_in_place_tests {
+mod feed_index_tests {
     use super::*;
-    use algo_mm_core::Side;
     use algo_mm_feed::FeedBookLevel;
     use serde_json::json;
 
     const COINBASE: &str = "COINBASE.ETHUSD";
     const OKX: &str = "OKX.ETHUSDT";
+    const BYBIT: &str = "BYBIT.ETHUSDT";
 
     fn engine() -> MarketDataEngine {
         let signals: Vec<SignalConfig> = serde_json::from_value(json!([
@@ -1722,8 +1705,9 @@ mod feed_checks_in_place_tests {
             {"id": "B", "type": "Midpoint", "instrument": OKX},
         ]))
         .expect("signals");
+        // Configured out of ID order, so build order and ID order differ.
         let feeds: Vec<FeedConfig> =
-            serde_json::from_value(json!([{"instrument": COINBASE}, {"instrument": OKX}]))
+            serde_json::from_value(json!([{"instrument": OKX}, {"instrument": COINBASE}]))
                 .expect("feeds");
         MarketDataEngine::from_signal_configs_and_feeds(
             &signals,
@@ -1742,47 +1726,71 @@ mod feed_checks_in_place_tests {
         ))
     }
 
-    fn assert_matches_lookups(engine: &MarketDataEngine) {
+    fn index(engine: &MarketDataEngine, instrument: &str) -> FeedIndex {
+        engine
+            .feeds
+            .index_of(&InstrumentId::from(instrument))
+            .expect("feed")
+    }
+
+    #[test]
+    fn a_feed_built_later_keeps_every_index_and_the_id_order() {
+        let mut engine = engine();
+        let okx = index(&engine, OKX);
+        let coinbase = index(&engine, COINBASE);
+
+        engine.ensure_feed(BYBIT);
+
+        assert_eq!(index(&engine, OKX), okx);
+        assert_eq!(index(&engine, COINBASE), coinbase);
+        assert_eq!(index(&engine, BYBIT).get(), 2);
         assert_eq!(
-            engine.all_feeds_valid(),
             engine
                 .feeds
                 .keys()
-                .all(|instrument| engine.feed_is_valid(instrument))
+                .map(InstrumentId::as_str)
+                .collect::<Vec<_>>(),
+            vec![BYBIT, COINBASE, OKX]
         );
+        for index in engine.feeds.indices() {
+            let instrument = engine.feeds.at(index).instrument();
+            assert_eq!(engine.feeds.index_of(instrument), Some(index));
+        }
         assert_eq!(
-            engine.crossed_feed_instruments().collect::<Vec<_>>(),
-            engine
-                .feeds
-                .keys()
-                .filter(|instrument| engine.feed_is_crossed(instrument))
-                .collect::<Vec<_>>()
+            engine.feeds.index_of(&InstrumentId::from("OKX.ETHUSDTP")),
+            None
         );
     }
 
     #[test]
-    fn checks_in_place_match_checks_by_id() {
+    fn a_snapshot_replaces_the_book_but_keeps_the_feed_marks() {
         let mut engine = engine();
-        assert_matches_lookups(&engine);
-        assert!(!engine.all_feeds_valid());
-
+        let okx = InstrumentId::from(OKX);
         engine.on_update(snapshot(COINBASE, 1, 100.0, 101.0));
-        assert_matches_lookups(&engine);
         engine.on_update(snapshot(OKX, 2, 100.0, 101.0));
-        assert_matches_lookups(&engine);
-        assert!(engine.all_feeds_valid());
+        assert!(engine.feed_is_valid(&okx));
+        assert!(engine.feeds.is_valid_at(index(&engine, OKX)));
 
-        engine.on_update(snapshot(OKX, 3, 102.0, 101.0));
-        assert_matches_lookups(&engine);
-        assert_eq!(
-            engine.crossed_feed_instruments().collect::<Vec<_>>(),
-            vec![&InstrumentId::from(OKX)]
-        );
+        assert!(engine.set_feed_stale(&okx, true));
+        assert!(!engine.set_feed_stale(&okx, true));
+        assert!(engine.set_feed_gapped(&okx, true));
+        engine.on_update(snapshot(OKX, 3, 100.0, 101.0));
+        assert!(engine.feed_is_stale(&okx) && engine.feed_is_gapped(&okx));
+        assert!(!engine.feed_is_valid(&okx));
+        assert!(!engine.feeds.is_valid_at(index(&engine, OKX)));
 
-        engine.on_update(snapshot(OKX, 4, 100.0, 101.0));
-        engine.set_feed_stale(&InstrumentId::from(COINBASE), true);
-        assert_matches_lookups(&engine);
-        assert!(!engine.all_feeds_valid());
+        assert!(engine.set_feed_stale(&okx, false));
+        assert!(engine.set_feed_gapped(&okx, false));
+        assert!(engine.feed_is_valid(&okx));
+
+        engine.on_update(snapshot(OKX, 4, 102.0, 101.0));
+        assert!(engine.feed_is_crossed(&okx));
+        assert!(!engine.feeds.is_valid_at(index(&engine, OKX)));
+        assert!(engine.feeds.is_valid_at(index(&engine, COINBASE)));
+
+        let unknown = InstrumentId::from(BYBIT);
+        assert!(!engine.set_feed_stale(&unknown, true));
+        assert!(!engine.feed_is_stale(&unknown) && !engine.feed_is_valid(&unknown));
     }
 }
 
