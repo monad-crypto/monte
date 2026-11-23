@@ -38,6 +38,7 @@ How the pieces fit together:
   - [Unresolved markets](#unresolved-markets)
 - [Host Deployment](#host-deployment)
   - [Pull and rebuild](#pull-and-rebuild)
+  - [Build on another host](#build-on-another-host)
   - [Running commit](#running-commit)
 
 ## Minimal Deployment
@@ -379,6 +380,42 @@ sudo -u algo -H /srv/algo-mm/scripts/deployment/build-release.sh --pull
   toolchain there, and hands the checkout back to the service user with
   `chown -R`. That also repairs a checkout an earlier root build left mixed.
   The deploy key and `known_hosts` entry are installed by hand.
+
+### Build on another host
+
+A release build takes every core and several GB of memory for minutes, and
+the recorders and strategies on the host feel that as latency. Where there is
+another host with the same layout, usually a [research host](#research-host),
+build there and install the binaries without building on the hosts that run
+services. With a single host, keep rebuilding in place as above.
+
+```sh
+PYTHONPATH=src python3 scripts/deployment/ship-release.py \
+  --build-host-config deploy/research-host.json \
+  --host-config deploy/production-host.json \
+  --services-config deploy/production-services.json
+```
+
+It prints the plan; add `--execute` to run it. Repeat `--host-config` to
+install on several hosts from one build.
+
+- The build host runs `build-release.sh --pull --stage`, which builds as
+  usual, then copies the binaries it built and their commit into a bundle.
+  It refuses a checkout with uncommitted changes. Research jobs running there
+  meanwhile slow down.
+- The bundle goes through the machine running the plan, so the hosts need no
+  SSH access to each other.
+- Each target host checks with `ldd` that every binary links against its
+  libraries, since a binary built against a newer glibc fails only when its
+  service next starts. Then it fast-forwards its checkout to the bundle's
+  commit, so scripts and configs match the binaries, and renames each binary
+  into `target/release`. A check that fails, or a checkout ahead of or
+  diverged from that commit, leaves the host unchanged.
+- Nothing is restarted. As after a rebuild in place, a running service keeps
+  its old binary until it restarts, and then logs the bundle's commit.
+- Set `"build_release": false` in a target's host config so the deployment
+  helper does not build there either. A later in-place build on that host
+  still works; cargo rebuilds what it has no record of building.
 
 ### Running commit
 

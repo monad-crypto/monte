@@ -5,6 +5,7 @@ import io
 import json
 import os
 from pathlib import Path
+import re
 import shlex
 import subprocess
 from tempfile import TemporaryDirectory
@@ -484,7 +485,7 @@ class DeploymentHostsTests(unittest.TestCase):
             "algo-mm-runtime",
             "algo-mm-live-viewer",
         ):
-            self.assertIn(f"-p {package} ", text)
+            self.assertRegex(text, rf'-p {re.escape(package)}[\s"]')
         self.assertIn("refusing to build as root", text)
 
         if os.geteuid() == 0:

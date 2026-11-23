@@ -518,6 +518,7 @@ def _build_release_command(
     services_config: DeploymentConfig,
     repo_path: str,
     rust_toolchain: str,
+    build_args: tuple[str, ...] = (),
 ) -> str:
     repo_path_q = shlex.quote(repo_path)
     toolchain = shlex.quote(rust_toolchain)
@@ -527,7 +528,7 @@ def _build_release_command(
             repo_path_q,
             [
                 f"$HOME/.cargo/bin/rustup default {toolchain}",
-                BUILD_RELEASE_SCRIPT,
+                shlex.join((BUILD_RELEASE_SCRIPT, *build_args)),
             ],
         ),
     )
