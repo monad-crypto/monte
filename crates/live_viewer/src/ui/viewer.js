@@ -1474,8 +1474,8 @@ function renderOrderTotals(orderLevels, fairValue = "") {
     total.quantity += level.quantity;
   }
   return `<div class="ladder-order-totals" title="Open strategy orders across all price levels; quantities are remaining base-asset amounts. Includes submitted orders and pending cancels.">
-    <span class="bid-order-total" aria-label="Bids">${totals.buy.count} ord · ${escapeHtml(formatQuantity(totals.buy.quantity))} qty</span>
-    <span class="ask-order-total" aria-label="Offers">${totals.sell.count} ord · ${escapeHtml(formatQuantity(totals.sell.quantity))} qty</span>
+    <span class="bid-order-total" aria-label="Bids">${totals.buy.count} ord ${escapeHtml(formatQuantity(totals.buy.quantity))} qty</span>
+    <span class="ask-order-total" aria-label="Offers">${totals.sell.count} ord ${escapeHtml(formatQuantity(totals.sell.quantity))} qty</span>
     ${fairValue}
   </div>`;
 }
