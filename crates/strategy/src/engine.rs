@@ -1,7 +1,7 @@
 #[cfg(feature = "profiling")]
 use crate::profile::{StrategyEngineProfile, profile_start, record_profile_counter};
 use crate::{
-    Fill, MarketDataEngine, MarketDataPacket, RuntimeBuildOptions, StrategyBuildError,
+    ActorSlot, Fill, MarketDataEngine, MarketDataPacket, RuntimeBuildOptions, StrategyBuildError,
     StrategyMetrics, StrategyRuntime, submit_reject_policy::SubmitRejectPolicy,
 };
 use algo_mm_actors::{ActorOrderEvent, ActorOrderEventKind, OrderIntent, StrategyMode};
@@ -1051,9 +1051,12 @@ impl StrategyEngine {
     /// The signals a cycle reads from its fair values: every PnL mark and
     /// every Actor's valuation. May repeat an id.
     pub fn fair_value_signal_ids(&self) -> impl Iterator<Item = &SignalId> {
-        self.pnl_mark_signals
-            .values()
-            .chain(self.strategy.actors().iter().map(|slot| &slot.valuation))
+        self.pnl_mark_signals.values().chain(
+            self.strategy
+                .actors()
+                .iter()
+                .flat_map(ActorSlot::valuations),
+        )
     }
 
     pub fn pnl_mark_values(&self) -> Option<BTreeMap<InstrumentId, f64>> {

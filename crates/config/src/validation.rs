@@ -414,6 +414,25 @@ pub(crate) fn validate_actors(
             )),
             _ => {}
         }
+        for (field, side_valuation) in [
+            ("bid_valuation", &actor.bid_valuation),
+            ("ask_valuation", &actor.ask_valuation),
+        ] {
+            let Some(side_valuation) = side_valuation else {
+                continue;
+            };
+            if actor_type != "Quoter" {
+                errors.push(ValidationError::new(
+                    format!("{path}.{field}"),
+                    format!("only a Quoter takes {field}"),
+                ));
+            } else if !signal_ids.contains(side_valuation) {
+                errors.push(ValidationError::new(
+                    format!("{path}.{field}"),
+                    format!("unknown valuation signal {side_valuation}"),
+                ));
+            }
+        }
 
         if actor.instrument.is_none() {
             errors.push(ValidationError::new(

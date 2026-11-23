@@ -593,6 +593,54 @@ fn rejects_actor_with_unknown_valuation_signal() {
 }
 
 #[test]
+fn parses_quoter_side_valuations() {
+    let json = VALID_STRATEGY.replacen(
+        "\"valuation\": \"LinearCombination:fair\",",
+        "\"valuation\": \"LinearCombination:fair\", \"bid_valuation\": \"Midpoint:okx\", \"ask_valuation\": \"PriceForSize:coinbase\",",
+        1,
+    );
+    let config = StrategyConfig::from_json(&json).unwrap();
+
+    assert_eq!(
+        config.actors[0].bid_valuation,
+        Some(SignalId::from("Midpoint:okx"))
+    );
+    assert_eq!(
+        config.actors[0].ask_valuation,
+        Some(SignalId::from("PriceForSize:coinbase"))
+    );
+    assert!(!config.actors[0].params.contains_key("bid_valuation"));
+    assert_eq!(config.actors[1].bid_valuation, None);
+}
+
+#[test]
+fn rejects_quoter_side_valuation_with_unknown_signal() {
+    let json = VALID_STRATEGY.replacen(
+        "\"valuation\": \"LinearCombination:fair\",",
+        "\"valuation\": \"LinearCombination:fair\", \"ask_valuation\": \"Midpoint:missing\",",
+        1,
+    );
+
+    assert_validation_message_contains(
+        StrategyConfig::from_json(&json),
+        "unknown valuation signal Midpoint:missing",
+    );
+}
+
+#[test]
+fn rejects_side_valuations_on_an_aggressor() {
+    let json = VALID_STRATEGY.replace(
+        "\"type\": \"Aggressor\",",
+        "\"type\": \"Aggressor\", \"bid_valuation\": \"Midpoint:okx\",",
+    );
+
+    assert_validation_message_contains(
+        StrategyConfig::from_json(&json),
+        "only a Quoter takes bid_valuation",
+    );
+}
+
+#[test]
 fn rejects_invalid_drawdown_ordering() {
     let json = VALID_STRATEGY.replace("\"drawdown_reduce\": 500", "\"drawdown_reduce\": 2000");
 

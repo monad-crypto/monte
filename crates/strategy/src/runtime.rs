@@ -20,6 +20,9 @@ pub struct ActorSlot {
     pub actor: Box<dyn Actor>,
     pub actor_type: String,
     pub valuation: SignalId,
+    /// A Quoter's per-side valuations; see `ActorContext::bid_fair_value`.
+    pub bid_valuation: Option<SignalId>,
+    pub ask_valuation: Option<SignalId>,
     pub instrument: InstrumentId,
     pub tick_size: f64,
     pub order_rules: OrderSizeRules,
@@ -41,6 +44,8 @@ impl ActorSlot {
             actor,
             actor_type: "Actor".to_owned(),
             valuation: valuation.into(),
+            bid_valuation: None,
+            ask_valuation: None,
             instrument: instrument.into(),
             tick_size,
             order_rules: OrderSizeRules::default(),
@@ -55,6 +60,28 @@ impl ActorSlot {
     pub fn with_actor_type(mut self, actor_type: impl Into<String>) -> Self {
         self.actor_type = actor_type.into();
         self
+    }
+
+    pub fn with_side_valuations(
+        mut self,
+        bid_valuation: Option<SignalId>,
+        ask_valuation: Option<SignalId>,
+    ) -> Self {
+        self.bid_valuation = bid_valuation;
+        self.ask_valuation = ask_valuation;
+        self
+    }
+
+    /// Every signal the Actor prices against: `valuation`, then any per-side
+    /// valuations.
+    pub fn valuations(&self) -> impl Iterator<Item = &SignalId> {
+        std::iter::once(&self.valuation)
+            .chain(self.bid_valuation.iter())
+            .chain(self.ask_valuation.iter())
+    }
+
+    fn side_valuations(&self) -> impl Iterator<Item = &SignalId> {
+        self.bid_valuation.iter().chain(self.ask_valuation.iter())
     }
 
     pub fn with_order_rules(mut self, order_rules: OrderSizeRules) -> Self {
@@ -421,7 +448,7 @@ impl StrategyRuntime {
     ) -> Vec<OrderIntent> {
         self.collect_actor_intents_with(
             books,
-            |slot| fair_values.get(&slot.valuation).cloned(),
+            |signal_id| fair_values.get(signal_id).cloned(),
             |slot, ctx| slot.actor.on_signal_update(ctx),
         )
     }
@@ -440,10 +467,18 @@ impl StrategyRuntime {
             books,
             &mut projected_sell_quantities,
             &mut intents,
-            |slot| fair_values.get(&slot.valuation).cloned(),
+            |signal_id| fair_values.get(signal_id).cloned(),
             |slot, ctx| {
                 let mut intents = Vec::new();
-                if force_all || signal_value_dirty_for(signal_notifications, &slot.valuation) {
+                // A per-side valuation turning invalid cancels only its side,
+                // which `on_signal_update` does, so its validity changes are
+                // handled there too.
+                if force_all
+                    || signal_value_dirty_for(signal_notifications, &slot.valuation)
+                    || slot
+                        .side_valuations()
+                        .any(|signal_id| signal_changed_for(signal_notifications, signal_id))
+                {
                     intents.extend(slot.actor.on_signal_update(ctx));
                 }
                 if signal_validity_changed_for(signal_notifications, &slot.valuation) {
@@ -462,10 +497,10 @@ impl StrategyRuntime {
     ) -> bool {
         signal_notifications.iter().any(|notification| {
             notification.update.has_changes()
-                && self
-                    .actors
-                    .iter()
-                    .any(|slot| slot.valuation == notification.id)
+                && self.actors.iter().any(|slot| {
+                    slot.valuations()
+                        .any(|signal_id| *signal_id == notification.id)
+                })
         })
     }
 
@@ -488,9 +523,12 @@ impl StrategyRuntime {
             books,
             &mut projected_sell_quantities,
             &mut intents,
-            |slot| fair_values.get(&slot.valuation).cloned(),
+            |signal_id| fair_values.get(signal_id).cloned(),
             |slot, ctx| {
-                if signal_changed_for(signal_notifications, &slot.valuation) {
+                if slot
+                    .valuations()
+                    .any(|signal_id| signal_changed_for(signal_notifications, signal_id))
+                {
                     slot.actor.on_end_of_packet_signal_changed(ctx)
                 } else {
                     Vec::new()
@@ -515,7 +553,7 @@ impl StrategyRuntime {
             books,
             &mut projected_sell_quantities,
             &mut intents,
-            |slot| fair_values.get(&slot.valuation).cloned(),
+            |signal_id| fair_values.get(signal_id).cloned(),
             |slot, ctx| {
                 let mut intents = Vec::new();
                 let is_owner =
@@ -536,7 +574,7 @@ impl StrategyRuntime {
     fn collect_actor_intents_with(
         &self,
         books: &BTreeMap<InstrumentId, BookEvent>,
-        fair_value_for_slot: impl FnMut(&ActorSlot) -> Option<SignalSnapshot>,
+        snapshot_for: impl Fn(&SignalId) -> Option<SignalSnapshot>,
         actor_intents: impl FnMut(&ActorSlot, &ActorContext) -> Vec<OrderIntent>,
     ) -> Vec<OrderIntent> {
         let mut projected_sell_quantities = self.working_sell_quantities();
@@ -546,7 +584,7 @@ impl StrategyRuntime {
             books,
             &mut projected_sell_quantities,
             &mut intents,
-            fair_value_for_slot,
+            snapshot_for,
             actor_intents,
         );
 
@@ -558,21 +596,33 @@ impl StrategyRuntime {
         books: &BTreeMap<InstrumentId, BookEvent>,
         projected_sell_quantities: &mut BTreeMap<InstrumentId, f64>,
         intents: &mut Vec<OrderIntent>,
-        mut fair_value_for_slot: impl FnMut(&ActorSlot) -> Option<SignalSnapshot>,
+        snapshot_for: impl Fn(&SignalId) -> Option<SignalSnapshot>,
         mut actor_intents: impl FnMut(&ActorSlot, &ActorContext) -> Vec<OrderIntent>,
     ) {
         for slot in &self.actors {
             let Some(book) = books.get(&slot.instrument) else {
                 continue;
             };
-            let Some(fair_value) = fair_value_for_slot(slot) else {
+            let Some(fair_value) = snapshot_for(&slot.valuation) else {
                 continue;
+            };
+            // A configured side valuation with no snapshot is invalid, so
+            // that side cancels rather than falling back to `valuation`.
+            let side_fair_value = |signal_id: &Option<SignalId>| {
+                signal_id.as_ref().map(|signal_id| {
+                    snapshot_for(signal_id).unwrap_or(SignalSnapshot {
+                        value: algo_mm_signals::SignalValue::Number(f64::NAN),
+                        is_valid: false,
+                    })
+                })
             };
             let ctx = ActorContext {
                 instrument_position: self.position_for_instrument(&slot.instrument),
                 global_position: self.global_position_for_slot(slot),
                 mode: self.state.mode,
                 fair_value,
+                bid_fair_value: side_fair_value(&slot.bid_valuation),
+                ask_fair_value: side_fair_value(&slot.ask_valuation),
                 book: book.clone(),
                 tick_size: slot.tick_size,
                 order_rules: slot.order_rules,
@@ -859,6 +909,7 @@ fn build_actor_slot(
     if !signal_ids.contains(&valuation) {
         return Err(StrategyBuildError::UnknownValuationSignal { owner, valuation });
     }
+    let (bid_valuation, ask_valuation) = side_valuations(config, index, &actor_type, signal_ids)?;
     let instrument = required_instrument(config, index)?;
     let global_projector_ref =
         optional_actor_global_projector_ref(config, index, global_projectors)?;
@@ -912,6 +963,7 @@ fn build_actor_slot(
     };
 
     let mut slot = ActorSlot::new(actor, valuation, instrument, tick_size)
+        .with_side_valuations(bid_valuation, ask_valuation)
         .with_actor_type(actor_type)
         .with_order_rules(order_rules);
     slot.can_cancel_pending_submit = options
@@ -1082,6 +1134,39 @@ fn required_actor_type(config: &ActorConfig, index: usize) -> Result<String, Str
             owner: actor_owner(config, index),
             field: "type",
         })
+}
+
+/// A Quoter's optional `bid_valuation` and `ask_valuation`. Only a Quoter
+/// quotes a side at a time, so any other Actor is refused them.
+fn side_valuations(
+    config: &ActorConfig,
+    index: usize,
+    actor_type: &str,
+    signal_ids: &BTreeSet<SignalId>,
+) -> Result<(Option<SignalId>, Option<SignalId>), StrategyBuildError> {
+    for (field, side_valuation) in [
+        ("bid_valuation", &config.bid_valuation),
+        ("ask_valuation", &config.ask_valuation),
+    ] {
+        let Some(side_valuation) = side_valuation else {
+            continue;
+        };
+        if actor_type != "Quoter" {
+            return Err(StrategyBuildError::InvalidField {
+                owner: actor_owner(config, index),
+                field,
+                message: format!("only a Quoter takes {field}"),
+            });
+        }
+        if !signal_ids.contains(side_valuation) {
+            return Err(StrategyBuildError::InvalidField {
+                owner: actor_owner(config, index),
+                field,
+                message: format!("unknown signal {side_valuation}"),
+            });
+        }
+    }
+    Ok((config.bid_valuation.clone(), config.ask_valuation.clone()))
 }
 
 fn required_valuation(config: &ActorConfig, index: usize) -> Result<SignalId, StrategyBuildError> {

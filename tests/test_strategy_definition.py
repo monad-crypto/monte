@@ -163,6 +163,43 @@ class StrategyDefinitionTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "positive integer"):
             Quoter(num_levels=0, **params)
 
+    def test_quoter_side_valuations_serialize_only_when_set_and_bring_their_signals(
+        self,
+    ) -> None:
+        fair_value = Midpoint("COINBASE.MONUSD")
+        okx = Midpoint("OKX.MONUSDT")
+        ask_valuation = LinearCombination(weights=[0.5, 0.5], signals=[fair_value, okx])
+        params = {
+            "valuation": fair_value,
+            "instrument": "KURU1.MONUSDC",
+            "quantity": 1000,
+            "iterations_widen": 100,
+            "iterations_max": 100,
+            "baseline_edge_bps": 2,
+            "prop_skew_entry": 0.5,
+            "prop_skew_exit": 0.25,
+            "prop_maintain": 0.3,
+        }
+        default_quoter = Quoter(**params)
+        quoter = Quoter(ask_valuation=ask_valuation, **params)
+
+        self.assertNotIn("bid_valuation", default_quoter.to_json())
+        self.assertNotIn("ask_valuation", default_quoter.to_json())
+        self.assertNotIn("bid_valuation", quoter.to_json())
+        self.assertEqual(quoter.to_json()["ask_valuation"], ask_valuation.id)
+        self.assertNotEqual(default_quoter.id, quoter.id)
+
+        strategy = Strategy(
+            actors=[quoter],
+            pnl_monitor_params={"drawdown_reduce": 500, "drawdown_shutdown": 1500},
+        )
+        payload = json.loads(strategy.to_json())
+        self.assertEqual(
+            {signal["id"] for signal in payload["signals"]},
+            {fair_value.id, okx.id, ask_valuation.id},
+        )
+        self.assertIn({"instrument": "OKX.MONUSDT"}, payload["feeds"])
+
     def test_feed_settings_serialize_only_when_set(self) -> None:
         valuation = Midpoint("COINBASE.MONUSD")
         quoter = Quoter(

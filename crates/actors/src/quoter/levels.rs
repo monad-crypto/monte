@@ -209,7 +209,7 @@ impl Quoter {
         submit_index: f64,
         submit_edge_bps: f64,
     ) -> Option<f64> {
-        let fair_value = ctx.fair_value_number()?;
+        let fair_value = ctx.side_fair_value_number(side)?;
         let inner = side_orders(ctx, side)
             .filter(|order| active_replacement_status(order.status))
             .max_by(|left, right| match side {
