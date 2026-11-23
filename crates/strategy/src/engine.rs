@@ -217,6 +217,11 @@ impl StrategyEngine {
     /// which for a strategy in a batch run is the one it shares with the
     /// others. Only this strategy's own feeds are considered.
     fn feeds_valid_with(&self, market_data: &MarketDataEngine) -> bool {
+        // Checked every cycle: against its own engine, read each feed in
+        // place rather than looking it up by id.
+        if std::ptr::eq(market_data, &self.market_data) {
+            return market_data.all_feeds_valid();
+        }
         self.market_data
             .feeds
             .keys()
@@ -607,13 +612,19 @@ impl StrategyEngine {
             CycleBooks::Shared { market_data, .. } => *market_data,
             CycleBooks::Deferred => &self.market_data,
         };
-        let crossed = self
-            .market_data
-            .feeds
-            .keys()
-            .filter(|instrument| market_data.feed_is_crossed(instrument))
-            .cloned()
-            .collect::<BTreeSet<_>>();
+        let crossed = match std::ptr::eq(market_data, &self.market_data) {
+            true => market_data
+                .crossed_feed_instruments()
+                .cloned()
+                .collect::<BTreeSet<_>>(),
+            false => self
+                .market_data
+                .feeds
+                .keys()
+                .filter(|instrument| market_data.feed_is_crossed(instrument))
+                .cloned()
+                .collect(),
+        };
         let newly_crossed = !crossed.is_subset(&self.crossed_feeds);
         self.crossed_feeds = crossed;
         if !newly_crossed {

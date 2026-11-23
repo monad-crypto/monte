@@ -1242,6 +1242,25 @@ impl MarketDataEngine {
                 .is_some_and(|feed| feed.is_valid() && !feed.is_crossed())
     }
 
+    /// Whether every feed this engine holds is valid: `feed_is_valid` for
+    /// each, read from the feeds in place rather than looked up by id.
+    pub fn all_feeds_valid(&self) -> bool {
+        self.feeds.iter().all(|(instrument, feed)| {
+            !self.stale_feeds.contains(instrument)
+                && !self.gapped_feeds.contains(instrument)
+                && feed.is_valid()
+                && !feed.is_crossed()
+        })
+    }
+
+    /// The instruments whose books are crossed, in id order.
+    pub fn crossed_feed_instruments(&self) -> impl Iterator<Item = &InstrumentId> {
+        self.feeds
+            .iter()
+            .filter(|(_, feed)| feed.is_crossed())
+            .map(|(instrument, _)| instrument)
+    }
+
     /// Whether `instrument`'s book has its best bid above its best ask.
     pub fn feed_is_crossed(&self, instrument: &InstrumentId) -> bool {
         self.feeds
@@ -1655,5 +1674,85 @@ mod now_ns_tests {
         assert_eq!(engine.now_ns(), 1_130_000_123);
         assert_eq!(now_signal(&engine), Some(1_130_000_123));
         assert_eq!(engine.cycle_timestamp(1_100_000_000), 1_130_000_123);
+    }
+}
+
+#[cfg(test)]
+mod feed_checks_in_place_tests {
+    use super::*;
+    use algo_mm_core::Side;
+    use algo_mm_feed::FeedBookLevel;
+    use serde_json::json;
+
+    const COINBASE: &str = "COINBASE.ETHUSD";
+    const OKX: &str = "OKX.ETHUSDT";
+
+    fn engine() -> MarketDataEngine {
+        let signals: Vec<SignalConfig> = serde_json::from_value(json!([
+            {"id": "A", "type": "Midpoint", "instrument": COINBASE},
+            {"id": "B", "type": "Midpoint", "instrument": OKX},
+        ]))
+        .expect("signals");
+        let feeds: Vec<FeedConfig> =
+            serde_json::from_value(json!([{"instrument": COINBASE}, {"instrument": OKX}]))
+                .expect("feeds");
+        MarketDataEngine::from_signal_configs_and_feeds(
+            &signals,
+            &feeds,
+            &SignalRegistry::with_builtins(),
+        )
+        .expect("engine")
+    }
+
+    fn snapshot(instrument: &str, timestamp: u64, bid: f64, ask: f64) -> MarketDataUpdate {
+        MarketDataUpdate::book_snapshot(BookSnapshot::new(
+            timestamp,
+            InstrumentId::from(instrument),
+            vec![FeedBookLevel::aggregate(bid, 1.0)],
+            vec![FeedBookLevel::aggregate(ask, 1.0)],
+        ))
+    }
+
+    fn assert_matches_lookups(engine: &MarketDataEngine) {
+        assert_eq!(
+            engine.all_feeds_valid(),
+            engine
+                .feeds
+                .keys()
+                .all(|instrument| engine.feed_is_valid(instrument))
+        );
+        assert_eq!(
+            engine.crossed_feed_instruments().collect::<Vec<_>>(),
+            engine
+                .feeds
+                .keys()
+                .filter(|instrument| engine.feed_is_crossed(instrument))
+                .collect::<Vec<_>>()
+        );
+    }
+
+    #[test]
+    fn checks_in_place_match_checks_by_id() {
+        let mut engine = engine();
+        assert_matches_lookups(&engine);
+        assert!(!engine.all_feeds_valid());
+
+        engine.on_update(snapshot(COINBASE, 1, 100.0, 101.0));
+        assert_matches_lookups(&engine);
+        engine.on_update(snapshot(OKX, 2, 100.0, 101.0));
+        assert_matches_lookups(&engine);
+        assert!(engine.all_feeds_valid());
+
+        engine.on_update(snapshot(OKX, 3, 102.0, 101.0));
+        assert_matches_lookups(&engine);
+        assert_eq!(
+            engine.crossed_feed_instruments().collect::<Vec<_>>(),
+            vec![&InstrumentId::from(OKX)]
+        );
+
+        engine.on_update(snapshot(OKX, 4, 100.0, 101.0));
+        engine.set_feed_stale(&InstrumentId::from(COINBASE), true);
+        assert_matches_lookups(&engine);
+        assert!(!engine.all_feeds_valid());
     }
 }
