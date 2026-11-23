@@ -988,6 +988,12 @@ function appendChartStatus(strategy) {
   const intervalNs = Number(chartHistory.sample_interval_ms || 5000) * 1e6;
   if (!last || point.timestamp_ns >= Number(last.timestamp_ns) + intervalNs) {
     chartHistory.points.push(point);
+    // Keep what the server keeps, or a tab left open charts more than a
+    // reload would and grows without end.
+    const capacity = Number(chartHistory.capacity);
+    if (chartHistory.points.length > capacity) {
+      chartHistory.points.splice(0, chartHistory.points.length - capacity);
+    }
     chartLatest = null;
   } else if (point.timestamp_ns > Number(last.timestamp_ns)) {
     chartLatest = point;

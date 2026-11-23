@@ -103,3 +103,34 @@ test("tick labels never repeat at small steps", () => {
   assert.equal(new Set(labels).size, labels.length, `${labels}`);
   assert.equal(formatChartTick(-1e-12, 0.005), "0.000");
 });
+
+test("live points stop at the server's capacity, dropping the oldest", () => {
+  const context = page({ session_id: "run-1", sample_interval_ms: 5000, capacity: 3, horizons_seconds: [0, 1], points: [] });
+  for (const [index, seconds] of [100, 105, 110, 115, 120].entries()) {
+    context.appendChartStatus(status("run-1", seconds, index));
+  }
+  assert.deepEqual(Array.from(context.chartHistory.points, point => point.pnl), [2, 3, 4]);
+});
+
+test("a chart of more than a day of six markout lines renders", () => {
+  const { renderLineChartSvg, chartValues } = charts();
+  // Past the ~125k arguments V8 takes in a call, so a `Math.min(...values)`
+  // would throw here.
+  const points = Array.from({ length: 25_000 }, (_, index) => ({
+    timestamp_ns: (index + 1) * 5 * SECOND_NS,
+    markouts: Array.from({ length: 6 }, (_, horizon) => (index % 100) - 50 + horizon),
+  }));
+  const svg = renderLineChartSvg({
+    width: 800,
+    xDomain: [5000, points.length * 5000],
+    chart: "markout",
+    series: Array.from({ length: 6 }, (_, horizon) => ({
+      className: `chart-series-${horizon + 1}`,
+      values: chartValues(points, point => point.markouts[horizon]),
+    })),
+    ariaLabel: "markouts",
+  });
+  // The lines run from -50 (horizon 0) to 54 (horizon 5).
+  const [, y0, y1] = svg.match(/data-y0="([^"]+)" data-y1="([^"]+)"/).map(Number);
+  assert.ok(y0 <= -50 && y1 >= 54, `the axis covers every line: ${y0}..${y1}`);
+});

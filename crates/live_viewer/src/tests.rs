@@ -360,6 +360,7 @@ fn serves_strategy_history() {
     let body = &response[response.find("\r\n\r\n").unwrap() + 4..];
     let history: serde_json::Value = serde_json::from_str(body).unwrap();
     assert_eq!(history["strategy_id"], "Strategy:test");
+    assert_eq!(history["capacity"], HISTORY_CAPACITY);
     assert_eq!(history["points"], json!([]));
 }
 

@@ -31,6 +31,9 @@ pub(crate) struct StrategyHistory {
     /// The run these points belong to; empty when there are none.
     pub(crate) session_id: String,
     pub(crate) sample_interval_ms: u64,
+    /// The most points kept, so the page appending live statuses keeps no
+    /// more than a reload would get.
+    pub(crate) capacity: usize,
     pub(crate) horizons_seconds: Vec<u64>,
     pub(crate) points: Vec<StrategyHistoryPoint>,
 }
@@ -88,6 +91,7 @@ impl StrategyHistories {
         let mut history = StrategyHistory {
             strategy_id: strategy_id.to_owned(),
             sample_interval_ms: HISTORY_SAMPLE_INTERVAL_NS / 1_000_000,
+            capacity: HISTORY_CAPACITY,
             ..StrategyHistory::default()
         };
         if let Some(run) = self.by_strategy.get(strategy_id) {

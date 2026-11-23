@@ -130,8 +130,18 @@ function linePath(values, scales) {
 /// One line chart. `series` is `[{ key, className, values }]`, drawn in
 /// order; every series shares the x domain so the two charts line up.
 function renderLineChartSvg({ width, xDomain, chart, series, ariaLabel }) {
-  const known = series.flatMap(line => line.values.map(value => value.v)).filter(value => value != null);
-  const yTicks = niceTicks(Math.min(0, ...known), Math.max(0, ...known));
+  // A loop, not `Math.min(...values)`: a day of six markout lines is over
+  // 100k values, past what an engine takes as call arguments.
+  let low = 0;
+  let high = 0;
+  for (const line of series) {
+    for (const value of line.values) {
+      if (value.v == null) continue;
+      if (value.v < low) low = value.v;
+      if (value.v > high) high = value.v;
+    }
+  }
+  const yTicks = niceTicks(low, high);
   const yDomain = [yTicks[0] ?? -1, yTicks[yTicks.length - 1] ?? 1];
   const scales = chartScales(width, xDomain, yDomain);
   const buckets = Math.max(50, Math.floor(scales.right - scales.left));
