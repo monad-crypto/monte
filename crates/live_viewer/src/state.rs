@@ -1,4 +1,5 @@
 use crate::config::ViewerConfig;
+use crate::strategy_history::{StrategyHistories, StrategyHistory};
 use crate::strategy_log::{StrategyLogBatch, StrategyLogs, ViewerLogLine};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
@@ -207,6 +208,7 @@ impl SharedState {
             return;
         }
         strategy.received_unix_ms = unix_time_ms();
+        state.histories.record(&strategy);
         state
             .strategies
             .insert(strategy.strategy_id.clone(), strategy);
@@ -231,6 +233,11 @@ impl SharedState {
             strategy_id: strategy_id.to_owned(),
             lines: state.logs.lines(strategy_id),
         }
+    }
+
+    pub(crate) fn strategy_history(&self, strategy_id: &str) -> StrategyHistory {
+        let state = self.inner.lock().expect("viewer state poisoned");
+        state.histories.history(strategy_id)
     }
 
     pub(crate) fn strategy_control_subject(&self, strategy_id: &str) -> Option<String> {
@@ -290,6 +297,7 @@ struct ViewerState {
     pub(crate) feeds: BTreeMap<String, ViewerFeed>,
     pub(crate) strategies: BTreeMap<String, ViewerStrategy>,
     logs: StrategyLogs,
+    histories: StrategyHistories,
     /// Instruments discovery has seen on the live stream, and when it last
     /// did.
     live_instruments: BTreeMap<String, Instant>,
@@ -317,6 +325,7 @@ impl ViewerState {
             feeds: BTreeMap::new(),
             strategies: BTreeMap::new(),
             logs: StrategyLogs::default(),
+            histories: StrategyHistories::default(),
             live_instruments: BTreeMap::new(),
             clients: Vec::new(),
             snapshot_sequence: 0,

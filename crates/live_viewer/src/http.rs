@@ -172,6 +172,17 @@ pub(crate) fn handle_http_client(
                 &cors_headers,
             )
         }
+        "/strategy-history" => {
+            let strategy_id = query_param(&request.query, "strategy_id").unwrap_or_default();
+            let body = serde_json::to_vec(&shared.strategy_history(&strategy_id))?;
+            send_response_with_headers(
+                &mut stream,
+                "200 OK",
+                "application/json; charset=utf-8",
+                &body,
+                &cors_headers,
+            )
+        }
         "/events" => {
             let raw = query_param(&request.query, "instruments").unwrap_or_default();
             let instruments = ladder_instruments(&raw);

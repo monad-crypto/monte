@@ -4,7 +4,8 @@ use crate::control::apply_control_response_status;
 use crate::http::{
     StreamEncoding, cors_headers, handle_http_client, ladder_instruments, query_param,
 };
-use crate::state::{LOG_EVENT_BACKLOG, SharedState, ViewerStrategy};
+use crate::state::{LOG_EVENT_BACKLOG, SharedState, ViewerStrategy, ViewerStrategyMarkout};
+use crate::strategy_history::{HISTORY_CAPACITY, HISTORY_SAMPLE_INTERVAL_NS};
 use crate::strategy_log::StrategyLogBatch;
 use crate::ui::{INDEX_HTML, index_html_from_source};
 use algo_mm_core::InstrumentId;
@@ -269,6 +270,97 @@ fn keeps_strategy_log_lines_for_history_requests() {
         Some("0xsubmit")
     );
     assert!(shared.strategy_log("Strategy:other").lines.is_empty());
+}
+
+/// A status at `timestamp_ns` carrying `pnl` and a markout per horizon.
+fn status_at(
+    session_id: &str,
+    timestamp_ns: u64,
+    pnl: f64,
+    markouts: &[(u64, f64)],
+) -> ViewerStrategy {
+    let mut status = strategy_status(session_id, timestamp_ns, "Normal");
+    status.timestamp_ns = timestamp_ns;
+    status.pnl = Some(pnl);
+    status.markouts = markouts
+        .iter()
+        .map(|(horizon_seconds, markout_quote)| ViewerStrategyMarkout {
+            horizon_seconds: *horizon_seconds,
+            markout_quote: *markout_quote,
+        })
+        .collect();
+    status
+}
+
+#[test]
+fn samples_strategy_history_once_per_interval() {
+    let shared = SharedState::new(test_config());
+    let step = HISTORY_SAMPLE_INTERVAL_NS;
+    let markouts = [(0, -0.5), (1, -0.25)];
+    shared.apply_strategy(status_at("run-1", 10 * step, 1.0, &markouts));
+    // Statuses arrive every 250ms; only the first in each interval is kept.
+    shared.apply_strategy(status_at("run-1", 10 * step + step / 2, 2.0, &markouts));
+    shared.apply_strategy(status_at("run-1", 11 * step, 3.0, &[(1, -0.75), (0, -1.0)]));
+
+    let history = shared.strategy_history("Strategy:test");
+    assert_eq!(history.session_id, "run-1");
+    assert_eq!(history.sample_interval_ms, step / 1_000_000);
+    assert_eq!(history.horizons_seconds, [0, 1]);
+    let pnls: Vec<_> = history.points.iter().map(|point| point.pnl).collect();
+    assert_eq!(pnls, [Some(1.0), Some(3.0)]);
+    assert_eq!(
+        history.points[1].markouts,
+        [Some(-1.0), Some(-0.75)],
+        "markouts line up with the horizons, whatever order the status sends"
+    );
+    assert!(shared.strategy_history("Strategy:other").points.is_empty());
+}
+
+/// The chart is of one run: a new session starts it over, and a status from
+/// a bot without markouts still charts its PnL.
+#[test]
+fn a_new_session_starts_strategy_history_over() {
+    let shared = SharedState::new(test_config());
+    let step = HISTORY_SAMPLE_INTERVAL_NS;
+    shared.apply_strategy(status_at("run-1", step, 1.0, &[(1, 0.5)]));
+    shared.apply_strategy(status_at("run-1", 2 * step, 2.0, &[(1, 0.5)]));
+    shared.apply_strategy(status_at("run-2", 3 * step, -1.0, &[]));
+
+    let history = shared.strategy_history("Strategy:test");
+    assert_eq!(history.session_id, "run-2");
+    assert!(history.horizons_seconds.is_empty());
+    assert_eq!(history.points.len(), 1);
+    assert_eq!(history.points[0].pnl, Some(-1.0));
+    assert!(history.points[0].markouts.is_empty());
+}
+
+#[test]
+fn strategy_history_keeps_the_newest_points() {
+    let shared = SharedState::new(test_config());
+    let step = HISTORY_SAMPLE_INTERVAL_NS;
+    for index in 0..HISTORY_CAPACITY as u64 + 10 {
+        shared.apply_strategy(status_at("run-1", (index + 1) * step, index as f64, &[]));
+    }
+    let history = shared.strategy_history("Strategy:test");
+    assert_eq!(history.points.len(), HISTORY_CAPACITY);
+    assert_eq!(
+        history.points[0].pnl,
+        Some(10.0),
+        "the oldest ten were dropped"
+    );
+}
+
+#[test]
+fn serves_strategy_history() {
+    let response = http_exchange(
+        test_config(),
+        "GET /strategy-history?strategy_id=Strategy%3Atest HTTP/1.1\r\nHost: localhost\r\n\r\n",
+    );
+    assert!(response.starts_with("HTTP/1.1 200 OK"), "{response}");
+    let body = &response[response.find("\r\n\r\n").unwrap() + 4..];
+    let history: serde_json::Value = serde_json::from_str(body).unwrap();
+    assert_eq!(history["strategy_id"], "Strategy:test");
+    assert_eq!(history["points"], json!([]));
 }
 
 #[test]
