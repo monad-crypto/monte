@@ -7,7 +7,7 @@ use crate::{
 use algo_mm_actors::{ActorOrderEvent, ActorOrderEventKind, OrderIntent, StrategyMode};
 use algo_mm_config::{PnlMarkSignalConfig, StrategyConfig};
 use algo_mm_core::{ActorId, BookEvent, InstrumentId, SignalId, Timestamp};
-use algo_mm_engine::{flatten_signal_notifications, max_book_depth_bps_from_settings};
+use algo_mm_engine::max_book_depth_bps_from_settings;
 use algo_mm_execution::{
     LiveOrder, OrderEvent, OrderManager, OrderManagerError, OrderRequest, actor_order_status,
 };
@@ -275,7 +275,7 @@ impl StrategyEngine {
         packet: MarketDataPacket,
     ) -> Result<StrategyEngineCycle, OrderManagerError> {
         let timestamp = self.market_data.cycle_timestamp(packet.timestamp());
-        let signal_notifications = flatten_signal_notifications(self.market_data.on_packet(packet));
+        let signal_notifications = self.market_data.on_packet_signal_notifications(packet);
         let mut strategy_cycle = self.collect_cycle(
             signal_notifications,
             timestamp,
@@ -287,7 +287,7 @@ impl StrategyEngine {
     }
 
     pub fn warm_up_market_data_packet(&mut self, packet: MarketDataPacket) -> StrategyEngineCycle {
-        let signal_notifications = flatten_signal_notifications(self.market_data.on_packet(packet));
+        let signal_notifications = self.market_data.on_packet_signal_notifications(packet);
         let end_of_packet_signal_notifications = self.market_data.on_before_end_of_packet();
         self.market_data.on_after_packet();
         StrategyEngineCycle {
@@ -378,8 +378,7 @@ impl StrategyEngine {
         } else {
             let timestamp = self.market_data.cycle_timestamp(packet.timestamp());
             let force_actor_evaluation = !self.strategy.state.launch_fair_value_initialized;
-            let signal_notifications =
-                flatten_signal_notifications(self.market_data.on_packet(packet));
+            let signal_notifications = self.market_data.on_packet_signal_notifications(packet);
             let mut strategy_cycle = self.collect_cycle(
                 signal_notifications,
                 timestamp,

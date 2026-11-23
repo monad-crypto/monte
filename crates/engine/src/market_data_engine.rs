@@ -548,6 +548,35 @@ impl MarketDataEngine {
         cycles
     }
 
+    /// [`Self::on_packet`] for a caller that reads only the signal
+    /// notifications, in the order `flatten_signal_notifications` would give
+    /// them. Each update's cycles are dropped before the next update applies,
+    /// so the feed copies they hold do not make that update copy a book side
+    /// they still share. The caller runs the packet tail as for `on_packet`.
+    pub fn on_packet_signal_notifications(
+        &mut self,
+        packet: MarketDataPacket,
+    ) -> Vec<SignalNotification> {
+        #[cfg(feature = "profiling")]
+        let start = self.profile.enabled().then(Instant::now);
+        let updates = packet.into_updates();
+        #[cfg(feature = "profiling")]
+        let update_count = updates.len();
+        let mut notifications = Vec::new();
+        let mut cycles = Vec::with_capacity(2);
+        for update in updates {
+            self.on_update_into(update, &mut cycles);
+            for cycle in cycles.drain(..) {
+                notifications.extend(cycle.into_signal_notifications());
+            }
+        }
+        #[cfg(feature = "profiling")]
+        if let Some(start) = start {
+            self.profile.record_packet(update_count, start.elapsed());
+        }
+        notifications
+    }
+
     pub fn on_update(&mut self, update: MarketDataUpdate) -> Vec<MarketDataEngineCycle> {
         let mut cycles = Vec::with_capacity(2);
         self.on_update_into(update, &mut cycles);
@@ -1754,5 +1783,89 @@ mod feed_checks_in_place_tests {
         engine.set_feed_stale(&InstrumentId::from(COINBASE), true);
         assert_matches_lookups(&engine);
         assert!(!engine.all_feeds_valid());
+    }
+}
+
+#[cfg(test)]
+mod packet_signal_notifications_tests {
+    use super::*;
+    use algo_mm_core::Side;
+    use serde_json::json;
+
+    const BYBIT: &str = "BYBIT.ETHUSDT";
+
+    fn engine() -> MarketDataEngine {
+        let signals: Vec<SignalConfig> = serde_json::from_value(json!([
+            {"id": "Bid", "type": "BookField", "instrument": BYBIT,
+             "side": "bid", "field": "price", "level": 0},
+            {"id": "AskQty", "type": "BookField", "instrument": BYBIT,
+             "side": "ask", "field": "quantity", "level": 0},
+            {"id": "Pfn", "type": "PriceForNotional", "instrument": BYBIT,
+             "target_notional": 50, "metric": "mean", "invalid_if_out_of_size": false},
+        ]))
+        .expect("signals");
+        let feeds: Vec<FeedConfig> =
+            serde_json::from_value(json!([{"instrument": BYBIT}])).expect("feeds");
+        MarketDataEngine::from_signal_configs_and_feeds(
+            &signals,
+            &feeds,
+            &SignalRegistry::with_builtins(),
+        )
+        .expect("engine")
+    }
+
+    fn book(timestamp: u64) -> MarketDataPacket {
+        let changes = (0..5)
+            .flat_map(|i| {
+                [
+                    BookUpdate::new(timestamp, Side::Buy, 100.0 - i as f64, 0.0, 2.0),
+                    BookUpdate::new(timestamp, Side::Sell, 101.0 + i as f64, 0.0, 2.0),
+                ]
+            })
+            .collect::<Vec<_>>();
+        MarketDataPacket::new(vec![MarketDataUpdate::multi_level_book_update(
+            BYBIT,
+            MultiLevelBookUpdate::new(timestamp, changes),
+        )])
+    }
+
+    /// Several trades in one packet, each taking from the book a trade on a
+    /// venue whose trades lead it changes, then a level change.
+    fn trades(timestamp: u64) -> MarketDataPacket {
+        MarketDataPacket::new(vec![
+            MarketDataUpdate::trade_update(
+                BYBIT,
+                TradeUpdate::new(timestamp, Side::Buy, 101.0, 0.5),
+            ),
+            MarketDataUpdate::trade_update(
+                BYBIT,
+                TradeUpdate::new(timestamp, Side::Buy, 101.0, 2.0),
+            ),
+            MarketDataUpdate::trade_update(
+                BYBIT,
+                TradeUpdate::new(timestamp, Side::Sell, 99.0, 1.0),
+            ),
+            MarketDataUpdate::book_update(
+                BYBIT,
+                BookUpdate::new(timestamp, Side::Sell, 101.5, 0.0, 3.0),
+            ),
+        ])
+    }
+
+    #[test]
+    fn notifications_match_the_flattened_cycles() {
+        let mut by_cycles = engine();
+        let mut direct = engine();
+        for packet in [book(1_000), trades(2_000), book(3_000), trades(4_000)] {
+            let expected = flatten_signal_notifications(by_cycles.on_packet(packet.clone()));
+            let notifications = direct.on_packet_signal_notifications(packet);
+            assert!(!notifications.is_empty());
+            assert_eq!(notifications, expected);
+            for engine in [&mut by_cycles, &mut direct] {
+                engine.on_before_end_of_packet();
+                engine.on_after_packet();
+            }
+            assert_eq!(direct.feeds, by_cycles.feeds);
+        }
     }
 }

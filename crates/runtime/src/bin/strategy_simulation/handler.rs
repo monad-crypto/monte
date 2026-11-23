@@ -4,9 +4,7 @@ use crate::output::SimulationPostTradeSink;
 use crate::profile::{SimulationHandlerProfile, profile_start, record_profile_counter};
 use crate::records::{SimulationStateRecord, record_latest_metrics_and_state};
 use algo_mm_core::{BookEvent, InstrumentId, SignalId, Timestamp};
-use algo_mm_engine::{
-    ClockTick, EventLoopHandler, MarketDataEngine, MarketDataPacket, flatten_signal_notifications,
-};
+use algo_mm_engine::{ClockTick, EventLoopHandler, MarketDataEngine, MarketDataPacket};
 use algo_mm_execution::{ExecutionVenue, OrderEvent, OrderRequest};
 use algo_mm_post_trade::ActionTriggerType;
 use algo_mm_signals::SignalSnapshot;
@@ -797,7 +795,7 @@ impl MultiSimulationReplayHandler {
     ) -> Result<()> {
         #[cfg(feature = "profiling")]
         let strategy_start = profile_start(self.profile.enabled());
-        let signal_notifications = flatten_signal_notifications(self.market_data.on_packet(packet));
+        let signal_notifications = self.market_data.on_packet_signal_notifications(packet);
         let fair_values = self.snapshots();
         let books = self.books();
         let mut cycles = Vec::with_capacity(self.cases.len());
