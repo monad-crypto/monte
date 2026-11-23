@@ -50,6 +50,8 @@ try {
     Part::Markup("<script>\n"),
     file_part!("../../../apps/live-viewer/market-filters.js"),
     Part::Markup("\n\n"),
+    file_part!("ui/strategy_chart.js"),
+    Part::Markup("\n\n"),
     file_part!("ui/viewer.js"),
     Part::Markup(
         r#"</script>

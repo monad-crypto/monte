@@ -43,6 +43,14 @@
   --nav-bg: #f4f4f8;
   --shadow: rgba(17, 24, 39, 0.08);
   --level-height: 24px;
+  /* Chart series, in fixed order; validated as a categorical palette on
+     --panel. Three sit below 3:1 here, so the legend prints each value. */
+  --chart-1: #2a78d6;
+  --chart-2: #eb6834;
+  --chart-3: #1baf7a;
+  --chart-4: #eda100;
+  --chart-5: #e87ba4;
+  --chart-6: #008300;
 }
 :root:not([data-theme="light"]) {
   color-scheme: dark;
@@ -78,6 +86,12 @@
   --good: #86efac;
   --warn: #facc15;
   --log-error: #f87171;
+  --chart-1: #3987e5;
+  --chart-2: #d95926;
+  --chart-3: #199e70;
+  --chart-4: #c98500;
+  --chart-5: #d55181;
+  --chart-6: #008300;
   --button-bg: #0f0f12;
   --row-bg: #16161a;
   --nav-bg: #0f0f12;
@@ -972,3 +986,70 @@ input:disabled, select:disabled { background: var(--nav-bg); color: var(--tertia
 .theme-sun { display: none; }
 :root[data-theme="light"] .theme-sun { display: block; }
 :root[data-theme="light"] .theme-moon { display: none; }
+
+/* Strategy PnL and markout charts, between the strategy table and markets. */
+.chart-viewer {
+  background: var(--panel);
+  border: 1px solid var(--line);
+  margin-bottom: 16px;
+}
+.chart-viewer .log-header button { margin-left: auto; }
+.chart-body {
+  display: grid;
+  gap: 12px;
+  padding: 8px 12px 12px;
+  position: relative;
+}
+.chart-block { min-width: 0; }
+.chart-heading {
+  align-items: baseline;
+  display: flex;
+  flex-wrap: wrap;
+  font: 500 12px/16px var(--font-sans);
+  gap: 4px 12px;
+  margin-bottom: 4px;
+}
+.chart-heading .muted { color: var(--muted); font-weight: 400; }
+.chart-legend { display: flex; flex-wrap: wrap; gap: 4px 12px; font-weight: 400; }
+.chart-legend-item { align-items: center; display: inline-flex; gap: 4px; }
+.chart-legend-value { color: var(--text); font-family: var(--font-mono); font-variant-numeric: tabular-nums; }
+.chart-swatch {
+  border-radius: 2px;
+  display: inline-block;
+  height: 3px;
+  margin-right: 2px;
+  vertical-align: middle;
+  width: 12px;
+}
+.chart-svg { display: block; overflow: visible; }
+.chart-grid { stroke: var(--line); stroke-width: 1; }
+.chart-zero { stroke: var(--tertiary); }
+.chart-tick { fill: var(--muted); font: 400 11px var(--font-mono); }
+.chart-line { fill: none; stroke-linecap: round; stroke-linejoin: round; stroke-width: 2; }
+.chart-hit { fill: transparent; cursor: crosshair; }
+.chart-crosshair { stroke: var(--tertiary); stroke-dasharray: 3 3; stroke-width: 1; pointer-events: none; }
+.chart-dot { stroke: var(--panel); stroke-width: 2; pointer-events: none; }
+.chart-pnl { stroke: var(--accent); fill: var(--accent); }
+.chart-line.chart-pnl { fill: none; }
+.chart-series-1 { stroke: var(--chart-1); fill: var(--chart-1); background: var(--chart-1); }
+.chart-series-2 { stroke: var(--chart-2); fill: var(--chart-2); background: var(--chart-2); }
+.chart-series-3 { stroke: var(--chart-3); fill: var(--chart-3); background: var(--chart-3); }
+.chart-series-4 { stroke: var(--chart-4); fill: var(--chart-4); background: var(--chart-4); }
+.chart-series-5 { stroke: var(--chart-5); fill: var(--chart-5); background: var(--chart-5); }
+.chart-series-6 { stroke: var(--chart-6); fill: var(--chart-6); background: var(--chart-6); }
+.chart-line.chart-series-1, .chart-line.chart-series-2, .chart-line.chart-series-3,
+.chart-line.chart-series-4, .chart-line.chart-series-5, .chart-line.chart-series-6 { fill: none; }
+.chart-tooltip {
+  background: var(--panel);
+  border: 1px solid var(--line);
+  box-shadow: 0 4px 12px var(--shadow);
+  font: 400 12px/16px var(--font-mono);
+  min-width: 150px;
+  padding: 6px 8px;
+  pointer-events: none;
+  position: absolute;
+  z-index: 2;
+}
+.chart-tooltip-time { color: var(--muted); margin-bottom: 2px; }
+.chart-tooltip-row { display: flex; gap: 12px; justify-content: space-between; }
+.chart-empty { color: var(--muted); font: 400 12px/16px var(--font-sans); padding: 20px 0; text-align: center; }

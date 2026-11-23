@@ -4,6 +4,7 @@ const viewerReadOnly = document.querySelector(".read-only-tag")?.hidden === fals
 const URL_PARAM_MARKETS = "markets";
 const URL_PARAM_STRATEGIES = "strategies";
 const URL_PARAM_LOG = "log";
+const URL_PARAM_CHART = "chart";
 const URL_PARAM_SORT = "sort";
 const LOG_LINE_LIMIT = 2000;
 // Every venue that reports a transaction hash is on Monad mainnet.
@@ -37,6 +38,15 @@ let strategyPanelInteractionUntil = 0;
 let logStrategyId = new URLSearchParams(window.location.search).get(URL_PARAM_LOG) || "";
 let logLines = [];
 let logRequestToken = 0;
+let chartStrategyId = new URLSearchParams(window.location.search).get(URL_PARAM_CHART) || "";
+/// The open chart's run: the server's sampled history, then statuses
+/// sampled here at the same interval. `null` while it loads.
+let chartHistory = null;
+/// The newest status since the last sampled point, so the lines reach "now".
+let chartLatest = null;
+let chartRequestToken = 0;
+let chartRenderTimer = null;
+let chartHover = null;
 let strategySort = initialStrategySort();
 // Actor tables open and close with their Risk rows, so their order is not kept
 // in the URL.
@@ -58,6 +68,10 @@ const els = {
   logBody: document.getElementById("log-body"),
   logErrorsOnly: document.getElementById("log-errors-only"),
   logFollow: document.getElementById("log-follow"),
+  chartViewer: document.getElementById("chart-viewer"),
+  chartTitle: document.getElementById("chart-title"),
+  chartBody: document.getElementById("chart-body"),
+  chartClose: document.getElementById("chart-close"),
   available: document.getElementById("available"),
   ladders: document.getElementById("ladders"),
   statusText: document.getElementById("status-text"),
@@ -159,6 +173,7 @@ els.logFollow.addEventListener("change", () => {
 
 function updatePanelVisibility() {
   els.logViewer.hidden = !logStrategyId;
+  els.chartViewer.hidden = !chartStrategyId;
 }
 
 els.levelsInput.value = String(maxLevels);
@@ -308,6 +323,10 @@ els.strategyPanel.addEventListener("click", event => {
     toggleStrategyLadders(strategyId);
     return;
   }
+  if (action === "chart") {
+    selectChartStrategy(strategyId);
+    return;
+  }
   if (action === "details") {
     strategyDetailsOpen.set(strategyId, !strategyDetailsOpen.get(strategyId));
     renderStrategyPanel({ force: true });
@@ -420,6 +439,7 @@ function applySnapshot(snapshot) {
   for (const strategy of snapshot.strategies || []) {
     if (shouldApplyStrategyStatus(strategies.get(strategy.strategy_id), strategy)) {
       strategies.set(strategy.strategy_id, strategy);
+      if (strategy.strategy_id === chartStrategyId) appendChartStatus(strategy);
       for (const instrument of strategyInstruments(strategy)) {
         if (!feeds.has(instrument)) feeds.set(instrument, { instrument, feed_id: instrument });
       }
@@ -533,7 +553,7 @@ function markStrategyPanelInteraction() {
   strategyPanelInteractionUntil = Date.now() + 1000;
 }
 
-const MARKOUT_HORIZONS_SECONDS = [1, 2, 4, 8, 16];
+const MARKOUT_HORIZONS_SECONDS = [0, 1, 2, 4, 8, 16];
 
 const STRATEGY_GRID_COLUMNS = 19 + MARKOUT_HORIZONS_SECONDS.length;
 
@@ -704,6 +724,7 @@ function renderStrategyRow(strategy) {
           ${["Normal", "ReducePosition", "Stopped"].map(mode => `<option value="${mode}"${draft.mode === mode ? " selected" : ""}>${mode}</option>`).join("")}
         </select>
         <button type="button" class="${detailsOpen ? "active" : ""}" data-strategy-id="${id}" data-strategy-action="details" aria-expanded="${detailsOpen}">Risk</button>
+        <button type="button" class="${strategy.strategy_id === chartStrategyId ? "active" : ""}" aria-pressed="${strategy.strategy_id === chartStrategyId}" data-strategy-id="${id}" data-strategy-action="chart" title="PnL and markouts for this run">Chart</button>
         <button type="button" class="${laddersVisible ? "active" : ""}" aria-pressed="${laddersVisible}" data-strategy-id="${id}" data-strategy-action="ladder"${instruments.length > 0 ? ` title="${laddersVisible ? "Close" : "Show"} ladders for ${escapeHtml(instruments.join(", "))}"` : " disabled"}>Ladder</button>
       </div>
     </td>
@@ -885,6 +906,213 @@ async function loadLogHistory() {
     els.logBody.innerHTML = `<div class="log-empty">Failed to load log: ${escapeHtml(String(error))}</div>`;
   }
 }
+
+/// Pressing Chart on the strategy already charted closes the chart.
+async function selectChartStrategy(strategyId) {
+  chartStrategyId = strategyId === chartStrategyId ? "" : strategyId;
+  chartHistory = null;
+  chartLatest = null;
+  chartHover = null;
+  chartRequestToken += 1;
+  syncUrlParams();
+  updatePanelVisibility();
+  renderStrategyPanel({ force: true });
+  renderChartPanel();
+  await loadChartHistory();
+}
+
+async function loadChartHistory() {
+  if (!chartStrategyId) return;
+  const strategyId = chartStrategyId;
+  const token = ++chartRequestToken;
+  try {
+    const response = await fetch(`/strategy-history?strategy_id=${encodeURIComponent(strategyId)}`);
+    if (!response.ok) throw new Error(`HTTP ${response.status}`);
+    const body = await response.json();
+    if (token !== chartRequestToken || strategyId !== chartStrategyId) return;
+    chartHistory = body;
+    chartLatest = null;
+    // A status that arrived while the request was out is newer than its
+    // last point.
+    const strategy = strategies.get(strategyId);
+    if (strategy) appendChartStatus(strategy);
+    renderChartPanel();
+  } catch (error) {
+    if (token !== chartRequestToken) return;
+    els.chartBody.innerHTML = `<div class="chart-empty">Failed to load history: ${escapeHtml(String(error))}</div>`;
+  }
+}
+
+function chartPointFromStatus(strategy, horizons) {
+  const markouts = strategy.markouts || [];
+  return {
+    timestamp_ns: Number(strategy.timestamp_ns),
+    pnl: finiteOrNull(strategy.pnl),
+    drawdown: finiteOrNull(strategy.drawdown),
+    markouts: horizons.map(seconds =>
+      finiteOrNull(markouts.find(entry => entry.horizon_seconds === seconds)?.markout_quote)),
+  };
+}
+
+/// Sample a live status into the open chart the way the server does: one
+/// point per interval, and a new session starts the chart over.
+function appendChartStatus(strategy) {
+  if (!chartHistory) return;
+  if (strategy.session_id !== chartHistory.session_id) {
+    chartHistory = {
+      ...chartHistory,
+      session_id: strategy.session_id,
+      horizons_seconds: (strategy.markouts || []).map(entry => entry.horizon_seconds),
+      points: [],
+    };
+    chartLatest = null;
+  }
+  const point = chartPointFromStatus(strategy, chartHistory.horizons_seconds);
+  const last = chartHistory.points[chartHistory.points.length - 1];
+  const intervalNs = Number(chartHistory.sample_interval_ms || 5000) * 1e6;
+  if (!last || point.timestamp_ns >= Number(last.timestamp_ns) + intervalNs) {
+    chartHistory.points.push(point);
+    chartLatest = null;
+  } else if (point.timestamp_ns > Number(last.timestamp_ns)) {
+    chartLatest = point;
+  }
+  scheduleChartRender();
+}
+
+/// A horizon keeps its colour whichever horizons a bot build reports, so
+/// the 1s line does not change colour when a build adds the at-fill one.
+function markoutSeriesClass(seconds) {
+  const index = MARKOUT_HORIZONS_SECONDS.indexOf(Number(seconds));
+  return `chart-series-${index >= 0 ? index + 1 : MARKOUT_HORIZONS_SECONDS.length}`;
+}
+
+function chartPoints() {
+  if (!chartHistory) return [];
+  return chartLatest ? chartHistory.points.concat([chartLatest]) : chartHistory.points;
+}
+
+/// Statuses arrive several times a second; redraw at most once a second.
+function scheduleChartRender() {
+  if (chartRenderTimer != null) return;
+  chartRenderTimer = window.setTimeout(() => {
+    chartRenderTimer = null;
+    renderChartPanel();
+  }, 1000);
+}
+
+function renderChartPanel() {
+  if (!chartStrategyId) {
+    els.chartBody.innerHTML = "";
+    return;
+  }
+  els.chartTitle.textContent = `${strategyDisplayName(chartStrategyId)} · this run`;
+  if (!chartHistory) {
+    els.chartBody.innerHTML = `<div class="chart-empty">Loading history…</div>`;
+    return;
+  }
+  const points = chartPoints();
+  if (points.length < 2) {
+    const seconds = Math.round(Number(chartHistory.sample_interval_ms || 5000) / 1000);
+    els.chartBody.innerHTML = `<div class="chart-empty">Collecting data: the viewer keeps a point every ${seconds}s of this run.</div>`;
+    return;
+  }
+  const width = Math.max(320, els.chartBody.clientWidth - 24);
+  const xDomain = [Number(points[0].timestamp_ns) / 1e6, Number(points[points.length - 1].timestamp_ns) / 1e6];
+  const horizons = chartHistory.horizons_seconds || [];
+  const latest = points[points.length - 1];
+  const since = formatLogTime(points[0].timestamp_ns).slice(0, 8);
+  const pnlSvg = renderLineChartSvg({
+    width,
+    xDomain,
+    chart: "pnl",
+    series: [{ className: "chart-pnl", values: chartValues(points, point => point.pnl) }],
+    ariaLabel: "PnL over this run",
+  });
+  const markoutSvg = horizons.length > 0
+    ? renderLineChartSvg({
+      width,
+      xDomain,
+      chart: "markout",
+      series: horizons.map((_, index) => ({
+        className: markoutSeriesClass(horizons[index]),
+        values: chartValues(points, point => point.markouts[index]),
+      })),
+      ariaLabel: "Cumulative markout by horizon over this run",
+    })
+    : `<div class="chart-empty">This strategy reports no markouts.</div>`;
+  const legend = horizons.map((seconds, index) => `<span class="chart-legend-item">
+      <span class="chart-swatch ${markoutSeriesClass(seconds)}"></span>${escapeHtml(markoutHorizonLabel(seconds))}
+      <span class="chart-legend-value">${escapeHtml(formatChartValue(latest.markouts[index]))}</span>
+    </span>`).join("");
+  els.chartBody.innerHTML = `
+    <div class="chart-block">
+      <div class="chart-heading"><span>PnL</span><span class="chart-legend-value">${escapeHtml(formatChartValue(latest.pnl))}</span><span class="muted">since ${escapeHtml(since)}</span></div>
+      ${pnlSvg}
+    </div>
+    <div class="chart-block">
+      <div class="chart-heading"><span>Cumulative markout</span><div class="chart-legend">${legend}</div></div>
+      ${markoutSvg}
+    </div>
+    <div class="chart-tooltip" hidden></div>`;
+  if (chartHover) renderChartHoverLayer();
+}
+
+function renderChartHoverLayer() {
+  const tooltip = els.chartBody.querySelector(".chart-tooltip");
+  const points = chartPoints();
+  const index = chartHover ? nearestPointIndex(points, chartHover.t) : -1;
+  if (index < 0) {
+    for (const group of els.chartBody.querySelectorAll(".chart-hover")) group.innerHTML = "";
+    if (tooltip) tooltip.hidden = true;
+    return;
+  }
+  const point = points[index];
+  const t = Number(point.timestamp_ns) / 1e6;
+  const horizons = chartHistory.horizons_seconds || [];
+  for (const svg of els.chartBody.querySelectorAll(".chart-svg")) {
+    const values = svg.dataset.chart === "pnl"
+      ? [{ className: "chart-pnl", v: point.pnl }]
+      : horizons.map((_, i) => ({ className: markoutSeriesClass(horizons[i]), v: point.markouts[i] }));
+    svg.querySelector(".chart-hover").innerHTML = renderChartHover(svg, t, values);
+  }
+  if (!tooltip) return;
+  tooltip.innerHTML = `<div class="chart-tooltip-time">${escapeHtml(formatLogTime(point.timestamp_ns).slice(0, 8))}</div>
+    <div class="chart-tooltip-row"><span>PnL</span><span>${escapeHtml(formatChartValue(point.pnl))}</span></div>
+    ${horizons.map((seconds, i) => `<div class="chart-tooltip-row"><span><span class="chart-swatch ${markoutSeriesClass(seconds)}"></span>MO ${escapeHtml(markoutHorizonLabel(seconds))}</span><span>${escapeHtml(formatChartValue(point.markouts[i]))}</span></div>`).join("")}`;
+  tooltip.hidden = false;
+  const box = els.chartBody.getBoundingClientRect();
+  const x = chartHover.clientX - box.left;
+  const flip = x > box.width - 200;
+  tooltip.style.left = `${flip ? x - tooltip.offsetWidth - 12 : x + 12}px`;
+  const y = chartHover.clientY - box.top;
+  const above = y + tooltip.offsetHeight + 12 > box.height;
+  tooltip.style.top = `${above ? y - tooltip.offsetHeight - 12 : y + 12}px`;
+}
+
+els.chartBody.addEventListener("pointermove", event => {
+  const svg = event.target.closest(".chart-svg");
+  if (!svg) return;
+  const rect = svg.getBoundingClientRect();
+  const left = Number(svg.dataset.left);
+  const right = Number(svg.dataset.right);
+  const t0 = Number(svg.dataset.t0);
+  const t1 = Number(svg.dataset.t1);
+  const x = Math.min(right, Math.max(left, event.clientX - rect.left));
+  chartHover = {
+    t: t0 + ((x - left) / Math.max(1, right - left)) * (t1 - t0),
+    clientX: event.clientX,
+    clientY: event.clientY,
+  };
+  renderChartHoverLayer();
+});
+els.chartBody.addEventListener("pointerleave", () => {
+  chartHover = null;
+  renderChartHoverLayer();
+});
+els.chartClose.addEventListener("click", () => selectChartStrategy(chartStrategyId));
+window.addEventListener("resize", () => {
+  if (chartStrategyId) renderChartPanel();
+});
 
 function applyStrategyLog(update) {
   const lines = update.lines || [];
@@ -1468,6 +1696,11 @@ function syncUrlParams() {
   } else {
     url.searchParams.delete(URL_PARAM_LOG);
   }
+  if (chartStrategyId) {
+    url.searchParams.set(URL_PARAM_CHART, chartStrategyId);
+  } else {
+    url.searchParams.delete(URL_PARAM_CHART);
+  }
   if (Object.hasOwn(STRATEGY_SORT_VALUES, strategySort.key)) {
     url.searchParams.set(URL_PARAM_SORT, `${strategySort.descending ? "-" : ""}${strategySort.key}`);
   } else {
@@ -1520,7 +1753,10 @@ function syncLadderSubscriptions() {
     addAvailableInstruments(JSON.parse(event.data).available_instruments);
     render();
   });
-  events.addEventListener("open", () => loadLogHistory());
+  events.addEventListener("open", () => {
+    loadLogHistory();
+    loadChartHistory();
+  });
 
   events.onerror = () => {
     latestStatus = { connection: "disconnected", message: "event stream reconnecting" };
@@ -1531,3 +1767,4 @@ syncLadderSubscriptions();
 updatePanelVisibility();
 render();
 renderLog();
+renderChartPanel();

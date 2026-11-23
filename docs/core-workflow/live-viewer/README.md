@@ -116,7 +116,8 @@ beside the ladders.
   `?strategies=collapsed` keeps it collapsed.
 - One row per strategy that has published `strategy_status`: telemetry
   freshness, PnL, position per instrument, fair value, open orders, submits,
-  cancels, markouts, a mode control, and a **Risk** toggle.
+  cancels, markouts, a mode control, and **Chart**, **Risk**, and **Ladder**
+  toggles.
 - A strategy publishing fresh telemetry shows as Online; one that stops stays
   listed as Stale, then Offline.
 
@@ -166,6 +167,27 @@ them, and since a longer horizon waits longer, a fill can reach **MO 16s**
 without reaching **MO 1s**. Fills queue per instrument, so an instrument whose
 mark is invalid only ever costs its own fills; the others go on marking. The
 bot rounds each total to two decimals before publishing it.
+
+**MO fill** marks each fill to the mark in effect when the bot applied it: how
+far on the wrong side of the mark fills already were, before the market moved.
+The bot looks the mark up as it records the fill rather than on the timer, so
+it is not a tick late; if the mark is invalid then, the fill waits for the
+timer like the other horizons. A bot built before this column shows it blank.
+
+### Charts
+
+**Chart** opens a panel above the ladders with the strategy's PnL, and its
+cumulative markout at each horizon, over the run it is on. Press it again, or
+**Close**, to close it; the open chart is kept in the `chart` URL parameter.
+
+- The history is the viewer server's: it keeps one point per 5 seconds of
+  each strategy's status, up to a day, and starts over when the strategy
+  restarts (a new session). The page adds the statuses it receives live.
+- It starts when the viewer server first sees the run, so a viewer restart
+  loses the earlier part of a run that is still going. The bot keeps no
+  history of its own.
+- Hover for every value at that time. Each horizon keeps its colour, and the
+  legend prints each line's current value.
 
 ### Risk and balances
 
