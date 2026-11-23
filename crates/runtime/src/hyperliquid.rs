@@ -1,0 +1,113 @@
+//! Assembling the Hyperliquid live venue from runtime config and the
+//! environment.
+//!
+//! The perp's asset index and size decimals come from Hyperliquid; the config
+//! names the instrument, its coin (`native_id`), its tick, and leverage. The
+//! only secret is `STRATEGY_PRIVATE_KEY`, from the `--secrets-env` file: it
+//! signs every action. It is the account's own key, or an API wallet the
+//! account approved, with the account in `account_address`. Startup refuses a
+//! key or an account another live strategy holds. The account needs USDC in
+//! its perp balance; the venue trades cross margin and sets the coin's
+//! leverage at startup.
+
+use crate::RuntimeBuildError;
+use crate::worker_venue::{WorkerLiveExecutionVenue, guard};
+use algo_mm_config::{
+    HyperliquidNetworkConfig, HyperliquidVenueConfig, RuntimeConfig, VenueConfig,
+};
+use algo_mm_venues::hyperliquid::{
+    HyperliquidLiveConfig, HyperliquidNetwork, connect_hyperliquid_live_venue,
+};
+use algo_mm_venues::strategy_key;
+use std::time::Duration;
+
+/// Cancels are acknowledged within a round trip, with no chain to wait on.
+const DEFAULT_SHUTDOWN_GRACE: Duration = Duration::from_secs(10);
+
+pub fn hyperliquid_venue_config(
+    config: &RuntimeConfig,
+) -> Result<&HyperliquidVenueConfig, RuntimeBuildError> {
+    match &config.venue {
+        VenueConfig::Hyperliquid(venue) => Ok(venue),
+        other => Err(RuntimeBuildError::UnsupportedVenue(
+            other.venue_type().to_owned(),
+        )),
+    }
+}
+
+pub fn hyperliquid_shutdown_grace(venue: &HyperliquidVenueConfig) -> Duration {
+    venue
+        .shutdown_grace_secs
+        .map_or(DEFAULT_SHUTDOWN_GRACE, Duration::from_secs)
+}
+
+pub fn hyperliquid_network(venue: &HyperliquidVenueConfig) -> HyperliquidNetwork {
+    match venue.network.unwrap_or_default() {
+        HyperliquidNetworkConfig::Mainnet => HyperliquidNetwork::Mainnet,
+        HyperliquidNetworkConfig::Testnet => HyperliquidNetwork::Testnet,
+    }
+}
+
+/// The account the strategy trades, lowercase: `account_address`, or the
+/// signing key's own address.
+pub fn hyperliquid_account(venue: &HyperliquidVenueConfig, key_address: &str) -> String {
+    venue
+        .account_address
+        .as_deref()
+        .unwrap_or(key_address)
+        .to_ascii_lowercase()
+}
+
+/// Connect to Hyperliquid and start the venue. Startup checks the perp and
+/// tick, cancels the orders the account already rests on the coin, sets its
+/// leverage, and subscribes to the account's orders and fills; it places no
+/// order.
+pub fn build_hyperliquid_live_venue(
+    config: &RuntimeConfig,
+) -> Result<WorkerLiveExecutionVenue, RuntimeBuildError> {
+    let venue = hyperliquid_venue_config(config)?;
+    let instrument = venue
+        .instrument
+        .clone()
+        .ok_or(RuntimeBuildError::MissingField("venue.instrument"))?;
+    let tick_size = venue
+        .tick_size
+        .ok_or(RuntimeBuildError::MissingField("venue.tick_size"))?;
+    let coin = venue
+        .native_id
+        .clone()
+        .ok_or(RuntimeBuildError::MissingField("venue.native_id"))?;
+    // Validation keeps it a whole number in range.
+    let leverage = venue
+        .leverage
+        .ok_or(RuntimeBuildError::MissingField("venue.leverage"))? as u32;
+    let network = hyperliquid_network(venue);
+    let private_key_hex = strategy_key::from_env().map_err(venue_error)?;
+    let key_address = strategy_key::address(&private_key_hex).map_err(venue_error)?;
+    let account = hyperliquid_account(venue, &key_address);
+    // The key's nonces and the account's balance are each one strategy's.
+    crate::wallet_lock::claim(&key_address)?;
+    crate::wallet_lock::claim_hyperliquid_account(&account)?;
+
+    let live = connect_hyperliquid_live_venue(HyperliquidLiveConfig {
+        instrument,
+        coin,
+        tick_size,
+        api_url: network.api_url().to_owned(),
+        websocket_url: network.websocket_url().to_owned(),
+        mainnet: network == HyperliquidNetwork::Mainnet,
+        private_key_hex,
+        account: Some(account),
+        leverage,
+    })
+    .map_err(|error| venue_error(error.to_string()))?;
+    Ok(guard(
+        live,
+        venue.max_order_quantity,
+        venue.max_order_quote_notional,
+    ))
+}
+
+fn venue_error(message: String) -> RuntimeBuildError {
+    RuntimeBuildError::Venue(format!("Hyperliquid: {message}"))
+}

@@ -153,6 +153,7 @@ Columns 4 to 9 are in `actions.csv`. Where #1 to #3 come from is in
 | KURU2 direct | `eth_sendRawTransactionSync` start and its receipt | #10 equals #8; a send that returns no receipt falls back to polling, which sets all three |
 | Crystal, Perpl | `eth_sendRawTransactionSync` start and its receipt | #10 only: when the venue worker had the answer (the send's return, or the log poll that found a fill) |
 | HelloTrade | None | #10 only: when the venue worker had the answer (an API reply or execution report) |
+| Hyperliquid | None | #10 only: when the venue worker had the answer (a post reply, order update, or fill) |
 
 Where a venue sets none of #7 to #11, the trip to the venue and back shows
 only as #6 to #12.

@@ -151,7 +151,10 @@ fn run(args: impl IntoIterator<Item = String>) -> Result<String, CliError> {
                 }
                 // Assembling the venue means startup checks against the venue,
                 // which a dry run must not need; build the strategy engine only.
-                VenueConfig::Crystal(_) | VenueConfig::Perpl(_) | VenueConfig::HelloTrade(_) => {
+                VenueConfig::Crystal(_)
+                | VenueConfig::Perpl(_)
+                | VenueConfig::HelloTrade(_)
+                | VenueConfig::Hyperliquid(_) => {
                     let _engine = build_strategy_engine_with_prod_strategy_id(
                         &config,
                         &SignalRegistry::with_builtins(),
@@ -182,16 +185,17 @@ fn run(args: impl IntoIterator<Item = String>) -> Result<String, CliError> {
                 run_output(&config, args.output_dir.as_deref())?,
                 |sink| kuru2_live_runtime(&config, sink, args.prod_strategy_id),
             ),
-            VenueConfig::Crystal(_) | VenueConfig::Perpl(_) | VenueConfig::HelloTrade(_) => {
-                run_live(
-                    &config,
-                    &args.config_path,
-                    args.prod_strategy_id,
-                    settings,
-                    run_output(&config, args.output_dir.as_deref())?,
-                    |sink| worker_live_runtime(&config, sink, args.prod_strategy_id),
-                )
-            }
+            VenueConfig::Crystal(_)
+            | VenueConfig::Perpl(_)
+            | VenueConfig::HelloTrade(_)
+            | VenueConfig::Hyperliquid(_) => run_live(
+                &config,
+                &args.config_path,
+                args.prod_strategy_id,
+                settings,
+                run_output(&config, args.output_dir.as_deref())?,
+                |sink| worker_live_runtime(&config, sink, args.prod_strategy_id),
+            ),
         },
     }
 }
@@ -4751,6 +4755,29 @@ mod tests {
             }}"#
         );
         let strategy = strategy_json().replace("KURU2.XAUT0USDC", "HELLOTRADE.BTCUSDCP");
+        assert_validates_and_dry_runs_offline(&dir, &config, &strategy);
+    }
+
+    /// Nor a connection to Hyperliquid or a key.
+    #[test]
+    fn hyperliquid_config_validates_and_dry_runs_offline() {
+        let dir = test_dir("hyperliquid-dry-run");
+        let config = format!(
+            r#"{{
+              "strategy_id": "Strategy:hyperliquid",
+              "venue": {{
+                "type": "Hyperliquid",
+                "instrument": "HYPERLIQUID.BTCUSDCP",
+                "tick_size": 1,
+                "native_id": "BTC",
+                "leverage": 5,
+                "account_address": "0x19E7E376E7C213B7E7e7e46cc70A5dD086DAff2A",
+                "max_order_quantity": 0.01,
+                "max_order_quote_notional": 1000
+              }}
+            }}"#
+        );
+        let strategy = strategy_json().replace("KURU2.XAUT0USDC", "HYPERLIQUID.BTCUSDCP");
         assert_validates_and_dry_runs_offline(&dir, &config, &strategy);
     }
 

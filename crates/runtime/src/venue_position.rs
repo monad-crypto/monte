@@ -7,7 +7,7 @@
 //! startup cancels have left nothing resting, so no fill can move it before
 //! the first quote, and the strategy starts from it:
 //!
-//! - a perpetual (Perpl, HelloTrade) from the account's position;
+//! - a perpetual (Perpl, HelloTrade, Hyperliquid) from the account's position;
 //! - a spot venue (KURU2, Crystal) from its base balance minus the venue's
 //!   `target_base_quantity`, the balance it holds when flat. A fill moves the
 //!   base balance by exactly its size, so a restart resumes the last run's
@@ -27,7 +27,9 @@ pub fn venue_starting_positions(
     config: &RuntimeConfig,
 ) -> Result<BTreeMap<InstrumentId, f64>, String> {
     let read = match &config.venue {
-        VenueConfig::Perpl(_) | VenueConfig::HelloTrade(_) => AccountRead::Position,
+        VenueConfig::Perpl(_) | VenueConfig::HelloTrade(_) | VenueConfig::Hyperliquid(_) => {
+            AccountRead::Position
+        }
         VenueConfig::Kuru2(_) | VenueConfig::Crystal(_) => {
             AccountRead::BaseBalance(config.venue.target_base_quantity().ok_or(
                 "venue.target_base_quantity is required to trade spot live: set it to the base \
@@ -40,13 +42,25 @@ pub fn venue_starting_positions(
         .instrument()
         .ok_or("the venue names no instrument")?
         .clone();
-    let address = strategy_key::from_env().and_then(|key| strategy_key::address(&key))?;
+    let address = account_address(config)?;
     let balances = balance_reader(config, address)?
         .read()
         .map_err(|error| format!("cannot read the account's balances: {error}"))?;
     let position = read.position(&balances)?;
     eprintln!("{instrument}: starting from the account's position {position}");
     Ok(BTreeMap::from([(instrument, position)]))
+}
+
+/// The account whose balances and position the strategy reads: the signing
+/// key's own, or on Hyperliquid the account an API wallet signs for.
+pub(crate) fn account_address(config: &RuntimeConfig) -> Result<String, String> {
+    let key_address = strategy_key::from_env().and_then(|key| strategy_key::address(&key))?;
+    Ok(match &config.venue {
+        VenueConfig::Hyperliquid(venue) => {
+            crate::hyperliquid::hyperliquid_account(venue, &key_address)
+        }
+        _ => key_address,
+    })
 }
 
 enum AccountRead {

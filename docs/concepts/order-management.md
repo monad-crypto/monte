@@ -9,8 +9,8 @@
 - **An order has at most one cancel in flight.** Nothing is queued: until the
   venue answers, no other cancel or modify is sent for that order.
 - **A pending submit can be canceled only where the venue cancels by our
-  ID** (Crystal, HelloTrade). On Kuru, KURU2, and Perpl an order waits for
-  its ack before it can be canceled.
+  ID** (Crystal, HelloTrade, Hyperliquid). On Kuru, KURU2, and Perpl an order
+  waits for its ack before it can be canceled.
 - **A modify is a cancel plus a new order,** sent as one request, and only on
   a venue with a native modify (Crystal, Perpl, the simulator), or on KURU2
   for a post-only Quoter (one in-place replace). Startup rejects a `modify`
@@ -156,9 +156,11 @@ cancels:
 - Kuru, KURU2, and Perpl cancel by venue order ID, which only the ack
   provides. Their Actors see `can_cancel_pending_submit = false`, leave pending
   orders alone, and reconsider once the ack arrives.
-- Crystal and HelloTrade adapters give each order its venue ID before sending
-  it (the Crystal cloid, the HelloTrade trader order ID), so they cancel by
-  internal order ID and can cancel an order before the ack.
+- Crystal, HelloTrade, and Hyperliquid adapters give each order its venue ID
+  before sending it (the Crystal cloid, the HelloTrade trader order ID, the
+  Hyperliquid cloid), so they cancel by internal order ID and can cancel an
+  order before the ack. HelloTrade and Hyperliquid hold such a cancel until
+  the ack, so it cannot reach the exchange before the order.
 - One table, `algo_mm_strategy::cancel_identifier_for_exchange`, holds these
   rules. The live runtime reads it for each venue config, and strategy
   simulation reads it for each simulated instrument
@@ -198,7 +200,7 @@ requote stacks another order.
 | Crystal | One `replaceOrder` transaction. The new order keeps the parent's cloid and takes it over when the replace executes: fills before then are the parent's, fills after are the new order's. |
 | Perpl | One `Change` request. The new order keeps the parent's exchange order ID and takes it over when the change executes, as on Crystal. |
 | KURU2 | Post-only Quoter only: one `replaceBySlotPacked` transaction that cancels the parent and rests the new order in its slot. If the parent already left the book, its cancel is answered as already filled (it waits in `PendingFill` for its fill) and the new order still rests. Not post-only: rejected at startup, since the cancel and submit would go out as separate transactions. |
-| Kuru, HelloTrade | No native modify: rejected at startup. |
+| Kuru, HelloTrade, Hyperliquid | No native modify: rejected at startup. |
 | Shadow | Local cancel and submit acknowledgements. |
 
 A venue with a native modify reports the outcome as one event per order

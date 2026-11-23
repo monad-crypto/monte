@@ -181,11 +181,11 @@ types:
 
 A reducing order is sized by the venue's size rules for the instrument
 (`OrderSizeRules`), which live trading reads from the venue at startup
-(KURU2 and Perpl; Crystal and HelloTrade set none yet) and a simulation from
-the recording. `min(quantity, abs(position))` goes onto the venue's size
-grid: a position is a running sum of fills in floating point, so the size
-that takes it to flat carries residue such as `0.00009000000000000021`,
-which a venue refuses. Residue snaps to the grid size it is off by; a size
+(KURU2 and Perpl; Crystal, HelloTrade, and Hyperliquid set none yet) and a
+simulation from the recording. `min(quantity, abs(position))` goes onto the
+venue's size grid: a position is a running sum of fills in floating point,
+so the size that takes it to flat carries residue such as
+`0.00009000000000000021`, which a venue refuses. Residue snaps to the grid size it is off by; a size
 between two grid sizes rounds down. A position under one size unit or the
 venue's minimum quantity, or an order worth less than its minimum value, is
 nothing to send, so the actor sends nothing rather than an order the venue

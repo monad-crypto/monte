@@ -1,8 +1,8 @@
 use crate::{
     ActorConfig, ActorFields, CrystalVenueConfig, FeedConfig, FeedSettings,
-    GlobalPositionProjectorConfig, HelloTradeVenueConfig, KuruVenueConfig, LookaheadConfig,
-    PerplVenueConfig, PnlMarkSignalConfig, PnlMonitorParams, PostTradeConfig, PriceChangeMode,
-    QuoterConfig, SamplerConfig, SignalConfig, StrategyConfig, VenueConfig,
+    GlobalPositionProjectorConfig, HelloTradeVenueConfig, HyperliquidVenueConfig, KuruVenueConfig,
+    LookaheadConfig, PerplVenueConfig, PnlMarkSignalConfig, PnlMonitorParams, PostTradeConfig,
+    PriceChangeMode, QuoterConfig, SamplerConfig, SignalConfig, StrategyConfig, VenueConfig,
 };
 use algo_mm_core::{InstrumentId, SignalId, StrategyId};
 use serde_json::{Map, Value};
@@ -899,6 +899,7 @@ pub(crate) fn validate_venue(venue: &VenueConfig, errors: &mut Vec<ValidationErr
         VenueConfig::Kuru2(config) => validate_kuru2_venue(config, errors),
         VenueConfig::Crystal(config) => validate_crystal_venue(config, errors),
         VenueConfig::HelloTrade(config) => validate_hellotrade_venue(config, errors),
+        VenueConfig::Hyperliquid(config) => validate_hyperliquid_venue(config, errors),
         VenueConfig::Perpl(config) => validate_perpl_venue(config, errors),
     }
 }
@@ -990,6 +991,59 @@ fn validate_hellotrade_venue(venue: &HelloTradeVenueConfig, errors: &mut Vec<Val
         venue.max_order_quote_notional,
         errors,
     );
+}
+
+fn validate_hyperliquid_venue(venue: &HyperliquidVenueConfig, errors: &mut Vec<ValidationError>) {
+    validate_venue_instrument(
+        venue.instrument.as_ref(),
+        "HYPERLIQUID.",
+        "Hyperliquid",
+        errors,
+    );
+    validate_positive_option(venue.tick_size, "venue.tick_size", errors);
+    validate_required_string_option(venue.native_id.as_deref(), "venue.native_id", errors);
+    // Order entry trades main-dex perps only: a spot pair (`@107`,
+    // `PURR/USDC`) or a builder-dex perp (`xyz:TSLA`) has other asset IDs.
+    if let Some(coin) = venue.native_id.as_deref()
+        && (coin.starts_with('@') || coin.contains('/') || coin.contains(':'))
+    {
+        errors.push(ValidationError::new(
+            "venue.native_id",
+            "must be a perp on Hyperliquid's main dex, such as BTC",
+        ));
+    }
+    // Hyperliquid takes whole leverage; its cap is checked at startup.
+    if let Some(leverage) = validate_positive_option(venue.leverage, "venue.leverage", errors)
+        && (leverage.fract() != 0.0 || leverage > f64::from(u32::MAX))
+    {
+        errors.push(ValidationError::new(
+            "venue.leverage",
+            "must be a whole number, e.g. 5",
+        ));
+    }
+    if let Some(account) = venue.account_address.as_deref()
+        && !is_address(account)
+    {
+        errors.push(ValidationError::new(
+            "venue.account_address",
+            "must be a 0x-prefixed 20-byte hex address",
+        ));
+    }
+    validate_nonzero_options(
+        &[(venue.shutdown_grace_secs, "venue.shutdown_grace_secs")],
+        errors,
+    );
+    validate_order_caps(
+        venue.max_order_quantity,
+        venue.max_order_quote_notional,
+        errors,
+    );
+}
+
+fn is_address(value: &str) -> bool {
+    value
+        .strip_prefix("0x")
+        .is_some_and(|digits| digits.len() == 40 && digits.bytes().all(|b| b.is_ascii_hexdigit()))
 }
 
 fn validate_crystal_venue(venue: &CrystalVenueConfig, errors: &mut Vec<ValidationError>) {

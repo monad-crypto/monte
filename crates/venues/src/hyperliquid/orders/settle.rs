@@ -1,0 +1,150 @@
+//! Settling open orders after a lost connection, when their replies, updates,
+//! and fills may never arrive: the order state's side of recovery.
+
+use super::{CancelState, Cloid, HyperliquidOrders, fatal};
+use algo_mm_core::Timestamp;
+use algo_mm_execution::{ExecutionError, OrderEvent, RejectReason};
+use serde_json::Value;
+
+impl HyperliquidOrders {
+    /// The connection is gone: what was queued never went out, and no reply
+    /// to a post sent on it will come. Placements still queued are rejected;
+    /// queued cancels are left to recovery's cancel-all, which ends their
+    /// orders as cancelled. Orders whose placement was sent stay open until
+    /// the venue says what became of them.
+    pub(crate) fn lose_connection(&mut self, now: Timestamp) -> Vec<OrderEvent> {
+        self.in_flight.clear();
+        for cloid in std::mem::take(&mut self.queued_cancels) {
+            if let Some(order) = self.orders.get_mut(&cloid) {
+                order.cancel = CancelState::Sent;
+            }
+        }
+        let mut events = Vec::new();
+        for cloid in std::mem::take(&mut self.queued_places) {
+            if self.orders.contains_key(&cloid) {
+                let order = self.remove(cloid);
+                events.push(OrderEvent::Rejected {
+                    timestamp: now,
+                    internal_order_id: order.internal_order_id,
+                    reason: RejectReason::NotSent(
+                        "Hyperliquid connection lost before the order was sent".to_owned(),
+                    ),
+                    transaction_hash: None,
+                });
+            }
+        }
+        events
+    }
+
+    /// A websocket post cancelling every open order by cloid, with its ID,
+    /// or `None` when nothing is open. Its caller reads the reply. Each order
+    /// still ends by its own update: cancelled as requested if the strategy
+    /// asked, expired if not.
+    pub(crate) fn cancel_all_post(
+        &mut self,
+        now: Timestamp,
+    ) -> Result<Option<(u64, String)>, String> {
+        let cloids = self.open_orders();
+        if cloids.is_empty() {
+            return Ok(None);
+        }
+        let action = self.cancel_action(&cloids);
+        let id = self.next_post_id;
+        Ok(Some((id, self.post(action, None, now)?)))
+    }
+
+    /// Every open order, oldest first.
+    pub(crate) fn open_orders(&self) -> Vec<Cloid> {
+        let mut cloids: Vec<Cloid> = self.orders.keys().copied().collect();
+        cloids.sort_unstable();
+        cloids
+    }
+
+    /// When the oldest open order was submitted: no fill for an open order
+    /// can be older.
+    pub(crate) fn oldest_open_ms(&self) -> Option<u64> {
+        self.orders.values().map(|order| order.submitted_ms).min()
+    }
+
+    /// Count fills from the fill history. Ones already counted are skipped.
+    pub(crate) fn apply_fills(
+        &mut self,
+        fills: &[Value],
+    ) -> Result<Vec<OrderEvent>, ExecutionError> {
+        let mut events = Vec::new();
+        for fill in fills {
+            self.apply_fill(fill, &mut events)?;
+        }
+        Ok(events)
+    }
+
+    /// Apply an `orderStatus` reply for an open order: it accepts or ends the
+    /// order as an update would. `unknownOid` says nothing yet.
+    pub(crate) fn settle(&mut self, reply: &Value) -> Result<Vec<OrderEvent>, ExecutionError> {
+        let mut events = Vec::new();
+        match reply["status"].as_str() {
+            Some("order") => self.on_order_update(&reply["order"], &mut events)?,
+            Some("unknownOid") => {}
+            _ => {
+                return Err(fatal(format!(
+                    "Hyperliquid orderStatus reply not understood: {reply}"
+                )));
+            }
+        }
+        Ok(events)
+    }
+
+    /// The venue never showed this order after a lost connection: it never
+    /// arrived, so it is rejected. One the venue acknowledged did arrive, and
+    /// losing it is fatal.
+    pub(crate) fn lose(
+        &mut self,
+        cloid: Cloid,
+        now: Timestamp,
+    ) -> Result<OrderEvent, ExecutionError> {
+        let order = &self.orders[&cloid];
+        if order.accepted {
+            return Err(fatal(format!(
+                "Hyperliquid order {} is still unsettled after the cancel-all",
+                order.internal_order_id
+            )));
+        }
+        let order = self.remove(cloid);
+        Ok(OrderEvent::Rejected {
+            timestamp: now,
+            internal_order_id: order.internal_order_id,
+            reason: RejectReason::NotSent("Hyperliquid never received the order".to_owned()),
+            transaction_hash: None,
+        })
+    }
+
+    /// Fills that waited for an `oid` the venue never named are fills this
+    /// strategy did not place.
+    pub(crate) fn check_settled_fills(&self) -> Result<(), ExecutionError> {
+        self.check_parked_fills()
+    }
+
+    /// This coin's position in a `clearinghouseState` reply, in lots. No
+    /// entry means no position.
+    pub(crate) fn state_position(&self, state: &Value) -> Result<i128, String> {
+        let positions = state["assetPositions"]
+            .as_array()
+            .ok_or_else(|| format!("Hyperliquid account state without assetPositions: {state}"))?;
+        let mut total = 0;
+        for entry in positions {
+            let position = &entry["position"];
+            if position["coin"].as_str() != Some(self.units.coin.as_str()) {
+                continue;
+            }
+            let size = position["szi"]
+                .as_str()
+                .ok_or_else(|| format!("Hyperliquid position without szi: {entry}"))?;
+            total += self.units.reported_signed_quantity(size)?;
+        }
+        Ok(total)
+    }
+
+    pub(crate) fn position_text(&self, position: i128) -> String {
+        self.units.signed_quantity_text(position)
+    }
+}

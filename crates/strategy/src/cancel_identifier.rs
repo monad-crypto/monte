@@ -13,16 +13,15 @@ pub fn cancel_identifier_for_exchange(exchange: &SourceExchange) -> CancelOrderI
             CancelOrderIdentifier::VenueOrderId
         }
         // Their adapters give each order its venue ID before sending it: the
-        // Crystal cloid, the HelloTrade trader order ID. So even an
-        // unacknowledged order can be cancelled.
-        SourceExchange::Crystal | SourceExchange::HelloTrade => {
+        // Crystal cloid, the HelloTrade trader order ID, the Hyperliquid
+        // cloid. So even an unacknowledged order can be cancelled.
+        SourceExchange::Crystal | SourceExchange::HelloTrade | SourceExchange::Hyperliquid => {
             CancelOrderIdentifier::InternalOrderId
         }
         // No order adapter trades on these venues.
         SourceExchange::Binance
         | SourceExchange::Bybit
         | SourceExchange::Coinbase
-        | SourceExchange::Hyperliquid
         | SourceExchange::Kraken
         | SourceExchange::Lighter
         | SourceExchange::Okx

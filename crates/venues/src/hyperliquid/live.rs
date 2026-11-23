@@ -1,0 +1,628 @@
+//! Hyperliquid order entry over its websocket, on a worker thread.
+//!
+//! Startup reads the perp from `meta`, checks that the configured instrument
+//! and tick fit it, cancels the orders the account already rests on it (see
+//! [`crate::resting_at_startup`]), sets the configured cross-margin leverage,
+//! and reads the account's position. It then opens the websocket and
+//! subscribes to the account's `orderUpdates` and `userFills`. From then on,
+//! the worker sends the strategy's requests as signed `post`s on that socket,
+//! batched per flush (see [`super::orders`]), and turns replies, updates, and
+//! fills into order events. Nothing paces requests here: one over the
+//! venue's limits comes back as a rejection like any other.
+//!
+//! A replace is sent as a cancel and then a new order: Hyperliquid's modify
+//! needs the order's own `oid` and keeps the order, which the order manager's
+//! separate parent and child orders cannot follow.
+//!
+//! Hyperliquid drops connections without notice, so a lost or silent one is
+//! recovered: the worker reconnects, cancels every order, and settles them
+//! from the venue's order status and fill history (see [`recovery`]).
+//! Anything the order state cannot account for is fatal, and so is a
+//! recovery that fails. On a fatal, and when the strategy drops the venue
+//! with orders open, the worker cancels them over the socket and then sweeps
+//! the coin over REST, so nothing is left resting while the strategy shuts
+//! down.
+
+mod recovery;
+
+use super::orders::{CancelAction, HyperliquidOrders};
+use super::signing::HyperliquidSigner;
+use super::units::OrderUnits;
+use super::wire::Wire;
+use super::{MarketKind, fetch_metas, resolve};
+pub(crate) use crate::live_session::RecoveryLimits;
+use crate::live_session::{
+    SessionEnd, Socket, connect, disconnected, next_json, post_json, read_frame, send_text,
+    spawn_session, within,
+};
+use crate::resting_at_startup::{RestingAtStartup, cancel_resting_at_startup};
+use crate::worker::{COMMAND_CAPACITY, WorkerCommand, WorkerOutput, WorkerVenue, now_timestamp_ns};
+use algo_mm_core::InstrumentId;
+use algo_mm_execution::ExecutionError;
+use futures_util::StreamExt;
+use serde_json::{Value, json};
+use std::time::Duration;
+use tokio::sync::mpsc;
+use tokio::time::Instant;
+use tokio_tungstenite::tungstenite::Message;
+
+const VENUE: &str = "Hyperliquid";
+
+/// Bounds each request and each step of the handshake.
+const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(15);
+/// How long startup may take in all before the venue gives up.
+const STARTUP_TIMEOUT: Duration = Duration::from_secs(90);
+/// The venue closes a connection it has heard nothing on for 60 s; ping well
+/// inside that.
+const HEARTBEAT_INTERVAL: Duration = Duration::from_secs(20);
+/// No frame at all for this long, pongs included, means the connection is
+/// dead.
+const SILENCE_LIMIT: Duration = Duration::from_secs(50);
+/// How long a closing cancel-all waits for its reply.
+const CANCEL_ALL_TIMEOUT: Duration = Duration::from_secs(5);
+
+/// Everything the venue needs to trade one Hyperliquid perp.
+#[derive(Clone)]
+pub struct HyperliquidLiveConfig {
+    pub instrument: InstrumentId,
+    /// The perp's coin on the main dex, e.g. `BTC`.
+    pub coin: String,
+    pub tick_size: f64,
+    /// The API root, e.g. `https://api.hyperliquid.xyz`, serving `/info`
+    /// and `/exchange`.
+    pub api_url: String,
+    pub websocket_url: String,
+    /// Signs for mainnet (`source` `a`) or testnet (`b`).
+    pub mainnet: bool,
+    pub private_key_hex: String,
+    /// The account traded, when the key is an API wallet the account
+    /// approved; `None` when the key is the account's own.
+    pub account: Option<String>,
+    /// Cross-margin leverage for the coin, e.g. 5 for 5x. Startup sets it on
+    /// the account, so every order is margined at it.
+    pub leverage: u32,
+}
+
+/// Check the account, open the session, and start the venue. Sends no order.
+pub fn connect_hyperliquid_live_venue(
+    config: HyperliquidLiveConfig,
+) -> Result<WorkerVenue, ExecutionError> {
+    let signer = HyperliquidSigner::new(&config.private_key_hex, config.mainnet)
+        .map_err(ExecutionError::new)?;
+    spawn_live_venue_with(config, signer, RecoveryLimits::default())
+}
+
+/// Start the worker and wait for its session to open.
+pub(crate) fn spawn_live_venue_with(
+    config: HyperliquidLiveConfig,
+    signer: HyperliquidSigner,
+    limits: RecoveryLimits,
+) -> Result<WorkerVenue, ExecutionError> {
+    let (commands, command_rx) = mpsc::channel(COMMAND_CAPACITY);
+    spawn_session(
+        VENUE,
+        "hyperliquid-oe",
+        commands,
+        STARTUP_TIMEOUT,
+        move |runtime, output| {
+            start(runtime, config, signer, limits, command_rx, output).map(Session::run)
+        },
+    )
+}
+
+/// Everything before the session trades. See the module docs.
+fn start(
+    runtime: &tokio::runtime::Runtime,
+    config: HyperliquidLiveConfig,
+    signer: HyperliquidSigner,
+    limits: RecoveryLimits,
+    commands: mpsc::Receiver<WorkerCommand>,
+    output: WorkerOutput,
+) -> Result<Session, String> {
+    let account = config
+        .account
+        .clone()
+        .unwrap_or_else(|| signer.address_hex())
+        .to_ascii_lowercase();
+    let rest = Rest::new(&config.api_url, account.clone())?;
+    let (units, mid) = runtime.block_on(rest.listing(&config, signer.address_hex()))?;
+    units.check_tick_size(config.tick_size, mid)?;
+    let mut orders = HyperliquidOrders::new(
+        config.instrument.clone(),
+        units,
+        signer,
+        &account,
+        now_timestamp_ns(),
+    );
+    cancel_resting_at_startup(
+        &mut RestingHyperliquidOrders {
+            runtime,
+            rest: &rest,
+            orders: &mut orders,
+        },
+        "Hyperliquid",
+    )
+    .map_err(|error| error.message().to_owned())?;
+    let socket = runtime.block_on(async {
+        rest.set_leverage(&mut orders, config.leverage).await?;
+        // Nothing rests yet, so nothing can move the position before the
+        // session opens.
+        orders.set_position(rest.position(&orders).await?);
+        rest.log_request_budget().await;
+        open_session(&config.websocket_url, &rest.account).await
+    })?;
+    Ok(Session {
+        websocket_url: config.websocket_url,
+        rest,
+        limits,
+        orders,
+        socket,
+        commands,
+        output,
+        last_frame: Instant::now(),
+    })
+}
+
+struct Session {
+    websocket_url: String,
+    rest: Rest,
+    limits: RecoveryLimits,
+    orders: HyperliquidOrders,
+    socket: Socket,
+    commands: mpsc::Receiver<WorkerCommand>,
+    output: WorkerOutput,
+    last_frame: Instant,
+}
+
+impl Session {
+    async fn run(mut self) {
+        let mut end = self.trade().await;
+        while let SessionEnd::Disconnected(reason) = end {
+            end = match self.recover(reason).await {
+                Ok(()) => self.trade().await,
+                Err(end) => end,
+            };
+        }
+        match end {
+            SessionEnd::Disconnected(_) => unreachable!("recovered above"),
+            SessionEnd::Shutdown => {
+                // Graceful shutdown cancels each order; this catches any left.
+                if self.orders.has_open_orders() {
+                    self.cancel_everything(true).await;
+                }
+                let _ = self.socket.close(None).await;
+            }
+            SessionEnd::Fatal { error, connected } => {
+                eprintln!("Hyperliquid venue stopping: {error}");
+                self.output.stop(error);
+                self.cancel_everything(connected).await;
+                // Requests already queued are dropped; the venue refuses more.
+                while self.commands.recv().await.is_some() {}
+            }
+        }
+    }
+
+    async fn trade(&mut self) -> SessionEnd {
+        let mut heartbeat = tokio::time::interval(HEARTBEAT_INTERVAL);
+        loop {
+            if let Err(end) = self.flush().await {
+                return end;
+            }
+            tokio::select! {
+                frame = self.socket.next() => {
+                    if let Err(end) = self.on_frame(frame).await {
+                        return end;
+                    }
+                }
+                command = self.commands.recv() => match command {
+                    Some(command) => {
+                        self.on_command(command);
+                        // Take whatever else is already queued, so requests
+                        // the strategy sent together go out as one batch.
+                        while let Ok(command) = self.commands.try_recv() {
+                            self.on_command(command);
+                        }
+                    }
+                    None => return SessionEnd::Shutdown,
+                },
+                _ = heartbeat.tick() => {
+                    if self.last_frame.elapsed() > SILENCE_LIMIT {
+                        return disconnected(format!(
+                            "Hyperliquid sent nothing for {}s",
+                            SILENCE_LIMIT.as_secs()
+                        ));
+                    }
+                    if let Err(error) = send_text(&mut self.socket, r#"{"method":"ping"}"#).await {
+                        return disconnected(format!("Hyperliquid ping failed: {error}"));
+                    }
+                }
+            }
+        }
+    }
+
+    fn on_command(&mut self, command: WorkerCommand) {
+        let now = now_timestamp_ns();
+        match &command {
+            WorkerCommand::Submit(request) => {
+                if let Err(reason) = self.orders.submit(request, now) {
+                    self.output.emit_all(command.rejected(now, reason));
+                }
+            }
+            WorkerCommand::Cancel(request) => {
+                if let CancelAction::Refused(reason) = self.orders.cancel(request) {
+                    self.output.emit_all(command.rejected(now, reason));
+                }
+            }
+            WorkerCommand::Replace(request) => {
+                self.on_command(WorkerCommand::Cancel(request.cancel.clone()));
+                self.on_command(WorkerCommand::Submit(request.submit.clone()));
+            }
+        }
+    }
+
+    async fn on_frame(
+        &mut self,
+        frame: Option<Result<Message, tokio_tungstenite::tungstenite::Error>>,
+    ) -> Result<(), SessionEnd> {
+        self.last_frame = Instant::now();
+        let Some(text) = read_frame(&mut self.socket, frame, VENUE)
+            .await
+            .map_err(disconnected)?
+        else {
+            return Ok(());
+        };
+        let message: Value = serde_json::from_str(&text).map_err(|error| SessionEnd::Fatal {
+            error: ExecutionError::new(format!("Hyperliquid sent invalid JSON ({error}): {text}")),
+            connected: true,
+        })?;
+        let events = self
+            .orders
+            .on_message(&message, now_timestamp_ns())
+            .map_err(|error| SessionEnd::Fatal {
+                error,
+                connected: true,
+            })?;
+        self.output.emit_all(events);
+        Ok(())
+    }
+
+    /// Sign and send what the order state has queued.
+    async fn flush(&mut self) -> Result<(), SessionEnd> {
+        if !self.orders.has_queued() {
+            return Ok(());
+        }
+        let posts = self
+            .orders
+            .take_posts(now_timestamp_ns())
+            .map_err(|error| SessionEnd::Fatal {
+                error: ExecutionError::new(error),
+                connected: true,
+            })?;
+        for post in posts {
+            if let Err(error) = send_text(&mut self.socket, &post).await {
+                return Err(disconnected(format!("Hyperliquid send failed: {error}")));
+            }
+        }
+        Ok(())
+    }
+
+    /// Cancel everything on the coin before the venue stops: every open order
+    /// by cloid over the socket while it is `connected`, then whatever still
+    /// rests over REST. The sweep catches an order the state does not know
+    /// of, and a placement still in flight that landed after the cancel-all,
+    /// which, unlike the strategy's own cancels, cannot wait for it.
+    async fn cancel_everything(&mut self, connected: bool) {
+        let on_socket = if connected {
+            self.cancel_all_on_socket().await
+        } else {
+            Err("connection lost".to_owned())
+        };
+        if let Err(error) = self.rest.cancel_resting(&mut self.orders).await {
+            let socket = on_socket.err().unwrap_or_else(|| "cancelled".to_owned());
+            eprintln!(
+                "Hyperliquid could not sweep resting orders ({error}; over the socket: \
+                 {socket}); check the account by hand"
+            );
+        }
+    }
+
+    /// Cancel every open order over the socket and wait for the reply.
+    async fn cancel_all_on_socket(&mut self) -> Result<(), String> {
+        let Some((id, post)) = self.orders.cancel_all_post(now_timestamp_ns())? else {
+            return Ok(());
+        };
+        send_text(&mut self.socket, &post).await?;
+        let reply = expect_post_reply(&mut self.socket, id, CANCEL_ALL_TIMEOUT).await?;
+        if reply["response"]["payload"]["status"] != "ok" {
+            return Err(format!("Hyperliquid cancel-all failed: {reply}"));
+        }
+        Ok(())
+    }
+}
+
+/// Connect and subscribe to the account's order updates and fills.
+async fn open_session(url: &str, account: &str) -> Result<Socket, String> {
+    let mut socket = connect(url).await?;
+    for kind in ["orderUpdates", "userFills"] {
+        let subscribe =
+            json!({"method": "subscribe", "subscription": {"type": kind, "user": account}});
+        send_text(&mut socket, &subscribe.to_string()).await?;
+    }
+    let mut pending = vec!["orderUpdates", "userFills"];
+    within(HANDSHAKE_TIMEOUT, "the subscriptions", async {
+        while !pending.is_empty() {
+            let message = next_json(&mut socket, VENUE).await?;
+            match message["channel"].as_str() {
+                Some("subscriptionResponse") => {
+                    let kind = message["data"]["subscription"]["type"].as_str();
+                    pending.retain(|pending| Some(*pending) != kind);
+                }
+                Some("error") => {
+                    return Err(format!(
+                        "Hyperliquid refused a subscription: {}",
+                        message["data"]
+                    ));
+                }
+                _ => {}
+            }
+        }
+        Ok(())
+    })
+    .await?;
+    Ok(socket)
+}
+
+/// Read until the reply to post `id`, skipping everything else.
+async fn expect_post_reply(socket: &mut Socket, id: u64, limit: Duration) -> Result<Value, String> {
+    within(limit, "a post reply", async {
+        loop {
+            let message = next_json(socket, VENUE).await?;
+            if message["channel"] == "post" && message["data"]["id"].as_u64() == Some(id) {
+                return Ok(message["data"].clone());
+            }
+        }
+    })
+    .await
+}
+
+/// Hyperliquid's REST API for one account: info reads, and signed actions.
+pub(crate) struct Rest {
+    client: reqwest::Client,
+    api_url: String,
+    /// The account traded, lowercase.
+    account: String,
+}
+
+impl Rest {
+    pub(crate) fn new(api_url: &str, account: String) -> Result<Self, String> {
+        let client = reqwest::Client::builder()
+            .timeout(HANDSHAKE_TIMEOUT)
+            .build()
+            .map_err(|error| format!("cannot build the Hyperliquid REST client: {error}"))?;
+        Ok(Self {
+            client,
+            api_url: api_url.trim_end_matches('/').to_owned(),
+            account,
+        })
+    }
+
+    fn info_url(&self) -> String {
+        format!("{}/info", self.api_url)
+    }
+
+    async fn post(&self, path: &str, body: String) -> Result<Value, String> {
+        let url = format!("{}/{path}", self.api_url);
+        post_json(&self.client, &url, &format!("{VENUE} {path}"), body).await
+    }
+
+    pub(crate) async fn info(&self, request: Value) -> Result<Value, String> {
+        self.post("info", request.to_string()).await
+    }
+
+    /// Sign `action` and send it to `/exchange`; the reply's `response` on
+    /// success.
+    async fn exchange(
+        &self,
+        orders: &mut HyperliquidOrders,
+        action: Wire,
+    ) -> Result<Value, String> {
+        let body = orders.exchange_body(action, now_timestamp_ns())?;
+        let reply = self.post("exchange", body).await?;
+        if reply["status"] != "ok" {
+            return Err(format!(
+                "Hyperliquid refused the action: {}",
+                reply["response"]
+            ));
+        }
+        Ok(reply["response"].clone())
+    }
+
+    /// The perp's units and mid price, after checking that `config` names a
+    /// listed main-dex perp under its instrument ID and leverage it allows.
+    async fn listing(
+        &self,
+        config: &HyperliquidLiveConfig,
+        signer: String,
+    ) -> Result<(OrderUnits, f64), String> {
+        let coin = config.coin.as_str();
+        let coins = [coin.to_owned()];
+        let (spot, perps) = fetch_metas(&self.client, &self.info_url(), &coins).await?;
+        let definition = resolve(&coins, &spot, &perps)?.remove(0);
+        if definition.kind != MarketKind::Perp || definition.dex.is_some() {
+            return Err(format!(
+                "Hyperliquid {coin} is not a main-dex perp; order entry trades only those"
+            ));
+        }
+        if definition.instrument != config.instrument.as_str() {
+            return Err(format!(
+                "Hyperliquid names {coin} {}, not {}",
+                definition.instrument, config.instrument
+            ));
+        }
+        // A main-dex perp's asset index is its place in the dex's universe.
+        let (asset, listing) = perps[""]
+            .universe
+            .iter()
+            .enumerate()
+            .find(|(_, asset)| asset.name == coin)
+            .ok_or_else(|| format!("Hyperliquid lists no perp {coin}"))?;
+        if listing.is_delisted {
+            return Err(format!("Hyperliquid {coin} is delisted"));
+        }
+        if let Some(max) = listing.max_leverage
+            && config.leverage > max
+        {
+            return Err(format!(
+                "leverage {}x is above Hyperliquid's {max}x maximum for {coin}",
+                config.leverage
+            ));
+        }
+        let mids = self.info(json!({"type": "allMids"})).await?;
+        let mid = mids[coin]
+            .as_str()
+            .and_then(|text| text.parse::<f64>().ok())
+            .ok_or_else(|| format!("Hyperliquid has no mid price for {coin}"))?;
+        let asset = u32::try_from(asset).map_err(|_| format!("{coin} asset index out of range"))?;
+        eprintln!(
+            "Hyperliquid: trading {coin} (asset {asset}) for account {} with signer {signer}",
+            self.account
+        );
+        Ok((OrderUnits::new(asset, coin, definition.sz_decimals), mid))
+    }
+
+    /// Set the coin's cross-margin leverage.
+    async fn set_leverage(
+        &self,
+        orders: &mut HyperliquidOrders,
+        leverage: u32,
+    ) -> Result<(), String> {
+        let action = Wire::Map(vec![
+            ("type", Wire::str("updateLeverage")),
+            ("asset", Wire::UInt(u64::from(orders.units().asset))),
+            ("isCross", Wire::Bool(true)),
+            ("leverage", Wire::UInt(u64::from(leverage))),
+        ]);
+        self.exchange(orders, action)
+            .await
+            .map_err(|error| format!("cannot set {leverage}x leverage: {error}"))?;
+        eprintln!(
+            "Hyperliquid: {} leverage is {leverage}x cross",
+            orders.units().coin
+        );
+        Ok(())
+    }
+
+    /// The account's position in the coin, in lots.
+    pub(crate) async fn position(&self, orders: &HyperliquidOrders) -> Result<i128, String> {
+        let state = self
+            .info(json!({"type": "clearinghouseState", "user": self.account}))
+            .await?;
+        orders.state_position(&state)
+    }
+
+    /// Log how much of the account's request budget is spent: past its cap,
+    /// the venue allows one action every 10 s.
+    async fn log_request_budget(&self) {
+        match self
+            .info(json!({"type": "userRateLimit", "user": self.account}))
+            .await
+        {
+            Ok(limit) => eprintln!(
+                "Hyperliquid: {} of {} address requests used (cumulative volume {})",
+                limit["nRequestsUsed"], limit["nRequestsCap"], limit["cumVlm"]
+            ),
+            Err(error) => eprintln!("Hyperliquid: cannot read the request budget: {error}"),
+        }
+    }
+
+    /// The account's resting orders, on every coin of the main dex.
+    async fn open_orders(&self) -> Result<Vec<Value>, String> {
+        let reply = self
+            .info(json!({"type": "openOrders", "user": self.account}))
+            .await?;
+        reply
+            .as_array()
+            .cloned()
+            .ok_or_else(|| format!("Hyperliquid openOrders: unexpected reply {reply}"))
+    }
+
+    /// Cancel `oids` on the coin by the venue's order IDs. An order already
+    /// gone is not an error.
+    async fn cancel_oids(
+        &self,
+        orders: &mut HyperliquidOrders,
+        oids: &[u64],
+    ) -> Result<(), String> {
+        if oids.is_empty() {
+            return Ok(());
+        }
+        let asset = u64::from(orders.units().asset);
+        let cancels = oids
+            .iter()
+            .map(|oid| Wire::Map(vec![("a", Wire::UInt(asset)), ("o", Wire::UInt(*oid))]))
+            .collect();
+        let action = Wire::Map(vec![
+            ("type", Wire::str("cancel")),
+            ("cancels", Wire::Array(cancels)),
+        ]);
+        self.exchange(orders, action).await.map(|_| ())
+    }
+
+    /// Cancel everything the account rests on the coin.
+    async fn cancel_resting(&self, orders: &mut HyperliquidOrders) -> Result<(), String> {
+        let coin = orders.units().coin.clone();
+        let oids: Vec<u64> = self
+            .open_orders()
+            .await?
+            .iter()
+            .filter(|order| order["coin"] == coin.as_str())
+            .filter_map(|order| order["oid"].as_u64())
+            .collect();
+        self.cancel_oids(orders, &oids).await?;
+        eprintln!("Hyperliquid cancelled {} resting {coin} orders", oids.len());
+        Ok(())
+    }
+}
+
+/// One order the account rests, as `openOrders` lists it; only printed.
+#[derive(Debug)]
+#[allow(dead_code)]
+struct RestingHyperliquidOrder(Value);
+
+/// The account's orders at startup: listed by `openOrders`, and cancelled by
+/// `oid`. An order on another coin stops startup instead.
+struct RestingHyperliquidOrders<'a> {
+    runtime: &'a tokio::runtime::Runtime,
+    rest: &'a Rest,
+    orders: &'a mut HyperliquidOrders,
+}
+
+impl RestingAtStartup for RestingHyperliquidOrders<'_> {
+    type Order = RestingHyperliquidOrder;
+
+    fn resting_orders(&mut self) -> Result<Vec<RestingHyperliquidOrder>, ExecutionError> {
+        let resting = self
+            .runtime
+            .block_on(self.rest.open_orders())
+            .map_err(ExecutionError::new)?;
+        let coin = self.orders.units().coin.as_str();
+        if let Some(other) = resting.iter().find(|order| order["coin"] != coin) {
+            return Err(ExecutionError::new(format!(
+                "account {} rests a Hyperliquid {} order, not this strategy's {coin}; one \
+                 account trades one strategy",
+                self.rest.account, other["coin"]
+            )));
+        }
+        Ok(resting.into_iter().map(RestingHyperliquidOrder).collect())
+    }
+
+    fn cancel(&mut self, resting: &[RestingHyperliquidOrder]) -> Result<(), ExecutionError> {
+        let oids: Vec<u64> = resting
+            .iter()
+            .filter_map(|order| order.0["oid"].as_u64())
+            .collect();
+        self.runtime
+            .block_on(self.rest.cancel_oids(self.orders, &oids))
+            .map_err(ExecutionError::new)
+    }
+}

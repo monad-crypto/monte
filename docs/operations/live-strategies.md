@@ -12,8 +12,9 @@
 - **Check before trading:** `--dry-run` builds the strategy offline, and
   `--live --max-messages 0` runs the venue's startup checks without sending an
   order.
-- **Startup cleans up and reads the account.** On KURU2, Crystal, Perpl, and
-  HelloTrade it cancels orders left resting in its market, then starts from
+- **Startup cleans up and reads the account.** On KURU2, Crystal, Perpl,
+  HelloTrade, and Hyperliquid it cancels orders left resting in its market,
+  then starts from
   the account's position. It refuses to start on a pending transaction, an
   order in another market (KURU2 checks only its own), or a failed position
   read.
@@ -48,14 +49,15 @@ works: [Prod Strategy Architecture](../architecture/prod-strategy-architecture.m
 | Mode | Flag | Orders |
 | --- | --- | --- |
 | Shadow | `--shadow-live` | Never sent. A local client acknowledges them. |
-| Live | `--live` | Signed and sent to the venue `runtime.json` names: on chain, or over HelloTrade's websocket. |
+| Live | `--live` | Signed and sent to the venue `runtime.json` names: on chain, or over HelloTrade's or Hyperliquid's websocket. |
 
 - Both modes share the runtime config, signal graph, actor logic, post-trade
   action records, and `VenueEventLoop::process_live_packet` path; only the
   execution client differs.
 - Both load in `Stopped` unless `--initial-strategy-mode normal` is passed.
 - There is no per-venue flag: `--live` reads `venue.type` from `runtime.json`
-  (`Kuru2`, `Crystal`, `Perpl`, or `HelloTrade`). A config for the retired
+  (`Kuru2`, `Crystal`, `Perpl`, `HelloTrade`, or `Hyperliquid`). A config
+  for the retired
   KURU1 (`Kuru1`, or the older `Kuru`) is refused.
 
 ## Shadow Mode
@@ -163,7 +165,7 @@ the same on every venue:
 | `MAX_PRIORITY_FEE_PER_GAS_WEI` | Kuru, Kuru2, Crystal, Perpl | No | Network gas price |
 
 - An on-chain strategy needs only `STRATEGY_PRIVATE_KEY` and `RPC_URL`; a
-  HelloTrade strategy only the key.
+  HelloTrade or Hyperliquid strategy only the key.
 - Fees: Monad charges `gas_limit * min(max_fee, base_fee + priority_fee)`.
   - Neither set: pay the network gas price (`eth_gasPrice`, refreshed every
     second).
@@ -228,8 +230,8 @@ the same on every venue:
 ### Orders Resting At Startup
 
 A run that stops without its cancels landing (say, a fatal venue error while
-the RPC is down) leaves orders on the book. Before a KURU2, Crystal, Perpl, or
-HelloTrade strategy trades, startup:
+the RPC is down) leaves orders on the book. Before a KURU2, Crystal, Perpl,
+HelloTrade, or Hyperliquid strategy trades, startup:
 
 - cancels every order its account rests in the strategy's market;
 - reads the account again and refuses to start unless it is empty;
@@ -271,7 +273,8 @@ and starts from it; with nothing resting, no fill can move it between the read
 and the first quote. The Quoter's position limits and skew act on it, and PnL
 counts it as the starting position.
 
-- Perps (Perpl, HelloTrade): the account's position in the instrument.
+- Perps (Perpl, HelloTrade, Hyperliquid): the account's position in the
+  instrument.
 - Spot (KURU2, Crystal): the account's base balance minus the venue's
   `target_base_quantity` in `runtime.json`, the base balance it holds when
   flat.
@@ -285,7 +288,8 @@ counts it as the starting position.
   - The balance counts funds reserved by resting orders (KURU2) or locked in
     them (Crystal deposits); after the startup cancels there are none.
 - The read is the one the dashboard's wallet balances use (HelloTrade's
-  `account_summary`, Perpl's `getPosition`, KURU2 AccountCore balances,
+  `account_summary`, Hyperliquid's `clearinghouseState`, Perpl's
+  `getPosition`, KURU2 AccountCore balances,
   Crystal deposited or wallet balances). The log shows it:
 
   ```text

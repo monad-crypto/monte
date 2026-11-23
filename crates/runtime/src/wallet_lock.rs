@@ -6,9 +6,9 @@
 //! its signer address before it trades, and refuses to start if another
 //! process holds it.
 //!
-//! A venue whose funds sit in an on-chain account other signers may trade
-//! (KURU2 through Kuru Relay) also claims that account, so two strategies with
-//! different keys cannot share one balance.
+//! A venue whose funds sit in an account other signers may trade (KURU2
+//! through Kuru Relay, Hyperliquid through API wallets) also claims that
+//! account, so two strategies with different keys cannot share one balance.
 
 use crate::RuntimeBuildError;
 use algo_mm_market_data::process_lock::{self, LockError};
@@ -43,6 +43,19 @@ pub fn claim_account(account: &str) -> Result<(), RuntimeBuildError> {
         format!(
             "account {account} is already trading under {holder}. Each strategy needs its own \
              account; onboard this one onto a separate root or stop the other first."
+        )
+    })
+}
+
+/// Claim the Hyperliquid account `account` for this process until it exits.
+/// Each API wallet the account approves has a key of its own, so the signer's
+/// claim alone would let two strategies trade one account.
+pub fn claim_hyperliquid_account(account: &str) -> Result<(), RuntimeBuildError> {
+    let account = account.to_ascii_lowercase();
+    claim_named(&format!("hyperliquid-{account}"), |holder| {
+        format!(
+            "Hyperliquid account {account} is already trading under {holder}. Each strategy \
+             needs its own account; give this one a separate account or stop the other first."
         )
     })
 }

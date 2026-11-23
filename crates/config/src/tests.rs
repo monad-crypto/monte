@@ -1871,6 +1871,88 @@ fn hellotrade_venue_rejects_unknown_fields_and_networks() {
     );
 }
 
+/// The valid runtime JSON trading Hyperliquid instead of Kuru, with `venue`
+/// as the body of the venue object.
+fn hyperliquid_runtime_json(venue: &str) -> String {
+    valid_runtime_json()
+        .replace(
+            DEFAULT_VENUE,
+            &format!("\"venue\": {{\n    \"type\": \"Hyperliquid\",\n{venue}\n  }}"),
+        )
+        .replace("KURU2.MONUSDC", "HYPERLIQUID.BTCUSDCP")
+}
+
+const HYPERLIQUID_VENUE: &str = r#"    "instrument": "HYPERLIQUID.BTCUSDCP",
+    "tick_size": 1,
+    "native_id": "BTC",
+    "leverage": 5,
+    "max_order_quantity": 0.01"#;
+
+#[test]
+fn parses_hyperliquid_venue() {
+    let config = RuntimeConfig::from_json(&hyperliquid_runtime_json(HYPERLIQUID_VENUE)).unwrap();
+    assert_eq!(config.venue.venue_type(), "Hyperliquid");
+    assert_eq!(
+        config.venue.instrument(),
+        Some(&InstrumentId::from("HYPERLIQUID.BTCUSDCP"))
+    );
+    assert_eq!(config.venue.tick_size(), Some(1.0));
+    assert_eq!(config.venue.target_base_quantity(), None);
+    let venue = config.venue.as_hyperliquid().unwrap();
+    assert_eq!(venue.native_id.as_deref(), Some("BTC"));
+    assert_eq!(venue.network, None);
+    assert_eq!(venue.account_address, None);
+
+    let venue = format!(
+        "{HYPERLIQUID_VENUE},\n    \"network\": \"testnet\",\n    \"account_address\": \
+         \"0x19E7E376E7C213B7E7e7e46cc70A5dD086DAff2A\""
+    );
+    let config = RuntimeConfig::from_json(&hyperliquid_runtime_json(&venue)).unwrap();
+    let venue = config.venue.as_hyperliquid().unwrap();
+    assert_eq!(venue.network, Some(HyperliquidNetworkConfig::Testnet));
+    assert!(venue.account_address.is_some());
+}
+
+#[test]
+fn hyperliquid_venue_trades_one_main_dex_perp() {
+    for (venue, expected) in [
+        (
+            HYPERLIQUID_VENUE.replace("    \"native_id\": \"BTC\",\n", ""),
+            "venue.native_id: missing string field",
+        ),
+        (
+            HYPERLIQUID_VENUE.replace("\"BTC\"", "\"xyz:TSLA\""),
+            "venue.native_id: must be a perp on Hyperliquid's main dex",
+        ),
+        (
+            HYPERLIQUID_VENUE.replace("\"BTC\"", "\"@107\""),
+            "venue.native_id: must be a perp on Hyperliquid's main dex",
+        ),
+        (
+            HYPERLIQUID_VENUE.replace("HYPERLIQUID.BTCUSDCP", "OTHER.BTCUSDCP"),
+            "venue.instrument: Hyperliquid instruments start with HYPERLIQUID.",
+        ),
+        (
+            HYPERLIQUID_VENUE.replace("\"leverage\": 5", "\"leverage\": 2.5"),
+            "venue.leverage: must be a whole number",
+        ),
+        (
+            format!("{HYPERLIQUID_VENUE},\n    \"account_address\": \"0x1234\""),
+            "venue.account_address: must be a 0x-prefixed 20-byte hex address",
+        ),
+    ] {
+        assert_validation_message_contains(
+            RuntimeConfig::from_json(&hyperliquid_runtime_json(&venue)),
+            expected,
+        );
+    }
+    let venue = format!("{HYPERLIQUID_VENUE},\n    \"maker_fee_rate\": 0");
+    assert_json_error_contains(
+        RuntimeConfig::from_json(&hyperliquid_runtime_json(&venue)),
+        "unknown field `maker_fee_rate`",
+    );
+}
+
 /// The valid runtime JSON trading KURU2, with `venue` as the venue body.
 fn kuru2_runtime_json(venue: &str) -> String {
     valid_runtime_json().replace(
@@ -1967,17 +2049,21 @@ fn modify_quoters_need_a_venue_with_a_native_modify() {
         let config = RuntimeConfig::from_json(&with_modify(json)).unwrap();
         assert!(config.venue.supports_native_modify());
     }
-    let json = hellotrade_runtime_json(HELLOTRADE_VENUE);
-    assert!(
-        !RuntimeConfig::from_json(&json)
-            .unwrap()
-            .venue
-            .supports_native_modify()
-    );
-    assert_validation_message_contains(
-        RuntimeConfig::from_json(&with_modify(json)),
-        "strategy.actors[0].price_change_mode: HelloTrade has no native modify",
-    );
+    for (json, venue_type) in [
+        (hellotrade_runtime_json(HELLOTRADE_VENUE), "HelloTrade"),
+        (hyperliquid_runtime_json(HYPERLIQUID_VENUE), "Hyperliquid"),
+    ] {
+        assert!(
+            !RuntimeConfig::from_json(&json)
+                .unwrap()
+                .venue
+                .supports_native_modify()
+        );
+        assert_validation_message_contains(
+            RuntimeConfig::from_json(&with_modify(json)),
+            &format!("strategy.actors[0].price_change_mode: {venue_type} has no native modify"),
+        );
+    }
 
     // KURU2 replaces a post-only order in place, in one transaction, so it
     // takes a post-only modify Quoter and refuses any other.

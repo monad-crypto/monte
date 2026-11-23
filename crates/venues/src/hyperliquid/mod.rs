@@ -20,6 +20,20 @@
 //! after a dex is the only other character a symbol holds. The rule has no
 //! exceptions: every market already recorded, including the builder-dex ones,
 //! is named by it, which a test pins.
+//!
+//! Order entry lives in the submodules: `live` runs the session, `orders`
+//! holds the order state, `units` writes prices and sizes, and `signing` and
+//! `wire` sign actions as the exchange verifies them.
+
+mod live;
+#[cfg(test)]
+mod order_entry_tests;
+mod orders;
+mod signing;
+mod units;
+mod wire;
+
+pub use live::{HyperliquidLiveConfig, connect_hyperliquid_live_venue};
 
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -29,6 +43,35 @@ use std::collections::{BTreeMap, BTreeSet};
 pub const VENUE: &str = "HYPERLIQUID";
 /// The production info API.
 pub const DEFAULT_INFO_URL: &str = "https://api.hyperliquid.xyz/info";
+
+/// A Hyperliquid deployment: mainnet is production.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum HyperliquidNetwork {
+    #[default]
+    Mainnet,
+    Testnet,
+}
+
+impl HyperliquidNetwork {
+    /// The API root, serving `/info` and `/exchange`.
+    pub fn api_url(self) -> &'static str {
+        match self {
+            Self::Mainnet => "https://api.hyperliquid.xyz",
+            Self::Testnet => "https://api.hyperliquid-testnet.xyz",
+        }
+    }
+
+    pub fn info_url(self) -> String {
+        format!("{}/info", self.api_url())
+    }
+
+    pub fn websocket_url(self) -> &'static str {
+        match self {
+            Self::Mainnet => "wss://api.hyperliquid.xyz/ws",
+            Self::Testnet => "wss://api.hyperliquid-testnet.xyz/ws",
+        }
+    }
+}
 /// Bumped when [`MarketDefinition`] changes shape.
 pub const DEFINITION_SCHEMA_VERSION: u32 = 1;
 
@@ -95,6 +138,12 @@ pub struct PerpAsset {
     pub name: String,
     #[serde(rename = "szDecimals")]
     pub sz_decimals: u32,
+    /// The most leverage the venue allows on it. Order entry reads it; it is
+    /// not part of the market's definition.
+    #[serde(rename = "maxLeverage", default)]
+    pub max_leverage: Option<u32>,
+    #[serde(rename = "isDelisted", default)]
+    pub is_delisted: bool,
 }
 
 /// The `spotMeta` response.
@@ -215,6 +264,17 @@ pub async fn fetch_definitions(
     info_url: &str,
     coins: &[String],
 ) -> Result<Vec<MarketDefinition>, String> {
+    let (spot, perps) = fetch_metas(http, info_url, coins).await?;
+    resolve(coins, &spot, &perps)
+}
+
+/// The info API responses [`resolve`] reads for `coins`: the `spotMeta`, and
+/// the `meta` of every dex they name (`""` for the main dex).
+pub async fn fetch_metas(
+    http: &reqwest::Client,
+    info_url: &str,
+    coins: &[String],
+) -> Result<(SpotMeta, BTreeMap<String, PerpMeta>), String> {
     let spot: SpotMeta = post_info(http, info_url, json!({ "type": "spotMeta" })).await?;
     let dexes: BTreeSet<&str> = coins
         .iter()
@@ -230,7 +290,7 @@ pub async fn fetch_definitions(
         };
         perps.insert(dex.to_owned(), post_info(http, info_url, request).await?);
     }
-    resolve(coins, &spot, &perps)
+    Ok((spot, perps))
 }
 
 async fn post_info<T: serde::de::DeserializeOwned>(

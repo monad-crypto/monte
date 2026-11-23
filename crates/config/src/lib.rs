@@ -115,6 +115,7 @@ pub enum VenueConfig {
     Kuru2(KuruVenueConfig),
     Crystal(CrystalVenueConfig),
     HelloTrade(HelloTradeVenueConfig),
+    Hyperliquid(HyperliquidVenueConfig),
     Perpl(PerplVenueConfig),
 }
 
@@ -153,6 +154,11 @@ impl<'de> Deserialize<'de> for VenueConfig {
                     .map_err(de::Error::custom)?;
                 Ok(Self::HelloTrade(config))
             }
+            "Hyperliquid" => {
+                let config = serde_json::from_value(Value::Object(object.clone()))
+                    .map_err(de::Error::custom)?;
+                Ok(Self::Hyperliquid(config))
+            }
             "Perpl" => {
                 let config = serde_json::from_value(Value::Object(object.clone()))
                     .map_err(de::Error::custom)?;
@@ -172,7 +178,7 @@ impl VenueConfig {
     pub fn supports_native_modify(&self) -> bool {
         match self {
             Self::Crystal(_) | Self::Perpl(_) => true,
-            Self::Kuru2(_) | Self::HelloTrade(_) => false,
+            Self::Kuru2(_) | Self::HelloTrade(_) | Self::Hyperliquid(_) => false,
         }
     }
 
@@ -181,6 +187,7 @@ impl VenueConfig {
             Self::Kuru2(_) => "Kuru2",
             Self::Crystal(_) => "Crystal",
             Self::HelloTrade(_) => "HelloTrade",
+            Self::Hyperliquid(_) => "Hyperliquid",
             Self::Perpl(_) => "Perpl",
         }
     }
@@ -190,6 +197,7 @@ impl VenueConfig {
             Self::Kuru2(config) => config.instrument.as_ref(),
             Self::Crystal(config) => config.instrument.as_ref(),
             Self::HelloTrade(config) => config.instrument.as_ref(),
+            Self::Hyperliquid(config) => config.instrument.as_ref(),
             Self::Perpl(config) => config.instrument.as_ref(),
         }
     }
@@ -201,7 +209,7 @@ impl VenueConfig {
         match self {
             Self::Kuru2(venue) => venue.target_base_quantity,
             Self::Crystal(venue) => venue.target_base_quantity,
-            Self::HelloTrade(_) | Self::Perpl(_) => None,
+            Self::HelloTrade(_) | Self::Hyperliquid(_) | Self::Perpl(_) => None,
         }
     }
 
@@ -210,6 +218,7 @@ impl VenueConfig {
             Self::Kuru2(config) => config.tick_size,
             Self::Crystal(config) => config.tick_size,
             Self::HelloTrade(config) => config.tick_size,
+            Self::Hyperliquid(config) => config.tick_size,
             Self::Perpl(config) => config.tick_size,
         }
     }
@@ -217,28 +226,35 @@ impl VenueConfig {
     pub fn as_kuru2(&self) -> Option<&KuruVenueConfig> {
         match self {
             Self::Kuru2(config) => Some(config),
-            Self::Crystal(_) | Self::HelloTrade(_) | Self::Perpl(_) => None,
+            Self::Crystal(_) | Self::HelloTrade(_) | Self::Hyperliquid(_) | Self::Perpl(_) => None,
         }
     }
 
     pub fn as_crystal(&self) -> Option<&CrystalVenueConfig> {
         match self {
             Self::Crystal(config) => Some(config),
-            Self::Kuru2(_) | Self::HelloTrade(_) | Self::Perpl(_) => None,
+            Self::Kuru2(_) | Self::HelloTrade(_) | Self::Hyperliquid(_) | Self::Perpl(_) => None,
         }
     }
 
     pub fn as_perpl(&self) -> Option<&PerplVenueConfig> {
         match self {
             Self::Perpl(config) => Some(config),
-            Self::Kuru2(_) | Self::Crystal(_) | Self::HelloTrade(_) => None,
+            Self::Kuru2(_) | Self::Crystal(_) | Self::HelloTrade(_) | Self::Hyperliquid(_) => None,
         }
     }
 
     pub fn as_hellotrade(&self) -> Option<&HelloTradeVenueConfig> {
         match self {
             Self::HelloTrade(config) => Some(config),
-            Self::Kuru2(_) | Self::Crystal(_) | Self::Perpl(_) => None,
+            Self::Kuru2(_) | Self::Crystal(_) | Self::Hyperliquid(_) | Self::Perpl(_) => None,
+        }
+    }
+
+    pub fn as_hyperliquid(&self) -> Option<&HyperliquidVenueConfig> {
+        match self {
+            Self::Hyperliquid(config) => Some(config),
+            Self::Kuru2(_) | Self::Crystal(_) | Self::HelloTrade(_) | Self::Perpl(_) => None,
         }
     }
 }
@@ -334,6 +350,50 @@ pub struct HelloTradeVenueConfig {
     pub max_order_quantity: Option<f64>,
     #[serde(default)]
     pub max_order_quote_notional: Option<f64>,
+}
+
+/// A Hyperliquid perp on the main dex, traded over Hyperliquid's websocket
+/// with actions the strategy key signs. The asset index and size decimals are
+/// read from Hyperliquid at startup, so only what it cannot say is configured
+/// here.
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct HyperliquidVenueConfig {
+    #[serde(default)]
+    pub instrument: Option<InstrumentId>,
+    /// Price tick the strategy rounds to; startup checks that its multiples
+    /// near the market fit Hyperliquid's price grid.
+    #[serde(default)]
+    pub tick_size: Option<f64>,
+    /// The perp's coin, e.g. `BTC`.
+    #[serde(default)]
+    pub native_id: Option<String>,
+    /// Cross-margin leverage, a whole number such as 5 for 5x. Startup sets it
+    /// on the account. Required.
+    #[serde(default)]
+    pub leverage: Option<f64>,
+    /// Defaults to mainnet (production).
+    #[serde(default)]
+    pub network: Option<HyperliquidNetworkConfig>,
+    /// The account traded when `STRATEGY_PRIVATE_KEY` is an API wallet the
+    /// account approved; unset when the key is the account's own.
+    #[serde(default)]
+    pub account_address: Option<String>,
+    /// How long graceful shutdown waits for cancels to be confirmed.
+    #[serde(default)]
+    pub shutdown_grace_secs: Option<u64>,
+    #[serde(default)]
+    pub max_order_quantity: Option<f64>,
+    #[serde(default)]
+    pub max_order_quote_notional: Option<f64>,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum HyperliquidNetworkConfig {
+    #[default]
+    Mainnet,
+    Testnet,
 }
 
 /// A Perpl perpetual, traded through the exchange contract. The market ID and

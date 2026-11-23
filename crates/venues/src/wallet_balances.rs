@@ -44,6 +44,10 @@ pub enum BalanceSource {
         api_url: String,
         native_id: String,
     },
+    Hyperliquid {
+        info_url: String,
+        coin: String,
+    },
 }
 
 /// Owns no private key. Reads use a separate client and a bounded timeout.
@@ -81,6 +85,25 @@ impl BalanceReader {
                     EvmError::new(format!("HelloTrade balance request: {}", e.without_url()))
                 })?;
             return hello_balances(&response, native_id);
+        }
+        if let BalanceSource::Hyperliquid { info_url, coin } = &self.source {
+            let response: Value = reqwest::blocking::Client::builder()
+                .timeout(Duration::from_secs(5))
+                .build()
+                .and_then(|client| {
+                    client
+                        .post(info_url)
+                        .json(
+                            &serde_json::json!({"type": "clearinghouseState", "user": self.owner}),
+                        )
+                        .send()
+                })
+                .and_then(reqwest::blocking::Response::error_for_status)
+                .and_then(reqwest::blocking::Response::json)
+                .map_err(|e| {
+                    EvmError::new(format!("Hyperliquid balance request: {}", e.without_url()))
+                })?;
+            return hyperliquid_balances(&response, coin);
         }
         self.rpc
             .as_ref()
@@ -203,12 +226,14 @@ impl BalanceReader {
                     },
                 ])
             }
-            BalanceSource::HelloTrade { .. } => unreachable!(),
+            BalanceSource::HelloTrade { .. } | BalanceSource::Hyperliquid { .. } => {
+                unreachable!("read over HTTP above")
+            }
         }
     }
 
     /// MON held directly by the account, which pays gas; `None` for venues
-    /// that send no transactions (HelloTrade).
+    /// that send no transactions (HelloTrade, Hyperliquid).
     pub fn native_balance(&self) -> Result<Option<String>> {
         let Some(rpc) = &self.rpc else {
             return Ok(None);
@@ -309,11 +334,11 @@ fn decimal_units(text: &str) -> Result<BigInt> {
             .chain(fraction.bytes())
             .all(|b| b.is_ascii_digit())
     {
-        return Err(EvmError::new("HelloTrade position invalid"));
+        return Err(EvmError::new("position size invalid"));
     }
     let digits = format!("{whole}{fraction:0<36}");
     let amount = BigInt::parse_bytes(digits.as_bytes(), 10)
-        .ok_or_else(|| EvmError::new("HelloTrade position invalid"))?;
+        .ok_or_else(|| EvmError::new("position size invalid"))?;
     Ok(if text.starts_with('-') {
         -amount
     } else {
@@ -352,6 +377,51 @@ fn hello_balances(response: &Value, native_id: &str) -> Result<Vec<WalletBalance
                 } else {
                     amount
                 }
+            },
+            kind: "position".into(),
+        },
+    ])
+}
+
+/// A Hyperliquid `clearinghouseState`: the collateral deposited, which is the
+/// account value less unrealized PnL (so neither equity nor what is
+/// withdrawable), and the coin's signed position.
+fn hyperliquid_balances(response: &Value, coin: &str) -> Result<Vec<WalletBalance>> {
+    let number = |value: &Value| -> Result<f64> {
+        value
+            .as_str()
+            .and_then(|text| text.parse::<f64>().ok())
+            .filter(|value| value.is_finite())
+            .ok_or_else(|| EvmError::new("Hyperliquid balance invalid"))
+    };
+    let positions = response["assetPositions"]
+        .as_array()
+        .ok_or_else(|| EvmError::new("Hyperliquid positions missing"))?;
+    let mut collateral = number(&response["marginSummary"]["accountValue"])?;
+    let mut size = BigInt::from(0);
+    for entry in positions {
+        let position = &entry["position"];
+        collateral -= number(&position["unrealizedPnl"])?;
+        if position["coin"] == coin {
+            let szi = position["szi"]
+                .as_str()
+                .ok_or_else(|| EvmError::new("Hyperliquid position invalid"))?;
+            size += decimal_units(szi)?;
+        }
+    }
+    let amount = decimal_amount(size.magnitude().clone(), 36)?;
+    Ok(vec![
+        WalletBalance {
+            asset: "USDC".into(),
+            amount: format!("{collateral:.6}"),
+            kind: "deposited collateral".into(),
+        },
+        WalletBalance {
+            asset: coin.into(),
+            amount: if size.sign() == Sign::Minus {
+                format!("-{amount}")
+            } else {
+                amount
             },
             kind: "position".into(),
         },
@@ -414,6 +484,27 @@ mod tests {
             )
             .is_err()
         );
+    }
+
+    #[test]
+    fn hyperliquid_collateral_is_account_value_less_unrealized_pnl() {
+        let data = json!({
+            "marginSummary": {"accountValue": "2032.120239", "totalRawUsd": "-9654.572261"},
+            "withdrawable": "1451.875",
+            "assetPositions": [
+                {"type": "oneWay", "position": {"coin": "BTC", "szi": "-0.19397",
+                                                "unrealizedPnl": "0.03612"}},
+                {"type": "oneWay", "position": {"coin": "ETH", "szi": "2.5",
+                                                "unrealizedPnl": "-12.0"}}
+            ]
+        });
+        let balances = hyperliquid_balances(&data, "BTC").unwrap();
+        assert_eq!(balances[0].amount, "2044.084119");
+        assert_eq!(balances[0].kind, "deposited collateral");
+        assert_eq!(balances[1].amount, "-0.19397");
+        assert_eq!(balances[1].kind, "position");
+        assert_eq!(hyperliquid_balances(&data, "MON").unwrap()[1].amount, "0");
+        assert!(hyperliquid_balances(&json!({}), "BTC").is_err());
     }
 
     #[test]

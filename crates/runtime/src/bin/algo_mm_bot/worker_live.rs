@@ -1,5 +1,5 @@
 //! Live trading on the shared loop in `live.rs` for venues whose order entry
-//! runs on a worker thread: Crystal, Perpl, and HelloTrade.
+//! runs on a worker thread: Crystal, Perpl, HelloTrade, and Hyperliquid.
 
 use super::live::{LiveRunner, LiveRuntime, LiveVenue};
 use super::*;
@@ -37,7 +37,8 @@ impl LiveVenue for WorkerLiveExecutionVenue {
     }
 
     /// Nothing to do. These venues report maker fills themselves (Crystal and
-    /// Perpl from their own log polling, HelloTrade from execution reports), so
+    /// Perpl from their own log polling, HelloTrade from execution reports,
+    /// Hyperliquid from its fill stream), so
     /// deriving fills from market data as Kuru does would count each twice.
     fn on_market_data_packet(
         _runner: &mut LiveRunner<Self>,

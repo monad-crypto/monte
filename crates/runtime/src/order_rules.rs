@@ -1,8 +1,8 @@
 //! Each venue's size rules, as the strategy sizes reducing orders by them,
 //! from the market parameters the venue reads at startup.
 //!
-//! Only venues whose rules are known exactly set them. Crystal and
-//! HelloTrade set none yet, which leaves their sizes as the strategy
+//! Only venues whose rules are known exactly set them. Crystal, HelloTrade,
+//! and Hyperliquid set none yet, which leaves their sizes as the strategy
 //! computes them.
 
 use algo_mm_strategy::OrderSizeRules;

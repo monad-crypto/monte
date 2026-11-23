@@ -5,7 +5,6 @@ use algo_mm_strategy::StrategyEngine;
 use algo_mm_venues::{
     evm::fees,
     hellotrade::HelloTradeNetwork,
-    strategy_key,
     wallet_balances::{BalanceReader, BalanceSource, WalletBalance},
 };
 use serde::{Deserialize, Serialize};
@@ -81,9 +80,7 @@ pub struct WalletMonitor(Arc<Mutex<WalletSnapshot>>, Option<InstrumentId>);
 impl WalletMonitor {
     pub fn start(config: &RuntimeConfig) -> Option<Self> {
         // Shadow runs without a signing key have no associated wallet.
-        let address = strategy_key::from_env()
-            .and_then(|key| strategy_key::address(&key))
-            .ok()?;
+        let address = crate::venue_position::account_address(config).ok()?;
         let state = Arc::new(Mutex::new(WalletSnapshot {
             address: address.clone(),
             balances: Vec::new(),
@@ -98,6 +95,7 @@ impl WalletMonitor {
             VenueConfig::Crystal(v) => v.instrument.clone(),
             VenueConfig::Perpl(v) => v.instrument.clone(),
             VenueConfig::HelloTrade(v) => v.instrument.clone(),
+            VenueConfig::Hyperliquid(v) => v.instrument.clone(),
         };
         let config = config.clone();
         std::thread::Builder::new()
@@ -211,8 +209,15 @@ pub(crate) fn balance_reader(
             .into(),
             native_id: v.native_id.clone().ok_or("Missing HelloTrade instrument")?,
         },
+        VenueConfig::Hyperliquid(v) => BalanceSource::Hyperliquid {
+            info_url: crate::hyperliquid::hyperliquid_network(v).info_url(),
+            coin: v.native_id.clone().ok_or("Missing Hyperliquid coin")?,
+        },
     };
-    let rpc_url = if matches!(source, BalanceSource::HelloTrade { .. }) {
+    let rpc_url = if matches!(
+        source,
+        BalanceSource::HelloTrade { .. } | BalanceSource::Hyperliquid { .. }
+    ) {
         None
     } else {
         Some(
