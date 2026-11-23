@@ -172,7 +172,10 @@ LIMIT 1 BY number
         let mut request = self
             .http
             .post(self.endpoint.clone())
-            .body(format!("{sql}\nFORMAT JSONEachRow\n"));
+            .body(format!("{sql}\nFORMAT JSONEachRow\n"))
+            // ClickHouse ignores `Accept-Encoding` without this, and a
+            // backfill's log rows are JSON that gzip shrinks several times.
+            .query(&[("enable_http_compression", "1")]);
         if let Some(database) = &self.database {
             request = request.query(&[("database", database.as_str())]);
         }
@@ -284,4 +287,62 @@ pub struct ClickHouseBlockHeader {
     pub number: u64,
     pub hash: String,
     pub timestamp_s: u64,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use flate2::{Compression, write::GzEncoder};
+    use std::io::Write;
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    use tokio::net::TcpListener;
+
+    /// A stand-in ClickHouse that, like the real one, compresses only when
+    /// the query enables it and the client accepts gzip.
+    #[tokio::test]
+    async fn queries_ask_clickhouse_to_compress_and_decode_the_reply() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}/", listener.local_addr().unwrap());
+        tokio::spawn(async move {
+            let (mut socket, _) = listener.accept().await.unwrap();
+            let mut request = Vec::new();
+            let mut buffer = [0u8; 4096];
+            while !String::from_utf8_lossy(&request).contains("\r\n\r\n") {
+                let read = socket.read(&mut buffer).await.unwrap();
+                request.extend_from_slice(&buffer[..read]);
+            }
+            let head = String::from_utf8_lossy(&request).to_ascii_lowercase();
+            let compress = head.contains("enable_http_compression=1")
+                && head.contains("accept-encoding: gzip");
+            let rows = b"{\"number\":42,\"hash\":\"0x2a\",\"timestamp_s\":7}\n";
+            let mut reply = Vec::new();
+            match compress {
+                true => {
+                    let mut encoder = GzEncoder::new(Vec::new(), Compression::default());
+                    encoder.write_all(rows).unwrap();
+                    let gzipped = encoder.finish().unwrap();
+                    reply.extend(
+                        format!(
+                            "HTTP/1.1 200 OK\r\nContent-Encoding: gzip\r\n\
+                             Content-Length: {}\r\nConnection: close\r\n\r\n",
+                            gzipped.len()
+                        )
+                        .bytes(),
+                    );
+                    reply.extend(gzipped);
+                }
+                false => reply.extend(
+                    b"HTTP/1.1 400 Bad Request\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+                ),
+            }
+            socket.write_all(&reply).await.unwrap();
+            let _ = socket.shutdown().await;
+        });
+        let client = ClickHouseClient::new(&url, 5).unwrap();
+
+        let headers = client.block_headers(42, 42).await.unwrap();
+
+        assert_eq!(headers.len(), 1);
+        assert_eq!(headers[0].hash, "0x2a");
+    }
 }

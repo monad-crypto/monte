@@ -504,6 +504,53 @@ mod tests {
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
     use tokio::net::TcpListener;
 
+    /// RPC responses are mostly JSON that compresses about 6x (a mainnet
+    /// block's receipts: 300 KB plain, 52 KB gzipped), so the client must ask
+    /// for gzip and read it back.
+    #[tokio::test]
+    async fn rpc_asks_for_gzip_and_decodes_it() {
+        use flate2::{Compression, write::GzEncoder};
+        use std::io::Write;
+
+        let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
+        let url = format!("http://{}", listener.local_addr().expect("addr"));
+        tokio::spawn(async move {
+            let (mut socket, _) = listener.accept().await.expect("accept");
+            let mut request = Vec::new();
+            let mut buffer = [0u8; 4096];
+            while !String::from_utf8_lossy(&request).contains("\r\n\r\n") {
+                let read = socket.read(&mut buffer).await.expect("read");
+                request.extend_from_slice(&buffer[..read]);
+            }
+            let asked = String::from_utf8_lossy(&request)
+                .to_ascii_lowercase()
+                .contains("accept-encoding: gzip");
+            let body = br#"{"jsonrpc":"2.0","id":1,"result":"0x2a"}"#;
+            let reply = match asked {
+                true => {
+                    let mut encoder = GzEncoder::new(Vec::new(), Compression::default());
+                    encoder.write_all(body).expect("gzip");
+                    let gzipped = encoder.finish().expect("gzip");
+                    let mut reply = format!(
+                        "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\n\
+                         Content-Encoding: gzip\r\nContent-Length: {}\r\n\r\n",
+                        gzipped.len()
+                    )
+                    .into_bytes();
+                    reply.extend(gzipped);
+                    reply
+                }
+                false => b"HTTP/1.1 400 Bad Request\r\nContent-Length: 0\r\n\r\n".to_vec(),
+            };
+            socket.write_all(&reply).await.expect("write");
+        });
+        let client = EvmRpcClient::new(url, None, 5).expect("client");
+
+        let result: String = client.rpc("eth_blockNumber", json!([])).await.unwrap();
+
+        assert_eq!(result, "0x2a");
+    }
+
     /// Serve `statuses` in order, counting what it actually handed out.
     ///
     /// Hand-rolled rather than pulling in a test server: the client only needs
